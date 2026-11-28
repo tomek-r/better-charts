@@ -1,4 +1,4 @@
-import { timeframeSeconds } from '../../../shared/bridge/timeframes';
+import { timeframeBarTime, timeframeSeconds } from '../../../shared/bridge/timeframes';
 import type { RenderBar } from '../../chart/engine/bars/renderBar';
 import { isHigherTimeframe } from './calculationChoice';
 
@@ -25,7 +25,7 @@ export function chartRangeSeconds(chartBars: readonly RenderBar[], chartTimefram
   if (oldest === undefined || newest === undefined) {
     return timeframeSeconds(chartTimeframe);
   }
-  return newest.time - oldest.time + timeframeSeconds(chartTimeframe);
+  return timeframeBarTime(chartTimeframe, newest.time, 1) - oldest.time;
 }
 
 /** The candles of `timeframe` that cover `rangeSeconds` of chart bars and the plugin's warm-up. */

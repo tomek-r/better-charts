@@ -1,4 +1,4 @@
-import { timeframeSeconds } from '../../../shared/bridge/timeframes';
+import { timeframeBarTime } from '../../../shared/bridge/timeframes';
 import type { RenderBar } from '../../chart/engine/bars/renderBar';
 
 /** The raw ticks one chart's read holds at most, in total: what a walk back from now may spend. */
@@ -52,7 +52,7 @@ export function tickReadRange(chartBars: readonly RenderBar[], chartTimeframe: s
   }
   return {
     oldestMs: oldest.time * MILLISECONDS_PER_SECOND,
-    newestMs: (newest.time + timeframeSeconds(chartTimeframe)) * MILLISECONDS_PER_SECOND,
+    newestMs: timeframeBarTime(chartTimeframe, newest.time, 1) * MILLISECONDS_PER_SECOND,
   };
 }
 
