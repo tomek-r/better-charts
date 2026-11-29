@@ -1,3 +1,4 @@
+import { timeframeBarTime } from '../../../shared/bridge/timeframes';
 import type { RenderBar } from '../../chart/engine/bars/renderBar';
 import type { IndicatorBar, IndicatorFrame } from '../../chart/engine/indicators/indicatorFrame';
 import { NO_FRAME_BAR, projectFrameBars } from '../indicatorFrameBars';
@@ -16,7 +17,7 @@ export type LowerTimeframeSource =
 export function shownLowerBars(
   lowerBars: readonly RenderBar[],
   chartBars: readonly RenderBar[],
-  chartSeconds: number,
+  chartSpan: number | string,
   source: LowerTimeframeSource,
 ): readonly number[] {
   // Only the newest lower bar can still be forming, so asking for closes leaves just that one out.
@@ -24,7 +25,8 @@ export function shownLowerBars(
   const shownOf: number[] = [];
   let next = 0;
   for (const chartBar of chartBars) {
-    const chartEnd = chartBar.time + chartSeconds;
+    const chartEnd =
+      typeof chartSpan === 'number' ? chartBar.time + chartSpan : timeframeBarTime(chartSpan, chartBar.time, 1);
     while (next <= newestShown && lowerBars[next].time < chartBar.time) {
       next += 1;
     }

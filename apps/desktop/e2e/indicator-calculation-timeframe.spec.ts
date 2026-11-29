@@ -6,9 +6,11 @@ import type { IndicatorFrame } from '../src/features/chart/engine/indicators/ind
 import type {
   IndicatorSeriesAnswer,
   IndicatorSeriesQuery,
+  IndicatorSeriesSource,
 } from '../src/features/chart/engine/indicators/indicatorSeriesSource';
 import type { SettingValues } from '../src/features/chart/engine/settings/settingInputs';
 import { resolveSettingValues } from '../src/features/chart/engine/settings/settingsSchema';
+import { canGroupIntoHigherTimeframe } from '../src/features/indicators/calculation/calculationChoice';
 import { CalculationIndicator } from '../src/features/indicators/calculation/calculationIndicator';
 import {
   CALCULATION_GROUP,
@@ -867,4 +869,120 @@ test('a closed chart bar asks the ticks read only for the ticks after the newest
   // A live tick moves no tick bar, so it asks for nothing either.
   await pushLiveTicks(page, rangeEndMs);
   expect(await tickReadsEndingAfter(page, rangeEndMs)).toHaveLength(1);
+});
+
+test.describe('calculating on aggregated and custom chart intervals', () => {
+  const flatBar = (timeSeconds: number, close = 1): RenderBar => ({
+    time: timeSeconds,
+    open: close,
+    high: close,
+    low: close,
+    close,
+    volume: 1,
+  });
+
+  test('a chart groups into a higher timeframe only when its bars partition that timeframe’s buckets', () => {
+    for (const [chartTf, higherTf] of [
+      ['M5', 'M15'],
+      ['S5', 'M1'],
+      ['M7', 'D1'],
+      ['D1', 'W1'],
+      ['D1', 'MN1'],
+    ]) {
+      expect(canGroupIntoHigherTimeframe(chartTf, higherTf), `${chartTf} -> ${higherTf}`).toBe(true);
+    }
+    for (const [chartTf, higherTf] of [
+      ['M7', 'M15'],
+      ['M7', 'H1'],
+      ['D5', 'W1'],
+      ['W1', 'MN1'],
+      ['T10', 'H1'],
+      ['M15', 'M5'],
+    ]) {
+      expect(canGroupIntoHigherTimeframe(chartTf, higherTf), `${chartTf} -> ${higherTf}`).toBe(false);
+    }
+  });
+
+  test('lower-timeframe projection and range planning follow short day-end bars and 4-month quarters', () => {
+    const dayEndOpen = Date.UTC(2024, 0, 3, 23, 55) / MILLISECONDS_PER_SECOND;
+    const nextDayOpen = Date.UTC(2024, 0, 4, 0, 0) / MILLISECONDS_PER_SECOND;
+    const m7Chart = [flatBar(dayEndOpen, 10), flatBar(nextDayOpen, 20)];
+    const m1Lower = [
+      flatBar(nextDayOpen - SECONDS_PER_MINUTE, 11),
+      flatBar(nextDayOpen, 22),
+      flatBar(nextDayOpen + SECONDS_PER_MINUTE, 33),
+    ];
+
+    expect(shownLowerBars(m1Lower, m7Chart, 'M7', 'last-closed-in-chart-bar')).toEqual([0, 1]);
+
+    const mayOpen = Date.UTC(2024, 4, 1) / MILLISECONDS_PER_SECOND;
+    const aug30 = Date.UTC(2024, 7, 30) / MILLISECONDS_PER_SECOND;
+    const sep1 = Date.UTC(2024, 8, 1) / MILLISECONDS_PER_SECOND;
+    const mn4Chart = [flatBar(mayOpen, 10)];
+
+    expect(shownLowerBars([flatBar(aug30, 1), flatBar(sep1, 2)], mn4Chart, 'MN4', 'last-closed-in-chart-bar')).toEqual([
+      0,
+    ]);
+    expect(chartRangeSeconds(mn4Chart, 'MN4')).toBe(123 * SECONDS_PER_DAY);
+  });
+
+  test('a non-dividing higher timeframe on M7 uses the broker’s candles and refreshes on a new bucket', () => {
+    const queries: IndicatorSeriesQuery[] = [];
+    let listener: ((answer: IndicatorSeriesAnswer) => void) | undefined;
+    const seriesSource: IndicatorSeriesSource = {
+      request: (query) => {
+        queries.push(query);
+      },
+      subscribe: (_key, handler) => {
+        listener = handler;
+        return () => {
+          listener = undefined;
+        };
+      },
+    };
+    let latest: IndicatorFrame | undefined;
+    const indicator = new CalculationIndicator(smaPlugin.indicatorClass);
+    indicator.connect({
+      seriesSource,
+      tickSource: undefined,
+      priceSeries: undefined as never,
+      updateFrame: () => undefined,
+      showFrame: (frame) => {
+        latest = frame;
+      },
+    });
+    const settings = resolveSettingValues(indicatorSettingsSchema(REGISTERED_SMA), {
+      length: 1,
+      calculationTimeframe: 'M15',
+      [WAIT_FOR_CLOSES_INPUT]: false,
+    });
+    const m7Bars = [0, 7, 14, 21].map((minute, index) =>
+      flatBar(FIRST_BAR_SECONDS + minute * SECONDS_PER_MINUTE, index + 1),
+    );
+
+    const openingFrame = indicator.load(m7Bars, settings, 'M7');
+    expect(openingFrame.bars.map((bar) => bar.values[0])).toEqual([null, null, null, null]);
+    expect(queries).toHaveLength(1);
+
+    const m15Candle = (offsetMinutes: number, close: string): Candle => ({
+      timeMs: (FIRST_BAR_SECONDS + offsetMinutes * SECONDS_PER_MINUTE) * MILLISECONDS_PER_SECOND,
+      open: close,
+      high: close,
+      low: close,
+      close,
+      tickVolume: 10,
+      spread: 1,
+      realVolume: 10,
+    });
+    listener?.({ kind: 'page', beforeMs: null, complete: true, candles: [m15Candle(0, '50'), m15Candle(15, '90')] });
+    expect(latest?.bars.map((bar) => bar.values[0])).toEqual([50, 50, 50, 90]);
+
+    indicator.update(flatBar(FIRST_BAR_SECONDS + 28 * SECONDS_PER_MINUTE, 5), settings);
+    expect(queries).toHaveLength(1);
+
+    indicator.update(flatBar(FIRST_BAR_SECONDS + 35 * SECONDS_PER_MINUTE, 6), settings);
+    expect(queries).toHaveLength(2);
+    expect(queries[1]).toMatchObject({ timeframe: 'M15', bars: 2, beforeMs: null });
+    indicator.dispose();
+  });
 });

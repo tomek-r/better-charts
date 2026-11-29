@@ -75,8 +75,9 @@ function volumeGrowthOf(chartBar: RenderBar, folded: RenderBar | null): number {
  * asks for nothing either, and the bar it closes asks once for the two newest candles, which replace the one
  * built here with the broker's own. A read that names another symbol builds no bar from the chart's own, which
  * belong to another instrument: it holds the candles it read and asks for the newest two once the chart opens a
- * bar of its timeframe. A read the bridge cannot answer keeps the candles it already holds and asks for nothing
- * more.
+ * bar of its timeframe, as does a higher timeframe's read whose buckets the chart's own bars straddle, such as
+ * `M15`'s on an `M7` or tick chart. A read the bridge cannot answer keeps the candles it already holds and asks
+ * for nothing more.
  */
 export class IndicatorSeriesRead extends LiveKeyedRead<IndicatorSeriesQuery, IndicatorSeriesAnswer> {
   private plan: SeriesReadPlan | null = null;
@@ -85,7 +86,7 @@ export class IndicatorSeriesRead extends LiveKeyedRead<IndicatorSeriesQuery, Ind
   /** The lower bar built from the chart's live bars, and the chart bar its volume was last counted on. */
   private formingLowerBar: RenderBar | null = null;
   private foldedChartBar: RenderBar | null = null;
-  /** The bar of this read's timeframe the newest candle read belongs to, for a read of another symbol. */
+  /** The bar of this read's timeframe the newest candle read belongs to, so only a later bar asks again. */
   private requestedBarStart: number | null = null;
 
   constructor(
@@ -177,17 +178,19 @@ export class IndicatorSeriesRead extends LiveKeyedRead<IndicatorSeriesQuery, Ind
    * symbol's newest two candles; a tick inside the same bar asks for nothing.
    */
   followOtherSymbolClose(chartBarTimeSeconds: number): void {
-    const timeframe = this.timeframe;
-    if (this.symbol === undefined || timeframe === null) {
-      return;
+    if (this.symbol !== undefined) {
+      this.requestNewestOnBucketChange(chartBarTimeSeconds);
     }
-    const start = higherTimeframeBarTime(timeframe, chartBarTimeSeconds);
-    const previousStart = this.requestedBarStart;
-    this.requestedBarStart = start;
-    if (previousStart === null || previousStart === start) {
-      return;
+  }
+
+  /**
+   * Refreshes the newest two candles once the chart enters a new bucket of a higher timeframe whose bars the
+   * chart's own bars cannot group into (such as `M15` on an `M7` or tick chart).
+   */
+  followHigherClose(chartBarTimeSeconds: number): void {
+    if (this.symbol === undefined) {
+      this.requestNewestOnBucketChange(chartBarTimeSeconds);
     }
-    this.requestPage(CLOSED_BAR_CANDLES, null);
   }
 
   /** Drops the plan, the candles it held and the lower bar built here, so a read started again asks afresh. */
@@ -224,10 +227,25 @@ export class IndicatorSeriesRead extends LiveKeyedRead<IndicatorSeriesQuery, Ind
   private markNewestBar(page: readonly RenderBar[]): void {
     const newest = page.at(-1);
     const timeframe = this.timeframe;
-    if (this.symbol === undefined || newest === undefined || timeframe === null) {
+    if (newest === undefined || timeframe === null) {
       return;
     }
     this.requestedBarStart = higherTimeframeBarTime(timeframe, newest.time);
+  }
+
+  /** Asks once for the newest two candles when `chartBarTimeSeconds` enters a new bar of this read's timeframe. */
+  private requestNewestOnBucketChange(chartBarTimeSeconds: number): void {
+    const timeframe = this.timeframe;
+    if (timeframe === null) {
+      return;
+    }
+    const start = higherTimeframeBarTime(timeframe, chartBarTimeSeconds);
+    const previousStart = this.requestedBarStart;
+    this.requestedBarStart = start;
+    if (previousStart === null || previousStart === start) {
+      return;
+    }
+    this.requestPage(CLOSED_BAR_CANDLES, null);
   }
 
   /** Asks for the next older page while the plan holds one and the oldest chart candle is not reached yet. */

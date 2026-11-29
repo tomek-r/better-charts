@@ -2,9 +2,8 @@ import type { RenderBar } from '../../chart/engine/bars/renderBar';
 import type { ChartIndicator } from '../../chart/engine/indicators/indicatorContract';
 import type { IndicatorFrame } from '../../chart/engine/indicators/indicatorFrame';
 import type { SettingValues } from '../../chart/engine/settings/settingInputs';
-import { timeframeSeconds } from '../../../shared/bridge/timeframes';
 import { projectFrameBars } from '../indicatorFrameBars';
-import type { TickCalculationMode } from './calculationChoice';
+import { canGroupIntoHigherTimeframe, type TickCalculationMode } from './calculationChoice';
 import { bucketBars, bucketIndexesOf, newestBucketIndex, withFormingBucket } from './higherTimeframeBars';
 import { projectHigherTimeframeFrame, type HigherTimeframeSource } from './higherTimeframeFrame';
 import { shownLowerBars, type LowerTimeframeSource } from './lowerTimeframeFrame';
@@ -61,16 +60,20 @@ export function groupedCalculation(
 }
 
 /**
- * The plugin's indicator calculated on `timeframe`'s own `bars`, written onto the chart's bars. The newest
- * calculation bar is taken from the chart's own bars, which carry the ticks the read does not.
+ * The plugin's indicator calculated on `timeframe`'s own `bars`, written onto the chart's bars. Where the chart's
+ * bars group into `timeframe`, the newest calculation bar is taken from them, which carry the ticks the read does
+ * not; where they do not, the read's own bars stand as they are.
  */
 export function higherSeriesCalculation(
-  { indicator, settings, chartBars }: CalculationInputs,
+  inputs: CalculationInputs,
   timeframe: string,
   bars: readonly RenderBar[],
   source: HigherTimeframeSource,
 ): TimeframeCalculation {
-  const calculationBars = withFormingBucket(bars, chartBars, timeframe);
+  const { indicator, settings, chartBars } = inputs;
+  const calculationBars = canGroupIntoHigherTimeframe(inputs.chartTimeframe, timeframe)
+    ? withFormingBucket(bars, chartBars, timeframe)
+    : bars;
   const bucketOf = bucketIndexesOf(calculationBars, timeframe, chartBars);
   const frame = indicator.load(calculationBars, settings, timeframe);
   return {
@@ -86,7 +89,7 @@ export function lowerSeriesCalculation(
   bars: readonly RenderBar[],
   source: LowerTimeframeSource,
 ): TimeframeCalculation {
-  const shownOf = shownLowerBars(bars, inputs.chartBars, timeframeSeconds(inputs.chartTimeframe), source);
+  const shownOf = shownLowerBars(bars, inputs.chartBars, inputs.chartTimeframe, source);
   return projectedCalculation(inputs, bars, timeframe, shownOf);
 }
 
@@ -100,6 +103,6 @@ export function tickSeriesCalculation(
   mode: TickCalculationMode,
   source: TickBarSource,
 ): TimeframeCalculation {
-  const shownOf = shownTickBars(series, inputs.chartBars, timeframeSeconds(inputs.chartTimeframe), source);
+  const shownOf = shownTickBars(series, inputs.chartBars, inputs.chartTimeframe, source);
   return projectedCalculation(inputs, series.bars, mode.label, shownOf);
 }

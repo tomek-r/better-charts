@@ -1,3 +1,5 @@
+import { ticksPerBarOf } from '../../../shared/bridge/chartIntervals';
+import { timeframeBarTime } from '../../../shared/bridge/timeframes';
 import type { RenderBar } from '../../chart/engine/bars/renderBar';
 import { NO_FRAME_BAR } from '../indicatorFrameBars';
 import type { TickBarSeries } from './tickBars';
@@ -17,6 +19,21 @@ function shownCount(series: TickBarSeries, source: TickBarSource): number {
 }
 
 /**
+ * The instant the chart bar at `index` ends: a tick chart's bar spans up to the next bar's open, and its forming
+ * bar takes every newer tick, while any other chart bar ends where its own interval closes.
+ */
+function chartBarEndMs(chartBars: readonly RenderBar[], index: number, chartSpan: number | string): number {
+  if (typeof chartSpan === 'number') {
+    return (chartBars[index].time + chartSpan) * MILLISECONDS_PER_SECOND;
+  }
+  if (ticksPerBarOf(chartSpan) !== undefined) {
+    const nextBar = chartBars[index + 1];
+    return nextBar === undefined ? Number.POSITIVE_INFINITY : nextBar.time * MILLISECONDS_PER_SECOND;
+  }
+  return timeframeBarTime(chartSpan, chartBars[index].time, 1) * MILLISECONDS_PER_SECOND;
+}
+
+/**
  * For every chart bar, the index of the tick bar it shows: the last one whose final tick arrived inside it, or,
  * when `source` asks for closes, the last one that has all its ticks. `NO_FRAME_BAR` while no such bar ends
  * inside it, which is every chart bar older than the ticks the read holds.
@@ -24,20 +41,20 @@ function shownCount(series: TickBarSeries, source: TickBarSource): number {
 export function shownTickBars(
   series: TickBarSeries,
   chartBars: readonly RenderBar[],
-  chartSeconds: number,
+  chartSpan: number | string,
   source: TickBarSource,
 ): readonly number[] {
   const lastShown = shownCount(series, source) - 1;
-  const chartSpanMs = chartSeconds * MILLISECONDS_PER_SECOND;
   const shownOf: number[] = [];
   let next = 0;
-  for (const chartBar of chartBars) {
-    const chartStartMs = chartBar.time * MILLISECONDS_PER_SECOND;
+  for (let index = 0; index < chartBars.length; index += 1) {
+    const chartStartMs = chartBars[index].time * MILLISECONDS_PER_SECOND;
+    const chartEndMs = chartBarEndMs(chartBars, index, chartSpan);
     while (next <= lastShown && series.endsMs[next] < chartStartMs) {
       next += 1;
     }
     let shown = NO_FRAME_BAR;
-    while (next <= lastShown && series.endsMs[next] < chartStartMs + chartSpanMs) {
+    while (next <= lastShown && series.endsMs[next] < chartEndMs) {
       shown = next;
       next += 1;
     }

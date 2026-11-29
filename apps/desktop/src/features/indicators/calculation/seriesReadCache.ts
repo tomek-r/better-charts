@@ -52,6 +52,11 @@ export class SharedSeriesRead {
     this.read.followLowerBars(chartBars, previous);
   }
 
+  /** Refreshes the newest two candles when a non-partitioning chart enters a new higher-timeframe bucket. */
+  followHigherClose(chartBarTimeSeconds: number): void {
+    this.read.followHigherClose(chartBarTimeSeconds);
+  }
+
   /**
    * The chart's newest bar entered a bar of this read's timeframe, so a read of another symbol asks once for
    * that symbol's newest two candles; a tick inside the bar it already read asks for nothing.

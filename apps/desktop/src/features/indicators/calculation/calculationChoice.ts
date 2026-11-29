@@ -4,6 +4,7 @@ import type { SettingValues } from '../../chart/engine/settings/settingInputs';
 import { CALCULATION_TIMEFRAME_INPUT, WAIT_FOR_CLOSES_INPUT, tickChoiceOf } from './calculationInputs';
 
 const TIMEFRAME_WIRES: ReadonlySet<string> = new Set(timeframeOptions.map(({ wire }) => wire));
+const SECONDS_PER_DAY = 86_400;
 
 /** A calculation on another timeframe's bars, or on bars built from the chart's raw ticks. */
 export type OffChartCalculation =
@@ -50,6 +51,32 @@ export function isHigherTimeframe(timeframe: string, chartTimeframe: string): bo
     return ticksPerBarOf(timeframe) === undefined;
   }
   return timeframeSeconds(timeframe) > timeframeSeconds(chartTimeframe);
+}
+
+/**
+ * Whether `chartTimeframe`'s bars partition `higherTimeframe`'s buckets cleanly without straddling any boundary:
+ * tick charts, weekly charts, and multi-day charts never do; `D1` partitions `W1` and `MN1`; intraday charts
+ * (`S<n>`, `M<n>`, `H<n>`) restart at 00:00 each day so they partition `D1`, `W1` and `MN1`, and partition an
+ * intraday higher timeframe when its span is a whole multiple.
+ */
+export function canGroupIntoHigherTimeframe(chartTimeframe: string, higherTimeframe: string): boolean {
+  if (!isHigherTimeframe(higherTimeframe, chartTimeframe) || ticksPerBarOf(chartTimeframe) !== undefined) {
+    return false;
+  }
+  if (chartTimeframe.startsWith('MN') || chartTimeframe.startsWith('W')) {
+    return false;
+  }
+  if (chartTimeframe.startsWith('D')) {
+    return chartTimeframe === 'D1';
+  }
+  const chartSpan = timeframeSeconds(chartTimeframe);
+  if (chartSpan > SECONDS_PER_DAY) {
+    return false;
+  }
+  if (higherTimeframe === 'D1' || higherTimeframe === 'W1' || higherTimeframe === 'MN1') {
+    return true;
+  }
+  return timeframeSeconds(higherTimeframe) % chartSpan === 0;
 }
 
 /** Whether a chart bar keeps the value of the last closed calculation bar: on unless switched off. */

@@ -147,6 +147,20 @@ test.describe('projecting N-tick bars onto the chart bars', () => {
 
     expect(shownIndexes(chartBars, 'last-in-chart-bar')).toEqual([NO_FRAME_BAR, 0, 2, 4, NO_FRAME_BAR]);
   });
+
+  test('a tick chart bounds each bar by the next bar’s open and gives the forming bar every newer tick', () => {
+    const t100Bars: readonly RenderBar[] = [
+      { time: FIRST_BAR_SECONDS, open: 100, high: 100, low: 100, close: 100, volume: 100 },
+      { time: FIRST_BAR_SECONDS + 2, open: 101, high: 101, low: 101, close: 101, volume: 100 },
+      { time: FIRST_BAR_SECONDS + 900, open: 102, high: 102, low: 102, close: 102, volume: 10 },
+    ];
+    const ticks = [1_000, 2_500, 800_000, 1_500_000].map((offsetMs, index) =>
+      tickAt(FIRST_BAR_MS + offsetMs, 100 + index),
+    );
+    const tickSeries = buildTickBars(ticks, 1);
+
+    expect(shownTickBars(tickSeries, t100Bars, 'T100', 'last-in-chart-bar')).toEqual([0, 2, 3]);
+  });
 });
 
 test.describe('planning the windows of a tick read', () => {
@@ -222,10 +236,22 @@ test.describe('planning the windows of a tick read', () => {
 
   test('a chart’s loaded bars ask for ticks from the oldest bar to the end of the newest one', () => {
     const chartBars = [m5Bar(0, 100), m5Bar(1, 110)];
+    const dayEndM7Bar: RenderBar = {
+      time: Date.UTC(2024, 0, 3, 23, 55) / MILLISECONDS_PER_SECOND,
+      open: 100,
+      high: 100,
+      low: 100,
+      close: 100,
+      volume: 1,
+    };
 
     expect(tickReadRange(chartBars, CHART_TIMEFRAME)).toEqual({
       oldestMs: FIRST_BAR_MS,
       newestMs: (FIRST_BAR_SECONDS + 2 * SECONDS_PER_M5) * MILLISECONDS_PER_SECOND,
+    });
+    expect(tickReadRange([dayEndM7Bar], 'M7')).toEqual({
+      oldestMs: dayEndM7Bar.time * MILLISECONDS_PER_SECOND,
+      newestMs: Date.UTC(2024, 0, 4, 0, 0),
     });
     expect(tickReadRange([], CHART_TIMEFRAME)).toBeNull();
   });

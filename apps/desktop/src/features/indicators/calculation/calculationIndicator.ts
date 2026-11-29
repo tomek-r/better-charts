@@ -5,6 +5,7 @@ import type { IndicatorTickSource } from '../../chart/engine/indicators/indicato
 import type { SettingValues } from '../../chart/engine/settings/settingInputs';
 import {
   calculationModeOf,
+  canGroupIntoHigherTimeframe,
   isHigherTimeframe,
   waitsForTimeframeCloses,
   type OffChartCalculation,
@@ -150,11 +151,15 @@ export class CalculationIndicator implements ChartIndicator {
     const read = this.seriesRead?.timeframe === mode.timeframe ? this.seriesRead : null;
     if (isHigherTimeframe(mode.timeframe, this.chartTimeframe)) {
       // The bucket the chart still draws is grouped from its bars before every frame, the one a finished read
-      // hands over included, so the bucket keeps the chart's own value once the chart opens the next one.
-      read?.followHigherBars(this.chartBars);
+      // hands over included, so the bucket keeps the chart's own value once the chart opens the next one. A
+      // chart whose bars straddle `mode.timeframe`'s buckets cannot group them, and shows the read's own bars.
+      const canGroup = canGroupIntoHigherTimeframe(this.chartTimeframe, mode.timeframe);
+      if (canGroup) {
+        read?.followHigherBars(this.chartBars);
+      }
       const source = higherSourceOf(settings);
       const bars = read?.bars ?? [];
-      return bars.length === 0
+      return bars.length === 0 && canGroup
         ? groupedCalculation(inputs, mode.timeframe, source)
         : higherSeriesCalculation(inputs, mode.timeframe, bars, source);
     }
@@ -246,7 +251,8 @@ export class CalculationIndicator implements ChartIndicator {
   /**
    * Follows the live bar: a closed chart bar reads the ticks it added, and a lower timeframe's read takes its
    * forming bar from the chart's own bars, so a live tick asks the host for nothing. A higher timeframe's read
-   * follows the chart's bars where the values written onto them are calculated from.
+   * follows the chart's bars where the values written onto them are calculated from, and where they cannot group
+   * into it, asks for the newest candles each time a bucket of it opens.
    */
   private followLiveBar(mode: OffChartCalculation, previous: RenderBar, bar: RenderBar): void {
     if (mode.kind === 'ticks') {
@@ -256,7 +262,13 @@ export class CalculationIndicator implements ChartIndicator {
       return;
     }
     const read = this.seriesRead;
-    if (read === null || isHigherTimeframe(mode.timeframe, this.chartTimeframe)) {
+    if (read === null) {
+      return;
+    }
+    if (isHigherTimeframe(mode.timeframe, this.chartTimeframe)) {
+      if (!canGroupIntoHigherTimeframe(this.chartTimeframe, mode.timeframe)) {
+        read.followHigherClose(bar.time);
+      }
       return;
     }
     read.followLowerBars(this.chartBars, previous);
