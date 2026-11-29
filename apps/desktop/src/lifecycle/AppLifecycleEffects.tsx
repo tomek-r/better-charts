@@ -6,7 +6,8 @@ import { useBridgeBootstrapEffects } from '../features/bridge/useBridgeBootstrap
 import { useBridgeStreamEffects } from '../features/bridge/useBridgeStreamEffects';
 import { useLastChartSelectionEffects } from '../features/bridge/lastChartSelection/useLastChartSelectionEffects';
 import { usePartialCloseAvailable } from '../features/partial-close/usePartialCloseAvailable';
-import { useBridgeQuote } from '../features/bridge/bridgeSelectors';
+import { useBridgeQuote, useBridgeQuoteSelector } from '../features/bridge/bridgeSelectors';
+import { quoteDigits } from '../shared/format';
 import { useOrderTicketStores } from '../features/order-ticket/draft/orderTicketContext';
 import type { BridgeSessionLifecycleState } from '../features/bridge/BridgeSessionProvider';
 import {
@@ -67,11 +68,24 @@ export function LifecyclePortfolioStream({
   workspace: ChartWorkspaceState;
   ticket: Pick<OrderTicketChartActions, 'clearStagedWidget'>;
 }) {
-  const quote = useBridgeQuote();
+  const symbol = session.snapshot.symbol;
+  // Known instrument digits settle the overlay's precision, so from then on a
+  // quote tick can never change what this component renders.
+  const instrumentDigits =
+    session.instrument && session.instrument.symbol === symbol ? session.instrument.digits : undefined;
+  const quotePrecision = useBridgeQuoteSelector((quote): number | undefined => {
+    if (instrumentDigits !== undefined) {
+      return undefined;
+    }
+    if (quote && quote.symbol === symbol && quote.bid !== undefined && quote.ask !== undefined) {
+      return quoteDigits(quote.bid, quote.ask);
+    }
+    return undefined;
+  });
   const partialCloseAvailable = usePartialCloseAvailable();
   const submitSwapPendingRef = useOrderTicketStores().coordination.submitSwapPendingRef;
   useBridgeStreamEffects(
-    { ...session, quote },
+    { ...session, quotePrecision },
     {
       chart: workspace.chart,
       positionOverlayState: workspace.positionOverlayState,

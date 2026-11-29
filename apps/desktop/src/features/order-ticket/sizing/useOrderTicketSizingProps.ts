@@ -9,24 +9,26 @@ import type { OrderTicketSizingProps } from '../orderTicketEditorProps';
 export function useOrderTicketSizingProps(): OrderTicketSizingProps {
   const stores = useOrderTicketStores();
   const actions = useOrderTicketActions();
+  // Read before the account: risk-percent sizing is the only mode the equity figure feeds, so the
+  // other modes select `undefined` and equity ticks never reach this component.
+  const unitsMode = useStore(stores.draft, (state) => state.unitsMode);
   const { currency, equity, currencyDigits } = useBridgeAccountSelector(
     useShallow((account) => ({
       currency: account?.currency,
-      equity: account?.equity,
+      equity: unitsMode === 'equity' ? account?.equity : undefined,
       currencyDigits: account?.currencyDigits,
     })),
   );
   const instrument = useBridgeMarketSelector((market) => market.instrument);
-  const { unitsMode, orderVolume, equityAllocationPercent, riskAmount, stagedOnChart, slOn, stopLoss } = useStore(
+  const { orderVolume, equityAllocationPercent, riskAmount, stagedOnChart, slOn, stopLossBlank } = useStore(
     stores.draft,
     useShallow((state) => ({
-      unitsMode: state.unitsMode,
       orderVolume: state.orderVolume,
       equityAllocationPercent: state.equityAllocationPercent,
       riskAmount: state.riskAmount,
       stagedOnChart: state.stagedOnChart,
       slOn: state.slOn,
-      stopLoss: state.stopLoss,
+      stopLossBlank: state.stopLoss.trim() === '',
     })),
   );
   const unitsAutoMode = stores.coordination.unitsAutoMode;
@@ -57,6 +59,6 @@ export function useOrderTicketSizingProps(): OrderTicketSizingProps {
     riskModeHint: basis.riskModeHint,
     stagedOnChart,
     slOn,
-    stopLoss,
+    stopLossBlank,
   };
 }

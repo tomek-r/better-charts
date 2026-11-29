@@ -1,7 +1,7 @@
 import type { ComponentProps } from 'react';
 import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
-import { useBridgeAccountSelector, useBridgeQuote } from '../../bridge/bridgeSelectors';
+import { useBridgeAccountSelector } from '../../bridge/bridgeSelectors';
 import { usePassedStopEntry } from '../pricing/usePassedStopEntry';
 import { useOrderTicketActions, useOrderTicketStores } from '../draft/orderTicketContext';
 import type { OrderTicketReview } from './OrderTicketReview';
@@ -28,7 +28,7 @@ export function useOrderTicketReviewProps(): ReviewProps {
   const submitStatus = useStore(stores.broker, (state) => state.submitStatus);
   const submittingSide = useStore(stores.broker, (state) => state.submittingSide);
   const riskSide = useStore(stores.draft, (state) => state.riskSide);
-  const passedStopEntry = usePassedStopEntry(stores, useBridgeQuote());
+  const passedStopEntry = usePassedStopEntry(stores);
   return {
     account:
       currency === undefined
