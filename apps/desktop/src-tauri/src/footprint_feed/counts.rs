@@ -893,6 +893,7 @@ impl FootprintFeed {
         }
         let window_changed = self.discard_counts_live();
         self.ticks_by_bar.remove(&left.open_ms);
+        self.footprint_cache.forget(left.open_ms);
         let page = closed.and_then(|closed| self.start_counts_live_read(closed, true));
         LeftBarCounts {
             page,
@@ -923,6 +924,7 @@ impl FootprintFeed {
         let page = live.next_page()?;
         let ticks = live.ticks();
         self.ticks_by_bar.insert(open_ms, ticks);
+        self.footprint_cache.forget(open_ms);
         self.counts_live_awaited = true;
         Some(page)
     }

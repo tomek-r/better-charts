@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { FootprintRenderCache } from '../src/features/chart/engine/barStyle/volumeFootprint/footprintRenderCache';
 import type { FootprintSide } from '../src/features/chart/engine/barStyle/volumeFootprint/footprintShades';
 import {
   footprintStackedZones,
@@ -8,6 +9,7 @@ import type {
   BarFootprint,
   ChartFootprintRow,
 } from '../src/features/chart/engine/barStyle/volumeFootprint/footprintData';
+import type { VolumeFootprintPoint } from '../src/features/chart/engine/barStyle/volumeFootprint/volumeFootprintPoint';
 
 /**
  * What a run of consecutive imbalanced rows of one bar makes: a zone that spans the run's prices and lasts until the
@@ -65,6 +67,22 @@ function zoneBar(low: number, high: number, rows?: readonly ChartFootprintRow[])
 /** A bar of no footprint, so it ends a zone by its range alone. */
 function quietBar(low: number, high: number): FootprintZoneBar {
   return zoneBar(low, high);
+}
+
+/** One bar as the chart hands it to the render cache: the point it drew, carried as the bar's original data. */
+type CachedZoneBar = Parameters<FootprintRenderCache['stackedZones']>[0][number];
+
+/** The instant every bar of the cache fixture opens at, which the cache never reads: it keys on the points alone. */
+const BAR_TIME = BAR_OPEN_MS as CachedZoneBar['time'];
+
+/** One footprint point, taken from the zone fixture, which carries every price the cache reads off a point. */
+function footprintPoint(low: number, high: number, rows?: readonly ChartFootprintRow[]): VolumeFootprintPoint {
+  return zoneBar(low, high, rows) as VolumeFootprintPoint;
+}
+
+/** One bar of the series the cache is painted with, over the point it carries. */
+function cachedBar(point: VolumeFootprintPoint): CachedZoneBar {
+  return { time: BAR_TIME, originalData: point } as CachedZoneBar;
 }
 
 /** Three consecutive buy-imbalanced rows of one bar, from 1.5 up to 2.25. */
@@ -190,4 +208,32 @@ test('a count no run can stack to forms no zone, and a bar without a footprint f
   expect(footprintStackedZones([zoneBar(1.5, 2.25, THREE_BUY_ROWS)], 0)).toEqual([]);
   expect(footprintStackedZones([zoneBar(1.5, 2.25, THREE_BUY_ROWS)], Number.NaN)).toEqual([]);
   expect(footprintStackedZones([zoneBar(1.5, 2.25)], 3)).toEqual([]);
+});
+
+test('the cache keeps the zones of the very same points and recomputes them when a middle point changes', () => {
+  const cache = new FootprintRenderCache();
+  const leftBar = cachedBar(footprintPoint(2, 2.25));
+  const middleBar = cachedBar(footprintPoint(1.5, 2.25, THREE_BUY_ROWS));
+  const rightBar = cachedBar(footprintPoint(1.5, 1.6));
+  const bars = [leftBar, middleBar, rightBar];
+
+  const zones = cache.stackedZones(bars, 3);
+  // The middle bar's run is ended by the bar after it, whose range reaches into the run's prices.
+  expect(zones).toEqual([{ startIndex: 1, endIndex: 2, side: 'buy', downPrice: 1.5, upPrice: 2.25 }]);
+
+  // A pan, a zoom and a hover hand the very same points back in a new array, so the cached zones are painted again.
+  expect(cache.stackedZones([...bars], 3)).toBe(zones);
+
+  // The middle bar's footprint arrives or its bar is finalized: its point is a new one, while the series keeps the
+  // same length and the very same first and last bars.
+  const movedBars = [leftBar, cachedBar(footprintPoint(1.5, 2.25, [])), rightBar];
+  expect(movedBars.length).toBe(bars.length);
+  expect(movedBars[0]?.originalData).toBe(leftBar.originalData);
+  expect(movedBars[2]?.originalData).toBe(rightBar.originalData);
+
+  const recomputed = cache.stackedZones(movedBars, 3);
+  expect(recomputed).not.toBe(zones);
+  // The middle bar no longer trades the run, so the zone it held is gone, and the cache now holds that empty list.
+  expect(recomputed).toEqual([]);
+  expect(cache.stackedZones([...movedBars], 3)).toBe(recomputed);
 });

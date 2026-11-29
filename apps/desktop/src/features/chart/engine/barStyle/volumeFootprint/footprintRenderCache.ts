@@ -22,31 +22,36 @@ export function footprintBoldFont(size: number): string {
 const TEXT_WIDTH_CACHE_LIMIT = 4096;
 
 /**
- * The bars the memoized zones were computed from: a paint that leaves them alone — a pan, a zoom, a hover — reads
- * the zones it already has rather than scanning every bar of the series again. The stack count belongs to the key
- * because the settings change it under the very same bars.
+ * The last zone list the cache computed, kept with the points it computed it from: a paint that leaves every point
+ * alone — a pan, a zoom, a hover — reads the zones it already has rather than scanning every bar of the series again.
+ * The stack count is held beside the points because the settings change it under the very same bars.
  */
-interface StackedZonesKey {
-  readonly length: number;
-  readonly first: VolumeFootprintPoint | undefined;
-  readonly last: VolumeFootprintPoint | undefined;
-  readonly count: number;
-}
-
-/** The last zone list the cache computed, kept with what it computed it from. */
 interface StackedZonesMemo {
-  readonly key: StackedZonesKey;
+  readonly points: readonly VolumeFootprintPoint[];
+  readonly count: number;
   readonly zones: readonly FootprintStackedZone[];
 }
 
-/** Whether two keys stand for the same bars and the same stack, so the zones they hold are the same zones. */
-function sameStackedZonesKey(first: StackedZonesKey, second: StackedZonesKey): boolean {
-  return (
-    first.length === second.length &&
-    first.first === second.first &&
-    first.last === second.last &&
-    first.count === second.count
-  );
+/**
+ * Whether `memo` holds the zones of exactly these bars and this stack. Every point is compared by its reference and
+ * not by its contents: a middle bar's footprint page arriving, or a bar at `length - 2` being finalized, replaces
+ * that one bar's point under a series whose length, first bar and last bar never move, so only the whole list of
+ * points tells the zones computed before the change from the zones it asks for.
+ */
+function sameStackedZonesPoints(
+  memo: StackedZonesMemo,
+  bars: readonly CustomBarItemData<Time, VolumeFootprintPoint>[],
+  count: number,
+): boolean {
+  if (memo.count !== count || memo.points.length !== bars.length) {
+    return false;
+  }
+  for (let i = 0; i < bars.length; i += 1) {
+    if (memo.points[i] !== bars[i]?.originalData) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -60,26 +65,18 @@ export class FootprintRenderCache {
   /** The widths measured so far, keyed by the font and the text, so a repaint measures only text it never saw. */
   private readonly textWidths = new Map<string, number>();
 
-  /** The stacked zones of `bars`, computed only when the bars or the stack `count` moved. */
+  /** The stacked zones of `bars`, computed only when one of their points or the stack `count` moved. */
   stackedZones(
     bars: readonly CustomBarItemData<Time, VolumeFootprintPoint>[],
     count: number,
   ): readonly FootprintStackedZone[] {
-    const key: StackedZonesKey = {
-      length: bars.length,
-      first: bars[0]?.originalData,
-      last: bars[bars.length - 1]?.originalData,
-      count,
-    };
     const memo = this.zoneMemo;
-    if (memo !== null && sameStackedZonesKey(memo.key, key)) {
+    if (memo !== null && sameStackedZonesPoints(memo, bars, count)) {
       return memo.zones;
     }
-    const zones = footprintStackedZones(
-      bars.map((bar) => bar.originalData),
-      count,
-    );
-    this.zoneMemo = { key, zones };
+    const points = bars.map((bar) => bar.originalData);
+    const zones = footprintStackedZones(points, count);
+    this.zoneMemo = { points, count, zones };
     return zones;
   }
 
