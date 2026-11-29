@@ -67,6 +67,8 @@ interface RowView {
   readonly visibilityIcon: SVGSVGElement;
   readonly visibility: HTMLButtonElement;
   readonly values: HTMLSpanElement;
+  /** The span each plot's value is written in, kept so a refresh rewrites text instead of rebuilding the row. */
+  valueNodes: HTMLSpanElement[];
   hidden: boolean;
 }
 
@@ -176,10 +178,20 @@ function formatValue(value: number | null, decimals: number): string {
   return value === null ? NO_VALUE_TEXT : value.toFixed(decimals);
 }
 
+/** Writes a plot's value into the span the row keeps for it, touching the text only when the value moved. */
+function applyValueText(element: HTMLSpanElement, value: IndicatorLegendValue, decimals: number): void {
+  const text = formatValue(value.value, decimals);
+  if (element.textContent !== text) {
+    element.textContent = text;
+  }
+  if (element.style.color !== value.color) {
+    element.style.color = value.color;
+  }
+}
+
 function createValueElement(value: IndicatorLegendValue, decimals: number): HTMLSpanElement {
   const element = createElementWithClass('span', VALUE_CLASS);
-  element.textContent = formatValue(value.value, decimals);
-  element.style.color = value.color;
+  applyValueText(element, value, decimals);
   return element;
 }
 
@@ -329,16 +341,15 @@ export class IndicatorLegend {
     actions.append(visibility, settings, remove, more);
     const values = createElementWithClass('span', VALUES_CLASS);
     element.append(title, inputs, actions, values);
-    return { element, title, inputs, visibilityIcon, visibility, values, hidden: false };
+    return { element, title, inputs, visibilityIcon, visibility, values, valueNodes: [], hidden: false };
   }
 
   private applyRow(view: RowView, row: IndicatorLegendRow): void {
-    view.hidden = row.hidden;
     view.title.textContent = row.words.shortTitle;
     this.applyInputs(view, row.words.inputs);
     applyRowFlag(view.element, 'hidden', row.hidden);
     applyRowFlag(view.element, 'selected', row.selected);
-    this.applyVisibilityButton(view);
+    this.applyVisibilityButton(view, row.hidden);
     this.applyValues(view, row);
   }
 
@@ -349,23 +360,40 @@ export class IndicatorLegend {
     view.inputs.hidden = text === '';
   }
 
-  private applyVisibilityButton(view: RowView): void {
-    const label = view.hidden ? INDICATOR_VISIBILITY_LABELS.on : INDICATOR_VISIBILITY_LABELS.off;
-    const paths = view.hidden ? EYE_OFF_PATHS : EYE_PATHS;
-    view.visibilityIcon.replaceChildren(...paths.map(createIconPath));
+  /** Draws the eye the row's visibility asks for, rebuilding its paths only when that visibility changed. */
+  private applyVisibilityButton(view: RowView, hidden: boolean): void {
+    if (view.hidden !== hidden) {
+      view.hidden = hidden;
+      view.visibilityIcon.replaceChildren(...(hidden ? EYE_OFF_PATHS : EYE_PATHS).map(createIconPath));
+    }
+    const label = hidden ? INDICATOR_VISIBILITY_LABELS.on : INDICATOR_VISIBILITY_LABELS.off;
     view.visibility.setAttribute('aria-label', label);
     view.visibility.title = label;
-    view.visibility.setAttribute('aria-pressed', String(view.hidden));
+    view.visibility.setAttribute('aria-pressed', String(hidden));
   }
 
+  /**
+   * Writes the row's plot values into the spans it already holds, so following the crosshair rewrites one text
+   * run per plot instead of building the row's value nodes again.
+   */
   private applyValues(view: RowView, row: IndicatorLegendRow): void {
-    if (row.values.length === 0) {
+    const decimals = row.digits ?? this.source.digits();
+    if (view.valueNodes.length !== row.values.length) {
+      this.rebuildValues(view, row.values, decimals);
+      return;
+    }
+    row.values.forEach((value, index) => applyValueText(view.valueNodes[index], value, decimals));
+  }
+
+  /** Builds the value run again: one span per plot after the separator, or nothing for a row without values. */
+  private rebuildValues(view: RowView, values: readonly IndicatorLegendValue[], decimals: number): void {
+    view.valueNodes = values.map((value) => createValueElement(value, decimals));
+    if (view.valueNodes.length === 0) {
       // An indicator whose status line shows no values keeps only its words, with no separator left over.
       view.values.replaceChildren();
       return;
     }
-    const decimals = row.digits ?? this.source.digits();
-    view.values.replaceChildren(WORD_SEPARATOR, ...row.values.map((value) => createValueElement(value, decimals)));
+    view.values.replaceChildren(WORD_SEPARATOR, ...view.valueNodes);
   }
 
   /** Forgets the views of the indicators whose row is gone, and takes their element off the chart. */

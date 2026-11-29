@@ -1,6 +1,6 @@
 import type { IChartApi } from 'lightweight-charts';
 import type { PanePoint } from './indicatorPanePoint';
-import { hitsInk } from './indicatorPlotHits';
+import { HIT_TOLERANCE_CSS_PX, hitsInk } from './indicatorPlotHits';
 import type { IndicatorPlotSeries } from './indicatorPlotStyles';
 import { visibleInkOf } from './indicatorVisibleInk';
 
@@ -30,7 +30,7 @@ function topmostFirst(
 /** Whether the point lands on the ink one of the indicator's drawn plots paints. */
 function hitsPlot(chart: IChartApi, shown: PickableIndicator, point: PanePoint): boolean {
   const drawnPlots = shown.series.filter((_series, plotIndex) => shown.plotVisible[plotIndex]);
-  return drawnPlots.some((series) => hitsInk(point, visibleInkOf(chart, series)));
+  return drawnPlots.some((series) => hitsInk(point, visibleInkOf(chart, series, point.x, HIT_TOLERANCE_CSS_PX)));
 }
 
 /**

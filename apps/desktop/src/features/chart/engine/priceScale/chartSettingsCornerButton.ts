@@ -18,6 +18,14 @@ const BUTTON_LABEL = 'Chart settings';
 /** The border the library paints on the price axis' left edge and on the time axis' top edge. */
 const AXIS_BORDER_PX = 1;
 
+/** The cell the gear is drawn in, in CSS pixels from the host's corner. */
+interface CornerPlacement {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+}
+
 /** The gear glyph: the same outline `SettingsIcon` renders, as an element the DOM button can hold. */
 function gearGlyph(): SVGSVGElement {
   const glyph = document.createElementNS(SVG_NAMESPACE, 'svg');
@@ -42,6 +50,19 @@ function setEdge(button: HTMLButtonElement, edge: 'left' | 'top' | 'width' | 'he
   }
 }
 
+/** Whether two placements draw the gear in the same cell, so the second one has nothing to write. */
+function samePlacement(first: CornerPlacement, second: CornerPlacement | null): boolean {
+  if (second === null) {
+    return false;
+  }
+  return (
+    first.left === second.left &&
+    first.top === second.top &&
+    first.width === second.width &&
+    first.height === second.height
+  );
+}
+
 /**
  * The settings gear in the corner where the price axis meets the time axis: it asks for the Scales and lines
  * menu, which is also the way into the chart's settings.
@@ -51,9 +72,18 @@ function setEdge(button: HTMLButtonElement, edge: 'left' | 'top' | 'width' | 'he
  * the two axis borders — the axis column's width between the price axis' border line and the chart frame,
  * by the time axis' height between its own border line and the frame — so the rounded chip CSS paints
  * inside it is centred in that cell and covers neither axis line nor the frame's rounded corner.
+ *
+ * The host's box is kept rather than measured on every sync: the overlays are re-placed on every live tick,
+ * and measuring there would flush the legend's own writes and lay the page out again before each tick.
  */
 export class ChartSettingsCornerButton {
   private readonly button: HTMLButtonElement;
+  /** The host's box as last measured, which the tick path reads instead of measuring it again. */
+  private hostWidth = 0;
+  private hostHeight = 0;
+  /** The cell last written to the button, so a sync that moves nothing writes no style at all. */
+  private placement: CornerPlacement | null = null;
+  private readonly hostResizeObserver: ResizeObserver;
 
   constructor(
     private readonly host: HTMLElement,
@@ -68,34 +98,70 @@ export class ChartSettingsCornerButton {
     this.button.append(gearGlyph());
     this.button.addEventListener('click', this.requestMenu);
     host.appendChild(this.button);
+    this.measure();
+    this.hostResizeObserver = new ResizeObserver(this.onHostResize);
+    this.hostResizeObserver.observe(host);
     this.sync();
   }
 
   /**
-   * Re-measures the corner cell on both axes: they change with the pane's size, and the price axis also
+   * Keeps the host's box for the syncs that follow. It runs when the gear is made, when the host is resized,
+   * and from the controller's own `sync`, which already re-reads the chart's geometry.
+   */
+  measure(): void {
+    const { width, height } = this.host.getBoundingClientRect();
+    this.hostWidth = width;
+    this.hostHeight = height;
+  }
+
+  /**
+   * Re-places the corner cell on both axes: they change with the pane's size, and the price axis also
    * with the width of its labels. The cell is measured from the frame's right and bottom edges inwards,
    * which is where the axes themselves end, and each side stops one border line short of an axis edge.
    * Every edge is snapped inwards to whole pixels — the left and top edges round up, the width and height
    * round down — so a fraction of a pixel in the axes' geometry can never cover a border line or reach
-   * past the frame.
+   * past the frame. A cell that is the one already written is left alone.
    */
   sync(): void {
-    const { width: hostWidth, height: hostHeight } = this.host.getBoundingClientRect();
+    this.ensureMeasured();
     const axisWidth = this.chart.priceScale(PRICE_SCALE_ID).width();
     const timeAxisHeight = this.chart.timeScale().height();
-    setEdge(this.button, 'left', Math.ceil(hostWidth - axisWidth + AXIS_BORDER_PX));
-    setEdge(this.button, 'top', Math.ceil(hostHeight - timeAxisHeight + AXIS_BORDER_PX));
-    setEdge(this.button, 'width', Math.floor(axisWidth) - AXIS_BORDER_PX);
-    setEdge(this.button, 'height', Math.floor(timeAxisHeight) - AXIS_BORDER_PX);
+    const placement: CornerPlacement = {
+      left: Math.ceil(this.hostWidth - axisWidth + AXIS_BORDER_PX),
+      top: Math.ceil(this.hostHeight - timeAxisHeight + AXIS_BORDER_PX),
+      width: Math.floor(axisWidth) - AXIS_BORDER_PX,
+      height: Math.floor(timeAxisHeight) - AXIS_BORDER_PX,
+    };
+    if (samePlacement(placement, this.placement)) {
+      return;
+    }
+    this.placement = placement;
+    setEdge(this.button, 'left', placement.left);
+    setEdge(this.button, 'top', placement.top);
+    setEdge(this.button, 'width', placement.width);
+    setEdge(this.button, 'height', placement.height);
   }
 
   destroy(): void {
+    this.hostResizeObserver.disconnect();
     this.button.removeEventListener('click', this.requestMenu);
     this.button.remove();
+  }
+
+  /** A box nothing has measured yet is measured now: a host the pane has not laid out reports no size. */
+  private ensureMeasured(): void {
+    if (this.hostWidth === 0 || this.hostHeight === 0) {
+      this.measure();
+    }
   }
 
   /** The press travels up to the chart's host as an event, which is the only way out of the engine. */
   private readonly requestMenu = (): void => {
     this.button.dispatchEvent(new Event(SCALES_AND_LINES_MENU_REQUESTED_EVENT, { bubbles: true }));
+  };
+
+  /** The host's box moved without the chart re-reading its axes, so the next sync reads the new one. */
+  private readonly onHostResize = (): void => {
+    this.measure();
   };
 }
