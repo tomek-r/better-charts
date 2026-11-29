@@ -139,10 +139,14 @@ function extremePriceOf(
   keeps: (candidate: number, best: number) => boolean,
 ): string {
   let bestPrice = priceOf(baseInBlock[0]);
+  // The kept price is parsed once, not again for every base candle of the block.
+  let bestNum = Number(bestPrice);
   for (const baseCandle of baseInBlock) {
     const price = priceOf(baseCandle);
-    if (keeps(Number(price), Number(bestPrice))) {
+    const priceNum = Number(price);
+    if (keeps(priceNum, bestNum)) {
       bestPrice = price;
+      bestNum = priceNum;
     }
   }
   return bestPrice;

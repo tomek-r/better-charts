@@ -88,15 +88,12 @@ pub(crate) fn footprint_chart(state: &BridgeState) -> Option<FootprintChart> {
 /// read has not reached yet is absent rather than reported as incomplete.
 pub(crate) fn window_event(
     state: &BridgeState,
-    feed: &FootprintFeed,
+    feed: &mut FootprintFeed,
     chart: Option<&FootprintChart>,
 ) -> Option<ChartFootprintEvent> {
     let settings = footprint_settings(state)?;
     let chart = chart?;
-    let bars: Vec<BarFootprint> = feed
-        .complete_bars()
-        .filter_map(|(open_ms, ticks)| bar_footprint(open_ms, ticks, chart.mintick, &settings))
-        .collect();
+    let bars: Vec<BarFootprint> = feed.complete_bar_footprints(chart.mintick, &settings);
     let mut incomplete: Vec<i64> = feed.incomplete_bars().to_vec();
     incomplete.sort_unstable();
     Some(ChartFootprintEvent {
@@ -134,7 +131,7 @@ pub(crate) fn forming_event(
 pub(crate) fn publish_window(
     state: &BridgeState,
     events: &Arc<dyn BridgeEvents>,
-    feed: &FootprintFeed,
+    feed: &mut FootprintFeed,
     chart: Option<&FootprintChart>,
 ) {
     if let Some(event) = window_event(state, feed, chart) {

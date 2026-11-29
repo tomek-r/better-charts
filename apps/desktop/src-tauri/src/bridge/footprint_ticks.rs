@@ -140,7 +140,7 @@ fn follow_ticks_quote(
         let mut feed = footprint_feed(state);
         let step = feed.follow_forming_bar(forming, Instant::now(), page_bound);
         if step.ticks_dropped {
-            publish_forming_ticks(state, events, &feed, chart, false);
+            publish_forming_ticks(state, events, &mut feed, chart, false);
         }
         step
     };
@@ -162,7 +162,7 @@ fn follow_counts_quote(
         let mut feed = footprint_feed(state);
         let step = feed.follow_forming_bar_counts(forming, Instant::now());
         if step.ticks_dropped {
-            publish_forming_ticks(state, events, &feed, chart, step.window_changed);
+            publish_forming_ticks(state, events, &mut feed, chart, step.window_changed);
         }
         step
     };
@@ -236,7 +236,7 @@ pub(crate) fn abandon_footprint_read(
             feed.abandon_live_read()
         };
         if dropped {
-            publish_forming_ticks(state, events, &feed, chart.as_ref(), closing);
+            publish_forming_ticks(state, events, &mut feed, chart.as_ref(), closing);
         }
         return true;
     }
@@ -245,7 +245,7 @@ pub(crate) fn abandon_footprint_read(
     } else {
         feed.finish_read();
     }
-    publish_window_read(state, events, &feed, chart.as_ref(), true);
+    publish_window_read(state, events, &mut feed, chart.as_ref(), true);
     true
 }
 
@@ -259,7 +259,7 @@ pub(crate) fn drop_footprint_feed(state: &BridgeState) {
 fn publish_window_read(
     state: &BridgeState,
     events: &Arc<dyn BridgeEvents>,
-    feed: &FootprintFeed,
+    feed: &mut FootprintFeed,
     chart: Option<&FootprintChart>,
     finished: bool,
 ) {
@@ -275,7 +275,7 @@ fn publish_window_read(
 fn publish_forming_ticks(
     state: &BridgeState,
     events: &Arc<dyn BridgeEvents>,
-    feed: &FootprintFeed,
+    feed: &mut FootprintFeed,
     chart: Option<&FootprintChart>,
     window_changed: bool,
 ) {
@@ -305,14 +305,14 @@ fn accept_window_page(
     match feed.accept_page(answer(snapshot), page_bound) {
         PageOutcome::Next(page) => {
             log_window_page(symbol, &timing, snapshot, mt5_tick_volume);
-            publish_window_read(state, events, &feed, chart.as_ref(), false);
+            publish_window_read(state, events, &mut feed, chart.as_ref(), false);
             drop(feed);
             queue_footprint_page(state, CHART_FOOTPRINT_KEY, symbol, page, page_bound);
         }
         PageOutcome::Finished => {
             log_window_page(symbol, &timing, snapshot, mt5_tick_volume);
             log_finished_window(symbol, &timing, snapshot, feed.complete_bar_count());
-            publish_window_read(state, events, &feed, chart.as_ref(), true);
+            publish_window_read(state, events, &mut feed, chart.as_ref(), true);
         }
         PageOutcome::Idle => {}
     }
@@ -334,13 +334,13 @@ fn accept_counts_window_page(
     match feed.accept_counts_page(snapshot, page_bound) {
         CountsOutcome::Next(page) => {
             log_counts_page(symbol, &timing, snapshot);
-            publish_window_read(state, events, &feed, chart.as_ref(), false);
+            publish_window_read(state, events, &mut feed, chart.as_ref(), false);
             drop(feed);
             queue_counts_page(state, CHART_FOOTPRINT_KEY, symbol, page);
         }
         CountsOutcome::Finished => {
             log_counts_page(symbol, &timing, snapshot);
-            publish_window_read(state, events, &feed, chart.as_ref(), true);
+            publish_window_read(state, events, &mut feed, chart.as_ref(), true);
         }
         CountsOutcome::Idle => {}
     }
@@ -436,7 +436,7 @@ fn accept_live_page(
         }
         PageOutcome::Finished => {
             let landed = feed.complete_bar_count() > complete_before;
-            publish_forming_ticks(state, events, &feed, chart.as_ref(), landed);
+            publish_forming_ticks(state, events, &mut feed, chart.as_ref(), landed);
         }
         PageOutcome::Idle => {}
     }
@@ -460,14 +460,14 @@ fn accept_counts_live_page(
             // A closing read leaves no complete read to count: it replaced the footprint the window
             // held provisionally, so the window hears its finished bar from the page it started.
             if closing && !feed.closing_counts_live_read() {
-                publish_forming_ticks(state, events, &feed, chart.as_ref(), true);
+                publish_forming_ticks(state, events, &mut feed, chart.as_ref(), true);
             }
             drop(feed);
             queue_counts_page(state, CHART_FOOTPRINT_LIVE_KEY, symbol, page);
         }
         CountsOutcome::Finished => {
             let landed = closing || feed.complete_bar_count() > complete_before;
-            publish_forming_ticks(state, events, &feed, chart.as_ref(), landed);
+            publish_forming_ticks(state, events, &mut feed, chart.as_ref(), landed);
         }
         CountsOutcome::Idle => {}
     }

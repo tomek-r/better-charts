@@ -106,6 +106,42 @@ export function toOrderLine(
 function withPartialClose(item: OpenPosition, line: PositionLine | null, available: boolean): PositionLine | null {
   return line && partialCloseLimits(item, available) ? { ...line, partialClose: true } : line;
 }
+
+/** The painted content of a position line: two lines are the same when every one of these matches. */
+const POSITION_LINE_FIELDS: readonly (keyof PositionLine)[] = [
+  'id',
+  'side',
+  'volume',
+  'entry',
+  'stopLoss',
+  'takeProfit',
+  'pnl',
+  'kindLabel',
+  'slMoney',
+  'tpMoney',
+  'partialClose',
+];
+
+/** The painted content of an order line: two lines are the same when every one of these matches. */
+const ORDER_LINE_FIELDS: readonly (keyof OrderLine)[] = [
+  'id',
+  'side',
+  'price',
+  'quantity',
+  'label',
+  'stopLoss',
+  'takeProfit',
+  'slMoney',
+  'tpMoney',
+];
+
+/** Whether two replace-style line lists paint the same content, row by row and field by field. */
+function sameLines<T>(current: readonly T[], next: readonly T[], fields: readonly (keyof T)[]): boolean {
+  return (
+    current.length === next.length &&
+    current.every((row, index) => fields.every((field) => row[field] === next[index][field]))
+  );
+}
 // Source of truth: replace-style re-sync into OUR overlay (features/chart/engine/trading/positionOverlay.ts). The library's built-in trading overlay is deliberately NEVER fed — chart.setPositions()/setOrders() stay empty, so it paints nothing and its drag hit-testing falls through to pan. Returns true when the painted content changed (or a drag preview was dropped) so the caller can repaint.
 export function syncPositionOverlay(
   state: PositionOverlayState,
@@ -136,10 +172,8 @@ export function syncPositionOverlay(
   const changed =
     state.digits !== digits ||
     state.drag !== null ||
-    state.positions.length !== positions.length ||
-    state.orders.length !== orders.length ||
-    JSON.stringify(state.positions) !== JSON.stringify(positions) ||
-    JSON.stringify(state.orders) !== JSON.stringify(orders);
+    !sameLines(state.positions, positions, POSITION_LINE_FIELDS) ||
+    !sameLines(state.orders, orders, ORDER_LINE_FIELDS);
   state.positions = positions;
   state.orders = orders;
   state.digits = digits;

@@ -32,7 +32,9 @@ use rust_decimal::Decimal;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
-use trading_core::footprint::{FootprintTick, TickSide};
+use trading_core::footprint::{
+    bar_footprint, BarFootprint, FootprintSettings, FootprintTick, TickSide,
+};
 use trading_core::protocol::{MarketCandle, MarketTick};
 use trading_core::volume_profile::TICK_FLAG_BID;
 
@@ -762,6 +764,66 @@ pub(crate) struct ReadTiming {
     pub(crate) ticks: usize,
 }
 
+/// The footprints of the feed's complete bars, computed once and reused while their ticks and the
+/// settings they were computed with hold still.
+///
+/// Every answered page and every closed bar publishes the whole window, so recomputing a footprint per
+/// bar per publish costs the window times the bars it holds. The cache pays that once per bar instead:
+/// it names one footprint per complete bar's opening time, keyed on the tick size and the row settings
+/// a footprint is computed with, and [`FootprintCache::forget`] drops a bar's footprint the moment its
+/// ticks change.
+#[derive(Default)]
+struct FootprintCache {
+    /// The tick size and row settings every cached footprint was computed with; `None` while the cache
+    /// holds nothing.
+    key: Option<(Decimal, FootprintSettings)>,
+    /// The footprint of each complete bar, keyed by its opening time. A bar whose ticks row no level
+    /// caches as `None`, which is as reusable as a footprint.
+    bars: BTreeMap<i64, Option<BarFootprint>>,
+}
+
+impl FootprintCache {
+    /// Keys the cache on the tick size and the row settings a footprint is computed with, dropping every
+    /// cached footprint when either changed: both decide the rows and the summary.
+    fn rekey(&mut self, mintick: Decimal, settings: FootprintSettings) {
+        let key = Some((mintick, settings));
+        if self.key == key {
+            return;
+        }
+        self.bars.clear();
+        self.key = key;
+    }
+
+    /// Forgets the footprint cached for the bar that opened at `open_ms`, because its ticks changed:
+    /// every insert, extension and removal of a complete bar's ticks forgets it.
+    fn forget(&mut self, open_ms: i64) {
+        self.bars.remove(&open_ms);
+    }
+
+    /// The footprints of `bars`, oldest first: the cached one of every bar the cache holds, and the one
+    /// [`bar_footprint`] computes for every other, which is cached for the next publish.
+    fn footprints<'a>(
+        &mut self,
+        bars: impl Iterator<Item = (i64, &'a [FootprintTick])>,
+        mintick: Decimal,
+        settings: &FootprintSettings,
+    ) -> Vec<BarFootprint> {
+        let mut footprints = Vec::new();
+        for (open_ms, ticks) in bars {
+            let footprint = match self.bars.get(&open_ms) {
+                Some(cached) => cached.clone(),
+                None => {
+                    let computed = bar_footprint(open_ms, ticks, mintick, settings);
+                    self.bars.insert(open_ms, computed.clone());
+                    computed
+                }
+            };
+            footprints.extend(footprint);
+        }
+        footprints
+    }
+}
+
 /// The footprint ticks of the chart symbol: the reads that fill them, and the ticks an observer reads.
 #[derive(Default)]
 pub(crate) struct FootprintFeed {
@@ -771,6 +833,10 @@ pub(crate) struct FootprintFeed {
     /// left may hold the footprint its counted levels already name until the read that finishes it
     /// lands.
     ticks_by_bar: BTreeMap<i64, Vec<FootprintTick>>,
+    /// The footprints of the complete bars, so a publish after a page or a closed bar reuses them
+    /// instead of recomputing the whole window: every mutation of a bar's ticks forgets that bar's
+    /// footprint, and a reset of the feed drops the cache with the ticks it was computed from.
+    footprint_cache: FootprintCache,
     /// The bars a read stopped inside: their ticks never reach the observer.
     incomplete: Vec<i64>,
     /// The window read in flight, if any.
@@ -909,6 +975,7 @@ impl FootprintFeed {
             self.live_from = Some(bar.open_ms);
         }
         let from_window = self.ticks_by_bar.remove(&bar.open_ms).is_some();
+        self.footprint_cache.forget(bar.open_ms);
         self.forming = Some(bar);
         FollowChange {
             ticks_dropped: left.is_some() || from_window,
@@ -1018,6 +1085,7 @@ impl FootprintFeed {
                 continue;
             }
             self.ticks_by_bar.entry(open_ms).or_insert(ticks);
+            self.footprint_cache.forget(open_ms);
         }
     }
 
@@ -1027,6 +1095,23 @@ impl FootprintFeed {
             .iter()
             .filter(|(open_ms, _)| !self.is_incomplete(**open_ms))
             .map(|(open_ms, ticks)| (*open_ms, ticks.as_slice()))
+    }
+
+    /// The footprint of every complete bar of the window, oldest first, computed once per bar and
+    /// reused while its ticks, the tick size and the row settings hold still: a publish after an answered
+    /// page or a closed bar reads what the cache holds instead of recomputing every bar of the window.
+    pub(crate) fn complete_bar_footprints(
+        &mut self,
+        mintick: Decimal,
+        settings: &FootprintSettings,
+    ) -> Vec<BarFootprint> {
+        // The cache is taken out so it can be borrowed mutably while the bars it answers for are
+        // borrowed immutably, and goes back with the footprints this call computed.
+        let mut cache = std::mem::take(&mut self.footprint_cache);
+        cache.rekey(mintick, *settings);
+        let footprints = cache.footprints(self.complete_bars(), mintick, settings);
+        self.footprint_cache = cache;
+        footprints
     }
 
     /// The open times of the bars a read stopped inside: they read `na` like unread bars.
@@ -1099,6 +1184,7 @@ impl FootprintFeed {
         self.next_forming_read_at = None;
         self.live = None;
         self.ticks_by_bar.remove(&left.open_ms);
+        self.footprint_cache.forget(left.open_ms);
         let closed = closed.filter(|closed| closed.open_ms == left.open_ms);
         let page = closed.and_then(|closed| self.start_live_read(closed, true, page_bound));
         self.forming_ticks = None;
@@ -1186,6 +1272,7 @@ impl FootprintFeed {
     /// Keeps the ticks of a bar a live read took whole, in place of any earlier read of it.
     fn keep_complete_bar(&mut self, open_ms: i64, ticks: Vec<FootprintTick>) {
         self.ticks_by_bar.insert(open_ms, ticks);
+        self.footprint_cache.forget(open_ms);
         self.incomplete.retain(|bar| *bar != open_ms);
     }
 
@@ -1200,6 +1287,7 @@ impl FootprintFeed {
             return false;
         }
         self.ticks_by_bar.remove(&open_ms);
+        self.footprint_cache.forget(open_ms);
         if !self.incomplete.contains(&open_ms) {
             self.incomplete.push(open_ms);
         }

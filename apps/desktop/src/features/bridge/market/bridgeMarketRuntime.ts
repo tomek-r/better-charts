@@ -123,6 +123,19 @@ export function createBridgeMarketRuntime(
     stores,
   } = session;
   const historyWaitSetters = { setHistoryWaitStartedAtMs, setHistoryUnavailable };
+  /** The newest quote waiting for the next paint; React consumers see one update per frame. */
+  let pendingQuote: QuoteSnapshot | undefined;
+  let quoteFrame: number | undefined;
+  /** The quote React consumers already hold: a repeat of it never costs another render. */
+  let lastQuote: QuoteSnapshot | undefined;
+  /** Whether `b` is the same tick as `a`, so publishing it would change nothing. */
+  const sameQuote = (a: QuoteSnapshot | undefined, b: QuoteSnapshot): boolean =>
+    a !== undefined &&
+    a.symbol === b.symbol &&
+    a.bid === b.bid &&
+    a.ask === b.ask &&
+    a.last === b.last &&
+    a.timeMs === b.timeMs;
   const pendingCandles = new Map<number, Candle>();
   let candleFrame: number | undefined;
   const pageState = emptyPageState();
@@ -165,12 +178,40 @@ export function createBridgeMarketRuntime(
     return aggregatedSeries;
   };
 
+  /**
+   * Drops the work queued for the next paint: a symbol switch, a reset or an
+   * unmount must never flush a candle or a quote of the window it replaced.
+   */
   const cancelCandles = () => {
     if (candleFrame !== undefined) {
       cancelAnimationFrame(candleFrame);
     }
     candleFrame = undefined;
     pendingCandles.clear();
+    if (quoteFrame !== undefined) {
+      cancelAnimationFrame(quoteFrame);
+    }
+    quoteFrame = undefined;
+    pendingQuote = undefined;
+    lastQuote = undefined;
+  };
+  /** Hands the newest queued quote to React, unless the window it belonged to is gone. */
+  const flushQuote = () => {
+    quoteFrame = undefined;
+    const next = pendingQuote;
+    pendingQuote = undefined;
+    // A queued frame can outlive its window: only a quote of the symbol on screen is still this chart's.
+    if (
+      next === undefined ||
+      run.disposed ||
+      !currentSymbolRef.current ||
+      next.symbol !== currentSymbolRef.current ||
+      sameQuote(lastQuote, next)
+    ) {
+      return;
+    }
+    lastQuote = next;
+    setQuote(next);
   };
   const flushCandles = () => {
     candleFrame = undefined;
@@ -495,8 +536,20 @@ export function createBridgeMarketRuntime(
     if (!run.disposed) {
       const nextQuote = normalizeQuote(event.payload);
       if (currentSymbolRef.current && nextQuote.symbol === currentSymbolRef.current) {
-        setQuote(nextQuote);
+        // The tick read stays synchronous so no tick is lost; React consumers take
+        // the newest quote once per frame instead of once per bridge tick.
         tickBars.addTick(nextQuote);
+        if (quoteFrame === undefined) {
+          // The first quote of a frame lands now, so a fresh window paints its price tags at once.
+          if (!sameQuote(lastQuote, nextQuote)) {
+            lastQuote = nextQuote;
+            setQuote(nextQuote);
+          }
+          // Anything else arriving before this frame paints coalesces into one trailing update.
+          quoteFrame = requestAnimationFrame(flushQuote);
+        } else {
+          pendingQuote = nextQuote;
+        }
       }
     }
   };
