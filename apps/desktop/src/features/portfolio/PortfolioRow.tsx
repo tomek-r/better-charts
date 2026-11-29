@@ -1,14 +1,14 @@
 import { useState } from 'react';
-import type { AccountSnapshot, OpenPosition } from '../../shared/bridge/types';
+import type { OpenPosition } from '../../shared/bridge/types';
 import { PartialCloseMenuButton } from '../partial-close/PartialCloseMenuButton';
 import { PartialCloseVolumePopover } from '../partial-close/PartialCloseVolumePopover';
 import { partialCloseLimits, partialCloseTitle } from '../../shared/trading/partialCloseVolume';
 import { EMPTY_VALUE, volumeWithUnit } from '../../shared/format';
-import { formatAccountAmount } from './accountAmount';
+import { formatAccountAmount, type PortfolioAccount } from './accountAmount';
 
 interface PortfolioRowProps {
   position: OpenPosition;
-  account: AccountSnapshot | undefined;
+  account: PortfolioAccount;
   /** Bridge capability: false/absent means partial close is never offered. */
   partialCloseAvailable: boolean;
   /** True while this row's close command is in flight. */

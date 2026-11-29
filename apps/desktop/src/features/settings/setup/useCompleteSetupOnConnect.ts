@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { BridgeState } from '../../../shared/bridge/types';
-import { useBridgeConnection } from '../../bridge/bridgeSelectors';
+import { useBridgeConnectionSelector } from '../../bridge/bridgeSelectors';
 import { useAppSettingsActions, useSetupGuideOpen } from '../AppSettingsProvider';
 
 /**
@@ -9,7 +9,8 @@ import { useAppSettingsActions, useSetupGuideOpen } from '../AppSettingsProvider
  * counts: a guide opened on an already connected bridge stays open.
  */
 export function useCompleteSetupOnConnect(): void {
-  const { status } = useBridgeConnection();
+  // The state alone decides this, so a heartbeat that repeats it reaches no effect.
+  const state = useBridgeConnectionSelector(({ status }) => status.state);
   const setupGuideOpen = useSetupGuideOpen();
   const { completeSetup } = useAppSettingsActions();
   const stateWhileGuideOpen = useRef<BridgeState | undefined>(undefined);
@@ -20,9 +21,9 @@ export function useCompleteSetupOnConnect(): void {
       return;
     }
     const previousState = stateWhileGuideOpen.current;
-    stateWhileGuideOpen.current = status.state;
-    if (previousState !== undefined && previousState !== 'connected' && status.state === 'connected') {
+    stateWhileGuideOpen.current = state;
+    if (previousState !== undefined && previousState !== 'connected' && state === 'connected') {
       completeSetup();
     }
-  }, [completeSetup, setupGuideOpen, status.state]);
+  }, [completeSetup, setupGuideOpen, state]);
 }

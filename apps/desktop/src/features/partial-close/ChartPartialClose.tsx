@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import { useBridgeChartState, useBridgePortfolio } from '../bridge/bridgeSelectors';
-import { useExecutionPortfolio } from '../execution/ExecutionProvider';
+import { useExecutionActions } from '../execution/ExecutionProvider';
 import { PartialCloseMenu } from './PartialCloseMenu';
 import { PartialCloseVolumePopover } from './PartialCloseVolumePopover';
 import { partialCloseLimits, partialCloseTitle } from '../../shared/trading/partialCloseVolume';
@@ -11,23 +11,21 @@ import type { PartialCloseMenuRequest } from '../chart/engine/trading/partialClo
 
 type PartialCloseStage = PartialCloseMenuRequest & { view: 'menu' | 'custom-volume' };
 
-/** DOM side of the painted ▾ chip: the preset menu and the custom-volume form, over the chart. */
+type StageChange = Dispatch<SetStateAction<PartialCloseStage | undefined>>;
+
+/**
+ * DOM side of the painted ▾ chip: the preset menu and the custom-volume form, over the chart.
+ * The stage and the chip port stay here so the chip can open a panel; only the panel that is
+ * actually on screen reads the portfolio.
+ */
 export function ChartPartialClose() {
   const { partialCloseChipPortRef } = useChartResources();
-  const { symbol } = useBridgeChartState();
-  const portfolio = useBridgePortfolio();
-  const available = usePartialCloseAvailable();
-  const { requestClosePosition } = useExecutionPortfolio();
   const [stage, setStage] = useState<PartialCloseStage>();
-
-  const position = stage && portfolio?.positions.find((item) => (item.positionId || item.ticket) === stage.positionId);
-  const limits = position && position.symbol === symbol ? partialCloseLimits(position, available) : undefined;
-  const active = stage && position && limits ? stage : undefined;
-  const customVolumePositionId = active?.view === 'custom-volume' ? active.positionId : undefined;
+  // A custom-volume form keeps its place: the ▾ must not silently swap it for the menu.
+  const customVolumePositionId = stage?.view === 'custom-volume' ? stage.positionId : undefined;
 
   useEffect(() => {
     partialCloseChipPortRef.current = {
-      // A form already open keeps its place: the ▾ must not silently swap it for the menu.
       openMenu: (request) =>
         setStage((current) => (current?.view === 'custom-volume' ? current : { ...request, view: 'menu' })),
       isFullCloseBlocked: (positionId) => positionId === customVolumePositionId,
@@ -38,27 +36,41 @@ export function ChartPartialClose() {
     };
   }, [partialCloseChipPortRef, customVolumePositionId]);
 
+  return stage ? <ActiveChartPartialClose stage={stage} onStageChange={setStage} /> : null;
+}
+
+/** The open panel: the only part that subscribes to the portfolio, so an idle chart reads none of it. */
+function ActiveChartPartialClose({ stage, onStageChange }: { stage: PartialCloseStage; onStageChange: StageChange }) {
+  const { symbol } = useBridgeChartState();
+  const portfolio = useBridgePortfolio();
+  const available = usePartialCloseAvailable();
+  const { requestClosePosition } = useExecutionActions();
+
+  const position = portfolio?.positions.find((item) => (item.positionId || item.ticket) === stage.positionId);
+  const limits = position && position.symbol === symbol ? partialCloseLimits(position, available) : undefined;
+  const active = position && limits ? stage : undefined;
+
   if (!active || !position || !limits) {
     return null;
   }
   const close = (volume: string | null) => {
-    setStage(undefined);
+    onStageChange(undefined);
     void requestClosePosition('portfolio', active.positionId, undefined, volume);
   };
   return (
-    <ChartAnchoredPanel x={active.x} y={active.y} onDismiss={() => setStage(undefined)}>
+    <ChartAnchoredPanel x={active.x} y={active.y} onDismiss={() => onStageChange(undefined)}>
       {active.view === 'menu' ? (
         <PartialCloseMenu
           limits={limits}
           onClosePart={close}
-          onCustomVolume={() => setStage({ ...active, view: 'custom-volume' })}
+          onCustomVolume={() => onStageChange({ ...active, view: 'custom-volume' })}
         />
       ) : (
         <PartialCloseVolumePopover
           title={partialCloseTitle(position)}
           limits={limits}
           onConfirm={close}
-          onDismiss={() => setStage(undefined)}
+          onDismiss={() => onStageChange(undefined)}
         />
       )}
     </ChartAnchoredPanel>

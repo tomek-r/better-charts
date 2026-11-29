@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { timeframeOptions } from '../../../shared/bridge/timeframes';
 import {
   TICK_INTERVALS,
@@ -10,10 +10,13 @@ import {
 } from '../../../shared/bridge/chartIntervals';
 import { CaretIcon } from '../../../shared/ui/icons/CaretIcon';
 import { useBridgeActions } from '../../bridge/BridgeSessionProvider';
-import { useBridgeChartState, useBridgeConnection } from '../../bridge/bridgeSelectors';
+import { useBridgeChartState, useBridgeConnectionSelector } from '../../bridge/bridgeSelectors';
 import { TimeframeMenu } from './menu/TimeframeMenu';
 import { useCustomIntervals } from './useCustomIntervals';
 import { useTimeframeFavorites } from './useTimeframeFavorites';
+
+/** One shared empty list, so a bridge that advertises no timeframes allocates nothing per render. */
+const NO_TIMEFRAMES: readonly string[] = [];
 
 /** Closes on Escape (returning focus to the trigger) and on a pointer press outside `anchor`. */
 function useDismiss(open: boolean, anchor: React.RefObject<HTMLElement | null>, close: (refocus: boolean) => void) {
@@ -48,23 +51,28 @@ function favoritesRowClass(options: readonly { wire: string }[]): string {
 
 export function ChartTimeframes() {
   const { symbol, timeframe, symbolLoading } = useBridgeChartState();
-  const { status } = useBridgeConnection();
+  // Only primitives: the advertised list arrives as a key, so a heartbeat that repeats it re-renders nothing.
+  const { connected, supportedTimeframesKey } = useBridgeConnectionSelector(({ status }) => ({
+    connected: status.state === 'connected',
+    supportedTimeframesKey: (status.supportedTimeframes ?? []).join(','),
+  }));
   const { requestInterval } = useBridgeActions();
   const { favorites, toggleFavorite } = useTimeframeFavorites();
   const { customIntervals, addCustomInterval, removeCustomInterval } = useCustomIntervals();
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
   const chevronRef = useRef<HTMLButtonElement>(null);
-  const closeMenu = (refocus: boolean) => {
+  // Stable, so `useDismiss` keeps its document listeners instead of re-attaching them on every render.
+  const closeMenu = useCallback((refocus: boolean) => {
     setOpen(false);
     if (refocus) {
       chevronRef.current?.focus();
     }
-  };
+  }, []);
   useDismiss(open, anchorRef, closeMenu);
 
-  const supported = status.supportedTimeframes ?? [];
-  const disabled = !symbol || status.state !== 'connected' || symbolLoading;
+  const supported = supportedTimeframesKey === '' ? NO_TIMEFRAMES : supportedTimeframesKey.split(',');
+  const disabled = !symbol || !connected || symbolLoading;
   // The tick intervals are this app's own, so they are offered whatever the EA advertises, and first.
   const tickOptions = TICK_INTERVALS.map((interval) => ({ wire: interval.code }));
 

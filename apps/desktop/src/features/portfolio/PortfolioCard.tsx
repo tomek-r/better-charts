@@ -1,5 +1,6 @@
-import type { AccountSnapshot, PortfolioSnapshot } from '../../shared/bridge/types';
+import type { PortfolioSnapshot } from '../../shared/bridge/types';
 import { closeTargetKey, type ExecutionCommandState } from '../execution/useExecutionCommands';
+import type { PortfolioAccount } from './accountAmount';
 import { countLabel } from './countLabel';
 import { PortfolioRow } from './PortfolioRow';
 
@@ -14,7 +15,7 @@ export function PortfolioCard({
   requestClosePosition,
 }: {
   portfolio: PortfolioSnapshot;
-  account: AccountSnapshot | undefined;
+  account: PortfolioAccount;
   onOpenSymbol: (symbol: string) => Promise<void>;
   partialCloseAvailable: boolean;
   closingTarget: string | undefined;
