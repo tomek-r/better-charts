@@ -243,14 +243,18 @@ function paintPolygon(context: CanvasRenderingContext2D, polygon: ColoredPolygon
   context.restore();
 }
 
+/** Traces one polygon into the current path, walking its points without copying them out of the array. */
 function tracePolygon(context: CanvasRenderingContext2D, points: readonly FillPoint[]): void {
-  const [first, ...rest] = points;
+  const first = points[0];
   if (first === undefined) {
     return;
   }
   context.moveTo(first.x, first.y);
-  for (const point of rest) {
-    context.lineTo(point.x, point.y);
+  for (let index = 1; index < points.length; index += 1) {
+    const point = points[index];
+    if (point !== undefined) {
+      context.lineTo(point.x, point.y);
+    }
   }
   context.closePath();
 }
