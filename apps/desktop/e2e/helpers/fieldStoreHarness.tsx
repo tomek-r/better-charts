@@ -2,6 +2,7 @@ import { createElement, Fragment, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { createFieldStore, useStoreField, useFieldSetterSelector } from '../../src/shared/store/fieldStore';
+import { createBridgeSessionStores } from '../../src/features/bridge/bridgeSessionStores';
 import { useOrderTicketSizingActions } from '../../src/features/order-ticket/sizing/useOrderTicketSizingActions';
 import { createOrderTicketStores } from '../../src/features/order-ticket/draft/orderTicketStores';
 
@@ -56,9 +57,10 @@ export function mountFieldStoreHarness(): void {
   }
 
   function SizingCommandConsumer() {
+    const [bridgeStores] = useState(createBridgeSessionStores);
     const { applyUnitsMode, setRiskAmountFromInput } = useOrderTicketSizingActions(
       sizingStores,
-      undefined,
+      bridgeStores,
       () => undefined,
     );
     const [result, setResult] = useState('ready');

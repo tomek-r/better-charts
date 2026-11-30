@@ -3,36 +3,24 @@ import { useEventCallback } from '../../../shared/identity/useEventCallback';
 import type { RiskSide } from '../../../shared/bridge/types';
 import { ticketPrice } from '../../../shared/format';
 import { useNotifyError } from '../../../shared/ui/notification/ErrorNotifications';
+import type { BridgeSessionStores } from '../../bridge/bridgeSessionStores';
 import { defaultStopLossPrice } from '../exits/defaultStopLoss';
 import { defaultOrderVolume } from '../sizing/defaultVolume';
 import { quoteTextFor } from '../sideFlip/sideFlip';
 import type { OrderTicketInputs } from '../draft/orderTicketInputs';
 import type { OrderTicketDraftStore, OrderTicketStores } from '../draft/orderTicketStores';
 
-type StagingInputs = Pick<
-  OrderTicketInputs,
-  | 'chart'
-  | 'stagedOrderState'
-  | 'instrumentDigitsRef'
-  | 'stagedActiveRef'
-  | 'instrument'
-  | 'snapshot'
-  | 'latestCandle'
-  | 'quote'
->;
+export type StagingInputs = {
+  chart: OrderTicketInputs['chart'];
+  stagedOrderState: OrderTicketInputs['stagedOrderState'];
+  instrumentDigitsRef: OrderTicketInputs['instrumentDigitsRef'];
+  stagedActiveRef: OrderTicketInputs['stagedActiveRef'];
+  bridgeStores: BridgeSessionStores;
+};
 
 /** Putting the draft on the chart and taking it off again, plus the default stop loss that risk sizing needs. */
 export function useOrderTicketStaging(inputs: StagingInputs, stores: OrderTicketStores, resetOrderDraft: () => void) {
-  const {
-    chart,
-    stagedOrderState: stagedOrderStateRef,
-    instrumentDigitsRef,
-    stagedActiveRef,
-    instrument,
-    snapshot,
-    latestCandle,
-    quote,
-  } = inputs;
+  const { chart, stagedOrderState: stagedOrderStateRef, instrumentDigitsRef, stagedActiveRef, bridgeStores } = inputs;
   const setters = stores.setters.draft;
   const notifyError = useNotifyError();
   const { submitSwapPendingRef, stagedPrevPriceRef } = stores.coordination;
@@ -43,6 +31,8 @@ export function useOrderTicketStaging(inputs: StagingInputs, stores: OrderTicket
         setters.setSlOn(true);
         return draft.stopLoss;
       }
+      const { instrument } = bridgeStores.market.getState();
+      const { quote } = bridgeStores.quote.getState();
       const defaultStop = defaultStopLossPrice(
         entryPrice,
         side,
@@ -59,7 +49,7 @@ export function useOrderTicketStaging(inputs: StagingInputs, stores: OrderTicket
       setters.setStopLoss(defaultStop);
       return defaultStop;
     },
-    [setters, instrument, quote, chart, notifyError],
+    [setters, bridgeStores, chart, notifyError],
   );
   const enableRiskStopLoss = useEventCallback((side: RiskSide, entryPrice: number, overwrite: boolean = false) =>
     enableRiskStopLossForDraft(stores.draft.getState(), side, entryPrice, overwrite),
@@ -68,17 +58,20 @@ export function useOrderTicketStaging(inputs: StagingInputs, stores: OrderTicket
   // The entry a draft starts from: the side's quote, else the last candle close.
   const quoteEntryFor = useCallback(
     (side: RiskSide): number => {
+      const { quote } = bridgeStores.quote.getState();
       if (quote) {
         return Number(quoteTextFor(side, quote));
       }
+      const { snapshot, latestCandle } = bridgeStores.market.getState();
       return Number(latestCandle?.close ?? snapshot.candles[snapshot.candles.length - 1]?.close);
     },
-    [quote, latestCandle, snapshot.candles],
+    [bridgeStores],
   );
 
   const stageOrderDraft = useCallback(
     (side: RiskSide, fresh = false) => {
       submitSwapPendingRef.current = false;
+      const { instrument, snapshot, latestCandle } = bridgeStores.market.getState();
       if (snapshot.candles.length === 0 && !latestCandle) {
         return;
       }
@@ -103,11 +96,9 @@ export function useOrderTicketStaging(inputs: StagingInputs, stores: OrderTicket
       setters.setStagedOnChart(true);
     },
     [
-      snapshot.candles,
-      latestCandle,
+      bridgeStores,
       instrumentDigitsRef,
       quoteEntryFor,
-      instrument,
       stores.draft,
       enableRiskStopLossForDraft,
       setters,

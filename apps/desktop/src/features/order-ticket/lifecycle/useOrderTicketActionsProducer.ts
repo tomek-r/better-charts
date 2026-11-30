@@ -4,15 +4,19 @@ import { useOrderTicketPricingActions } from '../pricing/useOrderTicketPricingAc
 import { useOrderTicketSizingActions } from '../sizing/useOrderTicketSizingActions';
 import type { OrderTicketInputs } from '../draft/orderTicketInputs';
 import type { OrderTicketStores } from '../draft/orderTicketStores';
+import type { BridgeSessionStores } from '../../bridge/bridgeSessionStores';
 
-export type OrderTicketActionInputs = OrderTicketInputs & { stores: OrderTicketStores };
+export type OrderTicketActionInputs = {
+  stores: OrderTicketStores;
+  bridgeStores: BridgeSessionStores;
+} & Pick<OrderTicketInputs, 'chart' | 'stagedOrderState' | 'instrumentDigitsRef' | 'stagedActiveRef'>;
 
 /** Build ticket commands from the draft, pricing, sizing, and broker hooks. */
-export function useOrderTicketActionsProducer({ stores, ...inputs }: OrderTicketActionInputs) {
-  const draft = useOrderTicketDraft(inputs, stores);
-  const brokerActions = useOrderTicketBrokerActions(inputs, stores, draft.resetTicketToDefaults);
-  const pricing = useOrderTicketPricingActions(inputs, stores);
-  const sizing = useOrderTicketSizingActions(stores, inputs.instrument, draft.enableRiskStopLoss);
+export function useOrderTicketActionsProducer({ stores, bridgeStores, ...refs }: OrderTicketActionInputs) {
+  const draft = useOrderTicketDraft({ ...refs, bridgeStores }, stores);
+  const brokerActions = useOrderTicketBrokerActions(bridgeStores, stores, draft.resetTicketToDefaults);
+  const pricing = useOrderTicketPricingActions(bridgeStores, stores);
+  const sizing = useOrderTicketSizingActions(stores, bridgeStores, draft.enableRiskStopLoss);
 
   return {
     ...pricing,

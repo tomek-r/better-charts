@@ -3,37 +3,39 @@ import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import { errorText } from '../../../shared/errorText';
 import { useEventCallback } from '../../../shared/identity/useEventCallback';
-import type { OrderTicketInputs } from '../draft/orderTicketInputs';
+import type { AccountSnapshot, RiskSide } from '../../../shared/bridge/types';
+import type { BridgeSessionStores } from '../../bridge/bridgeSessionStores';
 import type { OrderTicketStores } from '../draft/orderTicketStores';
-import type { RiskSide } from '../../../shared/bridge/types';
 import { dispatchStatusFromError } from '../../execution/dispatchStatus';
 import {
   buildTicketDerivationInput,
   selectTicketDerivationBroker,
   selectTicketDerivationDraft,
+  type TicketDerivationBroker,
+  type TicketDerivationDraft,
 } from '../derivation/ticketDerivation';
+import type { TicketDerivation } from '../derivation/deriveOrderTicket';
 import { usePassedStopEntry } from '../pricing/usePassedStopEntry';
 import { ORDER_CHECK_REQUEST_FAILED, withoutStopLossTooClose } from '../orderCheck/orderCheckErrors';
 import { useErrorNotification } from '../../../shared/ui/notification/ErrorNotifications';
 
-export function useOrderTicketBrokerActions(
-  inputs: Pick<OrderTicketInputs, 'instrument' | 'account' | 'quote' | 'snapshot' | 'status'>,
-  stores: OrderTicketStores,
-  resetTicketToDefaults: () => void,
-) {
-  const { instrument, account, quote, snapshot, status } = inputs;
-  const draft = useStore(stores.draft, useShallow(selectTicketDerivationDraft));
-  const derivationBroker = useStore(stores.broker, useShallow(selectTicketDerivationBroker));
-  const { riskError, orderCheckLoading, submittingSide, submitStatus } = useStore(
-    stores.broker,
-    useShallow((state) => ({
-      riskError: state.riskError,
-      orderCheckLoading: state.orderCheckLoading,
-      submittingSide: state.submittingSide,
-      submitStatus: state.submitStatus,
-    })),
-  );
-  const orderCheckError = useStore(stores.broker, (state) => state.orderCheckError);
+/** Everything one broker command needs, snapshotted from the stores at the moment the command runs. */
+type TicketCommand = {
+  symbol: string | undefined;
+  account: AccountSnapshot | undefined;
+  draft: TicketDerivationDraft;
+  broker: TicketDerivationBroker;
+  derived: TicketDerivation;
+};
+
+/** Read a fresh ticket command: these actions hold no subscriptions, so each invocation takes its own snapshot. */
+function readTicketCommand(stores: OrderTicketStores, bridgeStores: BridgeSessionStores): TicketCommand {
+  const draft = selectTicketDerivationDraft(stores.draft.getState());
+  const broker = selectTicketDerivationBroker(stores.broker.getState());
+  const { instrument, snapshot } = bridgeStores.market.getState();
+  const { account } = bridgeStores.account.getState();
+  const { quote } = bridgeStores.quote.getState();
+  const { status } = bridgeStores.connection.getState();
   const derived = stores.deriveTicket(
     buildTicketDerivationInput(
       {
@@ -45,9 +47,33 @@ export function useOrderTicketBrokerActions(
         marketOpen: status.marketSession?.isOpen,
       },
       draft,
-      derivationBroker,
+      broker,
     ),
   );
+  return { symbol: snapshot.symbol, account, draft, broker, derived };
+}
+
+// Fields the check and the submit command both carry, in wire order.
+function orderWireFields({ symbol, draft, derived }: TicketCommand, side: RiskSide) {
+  return {
+    symbol,
+    side,
+    orderKind: draft.orderKind,
+    volume: derived.effectiveVolume,
+    entry: derived.orderCheckEntry,
+    stopLoss: draft.slOn ? derived.orderCheckStopLoss : null,
+    takeProfit: draft.tpOn ? derived.orderCheckTakeProfit : null,
+    timeInForce: draft.timeInForce,
+    limitPrice: derived.normalizedLimitPrice,
+  };
+}
+
+export function useOrderTicketBrokerActions(
+  bridgeStores: BridgeSessionStores,
+  stores: OrderTicketStores,
+  resetTicketToDefaults: () => void,
+) {
+  const setters = stores.setters;
   const {
     riskVersion: riskVersionRef,
     pendingRiskRequestRef,
@@ -55,47 +81,18 @@ export function useOrderTicketBrokerActions(
     orderCheckPending: orderCheckPendingRef,
     submitSwapPendingRef,
   } = stores.coordination;
-  const setters = stores.setters;
-  const { orderCheck } = derivationBroker;
-  const { riskSide, orderKind, timeInForce, slOn, tpOn } = draft;
-  const {
-    orderCheckEntry,
-    orderCheckStopLoss,
-    orderCheckTakeProfit,
-    normalizedLimitPrice,
-    effectiveVolume,
-    canCheckOrder,
-    canSubmitOrder,
-  } = derived;
-
-  useErrorNotification(withoutStopLossTooClose(riskError));
-  // The review notification carries the specific "price moved past your stop entry" guidance.
-  const passedStopEntry = usePassedStopEntry(stores, quote);
-  useErrorNotification(passedStopEntry ? undefined : withoutStopLossTooClose(orderCheckError));
-  useErrorNotification(submitStatus?.text);
-
-  // Fields the check and the submit command both carry, in wire order.
-  const orderWireFields = (side: RiskSide) => ({
-    symbol: snapshot.symbol,
-    side,
-    orderKind,
-    volume: effectiveVolume,
-    entry: orderCheckEntry,
-    stopLoss: slOn ? orderCheckStopLoss : null,
-    takeProfit: tpOn ? orderCheckTakeProfit : null,
-    timeInForce,
-    limitPrice: normalizedLimitPrice,
-  });
 
   const requestOrderCheck = useEventCallback(async () => {
-    if (!canCheckOrder || !snapshot.symbol || !account || orderCheckEntry === null) {
+    const command = readTicketCommand(stores, bridgeStores);
+    const { derived, account, symbol } = command;
+    if (!derived.canCheckOrder || !symbol || !account || derived.orderCheckEntry === null) {
       return;
     }
 
     // The explicit draft can be newer than the last sizing response.
     const draftVersion = riskVersionRef.current;
     const generation = ++orderCheckGenerationRef.current;
-    const pending = { generation, draftVersion, symbol: snapshot.symbol, accountLogin: account.accountLogin };
+    const pending = { generation, draftVersion, symbol, accountLogin: account.accountLogin };
     orderCheckPendingRef.current = { ...pending, brokerServer: account.brokerServer };
     setters.broker.setOrderCheck(undefined);
     setters.broker.setOrderCheckError(undefined);
@@ -110,7 +107,7 @@ export function useOrderTicketBrokerActions(
       await invoke('request_order_check', {
         accountLogin: account.accountLogin,
         brokerServer: account.brokerServer,
-        ...orderWireFields(riskSide),
+        ...orderWireFields(command, command.draft.riskSide),
         draftVersion,
       });
     } catch (error) {
@@ -127,7 +124,17 @@ export function useOrderTicketBrokerActions(
 
   // Submit only the accepted check's draft, then keep its chart widget frozen until fill sync.
   const submitOrder = useEventCallback(async (side: RiskSide) => {
-    if (!canSubmitOrder || !orderCheck?.draftId || !account || orderCheckEntry === null || submittingSide) {
+    const command = readTicketCommand(stores, bridgeStores);
+    const { derived, account, broker } = command;
+    const { orderCheck } = broker;
+    const { submittingSide } = stores.broker.getState();
+    if (
+      !derived.canSubmitOrder ||
+      !orderCheck?.draftId ||
+      !account ||
+      derived.orderCheckEntry === null ||
+      submittingSide
+    ) {
       return;
     }
     setters.broker.setSubmittingSide(side);
@@ -136,7 +143,7 @@ export function useOrderTicketBrokerActions(
         draftId: orderCheck.draftId,
         accountLogin: account.accountLogin,
         brokerServer: account.brokerServer,
-        ...orderWireFields(side),
+        ...orderWireFields(command, side),
       });
       submitSwapPendingRef.current = true;
       setters.draft.setStagedOnChart(false);
@@ -149,7 +156,9 @@ export function useOrderTicketBrokerActions(
   });
 
   const startOrderReview = useEventCallback(() => {
-    if (!canCheckOrder || orderCheckLoading) {
+    const { derived } = readTicketCommand(stores, bridgeStores);
+    const { orderCheckLoading } = stores.broker.getState();
+    if (!derived.canCheckOrder || orderCheckLoading) {
       return;
     }
     setters.broker.setSubmitStatus(undefined);
@@ -158,4 +167,24 @@ export function useOrderTicketBrokerActions(
   });
 
   return { requestOrderCheck, submitOrder, startOrderReview };
+}
+
+/**
+ * The ticket's broker notices, kept in their own leaf so the actions above subscribe to nothing.
+ * Only the three texts a user must see are selected, so any other broker write re-renders nothing.
+ */
+export function useOrderTicketBrokerNotices(stores: OrderTicketStores): void {
+  const { riskError, orderCheckError, submitText } = useStore(
+    stores.broker,
+    useShallow((state) => ({
+      riskError: state.riskError,
+      orderCheckError: state.orderCheckError,
+      submitText: state.submitStatus?.text,
+    })),
+  );
+  useErrorNotification(withoutStopLossTooClose(riskError));
+  // The review notification carries the specific "price moved past your stop entry" guidance.
+  const passedStopEntry = usePassedStopEntry(stores);
+  useErrorNotification(passedStopEntry ? undefined : withoutStopLossTooClose(orderCheckError));
+  useErrorNotification(submitText);
 }

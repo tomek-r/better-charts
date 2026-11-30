@@ -3,70 +3,45 @@ import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import { useEventCallback } from '../../../shared/identity/useEventCallback';
 import { priceDigitsFor, ticketPrice } from '../../../shared/format';
+import type { BridgeSessionStores } from '../../bridge/bridgeSessionStores';
+import { useBridgeMarketSelector, useBridgeQuoteSelector } from '../../bridge/bridgeSelectors';
 import { isPriceSwapDisabled, priceToTicks, tickSizeOf } from './priceTicks';
 import { orderEntryPrice } from './orderEntryPrice';
-import type { OrderTicketInputs } from '../draft/orderTicketInputs';
 import type { OrderTicketStores } from '../draft/orderTicketStores';
 
-export function useOrderTicketPricingActions(
-  inputs: Pick<OrderTicketInputs, 'instrument' | 'quote'>,
-  stores: OrderTicketStores,
-) {
-  const { instrument, quote } = inputs;
-  const {
-    orderKind,
-    ticketStage,
-    entry,
-    priceReference,
-    priceOffset,
-    limitPrice,
-    riskSide,
-    priceMode,
-    slUnit,
-    tpUnit,
-  } = useStore(
-    stores.draft,
-    useShallow((draft) => ({
-      orderKind: draft.orderKind,
-      ticketStage: draft.ticketStage,
-      entry: draft.entry,
-      priceReference: draft.priceReference,
-      priceOffset: draft.priceOffset,
-      limitPrice: draft.limitPrice,
-      riskSide: draft.riskSide,
-      priceMode: draft.priceMode,
-      slUnit: draft.slUnit,
-      tpUnit: draft.tpUnit,
-    })),
-  );
-  const setters = stores.setters.draft;
-  const { tickSize, tickKnown } = tickSizeOf(instrument);
-  const reference = quote ? Number(quote[priceReference]) : NaN;
-  const digits = priceDigitsFor(instrument, quote);
-  const priceSwapDisabled = isPriceSwapDisabled({ orderKind, priceMode, hasQuote: !!quote, tickKnown });
+function marketSnapshotOf(bridgeStores: BridgeSessionStores) {
+  const { instrument } = bridgeStores.market.getState();
+  return { instrument, ...tickSizeOf(instrument) };
+}
 
-  useEffect(() => {
-    if (orderKind === 'market' || priceMode !== 'offset' || ticketStage !== 'edit') {
-      return;
-    }
-    const ticks = Number(priceOffset);
-    const valid =
-      tickKnown && reference > 0 && Number.isFinite(reference) && priceOffset.trim() !== '' && Number.isInteger(ticks);
-    setters.setEntry(valid ? ticketPrice((Math.round(reference / tickSize) + ticks) * tickSize, digits) : '');
-  }, [orderKind, ticketStage, priceMode, tickKnown, reference, priceOffset, tickSize, digits, setters]);
+export function useOrderTicketPricingActions(bridgeStores: BridgeSessionStores, stores: OrderTicketStores) {
+  const setters = stores.setters.draft;
 
   const togglePriceMode = useEventCallback(() => {
-    if (priceSwapDisabled) {
+    const { orderKind, priceMode, entry, priceReference } = stores.draft.getState();
+    const { tickSize, tickKnown } = marketSnapshotOf(bridgeStores);
+    const { quote } = bridgeStores.quote.getState();
+    if (isPriceSwapDisabled({ orderKind, priceMode, hasQuote: !!quote, tickKnown })) {
       return;
     }
     if (priceMode === 'absolute') {
+      const reference = quote ? Number(quote[priceReference]) : NaN;
       setters.setPriceOffset(String(Math.round((Number(entry) - reference) / tickSize)));
     }
     setters.setPriceMode(priceMode === 'absolute' ? 'offset' : 'absolute');
   });
-  const toTicks = (price: string) => priceToTicks(price, tickKnown, orderKind, entry, limitPrice, tickSize);
+  const toTicks = useCallback(
+    (price: string) => {
+      const { orderKind, entry, limitPrice } = stores.draft.getState();
+      const { tickSize, tickKnown } = marketSnapshotOf(bridgeStores);
+      return priceToTicks(price, tickKnown, orderKind, entry, limitPrice, tickSize);
+    },
+    [bridgeStores, stores.draft],
+  );
   const ticksToPrice = useCallback(
     (text: string, kind: 'sl' | 'tp'): string | null => {
+      const { orderKind, entry, limitPrice, riskSide } = stores.draft.getState();
+      const { instrument, tickSize, tickKnown } = marketSnapshotOf(bridgeStores);
       if (!tickKnown) {
         return null;
       }
@@ -87,7 +62,7 @@ export function useOrderTicketPricingActions(
       }
       return String(Number(price.toFixed(instrument?.digits ?? 2)));
     },
-    [tickKnown, orderKind, entry, limitPrice, riskSide, tickSize, instrument?.digits],
+    [bridgeStores, stores.draft],
   );
   const applyExitTicks = useEventCallback((kind: 'sl' | 'tp', text: string) => {
     if (text.trim() === '') {
@@ -110,6 +85,8 @@ export function useOrderTicketPricingActions(
   });
   const swapExitUnit = useCallback(
     (kind: 'sl' | 'tp') => {
+      const { slUnit, tpUnit } = stores.draft.getState();
+      const { tickKnown } = marketSnapshotOf(bridgeStores);
       if (!tickKnown) {
         return;
       }
@@ -119,7 +96,7 @@ export function useOrderTicketPricingActions(
         setters.setTpUnit(tpUnit === 'ticks' ? 'price' : 'ticks');
       }
     },
-    [tickKnown, slUnit, tpUnit, setters],
+    [bridgeStores, stores.draft, setters],
   );
   const toggleExit = useCallback(
     (kind: 'sl' | 'tp', on: boolean) => {
@@ -133,4 +110,35 @@ export function useOrderTicketPricingActions(
   );
 
   return { togglePriceMode, priceToTicks: toTicks, ticksToPrice, applyExitTicks, swapExitUnit, toggleExit };
+}
+
+export function useOrderTicketOffsetPriceSync(stores: OrderTicketStores): void {
+  const { orderKind, ticketStage, priceMode, priceReference, priceOffset } = useStore(
+    stores.draft,
+    useShallow((draft) => ({
+      orderKind: draft.orderKind,
+      ticketStage: draft.ticketStage,
+      priceMode: draft.priceMode,
+      priceReference: draft.priceReference,
+      priceOffset: draft.priceOffset,
+    })),
+  );
+  const instrument = useBridgeMarketSelector((market) => market.instrument);
+  const quote = useBridgeQuoteSelector((live) =>
+    orderKind !== 'market' && priceMode === 'offset' && ticketStage === 'edit' ? live : undefined,
+  );
+  const setters = stores.setters.draft;
+  const { tickSize, tickKnown } = tickSizeOf(instrument);
+  const reference = quote ? Number(quote[priceReference]) : NaN;
+  const digits = priceDigitsFor(instrument, quote);
+
+  useEffect(() => {
+    if (orderKind === 'market' || priceMode !== 'offset' || ticketStage !== 'edit') {
+      return;
+    }
+    const ticks = Number(priceOffset);
+    const valid =
+      tickKnown && reference > 0 && Number.isFinite(reference) && priceOffset.trim() !== '' && Number.isInteger(ticks);
+    setters.setEntry(valid ? ticketPrice((Math.round(reference / tickSize) + ticks) * tickSize, digits) : '');
+  }, [orderKind, ticketStage, priceMode, tickKnown, reference, priceOffset, tickSize, digits, setters]);
 }

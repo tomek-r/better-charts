@@ -1,39 +1,44 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { useStableActions } from '../../shared/identity/useStableActions';
 import { OrderTicketStoresContext } from './draft/orderTicketContext';
-import { createOrderTicketStores } from './draft/orderTicketStores';
+import { createOrderTicketStores, type OrderTicketStores } from './draft/orderTicketStores';
 import { useOrderTicketActionsProducer } from './lifecycle/useOrderTicketActionsProducer';
+import { useOrderTicketBrokerNotices } from './submit/useOrderTicketBrokerActions';
+import { useOrderTicketOffsetPriceSync } from './pricing/useOrderTicketPricingActions';
 import { useChartResources } from '../chart/ChartWorkspaceProvider';
-import {
-  useBridgeAccountSelector,
-  useBridgeConnection,
-  useBridgeMarketSelector,
-  useBridgeQuote,
-} from '../bridge/bridgeSelectors';
+import { useBridgeSessionStores } from '../bridge/BridgeSessionProvider';
 
 export function OrderTicketProvider({ children }: { children: ReactNode }) {
   const [stores] = useState(createOrderTicketStores);
   const { chart, stagedOrderState, instrumentDigitsRef, stagedActiveRef } = useChartResources();
-  const { instrument, snapshot, latestCandle } = useBridgeMarketSelector((market) => market);
-  const quote = useBridgeQuote();
-  const account = useBridgeAccountSelector((value) => value);
-  const { status } = useBridgeConnection();
+  const bridgeStores = useBridgeSessionStores();
   const ticketActions = useOrderTicketActionsProducer({
     chart,
     stagedOrderState,
     instrumentDigitsRef,
     stagedActiveRef,
-    instrument,
-    account,
-    quote,
-    snapshot,
-    latestCandle,
-    status,
+    bridgeStores,
     stores,
   });
 
   const actions = useStableActions(ticketActions);
   const injection = useMemo(() => ({ stores, actions }), [stores, actions]);
 
-  return <OrderTicketStoresContext value={injection}>{children}</OrderTicketStoresContext>;
+  return (
+    <OrderTicketStoresContext value={injection}>
+      <OrderTicketBrokerNotices stores={stores} />
+      <OrderTicketOffsetPriceSync stores={stores} />
+      {children}
+    </OrderTicketStoresContext>
+  );
+}
+
+function OrderTicketBrokerNotices({ stores }: { stores: OrderTicketStores }) {
+  useOrderTicketBrokerNotices(stores);
+  return null;
+}
+
+function OrderTicketOffsetPriceSync({ stores }: { stores: OrderTicketStores }) {
+  useOrderTicketOffsetPriceSync(stores);
+  return null;
 }
