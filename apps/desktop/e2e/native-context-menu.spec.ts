@@ -33,14 +33,14 @@ const CASES: ContextMenuCase[] = [
 ];
 
 async function installNativeContextMenuSuppression(page: Page): Promise<void> {
-  await page.evaluate(async () => {
-    // The suite runs against the Vite dev server, which serves source modules, so production's suppression can be
-    // loaded here. The path stays a plain string const so TypeScript does not try to resolve it.
-    const modulePath = '/src/features/app-workspace/nativeContextMenu.ts';
-    const { suppressNativeContextMenu } = (await import(modulePath)) as {
-      suppressNativeContextMenu: (root: Document) => void;
+  await page.evaluate(() => {
+    const devWindow = window as unknown as {
+      __suppressNativeContextMenu?: (root: Document) => void;
     };
-    suppressNativeContextMenu(document);
+    if (!devWindow.__suppressNativeContextMenu) {
+      throw new Error('__suppressNativeContextMenu dev hook was not installed');
+    }
+    devWindow.__suppressNativeContextMenu(document);
   });
 }
 

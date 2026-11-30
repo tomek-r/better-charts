@@ -1,8 +1,7 @@
 import { expect, test } from '@playwright/test';
-import { gotoWithStub } from './helpers/tauriStub';
+import { deriveQuotePresentation } from '../src/shared/format';
 
-test('quote presentation preserves precision, malformed-value, and point-size fallbacks', async ({ page }) => {
-  await gotoWithStub(page);
+test('quote presentation preserves precision, malformed-value, and point-size fallbacks', () => {
   const inputs = [
     { quote: undefined, pointSize: undefined },
     {
@@ -31,11 +30,7 @@ test('quote presentation preserves precision, malformed-value, and point-size fa
     },
   ];
 
-  const actual = await page.evaluate(async (cases) => {
-    const formatPath = '/src/shared/format.ts';
-    const { deriveQuotePresentation } = await import(/* @vite-ignore */ formatPath);
-    return cases.map(({ quote, pointSize }) => deriveQuotePresentation(quote, pointSize));
-  }, inputs);
+  const actual = inputs.map(({ quote, pointSize }) => deriveQuotePresentation(quote, pointSize));
 
   expect(actual).toEqual([
     { precision: 2, bidText: '—', askText: '—', spreadText: '—', spreadPoints: null },

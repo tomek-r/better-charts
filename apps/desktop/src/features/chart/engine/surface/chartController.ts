@@ -258,11 +258,18 @@ export class ChartController {
     return this.history.replace(candles, options);
   }
 
+  private candleUpdateCalls = 0;
+
   updateCandle(candle: Candle): void {
+    this.candleUpdateCalls += 1;
     if (this.chartTypeBars.update(candle)) {
       return;
     }
     this.liveBar.apply(candle);
+  }
+
+  candleUpdateCount(): number {
+    return this.candleUpdateCalls;
   }
 
   resetView(): void {

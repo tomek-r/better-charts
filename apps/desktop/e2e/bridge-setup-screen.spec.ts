@@ -109,7 +109,7 @@ function reconnectLoader(page: Page): Locator {
 
 /** The notice reporting `message`, once the clock passed the delay it holds its problem for. */
 async function expectBridgeNotice(page: Page, message: string): Promise<Locator> {
-  await page.clock.runFor(NOT_CONNECTED_NOTICE_REVEAL_MS);
+  await page.clock.fastForward(NOT_CONNECTED_NOTICE_REVEAL_MS);
   const notice = bridgeNotice(page, message);
   await expect(notice).toBeVisible();
   await expect(notice.locator('span')).toHaveText(message);
@@ -231,7 +231,7 @@ test('a completed setup that waits too long hands over to a notice that opens th
   await gotoWithStub(page, { responses: WAITING_FOR_BRIDGE });
   await expect(waitingScreen(page)).toBeVisible();
 
-  await page.clock.runFor(WAITING_SCREEN_LIMIT_MS);
+  await page.clock.fastForward(WAITING_SCREEN_LIMIT_MS);
   await expect(waitingScreen(page)).toHaveCount(0);
   const notice = bridgeNotice(page, 'MetaTrader 5 is not sending data');
   await expect(notice).toBeVisible();
@@ -372,14 +372,14 @@ test('a completed setup keeps the guide notices away while the guide and its fin
   await markSetupCompleted(page);
   await openConnectStepWithUpdatedInstall(page);
 
-  await page.clock.runFor(NOT_CONNECTED_NOTICE_REVEAL_MS);
+  await page.clock.fastForward(NOT_CONNECTED_NOTICE_REVEAL_MS);
   await expect(page.getByRole('alert')).toHaveCount(0);
   await expect(reconnectLoader(page)).toHaveCount(0);
 
   await pushBridgeStatus(page, CONNECTED_STATUS);
   await expect(setupCompleteDialog(page)).toBeVisible();
 
-  await page.clock.runFor(NOT_CONNECTED_NOTICE_REVEAL_MS);
+  await page.clock.fastForward(NOT_CONNECTED_NOTICE_REVEAL_MS);
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
@@ -387,7 +387,7 @@ test('the not-connected notice waits out the EA longest retry gap before it show
   await openCompletedSetupWithCandles(page);
   await pushBridgeStatus(page, { state: 'connecting' });
 
-  await page.clock.runFor(EA_LONGEST_RETRY_GAP_WITH_SLACK_MS);
+  await page.clock.fastForward(EA_LONGEST_RETRY_GAP_WITH_SLACK_MS);
   await expect(page.getByRole('alert')).toHaveCount(0);
 
   await expectBridgeNotice(page, EA_NOT_CONNECTED_MESSAGE);
@@ -424,7 +424,7 @@ test('the terminal is not checked before the notice shows', async ({ page }) => 
   await openCompletedSetupWithCandles(page);
   await pushBridgeStatus(page, { state: 'connecting' });
 
-  await page.clock.runFor(EA_LONGEST_RETRY_GAP_WITH_SLACK_MS);
+  await page.clock.fastForward(EA_LONGEST_RETRY_GAP_WITH_SLACK_MS);
   expect(await wasInvoked(page, 'get_mt5_backend_status')).toBeUndefined();
 
   await expectBridgeNotice(page, EA_NOT_CONNECTED_MESSAGE);
@@ -439,7 +439,7 @@ test('the shown notice follows the terminal as it starts, in place', async ({ pa
   await expectBridgeNotice(page, TERMINAL_NOT_RUNNING_MESSAGE);
 
   await setStubResponse(page, 'get_mt5_backend_status', backendStatusWith('running'));
-  await page.clock.runFor(TERMINAL_RECHECK_MS);
+  await page.clock.fastForward(TERMINAL_RECHECK_MS);
 
   await expect(bridgeNotice(page, EA_NOT_CONNECTED_MESSAGE)).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(1);
@@ -449,16 +449,16 @@ test('a drawn chart hides a blip, then shows the reconnect loader, then hands ov
   await openCompletedSetupWithCandles(page);
   await pushBridgeStatus(page, { state: 'connecting' });
 
-  await page.clock.runFor(BLIP_BEFORE_RECONNECT_LOADER_MS);
+  await page.clock.fastForward(BLIP_BEFORE_RECONNECT_LOADER_MS);
   await expect(reconnectLoader(page)).toHaveCount(0);
   await expect(page.getByRole('alert')).toHaveCount(0);
 
-  await page.clock.runFor(RECONNECT_LOADER_REVEAL_MS - BLIP_BEFORE_RECONNECT_LOADER_MS);
+  await page.clock.fastForward(RECONNECT_LOADER_REVEAL_MS - BLIP_BEFORE_RECONNECT_LOADER_MS);
   await expect(reconnectLoader(page)).toBeVisible();
   await expect(page.locator('.chart-overlay')).toHaveCount(1);
   await expect(page.getByRole('alert')).toHaveCount(0);
 
-  await page.clock.runFor(LOADER_TO_NOTICE_MS);
+  await page.clock.fastForward(LOADER_TO_NOTICE_MS);
   await expect(bridgeNotice(page, EA_NOT_CONNECTED_MESSAGE)).toBeVisible();
   await expect(reconnectLoader(page)).toHaveCount(0);
 });
@@ -466,7 +466,7 @@ test('a drawn chart hides a blip, then shows the reconnect loader, then hands ov
 test('connecting again removes the reconnect loader at once', async ({ page }) => {
   await openCompletedSetupWithCandles(page);
   await pushBridgeStatus(page, { state: 'connecting' });
-  await page.clock.runFor(RECONNECT_LOADER_REVEAL_MS);
+  await page.clock.fastForward(RECONNECT_LOADER_REVEAL_MS);
   await expect(reconnectLoader(page)).toBeVisible();
 
   await pushBridgeStatus(page, CONNECTED_STATUS);

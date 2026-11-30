@@ -6,7 +6,11 @@ import 'virtual:palette.css';
 import './styles.css';
 
 // Dev keeps the native menu for Inspect Element; production suppresses it because it freezes the chart on macOS.
-if (!import.meta.env.DEV) {
+if (import.meta.env.DEV) {
+  (
+    window as unknown as { __suppressNativeContextMenu?: typeof suppressNativeContextMenu }
+  ).__suppressNativeContextMenu = suppressNativeContextMenu;
+} else {
   suppressNativeContextMenu(document);
 }
 

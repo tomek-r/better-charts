@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { gotoWithStub, pushEvent } from './helpers/tauriStub';
+import { gotoHarness, type HarnessWindow } from './helpers/harnessPage';
+import { pushEvent } from './helpers/tauriStub';
 
 /**
  * The market runtime forwards the profile events it accepted into the market data port
@@ -11,10 +12,11 @@ const profileWindow = { symbol: 'EURUSD', fromMs: 1, endMs: 2 };
 const result = { ...profileWindow, complete: true, bins: [] };
 
 test('profile events are forwarded while the run is live and dropped once it is disposed', async ({ page }) => {
-  await gotoWithStub(page);
+  await gotoHarness(page, {});
   await page.evaluate(async () => {
-    const path = '/e2e/helpers/marketDataForwardingHarness.ts';
-    const { startMarketDataForwarding } = await import(/* @vite-ignore */ path);
+    const { startMarketDataForwarding } = await (
+      window as unknown as HarnessWindow
+    ).__E2E_HARNESS__.marketDataForwarding();
     (globalThis as Record<string, unknown>).forwarding = await startMarketDataForwarding();
   });
   const received = () =>

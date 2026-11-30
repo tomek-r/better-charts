@@ -1,15 +1,10 @@
 import { expect, test } from '@playwright/test';
-import { gotoWithStub } from './helpers/tauriStub';
+import { gotoHarness, type HarnessWindow } from './helpers/harnessPage';
 
 test('field stores isolate updates and skip notifications for unchanged fields', async ({ page }) => {
-  await gotoWithStub(page);
+  await gotoHarness(page);
   await page.evaluate(async () => {
-    const appRoot = document.getElementById('root');
-    if (appRoot) {
-      appRoot.style.display = 'none';
-    }
-    const harnessPath = '/e2e/helpers/fieldStoreHarness.tsx';
-    const harness = await import(/* @vite-ignore */ harnessPath);
+    const harness = await (window as unknown as HarnessWindow).__E2E_HARNESS__.fieldStore();
     harness.mountFieldStoreHarness();
   });
 
@@ -64,8 +59,7 @@ test('field stores isolate updates and skip notifications for unchanged fields',
     ),
   ).toBe(1);
   await page.evaluate(async () => {
-    const harnessPath = '/e2e/helpers/fieldStoreHarness.tsx';
-    const harness = await import(/* @vite-ignore */ harnessPath);
+    const harness = await (window as unknown as HarnessWindow).__E2E_HARNESS__.fieldStore();
     harness.unmountFieldStoreHarness();
   });
 });

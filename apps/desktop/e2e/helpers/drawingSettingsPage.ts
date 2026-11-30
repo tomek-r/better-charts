@@ -1,24 +1,23 @@
 import type { Page } from '@playwright/test';
 import type { SettingValues } from '../../src/features/chart/engine/settings/settingInputs';
 import type { SettingsSchema } from '../../src/features/chart/engine/settings/settingsSchema';
-import { gotoWithStub } from './tauriStub';
+import { gotoHarness, type HarnessWindow } from './harnessPage';
 
 /** Page-side steps shared by the drawing settings specs; the form itself is mounted by the harness module. */
 
 /**
- * Loads the app page, then mounts the harness form, which replaces the page with the bare form. Without a
- * declaration the form holds one input of every kind; `overrides` replaces the starting draft.
+ * Loads the lightweight harness page and mounts the bare settings form. Without a declaration the form
+ * holds one input of every kind; `overrides` replaces the starting draft.
  */
 export async function mountSettingsForm(
   page: Page,
   settings?: SettingsSchema,
   overrides: SettingValues = {},
 ): Promise<void> {
-  await gotoWithStub(page);
+  await gotoHarness(page);
   await page.evaluate(
     async ({ declared, initialValues }) => {
-      const harnessPath = '/e2e/helpers/drawingSettingsHarness.tsx';
-      const harness = await import(/* @vite-ignore */ harnessPath);
+      const harness = await (window as unknown as HarnessWindow).__E2E_HARNESS__.drawingSettings();
       harness.mountSettingsFormHarness(declared, initialValues);
     },
     { declared: settings, initialValues: overrides },

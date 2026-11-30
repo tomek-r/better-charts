@@ -1,23 +1,18 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { deriveOrderRiskBasis } from '../src/features/order-ticket/sizing/riskBasis';
+import { gotoHarness, type HarnessWindow } from './helpers/harnessPage';
 import { chooseOption } from './helpers/select';
-import { gotoWithStub, STUB_NOW } from './helpers/tauriStub';
+import { STUB_NOW } from './helpers/tauriStub';
 
 interface ProbeCounts {
   [name: string]: number;
 }
 
 async function mountHarness(page: Page) {
-  await gotoWithStub(page);
+  await gotoHarness(page, {});
   await page.evaluate(async (stubNow) => {
     (window as unknown as { __stubNow: number }).__stubNow = stubNow;
-    // Keep production UI out of this independent provider harness's hit targets.
-    const appRoot = document.getElementById('root');
-    if (appRoot) {
-      appRoot.style.display = 'none';
-    }
-    const harnessPath = '/e2e/helpers/providerIsolationHarness.tsx';
-    const harness = await import(/* @vite-ignore */ harnessPath);
+    const harness = await (window as unknown as HarnessWindow).__E2E_HARNESS__.providerIsolation();
     const container = document.createElement('div');
     container.id = 'provider-isolation-harness';
     document.body.append(container);

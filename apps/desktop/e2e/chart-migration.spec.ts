@@ -32,7 +32,6 @@ import { palette } from '../src/shared/theme/palette';
 
 const INTERVAL = STUB_M5_INTERVAL_MS;
 /** Comfortably above the number of modules the dev server serves for the app. */
-const RESOURCE_TIMING_BUFFER_SIZE = 5000;
 /** The loader paints one red and one teal bar per row in every frame. */
 const BARS_PER_LOADER = LOADER_ROW_COUNT * 2;
 
@@ -528,10 +527,12 @@ test('a profile request pending for 6 seconds shows an animated profile loader t
     );
   await page.clock.install();
   await requestProfile(page);
-  await page.clock.runFor(SLOW_PROFILE_SPINNER_DELAY_MS - 1000);
+  await page.clock.fastForward(SLOW_PROFILE_SPINNER_DELAY_MS - 1000);
+  await page.clock.runFor(32);
   expect((await probe()).bars).toBe(0);
   expect((await probe()).washes).toBe(0);
-  await page.clock.runFor(2000);
+  await page.clock.fastForward(2000);
+  await page.clock.runFor(32);
   const shown = await probe();
   expect(shown.bars).toBeGreaterThan(0);
   // The veil appears with the loader and is painted before it in every frame.
@@ -575,7 +576,8 @@ test('the loading wash of a range ending in the empty area reaches the right han
   );
   await page.clock.install();
   await commitFutureRange(page);
-  await page.clock.runFor(9000);
+  await page.clock.fastForward(9000);
+  await page.clock.runFor(32);
   const { washes, handles, newestBarX } = await page.evaluate((newestBarMs) => {
     const washes = (window as unknown as { lastWashes: Array<{ x: number; width: number }> }).lastWashes;
     return {
@@ -699,9 +701,11 @@ test('fixed range volume profile: end placed in the empty area stays on that fut
 test('fixed range volume profile: a new bar before the end line keeps the line and refreshes with the profile kept', async ({
   page,
 }) => {
+  await page.clock.install();
   await commitFutureRangeWithProfile(page);
   const quoteMs = STUB_NOW + 120_000;
   await pushLiveTick(page, quoteMs, STUB_NOW);
+  await page.clock.fastForward(2100);
   await expect.poll(async () => (await requests(page)).length, { timeout: 5000 }).toBe(2);
   expect((await requests(page))[1].args).toMatchObject({
     fromMs: STUB_NOW - 8 * INTERVAL,
@@ -717,24 +721,28 @@ test('fixed range volume profile: a new bar before the end line keeps the line a
 });
 
 test('fixed range volume profile: bars passing the end line trigger exactly one final refresh', async ({ page }) => {
+  await page.clock.install();
   await commitFutureRange(page);
   await respond(page, 0);
   await pushLiveTick(page, STUB_NOW + 20_000, STUB_NOW);
+  await page.clock.fastForward(2100);
   await expect.poll(async () => (await requests(page)).length, { timeout: 5000 }).toBe(2);
   await respond(page, 1);
   // Bars open up to the line's own slot: its bar is still forming, so the range stays open.
   await pushLiveTick(page, STUB_NOW + INTERVAL + 5_000, STUB_NOW + INTERVAL);
   await pushLiveTick(page, FUTURE_LINE_MS + 5_000, FUTURE_LINE_MS);
+  await page.clock.fastForward(2100);
   await expect.poll(async () => (await requests(page)).length, { timeout: 5000 }).toBe(3);
   await respond(page, 2);
   // A bar opens at the range end: the line's bar closed, one more refresh covers its last ticks.
   await pushLiveTick(page, FUTURE_END_MS + 10_000, FUTURE_END_MS);
+  await page.clock.fastForward(2100);
   await expect.poll(async () => (await requests(page)).length, { timeout: 5000 }).toBe(4);
   expect((await requests(page))[3].args).toMatchObject({ fromMs: STUB_NOW - 8 * INTERVAL, endMs: FUTURE_END_MS });
   await respond(page, 3);
   await pushLiveTick(page, FUTURE_END_MS + 20_000, FUTURE_END_MS);
   await pushLiveTick(page, FUTURE_END_MS + 30_000, FUTURE_END_MS);
-  await page.waitForTimeout(2500);
+  await page.clock.fastForward(2500);
   expect(await requests(page)).toHaveLength(4);
   await expectEndLineAt(page, FUTURE_LINE_MS);
 });
@@ -742,6 +750,7 @@ test('fixed range volume profile: bars passing the end line trigger exactly one 
 test('fixed range volume profile: end exactly on the newest bar refreshes while it forms, once after it closes, and stays on it', async ({
   page,
 }) => {
+  await page.clock.install();
   await gotoWithStub(page);
   await ready(page);
   await select(page, 2, NEWEST_SLOT);
@@ -749,44 +758,49 @@ test('fixed range volume profile: end exactly on the newest bar refreshes while 
   expect((await boundaries(page))!.range.endMs).toBe(STUB_NOW);
   await respond(page, 0);
   await pushLiveTick(page, STUB_NOW + 20_000, NEWEST_BAR_MS);
+  await page.clock.fastForward(2100);
   await expect.poll(async () => (await requests(page)).length, { timeout: 5000 }).toBe(2);
   expect((await requests(page))[1].args).toMatchObject({ fromMs: STUB_NOW - 8 * INTERVAL, endMs: STUB_NOW });
   await respond(page, 1);
   await pushLiveTick(page, STUB_NOW + 40_000, STUB_NOW);
+  await page.clock.fastForward(2100);
   await expect.poll(async () => (await requests(page)).length, { timeout: 5000 }).toBe(3);
   await respond(page, 2);
   await pushLiveTick(page, STUB_NOW + 60_000, STUB_NOW);
   await pushLiveTick(page, STUB_NOW + 80_000, STUB_NOW);
-  await page.waitForTimeout(2500);
+  await page.clock.fastForward(2500);
   expect(await requests(page)).toHaveLength(3);
   await expectEndLineAt(page, NEWEST_BAR_MS);
 });
 
 test('fixed range volume profile: range ended on an older bar does not refresh on live updates', async ({ page }) => {
+  await page.clock.install();
   await commitProfile(page);
   expect((await boundaries(page))!.range.endMs).toBe(STUB_NOW - 5 * INTERVAL + INTERVAL * 2);
   await pushLiveTick(page, STUB_NOW + 60_000, STUB_NOW);
   await pushLiveTick(page, STUB_NOW + 120_000, STUB_NOW + INTERVAL);
-  await page.waitForTimeout(2500);
+  await page.clock.fastForward(2500);
   expect(await requests(page)).toHaveLength(1);
 });
 
 test('fixed range volume profile: dragging an open end back onto an older bar stops the refreshes', async ({
   page,
 }) => {
+  await page.clock.install();
   await commitFutureRangeWithProfile(page);
   await dragEndTo(page, 7);
   await expect.poll(async () => (await requests(page)).length).toBe(2);
   expect((await boundaries(page))!.range.endMs).toBe(STUB_NOW - 2 * INTERVAL);
   await respond(page, 1);
   await pushLiveTick(page, STUB_NOW + 60_000, STUB_NOW);
-  await page.waitForTimeout(2500);
+  await page.clock.fastForward(2500);
   expect(await requests(page)).toHaveLength(2);
 });
 
 test('fixed range volume profile: dragging a fixed end into the empty area opens the range and it refreshes', async ({
   page,
 }) => {
+  await page.clock.install();
   await gotoWithStub(page);
   await ready(page);
   await select(page, 2, 6);
@@ -799,18 +813,21 @@ test('fixed range volume profile: dragging a fixed end into the empty area opens
   await expectEndLineAt(page, FUTURE_LINE_MS);
   await respond(page, 1);
   await pushLiveTick(page, STUB_NOW + 20_000, STUB_NOW);
+  await page.clock.fastForward(2100);
   await expect.poll(async () => (await requests(page)).length, { timeout: 5000 }).toBe(3);
   await expectEndLineAt(page, FUTURE_LINE_MS);
 });
 
 test('fixed range volume profile: refresh waits for a pending request, then follows up', async ({ page }) => {
+  await page.clock.install();
   await commitFutureRange(page);
   for (let step = 1; step <= 3; step += 1) {
     await pushLiveTick(page, STUB_NOW + step * 20_000, STUB_NOW);
   }
-  await page.waitForTimeout(3000);
+  await page.clock.fastForward(3000);
   expect(await requests(page)).toHaveLength(1);
   await respond(page);
+  await page.clock.fastForward(2100);
   await expect.poll(async () => (await requests(page)).length, { timeout: 5000 }).toBe(2);
 });
 
@@ -848,62 +865,39 @@ for (const boundary of ['fromX', 'toX'] as const) {
 }
 
 test('live candle bursts paint once per distinct bar and keep the final OHLC and volume', async ({ page }) => {
-  // The default 250-entry resource timing buffer drops modules Vite serves one by one, hiding chartController.ts.
-  await page.addInitScript((size) => performance.setResourceTimingBufferSize(size), RESOURCE_TIMING_BUFFER_SIZE);
   await gotoWithStub(page);
   await ready(page);
   const result = await page.evaluate(async (now) => {
-    // Vite HMR query strings identify separate modules. Instrument the exact
-    // class loaded by the app instead of importing another class prototype.
-    const modulePath = performance
-      .getEntriesByType('resource')
-      .filter((entry) => new URL(entry.name).pathname === '/src/features/chart/engine/surface/chartController.ts')
-      .pop()?.name;
-    if (!modulePath) {
-      throw new Error('ChartController module was not loaded by the app');
-    }
-    const { ChartController } = (await import(
-      modulePath
-    )) as typeof import('../src/features/chart/engine/surface/chartController');
-    const original = ChartController.prototype.updateCandle;
-    let updates = 0;
-    ChartController.prototype.updateCandle = function (candle) {
-      updates += 1;
-      return original.call(this, candle);
-    };
+    const chart = window.__chartTest!;
+    const beforeUpdates = chart.candleUpdateCount();
     const stub = (window as unknown as { __E2E_TAURI_STUB__: { emit(name: string, payload: unknown): void } })
       .__E2E_TAURI_STUB__;
-    try {
-      for (let bar = 0; bar < 2; bar += 1) {
-        for (let tick = 0; tick < 100; tick += 1) {
-          stub.emit('bar-update', {
-            symbol: 'EURUSD',
-            timeframe: 'M5',
-            candle: {
-              timeMs: now + bar * 300_000,
-              open: '1.0850',
-              high: '1.0870',
-              low: '1.0840',
-              close: tick === 99 ? '1.0860' : '1.0855',
-              tickVolume: tick + 1,
-              spread: 2,
-              realVolume: 0,
-            },
-          });
-        }
+    for (let bar = 0; bar < 2; bar += 1) {
+      for (let tick = 0; tick < 100; tick += 1) {
+        stub.emit('bar-update', {
+          symbol: 'EURUSD',
+          timeframe: 'M5',
+          candle: {
+            timeMs: now + bar * 300_000,
+            open: '1.0850',
+            high: '1.0870',
+            low: '1.0840',
+            close: tick === 99 ? '1.0860' : '1.0855',
+            tickVolume: tick + 1,
+            spread: 2,
+            realVolume: 0,
+          },
+        });
       }
-      // An older bar arriving before the flush must still be rejected.
-      stub.emit('bar-update', {
-        symbol: 'EURUSD',
-        timeframe: 'M5',
-        candle: { timeMs: now, open: '1.0850', high: '1.0870', low: '1.0840', close: '1.0840', tickVolume: 999 },
-      });
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      const chart = window.__chartTest!;
-      return { updates, bars: chart.data() };
-    } finally {
-      ChartController.prototype.updateCandle = original;
     }
+    // An older bar arriving before the flush must still be rejected.
+    stub.emit('bar-update', {
+      symbol: 'EURUSD',
+      timeframe: 'M5',
+      candle: { timeMs: now, open: '1.0850', high: '1.0870', low: '1.0840', close: '1.0840', tickVolume: 999 },
+    });
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    return { updates: chart.candleUpdateCount() - beforeUpdates, bars: chart.data() };
   }, STUB_NOW);
   expect(result.updates).toBe(2);
   expect(result.bars).toHaveLength(12);

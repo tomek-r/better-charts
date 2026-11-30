@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { dragBy } from './helpers/dragPanel';
-import { gotoWithStub } from './helpers/tauriStub';
+import { gotoHarness, type HarnessWindow } from './helpers/harnessPage';
 
 /** Panel widths the size tokens in modal-dialog.css stand for. */
 const COMPACT_WIDTH = 440;
@@ -23,12 +23,11 @@ const NARROW_VIEWPORT_WIDTH = 320;
 /** The least of a panel's width a drag leaves inside the viewport (see useDraggablePanel). */
 const MIN_PANEL_VISIBLE_PX = 48;
 
-/** Loads the app page, mounts a harness from the helper module and returns its opener. */
+/** Loads the harness page, mounts a modal harness and returns its opener. */
 async function mountHarness(page: Page, mount: 'mountModalDialogHarness' | 'mountScrollableModalHarness') {
-  await gotoWithStub(page);
+  await gotoHarness(page);
   await page.evaluate(async (name) => {
-    const harnessPath = '/e2e/helpers/modalDialogHarness.tsx';
-    const harness = await import(/* @vite-ignore */ harnessPath);
+    const harness = await (window as unknown as HarnessWindow).__E2E_HARNESS__.modalDialog();
     harness[name]();
   }, mount);
   return page.getByTestId('open-modal');

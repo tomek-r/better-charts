@@ -1,6 +1,7 @@
-import { createElement, Fragment, useState, type ComponentProps, type ReactElement } from 'react';
+import { createElement, Fragment, useCallback, useState, type ComponentProps, type ReactElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
+import { useSymbolSearchHotkeys } from '../../src/features/symbol-search/useSymbolSearchHotkeys';
 import { ModalDialog, ModalDialogButton, ModalDialogCloseButton } from '../../src/shared/ui/dialog/ModalDialog';
 import { useModalExit, type ModalExit } from '../../src/shared/ui/dialog/useModalExit';
 
@@ -32,10 +33,14 @@ function ExitAnimatedModal({ onClosed, modal }: { onClosed: () => void; modal: H
 function mountOpenerWithModal(modal: HarnessModal): void {
   function Harness() {
     const [open, setOpen] = useState(false);
+    const [searchOpen, setSearchOpen] = useState(false);
+    const closeSearch = useCallback(() => setSearchOpen(false), []);
+    useSymbolSearchHotkeys(closeSearch, setSearchOpen);
     return createElement(
       Fragment,
       null,
       createElement('button', { 'data-testid': 'open-modal', onClick: () => setOpen(true) }, 'Open'),
+      searchOpen ? createElement('div', { role: 'dialog', 'aria-label': 'Search symbols' }) : null,
       open ? createElement(ExitAnimatedModal, { onClosed: () => setOpen(false), modal }) : null,
     );
   }

@@ -1,11 +1,12 @@
 import { expect, test } from '@playwright/test';
-import { gotoWithStub, pushEvent, STUB_NOW } from './helpers/tauriStub';
+import { gotoHarness, type HarnessWindow } from './helpers/harnessPage';
+import { pushEvent, STUB_NOW } from './helpers/tauriStub';
 
 for (const empty of [false, true]) {
   test(`live raw tail preserves history and staged fallback (${empty ? 'empty' : 'loaded'} history)`, async ({
     page,
   }) => {
-    await gotoWithStub(page, {
+    await gotoHarness(page, {
       responses: {
         get_quote_snapshot: null,
         request_history: null,
@@ -13,9 +14,7 @@ for (const empty of [false, true]) {
       },
     });
     await page.evaluate(async () => {
-      document.getElementById('root')!.style.display = 'none';
-      const path = '/e2e/helpers/liveCandleHarness.tsx';
-      const { mountLiveCandleHarness } = await import(/* @vite-ignore */ path);
+      const { mountLiveCandleHarness } = await (window as unknown as HarnessWindow).__E2E_HARNESS__.liveCandle();
       const container = document.createElement('div');
       container.style.height = '600px';
       document.body.append(container);
