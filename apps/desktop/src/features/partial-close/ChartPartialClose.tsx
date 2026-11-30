@@ -50,6 +50,14 @@ function ActiveChartPartialClose({ stage, onStageChange }: { stage: PartialClose
   const limits = position && position.symbol === symbol ? partialCloseLimits(position, available) : undefined;
   const active = position && limits ? stage : undefined;
 
+  // A stage whose window is gone — the position closed, the symbol changed, or the volume became
+  // unavailable — must be dropped: a stage left behind would keep the ▾ chip's full close blocked.
+  useEffect(() => {
+    if (!active) {
+      onStageChange(undefined);
+    }
+  }, [active, onStageChange]);
+
   if (!active || !position || !limits) {
     return null;
   }

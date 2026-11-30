@@ -126,9 +126,11 @@ export function createBridgeMarketRuntime(
   /** The newest quote waiting for the next paint; React consumers see one update per frame. */
   let pendingQuote: QuoteSnapshot | undefined;
   let quoteFrame: number | undefined;
-  /** The quote React consumers already hold: a repeat of it never costs another render. */
-  let lastQuote: QuoteSnapshot | undefined;
-  /** Whether `b` is the same tick as `a`, so publishing it would change nothing. */
+  /**
+   * Whether `b` is the same tick as `a`, so publishing it would change nothing. The quote React consumers
+   * already hold is read from the store itself, which every writer of it updates, so no mirror of it here
+   * can drift from what they were last given.
+   */
   const sameQuote = (a: QuoteSnapshot | undefined, b: QuoteSnapshot): boolean =>
     a !== undefined &&
     a.symbol === b.symbol &&
@@ -193,7 +195,6 @@ export function createBridgeMarketRuntime(
     }
     quoteFrame = undefined;
     pendingQuote = undefined;
-    lastQuote = undefined;
   };
   /** Hands the newest queued quote to React, unless the window it belonged to is gone. */
   const flushQuote = () => {
@@ -206,11 +207,10 @@ export function createBridgeMarketRuntime(
       run.disposed ||
       !currentSymbolRef.current ||
       next.symbol !== currentSymbolRef.current ||
-      sameQuote(lastQuote, next)
+      sameQuote(stores.quote.getState().quote, next)
     ) {
       return;
     }
-    lastQuote = next;
     setQuote(next);
   };
   const flushCandles = () => {
@@ -541,8 +541,7 @@ export function createBridgeMarketRuntime(
         tickBars.addTick(nextQuote);
         if (quoteFrame === undefined) {
           // The first quote of a frame lands now, so a fresh window paints its price tags at once.
-          if (!sameQuote(lastQuote, nextQuote)) {
-            lastQuote = nextQuote;
+          if (!sameQuote(stores.quote.getState().quote, nextQuote)) {
             setQuote(nextQuote);
           }
           // Anything else arriving before this frame paints coalesces into one trailing update.

@@ -41,7 +41,9 @@ function scanRangeOf(
   if (center === null) {
     return { from, to };
   }
-  const barSpacing = Math.max(1, chart.timeScale().options().barSpacing);
+  // A zoomed-out chart packs many bars into a pixel, so a floor of one bar would under-estimate the
+  // columns a pointer's tolerance covers and drop the bars nearest its edges from the scan.
+  const barSpacing = Math.max(0.1, chart.timeScale().options().barSpacing);
   const barMargin = Math.ceil((marginPx ?? DEFAULT_HIT_MARGIN_PX) / barSpacing) + 2;
   return {
     from: Math.max(from, Math.floor(center) - barMargin),

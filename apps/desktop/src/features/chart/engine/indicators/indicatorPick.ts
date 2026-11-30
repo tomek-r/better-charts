@@ -17,6 +17,16 @@ export function drawnPaneOf(series: readonly IndicatorPlotSeries[]): number | nu
 }
 
 /**
+ * How far a marker reaches either side of its own bar, in CSS pixels. A narrowed scan must cover it as
+ * well as the click's tolerance, or a marker centred next to the pointer's column is never drawn — most
+ * visible when a zoomed-out chart packs several bars into one pixel.
+ */
+const MARKER_HALF_SIZE_CSS_PX = 4;
+
+/** The margin a pick's narrowed scan reads: the click's tolerance plus the half-width of a marker. */
+const PICK_SCAN_MARGIN_CSS_PX = HIT_TOLERANCE_CSS_PX + MARKER_HALF_SIZE_CSS_PX;
+
+/**
  * The shown indicators from the top of their pane down, as the library orders their series: the greatest
  * series order is the one a click picks first.
  */
@@ -30,7 +40,7 @@ function topmostFirst(
 /** Whether the point lands on the ink one of the indicator's drawn plots paints. */
 function hitsPlot(chart: IChartApi, shown: PickableIndicator, point: PanePoint): boolean {
   const drawnPlots = shown.series.filter((_series, plotIndex) => shown.plotVisible[plotIndex]);
-  return drawnPlots.some((series) => hitsInk(point, visibleInkOf(chart, series, point.x, HIT_TOLERANCE_CSS_PX)));
+  return drawnPlots.some((series) => hitsInk(point, visibleInkOf(chart, series, point.x, PICK_SCAN_MARGIN_CSS_PX)));
 }
 
 /**

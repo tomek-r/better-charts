@@ -160,8 +160,13 @@ export class ChartSettingsCornerButton {
     this.button.dispatchEvent(new Event(SCALES_AND_LINES_MENU_REQUESTED_EVENT, { bubbles: true }));
   };
 
-  /** The host's box moved without the chart re-reading its axes, so the next sync reads the new one. */
+  /**
+   * The host's box moved without the chart re-reading its axes, so the gear re-reads the box and re-places
+   * itself: a quiet or paused chart raises no tick, and nothing else would move it back into the corner.
+   * A cell that is the one already written is left alone, so an unchanged box writes no style at all.
+   */
   private readonly onHostResize = (): void => {
     this.measure();
+    this.sync();
   };
 }
