@@ -109,7 +109,8 @@ test('price-axis countdown follows broker time, ignores repeated/old quotes and 
   expect(await countdownText(page)).toBe('04:42');
   // Expiry repaints the axis without the tag, rather than leaving it behind.
   await clearAxisPaints(page);
-  await page.clock.runFor(282_000);
+  await page.clock.fastForward(282_000);
+  await page.clock.runFor(32);
   expect((await axisFrame(page)).length).toBeGreaterThan(0); // the axis repainted
   expect(await countdownText(page)).toBe(''); // without the tag
   await pushEvent(page, 'bar-update', {

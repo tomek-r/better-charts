@@ -72,7 +72,7 @@ test('the connect step keeps reporting only its wait after 20 s without an EA', 
 
   await expectConnectStepSilent(guide);
 
-  await page.clock.runFor(PATIENCE_MS);
+  await page.clock.fastForward(PATIENCE_MS);
 
   await expectConnectStepSilent(guide);
 });

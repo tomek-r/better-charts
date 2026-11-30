@@ -150,6 +150,8 @@ export interface DevTestApi {
   /** Every attached indicator, in attach order, with its resolved settings, as plain copies. */
   attachedIndicators(): AttachedIndicatorState[];
   priceScale(): PriceScaleReading;
+  /** Number of `ChartController.updateCandle` calls handled on this controller. */
+  candleUpdateCount(): number;
 }
 
 type DevWindow = { __chartTest?: DevTestApi; __viewportLog?: () => void };
@@ -225,6 +227,7 @@ interface DevTestApiSources {
   rightMarginBars(): number;
   crosshairStyle(): ChartSizedLineAppearance;
   scalesState(): ChartScalesState;
+  candleUpdateCount(): number;
 }
 
 /**
@@ -241,6 +244,7 @@ interface DevTestReadings {
   viewport(): RenderViewport;
   crosshairStyle(): ChartSizedLineAppearance;
   scalesState(): ChartScalesState;
+  candleUpdateCount(): number;
 }
 
 /** The tool test surfaces the hook hands back per tool id. */
@@ -317,6 +321,7 @@ function buildDevTestApi({
   rightMarginBars,
   crosshairStyle,
   scalesState,
+  candleUpdateCount,
 }: DevTestApiSources): DevTestApi {
   return {
     data: () => bars().map((bar) => ({ ...bar })),
@@ -355,6 +360,7 @@ function buildDevTestApi({
     attachedIndicators: () => indicatorRuntime.attachedState(),
     priceScale: () => readPriceScale(chart),
     paneScale: (index) => readPaneScale(chart, index),
+    candleUpdateCount,
   };
 }
 
@@ -396,6 +402,7 @@ export function installChartDevTestApi(
     rightMarginBars: () => pane.rightMarginBars(),
     crosshairStyle: () => readings.crosshairStyle(),
     scalesState: () => readings.scalesState(),
+    candleUpdateCount: () => readings.candleUpdateCount(),
   });
 }
 

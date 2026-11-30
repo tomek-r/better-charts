@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 import react, { reactCompilerPreset } from '@vitejs/plugin-react';
 import babel from '@rolldown/plugin-babel';
@@ -8,6 +9,8 @@ import { palettePlugin } from './vite/paletteCss.ts';
 // Cross-language pair: `window_title` in `src-tauri/src/lib.rs` formats the
 // native window title the same way.
 const appTitle = (version: string) => `Better Charts v${version}`;
+const isE2eBundle = process.env.E2E_BUNDLE === '1';
+const disableChecker = isE2eBundle || process.env.E2E_NO_CHECKER === '1';
 
 export default defineConfig({
   plugins: [
@@ -22,19 +25,25 @@ export default defineConfig({
     // React Compiler: auto-memoise components and hooks so a re-render can
     // skip a subtree whose inputs are unchanged. React 19 needs no runtime
     // shim (the compiler uses the built-in memo cache). The bundle grows by
-    // ~35 kB raw, which is a disk cost here, not a network one.
-    babel({ presets: [reactCompilerPreset()] }),
+    // ~35 kB raw, which is a disk cost here, not a network one. Skipped for
+    // the E2E bundle (which has no compiler-dependent assertions) to cut build
+    // startup from ~4.5s to <0.5s.
+    ...(isE2eBundle ? [] : [babel({ presets: [reactCompilerPreset()] })]),
     // Fail fast on code changes: TS + ESLint diagnostics as a dev overlay.
     // enableBuild is off because `pnpm build` already runs `tsc --noEmit`
     // and `pnpm check` gates ESLint/Prettier.
-    checker({
-      typescript: true,
-      eslint: { lintCommand: 'eslint .' },
-      enableBuild: false,
-      // Panel stays collapsed for warnings; it auto-opens only on real errors,
-      // so the dev overlay never blocks pointer events under Playwright.
-      overlay: { initialIsOpen: 'error' },
-    }),
+    ...(disableChecker
+      ? []
+      : [
+          checker({
+            typescript: true,
+            eslint: { lintCommand: 'eslint .' },
+            enableBuild: false,
+            // Panel stays collapsed for warnings; it auto-opens only on real errors,
+            // so the dev overlay never blocks pointer events under Playwright.
+            overlay: { initialIsOpen: 'error' },
+          }),
+        ]),
   ],
   clearScreen: false,
   server: { port: 1420, strictPort: true },
@@ -42,6 +51,14 @@ export default defineConfig({
   // Emitted file names carry only a content hash, never a component or module name.
   build: {
     rolldownOptions: {
+      ...(isE2eBundle
+        ? {
+            input: {
+              main: resolve(import.meta.dirname, 'index.html'),
+              harness: resolve(import.meta.dirname, 'e2e/harness.html'),
+            },
+          }
+        : {}),
       output: {
         entryFileNames: 'assets/[hash].js',
         chunkFileNames: 'assets/[hash].js',

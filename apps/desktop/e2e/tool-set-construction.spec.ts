@@ -1,17 +1,16 @@
 import { expect, test, type Page } from '@playwright/test';
-import { gotoWithStub } from './helpers/tauriStub';
+import { gotoHarness, type HarnessWindow } from './helpers/harnessPage';
 
 /**
- * Loads the app (for the Vite server and the Tauri stub), then builds a bare chart controller.
+ * Loads the lightweight harness page, then builds a bare chart controller.
  * `toolIds` replaces the registry with id-only definitions: enough for the validation errors,
  * which are thrown before any tool is built.
  */
 async function buildBareChart(page: Page, defaultToolId: string, toolIds?: string[]) {
-  await gotoWithStub(page);
+  await gotoHarness(page);
   return page.evaluate(
     async ({ defaultToolId, toolIds }) => {
-      const path = '/e2e/helpers/defaultToolHarness.ts';
-      const { mountChartWithDefaultTool } = await import(/* @vite-ignore */ path);
+      const { mountChartWithDefaultTool } = await (window as unknown as HarnessWindow).__E2E_HARNESS__.defaultTool();
       const container = document.createElement('div');
       container.style.cssText = 'position:fixed;inset:0;width:600px;height:400px';
       document.body.append(container);
@@ -19,7 +18,7 @@ async function buildBareChart(page: Page, defaultToolId: string, toolIds?: strin
         const controller = mountChartWithDefaultTool(
           container,
           defaultToolId,
-          toolIds?.map((id) => ({ id })),
+          toolIds?.map((id) => ({ id })) as Parameters<typeof mountChartWithDefaultTool>[2],
         );
         const cursor = container.style.cursor;
         controller.destroy();
