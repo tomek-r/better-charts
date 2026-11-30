@@ -1,4 +1,5 @@
 import type { IChartApi } from 'lightweight-charts';
+import { MARKER_HALF_SIZE_CSS_PX } from './indicatorMarkerSize';
 import type { PanePoint } from './indicatorPanePoint';
 import { HIT_TOLERANCE_CSS_PX, hitsInk } from './indicatorPlotHits';
 import type { IndicatorPlotSeries } from './indicatorPlotStyles';
@@ -16,15 +17,8 @@ export function drawnPaneOf(series: readonly IndicatorPlotSeries[]): number | nu
   return series[0]?.getPane().paneIndex() ?? null;
 }
 
-/**
- * How far a marker reaches either side of its own bar, in CSS pixels. A narrowed scan must cover it as
- * well as the click's tolerance, or a marker centred next to the pointer's column is never drawn — most
- * visible when a zoomed-out chart packs several bars into one pixel.
- */
-const MARKER_HALF_SIZE_CSS_PX = 4;
-
 /** The margin a pick's narrowed scan reads: the click's tolerance plus the half-width of a marker. */
-const PICK_SCAN_MARGIN_CSS_PX = HIT_TOLERANCE_CSS_PX + MARKER_HALF_SIZE_CSS_PX;
+const PICK_SCAN_MARGIN_CSS_PX = HIT_TOLERANCE_CSS_PX + Math.ceil(MARKER_HALF_SIZE_CSS_PX);
 
 /**
  * The shown indicators from the top of their pane down, as the library orders their series: the greatest

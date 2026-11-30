@@ -5,7 +5,13 @@ import type { OrderTicketInputs } from '../draft/orderTicketInputs';
 import { useOrderTicketStores } from '../draft/orderTicketContext';
 import { selectDraftOrderGeometry } from '../draft/orderTicketStores';
 
-export function useOrderTicketEntryRuntime(inputs: Pick<OrderTicketInputs, 'quote'>): OrderTicketEntryEffectsInput {
+import type { QuoteSnapshot } from '../../../shared/bridge/types';
+
+export function useOrderTicketEntryRuntime(
+  inputs: Pick<OrderTicketInputs, 'quote'> & {
+    getCurrentQuote?: () => QuoteSnapshot | undefined;
+  },
+): OrderTicketEntryEffectsInput {
   const stores = useOrderTicketStores();
   const draft = useStore(
     stores.draft,
@@ -22,6 +28,7 @@ export function useOrderTicketEntryRuntime(inputs: Pick<OrderTicketInputs, 'quot
     priceMode: draft.priceMode,
     stagedDragging: draft.stagedDragging,
     quote: inputs.quote,
+    getCurrentQuote: inputs.getCurrentQuote,
     setEntry: setters.setEntry,
     setStopLoss: setters.setStopLoss,
     setTakeProfit: setters.setTakeProfit,

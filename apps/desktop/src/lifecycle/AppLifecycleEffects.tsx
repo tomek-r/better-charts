@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
 import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import type { AccountRefs } from '../features/bridge/bridgeEventTypes';
@@ -19,7 +19,7 @@ import {
 } from '../features/bridge/bridgeSelectors';
 import { quoteDigits } from '../shared/format';
 import { useOrderTicketStores } from '../features/order-ticket/draft/orderTicketContext';
-import type { BridgeSessionHandles } from '../features/bridge/BridgeSessionProvider';
+import { useBridgeStoresOf, type BridgeSessionHandles } from '../features/bridge/BridgeSessionProvider';
 import {
   useChartWorkspaceInitEffects,
   useChartWorkspaceChartEffects,
@@ -168,13 +168,15 @@ export function LifecycleAccountAndCheck({
 
 export function LifecycleTicketEntry() {
   const stores = useOrderTicketStores();
+  const bridgeStores = useBridgeStoresOf('LifecycleTicketEntry');
   const needsQuote = useStore(
     stores.draft,
     (state) =>
       state.stagedOnChart || (!state.entry.trim() && !(state.priceMode === 'offset' && state.orderKind !== 'market')),
   );
   const quote = useBridgeQuoteSelector((q) => (needsQuote ? q : undefined));
-  const entry = useOrderTicketEntryRuntime({ quote });
+  const getCurrentQuote = useCallback(() => bridgeStores.quote.getState().quote, [bridgeStores]);
+  const entry = useOrderTicketEntryRuntime({ quote, getCurrentQuote });
   useOrderTicketEntryEffects(entry);
   return null;
 }

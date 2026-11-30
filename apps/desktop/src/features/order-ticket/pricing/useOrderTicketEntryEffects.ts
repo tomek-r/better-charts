@@ -17,6 +17,8 @@ export type OrderTicketEntryEffectsInput = Pick<
   | 'takeProfit'
 > & {
   quote: QuoteSnapshot | undefined;
+  /** Lazy fallback read used when an unstaged ticket switches orderKind/riskSide without subscribing to every tick. */
+  getCurrentQuote?: () => QuoteSnapshot | undefined;
   setEntry: OrderTicketStores['setters']['draft']['setEntry'];
   setStopLoss: OrderTicketStores['setters']['draft']['setStopLoss'];
   setTakeProfit: OrderTicketStores['setters']['draft']['setTakeProfit'];
@@ -28,6 +30,7 @@ export function useOrderTicketEntryEffects(ticket: OrderTicketEntryEffectsInput)
   const previousMarketSelection = useRef<{ orderKind: OrderKind; riskSide: RiskSide } | undefined>(undefined);
   const {
     quote,
+    getCurrentQuote,
     riskSide,
     entry,
     setEntry,
@@ -54,12 +57,13 @@ export function useOrderTicketEntryEffects(ticket: OrderTicketEntryEffectsInput)
       (previousMarketSelection.current.orderKind !== orderKind ||
         previousMarketSelection.current.riskSide !== riskSide);
     previousMarketSelection.current = { orderKind, riskSide };
+    const effectiveQuote = quote ?? (selectionChanged ? getCurrentQuote?.() : undefined);
     // Hold the draft's reference and exits under the pointer; release catches
     // up to the latest quote while preserving the edited distances.
-    if (stagedDragging || orderKind !== 'market' || !quote) {
+    if (stagedDragging || orderKind !== 'market' || !effectiveQuote) {
       return;
     }
-    const nextEntryText = quoteTextFor(riskSide, quote);
+    const nextEntryText = quoteTextFor(riskSide, effectiveQuote);
     const nextEntry = Number(nextEntryText);
     if (!Number.isFinite(nextEntry) || nextEntry <= 0) {
       return;
@@ -80,7 +84,7 @@ export function useOrderTicketEntryEffects(ticket: OrderTicketEntryEffectsInput)
     if (delta === 0) {
       return;
     }
-    const digits = quoteDigits(quote.bid, quote.ask);
+    const digits = quoteDigits(effectiveQuote.bid, effectiveQuote.ask);
     // A switched-off exit keeps its price, so it must follow the quote too: otherwise it
     // comes back stale (a SELL stop below the market) when the user switches it on again.
     const shiftLevel = (value: string, update: (next: string) => void) => {
@@ -99,6 +103,7 @@ export function useOrderTicketEntryEffects(ticket: OrderTicketEntryEffectsInput)
     orderKind,
     riskSide,
     quote,
+    getCurrentQuote,
     stagedOnChart,
     stagedDragging,
     ticketStage,

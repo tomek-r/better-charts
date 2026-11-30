@@ -11,6 +11,7 @@ import {
 } from '../../chart/engine/bars/tickBarTimeline';
 import type { IndicatorTicksAnswer, IndicatorTickSource } from '../../chart/engine/indicators/indicatorTickSource';
 import type { ChartController } from '../../chart/engine/surface/chartController';
+import { tickPrice } from '../../indicators/calculation/tickBars';
 import {
   answersTickWindow,
   coveredTickWalk,
@@ -93,11 +94,11 @@ function candleOf(bar: RenderBar): Candle {
   };
 }
 
-/** The candles `tickBarTimeline` builds a bar from: a tick needs a bid or a last price to be folded. */
+/** The candles `tickBarTimeline` builds a bar from: a tick needs a positive bid or last price to be folded. */
 function pricedTickCount(page: readonly IndicatorTick[]): number {
   let count = 0;
   for (const tick of page) {
-    if (Number.isFinite(Number(tick.bid)) || Number.isFinite(Number(tick.last))) {
+    if (tickPrice(tick) !== null) {
       count += 1;
     }
   }

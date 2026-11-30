@@ -61,7 +61,7 @@ pub(crate) async fn tick_history(inbound: &Inbound<'_>, message: Envelope) -> In
             let progress = controller.progress();
             (page_result, progress)
         };
-        prepare_tick_page(inbound, page_result, progress)
+        prepare_tick_page(inbound, generation, page_result, progress)
     };
     complete_prepared_tick_page(inbound, prepared).await
 }
@@ -110,16 +110,17 @@ pub(crate) async fn tick_price_history(inbound: &Inbound<'_>, message: Envelope)
             }
             slot.take().expect("checked above")
         };
+        let generation = expected.0;
         let (page_result, progress) = {
             let mut controller = inbound
                 .state
                 .tick_controller
                 .lock()
                 .expect("tick controller mutex poisoned");
-            let result = controller.ingest_price_counts(expected.0, snapshot);
+            let result = controller.ingest_price_counts(generation, snapshot);
             (result, controller.progress())
         };
-        prepare_tick_page(inbound, page_result, progress)
+        prepare_tick_page(inbound, generation, page_result, progress)
     };
     complete_prepared_tick_page(inbound, prepared).await
 }
@@ -140,6 +141,7 @@ fn is_current_session(inbound: &Inbound<'_>) -> bool {
 enum PreparedTickPage {
     Done(InboundOutcome),
     BuildStreamed {
+        generation: u64,
         cached: Option<Decimal>,
         compact: CompactTickProfile,
         request: TickProfileRequest,
@@ -147,6 +149,7 @@ enum PreparedTickPage {
         pages: usize,
     },
     BuildFinal {
+        generation: u64,
         cached: Option<Decimal>,
         snapshot: TickHistorySnapshot,
         request: TickProfileRequest,
@@ -157,6 +160,7 @@ enum PreparedTickPage {
 /// calculation to execute after releasing the gate.
 fn prepare_tick_page(
     inbound: &Inbound<'_>,
+    generation: u64,
     page_result: TickPageResult,
     progress: Option<TickProfileProgress>,
 ) -> PreparedTickPage {
@@ -234,6 +238,7 @@ fn prepare_tick_page(
                 stats
             };
             PreparedTickPage::BuildStreamed {
+                generation,
                 cached,
                 compact,
                 request,
@@ -247,6 +252,7 @@ fn prepare_tick_page(
             }
             let cached = cached_tick_size(inbound.state, &snapshot.symbol);
             PreparedTickPage::BuildFinal {
+                generation,
                 cached,
                 snapshot,
                 request,
@@ -263,9 +269,16 @@ pub(crate) fn finish_tick_page(
     page_result: TickPageResult,
     progress: Option<TickProfileProgress>,
 ) -> InboundOutcome {
-    match prepare_tick_page(inbound, page_result, progress) {
+    let generation = inbound
+        .state
+        .tick_controller
+        .lock()
+        .expect("tick controller mutex poisoned")
+        .generation;
+    match prepare_tick_page(inbound, generation, page_result, progress) {
         PreparedTickPage::Done(outcome) => outcome,
         PreparedTickPage::BuildStreamed {
+            generation: _,
             cached,
             compact,
             request,
@@ -291,6 +304,7 @@ pub(crate) fn finish_tick_page(
             InboundOutcome::Continue
         }
         PreparedTickPage::BuildFinal {
+            generation: _,
             cached,
             snapshot,
             request,
@@ -327,6 +341,7 @@ async fn complete_prepared_tick_page(
     match prepared {
         PreparedTickPage::Done(outcome) => outcome,
         PreparedTickPage::BuildStreamed {
+            generation,
             cached,
             compact,
             request,
@@ -343,9 +358,24 @@ async fn complete_prepared_tick_page(
             else {
                 return InboundOutcome::Continue;
             };
-            // The session may have ended while the counts were folded: a profile
-            // built for it would be stale, so its events are dropped.
+            // Re-take the gate before publishing: the session may have ended, or a
+            // newer request / cancel may have advanced `generation` while the counts
+            // were folded on the blocking pool.
+            let _session_work = match inbound.state.session_work.lock() {
+                Ok(guard) => guard,
+                Err(_) => return InboundOutcome::Continue,
+            };
             if !is_current_session(inbound) {
+                return InboundOutcome::Continue;
+            }
+            if inbound
+                .state
+                .tick_controller
+                .lock()
+                .expect("tick controller mutex poisoned")
+                .generation
+                != generation
+            {
                 return InboundOutcome::Continue;
             }
             match result {
@@ -367,6 +397,7 @@ async fn complete_prepared_tick_page(
             InboundOutcome::Continue
         }
         PreparedTickPage::BuildFinal {
+            generation,
             cached,
             snapshot,
             request,
@@ -381,14 +412,9 @@ async fn complete_prepared_tick_page(
             else {
                 return InboundOutcome::Continue;
             };
-            let result = match result {
-                Ok(result) => result,
-                Err(error) => {
-                    return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, error);
-                }
-            };
-            // Re-take the gate only to publish: the session may have ended while
-            // the profile was built, in which case nothing is sent or logged.
+            // Re-take the gate before touching controller state or emitting: the
+            // session may have ended, or a cancel / newer request may have superseded
+            // this generation while the profile was built.
             let _session_work = match inbound.state.session_work.lock() {
                 Ok(guard) => guard,
                 Err(_) => return InboundOutcome::Continue,
@@ -402,9 +428,25 @@ async fn complete_prepared_tick_page(
                     .tick_controller
                     .lock()
                     .expect("tick controller mutex poisoned");
+                if controller.generation != generation
+                    || !controller
+                        .active
+                        .as_ref()
+                        .is_some_and(|active| active.generation == generation)
+                {
+                    return InboundOutcome::Continue;
+                }
                 let stats = controller.profile_stats();
-                controller.finish();
+                if result.is_ok() {
+                    controller.finish();
+                }
                 stats
+            };
+            let result = match result {
+                Ok(result) => result,
+                Err(error) => {
+                    return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, error);
+                }
             };
             bridge_emit(inbound.events, "tick-profile", result);
             log_tick_completion(&final_request, elapsed_ms, pages);
@@ -647,4 +689,143 @@ pub(crate) async fn tick_history_error(inbound: &Inbound<'_>, message: Envelope)
         },
     );
     InboundOutcome::Continue
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bridge::{BridgeEvents, BridgeState, ProfileSettings, TickProfileRequest};
+    use crate::execution_adapter::ExecutionAdapterState;
+    use crate::execution_journal::ExecutionSafetyState;
+    use std::sync::{Arc, Mutex};
+    use trading_core::protocol::{MarketTick, TickHistoryRequest};
+    use trading_core::volume_profile::FixedRangeProfileAccumulator;
+
+    #[derive(Default)]
+    struct CapturingEvents(Mutex<Vec<(String, serde_json::Value)>>);
+
+    impl BridgeEvents for CapturingEvents {
+        fn emit_value(&self, event: &str, payload: &serde_json::Value) {
+            self.0
+                .lock()
+                .unwrap()
+                .push((event.to_owned(), payload.clone()));
+        }
+    }
+
+    fn sample_request(from_ms: i64, to_ms: i64) -> TickProfileRequest {
+        TickProfileRequest {
+            wire: TickHistoryRequest {
+                symbol: "EURUSD".into(),
+                from_ms,
+                to_ms,
+                max_ticks: 1000,
+            },
+            settings: ProfileSettings::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn superseded_build_final_preserves_new_request_and_drops_stale_emit() {
+        let state = BridgeState::default();
+        let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
+        *state.current_session.lock().unwrap() = Some("s1".into());
+        let captured = Arc::new(CapturingEvents::default());
+        let events: Arc<dyn BridgeEvents> = captured.clone();
+        let inbound = Inbound {
+            events: &events,
+            state: &state,
+            adapter: &adapter,
+            session_id: "s1",
+        };
+
+        let req_a = sample_request(1_000, 2_000);
+        let req_b = sample_request(3_000, 4_000);
+        let gen_a = {
+            let mut controller = state.tick_controller.lock().unwrap();
+            controller.begin(req_a.clone());
+            controller.generation
+        };
+        let prepared = PreparedTickPage::BuildFinal {
+            generation: gen_a,
+            cached: Some(Decimal::new(1, 5)),
+            snapshot: TickHistorySnapshot {
+                request_id: "rust-ticks-1".into(),
+                symbol: "EURUSD".into(),
+                from_ms: 1_000,
+                to_ms: 2_000,
+                tick_size: "0.00001".into(),
+                complete: true,
+                ticks: vec![MarketTick {
+                    time_ms: 1_500,
+                    bid: "1.10000".into(),
+                    ask: "1.10010".into(),
+                    last: "1.10005".into(),
+                    volume: 1,
+                    volume_real: "1".into(),
+                    flags: 0,
+                }],
+            },
+            request: req_a,
+        };
+
+        // While BuildFinal is off-lock, a newer request supersedes generation A.
+        let gen_b = {
+            let mut controller = state.tick_controller.lock().unwrap();
+            controller.begin(req_b);
+            controller.generation
+        };
+
+        let outcome = complete_prepared_tick_page(&inbound, prepared).await;
+        assert!(matches!(outcome, InboundOutcome::Continue));
+        assert!(captured.0.lock().unwrap().is_empty());
+        let controller = state.tick_controller.lock().unwrap();
+        assert_eq!(controller.generation, gen_b);
+        assert_eq!(
+            controller.active.as_ref().map(|active| active.generation),
+            Some(gen_b),
+            "stale BuildFinal must not finish the newer active request"
+        );
+    }
+
+    #[tokio::test]
+    async fn cancelled_build_streamed_drops_stale_emit() {
+        let state = BridgeState::default();
+        let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
+        *state.current_session.lock().unwrap() = Some("s1".into());
+        let captured = Arc::new(CapturingEvents::default());
+        let events: Arc<dyn BridgeEvents> = captured.clone();
+        let inbound = Inbound {
+            events: &events,
+            state: &state,
+            adapter: &adapter,
+            session_id: "s1",
+        };
+
+        let req_a = sample_request(1_000, 2_000);
+        let gen_a = {
+            let mut controller = state.tick_controller.lock().unwrap();
+            controller.begin(req_a.clone());
+            controller.generation
+        };
+        let prepared = PreparedTickPage::BuildStreamed {
+            generation: gen_a,
+            cached: Some(Decimal::new(1, 5)),
+            compact: CompactTickProfile {
+                tick_size: "0.00001".into(),
+                complete: true,
+                counts: FixedRangeProfileAccumulator::new(16),
+            },
+            request: req_a,
+            elapsed_ms: 5,
+            pages: 1,
+        };
+
+        // Cancel advances generation before spawn_blocking completes.
+        state.tick_controller.lock().unwrap().cancel();
+
+        let outcome = complete_prepared_tick_page(&inbound, prepared).await;
+        assert!(matches!(outcome, InboundOutcome::Continue));
+        assert!(captured.0.lock().unwrap().is_empty());
+    }
 }

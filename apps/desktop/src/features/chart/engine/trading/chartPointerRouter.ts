@@ -308,6 +308,7 @@ export function createChartPointerRouter(host: HTMLElement, deps: ChartPointerRo
       () => rectObserver.observe(host),
       () => rectObserver.disconnect(),
     ),
+    hostListener(host, 'pointerenter', invalidateRect),
     viewportInvalidation('resize', passive),
     viewportInvalidation('scroll', passiveCapture),
   ];
