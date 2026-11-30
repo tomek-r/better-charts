@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { useStore } from 'zustand';
 import type { AccountRefs } from '../features/bridge/bridgeEventTypes';
 import { useExecutionCommandEffects } from '../features/execution/useExecutionCommands';
 import type { ExecutionCommandState } from '../features/execution/useExecutionCommands';
@@ -141,7 +142,13 @@ export function LifecycleAccountAndCheck({
 }
 
 export function LifecycleTicketEntry() {
-  const quote = useBridgeQuote();
+  const stores = useOrderTicketStores();
+  const needsQuote = useStore(
+    stores.draft,
+    (state) =>
+      state.stagedOnChart || (!state.entry.trim() && !(state.priceMode === 'offset' && state.orderKind !== 'market')),
+  );
+  const quote = useBridgeQuoteSelector((q) => (needsQuote ? q : undefined));
   const entry = useOrderTicketEntryRuntime({ quote });
   useOrderTicketEntryEffects(entry);
   return null;
@@ -189,7 +196,9 @@ export function LifecycleTicketPreviewAndMirror({
   session: BridgeSessionLifecycleState;
   execution: ExecutionCommandState;
 }) {
-  const quote = useBridgeQuote();
+  const stores = useOrderTicketStores();
+  const needsQuote = useStore(stores.draft, (state) => state.stagedOnChart || state.slOn || state.tpOn);
+  const quote = useBridgeQuoteSelector((q) => (needsQuote ? q : undefined));
   const ticketInputs = {
     instrument: session.instrument,
     account: session.account,

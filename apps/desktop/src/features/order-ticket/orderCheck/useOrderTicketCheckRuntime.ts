@@ -1,14 +1,36 @@
 import { useStore } from 'zustand';
+import { useShallow } from 'zustand/react/shallow';
 import type { OrderTicketOrderCheckEffectsInput } from './useOrderTicketOrderCheckEffects';
 import type { OrderTicketInputs } from '../draft/orderTicketInputs';
 import { useOrderTicketStores } from '../draft/orderTicketContext';
+import { selectDraftOrderGeometry } from '../draft/orderTicketStores';
 
 export function useOrderTicketCheckRuntime(
   inputs: Pick<OrderTicketInputs, 'snapshot' | 'status' | 'account'>,
 ): OrderTicketOrderCheckEffectsInput {
   const stores = useOrderTicketStores();
-  const draft = useStore(stores.draft);
-  const broker = useStore(stores.broker);
+  const draft = useStore(
+    stores.draft,
+    useShallow((state) => ({
+      ...selectDraftOrderGeometry(state),
+      equityAllocationPercent: state.equityAllocationPercent,
+      riskAmount: state.riskAmount,
+      slOn: state.slOn,
+      tpOn: state.tpOn,
+      limitPrice: state.limitPrice,
+      timeInForce: state.timeInForce,
+      unitsMode: state.unitsMode,
+      volumeManual: state.volumeManual,
+      stagedDragging: state.stagedDragging,
+    })),
+  );
+  const broker = useStore(
+    stores.broker,
+    useShallow((state) => ({
+      orderCheckLoading: state.orderCheckLoading,
+      riskPreview: state.riskPreview,
+    })),
+  );
   const draftSetters = stores.setters.draft;
   const brokerSetters = stores.setters.broker;
 
