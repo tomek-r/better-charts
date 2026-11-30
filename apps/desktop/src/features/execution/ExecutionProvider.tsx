@@ -80,6 +80,12 @@ export function useExecutionActions(): ExecutionCommandActions {
   return useExecutionContext('Execution actions must be used inside ExecutionProvider.').actions;
 }
 
+/** The live dispatch gate alone, so its consumer never re-renders on any other command state. */
+export function useExecutionDispatchEnabled(): boolean {
+  const { store } = useExecutionContext('Execution dispatch state must be used inside ExecutionProvider.');
+  return useStore(store, (state) => state.executionQueue?.dispatchEnabled === true);
+}
+
 /** Close-position status and action used by the portfolio panel. */
 export function useExecutionPortfolio(): PortfolioActions {
   const { store, actions } = useExecutionContext('Portfolio execution actions must be used inside ExecutionProvider.');

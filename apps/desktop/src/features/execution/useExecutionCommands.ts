@@ -223,7 +223,7 @@ export function useExecutionCommands({
 }
 
 /** Register the observational listener and initial queue read at its former App effect slot. */
-export function useExecutionCommandEffects(execution: ExecutionCommandState): void {
+export function useExecutionCommandEffects(execution: Pick<ExecutionCommandActions, 'setExecutionQueue'>): void {
   const { setExecutionQueue } = execution;
   const notifyError = useNotifyError();
   // Both operations are observational; a failure does not invent a command state.

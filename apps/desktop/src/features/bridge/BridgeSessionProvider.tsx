@@ -15,7 +15,7 @@ export interface BridgeActions {
   chooseSymbolByName: (symbol: string) => Promise<void>;
 }
 
-type BridgeRuntimeInjection = Pick<
+export type BridgeRuntimeInjection = Pick<
   BridgeSessionState,
   | 'stores'
   | 'marketData'
@@ -107,6 +107,33 @@ export function useBridgeStoresOf(name: string): BridgeSessionStores {
 /** Stable bridge domain stores for focused cross-domain selectors. */
 export function useBridgeSessionStores(): BridgeSessionStores {
   return useBridgeStoresOf('useBridgeSessionStores');
+}
+
+/**
+ * What an injected lifecycle effect may use: the runtime's stable refs and stores plus every
+ * bridge store's write-only setters. Reading store state stays with the focused selectors.
+ */
+export type BridgeSessionHandles = BridgeRuntimeInjection &
+  BridgeSessionStores['connection']['setters'] &
+  BridgeSessionStores['market']['setters'] &
+  BridgeSessionStores['quote']['setters'] &
+  BridgeSessionStores['account']['setters'] &
+  BridgeSessionStores['portfolio']['setters'];
+
+/** The handles alone: memoized on the runtime, so a caller subscribes to no store at all. */
+export function useBridgeSessionHandles(): BridgeSessionHandles {
+  const runtime = useRuntime('useBridgeSessionHandles');
+  return useMemo<BridgeSessionHandles>(
+    () => ({
+      ...runtime,
+      ...runtime.stores.connection.setters,
+      ...runtime.stores.market.setters,
+      ...runtime.stores.quote.setters,
+      ...runtime.stores.account.setters,
+      ...runtime.stores.portfolio.setters,
+    }),
+    [runtime],
+  );
 }
 
 /** Bridge lifecycle state without subscribing to quote changes. */
