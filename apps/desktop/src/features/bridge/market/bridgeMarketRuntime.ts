@@ -540,12 +540,13 @@ export function createBridgeMarketRuntime(
         // the newest quote once per frame instead of once per bridge tick.
         tickBars.addTick(nextQuote);
         if (quoteFrame === undefined) {
-          // The first quote of a frame lands now, so a fresh window paints its price tags at once.
+          // The first distinct quote of a frame lands now, so a fresh window paints its price tags at once;
+          // an identical duplicate skips both the store write and the rAF gate.
           if (!sameQuote(stores.quote.getState().quote, nextQuote)) {
             setQuote(nextQuote);
+            // Anything else arriving before this frame paints coalesces into one trailing update.
+            quoteFrame = requestAnimationFrame(flushQuote);
           }
-          // Anything else arriving before this frame paints coalesces into one trailing update.
-          quoteFrame = requestAnimationFrame(flushQuote);
         } else {
           pendingQuote = nextQuote;
         }

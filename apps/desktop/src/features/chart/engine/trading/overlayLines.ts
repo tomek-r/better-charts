@@ -108,32 +108,34 @@ function withPartialClose(item: OpenPosition, line: PositionLine | null, availab
 }
 
 /** The painted content of a position line: two lines are the same when every one of these matches. */
-const POSITION_LINE_FIELDS: readonly (keyof PositionLine)[] = [
-  'id',
-  'side',
-  'volume',
-  'entry',
-  'stopLoss',
-  'takeProfit',
-  'pnl',
-  'kindLabel',
-  'slMoney',
-  'tpMoney',
-  'partialClose',
-];
+const POSITION_LINE_FIELD_MAP: Record<keyof PositionLine, true> = {
+  id: true,
+  side: true,
+  volume: true,
+  entry: true,
+  stopLoss: true,
+  takeProfit: true,
+  pnl: true,
+  kindLabel: true,
+  slMoney: true,
+  tpMoney: true,
+  partialClose: true,
+};
+const POSITION_LINE_FIELDS = Object.keys(POSITION_LINE_FIELD_MAP) as (keyof PositionLine)[];
 
 /** The painted content of an order line: two lines are the same when every one of these matches. */
-const ORDER_LINE_FIELDS: readonly (keyof OrderLine)[] = [
-  'id',
-  'side',
-  'price',
-  'quantity',
-  'label',
-  'stopLoss',
-  'takeProfit',
-  'slMoney',
-  'tpMoney',
-];
+const ORDER_LINE_FIELD_MAP: Record<keyof OrderLine, true> = {
+  id: true,
+  side: true,
+  price: true,
+  quantity: true,
+  label: true,
+  stopLoss: true,
+  takeProfit: true,
+  slMoney: true,
+  tpMoney: true,
+};
+const ORDER_LINE_FIELDS = Object.keys(ORDER_LINE_FIELD_MAP) as (keyof OrderLine)[];
 
 /** Whether two replace-style line lists paint the same content, row by row and field by field. */
 function sameLines<T>(current: readonly T[], next: readonly T[], fields: readonly (keyof T)[]): boolean {
