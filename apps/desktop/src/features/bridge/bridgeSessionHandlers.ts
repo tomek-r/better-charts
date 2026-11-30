@@ -23,6 +23,7 @@ type BridgeSessionHandlersSession = Pick<
   | 'dataKeyRef'
   | 'latestCandleRef'
   | 'historyWaitSetters'
+  | 'stores'
 >;
 
 interface BridgeSessionHandlersDependencies {
@@ -36,6 +37,38 @@ interface BridgeSessionHandlersDependencies {
   >;
   restore: { restoreOnFirstConnection: () => Promise<void> };
   restoreState: SavedWindowRestoreState;
+}
+
+/** Every field of an `AccountSnapshot`, listed so a republished account is compared as a whole. */
+const ACCOUNT_SNAPSHOT_FIELDS = [
+  'accountLogin',
+  'brokerServer',
+  'currency',
+  'currencyDigits',
+  'balance',
+  'equity',
+  'margin',
+  'freeMargin',
+  'marginLevel',
+  'leverage',
+  'marginMode',
+  'tradeAllowed',
+  'expertAllowed',
+  'accountTradeMode',
+  'accountTradeModeName',
+  'marginCallLevel',
+  'stopOutLevel',
+  'marginLevelsMode',
+  'marginLevelsUnit',
+  'accountCompany',
+] as const satisfies readonly (keyof AccountSnapshot)[];
+
+/** True when the bridge republished the account unchanged, so the store has nothing new to render. */
+export function sameAccountSnapshot(current: AccountSnapshot | undefined, next: AccountSnapshot): boolean {
+  if (!current) {
+    return false;
+  }
+  return ACCOUNT_SNAPSHOT_FIELDS.every((field) => Object.is(current[field], next[field]));
 }
 
 /** Status, account and portfolio events: they decide when a session starts over and which account owns the data. */
