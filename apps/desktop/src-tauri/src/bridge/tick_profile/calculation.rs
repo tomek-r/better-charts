@@ -10,6 +10,7 @@ use trading_core::volume_profile::{
 /// the local symbol cache (upserted from accepted symbol info and search
 /// results) when the symbol is known, otherwise the tick-derived heuristic
 /// in [`fallback_tick_size`].
+#[cfg(test)]
 pub(crate) fn resolve_tick_size(
     state: &BridgeState,
     symbol: &str,
@@ -85,6 +86,18 @@ pub(crate) fn build_tick_profile(
     snapshot: TickHistorySnapshot,
     request: &TickProfileRequest,
 ) -> Result<TickProfileResult, &'static str> {
+    let cached = cached_tick_size(state, &snapshot.symbol);
+    build_tick_profile_with_tick_size(cached, snapshot, request)
+}
+
+/// Builds the profile from a fetched snapshot with the symbol's broker tick
+/// size already resolved by [`cached_tick_size`]. It borrows no state, so the
+/// tick math can run on a blocking thread while the session gate stays free.
+pub(crate) fn build_tick_profile_with_tick_size(
+    cached: Option<rust_decimal::Decimal>,
+    snapshot: TickHistorySnapshot,
+    request: &TickProfileRequest,
+) -> Result<TickProfileResult, &'static str> {
     validate_tick_profile_snapshot(&snapshot, &request.wire)?;
     let ticks = snapshot
         .ticks
@@ -98,7 +111,8 @@ pub(crate) fn build_tick_profile(
             })
         })
         .collect::<Result<Vec<_>, &'static str>>()?;
-    let config = request.config(resolve_tick_size(state, &snapshot.symbol, &ticks));
+    // Same precedence as `resolve_tick_size`: metadata first, heuristic last.
+    let config = request.config(cached.unwrap_or_else(|| fallback_tick_size(&ticks)));
     let calculated = calculate_fixed_range_profile(&config, &ticks);
     Ok(profile_result(
         snapshot.symbol,
@@ -114,6 +128,18 @@ pub(crate) fn build_streamed_tick_profile(
     compact: CompactTickProfile,
     request: &TickProfileRequest,
 ) -> Result<TickProfileResult, &'static str> {
+    let cached = cached_tick_size(state, &request.wire.symbol);
+    build_streamed_tick_profile_with_tick_size(cached, compact, request)
+}
+
+/// Streamed counterpart of [`build_tick_profile_with_tick_size`]: the step is
+/// the symbol's cached broker tick size, else the one the controller inferred
+/// from the distinct prices it counted.
+pub(crate) fn build_streamed_tick_profile_with_tick_size(
+    cached: Option<rust_decimal::Decimal>,
+    compact: CompactTickProfile,
+    request: &TickProfileRequest,
+) -> Result<TickProfileResult, &'static str> {
     let wire_size = compact
         .tick_size
         .parse::<rust_decimal::Decimal>()
@@ -121,10 +147,7 @@ pub(crate) fn build_streamed_tick_profile(
     if wire_size <= rust_decimal::Decimal::ZERO {
         return Err("invalid tick size");
     }
-    let config = request.config(
-        cached_tick_size(state, &request.wire.symbol)
-            .unwrap_or_else(|| compact.counts.inferred_tick_size()),
-    );
+    let config = request.config(cached.unwrap_or_else(|| compact.counts.inferred_tick_size()));
     let calculated = compact.counts.calculate(&config);
     Ok(profile_result(
         request.wire.symbol.clone(),
