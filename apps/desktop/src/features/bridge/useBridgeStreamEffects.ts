@@ -1,13 +1,14 @@
 // Keeps portfolio overlays synchronized with the current bridge snapshot.
 import { useEffect } from 'react';
 import { accountMoneyBasis } from '../../shared/money';
-import { quoteDigits } from '../../shared/format';
 import type { ChartController } from '../chart/engine/surface/chartController';
 import type { PositionOverlayState } from '../chart/engine/trading/positionOverlayTypes';
 import { syncPositionOverlay } from '../chart/engine/trading/overlayLines';
 import type { BridgeSessionState } from './useBridgeSession';
 
-type BridgeStreamState = Pick<BridgeSessionState, 'snapshot' | 'instrument' | 'account' | 'portfolio' | 'quote'>;
+type BridgeStreamState = Pick<BridgeSessionState, 'snapshot' | 'instrument' | 'account' | 'portfolio'> & {
+  quotePrecision: number | undefined;
+};
 
 /** What the overlay needs to show prices and money for the symbol on screen; data of another symbol is ignored. */
 function overlayDisplayInputs({
@@ -15,22 +16,16 @@ function overlayDisplayInputs({
   instrument,
   accountCurrency,
   currencyDigits,
-  quote,
 }: {
   symbol: string | undefined;
   instrument: BridgeStreamState['instrument'];
   accountCurrency: string | undefined;
   currencyDigits: number | undefined;
-  quote: { symbol: string | undefined; bid: string | undefined; ask: string | undefined };
 }) {
   const matchingInstrument = instrument?.symbol === symbol ? instrument : undefined;
   const pnlCurrency = accountCurrency?.trim() || undefined;
-  const quotePrecision =
-    quote.symbol === symbol && quote.bid !== undefined && quote.ask !== undefined
-      ? quoteDigits(quote.bid, quote.ask)
-      : undefined;
   const estimatedMoney = accountMoneyBasis(matchingInstrument, pnlCurrency, currencyDigits);
-  return { matchingInstrument, pnlCurrency, quotePrecision, estimatedMoney };
+  return { matchingInstrument, pnlCurrency, estimatedMoney };
 }
 
 export function useBridgeStreamEffects(
@@ -51,10 +46,7 @@ export function useBridgeStreamEffects(
     clearStagedWidget: () => boolean;
   },
 ): void {
-  const { snapshot, instrument, account, portfolio, quote } = session;
-  const quoteSymbol = quote?.symbol;
-  const quoteBid = quote?.bid;
-  const quoteAsk = quote?.ask;
+  const { snapshot, instrument, account, portfolio, quotePrecision } = session;
   // Sync our position and pending-order overlays for the active symbol.
   useEffect(() => {
     const instance = chart.current;
@@ -62,12 +54,11 @@ export function useBridgeStreamEffects(
       return;
     }
     try {
-      const { matchingInstrument, pnlCurrency, quotePrecision, estimatedMoney } = overlayDisplayInputs({
+      const { matchingInstrument, pnlCurrency, estimatedMoney } = overlayDisplayInputs({
         symbol: snapshot.symbol,
         instrument,
         accountCurrency: account?.currency,
         currencyDigits: account?.currencyDigits,
-        quote: { symbol: quoteSymbol, bid: quoteBid, ask: quoteAsk },
       });
       const changed = syncPositionOverlay(
         positionOverlayState.current,
@@ -104,8 +95,6 @@ export function useBridgeStreamEffects(
     partialCloseAvailable,
     account?.currency,
     account?.currencyDigits,
-    quoteSymbol,
-    quoteBid,
-    quoteAsk,
+    quotePrecision,
   ]);
 }

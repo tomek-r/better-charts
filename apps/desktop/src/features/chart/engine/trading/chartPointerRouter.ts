@@ -13,19 +13,24 @@ export type ChartPointerRouterDeps = StagedGestureWorkspace &
     onDefaultToolSelected: () => void;
   };
 
-type HostListenerOptions = boolean | { capture: boolean; passive: boolean };
+type ListenerOptions = boolean | { capture: boolean; passive: boolean };
+
+/** One subscription whose subscribe and release calls come from the same entry, so they cannot drift apart. */
+function subscription(subscribe: () => void, release: () => void) {
+  return { attach: subscribe, detach: release };
+}
 
 /** One host listener whose add and remove calls come from the same entry, so they cannot drift apart. */
 function hostListener<EventName extends keyof HTMLElementEventMap>(
   host: HTMLElement,
   type: EventName,
   handler: (event: HTMLElementEventMap[EventName]) => void,
-  options?: HostListenerOptions,
+  options?: ListenerOptions,
 ) {
-  return {
-    attach: () => host.addEventListener(type, handler, options),
-    detach: () => host.removeEventListener(type, handler, options),
-  };
+  return subscription(
+    () => host.addEventListener(type, handler, options),
+    () => host.removeEventListener(type, handler, options),
+  );
 }
 
 /**
@@ -38,8 +43,17 @@ export function createChartPointerRouter(host: HTMLElement, deps: ChartPointerRo
   let toolGesture = false;
   const staged = createStagedOrderGestures(host, { stagedOrderState, chart }, deps.ticket);
   const trading = createTradingOverlayGestures(host, deps);
-  // Paint and pointer hit tests share the chart host CSS-pixel frame.
-  const frameRect = () => host.getBoundingClientRect();
+  // Paint and pointer hit tests share the chart host CSS-pixel frame. Hit tests run inside
+  // `pointermove` (60–120fps), so the rect is measured once per layout change instead of once per
+  // event: `getBoundingClientRect()` flushes pending layout and would force a reflow on every move.
+  let cachedRect: DOMRect | null = null;
+  const invalidateRect = () => {
+    cachedRect = null;
+  };
+  const frameRect = () => {
+    cachedRect ??= host.getBoundingClientRect();
+    return cachedRect;
+  };
   const localPoint = (event: { clientX: number; clientY: number }) => {
     const rect = frameRect();
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
@@ -88,6 +102,7 @@ export function createChartPointerRouter(host: HTMLElement, deps: ChartPointerRo
   };
 
   const onPointerDown = (event: PointerEvent) => {
+    invalidateRect(); // a press starts a drag: measure before any hover-cached frame is reused
     const { x, y } = localPoint(event);
     host.focus({ preventScroll: true });
     if (chart.current?.toolInput.isPlacementToolActive() && chart.current.toolInput.pointerDown(x, y)) {
@@ -180,6 +195,7 @@ export function createChartPointerRouter(host: HTMLElement, deps: ChartPointerRo
   // Suppress compatibility TouchEvents only while a custom gesture owns
   // capture; otherwise the library handles native touch pan and pinch.
   const onTouchStart = (event: TouchEvent) => {
+    invalidateRect(); // same fresh measurement for a touch-born drag
     if (toolGesture || staged.active || trading.lineActive || trading.chipActive) {
       claimEvent(event);
       return;
@@ -261,6 +277,14 @@ export function createChartPointerRouter(host: HTMLElement, deps: ChartPointerRo
   };
 
   const nonPassiveCapture = { capture: true, passive: false };
+  const passive = { capture: false, passive: true };
+  const passiveCapture = { capture: true, passive: true };
+  /** A viewport event that can move the host without touching its own size: drop the cached frame. */
+  const viewportInvalidation = (type: 'resize' | 'scroll', options: ListenerOptions) =>
+    subscription(
+      () => window.addEventListener(type, invalidateRect, options),
+      () => window.removeEventListener(type, invalidateRect, options),
+    );
   const listeners = [
     hostListener(host, 'keydown', onKeyDown),
     hostListener(host, 'pointerdown', onPointerDown, true),
@@ -275,16 +299,31 @@ export function createChartPointerRouter(host: HTMLElement, deps: ChartPointerRo
     hostListener(host, 'touchend', onTouchEnd, nonPassiveCapture),
     hostListener(host, 'touchcancel', onTouchCancel, nonPassiveCapture),
   ];
+  // The cached frame only holds until the next layout change: observing the host catches the pane's own
+  // resizes, the window listeners catch viewport resizes and scrolls (capture also sees the pane moving
+  // inside a scrollable ancestor), and a press measures fresh on top of that.
+  const rectObserver = new ResizeObserver(invalidateRect);
+  const invalidations = [
+    subscription(
+      () => rectObserver.observe(host),
+      () => rectObserver.disconnect(),
+    ),
+    hostListener(host, 'pointerenter', invalidateRect),
+    viewportInvalidation('resize', passive),
+    viewportInvalidation('scroll', passiveCapture),
+  ];
+  const bindings = [...listeners, ...invalidations];
   return {
     /** Starts routing; the returned function stops it again. */
     attach(): () => void {
-      for (const listener of listeners) {
-        listener.attach();
+      for (const binding of bindings) {
+        binding.attach();
       }
       return () => {
-        for (const listener of listeners) {
-          listener.detach();
+        for (const binding of bindings) {
+          binding.detach();
         }
+        invalidateRect();
       };
     },
   };

@@ -1,6 +1,7 @@
 import type { IChartApi } from 'lightweight-charts';
+import { MARKER_HALF_SIZE_CSS_PX } from './indicatorMarkerSize';
 import type { PanePoint } from './indicatorPanePoint';
-import { hitsInk } from './indicatorPlotHits';
+import { HIT_TOLERANCE_CSS_PX, hitsInk } from './indicatorPlotHits';
 import type { IndicatorPlotSeries } from './indicatorPlotStyles';
 import { visibleInkOf } from './indicatorVisibleInk';
 
@@ -16,6 +17,9 @@ export function drawnPaneOf(series: readonly IndicatorPlotSeries[]): number | nu
   return series[0]?.getPane().paneIndex() ?? null;
 }
 
+/** The margin a pick's narrowed scan reads: the click's tolerance plus the half-width of a marker. */
+const PICK_SCAN_MARGIN_CSS_PX = HIT_TOLERANCE_CSS_PX + Math.ceil(MARKER_HALF_SIZE_CSS_PX);
+
 /**
  * The shown indicators from the top of their pane down, as the library orders their series: the greatest
  * series order is the one a click picks first.
@@ -30,7 +34,7 @@ function topmostFirst(
 /** Whether the point lands on the ink one of the indicator's drawn plots paints. */
 function hitsPlot(chart: IChartApi, shown: PickableIndicator, point: PanePoint): boolean {
   const drawnPlots = shown.series.filter((_series, plotIndex) => shown.plotVisible[plotIndex]);
-  return drawnPlots.some((series) => hitsInk(point, visibleInkOf(chart, series)));
+  return drawnPlots.some((series) => hitsInk(point, visibleInkOf(chart, series, point.x, PICK_SCAN_MARGIN_CSS_PX)));
 }
 
 /**

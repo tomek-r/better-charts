@@ -3,7 +3,7 @@ import { SymbolSearchDialog } from './SymbolSearchDialog';
 import { useSymbolSearch } from './useSymbolSearch';
 import type { BrokerSymbol } from '../../shared/bridge/types';
 import { useBridgeActions } from '../bridge/BridgeSessionProvider';
-import { useBridgeConnection, useLastSymbolSelection } from '../bridge/bridgeSelectors';
+import { useBridgeConnectionSelector, useLastSymbolSelection } from '../bridge/bridgeSelectors';
 import { useSymbolSearchControls, useSymbolSearchOpen } from './SymbolSearchProvider';
 import { useRecentSymbols, useSymbolListPersistence } from './useSymbolLists';
 import { useSymbolSearchHotkeys } from './useSymbolSearchHotkeys';
@@ -28,7 +28,8 @@ export function SymbolSearchView() {
   }, [searchOpen, searchClosing]);
   const search = useSymbolSearch();
   const { chooseSymbol } = useBridgeActions();
-  const { status } = useBridgeConnection();
+  // A boolean, so a heartbeat that leaves the state alone does not re-render the search view.
+  const connected = useBridgeConnectionSelector(({ status }) => status.state === 'connected');
   const lastSymbolSelection = useLastSymbolSelection();
   const {
     searchQuery,
@@ -65,15 +66,15 @@ export function SymbolSearchView() {
   useRecentSymbols(lastSymbolSelection, setRecent);
 
   useEffect(() => {
-    if (status.state !== 'connected') {
+    if (!connected) {
       setSearchLoading(false);
     }
-  }, [status.state, setSearchLoading]);
+  }, [connected, setSearchLoading]);
 
   useSymbolSearchHotkeys(requestClose, setSearchOpen);
 
   const chooseConnectedSymbol = async (item: BrokerSymbol) => {
-    if (status.state !== 'connected') {
+    if (!connected) {
       return;
     }
     setSearchLoading(false);

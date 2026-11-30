@@ -1,11 +1,12 @@
 use super::super::{
-    bridge_emit, build_streamed_tick_profile, build_tick_profile, claim_for_session,
-    collect_timeframe, completion_line, log_info, log_warn, request_history_inner, safety_net_line,
-    start_bar_collect, ChartSelection, HistoryUnavailableView, ProfileSource, TickPageResult,
-    TickProfileError, TickProfileLimit, TickProfileProgress, TickProfileRequest,
-    INDICATOR_SERIES_ID_PREFIX, INDICATOR_TICKS_ID_PREFIX,
+    bridge_emit, build_streamed_tick_profile_with_tick_size, build_tick_profile_with_tick_size,
+    cached_tick_size, claim_for_session, collect_timeframe, completion_line, log_info, log_warn,
+    request_history_inner, safety_net_line, start_bar_collect, ChartSelection, CompactTickProfile,
+    HistoryUnavailableView, ProfileSource, TickPageResult, TickProfileError, TickProfileLimit,
+    TickProfileProgress, TickProfileRequest, INDICATOR_SERIES_ID_PREFIX, INDICATOR_TICKS_ID_PREFIX,
 };
 use super::{Inbound, InboundOutcome};
+use rust_decimal::Decimal;
 use trading_core::protocol::{
     initial_history_bars, Envelope, ErrorCode, ErrorPayload, TickHistorySnapshot,
 };
@@ -22,53 +23,47 @@ pub(crate) async fn tick_history(inbound: &Inbound<'_>, message: Envelope) -> In
             );
         }
     };
-    let _session_work = match inbound.state.session_work.lock() {
-        Ok(guard) => guard,
-        Err(_) => return InboundOutcome::Continue,
-    };
-    if inbound
-        .state
-        .current_session
-        .lock()
-        .ok()
-        .and_then(|session| session.clone())
-        .as_deref()
-        != Some(inbound.session_id)
-    {
-        return InboundOutcome::Continue;
-    }
-    // The desktop's indicator ticks answer under ids of their own, so they never
-    // reach the profile's page stream, its cache or its events.
-    if let Some(outcome) = super::ticks::ticks_snapshot(inbound, &snapshot) {
-        return outcome;
-    }
-    let expected = {
-        let mut expected = inbound
-            .state
-            .expected_tick_profile
-            .lock()
-            .expect("tick profile mutex poisoned");
-        let Some((_, expected_id, _)) = expected.as_ref() else {
-            return InboundOutcome::Continue;
+    let prepared = {
+        let _session_work = match inbound.state.session_work.lock() {
+            Ok(guard) => guard,
+            Err(_) => return InboundOutcome::Continue,
         };
-        if snapshot.request_id != *expected_id {
+        if !is_current_session(inbound) {
             return InboundOutcome::Continue;
         }
-        expected.take().expect("checked above")
+        // The desktop's indicator ticks answer under ids of their own, so they never
+        // reach the profile's page stream, its cache or its events.
+        if let Some(outcome) = super::ticks::ticks_snapshot(inbound, &snapshot) {
+            return outcome;
+        }
+        let expected = {
+            let mut expected = inbound
+                .state
+                .expected_tick_profile
+                .lock()
+                .expect("tick profile mutex poisoned");
+            let Some((_, expected_id, _)) = expected.as_ref() else {
+                return InboundOutcome::Continue;
+            };
+            if snapshot.request_id != *expected_id {
+                return InboundOutcome::Continue;
+            }
+            expected.take().expect("checked above")
+        };
+        let (generation, _expected_id, _profile_request) = expected;
+        let (page_result, progress) = {
+            let mut controller = inbound
+                .state
+                .tick_controller
+                .lock()
+                .expect("tick controller mutex poisoned");
+            let page_result = controller.ingest(generation, snapshot);
+            let progress = controller.progress();
+            (page_result, progress)
+        };
+        prepare_tick_page(inbound, generation, page_result, progress)
     };
-    let (expected_generation, _expected_id, _profile_request) = expected;
-    let generation = expected_generation;
-    let (page_result, progress) = {
-        let mut controller = inbound
-            .state
-            .tick_controller
-            .lock()
-            .expect("tick controller mutex poisoned");
-        let page_result = controller.ingest(generation, snapshot);
-        let progress = controller.progress();
-        (page_result, progress)
-    };
-    finish_tick_page(inbound, page_result, progress)
+    complete_prepared_tick_page(inbound, prepared).await
 }
 
 pub(crate) async fn tick_price_history(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
@@ -93,54 +88,84 @@ pub(crate) async fn tick_price_history(inbound: &Inbound<'_>, message: Envelope)
                 )
             }
         };
-    let _session_work = match inbound.state.session_work.lock() {
-        Ok(guard) => guard,
-        Err(_) => return InboundOutcome::Continue,
+    let prepared = {
+        let _session_work = match inbound.state.session_work.lock() {
+            Ok(guard) => guard,
+            Err(_) => return InboundOutcome::Continue,
+        };
+        if !is_current_session(inbound) {
+            return InboundOutcome::Continue;
+        }
+        let expected = {
+            let mut slot = inbound
+                .state
+                .expected_tick_profile
+                .lock()
+                .expect("tick profile mutex poisoned");
+            if !slot
+                .as_ref()
+                .is_some_and(|(_, id, _)| *id == snapshot.request_id)
+            {
+                return InboundOutcome::Continue;
+            }
+            slot.take().expect("checked above")
+        };
+        let generation = expected.0;
+        let (page_result, progress) = {
+            let mut controller = inbound
+                .state
+                .tick_controller
+                .lock()
+                .expect("tick controller mutex poisoned");
+            let result = controller.ingest_price_counts(generation, snapshot);
+            (result, controller.progress())
+        };
+        prepare_tick_page(inbound, generation, page_result, progress)
     };
-    if inbound
+    complete_prepared_tick_page(inbound, prepared).await
+}
+
+fn is_current_session(inbound: &Inbound<'_>) -> bool {
+    inbound
         .state
         .current_session
         .lock()
         .ok()
         .and_then(|session| session.clone())
         .as_deref()
-        != Some(inbound.session_id)
-    {
-        return InboundOutcome::Continue;
-    }
-    let expected = {
-        let mut slot = inbound
-            .state
-            .expected_tick_profile
-            .lock()
-            .expect("tick profile mutex poisoned");
-        if !slot
-            .as_ref()
-            .is_some_and(|(_, id, _)| *id == snapshot.request_id)
-        {
-            return InboundOutcome::Continue;
-        }
-        slot.take().expect("checked above")
-    };
-    let (page_result, progress) = {
-        let mut controller = inbound
-            .state
-            .tick_controller
-            .lock()
-            .expect("tick controller mutex poisoned");
-        let result = controller.ingest_price_counts(expected.0, snapshot);
-        (result, controller.progress())
-    };
-    finish_tick_page(inbound, page_result, progress)
+        == Some(inbound.session_id)
 }
 
-pub(crate) fn finish_tick_page(
+/// Work prepared under `session_work` that can finish without holding any mutex
+/// across `.await`.
+enum PreparedTickPage {
+    Done(InboundOutcome),
+    BuildStreamed {
+        generation: u64,
+        cached: Option<Decimal>,
+        compact: CompactTickProfile,
+        request: TickProfileRequest,
+        elapsed_ms: u64,
+        pages: usize,
+    },
+    BuildFinal {
+        generation: u64,
+        cached: Option<Decimal>,
+        snapshot: TickHistorySnapshot,
+        request: TickProfileRequest,
+    },
+}
+
+/// Runs page bookkeeping under `session_work` and returns any heavy profile
+/// calculation to execute after releasing the gate.
+fn prepare_tick_page(
     inbound: &Inbound<'_>,
+    generation: u64,
     page_result: TickPageResult,
     progress: Option<TickProfileProgress>,
-) -> InboundOutcome {
-    let (final_snapshot, final_request) = match page_result {
-        TickPageResult::Stale => return InboundOutcome::Continue,
+) -> PreparedTickPage {
+    match page_result {
+        TickPageResult::Stale => PreparedTickPage::Done(InboundOutcome::Continue),
         TickPageResult::Next(next) => {
             if let Some(progress) = progress {
                 bridge_emit(inbound.events, "tick-profile-progress", progress);
@@ -150,45 +175,7 @@ pub(crate) fn finish_tick_page(
                 .pending_tick_profile
                 .lock()
                 .expect("tick profile mutex poisoned") = Some(next);
-            return InboundOutcome::Continue;
-        }
-        TickPageResult::Final(snapshot, request) => {
-            if let Some(progress) = progress {
-                bridge_emit(inbound.events, "tick-profile-progress", progress);
-            }
-            (snapshot, request)
-        }
-        TickPageResult::Streamed(compact, request) => {
-            if let Some(progress) = progress {
-                bridge_emit(inbound.events, "tick-profile-progress", progress);
-            }
-            let (elapsed_ms, pages) = {
-                let mut controller = inbound
-                    .state
-                    .tick_controller
-                    .lock()
-                    .expect("tick controller mutex poisoned");
-                let stats = controller.profile_stats();
-                controller.finish();
-                stats
-            };
-            match build_streamed_tick_profile(inbound.state, compact, &request) {
-                Ok(result) => {
-                    bridge_emit(inbound.events, "tick-profile", result);
-                    log_tick_completion(&request, elapsed_ms, pages);
-                }
-                Err(error) => bridge_emit(
-                    inbound.events,
-                    "tick-profile-error",
-                    TickProfileError {
-                        symbol: request.wire.symbol,
-                        from_ms: request.wire.from_ms,
-                        end_ms: request.wire.to_ms,
-                        message: error.to_owned(),
-                    },
-                ),
-            }
-            return InboundOutcome::Continue;
+            PreparedTickPage::Done(InboundOutcome::Continue)
         }
         TickPageResult::Limit(
             request,
@@ -209,7 +196,7 @@ pub(crate) fn finish_tick_page(
                 .expect("tick controller mutex poisoned")
                 .finish();
             start_bar_collect(inbound.events, inbound.state, request);
-            return InboundOutcome::Continue;
+            PreparedTickPage::Done(InboundOutcome::Continue)
         }
         TickPageResult::Limit(request, limit) => {
             if let Some(progress) = progress {
@@ -232,29 +219,240 @@ pub(crate) fn finish_tick_page(
                     message: limit.message(),
                 },
             );
-            return InboundOutcome::Continue;
+            PreparedTickPage::Done(InboundOutcome::Continue)
         }
-        TickPageResult::Error(error) => return InboundOutcome::Teardown(error),
-    };
-    let result = match build_tick_profile(inbound.state, final_snapshot, &final_request) {
-        Ok(result) => result,
-        Err(error) => {
-            return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, error);
+        TickPageResult::Error(error) => PreparedTickPage::Done(InboundOutcome::Teardown(error)),
+        TickPageResult::Streamed(compact, request) => {
+            if let Some(progress) = progress {
+                bridge_emit(inbound.events, "tick-profile-progress", progress);
+            }
+            let cached = cached_tick_size(inbound.state, &request.wire.symbol);
+            let (elapsed_ms, pages) = {
+                let mut controller = inbound
+                    .state
+                    .tick_controller
+                    .lock()
+                    .expect("tick controller mutex poisoned");
+                let stats = controller.profile_stats();
+                controller.finish();
+                stats
+            };
+            PreparedTickPage::BuildStreamed {
+                generation,
+                cached,
+                compact,
+                request,
+                elapsed_ms,
+                pages,
+            }
         }
-    };
-    let (elapsed_ms, pages) = {
-        let mut controller = inbound
-            .state
-            .tick_controller
-            .lock()
-            .expect("tick controller mutex poisoned");
-        let stats = controller.profile_stats();
-        controller.finish();
-        stats
-    };
-    bridge_emit(inbound.events, "tick-profile", result);
-    log_tick_completion(&final_request, elapsed_ms, pages);
-    InboundOutcome::Continue
+        TickPageResult::Final(snapshot, request) => {
+            if let Some(progress) = progress {
+                bridge_emit(inbound.events, "tick-profile-progress", progress);
+            }
+            let cached = cached_tick_size(inbound.state, &snapshot.symbol);
+            PreparedTickPage::BuildFinal {
+                generation,
+                cached,
+                snapshot,
+                request,
+            }
+        }
+    }
+}
+
+/// Synchronous finisher kept for unit tests; delegates bookkeeping to
+/// [`prepare_tick_page`].
+#[cfg(test)]
+pub(crate) fn finish_tick_page(
+    inbound: &Inbound<'_>,
+    page_result: TickPageResult,
+    progress: Option<TickProfileProgress>,
+) -> InboundOutcome {
+    let generation = inbound
+        .state
+        .tick_controller
+        .lock()
+        .expect("tick controller mutex poisoned")
+        .generation;
+    match prepare_tick_page(inbound, generation, page_result, progress) {
+        PreparedTickPage::Done(outcome) => outcome,
+        PreparedTickPage::BuildStreamed {
+            generation: _,
+            cached,
+            compact,
+            request,
+            elapsed_ms,
+            pages,
+        } => {
+            match build_streamed_tick_profile_with_tick_size(cached, compact, &request) {
+                Ok(result) => {
+                    bridge_emit(inbound.events, "tick-profile", result);
+                    log_tick_completion(&request, elapsed_ms, pages);
+                }
+                Err(error) => bridge_emit(
+                    inbound.events,
+                    "tick-profile-error",
+                    TickProfileError {
+                        symbol: request.wire.symbol,
+                        from_ms: request.wire.from_ms,
+                        end_ms: request.wire.to_ms,
+                        message: error.to_owned(),
+                    },
+                ),
+            }
+            InboundOutcome::Continue
+        }
+        PreparedTickPage::BuildFinal {
+            generation: _,
+            cached,
+            snapshot,
+            request,
+        } => {
+            let result = match build_tick_profile_with_tick_size(cached, snapshot, &request) {
+                Ok(result) => result,
+                Err(error) => {
+                    return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, error);
+                }
+            };
+            let (elapsed_ms, pages) = {
+                let mut controller = inbound
+                    .state
+                    .tick_controller
+                    .lock()
+                    .expect("tick controller mutex poisoned");
+                let stats = controller.profile_stats();
+                controller.finish();
+                stats
+            };
+            bridge_emit(inbound.events, "tick-profile", result);
+            log_tick_completion(&request, elapsed_ms, pages);
+            InboundOutcome::Continue
+        }
+    }
+}
+
+/// Runs heavy profile math on a blocking thread with `session_work` released so
+/// a multi-day tick range never stalls the TCP loop or Tauri commands.
+async fn complete_prepared_tick_page(
+    inbound: &Inbound<'_>,
+    prepared: PreparedTickPage,
+) -> InboundOutcome {
+    match prepared {
+        PreparedTickPage::Done(outcome) => outcome,
+        PreparedTickPage::BuildStreamed {
+            generation,
+            cached,
+            compact,
+            request,
+            elapsed_ms,
+            pages,
+        } => {
+            let Ok((result, request)) = tokio::task::spawn_blocking(move || {
+                (
+                    build_streamed_tick_profile_with_tick_size(cached, compact, &request),
+                    request,
+                )
+            })
+            .await
+            else {
+                return InboundOutcome::Continue;
+            };
+            // Re-take the gate before publishing: the session may have ended, or a
+            // newer request / cancel may have advanced `generation` while the counts
+            // were folded on the blocking pool.
+            let _session_work = match inbound.state.session_work.lock() {
+                Ok(guard) => guard,
+                Err(_) => return InboundOutcome::Continue,
+            };
+            if !is_current_session(inbound) {
+                return InboundOutcome::Continue;
+            }
+            if inbound
+                .state
+                .tick_controller
+                .lock()
+                .expect("tick controller mutex poisoned")
+                .generation
+                != generation
+            {
+                return InboundOutcome::Continue;
+            }
+            match result {
+                Ok(result) => {
+                    bridge_emit(inbound.events, "tick-profile", result);
+                    log_tick_completion(&request, elapsed_ms, pages);
+                }
+                Err(error) => bridge_emit(
+                    inbound.events,
+                    "tick-profile-error",
+                    TickProfileError {
+                        symbol: request.wire.symbol,
+                        from_ms: request.wire.from_ms,
+                        end_ms: request.wire.to_ms,
+                        message: error.to_owned(),
+                    },
+                ),
+            }
+            InboundOutcome::Continue
+        }
+        PreparedTickPage::BuildFinal {
+            generation,
+            cached,
+            snapshot,
+            request,
+        } => {
+            let Ok((result, final_request)) = tokio::task::spawn_blocking(move || {
+                (
+                    build_tick_profile_with_tick_size(cached, snapshot, &request),
+                    request,
+                )
+            })
+            .await
+            else {
+                return InboundOutcome::Continue;
+            };
+            // Re-take the gate before touching controller state or emitting: the
+            // session may have ended, or a cancel / newer request may have superseded
+            // this generation while the profile was built.
+            let _session_work = match inbound.state.session_work.lock() {
+                Ok(guard) => guard,
+                Err(_) => return InboundOutcome::Continue,
+            };
+            if !is_current_session(inbound) {
+                return InboundOutcome::Continue;
+            }
+            let (elapsed_ms, pages) = {
+                let mut controller = inbound
+                    .state
+                    .tick_controller
+                    .lock()
+                    .expect("tick controller mutex poisoned");
+                if controller.generation != generation
+                    || !controller
+                        .active
+                        .as_ref()
+                        .is_some_and(|active| active.generation == generation)
+                {
+                    return InboundOutcome::Continue;
+                }
+                let stats = controller.profile_stats();
+                if result.is_ok() {
+                    controller.finish();
+                }
+                stats
+            };
+            let result = match result {
+                Ok(result) => result,
+                Err(error) => {
+                    return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, error);
+                }
+            };
+            bridge_emit(inbound.events, "tick-profile", result);
+            log_tick_completion(&final_request, elapsed_ms, pages);
+            InboundOutcome::Continue
+        }
+    }
 }
 
 fn log_tick_completion(request: &TickProfileRequest, elapsed_ms: u64, pages: usize) {
@@ -491,4 +689,143 @@ pub(crate) async fn tick_history_error(inbound: &Inbound<'_>, message: Envelope)
         },
     );
     InboundOutcome::Continue
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bridge::{BridgeEvents, BridgeState, ProfileSettings, TickProfileRequest};
+    use crate::execution_adapter::ExecutionAdapterState;
+    use crate::execution_journal::ExecutionSafetyState;
+    use std::sync::{Arc, Mutex};
+    use trading_core::protocol::{MarketTick, TickHistoryRequest};
+    use trading_core::volume_profile::FixedRangeProfileAccumulator;
+
+    #[derive(Default)]
+    struct CapturingEvents(Mutex<Vec<(String, serde_json::Value)>>);
+
+    impl BridgeEvents for CapturingEvents {
+        fn emit_value(&self, event: &str, payload: &serde_json::Value) {
+            self.0
+                .lock()
+                .unwrap()
+                .push((event.to_owned(), payload.clone()));
+        }
+    }
+
+    fn sample_request(from_ms: i64, to_ms: i64) -> TickProfileRequest {
+        TickProfileRequest {
+            wire: TickHistoryRequest {
+                symbol: "EURUSD".into(),
+                from_ms,
+                to_ms,
+                max_ticks: 1000,
+            },
+            settings: ProfileSettings::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn superseded_build_final_preserves_new_request_and_drops_stale_emit() {
+        let state = BridgeState::default();
+        let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
+        *state.current_session.lock().unwrap() = Some("s1".into());
+        let captured = Arc::new(CapturingEvents::default());
+        let events: Arc<dyn BridgeEvents> = captured.clone();
+        let inbound = Inbound {
+            events: &events,
+            state: &state,
+            adapter: &adapter,
+            session_id: "s1",
+        };
+
+        let req_a = sample_request(1_000, 2_000);
+        let req_b = sample_request(3_000, 4_000);
+        let gen_a = {
+            let mut controller = state.tick_controller.lock().unwrap();
+            controller.begin(req_a.clone());
+            controller.generation
+        };
+        let prepared = PreparedTickPage::BuildFinal {
+            generation: gen_a,
+            cached: Some(Decimal::new(1, 5)),
+            snapshot: TickHistorySnapshot {
+                request_id: "rust-ticks-1".into(),
+                symbol: "EURUSD".into(),
+                from_ms: 1_000,
+                to_ms: 2_000,
+                tick_size: "0.00001".into(),
+                complete: true,
+                ticks: vec![MarketTick {
+                    time_ms: 1_500,
+                    bid: "1.10000".into(),
+                    ask: "1.10010".into(),
+                    last: "1.10005".into(),
+                    volume: 1,
+                    volume_real: "1".into(),
+                    flags: 0,
+                }],
+            },
+            request: req_a,
+        };
+
+        // While BuildFinal is off-lock, a newer request supersedes generation A.
+        let gen_b = {
+            let mut controller = state.tick_controller.lock().unwrap();
+            controller.begin(req_b);
+            controller.generation
+        };
+
+        let outcome = complete_prepared_tick_page(&inbound, prepared).await;
+        assert!(matches!(outcome, InboundOutcome::Continue));
+        assert!(captured.0.lock().unwrap().is_empty());
+        let controller = state.tick_controller.lock().unwrap();
+        assert_eq!(controller.generation, gen_b);
+        assert_eq!(
+            controller.active.as_ref().map(|active| active.generation),
+            Some(gen_b),
+            "stale BuildFinal must not finish the newer active request"
+        );
+    }
+
+    #[tokio::test]
+    async fn cancelled_build_streamed_drops_stale_emit() {
+        let state = BridgeState::default();
+        let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
+        *state.current_session.lock().unwrap() = Some("s1".into());
+        let captured = Arc::new(CapturingEvents::default());
+        let events: Arc<dyn BridgeEvents> = captured.clone();
+        let inbound = Inbound {
+            events: &events,
+            state: &state,
+            adapter: &adapter,
+            session_id: "s1",
+        };
+
+        let req_a = sample_request(1_000, 2_000);
+        let gen_a = {
+            let mut controller = state.tick_controller.lock().unwrap();
+            controller.begin(req_a.clone());
+            controller.generation
+        };
+        let prepared = PreparedTickPage::BuildStreamed {
+            generation: gen_a,
+            cached: Some(Decimal::new(1, 5)),
+            compact: CompactTickProfile {
+                tick_size: "0.00001".into(),
+                complete: true,
+                counts: FixedRangeProfileAccumulator::new(16),
+            },
+            request: req_a,
+            elapsed_ms: 5,
+            pages: 1,
+        };
+
+        // Cancel advances generation before spawn_blocking completes.
+        state.tick_controller.lock().unwrap().cancel();
+
+        let outcome = complete_prepared_tick_page(&inbound, prepared).await;
+        assert!(matches!(outcome, InboundOutcome::Continue));
+        assert!(captured.0.lock().unwrap().is_empty());
+    }
 }

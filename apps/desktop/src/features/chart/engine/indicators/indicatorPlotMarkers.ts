@@ -197,12 +197,30 @@ interface MarkerPaint {
   readonly verticalPixelRatio: number;
 }
 
+/**
+ * Paints the markers in the frame's colour order, stroking each run of neighbours that share a colour in one path:
+ * a run costs one draw call instead of one per marker, and every marker starts its own subpath, so no two join.
+ */
 function paintMarkers(context: CanvasRenderingContext2D, markers: readonly PaintedMarker[], paint: MarkerPaint): void {
   context.save();
   context.lineWidth = paint.strokeWidth;
+  let open = false;
+  let runColor = paint.color;
   for (const marker of markers) {
-    context.strokeStyle = marker.color ?? paint.color;
-    strokeMarker(context, paint, bitmapCentreOf(marker, paint));
+    const color = marker.color ?? paint.color;
+    if (!open || color !== runColor) {
+      if (open) {
+        context.stroke();
+      }
+      context.strokeStyle = color;
+      context.beginPath();
+      open = true;
+    }
+    runColor = color;
+    traceMarker(context, paint, bitmapCentreOf(marker, paint));
+  }
+  if (open) {
+    context.stroke();
   }
   context.restore();
 }
@@ -211,8 +229,8 @@ function bitmapCentreOf(marker: MarkerPoint, paint: MarkerPaint): MarkerPoint {
   return { x: marker.x * paint.horizontalPixelRatio, y: marker.y * paint.verticalPixelRatio };
 }
 
-/** Strokes one marker at `centre`; a stem also needs the bitmap y of price zero. */
-function strokeMarker(context: CanvasRenderingContext2D, paint: MarkerPaint, centre: MarkerPoint): void {
+/** Traces one marker at `centre` into the current path; a stem also needs the bitmap y of price zero. */
+function traceMarker(context: CanvasRenderingContext2D, paint: MarkerPaint, centre: MarkerPoint): void {
   const shape = paint.shape;
   if (shape === 'circle') {
     traceCircle(context, markerCircle(centre, paint.halfSize));
@@ -222,12 +240,10 @@ function strokeMarker(context: CanvasRenderingContext2D, paint: MarkerPaint, cen
   if (segments === null) {
     return;
   }
-  context.beginPath();
   for (const segment of segments) {
     context.moveTo(segment.from.x, segment.from.y);
     context.lineTo(segment.to.x, segment.to.y);
   }
-  context.stroke();
 }
 
 /** A stem without a zero coordinate has nowhere to fall, so it is left out. */
@@ -246,8 +262,9 @@ function segmentsOf(
   return baseY === null ? null : [stemSegment(centre.x, centre.y, baseY)];
 }
 
+/** Traces one circle into the current path; the move to its first point keeps the arc its own subpath. */
 function traceCircle(context: CanvasRenderingContext2D, circle: MarkerCircle): void {
-  context.beginPath();
-  context.arc(circle.centre.x, circle.centre.y, circle.radius, 0, FULL_CIRCLE_RADIANS);
-  context.stroke();
+  const { centre, radius } = circle;
+  context.moveTo(centre.x + radius, centre.y);
+  context.arc(centre.x, centre.y, radius, 0, FULL_CIRCLE_RADIANS);
 }

@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { useBridgeConnectionSelector } from '../../bridge/bridgeSelectors';
 import { useChartSettings } from '../chartSettings/ChartSettingsProvider';
 import { chartTimeLabelsOf } from '../chartSettings/scalesAppearanceSetting';
-import { createChartTimeFormat } from './chartTimeFormat';
+import { createChartTimeFormat, type ChartTimeFormat } from './chartTimeFormat';
 import { ChartTimeZoneMenu } from './ChartTimeZoneMenu';
 import { useChartClock } from './useChartClock';
 
@@ -25,7 +25,6 @@ export function ChartTimeZoneControl() {
     () => createChartTimeFormat(zone, brokerUtcOffsetMinutes, labels),
     [brokerUtcOffsetMinutes, labels, zone],
   );
-  const clock = useChartClock(format);
   const [open, setOpen] = useState(false);
   const pickerRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -48,7 +47,7 @@ export function ChartTimeZoneControl() {
         aria-expanded={open}
         onClick={() => setOpen((current) => !current)}
       >
-        {clock ?? EXCHANGE_BUTTON_LABEL}
+        <ChartClockLabel format={format} />
       </button>
       {open && (
         <ChartTimeZoneMenu
@@ -62,4 +61,10 @@ export function ChartTimeZoneControl() {
       )}
     </div>
   );
+}
+
+/** The button's face as its own leaf, so the one-second tick re-renders the label and nothing else. */
+function ChartClockLabel({ format }: { format: ChartTimeFormat }) {
+  const clock = useChartClock(format);
+  return <>{clock ?? EXCHANGE_BUTTON_LABEL}</>;
 }

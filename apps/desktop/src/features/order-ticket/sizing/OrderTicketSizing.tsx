@@ -8,7 +8,7 @@ export function OrderTicketSizing() {
   const {
     stagedOnChart,
     slOn,
-    stopLoss,
+    stopLossBlank,
     currency,
     instrument,
     unitsMode,
@@ -77,7 +77,7 @@ export function OrderTicketSizing() {
       {stagedOnChart && unitsMode !== 'units' && riskEntered && !slOn && (
         <ErrorNotification message={SIZING_NEEDS_STOP_MESSAGE} />
       )}
-      {stagedOnChart && unitsMode !== 'units' && slOn && !stopLoss.trim() && (
+      {stagedOnChart && unitsMode !== 'units' && slOn && stopLossBlank && (
         <p className="ticket-hint">Risk sizing needs the stop distance — set the Stop loss price.</p>
       )}
       {riskEntered &&

@@ -1,5 +1,6 @@
 import { createContext, useMemo, useState, type ReactNode } from 'react';
-import { createFieldStore, useStoreField, type FieldStore } from '../../shared/store/fieldStore';
+import { useStore } from 'zustand';
+import { createFieldStore, type FieldStore } from '../../shared/store/fieldStore';
 import { useRequiredContext } from '../../shared/context/useRequiredContext';
 
 export type SideDrawerId = 'tradePanel' | 'objectTree';
@@ -37,8 +38,7 @@ export function SideDrawerProvider({ children }: { children: ReactNode }) {
 
 export function useSideDrawerOpen(drawer: SideDrawerId): boolean {
   const store = useRequiredContext(SideDrawerStoreContext, MISSING_PROVIDER_MESSAGE);
-  const [openDrawer] = useStoreField(store, 'openDrawer');
-  return openDrawer === drawer;
+  return useStore(store, (state) => state.openDrawer === drawer);
 }
 
 export function useSideDrawerActions(): SideDrawerActions {

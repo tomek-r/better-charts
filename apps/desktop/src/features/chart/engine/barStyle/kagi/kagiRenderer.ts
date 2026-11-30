@@ -14,6 +14,18 @@ interface KagiSegment {
   readonly style: KagiStrokeStyle;
 }
 
+/** The line's strokes, together with the very points they were read from, so a later paint can reuse them. */
+interface KagiStrokeMemo {
+  readonly points: readonly KagiPoint[];
+  readonly strokes: readonly KagiStroke[];
+}
+
+/** A pen: the colour and device width that a run of pieces is stroked with. */
+interface KagiPen {
+  readonly color: string;
+  readonly width: number;
+}
+
 /** The thinnest a stroke can be drawn, so a one-pixel yin line never falls below a device pixel. */
 const ONE_DEVICE_PIXEL = 1;
 
@@ -70,30 +82,58 @@ function crispCentre(mediaValue: number, pixelRatio: number, deviceWidth: number
   return deviceWidth % 2 === 0 ? Math.round(scaled) : Math.floor(scaled) + 0.5;
 }
 
-/** Paints one piece, scaled by the pixel ratio across its own direction: a vertical is as wide as its line. */
-function paintSegment(
+/** The colour and device width a piece is stroked with, scaled across its own direction. */
+function penOf(options: KagiOptions, segment: KagiSegment, ratios: DevicePixelRatios): KagiPen {
+  const paint = kagiStylePaint(options, segment.style);
+  const across = segment.x1 === segment.x2 ? ratios.horizontalPixelRatio : ratios.verticalPixelRatio;
+  return { color: paint.color, width: Math.max(ONE_DEVICE_PIXEL, Math.round(paint.width * across)) };
+}
+
+/** Traces one piece into the current path, its line centred on the device grid so it covers whole pixels. */
+function traceSegment(
   context: CanvasRenderingContext2D,
-  options: KagiOptions,
   segment: KagiSegment,
   ratios: DevicePixelRatios,
+  deviceWidth: number,
 ): void {
-  const vertical = segment.x1 === segment.x2;
-  const paint = kagiStylePaint(options, segment.style);
-  const across = vertical ? ratios.horizontalPixelRatio : ratios.verticalPixelRatio;
-  const width = Math.max(ONE_DEVICE_PIXEL, Math.round(paint.width * across));
-  context.strokeStyle = paint.color;
-  context.lineWidth = width;
-  context.beginPath();
-  if (vertical) {
-    const x = crispCentre(segment.x1, ratios.horizontalPixelRatio, width);
+  if (segment.x1 === segment.x2) {
+    const x = crispCentre(segment.x1, ratios.horizontalPixelRatio, deviceWidth);
     context.moveTo(x, segment.y1 * ratios.verticalPixelRatio);
     context.lineTo(x, segment.y2 * ratios.verticalPixelRatio);
-  } else {
-    const y = crispCentre(segment.y1, ratios.verticalPixelRatio, width);
-    context.moveTo(segment.x1 * ratios.horizontalPixelRatio, y);
-    context.lineTo(segment.x2 * ratios.horizontalPixelRatio, y);
+    return;
   }
-  context.stroke();
+  const y = crispCentre(segment.y1, ratios.verticalPixelRatio, deviceWidth);
+  context.moveTo(segment.x1 * ratios.horizontalPixelRatio, y);
+  context.lineTo(segment.x2 * ratios.horizontalPixelRatio, y);
+}
+
+/**
+ * Paints the pieces in the bars' order, stroking each run of neighbours that share a pen in one path: the run then
+ * costs one state change and one draw call instead of one of each per piece, and traces the same geometry either way.
+ */
+function paintSegments(
+  context: CanvasRenderingContext2D,
+  options: KagiOptions,
+  segments: readonly KagiSegment[],
+  ratios: DevicePixelRatios,
+): void {
+  let pen: KagiPen | null = null;
+  for (const segment of segments) {
+    const next = penOf(options, segment, ratios);
+    if (pen === null || next.color !== pen.color || next.width !== pen.width) {
+      if (pen !== null) {
+        context.stroke();
+      }
+      context.strokeStyle = next.color;
+      context.lineWidth = next.width;
+      context.beginPath();
+      pen = next;
+    }
+    traceSegment(context, segment, ratios, next.width);
+  }
+  if (pen !== null) {
+    context.stroke();
+  }
 }
 
 /**
@@ -104,14 +144,17 @@ function paintSegment(
 export class KagiRenderer extends CustomBarRenderer<KagiPoint, KagiOptions> {
   protected override options: KagiOptions = KAGI_DEFAULT_OPTIONS;
 
+  private strokeMemo: KagiStrokeMemo | null = null;
+
   protected drawVisibleBars(
     target: SeriesRenderingTarget,
     priceConverter: PriceToCoordinateConverter,
     data: PaneRendererCustomData<Time, KagiPoint>,
     visibleBars: VisibleBarIndices,
   ): void {
-    // A stroke's style follows from every stroke before it, so the whole line is segmented once per paint.
-    const strokes = kagiStrokes(data.bars.map((bar) => bar.originalData));
+    // A stroke's style follows from every stroke before it, so the line is segmented on the whole chart's bars and
+    // the result kept until one of those bars changes, rather than rescanned on every pan, zoom and hover.
+    const strokes = this.strokesOf(data.bars);
     const segments = kagiSegments(data, strokes, visibleBars, priceConverter);
     if (segments.length === 0) {
       return;
@@ -119,10 +162,27 @@ export class KagiRenderer extends CustomBarRenderer<KagiPoint, KagiOptions> {
     target.useBitmapCoordinateSpace(({ context, horizontalPixelRatio, verticalPixelRatio }) => {
       context.save();
       const ratios: DevicePixelRatios = { horizontalPixelRatio, verticalPixelRatio };
-      for (const segment of segments) {
-        paintSegment(context, this.options, segment, ratios);
-      }
+      paintSegments(context, this.options, segments, ratios);
       context.restore();
     });
+  }
+
+  /**
+   * The whole line's strokes, segmented again only when one of the bars hands over a new data object: the memo
+   * keeps the very points it read, so a pan, a zoom or a hover finds every one of them unchanged and reuses them.
+   */
+  private strokesOf(bars: readonly CustomBarItemData<Time, KagiPoint>[]): readonly KagiStroke[] {
+    const memo = this.strokeMemo;
+    if (
+      memo !== null &&
+      memo.points.length === bars.length &&
+      memo.points.every((point, index) => point === bars[index]?.originalData)
+    ) {
+      return memo.strokes;
+    }
+    const points = bars.map((bar) => bar.originalData);
+    const strokes = kagiStrokes(points);
+    this.strokeMemo = { points, strokes };
+    return strokes;
   }
 }

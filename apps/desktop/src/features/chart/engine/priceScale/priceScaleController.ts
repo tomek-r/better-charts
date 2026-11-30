@@ -96,8 +96,12 @@ export class PriceScaleController {
     this.sync();
   }
 
-  /** Re-reads every row from its own scale and re-places it on its pane. Call after changing the scale. */
+  /**
+   * Re-reads every row from its own scale and re-places it on its pane. Call after changing the scale. The
+   * gear's host is measured here, off the tick path, so the tick path places it without reading a rect.
+   */
   sync(): void {
+    this.settingsButton.measure();
     this.syncRows();
     this.rows().forEach((row, paneIndex) => this.syncRow(row, paneIndex));
   }

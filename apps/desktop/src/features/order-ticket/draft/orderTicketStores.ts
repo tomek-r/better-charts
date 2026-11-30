@@ -54,6 +54,28 @@ export type OrderTicketDraftStore = {
   volumeManual: boolean;
 };
 
+/** Draft fields every runtime that reads the order's geometry (side, prices, stage) needs. */
+export type OrderTicketDraftGeometry = Pick<
+  OrderTicketDraftStore,
+  'riskSide' | 'entry' | 'orderKind' | 'stopLoss' | 'takeProfit' | 'stagedOnChart' | 'ticketStage'
+>;
+
+/**
+ * Single source of truth for the geometry slice, so the entry and risk-preview
+ * runtimes select and forward it identically instead of duplicating the list.
+ */
+export function selectDraftOrderGeometry(state: OrderTicketDraftGeometry): OrderTicketDraftGeometry {
+  return {
+    riskSide: state.riskSide,
+    entry: state.entry,
+    orderKind: state.orderKind,
+    stopLoss: state.stopLoss,
+    takeProfit: state.takeProfit,
+    stagedOnChart: state.stagedOnChart,
+    ticketStage: state.ticketStage,
+  };
+}
+
 export type OrderTicketBrokerStore = {
   riskPreview: RiskPreview | undefined;
   riskProjection: RiskPreview | undefined;

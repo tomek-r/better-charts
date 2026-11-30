@@ -1,4 +1,5 @@
 import { useStore } from 'zustand';
+import { useShallow } from 'zustand/react/shallow';
 import { useStableByContent } from '../../../shared/identity/useStableByContent';
 import type { ChartTicketOverlayState } from '../../chart/workspace/useChartWorkspaceMirrorEffects';
 import { deriveOrderRiskBasis } from '../sizing/riskBasis';
@@ -8,15 +9,63 @@ import { useOrderTicketActions, useOrderTicketStores, type TicketActions } from 
 import type { OrderTicketInputs } from '../draft/orderTicketInputs';
 import type { OrderTicketStores } from '../draft/orderTicketStores';
 
+// Stable placeholder used while the ticket is not staged on the chart.
+const EMPTY_DISPLAY = { slMoney: undefined, tpMoney: undefined, riskRewardLabel: undefined };
+
 export function useOrderTicketChartRuntime(
   inputs: Pick<OrderTicketInputs, 'instrument' | 'account' | 'snapshot' | 'quote'>,
 ): ChartTicketOverlayState {
   const stores = useOrderTicketStores();
-  const draft = useStore(stores.draft);
-  const broker = useStore(stores.broker);
-  const { instrument, account, quote } = inputs;
-  const { unitsMode, riskAmount, equityAllocationPercent, stagedOnChart } = draft;
-  const { riskSide, orderKind, entry, limitPrice } = draft;
+  const draft = useStore(
+    stores.draft,
+    useShallow((state) => ({
+      unitsMode: state.unitsMode,
+      riskAmount: state.riskAmount,
+      equityAllocationPercent: state.equityAllocationPercent,
+      stagedOnChart: state.stagedOnChart,
+      stagedDragging: state.stagedDragging,
+      dragSlMoney: state.dragSlMoney,
+      riskSide: state.riskSide,
+      orderKind: state.orderKind,
+      entry: state.entry,
+      limitPrice: state.limitPrice,
+      stopLoss: state.stopLoss,
+      takeProfit: state.takeProfit,
+      slOn: state.slOn,
+      tpOn: state.tpOn,
+      orderVolume: state.orderVolume,
+      volumeManual: state.volumeManual,
+      draftVersion: state.draftVersion,
+    })),
+  );
+  const broker = useStore(
+    stores.broker,
+    useShallow((state) => ({
+      riskError: state.riskError,
+      riskPreview: state.riskPreview,
+      riskProjection: state.riskProjection,
+    })),
+  );
+  const { instrument, account, snapshot, quote } = inputs;
+  const {
+    unitsMode,
+    riskAmount,
+    equityAllocationPercent,
+    stagedOnChart,
+    stagedDragging,
+    dragSlMoney,
+    riskSide,
+    orderKind,
+    entry,
+    limitPrice,
+    stopLoss,
+    takeProfit,
+    slOn,
+    tpOn,
+    orderVolume,
+    volumeManual,
+    draftVersion,
+  } = draft;
   // Stable between equal bands so the chart mirror effect does not re-run.
   const slBand = useStableByContent<StopLossBand>(
     stagedOnChart
@@ -41,49 +90,50 @@ export function useOrderTicketChartRuntime(
         })
       : undefined,
   );
-  const effectiveVolume = draft.orderVolume.trim();
-  const fullDisplay = deriveStagedOrderDisplay({
-    instrument: inputs.instrument,
-    account: inputs.account,
-    snapshot: inputs.snapshot,
-    riskSide: draft.riskSide,
-    entry: draft.entry,
-    limitPrice: draft.limitPrice,
-    orderKind: draft.orderKind,
-    stopLoss: draft.stopLoss,
-    takeProfit: draft.takeProfit,
-    slOn: draft.slOn,
-    tpOn: draft.tpOn,
-    effectiveVolume,
-    unitsMode: draft.unitsMode,
-    volumeManual: draft.volumeManual,
-    sizingFailed: broker.riskError !== undefined,
-    riskPreview: broker.riskPreview,
-    draftVersion: draft.draftVersion,
-    lastPreview:
-      broker.riskProjection?.draftVersion === draft.draftVersion
-        ? broker.riskProjection
-        : stores.coordination.riskPreviewDisplayRef.current,
-  });
-  const display = {
-    ...fullDisplay,
-    slMoney:
-      draft.stagedDragging && draft.unitsMode !== 'units'
-        ? (draft.dragSlMoney ?? fullDisplay.slMoney)
-        : fullDisplay.slMoney,
-  };
+  const effectiveVolume = orderVolume.trim();
+  // Nothing renders off-chart, so skip the derivation entirely until staged.
+  const fullDisplay = stagedOnChart
+    ? deriveStagedOrderDisplay({
+        instrument,
+        account,
+        snapshot,
+        riskSide,
+        entry,
+        limitPrice,
+        orderKind,
+        stopLoss,
+        takeProfit,
+        slOn,
+        tpOn,
+        effectiveVolume,
+        unitsMode,
+        volumeManual,
+        sizingFailed: broker.riskError !== undefined,
+        riskPreview: broker.riskPreview,
+        draftVersion,
+        lastPreview:
+          broker.riskProjection?.draftVersion === draftVersion
+            ? broker.riskProjection
+            : stores.coordination.riskPreviewDisplayRef.current,
+      })
+    : undefined;
+  const baseDisplay = fullDisplay ?? EMPTY_DISPLAY;
+  const display =
+    fullDisplay && stagedDragging && unitsMode !== 'units'
+      ? { ...fullDisplay, slMoney: dragSlMoney ?? fullDisplay.slMoney }
+      : baseDisplay;
 
   return {
     submitSwapPendingRef: stores.coordination.submitSwapPendingRef,
     stagedPrevPriceRef: stores.coordination.stagedPrevPriceRef,
-    stagedOnChart: draft.stagedOnChart,
-    entry: draft.entry,
-    stopLoss: draft.stopLoss,
-    takeProfit: draft.takeProfit,
-    slOn: draft.slOn,
-    tpOn: draft.tpOn,
-    riskSide: draft.riskSide,
-    orderKind: draft.orderKind,
+    stagedOnChart,
+    entry,
+    stopLoss,
+    takeProfit,
+    slOn,
+    tpOn,
+    riskSide,
+    orderKind,
     effectiveVolume,
     display,
     slBand,

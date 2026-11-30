@@ -20,9 +20,16 @@ import {
 } from './footprintGeometry';
 import { footprintImbalanceBox, imbalanceMarkColor } from './footprintImbalance';
 import { footprintLayoutOf } from './footprintModes';
+import {
+  FootprintRenderCache,
+  footprintBoldFont,
+  footprintFont,
+  paintFootprintMarks,
+  type FootprintMarks,
+} from './footprintRenderCache';
 import type { FootprintSide } from './footprintShades';
-import { footprintStackedZones, type FootprintStackedZone } from './footprintStackedZones';
-import { footprintSummaryLayout, paintFootprintSummaryBox, type FootprintTextMark } from './footprintSummary';
+import type { FootprintStackedZone } from './footprintStackedZones';
+import { footprintSummaryLayout, paintFootprintSummaryBox } from './footprintSummary';
 import {
   FOOTPRINT_FONT_SIZE,
   footprintBarTextSize,
@@ -32,28 +39,9 @@ import {
   type FootprintTextWeight,
   type FootprintTextWidth,
 } from './footprintTextSize';
-import {
-  paintValueAreaLines,
-  paintValueAreaMarkers,
-  valueAreaMark,
-  type FootprintValueAreaMark,
-  type FootprintValueAreaSpan,
-} from './footprintValueArea';
+import { paintValueAreaLines, valueAreaMark, type FootprintValueAreaSpan } from './footprintValueArea';
 import { VOLUME_FOOTPRINT_DEFAULT_OPTIONS, type VolumeFootprintOptions } from './volumeFootprintOptions';
 import type { VolumeFootprintPoint } from './volumeFootprintPoint';
-
-/** The family the cells' numbers and the value area marker are written in. */
-const FOOTPRINT_FONT_FAMILY = '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
-
-/** The font the numbers are written in at `size` css px, which every text is measured at the maximum of. */
-function footprintFont(size: number): string {
-  return `${size}px ${FOOTPRINT_FONT_FAMILY}`;
-}
-
-/** The font a summary line's value is written in at `size` css px: the numbers' own font, in bold. */
-function footprintBoldFont(size: number): string {
-  return `bold ${footprintFont(size)}`;
-}
 
 /**
  * The font a text is measured in at the maximum size: the very face the media pass draws it in, which is the numbers'
@@ -88,12 +76,6 @@ interface FootprintBar {
   readonly x: number;
   readonly point: VolumeFootprintPoint;
   readonly prices: CandlePrices;
-}
-
-/** What the bitmap pass hands the media pass: the text it found room for and the value areas it marked. */
-interface FootprintMarks {
-  readonly texts: FootprintTextMark[];
-  readonly valueAreas: FootprintValueAreaMark[];
 }
 
 /**
@@ -163,29 +145,23 @@ function zoneBarX(anchor: ZoneAnchor, index: number, barSpacing: number): number
 }
 
 /**
- * The zones the options ask for, placed at the media x of the bars they start and end on. Every bar of the series
- * feeds them, not only the visible ones, so a zone of a bar left of the pane still draws while it reaches into it.
+ * The zones placed at the media x of the bars they start and end on. The zones are every bar of the series' rather
+ * than only the visible ones, so a zone of a bar left of the pane still draws while it reaches into it.
  */
 function placedStackedZones(
-  data: PaneRendererCustomData<Time, VolumeFootprintPoint>,
+  zones: readonly FootprintStackedZone[],
+  bars: readonly CustomBarItemData<Time, VolumeFootprintPoint>[],
   visibleBars: VisibleBarIndices,
-  options: VolumeFootprintOptions,
+  barSpacing: number,
 ): PlacedStackedZone[] {
-  if (!options.stackedImbalance.visible) {
-    return [];
-  }
-  const zones = footprintStackedZones(
-    data.bars.map((bar) => bar.originalData),
-    options.stackedImbalance.count,
-  );
-  const anchor = zoneAnchor(data.bars, visibleBars);
+  const anchor = zoneAnchor(bars, visibleBars);
   if (zones.length === 0 || anchor === null) {
     return [];
   }
   return zones.map((zone) => ({
     ...zone,
-    startX: zoneBarX(anchor, zone.startIndex, data.barSpacing),
-    endX: zone.endIndex === null ? null : zoneBarX(anchor, zone.endIndex, data.barSpacing),
+    startX: zoneBarX(anchor, zone.startIndex, barSpacing),
+    endX: zone.endIndex === null ? null : zoneBarX(anchor, zone.endIndex, barSpacing),
   }));
 }
 
@@ -469,6 +445,8 @@ function paintFootprintBar(paint: FootprintPaint, bar: FootprintBar, marks: Foot
  */
 export class VolumeFootprintRenderer extends CustomBarRenderer<VolumeFootprintPoint, VolumeFootprintOptions> {
   protected override options: VolumeFootprintOptions = VOLUME_FOOTPRINT_DEFAULT_OPTIONS;
+  /** The zone list and the text widths the paints so far asked for, which the paints of the same bars reuse. */
+  private readonly renderCache = new FootprintRenderCache();
 
   protected drawVisibleBars(
     target: SeriesRenderingTarget,
@@ -477,12 +455,24 @@ export class VolumeFootprintRenderer extends CustomBarRenderer<VolumeFootprintPo
     visibleBars: VisibleBarIndices,
   ): void {
     const bars = plottedFootprintBars(data.bars, visibleBars, priceConverter);
-    const zones = placedStackedZones(data, visibleBars, this.options);
+    const zones = placedStackedZones(this.stackedZones(data), data.bars, visibleBars, data.barSpacing);
     if (bars.length === 0 && zones.length === 0) {
       return;
     }
     const marks = this.paintBars(target, { priceConverter, barSpacing: data.barSpacing, zones, bars });
-    this.paintMarks(target, marks);
+    paintFootprintMarks(target, marks);
+  }
+
+  /**
+   * The stacked zones of the whole series, computed only when the bars or the stack count moved: panning, zooming and
+   * hovering repaint the very same bars, and every bar of the series feeds the zones.
+   */
+  private stackedZones(data: PaneRendererCustomData<Time, VolumeFootprintPoint>): readonly FootprintStackedZone[] {
+    const { visible, count } = this.options.stackedImbalance;
+    if (!visible) {
+      return [];
+    }
+    return this.renderCache.stackedZones(data.bars, count);
   }
 
   /** Paints the stack zones, then the bars' cells and candles over them, collecting what the media pass writes. */
@@ -495,17 +485,16 @@ export class VolumeFootprintRenderer extends CustomBarRenderer<VolumeFootprintPo
         priceConverter: source.priceConverter,
         fullWidth: barBodyWidth(source.barSpacing, horizontalPixelRatio),
         barSpacing: source.barSpacing,
-        textWidth: (text, weight) => {
-          context.font = footprintMeasureFont(weight);
-          return context.measureText(text).width;
-        },
+        textWidth: (text, weight) => this.renderCache.textWidth(context, footprintMeasureFont(weight), text),
         horizontalPixelRatio,
         verticalPixelRatio,
       };
       context.save();
       // The bitmap context draws in device pixels, so its font measures the text in the css px the media pass writes:
-      // every text is measured once, at the maximum size and in its own weight, which the fit rules scale their
-      // widths from. The measurer sets that font itself, so a bold value is measured in the bold face it is drawn in.
+      // every text is measured at the maximum size and in its own weight, which the fit rules scale their widths
+      // from. The cache sets that font on each text it has not measured yet, so a bold value is measured in the bold
+      // face it is drawn in, and a width it already knows costs no measure at all. Nothing drawn in this space writes
+      // text, so the font the cache leaves behind paints nothing.
       context.font = footprintFont(FOOTPRINT_FONT_SIZE);
       // The zones are painted first, so the cells and candles of every bar stand over them.
       for (const zone of source.zones) {
@@ -517,32 +506,5 @@ export class VolumeFootprintRenderer extends CustomBarRenderer<VolumeFootprintPo
       context.restore();
     });
     return marks;
-  }
-
-  /**
-   * Writes the cells' numbers, the box's values in bold, and the value area markers — each at its bar's own size — in
-   * media pixels.
-   */
-  private paintMarks(target: SeriesRenderingTarget, marks: FootprintMarks): void {
-    if (marks.texts.length === 0 && marks.valueAreas.length === 0) {
-      return;
-    }
-    target.useMediaCoordinateSpace(({ context }) => {
-      context.save();
-      context.textBaseline = 'middle';
-      for (const text of marks.texts) {
-        context.font = text.bold === true ? footprintBoldFont(text.size) : footprintFont(text.size);
-        context.textAlign = text.align;
-        context.fillStyle = text.color;
-        context.fillText(text.text, text.x, text.y);
-      }
-      // Each bar's marker is written at that bar's own size, so a bar zoomed narrow keeps a marker as small as its
-      // numbers rather than one standing over its neighbours.
-      for (const area of marks.valueAreas) {
-        context.font = footprintFont(area.size);
-        paintValueAreaMarkers(context, area);
-      }
-      context.restore();
-    });
   }
 }

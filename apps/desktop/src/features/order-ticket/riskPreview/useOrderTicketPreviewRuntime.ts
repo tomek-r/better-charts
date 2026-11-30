@@ -1,9 +1,11 @@
 import { useStore } from 'zustand';
+import { useShallow } from 'zustand/react/shallow';
 import { deriveOrderRiskBasis } from '../sizing/riskBasis';
 import { stopDistanceGuard } from '../exits/stopDistance';
 import type { OrderTicketRiskBasis, OrderTicketRiskPreviewEffectsInput } from './useOrderTicketRiskPreviewEffects';
 import type { OrderTicketInputs } from '../draft/orderTicketInputs';
 import { useOrderTicketStores } from '../draft/orderTicketContext';
+import { selectDraftOrderGeometry } from '../draft/orderTicketStores';
 
 export type OrderTicketPreviewRuntime = {
   input: OrderTicketRiskPreviewEffectsInput;
@@ -14,19 +16,35 @@ export function useOrderTicketPreviewRuntime(
   inputs: Pick<OrderTicketInputs, 'snapshot' | 'status' | 'account' | 'instrument' | 'quote'>,
 ): OrderTicketPreviewRuntime {
   const stores = useOrderTicketStores();
-  const draft = useStore(stores.draft);
+  const draft = useStore(
+    stores.draft,
+    useShallow((state) => ({
+      ...selectDraftOrderGeometry(state),
+      limitPrice: state.limitPrice,
+      slOn: state.slOn,
+      tpOn: state.tpOn,
+      unitsMode: state.unitsMode,
+      riskAmount: state.riskAmount,
+      equityAllocationPercent: state.equityAllocationPercent,
+      volumeManual: state.volumeManual,
+    })),
+  );
   const draftSetters = stores.setters.draft;
   const brokerSetters = stores.setters.broker;
-  const stopGuard = stopDistanceGuard(
-    inputs.instrument,
-    draft.riskSide,
-    draft.entry,
-    draft.slOn ? draft.stopLoss : '',
-    draft.tpOn ? draft.takeProfit : '',
-    inputs.quote,
-    draft.orderKind,
-    draft.limitPrice,
-  );
+  // No staged stop/limit levels means no guard to evaluate, so skip the work.
+  const stopGuard =
+    draft.stagedOnChart || draft.slOn || draft.tpOn
+      ? stopDistanceGuard(
+          inputs.instrument,
+          draft.riskSide,
+          draft.entry,
+          draft.slOn ? draft.stopLoss : '',
+          draft.tpOn ? draft.takeProfit : '',
+          inputs.quote,
+          draft.orderKind,
+          draft.limitPrice,
+        )
+      : undefined;
   const riskBasis = deriveOrderRiskBasis({
     unitsMode: draft.unitsMode,
     riskAmount: draft.riskAmount,
@@ -42,17 +60,12 @@ export function useOrderTicketPreviewRuntime(
       snapshot: inputs.snapshot,
       status: inputs.status,
       account: inputs.account,
-      riskSide: draft.riskSide,
-      entry: draft.entry,
-      orderKind: draft.orderKind,
+      ...selectDraftOrderGeometry(draft),
       limitPrice: draft.limitPrice,
-      stopLoss: draft.stopLoss,
-      takeProfit: draft.takeProfit,
       equityAllocationPercent: draft.equityAllocationPercent,
       riskAmount: draft.riskAmount,
       slOn: draft.slOn,
       tpOn: draft.tpOn,
-      ticketStage: draft.ticketStage,
       unitsMode: draft.unitsMode,
       volumeManual: draft.volumeManual,
       stopGuard,

@@ -1,4 +1,5 @@
-import { useBridgeChartState, useBridgeConnection } from '../bridge/bridgeSelectors';
+import { useBridgeChartState, useBridgeConnectionSelector } from '../bridge/bridgeSelectors';
+import type { BridgeConnection } from '../bridge/bridgeSelectors';
 import { useChartResources } from './ChartWorkspaceProvider';
 import type { ReactNode } from 'react';
 import { BridgeRefusal, bridgeRefusal } from '../../shared/bridge/bridgeRefusal';
@@ -19,6 +20,15 @@ function protocolErrorToNotify(status: BridgeStatus): string | undefined {
     return undefined;
   }
   return status.message;
+}
+
+/** The chart frame's view of the connection: primitives only, so a heartbeat that repeats them re-renders nothing. */
+function selectChartConnection({ status, tauriAvailable }: BridgeConnection) {
+  return {
+    tauriAvailable,
+    connected: status.state === 'connected',
+    protocolError: protocolErrorToNotify(status),
+  };
 }
 
 interface LoadingCopy {
@@ -65,14 +75,14 @@ function ChartFrame({ loading, children }: { loading?: LoadingCopy; children?: R
 
 /** `children` are DOM overlays hung over the canvas (positioned against the chart frame). */
 export function ChartCanvas({ children }: { children?: ReactNode }) {
-  const { status, tauriAvailable } = useBridgeConnection();
+  const { tauriAvailable, connected, protocolError } = useBridgeConnectionSelector(selectChartConnection);
   const { hasCandles, symbolLoading, chartError } = useBridgeChartState();
   // A connected bridge is the only one with candles on the way; a missing one is the setup screen's case.
-  const loadingMarketData = symbolLoading || (tauriAvailable && status.state === 'connected' && !hasCandles);
+  const loadingMarketData = symbolLoading || (tauriAvailable && connected && !hasCandles);
   const { loaderShown: reconnecting } = useBridgeReconnectWait();
   const loading = loadingCopy(loadingMarketData, reconnecting);
   useErrorNotification(chartError);
-  useErrorNotification(protocolErrorToNotify(status));
+  useErrorNotification(protocolError);
   useResetChartViewShortcut();
   useScalesAndLinesShortcuts();
 

@@ -7,18 +7,13 @@ import { listen } from '@tauri-apps/api/event';
 import { SubscriptionScope } from '../../shared/bridge/subscriptionScope';
 import { errorText } from '../../shared/errorText';
 import type { ChartController } from '../chart/engine/surface/chartController';
-import type {
-  AccountSnapshot,
-  CommandError,
-  CommandUpdate,
-  ExecutionQueueView,
-  PendingModification,
-} from '../../shared/bridge/types';
+import type { CommandError, CommandUpdate, ExecutionQueueView, PendingModification } from '../../shared/bridge/types';
 import type { PositionOverlayState } from '../chart/engine/trading/positionOverlayTypes';
-import { useErrorNotification, useNotifyError } from '../../shared/ui/notification/ErrorNotifications';
+import { useNotifyError } from '../../shared/ui/notification/ErrorNotifications';
 import { describeRejection } from './tradeRejection';
 import { dispatchStatusFromError, type DispatchStatus } from './dispatchStatus';
-import { useStoreField, type FieldStore } from '../../shared/store/fieldStore';
+import type { BridgeSessionStores } from '../bridge/bridgeSessionStores';
+import type { FieldStore } from '../../shared/store/fieldStore';
 
 export type CloseCancelSource = 'portfolio' | 'draft';
 
@@ -31,34 +26,72 @@ export interface ExecutionStoreState {
   closeCancelStatus: CloseCancelStatus | undefined;
 }
 
+/** The account identity every MT5 command is addressed to, read when the command runs. */
+interface CommandAccount {
+  accountLogin: string;
+  brokerServer: string;
+}
+
 /** The in-flight target key of a full or partial close of one position. */
 export function closeTargetKey(positionId: string): string {
   return `Close:position:${positionId}`;
 }
 
+export interface ExecutionCommands {
+  /** One busy target at a time; the account and the in-flight target are read when the command runs. */
+  runCloseCancel: (
+    source: CloseCancelSource,
+    key: string,
+    verb: 'Close' | 'Cancel' | 'Modify',
+    send: (account: CommandAccount) => Promise<unknown>,
+    actedDraft?: PendingModification,
+    keepOnSuccess?: boolean,
+  ) => Promise<void>;
+  requestClosePosition: (
+    source: CloseCancelSource,
+    positionId: string,
+    actedDraft?: PendingModification,
+    volume?: string | null,
+  ) => Promise<void>;
+  requestCancelOrder: (source: CloseCancelSource, orderId: string, actedDraft?: PendingModification) => Promise<void>;
+  requestModifyDraft: (draft: PendingModification, keepDraftOnSuccess?: boolean) => void;
+}
+
+/** What `useExecutionRuntime` returns: the readable command state next to every action. */
+export type ExecutionCommandState = ExecutionStoreState &
+  ExecutionCommands & {
+    setExecutionQueue: (action: SetStateAction<ExecutionQueueView | undefined>) => void;
+  };
+
+/**
+ * Actions without state. The provider hands out only these, so registering the queue listener
+ * or firing a command never subscribes the caller to command state.
+ */
+export type ExecutionCommandActions = Pick<
+  ExecutionCommandState,
+  'setExecutionQueue' | 'runCloseCancel' | 'requestClosePosition' | 'requestCancelOrder' | 'requestModifyDraft'
+>;
+
 export function useExecutionCommands({
-  account,
+  accountStore,
   setPendingModification,
   positionOverlayState,
   chart,
   store,
 }: {
-  account: AccountSnapshot | undefined;
+  /** The bridge session's account store, read lazily so no command call subscribes to it. */
+  accountStore: BridgeSessionStores['account'];
   setPendingModification: Dispatch<SetStateAction<PendingModification | undefined>>;
   positionOverlayState: { current: PositionOverlayState };
   chart: { current: ChartController | null };
   store: FieldStore<ExecutionStoreState>;
-}) {
+}): ExecutionCommandActions {
   // The alias keeps react-hooks/immutability from flagging the ref mutation as a prop mutation.
   const positionOverlayRef = positionOverlayState;
-  // The former Order panel is gone, but its queue view still supplies the
-  // authoritative dispatch gate used by the ticket and chart actions.
-  const [executionQueue, setExecutionQueue] = useStoreField(store, 'executionQueue');
-  // The single in-flight portfolio/draft target (mirrors submittingSide).
-  const [closingTarget, setClosingTarget] = useStoreField(store, 'closingTarget');
-  const [closeCancelStatus, setCloseCancelStatus] = useStoreField(store, 'closeCancelStatus');
-  useErrorNotification(closeCancelStatus?.text);
-  const accountArgs = { accountLogin: account?.accountLogin, brokerServer: account?.brokerServer };
+  // Write-only setters: neither the provider nor these callbacks subscribe to command state.
+  // The former Order panel is gone, but its queue view (written through
+  // `setExecutionQueue`) still supplies the authoritative dispatch gate the ticket and chart use.
+  const { setExecutionQueue, setClosingTarget, setCloseCancelStatus } = store.setters;
   // Marks only the exact draft object the command acted on: a newer drag (last wins)
   // replaces state with a fresh object, so no outcome can touch a different draft.
   const markDraftSendFailed = (actedDraft: PendingModification) =>
@@ -72,11 +105,11 @@ export function useExecutionCommands({
     source: CloseCancelSource,
     key: string,
     verb: 'Close' | 'Cancel' | 'Modify',
-    send: () => Promise<unknown>,
+    send: (account: CommandAccount) => Promise<unknown>,
     actedDraft?: PendingModification,
     keepOnSuccess = false,
   ) => {
-    if (closingTarget) {
+    if (store.getState().closingTarget) {
       if (actedDraft) {
         setCloseCancelStatus({
           kind: 'error',
@@ -87,16 +120,21 @@ export function useExecutionCommands({
       }
       return;
     }
-    if (!account?.accountLogin || !account.brokerServer) {
+    const account = accountStore.getState().account;
+    if (!account || !account.accountLogin || !account.brokerServer) {
       setCloseCancelStatus({ kind: 'error', text: 'Account snapshot unavailable.', source });
       if (actedDraft) {
         markDraftSendFailed(actedDraft);
       }
       return;
     }
+    const commandAccount: CommandAccount = {
+      accountLogin: account.accountLogin,
+      brokerServer: account.brokerServer,
+    };
     setClosingTarget(key);
     try {
-      await send();
+      await send(commandAccount);
       setCloseCancelStatus(undefined); // owner: success is silent — no confirmation copy
       if (source === 'draft') {
         if (keepOnSuccess && actedDraft) {
@@ -136,7 +174,7 @@ export function useExecutionCommands({
       source,
       closeTargetKey(positionId),
       'Close',
-      () => invoke('close_position', { ...accountArgs, positionId, volume }),
+      (account) => invoke('close_position', { ...account, positionId, volume }),
       actedDraft,
     );
   const requestCancelOrder = (source: CloseCancelSource, orderId: string, actedDraft?: PendingModification) =>
@@ -144,7 +182,7 @@ export function useExecutionCommands({
       source,
       `Cancel:order:${orderId}`,
       'Cancel',
-      () => invoke('cancel_order', { ...accountArgs, orderId }),
+      (account) => invoke('cancel_order', { ...account, orderId }),
       actedDraft,
     );
   // Modify drafts: same busy/status path as close/cancel. `targetKind` uses
@@ -162,9 +200,9 @@ export function useExecutionCommands({
       'draft',
       `Modify:${isPosition ? 'position' : 'order'}:${draft.targetId}`,
       'Modify',
-      () =>
+      (account) =>
         invoke('modify_order', {
-          ...accountArgs,
+          ...account,
           targetKind: isPosition ? 'position' : 'pending_order',
           targetId: draft.targetId,
           stopLoss: draft.stopLoss ?? null,
@@ -176,10 +214,7 @@ export function useExecutionCommands({
     );
   };
   return {
-    executionQueue,
     setExecutionQueue,
-    closingTarget,
-    closeCancelStatus,
     runCloseCancel,
     requestClosePosition,
     requestCancelOrder,
@@ -187,10 +222,8 @@ export function useExecutionCommands({
   };
 }
 
-export type ExecutionCommandState = ReturnType<typeof useExecutionCommands>;
-
 /** Register the observational listener and initial queue read at its former App effect slot. */
-export function useExecutionCommandEffects(execution: ExecutionCommandState): void {
+export function useExecutionCommandEffects(execution: Pick<ExecutionCommandActions, 'setExecutionQueue'>): void {
   const { setExecutionQueue } = execution;
   const notifyError = useNotifyError();
   // Both operations are observational; a failure does not invent a command state.

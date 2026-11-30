@@ -38,6 +38,8 @@ export class BarCountdownPrimitive extends ChartSeriesPrimitive {
   };
   /** Text the last chart update put on the axis; drives the repaint decision. */
   private shownText = '';
+  /** The layout the last draw asked for, kept with the text and font it was laid out for. */
+  private tagMemo: { readonly key: string; readonly layout: ReturnType<typeof tagLayout> } | null = null;
   /** Axis coordinate of the tag's centre, captured with `shownText`. */
   private shownY = NaN;
   private timer: number | undefined;
@@ -113,7 +115,7 @@ export class BarCountdownPrimitive extends ChartSeriesPrimitive {
     const text = this.shownText;
     const fontSize = this.labelFontSize();
     const font = this.labelFont();
-    const layout = tagLayout(text, font, fontSize);
+    const layout = this.tagLayoutOf(text, font, fontSize);
     const height = priceTagHeight(fontSize);
     const top = Math.round(this.shownY - height / 2);
     target.useMediaCoordinateSpace(({ context }) => {
@@ -127,6 +129,21 @@ export class BarCountdownPrimitive extends ChartSeriesPrimitive {
         height,
       });
     });
+  }
+
+  /**
+   * The layout of `text` in `font` at `fontSize`, measured only when the text or the font changed: the axis repaints
+   * on every quote while the digits' fixed cells stay the same width, so a paint of the same second costs no measure.
+   */
+  private tagLayoutOf(text: string, font: string, fontSize: number): ReturnType<typeof tagLayout> {
+    const key = `${text}\0${font}\0${fontSize}`;
+    const memo = this.tagMemo;
+    if (memo !== null && memo.key === key) {
+      return memo.layout;
+    }
+    const layout = tagLayout(text, font, fontSize);
+    this.tagMemo = { key, layout };
+    return layout;
   }
 
   /**

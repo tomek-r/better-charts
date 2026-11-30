@@ -1,7 +1,7 @@
-import { useRef } from 'react';
-import { useBridgeSessionLifecycleRuntime } from '../features/bridge/BridgeSessionProvider';
+import { useMemo, useRef } from 'react';
+import { useBridgeSessionHandles } from '../features/bridge/BridgeSessionProvider';
 import { useChartWorkspaceRuntime } from '../features/chart/ChartWorkspaceProvider';
-import { useExecutionRuntime } from '../features/execution/ExecutionProvider';
+import { useExecutionActions } from '../features/execution/ExecutionProvider';
 import {
   useOrderTicketChartActions,
   useOrderTicketChartControls,
@@ -19,18 +19,18 @@ import {
 
 /**
  * Keeps cross-domain lifecycle effects in their frozen registration order.
- * Quote subscriptions live only in the children whose effects need live prices.
+ * Only the child whose effects read a given store field subscribes to it.
  */
 export function AppLifecycle() {
   const workspace = useChartWorkspaceRuntime();
-  const session = useBridgeSessionLifecycleRuntime();
-  const execution = useExecutionRuntime();
+  const session = useBridgeSessionHandles();
+  const execution = useExecutionActions();
   const ticketActions = useOrderTicketChartActions();
   const ticketControls = useOrderTicketChartControls();
   const bridgeTicket = useOrderTicketBridgeResponsePort();
   const accountLoginRef = useRef<string | undefined>(undefined);
   const brokerServerRef = useRef<string | undefined>(undefined);
-  const accountRefs = { accountLoginRef, brokerServerRef };
+  const accountRefs = useMemo(() => ({ accountLoginRef, brokerServerRef }), [accountLoginRef, brokerServerRef]);
 
   return (
     <>

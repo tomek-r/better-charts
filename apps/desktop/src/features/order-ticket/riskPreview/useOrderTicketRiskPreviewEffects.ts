@@ -10,6 +10,12 @@ import type { RiskUnitsMode } from '../sizing/unitsMode';
 
 const RISK_PREVIEW_DEBOUNCE_MS = 100;
 
+function cancelFrame(frame: number | undefined): void {
+  if (frame !== undefined) {
+    window.cancelAnimationFrame(frame);
+  }
+}
+
 // The debounced risk-preview request [layout] registers between the timeframe
 // reset and the staged-widget mirror, so effect order stays fixed.
 // `riskMode`/`effectiveRiskAmount` are the risk-basis derivations (they feed
@@ -83,13 +89,28 @@ export function useOrderTicketRiskPreviewEffects(
   const riskVersionRef = riskVersion;
   const sizingEntry = orderEntryPrice(orderKind, entry, limitPrice);
   const equity = account?.equity;
+  // Sizing only reads these while they can still change the size: the free
+  // margin in money modes and equity in the equity-percent mode. Subscription
+  // stays a primitive so floating-PnL ticks cannot re-run the projection.
+  const watchedFreeMargin = slOn && unitsMode !== 'units' ? account?.freeMargin : undefined;
+  const watchedEquity = slOn && riskMode === 'equity' ? equity : undefined;
   const pendingTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(pendingTimer.current), []);
+  const projectFrameRef = useRef<number | undefined>(undefined);
+  useEffect(
+    () => () => {
+      window.clearTimeout(pendingTimer.current);
+      cancelFrame(projectFrameRef.current);
+    },
+    [],
+  );
   const currentStage = useRef(ticketStage);
   useLayoutEffect(() => {
     currentStage.current = ticketStage;
   }, [ticketStage]);
   useLayoutEffect(() => {
+    // A re-run supersedes the projection queued by the previous inputs.
+    cancelFrame(projectFrameRef.current);
+    projectFrameRef.current = undefined;
     // Review pins the explicit request's prices and volume. Floating equity
     // must not create another draft or cancel its outstanding sizing response.
     if (ticketStage === 'review') {
@@ -148,30 +169,34 @@ export function useOrderTicketRiskPreviewEffects(
     if (unitsMode !== 'units' && !volumeManual && riskPreviewDisplayRef.current) {
       // Native Decimal sizing projects the cached broker quote immediately.
       // Keep it separate from riskPreview: only MT5 can satisfy freshness.
-      void invoke<RiskPreview | null>('project_risk_preview', data)
-        .then((projected) => {
-          if (
-            projected &&
-            version === riskVersionRef.current &&
-            currentStage.current === 'edit' &&
-            riskBrokerVersion.current !== version
-          ) {
-            setRiskProjection(projected);
-            setOrderVolume(projected.volume);
-          }
-        })
-        .catch((error: unknown) => {
-          // Native sizing rejections (e.g. risk below the minimum volume) are
-          // user-facing sizing messages; surface them without waiting for MT5.
-          if (
-            typeof error === 'string' &&
-            version === riskVersionRef.current &&
-            currentStage.current === 'edit' &&
-            riskBrokerVersion.current !== version
-          ) {
-            setRiskError(error);
-          }
-        });
+      // Rapid 60fps drags and ticks coalesce into one projection per frame.
+      projectFrameRef.current = window.requestAnimationFrame(() => {
+        projectFrameRef.current = undefined;
+        void invoke<RiskPreview | null>('project_risk_preview', data)
+          .then((projected) => {
+            if (
+              projected &&
+              version === riskVersionRef.current &&
+              currentStage.current === 'edit' &&
+              riskBrokerVersion.current !== version
+            ) {
+              setRiskProjection(projected);
+              setOrderVolume(projected.volume);
+            }
+          })
+          .catch((error: unknown) => {
+            // Native sizing rejections (e.g. risk below the minimum volume) are
+            // user-facing sizing messages; surface them without waiting for MT5.
+            if (
+              typeof error === 'string' &&
+              version === riskVersionRef.current &&
+              currentStage.current === 'edit' &&
+              riskBrokerVersion.current !== version
+            ) {
+              setRiskError(error);
+            }
+          });
+      });
     }
     const request = () => {
       window.clearTimeout(pendingTimer.current);
@@ -216,13 +241,13 @@ export function useOrderTicketRiskPreviewEffects(
     riskAmount,
     riskMode,
     equityAllocationPercent,
-    account?.freeMargin,
+    watchedFreeMargin,
     slOn,
     tpOn,
     effectiveRiskAmount,
     stopGuard?.slTooClose,
     stopGuard?.tpTooClose,
-    equity,
+    watchedEquity,
     riskVersionRef,
     pendingRiskRequestRef,
     setDraftVersion,

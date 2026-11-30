@@ -45,10 +45,28 @@ function tickBarSourceOf(settings: SettingValues): TickBarSource {
   return waitsForTimeframeCloses(settings) ? 'last-closed-in-chart-bar' : 'last-in-chart-bar';
 }
 
-/** The chart's bars with the live one in it: the forming bar replaced, or a bar opened after it. */
-function withLiveBar(bars: readonly RenderBar[], bar: RenderBar): readonly RenderBar[] {
+/**
+ * Puts the live bar at the tail of the chart's bars: the forming bar replaced, or a bar opened after it. The
+ * chart's own array is written in place, so a live tick copies no bars.
+ */
+function putLiveBar(bars: RenderBar[], bar: RenderBar): void {
   const formingBar = bars.at(-1);
-  return formingBar === undefined || bar.time > formingBar.time ? [...bars, bar] : [...bars.slice(0, -1), bar];
+  if (formingBar === undefined || bar.time > formingBar.time) {
+    bars.push(bar);
+    return;
+  }
+  bars[bars.length - 1] = bar;
+}
+
+/** The ticks a read holds, as building their N-tick bars takes them. */
+type HeldTicks = NonNullable<Parameters<typeof buildTickBars>[0]>;
+
+/** The N-tick bars last built, kept while the same ticks, at the same ticks per bar, build them again. */
+interface TickBarsCache {
+  readonly ticks: HeldTicks;
+  readonly ticksLength: number;
+  readonly ticksPerBar: number;
+  readonly series: TickBarSeries;
 }
 
 /**
@@ -70,7 +88,9 @@ export class CalculationIndicator implements ChartIndicator {
   /** Draws the whole frame again, as the chart's shared read of a timeframe answers this indicator. */
   private readonly drawRead: () => void = () => this.drawReadFrame();
   /** The chart's bars with the live one in it: every calculation is written onto these. */
-  private chartBars: readonly RenderBar[] = [];
+  private chartBars: RenderBar[] = [];
+  /** The N-tick bars of the ticks read so far, rebuilt only when a read answer changes those ticks. */
+  private tickBarsCache: TickBarsCache | null = null;
   private chartTimeframe = '';
   private settings: SettingValues = {};
   /** The plots of the last whole frame, which a live bar that changes no value draws again. */
@@ -88,6 +108,7 @@ export class CalculationIndicator implements ChartIndicator {
     this.chartBars = [...bars];
     this.chartTimeframe = chartTimeframe;
     this.settings = settings;
+    this.tickBarsCache = null;
     this.startReads(settings);
     return this.wholeFrame(settings);
   }
@@ -101,7 +122,7 @@ export class CalculationIndicator implements ChartIndicator {
     if (formingBar === undefined || bar.time < formingBar.time) {
       return { plots: this.plots, bars: [] };
     }
-    this.chartBars = withLiveBar(this.chartBars, bar);
+    putLiveBar(this.chartBars, bar);
     this.followLiveBar(mode, formingBar, bar);
     const calculation = this.calculationOf(mode, settings);
     this.plots = calculation.frame.plots;
@@ -166,9 +187,24 @@ export class CalculationIndicator implements ChartIndicator {
     return lowerSeriesCalculation(inputs, mode.timeframe, read?.bars ?? [], lowerSourceOf(settings));
   }
 
-  /** The N-tick bars of the ticks read so far, which a live chart tick does not change until an answer arrives. */
+  /**
+   * The N-tick bars of the ticks read so far, which a live chart tick does not change until an answer arrives:
+   * the bars are kept while the read holds the same ticks, so a tick does not aggregate them again.
+   */
   private tickBarsOf(mode: TickCalculationMode): TickBarSeries {
-    return buildTickBars(this.ticksRead?.heldTicks ?? [], mode.ticksPerBar);
+    const ticks: HeldTicks = this.ticksRead?.heldTicks ?? [];
+    const cache = this.tickBarsCache;
+    if (
+      cache !== null &&
+      cache.ticks === ticks &&
+      cache.ticksLength === ticks.length &&
+      cache.ticksPerBar === mode.ticksPerBar
+    ) {
+      return cache.series;
+    }
+    const series = buildTickBars(ticks, mode.ticksPerBar);
+    this.tickBarsCache = { ticks, ticksLength: ticks.length, ticksPerBar: mode.ticksPerBar, series };
+    return series;
   }
 
   /** Starts the read the calculation needs, or drops the one the previous settings asked for. */
@@ -246,6 +282,7 @@ export class CalculationIndicator implements ChartIndicator {
   private stopTicksRead(): void {
     this.ticksRead?.dispose();
     this.ticksRead = null;
+    this.tickBarsCache = null;
   }
 
   /**

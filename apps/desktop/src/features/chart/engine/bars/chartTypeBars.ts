@@ -1,7 +1,7 @@
 import type { Candle } from '../../../../shared/bridge/types';
 import type { BarStyleAppearance } from '../barStyle/barStyleAppearance';
 import { chartTypeAppearanceOf, type ChartTypeAppearance } from '../barStyle/chartTypeAppearance';
-import { olderCandles, onlyNewestChanged, sameCandles, sameChartType, withLiveCandle } from './chartTypeBaseCandles';
+import { olderCandles, onlyNewestChanged, sameCandle, sameCandles, sameChartType } from './chartTypeBaseCandles';
 import { HistoryViewportMode } from './historyViewportMode';
 
 const MILLISECONDS_PER_SECOND = 1000;
@@ -53,7 +53,11 @@ interface ChartTypeBarSourceOptions {
  * dropped, and a failed answer leaves the base candles standing rather than a bar nobody drew.
  */
 export class ChartTypeBarSource {
-  private base: readonly Candle[] = [];
+  /**
+   * The chart's own candles, held as a mutable array the source owns — a copy of every window it is given — so a live
+   * candle moves the newest bar in place rather than copying the whole window on every tick.
+   */
+  private base: Candle[] = [];
   private timeframe: string | undefined;
   /** The chart type on screen, or null while the chart draws its own candles. */
   private appearance: ChartTypeAppearance | null = null;
@@ -109,7 +113,8 @@ export class ChartTypeBarSource {
    * draws the bars, which leaves the candles to the source instead of the chart.
    */
   replace(candles: readonly Candle[], options: ChartTypeReplaceOptions): boolean {
-    this.base = candles;
+    // The source moves the newest candle in place, so it holds a copy of the window rather than the chart's own array.
+    this.base = [...candles];
     this.timeframe = options.timeframe;
     this.viewportMode = options.viewportMode;
     this.drawn = [];
@@ -143,15 +148,35 @@ export class ChartTypeBarSource {
 
   /** Keeps one live base candle and asks for the bars again, once per burst. Answers whether it draws them. */
   update(candle: Candle): boolean {
-    const base = withLiveCandle(this.base, candle);
-    if (base === this.base) {
+    if (!this.takeLiveCandle(candle)) {
       return this.drawsOwnBars;
     }
-    this.base = base;
     if (this.appearance === null) {
       return false;
     }
     this.scheduleRequest();
+    return true;
+  }
+
+  /**
+   * Folds one live candle into the base candles in place: appended while it is newer than the newest, replacing the
+   * newest bar while it is that very bar, and dropped while it is older. Answers whether it moved anything.
+   */
+  private takeLiveCandle(candle: Candle): boolean {
+    const newestIndex = this.base.length - 1;
+    const newest = this.base[newestIndex];
+    if (newest === undefined) {
+      this.base.push(candle);
+      return true;
+    }
+    if (candle.timeMs > newest.timeMs) {
+      this.base.push(candle);
+      return true;
+    }
+    if (candle.timeMs !== newest.timeMs || sameCandle(newest, candle)) {
+      return false;
+    }
+    this.base[newestIndex] = candle;
     return true;
   }
 
@@ -188,7 +213,8 @@ export class ChartTypeBarSource {
     }
     this.requestId += 1;
     const id = this.requestId;
-    port.transform(this.base, appearance).then(
+    // The port reads a copy, because the base moves its newest candle in place while the request is in flight.
+    port.transform([...this.base], appearance).then(
       (bars) => {
         if (id === this.requestId) {
           this.applyBars(bars);
@@ -236,7 +262,8 @@ export class ChartTypeBarSource {
       return;
     }
     const viewportMode = HistoryViewportMode.BarsFromEnd;
-    this.options.sink.replace(this.base, { timeframe: this.timeframe, viewportMode });
+    // The chart keeps the array it is handed, so it gets a copy rather than the base a live candle moves in place.
+    this.options.sink.replace([...this.base], { timeframe: this.timeframe, viewportMode });
   }
 
   /** Leaves the base candles on the chart and reports the failure once per streak, never once per request. */

@@ -11,6 +11,7 @@ import {
 } from '../../chart/engine/bars/tickBarTimeline';
 import type { IndicatorTicksAnswer, IndicatorTickSource } from '../../chart/engine/indicators/indicatorTickSource';
 import type { ChartController } from '../../chart/engine/surface/chartController';
+import { tickPrice } from '../../indicators/calculation/tickBars';
 import {
   answersTickWindow,
   coveredTickWalk,
@@ -93,6 +94,17 @@ function candleOf(bar: RenderBar): Candle {
   };
 }
 
+/** The candles `tickBarTimeline` builds a bar from: a tick needs a positive bid or last price to be folded. */
+function pricedTickCount(page: readonly IndicatorTick[]): number {
+  let count = 0;
+  for (const tick of page) {
+    if (tickPrice(tick) !== null) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 /**
  * The chart's bars while a tick-built interval is shown: the symbol's raw ticks,
  * read backwards from the newest instant it is known to have reached, built into
@@ -112,7 +124,15 @@ function candleOf(bar: RenderBar): Candle {
 export class ChartTickBars {
   private walk: TickWalk | null = null;
   private pending: TickWindow | null = null;
-  private heldTicks: readonly IndicatorTick[] = [];
+  /**
+   * The pages of the opening read, in the order they arrived: newest page first, and joined into one
+   * line only when the read draws. Holding the pages keeps an answer O(1) in what the read already holds.
+   */
+  private openingPages: Array<readonly IndicatorTick[]> = [];
+  /** The ticks of the opening pages that carry a price: an N-tick bar needs `ticksPerBar` of them. */
+  private openingValidTicks = 0;
+  /** The blocks the opening pages' seconds bars cover, each page folded on its own ticks alone. */
+  private openingBarTimes = new Set<number>();
   /** The ticks of the oldest bar the read left short, which the next older page completes. */
   private oldestTicks: readonly IndicatorTick[] = [];
   /** Every tick the read has taken, the ones dropped after drawing included: the budget counts them. */
@@ -189,7 +209,9 @@ export class ChartTickBars {
   private forgetRead(): void {
     this.walk = null;
     this.pending = null;
-    this.heldTicks = [];
+    this.openingPages = [];
+    this.openingValidTicks = 0;
+    this.openingBarTimes.clear();
     this.oldestTicks = [];
     this.heldTickCount = 0;
     this.oldestTickMs = 0;
@@ -234,9 +256,8 @@ export class ChartTickBars {
       this.takeOlderPage(answer.ticks, grouping);
       return;
     }
-    this.heldTicks = [...answer.ticks, ...this.heldTicks];
-    this.timeline = tickBarTimeline(this.heldTicks, grouping);
-    if (this.enoughBars()) {
+    this.openingPages.push(answer.ticks);
+    if (this.filledPane(answer.ticks, grouping)) {
       this.drawOpeningBars();
       return;
     }
@@ -249,7 +270,23 @@ export class ChartTickBars {
     return this.emptyWindows >= EMPTY_WINDOW_LIMIT;
   }
 
-  /** Draws the bars the opening read built and keeps what an older page needs to join them. */
+  /** The ticks the opening pages hold, oldest page first: the order the bars they build are in. */
+  private openingTicks(): IndicatorTick[] {
+    const pages = this.openingPages;
+    const ticks: IndicatorTick[] = [];
+    for (let index = pages.length - 1; index >= 0; index -= 1) {
+      const page = pages[index];
+      if (page === undefined) {
+        continue;
+      }
+      for (const tick of page) {
+        ticks.push(tick);
+      }
+    }
+    return ticks;
+  }
+
+  /** Draws the bars the opening pages built and keeps what an older page needs to join them. */
   private drawOpeningBars(): void {
     const drawing = this.drawing;
     const grouping = tickGroupingOf(drawing?.interval);
@@ -257,10 +294,13 @@ export class ChartTickBars {
     if (drawing === null || grouping === undefined) {
       return;
     }
-    const hold = heldTickBars(this.heldTicks, grouping);
+    const ticks = this.openingTicks();
+    const hold = heldTickBars(ticks, grouping);
     this.oldestTicks = hold.oldestTicks;
-    this.oldestTickMs = this.heldTicks[0]?.timeMs ?? 0;
-    this.heldTicks = [];
+    this.oldestTickMs = ticks[0]?.timeMs ?? 0;
+    this.openingPages = [];
+    this.openingValidTicks = 0;
+    this.openingBarTimes.clear();
     if (hold.bars.length === 0) {
       // A read that found no whole bar draws nothing and takes no live ticks either: the
       // chart keeps showing the bars of the interval it showed before.
@@ -313,9 +353,20 @@ export class ChartTickBars {
     this.deps.ticks.request({ key: CHART_TICKS_KEY, fromMs, toMs, maxTicks });
   }
 
-  /** Whether the read holds what a chart opens with: a pane of bars. */
-  private enoughBars(): boolean {
-    return (this.timeline?.bars.length ?? 0) >= INITIAL_TICK_BARS;
+  /**
+   * Folds one page into the opening read's bar count, and whether the pages taken so far fill a pane.
+   * A tick interval counts the ticks that carry a price; a seconds interval folds this page's ticks
+   * alone and joins the blocks they close, so no page folds the ones read before it a second time.
+   */
+  private filledPane(page: readonly IndicatorTick[], grouping: TickGrouping): boolean {
+    if (grouping.kind === 'ticks') {
+      this.openingValidTicks += pricedTickCount(page);
+      return Math.ceil(this.openingValidTicks / grouping.ticksPerBar) >= INITIAL_TICK_BARS;
+    }
+    for (const bar of tickBarTimeline(page, grouping).bars) {
+      this.openingBarTimes.add(bar.time);
+    }
+    return this.openingBarTimes.size >= INITIAL_TICK_BARS;
   }
 
   /** The ticks the chart's read may still hold: the whole budget, less every page read so far. */

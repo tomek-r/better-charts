@@ -212,6 +212,16 @@ pub(crate) trait BridgeEvents: Send + Sync {
     /// Object-safe core: payloads are lowered to `serde_json::Value` by
     /// [`bridge_emit`] before they reach this method.
     fn emit_value(&self, event: &str, payload: &serde_json::Value);
+
+    /// Whether this sink prefers a pre-serialized JSON string over a
+    /// `serde_json::Value` tree, avoiding double serialization on hot events.
+    fn prefers_raw_json(&self) -> bool {
+        false
+    }
+
+    /// Emits a pre-serialized JSON payload directly when [`Self::prefers_raw_json`]
+    /// returns `true`.
+    fn emit_raw_json(&self, _event: &str, _json: String) {}
 }
 
 pub(crate) struct TauriBridgeEvents(pub tauri::AppHandle);
@@ -219,6 +229,14 @@ pub(crate) struct TauriBridgeEvents(pub tauri::AppHandle);
 impl BridgeEvents for TauriBridgeEvents {
     fn emit_value(&self, event: &str, payload: &serde_json::Value) {
         let _ = self.0.emit(event, payload);
+    }
+
+    fn prefers_raw_json(&self) -> bool {
+        true
+    }
+
+    fn emit_raw_json(&self, event: &str, json: String) {
+        let _ = self.0.emit_str(event, json);
     }
 }
 
@@ -249,6 +267,12 @@ pub(crate) fn bridge_emit<T: serde::Serialize + Clone>(
     event: &str,
     payload: T,
 ) {
+    if events.prefers_raw_json() {
+        if let Ok(json) = serde_json::to_string(&payload) {
+            events.emit_raw_json(event, json);
+        }
+        return;
+    }
     if let Ok(value) = serde_json::to_value(&payload) {
         events.emit_value(event, &value);
     }

@@ -1,13 +1,19 @@
 import { useCallback } from 'react';
 import type { RiskSide } from '../../../shared/bridge/types';
 import { quoteDigits, ticketPrice } from '../../../shared/format';
+import type { BridgeSessionStores } from '../../bridge/bridgeSessionStores';
 import { flipExits, sideReference } from './sideFlip';
 import type { OrderTicketInputs } from '../draft/orderTicketInputs';
 import type { OrderTicketStores } from '../draft/orderTicketStores';
 
+type SideFlipInputs = {
+  instrumentDigitsRef: OrderTicketInputs['instrumentDigitsRef'];
+  bridgeStores: BridgeSessionStores;
+};
+
 /** Buy/Sell from the quote: stages the draft, or flips an existing one to the other side keeping its exit distances. */
 export function useOrderTicketSideFlip(
-  inputs: Pick<OrderTicketInputs, 'instrument' | 'quote' | 'instrumentDigitsRef'>,
+  inputs: SideFlipInputs,
   stores: OrderTicketStores,
   staging: {
     resetOrderDraft: () => void;
@@ -15,16 +21,17 @@ export function useOrderTicketSideFlip(
     quoteEntryFor: (side: RiskSide) => number;
   },
 ) {
-  const { instrument, quote, instrumentDigitsRef } = inputs;
+  const { instrumentDigitsRef, bridgeStores } = inputs;
   const { resetOrderDraft, stageOrderDraft, quoteEntryFor } = staging;
   const setters = stores.setters.draft;
 
   // Symbol-info may not have arrived yet, so the quote text carries the precision;
   // the entry and exits must share it or the market-follow effect sees a nonzero delta.
-  const ticketDigits = useCallback(
-    () => instrument?.digits ?? (quote ? quoteDigits(quote.bid, quote.ask) : instrumentDigitsRef.current),
-    [instrument, quote, instrumentDigitsRef],
-  );
+  const ticketDigits = useCallback(() => {
+    const { instrument } = bridgeStores.market.getState();
+    const { quote } = bridgeStores.quote.getState();
+    return instrument?.digits ?? (quote ? quoteDigits(quote.bid, quote.ask) : instrumentDigitsRef.current);
+  }, [bridgeStores, instrumentDigitsRef]);
 
   return useCallback(
     (side: RiskSide) => {

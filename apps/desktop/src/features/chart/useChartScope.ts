@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import type { BridgeStatus } from '../../shared/bridge/types';
-import { useBridgeAccount, useBridgeChartState, useBridgeConnection } from '../bridge/bridgeSelectors';
+import { useBridgeAccountSelector, useBridgeChartState, useBridgeConnectionSelector } from '../bridge/bridgeSelectors';
 import { accountIdentityKey } from '../bridge/lastChartSelection/lastChartSelection';
 import { useChartId } from './chartSettings/ChartSettingsProvider';
 
@@ -45,11 +45,11 @@ export function chartScopeKey(scope: ChartScope | undefined): string | undefined
 /** The chart's scope, kept as one stable value for as long as its chart, account and symbol stay put. */
 export function useChartScope(): ChartScope | undefined {
   const chartId = useChartId();
-  const { status } = useBridgeConnection();
-  const account = useBridgeAccount();
+  const connectionState = useBridgeConnectionSelector(({ status }) => status.state);
+  const accountKey = useBridgeAccountSelector((account) =>
+    accountIdentityKey(account?.accountLogin, account?.brokerServer),
+  );
   const { symbol, hasCandles, symbolLoading } = useBridgeChartState();
-  const connectionState = status.state;
-  const accountKey = accountIdentityKey(account?.accountLogin, account?.brokerServer);
   return useMemo(
     () => chartScope({ chartId, connectionState, accountKey, symbol, hasCandles, symbolLoading }),
     [accountKey, chartId, connectionState, hasCandles, symbol, symbolLoading],

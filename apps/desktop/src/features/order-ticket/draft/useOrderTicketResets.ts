@@ -1,10 +1,10 @@
 import { useCallback } from 'react';
+import type { BridgeSessionStores } from '../../bridge/bridgeSessionStores';
 import { defaultOrderVolume } from '../sizing/defaultVolume';
-import type { OrderTicketInputs } from './orderTicketInputs';
 import type { OrderTicketStores } from './orderTicketStores';
 
 /** The two ways to clear the draft: just the order levels, or the whole ticket back to its defaults. */
-export function useOrderTicketResets(instrument: OrderTicketInputs['instrument'], stores: OrderTicketStores) {
+export function useOrderTicketResets(bridgeStores: BridgeSessionStores, stores: OrderTicketStores) {
   const setters = stores.setters.draft;
 
   const resetOrderDraft = useCallback(() => {
@@ -23,7 +23,7 @@ export function useOrderTicketResets(instrument: OrderTicketInputs['instrument']
     setters.setLimitPrice('');
     setters.setTimeInForce('gtc');
     setters.setUnitsMode('units');
-    setters.setOrderVolume(defaultOrderVolume(instrument));
+    setters.setOrderVolume(defaultOrderVolume(bridgeStores.market.getState().instrument));
     setters.setVolumeManual(false);
     setters.setSlUnit('ticks');
     setters.setTpUnit('ticks');
@@ -31,7 +31,7 @@ export function useOrderTicketResets(instrument: OrderTicketInputs['instrument']
     setters.setPriceReference('ask');
     setters.setPriceOffset('0');
     setters.setTicketStage('edit');
-  }, [resetOrderDraft, setters, instrument]);
+  }, [bridgeStores, resetOrderDraft, setters]);
 
   return { resetOrderDraft, resetTicketToDefaults };
 }

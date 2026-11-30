@@ -57,9 +57,16 @@ export function ErrorNotificationsProvider({ children }: { children: ReactNode }
           return current.map((notice) => (notice === existing ? { ...existing, message, action } : notice));
         });
       },
-      dismiss: (id: number) => state.setField('notices', (current) => current.filter((notice) => notice.id !== id)),
+      dismiss: (id: number) =>
+        state.setField('notices', (current) =>
+          current.some((notice) => notice.id === id) ? current.filter((notice) => notice.id !== id) : current,
+        ),
       retire: (identity: string) =>
-        state.setField('notices', (current) => current.filter((notice) => notice.identity !== identity)),
+        state.setField('notices', (current) =>
+          current.some((notice) => notice.identity === identity)
+            ? current.filter((notice) => notice.identity !== identity)
+            : current,
+        ),
     });
   });
 

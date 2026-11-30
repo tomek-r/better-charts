@@ -23,6 +23,7 @@ type BridgeSessionHandlersSession = Pick<
   | 'dataKeyRef'
   | 'latestCandleRef'
   | 'historyWaitSetters'
+  | 'stores'
 >;
 
 interface BridgeSessionHandlersDependencies {
@@ -36,6 +37,39 @@ interface BridgeSessionHandlersDependencies {
   >;
   restore: { restoreOnFirstConnection: () => Promise<void> };
   restoreState: SavedWindowRestoreState;
+}
+
+/** Every field of an `AccountSnapshot`, listed so a republished account is compared as a whole. */
+const ACCOUNT_SNAPSHOT_FIELD_MAP: Record<keyof AccountSnapshot, true> = {
+  accountLogin: true,
+  brokerServer: true,
+  currency: true,
+  currencyDigits: true,
+  balance: true,
+  equity: true,
+  margin: true,
+  freeMargin: true,
+  marginLevel: true,
+  leverage: true,
+  marginMode: true,
+  tradeAllowed: true,
+  expertAllowed: true,
+  accountTradeMode: true,
+  accountTradeModeName: true,
+  marginCallLevel: true,
+  stopOutLevel: true,
+  marginLevelsMode: true,
+  marginLevelsUnit: true,
+  accountCompany: true,
+};
+const ACCOUNT_SNAPSHOT_FIELDS = Object.keys(ACCOUNT_SNAPSHOT_FIELD_MAP) as (keyof AccountSnapshot)[];
+
+/** True when the bridge republished the account unchanged, so the store has nothing new to render. */
+export function sameAccountSnapshot(current: AccountSnapshot | undefined, next: AccountSnapshot): boolean {
+  if (!current) {
+    return false;
+  }
+  return ACCOUNT_SNAPSHOT_FIELDS.every((field) => Object.is(current[field], next[field]));
 }
 
 /** Status, account and portfolio events: they decide when a session starts over and which account owns the data. */
@@ -63,6 +97,7 @@ export function createBridgeSessionHandlers({
     dataKeyRef,
     latestCandleRef,
     historyWaitSetters,
+    stores,
   } = session;
   let bridgeIdentity = '';
 
@@ -125,7 +160,9 @@ export function createBridgeSessionHandlers({
     const nextAccount = normalizeAccount(event.payload);
     accountLoginRef.current = nextAccount.accountLogin;
     brokerServerRef.current = nextAccount.brokerServer;
-    setAccount(nextAccount);
+    if (!sameAccountSnapshot(stores.account.getState().account, nextAccount)) {
+      setAccount(nextAccount);
+    }
     restoreState.connectedAccount = nextAccount;
     void restore.restoreOnFirstConnection();
   };

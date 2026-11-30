@@ -51,7 +51,8 @@ export interface OrderTicketSizingProps {
   riskModeHint: string | undefined;
   stagedOnChart: boolean;
   slOn: boolean;
-  stopLoss: string;
+  /** `stopLoss.trim() === ''`, so the raw price text never subscribes this panel. */
+  stopLossBlank: boolean;
 }
 
 export interface OrderTicketExitsProps {
