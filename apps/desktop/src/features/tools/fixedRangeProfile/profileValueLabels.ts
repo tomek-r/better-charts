@@ -107,14 +107,48 @@ interface LabelText {
   readonly fontPx: number;
 }
 
-/** The widest of the texts, each measured in its own font. */
-function widestTextWidth(ctx: CanvasRenderingContext2D, labels: readonly LabelText[]): number {
-  return Math.max(
-    ...labels.map(({ text, fontPx }) => {
-      ctx.font = valueFont(fontPx);
-      return ctx.measureText(text).width;
-    }),
-  );
+/** The widest of the texts, each measured in its own font; nothing to measure stays infinitely wide. */
+function widestTextWidth(ctx: CanvasRenderingContext2D, texts: readonly LabelText[]): number {
+  let widest = Number.NEGATIVE_INFINITY;
+  for (const { text, fontPx } of texts) {
+    ctx.font = valueFont(fontPx);
+    widest = Math.max(widest, ctx.measureText(text).width);
+  }
+  return widest;
+}
+
+/** The bottom of the lowest row, which the column ends at. */
+function lowestRowBottomOf(rows: ProfileBarsLayout['rows']): number {
+  let lowest = Number.NEGATIVE_INFINITY;
+  for (const { bottom } of rows) {
+    if (bottom > lowest) {
+      lowest = bottom;
+    }
+  }
+  return lowest;
+}
+
+/** The smallest font the rows are written in, which the Bid×Ask headers take. */
+function smallestRowFontPx(rows: ProfileBarsLayout['rows']): number {
+  let smallest = MAX_VALUE_FONT_PX;
+  for (const row of rows) {
+    const fontPx = rowFontPx(row);
+    if (fontPx < smallest) {
+      smallest = fontPx;
+    }
+  }
+  return smallest;
+}
+
+/** The top of the highest labelled row, which the column starts at. */
+function highestLabelledTopOf(labelledRows: ProfileBarsLayout['rows'], lowestRowBottom: number): number {
+  let highest = lowestRowBottom;
+  for (const { top } of labelledRows) {
+    if (top < highest) {
+      highest = top;
+    }
+  }
+  return highest;
 }
 
 /** The Bid×Ask header baselines, present only in Up/Down. */
@@ -142,7 +176,7 @@ interface ColumnShape {
  * under the second, and the column grows by the header's height at each end.
  */
 function columnExtentOf({ labelledRows, lowestRowBottom, smallFontPx, hasHeaders }: ColumnShape): ColumnExtent {
-  const highestTop = Math.min(lowestRowBottom, ...labelledRows.map((row) => row.top));
+  const highestTop = highestLabelledTopOf(labelledRows, lowestRowBottom);
   if (!hasHeaders) {
     return { top: highestTop, bottom: lowestRowBottom };
   }
@@ -182,14 +216,19 @@ export function drawProfileValueLabels(
     return NOTHING_PAINTED;
   }
   const labelledRows = rows.filter(isRowLabelled);
-  const lowestRowBottom = Math.max(...rows.map((row) => row.bottom));
-  const smallFontPx = Math.min(...rows.map(rowFontPx));
+  const lowestRowBottom = lowestRowBottomOf(rows);
+  const smallFontPx = smallestRowFontPx(rows);
   const { hasHeaders } = VALUE_LABELS_BY_MODE[appearance.volumeMode];
   const extent = columnExtentOf({ labelledRows, lowestRowBottom, smallFontPx, hasHeaders });
-  const texts = [
-    ...labelledRows.map((row) => ({ text: rowValueText(appearance.volumeMode, row.weights), fontPx: rowFontPx(row) })),
-    ...(hasHeaders ? [{ text: UP_DOWN_HEADER, fontPx: smallFontPx }] : []),
-  ];
+  // Each label is written once a frame, then measured and drawn from that one text.
+  const texts = labelledRows.map((row) => ({
+    text: rowValueText(appearance.volumeMode, row.weights),
+    fontPx: rowFontPx(row),
+    middleY: (row.top + row.bottom) / 2,
+  }));
+  const measuredTexts: readonly LabelText[] = hasHeaders
+    ? [...texts, { text: UP_DOWN_HEADER, fontPx: smallFontPx }]
+    : texts;
 
   ctx.save();
   ctx.globalAlpha = 1;
@@ -197,7 +236,7 @@ export function drawProfileValueLabels(
     centerX: textX,
     boxLeft,
     boxRight,
-  } = COLUMN_PLACEMENT_BY_SIDE[appearance.valuesSide](anchorX, widestTextWidth(ctx, texts));
+  } = COLUMN_PLACEMENT_BY_SIDE[appearance.valuesSide](anchorX, widestTextWidth(ctx, measuredTexts));
   const column: ValuesBox = { left: boxLeft, right: boxRight, top: extent.top, bottom: extent.bottom };
   const box = isFullyTransparent(appearance.valuesBackgroundColor) ? undefined : column;
   if (box !== undefined) {
@@ -207,11 +246,17 @@ export function drawProfileValueLabels(
   ctx.fillStyle = appearance.valuesColor;
   ctx.textAlign = TEXT_ALIGN;
   ctx.textBaseline = 'middle';
-  for (const row of labelledRows) {
-    ctx.font = valueFont(rowFontPx(row));
-    ctx.fillText(rowValueText(appearance.volumeMode, row.weights), textX, (row.top + row.bottom) / 2);
+  let lastFontPx = -1;
+  for (const { text, fontPx, middleY } of texts) {
+    if (fontPx !== lastFontPx) {
+      ctx.font = valueFont(fontPx);
+      lastFontPx = fontPx;
+    }
+    ctx.fillText(text, textX, middleY);
   }
-  ctx.font = valueFont(smallFontPx);
+  if (smallFontPx !== lastFontPx) {
+    ctx.font = valueFont(smallFontPx);
+  }
   const { headerTopY, headerBottomY } = extent;
   if (headerTopY !== undefined && headerBottomY !== undefined) {
     drawHeader(ctx, textX, headerTopY, 'bottom');
