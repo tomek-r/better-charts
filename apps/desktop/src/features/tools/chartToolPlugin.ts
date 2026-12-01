@@ -38,6 +38,8 @@ export type ChartToolPlugin<Id extends string = string> = ChartToolDefinition & 
    */
   readonly toolbarStyle?: {
     readonly lineStyleId?: string;
+    /** The colour row that recolours every line the drawing paints, which the line colour button edits instead. */
+    readonly oneColorStyleId?: string;
     readonly fillColorId?: string;
     readonly textColorId?: string;
     readonly textInputId?: string;

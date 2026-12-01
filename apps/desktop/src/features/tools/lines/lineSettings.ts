@@ -6,7 +6,11 @@ import {
   DEFAULT_TEXT_FONT_SIZE,
   lineStyleDef,
   readLineStyle,
+  TEXT_HORIZONTAL_ALIGNMENTS,
+  TEXT_VERTICAL_ALIGNMENTS,
   type LineDrawStyle,
+  type TextHorizontalAlign,
+  type TextVerticalAlign,
 } from '../geometry/lineSettingsSchemas';
 
 /**
@@ -22,6 +26,10 @@ export const LINE_STYLE_ID = 'line';
 export const TEXT_INPUT_ID = 'text';
 export const TEXT_COLOR_INPUT_ID = 'textColor';
 export const TEXT_FONT_SIZE_INPUT_ID = 'fontSize';
+export const TEXT_BOLD_INPUT_ID = 'textBold';
+export const TEXT_ITALIC_INPUT_ID = 'textItalic';
+export const TEXT_V_ALIGN_INPUT_ID = 'textVAlign';
+export const TEXT_H_ALIGN_INPUT_ID = 'textHAlign';
 
 /** The input ids the Extend Left and Extend Right switches are stored under. */
 export const EXTEND_LEFT_INPUT_ID = 'extendLeft';
@@ -31,12 +39,12 @@ export const EXTEND_RIGHT_INPUT_ID = 'extendRight';
 const DEFAULT_LINE_COLOR = palette.selection;
 
 /**
- * The frame every line tool's icon is drawn in: a 26×26 box stroked at 1.5 px with round caps and joins, as
+ * The frame every line tool's icon is drawn in: a 26×26 box stroked at 1.15 px with round caps and joins, as
  * the rail's other drawing tools are. A plugin spreads it and supplies only the glyph of its own tool.
  */
 export const LINE_ICON_FRAME = {
   viewBox: '0 0 26 26',
-  strokeWidth: 1.5,
+  strokeWidth: 1.15,
   linecap: 'round',
   linejoin: 'round',
 } as const;
@@ -54,7 +62,10 @@ export function lineStyles(width = DEFAULT_LINE_WIDTH): readonly SettingStyleLin
  * carries. A drawing stored without them cannot be painted again, which is what the rule refuses.
  */
 export function linePoints(count: number, anchor: ChartDrawingPointRule['anchor']): ChartDrawingPointRule {
-  return { min: count, max: count, anchor };
+  // A price-only line has no time to name, so only the lines that carry one are edited on bar slots.
+  return anchor === 'price'
+    ? { min: count, max: count, anchor }
+    : { min: count, max: count, anchor, timeCoordinate: 'bar' };
 }
 
 /** The two time-and-price anchors a line drawn between two points holds. */
@@ -81,6 +92,38 @@ export function readTextColor(settings: SettingValues): string {
 export function readTextFontSize(settings: SettingValues): number {
   const size = settings[TEXT_FONT_SIZE_INPUT_ID];
   return typeof size === 'number' && Number.isFinite(size) ? size : DEFAULT_TEXT_FONT_SIZE;
+}
+
+/** Whether the label is written bold; a stored value that is not a boolean reads as off. */
+export function readTextBold(settings: SettingValues): boolean {
+  return settings[TEXT_BOLD_INPUT_ID] === true;
+}
+
+/** Whether the label is written italic; a stored value that is not a boolean reads as off. */
+export function readTextItalic(settings: SettingValues): boolean {
+  return settings[TEXT_ITALIC_INPUT_ID] === true;
+}
+
+/** Where the label sits vertically, with an unreadable value falling back to the middle. */
+export function readTextVAlign(settings: SettingValues): TextVerticalAlign {
+  const align = settings[TEXT_V_ALIGN_INPUT_ID];
+  return isTextVAlign(align) ? align : 'middle';
+}
+
+/** Where the label sits horizontally, with an unreadable value falling back to the centre. */
+export function readTextHAlign(settings: SettingValues): TextHorizontalAlign {
+  const align = settings[TEXT_H_ALIGN_INPUT_ID];
+  return isTextHAlign(align) ? align : 'center';
+}
+
+/** Whether the value is one of the vertical alignments a label offers. */
+function isTextVAlign(value: unknown): value is TextVerticalAlign {
+  return TEXT_VERTICAL_ALIGNMENTS.some((align) => align === value);
+}
+
+/** Whether the value is one of the horizontal alignments a label offers. */
+function isTextHAlign(value: unknown): value is TextHorizontalAlign {
+  return TEXT_HORIZONTAL_ALIGNMENTS.some((align) => align === value);
 }
 
 /** Whether one of the drawing's switches is on; a stored value that is not a boolean reads as off. */

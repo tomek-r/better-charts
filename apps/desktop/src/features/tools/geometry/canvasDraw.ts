@@ -2,7 +2,7 @@ import { dashPatternOf } from '../../../shared/canvas/dashPatterns';
 import { palette } from '../../../shared/theme/palette';
 import { formatPointPrice } from '../../chart/engine/drawings/drawingRecord';
 import type { ChartDrawingPaintTarget, ChartDrawTarget } from '../../chart/engine/tools/toolContract';
-import type { LineDrawStyle } from './lineSettingsSchemas';
+import type { LineDrawStyle, TextHorizontalAlign, TextVerticalAlign } from './lineSettingsSchemas';
 
 /**
  * The canvas work the geometric drawings share: a segment in its stored style, a crisp one-pixel
@@ -14,12 +14,19 @@ import type { LineDrawStyle } from './lineSettingsSchemas';
  * caller inherits a style, a dash or a transform.
  */
 
-/** A box in pane CSS px, e.g. where the `+ Add text` cue was painted and can be pressed. */
+/**
+ * A box in pane CSS px, e.g. where the `+ Add text` cue was painted and can be pressed. `x` and `y` are the
+ * top-left of the box before it is turned, and `angle` is the rotation it was painted at in radians, so a
+ * press is matched in the cue's own frame; a cue painted upright leaves the angle out. `fontSize` is the
+ * text size the box was measured at, so an editor opened on it types at the size the text is painted at.
+ */
 export interface TextHitBox {
   readonly x: number;
   readonly y: number;
   readonly width: number;
   readonly height: number;
+  readonly angle?: number;
+  readonly fontSize?: number;
 }
 
 /** The text a selected drawing offers while it has none of its own. */
@@ -36,9 +43,15 @@ const HANDLE_HALO_ALPHA = 0.22;
 const HANDLE_LINE_WIDTH = 1;
 const HANDLE_FILL = palette.panel;
 
-const TEXT_MASK_RADIUS = 2;
-const TEXT_MASK_PADDING_X = 3;
-const TEXT_MASK_PADDING_Y = 1;
+const TEXT_MASK_RADIUS = 4;
+const TEXT_MASK_PADDING_X = 8;
+const TEXT_MASK_PADDING_Y = 4;
+/** A line of text takes 1.25 times its font size, which leaves the lines of a multi-line text apart. */
+const TEXT_LINE_HEIGHT_FACTOR = 1.25;
+/** How far a text aligned to an end of its line sits inside that end, at most a quarter of the line. */
+const TEXT_EDGE_INSET = 12;
+/** How far a text aligned to the top or the bottom of its line clears the line by. */
+const TEXT_ALIGN_CLEARANCE = 6;
 const TEXT_MASK_COLOR = palette.panel;
 const ADD_TEXT_COLOR = palette.muted;
 
@@ -52,9 +65,9 @@ const FULL_CIRCLE_RADIANS = Math.PI * 2;
 const HALF_TURN_RADIANS = Math.PI;
 const QUARTER_TURN_RADIANS = HALF_TURN_RADIANS / 2;
 
-/** The canvas font of a drawing's text, at the size its settings ask for. */
-function textFont(fontSize: number): string {
-  return `400 ${fontSize}px system-ui, sans-serif`;
+/** The canvas font of a drawing's text, at the size, weight and slant its settings ask for. */
+function textFont(fontSize: number, bold: boolean, italic: boolean): string {
+  return `${italic ? 'italic ' : ''}${bold ? '700' : '400'} ${fontSize}px system-ui, sans-serif`;
 }
 
 /** Whether every coordinate the caller handed in can be painted; an off-scale price is NaN. */
@@ -240,13 +253,60 @@ export function drawFillPolygon(
   ctx.restore();
 }
 
+/** How a line's text is painted, past the colour and size every label names. */
+interface AngledTextOptions {
+  readonly color: string;
+  readonly fontSize: number;
+  readonly selected?: boolean;
+  /** Whether the label is written bold; omitted reads as regular weight. */
+  readonly bold?: boolean;
+  /** Whether the label is written italic; omitted reads as upright. */
+  readonly italic?: boolean;
+  /** Where the label sits against the line: over it, above it or below it. */
+  readonly vAlign?: 'top' | 'middle' | 'bottom';
+  /** Where the label sits along the line: on its middle, or a short inset inside one of its ends. */
+  readonly hAlign?: 'left' | 'center' | 'right';
+}
+
+/** A label as its painter reads it: every option resolved to what the canvas is told. */
+interface AngledTextPaint {
+  readonly color: string;
+  readonly fontSize: number;
+  readonly bold: boolean;
+  readonly italic: boolean;
+  readonly vAlign: TextVerticalAlign;
+  readonly hAlign: TextHorizontalAlign;
+}
+
+/** The line's two ends in the order its text reads, left to right. */
+interface ReadableEnds {
+  readonly leftEnd: { readonly x: number; readonly y: number };
+  readonly rightEnd: { readonly x: number; readonly y: number };
+}
+
+/** Where one text's frame sits on its line, and how its lines are aligned inside that frame. */
+interface TextPlacement {
+  /** The point the text is turned about, in pane CSS px. */
+  readonly x: number;
+  readonly y: number;
+  /** The canvas alignment its lines are written at, which is also where they start from its own x. */
+  readonly textAlign: 'left' | 'center' | 'right';
+  /** How far the block's centre sits from the anchor along the text's own x. */
+  readonly centerX: number;
+  /** How far the block's centre sits from the anchor along the text's own y. */
+  readonly centerY: number;
+}
+
 /**
- * The text a line carries, centred on the line's midpoint and turned to the line's screen angle, so
- * it reads along the line. A line pointing left is flipped a half turn, keeping the text upright and
- * left to right, and a panel-coloured mask behind it keeps it legible over the price bars.
+ * The text a line carries, turned to the line's screen angle so it reads along the line, in the colour, size,
+ * weight, slant and alignment its settings ask for. A line pointing left is flipped a half turn, keeping the
+ * text upright and left to right, and a panel-coloured mask behind each written line keeps it legible over the
+ * bars. A text centred on the line sits on its midpoint; one aligned to an end sits a short inset inside that
+ * end, and one aligned to the top or the bottom clears the line.
  *
- * A selected line with no text offers the `+ Add text` cue instead, and answers the box it covers in
- * pane CSS px, which is what a press on the cue is matched against; a line with text answers none.
+ * A selected line with no text offers the `+ Add text` cue instead, centred on the line's midpoint, and answers
+ * the box it covers in pane CSS px together with its angle and text size, which is what a press on the cue is
+ * matched against; a line with text answers none.
  */
 export function drawAngledLineText(
   ctx: CanvasRenderingContext2D,
@@ -255,79 +315,202 @@ export function drawAngledLineText(
   x2: number,
   y2: number,
   text: string,
-  options: { color: string; fontSize: number; selected?: boolean },
+  options: AngledTextOptions,
 ): { hitBox?: TextHitBox } {
   const label = text.trim();
   if (label !== '') {
-    paintAngledText(ctx, x1, y1, x2, y2, label, options);
-    return {};
+    const hitBox = paintAngledText(ctx, x1, y1, x2, y2, label, textPaintOf(options));
+    return options.selected === true && hitBox !== undefined ? { hitBox } : {};
   }
   if (options.selected !== true) {
     return {};
   }
-  const hitBox = paintAddTextCue(ctx, x1, y1, x2, y2, options.fontSize);
+  // The cue is not the label: it reads in the muted colour, upright and centred, whatever the label asks for.
+  const cuePaint: AngledTextPaint = {
+    ...textPaintOf(options),
+    color: ADD_TEXT_COLOR,
+    bold: false,
+    italic: false,
+    vAlign: 'middle',
+    hAlign: 'center',
+  };
+  const hitBox = paintAngledText(ctx, x1, y1, x2, y2, ADD_TEXT_CUE, cuePaint);
   return hitBox === undefined ? {} : { hitBox };
 }
 
-/** The label of a line, turned to the line's readable angle and centred on its midpoint. */
+/** The paint a line's label asks for, with an unset weight, slant or alignment reading as its plain default. */
+function textPaintOf(options: AngledTextOptions): AngledTextPaint {
+  return {
+    color: options.color,
+    fontSize: options.fontSize,
+    bold: options.bold === true,
+    italic: options.italic === true,
+    vAlign: options.vAlign ?? 'middle',
+    hAlign: options.hAlign ?? 'center',
+  };
+}
+
+/**
+ * A text's lines laid out in the frame its alignment asks for, turned to the line's readable angle, each over
+ * the panel-coloured mask of its own line. A line break stacks the text's lines on each other, a line height
+ * apart, and the block as a whole is placed against the line. The box the block covers is answered in pane CSS
+ * px together with its angle and text size, so a press on it is matched in the text's own frame; a line whose
+ * ends name no point paints nothing.
+ */
 function paintAngledText(
   ctx: CanvasRenderingContext2D,
   x1: number,
   y1: number,
   x2: number,
   y2: number,
-  label: string,
-  options: { color: string; fontSize: number },
-): void {
-  const middle = midpoint(x1, y1, x2, y2);
-  if (middle === undefined) {
-    return;
-  }
-  ctx.save();
-  ctx.translate(middle.x, middle.y);
-  ctx.rotate(readableTextAngle(x1, y1, x2, y2));
-  ctx.font = textFont(options.fontSize);
-  paintTextMask(ctx, ctx.measureText(label).width, options.fontSize);
-  ctx.fillStyle = options.color;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(label, 0, 0);
-  ctx.restore();
-}
-
-/** The `+ Add text` cue a selected empty line offers, centred on the line's midpoint. */
-function paintAddTextCue(
-  ctx: CanvasRenderingContext2D,
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-  fontSize: number,
+  text: string,
+  paint: AngledTextPaint,
 ): TextHitBox | undefined {
-  const middle = midpoint(x1, y1, x2, y2);
-  if (middle === undefined) {
+  const angle = readableTextAngle(x1, y1, x2, y2);
+  const ends = readableEndsOf(x1, y1, x2, y2, angle);
+  if (ends === undefined) {
     return undefined;
   }
   ctx.save();
-  ctx.translate(middle.x, middle.y);
-  ctx.font = textFont(fontSize);
-  const textWidth = ctx.measureText(ADD_TEXT_CUE).width;
-  paintTextMask(ctx, textWidth, fontSize);
-  ctx.fillStyle = ADD_TEXT_COLOR;
-  ctx.textAlign = 'center';
+  ctx.font = textFont(paint.fontSize, paint.bold, paint.italic);
+  // Splitting on the line break: a text of one line is the whole text, and one of none still has a line.
+  const lines = text.split('\n');
+  const lineHeight = paint.fontSize * TEXT_LINE_HEIGHT_FACTOR;
+  const textWidth = Math.max(...lines.map((line) => ctx.measureText(line).width));
+  const textHeight = lineHeight * lines.length;
+  const placement = textPlacementOf(ends, angle, textWidth, textHeight, paint);
+  if (!allFinite(placement.x, placement.y)) {
+    ctx.restore();
+    return undefined;
+  }
+  ctx.translate(placement.x, placement.y);
+  ctx.rotate(angle);
+  ctx.textAlign = placement.textAlign;
   ctx.textBaseline = 'middle';
-  ctx.fillText(ADD_TEXT_CUE, 0, 0);
+  ctx.fillStyle = paint.color;
+  lines.forEach((line, index) => {
+    // Each baseline sits in the middle of its own line, so a line's mask covers the line it belongs to. The mask
+    // keeps its panel colour to itself, so the line written over it is written in the text colour set above.
+    const lineY = placement.centerY - textHeight / 2 + lineHeight * (index + 0.5);
+    paintLineMask(ctx, line, lineHeight, lineY, placement.textAlign);
+    ctx.fillText(line, 0, lineY);
+  });
   ctx.restore();
-  const width = textWidth + TEXT_MASK_PADDING_X * 2;
-  const height = fontSize + TEXT_MASK_PADDING_Y * 2;
-  return { x: middle.x - width / 2, y: middle.y - height / 2, width, height };
+  return cueHitBox(textCenterOf(placement, angle), textWidth, textHeight, angle, paint.fontSize);
 }
 
-/** The point halfway along the line, or undefined while the line's ends name no point. */
-function midpoint(x1: number, y1: number, x2: number, y2: number): { x: number; y: number } | undefined {
-  const x = (x1 + x2) / 2;
-  const y = (y1 + y2) / 2;
-  return allFinite(x, y) ? { x, y } : undefined;
+/** The line's two ends in the order its text reads: along its readable angle, left to right. */
+function readableEndsOf(x1: number, y1: number, x2: number, y2: number, angle: number): ReadableEnds | undefined {
+  if (!allFinite(x1, y1, x2, y2)) {
+    return undefined;
+  }
+  const forward = (x2 - x1) * Math.cos(angle) + (y2 - y1) * Math.sin(angle) >= 0;
+  return forward
+    ? { leftEnd: { x: x1, y: y1 }, rightEnd: { x: x2, y: y2 } }
+    : { leftEnd: { x: x2, y: y2 }, rightEnd: { x: x1, y: y1 } };
+}
+
+/**
+ * Where a text's frame sits on its line: the point it is turned about, the canvas alignment its lines are
+ * written at, and its centre in that frame. A centred text turns about the line's midpoint; one aligned to an
+ * end starts or ends a short inset inside that end, and its centre then follows half its width that way. A text
+ * aligned to the top or the bottom of the line clears it by half its height and a small gap.
+ */
+function textPlacementOf(
+  { leftEnd, rightEnd }: ReadableEnds,
+  angle: number,
+  textWidth: number,
+  textHeight: number,
+  { hAlign, vAlign }: AngledTextPaint,
+): TextPlacement {
+  const centerY = verticalOffsetOf(vAlign, textHeight);
+  if (hAlign === 'center') {
+    return {
+      x: (leftEnd.x + rightEnd.x) / 2,
+      y: (leftEnd.y + rightEnd.y) / 2,
+      textAlign: 'center',
+      centerX: 0,
+      centerY,
+    };
+  }
+  // An end-aligned text sits a short inset inside its end, shorter still on a short line, so it clears the anchor.
+  const inset = Math.min(TEXT_EDGE_INSET, Math.hypot(rightEnd.x - leftEnd.x, rightEnd.y - leftEnd.y) / 4);
+  const direction = hAlign === 'left' ? 1 : -1;
+  const end = hAlign === 'left' ? leftEnd : rightEnd;
+  return {
+    x: end.x + direction * inset * Math.cos(angle),
+    y: end.y + direction * inset * Math.sin(angle),
+    textAlign: hAlign,
+    centerX: (direction * textWidth) / 2,
+    centerY,
+  };
+}
+
+/** How far a text's block sits above or below its line, from the vertical alignment it asks for. */
+function verticalOffsetOf(vAlign: TextVerticalAlign, textHeight: number): number {
+  if (vAlign === 'top') {
+    return -(textHeight / 2 + TEXT_ALIGN_CLEARANCE);
+  }
+  if (vAlign === 'bottom') {
+    return textHeight / 2 + TEXT_ALIGN_CLEARANCE;
+  }
+  return 0;
+}
+
+/** The point the whole block of text is centred on, in pane CSS px: its frame's centre turned onto the line. */
+function textCenterOf(placement: TextPlacement, angle: number): { x: number; y: number } {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return {
+    x: placement.x + placement.centerX * cos - placement.centerY * sin,
+    y: placement.y + placement.centerX * sin + placement.centerY * cos,
+  };
+}
+
+/**
+ * The panel-coloured mask behind one line of a text, and nothing at all for a line with no text on it or for
+ * one that sits outside the block the text was measured over, so the mask covers the writing rather than the
+ * chart behind it. Each line carries its own box, never one mask over the whole block, and the fill it paints
+ * in is restored, so the line written over it keeps the colour the text was given.
+ */
+function paintLineMask(
+  ctx: CanvasRenderingContext2D,
+  line: string,
+  lineHeight: number,
+  lineY: number,
+  textAlign: TextPlacement['textAlign'],
+): void {
+  if (line.trim() === '' || Math.abs(lineY) > lineHeight / 2 + TEXT_MASK_PADDING_Y) {
+    return;
+  }
+  const lineWidth = ctx.measureText(line).width;
+  const lineCenterX = lineCenterOf(textAlign, lineWidth);
+  // The mask is filled in the panel colour, saved and restored around the fill so that colour never becomes the
+  // one the caller's next `fillText` writes the line with.
+  ctx.save();
+  paintTextMask(ctx, lineCenterX - lineWidth / 2, lineY - lineHeight / 2, lineWidth, lineHeight);
+  ctx.restore();
+}
+
+/** Where one line of a text is centred in the text's own frame, from the alignment its lines are written at. */
+function lineCenterOf(textAlign: TextPlacement['textAlign'], lineWidth: number): number {
+  if (textAlign === 'left') {
+    return lineWidth / 2;
+  }
+  return textAlign === 'right' ? -lineWidth / 2 : 0;
+}
+
+/** The box a text covers: its own size and padding, turned by the angle it was painted at. */
+function cueHitBox(
+  center: { x: number; y: number },
+  textWidth: number,
+  textHeight: number,
+  angle: number,
+  fontSize: number,
+): TextHitBox {
+  const width = textWidth + TEXT_MASK_PADDING_X * 2;
+  const height = textHeight + TEXT_MASK_PADDING_Y * 2;
+  return { x: center.x - width / 2, y: center.y - height / 2, width, height, angle, fontSize };
 }
 
 /** The screen angle of the line in radians, flipped a half turn whenever the line points left. */
@@ -342,12 +525,16 @@ function readableTextAngle(x1: number, y1: number, x2: number, y2: number): numb
   return angle;
 }
 
-/** Fills the panel-coloured mask behind a text, centred on the text's own box. */
-function paintTextMask(ctx: CanvasRenderingContext2D, width: number, fontSize: number): void {
-  const halfWidth = width / 2 + TEXT_MASK_PADDING_X;
-  const halfHeight = fontSize / 2 + TEXT_MASK_PADDING_Y;
+/** Fills a panel-coloured rounded mask behind one line of a text, in the text's own frame. */
+function paintTextMask(ctx: CanvasRenderingContext2D, left: number, top: number, width: number, height: number): void {
   ctx.beginPath();
-  ctx.roundRect(-halfWidth, -halfHeight, halfWidth * 2, halfHeight * 2, TEXT_MASK_RADIUS);
+  ctx.roundRect(
+    left - TEXT_MASK_PADDING_X,
+    top - TEXT_MASK_PADDING_Y,
+    width + TEXT_MASK_PADDING_X * 2,
+    height + TEXT_MASK_PADDING_Y * 2,
+    TEXT_MASK_RADIUS,
+  );
   ctx.fillStyle = TEXT_MASK_COLOR;
   ctx.fill();
 }

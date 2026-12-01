@@ -14,12 +14,11 @@ export const modifiedSchiffPitchforkPlugin: ChartToolPlugin<'modifiedSchiffPitch
   icon: {
     node: (
       <>
-        <path d="M6 16 23 7.5" />
-        <path d="M8 12 23 4.5" />
-        <path d="M8 20 23 12.5" />
-        <path d="M8 12v8" />
-        <path d="M4 20 6 16" />
-        <circle cx="4" cy="20" r="1.3" />
+        <path d="M6.8 16 23 9.5" />
+        <path d="M9.5 10.5 23 4" />
+        <path d="M9.5 21.5 23 15" />
+        <path d="M9.5 10.5v11M4.7 19.8 9.5 10.5" />
+        <circle cx="4" cy="21.5" r="1.8" />
       </>
     ),
     ...LINE_ICON_FRAME,

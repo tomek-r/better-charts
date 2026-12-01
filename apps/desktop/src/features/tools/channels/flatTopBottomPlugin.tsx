@@ -15,10 +15,10 @@ export const flatTopBottomPlugin: ChartToolPlugin<'flatTopBottom'> = createChann
   icon: {
     node: (
       <>
-        <path d="M4 21 12 11" />
-        <path d="M4 16h8" />
-        <path d="M12 11h9" />
-        <circle cx="4" cy="21" r="1.4" />
+        <path d="M6.8 6.5H22.5" />
+        <path d="M6.6 19.8 22.5 13" />
+        <circle cx="5" cy="6.5" r="1.8" />
+        <circle cx="5" cy="20.5" r="1.8" />
       </>
     ),
     ...LINE_ICON_FRAME,

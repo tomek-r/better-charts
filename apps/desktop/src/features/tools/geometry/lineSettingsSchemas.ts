@@ -36,10 +36,22 @@ export interface FillDrawStyle {
   color: string;
 }
 
-/** The default size of a drawing's text, in pane CSS px, matching the chart's own label size. */
-export const DEFAULT_TEXT_FONT_SIZE = 11;
-const MIN_TEXT_FONT_SIZE = 8;
-const MAX_TEXT_FONT_SIZE = 48;
+/**
+ * The default size of a drawing's text, in pane CSS px. The inline text editor types at the same size
+ * (`.drawing-text-editor`), so a drawing's text does not jump when its edit ends.
+ */
+export const DEFAULT_TEXT_FONT_SIZE = 14;
+
+/** The text sizes the quick-style menu offers, in pane CSS px: the same steps for every drawing's text. */
+export const TEXT_FONT_SIZE_OPTIONS: readonly number[] = [10, 12, 14, 16, 20, 24, 28, 32, 40];
+
+/** Where a drawing's text sits against its anchor, vertically: the same three choices for every drawing. */
+export const TEXT_VERTICAL_ALIGNMENTS = ['top', 'middle', 'bottom'] as const;
+export type TextVerticalAlign = (typeof TEXT_VERTICAL_ALIGNMENTS)[number];
+
+/** Where a drawing's text sits against its anchor, horizontally: the same three choices for every drawing. */
+export const TEXT_HORIZONTAL_ALIGNMENTS = ['left', 'center', 'right'] as const;
+export type TextHorizontalAlign = (typeof TEXT_HORIZONTAL_ALIGNMENTS)[number];
 
 /** What a `line` style reads as when a stored key is absent or invalid: the narrowest solid line. */
 const FALLBACK_LINE_WIDTH = SETTING_STYLE_LINE_WIDTHS[0];
@@ -70,19 +82,45 @@ export function extendInputs(leftDefault = false, rightDefault = false): Setting
   ];
 }
 
-/** The Inputs of a text label: what it says, in which colour, at which size. */
-export function textSettingsInputs(): SettingInputDefinition[] {
+/**
+ * The Inputs of a text label: what it says, in which colour, at which size, and how it is laid out.
+ * `middleLabel` renames the `textVAlign` choice a drawing calls something else, so the drop-down names the
+ * middle where the drawing puts it instead of carrying a second list of choices.
+ */
+export function textSettingsInputs(options?: { readonly middleLabel?: string }): SettingInputDefinition[] {
   return [
-    { kind: 'string', id: 'text', title: 'Text', defaultValue: '' },
+    { kind: 'textArea', id: 'text', title: 'Text', defaultValue: '' },
     { kind: 'color', id: 'textColor', title: 'Text Color', defaultValue: palette.text },
     {
       kind: 'int',
       id: 'fontSize',
       title: 'Font Size',
       defaultValue: DEFAULT_TEXT_FONT_SIZE,
-      minValue: MIN_TEXT_FONT_SIZE,
-      maxValue: MAX_TEXT_FONT_SIZE,
-      step: 1,
+      options: TEXT_FONT_SIZE_OPTIONS.map((size) => ({ value: size, title: `${size}px` })),
+    },
+    { kind: 'bool', id: 'textBold', title: 'Bold', defaultValue: false },
+    { kind: 'bool', id: 'textItalic', title: 'Italic', defaultValue: false },
+    {
+      kind: 'enum',
+      id: 'textVAlign',
+      title: 'Vertical Alignment',
+      defaultValue: 'middle',
+      options: [
+        { value: 'top', title: 'Top' },
+        { value: 'middle', title: options?.middleLabel ?? 'Middle' },
+        { value: 'bottom', title: 'Bottom' },
+      ],
+    },
+    {
+      kind: 'enum',
+      id: 'textHAlign',
+      title: 'Horizontal Alignment',
+      defaultValue: 'center',
+      options: [
+        { value: 'left', title: 'Left' },
+        { value: 'center', title: 'Center' },
+        { value: 'right', title: 'Right' },
+      ],
     },
   ];
 }

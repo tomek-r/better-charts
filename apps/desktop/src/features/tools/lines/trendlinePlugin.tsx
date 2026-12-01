@@ -24,9 +24,9 @@ export const trendlinePlugin: ChartToolPlugin<'trendline'> = createTwoPointLineP
   icon: {
     node: (
       <>
-        <path d="M5.5 20.5 20.5 5.5" />
-        <circle cx="5.5" cy="20.5" r="1.6" />
-        <circle cx="20.5" cy="5.5" r="1.6" />
+        <path d="M6.9 19.1 19.1 6.9" />
+        <circle cx="5.5" cy="20.5" r="2" />
+        <circle cx="20.5" cy="5.5" r="2" />
       </>
     ),
     ...LINE_ICON_FRAME,

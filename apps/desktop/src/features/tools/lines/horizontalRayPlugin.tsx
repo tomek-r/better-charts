@@ -13,8 +13,8 @@ export const horizontalRayPlugin: ChartToolPlugin<'horizontalRay'> = createOrtho
   icon: {
     node: (
       <>
-        <path d="M5 13h16" />
-        <circle cx="5" cy="13" r="1.6" />
+        <path d="M7.5 13H23" />
+        <circle cx="5.5" cy="13" r="2" />
       </>
     ),
     ...LINE_ICON_FRAME,

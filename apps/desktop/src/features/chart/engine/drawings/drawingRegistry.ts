@@ -148,6 +148,19 @@ export class DrawingRegistry implements ChartDrawingCommands {
     this.drawingsOf(toolId)?.endSettingsPreview(drawingId);
   }
 
+  /**
+   * Shows other anchors on one drawing without storing them or reporting a change, so nothing is saved:
+   * what a placement gesture paints while the user drags. `endDrawingPointsPreview` puts the stored ones back.
+   */
+  previewDrawingPoints(toolId: string, drawingId: string, points: readonly ChartDrawingPoint[]): void {
+    this.drawingsOf(toolId)?.previewPoints(drawingId, points);
+  }
+
+  /** Drops an anchors preview and shows the stored anchors again, without reporting a change, so nothing is saved. */
+  endDrawingPointsPreview(toolId: string, drawingId: string): void {
+    this.drawingsOf(toolId)?.endPointsPreview(drawingId);
+  }
+
   /** Moves one drawing to new anchors; answers whether the tool accepted them, and only then reports a change. */
   setDrawingPoints(toolId: string, drawingId: string, points: readonly ChartDrawingPoint[]): boolean {
     if (this.drawingsOf(toolId)?.setPoints(drawingId, points) !== true) {

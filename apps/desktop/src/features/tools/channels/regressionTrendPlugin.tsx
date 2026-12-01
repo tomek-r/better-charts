@@ -41,8 +41,9 @@ import { channelPluginOf } from './channelPluginFactory';
 
 /**
  * The regression trend: the least-squares line through the bars between its two time anchors, a deviation
- * band either side of it filled and bordered, and Pearson's r written under the lower band's left end. The
- * fit is read from the bars themselves, so a new bar inside a placed window moves the line with it.
+ * band either side of it filled and bordered (each band switched on or off on its own), and Pearson's r
+ * written under the lower band's left end — or under the fit itself while that band is off. The fit is read
+ * from the bars themselves, so a new bar inside a placed window moves the line with it.
  */
 
 /** The tool's id, which its rail entry and the owner of its drawings both name. */
@@ -59,6 +60,8 @@ const LOWER_FILL_STYLE_ID = 'lowerBandFill';
 const SOURCE_INPUT_ID = 'source';
 const UPPER_DEVIATION_INPUT_ID = 'upperDeviation';
 const LOWER_DEVIATION_INPUT_ID = 'lowerDeviation';
+const USE_UPPER_DEVIATION_INPUT_ID = 'useUpperDeviation';
+const USE_LOWER_DEVIATION_INPUT_ID = 'useLowerDeviation';
 const EXTEND_LINES_INPUT_ID = 'extendLines';
 const SHOW_PEARSON_R_INPUT_ID = 'showPearsonR';
 
@@ -76,16 +79,16 @@ const PEARSON_GAP_PX = 4;
 const PEARSON_FONT = '400 11px system-ui, sans-serif';
 
 /** The two time anchors a regression reads: the window the fit covers, both ends included. */
-const REGRESSION_POINTS: ChartDrawingPointRule = { min: 2, max: 2, anchor: 'time' };
+const REGRESSION_POINTS: ChartDrawingPointRule = { min: 2, max: 2, anchor: 'time', timeCoordinate: 'bar' };
 
 const REGRESSION_INPUTS: readonly SettingInputDefinition[] = [
-  { kind: 'source', id: SOURCE_INPUT_ID, title: 'Source', defaultValue: DEFAULT_SOURCE },
   {
     kind: 'float',
     id: UPPER_DEVIATION_INPUT_ID,
     title: 'Upper Deviation',
     defaultValue: DEFAULT_UPPER_DEVIATION,
     step: 0.1,
+    activeWhen: { inputId: USE_UPPER_DEVIATION_INPUT_ID, equals: true },
   },
   {
     kind: 'float',
@@ -93,7 +96,11 @@ const REGRESSION_INPUTS: readonly SettingInputDefinition[] = [
     title: 'Lower Deviation',
     defaultValue: DEFAULT_LOWER_DEVIATION,
     step: 0.1,
+    activeWhen: { inputId: USE_LOWER_DEVIATION_INPUT_ID, equals: true },
   },
+  { kind: 'bool', id: USE_UPPER_DEVIATION_INPUT_ID, title: 'Use Upper Deviation', defaultValue: true },
+  { kind: 'bool', id: USE_LOWER_DEVIATION_INPUT_ID, title: 'Use Lower Deviation', defaultValue: true },
+  { kind: 'source', id: SOURCE_INPUT_ID, title: 'Source', defaultValue: DEFAULT_SOURCE },
   { kind: 'bool', id: EXTEND_LINES_INPUT_ID, title: 'Extend Lines', defaultValue: false },
   { kind: 'bool', id: SHOW_PEARSON_R_INPUT_ID, title: "Show Pearson's R", defaultValue: true },
 ];
@@ -128,9 +135,9 @@ export const regressionTrendPlugin: ChartToolPlugin<typeof TOOL_ID> = channelPlu
   icon: {
     node: (
       <>
-        <path d="M4 20.5 22 8.5" />
-        <path d="M4 15 22 3" strokeDasharray="2 2" />
-        <path d="M4 24 22 12" />
+        <path d="M3.5 14 22.5 4.5" strokeDasharray="2 2.5" strokeWidth={1} />
+        <path d="M3.5 19 22.5 9.5" />
+        <path d="M3.5 24 22.5 14.5" strokeDasharray="2 2.5" strokeWidth={1} />
       </>
     ),
     ...LINE_ICON_FRAME,
@@ -161,19 +168,25 @@ function paintRegression(target: ChartDrawingPaintTarget, context: GeometricDraw
   }
   const settings = context.settings;
   const extendLines = settings[EXTEND_LINES_INPUT_ID] === true;
+  const useUpper = settings[USE_UPPER_DEVIATION_INPUT_ID] !== false;
+  const useLower = settings[USE_LOWER_DEVIATION_INPUT_ID] !== false;
   const upperFill = readFillStyle(settings, UPPER_FILL_STYLE_ID);
   const lowerFill = readFillStyle(settings, LOWER_FILL_STYLE_ID);
-  if (upperFill.visible) {
+  if (useUpper && upperFill.visible) {
     drawFillPolygon(target.context, regression.upperBand, upperFill.color);
   }
-  if (lowerFill.visible) {
+  if (useLower && lowerFill.visible) {
     drawFillPolygon(target.context, regression.lowerBand, lowerFill.color);
   }
-  paintFitLine(target, regression.upper, readLineStyle(settings, UPPER_LINE_STYLE_ID), extendLines);
-  paintFitLine(target, regression.lower, readLineStyle(settings, LOWER_LINE_STYLE_ID), extendLines);
+  if (useUpper) {
+    paintFitLine(target, regression.upper, readLineStyle(settings, UPPER_LINE_STYLE_ID), extendLines);
+  }
+  if (useLower) {
+    paintFitLine(target, regression.lower, readLineStyle(settings, LOWER_LINE_STYLE_ID), extendLines);
+  }
   paintFitLine(target, regression.base, readLineStyle(settings, BASE_LINE_STYLE_ID), extendLines);
   if (settings[SHOW_PEARSON_R_INPUT_ID] === true) {
-    paintPearson(target, regression);
+    paintPearson(target, regression, useLower ? regression.lower : regression.base);
   }
 }
 
@@ -198,10 +211,13 @@ function paintFitLine(
   }
 }
 
-/** The fit's correlation, written under the lower band's left end in the bands' own colour. */
-function paintPearson(target: ChartDrawingPaintTarget, regression: PaneRegression): void {
-  const leftX = Math.min(regression.lower.x1, regression.lower.x2);
-  const anchor = pointAtX(regression.lower, leftX);
+/**
+ * The fit's correlation, written under the left end of the band it hangs from: the lower band while it is
+ * shown, and the fitted line itself once that band is switched off.
+ */
+function paintPearson(target: ChartDrawingPaintTarget, regression: PaneRegression, anchorLine: PaneSegment): void {
+  const leftX = Math.min(anchorLine.x1, anchorLine.x2);
+  const anchor = pointAtX(anchorLine, leftX);
   if (anchor === null) {
     return;
   }
@@ -219,20 +235,23 @@ function paintPearson(target: ChartDrawingPaintTarget, regression: PaneRegressio
 function nearRegression(x: number, y: number, context: GeometricDrawingContext, regression: PaneRegression): boolean {
   const settings = context.settings;
   const extendLines = settings[EXTEND_LINES_INPUT_ID] === true;
-  const lines: ReadonlyArray<readonly [PaneSegment, string]> = [
-    [regression.upper, UPPER_LINE_STYLE_ID],
-    [regression.lower, LOWER_LINE_STYLE_ID],
-    [regression.base, BASE_LINE_STYLE_ID],
+  const useUpper = settings[USE_UPPER_DEVIATION_INPUT_ID] !== false;
+  const useLower = settings[USE_LOWER_DEVIATION_INPUT_ID] !== false;
+  const lines: ReadonlyArray<readonly [PaneSegment, string, boolean]> = [
+    [regression.upper, UPPER_LINE_STYLE_ID, useUpper],
+    [regression.lower, LOWER_LINE_STYLE_ID, useLower],
+    [regression.base, BASE_LINE_STYLE_ID, true],
   ];
   const onLine = lines.some(
-    ([line, styleId]) => readLineStyle(settings, styleId).visible && isNearLine(x, y, line, extendLines),
+    ([line, styleId, shown]) =>
+      shown && readLineStyle(settings, styleId).visible && isNearLine(x, y, line, extendLines),
   );
   const upperFill = readFillStyle(settings, UPPER_FILL_STYLE_ID);
   const lowerFill = readFillStyle(settings, LOWER_FILL_STYLE_ID);
   return (
     onLine ||
-    (upperFill.visible && pointInPolygon(x, y, regression.upperBand)) ||
-    (lowerFill.visible && pointInPolygon(x, y, regression.lowerBand))
+    (useUpper && upperFill.visible && pointInPolygon(x, y, regression.upperBand)) ||
+    (useLower && lowerFill.visible && pointInPolygon(x, y, regression.lowerBand))
   );
 }
 

@@ -27,6 +27,7 @@ function pointsHeldByRule(points: readonly ChartDrawingPoint[], rule: ChartDrawi
 /** One drawing with the state the collection owns for it. */
 export interface ChartDrawingEntry<Drawing extends ChartDrawingShape> {
   readonly id: string;
+  /** The drawing as it paints now: a gesture's anchors preview while it drags, else the stored one. */
   readonly drawing: Drawing;
   readonly locked: boolean;
   readonly visible: boolean;
@@ -52,6 +53,8 @@ interface KeptDrawing<Drawing extends ChartDrawingShape> {
   settings: SettingValues;
   /** What a settings dialog shows while the user edits; null when no dialog previews this drawing. */
   previewSettings: SettingValues | null;
+  /** What a placement gesture paints while the user drags; null when nothing previews other anchors. */
+  previewDrawing: Drawing | null;
 }
 
 /** The settings a paint pass and a gesture read: the previewed ones while a dialog edits, else the stored ones. */
@@ -59,12 +62,17 @@ function shownSettings(kept: Pick<KeptDrawing<ChartDrawingShape>, 'previewSettin
   return kept.previewSettings ?? kept.settings;
 }
 
+/** The drawing a paint pass and a hit test read: the previewed anchors while a gesture drags, else the stored ones. */
+function shownDrawing<Drawing extends ChartDrawingShape>(kept: KeptDrawing<Drawing>): Drawing {
+  return kept.previewDrawing ?? kept.drawing;
+}
+
 /**
  * Everything the drawings of one tool share: the paint order (the last drawing is the topmost), the
  * selection, each drawing's lock, visibility and settings, and the records the app stores. A settings
- * dialog's preview paints on the drawing but stays out of the stored settings, so a save of anything
- * else never picks it up. What stays with the tool is the gesture that places a drawing, how a drawing
- * paints itself and how it is hit.
+ * dialog's preview, and the anchors preview a placement gesture shows, paint on the drawing but stay out
+ * of the stored records, so a save of anything else never picks them up. What stays with the tool is the
+ * gesture that places a drawing, how a drawing paints itself and how it is hit.
  *
  * The settings and the anchors are checked against the tool's own rules, so a stored record the tool
  * could not paint again is dropped before it reaches a drawing.
@@ -97,7 +105,7 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
   entries(): readonly ChartDrawingEntry<Drawing>[] {
     return this.kept.map((kept) => ({
       id: kept.id,
-      drawing: kept.drawing,
+      drawing: shownDrawing(kept),
       locked: kept.locked,
       visible: kept.visible,
       settings: shownSettings(kept),
@@ -122,7 +130,7 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
   /** Whether that drawing is visible and holds the pane point: the test the chart's stacking order walks. */
   hits(drawingId: string, x: number, y: number): boolean {
     const entry = this.find(drawingId);
-    return entry !== undefined && entry.visible && entry.drawing.contains(x, y);
+    return entry !== undefined && entry.visible && shownDrawing(entry).contains(x, y);
   }
 
   /** The ids of the drawings, bottom to top: cheap, because the points of a drawing are not read. */
@@ -161,6 +169,7 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
     if (this.selectedId === entry.id) {
       this.selectedId = null;
     }
+    entry.previewDrawing?.dispose();
     entry.drawing.dispose();
     this.requestRepaint();
     return true;
@@ -186,6 +195,7 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
     if (entry.visible !== visible) {
       entry.visible = visible;
       entry.drawing.visibilityChanged(visible);
+      entry.previewDrawing?.visibilityChanged(visible);
     }
     if (!visible && this.selectedId === entry.id) {
       this.selectedId = null;
@@ -202,7 +212,7 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
     }
     entry.settings = resolveSettingValues(this.rules, settings);
     entry.previewSettings = null;
-    entry.drawing.settingsChanged?.(entry.settings);
+    this.notifyShownSettings(entry);
     this.requestRepaint();
     return true;
   }
@@ -217,7 +227,7 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
       return false;
     }
     entry.previewSettings = resolveSettingValues(this.rules, settings);
-    entry.drawing.settingsChanged?.(shownSettings(entry));
+    this.notifyShownSettings(entry);
     this.requestRepaint();
     return true;
   }
@@ -232,7 +242,45 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
       return false;
     }
     entry.previewSettings = null;
-    entry.drawing.settingsChanged?.(entry.settings);
+    this.notifyShownSettings(entry);
+    this.requestRepaint();
+    return true;
+  }
+
+  /**
+   * Shows other anchors on one drawing without storing them, so they are never exported: what a placement
+   * gesture paints while the user drags. The preview drawing takes the stored one's visible state and
+   * settings, and it replaces any earlier preview. False, with nothing changed, when the collection holds
+   * no such id or the tool refuses the anchors.
+   */
+  previewPoints(drawingId: string, points: readonly ChartDrawingPoint[]): boolean {
+    const entry = this.find(drawingId);
+    if (entry === undefined || !pointsHeldByRule(points, this.rules.points)) {
+      return false;
+    }
+    const preview = this.factory.restore(points);
+    if (preview === undefined) {
+      return false;
+    }
+    entry.previewDrawing?.dispose();
+    entry.previewDrawing = preview;
+    preview.settingsChanged?.(shownSettings(entry));
+    preview.visibilityChanged(entry.visible);
+    this.requestRepaint();
+    return true;
+  }
+
+  /**
+   * Drops the anchors preview and shows the stored anchors again, letting the preview drawing release what
+   * it holds. False, with nothing changed, when the id is unknown or the drawing holds no preview.
+   */
+  endPointsPreview(drawingId: string): boolean {
+    const entry = this.find(drawingId);
+    if (entry === undefined || entry.previewDrawing === null) {
+      return false;
+    }
+    entry.previewDrawing.dispose();
+    entry.previewDrawing = null;
     this.requestRepaint();
     return true;
   }
@@ -240,7 +288,8 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
   /**
    * Moves a drawing to new anchors: the tool restores a drawing from them and that one takes the old
    * one's place, keeping its id, lock, visibility, settings, selection, paint position and any settings
-   * preview. False, with nothing changed, when the id is unknown or the tool refuses the anchors.
+   * preview. An anchors preview goes with the old drawing, so what is stored is what is moved.
+   * False, with nothing changed, when the id is unknown or the tool refuses the anchors.
    */
   setPoints(drawingId: string, points: readonly ChartDrawingPoint[]): boolean {
     const index = this.kept.findIndex((entry) => entry.id === drawingId);
@@ -251,17 +300,18 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
     if (drawing === undefined) {
       return false;
     }
-    const { id, locked, visible, settings, previewSettings, drawing: previous } = this.kept[index];
-    const kept = { id, drawing, locked, visible, settings, previewSettings };
+    const { id, locked, visible, settings, previewSettings, previewDrawing, drawing: previous } = this.kept[index];
+    const kept = { id, drawing, locked, visible, settings, previewSettings, previewDrawing: null };
     this.kept[index] = kept;
+    previewDrawing?.dispose();
     previous.dispose();
-    drawing.settingsChanged?.(shownSettings(kept));
+    this.notifyShownSettings(kept);
     drawing.visibilityChanged(visible);
     this.requestRepaint();
     return true;
   }
 
-  /** Every drawing as the app stores it, with the stored settings only: a preview a dialog shows never reaches it. */
+  /** Every drawing as the app stores it, with the stored settings and anchors only: no preview reaches it. */
   exportRecords(): ChartToolDrawingRecord[] {
     return this.kept.map(({ id, drawing, locked, visible, settings }) => ({
       id,
@@ -302,6 +352,7 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
       visible: state.visible ?? true,
       settings: resolveSettingValues(this.rules, state.settings),
       previewSettings: null,
+      previewDrawing: null,
     };
     this.kept.push(kept);
     drawing.settingsChanged?.(kept.settings);
@@ -309,11 +360,20 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
     return kept.id;
   }
 
+  /** Drops every drawing and the previews they hold, letting each release what it owns. */
   private forgetEveryDrawing(): void {
     for (const entry of this.kept.splice(0, this.kept.length)) {
+      entry.previewDrawing?.dispose();
       entry.drawing.dispose();
     }
     this.selectedId = null;
+  }
+
+  /** Tells the drawing, and the preview painting over it, the settings they are shown with. */
+  private notifyShownSettings(kept: KeptDrawing<Drawing>): void {
+    const settings = shownSettings(kept);
+    kept.drawing.settingsChanged?.(settings);
+    kept.previewDrawing?.settingsChanged?.(settings);
   }
 
   private find(drawingId: string): KeptDrawing<Drawing> | undefined {

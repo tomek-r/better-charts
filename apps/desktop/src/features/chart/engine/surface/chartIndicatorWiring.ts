@@ -18,7 +18,7 @@ export interface ChartIndicatorSeams {
 /** What the tool host is given: the controller options without the chart's own wiring. */
 export type ChartToolHostOptions = Pick<
   ChartToolHost,
-  'currentMarket' | 'marketDataPort' | 'notifyError' | 'requestTextEdit'
+  'currentMarket' | 'marketDataPort' | 'notifyError' | 'requestTextEdit' | 'isEditingText'
 >;
 
 /** The chart's indicators as the controller holds them, and the options the tool host is built from. */

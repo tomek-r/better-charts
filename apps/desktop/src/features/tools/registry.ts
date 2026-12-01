@@ -33,7 +33,6 @@ import { schiffPitchforkPlugin } from './pitchforks/schiffPitchforkPlugin';
 export const CHART_TOOL_PLUGINS = [
   arrowPlugin,
   crosshairPlugin,
-  fixedRangeProfilePlugin,
   trendlinePlugin,
   rayPlugin,
   infoLinePlugin,
@@ -51,6 +50,7 @@ export const CHART_TOOL_PLUGINS = [
   schiffPitchforkPlugin,
   modifiedSchiffPitchforkPlugin,
   insidePitchforkPlugin,
+  fixedRangeProfilePlugin,
 ] as const satisfies readonly ChartToolPlugin[];
 
 export type ChartToolId = (typeof CHART_TOOL_PLUGINS)[number]['id'];

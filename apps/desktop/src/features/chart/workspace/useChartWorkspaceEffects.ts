@@ -38,6 +38,7 @@ export function useChartWorkspaceInitEffects(
     const adapter = new Mt5DataAdapter(mt5HistoryTransport);
     adapterRef.current = adapter;
     let instance: ChartController | undefined;
+    let stopWatchingTextEdits: (() => void) | undefined;
     try {
       instance = new ChartController(
         host,
@@ -53,6 +54,11 @@ export function useChartWorkspaceInitEffects(
           notifyError,
           // A drawing's `+ Add text` cue opens this workspace's editor through its scoped store.
           requestTextEdit: (request) => inlineTextEditStore.getState().open(request),
+          // A drawing whose text is being edited in place leaves it to the editor instead of painting it.
+          isEditingText: (toolId, drawingId) => {
+            const req = inlineTextEditStore.getState().request;
+            return req !== null && req.toolId === toolId && req.drawingId === drawingId;
+          },
           toolDefinitions: CHART_TOOL_PLUGINS,
           indicatorDefinitions: CHART_INDICATOR_PLUGINS,
           indicatorLegendWords: indicatorStatusLineWords,
@@ -64,10 +70,14 @@ export function useChartWorkspaceInitEffects(
       );
       chartRef.current = instance;
       instance.onToolRelease = () => selectChartTool(DEFAULT_CHART_TOOL_ID);
+      // Opening or closing the editor changes what the chart paints of that drawing's text, so each
+      // move of the request repaints the canvas itself rather than waiting for the next pointer event.
+      stopWatchingTextEdits = inlineTextEditStore.subscribe(() => instance?.refreshOverlays());
     } catch {
       setChartError('Chart renderer could not be initialized.');
     }
     return () => {
+      stopWatchingTextEdits?.();
       instance?.destroy();
       adapter.dispose();
       if (chartRef.current === instance) {

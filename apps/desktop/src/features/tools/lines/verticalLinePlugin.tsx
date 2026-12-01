@@ -13,8 +13,8 @@ export const verticalLinePlugin: ChartToolPlugin<'verticalLine'> = createOrthogo
   icon: {
     node: (
       <>
-        <path d="M13 4v18" />
-        <circle cx="13" cy="13" r="1.6" />
+        <path d="M13 3v8M13 15v8" />
+        <circle cx="13" cy="13" r="2" />
       </>
     ),
     ...LINE_ICON_FRAME,

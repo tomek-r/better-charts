@@ -32,6 +32,15 @@ test('the dialog keeps its top edge while the tabs change its height', async ({ 
   expect([...tops][0]).toBeLessThan(150);
 });
 
+test('the Coordinates tab fits the dialog without a sideways scroll', async ({ page }) => {
+  await page.getByRole('tab', { name: 'Coordinates', exact: true }).click();
+  await expect(page.getByLabel('#1 date', { exact: true })).toBeVisible();
+  const dialog = settingsDialog(page);
+
+  // A row's fields share the panel's width, so a narrow window must not push the dialog into a sideways scroll.
+  await expect.poll(async () => dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
 test('Escape closes an open drop-down list first and the dialog only when none is open', async ({ page }) => {
   await escapeOpenList(page.getByLabel('Rows Layout', { exact: true }));
   await expect(settingsDialog(page)).toBeVisible();

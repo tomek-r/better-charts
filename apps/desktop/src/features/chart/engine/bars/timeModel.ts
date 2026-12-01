@@ -5,5 +5,7 @@ export interface TimeModel {
   readonly bars: readonly RenderBar[];
   readonly timeframe: string;
   readonly intervalSeconds: number;
+  /** The digits the chart's price format uses; omitted while the chart has not named one. */
+  readonly pricePrecision?: number;
   lastBar(): RenderBar | undefined;
 }

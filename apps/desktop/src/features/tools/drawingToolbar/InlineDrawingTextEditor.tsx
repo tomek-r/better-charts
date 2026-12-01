@@ -1,10 +1,11 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import { useChartResources } from '../../chart/ChartWorkspaceProvider';
 import type { ChartDrawingTextEditRequest } from '../../chart/engine/tools/toolContract';
 import { findChartToolPlugin } from '../registry';
 import { useInlineTextEditStore } from './inlineTextEditStore';
 import { useDrawingCommands } from '../useDrawingCommands';
+import { useDrawingSelection } from './useDrawingSelection';
 
 /** The settings key a drawing's text lives under when its tool names no other one, as `textSettingsInputs` does. */
 const DEFAULT_TEXT_INPUT_ID = 'text';
@@ -20,6 +21,18 @@ function insideFrame(offset: number, size: number, frameSize: number): number {
   return Math.min(Math.max(offset, 0), Math.max(frameSize - size, 0));
 }
 
+/** Where the editor stands once centred on the cue at `x`, `y`: `null` when it has no frame to be kept inside. */
+function placementOf(editor: HTMLDivElement, x: number, y: number): EditorPlacement | null {
+  const frame = editor.offsetParent;
+  if (!(frame instanceof HTMLElement)) {
+    return null;
+  }
+  return {
+    left: insideFrame(x - editor.offsetWidth / 2, editor.offsetWidth, frame.clientWidth),
+    top: insideFrame(y - editor.offsetHeight / 2, editor.offsetHeight, frame.clientHeight),
+  };
+}
+
 /** The settings key the drawing's text is stored under: the tool's own text input, or the shared one. */
 function textInputIdOf(toolId: string): string {
   return findChartToolPlugin(toolId)?.toolbarStyle?.textInputId ?? DEFAULT_TEXT_INPUT_ID;
@@ -32,57 +45,110 @@ interface InlineTextInputProps {
 }
 
 /**
- * One drawing's text editor: a floating input centred on the cue that opened it and kept inside the chart
- * frame. Enter saves the text on the drawing, Escape and losing the focus drop the edit.
+ * One drawing's text editor: an editable line of text centred on the cue that opened it, turned with the text
+ * it edits and kept inside the chart frame. The browser lays the text out itself, so every line typed is seen
+ * at the drawing's own size while it is edited. Command-Enter (or Control-Enter) saves the text on the drawing,
+ * a press elsewhere saves it too, and Escape drops the edit.
  */
 function InlineTextInput({ request, onClose }: InlineTextInputProps) {
   const commands = useDrawingCommands(request.toolId, request.drawingId);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [text, setText] = useState(request.currentText);
+  const editorRef = useRef<HTMLDivElement>(null);
+  // The text as it stands in the editor: the DOM owns it once the edit opens, so only a copy is kept here,
+  // normalised to the plain `\n` newlines the drawing stores.
+  const textRef = useRef(request.currentText);
+  // The edit ends once: a blur that follows a save or an Escape must not close it a second time, nor save.
+  const settledRef = useRef(false);
   const [placement, setPlacement] = useState<EditorPlacement>({ left: request.x, top: request.y });
 
-  // The editor takes the keyboard as it opens, its text selected, so typing replaces the old one; it is
-  // placed before the first paint, so it never shows at a spot the frame would clip.
+  // The editor takes the keyboard as it opens, its text selected, so typing replaces the old one.
   useLayoutEffect(() => {
-    const input = inputRef.current;
-    if (input === null) {
+    const editor = editorRef.current;
+    if (editor === null) {
       return;
     }
-    input.focus();
-    input.select();
-    const frame = input.offsetParent;
-    if (frame instanceof HTMLElement) {
-      setPlacement({
-        left: insideFrame(request.x - input.offsetWidth / 2, input.offsetWidth, frame.clientWidth),
-        top: insideFrame(request.y - input.offsetHeight / 2, input.offsetHeight, frame.clientHeight),
-      });
+    editor.textContent = request.currentText;
+    editor.focus();
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    // The editor grows and shrinks with the text, so it is re-centred on the cue after every change: placed
+    // before the paint, it never shows off the cue it edits, nor at a spot the frame would clip.
+    const next = placementOf(editor, request.x, request.y);
+    if (next !== null) {
+      setPlacement(next);
     }
   }, [request]);
 
   const save = () => {
-    commands.setSettings({ [textInputIdOf(request.toolId)]: text });
+    if (settledRef.current) {
+      return;
+    }
+    settledRef.current = true;
+    commands.setSettings({ [textInputIdOf(request.toolId)]: textRef.current });
     onClose();
   };
 
+  const cancel = () => {
+    if (settledRef.current) {
+      return;
+    }
+    settledRef.current = true;
+    onClose();
+  };
+
+  // A press anywhere but the editor settles the edit at once, so the press reaches the chart as one that
+  // already ended it: the listener runs in the capture phase, before the chart's own pointer handlers and
+  // before the blur the removal would otherwise report, which would close the editor a second time.
+  const saveOnOutsidePress = useEffectEvent((event: PointerEvent) => {
+    const editor = editorRef.current;
+    if (editor !== null && event.target instanceof Node && !editor.contains(event.target)) {
+      save();
+    }
+  });
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => saveOnOutsidePress(event);
+    window.addEventListener('pointerdown', onPointerDown, true);
+    return () => window.removeEventListener('pointerdown', onPointerDown, true);
+  }, []);
+
   return (
-    <input
-      ref={inputRef}
-      type="text"
-      className="drawing-text-editor"
+    <div
+      ref={editorRef}
+      role="textbox"
+      aria-multiline="true"
       aria-label="Drawing text"
-      value={text}
-      style={{ left: placement.left, top: placement.top }}
-      onChange={(event) => setText(event.target.value)}
+      contentEditable="plaintext-only"
+      suppressContentEditableWarning
+      spellCheck={false}
+      className="drawing-text-editor"
+      style={{
+        left: placement.left,
+        top: placement.top,
+        transform: request.angle ? `rotate(${request.angle}rad)` : undefined,
+        fontSize: request.fontSize,
+      }}
+      onInput={(event) => {
+        const editor = event.currentTarget;
+        textRef.current = (editor.textContent ?? '').replace(/\r\n/g, '\n');
+        // The editor grew or shrank with what was typed, so it is re-centred on the cue again.
+        const next = placementOf(editor, request.x, request.y);
+        if (next !== null) {
+          setPlacement(next);
+        }
+      }}
       onKeyDown={(event) => {
-        if (event.key === 'Enter') {
+        // Enter types a newline, as in any text box; the chord that saves is the one the drawing menus use.
+        if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
           event.preventDefault();
           save();
         } else if (event.key === 'Escape') {
           event.preventDefault();
-          onClose();
+          cancel();
         }
       }}
-      onBlur={onClose}
+      onBlur={save}
     />
   );
 }
@@ -90,20 +156,34 @@ function InlineTextInput({ request, onClose }: InlineTextInputProps) {
 /**
  * The inline editor a drawing's `+ Add text` cue asks for, mounted over the chart frame. It reads the open
  * request from this workspace's scoped store and edits that drawing's text in place; a workspace with no such
- * cue open shows nothing, and a chart with no editor drops the request.
+ * cue open shows nothing, and a chart with no editor drops the request. The editor only stands while its
+ * drawing is the chart's selection: one left over another selection, or on a deleted drawing, is dropped.
  */
 export function InlineDrawingTextEditor() {
   const { chartHost } = useChartResources();
   const store = useInlineTextEditStore();
   const request = useStore(store, (state) => state.request);
-
-  if (request === null) {
-    return null;
-  }
+  const selection = useDrawingSelection();
+  const editing =
+    request !== null &&
+    selection !== null &&
+    selection.toolId === request.toolId &&
+    selection.drawingId === request.drawingId;
   const close = () => {
     store.getState().close();
     // The chart keeps the keyboard, as it does when the toolbar goes away under a command.
     chartHost.current?.focus();
   };
+  // A request whose drawing is no longer selected is dropped rather than left floating over the chart.
+  const closeDeselected = useEffectEvent(close);
+  useEffect(() => {
+    if (request !== null && !editing) {
+      closeDeselected();
+    }
+  }, [editing, request]);
+
+  if (request === null || !editing) {
+    return null;
+  }
   return <InlineTextInput key={`${request.toolId}:${request.drawingId}`} request={request} onClose={close} />;
 }

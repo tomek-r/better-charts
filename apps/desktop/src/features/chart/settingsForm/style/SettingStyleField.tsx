@@ -102,6 +102,80 @@ function LineStyleField({ definition, values, onChange, disabled }: SettingStyle
   );
 }
 
+/**
+ * A level: its visible checkbox beside the value its line sits at, then the colour picker with the thickness
+ * and dash pattern of that line.
+ */
+function LevelStyleField({ definition, values, onChange, disabled }: SettingStyleFieldProps<'level'>) {
+  const visibleKey = settingStyleKey(definition.id, 'visible');
+  const valueKey = settingStyleKey(definition.id, 'value');
+  const visible = values[visibleKey] === true;
+  const value = values[valueKey];
+  const invalid = typeof value !== 'number' || !Number.isFinite(value);
+  return (
+    <>
+      <span className="drawing-settings-style-title">
+        <input
+          type="checkbox"
+          className="drawing-settings-checkbox"
+          checked={visible}
+          disabled={disabled}
+          aria-label={`Show ${definition.title}`}
+          onChange={(e) => onChange(visibleKey, e.target.checked)}
+        />
+        <input
+          type="number"
+          className="drawing-settings-control drawing-settings-style-level-value"
+          min={definition.minValue}
+          max={definition.maxValue}
+          step={definition.step ?? 'any'}
+          aria-label={definition.title}
+          value={numberText(value)}
+          disabled={disabled || !visible}
+          aria-invalid={invalid}
+          onChange={(e) => onChange(valueKey, numberFromInput(e.target.value))}
+        />
+      </span>
+      <ColorPickerButton
+        label={`${definition.title} colour`}
+        color={stringText(values[settingStyleKey(definition.id, 'color')])}
+        disabled={disabled || !visible}
+        onColorChange={(color) => onChange(settingStyleKey(definition.id, 'color'), color)}
+        line={lineOptionsOf(definition.id, values, onChange)}
+      />
+    </>
+  );
+}
+
+/** An opacity: its visible checkbox, then the slider its whole percentage is dragged on. */
+function OpacityStyleField({ definition, values, onChange, disabled }: SettingStyleFieldProps<'opacity'>) {
+  const visibleKey = settingStyleKey(definition.id, 'visible');
+  const opacityKey = settingStyleKey(definition.id, 'opacity');
+  const rawOpacity = values[opacityKey];
+  const visible = values[visibleKey] === true;
+  return (
+    <>
+      <VisibleCheckbox
+        title={definition.title}
+        checked={visible}
+        disabled={disabled}
+        onChange={(checked) => onChange(visibleKey, checked)}
+      />
+      <input
+        type="range"
+        className="drawing-settings-style-opacity"
+        min={0}
+        max={100}
+        step={1}
+        aria-label={`${definition.title} opacity`}
+        value={typeof rawOpacity === 'number' ? rawOpacity : definition.defaults.opacity}
+        disabled={disabled || !visible}
+        onChange={(e) => onChange(opacityKey, Number(e.target.value))}
+      />
+    </>
+  );
+}
+
 /** A colour row: with a checkbox when the style can be hidden, a plain title otherwise. */
 function ColorStyleField({ definition, values, onChange, disabled }: SettingStyleFieldProps<'color'>) {
   const { id, title } = definition;
@@ -175,6 +249,8 @@ const SETTING_STYLE_FIELDS: {
   readonly [Kind in SettingStyleDefinition['kind']]: (props: SettingStyleFieldProps<Kind>) => ReactNode;
 } = {
   line: LineStyleField,
+  level: LevelStyleField,
+  opacity: OpacityStyleField,
   color: ColorStyleField,
   toggle: ToggleStyleField,
   number: NumberStyleField,

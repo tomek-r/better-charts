@@ -22,11 +22,19 @@ import {
   anchorFromPointer,
   fractionalSlotOf,
   fromDrawingPoint,
+  timePriceOf,
   toDrawingPoint,
   translateAnchors,
   type GeometricAnchor,
 } from './anchorPoint';
-import { drawHandleCircle, drawHandleSquare, drawPriceAxisAnchorTags, type TextHitBox } from './canvasDraw';
+import {
+  drawHandleCircle,
+  drawHandleSquare,
+  drawPriceAxisAnchorTags,
+  drawStyledSegment,
+  type TextHitBox,
+} from './canvasDraw';
+import type { LineDrawStyle } from './lineSettingsSchemas';
 import { routePress } from './paneBounds';
 
 /**
@@ -66,8 +74,8 @@ export interface GeometricHandle {
 /**
  * Everything a spec is told when it paints or hit-tests one drawing. `drawingId` is null for the
  * half-placed preview, which the collection does not hold yet, and `isPreview` says the same in one
- * flag. A paint reports the `+ Add text` cue it drew through `setTextHitBox`, which is how a press on
- * that cue is recognised; a paint without a cue reports undefined.
+ * flag. A paint reports the box a press opens the text editor at through `setTextHitBox`: the `+ Add
+ * text` cue it drew, or the text it drew instead; a paint that drew neither reports undefined.
  */
 export interface GeometricDrawingContext {
   host: ChartToolHost;
@@ -76,6 +84,8 @@ export interface GeometricDrawingContext {
   settings: SettingValues;
   selected: boolean;
   isPreview: boolean;
+  /** Whether the app's text editor is open on this drawing, so its text is painted by the editor instead. */
+  readonly editingText?: boolean;
   setTextHitBox?: (box: TextHitBox | undefined) => void;
 }
 
@@ -108,7 +118,7 @@ interface DrawingDrag {
   changed: boolean;
 }
 
-/** The id and box of the `+ Add text` cue the last selected paint reported. */
+/** The id and box of the text area the last selected paint reported, which a press turns into an editor. */
 interface TextCue {
   readonly drawingId: string;
   readonly box: TextHitBox;
@@ -124,7 +134,7 @@ class PointDrawing implements ChartDrawingShape {
   drawingId: string | null = null;
   private selected = false;
   private settings: SettingValues = {};
-  /** The `+ Add text` cue the last paint drew, which a press anywhere in it also selects the drawing by. */
+  /** The text box the last paint drew, which a press anywhere in it also selects the drawing by. */
   private cue: TextHitBox | null = null;
 
   constructor(
@@ -139,7 +149,7 @@ class PointDrawing implements ChartDrawingShape {
   }
 
   points(): ChartDrawingPoint[] {
-    return pointsOf(this.currentAnchors, this.spec.anchorKind);
+    return pointsOf(this.currentAnchors, this.spec.anchorKind, this.host.barSeries.pricePrecision);
   }
 
   contains(x: number, y: number): boolean {
@@ -434,9 +444,9 @@ export class PointDrawingTool implements ChartTool {
   }
 
   /**
-   * A press that edits an existing drawing: on the `+ Add text` cue of the selected drawing it opens
-   * the app's editor and consumes the press without dragging, on a handle it drags that handle, and
-   * anywhere else on the drawing's body it moves the whole drawing.
+   * A press that edits an existing drawing: on the text box of the selected drawing (the `+ Add text` cue,
+   * or the text it already carries) it opens the app's editor and consumes the press without dragging, on
+   * a handle it drags that handle, and anywhere else on the drawing's body it moves the whole drawing.
    */
   private beginEdit(x: number, y: number): boolean {
     const entry = this.selectedEditableEntry();
@@ -519,7 +529,8 @@ export class PointDrawingTool implements ChartTool {
       drag.handle === null
         ? bodyDragAnchors(drag, target, this.host.barSeries, this.spec.anchorKind)
         : drag.handle.onDrag(drag.startAnchors, target, this.host.barSeries);
-    if (!this.drawings.setPoints(drag.drawingId, pointsOf(anchors, this.spec.anchorKind))) {
+    const precision = this.host.barSeries.pricePrecision;
+    if (!this.drawings.setPoints(drag.drawingId, pointsOf(anchors, this.spec.anchorKind, precision))) {
       return false;
     }
     drag.changed = true;
@@ -539,7 +550,8 @@ export class PointDrawingTool implements ChartTool {
   /** A cancelled drag puts the drawing back where the press found it and reports nothing. */
   private restoreDrag(drag: DrawingDrag): void {
     if (drag.changed) {
-      this.drawings.setPoints(drag.drawingId, pointsOf(drag.startAnchors, this.spec.anchorKind));
+      const precision = this.host.barSeries.pricePrecision;
+      this.drawings.setPoints(drag.drawingId, pointsOf(drag.startAnchors, this.spec.anchorKind, precision));
     }
   }
 
@@ -550,6 +562,8 @@ export class PointDrawingTool implements ChartTool {
       x: cue.x + cue.width / 2,
       y: cue.y + cue.height / 2,
       currentText: readText(entry.settings),
+      angle: cue.angle,
+      fontSize: cue.fontSize,
     });
   }
 
@@ -576,6 +590,7 @@ export class PointDrawingTool implements ChartTool {
       settings: entry.settings,
       selected: entry.selected,
       isPreview: false,
+      editingText: this.host.isEditingText?.(this.spec.toolId, entry.id) === true,
       setTextHitBox,
     };
   }
@@ -615,9 +630,13 @@ function priceOf(anchor: GeometricAnchor): number {
   return 'price' in anchor ? anchor.price : 0;
 }
 
-/** The anchors as the stored points of one anchor kind. */
-function pointsOf(anchors: readonly GeometricAnchor[], kind: ChartDrawingAnchor): ChartDrawingPoint[] {
-  return anchors.map((anchor) => toDrawingPoint(anchor, kind));
+/** The anchors as the stored points of one anchor kind, prices rounded to the chart's own precision. */
+function pointsOf(
+  anchors: readonly GeometricAnchor[],
+  kind: ChartDrawingAnchor,
+  pricePrecision?: number,
+): ChartDrawingPoint[] {
+  return anchors.map((anchor) => toDrawingPoint(anchor, kind, pricePrecision));
 }
 
 /** The drawing's text, which its settings store under the text input's own id. */
@@ -626,9 +645,48 @@ function readText(settings: SettingValues): string {
   return typeof text === 'string' ? text : '';
 }
 
-/** Whether the pane point lies in the box, which is how a press on the `+ Add text` cue is recognised. */
+/**
+ * Whether the pane point lies in the box, which is how a press on the `+ Add text` cue is recognised. A box
+ * painted at an angle is tested in its own frame: the point is turned back by the box's angle around the
+ * box's centre, so a press on a turned cue is matched where the cue actually is.
+ */
 function insideBox(box: TextHitBox, x: number, y: number): boolean {
-  return x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height;
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  const angle = -(box.angle ?? 0);
+  const localX = (x - cx) * Math.cos(angle) - (y - cy) * Math.sin(angle);
+  const localY = (x - cx) * Math.sin(angle) + (y - cy) * Math.cos(angle);
+  return Math.abs(localX) <= box.width / 2 && Math.abs(localY) <= box.height / 2;
+}
+
+/**
+ * The first segment A–B of a drawing that needs more anchors before it names any line, in one style: while
+ * only two anchors are placed, this segment is the whole preview and it shows the direction the finished
+ * drawing will take. Shared by the tools whose third anchor only shapes the rest, so the preview of a
+ * half-placed channel and a half-placed pitchfork are the same rule.
+ */
+export function paintTwoAnchorPreview(
+  target: ChartDrawingPaintTarget,
+  context: GeometricDrawingContext,
+  style: LineDrawStyle,
+): void {
+  if (!context.isPreview || context.anchors.length < 2) {
+    return;
+  }
+  const aAnchor = timePriceOf(context.anchors[0]);
+  const bAnchor = timePriceOf(context.anchors[1]);
+  if (aAnchor === undefined || bAnchor === undefined) {
+    return;
+  }
+  const { geometry } = context.host;
+  drawStyledSegment(
+    target.context,
+    geometry.timeToX(aAnchor.timeMs),
+    geometry.priceToY(aAnchor.price),
+    geometry.timeToX(bAnchor.timeMs),
+    geometry.priceToY(bAnchor.price),
+    style,
+  );
 }
 
 /**

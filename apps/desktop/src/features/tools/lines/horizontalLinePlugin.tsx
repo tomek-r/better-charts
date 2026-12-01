@@ -13,8 +13,8 @@ export const horizontalLinePlugin: ChartToolPlugin<'horizontalLine'> = createOrt
   icon: {
     node: (
       <>
-        <path d="M4 13h18" />
-        <circle cx="13" cy="13" r="1.6" />
+        <path d="M3 13h8M15 13h8" />
+        <circle cx="13" cy="13" r="2" />
       </>
     ),
     ...LINE_ICON_FRAME,

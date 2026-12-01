@@ -5,7 +5,7 @@ import { DrawingToolIcon } from './DrawingToolIcon';
 import { useFavoriteDrawingTools } from '../favorites/favoriteDrawingTools';
 import type { ChartToolId, RegisteredChartToolPlugin } from '../registry';
 
-const FLYOUT_ROW_ICON_SIZE_PX = 18;
+const FLYOUT_ROW_ICON_SIZE_PX = 20;
 
 /** One run of consecutive members sharing a section: the heading they sit under, if they have one. */
 interface FlyoutSection {
@@ -30,7 +30,7 @@ function sectionRuns(members: readonly RegisteredChartToolPlugin[]): FlyoutSecti
 
 /** The shortcut as the row writes it: Option on macOS, Alt elsewhere (and while the platform is unknown). */
 function shortcutLabel(key: string, macos: boolean): string {
-  return macos ? `⌥ ${key}` : `Alt+${key}`;
+  return macos ? `⌥${key}` : `Alt+${key}`;
 }
 
 const FAVORITE_LABELS = { add: 'Add to favorites', remove: 'Remove from favorites' } as const;
@@ -61,7 +61,7 @@ function FlyoutRow({ plugin, active, starred, macos, onPick, onToggleFavorite }:
       >
         <DrawingToolIcon name={id} size={FLYOUT_ROW_ICON_SIZE_PX} />
         <span className="tool-flyout-label">{label}</span>
-        {shortcut !== undefined && <span className="tool-flyout-shortcut">{shortcutLabel(shortcut.key, macos)}</span>}
+        {shortcut !== undefined && <kbd className="tool-flyout-shortcut">{shortcutLabel(shortcut.key, macos)}</kbd>}
       </button>
       {placesDrawings && (
         <button

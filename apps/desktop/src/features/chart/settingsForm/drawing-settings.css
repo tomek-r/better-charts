@@ -79,6 +79,11 @@
   min-width: 0;
 }
 
+/* The colour swatch keeps its own size instead of stretching over the whole control column. */
+.drawing-settings-control-cell > .color-trigger {
+  flex: 0 0 auto;
+}
+
 /* The info mark of an input that declares a tooltip: a round (i) after the control. */
 .drawing-settings-info {
   display: flex;
@@ -335,6 +340,19 @@
   grid-column: 1 / -1;
 }
 
+/* A level's value sits beside its checkbox in the title's cell, narrow enough to leave the colour room. */
+.drawing-settings-style-level-value {
+  width: 88px;
+  min-width: 0;
+}
+
+/* An opacity's slider fills the control column, so the whole percentage is dragged on one track. */
+.drawing-settings-style-opacity {
+  width: 100%;
+  accent-color: var(--color-accent);
+  cursor: pointer;
+}
+
 .drawing-settings-style-row .color-trigger {
   justify-self: start;
 }
@@ -355,13 +373,16 @@
   flex: 0 0 calc(100% - var(--drawing-settings-control-width) - var(--drawing-settings-plot-type-gap));
 }
 
-/* The Plot type row's button: a small square showing the type in use, in the Style tab's control column. */
-.drawing-settings-plot-type-trigger {
+/*
+ * The Plot type row's button and the Text tab's toggles: the same small square, showing the type in use or a
+ * formatting state, in the dialog's control column.
+ */
+.drawing-settings-plot-type-trigger,
+.drawing-settings-text-toggle {
   display: flex;
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  justify-self: start;
   width: 30px;
   height: 30px;
   padding: 0;
@@ -370,6 +391,11 @@
   color: var(--color-text);
   background: var(--color-surface);
   cursor: pointer;
+}
+
+/* The Style tab's Plot type button keeps the control column's left edge as a grid item. */
+.drawing-settings-plot-type-trigger {
+  justify-self: start;
 }
 
 .drawing-settings-plot-type-trigger:focus-visible {
@@ -480,7 +506,7 @@
 
 .drawing-settings-coordinate-row {
   display: grid;
-  grid-template-columns: 40px 1fr;
+  grid-template-columns: minmax(40px, max-content) 1fr;
   align-items: center;
   gap: 14px;
 }
@@ -494,6 +520,11 @@
   flex: 1 1 0;
   width: auto;
   min-width: 0;
+}
+
+.drawing-settings-coordinate-fields .drawing-settings-coordinate-bar {
+  flex: 0 0 88px;
+  width: 88px;
 }
 
 /* Visibility tab: a checkbox with its label, the first count, a two-thumb slider and the last count. */
@@ -597,4 +628,42 @@
 .drawing-settings-empty {
   margin: 0;
   color: var(--color-muted-strong);
+}
+
+/* Text tab: formatting row, multi-line text area and alignment row. */
+.drawing-settings-text-tab {
+  display: flex;
+  flex-direction: column;
+  gap: var(--drawing-settings-row-gap);
+}
+
+.drawing-settings-text-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The Text tab's toggles take the shared square's size from their row and the text's font. */
+.drawing-settings-text-toggle {
+  flex: 0 0 auto;
+  font: inherit;
+}
+
+.drawing-settings-text-toggle[aria-pressed='true'] {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+  background: var(--color-accent-fill);
+}
+
+.drawing-settings-text-area {
+  width: 100%;
+  min-height: 96px;
+  padding: 8px 10px;
+}
+
+.drawing-settings-text-align {
+  display: grid;
+  grid-template-columns: minmax(100px, auto) 1fr 1fr;
+  align-items: center;
+  gap: 10px;
 }

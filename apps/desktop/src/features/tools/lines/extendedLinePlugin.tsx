@@ -12,8 +12,8 @@ export const extendedLinePlugin: ChartToolPlugin<'extendedLine'> = createTwoPoin
   icon: {
     node: (
       <>
-        <path d="M4 22 22 4" />
-        <circle cx="13" cy="13" r="1.6" />
+        <path d="M3.5 22.5 11.6 14.4M14.4 11.6 22.5 3.5" />
+        <circle cx="13" cy="13" r="2" />
       </>
     ),
     ...LINE_ICON_FRAME,

@@ -14,13 +14,13 @@ export const insidePitchforkPlugin: ChartToolPlugin<'insidePitchfork'> = createP
   icon: {
     node: (
       <>
-        <path d="M8 15 23 11" />
-        <path d="M8 9 23 5" />
-        <path d="M8 21 23 17" />
-        <path d="M8 9v12" />
-        <path d="M4 21 8 9" />
-        <path d="M6 15 8 21" />
-        <circle cx="4" cy="21" r="1.3" />
+        <path d="M9.5 15.5 23 12.5" />
+        <path d="M9.5 9.5 23 6.5" />
+        <path d="M9.5 21.5 23 18.5" />
+        <path d="M9.5 9.5v12" />
+        <path d="M4.7 19.8 9.5 9.5" />
+        <path d="M6.8 15.5 9.5 21.5" />
+        <circle cx="4" cy="21.5" r="1.8" />
       </>
     ),
     ...LINE_ICON_FRAME,

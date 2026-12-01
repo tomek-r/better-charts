@@ -15,10 +15,10 @@ export const disjointChannelPlugin: ChartToolPlugin<'disjointChannel'> = createC
   icon: {
     node: (
       <>
-        <path d="M4 19.5 22 6.5" />
-        <path d="M4 6.5 22 19.5" />
-        <circle cx="4" cy="19.5" r="1.4" />
-        <circle cx="4" cy="6.5" r="1.4" />
+        <path d="M6 18.5 22.5 6.5" />
+        <path d="M6 7.5 22.5 19.5" />
+        <circle cx="4.5" cy="19.5" r="1.8" />
+        <circle cx="4.5" cy="6.5" r="1.8" />
       </>
     ),
     ...LINE_ICON_FRAME,

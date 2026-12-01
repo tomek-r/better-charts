@@ -13,7 +13,7 @@ import { loadFavoriteBarPosition, saveFavoriteBarPosition, useFavoriteDrawingToo
 import { findChartToolPlugin, type RegisteredChartToolPlugin } from '../registry';
 import { useActivateChartTool } from '../rail/useActivateChartTool';
 
-const BAR_ICON_SIZE_PX = 18;
+const BAR_ICON_SIZE_PX = 20;
 /** The bar hangs below the drawing toolbar's own default place, so the two never open over each other. */
 const DEFAULT_TOP_INSET_PX = 56;
 
@@ -54,10 +54,10 @@ export function FavoriteDrawingToolsBar() {
       ref={setPanel}
       role="toolbar"
       aria-label="Favorite drawing tools"
-      className="favorite-tools-bar"
+      className="drawing-toolbar favorite-tools-bar"
       style={framePanelStyle(position, DEFAULT_TOP_INSET_PX)}
     >
-      <CommandButton label={MOVE_BAR_LABEL} className="favorite-tools-grip" {...gripHandlers}>
+      <CommandButton label={MOVE_BAR_LABEL} className="drawing-toolbar-button drawing-toolbar-grip" {...gripHandlers}>
         <GripIcon />
       </CommandButton>
       {tools.map(({ id, label }) => {
@@ -66,7 +66,7 @@ export function FavoriteDrawingToolsBar() {
           <CommandButton
             key={id}
             label={label}
-            className={`favorite-tools-button${active ? ' active' : ''}`}
+            className={`drawing-toolbar-button favorite-tools-button${active ? ' active' : ''}`}
             pressed={active}
             onClick={() => activateTool(id)}
           >

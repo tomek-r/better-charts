@@ -37,8 +37,12 @@ import {
   readLine,
   readLineText,
   readSwitch,
+  readTextBold,
   readTextColor,
   readTextFontSize,
+  readTextHAlign,
+  readTextItalic,
+  readTextVAlign,
   TEXT_COLOR_INPUT_ID,
   TEXT_INPUT_ID,
 } from './lineSettings';
@@ -614,9 +618,19 @@ function paintLineText(
   target: ChartDrawingPaintTarget,
   { x1, y1, x2, y2 }: PaneSegment,
 ): void {
+  // While the app's editor is open on this drawing it draws the text itself, so the line paints none and
+  // reports no cue: the press that ends the edit belongs to the pointerdown listener, not to the chart.
+  if (context.editingText === true) {
+    context.setTextHitBox?.(undefined);
+    return;
+  }
   const { hitBox } = drawAngledLineText(target.context, x1, y1, x2, y2, readLineText(context.settings), {
     color: readTextColor(context.settings),
     fontSize: readTextFontSize(context.settings),
+    bold: readTextBold(context.settings),
+    italic: readTextItalic(context.settings),
+    vAlign: readTextVAlign(context.settings),
+    hAlign: readTextHAlign(context.settings),
     selected: context.selected,
   });
   context.setTextHitBox?.(hitBox);

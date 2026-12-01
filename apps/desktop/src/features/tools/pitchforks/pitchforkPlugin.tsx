@@ -15,11 +15,11 @@ export const pitchforkPlugin: ChartToolPlugin<'pitchfork'> = createPitchforkPlug
   icon: {
     node: (
       <>
-        <path d="M4 18 23 8.5" />
-        <path d="M8 12 23 4.5" />
-        <path d="M8 20 23 12.5" />
-        <path d="M8 12v8" />
-        <circle cx="4" cy="18" r="1.3" />
+        <path d="M5.6 18.2 23 9.5" />
+        <path d="M9.5 10.5 23 3.8" />
+        <path d="M9.5 22 23 15.3" />
+        <path d="M9.5 10.5V22" />
+        <circle cx="4" cy="19" r="1.8" />
       </>
     ),
     ...LINE_ICON_FRAME,

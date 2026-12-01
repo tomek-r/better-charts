@@ -4,9 +4,22 @@ import type { SettingInputDefinition } from '../../chart/engine/settings/setting
 import type { SettingStyleDefinition } from '../../chart/engine/settings/settingStyles';
 import type { ChartDrawingPaintTarget, ChartToolGeometry } from '../../chart/engine/tools/toolContract';
 import type { ChartToolIconSpec, ChartToolPlugin } from '../chartToolPlugin';
-import { EXTEND_LEFT_INPUT_ID, EXTEND_RIGHT_INPUT_ID, readSwitch } from '../lines/lineSettings';
+import {
+  EXTEND_LEFT_INPUT_ID,
+  EXTEND_RIGHT_INPUT_ID,
+  readLineText,
+  readSwitch,
+  readTextBold,
+  readTextColor,
+  readTextFontSize,
+  readTextHAlign,
+  readTextItalic,
+  readTextVAlign,
+  TEXT_COLOR_INPUT_ID,
+  TEXT_INPUT_ID,
+} from '../lines/lineSettings';
 import { fractionalSlotOf, timePriceOf, type GeometricAnchor, type TimePriceAnchor } from '../geometry/anchorPoint';
-import { drawFillPolygon, drawStyledSegment } from '../geometry/canvasDraw';
+import { drawAngledLineText, drawFillPolygon, drawStyledSegment } from '../geometry/canvasDraw';
 import {
   clipLineToRect,
   distanceToLine,
@@ -23,10 +36,13 @@ import {
   lineStyleDef,
   readFillStyle,
   readLineStyle,
+  textSettingsInputs,
   type LineDrawStyle,
+  type TextVerticalAlign,
 } from '../geometry/lineSettingsSchemas';
 import {
   anchorDragHandle,
+  paintTwoAnchorPreview,
   pointDrawingToolOf,
   type GeometricDrawingContext,
   type GeometricHandle,
@@ -60,14 +76,16 @@ const SHOW_MIDLINE_INPUT: SettingInputDefinition = {
   defaultValue: true,
 };
 
-/** The toolbar buttons every band channel offers: its line colour and width, and its fill. */
+/** The toolbar buttons every band channel offers: its line colour and width, its fill, and its label's text. */
 const CHANNEL_TOOLBAR_STYLE: NonNullable<ChartToolPlugin['toolbarStyle']> = {
   lineStyleId: CHANNEL_EDGE_STYLE_ID,
   fillColorId: CHANNEL_FILL_STYLE_ID,
+  textColorId: TEXT_COLOR_INPUT_ID,
+  textInputId: TEXT_INPUT_ID,
 };
 
 /** The three time-and-price anchors a channel places: two for its edges and one that shapes the second. */
-const CHANNEL_POINTS: ChartDrawingPointRule = { min: 3, max: 3, anchor: 'timePrice' };
+const CHANNEL_POINTS: ChartDrawingPointRule = { min: 3, max: 3, anchor: 'timePrice', timeCoordinate: 'bar' };
 
 /** One end of one of a channel's edges: the instant it sits on and the price it names. */
 interface ChannelEnd {
@@ -169,7 +187,11 @@ export function createChannelPlugin<Id extends string>(options: ChannelPluginOpt
       pointCount: 3,
       anchorKind: 'timePrice',
       rules: {
-        inputs: [...extendInputs(), ...(hasMidline ? [SHOW_MIDLINE_INPUT] : [])],
+        inputs: [
+          ...textSettingsInputs({ middleLabel: 'Inside' }),
+          ...extendInputs(),
+          ...(hasMidline ? [SHOW_MIDLINE_INPUT] : []),
+        ],
         styles: channelStyles(options.styles),
         points: CHANNEL_POINTS,
       },
@@ -177,7 +199,9 @@ export function createChannelPlugin<Id extends string>(options: ChannelPluginOpt
         const band = shape.band(context);
         if (band !== null) {
           paintChannel(target, context, band, hasMidline);
+          return;
         }
+        paintTwoAnchorPreview(target, context, readLineStyle(context.settings, CHANNEL_EDGE_STYLE_ID));
       },
       hitTest: (x, y, context) => {
         const band = shape.band(context);
@@ -414,6 +438,54 @@ function paintChannel(
     const { x1, y1, x2, y2 } = channel.midline;
     drawStyledSegment(target.context, x1, y1, x2, y2, midline);
   }
+  paintChannelText(context, target, channel);
+}
+
+/**
+ * The label a channel carries, drawn along the segment `channelTextSegment` names for its vertical alignment.
+ * A selected channel with no text offers the `+ Add text` cue along that segment instead, and reports the box
+ * a press on the cue is matched against.
+ */
+function paintChannelText(
+  context: GeometricDrawingContext,
+  target: ChartDrawingPaintTarget,
+  channel: PaneChannel,
+): void {
+  // While the app's editor is open on this drawing it draws the text itself, so the channel paints none and
+  // reports no cue: the press that ends the edit belongs to the pointerdown listener, not to the chart.
+  if (context.editingText === true) {
+    context.setTextHitBox?.(undefined);
+    return;
+  }
+  const text = readLineText(context.settings);
+  const vAlign = readTextVAlign(context.settings);
+  const seg = channelTextSegment(channel, text, vAlign);
+  const { hitBox } = drawAngledLineText(target.context, seg.x1, seg.y1, seg.x2, seg.y2, text, {
+    color: readTextColor(context.settings),
+    fontSize: readTextFontSize(context.settings),
+    selected: context.selected,
+    bold: readTextBold(context.settings),
+    italic: readTextItalic(context.settings),
+    vAlign,
+    hAlign: readTextHAlign(context.settings),
+  });
+  context.setTextHitBox?.(hitBox);
+}
+
+function channelTextSegment(channel: PaneChannel, text: string, vAlign: TextVerticalAlign): PaneSegment {
+  if (text.trim() === '' || vAlign === 'middle') {
+    return {
+      x1: (channel.first.x1 + channel.second.x1) / 2,
+      y1: (channel.first.y1 + channel.second.y1) / 2,
+      x2: (channel.first.x2 + channel.second.x2) / 2,
+      y2: (channel.first.y2 + channel.second.y2) / 2,
+    };
+  }
+  const firstMidY = (channel.first.y1 + channel.first.y2) / 2;
+  const secondMidY = (channel.second.y1 + channel.second.y2) / 2;
+  const upperEdge = firstMidY <= secondMidY ? channel.first : channel.second;
+  const lowerEdge = firstMidY <= secondMidY ? channel.second : channel.first;
+  return vAlign === 'top' ? upperEdge : lowerEdge;
 }
 
 /** Whether a pane point selects the channel: on one of its edges, or inside the band they enclose. */

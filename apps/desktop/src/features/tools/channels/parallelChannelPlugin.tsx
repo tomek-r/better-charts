@@ -15,9 +15,9 @@ export const parallelChannelPlugin: ChartToolPlugin<'parallelChannel'> = createC
   icon: {
     node: (
       <>
-        <path d="M4 18.5 17 5.5" />
-        <path d="M9 22.5 22 9.5" />
-        <path d="M6.5 20.5 19.5 7.5" strokeDasharray="1.5 2.5" strokeWidth={1} />
+        <path d="M3.5 16.5 17 3.5" />
+        <path d="M9 22.5 22.5 9.5" />
+        <path d="M6.25 19.5 19.75 6.5" strokeDasharray="2 2.5" strokeWidth={1} />
       </>
     ),
     ...LINE_ICON_FRAME,

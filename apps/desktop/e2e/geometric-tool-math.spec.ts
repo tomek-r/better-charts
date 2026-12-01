@@ -1,5 +1,10 @@
 import { expect, test } from '@playwright/test';
 import type { RenderBar } from '../src/features/chart/engine/bars/renderBar';
+import type { SettingInputEnum } from '../src/features/chart/engine/settings/settingInputs';
+import { resolveSettingValues } from '../src/features/chart/engine/settings/settingsSchema';
+import type { ChartDrawTarget } from '../src/features/chart/engine/tools/toolContract';
+import type { ChartToolPlugin } from '../src/features/tools/chartToolPlugin';
+import { anchorFromPointer, screenPointOf } from '../src/features/tools/geometry/anchorPoint';
 import {
   clipLineToRect,
   distanceToLine,
@@ -16,6 +21,13 @@ import {
   type SlotPricePoint,
 } from '../src/features/tools/pitchforks/pitchforkGeometry';
 import { computeLinearRegression } from '../src/features/tools/channels/regressionMath';
+import { regressionTrendPlugin } from '../src/features/tools/channels/regressionTrendPlugin';
+import { drawAngledLineText } from '../src/features/tools/geometry/canvasDraw';
+import { disjointChannelPlugin } from '../src/features/tools/channels/disjointChannelPlugin';
+import { flatTopBottomPlugin } from '../src/features/tools/channels/flatTopBottomPlugin';
+import { parallelChannelPlugin } from '../src/features/tools/channels/parallelChannelPlugin';
+import { palette } from '../src/shared/theme/palette';
+import { createPreviewToolHost } from './helpers/fakeToolHost';
 
 /**
  * The geometry the line, channel, pitchfork and regression drawings are built on, checked on its own:
@@ -311,5 +323,327 @@ test.describe('computePitchforkGeometry', () => {
     expect(computePitchforkGeometry('schiff', A, B, { slot: 8, price: Number.POSITIVE_INFINITY })).toBeNull();
     // A, B and C are one point, so the median has no direction to head in.
     expect(computePitchforkGeometry('original', A, A, A)).toBeNull();
+  });
+});
+
+/**
+ * What one draw walked: the points it moved to, the points it lined to, each stroke it finished, the text
+ * of every `fillText` it painted with the fill colour in force as it was written, and the box of every
+ * rounded mask it asked for.
+ */
+interface PaneCalls {
+  readonly moveTo: Array<readonly [number, number]>;
+  readonly lineTo: Array<readonly [number, number]>;
+  readonly strokes: Array<Readonly<Record<string, unknown>>>;
+  readonly fillText: string[];
+  /** The `fillStyle` the pane carried at each `fillText`, so a mask behind a text cannot pass for its colour. */
+  readonly fillStyleAtFillText: string[];
+  readonly roundRect: Array<readonly [number, number, number, number]>;
+}
+
+/** A blank record for one draw to fill in. */
+function newPaneCalls(): PaneCalls {
+  return { moveTo: [], lineTo: [], strokes: [], fillText: [], fillStyleAtFillText: [], roundRect: [] };
+}
+
+/** The fake pane stands in for either of the two things drawing code is handed a pane as. */
+type FakePane = ChartDrawTarget & CanvasRenderingContext2D;
+
+/**
+ * A pane for drawing code to paint on: the path it walks is recorded on `calls`, and every other canvas
+ * method or style it reaches for is answered here — an unknown method hands the pane back, so a chain
+ * such as a gradient's `addColorStop` still runs — which saves these cases from listing the whole 2D API.
+ */
+function fakePane(calls: PaneCalls): FakePane {
+  /** Answers for a canvas call this file does not read back, handing the pane on so a chain still runs. */
+  let handedOn: () => unknown = () => undefined;
+  /** The fill colours a `save` has put aside, which a `restore` puts back. */
+  const savedFillStyles: string[] = [];
+
+  const pane: Record<string, unknown> = {
+    canvas: { width: 800, height: 600 },
+    strokeStyle: '#000000',
+    fillStyle: '#000000',
+    lineWidth: 1,
+    lineCap: 'butt',
+    lineJoin: 'miter',
+    globalAlpha: 1,
+    font: '12px sans-serif',
+    textAlign: 'start',
+    textBaseline: 'alphabetic',
+    globalCompositeOperation: 'source-over',
+    measureText: (text: string) => ({
+      width: text.length * 7,
+      actualBoundingBoxAscent: 9,
+      actualBoundingBoxDescent: 3,
+      actualBoundingBoxLeft: 0,
+      actualBoundingBoxRight: text.length * 7,
+      fontBoundingBoxAscent: 9,
+      fontBoundingBoxDescent: 3,
+    }),
+    moveTo: (x: number, y: number) => calls.moveTo.push([x, y]),
+    lineTo: (x: number, y: number) => calls.lineTo.push([x, y]),
+    // Only the text is read back: the line a text was painted on is the text's own business, while the fill it
+    // was written in is what the case reads, as that is what a mask behind it must leave alone.
+    fillText: (text: string) => {
+      calls.fillText.push(text);
+      calls.fillStyleAtFillText.push(String(pane.fillStyle));
+    },
+    // The fake carries the fill colour across a save and a restore, the one canvas state a mask paints in and the
+    // text after it must not inherit; every other style stays as set, which is how the cases above read it back.
+    save: () => {
+      savedFillStyles.push(String(pane.fillStyle));
+    },
+    restore: () => {
+      const saved = savedFillStyles.pop();
+      if (saved !== undefined) {
+        pane.fillStyle = saved;
+      }
+    },
+    // Every rounded mask is recorded by its box, so a case can tell which lines were masked at all.
+    roundRect: (x: number, y: number, width: number, height: number) => calls.roundRect.push([x, y, width, height]),
+    // A stroke is recorded as the path it finished, so a case can tell the edges apart.
+    stroke: () => calls.strokes.push({ moveTo: calls.moveTo.length, lineTo: calls.lineTo.length }),
+  };
+
+  const fake = new Proxy(pane, {
+    get: (target, key) => {
+      const value = target[key as string];
+      if (value !== undefined) {
+        return value;
+      }
+      return typeof key === 'string' ? handedOn : undefined;
+    },
+    set: (target, key, value) => {
+      target[key as string] = value;
+      return true;
+    },
+  });
+
+  handedOn = () => fake;
+
+  return fake as unknown as FakePane;
+}
+
+/** The box a drawn text cue reports for hit testing: where it sits, how big it is, and its angle. */
+interface CueBox {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly angle: number;
+}
+
+/** The box a draw reports, whether it hands the box back on its own or alongside what else it painted. */
+function cueBoxOf(drawn: unknown): CueBox | null {
+  const reported = typeof drawn === 'object' && drawn !== null && 'hitBox' in drawn ? drawn.hitBox : drawn;
+
+  if (typeof reported !== 'object' || reported === null) {
+    return null;
+  }
+
+  const { x, y, width, height, angle } = reported as Record<keyof CueBox, unknown>;
+  if (
+    typeof x !== 'number' ||
+    typeof y !== 'number' ||
+    typeof width !== 'number' ||
+    typeof height !== 'number' ||
+    typeof angle !== 'number'
+  ) {
+    return null;
+  }
+
+  return { x, y, width, height, angle };
+}
+
+test.describe('drawAngledLineText', () => {
+  test('angled line text cue rotates along the line and is centred on the midpoint', () => {
+    const ctx = fakePane(newPaneCalls());
+
+    // A line from the bottom left to the top right of a 100 px square: the cue climbs at 45°.
+    const hitBox = cueBoxOf(
+      drawAngledLineText(ctx, 0, 100, 100, 0, '', { color: '#fff', fontSize: 12, selected: true }),
+    );
+
+    expect(hitBox?.angle).toBeCloseTo(-Math.PI / 4, 5);
+    // The cue sits on the line's own middle, so its turned box is centred there too.
+    expect(hitBox!.x + hitBox!.width / 2).toBeCloseTo(50, 5);
+    expect(hitBox!.y + hitBox!.height / 2).toBeCloseTo(50, 5);
+  });
+
+  test('existing line text exposes an angled hit box only while selected', () => {
+    const ctx = fakePane(newPaneCalls());
+    const selected = drawAngledLineText(ctx, 0, 100, 100, 0, 'Breakout', {
+      color: '#fff',
+      fontSize: 14,
+      selected: true,
+    });
+    expect(selected.hitBox?.fontSize).toBe(14);
+    expect(selected.hitBox?.angle).toBeCloseTo(-Math.PI / 4, 5);
+
+    const unselected = drawAngledLineText(ctx, 0, 100, 100, 0, 'Breakout', {
+      color: '#fff',
+      fontSize: 14,
+      selected: false,
+    });
+    expect(unselected.hitBox).toBeUndefined();
+  });
+
+  test('a text of two lines paints each line and reports a box a line taller than single-line text', () => {
+    const calls = newPaneCalls();
+    const ctx = fakePane(calls);
+
+    const twoLines = cueBoxOf(
+      drawAngledLineText(ctx, 0, 100, 100, 0, 'First line\nSecond line', {
+        color: '#fff',
+        fontSize: 14,
+        selected: true,
+      }),
+    );
+    const oneLine = cueBoxOf(
+      drawAngledLineText(ctx, 0, 100, 100, 0, 'First line', { color: '#fff', fontSize: 14, selected: true }),
+    );
+
+    // The line break stacks the two lines instead of painting them as one string.
+    expect(calls.fillText).toEqual(['First line', 'Second line', 'First line']);
+    // Two lines ask for a box a line taller than one, still centred on the line's midpoint.
+    expect(twoLines!.height).toBeGreaterThan(oneLine!.height);
+    expect(twoLines!.y + twoLines!.height / 2).toBeCloseTo(50, 5);
+  });
+
+  test('a text of three lines with an empty one masks no line at all, never one box over the block', () => {
+    const calls = newPaneCalls();
+    const ctx = fakePane(calls);
+
+    // 'top' and 'bottom' sit a whole line above and below the middle of the block, where they are painted but
+    // left unmasked; the empty middle line has nothing to mask, so the draw asks for no mask anywhere.
+    drawAngledLineText(ctx, 0, 100, 100, 0, 'top\n\nbottom', { color: '#fff', fontSize: 14 });
+
+    expect(calls.fillText).toEqual(['top', '', 'bottom']);
+    expect(calls.roundRect).toHaveLength(0);
+  });
+
+  test('a text above or below its line paints no mask, while one centred on the line does', () => {
+    const above = newPaneCalls();
+    drawAngledLineText(fakePane(above), 0, 100, 100, 0, 'Breakout', { color: '#fff', fontSize: 14, vAlign: 'top' });
+    expect(above.roundRect).toHaveLength(0);
+
+    const below = newPaneCalls();
+    drawAngledLineText(fakePane(below), 0, 100, 100, 0, 'Breakout', { color: '#fff', fontSize: 14, vAlign: 'bottom' });
+    expect(below.roundRect).toHaveLength(0);
+
+    const onTheLine = newPaneCalls();
+    drawAngledLineText(fakePane(onTheLine), 0, 100, 100, 0, 'Breakout', {
+      color: '#fff',
+      fontSize: 14,
+      vAlign: 'middle',
+    });
+    expect(onTheLine.roundRect).toHaveLength(1);
+  });
+
+  test('a bold italic text asks the canvas for the weight and the slant its settings name', () => {
+    const ctx = fakePane(newPaneCalls());
+
+    drawAngledLineText(ctx, 0, 100, 100, 0, 'Breakout', { color: '#fff', fontSize: 14, bold: true, italic: true });
+
+    expect(ctx.font).toContain('italic 700');
+    expect(ctx.font).toContain('14px');
+  });
+
+  test('a masked line is written in the text colour, never in the panel colour of the mask behind it', () => {
+    // The "+ Add text" cue carries a mask, and reads in the muted colour whatever colour the label was given.
+    const cue = newPaneCalls();
+    drawAngledLineText(fakePane(cue), 0, 100, 100, 0, '', { color: palette.text, fontSize: 12, selected: true });
+
+    expect(cue.roundRect).toHaveLength(1);
+    expect(cue.fillText).toEqual(['+ Add text']);
+    expect(cue.fillStyleAtFillText).toEqual([palette.muted]);
+
+    // Two lines of a label take a mask each, and every line is written in the colour the label asks for.
+    const label = newPaneCalls();
+    drawAngledLineText(fakePane(label), 0, 100, 100, 0, 'First line\nSecond line', {
+      color: palette.accent,
+      fontSize: 14,
+    });
+
+    expect(label.roundRect).toHaveLength(2);
+    expect(label.fillText).toEqual(['First line', 'Second line']);
+    expect(label.fillStyleAtFillText).toEqual([palette.accent, palette.accent]);
+  });
+});
+
+const CHANNEL_PLUGINS = [parallelChannelPlugin, flatTopBottomPlugin, disjointChannelPlugin] as const;
+
+/** The input a drawing stores where its label sits vertically, as a case reads its choices back by id. */
+function textVAlignInput(plugin: ChartToolPlugin): SettingInputEnum | undefined {
+  const input = plugin.inputs?.find((candidate) => candidate.id === 'textVAlign');
+  return input !== undefined && input.kind === 'enum' ? input : undefined;
+}
+
+test.describe('channel tools', () => {
+  test('channels preview the first edge after the first click', () => {
+    for (const plugin of CHANNEL_PLUGINS) {
+      const calls = newPaneCalls();
+      const pane = fakePane(calls);
+      const tool = new plugin.toolClass(createPreviewToolHost());
+
+      tool.pointerDown?.(20, 100, 'startNewDrawing');
+      tool.pointerUp?.('released');
+      tool.pointerHover?.(60, 200);
+      tool.draw?.({
+        context: pane,
+        layer: { surface: 'pane', depth: 'belowTradingOverlays' },
+        isDark: false,
+        pixelRatio: 1,
+      } as unknown as ChartDrawTarget);
+
+      expect(calls.moveTo).toContainEqual([20, 100]);
+      expect(calls.lineTo).toContainEqual([60, 200]);
+      expect(calls.strokes).toHaveLength(1);
+    }
+  });
+
+  test('every channel names its middle alignment Inside, where its band is, and offers the text the toolbar edits', () => {
+    for (const plugin of CHANNEL_PLUGINS) {
+      const choices = textVAlignInput(plugin)?.options.map(({ value, title }) => [value, title]) ?? [];
+
+      expect(choices).toEqual([
+        ['top', 'Top'],
+        ['middle', 'Inside'],
+        ['bottom', 'Bottom'],
+      ]);
+      expect(plugin.toolbarStyle).toMatchObject({ textColorId: 'textColor', textInputId: 'text' });
+    }
+  });
+});
+
+test.describe('regression trend tool', () => {
+  test('the regression trend starts with both bands two deviations either side of a fit of the closes', () => {
+    const values = resolveSettingValues(regressionTrendPlugin, undefined);
+
+    expect(values).toMatchObject({
+      useUpperDeviation: true,
+      useLowerDeviation: true,
+      upperDeviation: 2,
+      lowerDeviation: -2,
+      source: 'close',
+    });
+  });
+});
+
+test.describe('anchorFromPointer', () => {
+  test('a fractional slot anchors between two bars, and the anchor reads back to the same pane point', () => {
+    const host = createPreviewToolHost();
+    // Bars sit 20 px apart, so x = 25 is a quarter of the way from the 1080 s bar to the 1140 s one.
+    host.geometry.fractionalSlotAt = (x: number) => x / 20;
+
+    const anchor = anchorFromPointer(host, 25, 150, 'timePrice');
+
+    // That quarter of a 60 s bar past 1080 s, and price 250 on a pane whose y is 400 - price.
+    expect(anchor).toEqual({ timeMs: 1_095_000, price: 250 });
+    if (anchor === null) {
+      throw new Error('a fractional slot over the bars must place an anchor');
+    }
+    expect(screenPointOf(host.geometry, anchor, 'timePrice')).toEqual({ x: 25, y: 150 });
   });
 });

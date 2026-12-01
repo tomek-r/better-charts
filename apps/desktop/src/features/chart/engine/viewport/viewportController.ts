@@ -425,6 +425,22 @@ export class ViewportController {
     return logical === null ? null : Math.round(logical);
   }
 
+  /** Fractional logical slot under a pane x: the continuous inverse of `timeToX` for sub-bar placement. */
+  fractionalSlotAt(x: number): number | null {
+    const timeScale = this.chart.timeScale();
+    const logical = timeScale.coordinateToLogical(x);
+    if (logical === null) {
+      return null;
+    }
+    const whole = Math.round(logical);
+    const wholeX = timeScale.logicalToCoordinate(whole as Logical);
+    const barSpacing = timeScale.options().barSpacing;
+    if (wholeX === null || !Number.isFinite(barSpacing) || barSpacing <= 0) {
+      return whole;
+    }
+    return whole + (x - wholeX) / barSpacing;
+  }
+
   /** Fits the price scale to the candles a viewport ending at `to` shows. */
   private fitPrices(to: number, barSpacing: number): void {
     fitPriceScale(this.candles, this.data.bars, { to, barSpacing, paneWidth: this.chart.timeScale().width() });

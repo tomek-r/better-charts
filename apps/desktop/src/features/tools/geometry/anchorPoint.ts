@@ -1,4 +1,4 @@
-import { timeframeBarOffset, timeframeBarTime } from '../../../shared/bridge/timeframes';
+import { fractionalSlotOf, slotToTimeMs } from '../../chart/engine/bars/barSlotTime';
 import type { TimeModel } from '../../chart/engine/bars/timeModel';
 import { formatPointPrice, parsePointPrice, type ChartDrawingPoint } from '../../chart/engine/drawings/drawingRecord';
 import type { ChartDrawingAnchor } from '../../chart/engine/drawings/toolDrawings';
@@ -31,12 +31,9 @@ export interface PriceOnlyAnchor {
 /** One anchor in its own terms: the parts the drawing's anchor kind says it holds. */
 export type GeometricAnchor = TimePriceAnchor | TimeOnlyAnchor | PriceOnlyAnchor;
 
-/** Bar times arrive in epoch seconds; an anchor holds epoch milliseconds. */
-const MS_PER_SECOND = 1000;
-
 /**
- * The anchor a pointer at (x, y) names for a drawing of this anchor kind: the slot under x, through
- * `anchorAtX`, and the price under y, keeping the parts the kind holds. Null when the chart cannot
+ * The anchor a pointer at (x, y) names for a drawing of this anchor kind: the instant under x, through
+ * `timeUnderX`, and the price under y, keeping the parts the kind holds. Null when the chart cannot
  * place what the kind needs, e.g. a point left of the loaded history or a scale with no price range.
  */
 export function anchorFromPointer(
@@ -49,24 +46,31 @@ export function anchorFromPointer(
     const price = priceUnder(host, y);
     return price === undefined ? null : { price };
   }
-  const bar = anchorAtX(host, x);
-  if (bar === null) {
+  const timeMs = timeUnderX(host, x);
+  if (timeMs === undefined) {
     return null;
   }
   if (kind === 'time') {
-    return { timeMs: bar.timeMs };
+    return { timeMs };
   }
   const price = priceUnder(host, y);
-  return price === undefined ? null : { timeMs: bar.timeMs, price };
+  return price === undefined ? null : { timeMs, price };
 }
 
-/** The stored point of an anchor: whole milliseconds and decimal price text, as a record holds them. */
-export function toDrawingPoint(anchor: GeometricAnchor, kind: ChartDrawingAnchor): ChartDrawingPoint {
+/**
+ * The stored point of an anchor: whole milliseconds and decimal price text, as a record holds them. A
+ * price precision rounds the text to the digits the chart shows its prices with.
+ */
+export function toDrawingPoint(
+  anchor: GeometricAnchor,
+  kind: ChartDrawingAnchor,
+  pricePrecision?: number,
+): ChartDrawingPoint {
   const timeMs = kind === 'price' ? undefined : anchorTimeMs(anchor);
   const price = kind === 'time' ? undefined : anchorPrice(anchor);
   return {
     timeMs: timeMs === undefined ? null : Math.round(timeMs),
-    price: price === undefined ? null : formatPointPrice(price),
+    price: price === undefined ? null : formatPointPrice(price, pricePrecision),
   };
 }
 
@@ -120,43 +124,9 @@ export function timePriceOf(anchor: GeometricAnchor | undefined): TimePriceAncho
   return anchor;
 }
 
-/**
- * The fractional slot of an instant among the bars: a whole number on a bar, a fraction between the
- * two bars that hold an instant between them, and timeframe steps past the newest bar (a future time)
- * or before the oldest one. NaN while there are no bars or the time is not finite.
- *
- * A slot is the pane's own unit of x, so the fraction between two bars interpolates their open times,
- * the way the pane places a time between them: a session gap spreads over its empty slots instead of
- * collapsing them.
- */
-export function fractionalSlotOf(barSeries: TimeModel, timeMs: number): number {
-  const { bars, timeframe } = barSeries;
-  if (bars.length === 0 || !Number.isFinite(timeMs)) {
-    return Number.NaN;
-  }
-  const time = timeMs / MS_PER_SECOND;
-  const newest = bars[bars.length - 1];
-  if (time >= newest.time) {
-    return bars.length - 1 + timeframeBarOffset(timeframe, newest.time, time);
-  }
-  const oldest = bars[0];
-  if (time < oldest.time) {
-    return timeframeBarOffset(timeframe, oldest.time, time);
-  }
-  return slotWithinBars(barSeries, time);
-}
-
-/**
- * The instant a fractional slot names: the slot's open, plus that fraction of the next slot's span, so
- * the inverse of `fractionalSlotOf` places a slot the way the pane does. NaN while no bars are loaded
- * or the slot is not a number, because a slot has no clock without the bars it counts.
- */
-export function slotToTimeMs(barSeries: TimeModel, slot: number): number {
-  if (barSeries.bars.length === 0 || !Number.isFinite(slot)) {
-    return Number.NaN;
-  }
-  return timeMsOfSlot(barSeries, slot);
-}
+// The slot conversions belong to the bar cache, where the pane reads them too; the anchors re-export
+// them so every drawing keeps reading a time through its own module.
+export { fractionalSlotOf, slotToTimeMs };
 
 /**
  * The anchors moved by a drag: whole slots along the time scale and a price difference, each part
@@ -189,6 +159,24 @@ function priceUnder(host: ChartToolHost, y: number): number | undefined {
   return Number.isFinite(price) ? price : undefined;
 }
 
+/**
+ * The instant a pane x names: the fractional slot under x read back as a time, so a press between two
+ * bars anchors between them instead of snapping to the nearer one. A chart that exposes no fractional
+ * slot falls back to the whole-slot anchor `anchorAtX` names. Undefined when the x is before the loaded
+ * history, no bars are loaded, or the chart cannot place the slot.
+ */
+function timeUnderX(host: ChartToolHost, x: number): number | undefined {
+  if (host.geometry.fractionalSlotAt === undefined) {
+    return anchorAtX(host, x)?.timeMs;
+  }
+  const slot = host.geometry.fractionalSlotAt(x);
+  if (slot === null || slot < 0 || host.barSeries.bars.length === 0) {
+    return undefined;
+  }
+  const timeMs = slotToTimeMs(host.barSeries, slot);
+  return Number.isFinite(timeMs) ? Math.round(timeMs) : undefined;
+}
+
 /** The price decimal text names, or undefined while it names none. */
 function priceOf(text: string | null): number | undefined {
   if (text === null) {
@@ -196,28 +184,6 @@ function priceOf(text: string | null): number | undefined {
   }
   const price = parsePointPrice(text);
   return Number.isFinite(price) ? price : undefined;
-}
-
-/** The slot of an instant between the oldest and the newest bar, found by bisection. */
-function slotWithinBars(barSeries: TimeModel, time: number): number {
-  const { bars } = barSeries;
-  let low = 0;
-  let high = bars.length - 1;
-  while (low <= high) {
-    const middle = (low + high) >> 1;
-    if (bars[middle].time === time) {
-      return middle;
-    }
-    if (bars[middle].time < time) {
-      low = middle + 1;
-    } else {
-      high = middle - 1;
-    }
-  }
-  // The search leaves `high` on the last bar before the instant and `low` on the first one after it.
-  const before = bars[high];
-  const after = bars[low];
-  return high + (time - before.time) / (after.time - before.time);
 }
 
 /** One anchor moved on the parts of the kind it holds. */
@@ -240,7 +206,7 @@ function slotMovedTimeMs(barSeries: TimeModel, timeMs: number, deltaSlots: numbe
   if (barSeries.bars.length === 0 || deltaSlots === 0) {
     return timeMs;
   }
-  const movedMs = Math.round(timeMsOfSlot(barSeries, fractionalSlotOf(barSeries, timeMs) + deltaSlots));
+  const movedMs = Math.round(slotToTimeMs(barSeries, fractionalSlotOf(barSeries, timeMs) + deltaSlots));
   return Number.isFinite(movedMs) ? movedMs : timeMs;
 }
 
@@ -269,33 +235,4 @@ function anchorHolding(
     return { price };
   }
   return fallback;
-}
-
-/** The instant a fractional slot names: the slot's open, plus that fraction of the next slot's span. */
-function timeMsOfSlot(barSeries: TimeModel, slot: number): number {
-  const whole = Math.floor(slot);
-  const openMs = slotOpenMs(barSeries, whole);
-  const fraction = slot - whole;
-  if (fraction === 0) {
-    return openMs;
-  }
-  const nextMs = slotOpenMs(barSeries, whole + 1);
-  return openMs + fraction * (nextMs - openMs);
-}
-
-/**
- * The open instant of a whole slot: a bar's own time while the bars hold the slot, and otherwise the
- * timeframe's step from the newest bar (a future slot) or from the oldest one (a slot before the
- * loaded history).
- */
-function slotOpenMs(barSeries: TimeModel, slot: number): number {
-  const { bars, timeframe } = barSeries;
-  const newestSlot = bars.length - 1;
-  if (slot >= newestSlot) {
-    return timeframeBarTime(timeframe, bars[newestSlot].time, slot - newestSlot) * MS_PER_SECOND;
-  }
-  if (slot < 0) {
-    return timeframeBarTime(timeframe, bars[0].time, slot) * MS_PER_SECOND;
-  }
-  return bars[slot].time * MS_PER_SECOND;
 }

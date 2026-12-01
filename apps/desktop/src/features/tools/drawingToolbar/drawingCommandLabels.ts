@@ -18,6 +18,7 @@ export const REMOVE_DRAWING_LABEL = 'Remove drawing';
 export const LINE_COLOR_LABEL = 'Line color';
 export const FILL_COLOR_LABEL = 'Fill color';
 export const TEXT_COLOR_LABEL = 'Text color';
+export const TEXT_SIZE_LABEL = 'Font size';
 export const LINE_WIDTH_LABEL = 'Line width';
 export const LINE_STYLE_LABEL = 'Line style';
 

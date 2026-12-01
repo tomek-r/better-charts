@@ -45,6 +45,12 @@ export interface ChartDrawingPointRule {
   readonly min: number;
   readonly max: number;
   readonly anchor: ChartDrawingAnchor;
+  /**
+   * How the tool's times are edited in the Coordinates tab: as a UTC date and time of day, or as the
+   * whole slot of the loaded bars, which is how MT5 names a point. Omitted reads as `'dateTime'`, the
+   * clock the chart's time axis and the drawings placed before this choice share.
+   */
+  readonly timeCoordinate?: 'dateTime' | 'bar';
 }
 
 /** What a tool declares about its drawings: the settings each one carries and the anchors it holds. */
@@ -98,6 +104,17 @@ export interface ChartToolDrawings {
    * or the drawing holds no preview.
    */
   endSettingsPreview(drawingId: string): boolean;
+  /**
+   * Shows other anchors on one drawing without storing them, so a later save of any drawing keeps the
+   * placed ones: what a placement gesture paints while the user drags. False when the tool has no such
+   * drawing or the anchors are not of this tool's shape.
+   */
+  previewPoints(drawingId: string, points: readonly ChartDrawingPoint[]): boolean;
+  /**
+   * Drops an anchors preview and shows the stored anchors again; false when the tool has no such drawing
+   * or the drawing holds no preview.
+   */
+  endPointsPreview(drawingId: string): boolean;
   /**
    * Moves one drawing to new anchors, keeping its id, flags, settings, selection and paint position;
    * false when the tool has no such drawing or does not accept the anchors.

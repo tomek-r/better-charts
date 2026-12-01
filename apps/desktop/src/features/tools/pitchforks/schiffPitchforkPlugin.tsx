@@ -14,12 +14,12 @@ export const schiffPitchforkPlugin: ChartToolPlugin<'schiffPitchfork'> = createP
   icon: {
     node: (
       <>
-        <path d="M8 16 23 8.5" />
-        <path d="M8 12 23 4.5" />
-        <path d="M8 20 23 12.5" />
-        <path d="M8 12v8" />
-        <path d="M4 20 8 12" />
-        <circle cx="4" cy="20" r="1.3" />
+        <path d="M5.5 16.5 23 9.5" />
+        <path d="M9.5 10.5 23 5" />
+        <path d="M9.5 21.5 23 16" />
+        <path d="M9.5 10.5v11" />
+        <path d="M4.7 19.8 9.5 10.5" />
+        <circle cx="4" cy="21.5" r="1.8" />
       </>
     ),
     ...LINE_ICON_FRAME,

@@ -1,6 +1,7 @@
 import type { IChartApi, ISeriesApi } from 'lightweight-charts';
 import type { BridgeState, Candle, QuoteSnapshot } from '../../../../shared/bridge/types';
 import type { RenderBar } from '../bars/renderBar';
+import type { TimeModel } from '../bars/timeModel';
 import type { ChartOverlayState } from './buildChartPlugins';
 import type { RenderViewport } from './overlayRenderer';
 import { createChartSurface } from './chartSurface';
@@ -404,6 +405,10 @@ export class ChartController {
   }
   getData(): readonly RenderBar[] {
     return this.bars;
+  }
+  /** The bar facts a time scale, a slot or a preview date is read against: the bars, their timeframe and the last one. */
+  get timeModel(): TimeModel {
+    return this.data;
   }
   refreshOverlays(): void {
     if (this.removed) {

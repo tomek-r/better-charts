@@ -28,9 +28,10 @@ export const trendAnglePlugin: ChartToolPlugin<'trendAngle'> = createTwoPointLin
   icon: {
     node: (
       <>
-        <path d="M5 21.5 20.5 7" />
-        <path d="M5 21.5h7.5" />
-        <path d="M12.5 21.5a7.5 7.5 0 0 0-1.7-4.7" />
+        <path d="M6.3 19.2 21 5.5" />
+        <path d="M6.8 20.5H22" />
+        <path d="M14 20.5a9 9 0 0 0-2.5-6.2" />
+        <circle cx="5" cy="20.5" r="1.8" />
       </>
     ),
     ...LINE_ICON_FRAME,

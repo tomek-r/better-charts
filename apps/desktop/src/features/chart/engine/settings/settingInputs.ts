@@ -37,8 +37,12 @@ interface SettingInputNumberBounds {
   readonly step?: number;
 }
 
-/** `int`: a whole number. */
-export type SettingInputInt = SettingInputCommon<'int', number> & SettingInputNumberBounds;
+/** `int`: a whole number, or one of `options` when it lists them. */
+export type SettingInputInt = SettingInputCommon<'int', number> &
+  SettingInputNumberBounds & {
+    /** The whole numbers to choose from: the field is then a drop-down instead of a number field. */
+    readonly options?: readonly { readonly value: number; readonly title: string }[];
+  };
 
 /** `float`: a decimal number. */
 export type SettingInputFloat = SettingInputCommon<'float', number> & SettingInputNumberBounds;
@@ -167,7 +171,10 @@ type SettingInputValidatorTable = {
  * entry here. `isValidSettingInputValue` is the one crossing from the union to a single entry.
  */
 const SETTING_INPUT_VALIDATORS = {
-  int: (definition: SettingInputInt, value: unknown) => isIntegerInBounds(definition, value),
+  int: (definition: SettingInputInt, value: unknown) =>
+    definition.options === undefined
+      ? isIntegerInBounds(definition, value)
+      : isFiniteInteger(value) && definition.options.some((option) => option.value === value),
   float: (definition: SettingInputFloat, value: unknown) => isNumberInBounds(definition, value),
   bool: (_definition: SettingInputBool, value: unknown) => typeof value === 'boolean',
   string: (definition: SettingInputString, value: unknown) => isStringInOptions(definition.options, value),

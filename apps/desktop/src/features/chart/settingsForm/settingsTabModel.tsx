@@ -1,10 +1,11 @@
 import type { ComponentType } from 'react';
 import type { ChartDrawingPointRule } from '../engine/drawings/toolDrawings';
-import type { SettingValue, SettingValues } from '../engine/settings/settingInputs';
+import type { SettingInputDefinition, SettingValue, SettingValues } from '../engine/settings/settingInputs';
 import type { SettingsSchema } from '../engine/settings/settingsSchema';
 import { CoordinatesTab, type CoordinateEditing } from './coordinates/CoordinatesTab';
 import { InputsTab } from './inputs/InputsTab';
 import { StyleTab } from './style/StyleTab';
+import { TextTab } from './text/TextTab';
 import { VisibilityTab, type TimeframeVisibilityEditing } from './visibility/VisibilityTab';
 
 /** The id of the Coordinates tab, which the dialog opens when the tool refuses the saved anchors. */
@@ -39,12 +40,40 @@ export interface SettingsTab {
   readonly Panel: ComponentType<SettingsPanelProps>;
 }
 
+/**
+ * The input ids the Text tab edits itself: a tool declaring any of them gets a Text tab, and the Inputs
+ * tab leaves them out so the same setting is not offered twice.
+ */
+const TEXT_TAB_INPUT_IDS = new Set([
+  'text',
+  'textColor',
+  'fontSize',
+  'textBold',
+  'textItalic',
+  'textVAlign',
+  'textHAlign',
+]);
+
+function isTextTabInput(definition: SettingInputDefinition): boolean {
+  return TEXT_TAB_INPUT_IDS.has(definition.id);
+}
+
 function InputsPanel({ settings: { inputs = [] }, values, onChange }: SettingsPanelProps) {
-  return <InputsTab definitions={inputs} values={values} onChange={onChange} />;
+  return (
+    <InputsTab
+      definitions={inputs.filter((definition) => !isTextTabInput(definition))}
+      values={values}
+      onChange={onChange}
+    />
+  );
 }
 
 function StylePanel({ settings: { styles = [] }, values, onChange }: SettingsPanelProps) {
   return <StyleTab definitions={styles} values={values} onChange={onChange} />;
+}
+
+function TextPanel({ settings: { inputs = [] }, values, onChange }: SettingsPanelProps) {
+  return <TextTab definitions={inputs} values={values} onChange={onChange} />;
 }
 
 function CoordinatesPanel({ settings: { points }, coordinates }: SettingsPanelProps) {
@@ -63,11 +92,16 @@ export function buildSettingsTabs({
   timeframeVisibility,
 }: SettingsFormSchema): SettingsTab[] {
   const tabs: SettingsTab[] = [];
-  if (inputs.length > 0) {
+  const nonTextInputs = inputs.filter((definition) => !isTextTabInput(definition));
+  const hasTextTab = inputs.some((definition) => definition.id === 'text');
+  if (nonTextInputs.length > 0) {
     tabs.push({ id: 'inputs', title: 'Inputs', Panel: InputsPanel });
   }
   if (styles.length > 0) {
     tabs.push({ id: 'style', title: 'Style', Panel: StylePanel });
+  }
+  if (hasTextTab) {
+    tabs.push({ id: 'text', title: 'Text', Panel: TextPanel });
   }
   if (points !== undefined) {
     tabs.push({ id: COORDINATES_TAB_ID, title: 'Coordinates', Panel: CoordinatesPanel });

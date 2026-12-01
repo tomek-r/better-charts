@@ -8,7 +8,7 @@ import type { ChartTypeBarsPort } from '../bars/chartTypeBars';
 
 /** The tool host members the app supplies; the engine adds the bars, geometry and drawing callbacks itself. */
 type AppSuppliedToolHost = Pick<ChartToolHost, 'currentMarket' | 'marketDataPort' | 'notifyError'> &
-  Partial<Pick<ChartToolHost, 'requestTextEdit'>>;
+  Partial<Pick<ChartToolHost, 'requestTextEdit' | 'isEditingText'>>;
 
 /** What the app gives the chart for its tools; a tool sees it only through its `ChartToolHost`. */
 export type ChartControllerOptions = AppSuppliedToolHost & {

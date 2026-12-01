@@ -35,7 +35,7 @@ const TWO_POINT: TwoPointLinePluginOptions<'probe'> = { ...SHARED, ends: { left:
 const ORTHOGONAL: OrthogonalLinePluginOptions<'probe'> = { ...SHARED, shape: 'horizontal', anchorKind: 'price' };
 
 /** The input ids of the text a labelled line carries, in the order the settings form lists them. */
-const TEXT_INPUT_IDS = ['text', 'textColor', 'fontSize'];
+const TEXT_INPUT_IDS = ['text', 'textColor', 'fontSize', 'textBold', 'textItalic', 'textVAlign', 'textHAlign'];
 
 /** A host with only what building a tool touches: the repaint the drawings ask for. */
 function stubHost(): ChartToolHost {
@@ -53,7 +53,7 @@ test('a line plugin sits in the trend-lines rail section and places drawings wit
 
 test('a line drawn between two anchors holds exactly two time-and-price anchors', () => {
   expect(createTwoPointLinePlugin(TWO_POINT).points).toEqual(TWO_POINT_RULE);
-  expect(TWO_POINT_RULE).toEqual({ min: 2, max: 2, anchor: 'timePrice' });
+  expect(TWO_POINT_RULE).toEqual({ min: 2, max: 2, anchor: 'timePrice', timeCoordinate: 'bar' });
 });
 
 test('a line drawn from one anchor holds that one anchor, of the kind its shape carries', () => {
@@ -64,7 +64,11 @@ test('a line drawn from one anchor holds that one anchor, of the kind its shape 
   ];
   for (const [anchorKind, expected] of anchors) {
     const plugin = createOrthogonalLinePlugin({ ...ORTHOGONAL, anchorKind });
-    expect(plugin.points).toEqual({ min: 1, max: 1, anchor: expected });
+    expect(plugin.points).toEqual(
+      expected === 'price'
+        ? { min: 1, max: 1, anchor: 'price' }
+        : { min: 1, max: 1, anchor: expected, timeCoordinate: 'bar' },
+    );
   }
 });
 
@@ -102,13 +106,17 @@ test('the shared line style resolves to TradingView blue, solid, one pixel wide 
   expect(palette.selection).toBe('#2962ff');
 });
 
-test('the text inputs resolve to no text, the app text colour and eleven pixels', () => {
+test('the text inputs resolve to no text, the app text colour, fourteen pixels and centred plain text', () => {
   const plugin = createTwoPointLinePlugin(TWO_POINT);
   const values = resolveSettingValues(plugin, undefined);
 
   expect(values.text).toBe('');
   expect(values.textColor).toBe(palette.text);
-  expect(values.fontSize).toBe(11);
+  expect(values.fontSize).toBe(14);
+  expect(values.textBold).toBe(false);
+  expect(values.textItalic).toBe(false);
+  expect(values.textVAlign).toBe('middle');
+  expect(values.textHAlign).toBe('center');
 });
 
 test('a switch that holds no boolean reads as off', () => {

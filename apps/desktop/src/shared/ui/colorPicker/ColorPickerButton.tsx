@@ -18,13 +18,25 @@ interface ColorPickerButtonProps {
   /** Present for a line: the swatch then previews its colour, thickness and style, and the picker edits both. */
   readonly line?: LineOptions;
   readonly disabled?: boolean;
+  /** The id a `<label htmlFor>` points at, when the button stands in for a labelled field. */
+  readonly id?: string;
+  /** The id of the text describing the setting, e.g. its tooltip. */
+  readonly describedBy?: string;
 }
 
 /**
  * A swatch button that opens a TradingView-style colour picker. For a line the face is a sample of the
  * line itself; for a plain colour it is the colour over a checkerboard, so its opacity shows.
  */
-export function ColorPickerButton({ label, color, onColorChange, line, disabled }: ColorPickerButtonProps) {
+export function ColorPickerButton({
+  label,
+  color,
+  onColorChange,
+  line,
+  disabled,
+  id,
+  describedBy,
+}: ColorPickerButtonProps) {
   const popoverId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -42,12 +54,14 @@ export function ColorPickerButton({ label, color, onColorChange, line, disabled 
     <>
       <button
         ref={buttonRef}
+        id={id}
         type="button"
         className="color-trigger"
         aria-label={label}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? popoverId : undefined}
+        aria-describedby={describedBy}
         aria-invalid={invalid}
         disabled={disabled}
         onClick={() => setOpen((current) => !current)}

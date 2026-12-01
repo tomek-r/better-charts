@@ -158,9 +158,13 @@ function readPointPrice(value: unknown): string | null | undefined {
 
 /**
  * A number as decimal price text without an exponent, the form a record stores: a price placed at
- * `1.085` is stored and read back as `1.085`, never re-rounded.
+ * `1.085` is stored and read back as `1.085`. A price precision the chart names rounds the text to
+ * that many decimals, up to what a decimal can carry; without one the whole number is kept.
  */
-export function formatPointPrice(price: number): string {
+export function formatPointPrice(price: number, precision?: number): string {
+  if (precision !== undefined && Number.isInteger(precision) && precision >= 0) {
+    return price.toFixed(Math.min(precision, MAX_PRICE_FRACTION_DIGITS));
+  }
   return price.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: MAX_PRICE_FRACTION_DIGITS });
 }
 

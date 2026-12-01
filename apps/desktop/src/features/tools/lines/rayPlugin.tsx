@@ -13,8 +13,8 @@ export const rayPlugin: ChartToolPlugin<'ray'> = createTwoPointLinePlugin({
   icon: {
     node: (
       <>
-        <path d="M5.5 20.5 21 6" />
-        <circle cx="5.5" cy="20.5" r="1.6" />
+        <path d="M6.9 19.1 22 4" />
+        <circle cx="5.5" cy="20.5" r="2" />
       </>
     ),
     ...LINE_ICON_FRAME,

@@ -115,20 +115,36 @@
   background: var(--color-accent-fill);
 }
 
-/* The inline text editor of one drawing, over the chart frame (InlineDrawingTextEditor). */
+/* The inline text editor of one drawing, over the chart frame (InlineDrawingTextEditor). One editable line of
+   text that sizes itself to what it holds, so it grows with every line typed; it paints the panel colour of its
+   own, so the words read as the drawing's own text while they are edited, and it is turned with the text. It
+   starts at the drawing's own text size (`DEFAULT_TEXT_FONT_SIZE`), so the words do not jump as typing starts. */
 .drawing-text-editor {
   position: absolute;
   z-index: 6;
   box-sizing: border-box;
-  width: 168px;
-  padding: 3px 6px;
-  border: 1px solid var(--color-accent);
-  border-radius: var(--border-radius);
+  display: inline-block;
+  min-width: 24px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 4px;
   color: var(--color-text);
   background: var(--color-panel);
-  font-family: inherit;
-  font-size: 12px;
+  font-family: system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.25;
+  text-align: center;
+  white-space: pre;
   outline: none;
+  box-shadow: none;
+}
+
+/* The editor keeps its bare look while focused: a frame or a halo would jump in as typing starts. */
+.drawing-text-editor:focus,
+.drawing-text-editor:focus-visible {
+  border: none;
+  outline: none;
+  box-shadow: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -7,6 +7,7 @@ export type DrawingToolbarButtonId =
   | 'lineColor'
   | 'fillColor'
   | 'textColor'
+  | 'textSize'
   | 'lineWidth'
   | 'lineStyle'
   | 'settings'
@@ -21,7 +22,7 @@ export type ToolbarTabStop = Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'tabI
 /** The settings keys a tool's quick-style toolbar edits: the ids it declares for them. */
 type ToolbarStyleIds = NonNullable<ChartToolPlugin['toolbarStyle']>;
 
-/** The quick-style controls one tool declares, in reading order: its colours, then its line's width and style. */
+/** The quick-style controls one tool declares, in reading order: its colours and text size, then its line. */
 function quickStyleButtons({ lineStyleId, fillColorId, textColorId }: ToolbarStyleIds): DrawingToolbarButtonId[] {
   const buttons: DrawingToolbarButtonId[] = [];
   if (lineStyleId !== undefined) {
@@ -31,7 +32,7 @@ function quickStyleButtons({ lineStyleId, fillColorId, textColorId }: ToolbarSty
     buttons.push('fillColor');
   }
   if (textColorId !== undefined) {
-    buttons.push('textColor');
+    buttons.push('textColor', 'textSize');
   }
   if (lineStyleId !== undefined) {
     buttons.push('lineWidth', 'lineStyle');
