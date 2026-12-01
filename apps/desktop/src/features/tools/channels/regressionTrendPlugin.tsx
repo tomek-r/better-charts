@@ -70,9 +70,15 @@ const DEFAULT_UPPER_DEVIATION = 2;
 const DEFAULT_LOWER_DEVIATION = -2;
 const DEFAULT_SOURCE: SettingInputSource = 'close';
 
-/** The fit's two colours: the band borders' blue and the fitted line's red, with the fills' own alphas. */
+/** The colour Pearson's r is written in: the blue the bands are drawn in, before their alpha. */
 const BAND_BLUE = palette.selection;
-const FIT_RED = '#f23645';
+
+/**
+ * The fit's colours as TradingView draws them: one blue for the upper band's border and background, one red
+ * for the fitted line and the lower band's background, each at 30 percent alpha.
+ */
+const BAND_COLOR = '#2962ff4d';
+const FIT_COLOR = '#f236454d';
 
 /** How far below the lower band's left end the correlation is written, and the font it is written in. */
 const PEARSON_GAP_PX = 4;
@@ -106,11 +112,16 @@ const REGRESSION_INPUTS: readonly SettingInputDefinition[] = [
 ];
 
 const REGRESSION_STYLES: readonly SettingStyleDefinition[] = [
-  lineStyleDef(UPPER_LINE_STYLE_ID, 'Upper Band', { visible: true, color: BAND_BLUE, width: 2, style: 'solid' }),
-  fillColorDef(UPPER_FILL_STYLE_ID, 'Upper Band Background', '#2962ff26'),
-  lineStyleDef(LOWER_LINE_STYLE_ID, 'Lower Band', { visible: true, color: BAND_BLUE, width: 2, style: 'solid' }),
-  fillColorDef(LOWER_FILL_STYLE_ID, 'Lower Band Background', '#f2364526'),
-  lineStyleDef(BASE_LINE_STYLE_ID, 'Regression Line', { visible: true, color: FIT_RED, width: 1, style: 'dashed' }),
+  lineStyleDef(UPPER_LINE_STYLE_ID, 'Upper Band', { visible: true, color: BAND_COLOR, width: 2, style: 'solid' }),
+  fillColorDef(UPPER_FILL_STYLE_ID, 'Upper Band Background', BAND_COLOR),
+  lineStyleDef(LOWER_LINE_STYLE_ID, 'Lower Band', { visible: true, color: BAND_COLOR, width: 2, style: 'solid' }),
+  fillColorDef(LOWER_FILL_STYLE_ID, 'Lower Band Background', FIT_COLOR),
+  lineStyleDef(BASE_LINE_STYLE_ID, 'Regression Line', {
+    visible: true,
+    color: FIT_COLOR,
+    width: 1,
+    style: 'dashed',
+  }),
 ];
 
 /** The window the fit covers, in epoch milliseconds. */

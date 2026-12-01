@@ -95,28 +95,37 @@ test('a line plugin declares no setting key twice', () => {
   }
 });
 
-test('the shared line style resolves to TradingView blue, solid, one pixel wide unless its tool asks for more', () => {
+test('the shared line style resolves to TradingView blue, solid and two pixels wide by default', () => {
   expect(readLine(resolveSettingValues({ styles: lineStyles() }, undefined))).toEqual({
     visible: true,
     color: palette.selection,
-    width: 1,
+    width: 2,
     style: 'solid',
   });
-  expect(readLine(resolveSettingValues({ styles: lineStyles(2) }, undefined)).width).toBe(2);
+  expect(readLine(resolveSettingValues({ styles: lineStyles(1) }, undefined)).width).toBe(1);
   expect(palette.selection).toBe('#2962ff');
 });
 
-test('the text inputs resolve to no text, the app text colour, fourteen pixels and centred plain text', () => {
+test('the text inputs resolve to no text, the line colour, fourteen pixels and top-aligned plain text', () => {
   const plugin = createTwoPointLinePlugin(TWO_POINT);
   const values = resolveSettingValues(plugin, undefined);
 
   expect(values.text).toBe('');
-  expect(values.textColor).toBe(palette.text);
+  expect(values.textColor).toBe(palette.selection);
   expect(values.fontSize).toBe(14);
   expect(values.textBold).toBe(false);
   expect(values.textItalic).toBe(false);
-  expect(values.textVAlign).toBe('middle');
+  expect(values.textVAlign).toBe('top');
   expect(values.textHAlign).toBe('center');
+});
+
+test('a line tool overrides the size and alignment its label starts with', () => {
+  const plugin = createOrthogonalLinePlugin({ ...ORTHOGONAL, textDefaults: { fontSize: 12, vAlign: 'bottom' } });
+  const values = resolveSettingValues(plugin, undefined);
+
+  expect(values.fontSize).toBe(12);
+  expect(values.textVAlign).toBe('bottom');
+  expect(values.textColor).toBe('#2962ff');
 });
 
 test('a switch that holds no boolean reads as off', () => {

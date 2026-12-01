@@ -24,7 +24,7 @@ export const parallelChannelPlugin: ChartToolPlugin<'parallelChannel'> = createC
   },
   styles: {
     edge: { visible: true, color: palette.selection, width: 2, style: 'solid' },
-    fill: '#2962ff26',
+    fill: '#2962ff33',
     midline: { visible: true, color: palette.selection, width: 1, style: 'dashed' },
   },
 });

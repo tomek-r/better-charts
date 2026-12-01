@@ -70,6 +70,21 @@ export function clipLineToRect(
 }
 
 /**
+ * TradingView's Extend Left reaches past the first anchor and Extend Right past the second, whichever
+ * side of the pane each anchor sits on; this turns the two reaches into the pane sides the clipper takes.
+ */
+export function paneSidesReach(
+  firstX: number,
+  secondX: number,
+  pastFirst: boolean,
+  pastSecond: boolean,
+): { readonly extendLeft: boolean; readonly extendRight: boolean } {
+  return firstX <= secondX
+    ? { extendLeft: pastFirst, extendRight: pastSecond }
+    : { extendLeft: pastSecond, extendRight: pastFirst };
+}
+
+/**
  * The point of the line through (`x1`, `y1`)–(`x2`, `y2`) at a pane x: the same line `clipLineToRect`
  * extends and clips, evaluated at one place along it. Null while the coordinates name no point or the
  * line is vertical, which has no y at any x.

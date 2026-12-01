@@ -24,6 +24,7 @@ import {
   clipLineToRect,
   distanceToLine,
   HIT_TOLERANCE_PX,
+  paneSidesReach,
   pointAtX,
   pointInPolygon,
   polygonBetweenLines,
@@ -187,11 +188,7 @@ export function createChannelPlugin<Id extends string>(options: ChannelPluginOpt
       pointCount: 3,
       anchorKind: 'timePrice',
       rules: {
-        inputs: [
-          ...textSettingsInputs({ middleLabel: 'Inside' }),
-          ...extendInputs(),
-          ...(hasMidline ? [SHOW_MIDLINE_INPUT] : []),
-        ],
+        inputs: [...channelTextInputs(options.styles), ...extendInputs(), ...(hasMidline ? [SHOW_MIDLINE_INPUT] : [])],
         styles: channelStyles(options.styles),
         points: CHANNEL_POINTS,
       },
@@ -242,6 +239,19 @@ function channelStyles(defaults: ChannelStyleDefaults): readonly SettingStyleDef
     fillColorDef(CHANNEL_FILL_STYLE_ID, 'Background', defaults.fill),
     ...midline,
   ];
+}
+
+/**
+ * The Inputs of a channel's label: TradingView starts it at the top-left of the band, written in the
+ * channel's own line colour, and calls the middle of its vertical choice `Inside`.
+ */
+function channelTextInputs(styles: ChannelStyleDefaults): SettingInputDefinition[] {
+  return textSettingsInputs({
+    middleLabel: 'Inside',
+    color: styles.edge.color,
+    vAlign: 'top',
+    hAlign: 'left',
+  });
 }
 
 /** The two edges a parallel channel draws: the anchors' own line, and the same line shifted onto the third. */
@@ -303,11 +313,14 @@ function flatEdge(first: ChannelEnd, second: ChannelEnd, price: number): Channel
   return { start: { timeMs: first.timeMs, price }, end: { timeMs: second.timeMs, price } };
 }
 
-/** An edge anchored at the third anchor's price whose price change mirrors the first edge's. */
-function mirroredEdge(first: ChannelEnd, second: ChannelEnd, anchorPrice: number): ChannelEdge {
+/**
+ * A disjoint channel's second edge: the third anchor's price is where it ends, at the second anchor's
+ * instant, so it runs the opposite way to the first edge, as TradingView places it.
+ */
+export function mirroredEdge(first: ChannelEnd, second: ChannelEnd, anchorPrice: number): ChannelEdge {
   return {
-    start: { timeMs: first.timeMs, price: anchorPrice },
-    end: { timeMs: second.timeMs, price: anchorPrice - (second.price - first.price) },
+    start: { timeMs: first.timeMs, price: anchorPrice + (second.price - first.price) },
+    end: { timeMs: second.timeMs, price: anchorPrice },
   };
 }
 
@@ -333,8 +346,13 @@ function paneChannelOf(context: GeometricDrawingContext, band: ChannelBand, hasM
   }
   const { first, second } = edges;
   const pane = context.host.geometry.viewport().chartRect;
-  const extendLeft = readSwitch(context.settings, EXTEND_LEFT_INPUT_ID);
-  const extendRight = readSwitch(context.settings, EXTEND_RIGHT_INPUT_ID);
+  // TradingView's switches reach past the channel's own anchors, whichever side of the pane those are on.
+  const { extendLeft, extendRight } = paneSidesReach(
+    first.x1,
+    first.x2,
+    readSwitch(context.settings, EXTEND_LEFT_INPUT_ID),
+    readSwitch(context.settings, EXTEND_RIGHT_INPUT_ID),
+  );
   const from = extendLeft ? 0 : Math.min(first.x1, first.x2);
   const to = extendRight ? pane.width : Math.max(first.x1, first.x2);
   const showsMidline = hasMidline && readSwitch(context.settings, SHOW_MIDLINE_INPUT_ID);
@@ -542,7 +560,7 @@ function flatSecondHandles(_first: PaneSegment, second: PaneSegment): GeometricH
 
 /** A disjoint channel's second edge: the third anchor's corner and the derived corner that widens the band. */
 function mirroredSecondHandles(_first: PaneSegment, second: PaneSegment): GeometricHandle[] {
-  return [anchorDragHandle('reference', 2, startOf(second)), widthHandle('derived', endOf(second), moveMirroredEdge)];
+  return [anchorDragHandle('reference', 2, endOf(second)), widthHandle('derived', startOf(second), moveMirroredEdge)];
 }
 
 /** A rounded-square handle at an edge's midpoint, which widens the channel without tilting or stretching it. */
@@ -582,10 +600,13 @@ function moveSecondEdge(
   });
 }
 
-/** A drag of a disjoint channel's derived corner: the third anchor's price follows it, its instant staying. */
+/**
+ * A drag of the derived corner, at the second anchor's instant: it sets the third anchor's price, whose own
+ * instant stays, so the mirrored edge ends on the pointer's price there.
+ */
 function moveMirroredEdge(startAnchors: readonly GeometricAnchor[], target: GeometricAnchor): GeometricAnchor[] {
   return draggedAnchors(startAnchors, target, (ends, pointer) => {
-    const price = pointer.price + (ends.second.price - ends.first.price);
+    const price = pointer.price - (ends.second.price - ends.first.price);
     return startAnchors.map((anchor, index) => (index === 2 ? anchorAtPrice(anchor, price) : anchor));
   });
 }

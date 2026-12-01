@@ -1,10 +1,11 @@
 import type { ChartToolPlugin } from '../chartToolPlugin';
 import { createOrthogonalLinePlugin } from './linePluginFactory';
-import { LINE_ICON_FRAME } from './lineSettings';
+import { HORIZONTAL_TEXT_FONT_SIZE, LINE_ICON_FRAME } from './lineSettings';
 
 /**
  * The horizontal line: one price anchor, a crisp full-width line at that price, its price tagged on the
- * price axis for as long as it is shown, and an optional label written along the line.
+ * price axis for as long as it is shown, and an optional label written along the line in TradingView's
+ * smaller, middle-aligned horizontal-line text.
  */
 export const horizontalLinePlugin: ChartToolPlugin<'horizontalLine'> = createOrthogonalLinePlugin({
   id: 'horizontalLine',
@@ -19,6 +20,7 @@ export const horizontalLinePlugin: ChartToolPlugin<'horizontalLine'> = createOrt
     ),
     ...LINE_ICON_FRAME,
   },
+  textDefaults: { fontSize: HORIZONTAL_TEXT_FONT_SIZE, vAlign: 'middle' },
   shape: 'horizontal',
   anchorKind: 'price',
   priceAxisTag: true,

@@ -82,20 +82,30 @@ export function extendInputs(leftDefault = false, rightDefault = false): Setting
   ];
 }
 
+/** The text defaults a drawing may override: where its label starts and how it is painted. */
+export interface TextInputDefaults {
+  readonly color?: string;
+  readonly fontSize?: number;
+  readonly vAlign?: TextVerticalAlign;
+  readonly hAlign?: TextHorizontalAlign;
+}
+
 /**
  * The Inputs of a text label: what it says, in which colour, at which size, and how it is laid out.
  * `middleLabel` renames the `textVAlign` choice a drawing calls something else, so the drop-down names the
  * middle where the drawing puts it instead of carrying a second list of choices.
  */
-export function textSettingsInputs(options?: { readonly middleLabel?: string }): SettingInputDefinition[] {
+export function textSettingsInputs(
+  options?: TextInputDefaults & { readonly middleLabel?: string },
+): SettingInputDefinition[] {
   return [
     { kind: 'textArea', id: 'text', title: 'Text', defaultValue: '' },
-    { kind: 'color', id: 'textColor', title: 'Text Color', defaultValue: palette.text },
+    { kind: 'color', id: 'textColor', title: 'Text Color', defaultValue: options?.color ?? palette.text },
     {
       kind: 'int',
       id: 'fontSize',
       title: 'Font Size',
-      defaultValue: DEFAULT_TEXT_FONT_SIZE,
+      defaultValue: options?.fontSize ?? DEFAULT_TEXT_FONT_SIZE,
       options: TEXT_FONT_SIZE_OPTIONS.map((size) => ({ value: size, title: `${size}px` })),
     },
     { kind: 'bool', id: 'textBold', title: 'Bold', defaultValue: false },
@@ -104,7 +114,7 @@ export function textSettingsInputs(options?: { readonly middleLabel?: string }):
       kind: 'enum',
       id: 'textVAlign',
       title: 'Vertical Alignment',
-      defaultValue: 'middle',
+      defaultValue: options?.vAlign ?? 'middle',
       options: [
         { value: 'top', title: 'Top' },
         { value: 'middle', title: options?.middleLabel ?? 'Middle' },
@@ -115,7 +125,7 @@ export function textSettingsInputs(options?: { readonly middleLabel?: string }):
       kind: 'enum',
       id: 'textHAlign',
       title: 'Horizontal Alignment',
-      defaultValue: 'center',
+      defaultValue: options?.hAlign ?? 'center',
       options: [
         { value: 'left', title: 'Left' },
         { value: 'center', title: 'Center' },

@@ -36,7 +36,13 @@ export const EXTEND_LEFT_INPUT_ID = 'extendLeft';
 export const EXTEND_RIGHT_INPUT_ID = 'extendRight';
 
 /** The colour every line tool starts with: TradingView's blue, which is the app's selection colour too. */
-const DEFAULT_LINE_COLOR = palette.selection;
+export const DEFAULT_LINE_COLOR = palette.selection;
+
+/**
+ * The size of a horizontal line's label, in pane CSS px: TradingView writes it smaller than the label of
+ * a line drawn between two points.
+ */
+export const HORIZONTAL_TEXT_FONT_SIZE = 12;
 
 /**
  * The frame every line tool's icon is drawn in: a 26×26 box stroked at 1.15 px with round caps and joins, as
@@ -49,10 +55,10 @@ export const LINE_ICON_FRAME = {
   linejoin: 'round',
 } as const;
 
-/** The width a line tool starts with unless its own tool asks for another one. */
-const DEFAULT_LINE_WIDTH = 1;
+/** The width a line tool starts with unless its own tool asks for another one: TradingView's two pixels. */
+const DEFAULT_LINE_WIDTH = 2;
 
-/** The `line` style of a line drawing: a solid line at the width its tool starts with. */
+/** The `line` style of a line drawing: a solid line in TradingView's blue at the width its tool starts with. */
 export function lineStyles(width = DEFAULT_LINE_WIDTH): readonly SettingStyleLine[] {
   return [lineStyleDef(LINE_STYLE_ID, 'Line', { visible: true, color: DEFAULT_LINE_COLOR, width, style: 'solid' })];
 }

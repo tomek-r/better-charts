@@ -25,6 +25,6 @@ export const flatTopBottomPlugin: ChartToolPlugin<'flatTopBottom'> = createChann
   },
   styles: {
     edge: { visible: true, color: palette.warn, width: 2, style: 'solid' },
-    fill: '#ff98002e',
+    fill: '#ff980033',
   },
 });

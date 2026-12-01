@@ -17,9 +17,15 @@ import {
   drawPriceAxisAnchorTags,
   drawStyledSegment,
 } from '../geometry/canvasDraw';
-import { clipLineToRect, distanceToLine, distanceToSegment, HIT_TOLERANCE_PX } from '../geometry/lineGeometry';
+import {
+  clipLineToRect,
+  distanceToLine,
+  distanceToSegment,
+  HIT_TOLERANCE_PX,
+  paneSidesReach,
+} from '../geometry/lineGeometry';
 import type { PanePoint, PaneSegment } from '../geometry/lineGeometry';
-import { textSettingsInputs, type LineDrawStyle } from '../geometry/lineSettingsSchemas';
+import { textSettingsInputs, type LineDrawStyle, type TextInputDefaults } from '../geometry/lineSettingsSchemas';
 import {
   anchorDragHandle,
   PointDrawingTool,
@@ -28,6 +34,7 @@ import {
   type GeometricToolSpec,
 } from '../geometry/pointDrawingTool';
 import {
+  DEFAULT_LINE_COLOR,
   EXTEND_LEFT_INPUT_ID,
   EXTEND_RIGHT_INPUT_ID,
   LINE_STYLE_ID,
@@ -84,9 +91,9 @@ export type LineEnd = boolean | 'input';
 
 /** Which ends of a two-point line reach past its anchors, each read from a switch or fixed by the tool. */
 export interface TwoPointLineEnds {
-  /** The end the clipper measures on the pane's left: the one with the smaller x. */
+  /** The reach past the first anchor, which is the drawing's Extend Left switch. */
   readonly left: LineEnd;
-  /** The end the clipper measures on the pane's right: the one with the larger x. */
+  /** The reach past the second anchor, which is the drawing's Extend Right switch. */
   readonly right: LineEnd;
 }
 
@@ -104,20 +111,19 @@ export interface LinePluginDefinition<Id extends string> {
   readonly withText?: boolean;
   /** The drawing's own inputs, beside the text ones a labelled line declares; omitted means it has none. */
   readonly inputs?: readonly SettingInputDefinition[];
+  /**
+   * Where the drawing's label starts and how it is painted, as TradingView places it, laid over the
+   * defaults every line tool shares.
+   */
+  readonly textDefaults?: TextInputDefaults;
   /** The style the drawing's own line starts from; omitted starts it in the shared line style. */
   readonly styles?: readonly SettingStyleDefinition[];
 }
 
 /** What a line drawn between two anchors adds to the shared line plugin definition. */
 export interface TwoPointLinePluginOptions<Id extends string> extends LinePluginDefinition<Id> {
-  /** Which ends of the line reach past its anchors, in the clipper's own terms: the pane's sides. */
+  /** Which ends of the line reach past its anchors: Extend Left past the first, Extend Right past the second. */
   readonly ends: TwoPointLineEnds;
-  /**
-   * Whether the line reaches through its second anchor, the way a ray does, whichever side of the first
-   * anchor it was drawn on. `ends.right` is then moot and `ends.left` is the switch of the end the gesture
-   * started from, so a ray reaches past its second anchor and its own switch adds the other direction.
-   */
-  readonly throughSecond?: boolean;
   /** The switch that shows the middle handle, which moves the whole line the way TradingView's does. */
   readonly middlePointInputId?: string;
   /** What the tool paints beside its line. */
@@ -136,11 +142,18 @@ export interface OrthogonalLinePluginOptions<Id extends string> extends LinePlug
   readonly priceAxisTag?: boolean;
 }
 
+/** How TradingView places the label of a line drawn between two points: above the line, centred along it. */
+const TWO_POINT_TEXT_DEFAULTS: TextInputDefaults = { vAlign: 'top' };
+
 /** A line drawing of any shape: the pane geometry it paints, the toolbar it shows and the tool itself. */
 export function createTwoPointLinePlugin<Id extends string>(
   options: TwoPointLinePluginOptions<Id>,
 ): ChartToolPlugin<Id> {
-  return linePluginOf(options, twoPointLineSpec(options));
+  const definition: TwoPointLinePluginOptions<Id> = {
+    ...options,
+    textDefaults: { ...TWO_POINT_TEXT_DEFAULTS, ...options.textDefaults },
+  };
+  return linePluginOf(definition, twoPointLineSpec(definition));
 }
 
 /** A line drawn from one anchor across the pane: a horizontal, vertical, ray or crossing line. */
@@ -187,7 +200,11 @@ function labelled(definition: LinePluginDefinition<string>): boolean {
 /** The drawing's inputs: the text ones a labelled line declares, then the tool's own. */
 function inputsOf(definition: LinePluginDefinition<string>): readonly SettingInputDefinition[] {
   const own = definition.inputs ?? [];
-  return labelled(definition) ? [...textSettingsInputs(), ...own] : own;
+  if (!labelled(definition)) {
+    return own;
+  }
+  const textDefaults: TextInputDefaults = { color: DEFAULT_LINE_COLOR, ...definition.textDefaults };
+  return [...textSettingsInputs(textDefaults), ...own];
 }
 
 /** The style the drawing's line starts from: the tool's own, or the shared line style when it names none. */
@@ -310,22 +327,22 @@ function twoPointGeometryOf(
   return { p1, p2, style: readLine(context.settings), ...reachOf(p1, p2, options, context.settings) };
 }
 
-/** The reach of both ends in the clipper's terms: its left and right are the pane's sides, not the anchors'. */
+/**
+ * Both reaches in the clipper's terms: TradingView's Extend Left reaches past the first anchor and Extend
+ * Right past the second, whichever side of the pane each anchor sits on.
+ */
 function reachOf(
   p1: PanePoint,
   p2: PanePoint,
   options: TwoPointLinePluginOptions<string>,
   settings: SettingValues,
 ): { readonly extendLeft: boolean; readonly extendRight: boolean } {
-  const backSwitch = endReached(options.ends.left, settings, EXTEND_LEFT_INPUT_ID);
-  if (options.throughSecond !== true) {
-    return { extendLeft: backSwitch, extendRight: endReached(options.ends.right, settings, EXTEND_RIGHT_INPUT_ID) };
-  }
-  // A ray reaches through its second anchor, so its own switch is the reach of the end it started from.
-  if (p1.x > p2.x) {
-    return { extendLeft: true, extendRight: backSwitch };
-  }
-  return { extendLeft: backSwitch, extendRight: true };
+  return paneSidesReach(
+    p1.x,
+    p2.x,
+    endReached(options.ends.left, settings, EXTEND_LEFT_INPUT_ID),
+    endReached(options.ends.right, settings, EXTEND_RIGHT_INPUT_ID),
+  );
 }
 
 /** Whether the pane point is close enough to the line to select it, along the reach its ends have. */

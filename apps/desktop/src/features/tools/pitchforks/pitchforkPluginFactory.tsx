@@ -63,8 +63,11 @@ const MEDIAN_COLOR = '#f23645';
 const INNER_LEVEL_COLOR = '#089981';
 const OUTER_LEVEL_COLOR = '#2962ff';
 
-/** The alpha a band is shaded at, as a percent: the `26` a default fill colour's alpha byte spells. */
-const BAND_OPACITY_PERCENT = 15;
+/** The alpha a band is shaded at, as a percent: TradingView shades its fork bands at 20 percent, 0x33 alpha. */
+const BAND_OPACITY_PERCENT = 20;
+
+/** The width every level of the fork is drawn at: TradingView draws every tine two pixels wide. */
+const LEVEL_WIDTH = 2;
 
 /** How far past the fork a ray is drawn, in pane diagonals: far enough that the canvas edge clips it. */
 const RAY_REACH_DIAGONALS = 2;
@@ -84,47 +87,47 @@ const PITCHFORK_LEVELS: readonly PitchforkLevelDefinition[] = [
   {
     id: 'level025',
     title: 'Level 0.25',
-    defaults: { visible: false, value: 0.25, color: '#ffb74d', width: 1, style: 'solid' },
+    defaults: { visible: false, value: 0.25, color: '#ffb74d', width: LEVEL_WIDTH, style: 'solid' },
   },
   {
     id: 'level0382',
     title: 'Level 0.382',
-    defaults: { visible: false, value: 0.382, color: '#81c784', width: 1, style: 'solid' },
+    defaults: { visible: false, value: 0.382, color: '#81c784', width: LEVEL_WIDTH, style: 'solid' },
   },
   {
     id: 'level05',
     title: 'Level 0.5',
-    defaults: { visible: true, value: 0.5, color: INNER_LEVEL_COLOR, width: 1, style: 'solid' },
+    defaults: { visible: true, value: 0.5, color: INNER_LEVEL_COLOR, width: LEVEL_WIDTH, style: 'solid' },
   },
   {
     id: 'level0618',
     title: 'Level 0.618',
-    defaults: { visible: false, value: 0.618, color: INNER_LEVEL_COLOR, width: 1, style: 'solid' },
+    defaults: { visible: false, value: 0.618, color: INNER_LEVEL_COLOR, width: LEVEL_WIDTH, style: 'solid' },
   },
   {
     id: 'level075',
     title: 'Level 0.75',
-    defaults: { visible: false, value: 0.75, color: '#4dd0e1', width: 1, style: 'solid' },
+    defaults: { visible: false, value: 0.75, color: '#00bcd4', width: LEVEL_WIDTH, style: 'solid' },
   },
   {
     id: 'level10',
     title: 'Level 1',
-    defaults: { visible: true, value: 1, color: OUTER_LEVEL_COLOR, width: 2, style: 'solid' },
+    defaults: { visible: true, value: 1, color: OUTER_LEVEL_COLOR, width: LEVEL_WIDTH, style: 'solid' },
   },
   {
     id: 'level15',
     title: 'Level 1.5',
-    defaults: { visible: false, value: 1.5, color: OUTER_LEVEL_COLOR, width: 1, style: 'solid' },
+    defaults: { visible: false, value: 1.5, color: '#9c27b0', width: LEVEL_WIDTH, style: 'solid' },
   },
   {
     id: 'level175',
     title: 'Level 1.75',
-    defaults: { visible: false, value: 1.75, color: '#9575cd', width: 1, style: 'solid' },
+    defaults: { visible: false, value: 1.75, color: '#e91e63', width: LEVEL_WIDTH, style: 'solid' },
   },
   {
     id: 'level20',
     title: 'Level 2',
-    defaults: { visible: false, value: 2, color: '#f06292', width: 1, style: 'solid' },
+    defaults: { visible: false, value: 2, color: '#f77c80', width: LEVEL_WIDTH, style: 'solid' },
   },
 ];
 

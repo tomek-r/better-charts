@@ -26,9 +26,12 @@ export interface RegressionResult {
   startPrice: number;
   /** Price the line names at the slice's last bar. */
   endPrice: number;
-  /** Standard deviation of the bars around the line, in price units. */
+  /** Sample standard deviation of the bars around the line, in price units: the spread TradingView's bands use. */
   stdDev: number;
-  /** How closely the bars follow the line, from -1 through 0 to 1. */
+  /**
+   * How closely the bars follow the line, from -1 through 0 to 1, signed the way TradingView signs it: the
+   * prices read against bars back from the slice's end, so a falling slice reads positive.
+   */
   pearsonR: number;
   /** How many bars of the slice were fitted. */
   barCount: number;
@@ -115,10 +118,10 @@ function sampleOf(
 }
 
 /**
- * Ordinary least squares over the prices at x = 0..n-1: the line's slope and intercept, the standard
- * deviation of the bars around it, and the correlation of the prices with their index. A slice whose
- * prices are all the same follows its flat line exactly and correlates with nothing, so it reads 0
- * rather than the NaN the correlation formula would divide out.
+ * Ordinary least squares over the prices at x = 0..n-1: the line's slope and intercept, the sample standard
+ * deviation of the bars around it, and the correlation of the prices with their index. A slice whose prices
+ * are all the same follows its flat line exactly and correlates with nothing, so it reads 0 rather than the
+ * NaN the correlation formula would divide out.
  */
 function fitLine(prices: readonly number[]): LineFit {
   const count = prices.length;
@@ -143,7 +146,9 @@ function fitLine(prices: readonly number[]): LineFit {
   return {
     slope,
     intercept,
-    stdDev: Math.sqrt(residualSum / count),
-    pearsonR: priceSpread === 0 ? 0 : covariance / Math.sqrt(indexSpread * priceSpread),
+    // TradingView's bands use the sample standard deviation, over n − 1 rather than n.
+    stdDev: Math.sqrt(residualSum / (count - 1)),
+    // TradingView correlates the prices against bars back from the slice's end, so a falling slice reads positive.
+    pearsonR: priceSpread === 0 ? 0 : -covariance / Math.sqrt(indexSpread * priceSpread),
   };
 }

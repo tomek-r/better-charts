@@ -1,10 +1,11 @@
 import type { ChartToolPlugin } from '../chartToolPlugin';
+import { extendInputs } from '../geometry/lineSettingsSchemas';
 import { createTwoPointLinePlugin } from './linePluginFactory';
 import { LINE_ICON_FRAME } from './lineSettings';
 
 /**
- * The extended line: the trend line's segment reaching past both of its anchors to the pane's edges, with
- * no Extend switch to turn and the same inline angled text.
+ * The extended line: TradingView's trend line with both of its Extend switches on, so the line reaches past
+ * both anchors to the pane's edges, and the same inline angled text above the line.
  */
 export const extendedLinePlugin: ChartToolPlugin<'extendedLine'> = createTwoPointLinePlugin({
   id: 'extendedLine',
@@ -18,5 +19,6 @@ export const extendedLinePlugin: ChartToolPlugin<'extendedLine'> = createTwoPoin
     ),
     ...LINE_ICON_FRAME,
   },
-  ends: { left: true, right: true },
+  inputs: extendInputs(true, true),
+  ends: { left: 'input', right: 'input' },
 });

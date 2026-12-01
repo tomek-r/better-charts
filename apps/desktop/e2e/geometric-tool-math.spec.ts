@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { RenderBar } from '../src/features/chart/engine/bars/renderBar';
 import type { SettingInputEnum } from '../src/features/chart/engine/settings/settingInputs';
 import { resolveSettingValues } from '../src/features/chart/engine/settings/settingsSchema';
+import { settingStyleKey } from '../src/features/chart/engine/settings/settingStyles';
 import type { ChartDrawTarget } from '../src/features/chart/engine/tools/toolContract';
 import type { ChartToolPlugin } from '../src/features/tools/chartToolPlugin';
 import { anchorFromPointer, screenPointOf } from '../src/features/tools/geometry/anchorPoint';
@@ -10,6 +11,7 @@ import {
   distanceToLine,
   distanceToSegment,
   formatDuration,
+  paneSidesReach,
   pointInPolygon,
   screenAngleDegrees,
 } from '../src/features/tools/geometry/lineGeometry';
@@ -20,6 +22,7 @@ import {
   type PitchforkVariant,
   type SlotPricePoint,
 } from '../src/features/tools/pitchforks/pitchforkGeometry';
+import { mirroredEdge } from '../src/features/tools/channels/channelPluginFactory';
 import { computeLinearRegression } from '../src/features/tools/channels/regressionMath';
 import { regressionTrendPlugin } from '../src/features/tools/channels/regressionTrendPlugin';
 import { drawAngledLineText } from '../src/features/tools/geometry/canvasDraw';
@@ -76,6 +79,17 @@ test.describe('clipLineToRect', () => {
   test('a segment of no length is that point inside the plot area and nothing outside it', () => {
     expect(clipLineToRect(50, 20, 50, 20, RECT, false, false)).toEqual({ x1: 50, y1: 20, x2: 50, y2: 20 });
     expect(clipLineToRect(150, 20, 150, 20, RECT, false, false)).toBeNull();
+  });
+});
+
+test.describe('paneSidesReach', () => {
+  test('a line drawn left to right reaches the left side under Extend Left', () => {
+    expect(paneSidesReach(20, 60, true, false)).toEqual({ extendLeft: true, extendRight: false });
+  });
+
+  test('a line drawn right to left reaches the right side for Extend Left and the left side for Extend Right', () => {
+    expect(paneSidesReach(60, 20, true, false)).toEqual({ extendLeft: false, extendRight: true });
+    expect(paneSidesReach(60, 20, false, true)).toEqual({ extendLeft: true, extendRight: false });
   });
 });
 
@@ -170,6 +184,15 @@ const TWO_BARS = [
   barOf(20, { open: 2.25, high: 6.5, low: 1.75, close: 3.25 }),
 ];
 
+/** The closes of the 21 hourly bars a regression trend was read against TradingView over. */
+const TRADINGVIEW_CLOSES = [
+  60437.61, 60337.46, 60106.86, 60078.31, 59702.45, 59558.21, 59271.31, 59700, 59384.77, 59613.99, 59170.56, 59101.95,
+  58894.67, 58946.7, 58918.01, 58290.62, 58104.01, 58315.52, 59011.62, 59329.89, 59612.76,
+];
+
+/** Those closes as bars an hour apart, the first opening an hour past the epoch. */
+const TRADINGVIEW_BARS = TRADINGVIEW_CLOSES.map((close, index) => closeBar(3600 * (index + 1), close));
+
 test.describe('computeLinearRegression', () => {
   test('a slice whose closes rise by the same step follows its line exactly', () => {
     const fit = computeLinearRegression(STRAIGHT_BARS, 10_000, 40_000, 'close')!;
@@ -179,7 +202,7 @@ test.describe('computeLinearRegression', () => {
     expect(fit.startPrice).toBe(10);
     expect(fit.endPrice).toBe(16);
     expect(fit.stdDev).toBe(0);
-    expect(fit.pearsonR).toBe(1);
+    expect(fit.pearsonR).toBe(-1);
     expect(fit.barCount).toBe(4);
   });
 
@@ -215,8 +238,19 @@ test.describe('computeLinearRegression', () => {
 
     expect(fit.slope).toBeCloseTo(1.5, 10);
     expect(fit.intercept).toBeCloseTo(5 / 6, 10);
-    expect(fit.stdDev).toBeCloseTo(0.2357022604, 9);
-    expect(fit.pearsonR).toBeCloseTo(0.9819805061, 9);
+    expect(fit.stdDev).toBeCloseTo(0.2886751346, 9);
+    expect(fit.pearsonR).toBeCloseTo(-0.9819805061, 9);
+  });
+
+  test("the fit matches TradingView: a sample deviation for the bands and Pearson's R against bars back", () => {
+    const fit = computeLinearRegression(TRADINGVIEW_BARS, 3_600_000, 75_600_000, 'close')!;
+
+    expect(fit.barCount).toBe(21);
+    expect(fit.startPrice).toBeCloseTo(60100.84896103895, 6);
+    expect(fit.endPrice).toBeCloseTo(58555.082467532484, 6);
+    expect(fit.stdDev).toBeCloseTo(424.1358027538554, 6);
+    expect(fit.startPrice + 2 * fit.stdDev).toBeCloseTo(60949.12056654666, 6);
+    expect(fit.pearsonR).toBeCloseTo(0.7490675841083411, 9);
   });
 
   test('the source chooses the price each bar contributes', () => {
@@ -615,6 +649,23 @@ test.describe('channel tools', () => {
       expect(plugin.toolbarStyle).toMatchObject({ textColorId: 'textColor', textInputId: 'text' });
     }
   });
+
+  test('the disjoint channel ends its mirrored edge on the third price, at the second anchor instant', () => {
+    expect(mirroredEdge({ timeMs: 0, price: 100 }, { timeMs: 10, price: 120 }, 90)).toEqual({
+      start: { timeMs: 0, price: 110 },
+      end: { timeMs: 10, price: 90 },
+    });
+  });
+
+  test('a channel starts its label at the top left of its band, written in the colour of its own edge', () => {
+    for (const plugin of CHANNEL_PLUGINS) {
+      const values = resolveSettingValues(plugin, undefined);
+
+      expect(values.textVAlign).toBe('top');
+      expect(values.textHAlign).toBe('left');
+      expect(values.textColor).toBe(values[settingStyleKey('edge', 'color')]);
+    }
+  });
 });
 
 test.describe('regression trend tool', () => {
@@ -628,6 +679,12 @@ test.describe('regression trend tool', () => {
       lowerDeviation: -2,
       source: 'close',
     });
+  });
+
+  test('the upper band background starts as TradingView draws it, its blue at 30 percent alpha', () => {
+    const values = resolveSettingValues(regressionTrendPlugin, undefined);
+
+    expect(values[settingStyleKey('upperBandFill', 'color')]).toBe('#2962ff4d');
   });
 });
 

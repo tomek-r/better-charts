@@ -10,12 +10,13 @@ const MIDDLE_POINT_INPUT: SettingInputDefinition = {
   kind: 'bool',
   id: MIDDLE_POINT_INPUT_ID,
   title: 'Show Middle Point',
-  defaultValue: true,
+  defaultValue: false,
 };
 
 /**
- * The trend line: a solid blue line at two pixels between two time-and-price anchors, reaching past either
- * end when its own switches say so, with the middle point that moves the whole line and inline angled text.
+ * The trend line: the shared blue two-pixel line between two time-and-price anchors, reaching past either
+ * end when its own switches say so, with the middle point that moves the whole line and inline angled text
+ * placed above the line. TradingView starts the middle point switched off.
  */
 export const trendlinePlugin: ChartToolPlugin<'trendline'> = createTwoPointLinePlugin({
   id: 'trendline',
@@ -33,7 +34,7 @@ export const trendlinePlugin: ChartToolPlugin<'trendline'> = createTwoPointLineP
   },
   withText: true,
   inputs: [...extendInputs(), MIDDLE_POINT_INPUT],
-  styles: lineStyles(2),
+  styles: lineStyles(),
   ends: { left: 'input', right: 'input' },
   middlePointInputId: MIDDLE_POINT_INPUT_ID,
 });

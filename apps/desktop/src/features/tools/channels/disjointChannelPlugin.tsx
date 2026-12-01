@@ -25,6 +25,6 @@ export const disjointChannelPlugin: ChartToolPlugin<'disjointChannel'> = createC
   },
   styles: {
     edge: { visible: true, color: '#089981', width: 2, style: 'solid' },
-    fill: '#0899812e',
+    fill: '#08998133',
   },
 });

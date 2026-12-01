@@ -1,10 +1,11 @@
 import type { ChartToolPlugin } from '../chartToolPlugin';
 import { createOrthogonalLinePlugin } from './linePluginFactory';
-import { LINE_ICON_FRAME } from './lineSettings';
+import { HORIZONTAL_TEXT_FONT_SIZE, LINE_ICON_FRAME } from './lineSettings';
 
 /**
  * The horizontal ray: one time-and-price anchor, a crisp line at its price running right from it to the
- * pane's edge, its price tagged on the price axis while it is shown, and an optional label along the line.
+ * pane's edge, its price tagged on the price axis while it is shown, and an optional label along the line in
+ * TradingView's smaller ray text, which sits below the line.
  */
 export const horizontalRayPlugin: ChartToolPlugin<'horizontalRay'> = createOrthogonalLinePlugin({
   id: 'horizontalRay',
@@ -19,6 +20,7 @@ export const horizontalRayPlugin: ChartToolPlugin<'horizontalRay'> = createOrtho
     ),
     ...LINE_ICON_FRAME,
   },
+  textDefaults: { fontSize: HORIZONTAL_TEXT_FONT_SIZE, vAlign: 'bottom' },
   shape: 'horizontalRay',
   anchorKind: 'timePrice',
   priceAxisTag: true,
