@@ -7,10 +7,10 @@
 //! it took whole for the chart footprint and for the observer another build may install. The forming
 //! bar stays precise the same way: an accepted quote of the chart symbol re-reads the forming bar's
 //! ticks to the broker's time, at most once per `FORMING_REREAD_INTERVAL`, under a reserved key of its
-//! own, and only from the last millisecond a whole re-read reached, so an hourly or daily bar costs one
-//! page a second instead of its whole tick history. A bar is either read whole or not at all: a bar a
-//! read stopped inside keeps no ticks and reads as no trades. A new session or another chart symbol
-//! drops both reads with the requests that fill them.
+//! own, and only from the last millisecond a whole re-read reached, so an hourly or daily bar costs
+//! two pages a second instead of its whole tick history. A bar is either read whole or not at all: a
+//! bar a read stopped inside keeps no ticks and reads as no trades. A new session or another chart
+//! symbol drops both reads with the requests that fill them.
 //!
 //! Once the handshake negotiated `tick_footprint_counts`, the same two reads ask for MT5's counted
 //! pages instead of the raw ticks: one request per run of bars — or per rest of a bar — whose per-price
@@ -106,16 +106,21 @@ fn start_counts_read(state: &BridgeState, symbol: &str, bars: Vec<BarSpan>) {
     queue_counts_page(state, CHART_FOOTPRINT_KEY, symbol, page);
 }
 
-/// Re-reads the forming bar's ticks after an accepted quote of the chart symbol: to the broker's time,
-/// at most once per interval, from the bar's open or from the last millisecond a whole re-read
-/// reached, and once more, to its own end, for the bar the chart just left. Queues the page it asks
-/// for, if any, and hands the ticks on when a bar stopped being read whole.
-pub(crate) fn follow_footprint_quote(state: &BridgeState, events: &Arc<dyn BridgeEvents>) {
+/// Re-reads the forming bar's ticks after an accepted quote of the chart symbol at `quote_time_ms`: to
+/// the broker's time or past the quote's own millisecond, whichever is later, at most once per
+/// interval, from the bar's open or from the last millisecond a whole re-read reached, and once more,
+/// to its own end, for the bar the chart just left. Queues the page it asks for, if any, and hands the
+/// ticks on when a bar stopped being read whole.
+pub(crate) fn follow_footprint_quote(
+    state: &BridgeState,
+    events: &Arc<dyn BridgeEvents>,
+    quote_time_ms: i64,
+) {
     if !footprint_needed(state) {
         return;
     }
     let counts = reads_footprint_counts(state);
-    let Some((symbol, forming)) = chart_forming_bars(state) else {
+    let Some((symbol, forming)) = chart_forming_bars(state, quote_time_ms) else {
         return;
     };
     // Read out before the feed's lock, so the two are never held together.
@@ -542,9 +547,11 @@ fn queue_counts_page(state: &BridgeState, key: &str, symbol: &str, page: CountsP
 }
 
 /// The chart's forming bar, the bar before it and the symbol they belong to, as the stored window
-/// holds them.
-fn chart_forming_bars(state: &BridgeState) -> Option<(String, FormingBars)> {
-    let read_end_ms = read_end_ms(state);
+/// holds them, read as far as the quote at `quote_time_ms`: its end covers that quote's own millisecond
+/// even while the heartbeat's clock still lags behind it, so a bar that just opened reads the trades
+/// that opened it instead of its opening millisecond alone.
+fn chart_forming_bars(state: &BridgeState, quote_time_ms: i64) -> Option<(String, FormingBars)> {
+    let read_end_ms = read_end_ms(state).max(quote_time_ms.saturating_add(1));
     let market = state.market.lock().expect("market mutex poisoned");
     let symbol = market.symbol.clone()?;
     let forming = forming_bars(&market.candles, read_end_ms)?;

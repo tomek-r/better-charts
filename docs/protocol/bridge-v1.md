@@ -1406,17 +1406,23 @@ when a correlated error ends the read while it is paging through that bar.
 The forming bar also comes from MT5's tick history, never from the sampled
 quotes: each accepted `quote_update` of the chart symbol re-reads the forming
 bar's ticks to the broker's time (the latest heartbeat's
-`market_session.server_time_ms`, or the bar's own opening millisecond while none
-is known) under `chart-footprint-live`, at most once per 1,000 ms, and a whole
-re-read replaces the forming bar's ticks; the read starts at the bar's open, and
-once a whole one has covered the bar up to a millisecond M the next asks only
-from M — M included, because MT5 may still add ticks to it — and its whole
+`market_session.server_time_ms`, or the quote's own `time_ms` when that is
+later, and the bar's own opening millisecond while neither is known) under
+`chart-footprint-live`, at most once per 500 ms, and a whole re-read replaces
+the forming bar's ticks; the read starts at the bar's open, and once a whole one
+has covered the bar up to a millisecond M the next asks only from M — M
+included, because MT5 may still add ticks to it — and its whole
 answer replaces the bar's ticks from M on, while a re-read that does not come
 back whole (more ticks than one page, or a correlated error) drops the bar's
-ticks and the one after starts at the bar's open again. When the chart's forming
-bar changes, the bar that just closed is read once more to its own end — resuming
-from that same millisecond too — and then counts as complete. A new session or a
-change of the chart symbol drops both reads and the ticks they collected.
+ticks and the one after starts at the bar's open again. A counted page the read
+no longer waits for — one for a range the forming bar has moved past — is let go
+instead of asked again: the next quote asks the page the bar's fresh end names.
+The closing read of the bar the chart left is the one read that retries such a
+page (three times) before it gives the bar up, which keeps it out of a loop
+nobody would leave. When the chart's forming bar changes, the bar that just
+closed is read once more to its own end — resuming from that same millisecond
+too — and then counts as complete. A new session or a change of the chart symbol
+drops both reads and the ticks they collected.
 
 Turning it on starts a read of the loaded window and re-reads the forming bar
 after each accepted quote of the chart symbol. A chart that asked for no
