@@ -1,0 +1,144 @@
+import { Fragment, useRef, useState } from 'react';
+import { CHART_TOOL_PLUGINS, type ChartToolId, type RegisteredChartToolPlugin } from '../registry';
+import { DrawingToolIcon } from './DrawingToolIcon';
+import { DrawingToolRailGroup, type RailGroup } from './DrawingToolRailGroup';
+import { useRailFlyout } from './useRailFlyout';
+import { useChartDrawn } from '../../chart/useChartDrawn';
+
+const DIRECT_BUTTON_ICON_SIZE_PX = 26;
+
+/** One rail entry: a flyout group, standing where its first member stands, or a lone button. */
+type RailItem =
+  | { readonly kind: 'group'; readonly group: RailGroup }
+  | { readonly kind: 'direct'; readonly plugin: RegisteredChartToolPlugin };
+
+/** Whether the entry belongs after the separator: every entry that places a drawing does. */
+function placesDrawings(item: RailItem): boolean {
+  const head = item.kind === 'group' ? item.group.members[0] : item.plugin;
+  return head.placesDrawings;
+}
+
+/** Splits the registry into flyout groups and direct buttons, both in registry order. */
+function railLayout(plugins: readonly RegisteredChartToolPlugin[]): RailItem[] {
+  const items: RailItem[] = [];
+  const groups = new Map<string, RailGroup>();
+  for (const plugin of plugins) {
+    const railGroup = plugin.railGroup;
+    if (railGroup === undefined) {
+      items.push({ kind: 'direct', plugin });
+      continue;
+    }
+    const open = groups.get(railGroup.id);
+    if (open !== undefined) {
+      open.members.push(plugin);
+      continue;
+    }
+    const group: RailGroup = { id: railGroup.id, label: railGroup.label, members: [plugin] };
+    groups.set(railGroup.id, group);
+    items.push({ kind: 'group', group });
+  }
+  return items;
+}
+
+const RAIL_LAYOUT = railLayout(CHART_TOOL_PLUGINS);
+
+/** The group each member belongs to, so a pick is remembered on the group whose head it came from. */
+const GROUP_OF_TOOL = new Map<ChartToolId, string>(
+  RAIL_LAYOUT.flatMap((item) => {
+    if (item.kind !== 'group') {
+      return [];
+    }
+    const groupId = item.group.id;
+    return item.group.members.map(({ id }): [ChartToolId, string] => [id, groupId]);
+  }),
+);
+
+/** The separator stands between the pointer entries and the ones that place drawings. */
+const FIRST_DRAWING_INDEX = RAIL_LAYOUT.findIndex(placesDrawings);
+const SEPARATOR_INDEX = FIRST_DRAWING_INDEX < 0 ? RAIL_LAYOUT.length : FIRST_DRAWING_INDEX;
+
+/** A tool with no group: one rail button that activates it. */
+function DirectRailButton({
+  plugin,
+  active,
+  onPick,
+}: {
+  plugin: RegisteredChartToolPlugin;
+  active: boolean;
+  onPick: (tool: ChartToolId) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={`tool-rail-btn${active ? ' active' : ''}`}
+      aria-label={plugin.label}
+      title={plugin.label}
+      aria-pressed={active}
+      onClick={() => onPick(plugin.id)}
+    >
+      <DrawingToolIcon name={plugin.id} size={DIRECT_BUTTON_ICON_SIZE_PX} />
+    </button>
+  );
+}
+
+/**
+ * Compact tool rail built from the tool registry (`CHART_TOOL_PLUGINS`): plugins sharing a
+ * `railGroup` sit behind one button with a flyout; every other plugin gets a direct button.
+ * Both keep the registry order, with a separator between the pointers and the tools that
+ * place drawings.
+ *
+ * A group's button shows the active member; while none of its members is active it shows the
+ * one the group picked last, and before the first pick its first member. The arrow tab beside
+ * it always opens the group's menu. The chevron is drawn pointing at the menu; while the menu
+ * is open CSS rotates it 180 degrees to point back at the rail. Picking a row makes that tool
+ * active. Escape closes the menu — and only the menu — returning focus to the group's icon and
+ * taking the chevron away with it; a click outside closes it too. The tab is revealed by the
+ * pointer, so it reappears on the next hover.
+ */
+export function DrawingToolRail({
+  activeChartToolId,
+  onPick,
+}: {
+  activeChartToolId: ChartToolId;
+  onPick: (tool: ChartToolId) => void;
+}) {
+  /** Hidden while no chart is drawn: the tools would have nothing to act on. */
+  const chartDrawn = useChartDrawn();
+  const railRef = useRef<HTMLElement>(null);
+  const { openGroupId, revealedGroupId, setRevealedGroupId, closeFlyout, toggleFlyout, registerHead } =
+    useRailFlyout(railRef);
+  /** The member each group picked last: the head names it whenever no member of that group is active. */
+  const [lastPickedByGroup, setLastPickedByGroup] = useState<Record<string, ChartToolId>>({});
+  const pick = (tool: ChartToolId) => {
+    const groupId = GROUP_OF_TOOL.get(tool);
+    if (groupId !== undefined) {
+      setLastPickedByGroup((current) => ({ ...current, [groupId]: tool }));
+    }
+    closeFlyout();
+    onPick(tool);
+  };
+  return (
+    <nav className={`tool-rail${chartDrawn ? '' : ' tool-rail-waiting'}`} aria-label="Drawing tools" ref={railRef}>
+      {RAIL_LAYOUT.map((item, index) => (
+        <Fragment key={item.kind === 'group' ? `group-${item.group.id}` : `tool-${item.plugin.id}`}>
+          {index === SEPARATOR_INDEX && <span className="tool-rail-sep" aria-hidden="true" />}
+          {item.kind === 'group' ? (
+            <DrawingToolRailGroup
+              group={item.group}
+              activeChartToolId={activeChartToolId}
+              lastPickedId={lastPickedByGroup[item.group.id]}
+              flyoutOpen={openGroupId === item.group.id}
+              revealed={revealedGroupId === item.group.id}
+              onToggleFlyout={toggleFlyout}
+              onReveal={setRevealedGroupId}
+              onRegisterHead={registerHead}
+              onPick={pick}
+            />
+          ) : (
+            <DirectRailButton plugin={item.plugin} active={activeChartToolId === item.plugin.id} onPick={pick} />
+          )}
+        </Fragment>
+      ))}
+    </nav>
+  );
+}

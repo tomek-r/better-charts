@@ -72,6 +72,15 @@ export interface ChartBitmapSpace {
   withContext(paint: (context: CanvasRenderingContext2D) => void): void;
 }
 
+/** What the app needs to open an inline editor on one drawing's text, in pane CSS px. */
+export interface ChartDrawingTextEditRequest {
+  readonly toolId: string;
+  readonly drawingId: string;
+  readonly x: number;
+  readonly y: number;
+  readonly currentText: string;
+}
+
 /**
  * What a tool's `draw` receives for one layer pass. The tool set wraps every call in
  * `save()`/`restore()`, so styles, dashes, clips and transforms a tool sets never reach
@@ -199,6 +208,11 @@ export interface ChartToolHost {
   drawingPlaced(drawingId: string): void;
   /** A user edit changed a committed drawing; reported for saving. Never called from reset or import. */
   drawingsChanged(): void;
+  /**
+   * Asks the app to edit one drawing's text in place, at the pane point the drawing's `+ Add text`
+   * cue sits on. Omitted on a chart whose app shows no editor, which then drops the request.
+   */
+  requestTextEdit?: (request: ChartDrawingTextEditRequest) => void;
 }
 
 /** What the owner of a tool set supplies; the set adds the drawing callbacks and the timeframe check. */

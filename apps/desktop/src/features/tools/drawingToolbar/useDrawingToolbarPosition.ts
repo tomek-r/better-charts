@@ -1,8 +1,22 @@
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 
 /** Where the toolbar stands in the chart frame: the centred default, or the place the user dragged it to. */
 export type DrawingToolbarPosition =
   { readonly anchor: 'topCentre' } | { readonly anchor: 'dragged'; readonly left: number; readonly top: number };
+
+/** How a panel's place outlives its component: where it starts and where each place it is left at is written. */
+export interface DrawingToolbarPlacement {
+  readonly initial: DrawingToolbarPosition;
+  readonly store: (position: DrawingToolbarPosition) => void;
+}
+
+/** The panel's place as inline styles: the dragged offsets, or centred over the frame's top edge. */
+export function framePanelStyle(position: DrawingToolbarPosition, defaultTopPx: number): CSSProperties {
+  if (position.anchor === 'dragged') {
+    return { left: position.left, top: position.top };
+  }
+  return { left: '50%', top: defaultTopPx, transform: 'translateX(-50%)' };
+}
 
 /** The grip button's drag handlers, spread onto the button. */
 export interface GripHandlers {
@@ -30,15 +44,27 @@ function clamped(offset: number, farthest: number): number {
 
 /**
  * Drags a panel by its grip inside the chart frame. It starts centred at the top edge, follows the
- * pointer from there, and stops at the frame's edges. The place it was left lives in component state,
- * so it is remembered for the session and never stored.
+ * pointer from there, and stops at the frame's edges. Without a `placement` the place it was left lives
+ * in component state alone, so it is remembered for the session and never stored; with one, the panel
+ * starts where the placement says and every dragged place is written back to it.
  */
-export function useDrawingToolbarPosition(panel: HTMLElement | null): {
+export function useDrawingToolbarPosition(
+  panel: HTMLElement | null,
+  placement?: DrawingToolbarPlacement,
+): {
   position: DrawingToolbarPosition;
   gripHandlers: GripHandlers;
 } {
-  const [position, setPosition] = useState<DrawingToolbarPosition>({ anchor: 'topCentre' });
+  const [position, setPosition] = useState<DrawingToolbarPosition>(placement?.initial ?? { anchor: 'topCentre' });
   const drag = useRef<GripDrag | null>(null);
+
+  const store = placement?.store;
+  useEffect(() => {
+    // The centred default is not a place to keep: only where the user dragged it is worth writing.
+    if (store !== undefined && position.anchor === 'dragged') {
+      store(position);
+    }
+  }, [position, store]);
 
   const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
     // The panel is absolutely positioned inside the chart frame, so that frame is its offsetParent.

@@ -1,4 +1,5 @@
-/* Floating toolbar of the selected drawing (DrawingToolbar): a dark panel of 32px icon buttons. */
+/* Floating toolbar of the selected drawing (DrawingToolbar): a dark panel of 32px buttons, and the
+   compact menus and text editor its quick-style buttons open. */
 
 .drawing-toolbar {
   position: absolute;
@@ -60,6 +61,74 @@
   display: block;
   width: 18px;
   height: 18px;
+}
+
+/* A quick-style colour button: the glyph over the bar of the colour it edits. */
+.drawing-toolbar-color-button {
+  gap: 2px;
+}
+
+.drawing-toolbar-color-bar {
+  width: 16px;
+  height: 3px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 1px;
+}
+
+/* A width button shows its value where the icon buttons show a glyph. */
+.drawing-toolbar-line-width {
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* The compact menu a toolbar button opens: one row per value or command. */
+.drawing-toolbar-popup {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 112px;
+  padding: 4px;
+}
+
+.drawing-toolbar-popup-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.drawing-toolbar-popup-row:hover {
+  color: var(--color-text-secondary);
+  background: var(--color-raised);
+}
+
+.drawing-toolbar-popup-row:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+/* The value the drawing already holds stays lit, hovered or not. */
+.drawing-toolbar-popup-row[aria-checked='true'] {
+  color: var(--color-accent);
+  background: var(--color-accent-fill);
+}
+
+/* The inline text editor of one drawing, over the chart frame (InlineDrawingTextEditor). */
+.drawing-text-editor {
+  position: absolute;
+  z-index: 6;
+  box-sizing: border-box;
+  width: 168px;
+  padding: 3px 6px;
+  border: 1px solid var(--color-accent);
+  border-radius: var(--border-radius);
+  color: var(--color-text);
+  background: var(--color-panel);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

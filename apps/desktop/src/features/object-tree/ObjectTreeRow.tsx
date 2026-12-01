@@ -5,7 +5,7 @@ import { ToggleCommandButton } from '../../shared/ui/button/ToggleCommandButton'
 import { LockClosedIcon, LockOpenIcon } from '../../shared/ui/icons/drawingActionIcons';
 import { SettingsIcon } from '../../shared/ui/icons/SettingsIcon';
 import { useOpenDrawingSettings } from '../tools/drawingSettings/DrawingSettingsProvider';
-import { DrawingToolIcon } from '../tools/DrawingToolIcon';
+import { DrawingToolIcon } from '../tools/rail/DrawingToolIcon';
 import {
   DRAWING_LOCK_LABELS,
   DRAWING_SETTINGS_LABEL,

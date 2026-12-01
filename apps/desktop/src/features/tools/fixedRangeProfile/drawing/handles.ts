@@ -19,11 +19,6 @@ export interface HandleEdges {
   toX: number;
 }
 
-/** Whether a pane point lies outside the plot area, where no drawing is hit. */
-export function outsidePane(chartRect: { width: number; height: number }, x: number, y: number): boolean {
-  return x < 0 || x > chartRect.width || y < 0 || y > chartRect.height;
-}
-
 /** The pane x of both handles of one range: what a hit test and the two boundary lines measure against. */
 export function handleXsFor(geometry: ChartToolGeometry, range: PlacedFixedRangeProfile): HandleEdges {
   return { fromX: geometry.timeToX(range.fromMs), toX: geometry.timeToX(range.lastSlotOpenMs) };

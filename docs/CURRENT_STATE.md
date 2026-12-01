@@ -210,6 +210,13 @@ Not implemented: break even or multiple charts.
   icon; messages start with a capital letter. Failed OrderCheck shows one broker
   rejection notice, without a separate last-error-code notice. Negative free margin preserves charts.
 - Arrow/Crosshair share a toolbar group; Escape closes the menu without deselecting the tool.
+  A group's head button opens the menu when the group holds pointers; a group whose tools place
+  drawings picks the tool its head shows and opens the menu from the arrow tab beside it. The menu
+  lists a group's tools in registry order, split into the runs of the `section` each tool declares
+  (a heading and a divider between the runs), and a tool that declares a `shortcut` shows its
+  Alt/Option binding at the row's right edge. Every tool that places drawings carries a star in the
+  menu; the starred ones float in a draggable bar over the chart, whose place is kept across runs
+  (`better-charts.favorite-toolbar-pos`), and a starred tool activates on its declared `alt+key`.
   Volume Profile is separate; boundaries drag, Delete/Backspace clears it,
   timeframe changes preserve selection and symbol changes clear it. The two
   clicks may come in either order (earlier time = start); the end may be dropped
@@ -398,6 +405,17 @@ toolbar is built once against the shared drawing interface (`ChartDrawings`, the
 it reports, and each tool's declarations), so every tool that places drawings gets it
 without its own code; the Arrow and Crosshair pointers place no drawings and therefore
 never show it.
+
+A tool that declares quick styles (`toolbarStyle`) gets more buttons between the grip and
+Settings: the line colour, the fill colour and the text colour on the shared colour picker,
+the line's width in CSS px (1-4) and its dash pattern (solid, dashed, dotted) on small menus,
+each change saved on the drawing at once. Its last button, More, opens the paint order
+(Bring to front, Bring forward, Send backward, Send to back, kept on the drawing's side of
+the price bars) and Clone, which copies the drawing over itself and selects the copy. A tool
+that declares no quick styles keeps the five-button toolbar. A selected drawing whose tool
+declares a text input edits that text in place: a press on its `+ Add text` cue opens a
+floating input over the chart frame, where Enter saves the text and Escape or a press
+elsewhere drops the edit.
 
 Settings are the tool's typed inputs (`int`, `float`, `bool`,
 `string`, `textArea`, `color`, `source`, `timeframe`, `symbol`, `session`, `price`,

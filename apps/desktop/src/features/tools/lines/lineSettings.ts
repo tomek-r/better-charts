@@ -1,0 +1,89 @@
+import { palette } from '../../../shared/theme/palette';
+import type { ChartDrawingPointRule } from '../../chart/engine/drawings/toolDrawings';
+import { isColorText, type SettingValues } from '../../chart/engine/settings/settingInputs';
+import type { SettingStyleLine } from '../../chart/engine/settings/settingStyles';
+import {
+  DEFAULT_TEXT_FONT_SIZE,
+  lineStyleDef,
+  readLineStyle,
+  type LineDrawStyle,
+} from '../geometry/lineSettingsSchemas';
+
+/**
+ * The settings the line drawings share: the ids their toolbar buttons, their inline text editor and their
+ * Extend switches read, the style they all paint their line in, and the readers that turn the flattened
+ * values into what a painter draws with. One id and one fallback per fact, so a rename is one edit.
+ */
+
+/** The style id every line drawing's own line is stored under; the toolbar's colour, width and dash edit it. */
+export const LINE_STYLE_ID = 'line';
+
+/** The input ids of the label a line carries, which the toolbar and the inline text editor read. */
+export const TEXT_INPUT_ID = 'text';
+export const TEXT_COLOR_INPUT_ID = 'textColor';
+export const TEXT_FONT_SIZE_INPUT_ID = 'fontSize';
+
+/** The input ids the Extend Left and Extend Right switches are stored under. */
+export const EXTEND_LEFT_INPUT_ID = 'extendLeft';
+export const EXTEND_RIGHT_INPUT_ID = 'extendRight';
+
+/** The colour every line tool starts with: TradingView's blue, which is the app's selection colour too. */
+const DEFAULT_LINE_COLOR = palette.selection;
+
+/**
+ * The frame every line tool's icon is drawn in: a 26×26 box stroked at 1.5 px with round caps and joins, as
+ * the rail's other drawing tools are. A plugin spreads it and supplies only the glyph of its own tool.
+ */
+export const LINE_ICON_FRAME = {
+  viewBox: '0 0 26 26',
+  strokeWidth: 1.5,
+  linecap: 'round',
+  linejoin: 'round',
+} as const;
+
+/** The width a line tool starts with unless its own tool asks for another one. */
+const DEFAULT_LINE_WIDTH = 1;
+
+/** The `line` style of a line drawing: a solid line at the width its tool starts with. */
+export function lineStyles(width = DEFAULT_LINE_WIDTH): readonly SettingStyleLine[] {
+  return [lineStyleDef(LINE_STYLE_ID, 'Line', { visible: true, color: DEFAULT_LINE_COLOR, width, style: 'solid' })];
+}
+
+/**
+ * The anchors of one line drawing: as many as its gesture clicks, each holding what its anchor kind
+ * carries. A drawing stored without them cannot be painted again, which is what the rule refuses.
+ */
+export function linePoints(count: number, anchor: ChartDrawingPointRule['anchor']): ChartDrawingPointRule {
+  return { min: count, max: count, anchor };
+}
+
+/** The two time-and-price anchors a line drawn between two points holds. */
+export const TWO_POINT_RULE: ChartDrawingPointRule = linePoints(2, 'timePrice');
+
+/** The line one drawing paints with, read from the flattened style values. */
+export function readLine(settings: SettingValues): LineDrawStyle {
+  return readLineStyle(settings, LINE_STYLE_ID);
+}
+
+/** The label a line carries; a value that is not a string reads as no text at all. */
+export function readLineText(settings: SettingValues): string {
+  const text = settings[TEXT_INPUT_ID];
+  return typeof text === 'string' ? text : '';
+}
+
+/** The colour a line's label is written in, falling back to the app's text colour. */
+export function readTextColor(settings: SettingValues): string {
+  const color = settings[TEXT_COLOR_INPUT_ID];
+  return isColorText(color) ? color : palette.text;
+}
+
+/** The size of a line's label in pane CSS px, which the text inputs resolve before a paint. */
+export function readTextFontSize(settings: SettingValues): number {
+  const size = settings[TEXT_FONT_SIZE_INPUT_ID];
+  return typeof size === 'number' && Number.isFinite(size) ? size : DEFAULT_TEXT_FONT_SIZE;
+}
+
+/** Whether one of the drawing's switches is on; a stored value that is not a boolean reads as off. */
+export function readSwitch(settings: SettingValues, inputId: string): boolean {
+  return settings[inputId] === true;
+}

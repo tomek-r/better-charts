@@ -3,6 +3,7 @@ import type { SettingValues } from '../../../chart/engine/settings/settingInputs
 import type { ChartDrawingShape } from '../../../chart/engine/drawings/toolDrawings';
 import type { ChartToolHost } from '../../../chart/engine/tools/toolContract';
 import type { RenderViewport } from '../../../chart/engine/surface/overlayRenderer';
+import { outsidePane } from '../../geometry/paneBounds';
 import { currentQuoteTimeMs } from '../currentQuoteTimeMs';
 import { drawFixedRangeProfile } from '../fixedRangeProfileOverlay';
 import { drawFixedRangeProfileLoadingWash, drawFixedRangeProfileSpinner } from '../loadingIndicator';
@@ -23,7 +24,7 @@ import {
 } from '../fixedRangeProfileSettings';
 import type { TickProfileRequestQueue } from '../requests/tickProfileRequestQueue';
 import { fixedRangeProfilePoints } from './fixedRangeProfilePoints';
-import { boundaryAtX, drawHandles, handleXsFor, outsidePane, type HandleEdges } from './handles';
+import { boundaryAtX, drawHandles, handleXsFor, type HandleEdges } from './handles';
 
 /** Bar times arrive in epoch seconds; the viewport maps epoch milliseconds. */
 const MS_PER_SECOND = 1000;

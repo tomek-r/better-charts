@@ -13,6 +13,7 @@ import { mt5HistoryTransport } from '../../bridge/market/mt5HistoryTransport';
 import { createIndicatorSeriesSource } from '../../bridge/market/indicatorSeriesTransport';
 import { createIndicatorTickSource } from '../../bridge/market/indicatorTicksTransport';
 import { createChartTypeBarsPort } from '../chartTypes/chartTypeBarPort';
+import { useInlineTextEditStore } from '../../tools/drawingToolbar/inlineTextEditStore';
 import type { BridgeSessionState } from '../../bridge/useBridgeSession';
 import type { BridgeSessionLifecycleState } from '../../bridge/BridgeSessionProvider';
 import type { QuoteSnapshot } from '../../../shared/bridge/types';
@@ -24,6 +25,7 @@ export function useChartWorkspaceInitEffects(
   session: Pick<BridgeSessionState, 'setChartError' | 'currentSymbol' | 'stores' | 'marketData'>,
 ): void {
   const notifyError = useNotifyError();
+  const inlineTextEditStore = useInlineTextEditStore();
   const { chartHost, chart, adapterRef, positionOverlayState, stagedOrderState, priceLinesState, selectChartTool } =
     workspace;
   const { setChartError, currentSymbol, stores, marketData } = session;
@@ -49,6 +51,8 @@ export function useChartWorkspaceInitEffects(
           currentMarket: { symbol: () => currentSymbol.current, quote: () => stores.quote.getState().quote },
           marketDataPort: marketData.port,
           notifyError,
+          // A drawing's `+ Add text` cue opens this workspace's editor through its scoped store.
+          requestTextEdit: (request) => inlineTextEditStore.getState().open(request),
           toolDefinitions: CHART_TOOL_PLUGINS,
           indicatorDefinitions: CHART_INDICATOR_PLUGINS,
           indicatorLegendWords: indicatorStatusLineWords,
@@ -78,6 +82,7 @@ export function useChartWorkspaceInitEffects(
     chartHost,
     chartRef,
     currentSymbol,
+    inlineTextEditStore,
     marketData,
     notifyError,
     positionOverlayState,
