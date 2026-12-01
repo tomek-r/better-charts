@@ -28,9 +28,21 @@ export function chartRangeSeconds(chartBars: readonly RenderBar[], chartTimefram
   return timeframeBarTime(chartTimeframe, newest.time, 1) - oldest.time;
 }
 
-/** The candles of `timeframe` that cover `rangeSeconds` of chart bars and the plugin's warm-up. */
-export function seriesCandlesCovering(rangeSeconds: number, timeframe: string): number {
-  return Math.ceil(rangeSeconds / timeframeSeconds(timeframe)) + EDGE_BARS + SERIES_WARMUP_BARS;
+/**
+ * The candles of `timeframe` that cover `rangeSeconds` of chart bars and the plugin's warm-up. A plugin whose own
+ * lookback outgrows the shared warm-up asks for its own instead; a shorter one, none at all or an unmeasurable
+ * one leaves the shared warm-up standing.
+ */
+export function seriesCandlesCovering(
+  rangeSeconds: number,
+  timeframe: string,
+  warmupBars = SERIES_WARMUP_BARS,
+): number {
+  const warmup = Math.max(
+    SERIES_WARMUP_BARS,
+    Number.isFinite(warmupBars) && warmupBars > 0 ? Math.ceil(warmupBars) : 0,
+  );
+  return Math.ceil(rangeSeconds / timeframeSeconds(timeframe)) + EDGE_BARS + warmup;
 }
 
 /** The candles one request asks for: never none, and never more than a page. */
@@ -64,13 +76,14 @@ export type SeriesReadPlan =
       readonly oldestMs: number;
     };
 
-/** What a read of `timeframe` for the chart's loaded bars asks for. */
+/** What a read of `timeframe` for the chart's loaded bars asks for, warmed up by `warmupBars` of its candles. */
 export function seriesReadPlan(
   chartBars: readonly RenderBar[],
   chartTimeframe: string,
   timeframe: string,
+  warmupBars = SERIES_WARMUP_BARS,
 ): SeriesReadPlan {
-  const candles = seriesCandlesCovering(chartRangeSeconds(chartBars, chartTimeframe), timeframe);
+  const candles = seriesCandlesCovering(chartRangeSeconds(chartBars, chartTimeframe), timeframe, warmupBars);
   if (isHigherTimeframe(timeframe, chartTimeframe)) {
     return { kind: 'newest', timeframe, pages: [seriesPageBars(candles)] };
   }

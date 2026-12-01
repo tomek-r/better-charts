@@ -182,6 +182,16 @@ test('switched on, the MA is the second plot and writes no point colours of its 
   expect(frame.bars.map((bar) => bar.colors)).toEqual([['#08998180', null]]);
 });
 
+test('the MA warms up by its length, three times that for an EMA, and by nothing while it is off', () => {
+  const indicator = new VolumeIndicator();
+
+  // The MA is off in the defaults, so the pane asks for no warm-up at all.
+  expect(indicator.warmupBars(DEFAULT_SETTINGS)).toBe(0);
+  expect(indicator.warmupBars(averageSettings(SMA_TYPE, MA_LENGTH))).toBe(MA_LENGTH);
+  expect(indicator.warmupBars(averageSettings(EMA_TYPE, MA_LENGTH))).toBe(MA_LENGTH * 3);
+  expect(indicator.warmupBars(averageSettings(EMA_TYPE, DEFAULT_MA_LENGTH))).toBe(DEFAULT_MA_LENGTH * 3);
+});
+
 test('the MA plots the simple and the exponential average of the volumes', () => {
   const bars = [10, 20, 30, 70, 20].map((volume, index) => volumeBar(index, 1, 2, volume));
 

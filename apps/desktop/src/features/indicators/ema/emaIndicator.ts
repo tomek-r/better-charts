@@ -17,6 +17,11 @@ export class EmaIndicator extends ClosedAverageIndicator {
     return new ExponentialClosedAverage(length);
   }
 
+  /** An EMA keeps a share of its seed forever, so three windows smooth that seed's bias away. */
+  protected warmupFor(length: number): number {
+    return length * 3;
+  }
+
   protected frameStyle(settings: SettingValues): Omit<IndicatorFrame, 'bars'> {
     return {
       plots: [linePlotSetting(settings, PLOT_STYLE, { title: 'EMA', color: DEFAULT_COLOR, width: DEFAULT_WIDTH })],

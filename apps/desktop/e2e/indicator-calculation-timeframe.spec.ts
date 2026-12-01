@@ -347,6 +347,26 @@ test.describe('planning the pages of a series read', () => {
     expect(seriesCandlesCovering(THREE_HOURS_SECONDS, 'M1')).toBe(SERIES_WARMUP_BARS + 181);
   });
 
+  test('a plugin warm-up longer than the shared one asks for more candles, one page still bounded', () => {
+    const pluginWarmup = SERIES_WARMUP_BARS * 3;
+
+    // A warm-up the shared one already covers leaves the read as it was, so only a longer one adds candles.
+    expect(seriesCandlesCovering(THREE_HOURS_SECONDS, 'H1', 1)).toBe(SERIES_WARMUP_BARS + 4);
+    expect(seriesCandlesCovering(THREE_HOURS_SECONDS, 'H1', pluginWarmup)).toBe(pluginWarmup + 4);
+    expect(seriesReadPlan(THREE_HOURS_OF_M5, CHART_TIMEFRAME, 'H1', pluginWarmup)).toEqual({
+      kind: 'newest',
+      timeframe: 'H1',
+      pages: [pluginWarmup + 4],
+    });
+
+    // A warm-up no page can hold is cut at the page bound, the rest of the candles walking back on the next page.
+    const longWarmup = SERIES_WARMUP_BARS * 6;
+    expect(seriesReadPlan(THREE_HOURS_OF_M5, CHART_TIMEFRAME, 'M1', longWarmup).pages).toEqual([
+      SERIES_PAGE_BARS,
+      longWarmup + 181 - SERIES_PAGE_BARS,
+    ]);
+  });
+
   test('the chart range spans its oldest to its newest bar, the one still forming included', () => {
     expect(chartRangeSeconds(THREE_HOURS_OF_M5, CHART_TIMEFRAME)).toBe(THREE_HOURS_SECONDS);
   });
@@ -983,6 +1003,90 @@ test.describe('calculating on aggregated and custom chart intervals', () => {
     indicator.update(flatBar(FIRST_BAR_SECONDS + 35 * SECONDS_PER_MINUTE, 6), settings);
     expect(queries).toHaveLength(2);
     expect(queries[1]).toMatchObject({ timeframe: 'M15', bars: 2, beforeMs: null });
+    indicator.dispose();
+  });
+});
+
+test.describe('keeping a higher-timeframe read across a chart timeframe switch', () => {
+  const HOURS = 3;
+  const SECONDS_PER_M15 = 15 * SECONDS_PER_MINUTE;
+  const BARS_PER_HOUR = SECONDS_PER_HOUR / SECONDS_PER_M5;
+  /** The chart timeframe the switch moves to, a quarter of the hour every case calculates on. */
+  const SWITCHED_TIMEFRAME = 'M15';
+  /** The saved SMA calculated on the recorded hourly series, with the wait switch on by default. */
+  const SETTINGS = calculationSettings({
+    length: SAVED_LENGTH,
+    [CALCULATION_TIMEFRAME_INPUT]: RECORDED_HIGHER_TIMEFRAME,
+  });
+
+  /** An M15 bar `offsetBars` quarter hours after the first one, built where the M5 helper puts its own. */
+  function quarterHourBar(offsetBars: number, close: number): RenderBar {
+    return m5Bar((offsetBars * SECONDS_PER_M15) / SECONDS_PER_M5, close);
+  }
+
+  /** Three hours of M5 chart bars, closes rising by one a bar. */
+  const M5_BARS: readonly RenderBar[] = Array.from({ length: HOURS * BARS_PER_HOUR }, (_, index) =>
+    m5Bar(index, 100 + index),
+  );
+  /** The same three hours as the M15 bars the chart draws after the switch. */
+  const M15_BARS: readonly RenderBar[] = Array.from(
+    { length: (HOURS * SECONDS_PER_HOUR) / SECONDS_PER_M15 },
+    (_, index) => quarterHourBar(index, 100 + index),
+  );
+  /** The hourly candles the host answers with, one more than the chart's hours so the read holds a spare. */
+  const HOURLY_CANDLES: readonly Candle[] = Array.from({ length: HOURS + 1 }, (_, index) =>
+    candleAt((FIRST_BAR_SECONDS + index * SECONDS_PER_HOUR) * MILLISECONDS_PER_SECOND, 500 + index),
+  );
+
+  /**
+   * The value every chart bar draws from `sma`: under the wait switch its bucket's predecessor, so the bars of
+   * the first bucket and of a bucket whose predecessor has no average yet carry none.
+   */
+  function waitedBars(chartBars: readonly RenderBar[], sma: readonly (number | null)[]): (number | null)[] {
+    return bucketBars(chartBars, RECORDED_HIGHER_TIMEFRAME).bucketOf.map((bucketIndex) =>
+      bucketIndex === 0 ? null : sma[bucketIndex - 1],
+    );
+  }
+
+  test('the read is kept, not asked again, on a same-symbol switch and refetched for another symbol', () => {
+    const source = new AnsweringSeriesSource();
+    const pushed: IndicatorFrame[] = [];
+    const indicator = new CalculationIndicator(smaPlugin.indicatorClass);
+    indicator.connect({
+      seriesSource: source,
+      tickSource: undefined,
+      priceSeries: undefined as never,
+      updateFrame: () => undefined,
+      showFrame: (frame) => pushed.push(frame),
+    });
+    const readValues = waitedBars(M5_BARS, seriesSma(HOURLY_CANDLES));
+
+    indicator.load(M5_BARS, SETTINGS, CHART_TIMEFRAME);
+    expect(source.queries).toHaveLength(1);
+    source.answer(pageAnswer(HOURLY_CANDLES, null));
+    expect(pushed.at(-1)?.bars.map((bar) => bar.values[0])).toEqual(readValues);
+
+    // The same symbol on a longer chart timeframe keeps the candles the read holds: nothing is asked for them,
+    // and the values stay the hourly series' own instead of the truncated buckets the M15 bars group into.
+    indicator.historyReplaced({ sameSymbol: true });
+    const switched = indicator.load(M15_BARS, SETTINGS, SWITCHED_TIMEFRAME);
+    expect(source.queries).toHaveLength(1);
+    expect(switched.bars.map((bar) => bar.values[0])).toEqual(waitedBars(M15_BARS, seriesSma(HOURLY_CANDLES)));
+
+    // Another symbol's candles are not the ones the read holds, so it is dropped and asked for afresh.
+    indicator.historyReplaced({ sameSymbol: false });
+    const dropped = indicator.load(M5_BARS, SETTINGS, CHART_TIMEFRAME);
+    expect(source.queries).toHaveLength(2);
+    const grouped = bucketBars(M5_BARS, RECORDED_HIGHER_TIMEFRAME);
+    const groupedSma = averageOf(
+      grouped.bars.map((bar) => bar.close),
+      SAVED_LENGTH,
+    );
+    expect(dropped.bars.map((bar) => bar.values[0])).toEqual(waitedBars(M5_BARS, groupedSma));
+
+    // The answer to that read draws the hourly series' values again, so the drop only outlives one request.
+    source.answer(pageAnswer(HOURLY_CANDLES, null));
+    expect(pushed.at(-1)?.bars.map((bar) => bar.values[0])).toEqual(readValues);
     indicator.dispose();
   });
 });
