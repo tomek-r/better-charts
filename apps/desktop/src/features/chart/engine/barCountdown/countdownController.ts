@@ -13,6 +13,8 @@ export interface CountdownInputs {
   barTimeSeconds(): number | undefined;
   bid(): number | undefined;
   ask(): number | undefined;
+  /** The ticks the newest bar groups, which an N-tick interval counts its tag down from. */
+  newestBarTicks(): number | undefined;
   /** Whether the chart draws a chart type's bars, which close on a price move rather than at a time. */
   chartTypeBars(): boolean;
 }
@@ -77,6 +79,7 @@ export class CountdownController {
     state.barTimeSeconds = this.inputs.barTimeSeconds();
     state.anchorPrice = this.inputs.bid();
     state.askPrice = this.inputs.ask();
+    state.newestBarTicks = this.inputs.newestBarTicks();
     state.chartTypeBars = this.inputs.chartTypeBars();
     this.primitive.update(state);
   }

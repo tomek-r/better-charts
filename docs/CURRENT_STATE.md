@@ -50,8 +50,9 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   Every quote for the chart symbol adds a tick (bid, else last) to the forming bar,
   and the tick after a bar's N-th opens the next one. Quote updates are sampled, not
   lossless: a forming bar holds the ticks that reached the app, not every tick the
-  broker saw. A tick bar has no fixed length, so the bar countdown and the legend's
-  previous-day close are off on tick intervals, and windows, live bars and pages of
+  broker saw. A tick bar has no fixed length, so the bar countdown shows the ticks the
+  newest N-tick bar still needs instead of a time, the legend's previous-day close is
+  off on tick intervals, and windows, live bars and pages of
   MT5 timeframes never replace the tick bars while one is shown. Switching back to
   an MT5 timeframe requests its history as before, and a symbol switch while a tick
   interval is shown reads the new symbol's ticks: the window that moves the bridge to
@@ -340,7 +341,7 @@ chart's bars are the bricks, lines or columns computed in Rust from the broker's
 (the `trading-core` `chart_types` module and Tauri command `compute_chart_type_bars`),
 so the time axis, the legend, the drawings and the indicators run on them, with
 synthetic times at least a second apart, second-precision time labels and no bar
-countdown, as on tick charts, and a live update is asked for again at most every 250 ms.
+countdown, and a live update is asked for again at most every 250 ms.
 Their settings and defaults are Renko's box by ATR 14, fixed or percentage of the last
 price with wicks on, Line break's 3 lines, Kagi's reversal by ATR 14, fixed or percentage
 with the yang and yin colours and widths, and Point & figure's high/low or close source,

@@ -27,6 +27,8 @@ export interface BarCountdownState {
   timeframe: string;
   /** Open time of the newest real bar, in broker seconds. */
   barTimeSeconds?: number;
+  /** The ticks the newest bar groups, which an N-tick interval counts its tag down from. */
+  newestBarTicks?: number;
   /** Price whose axis tag the countdown sits under (the Bid line). */
   anchorPrice?: number;
   /** The other side of the spread, so the countdown can clear the Bid tag. */

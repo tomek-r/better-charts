@@ -356,7 +356,19 @@ test('each quote adds a tick to the forming bar and the eleventh opens a new bar
   expect((await chartBars(page)).at(-1)).toMatchObject({ open: 1.3, high: 1.3, low: 1.3, close: 1.3, volume: 1 });
 });
 
-test('a tick interval draws no bar countdown, and 5 minutes requests its history again', async ({ page }) => {
+/** The tag of a tick interval: a bare integer, where every price carries a decimal point. */
+const TICK_COUNTDOWN_TEXT = /^\d+$/;
+
+/** Every bare integer the price axis painted since the paints were last cleared: the tick tag is one of them. */
+async function tickCountdownTexts(page: Page): Promise<string[]> {
+  return assembleGlyphRows(await priceAxisPaints(page))
+    .map((row) => row.text)
+    .filter((text) => TICK_COUNTDOWN_TEXT.test(text));
+}
+
+test('a tick interval counts the ticks its bar still needs, and 5 minutes requests its history again', async ({
+  page,
+}) => {
   await recordPriceAxisText(page);
   await gotoWithStub(page, { recordedTicks: FEED });
   await openChart(page);
@@ -370,9 +382,14 @@ test('a tick interval draws no bar countdown, and 5 minutes requests its history
   await chooseInterval(page, '10 ticks');
   await expect.poll(async () => (await chartBars(page)).length).toBe(2);
   await clearPriceAxisPaints(page);
-  // A quote repaints the axis; the tag it carried on the M5 window must not come back.
+  // The newest of the two bars is whole, so the first quote opens the next bar and the tag counts it down.
   await pushEvent(page, 'quote-update', quote(STUB_NOW + 16_500, '1.0900'));
-  await expect.poll(async () => (await priceAxisPaints(page)).length).toBeGreaterThan(0);
+  await expect.poll(async () => tickCountdownTexts(page)).toContain('9');
+  // A second tick grows that same bar, so it still needs one fewer.
+  await clearPriceAxisPaints(page);
+  await pushEvent(page, 'quote-update', quote(STUB_NOW + 17_500));
+  await expect.poll(async () => tickCountdownTexts(page)).toContain('8');
+  // Time has no say on a tick interval: the tag counts ticks, and the M5 window's mm:ss stays away.
   expect(await countdownTexts(page)).toEqual([]);
 
   const historyBefore = (await invocationsOf(page, 'request_history')).length;
