@@ -417,7 +417,7 @@ export class ChartController {
       return;
     }
     this.scales.resyncAxis();
-    this.primitive.requestUpdate?.();
+    this.primitive.refresh();
   }
   setBidAskPrices(ask?: number, bid?: number): void {
     this.priceLines.setBidAsk(ask, bid);

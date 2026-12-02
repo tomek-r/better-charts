@@ -42,25 +42,29 @@ export interface ChartToolGeometry {
  * - `priceAxis`: the price-axis canvas. At `belowTradingOverlays` the context is shifted
  *   so pane x coordinates still apply (anything left of the axis is off canvas); at
  *   `aboveTradingOverlays` it is the canvas as is, in its own CSS px.
+ * - `otherPane`: a pane below the price pane, on its own canvas. The viewport's `chartRect` is
+ *   that pane's own box: its `height` is the pane's media height, while the x coordinates are
+ *   the price pane's, which every pane shares, so a vertical line lands on the same x in all.
  *
  * `depth`:
  * - `belowTradingOverlays`: under the position/order/staged zones and labels (and, on
  *   the price axis, under the axis tags).
  * - `aboveTradingOverlays`: above every trading overlay, under the pointer readout labels.
  *
- * The layers that exist are `pane`, `priceAxis` and `timeAxis` at `belowTradingOverlays`, and
- * `pane`, `timeAxis` and `priceAxis` at `aboveTradingOverlays`. The three `aboveTradingOverlays`
- * surfaces are painted only while the pointer is over the pane, so a line can follow the pointer
- * across the axes (separate canvases). The `timeAxis` pass at `belowTradingOverlays` is painted on
- * every repaint instead, pointer over the pane or not, so a vertical line or a crossline keeps its
- * time label on the axis as a price tag stays on the price axis.
+ * The layers that exist are `pane`, `otherPane`, `priceAxis` and `timeAxis` at `belowTradingOverlays`,
+ * and `pane`, `timeAxis` and `priceAxis` at `aboveTradingOverlays`. `otherPane` exists only at
+ * `belowTradingOverlays`, once per pane below the price pane: those panes hold no trading overlay to
+ * sit above. The three `aboveTradingOverlays` surfaces are painted only while the pointer is over the
+ * pane, so a line can follow the pointer across the axes (separate canvases). The `timeAxis` pass at
+ * `belowTradingOverlays` is painted on every repaint instead, pointer over the pane or not, so a
+ * vertical line or a crossline keeps its time label on the axis as a price tag stays on the price axis.
  *
  * A drawing does not choose a layer: the engine calls `drawDrawing` in the chart's
  * stacking order, so the drawings of every tool interleave, some under the series and
  * some over it.
  */
 export interface ChartDrawLayer {
-  readonly surface: 'pane' | 'timeAxis' | 'priceAxis';
+  readonly surface: 'pane' | 'otherPane' | 'timeAxis' | 'priceAxis';
   readonly depth: 'belowTradingOverlays' | 'aboveTradingOverlays';
 }
 

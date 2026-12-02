@@ -1,9 +1,12 @@
 import type {
+  IChartApiBase,
   IPrimitivePaneRenderer,
   IPrimitivePaneView,
   ISeriesPrimitive,
   SeriesAttachedParameter,
+  Time,
 } from 'lightweight-charts';
+import { OtherPaneToolPasses } from './otherPaneToolPrimitive';
 import { buildChartPlugins, type ChartOverlayState } from './buildChartPlugins';
 import {
   createDrawingPaintTarget,
@@ -46,14 +49,20 @@ export interface WorkspaceRenderHost {
  * The time axis has a view of its own that the chart paints on every repaint, whatever the
  * pointer is doing, so a tool can keep a label on the axis: no overlay paints there, as the
  * overlays belong to the pane and its price axis.
+ *
+ * Every pane below the price pane gets a tools' pass of its own on each refresh, so a tool that
+ * spans the chart paints there too; no overlay paints on those panes.
  */
 export class WorkspacePrimitive implements ISeriesPrimitive {
   requestUpdate?: () => void;
   private readonly pane: readonly IPrimitivePaneView[];
   private readonly priceAxis: readonly IPrimitivePaneView[];
   private readonly timeAxis: readonly IPrimitivePaneView[];
+  private readonly otherPanes: OtherPaneToolPasses;
+  private chart: IChartApiBase<Time> | undefined;
   constructor(host: WorkspaceRenderHost, state: ChartOverlayState) {
     const overlays = buildChartPlugins(state);
+    this.otherPanes = new OtherPaneToolPasses(host);
     const belowBars: IPrimitivePaneRenderer = {
       drawBackground(renderTarget) {
         renderTarget.useMediaCoordinateSpace(({ context }) => {
@@ -96,11 +105,20 @@ export class WorkspacePrimitive implements ISeriesPrimitive {
     this.priceAxis = [{ zOrder: () => 'top', renderer: () => withOverlays(true) }];
     this.timeAxis = [{ zOrder: () => 'top', renderer: () => timeAxisPass }];
   }
-  attached({ requestUpdate }: SeriesAttachedParameter): void {
+  attached({ chart, requestUpdate }: SeriesAttachedParameter<Time>): void {
+    this.chart = chart;
     this.requestUpdate = requestUpdate;
   }
   detached(): void {
+    this.chart = undefined;
     this.requestUpdate = undefined;
+  }
+  /** Repaints the price pane's passes and gives every pane below it its tools' pass, new panes included. */
+  refresh(): void {
+    this.requestUpdate?.();
+    if (this.chart !== undefined) {
+      this.otherPanes.sync(this.chart.panes());
+    }
   }
   paneViews(): readonly IPrimitivePaneView[] {
     return this.pane;

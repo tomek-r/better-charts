@@ -7,6 +7,10 @@ export type RenderTarget = Parameters<IPrimitivePaneRenderer['draw']>[0];
 
 /** The layers the engine paints; one shared object per layer, so a pass allocates nothing. */
 export const PANE_BELOW_TRADING_OVERLAYS: ChartDrawLayer = { surface: 'pane', depth: 'belowTradingOverlays' };
+export const OTHER_PANE_BELOW_TRADING_OVERLAYS: ChartDrawLayer = {
+  surface: 'otherPane',
+  depth: 'belowTradingOverlays',
+};
 export const PRICE_AXIS_BELOW_TRADING_OVERLAYS: ChartDrawLayer = {
   surface: 'priceAxis',
   depth: 'belowTradingOverlays',
