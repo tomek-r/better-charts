@@ -2,6 +2,7 @@ import { paneHeightField, timeframeVisibilityField, type SavedIndicator } from '
 import type { DrawingTimeframeVisibility } from '../chart/engine/drawings/timeframeVisibility';
 import type { IndicatorPaneHeight } from '../chart/engine/indicators/indicatorLayer';
 import type { SettingValues } from '../chart/engine/settings/settingInputs';
+import { isStoredZOrder } from '../chart/engine/surface/pricePaneOrder';
 
 /**
  * Marks one saved indicator as hidden (or shown again) without touching the other entries.
@@ -50,27 +51,6 @@ export function withoutIndicator(indicators: readonly SavedIndicator[], instance
 }
 
 /**
- * Moves one saved indicator to the place another one holds, leaving every other entry as it is. The list is
- * the order of the object tree's rows, topmost first, so the moved indicator takes the target's row and the
- * entries between them keep theirs; the chart paints the first of the list over the ones under it.
- */
-export function withIndicatorMoved(
-  indicators: readonly SavedIndicator[],
-  movedInstanceId: string,
-  targetInstanceId: string,
-): SavedIndicator[] {
-  const movedIndex = indicators.findIndex((indicator) => indicator.instanceId === movedInstanceId);
-  const targetIndex = indicators.findIndex((indicator) => indicator.instanceId === targetInstanceId);
-  if (movedIndex === -1 || targetIndex === -1) {
-    return [...indicators];
-  }
-  const moved = [...indicators];
-  const [entry] = moved.splice(movedIndex, 1);
-  moved.splice(targetIndex, 0, entry);
-  return moved;
-}
-
-/**
  * Gives the named saved indicators the heights the user dragged their own panes to, leaving every other entry
  * untouched and the ones no height is named for as they are.
  */
@@ -89,39 +69,22 @@ export function withIndicatorPaneHeights(
 }
 
 /**
- * Puts the price-pane indicators in the given top-to-bottom order and names how many of them stand over the price
- * bars, which is the side the chart paints them on. The indicators of the panes below keep their place among the
- * entries as they are, and so does every field the caller does not name. An id the order does not name, which is
- * what an order computed for another list looks like, leaves every entry where it is.
+ * Gives the named saved indicators the heights they paint at in the price pane's shared order, leaving every other
+ * entry untouched and the list in the order it has. A height's sign names its side of the bars: a negative height
+ * marks the entry as painting under the price bars, and a positive one drops that flag.
  */
-export function withPricePaneOrder(
+export function withIndicatorZOrders(
   indicators: readonly SavedIndicator[],
-  order: readonly string[],
-  aboveBars: number,
+  heights: ReadonlyMap<string, number>,
 ): SavedIndicator[] {
-  const byInstanceId = new Map(indicators.map((indicator) => [indicator.instanceId, indicator]));
-  const ordered = order.flatMap((instanceId) => {
-    const entry = byInstanceId.get(instanceId);
-    return entry === undefined ? [] : [entry];
-  });
-  if (ordered.length !== order.length) {
-    return [...indicators];
-  }
-  const named = new Set(order);
-  let place = 0;
   return indicators.map((indicator) => {
-    if (!named.has(indicator.instanceId)) {
+    const zOrder = heights.get(indicator.instanceId);
+    if (!isStoredZOrder(zOrder)) {
       return indicator;
     }
-    const entry = ordered[place];
-    place += 1;
-    return sideOfBars(entry, place <= aboveBars);
+    const placed: SavedIndicator = { ...withoutBelowBarsFlag(indicator), zOrder };
+    return zOrder < 0 ? { ...placed, belowBars: true } : placed;
   });
-}
-
-/** The entry on the side of the price bars `above` names; one over the candles carries no flag at all. */
-function sideOfBars(indicator: SavedIndicator, above: boolean): SavedIndicator {
-  return above ? withoutBelowBarsFlag(indicator) : { ...indicator, belowBars: true };
 }
 
 /** The entry without its `belowBars` key, so an indicator moved over the candles leaves no trace of the flag. */

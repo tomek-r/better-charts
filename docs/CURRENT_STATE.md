@@ -423,8 +423,8 @@ A tool that declares quick styles (`toolbarStyle`) gets more buttons between the
 Settings: the line colour, the fill colour and the text colour on the shared colour picker,
 the line's width in CSS px (1-4) and its dash pattern (solid, dashed, dotted) on small menus,
 each change saved on the drawing at once. Its last button, More, opens the paint order
-(Bring to front, Bring forward, Send backward, Send to back, kept on the drawing's side of
-the price bars) and Clone, which copies the drawing over itself and selects the copy. A tool
+(Bring to front, Bring forward, Send backward, Send to back, which move the drawing among
+all the price pane's rows, indicators included, kept on the drawing's side of the price bars) and Clone, which copies the drawing over itself and selects the copy. A tool
 that declares no quick styles keeps the five-button toolbar. A selected drawing whose tool
 declares a text input edits that text in place: a press on its `+ Add text` cue opens a
 floating input over the chart frame, where Enter saves the text and Escape or a press
@@ -532,7 +532,10 @@ Attached indicators are saved per chart, account and symbol in the chart's setti
 (id, indicator id, the settings the user changed, and `hidden: true` while hidden), so they
 come back when that chart opens. A price-pane indicator also saves `belowBars: true` while the
 object tree lists it under the price bars, and every document saved without that field keeps it
-over the candles, where the chart has always painted it. An entry that does not read is dropped,
+over the candles, where the chart has always painted it. Once the user moves a price-pane row, or adds
+a price-pane indicator, it also saves `zOrder`, its whole-number height in the price pane's paint
+order shared with the drawings (positive over the bars, negative under them); an entry without one
+takes the height its list position and side give it, so older documents paint as before. An entry that does not read is dropped,
 and one this build does not know stays saved and draws nothing.
 
 The OHLC line writes the four values of the bar under the pointer, or of the last bar while the
@@ -554,7 +557,7 @@ its own shows the same row at the top-left of that pane instead. A hovered row o
 Settings, Remove and More ("…") buttons, and a double click on its title opens the settings. The
 More button, and a right press on the indicator's Object tree row, open one actions menu at that
 point: Visual order, whose submenu brings a price-pane indicator to the front, forwards it, sends it
-backward or to the back of its pane's paint order, the commands that would leave the order as it is
+backward or to the back of the price pane's paint order, past drawings and indicators alike, the commands that would leave the order as it is
 greyed out (all four, with a title saying why, for an indicator with a pane of its own); Visibility
 on intervals, which opens the settings dialog on its Visibility tab; Hide or Show; Remove, which
 names the Del key that removes the selected indicator; then Object tree, which opens the tree's
@@ -583,14 +586,18 @@ or show it and remove it, and a double click or Delete on its name does the same
 row. A right press on a row opens the indicator's actions menu at the pointer, the menu the
 legend row's More button opens less its Object tree row, which would point back at the drawer the
 row is already in, and Escape closes it and gives the focus back to the row's name.
-The price-pane rows keep the saved order, the top one painting over the ones under it: a drag, or
-Alt+ArrowUp / Alt+ArrowDown on a focused row, moves one row among its pane's rows, keeps the focus
-on it, saves the new order and repaints the chart in it, so a reload keeps the order. A row crossed
+The price-pane rows are listed by height, the top one painting over the ones under it, whether it is
+a drawing or an indicator: a drag, or Alt+ArrowUp / Alt+ArrowDown on a focused row, moves one row
+among its pane's rows, keeps the focus on it, renumbers the pane's heights (saved on the drawings
+and the indicators) and repaints the chart in that order, so a drawing moved under an indicator
+paints under it and a reload keeps the order. A newly placed drawing or added price-pane indicator
+starts on top of the pane. A row crossed
 over the bars row paints over the candles and one crossed under it paints under them: a drag of the
 bars row onto an indicator row, or Alt+Arrow on either of them, moves the two past each other, and
 the chart paints the price-pane indicators the rows list over the bars row over the candles and the
-rest under them. The actions menu's four paint-order commands move an indicator to the first, the
-last or the row beside it among those rows and save the same order. Own-pane groups keep their
+rest under them. The actions menu's four paint-order commands, and the drawing toolbar's, move an
+item to the first, the last or the row beside it among those rows on its side of the bars and save
+the same heights. Own-pane groups keep their
 order, and a row of a pane of its own never crosses the price bars or leaves its group.
 A click on a row selects that indicator, and so does a click on its plotted lines, markers or
 columns: within 4 CSS pixels of the ink a plot draws in the pane it draws in. Either way the row is
@@ -598,7 +605,8 @@ highlighted like a selected drawing row, the chart frames its legend row with it
 and every plot of it shows a selection handle on every 10th visible bar and at the last bar: a
 hollow ring 9 CSS pixels across, stroked 1.5 CSS pixels in the selection blue and filled with the
 pane background, so the line it marks does not show through it. The pointer over a plotted line shows the pointer cursor; a
-click on a drawing picks the drawing even where a plot line crosses it.
+click on a drawing picks the drawing where a plot line under it crosses it, and picks the plot
+where a plot over it does.
 Delete or Backspace removes the selected indicator while the focus is not in a text field, and
 Escape, a click on empty chart space or a drawing's own selection clears it; selecting one clears the
 other, so the chart holds one selection at a time.

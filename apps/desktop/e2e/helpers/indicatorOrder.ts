@@ -1,5 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import { readSavedIndicators, type SavedIndicator } from '../../src/features/chart/chartSettings/savedIndicators';
+import { pricePaneIndicatorZOrders } from '../../src/features/indicators/indicatorPaintOrder';
+import { findChartIndicatorPlugin } from '../../src/features/indicators/registry';
 import { drawnIndicators } from './indicatorFrames';
 import { indicatorRows } from './indicatorObjectTree';
 import { storedIndicators } from './savedIndicators';
@@ -12,13 +14,32 @@ export function indicatorRowNames(page: Page): Promise<Array<string | null>> {
 }
 
 /**
- * The saved indicators' instance ids, in the order the chart's settings document stores them, top first. The
- * order is read from the document the backend holds, so it reads the same before and after a reload, whatever
- * this page load has saved so far.
+ * The saved indicators' instance ids, in the order the chart's settings document stores them. The list order is no
+ * longer the paint order, which the heights store: `savedPaintOrder` reads that one. The order is read from the
+ * document the backend holds, so it reads the same before and after a reload, whatever this page load has saved so
+ * far.
  */
 export async function savedIndicatorOrder(page: Page): Promise<string[]> {
   const saved = readSavedIndicators(await storedIndicators(page)) ?? [];
   return saved.map((indicator: SavedIndicator) => indicator.instanceId);
+}
+
+/**
+ * The instance ids of the stored price-pane indicators, highest saved height first: the order of the object tree's
+ * rows once a move has saved their heights, which the chart paints top first.
+ */
+export async function savedPaintOrder(page: Page): Promise<string[]> {
+  const saved = readSavedIndicators(await storedIndicators(page)) ?? [];
+  const pricePane = saved.filter((indicator) => findChartIndicatorPlugin(indicator.definitionId)?.pane === 'overlay');
+  const heights = pricePaneIndicatorZOrders(pricePane);
+  return pricePane
+    .map((indicator) => indicator.instanceId)
+    .sort((left, right) => heightOf(heights, right) - heightOf(heights, left));
+}
+
+/** The height one price-pane indicator paints at, which the order holds for every entry it was given. */
+function heightOf(heights: ReadonlyMap<string, number>, instanceId: string): number {
+  return heights.get(instanceId) ?? 0;
 }
 
 /** The index one indicator's plots hold among its pane's series: the greater it is, the higher it paints. */
@@ -51,8 +72,11 @@ export async function paintsOver(page: Page, top: string, under: string): Promis
   return topOrder !== null && underOrder !== null && topOrder > underOrder;
 }
 
-/** Waits for the chart to save `top` ahead of `under` (the only two indicators) and to paint it over it. */
+/**
+ * Waits for the chart to save the heights that put `top` over `under` (the only two indicators) and to paint it over
+ * it, which a greater height does.
+ */
 export async function expectPaintedOnTop(page: Page, top: string, under: string): Promise<void> {
-  await expect.poll(() => savedIndicatorOrder(page)).toEqual([top, under]);
+  await expect.poll(() => savedPaintOrder(page)).toEqual([top, under]);
   await expect.poll(() => paintsOver(page, top, under)).toBe(true);
 }

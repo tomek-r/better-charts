@@ -1,5 +1,6 @@
 import { readTimeframeVisibility, type DrawingTimeframeVisibility } from './timeframeVisibility';
 import { isPlainRecord, isSettingValues, type SettingValues } from '../settings/settingInputs';
+import { isStoredZOrder } from '../surface/pricePaneOrder';
 
 /**
  * One anchor of a drawing: the epoch milliseconds of the slot it holds, the price it holds as
@@ -35,6 +36,12 @@ export interface ChartDrawingRecord extends ChartToolDrawingRecord {
    * sides of the bars.
    */
   readonly belowBars: boolean;
+  /**
+   * The drawing's height in the price pane's paint order, which it shares with the indicators and the bars: a
+   * positive height paints over the bars, a negative one under them. A record stored before heights existed has
+   * none, and then keeps the place its list position and `belowBars` give it.
+   */
+  readonly zOrder?: number;
   /**
    * On which timeframes the drawing paints. Like `belowBars` it belongs to the tool set, not to the
    * tool's own record, and a payload stored before it existed reads as shown everywhere.
@@ -98,10 +105,19 @@ export function readChartDrawingRecord(value: unknown): ChartDrawingRecord | und
     locked,
     visible,
     belowBars: below,
+    ...zOrderField(value.zOrder, below),
     timeframeVisibility: readTimeframeVisibility(timeframeVisibility),
     settings,
     points: anchors,
   };
+}
+
+/**
+ * The height to stamp on a record: only one the store would keep, on the side of the bars the record names.
+ * A drawing stored before heights existed, or with a height of the wrong side, simply has none.
+ */
+function zOrderField(value: unknown, belowBars: boolean): { readonly zOrder?: number } {
+  return isStoredZOrder(value) && value < 0 === belowBars ? { zOrder: value } : {};
 }
 
 /** Whether the drawing sits below the bars; a payload stored before the flag existed means false. */
