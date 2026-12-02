@@ -1,12 +1,21 @@
-import { quoteDigits, withMinusSign } from '../../../shared/format';
+import { quoteDigits } from '../../../shared/format';
 import { palette } from '../../../shared/theme/palette';
 import type { SettingInputDefinition, SettingValues } from '../../chart/engine/settings/settingInputs';
 import type { ChartDrawingPaintTarget, ChartToolHost } from '../../chart/engine/tools/toolContract';
 import { fractionalSlotOf } from '../geometry/anchorPoint';
-import { formatAngleDegrees, formatDuration } from '../geometry/lineGeometry';
 import type { GeometricDrawingContext } from '../geometry/pointDrawingTool';
 import type { PanePoint, TwoPointLineGeometry } from './linePluginFactory';
 import { readSwitch } from './lineSettings';
+import {
+  angleText,
+  distanceText,
+  durationText,
+  joinText,
+  pairText,
+  percentText,
+  pipsText,
+  priceChangeText,
+} from './lineStats';
 
 /**
  * The card the info line floats beside its segment: three rows of measured facts about the line, each led by
@@ -18,6 +27,7 @@ import { readSwitch } from './lineSettings';
 /** The input ids of the switches that pick the card's rows. */
 const SHOW_PRICE_RANGE_INPUT_ID = 'showPriceRange';
 const SHOW_PERCENT_RANGE_INPUT_ID = 'showPercentRange';
+const SHOW_PIPS_RANGE_INPUT_ID = 'showPipsRange';
 const SHOW_BARS_RANGE_INPUT_ID = 'showBarsRange';
 const SHOW_DATE_RANGE_INPUT_ID = 'showDateRange';
 const SHOW_DISTANCE_INPUT_ID = 'showDistance';
@@ -27,6 +37,7 @@ const SHOW_ANGLE_INPUT_ID = 'showAngle';
 export const INFO_LINE_TOGGLE_INPUTS: readonly SettingInputDefinition[] = [
   { kind: 'bool', id: SHOW_PRICE_RANGE_INPUT_ID, title: 'Show Price Range', defaultValue: true },
   { kind: 'bool', id: SHOW_PERCENT_RANGE_INPUT_ID, title: 'Show Percent Range', defaultValue: true },
+  { kind: 'bool', id: SHOW_PIPS_RANGE_INPUT_ID, title: 'Show Change in Pips', defaultValue: true },
   { kind: 'bool', id: SHOW_BARS_RANGE_INPUT_ID, title: 'Show Bars Range', defaultValue: true },
   { kind: 'bool', id: SHOW_DATE_RANGE_INPUT_ID, title: 'Show Date Range', defaultValue: true },
   { kind: 'bool', id: SHOW_DISTANCE_INPUT_ID, title: 'Show Distance', defaultValue: true },
@@ -80,12 +91,11 @@ interface TimeSpan {
   readonly toMs: number;
 }
 
-/** The price change between the line's anchors, with the decimals and ticks the pane's prices read in. */
+/** The price change between the line's anchors, with the price it started from and the decimals it reads in. */
 interface PriceChange {
   readonly price: number;
-  readonly percent: number;
-  readonly digits: number;
-  readonly ticks: number | undefined;
+  readonly fromPrice: number;
+  readonly quoteDigits: number | undefined;
 }
 
 /** Paints the info line's card beside its segment, and nothing while every row is switched off. */
@@ -131,63 +141,59 @@ function rowsOf(context: GeometricDrawingContext, line: TwoPointLineGeometry): I
     rows.push({ icon: 'barSpan', text: span });
   }
   if (readSwitch(context.settings, SHOW_ANGLE_INPUT_ID)) {
-    rows.push({ icon: 'angle', text: angleTextOf(line) });
+    rows.push({ icon: 'angle', text: angleText(line.p1, line.p2) });
   }
   return rows;
 }
 
-/** The first row: the price change, its percentage, and how many ticks it is when the price step is known. */
+/** The first row: the price change, its percentage, and how many pips it is when the quote is known. */
 function rangeRowOf(context: GeometricDrawingContext): string {
   const change = priceChangeOf(context);
   if (change === null) {
     return '';
   }
-  const range = pairText(priceTextOf(context, change), percentTextOf(context.settings, change));
-  const ticks = change.ticks;
-  const ticksText = range === '' || ticks === undefined ? '' : `${signedText(ticks, String(Math.abs(ticks)))} ticks`;
-  return joinText([range, ticksText]);
+  const range = pairText(priceTextOf(context, change), percentTextOf(context, change));
+  return joinText([range, pipsTextOf(context, change)]);
 }
 
-/** The price change the line spans, and the price step its ticks are counted in. */
+/** The price change the line spans, and the decimals the pane's quotes read in. */
 function priceChangeOf(context: GeometricDrawingContext): PriceChange | null {
   const [first, second] = context.anchors;
   if (first === undefined || second === undefined || !('price' in first) || !('price' in second)) {
     return null;
   }
-  const change = second.price - first.price;
-  const precision = pricePrecisionOf(context.host);
-  return {
-    price: change,
-    percent: first.price === 0 ? Number.NaN : (change / first.price) * 100,
-    digits: precision?.digits ?? DEFAULT_PRICE_DIGITS,
-    ticks: precision === undefined ? undefined : Math.round(change / precision.step),
-  };
+  return { price: second.price - first.price, fromPrice: first.price, quoteDigits: quoteDigitsOf(context.host) };
 }
 
-/** The decimals and the price step the app's own quote presentation implies, if a quote has arrived. */
-function pricePrecisionOf(host: ChartToolHost): { readonly step: number; readonly digits: number } | undefined {
+/** The decimals the app's own quote presentation implies, if a quote has arrived. */
+function quoteDigitsOf(host: ChartToolHost): number | undefined {
   const quote = host.currentMarket.quote();
-  if (quote === undefined) {
-    return undefined;
-  }
-  const digits = quoteDigits(quote.bid, quote.ask);
-  return { step: 10 ** -digits, digits };
+  return quote === undefined ? undefined : quoteDigits(quote.bid, quote.ask);
 }
 
 /** The price part of the first row, with the sign the user reads, and nothing while its switch is off. */
 function priceTextOf(context: GeometricDrawingContext, change: PriceChange): string {
-  if (!readSwitch(context.settings, SHOW_PRICE_RANGE_INPUT_ID) || !Number.isFinite(change.price)) {
+  if (!readSwitch(context.settings, SHOW_PRICE_RANGE_INPUT_ID)) {
     return '';
   }
-  return signedText(change.price, Math.abs(change.price).toFixed(change.digits));
+  return priceChangeText(change.price, change.quoteDigits ?? DEFAULT_PRICE_DIGITS);
 }
 
 /** The percentage part of the first row, and nothing while its switch is off or the first price is zero. */
-function percentTextOf(settings: SettingValues, change: PriceChange): string {
-  if (!readSwitch(settings, SHOW_PERCENT_RANGE_INPUT_ID) || !Number.isFinite(change.percent)) {
+function percentTextOf(context: GeometricDrawingContext, change: PriceChange): string {
+  if (!readSwitch(context.settings, SHOW_PERCENT_RANGE_INPUT_ID)) {
     return '';
   }
-  return signedText(change.percent, `${Math.abs(change.percent).toFixed(2)}%`);
+  return percentText(change.price, change.fromPrice);
+}
+
+/** The pips part of the first row, and nothing while its switch is off or the quote's decimals are unknown. */
+function pipsTextOf(context: GeometricDrawingContext, change: PriceChange): string {
+  const digits = change.quoteDigits;
+  if (!readSwitch(context.settings, SHOW_PIPS_RANGE_INPUT_ID) || digits === undefined) {
+    return '';
+  }
+  return pipsText(change.price, digits);
 }
 
 /** The second row: how many bars the line spans, over how long, and how far apart its ends are on the pane. */
@@ -221,37 +227,12 @@ function barsTextOf(context: GeometricDrawingContext, span: TimeSpan): string {
 
 /** How long the line spans, in the duration text the chart's own labels use. */
 function durationTextOf(settings: SettingValues, span: TimeSpan): string {
-  return readSwitch(settings, SHOW_DATE_RANGE_INPUT_ID) ? formatDuration(Math.abs(span.toMs - span.fromMs)) : '';
+  return readSwitch(settings, SHOW_DATE_RANGE_INPUT_ID) ? durationText(span.toMs - span.fromMs) : '';
 }
 
 /** How far apart the line's ends are on the pane, in whole CSS px. */
 function distanceTextOf(settings: SettingValues, { p1, p2 }: TwoPointLineGeometry): string {
-  return readSwitch(settings, SHOW_DISTANCE_INPUT_ID)
-    ? `distance: ${Math.round(Math.hypot(p2.x - p1.x, p2.y - p1.y))} px`
-    : '';
-}
-
-/** The third row: the angle the line rises at, in the degrees the pane shows, to two decimals. */
-function angleTextOf({ p1, p2 }: TwoPointLineGeometry): string {
-  return formatAngleDegrees(p1.x, p1.y, p2.x, p2.y);
-}
-
-/** Two texts as one row: the second in parentheses when both are there, and the one that is otherwise. */
-function pairText(first: string, second: string): string {
-  if (first === '') {
-    return second;
-  }
-  return second === '' ? first : `${first} (${second})`;
-}
-
-/** The parts that carry text as one row, separated by commas. */
-function joinText(parts: readonly string[]): string {
-  return parts.filter((part) => part !== '').join(', ');
-}
-
-/** A number as the user reads it: the magnitude in its own text and the typographic minus when negative. */
-function signedText(value: number, text: string): string {
-  return value < 0 ? withMinusSign(`-${text}`) : text;
+  return readSwitch(settings, SHOW_DISTANCE_INPUT_ID) ? distanceText(p1, p2) : '';
 }
 
 /** How wide the widest row's text is, in the card's own font. */
