@@ -22,7 +22,15 @@ export interface DrawingSource {
 export interface DrawingRegistryListeners {
   selectionChanged(selection: ChartDrawingSelection | null): void;
   drawingsChanged(): void;
+  /** Asked, not told: whether something paints over a drawing's height at a point. Nothing does without it. */
+  readonly coveredAt?: DrawingCoverage;
 }
+
+/**
+ * Whether something that is not a drawing paints over the given height at a price pane point: an indicator plot
+ * higher in the pane's order hides the drawing under it there, so a press on that point belongs to the plot.
+ */
+export type DrawingCoverage = (x: number, y: number, zOrder: number) => boolean;
 
 /** The drawing a tool paints as selected, kept so the next selection can clear it first. */
 interface DrawingHighlight {
@@ -71,7 +79,10 @@ export class DrawingRegistry implements ChartDrawingCommands {
     this.selectionState.set(null);
   }
 
-  /** Picks the topmost drawing under a pane point, or clears the selection on a miss. */
+  /**
+   * Picks the topmost drawing under a pane point, or clears the selection on a miss. A drawing an indicator plot
+   * paints over at that point is a miss too, so the press goes on to pick the plot the user sees on top.
+   */
   selectDrawingAt(x: number, y: number): void {
     this.selectionState.set(this.hitTestDrawings(x, y));
   }
@@ -290,15 +301,24 @@ export class DrawingRegistry implements ChartDrawingCommands {
       .map(({ drawingId }) => drawingId);
   }
 
-  /** The topmost drawing under a pane point in the chart's stacking order, below-bars drawings included. */
+  /**
+   * The topmost drawing under a pane point in the chart's stacking order, below-bars drawings included; null when
+   * none is hit or when an indicator plot over the topmost hit drawing covers the point.
+   */
   private hitTestDrawings(x: number, y: number): ChartDrawingSelection | null {
     for (const ref of drawingRefs(this.drawingStack()).reverse()) {
       const { toolId, drawingId } = ref;
       if (this.isShownHere(ref) && this.drawingsOf(toolId)?.hits(drawingId, x, y) === true) {
-        return this.selectionFor(toolId, drawingId);
+        return this.isCovered(ref, x, y) ? null : this.selectionFor(toolId, drawingId);
       }
     }
     return null;
+  }
+
+  /** Whether something higher in the price pane's order paints over the drawing at the point. */
+  private isCovered(ref: DrawingRef, x: number, y: number): boolean {
+    const zOrder = this.stack.zOrderOf(ref);
+    return zOrder !== undefined && this.listeners.coveredAt?.(x, y, zOrder) === true;
   }
 
   /** One drawing as its tool exports it; undefined when the tool is unknown or has no such drawing. */

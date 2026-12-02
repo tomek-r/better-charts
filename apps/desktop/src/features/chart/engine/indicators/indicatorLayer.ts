@@ -384,6 +384,15 @@ export class IndicatorLayer {
     return pickIndicatorAt(this.chart, this.shown, point);
   }
 
+  /**
+   * Whether a price-pane indicator painting over `zOrder` has a plot under the price pane point: only the indicators
+   * the heights place higher than it count, since a plot at or under that height paints beneath it.
+   */
+  paintsOverAt(x: number, y: number, zOrder: number): boolean {
+    const higher = [...this.shown].filter(([id]) => (this.zOrders.get(id) ?? Number.NEGATIVE_INFINITY) > zOrder);
+    return pickIndicatorAt(this.chart, higher, { paneIndex: PRICE_PANE_INDEX, x, y }) !== null;
+  }
+
   /** Draws `frame` for `id`, in its own pane or on the price pane when `ownPane` is null. */
   private draw(
     id: string,

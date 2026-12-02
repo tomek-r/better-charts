@@ -8,6 +8,7 @@ import {
 } from 'lightweight-charts';
 import type { DrawingRef, DrawingZOrder } from '../drawings/drawingStack';
 import type { IndicatorLayer, PricePaneLayer } from '../indicators/indicatorLayer';
+import { PRICE_PANE_INDEX } from '../indicators/indicatorPanes';
 import type { ChartDrawingPaintTarget } from '../tools/toolContract';
 import type { ChartToolSet } from '../tools/toolSet';
 import { createDrawingPaintTarget } from './drawTarget';
@@ -26,9 +27,6 @@ const DRAWING_HOST_OPTIONS: LineSeriesPartialOptions = {
   crosshairMarkerVisible: false,
   autoscaleInfoProvider: () => null,
 };
-
-/** The price pane, the pane the drawings share with the price bars. */
-const PRICE_PANE_INDEX = 0;
 
 /** The height of the price bars in the merged order, which every stored height is read against. */
 const BARS_Z_ORDER = 0;

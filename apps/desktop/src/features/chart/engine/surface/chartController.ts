@@ -169,6 +169,7 @@ export class ChartController {
         this.indicatorSelection.drawingSelected(selection);
       },
       drawingsChanged: () => this.drawings.drawingsChanged(),
+      coveredAt: (x, y, zOrder) => this.indicatorLayer.paintsOverAt(x, y, zOrder),
     });
     this.toolInput = this.tools;
     this.drawings = new ChartDrawings(this.tools, () => this.refreshOverlays());

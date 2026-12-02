@@ -1,6 +1,6 @@
 import type { ChartDrawingCommands, ShownDrawingSettings } from '../drawings/chartDrawings';
 import type { ChartDrawingPoint, ChartDrawingRecord, ChartDrawingSelection } from '../drawings/drawingRecord';
-import { DrawingRegistry } from '../drawings/drawingRegistry';
+import { DrawingRegistry, type DrawingCoverage } from '../drawings/drawingRegistry';
 import type { DrawingRef, DrawingStackEntry, DrawingZOrder } from '../drawings/drawingStack';
 import type { DrawingTimeframeVisibility } from '../drawings/timeframeVisibility';
 import type { SettingValues } from '../settings/settingInputs';
@@ -33,6 +33,8 @@ export interface ChartToolSetListeners {
   cursorChanged(cursor: ChartToolDefinition['cursor']): void;
   selectionChanged(selection: ChartDrawingSelection | null): void;
   drawingsChanged(): void;
+  /** Whether an indicator plot paints over a drawing's height at a point; without it nothing covers a drawing. */
+  readonly coveredAt?: DrawingCoverage;
 }
 
 function resolveTool(tool: ChartTool): ResolvedChartTool {
