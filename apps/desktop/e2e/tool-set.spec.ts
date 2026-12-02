@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { ChartToolSet } from '../src/features/chart/engine/tools/toolSet';
 import { ChartDrawingCollection } from '../src/features/chart/engine/drawings/chartDrawingCollection';
+import { Z_ORDER_STEP } from '../src/features/chart/engine/surface/pricePaneOrder';
 import type {
   ChartDrawingPoint,
   ChartDrawingRecord,
@@ -680,7 +681,8 @@ test('an imported record keeps its id, flags and settings', () => {
 
   harness.tools.replaceDrawings([record]);
 
-  expect(harness.tools.exportDrawings()).toEqual([record]);
+  // A record stored before heights existed leaves with the legacy height of its place: first over the bars.
+  expect(harness.tools.exportDrawings()).toEqual([{ ...record, zOrder: Z_ORDER_STEP }]);
 });
 
 test('the drawings of every tool paint in one order, bottom to top', () => {
@@ -808,7 +810,7 @@ test('the timeframe visibility survives an import and is forgotten with its draw
   };
 
   harness.tools.replaceDrawings([record]);
-  expect(harness.tools.exportDrawings()).toEqual([record]);
+  expect(harness.tools.exportDrawings()).toEqual([{ ...record, zOrder: Z_ORDER_STEP }]);
 
   harness.tools.deleteDrawing('a', 'a-1');
   harness.tools.replaceDrawings([storedRecord({ id: 'a-1', belowBars: false })]);

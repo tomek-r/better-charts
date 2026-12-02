@@ -1,8 +1,9 @@
 import {
+  isStoredZOrder,
   legacyZOrders,
   mergePricePane,
+  movedZOrders,
   renumberZOrders,
-  zOrderAfterMove,
   type LegacyDrawingRef,
   type LegacyPricePaneOrder,
   type PricePaneItem,
@@ -11,10 +12,10 @@ import {
 import { expect, test } from '@playwright/test';
 
 /**
- * The price pane's one z-order model: the height every row — a drawing, an indicator or the bars — paints at, how the
- * rows merge into one list, where a moved row lands and how the caller renumbers once a gap is too narrow to halve.
- * The heights follow the two orders the app keeps today (the chart's layer list and the indicators' saved order with
- * their side of the bars), so the model can take over from them without a row moving on screen.
+ * The price pane's one z-order model: the whole height every row — a drawing, an indicator or the bars — paints at,
+ * how the rows merge into one list, and where a moved row lands once the move renumbers the whole pane. The heights
+ * follow the two orders the app keeps today (the chart's layer list and the indicators' saved order with their side of
+ * the bars), so the model can take over from them without a row moving on screen.
  */
 
 /** The tool every drawing of these cases is drawn by; a height never looks at the tool, only at the drawing. */
@@ -63,6 +64,13 @@ function heightsOf(rows: readonly PricePaneItem[]): Record<string, number> {
   return Object.fromEntries(rows.map((row): [string, number] => [rowKey(row.ref), row.zOrder]));
 }
 
+/** The rows a move answers; a move that answers nothing fails the case that expected one. */
+function movedRowsOrFail(rows: readonly PricePaneItem[], fromIndex: number, toIndex: number): readonly PricePaneItem[] {
+  const moved = movedZOrders(rows, fromIndex, toIndex);
+  expect(moved).not.toBeUndefined();
+  return moved ?? [];
+}
+
 /** A mixed price pane as the app orders it today: drawings and indicators on both sides of the bars. */
 const MIXED_ORDER: LegacyPricePaneOrder = {
   // The layer list holds the drawings over the bars bottom first, so the last one given is the topmost.
@@ -75,15 +83,15 @@ const MIXED_ORDER: LegacyPricePaneOrder = {
 
 test('legacy heights count away from the bars and split the room beside them', () => {
   expect(heightsOf(legacyZOrders(MIXED_ORDER))).toEqual({
-    'over-low': 1,
-    'over-high': 2,
-    'over-top': 2 / 3,
-    'over-bottom': 1 / 3,
+    'over-low': 1024,
+    'over-high': 2048,
+    'over-top': 683,
+    'over-bottom': 341,
     [BARS_ROW_KEY]: 0,
-    'under-top': -1 / 3,
-    'under-bottom': -2 / 3,
-    'under-low': -2,
-    'under-high': -1,
+    'under-top': -341,
+    'under-bottom': -683,
+    'under-low': -2048,
+    'under-high': -1024,
   });
 });
 
@@ -111,7 +119,7 @@ test('one drawing and one indicator on either side sit halfway between the bars 
     }),
   );
 
-  expect(heights).toEqual({ over: 1, 'over-only': 1 / 2, [BARS_ROW_KEY]: 0, 'under-only': -1 / 2, under: -1 });
+  expect(heights).toEqual({ over: 1024, 'over-only': 512, [BARS_ROW_KEY]: 0, 'under-only': -512, under: -1024 });
 });
 
 test('merging lists the highest row first', () => {
@@ -137,44 +145,36 @@ test('merging leaves the rows it was given alone', () => {
 /** A drawing over the bars, the bars, and a drawing under them: the rows every move case crosses. */
 const THREE_ROWS = mergePricePane([drawingAt('over', 2), BARS_ROW, drawingAt('under', -2)]);
 
-test('a row moved into a gap takes the height halfway between its neighbours', () => {
+test('a moved row keeps the place it landed in once the whole pane is renumbered', () => {
   const rows = mergePricePane([drawingAt('top', 4), drawingAt('second', 2), BARS_ROW, drawingAt('moved', -2)]);
 
-  // 'moved' lands between 'top' at 4 and 'second' at 2.
-  expect(zOrderAfterMove(rows, 3, 1)).toBe(3);
+  // 'moved' lands between 'top' and 'second', which renumbers the three rows over the bars from the top down.
+  const moved = movedRowsOrFail(rows, 3, 1);
+
+  expect(keysOf(moved)).toEqual(['top', 'moved', 'second', BARS_ROW_KEY]);
+  expect(heightsOf(moved)).toEqual({ top: 3, moved: 2, second: 1, [BARS_ROW_KEY]: 0 });
 });
 
-test('a row moved to the top takes one past the row below it', () => {
-  expect(zOrderAfterMove(THREE_ROWS, 2, 0)).toBe(3);
+test('the bars moved to the top are numbered 0, and every drawing under them below that', () => {
+  const moved = movedRowsOrFail(THREE_ROWS, 1, 0);
+
+  expect(keysOf(moved)).toEqual([BARS_ROW_KEY, 'over', 'under']);
+  expect(heightsOf(moved)).toEqual({ [BARS_ROW_KEY]: 0, over: -1, under: -2 });
 });
 
-test('a row moved to the bottom takes one under the row above it', () => {
-  const rows = mergePricePane([BARS_ROW, indicatorAt('under-top', -0.5), indicatorAt('under-bottom', -1)]);
-
-  expect(zOrderAfterMove(rows, 1, 2)).toBe(-2);
+test('a move the rows cannot hold gives no heights', () => {
+  expect(movedZOrders([BARS_ROW], 0, 0)).toBeUndefined();
+  expect(movedZOrders(THREE_ROWS, 0, 3)).toBeUndefined();
+  expect(movedZOrders(THREE_ROWS, -1, 0)).toBeUndefined();
 });
 
-test('a row moved across the price bars lands on the other side of them', () => {
-  // 'under' had -2 and now stands between the bars at 0 and 'over' at 2; 'over' ends under the bars instead of over.
-  expect(zOrderAfterMove(THREE_ROWS, 2, 1)).toBe(1);
-  expect(zOrderAfterMove(THREE_ROWS, 0, 2)).toBe(-3);
-});
-
-test('a gap too narrow for another height asks the caller to renumber', () => {
-  const rows = mergePricePane([
-    indicatorAt('top', 1),
-    indicatorAt('second', 1 - 2 ** -21),
-    BARS_ROW,
-    indicatorAt('moved', -1),
-  ]);
-
-  // The narrowest gap a move may halve is 2^-20, and 'top' and 'second' sit closer together than that.
-  expect(zOrderAfterMove(rows, 3, 1)).toBeUndefined();
-});
-
-test('a move the rows cannot hold gives no height', () => {
-  expect(zOrderAfterMove([BARS_ROW], 0, 0)).toBeUndefined();
-  expect(zOrderAfterMove([BARS_ROW, drawingAt('over', 1)], 2, 0)).toBeUndefined();
+test('a stored height is a whole number away from the bars, no further than the store keeps', () => {
+  for (const height of [5, -5, 1_000_000, -1_000_000]) {
+    expect(isStoredZOrder(height)).toBe(true);
+  }
+  for (const height of [0, 1.5, 1_000_001, Number.NaN, '3']) {
+    expect(isStoredZOrder(height)).toBe(false);
+  }
 });
 
 test('renumbering gives the rows whole heights around the bars and keeps their order', () => {

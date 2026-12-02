@@ -125,6 +125,9 @@ function commandsFor(answers: CommandAnswers, calls: CommandCall[]): ChartDrawin
       calls.push({ name: 'moveStackEntry', args: [fromIndex, toIndex] });
       return answers.moves;
     },
+    setDrawingZOrders: (heights) => {
+      calls.push({ name: 'setDrawingZOrders', args: [heights] });
+    },
   };
 }
 
@@ -438,4 +441,14 @@ test('a moved layer that the stack refuses repaints nothing', () => {
 
   expect(harness.calls).toContainEqual({ name: 'moveStackEntry', args: [1, 1] });
   expect(harness.timeline).toEqual([]);
+});
+
+test('new drawing heights reach the commands with the same arguments and repaint once', () => {
+  const { drawings, calls, timeline } = buildHarness();
+  const heights = [{ ref: { toolId: TOOL_ID, drawingId: 'line-1' }, zOrder: 4 }];
+
+  drawings.setZOrders(heights);
+
+  expect(calls).toEqual([{ name: 'setDrawingZOrders', args: [heights] }]);
+  expect(timeline).toEqual(['repaint']);
 });

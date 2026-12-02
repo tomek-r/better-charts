@@ -6,7 +6,7 @@ import type {
   ChartToolDrawingRecord,
 } from './drawingRecord';
 import { DrawingSelectionState } from './drawingSelection';
-import { DrawingStack, drawingRefs, type DrawingRef, type DrawingStackEntry } from './drawingStack';
+import { DrawingStack, drawingRefs, type DrawingRef, type DrawingStackEntry, type DrawingZOrder } from './drawingStack';
 import type { DrawingTimeframeVisibility } from './timeframeVisibility';
 import { TimeframeVisibilityStore } from './timeframeVisibilityStore';
 import type { SettingValues } from '../settings/settingInputs';
@@ -185,26 +185,31 @@ export class DrawingRegistry implements ChartDrawingCommands {
     if (!this.stack.move(fromIndex, toIndex)) {
       return false;
     }
-    const entries = this.drawingStack();
-    for (const { toolId, drawings } of this.sources) {
-      drawings?.arrange(this.stackedIdsOf(toolId, entries));
-    }
+    this.arrangeTools();
     this.listeners.drawingsChanged();
     return true;
   }
 
-  /** Every drawing in the chart's stacking order, bottom first, stamped with its tool and its side of the bars. */
-  exportDrawings(): ChartDrawingRecord[] {
-    const entries = this.drawingStack();
-    const markerIndex = entries.findIndex((entry) => entry.kind === 'bars');
-    const records: ChartDrawingRecord[] = [];
-    for (const [index, entry] of entries.entries()) {
-      const record = entry.kind === 'drawing' ? this.exportedRecord(entry.ref) : undefined;
-      if (record !== undefined) {
-        records.push({ ...record, belowBars: index < markerIndex });
-      }
+  /**
+   * Sets the height of drawings in the price pane's shared order, which is what a move of the indicators or of
+   * another tool leaves behind: a height that really changed reorders every tool to the new order and is
+   * reported once for saving.
+   */
+  setDrawingZOrders(heights: readonly DrawingZOrder[]): void {
+    if (!this.stack.setZOrders(heights)) {
+      return;
     }
-    return records;
+    this.arrangeTools();
+    this.listeners.drawingsChanged();
+  }
+
+  /** Every drawing in the chart's stacking order, bottom first, stamped with its tool, its height and its side. */
+  exportDrawings(): ChartDrawingRecord[] {
+    return drawingRefs(this.drawingStack()).flatMap<ChartDrawingRecord>((ref) => {
+      const record = this.exportedRecord(ref);
+      const zOrder = this.stack.zOrderOf(ref);
+      return record === undefined || zOrder === undefined ? [] : [{ ...record, zOrder, belowBars: zOrder < 0 }];
+    });
   }
 
   /**
@@ -228,7 +233,11 @@ export class DrawingRegistry implements ChartDrawingCommands {
     this.stack.replace(
       records
         .filter((record) => this.findSource(record.toolId) !== undefined)
-        .map((record) => ({ ref: { toolId: record.toolId, drawingId: record.id }, belowBars: record.belowBars })),
+        .map((record) => ({
+          ref: { toolId: record.toolId, drawingId: record.id },
+          belowBars: record.belowBars,
+          zOrder: record.zOrder,
+        })),
     );
   }
 
@@ -258,6 +267,14 @@ export class DrawingRegistry implements ChartDrawingCommands {
     );
   }
 
+  /** Reorders every tool's own drawings to the chart's stacking order, so each tool paints and hits in it too. */
+  private arrangeTools(): void {
+    const entries = this.drawingStack();
+    for (const { toolId, drawings } of this.sources) {
+      drawings?.arrange(this.stackedIdsOf(toolId, entries));
+    }
+  }
+
   /** The ids of one tool's drawings in the chart's order, which is the order its collection needs too. */
   private stackedIdsOf(toolId: string, entries: readonly DrawingStackEntry[]): string[] {
     return drawingRefs(entries)
@@ -283,8 +300,8 @@ export class DrawingRegistry implements ChartDrawingCommands {
       .find(({ id }) => id === drawingId);
   }
 
-  /** One drawing as the app stores it, minus the side of the bars, which only the stacking order knows. */
-  private exportedRecord(ref: DrawingRef): Omit<ChartDrawingRecord, 'belowBars'> | undefined {
+  /** One drawing as the app stores it, minus the side of the bars and the height, which only the order knows. */
+  private exportedRecord(ref: DrawingRef): Omit<ChartDrawingRecord, 'belowBars' | 'zOrder'> | undefined {
     const { toolId, drawingId } = ref;
     const record = this.recordOf(toolId, drawingId);
     return record === undefined

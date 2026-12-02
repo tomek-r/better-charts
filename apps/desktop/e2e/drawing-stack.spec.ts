@@ -120,3 +120,83 @@ test('clearing keeps the marker alone, at the bottom', () => {
 
   expect(stackedNames(stack, [])).toEqual(['bars']);
 });
+
+test('replacing keeps the heights it was given and orders the drawings of every tool by them', () => {
+  const stack = new DrawingStack();
+  const high = refOf('a', 'x');
+  const middle = refOf('b', 'y');
+  const low = refOf('a', 'z');
+  stack.replace([
+    { ref: high, belowBars: false, zOrder: 5 },
+    { ref: middle, belowBars: false, zOrder: 2 },
+    { ref: low, belowBars: true, zOrder: -3 },
+  ]);
+
+  expect(stackedNames(stack, [high, middle, low])).toEqual(['a:z', 'bars', 'b:y', 'a:x']);
+  expect(stack.zOrderOf(high)).toBe(5);
+});
+
+test('a record stored without a height takes the height the legacy order gives its place', () => {
+  const stack = new DrawingStack();
+  const one = refOf('a', 'one');
+  const two = refOf('a', 'two');
+  const low = refOf('a', 'low');
+  stack.replace([
+    { ref: one, belowBars: false },
+    { ref: two, belowBars: false },
+    { ref: low, belowBars: true },
+  ]);
+
+  expect(stack.zOrderOf(one)).toBe(1024);
+  expect(stack.zOrderOf(two)).toBe(2048);
+  expect(stack.zOrderOf(low)).toBe(-1024);
+});
+
+test('a drawing not stacked yet lands one whole height above the highest one', () => {
+  const stack = new DrawingStack();
+  const high = refOf('a', 'x');
+  const added = refOf('a', 'new');
+  stack.replace([{ ref: high, belowBars: false, zOrder: 7 }]);
+
+  expect(stackedNames(stack, [high, added])).toEqual(['bars', 'a:x', 'a:new']);
+  expect(stack.zOrderOf(added)).toBe(8);
+});
+
+test('a drawing stacked while every other one is under the bars lands just over them', () => {
+  const stack = new DrawingStack();
+  const low = refOf('a', 'low');
+  const added = refOf('a', 'new');
+  stack.replace([{ ref: low, belowBars: true, zOrder: -4 }]);
+
+  stack.entries([low, added]);
+
+  expect(stack.zOrderOf(added)).toBe(1);
+});
+
+test('setting a height moves a drawing across the bars and answers whether one changed', () => {
+  const stack = new DrawingStack();
+  const over = refOf('a', 'over');
+  stack.replace([{ ref: over, belowBars: false, zOrder: 3 }]);
+  expect(stackedNames(stack, [over])).toEqual(['bars', 'a:over']);
+
+  expect(stack.setZOrders([{ ref: over, zOrder: -2 }])).toBe(true);
+
+  expect(stackedNames(stack, [over])).toEqual(['a:over', 'bars']);
+  expect(stack.setZOrders([{ ref: over, zOrder: -2 }])).toBe(false);
+});
+
+test('a move renumbers the drawings on both sides of the bars', () => {
+  const stack = new DrawingStack();
+  const over = refOf('a', 'over');
+  const under = refOf('a', 'under');
+  stack.replace([
+    { ref: over, belowBars: false, zOrder: 9 },
+    { ref: under, belowBars: true, zOrder: -9 },
+  ]);
+
+  expect(stack.move(0, 2)).toBe(true);
+
+  expect(stackedNames(stack, [over, under])).toEqual(['bars', 'a:over', 'a:under']);
+  expect(stack.zOrderOf(over)).toBe(1);
+  expect(stack.zOrderOf(under)).toBe(2);
+});

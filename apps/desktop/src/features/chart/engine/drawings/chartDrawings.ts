@@ -1,6 +1,6 @@
 import type { ChartDrawingPoint, ChartDrawingRecord, ChartDrawingSelection } from './drawingRecord';
 import type { DrawingTimeframeVisibility } from './timeframeVisibility';
-import type { DrawingStackEntry } from './drawingStack';
+import type { DrawingStackEntry, DrawingZOrder } from './drawingStack';
 import type { SettingValues } from '../settings/settingInputs';
 
 /** The drawing commands the class needs; the tool set implements them, so drawings never import the tool set. */
@@ -29,6 +29,8 @@ export interface ChartDrawingCommands {
   replaceDrawings(records: readonly ChartDrawingRecord[]): void;
   drawingStack(): readonly DrawingStackEntry[];
   moveStackEntry(fromIndex: number, toIndex: number): boolean;
+  /** Sets the height of drawings in the price pane's shared order, which they share with the indicators. */
+  setDrawingZOrders(heights: readonly DrawingZOrder[]): void;
 }
 
 /** One drawing's shown settings: a settings dialog's preview while it edits, else the stored ones. */
@@ -254,6 +256,15 @@ export class ChartDrawings {
     if (this.commands.moveStackEntry(layerCount - 1 - fromListIndex, layerCount - 1 - toListIndex)) {
       this.repaint();
     }
+  }
+
+  /**
+   * Sets the height of drawings in the price pane's shared order, which is what a move of the indicators or of
+   * another tool leaves behind. The chart repaints, since the order it paints them in may have changed.
+   */
+  setZOrders(heights: readonly DrawingZOrder[]): void {
+    this.commands.setDrawingZOrders(heights);
+    this.repaint();
   }
 
   exportRecords(): ChartDrawingRecord[] {

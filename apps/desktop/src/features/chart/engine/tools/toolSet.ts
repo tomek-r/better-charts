@@ -1,7 +1,12 @@
 import type { ChartDrawingCommands, ShownDrawingSettings } from '../drawings/chartDrawings';
 import type { ChartDrawingPoint, ChartDrawingRecord, ChartDrawingSelection } from '../drawings/drawingRecord';
 import { DrawingRegistry } from '../drawings/drawingRegistry';
-import { drawingsAroundBars, type DrawingRef, type DrawingStackEntry } from '../drawings/drawingStack';
+import {
+  drawingsAroundBars,
+  type DrawingRef,
+  type DrawingStackEntry,
+  type DrawingZOrder,
+} from '../drawings/drawingStack';
 import type { DrawingTimeframeVisibility } from '../drawings/timeframeVisibility';
 import type { SettingValues } from '../settings/settingInputs';
 import type {
@@ -276,6 +281,10 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
 
   moveStackEntry(fromIndex: number, toIndex: number): boolean {
     return this.registry.moveStackEntry(fromIndex, toIndex);
+  }
+
+  setDrawingZOrders(heights: readonly DrawingZOrder[]): void {
+    this.registry.setDrawingZOrders(heights);
   }
 
   /** The bars changed; a switch to another timeframe also drops a selection the new timeframe hides. */
