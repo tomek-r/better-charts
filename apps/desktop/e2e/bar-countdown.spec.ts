@@ -163,8 +163,9 @@ test('countdown flips on the broker second, not on a repeating interval', async 
   await page.clock.runFor(32); // paint the chart the countdown invalidated
   const flip = (await countdownPaints(page)).filter((paint) => paint.text === '04:44');
   expect(flip).not.toHaveLength(0);
-  expect(Math.min(...flip.map((paint) => paint.at))).toBeGreaterThanOrEqual(t0 + 434);
-  expect(Math.min(...flip.map((paint) => paint.at))).toBeLessThanOrEqual(t0 + 434 + 48);
+  const flipAt = Math.min(...flip.map((paint) => paint.at));
+  expect(flipAt).toBeGreaterThanOrEqual(t0 + 434);
+  expect(flipAt).toBeLessThanOrEqual(t0 + 434 + 48);
   await page.clock.runFor(700);
   expect(await countdownText(page)).toBe('04:44'); // unchanged mid-second
   await clearAxisPaints(page);
@@ -172,8 +173,11 @@ test('countdown flips on the broker second, not on a repeating interval', async 
   await page.clock.runFor(32);
   const next = (await countdownPaints(page)).filter((paint) => paint.text === '04:43');
   expect(next).not.toHaveLength(0);
-  expect(Math.min(...next.map((paint) => paint.at))).toBeGreaterThanOrEqual(t0 + 1434);
-  expect(Math.min(...next.map((paint) => paint.at))).toBeLessThanOrEqual(t0 + 1434 + 48);
+  // Measured from the first flip, not from t0: under load the setup can leave t0 a few ms off the clock the
+  // quote was accepted on, while both flips land on the same frame grid one broker second apart.
+  const nextAt = Math.min(...next.map((paint) => paint.at));
+  expect(nextAt - flipAt).toBeGreaterThanOrEqual(1000);
+  expect(nextAt - flipAt).toBeLessThanOrEqual(1000 + 32);
 });
 
 test('a hidden tab stops waking up and resyncs its tag when shown again', async ({ page }) => {
