@@ -694,12 +694,15 @@ pub(crate) async fn tick_history_error(inbound: &Inbound<'_>, message: Envelope)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bridge::commands::{request_tick_profile_inner, ProfileStart};
     use crate::bridge::{BridgeEvents, BridgeState, ProfileSettings, TickProfileRequest};
     use crate::execution_adapter::ExecutionAdapterState;
     use crate::execution_journal::ExecutionSafetyState;
     use std::sync::{Arc, Mutex};
-    use trading_core::protocol::{MarketTick, TickHistoryRequest};
-    use trading_core::volume_profile::FixedRangeProfileAccumulator;
+    use trading_core::protocol::{MarketTick, MessageType, TickHistoryRequest, PROTOCOL_VERSION};
+    use trading_core::volume_profile::{
+        FixedRangeProfileAccumulator, RowLayout, DEFAULT_VALUE_AREA_PERCENT,
+    };
 
     #[derive(Default)]
     struct CapturingEvents(Mutex<Vec<(String, serde_json::Value)>>);
@@ -827,5 +830,270 @@ mod tests {
         let outcome = complete_prepared_tick_page(&inbound, prepared).await;
         assert!(matches!(outcome, InboundOutcome::Continue));
         assert!(captured.0.lock().unwrap().is_empty());
+    }
+
+    // ---- A refresh that supersedes a build already on the blocking pool ----
+    //
+    // `complete_prepared_tick_page` runs the profile math on `spawn_blocking`
+    // with `session_work` released, so the frontend's next refresh can arrive
+    // while the previous profile is still being built. The superseded build may
+    // be dropped — the frontend already replaced that request — but the newer
+    // request must still end with its own terminal event
+    // (`tick-profile` / `tick-profile-error` / `tick-profile-cancelled`).
+
+    const SUPERSEDED_SYMBOL: &str = "EURUSD";
+    const SUPERSEDED_SESSION: &str = "s1";
+
+    /// A connected bridge with the chart on [`SUPERSEDED_SYMBOL`].
+    fn connected_state() -> BridgeState {
+        let state = BridgeState::default();
+        *state.current_session.lock().unwrap() = Some(SUPERSEDED_SESSION.into());
+        state.market.lock().unwrap().symbol = Some(SUPERSEDED_SYMBOL.into());
+        state
+    }
+
+    /// Every payload published under `name`, in emission order.
+    fn events_named(captured: &CapturingEvents, name: &str) -> Vec<serde_json::Value> {
+        captured
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(event, _)| event == name)
+            .map(|(_, payload)| payload.clone())
+            .collect()
+    }
+
+    /// The terminal events emitted so far, whatever their kind.
+    fn terminal_events(captured: &CapturingEvents) -> Vec<String> {
+        captured
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(event, _)| {
+                matches!(
+                    event.as_str(),
+                    "tick-profile" | "tick-profile-error" | "tick-profile-cancelled"
+                )
+            })
+            .map(|(event, _)| event.clone())
+            .collect()
+    }
+
+    /// One tick of the live feed: a bid change, so one unit of profile weight.
+    fn live_tick(time_ms: i64) -> MarketTick {
+        MarketTick {
+            time_ms,
+            bid: "1.10000".into(),
+            ask: "1.10010".into(),
+            last: "0".into(),
+            volume: 0,
+            volume_real: "0".into(),
+            flags: 2,
+        }
+    }
+
+    /// A complete page of the EA's answer for `request_id`.
+    fn complete_page(
+        request_id: &str,
+        from_ms: i64,
+        to_ms: i64,
+        ticks: Vec<MarketTick>,
+    ) -> TickHistorySnapshot {
+        TickHistorySnapshot {
+            request_id: request_id.into(),
+            symbol: SUPERSEDED_SYMBOL.into(),
+            from_ms,
+            to_ms,
+            tick_size: "0.00001".into(),
+            complete: true,
+            ticks,
+        }
+    }
+
+    /// The `tick_history_snapshot` frame the EA sends back for `snapshot`.
+    fn snapshot_envelope(snapshot: TickHistorySnapshot) -> Envelope {
+        Envelope {
+            v: PROTOCOL_VERSION,
+            message_type: MessageType::TickHistorySnapshot,
+            id: snapshot.request_id.clone(),
+            session_id: Some(SUPERSEDED_SESSION.into()),
+            sent_at_ms: 0,
+            payload: serde_json::to_value(snapshot).unwrap(),
+        }
+    }
+
+    /// What `flush_outbound` does with a queued profile request: take it, ask
+    /// the controller for the page it maps to, and expect that page under a
+    /// fresh id.
+    fn next_tick_page(state: &BridgeState, request_id: &str) -> TickHistoryRequest {
+        assert!(
+            state.pending_tick_profile.lock().unwrap().take().is_some(),
+            "the request must be queued for the wire"
+        );
+        let (generation, page) = state
+            .tick_controller
+            .lock()
+            .unwrap()
+            .next_page()
+            .expect("a queued request maps to the next page");
+        *state.expected_tick_profile.lock().unwrap() =
+            Some((generation, request_id.to_owned(), page.clone()));
+        page.wire
+    }
+
+    #[tokio::test]
+    async fn a_refresh_arriving_during_the_previous_build_answers_the_newer_request() {
+        let state = connected_state();
+        let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
+        let captured = Arc::new(CapturingEvents::default());
+        let events: Arc<dyn BridgeEvents> = captured.clone();
+        let inbound = Inbound {
+            events: &events,
+            state: &state,
+            adapter: &adapter,
+            session_id: SUPERSEDED_SESSION,
+        };
+
+        // Request A: the open range up to the newest quote.
+        let request_a = sample_request(1_000, 2_000);
+        let generation_a = {
+            let mut controller = state.tick_controller.lock().unwrap();
+            controller.begin(request_a.clone());
+            controller.generation
+        };
+        // The EA's answer to A's only page (the whole range) is ingested and its
+        // profile prepared — exactly what `tick_history` does before handing the
+        // math to the blocking pool — but it is not completed yet.
+        let prepared_a = {
+            let mut controller = state.tick_controller.lock().unwrap();
+            let result = controller.ingest(
+                generation_a,
+                complete_page(
+                    "rust-ticks-a",
+                    1_000,
+                    2_000,
+                    vec![live_tick(1_100), live_tick(1_500)],
+                ),
+            );
+            let progress = controller.progress();
+            prepare_tick_page(&inbound, generation_a, result, progress)
+        };
+        assert!(matches!(prepared_a, PreparedTickPage::BuildFinal { .. }));
+
+        // The refresh (later end) arrives while A's profile is still on the pool:
+        // it invalidates A and re-plans the range from the page A cached.
+        let refresh = request_tick_profile_inner(
+            &state,
+            SUPERSEDED_SYMBOL.into(),
+            1_000,
+            3_000,
+            RowLayout::default(),
+            DEFAULT_VALUE_AREA_PERCENT,
+        )
+        .expect("the refresh is a valid request");
+        assert!(matches!(refresh, ProfileStart::Loading(_)));
+
+        // A's build lands now. It must not paint over the newer request, and its
+        // own request gets no terminal event: the frontend already replaced it.
+        let outcome = complete_prepared_tick_page(&inbound, prepared_a).await;
+        assert!(matches!(outcome, InboundOutcome::Continue));
+        assert!(
+            terminal_events(&captured).is_empty(),
+            "a superseded build must not answer anything: {:?}",
+            terminal_events(&captured)
+        );
+
+        // The newer request is still answered: only the ticks the cache does not
+        // hold are asked for, and its profile names its own end.
+        let page = next_tick_page(&state, "rust-ticks-refresh");
+        assert_eq!(
+            (page.from_ms, page.to_ms),
+            (2_000, 3_000),
+            "only the ticks the cache does not hold are asked for"
+        );
+        tick_history(
+            &inbound,
+            snapshot_envelope(complete_page(
+                "rust-ticks-refresh",
+                2_000,
+                3_000,
+                vec![live_tick(2_100), live_tick(2_400)],
+            )),
+        )
+        .await;
+
+        let profiles = events_named(&captured, "tick-profile");
+        assert_eq!(
+            profiles.len(),
+            1,
+            "the newest request must end with its own profile"
+        );
+        assert_eq!(profiles[0]["fromMs"], 1_000);
+        assert_eq!(profiles[0]["endMs"], 3_000);
+        assert_eq!(profiles[0]["totalWeight"], 4);
+        assert!(events_named(&captured, "tick-profile-error").is_empty());
+
+        // A repeat of the answered range comes straight from the cache, so the
+        // following live refresh cannot hang either.
+        match request_tick_profile_inner(
+            &state,
+            SUPERSEDED_SYMBOL.into(),
+            1_000,
+            3_000,
+            RowLayout::default(),
+            DEFAULT_VALUE_AREA_PERCENT,
+        )
+        .expect("the repeat is a valid request")
+        {
+            ProfileStart::Ready(profile) => {
+                assert_eq!(profile.end_ms, 3_000);
+                assert_eq!(profile.total_weight, 4);
+            }
+            ProfileStart::Loading(_) => panic!("the answered range is fully cached"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_build_superseded_by_a_cancel_leaves_the_cancellation_as_the_terminal_event() {
+        let state = connected_state();
+        let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
+        let captured = Arc::new(CapturingEvents::default());
+        let events: Arc<dyn BridgeEvents> = captured.clone();
+        let inbound = Inbound {
+            events: &events,
+            state: &state,
+            adapter: &adapter,
+            session_id: SUPERSEDED_SESSION,
+        };
+
+        let request = sample_request(1_000, 2_000);
+        let generation = {
+            let mut controller = state.tick_controller.lock().unwrap();
+            controller.begin(request);
+            controller.generation
+        };
+        let prepared = {
+            let mut controller = state.tick_controller.lock().unwrap();
+            let result = controller.ingest(
+                generation,
+                complete_page("rust-ticks-1", 1_000, 2_000, vec![live_tick(1_100)]),
+            );
+            let progress = controller.progress();
+            prepare_tick_page(&inbound, generation, result, progress)
+        };
+
+        // The drawing is deleted while the profile is being built: the cancel is
+        // the event the frontend stops waiting for.
+        let cancelled = crate::bridge::commands::cancel_active_tick_profile(&state)
+            .expect("the active profile names itself in the cancellation");
+
+        let outcome = complete_prepared_tick_page(&inbound, prepared).await;
+        assert!(matches!(outcome, InboundOutcome::Continue));
+        assert!(events_named(&captured, "tick-profile").is_empty());
+        assert!(events_named(&captured, "tick-profile-error").is_empty());
+        assert_eq!(cancelled.from_ms, 1_000);
+        assert_eq!(cancelled.end_ms, 2_000);
     }
 }
