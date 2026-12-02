@@ -1,0 +1,102 @@
+/** The fake 2D pane the drawing specs paint on and read back. */
+
+import type { ChartDrawTarget } from '../../src/features/chart/engine/tools/toolContract';
+
+/**
+ * What one draw walked: the points it moved to, the points it lined to, each stroke it finished, the text
+ * of every `fillText` it painted with the fill colour in force as it was written, and the box of every
+ * rounded mask it asked for.
+ */
+export interface PaneCalls {
+  readonly moveTo: Array<readonly [number, number]>;
+  readonly lineTo: Array<readonly [number, number]>;
+  readonly strokes: Array<Readonly<Record<string, unknown>>>;
+  readonly fillText: string[];
+  /** The `fillStyle` the pane carried at each `fillText`, so a mask behind a text cannot pass for its colour. */
+  readonly fillStyleAtFillText: string[];
+  readonly roundRect: Array<readonly [number, number, number, number]>;
+}
+
+/** A blank record for one draw to fill in. */
+export function newPaneCalls(): PaneCalls {
+  return { moveTo: [], lineTo: [], strokes: [], fillText: [], fillStyleAtFillText: [], roundRect: [] };
+}
+
+/** The fake pane stands in for either of the two things drawing code is handed a pane as. */
+export type FakePane = ChartDrawTarget & CanvasRenderingContext2D;
+
+/**
+ * A pane for drawing code to paint on: the path it walks is recorded on `calls`, and every other canvas
+ * method or style it reaches for is answered here — an unknown method hands the pane back, so a chain
+ * such as a gradient's `addColorStop` still runs — which saves these cases from listing the whole 2D API.
+ */
+export function fakePane(calls: PaneCalls): FakePane {
+  /** Answers for a canvas call this file does not read back, handing the pane on so a chain still runs. */
+  let handedOn: () => unknown = () => undefined;
+  /** The fill colours a `save` has put aside, which a `restore` puts back. */
+  const savedFillStyles: string[] = [];
+
+  const pane: Record<string, unknown> = {
+    canvas: { width: 800, height: 600 },
+    strokeStyle: '#000000',
+    fillStyle: '#000000',
+    lineWidth: 1,
+    lineCap: 'butt',
+    lineJoin: 'miter',
+    globalAlpha: 1,
+    font: '12px sans-serif',
+    textAlign: 'start',
+    textBaseline: 'alphabetic',
+    globalCompositeOperation: 'source-over',
+    measureText: (text: string) => ({
+      width: text.length * 7,
+      actualBoundingBoxAscent: 9,
+      actualBoundingBoxDescent: 3,
+      actualBoundingBoxLeft: 0,
+      actualBoundingBoxRight: text.length * 7,
+      fontBoundingBoxAscent: 9,
+      fontBoundingBoxDescent: 3,
+    }),
+    moveTo: (x: number, y: number) => calls.moveTo.push([x, y]),
+    lineTo: (x: number, y: number) => calls.lineTo.push([x, y]),
+    // Only the text is read back: the line a text was painted on is the text's own business, while the fill it
+    // was written in is what the case reads, as that is what a mask behind it must leave alone.
+    fillText: (text: string) => {
+      calls.fillText.push(text);
+      calls.fillStyleAtFillText.push(String(pane.fillStyle));
+    },
+    // The fake carries the fill colour across a save and a restore, the one canvas state a mask paints in and the
+    // text after it must not inherit; every other style stays as set, which is how the cases above read it back.
+    save: () => {
+      savedFillStyles.push(String(pane.fillStyle));
+    },
+    restore: () => {
+      const saved = savedFillStyles.pop();
+      if (saved !== undefined) {
+        pane.fillStyle = saved;
+      }
+    },
+    // Every rounded mask is recorded by its box, so a case can tell which lines were masked at all.
+    roundRect: (x: number, y: number, width: number, height: number) => calls.roundRect.push([x, y, width, height]),
+    // A stroke is recorded as the path it finished, so a case can tell the edges apart.
+    stroke: () => calls.strokes.push({ moveTo: calls.moveTo.length, lineTo: calls.lineTo.length }),
+  };
+
+  const fake = new Proxy(pane, {
+    get: (target, key) => {
+      const value = target[key as string];
+      if (value !== undefined) {
+        return value;
+      }
+      return typeof key === 'string' ? handedOn : undefined;
+    },
+    set: (target, key, value) => {
+      target[key as string] = value;
+      return true;
+    },
+  });
+
+  handedOn = () => fake;
+
+  return fake as unknown as FakePane;
+}
