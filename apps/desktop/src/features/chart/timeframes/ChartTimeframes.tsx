@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { timeframeOptions } from '../../../shared/bridge/timeframes';
 import {
+  RANGE_INTERVALS,
   TICK_INTERVALS,
   intervalLabel,
   intervalOrderKey,
@@ -68,14 +69,16 @@ export function ChartTimeframes() {
 
   const supported = supportedTimeframesKey === '' ? NO_TIMEFRAMES : supportedTimeframesKey.split(',');
   const disabled = !symbol || !connected || symbolLoading;
-  // The tick intervals are this app's own, so they are offered whatever the EA advertises, and first.
+  // The tick and range intervals are this app's own, so they are offered whatever the EA advertises, and first.
   const tickOptions = TICK_INTERVALS.map((interval) => ({ wire: interval.code }));
+  const rangeOptions = RANGE_INTERVALS.map((interval) => ({ wire: interval.code }));
+  const isFavoriteOption = (option: { wire: string }) => favorites.includes(option.wire);
 
   if (supported.length === 0) {
     // supportedTimeframes arrives with the handshake. Reserve the exact rows the
     // buttons will occupy (they wrap with the viewport width) using the same
     // buttons and styles, so no breakpoint-specific height can drift.
-    const reserved = [...tickOptions, ...timeframeOptions].filter((option) => favorites.includes(option.wire));
+    const reserved = [...tickOptions, ...rangeOptions, ...timeframeOptions].filter(isFavoriteOption);
     return (
       <div className="timeframe-tabs placeholder" aria-hidden="true">
         <div className="timeframe-favorites">
@@ -97,10 +100,10 @@ export function ChartTimeframes() {
   // aggregated one only when the bridge advertises the timeframe it is grouped from.
   const canDraw = (wire: string) => isTickBuiltInterval(wire) || supported.includes(seriesTimeframeOf(wire));
   const customOptions = customIntervals.filter((wire) => canDraw(wire)).map((wire) => ({ wire }));
-  const options = [...tickOptions, ...customOptions, ...supportedOptions].sort(
+  const options = [...tickOptions, ...rangeOptions, ...customOptions, ...supportedOptions].sort(
     (first, second) => intervalOrderKey(first.wire) - intervalOrderKey(second.wire),
   );
-  const favoriteOptions = options.filter((option) => favorites.includes(option.wire));
+  const favoriteOptions = options.filter(isFavoriteOption);
   // Favourites keep their order; one interval that is not a favourite sits last, next to the menu:
   // the one just picked, else the one shown.
   const lastWire = [pendingInterval, timeframe].find((wire) => wire !== undefined && !favorites.includes(wire));

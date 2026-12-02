@@ -285,7 +285,7 @@ function typedCountOf(input: string): TypedCount | undefined {
 }
 
 /** What the interval input shows when the text names no interval at all. */
-export const INTERVAL_UNREADABLE_MESSAGE = 'Type an interval like 37T, 5s, 7m or 4M.';
+export const INTERVAL_UNREADABLE_MESSAGE = 'Type an interval like 37T, 5s, 7m, 4M or 10R.';
 
 /** What the interval input shows when the text names a count the chart cannot draw. */
 export const INTERVAL_OUT_OF_RANGE_MESSAGE = 'That interval is outside the supported range.';

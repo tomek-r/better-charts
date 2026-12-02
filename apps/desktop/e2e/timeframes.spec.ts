@@ -102,8 +102,8 @@ test('the selector follows the EA subset and updates its choices on reconnect', 
   const group = page.getByRole('group', { name: 'Chart timeframe' });
   const menu = page.getByRole('dialog', { name: 'Timeframes' });
   const rows = menu.locator('.timeframe-menu-select');
-  // The tick intervals are the app's own, so they come first whatever the EA advertises.
-  const tickRows = ['1 tick', '10 ticks', '100 ticks', '1000 ticks'];
+  // The tick and range intervals are the app's own, so they come first whatever the EA advertises.
+  const tickRows = ['1 tick', '10 ticks', '100 ticks', '1000 ticks', 'Range 10', 'Range 50', 'Range 100', 'Range 500'];
   await expect(group.getByRole('button')).toHaveText(['1m', '1M']);
   await page.getByRole('button', { name: 'More timeframes' }).click();
   await expect(rows).toHaveText([...tickRows, '1 minute', '2 minutes', '1 month']);
@@ -131,8 +131,8 @@ test('all periods fit a narrow chart without horizontal page overflow', async ({
   expect(await noOverflow()).toBe(true);
   await page.getByRole('button', { name: 'More timeframes' }).click();
   const menu = page.getByRole('dialog', { name: 'Timeframes' });
-  // Every MT5 period the stub advertises, plus the app's four tick intervals.
-  await expect(menu.locator('.timeframe-menu-select')).toHaveCount(25);
+  // Every MT5 period the stub advertises, plus the app's four tick and four range intervals.
+  await expect(menu.locator('.timeframe-menu-select')).toHaveCount(29);
   expect(await noOverflow()).toBe(true);
   const box = (await menu.boundingBox())!;
   expect(box.x).toBeGreaterThanOrEqual(0);

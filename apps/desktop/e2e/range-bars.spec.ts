@@ -7,10 +7,12 @@ import { openChart } from './helpers/openChart';
 import {
   MILLISECONDS_PER_SECOND,
   chartBars,
+  chooseInterval,
   chooseTypedInterval,
   countdownTexts,
   intervalButton,
   invocationsOf,
+  openIntervalMenu,
   quote,
   tickAt,
   tickReads,
@@ -211,4 +213,72 @@ test('a rebuilt range draw settles the older ask, so the next scroll asks for th
 
   // The rebuilt draw settled the ask in flight: this scroll reads the page before the one it drew.
   await expect.poll(() => tickReads(page), { timeout: 15_000 }).toBeGreaterThan(readsAfterRebuild);
+});
+
+test.describe('the range intervals in the interval menu', () => {
+  /** The preset the section's second row offers, which a menu choice of it asks the host to fold. */
+  const MENU_RANGE_TICKS = 50;
+  const MENU_RANGE_CODE = 'R50';
+  const MENU_RANGE_ROW = 'Range 50';
+  const MENU_RANGE_LABEL = '50R';
+  /** Text that names no interval, which the input answers with the examples it does take. */
+  const UNREADABLE_INPUT = 'no interval';
+
+  test('the menu lists a Range section after Ticks with its four choices', async ({ page }) => {
+    await gotoWithStub(page);
+    const menu = await openIntervalMenu(page);
+    const headings = menu.locator('.timeframe-menu-heading');
+    const rows = menu.locator('.timeframe-menu-select');
+
+    await expect(headings.nth(0)).toHaveText('Ticks');
+    await expect(headings.nth(1)).toHaveText('Range');
+    await expect(rows.nth(4)).toHaveText('Range 10');
+    await expect(rows.nth(5)).toHaveText(MENU_RANGE_ROW);
+    await expect(rows.nth(6)).toHaveText('Range 100');
+    await expect(rows.nth(7)).toHaveText('Range 500');
+    // The MT5 sections follow the range presets, as they followed the tick ones.
+    await expect(rows.nth(8)).toHaveText('1 minute');
+  });
+
+  test('choosing Range 50 from the menu asks the host for its fifty-tick bars', async ({ page }) => {
+    await gotoWithStub(page, { recordedTicks: SMALL_FEED, symbolInfo: eurusd });
+    await openChart(page);
+
+    await chooseInterval(page, MENU_RANGE_ROW);
+
+    await expect.poll(async () => (await invocationsOf(page, 'show_chart_tick_bars')).length).toBe(1);
+    const shows = await invocationsOf(page, 'show_chart_tick_bars');
+    expect(shows[0].args).toMatchObject({
+      symbol: 'EURUSD',
+      interval: MENU_RANGE_CODE,
+      grouping: { kind: 'range', count: MENU_RANGE_TICKS },
+    });
+    await expect(intervalButton(page, MENU_RANGE_LABEL)).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('typing 50R selects the preset the menu lists and adds no interval of its own', async ({ page }) => {
+    await gotoWithStub(page, { recordedTicks: SMALL_FEED, symbolInfo: eurusd });
+    await openChart(page);
+
+    await chooseTypedInterval(page, MENU_RANGE_LABEL);
+
+    await expect(intervalButton(page, MENU_RANGE_LABEL)).toHaveAttribute('aria-pressed', 'true');
+    const menu = await openIntervalMenu(page);
+    await expect(menu.getByRole('button', { name: MENU_RANGE_ROW, exact: true })).toBeVisible();
+    // Only an interval the user's own input brings carries the menu's remove button.
+    await expect(menu.locator('.timeframe-menu-remove')).toHaveCount(0);
+  });
+
+  test('the interval input names the range form beside its other examples', async ({ page }) => {
+    await gotoWithStub(page);
+    const menu = await openIntervalMenu(page);
+    const input = menu.getByLabel('Custom interval', { exact: true });
+
+    await expect(input).toHaveAttribute('placeholder', /10R/);
+
+    await input.fill(UNREADABLE_INPUT);
+    await input.press('Enter');
+
+    await expect(menu.getByRole('alert')).toContainText('10R');
+  });
 });

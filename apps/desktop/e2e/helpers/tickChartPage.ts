@@ -46,7 +46,7 @@ export const intervalButton = (page: Page, label: string) =>
   page.getByRole('group', { name: 'Chart timeframe' }).getByRole('button', { name: label, exact: true });
 
 /** Opens the interval menu hanging from the header's chevron. */
-async function openIntervalMenu(page: Page): Promise<Locator> {
+export async function openIntervalMenu(page: Page): Promise<Locator> {
   await page.getByRole('button', { name: 'More timeframes' }).click();
   return page.getByRole('dialog', { name: 'Timeframes' });
 }

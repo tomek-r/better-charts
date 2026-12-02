@@ -274,8 +274,8 @@ test('the interval menu lists a Ticks section first with its four choices', asyn
   await expect(rows.nth(1)).toHaveText('10 ticks');
   await expect(rows.nth(2)).toHaveText('100 ticks');
   await expect(rows.nth(3)).toHaveText('1000 ticks');
-  // The MT5 sections follow, as they did before ticks were offered.
-  await expect(rows.nth(4)).toHaveText('1 minute');
+  // The Range section and the MT5 ones follow, as the MT5 ones followed the ticks before ranges were offered.
+  await expect(rows.nth(8)).toHaveText('1 minute');
 });
 
 test('choosing 10 ticks asks the host for the bars of the chart symbol’s ticks', async ({ page }) => {
