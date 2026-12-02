@@ -16,6 +16,8 @@ import {
   drawCrispOrthogonalLine,
   drawPriceAxisAnchorTags,
   drawStyledSegment,
+  drawTimeAxisAnchorTags,
+  type TimeAxisTag,
 } from '../geometry/canvasDraw';
 import {
   clipLineToRect,
@@ -40,6 +42,7 @@ import {
   LINE_STYLE_ID,
   PRICE_LABEL_INPUT,
   SHOW_PRICE_INPUT_ID,
+  SHOW_TIME_INPUT_ID,
   TIME_LABEL_INPUT,
   TWO_POINT_RULE,
   linePoints,
@@ -144,10 +147,24 @@ export interface OrthogonalLinePluginOptions<Id extends string> extends LinePlug
   /** Whether each shown price is tagged on the price axis while the drawing is painted, not only selected. */
   readonly priceAxisTag?: boolean;
   /**
-   * Whether each shown time is tagged on the time axis while the drawing is painted. Only the switch the
-   * drawing offers is declared here: a later slice paints the tag.
+   * Whether each shown time is tagged on the time axis while the drawing is painted, in the line's colour and
+   * written the way the time axis writes it. Omitted leaves the drawing without a Time label switch.
    */
   readonly timeAxisTag?: boolean;
+}
+
+/** Which of its drawings' anchors a line tool tags on an axis: the price, the time, both, or neither. */
+interface LineAxisTags {
+  readonly price: boolean;
+  readonly time: boolean;
+}
+
+/** The tags of a line tool that names none: it paints its drawings and nothing on the axes. */
+const NO_AXIS_TAGS: LineAxisTags = { price: false, time: false };
+
+/** The axis tags an orthogonal line declares: each switch it names, the other one off. */
+function axisTagsOf(options: OrthogonalLinePluginOptions<string>): LineAxisTags {
+  return { price: options.priceAxisTag === true, time: options.timeAxisTag === true };
 }
 
 /** How TradingView places the label of a line drawn between two points: above the line, centred along it. */
@@ -168,14 +185,14 @@ export function createTwoPointLinePlugin<Id extends string>(
 export function createOrthogonalLinePlugin<Id extends string>(
   options: OrthogonalLinePluginOptions<Id>,
 ): ChartToolPlugin<Id> {
-  return linePluginOf(options, orthogonalLineSpec(options), options.priceAxisTag === true);
+  return linePluginOf(options, orthogonalLineSpec(options), axisTagsOf(options));
 }
 
 /** Everything a line plugin declares: the engine's behaviour and the rail's, both from one spec. */
 function linePluginOf<Id extends string>(
   definition: LinePluginDefinition<Id>,
   spec: GeometricToolSpec,
-  priceAxisTag = false,
+  axisTags: LineAxisTags = NO_AXIS_TAGS,
 ): ChartToolPlugin<Id> {
   return {
     id: definition.id,
@@ -189,7 +206,7 @@ function linePluginOf<Id extends string>(
     styles: spec.rules.styles,
     points: spec.rules.points,
     toolbarStyle: toolbarStyleOf(labelled(definition)),
-    toolClass: toolClassOf(spec, priceAxisTag),
+    toolClass: toolClassOf(spec, axisTags),
   };
 }
 
@@ -229,32 +246,36 @@ function stylesOf(definition: LinePluginDefinition<string>): readonly SettingSty
 }
 
 /**
- * A tool class bound to one spec: the engine builds it once per chart with the host and nothing else. A
- * tool that tags its prices paints them on the price axis for as long as the line is shown and its Price
- * label switch is on, so the tag a horizontal line carries is not lost while nothing is selected.
+ * A tool class bound to one spec: the engine builds it once per chart with the host and nothing else. A tool
+ * that tags its prices or its times paints them on the axis for as long as the line is shown and its Price
+ * label or Time label switch is on, so the tag a line carries is not lost while nothing is selected.
  */
-function toolClassOf(spec: GeometricToolSpec, tagsPriceAxis: boolean): ChartToolPlugin['toolClass'] {
+function toolClassOf(spec: GeometricToolSpec, axisTags: LineAxisTags): ChartToolPlugin['toolClass'] {
   return class extends LineTool {
     constructor(host: ChartToolHost) {
-      super(host, spec, tagsPriceAxis);
+      super(host, spec, axisTags);
     }
   };
 }
 
-/** The placement and edit gestures every line tool shares, plus the price-axis tags of its drawings. */
+/** The placement and edit gestures every line tool shares, plus the axis tags of its drawings. */
 class LineTool extends PointDrawingTool {
   constructor(
-    host: ChartToolHost,
+    private readonly chartHost: ChartToolHost,
     spec: GeometricToolSpec,
-    private readonly tagsPriceAxis: boolean,
+    private readonly axisTags: LineAxisTags,
   ) {
-    super(host, spec);
+    super(chartHost, spec);
   }
 
   draw(target: ChartDrawTarget): void {
     super.draw(target);
-    if (this.tagsPriceAxis) {
-      paintPriceAxisLabels(target, this.taggedLines());
+    const lines = this.taggedLines();
+    if (this.axisTags.price) {
+      paintPriceAxisLabels(target, lines);
+    }
+    if (this.axisTags.time) {
+      paintTimeAxisLabels(target, lines, this.chartHost);
     }
   }
 
@@ -268,10 +289,16 @@ class LineTool extends PointDrawingTool {
   }
 }
 
-/** One drawing as the price-axis tags read it. */
+/** One drawing as the axis tags read it. */
 export interface TaggedLine {
   readonly visible: boolean;
   readonly settings: SettingValues;
+  readonly anchor: GeometricAnchor | undefined;
+}
+
+/** One drawing as an axis tag paints it: the colour its tag takes and the anchor it marks. */
+interface AxisTaggedLine {
+  readonly color: string;
   readonly anchor: GeometricAnchor | undefined;
 }
 
@@ -280,16 +307,42 @@ export interface TaggedLine {
  * none for a line whose Price label switch is off.
  */
 export function paintPriceAxisLabels(target: ChartDrawTarget, lines: readonly TaggedLine[]): void {
-  for (const { visible, settings, anchor } of lines) {
-    const style = readLine(settings);
-    if (!visible || !style.visible || !readSwitch(settings, SHOW_PRICE_INPUT_ID)) {
-      continue;
-    }
+  for (const { color, anchor } of axisTaggedLines(lines, SHOW_PRICE_INPUT_ID)) {
     const price = taggedPriceOf(anchor);
     if (price !== undefined) {
-      drawPriceAxisAnchorTags(target, [price], style.color);
+      drawPriceAxisAnchorTags(target, [price], color);
     }
   }
+}
+
+/**
+ * The time-axis tags of the shown lines that mark an instant: one per drawing, in the line's own colour and
+ * written the way the time axis writes it, and none for a line whose Time label switch is off. A host with
+ * no time axis behind it writes no tag.
+ */
+export function paintTimeAxisLabels(target: ChartDrawTarget, lines: readonly TaggedLine[], host: ChartToolHost): void {
+  for (const { color, anchor } of axisTaggedLines(lines, SHOW_TIME_INPUT_ID)) {
+    const tag = timeAxisTagOf(anchor, host);
+    if (tag !== undefined) {
+      drawTimeAxisAnchorTags(target, [tag], color);
+    }
+  }
+}
+
+/**
+ * The drawings whose tag an axis paints, each with the colour its line gives it: the drawing is shown, its
+ * line is shown and its label switch, the one the axis' tag follows, is on.
+ */
+function axisTaggedLines(lines: readonly TaggedLine[], labelInputId: string): readonly AxisTaggedLine[] {
+  const tagged: AxisTaggedLine[] = [];
+  for (const { visible, settings, anchor } of lines) {
+    const style = readLine(settings);
+    if (!visible || !style.visible || !readSwitch(settings, labelInputId)) {
+      continue;
+    }
+    tagged.push({ color: style.color, anchor });
+  }
+  return tagged;
 }
 
 /** The price an anchor marks on the axis, or undefined while it holds none. */
@@ -298,6 +351,30 @@ function taggedPriceOf(anchor: GeometricAnchor | undefined): number | undefined 
     return undefined;
   }
   return anchor.price;
+}
+
+/**
+ * The time tag an anchor carries: its instant written the way the time axis writes it, at the pane x the
+ * vertical line is placed at, or undefined while it holds no time or the host writes no time labels.
+ */
+function timeAxisTagOf(anchor: GeometricAnchor | undefined, host: ChartToolHost): TimeAxisTag | undefined {
+  const timeMs = taggedTimeOf(anchor);
+  if (timeMs === undefined || host.formatTimeLabel === undefined) {
+    return undefined;
+  }
+  const text = host.formatTimeLabel(timeMs);
+  if (text === '') {
+    return undefined;
+  }
+  return { x: host.geometry.timeToX(timeMs), text };
+}
+
+/** The instant an anchor marks on the time axis, or undefined while it holds none. */
+function taggedTimeOf(anchor: GeometricAnchor | undefined): number | undefined {
+  if (anchor === undefined || !('timeMs' in anchor) || !Number.isFinite(anchor.timeMs)) {
+    return undefined;
+  }
+  return anchor.timeMs;
 }
 
 /** The spec of a line drawn between two anchors: the segment, its extension, its text and its decoration. */

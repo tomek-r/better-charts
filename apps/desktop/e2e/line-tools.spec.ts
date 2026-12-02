@@ -8,6 +8,7 @@ import {
   createOrthogonalLinePlugin,
   createTwoPointLinePlugin,
   paintPriceAxisLabels,
+  paintTimeAxisLabels,
   type LinePluginDefinition,
   type OrthogonalLinePluginOptions,
   type TaggedLine,
@@ -32,8 +33,8 @@ import { expectEachPluginBuildsItsTool } from './helpers/fakeToolHost';
 
 /**
  * The line tools' shared factory: the rail, cursor, toolbar and anchor rules every one of the nine lines
- * declares the same way, the settings readers their painters draw with, and the Price label switch the
- * price-axis tags follow. Pure Node, no browser.
+ * declares the same way, the settings readers their painters draw with, and the Price label and Time label
+ * switches the axis tags follow. Pure Node, no browser.
  */
 
 /** A stand-in icon: the factory passes whichever spec it is given straight to the rail. */
@@ -61,30 +62,68 @@ function stubHost(): ChartToolHost {
   return { requestRepaint: () => undefined } as unknown as ChartToolHost;
 }
 
-/** The pane the price-tag cases paint on: 600 CSS px wide and 400 tall. */
+/** The pane the axis-tag cases paint on: 600 CSS px wide and 400 tall. */
 const PANE_WIDTH = 600;
 const PANE_HEIGHT = 400;
 
 /** The price a case tags: 250 sits a quarter down a pane whose scale runs 0…400. */
 const TAGGED_PRICE = 250;
 
-/** The layer the engine hands a tool for the price-axis tags: on the axis, under the trading overlays. */
-const PRICE_AXIS_TAG_LAYER: ChartDrawLayer = { surface: 'priceAxis', depth: 'belowTradingOverlays' };
+/** The instant a case tags, and the pane x the time axis places it at. */
+const TAGGED_TIME_MS = 1_700_000_000_000;
+const TAGGED_TIME_X = 120;
 
-/** A price-axis pass to paint a tag on: only the pane's size and its price scale are real. */
-function priceAxisTagTarget(calls: PaneCalls): ChartDrawTarget {
+/** The text the cases' host writes every instant with. */
+const FORMATTED_TIME = 'T';
+
+/** The layers the engine hands a tool for the axis tags: on the axis, under the trading overlays. */
+const PRICE_AXIS_TAG_LAYER: ChartDrawLayer = { surface: 'priceAxis', depth: 'belowTradingOverlays' };
+const TIME_AXIS_TAG_LAYER: ChartDrawLayer = { surface: 'timeAxis', depth: 'belowTradingOverlays' };
+
+/** An axis pass to paint a tag on: only the pane's size, its price scale and the layer are real. */
+function axisTagTarget(calls: PaneCalls, layer: ChartDrawLayer): ChartDrawTarget {
   const chartRect = { x: 0, y: 0, width: PANE_WIDTH, height: PANE_HEIGHT };
   const viewport = { chartRect, priceToY: (price: number) => PANE_HEIGHT - price };
-  return { context: fakePane(calls), viewport, layer: PRICE_AXIS_TAG_LAYER } as unknown as ChartDrawTarget;
+  return { context: fakePane(calls), viewport, layer } as unknown as ChartDrawTarget;
+}
+
+/** A price-axis pass to paint a price tag on. */
+function priceAxisTagTarget(calls: PaneCalls): ChartDrawTarget {
+  return axisTagTarget(calls, PRICE_AXIS_TAG_LAYER);
+}
+
+/** A time-axis pass to paint a time tag on. */
+function timeAxisTagTarget(calls: PaneCalls): ChartDrawTarget {
+  return axisTagTarget(calls, TIME_AXIS_TAG_LAYER);
+}
+
+/** A host whose time axis writes every instant 'T' and places it at the case's pane x. */
+function timeTagHost(): ChartToolHost {
+  return {
+    geometry: { timeToX: () => TAGGED_TIME_X },
+    formatTimeLabel: () => FORMATTED_TIME,
+  } as unknown as ChartToolHost;
+}
+
+/** One shown drawing as the axis tags read it, its label switch turned the way the case asks. */
+function shownLineTag(
+  plugin: typeof horizontalLinePlugin | typeof verticalLinePlugin,
+  labelInputId: string,
+  labelOn: boolean,
+  anchor: TaggedLine['anchor'],
+): TaggedLine {
+  const settings: SettingValues = { ...resolveSettingValues(plugin, undefined), [labelInputId]: labelOn };
+  return { visible: true, settings, anchor };
 }
 
 /** One shown horizontal line as the price-axis tags read it, its Price label switch in a given state. */
 function horizontalLineTag(showPrice: boolean): TaggedLine {
-  const settings: SettingValues = {
-    ...resolveSettingValues(horizontalLinePlugin, undefined),
-    [SHOW_PRICE_INPUT_ID]: showPrice,
-  };
-  return { visible: true, settings, anchor: { price: TAGGED_PRICE } };
+  return shownLineTag(horizontalLinePlugin, SHOW_PRICE_INPUT_ID, showPrice, { price: TAGGED_PRICE });
+}
+
+/** One shown vertical line as the time-axis tags read it, its Time label switch in a given state. */
+function verticalLineTag(showTime: boolean): TaggedLine {
+  return shownLineTag(verticalLinePlugin, SHOW_TIME_INPUT_ID, showTime, { timeMs: TAGGED_TIME_MS });
 }
 
 test('a line plugin sits in the trend-lines rail section and places drawings with a crosshair', () => {
@@ -246,6 +285,47 @@ test('a horizontal line paints no price-axis tag while its Price label switch is
   const calls = newPaneCalls();
 
   paintPriceAxisLabels(priceAxisTagTarget(calls), [horizontalLineTag(false)]);
+
+  expect(calls.fillText).toEqual([]);
+});
+
+test('a vertical line tags its time on the time axis while its Time label switch is on', () => {
+  const calls = newPaneCalls();
+
+  paintTimeAxisLabels(timeAxisTagTarget(calls), [verticalLineTag(true)], timeTagHost());
+
+  expect(calls.fillText).toEqual([FORMATTED_TIME]);
+});
+
+test('a vertical line paints no time-axis tag while its Time label switch is off', () => {
+  const calls = newPaneCalls();
+
+  paintTimeAxisLabels(timeAxisTagTarget(calls), [verticalLineTag(false)], timeTagHost());
+
+  expect(calls.fillText).toEqual([]);
+});
+
+test('a hidden drawing paints no time-axis tag', () => {
+  const calls = newPaneCalls();
+
+  paintTimeAxisLabels(timeAxisTagTarget(calls), [{ ...verticalLineTag(true), visible: false }], timeTagHost());
+
+  expect(calls.fillText).toEqual([]);
+});
+
+test('a time-axis tag paints only on the time axis, never on the price axis', () => {
+  const calls = newPaneCalls();
+
+  paintTimeAxisLabels(priceAxisTagTarget(calls), [verticalLineTag(true)], timeTagHost());
+
+  expect(calls.fillText).toEqual([]);
+});
+
+test('a host that cannot write a time writes no time-axis tag', () => {
+  const calls = newPaneCalls();
+  const hostWithoutFormatter = { geometry: { timeToX: () => TAGGED_TIME_X } } as unknown as ChartToolHost;
+
+  paintTimeAxisLabels(timeAxisTagTarget(calls), [verticalLineTag(true)], hostWithoutFormatter);
 
   expect(calls.fillText).toEqual([]);
 });

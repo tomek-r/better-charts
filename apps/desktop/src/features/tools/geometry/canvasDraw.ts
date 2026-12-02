@@ -540,6 +540,35 @@ function paintTextMask(ctx: CanvasRenderingContext2D, left: number, top: number,
 }
 
 /**
+ * A box's corner radii, in the canvas' top-left, top-right, bottom-right and bottom-left order. Mutable
+ * because `roundRect` takes a plain array of them.
+ */
+type AxisTagCorners = [number, number, number, number];
+
+/**
+ * One tag of an axis to paint: the text it holds and the colour it takes, in a box that is AXIS_TAG_HEIGHT
+ * tall and as wide as its text needs, at the left edge and top the axis gives it.
+ */
+interface AxisTag {
+  readonly accentColor: string;
+  readonly text: string;
+  readonly corners: AxisTagCorners;
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+}
+
+/** The height of every axis tag: its font's size plus the padding above and below it. */
+const AXIS_TAG_HEIGHT = AXIS_TAG_FONT_SIZE + AXIS_TAG_PADDING_Y * 2;
+
+/** The top edge of the time axis, which is where every time tag hangs from. */
+const TIME_TAG_TOP = 0;
+
+/** The corners a tag squares against the edge of the axis it hangs from, and rounds on its far side. */
+const PRICE_TAG_CORNERS: AxisTagCorners = [0, AXIS_TAG_RADIUS, AXIS_TAG_RADIUS, 0];
+const TIME_TAG_CORNERS: AxisTagCorners = [0, 0, AXIS_TAG_RADIUS, AXIS_TAG_RADIUS];
+
+/**
  * The price-axis tags of a selected drawing's anchors: one accent box per anchor price, at the axis'
  * left edge with the price written in it, so the price of every grabbed anchor is readable without a
  * crosshair. The engine hands this pass a context shifted by the pane width, so pane x still applies
@@ -551,7 +580,7 @@ export function drawPriceAxisAnchorTags(target: ChartDrawTarget, prices: readonl
     return;
   }
   const { context, viewport } = target;
-  const paneWidth = viewport.chartRect.width;
+  const axisLeft = viewport.chartRect.width;
   const paneHeight = viewport.chartRect.height;
   const tagged = new Set<number>();
   for (const price of prices) {
@@ -563,30 +592,82 @@ export function drawPriceAxisAnchorTags(target: ChartDrawTarget, prices: readonl
       continue;
     }
     tagged.add(price);
-    paintAxisTag(context, paneWidth, y, formatPointPrice(price), accentColor);
+    const text = formatPointPrice(price);
+    paintAxisTag(context, {
+      accentColor,
+      text,
+      corners: PRICE_TAG_CORNERS,
+      left: axisLeft,
+      top: Math.round(y - AXIS_TAG_HEIGHT / 2),
+      width: axisTagWidthOf(context, text),
+    });
   }
 }
 
-/** One anchor tag: an accent box at the axis' left edge, the anchor price written inside it. */
-function paintAxisTag(
-  ctx: CanvasRenderingContext2D,
-  axisLeft: number,
-  y: number,
-  text: string,
+/** One drawing's time as its tag on the time axis writes it: the pane x it sits at, and the text to write. */
+export interface TimeAxisTag {
+  readonly x: number;
+  readonly text: string;
+}
+
+/**
+ * The time-axis tags of the drawings that mark an instant: one box per tag, holding the time written the way
+ * the axis writes it. The engine hands this pass the time axis as it is, and the axis is as wide as the pane,
+ * so pane x applies as it is; a tag is centred on its x and held inside the axis, so one near an edge stays
+ * readable instead of leaving the axis.
+ */
+export function drawTimeAxisAnchorTags(
+  target: ChartDrawTarget,
+  tags: readonly TimeAxisTag[],
   accentColor: string,
 ): void {
+  if (target.layer.surface !== 'timeAxis' || target.layer.depth !== 'belowTradingOverlays') {
+    return;
+  }
+  const { context, viewport } = target;
+  const axisWidth = viewport.chartRect.width;
+  for (const { x, text } of tags) {
+    if (!Number.isFinite(x)) {
+      continue;
+    }
+    const width = axisTagWidthOf(context, text);
+    paintAxisTag(context, {
+      accentColor,
+      text,
+      corners: TIME_TAG_CORNERS,
+      left: clampInsideAxis(x - width / 2, width, axisWidth),
+      top: TIME_TAG_TOP,
+      width,
+    });
+  }
+}
+
+/** The width a tag's box needs around its text: the text in the tags' font, plus the shared padding. */
+function axisTagWidthOf(ctx: CanvasRenderingContext2D, text: string): number {
   ctx.save();
   ctx.font = AXIS_TAG_FONT;
   const width = Math.ceil(ctx.measureText(text).width) + AXIS_TAG_PADDING_X * 2;
-  const height = AXIS_TAG_FONT_SIZE + AXIS_TAG_PADDING_Y * 2;
-  const top = Math.round(y - height / 2);
+  ctx.restore();
+  return width;
+}
+
+/** A tag's left edge, centred on x and held between the axis' edges so the box never paints off the axis. */
+function clampInsideAxis(left: number, width: number, axisWidth: number): number {
+  return Math.max(0, Math.min(left, axisWidth - width));
+}
+
+/** Paints one tag of an axis: its rounded box in the given colour, its text centred inside it. */
+function paintAxisTag(ctx: CanvasRenderingContext2D, tag: AxisTag): void {
+  const { left, top, width } = tag;
+  ctx.save();
+  ctx.font = AXIS_TAG_FONT;
   ctx.beginPath();
-  ctx.roundRect(axisLeft, top, width, height, [0, AXIS_TAG_RADIUS, AXIS_TAG_RADIUS, 0]);
-  ctx.fillStyle = accentColor;
+  ctx.roundRect(left, top, width, AXIS_TAG_HEIGHT, tag.corners);
+  ctx.fillStyle = tag.accentColor;
   ctx.fill();
   ctx.fillStyle = palette.textBright;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, axisLeft + width / 2, top + height / 2);
+  ctx.fillText(tag.text, left + width / 2, top + AXIS_TAG_HEIGHT / 2);
   ctx.restore();
 }
