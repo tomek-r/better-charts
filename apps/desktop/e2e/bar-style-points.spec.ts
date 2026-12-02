@@ -76,6 +76,7 @@ test('the default settings of every style map onto the appearance the engine dra
   expect(barStyleAppearanceOf('heikinAshi', defaults.heikinAshi)).toEqual({
     style: 'heikinAshi',
     candles: DEFAULT_CANDLE_APPEARANCE,
+    realPrices: false,
   });
   // The baseline turns around the middle of the price scale until its own level is saved otherwise.
   expect(barStyleAppearanceOf('baseline', defaults.baseline)).toMatchObject({ style: 'baseline', baseLevel: 50 });

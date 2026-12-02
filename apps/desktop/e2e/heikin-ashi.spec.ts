@@ -1,10 +1,19 @@
 import { expect, test } from '@playwright/test';
+import { barStyleAppearanceOf } from '../src/features/chart/chartSettings/barStyleAppearanceSetting';
+import type { BarStyleSettingValues } from '../src/features/chart/chartSettings/chartSettings';
 import type { RenderBar } from '../src/features/chart/engine/bars/renderBar';
+import {
+  sameBarStyleAppearance,
+  type HeikinAshiAppearance,
+} from '../src/features/chart/engine/barStyle/barStyleAppearance';
 import { heikinAshiBars, nextHeikinAshiBar } from '../src/features/chart/engine/barStyle/heikinAshi';
 
 /**
  * The Heikin Ashi formula: the close averages the four prices, the open is the middle of the closes before
  * it, and the range spans them. The numbers below are worked out by hand from the raw bars they chain.
+ *
+ * The style's own setting says whether the price scale keeps the real prices, which is off by default: the
+ * drawn series then labels its Heikin Ashi close and the legend prints the Heikin Ashi bars.
  */
 
 /** Raw bars whose prices are all halves and quarters, so every Heikin Ashi price is exact in binary. */
@@ -45,4 +54,30 @@ test('a replaced last bar chains on the Heikin Ashi bar before it, not on the ra
 test('the first Heikin Ashi bar opens in the middle of its own open and close', () => {
   expect(nextHeikinAshiBar(FIRST_BAR, undefined).open).toBe((FIRST_BAR.open + FIRST_BAR.close) / 2);
   expect(nextHeikinAshiBar(FIRST_BAR, undefined).open).toBe(10.25);
+});
+
+/** The Heikin Ashi appearance the chart reads off a saved settings document, narrowed to its own style. */
+function heikinAshiAppearance(values: BarStyleSettingValues): HeikinAshiAppearance {
+  const appearance = barStyleAppearanceOf('heikinAshi', values);
+  if (appearance.style !== 'heikinAshi') {
+    throw new Error('The Heikin Ashi settings read as another bar style.');
+  }
+  return appearance;
+}
+
+test('the Heikin Ashi chart keeps the real prices off its price scale until its own setting asks for them', () => {
+  expect(heikinAshiAppearance({}).realPrices).toBe(false);
+  expect(heikinAshiAppearance({ realPricesOnPriceScale: true }).realPrices).toBe(true);
+});
+
+test('a real prices value that is no boolean leaves the Heikin Ashi price scale alone', () => {
+  expect(heikinAshiAppearance({ realPricesOnPriceScale: 'true' }).realPrices).toBe(false);
+});
+
+test('ticking the real prices setting repaints the Heikin Ashi chart', () => {
+  const unticked = heikinAshiAppearance({});
+  const ticked = heikinAshiAppearance({ realPricesOnPriceScale: true });
+
+  expect(sameBarStyleAppearance(unticked, ticked)).toBe(false);
+  expect(sameBarStyleAppearance(unticked, heikinAshiAppearance({}))).toBe(true);
 });

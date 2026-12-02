@@ -74,7 +74,8 @@ function priceFormatOf(digits: number) {
 /**
  * The options every bar style series shares. The points carry the colours an option cannot express, so
  * these hold only what a whole series shares: the anchor's price scale, no price line and no last value,
- * and no say in the price fit — the anchor's real OHLC alone decides the range.
+ * and no say in the price fit — the anchor's real OHLC alone decides the range. A style that labels a
+ * price of its own turns the two back on, as Heikin Ashi does until its real prices setting is ticked.
  */
 function barStyleCommonOptions(digits: number) {
   return {
@@ -94,8 +95,15 @@ function definitionOptionsOf(appearance: LibraryBarStyleAppearance, digits: numb
       // The border outlines the hole of a hollow candle, so both parts stay switched on.
       return { ...common, borderVisible: true, wickVisible: true };
     case 'heikinAshi':
-      // The Heikin Ashi bars take the body, border and wick colours the candles are saved with.
-      return { ...common, ...candleSeriesColors(appearance.candles) };
+      // The Heikin Ashi bars take the body, border and wick colours the candles are saved with. Until the
+      // real prices are asked for, the series labels its own close on the price scale, while the anchor's
+      // real OHLC still decides the price fit.
+      return {
+        ...common,
+        ...candleSeriesColors(appearance.candles),
+        priceLineVisible: !appearance.realPrices,
+        lastValueVisible: !appearance.realPrices,
+      };
     case 'renko':
     case 'lineBreak':
       // Bricks and lines are candles too, without the wick a Line Break line never draws.

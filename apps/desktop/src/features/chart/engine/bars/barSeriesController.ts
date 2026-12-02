@@ -82,18 +82,17 @@ export class BarSeriesController {
 
   /**
    * The bar at `index` as the legend shows it, with the colour its body is drawn in, or undefined while
-   * the chart holds no bar at that index.
+   * the chart holds no bar at that index. The prices are the ones the bar style drew there, which a Heikin
+   * Ashi chart keeps until its real prices setting asks otherwise.
    */
   legendBar(index: number): LegendBar | undefined {
     const bar = this.cache[index];
     if (!bar) {
       return undefined;
     }
-    return {
-      bar,
-      bodyColor: this.barStyle.bodyColor(index, bar, this.cache[index - 1]),
-      previous: this.cache[index - 1],
-    };
+    const previous = this.cache[index - 1];
+    const shown = this.barStyle.legendPrices(index, bar, previous);
+    return { bar: shown.bar, bodyColor: this.barStyle.bodyColor(index, bar, previous), previous: shown.previous };
   }
 
   /**

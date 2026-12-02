@@ -61,6 +61,24 @@ function heikinAshiPrices(bars: readonly BarPrices[]): BarPrices[] {
   return heikinAshi;
 }
 
+/** The label the OHLC line carries, which its close value is read out of. */
+const CANDLE_LEGEND_LABEL = 'Candle OHLC';
+
+/** The digits the chart writes prices with, read off the bar style series' own price format. */
+async function priceDigits(page: Page): Promise<number> {
+  const { priceFormat } = (await barStyle(page)).options;
+  const precision = (priceFormat as { precision?: number } | undefined)?.precision;
+  if (typeof precision !== 'number') {
+    throw new Error('The bar style series carries no price format.');
+  }
+  return precision;
+}
+
+/** The OHLC line's close value for `close`, as the line writes it at the chart's own precision. */
+async function legendCloseText(page: Page, close: number): Promise<string> {
+  return `C ${close.toFixed(await priceDigits(page))}`;
+}
+
 /** The stub's window of bars with every bar 0.001 above the one before it. */
 function risingCandles(count: number) {
   return windowCandles(count).map((candle, index) => {
@@ -287,6 +305,44 @@ test('the heikin ashi style draws the candle series on the heikin ashi prices', 
   }
   expect(drawn.colors.upColor).toBe(HIDDEN_COLOR);
   expect(drawn.colors.downColor).toBe(HIDDEN_COLOR);
+  expectNoErrors(collected);
+});
+
+/** Opens the chart on Heikin Ashi with its saved settings, and reads its raw bars and its series' state. */
+async function openHeikinAshi(page: Page, heikinAshiSettings: Record<string, unknown> = {}) {
+  const collected = await gotoWithStub(page, {
+    chartSettingOverrides: {
+      [EURUSD_CHART]: { barStyle: 'heikinAshi', barStyles: { heikinAshi: heikinAshiSettings } },
+    },
+  });
+  await openChart(page);
+  await waitForSeriesType(page, 'Candlestick');
+  const bars = await page.evaluate(() => window.__chartTest!.data());
+  return { collected, bars, state: await barStyle(page) };
+}
+
+test('the heikin ashi legend prints the drawn prices while real prices are off the price scale', async ({ page }) => {
+  const { collected, bars, state } = await openHeikinAshi(page);
+  const drawn = heikinAshiPrices(bars);
+
+  // Unticked by default, so the series labels its own close and the line prints the drawn bar.
+  expect(state.options.lastValueVisible).toBe(true);
+  expect(state.options.priceLineVisible).toBe(true);
+  await expect(page.getByLabel(CANDLE_LEGEND_LABEL)).toContainText(
+    await legendCloseText(page, drawn[drawn.length - 1]!.close),
+  );
+  expectNoErrors(collected);
+});
+
+test('the heikin ashi legend prints the real prices once the real prices are on the price scale', async ({ page }) => {
+  const { collected, bars, state } = await openHeikinAshi(page, { realPricesOnPriceScale: true });
+
+  // Ticked: the price scale and the line keep the real MT5 prices.
+  expect(state.options.lastValueVisible).toBe(false);
+  expect(state.options.priceLineVisible).toBe(false);
+  await expect(page.getByLabel(CANDLE_LEGEND_LABEL)).toContainText(
+    await legendCloseText(page, bars[bars.length - 1]!.close),
+  );
   expectNoErrors(collected);
 });
 
