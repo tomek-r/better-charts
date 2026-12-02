@@ -1,5 +1,7 @@
+import { expect } from '@playwright/test';
 import type { MarketDataPort } from '../../src/features/bridge/marketDataPort';
 import type { ChartToolHost } from '../../src/features/chart/engine/tools/toolContract';
+import type { ChartToolPlugin } from '../../src/features/tools/chartToolPlugin';
 
 /** The symbol every fake host reports. */
 export const FAKE_SYMBOL = 'DEMO.TEST';
@@ -114,4 +116,16 @@ export function createPreviewToolHost(): ChartToolHost {
     drawingPlaced: () => undefined,
     drawingsChanged: () => undefined,
   } as unknown as ChartToolHost;
+}
+
+/** Checks that each plugin builds a working tool from a bare chart host. */
+export function expectEachPluginBuildsItsTool(
+  plugins: readonly ChartToolPlugin<string>[],
+  host: () => ChartToolHost,
+): void {
+  for (const plugin of plugins) {
+    const tool = new plugin.toolClass(host());
+    expect(typeof tool.pointerDown).toBe('function');
+    expect(tool.drawings).toBeDefined();
+  }
 }

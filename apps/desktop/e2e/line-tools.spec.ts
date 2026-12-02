@@ -1,20 +1,39 @@
 import { expect, test } from '@playwright/test';
-import type { ChartToolHost } from '../src/features/chart/engine/tools/toolContract';
+import { formatPointPrice } from '../src/features/chart/engine/drawings/drawingRecord';
+import type { SettingValues } from '../src/features/chart/engine/settings/settingInputs';
 import { assertUniqueSettingKeys, resolveSettingValues } from '../src/features/chart/engine/settings/settingsSchema';
+import type { ChartDrawLayer, ChartDrawTarget, ChartToolHost } from '../src/features/chart/engine/tools/toolContract';
 import { palette } from '../src/shared/theme/palette';
 import {
   createOrthogonalLinePlugin,
   createTwoPointLinePlugin,
+  paintPriceAxisLabels,
   type LinePluginDefinition,
   type OrthogonalLinePluginOptions,
+  type TaggedLine,
   type TwoPointLinePluginOptions,
 } from '../src/features/tools/lines/linePluginFactory';
-import { lineStyles, readLine, readSwitch, TWO_POINT_RULE } from '../src/features/tools/lines/lineSettings';
+import { crosslinePlugin } from '../src/features/tools/lines/crosslinePlugin';
+import { horizontalLinePlugin } from '../src/features/tools/lines/horizontalLinePlugin';
+import { horizontalRayPlugin } from '../src/features/tools/lines/horizontalRayPlugin';
+import {
+  lineStyles,
+  readLine,
+  readSwitch,
+  SHOW_PRICE_INPUT_ID,
+  SHOW_TIME_INPUT_ID,
+  TWO_POINT_RULE,
+} from '../src/features/tools/lines/lineSettings';
+import { trendlinePlugin } from '../src/features/tools/lines/trendlinePlugin';
+import { verticalLinePlugin } from '../src/features/tools/lines/verticalLinePlugin';
 import { formatAngleDegrees } from '../src/features/tools/geometry/lineGeometry';
+import { fakePane, newPaneCalls, type PaneCalls } from './helpers/fakePane';
+import { expectEachPluginBuildsItsTool } from './helpers/fakeToolHost';
 
 /**
  * The line tools' shared factory: the rail, cursor, toolbar and anchor rules every one of the nine lines
- * declares the same way, and the settings readers their painters draw with. Pure Node, no browser.
+ * declares the same way, the settings readers their painters draw with, and the Price label switch the
+ * price-axis tags follow. Pure Node, no browser.
  */
 
 /** A stand-in icon: the factory passes whichever spec it is given straight to the rail. */
@@ -40,6 +59,32 @@ const TEXT_INPUT_IDS = ['text', 'textColor', 'fontSize', 'textBold', 'textItalic
 /** A host with only what building a tool touches: the repaint the drawings ask for. */
 function stubHost(): ChartToolHost {
   return { requestRepaint: () => undefined } as unknown as ChartToolHost;
+}
+
+/** The pane the price-tag cases paint on: 600 CSS px wide and 400 tall. */
+const PANE_WIDTH = 600;
+const PANE_HEIGHT = 400;
+
+/** The price a case tags: 250 sits a quarter down a pane whose scale runs 0…400. */
+const TAGGED_PRICE = 250;
+
+/** The layer the engine hands a tool for the price-axis tags: on the axis, under the trading overlays. */
+const PRICE_AXIS_TAG_LAYER: ChartDrawLayer = { surface: 'priceAxis', depth: 'belowTradingOverlays' };
+
+/** A price-axis pass to paint a tag on: only the pane's size and its price scale are real. */
+function priceAxisTagTarget(calls: PaneCalls): ChartDrawTarget {
+  const chartRect = { x: 0, y: 0, width: PANE_WIDTH, height: PANE_HEIGHT };
+  const viewport = { chartRect, priceToY: (price: number) => PANE_HEIGHT - price };
+  return { context: fakePane(calls), viewport, layer: PRICE_AXIS_TAG_LAYER } as unknown as ChartDrawTarget;
+}
+
+/** One shown horizontal line as the price-axis tags read it, its Price label switch in a given state. */
+function horizontalLineTag(showPrice: boolean): TaggedLine {
+  const settings: SettingValues = {
+    ...resolveSettingValues(horizontalLinePlugin, undefined),
+    [SHOW_PRICE_INPUT_ID]: showPrice,
+  };
+  return { visible: true, settings, anchor: { price: TAGGED_PRICE } };
 }
 
 test('a line plugin sits in the trend-lines rail section and places drawings with a crosshair', () => {
@@ -142,9 +187,65 @@ test('an angle reads to two decimals, with the typographic minus for a falling l
 });
 
 test('every line plugin builds its tool from the chart host', () => {
-  for (const plugin of [createTwoPointLinePlugin(TWO_POINT), createOrthogonalLinePlugin(ORTHOGONAL)]) {
-    const tool = new plugin.toolClass(stubHost());
-    expect(typeof tool.pointerDown).toBe('function');
-    expect(tool.drawings).toBeDefined();
-  }
+  expectEachPluginBuildsItsTool(
+    [createTwoPointLinePlugin(TWO_POINT), createOrthogonalLinePlugin(ORTHOGONAL)],
+    stubHost,
+  );
+});
+
+test('a horizontal line, a horizontal ray and a crossline tag their price by default', () => {
+  expect(resolveSettingValues(horizontalLinePlugin, undefined).showPrice).toBe(true);
+  expect(resolveSettingValues(horizontalRayPlugin, undefined).showPrice).toBe(true);
+  expect(resolveSettingValues(crosslinePlugin, undefined).showPrice).toBe(true);
+});
+
+test('the crossline declares a Price label and a Time label switch, in that order', () => {
+  expect((crosslinePlugin.inputs ?? []).map(({ id }) => id)).toEqual(['showPrice', 'showTime']);
+});
+
+test('the vertical line declares a Time label switch and no Price label one', () => {
+  const ids = (verticalLinePlugin.inputs ?? []).map(({ id }) => id);
+
+  expect(ids).toContain(SHOW_TIME_INPUT_ID);
+  expect(ids).not.toContain(SHOW_PRICE_INPUT_ID);
+});
+
+test('every axis label switch starts on', () => {
+  expect(resolveSettingValues(crosslinePlugin, undefined).showTime).toBe(true);
+  expect(resolveSettingValues(verticalLinePlugin, undefined).showTime).toBe(true);
+});
+
+test('a line drawn between two anchors declares neither axis label switch', () => {
+  const ids = (trendlinePlugin.inputs ?? []).map(({ id }) => id);
+
+  expect(ids).not.toContain(SHOW_PRICE_INPUT_ID);
+  expect(ids).not.toContain(SHOW_TIME_INPUT_ID);
+});
+
+test('an orthogonal line declares the axis label switches after its own inputs', () => {
+  const plugin = createOrthogonalLinePlugin({
+    ...ORTHOGONAL,
+    inputs: [{ kind: 'bool', id: 'showAngle', title: 'Show Angle', defaultValue: false }],
+    priceAxisTag: true,
+    timeAxisTag: true,
+  });
+
+  // A labelled line lists its text inputs first; the tool's own come next, then the axis label switches.
+  expect((plugin.inputs ?? []).map(({ id }) => id).slice(-3)).toEqual(['showAngle', 'showPrice', 'showTime']);
+});
+
+test('a horizontal line tags its price on the price axis while its Price label switch is on', () => {
+  const calls = newPaneCalls();
+
+  paintPriceAxisLabels(priceAxisTagTarget(calls), [horizontalLineTag(true)]);
+
+  expect(calls.fillText).toEqual([formatPointPrice(TAGGED_PRICE)]);
+});
+
+test('a horizontal line paints no price-axis tag while its Price label switch is off', () => {
+  const calls = newPaneCalls();
+
+  paintPriceAxisLabels(priceAxisTagTarget(calls), [horizontalLineTag(false)]);
+
+  expect(calls.fillText).toEqual([]);
 });

@@ -38,6 +38,9 @@ import {
   EXTEND_LEFT_INPUT_ID,
   EXTEND_RIGHT_INPUT_ID,
   LINE_STYLE_ID,
+  PRICE_LABEL_INPUT,
+  SHOW_PRICE_INPUT_ID,
+  TIME_LABEL_INPUT,
   TWO_POINT_RULE,
   linePoints,
   lineStyles,
@@ -140,6 +143,11 @@ export interface OrthogonalLinePluginOptions<Id extends string> extends LinePlug
   readonly anchorKind: ChartDrawingAnchor;
   /** Whether each shown price is tagged on the price axis while the drawing is painted, not only selected. */
   readonly priceAxisTag?: boolean;
+  /**
+   * Whether each shown time is tagged on the time axis while the drawing is painted. Only the switch the
+   * drawing offers is declared here: a later slice paints the tag.
+   */
+  readonly timeAxisTag?: boolean;
 }
 
 /** How TradingView places the label of a line drawn between two points: above the line, centred along it. */
@@ -207,6 +215,14 @@ function inputsOf(definition: LinePluginDefinition<string>): readonly SettingInp
   return [...textSettingsInputs(textDefaults), ...own];
 }
 
+/** The label switches a line drawn from one anchor offers beside its own inputs: the price, the time, both. */
+function axisLabelInputsOf(options: OrthogonalLinePluginOptions<string>): readonly SettingInputDefinition[] {
+  return [
+    ...(options.priceAxisTag === true ? [PRICE_LABEL_INPUT] : []),
+    ...(options.timeAxisTag === true ? [TIME_LABEL_INPUT] : []),
+  ];
+}
+
 /** The style the drawing's line starts from: the tool's own, or the shared line style when it names none. */
 function stylesOf(definition: LinePluginDefinition<string>): readonly SettingStyleDefinition[] {
   return definition.styles ?? lineStyles();
@@ -214,8 +230,8 @@ function stylesOf(definition: LinePluginDefinition<string>): readonly SettingSty
 
 /**
  * A tool class bound to one spec: the engine builds it once per chart with the host and nothing else. A
- * tool that tags its prices paints them on the price axis for as long as the line is shown, so the tag a
- * horizontal line always carries is not lost while nothing is selected.
+ * tool that tags its prices paints them on the price axis for as long as the line is shown and its Price
+ * label switch is on, so the tag a horizontal line carries is not lost while nothing is selected.
  */
 function toolClassOf(spec: GeometricToolSpec, tagsPriceAxis: boolean): ChartToolPlugin['toolClass'] {
   return class extends LineTool {
@@ -225,7 +241,7 @@ function toolClassOf(spec: GeometricToolSpec, tagsPriceAxis: boolean): ChartTool
   };
 }
 
-/** The placement and edit gestures every line tool shares, plus the always-on price-axis tags. */
+/** The placement and edit gestures every line tool shares, plus the price-axis tags of its drawings. */
 class LineTool extends PointDrawingTool {
   constructor(
     host: ChartToolHost,
@@ -238,7 +254,7 @@ class LineTool extends PointDrawingTool {
   draw(target: ChartDrawTarget): void {
     super.draw(target);
     if (this.tagsPriceAxis) {
-      paintPriceAxisTags(target, this.taggedLines());
+      paintPriceAxisLabels(target, this.taggedLines());
     }
   }
 
@@ -253,17 +269,23 @@ class LineTool extends PointDrawingTool {
 }
 
 /** One drawing as the price-axis tags read it. */
-interface TaggedLine {
+export interface TaggedLine {
   readonly visible: boolean;
   readonly settings: SettingValues;
   readonly anchor: GeometricAnchor | undefined;
 }
 
-/** The price-axis tags of the shown lines that mark a price: one per drawing, in the line's own colour. */
-function paintPriceAxisTags(target: ChartDrawTarget, lines: readonly TaggedLine[]): void {
+/**
+ * The price-axis tags of the shown lines that mark a price: one per drawing, in the line's own colour, and
+ * none for a line whose Price label switch is off.
+ */
+export function paintPriceAxisLabels(target: ChartDrawTarget, lines: readonly TaggedLine[]): void {
   for (const { visible, settings, anchor } of lines) {
     const style = readLine(settings);
-    const price = visible && style.visible ? taggedPriceOf(anchor) : undefined;
+    if (!visible || !style.visible || !readSwitch(settings, SHOW_PRICE_INPUT_ID)) {
+      continue;
+    }
+    const price = taggedPriceOf(anchor);
     if (price !== undefined) {
       drawPriceAxisAnchorTags(target, [price], style.color);
     }
@@ -445,7 +467,7 @@ function orthogonalLineSpec(options: OrthogonalLinePluginOptions<string>): Geome
     toolId: options.id,
     pointCount: 1,
     anchorKind: options.anchorKind,
-    rules: { inputs: inputsOf(options), styles: stylesOf(options), points },
+    rules: { inputs: [...inputsOf(options), ...axisLabelInputsOf(options)], styles: stylesOf(options), points },
     paint(target, context) {
       const geometry = orthogonalGeometryOf(context, options);
       if (geometry === null || !geometry.style.visible) {

@@ -7,7 +7,7 @@ import { modifiedSchiffPitchforkPlugin } from '../src/features/tools/pitchforks/
 import type { PitchforkVariant } from '../src/features/tools/pitchforks/pitchforkGeometry';
 import { pitchforkPlugin } from '../src/features/tools/pitchforks/pitchforkPlugin';
 import { schiffPitchforkPlugin } from '../src/features/tools/pitchforks/schiffPitchforkPlugin';
-import { createPreviewToolHost } from './helpers/fakeToolHost';
+import { expectEachPluginBuildsItsTool, createPreviewToolHost } from './helpers/fakeToolHost';
 
 /**
  * The pitchfork tools' shared factory: the rail, cursor, toolbar and anchor rule every one of the four
@@ -144,11 +144,7 @@ test('the fork starts red and solid at two pixels, shades the two inner levels a
 });
 
 test('every pitchfork builds its tool from the chart host', () => {
-  for (const plugin of PITCHFORKS) {
-    const tool = new plugin.toolClass(stubHost());
-    expect(typeof tool.pointerDown).toBe('function');
-    expect(tool.drawings).toBeDefined();
-  }
+  expectEachPluginBuildsItsTool(PITCHFORKS, stubHost);
 });
 
 test('after the first click on any pitchfork variant, moving the pointer previews the A–B segment', () => {
