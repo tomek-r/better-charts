@@ -363,3 +363,181 @@ fn a_zero_bar_groups_nothing_and_holds_nothing() {
     assert_eq!(held_tick_bars(&ticks, TickGrouping::Ticks(0)), empty_hold);
     assert_eq!(held_tick_bars(&ticks, TickGrouping::Seconds(0)), empty_hold);
 }
+
+/// The symbol's tick size the range-bar cases measure a range in, and the ranges
+/// they hold a bar to.
+const RANGE_TICK_SIZE: &str = "0.0001";
+const TEN_TICK_RANGE: u32 = 10;
+const ONE_TICK_RANGE: u32 = 1;
+
+/// The range of `ticks` symbol ticks of the cases' tick size.
+fn range_size(ticks: u32) -> RangeSize {
+    RangeSize::new(ticks, dec(RANGE_TICK_SIZE)).expect("a range wider than no price move")
+}
+
+#[test]
+fn range_bars_keep_a_tick_exactly_a_range_away_in_the_bar() {
+    // 1.0850 down to 1.0845 is exactly the ten-tick range, so all three ticks
+    // stay in the one bar.
+    let ticks = [
+        priced_tick(FIRST_TICK_MS, "1.0850"),
+        priced_tick(FIRST_TICK_MS, "1.0855"),
+        priced_tick(FIRST_TICK_MS, "1.0845"),
+    ];
+
+    let bars = range_bars(&ticks, range_size(TEN_TICK_RANGE));
+
+    let expected = vec![bar(FIRST_TICK_S, "1.0850,1.0855,1.0845,1.0845", 3)];
+    assert_eq!(bars, expected);
+}
+
+#[test]
+fn an_up_break_closes_the_bar_on_its_bound() {
+    // 1.0861 is a tick past the range above 1.0850, so the bar closes on the
+    // 1.0860 bound and the breaking tick opens the bar after it.
+    let ticks = [
+        priced_tick(FIRST_TICK_MS, "1.0850"),
+        priced_tick(FIRST_TICK_MS, "1.0861"),
+    ];
+
+    let bars = range_bars(&ticks, range_size(TEN_TICK_RANGE));
+
+    let expected = vec![
+        bar(FIRST_TICK_S, "1.0850,1.0860,1.0850,1.0860", 1),
+        bar(FIRST_TICK_S + 1, "1.0860,1.0861,1.0860,1.0861", 1),
+    ];
+    assert_eq!(bars, expected);
+}
+
+#[test]
+fn a_jump_over_two_ranges_draws_empty_filler_bars() {
+    // 1.0885 is three ranges above 1.0850: the two ranges the tick jumps over are
+    // drawn empty, and the tick opens the fourth bar.
+    let ticks = [
+        priced_tick(FIRST_TICK_MS, "1.0850"),
+        priced_tick(FIRST_TICK_MS, "1.0885"),
+    ];
+
+    let bars = range_bars(&ticks, range_size(TEN_TICK_RANGE));
+
+    let expected = vec![
+        bar(FIRST_TICK_S, "1.0850,1.0860,1.0850,1.0860", 1),
+        bar(FIRST_TICK_S + 1, "1.0860,1.0870,1.0860,1.0870", 0),
+        bar(FIRST_TICK_S + 2, "1.0870,1.0880,1.0870,1.0880", 0),
+        bar(FIRST_TICK_S + 3, "1.0880,1.0885,1.0880,1.0885", 1),
+    ];
+    assert_eq!(bars, expected);
+}
+
+#[test]
+fn a_down_break_closes_the_bar_on_its_low_bound() {
+    // 1.0847 is a tick past the range below the bar's 1.0858 high, so the bar
+    // closes on the 1.0848 bound and the breaking tick opens the bar after it.
+    let ticks = [
+        priced_tick(FIRST_TICK_MS, "1.0850"),
+        priced_tick(FIRST_TICK_MS, "1.0858"),
+        priced_tick(FIRST_TICK_MS, "1.0847"),
+    ];
+
+    let bars = range_bars(&ticks, range_size(TEN_TICK_RANGE));
+
+    let expected = vec![
+        bar(FIRST_TICK_S, "1.0850,1.0858,1.0848,1.0848", 2),
+        bar(FIRST_TICK_S + 1, "1.0848,1.0848,1.0847,1.0847", 1),
+    ];
+    assert_eq!(bars, expected);
+}
+
+#[test]
+fn a_one_tick_range_steps_one_tick_per_bar() {
+    // A one-tick range holds a single price, so 1.0852 breaks the bar opened at
+    // 1.0850 and opens the bar on the 1.0851 bound.
+    let ticks = [
+        priced_tick(FIRST_TICK_MS, "1.0850"),
+        priced_tick(FIRST_TICK_MS, "1.0852"),
+    ];
+
+    let bars = range_bars(&ticks, range_size(ONE_TICK_RANGE));
+
+    let expected = vec![
+        bar(FIRST_TICK_S, "1.0850,1.0851,1.0850,1.0851", 1),
+        bar(FIRST_TICK_S + 1, "1.0851,1.0852,1.0851,1.0852", 1),
+    ];
+    assert_eq!(bars, expected);
+}
+
+#[test]
+fn bars_keep_their_own_seconds_when_ticks_are_apart() {
+    // The breaking tick arrives five seconds after the one that opened the bar,
+    // and the bar it opens keeps that later second.
+    let ticks = [
+        priced_tick(FIRST_TICK_MS, "1.0850"),
+        priced_tick(FIRST_TICK_MS + 5 * MILLISECONDS_PER_SECOND, "1.0861"),
+    ];
+
+    let bars = range_bars(&ticks, range_size(TEN_TICK_RANGE));
+
+    let expected = vec![
+        bar(FIRST_TICK_S, "1.0850,1.0860,1.0850,1.0860", 1),
+        bar(FIRST_TICK_S + 5, "1.0860,1.0861,1.0860,1.0861", 1),
+    ];
+    assert_eq!(bars, expected);
+}
+
+#[test]
+fn no_ticks_build_no_range_bars() {
+    let bars = range_bars(&[], range_size(TEN_TICK_RANGE));
+
+    assert!(bars.is_empty());
+}
+
+#[test]
+fn a_range_read_holds_every_tick_back_and_builds_the_whole_series() {
+    let priced = priced_ticks(&rising_ticks(FIRST_TICK_MS, 4, FIRST_PRICE));
+
+    let hold = held_tick_bars(&priced, TickGrouping::Range(range_size(TEN_TICK_RANGE)));
+
+    assert_eq!(
+        hold.oldest_ticks, priced,
+        "an older page restarts the series, so no tick may be dropped"
+    );
+    // rising_ticks steps by 0.0010, a whole ten-tick range, so each tick after the second opens a bar.
+    let expected = vec![
+        bar(FIRST_TICK_S, "1.0850,1.0860,1.0850,1.0860", 2),
+        bar(FIRST_TICK_S + 2, "1.0860,1.0870,1.0860,1.0870", 1),
+        bar(FIRST_TICK_S + 3, "1.0870,1.0880,1.0870,1.0880", 1),
+    ];
+    assert_eq!(hold.bars, expected);
+}
+
+#[test]
+fn a_range_page_rebuilds_the_series_from_its_older_first_tick() {
+    // The read starts on 1.0861, a tick past the range above the older page's
+    // 1.0850, so the rebuilt series opens on that older tick instead.
+    let read = [priced_tick(FIRST_TICK_MS, "1.0861")];
+    let grouping = TickGrouping::Range(range_size(TEN_TICK_RANGE));
+    let hold = held_tick_bars(&read, grouping);
+    let older = [priced_tick(
+        FIRST_TICK_MS - MILLISECONDS_PER_SECOND,
+        "1.0850",
+    )];
+
+    let joined = joined_tick_bars(&older, &hold.oldest_ticks, grouping, hold.bars[0].time_s);
+
+    assert_eq!(hold.bars[0].open, dec("1.0861"));
+    let expected = vec![
+        bar(FIRST_TICK_S - 1, "1.0850,1.0860,1.0850,1.0860", 1),
+        bar(FIRST_TICK_S, "1.0860,1.0861,1.0860,1.0861", 1),
+    ];
+    assert_eq!(
+        joined.bars, expected,
+        "the older tick opens the bar the chart's read opened elsewhere"
+    );
+    assert_eq!(joined.oldest_ticks, vec![older[0], read[0]]);
+}
+
+#[test]
+fn range_size_refuses_zero_ticks_and_a_tick_size_not_above_zero() {
+    assert_eq!(RangeSize::new(0, dec(RANGE_TICK_SIZE)), None);
+    assert_eq!(RangeSize::new(TEN_TICK_RANGE, dec("0")), None);
+}

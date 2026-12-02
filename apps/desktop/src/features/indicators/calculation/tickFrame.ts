@@ -1,4 +1,4 @@
-import { ticksPerBarOf } from '../../../shared/bridge/chartIntervals';
+import { isSpanlessInterval } from '../../../shared/bridge/chartIntervals';
 import { timeframeBarTime } from '../../../shared/bridge/timeframes';
 import type { RenderBar } from '../../chart/engine/bars/renderBar';
 import { NO_FRAME_BAR } from '../indicatorFrameBars';
@@ -19,14 +19,14 @@ function shownCount(series: TickBarSeries, source: TickBarSource): number {
 }
 
 /**
- * The instant the chart bar at `index` ends: a tick chart's bar spans up to the next bar's open, and its forming
- * bar takes every newer tick, while any other chart bar ends where its own interval closes.
+ * The instant the chart bar at `index` ends: a tick or range chart's bar spans up to the next bar's open, and its
+ * forming bar takes every newer tick, while any other chart bar ends where its own interval closes.
  */
 function chartBarEndMs(chartBars: readonly RenderBar[], index: number, chartSpan: number | string): number {
   if (typeof chartSpan === 'number') {
     return (chartBars[index].time + chartSpan) * MILLISECONDS_PER_SECOND;
   }
-  if (ticksPerBarOf(chartSpan) !== undefined) {
+  if (isSpanlessInterval(chartSpan)) {
     const nextBar = chartBars[index + 1];
     return nextBar === undefined ? Number.POSITIVE_INFINITY : nextBar.time * MILLISECONDS_PER_SECOND;
   }
