@@ -36,11 +36,19 @@ export interface ChartTickBarsPort {
   subscribe(onDraw: (draw: ChartTickBarsEvent) => void): () => void;
 }
 
-/** The grouping as the host reads it: one bar per `count` ticks, or per `count` seconds of the broker day. */
+/**
+ * The grouping as the host reads it: one bar per `count` ticks, per `count` seconds of the broker day,
+ * or per `count` ticks of the symbol's price range.
+ */
 function groupingPayloadOf(grouping: TickGrouping): { kind: TickGrouping['kind']; count: number } {
-  return grouping.kind === 'ticks'
-    ? { kind: 'ticks', count: grouping.ticksPerBar }
-    : { kind: 'seconds', count: grouping.seconds };
+  switch (grouping.kind) {
+    case 'ticks':
+      return { kind: 'ticks', count: grouping.ticksPerBar };
+    case 'seconds':
+      return { kind: 'seconds', count: grouping.seconds };
+    case 'range':
+      return { kind: 'range', count: grouping.rangeTicks };
+  }
 }
 
 /** The chart's own tick read of the host's bars. */

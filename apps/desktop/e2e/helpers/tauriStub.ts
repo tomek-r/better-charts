@@ -740,9 +740,13 @@ export async function installTauriStub(
     const SECONDS_PER_DAY = 86_400;
     /** The bars one read opens with: one pane, as the host's own read fills it. */
     const TICK_CHART_PANE_BARS = 500;
+    /** How many older ticks an older page of a range read adds, which the series it rebuilds lands with. */
+    const TICK_CHART_PAGE_TICKS = 500;
+    /** What the host refuses a range read with while it knows no tick size of the symbol. */
+    const RANGE_TICK_SIZE_UNKNOWN = 'range tick size unknown';
 
     /** How an interval groups the symbol's ticks, as the chart asks for it. */
-    type StubTickGrouping = { kind: 'ticks' | 'seconds'; count: number };
+    type StubTickGrouping = { kind: 'ticks' | 'seconds' | 'range'; count: number };
 
     /** One recorded tick the host prices, with the decimal string its price came from. */
     type PricedChartTick = { timeMs: number; price: number; priceText: string };
@@ -771,6 +775,8 @@ export async function installTauriStub(
       heldTicks: PricedChartTick[];
       /** The second of the oldest bar drawn so far, which an older page's bars land before. */
       oldestSecond: number;
+      /** The newest instant the read covers: no draw of it reads a tick after it. */
+      newestMs: number;
     };
 
     /** The chart's tick read the host holds; unset until a show starts one. */
@@ -799,11 +805,22 @@ export async function installTauriStub(
       return priced;
     }
 
-    /** The grouping the chart asked for: one bar per `count` ticks, or per `count` seconds of the broker day. */
+    /** The tick size the stub's backend knows for `symbol`: its reported spec's, or the symbol list's. */
+    function symbolTickSizeOf(symbol: unknown): number | undefined {
+      const reported = opts.symbolInfo?.symbol === symbol ? opts.symbolInfo : undefined;
+      const listed = opts.brokerSymbols?.find((entry) => entry.symbol === symbol);
+      const tickSize = Number((reported ?? listed)?.tickSize);
+      return Number.isFinite(tickSize) && tickSize > 0 ? tickSize : undefined;
+    }
+
+    /** The grouping asked for: one bar per `count` ticks, per `count` seconds, or per `count` ticks of price. */
     function chartGroupingOf(rawGrouping: unknown): StubTickGrouping {
       const asked = (rawGrouping ?? {}) as { kind?: unknown; count?: unknown };
       const count = Math.max(1, Math.floor(Number(asked.count)) || 1);
-      return { kind: asked.kind === 'seconds' ? 'seconds' : 'ticks', count };
+      if (asked.kind === 'seconds') {
+        return { kind: 'seconds', count };
+      }
+      return { kind: asked.kind === 'range' ? 'range' : 'ticks', count };
     }
 
     /** The start of the `secondsPerBar` block holding `second`, counted from its own broker day. */
@@ -915,11 +932,194 @@ export async function installTauriStub(
     /** The payload one draw of the chart's tick read publishes. */
     function chartTickBarsEventOf(
       read: HeldChartTickRead,
-      phase: 'opening' | 'older',
+      phase: 'opening' | 'older' | 'rebuilt',
       bars: StubChartTickBar[],
       more: boolean,
     ): Record<string, unknown> {
       return { symbol: read.symbol, interval: read.interval, phase, bars, more };
+    }
+
+    // ---- a range read's bars: bars of price, grouped from the recorded ticks the way the host groups them ----
+    // The stub cannot import the app's own fold (it runs in the page), so the rule is mirrored here in short.
+
+    /** The range a read measures its bars with: how many ticks of price one spans, and the price one moves. */
+    type StubRange = { readonly rangeTicks: number; readonly tickSize: number };
+
+    /** One bar of a range series while its prices are still numbers, which the wire carries as decimal strings. */
+    type RangeBar = { timeMs: number; open: number; high: number; low: number; close: number; volume: number };
+
+    /** What a range series holds: its bars, and the index of the first tick each of them grouped. */
+    type RangeSeries = { readonly bars: RangeBar[]; readonly firstTickIndex: number[] };
+
+    /** The way a price leaves a range: upwards by the bar's low, downwards by its high. */
+    const RANGE_UPWARDS = 1;
+    const RANGE_DOWNWARDS = -1;
+
+    type RangeDirection = typeof RANGE_UPWARDS | typeof RANGE_DOWNWARDS;
+
+    /** The whole ticks between `from` and `to`, so a float's last bit never breaks a bar a tick early. */
+    function priceTicksBetween(from: number, to: number, tickSize: number): number {
+      return Math.round((to - from) / tickSize);
+    }
+
+    /** The price one range spans: the ticks a bar counts, each as wide as the symbol's own tick size. */
+    function rangeSpanOf(range: StubRange): number {
+      return range.rangeTicks * range.tickSize;
+    }
+
+    /** When a bar whose own second is `second` is drawn: then, unless the bar before it already has that second. */
+    function rangeBarMsAfter(previousMs: number | undefined, second: number): number {
+      const tickMs = second * MILLISECONDS_PER_SECOND;
+      return previousMs === undefined ? tickMs : Math.max(tickMs, previousMs + MILLISECONDS_PER_SECOND);
+    }
+
+    /** One bar of a range series, timed after the bar before it and remembering the tick that opened it. */
+    function pushRangeBar(series: RangeSeries, bar: Omit<RangeBar, 'timeMs'>, second: number, tickIndex: number): void {
+      const previous = series.bars[series.bars.length - 1];
+      series.bars.push({ ...bar, timeMs: rangeBarMsAfter(previous?.timeMs, second) });
+      series.firstTickIndex.push(tickIndex);
+    }
+
+    /** The bar a range's first tick opens: its own price is all of its open, high, low and close. */
+    function openedRangeBar(price: number): Omit<RangeBar, 'timeMs'> {
+      return { open: price, high: price, low: price, close: price, volume: 1 };
+    }
+
+    /** The bar with one more tick folded into its high, low, close and count. */
+    function extendedRangeBar(bar: RangeBar, price: number): RangeBar {
+      return {
+        ...bar,
+        high: Math.max(bar.high, price),
+        low: Math.min(bar.low, price),
+        close: price,
+        volume: bar.volume + 1,
+      };
+    }
+
+    /** An empty bar spanning the range `start` → `end`, which a break stepped over without a tick of its own. */
+    function fillerRangeBar(start: number, end: number): Omit<RangeBar, 'timeMs'> {
+      return { open: start, high: Math.max(start, end), low: Math.min(start, end), close: end, volume: 0 };
+    }
+
+    /** The bar a break's tick opens on `bound`, its own price reaching the other end of it. */
+    function rangeTickBar(bound: number, price: number): Omit<RangeBar, 'timeMs'> {
+      return { open: bound, high: Math.max(bound, price), low: Math.min(bound, price), close: price, volume: 1 };
+    }
+
+    /** How many whole ranges the break from `edge` to `price` stepped over, past the one it closed on. */
+    function rangesSteppedOf(edge: number, price: number, range: StubRange): number {
+      return Math.ceil(Math.abs(priceTicksBetween(edge, price, range.tickSize)) / range.rangeTicks) - 1;
+    }
+
+    /**
+     * Closes `forming` on the range edge `price` broke, fills every whole range the break stepped over with an
+     * empty bar, and opens the tick's own bar on the bound it reached, as the host groups range bars.
+     */
+    function breakRange(
+      series: RangeSeries,
+      forming: RangeBar,
+      price: number,
+      second: number,
+      direction: RangeDirection,
+      range: StubRange,
+      tickIndex: number,
+    ): void {
+      const span = rangeSpanOf(range);
+      const edge = direction === RANGE_UPWARDS ? forming.low : forming.high;
+      const steps = rangesSteppedOf(edge, price, range);
+      // Bounds sit on the tick grid, as the app snaps them, so a float's last bit never leaves a bar's low over its open.
+      const bound = (ranges: number): number =>
+        Number((Math.round((edge + direction * ranges * span) / range.tickSize) * range.tickSize).toFixed(12));
+      const closingEdge = bound(1);
+      series.bars[series.bars.length - 1] =
+        direction === RANGE_UPWARDS
+          ? { ...forming, high: closingEdge, close: closingEdge }
+          : { ...forming, low: closingEdge, close: closingEdge };
+      for (let step = 1; step < steps; step += 1) {
+        pushRangeBar(series, fillerRangeBar(bound(step), bound(step + 1)), second, tickIndex);
+      }
+      pushRangeBar(series, rangeTickBar(bound(steps), price), second, tickIndex);
+    }
+
+    /** Folds one priced range tick into `series`, in place and in the order the recorded ticks arrived. */
+    function foldRangePrice(series: RangeSeries, tick: PricedChartTick, range: StubRange, tickIndex: number): void {
+      const second = Math.floor(tick.timeMs / MILLISECONDS_PER_SECOND);
+      const forming = series.bars[series.bars.length - 1];
+      if (forming === undefined) {
+        pushRangeBar(series, openedRangeBar(tick.price), second, tickIndex);
+        return;
+      }
+      const upwards = priceTicksBetween(forming.low, tick.price, range.tickSize) > range.rangeTicks;
+      const downwards = !upwards && priceTicksBetween(tick.price, forming.high, range.tickSize) > range.rangeTicks;
+      if (!upwards && !downwards) {
+        series.bars[series.bars.length - 1] = extendedRangeBar(forming, tick.price);
+        return;
+      }
+      breakRange(series, forming, tick.price, second, upwards ? RANGE_UPWARDS : RANGE_DOWNWARDS, range, tickIndex);
+    }
+
+    /** The bars `ticks` build for `range`, oldest first, and the tick each of them was opened from. */
+    function rangeSeriesOf(ticks: PricedChartTick[], range: StubRange): RangeSeries {
+      const series: RangeSeries = { bars: [], firstTickIndex: [] };
+      for (let index = 0; index < ticks.length; index += 1) {
+        foldRangePrice(series, ticks[index], range, index);
+      }
+      return series;
+    }
+
+    /** One range bar as the wire carries it: its prices as the decimal strings the host serializes. */
+    function wireBarOfRange(bar: RangeBar): StubChartTickBar {
+      return {
+        timeMs: bar.timeMs,
+        open: String(bar.open),
+        high: String(bar.high),
+        low: String(bar.low),
+        close: String(bar.close),
+        tickVolume: bar.volume,
+      };
+    }
+
+    /** The instant the oldest tick of the newest pane of `series` sits at, which the pages before it read before. */
+    function rangePaneStartMs(series: RangeSeries, ticks: PricedChartTick[]): number {
+      const startIndex = Math.max(0, series.bars.length - TICK_CHART_PANE_BARS);
+      return ticks[series.firstTickIndex[startIndex]]?.timeMs ?? ticks[ticks.length - 1]?.timeMs ?? 0;
+    }
+
+    /** The draw a range read opens with: the newest pane of its series, and the ticks its older pages read. */
+    function openingRangeDrawOf(
+      request: Record<string, unknown>,
+      grouping: StubTickGrouping,
+      ticks: PricedChartTick[],
+      range: StubRange,
+    ): Record<string, unknown> {
+      const series = rangeSeriesOf(ticks, range);
+      const read: HeldChartTickRead = {
+        symbol: request.symbol,
+        interval: request.interval,
+        grouping,
+        cursor: rangePaneStartMs(series, ticks),
+        heldTicks: [],
+        oldestSecond: 0,
+        newestMs: Number(request.newestMs ?? 0),
+      };
+      chartTickRead = read;
+      const pane = series.bars.slice(-TICK_CHART_PANE_BARS).map(wireBarOfRange);
+      return chartTickBarsEventOf(read, 'opening', pane, hasOlderTicks(read.symbol, read.cursor));
+    }
+
+    /**
+     * The draw a range read rebuilds once a scroll reads older ticks: the whole series of every tick the read
+     * now covers, which replaces the chart's bars. A page adds a pane of older ticks, and the read ends once
+     * none is left.
+     */
+    function rebuiltRangeDrawOf(read: HeldChartTickRead, range: StubRange): Record<string, unknown> {
+      const priced = pricedTicksOf(read.symbol);
+      const page = priced.filter((tick) => tick.timeMs < read.cursor).slice(-TICK_CHART_PAGE_TICKS);
+      const cursor = page[0]?.timeMs ?? read.cursor;
+      const covered = priced.filter((tick) => tick.timeMs >= cursor && tick.timeMs <= read.newestMs);
+      const bars = rangeSeriesOf(covered, range).bars.map(wireBarOfRange);
+      chartTickRead = { ...read, cursor, heldTicks: [] };
+      return chartTickBarsEventOf(read, 'rebuilt', bars, hasOlderTicks(read.symbol, cursor));
     }
 
     // jscpd:ignore-end
@@ -1146,6 +1346,17 @@ export async function installTauriStub(
         const grouping = chartGroupingOf(args.grouping);
         const newestMs = Number(args.newestMs ?? 0);
         const priced = pricedTicksOf(args.symbol).filter((tick) => tick.timeMs <= newestMs);
+        if (grouping.kind === 'range') {
+          const tickSize = symbolTickSizeOf(args.symbol);
+          if (tickSize === undefined) {
+            // A range bar is measured in the symbol's own tick size, which only its reported spec carries.
+            throw new Error(RANGE_TICK_SIZE_UNKNOWN);
+          }
+          const draw = openingRangeDrawOf(args, grouping, priced, { rangeTicks: grouping.count, tickSize });
+          // Async emit, like the host's own read: the command resolves before its bars land.
+          setTimeout(() => emit('chart-tick-bars', draw), opts.historyDelayMs ?? 0);
+          return null;
+        }
         const window = openingWindowOf(priced, grouping);
         const read: HeldChartTickRead = {
           symbol: args.symbol,
@@ -1154,6 +1365,7 @@ export async function installTauriStub(
           cursor: window.oldestMs,
           heldTicks: window.heldTicks,
           oldestSecond: window.bars[0] === undefined ? 0 : window.bars[0].timeMs / MILLISECONDS_PER_SECOND,
+          newestMs,
         };
         chartTickRead = read;
         const more = hasOlderTicks(read.symbol, read.cursor);
@@ -1165,6 +1377,16 @@ export async function installTauriStub(
       if (cmd === 'request_older_chart_tick_bars') {
         const read = chartTickRead;
         if (read === null) {
+          return null;
+        }
+        if (read.grouping.kind === 'range') {
+          const tickSize = symbolTickSizeOf(read.symbol);
+          if (tickSize === undefined) {
+            throw new Error(RANGE_TICK_SIZE_UNKNOWN);
+          }
+          // The rebuilt series replaces the chart's bars, so it answers every older ask with the whole series.
+          const draw = rebuiltRangeDrawOf(read, { rangeTicks: read.grouping.count, tickSize });
+          setTimeout(() => emit('chart-tick-bars', draw), opts.historyDelayMs ?? 0);
           return null;
         }
         // The page before the cursor completes the ticks the read holds short of a group.

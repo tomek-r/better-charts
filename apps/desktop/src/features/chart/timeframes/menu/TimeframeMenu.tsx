@@ -9,9 +9,10 @@ import {
 import { CaretIcon } from '../../../../shared/ui/icons/CaretIcon';
 import { StarIcon } from '../../../../shared/ui/icons/StarIcon';
 
-// TradingView lists its tick intervals first, so the section order is the same here.
+// TradingView lists its tick and range intervals first, so the section order is the same here.
 const sectionTitles: { section: IntervalSection; title: string }[] = [
   { section: 'ticks', title: 'Ticks' },
+  { section: 'range', title: 'Range' },
   { section: 'seconds', title: 'Seconds' },
   { section: 'minutes', title: 'Minutes' },
   { section: 'hours', title: 'Hours' },
@@ -86,7 +87,7 @@ function CustomIntervalInput({ canDraw, disabled, onAddInterval }: CustomInterva
         className="timeframe-menu-input"
         type="text"
         aria-label="Custom interval"
-        placeholder="37T, 5s, 7m, 4M"
+        placeholder="37T, 5s, 7m, 4M, 10R"
         autoComplete="off"
         spellCheck={false}
         value={text}

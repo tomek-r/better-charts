@@ -88,6 +88,18 @@ interface PageState {
 const emptyPageState = (): PageState => ({ key: '', symbol: '', timeframe: '', inFlight: false, anchorMs: undefined });
 
 /**
+ * The tick size the bridge reported for `symbol`, which a range interval's bars are measured in: unset while
+ * the bridge has reported no spec of that symbol, or reported no usable tick size for it.
+ */
+function knownTickSize(instrument: BrokerSymbol | undefined, symbol: string): number | undefined {
+  if (instrument === undefined || instrument.symbol !== symbol) {
+    return undefined;
+  }
+  const tickSize = Number(instrument.tickSize);
+  return Number.isFinite(tickSize) && tickSize > 0 ? tickSize : undefined;
+}
+
+/**
  * Market history, paging, profiles and live updates share one effect-run lifetime.
  * `tickBarsRef` is the slot the run publishes its tick bar source into, so the session's own
  * tick-interval commands show and stop the read this run owns. The slot belongs to the run, not to
@@ -156,6 +168,8 @@ export function createBridgeMarketRuntime(
     session,
     bars: createChartTickBarsPort(),
     brokerNowMs,
+    // A range interval's bars are measured in the symbol's own tick size, which its spec carries.
+    tickSizeOf: (symbol) => knownTickSize(stores.market.getState().instrument, symbol),
   });
   tickBarsRef.current = tickBars;
 
