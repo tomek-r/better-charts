@@ -24,6 +24,7 @@ import { smaPlugin } from '../src/features/indicators/sma/smaPlugin';
 import type { IndicatorTick } from '../src/shared/bridge/types';
 import { averageOf } from './helpers/averageValues';
 import {
+  assembleGlyphRows,
   canvasPaints,
   clearCanvasPaints,
   clearPriceAxisPaints,
