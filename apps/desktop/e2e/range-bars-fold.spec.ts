@@ -170,6 +170,20 @@ test.describe('folding quotes into range bars', () => {
 });
 
 test.describe('building a whole range series', () => {
+  test('every bar of a zig-zag walk is a whole bar the chart draws: ordered in time, its prices inside its range', () => {
+    const { bars } = tickBarTimeline(offsetWalk(ZIG_ZAG_TICK_COUNT, zigZagOffsetTicks), RANGE_GROUPING);
+    // Half a tick of slack absorbs the binary error of prices written as decimals.
+    const span = (RANGE_GROUPING.kind === 'range' ? RANGE_GROUPING.rangeTicks : 0) * TICK_SIZE + TICK_SIZE / 2;
+
+    expect(bars.length).toBeGreaterThan(1);
+    bars.forEach((bar, index) => {
+      expect(bar.low).toBeLessThanOrEqual(Math.min(bar.open, bar.close));
+      expect(bar.high).toBeGreaterThanOrEqual(Math.max(bar.open, bar.close));
+      expect(bar.high - bar.low).toBeLessThanOrEqual(span);
+      expect(bar.time).toBeGreaterThan(bars[index - 1]?.time ?? -Infinity);
+    });
+  });
+
   test('a few hundred zig-zag ticks build the timeline they fold into one by one', () => {
     const ticks = offsetWalk(ZIG_ZAG_TICK_COUNT, zigZagOffsetTicks);
 

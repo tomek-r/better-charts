@@ -147,9 +147,17 @@ function isMeasurableRange(range: ResolvedRange): boolean {
   return range.rangeTicks >= 1 && Number.isFinite(range.tickSize) && range.tickSize > 0;
 }
 
-/** The price `steps` ranges from `edge` in `direction`: one multiple of the span, never a sum of them. */
+/** Decimals enough to drop a float's last bits from any price on a tick grid, and few enough to keep every tick. */
+const GRID_PRICE_DECIMALS = 12;
+
+/**
+ * The price `steps` ranges from `edge` in `direction`: one multiple of the span, never a sum of them, snapped
+ * to the tick grid so it equals the decimal price a tick on that bound carries (1.0868, not 1.0868000000000002),
+ * which keeps a bar opened on the bound from having its low above its open.
+ */
 function rangeBound(edge: number, steps: number, direction: RangeDirection, range: ResolvedRange): number {
-  return edge + direction * steps * rangeSpanOf(range);
+  const onGrid = Math.round((edge + direction * steps * rangeSpanOf(range)) / range.tickSize) * range.tickSize;
+  return Number(onGrid.toFixed(GRID_PRICE_DECIMALS));
 }
 
 /**
