@@ -1,6 +1,12 @@
 //! Tick-history to fixed-range volume profile conversion tests.
 use super::common::*;
 use super::*;
+use crate::bridge::commands::{request_tick_profile_inner, ProfileStart};
+use crate::bridge::tests::profile_bars::{bar, bars_every, seed_symbol};
+use crate::execution_adapter::ExecutionAdapterState;
+use crate::execution_journal::ExecutionSafetyState;
+use trading_core::protocol::{HistorySnapshot, MarketTick};
+use trading_core::volume_profile::{RowLayout, DEFAULT_VALUE_AREA_PERCENT};
 
 #[test]
 fn tick_snapshot_builds_frontend_profile_shape() {
@@ -327,4 +333,482 @@ fn empty_profile_modes_serialize_null_bid_and_ask_levels() {
         "complete keeps reporting tick fetching, not computation"
     );
     assert!(empty["bins"].as_array().unwrap().is_empty());
+}
+
+// ---- Live refresh of a fixed range whose end lies in the future ----
+//
+// Such a range is refreshed every couple of seconds: the frontend asks again
+// with the same `fromMs` and a later `endMs` (the newest quote time) and waits
+// for one terminal event (`tick-profile` / `tick-profile-error` /
+// `tick-profile-cancelled`) of that exact identity before it asks again.
+//
+// These tests drive that loop through the real request path:
+// `request_tick_profile_inner` queues the work exactly as the `request_tick_profile`
+// command does, the two `flush_outbound` helpers below turn a queued request into
+// the page the bridge writes to the EA (and expect the answer under a fresh id),
+// and the real inbound handlers consume the EA's answers. Every test ends by
+// asserting that the newest request got a terminal event carrying its own end.
+
+const LIVE_SYMBOL: &str = "NAS100";
+const LIVE_SESSION: &str = "session-live";
+const LIVE_FROM_MS: i64 = 1_721_000_000_000;
+/// The end of the first load: the newest quote when the profile was placed.
+const FIRST_END_MS: i64 = LIVE_FROM_MS + 60_000;
+/// Two seconds later the newest quote moved the end a minute further.
+const SECOND_END_MS: i64 = LIVE_FROM_MS + 120_000;
+const MINUTE_MS: i64 = 60_000;
+
+/// A connected bridge with the chart on [`LIVE_SYMBOL`]. With symbol metadata
+/// cached (`true`) the request runs the bar estimate first, exactly as it does
+/// for a real chart symbol; without it the tick load starts directly.
+fn live_state(with_symbol_metadata: bool) -> BridgeState {
+    let state = BridgeState::with_symbol_cache_path(None);
+    *state.current_session.lock().unwrap() = Some(LIVE_SESSION.into());
+    state.market.lock().unwrap().symbol = Some(LIVE_SYMBOL.into());
+    state.status.lock().unwrap().supported_timeframes = ["M1", "M5", "M15", "H1", "D1"]
+        .iter()
+        .map(|code| (*code).to_owned())
+        .collect();
+    if with_symbol_metadata {
+        seed_symbol(&state, LIVE_SYMBOL);
+    }
+    state
+}
+
+/// One tick of the live feed: a bid change, so one unit of profile weight.
+fn live_tick(time_ms: i64) -> MarketTick {
+    profile_tick(time_ms, "100.00", "100.10", 2)
+}
+
+/// Starts the profile the way the frontend does and returns how it started.
+fn start_profile(state: &BridgeState, end_ms: i64) -> ProfileStart {
+    request_tick_profile_inner(
+        state,
+        LIVE_SYMBOL.into(),
+        LIVE_FROM_MS,
+        end_ms,
+        RowLayout::default(),
+        DEFAULT_VALUE_AREA_PERCENT,
+    )
+    .expect("the live request is valid")
+}
+
+/// What `flush_outbound` does with a queued profile request: take it, ask the
+/// controller for the page it maps to, and expect that page under a fresh id.
+/// Returns the page as the EA sees it.
+fn queued_tick_page(state: &BridgeState, request_id: &str) -> TickHistoryRequest {
+    assert!(
+        state.pending_tick_profile.lock().unwrap().take().is_some(),
+        "the request must be queued for the wire"
+    );
+    let (generation, page) = state
+        .tick_controller
+        .lock()
+        .unwrap()
+        .next_page()
+        .expect("a queued request maps to the next page");
+    *state.expected_tick_profile.lock().unwrap() =
+        Some((generation, request_id.to_owned(), page.clone()));
+    page.wire
+}
+
+/// The same for the profile's own bar-history page (the load estimate and the
+/// approximate profile's pages).
+fn queued_bar_page(state: &BridgeState, request_id: &str) -> HistoryRequest {
+    let (generation, page) = state
+        .pending_profile_bars
+        .lock()
+        .unwrap()
+        .take()
+        .expect("the profile queued a bar page");
+    *state.expected_profile_bars.lock().unwrap() =
+        Some((generation, request_id.to_owned(), page.clone()));
+    page
+}
+
+/// Feeds the EA's answer to an awaited tick-profile page through the real
+/// `tick_history_snapshot` handler.
+async fn answer_tick_page(
+    inbound: &Inbound<'_>,
+    request_id: &str,
+    wire: &TickHistoryRequest,
+    ticks: Vec<MarketTick>,
+    complete: bool,
+) -> InboundOutcome {
+    let snapshot = TickHistorySnapshot {
+        request_id: request_id.to_owned(),
+        symbol: wire.symbol.clone(),
+        from_ms: wire.from_ms,
+        to_ms: wire.to_ms,
+        tick_size: "0.1".into(),
+        complete,
+        ticks,
+    };
+    let envelope = Envelope {
+        v: PROTOCOL_VERSION,
+        message_type: MessageType::TickHistorySnapshot,
+        id: request_id.to_owned(),
+        session_id: Some(LIVE_SESSION.to_owned()),
+        sent_at_ms: 0,
+        payload: serde_json::to_value(snapshot).unwrap(),
+    };
+    tick_history(inbound, envelope).await
+}
+
+/// Feeds the EA's answer to an awaited profile bar page through the real
+/// `history_snapshot` handler.
+async fn answer_bar_page(
+    inbound: &Inbound<'_>,
+    request_id: &str,
+    page: &HistoryRequest,
+    complete: bool,
+    candles: Vec<MarketCandle>,
+) -> InboundOutcome {
+    let snapshot = HistorySnapshot {
+        request_id: request_id.to_owned(),
+        symbol: page.symbol.clone(),
+        timeframe: page.timeframe.clone(),
+        complete,
+        candles,
+        before_ms: page.before_ms,
+    };
+    let envelope = Envelope {
+        v: PROTOCOL_VERSION,
+        message_type: MessageType::HistorySnapshot,
+        id: request_id.to_owned(),
+        session_id: Some(LIVE_SESSION.to_owned()),
+        sent_at_ms: 0,
+        payload: serde_json::to_value(snapshot).unwrap(),
+    };
+    history_snapshot(inbound, envelope).await
+}
+
+/// `count` one-minute bars from `first_ms`, each carrying `volume` ticks.
+fn minute_bars(first_ms: i64, count: i64, volume: u64) -> Vec<MarketCandle> {
+    bars_every(first_ms, MINUTE_MS, count, volume)
+}
+
+/// The first load of the open range: one complete page ending at `end_ms`,
+/// answered with `ticks`.
+async fn load_range(
+    inbound: &Inbound<'_>,
+    state: &BridgeState,
+    request_id: &str,
+    end_ms: i64,
+    ticks: Vec<MarketTick>,
+) {
+    start_profile(state, end_ms);
+    let page = queued_tick_page(state, request_id);
+    assert_eq!((page.from_ms, page.to_ms), (LIVE_FROM_MS, end_ms));
+    answer_tick_page(inbound, request_id, &page, ticks, true).await;
+}
+
+#[tokio::test]
+async fn a_tick_refresh_asks_only_for_the_new_gap_and_emits_the_newer_end() {
+    let state = live_state(false);
+    let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
+    let recorded = Arc::new(RecordedEvents::default());
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    let inbound = Inbound {
+        events: &events,
+        state: &state,
+        adapter: &adapter,
+        session_id: LIVE_SESSION,
+    };
+
+    // The first load of the open range: the whole range, one complete page.
+    load_range(
+        &inbound,
+        &state,
+        "rust-ticks-1",
+        FIRST_END_MS,
+        vec![
+            live_tick(LIVE_FROM_MS + 10_000),
+            live_tick(LIVE_FROM_MS + 20_000),
+            live_tick(LIVE_FROM_MS + 30_000),
+        ],
+    )
+    .await;
+    let profiles = recorded.named("tick-profile");
+    assert_eq!(profiles.len(), 1, "the load must end with one profile");
+    assert_eq!(profiles[0]["fromMs"], LIVE_FROM_MS);
+    assert_eq!(profiles[0]["endMs"], FIRST_END_MS);
+    assert_eq!(profiles[0]["totalWeight"], 3);
+
+    // The ~2 s refresh: the same start, the newest quote later.
+    let refresh = start_profile(&state, SECOND_END_MS);
+    assert!(matches!(refresh, ProfileStart::Loading(_)));
+    let page = queued_tick_page(&state, "rust-ticks-2");
+    assert_eq!(
+        (page.from_ms, page.to_ms),
+        (FIRST_END_MS, SECOND_END_MS),
+        "only the ticks the cache does not hold are asked for"
+    );
+    answer_tick_page(
+        &inbound,
+        "rust-ticks-2",
+        &page,
+        vec![
+            live_tick(FIRST_END_MS + 5_000),
+            live_tick(FIRST_END_MS + 15_000),
+        ],
+        true,
+    )
+    .await;
+
+    let profiles = recorded.named("tick-profile");
+    assert_eq!(
+        profiles.len(),
+        2,
+        "the refresh must end with its own profile"
+    );
+    assert_eq!(profiles[1]["fromMs"], LIVE_FROM_MS);
+    assert_eq!(profiles[1]["endMs"], SECOND_END_MS);
+    assert_eq!(
+        profiles[1]["totalWeight"], 5,
+        "the refresh adds the new ticks to the ones the cache holds"
+    );
+    assert!(recorded.named("tick-profile-error").is_empty());
+    assert!(
+        state.pending_tick_profile.lock().unwrap().is_none(),
+        "the refresh is answered, not left queued"
+    );
+}
+
+#[tokio::test]
+async fn a_refresh_the_tick_cache_already_covers_still_answers_with_its_own_end() {
+    let state = live_state(false);
+    let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
+    let recorded = Arc::new(RecordedEvents::default());
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    let inbound = Inbound {
+        events: &events,
+        state: &state,
+        adapter: &adapter,
+        session_id: LIVE_SESSION,
+    };
+
+    load_range(
+        &inbound,
+        &state,
+        "rust-ticks-1",
+        FIRST_END_MS,
+        vec![
+            live_tick(LIVE_FROM_MS + 10_000),
+            live_tick(LIVE_FROM_MS + 20_000),
+            live_tick(LIVE_FROM_MS + 30_000),
+        ],
+    )
+    .await;
+    assert_eq!(recorded.named("tick-profile").len(), 1);
+
+    // The live edge did not advance, so the same range is asked again and the
+    // cache answers it. `request_tick_profile` publishes a `Ready` result itself
+    // (commands/market.rs:375-380); that is this refresh's terminal event.
+    let repeat = start_profile(&state, FIRST_END_MS);
+    let ProfileStart::Ready(result) = repeat else {
+        panic!("a fully cached range must answer at once, not load again")
+    };
+    assert_eq!(
+        result.end_ms, FIRST_END_MS,
+        "the cached answer must name the end that was asked for"
+    );
+    bridge_emit(&events, "tick-profile", *result);
+    assert!(
+        state.pending_tick_profile.lock().unwrap().is_none(),
+        "nothing is asked of the EA for a cached range"
+    );
+    let profiles = recorded.named("tick-profile");
+    assert_eq!(
+        profiles.len(),
+        2,
+        "the refresh must end with its own profile"
+    );
+    assert_eq!(profiles[1]["endMs"], FIRST_END_MS);
+    assert_eq!(profiles[1]["totalWeight"], 3);
+
+    // An end that lies inside the ticks the cache already holds: still answered,
+    // still naming the requested end and counting only the ticks before it.
+    let inside_end = LIVE_FROM_MS + 25_000;
+    let inside = start_profile(&state, inside_end);
+    let ProfileStart::Ready(result) = inside else {
+        panic!("a range inside the cached ticks must answer at once, not load again")
+    };
+    assert_eq!(result.end_ms, inside_end);
+    assert_eq!(result.from_ms, LIVE_FROM_MS);
+    assert_eq!(result.total_weight, 2);
+    bridge_emit(&events, "tick-profile", *result);
+    let profiles = recorded.named("tick-profile");
+    assert_eq!(profiles.len(), 3, "every refresh ends with its own profile");
+    assert_eq!(profiles[2]["endMs"], inside_end);
+    assert_eq!(profiles[2]["totalWeight"], 2);
+    assert!(recorded.named("tick-profile-error").is_empty());
+}
+
+#[tokio::test]
+async fn a_tick_refresh_through_the_bar_estimate_emits_the_newer_end() {
+    // Cached symbol metadata makes every request run the bar estimate first,
+    // which is the path a real chart symbol takes.
+    let state = live_state(true);
+    let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
+    let recorded = Arc::new(RecordedEvents::default());
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    let inbound = Inbound {
+        events: &events,
+        state: &state,
+        adapter: &adapter,
+        session_id: LIVE_SESSION,
+    };
+
+    // First load: the estimate page, then the exact ticks of the whole range.
+    start_profile(&state, FIRST_END_MS);
+    assert!(
+        state.pending_tick_profile.lock().unwrap().is_none(),
+        "the estimate runs before any tick is read"
+    );
+    let estimate = queued_bar_page(&state, "rust-profile-bars-1");
+    assert_eq!(estimate.timeframe, "M1");
+    assert_eq!(estimate.before_ms, Some(FIRST_END_MS));
+    answer_bar_page(
+        &inbound,
+        "rust-profile-bars-1",
+        &estimate,
+        true,
+        minute_bars(LIVE_FROM_MS, 1, 1),
+    )
+    .await;
+    let page = queued_tick_page(&state, "rust-ticks-1");
+    assert_eq!((page.from_ms, page.to_ms), (LIVE_FROM_MS, FIRST_END_MS));
+    answer_tick_page(
+        &inbound,
+        "rust-ticks-1",
+        &page,
+        vec![
+            live_tick(LIVE_FROM_MS + 10_000),
+            live_tick(LIVE_FROM_MS + 20_000),
+            live_tick(LIVE_FROM_MS + 30_000),
+        ],
+        true,
+    )
+    .await;
+    assert_eq!(recorded.named("tick-profile").len(), 1);
+
+    // The refresh repeats the estimate, then asks the ticks only for the gap.
+    start_profile(&state, SECOND_END_MS);
+    let estimate = queued_bar_page(&state, "rust-profile-bars-2");
+    assert_eq!(estimate.timeframe, "M1");
+    assert_eq!(estimate.before_ms, Some(SECOND_END_MS));
+    answer_bar_page(
+        &inbound,
+        "rust-profile-bars-2",
+        &estimate,
+        true,
+        minute_bars(LIVE_FROM_MS, 2, 1),
+    )
+    .await;
+    let page = queued_tick_page(&state, "rust-ticks-2");
+    assert_eq!(
+        (page.from_ms, page.to_ms),
+        (FIRST_END_MS, SECOND_END_MS),
+        "the estimate must not make the refresh re-read the cached ticks"
+    );
+    answer_tick_page(
+        &inbound,
+        "rust-ticks-2",
+        &page,
+        vec![
+            live_tick(FIRST_END_MS + 5_000),
+            live_tick(FIRST_END_MS + 15_000),
+        ],
+        true,
+    )
+    .await;
+
+    let profiles = recorded.named("tick-profile");
+    assert_eq!(
+        profiles.len(),
+        2,
+        "the refresh must end with its own profile"
+    );
+    assert_eq!(profiles[1]["endMs"], SECOND_END_MS);
+    assert_eq!(profiles[1]["totalWeight"], 5);
+    assert_eq!(profiles[1]["source"], "ticks");
+    assert!(recorded.named("tick-profile-error").is_empty());
+}
+
+#[tokio::test]
+async fn a_refresh_the_estimate_answers_with_bars_still_emits_a_profile() {
+    let state = live_state(true);
+    let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
+    let recorded = Arc::new(RecordedEvents::default());
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    let inbound = Inbound {
+        events: &events,
+        state: &state,
+        adapter: &adapter,
+        session_id: LIVE_SESSION,
+    };
+
+    // First load through the estimate and the exact ticks.
+    start_profile(&state, FIRST_END_MS);
+    let estimate = queued_bar_page(&state, "rust-profile-bars-1");
+    answer_bar_page(
+        &inbound,
+        "rust-profile-bars-1",
+        &estimate,
+        true,
+        minute_bars(LIVE_FROM_MS, 1, 1),
+    )
+    .await;
+    let page = queued_tick_page(&state, "rust-ticks-1");
+    answer_tick_page(
+        &inbound,
+        "rust-ticks-1",
+        &page,
+        vec![
+            live_tick(LIVE_FROM_MS + 10_000),
+            live_tick(LIVE_FROM_MS + 20_000),
+            live_tick(LIVE_FROM_MS + 30_000),
+        ],
+        true,
+    )
+    .await;
+    assert_eq!(recorded.named("tick-profile").len(), 1);
+
+    // The refresh's estimate now calls the range too expensive for ticks, so the
+    // approximate bar profile is collected for the whole range instead.
+    start_profile(&state, SECOND_END_MS);
+    let estimate = queued_bar_page(&state, "rust-profile-bars-2");
+    let budget = trading_core::protocol::max_estimated_profile_ticks();
+    answer_bar_page(
+        &inbound,
+        "rust-profile-bars-2",
+        &estimate,
+        true,
+        vec![bar(LIVE_FROM_MS, budget + 1)],
+    )
+    .await;
+    let page = queued_bar_page(&state, "rust-profile-bars-3");
+    assert_eq!(page.timeframe, "M1");
+    assert_eq!(page.before_ms, Some(SECOND_END_MS));
+    answer_bar_page(
+        &inbound,
+        "rust-profile-bars-3",
+        &page,
+        true,
+        minute_bars(LIVE_FROM_MS, 2, 10),
+    )
+    .await;
+
+    let profiles = recorded.named("tick-profile");
+    assert_eq!(
+        profiles.len(),
+        2,
+        "the refresh must end with its own profile, from bars or ticks"
+    );
+    assert_eq!(profiles[1]["endMs"], SECOND_END_MS);
+    assert_eq!(profiles[1]["source"], "bars");
+    assert_eq!(profiles[1]["barTimeframe"], "M1");
+    assert_eq!(profiles[1]["totalWeight"], 20);
+    assert!(recorded.named("tick-profile-error").is_empty());
 }

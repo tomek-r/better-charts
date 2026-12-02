@@ -1,6 +1,6 @@
 //! The chart's tick bars: the host reads the ticks of a tick-built interval itself, under its own
 //! reserved key, and publishes only the bars they build, so the frontend never takes the raw ticks.
-use super::common::RecordedEvents;
+use super::common::{broker_symbol, RecordedEvents};
 use super::*;
 use std::time::Instant;
 use trading_core::protocol::MarketTick;
@@ -202,6 +202,92 @@ fn the_chart_s_tick_read_refuses_a_disconnected_bridge_another_symbol_and_no_bar
         no_instant.err().as_deref(),
         Some("invalid tick chart instant")
     );
+}
+
+/// The range a range chart asks for, and the one past the widest a chart offers.
+const RANGE_TICKS: u32 = 10;
+const TOO_WIDE_RANGE_TICKS: u32 = 10_001;
+
+/// The tick size the chart symbol's cache remembers, which a range bar is measured in.
+const SYMBOL_TICK_SIZE: &str = "0.1";
+
+/// The range grouping a range chart asks for: one bar per this many of the symbol's tick sizes.
+fn grouping_range(count: u32) -> ChartTickGroupingInput {
+    ChartTickGroupingInput::Range { count }
+}
+
+/// Remembers the tick size of the chart symbol, so the host can measure a range bar on it.
+fn remember_tick_size(state: &BridgeState) {
+    let mut symbol = broker_symbol(SYMBOL);
+    symbol.tick_size = SYMBOL_TICK_SIZE.into();
+    state.remember_symbols([symbol]);
+}
+
+#[test]
+fn a_range_chart_is_refused_while_its_symbol_has_no_tick_size() {
+    let (state, recorded) = tick_chart_state();
+    let events: Arc<dyn BridgeEvents> = recorded;
+
+    let refused = show_chart_tick_bars_inner(
+        &state,
+        &events,
+        SYMBOL.into(),
+        INTERVAL.into(),
+        grouping_range(RANGE_TICKS),
+        NOW_MS,
+    );
+
+    assert_eq!(refused.err().as_deref(), Some("range tick size unknown"));
+}
+
+#[test]
+fn a_range_chart_of_a_symbol_with_a_tick_size_queues_its_newest_minute() {
+    let (state, recorded) = tick_chart_state();
+    let events: Arc<dyn BridgeEvents> = recorded;
+    remember_tick_size(&state);
+
+    show_chart_tick_bars_inner(
+        &state,
+        &events,
+        SYMBOL.into(),
+        INTERVAL.into(),
+        grouping_range(RANGE_TICKS),
+        NOW_MS,
+    )
+    .expect("the host measures the range in the symbol's tick size");
+
+    let queued = claim_next_tick_request(&state, &state.next_request_id, Instant::now())
+        .expect("the read queued its newest window");
+    assert_eq!(queued.request.key, CHART_TICK_BARS_KEY);
+    assert_eq!(
+        (queued.request.page.from_ms, queued.request.page.to_ms),
+        (NOW_MS + 1 - MINUTE_MS, NOW_MS + 1),
+        "the newest minute, half-open, so the tick at the newest instant is held"
+    );
+}
+
+#[test]
+fn a_range_chart_of_no_range_or_one_past_the_widest_is_refused() {
+    let (state, recorded) = tick_chart_state();
+    let events: Arc<dyn BridgeEvents> = recorded;
+    remember_tick_size(&state);
+
+    for count in [0, TOO_WIDE_RANGE_TICKS] {
+        let refused = show_chart_tick_bars_inner(
+            &state,
+            &events,
+            SYMBOL.into(),
+            INTERVAL.into(),
+            grouping_range(count),
+            NOW_MS,
+        );
+
+        assert_eq!(
+            refused.err().as_deref(),
+            Some("invalid tick chart interval"),
+            "a range of {count} ticks"
+        );
+    }
 }
 
 #[test]

@@ -9,11 +9,10 @@ import {
   isTickBuiltInterval,
   isTickInterval,
   secondsPerBarOf,
-  type TickGrouping,
 } from '../src/shared/bridge/chartIntervals';
 import { lastChartSelectionKey } from '../src/features/bridge/lastChartSelection/lastChartSelection';
 import { INITIAL_TICK_BARS } from '../src/features/bridge/market/chartTickBars';
-import { foldTick, tickBarTimeline } from '../src/features/chart/engine/bars/tickBarTimeline';
+import { foldTick, tickBarTimeline, type FoldGrouping } from '../src/features/chart/engine/bars/tickBarTimeline';
 import { indicatorSettingsSchema } from '../src/features/chart/engine/indicators/indicatorDisplaySettings';
 import { resolveSettingValues } from '../src/features/chart/engine/settings/settingsSchema';
 import { DEFAULT_CHART_TIME_LABELS, createChartTimeFormat } from '../src/features/chart/timeZone/chartTimeFormat';
@@ -25,7 +24,6 @@ import { smaPlugin } from '../src/features/indicators/sma/smaPlugin';
 import type { IndicatorTick } from '../src/shared/bridge/types';
 import { averageOf } from './helpers/averageValues';
 import {
-  assembleGlyphRows,
   canvasPaints,
   clearCanvasPaints,
   clearPriceAxisPaints,
@@ -39,13 +37,22 @@ import { openChart } from './helpers/openChart';
 import { readStoredJson } from './helpers/pageStorage';
 import { EURUSD_CHART } from './helpers/savedIndicators';
 import {
+  MILLISECONDS_PER_SECOND,
+  chartBars,
+  chooseInterval,
+  countdownTexts,
+  intervalButton,
+  invocationsOf,
+  quote,
+  tickAt,
+  tickReads,
+} from './helpers/tickChartPage';
+import {
   STUB_NOW,
   brokerSymbolFixture,
   eurusdFormingBar,
-  eurusdQuote,
   gotoWithStub,
   pushEvent,
-  stubInvocations,
   type RecordedInvoke,
   type RecordedTicks,
 } from './helpers/tauriStub';
@@ -55,7 +62,6 @@ import {
  * bars built from the symbol's raw ticks, and those bars kept live from the quotes.
  */
 
-const MILLISECONDS_PER_SECOND = 1000;
 /** Ten o'clock UTC, on a whole second, so every bar time of the pure cases is exact. */
 const FIRST_TICK_MS = Date.UTC(2024, 4, 14, 10, 0);
 const FIRST_TICK_SECONDS = FIRST_TICK_MS / MILLISECONDS_PER_SECOND;
@@ -63,12 +69,6 @@ const FIRST_TICK_SECONDS = FIRST_TICK_MS / MILLISECONDS_PER_SECOND;
 const ACCOUNT_KEY = '50123456@Broker-Demo';
 /** The ticks one bar of the interval these cases read groups. */
 const TICKS_PER_BAR = 10;
-const COUNTDOWN_TEXT = /^\d{2}:\d{2}(:\d{2})?$/;
-
-/** A tick of `timeMs` quoting `price` on both sides, so the bar it builds carries that price. */
-function tickAt(timeMs: number, price: string): IndicatorTick {
-  return { timeMs, bid: price, ask: price, last: price, volume: 1 };
-}
 
 /** The price these cases rise by, as the wire's decimal string. */
 function priceOf(index: number): string {
@@ -81,38 +81,13 @@ function risingTicks(count: number, startMs: number): IndicatorTick[] {
 }
 
 /** The grouping of a bar of `ticksPerBar` ticks, as the chart asks the timeline for one. */
-function ticksGrouping(ticksPerBar: number): TickGrouping {
+function ticksGrouping(ticksPerBar: number): FoldGrouping {
   return { kind: 'ticks', ticksPerBar };
 }
 
 /** The grouping of a bar of `seconds` seconds, as the chart asks the timeline for one. */
-function secondsGrouping(seconds: number): TickGrouping {
+function secondsGrouping(seconds: number): FoldGrouping {
   return { kind: 'seconds', seconds };
-}
-
-const quote = (timeMs: number, bid?: string) => eurusdQuote(timeMs, bid);
-
-const chartBars = (page: Page) => page.evaluate(() => window.__chartTest?.data() ?? []);
-
-/** Every `mm:ss` the price axis painted since the paints were last cleared. */
-async function countdownTexts(page: Page): Promise<string[]> {
-  const rows = assembleGlyphRows(await priceAxisPaints(page));
-  return rows.map((row) => row.text).filter((text) => COUNTDOWN_TEXT.test(text));
-}
-
-async function invocationsOf(page: Page, cmd: string): Promise<RecordedInvoke[]> {
-  return (await stubInvocations(page)).filter((entry) => entry.cmd === cmd);
-}
-
-const intervalButton = (page: Page, label: string) =>
-  page.getByRole('group', { name: 'Chart timeframe' }).getByRole('button', { name: label, exact: true });
-
-/** Picks the interval that `label` names from the menu the chevron opens. */
-async function chooseInterval(page: Page, label: string): Promise<void> {
-  await page.getByRole('button', { name: 'More timeframes' }).click();
-  const menu = page.getByRole('dialog', { name: 'Timeframes' });
-  await menu.getByRole('button', { name: label, exact: true }).click();
-  await expect(menu).toHaveCount(0);
 }
 
 /** The chart selection the app stored for the stub's account. */
@@ -299,8 +274,8 @@ test('the interval menu lists a Ticks section first with its four choices', asyn
   await expect(rows.nth(1)).toHaveText('10 ticks');
   await expect(rows.nth(2)).toHaveText('100 ticks');
   await expect(rows.nth(3)).toHaveText('1000 ticks');
-  // The MT5 sections follow, as they did before ticks were offered.
-  await expect(rows.nth(4)).toHaveText('1 minute');
+  // The Range section and the MT5 ones follow, as the MT5 ones followed the ticks before ranges were offered.
+  await expect(rows.nth(8)).toHaveText('1 minute');
 });
 
 test('choosing 10 ticks asks the host for the bars of the chart symbol’s ticks', async ({ page }) => {
@@ -499,11 +474,6 @@ function timeAxisTexts(paints: readonly CanvasPaint[]): string[] {
 /** Whether the time axis has painted a mark reading its own second, as a tick interval's bars are. */
 async function axisReadsSeconds(page: Page): Promise<boolean> {
   return timeAxisTexts(await canvasPaints(page)).some((text) => /^\d{2}:\d{2}:\d{2}$/.test(text));
-}
-
-/** How many older tick pages the chart has asked the host for. */
-async function tickReads(page: Page): Promise<number> {
-  return (await invocationsOf(page, 'request_older_chart_tick_bars')).length;
 }
 
 const pointerReadout = (page: Page) => page.evaluate(() => window.__chartTest?.pointerReadout() ?? null);

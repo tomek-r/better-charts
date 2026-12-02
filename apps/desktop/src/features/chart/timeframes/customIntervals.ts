@@ -1,4 +1,4 @@
-import { TICK_INTERVALS } from '../../../shared/bridge/chartIntervals';
+import { RANGE_INTERVALS, TICK_INTERVALS } from '../../../shared/bridge/chartIntervals';
 import { isDrawableInterval } from '../../../shared/bridge/chartIntervalModel';
 import { timeframeOptions } from '../../../shared/bridge/timeframes';
 
@@ -7,6 +7,7 @@ export const customIntervalsKey = 'better-charts.custom-intervals.v1';
 /** The codes the menu lists for everyone, which the user does not have to type to see. */
 const LISTED_CODES: readonly string[] = [
   ...TICK_INTERVALS.map((interval) => interval.code),
+  ...RANGE_INTERVALS.map((interval) => interval.code),
   ...timeframeOptions.map((option) => option.wire),
 ];
 

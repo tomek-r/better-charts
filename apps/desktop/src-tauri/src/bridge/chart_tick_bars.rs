@@ -13,16 +13,17 @@
 //! commands and the ticks answer all run inside that gate.
 
 use super::{
-    bridge_emit, log_warn, queue_indicator_ticks, tauri_events, BridgeEvents, BridgeState,
-    IndicatorTicksRequest, TickHistorySnapshot,
+    bridge_emit, cached_tick_size, log_warn, queue_indicator_ticks, tauri_events, BridgeEvents,
+    BridgeState, IndicatorTicksRequest, TickHistorySnapshot,
 };
 use crate::chart_tick_read::{
     frame_page_bound, ChartTickRead, ReadStep, TickBarsDraw, TickWindow, MILLISECONDS_PER_SECOND,
 };
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, MutexGuard};
 use tauri::State;
-use trading_core::tick_bars::{priced_ticks, TickBar, TickGrouping};
+use trading_core::tick_bars::{priced_ticks, RangeSize, TickBar, TickGrouping};
 
 /// The key the chart's tick read is routed under. The frontend never asks for it, and an answer under
 /// it fills the chart's own read instead of being published as `indicator-ticks`.
@@ -37,8 +38,15 @@ const MAX_TICKS_PER_BAR: u32 = 100_000;
 /// The most seconds one bar may group: a day holds no more, and a longer block cannot be drawn.
 const MAX_SECONDS_PER_BAR: u32 = 86_400;
 
+/// The widest range a chart offers, in symbol ticks: a range bar spans at most this many of them.
+const MAX_RANGE_TICKS: u32 = 10_000;
+
 const INVALID_INTERVAL: &str = "invalid tick chart interval";
 const INVALID_INSTANT: &str = "invalid tick chart instant";
+
+/// The refusal of a range grouping the host cannot measure: a range bar is as wide as a count of the
+/// symbol's tick sizes, and the host knows none for its symbol.
+const RANGE_TICK_SIZE_UNKNOWN: &str = "range tick size unknown";
 
 /// How the chart turned an interval into bars, as the frontend names it.
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -48,12 +56,14 @@ pub(crate) enum ChartTickGroupingInput {
     Ticks { count: u32 },
     /// One bar per `count` seconds of the broker day.
     Seconds { count: u32 },
+    /// One bar per span of `count` of the symbol's own tick sizes.
+    Range { count: u32 },
 }
 
 impl ChartTickGroupingInput {
     /// The grouping the read builds bars with, or the refusal the chart gets for an interval it
-    /// cannot draw.
-    fn grouping(self) -> Result<TickGrouping, String> {
+    /// cannot draw; `tick_size` is the symbol's, which a range bar is measured in.
+    fn grouping(self, tick_size: Option<Decimal>) -> Result<TickGrouping, String> {
         match self {
             Self::Ticks { count } if (1..=MAX_TICKS_PER_BAR).contains(&count) => {
                 Ok(TickGrouping::Ticks(count))
@@ -61,9 +71,20 @@ impl ChartTickGroupingInput {
             Self::Seconds { count } if (1..=MAX_SECONDS_PER_BAR).contains(&count) => {
                 Ok(TickGrouping::Seconds(count))
             }
+            Self::Range { count } if (1..=MAX_RANGE_TICKS).contains(&count) => {
+                let tick_size = tick_size.ok_or_else(range_tick_size_unknown)?;
+                RangeSize::new(count, tick_size)
+                    .map(TickGrouping::Range)
+                    .ok_or_else(range_tick_size_unknown)
+            }
             _ => Err(INVALID_INTERVAL.to_owned()),
         }
     }
+}
+
+/// The refusal a range grouping gets when the host cannot measure its symbol's tick size.
+fn range_tick_size_unknown() -> String {
+    RANGE_TICK_SIZE_UNKNOWN.to_owned()
 }
 
 /// The chart's tick read, bound to the symbol and interval it draws: a read of the symbol the chart
@@ -118,7 +139,8 @@ struct ChartTickPage {
 pub(crate) struct ChartTickBarsView {
     pub(crate) symbol: String,
     pub(crate) interval: String,
-    /// `opening` for the pane the read filled, `older` for the page a scroll asked for.
+    /// `opening` for the pane the read filled, `older` for the page a scroll asked for, `rebuilt`
+    /// for a range read's whole series after an older page.
     pub(crate) phase: &'static str,
     pub(crate) bars: Vec<ChartTickBarView>,
     /// Whether the chart may ask for older bars after these.
@@ -184,7 +206,7 @@ pub(crate) fn show_chart_tick_bars_inner(
     grouping: ChartTickGroupingInput,
     newest_ms: i64,
 ) -> Result<(), String> {
-    let grouping = grouping.grouping()?;
+    let grouping = grouping.grouping(cached_tick_size(state, &symbol))?;
     if newest_ms <= 0 {
         return Err(INVALID_INSTANT.to_owned());
     }

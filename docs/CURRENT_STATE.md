@@ -74,6 +74,16 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   asks for nothing more: the last draw says no more history follows, so the chart's
   paging latches the end of history and a scroll cannot start a request loop. There is no history-limit
   notice in the chart to reuse, so nothing is said on screen.
+- Range intervals draw bars of N ticks of price: a bar's high and low stay within N
+  of the symbol's own tick sizes (a price exactly N ticks away still belongs to it).
+  A price further away closes the bar on the bound N ticks from its far edge and
+  opens the next bar on the bound the price reached. The interval menu lists `10R`, `50R`, `100R` and `500R` in a "Range"
+  section after "Ticks", and the menu's input takes any other count up to 10,000
+  (`R7`, `R1000`). The price a bar is fed is the tick's bid, else its last. The bars
+  are built by the host from the chart symbol's raw ticks, as an N-tick bar is, and
+  bars the ticks jump over are filled in with no volume, so the series never leaves
+  a gap. A range bar has no span of time of its own, so it draws no bar countdown,
+  and a scroll past the oldest bar rebuilds the whole series from the older ticks.
 - Seconds intervals (`S5`, `S15`, `S30`, `S90` through `S86400`) draw bars built
   from the same raw ticks on a fixed grid: a bar covers a block of N seconds
   counted from the start of the tick's broker day (00:00 of its server-time day),
@@ -94,8 +104,8 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   forming block from its base candles, so a live base candle of the same time
   replaces its own instead of counting twice.
 - The timeframe menu has one input that takes any interval the model allows
-  (`37T`, `5s`, `7` or `7m`, `5h`, `5D`, `2W`, `4M`): Enter draws it and
-  remembers it in the menu under its own section (Ticks, Seconds, Minutes, Hours,
+  (`37T`, `10R`, `5s`, `7` or `7m`, `5h`, `5D`, `2W`, `4M`): Enter draws it and
+  remembers it in the menu under its own section (Ticks, Range, Seconds, Minutes, Hours,
   Days & above), where it can be starred or removed. Text that names no interval,
   a count past its unit's cap, or an interval whose bars MT5 does not offer on
   this account (a native timeframe the handshake does not advertise, or an
