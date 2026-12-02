@@ -28,6 +28,33 @@ const T0 = FIRST_TICK_MS / 1000;
 /** The empty timeline a live range chart starts with, before its first quote. */
 const EMPTY_TIMELINE: TickBarTimeline = { bars: [], formingPrices: [] };
 
+/** The base price a generated walk counts its offsets from. */
+const WALK_BASE_PRICE = 1.085;
+
+/** The decimals that write a walk's price exactly at the symbol's own tick size. */
+const PRICE_DECIMALS = 5;
+
+/** The stride of a zig-zag tick's offset, which cycles through every offset a tick can land on. */
+const ZIG_ZAG_JUMP_MULTIPLIER = 7919;
+
+/** The offsets a zig-zag tick's stride cycles through, counted from zero. */
+const ZIG_ZAG_OFFSET_COUNT = 61;
+
+/** Half those offsets, so the zig-zag walks thirty ticks either side of the base price. */
+const ZIG_ZAG_CENTRE = 30;
+
+/** A zig-zag long enough to cross several ranges and to land back inside the one it left. */
+const ZIG_ZAG_TICK_COUNT = 300;
+
+/** A step of twenty-five ticks: past R10's ten, so nearly every tick of the long walk breaks a range. */
+const BREAK_STEP_TICKS = 25;
+
+/** A walk long enough that a build copying all its bars per tick would not finish in any usable time. */
+const LONG_WALK_TICK_COUNT = 200_000;
+
+/** The ceiling of a linear build of the long walk, generously far above it. */
+const MAXIMUM_LONG_BUILD_MILLISECONDS = 1500;
+
 /** The bar a range fold is expected to hold: prices to ten decimals, its time and volume exact. */
 interface ExpectedBar {
   readonly time: number;
@@ -43,6 +70,30 @@ type TimelineBar = TickBarTimeline['bars'][number];
 /** The quote `bid` arrived `secondsAfterFirst` seconds after the first tick. */
 function tickAt(secondsAfterFirst: number, bid: string): IndicatorTick {
   return { timeMs: FIRST_TICK_MS + secondsAfterFirst * 1000, bid, ask: bid, last: '0', volume: 1 };
+}
+
+/** The quote `offsetTicks` above the base price, `secondsAfterFirst` seconds after the first tick. */
+function walkTick(secondsAfterFirst: number, offsetTicks: number): IndicatorTick {
+  return tickAt(secondsAfterFirst, (WALK_BASE_PRICE + offsetTicks * TICK_SIZE).toFixed(PRICE_DECIMALS));
+}
+
+/** A walk of `tickCount` quotes a second apart, each `offsetTicksAt` ticks above the base price. */
+function offsetWalk(tickCount: number, offsetTicksAt: (index: number) => number): IndicatorTick[] {
+  const ticks: IndicatorTick[] = [];
+  for (let index = 0; index < tickCount; index += 1) {
+    ticks.push(walkTick(index, offsetTicksAt(index)));
+  }
+  return ticks;
+}
+
+/** A deterministic zig-zag: jumps of many ticks at a time, so the walk leaves its range again and again. */
+function zigZagOffsetTicks(index: number): number {
+  return ((index * ZIG_ZAG_JUMP_MULTIPLIER) % ZIG_ZAG_OFFSET_COUNT) - ZIG_ZAG_CENTRE;
+}
+
+/** The base price and one `BREAK_STEP_TICKS` above it, alternating, so almost every tick breaks a range. */
+function alternatingBreakOffsetTicks(index: number): number {
+  return index % 2 === 0 ? -BREAK_STEP_TICKS : BREAK_STEP_TICKS;
 }
 
 /** The timeline the live chart reaches by folding each of `ticks` in, in the order they arrived. */
@@ -115,6 +166,26 @@ test.describe('folding quotes into range bars', () => {
     const ticks = [tickAt(0, '1.0850'), tickAt(1, '1.0885'), tickAt(2, '1.0883')];
 
     expect(tickBarTimeline(ticks, RANGE_GROUPING)).toEqual(folded(...ticks));
+  });
+});
+
+test.describe('building a whole range series', () => {
+  test('a few hundred zig-zag ticks build the timeline they fold into one by one', () => {
+    const ticks = offsetWalk(ZIG_ZAG_TICK_COUNT, zigZagOffsetTicks);
+
+    expect(tickBarTimeline(ticks, RANGE_GROUPING)).toEqual(folded(...ticks));
+  });
+
+  test('two hundred thousand range-breaking ticks build without copying their bars per tick', () => {
+    const ticks = offsetWalk(LONG_WALK_TICK_COUNT, alternatingBreakOffsetTicks);
+
+    const buildStartedAt = performance.now();
+    const timeline = tickBarTimeline(ticks, RANGE_GROUPING);
+    const buildMillis = performance.now() - buildStartedAt;
+
+    expect(timeline.bars.length).toBeGreaterThanOrEqual(LONG_WALK_TICK_COUNT);
+    // The bound is generous: a quadratic build takes minutes.
+    expect(buildMillis).toBeLessThan(MAXIMUM_LONG_BUILD_MILLISECONDS);
   });
 });
 

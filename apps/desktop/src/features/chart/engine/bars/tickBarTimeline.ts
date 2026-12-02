@@ -210,12 +210,40 @@ function breakRange(
   bars.push(timedBarAfter(bars, rangeTickBar(rangeBound(edge, steps, direction, range), price), timeSeconds));
 }
 
-/** The timeline `ticks` build for `range`: the series folded one tick at a time, as live quotes fold into it. */
+/**
+ * Folds one priced range tick into `bars` in place: opens the first bar at `timeSeconds`, extends the
+ * forming bar while its range holds the price, else builds the bars the break closes and opens.
+ */
+function foldRangePriceInto(bars: RenderBar[], price: number, timeSeconds: number, range: ResolvedRange): void {
+  const forming: RenderBar | undefined = bars[bars.length - 1];
+  if (forming === undefined) {
+    bars.push(openedBar(timeSeconds, price));
+    return;
+  }
+  const direction = rangeBreakDirection(forming, price, range);
+  if (direction === undefined) {
+    bars[bars.length - 1] = extendedBar(forming, price);
+    return;
+  }
+  breakRange(bars, forming, price, timeSeconds, direction, range);
+}
+
+/**
+ * The timeline `ticks` build for `range`: one bars array grown in place, so a whole series costs its
+ * ticks and not its ticks times the bars already built, as a copy per tick would.
+ */
 function rangeBarsOf(ticks: readonly IndicatorTick[], range: ResolvedRange): TickBarTimeline {
-  return ticks.reduce<TickBarTimeline>((timeline, tick) => foldTick(timeline, tick, range), {
-    bars: [],
-    formingPrices: [],
-  });
+  const bars: RenderBar[] = [];
+  if (!isMeasurableRange(range)) {
+    return { bars, formingPrices: [] };
+  }
+  for (const tick of ticks) {
+    const price = tickPrice(tick);
+    if (price !== null) {
+      foldRangePriceInto(bars, price, tickSecondsOf(tick.timeMs), range);
+    }
+  }
+  return { bars, formingPrices: [] };
 }
 
 /** The bars `ticks` build for `grouping`, in the order they arrived and timed so the chart accepts them. */
@@ -310,17 +338,7 @@ function foldRangeTick(
   if (!isMeasurableRange(range)) {
     return timeline;
   }
-  const timeSeconds = tickSecondsOf(tick.timeMs);
   const bars = [...timeline.bars];
-  const forming: RenderBar | undefined = bars[bars.length - 1];
-  if (forming === undefined) {
-    return { bars: [openedBar(timeSeconds, price)], formingPrices: [] };
-  }
-  const direction = rangeBreakDirection(forming, price, range);
-  if (direction === undefined) {
-    bars[bars.length - 1] = extendedBar(forming, price);
-    return { bars, formingPrices: [] };
-  }
-  breakRange(bars, forming, price, timeSeconds, direction, range);
+  foldRangePriceInto(bars, price, tickSecondsOf(tick.timeMs), range);
   return { bars, formingPrices: [] };
 }
