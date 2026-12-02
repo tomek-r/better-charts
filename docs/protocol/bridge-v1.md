@@ -1370,7 +1370,7 @@ carries each draw:
 
 `phase` is `opening` for the pane a read fills and `older` for a page a scroll
 asked for; `more` is false once nothing older will be read. Prices stay decimal
-strings. An opening with no bars found no whole bar; an older draw with no bars
+strings. An opening read that ends short of a whole bar draws the ticks it found as one bar (`tickVolume` below `n` for an N-tick interval), which live ticks complete; an opening with no bars found no tick; an older draw with no bars
 and `more: false` ends the chart's paging.
 
 ### Chart footprint (desktop route, no wire change)

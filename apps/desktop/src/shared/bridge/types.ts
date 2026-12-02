@@ -256,7 +256,10 @@ export interface ChartTickBarsEvent {
   interval: string;
   /** `opening` for the pane the read filled, `older` for the bars of an older page. */
   phase: 'opening' | 'older';
-  /** The bars the draw builds, oldest first; empty when the read found no whole bar. */
+  /**
+   * The bars the draw builds, oldest first; an ended opening short of a whole bar carries its ticks as one
+   * forming bar, and none when it found no tick.
+   */
   bars: ChartTickBar[];
   /** Whether the chart may ask for older bars after these. */
   more: boolean;

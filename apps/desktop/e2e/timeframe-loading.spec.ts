@@ -412,33 +412,55 @@ test('the shown tick interval keeps drawing live ticks while another one loads',
   expectNoErrors(errors);
 });
 
-/** The interval picked below, whose read finds no whole bar among the stub's recorded ticks. */
-const NO_BAR_TIMEFRAME: TimeframeChoice = { header: '100T', menuRow: '100 ticks', wire: 'T100' };
+/** The interval picked below, whose read finds fewer ticks than the whole bar it needs. */
+const FORMING_BAR_TIMEFRAME: TimeframeChoice = { header: '100T', menuRow: '100 ticks', wire: 'T100' };
+
+/** The bid of the live quote pushed below, which becomes the close of the forming bar it extends. */
+const FORMING_BAR_LIVE_TICK_BID = 1.09;
 
 /**
- * A read whose opening draw found no whole bar draws nothing, so the chart keeps the bars of the interval
- * shown before it: that interval is not on screen, and picking it again must reach the host instead of being
- * swallowed by the repeated-pick guard.
+ * A read that ends short of a whole bar draws the ticks it found as that interval's one forming bar, so the
+ * pick lands, its button stops loading, and the live ticks that follow extend that bar rather than open another.
  */
-test('a tick interval whose read found no bar can be picked again', async ({ page }) => {
+test('a tick interval with fewer ticks than one bar shows them as its forming bar', async ({ page }) => {
   const errors = await openSlowChart(page);
 
   await pickFromMenu(page, '1 tick');
   await page.clock.runFor(ANSWER_DELAY_MS + ANSWER_MARGIN_MS);
 
-  await pickFromMenu(page, NO_BAR_TIMEFRAME.menuRow);
+  await pickFromMenu(page, FORMING_BAR_TIMEFRAME.menuRow);
   await page.clock.runFor(ANSWER_DELAY_MS + ANSWER_MARGIN_MS);
 
-  const noBarInterval = intervalButton(page, NO_BAR_TIMEFRAME.header);
-  if (await noBarInterval.isVisible()) {
-    await noBarInterval.click();
-  } else {
-    await pickFromMenu(page, NO_BAR_TIMEFRAME.menuRow);
-  }
-  await page.clock.runFor(NO_REQUEST_WAIT_MS);
+  const formingBarInterval = intervalButton(page, FORMING_BAR_TIMEFRAME.header);
+  await expect(formingBarInterval).toHaveAttribute('aria-pressed', 'true');
+  await expect(formingBarInterval).toHaveAttribute('aria-busy', 'false');
+  await expect.poll(() => barCount(page)).toBe(1);
+  await expect.poll(() => newestClose(page)).toBe(lastTickPriceOf(FIRST_TICK_PRICE));
 
-  expect(await invokesOf(page, 'show_chart_tick_bars', 'interval', NO_BAR_TIMEFRAME.wire)).toBe(2);
+  await pushEvent(
+    page,
+    'quote-update',
+    eurusdQuote(STUB_NOW + LIVE_TICK_OFFSET_MS, FORMING_BAR_LIVE_TICK_BID.toFixed(4)),
+  );
+  await page.clock.runFor(LIVE_BAR_FRAME_MS);
+  await expect.poll(() => barCount(page)).toBe(1);
+  await expect.poll(() => newestClose(page)).toBe(FORMING_BAR_LIVE_TICK_BID);
   expectNoErrors(errors);
+});
+
+/**
+ * A read that finds no tick at all has nothing to draw, so it ends the pick with a chart error instead of
+ * leaving the interval's button spinning for ever.
+ */
+test('a tick interval with no tick at all ends its pick with an error', async ({ page }) => {
+  await openSlowChart(page, { recordedTicks: [] });
+
+  await pickFromMenu(page, '10 ticks');
+  await page.clock.runFor(ANSWER_DELAY_MS + ANSWER_MARGIN_MS);
+
+  await expect(page.getByText('No ticks were found for this interval.')).toBeVisible();
+  const spinningButtons = page.getByRole('group', { name: 'Chart timeframe' }).locator('[aria-busy="true"]');
+  await expect(spinningButtons).toHaveCount(0);
 });
 
 /** How long the screen's fade-out keeps it in the window after the bars it waited for have landed. */

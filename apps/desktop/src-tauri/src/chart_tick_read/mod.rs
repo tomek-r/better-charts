@@ -398,7 +398,12 @@ impl ChartTickRead {
         for page in self.opening_pages.iter().rev() {
             ticks.extend_from_slice(page);
         }
-        let hold = held_tick_bars(&ticks, self.grouping);
+        let mut hold = held_tick_bars(&ticks, self.grouping);
+        // Only an ended read draws with no whole bar, so its ticks are the interval's forming bar.
+        if hold.bars.is_empty() {
+            hold.bars = whole_tick_bars(&hold.oldest_ticks, self.grouping);
+            hold.oldest_ticks.clear();
+        }
         self.held_oldest = hold.oldest_ticks;
         self.oldest_tick_ms = ticks.first().map_or(0, |tick| tick.time_ms);
         self.oldest_drawn_time_s = hold.bars.first().map_or(0, |bar| bar.time_s);
