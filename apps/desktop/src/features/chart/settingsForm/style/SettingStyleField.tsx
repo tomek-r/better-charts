@@ -74,7 +74,7 @@ function VisibleColorRow({ id, title, values, onChange, disabled, line }: ColorR
 }
 
 /** A colour that cannot be hidden: the title stands in for the checkbox and names the picker. */
-function TitledColorRow({ id, title, values, onChange, disabled }: ColorRowProps) {
+function TitledColorRow({ id, title, values, onChange, disabled, line }: ColorRowProps) {
   return (
     <>
       <span className="drawing-settings-style-title">{title}</span>
@@ -83,15 +83,18 @@ function TitledColorRow({ id, title, values, onChange, disabled }: ColorRowProps
         color={stringText(values[settingStyleKey(id, 'color')])}
         disabled={disabled}
         onColorChange={(color) => onChange(settingStyleKey(id, 'color'), color)}
+        line={line}
       />
     </>
   );
 }
 
+/** A line: a checkbox with its colour picker, or a plain title for the line a drawing always paints. */
 function LineStyleField({ definition, values, onChange, disabled }: SettingStyleFieldProps<'line'>) {
   const { id, title } = definition;
+  const Row = definition.alwaysVisible === true ? TitledColorRow : VisibleColorRow;
   return (
-    <VisibleColorRow
+    <Row
       id={id}
       title={title}
       values={values}

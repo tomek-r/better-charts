@@ -36,8 +36,13 @@ interface SettingStyleCommon<Kind extends string> {
   readonly section?: string;
 }
 
-/** A line: a checkbox, a colour, and a width and dash pattern. */
+/** A line: a colour with a width and dash pattern, and a checkbox unless the line is always drawn. */
 export interface SettingStyleLine extends SettingStyleCommon<'line'> {
+  /**
+   * Set on a line the drawing always paints, as TradingView draws a pitchfork's median: the Style tab then
+   * offers no checkbox, and the stored `visible` slot stays only so drawings saved with it still resolve.
+   */
+  readonly alwaysVisible?: true;
   readonly defaults: {
     readonly visible: boolean;
     readonly color: string;
