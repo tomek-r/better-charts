@@ -350,7 +350,7 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
       drawing,
       locked: state.locked ?? false,
       visible: state.visible ?? true,
-      settings: resolveSettingValues(this.rules, state.settings),
+      settings: resolveSettingValues(this.rules, this.upgradedSettings(state.settings)),
       previewSettings: null,
       previewDrawing: null,
     };
@@ -358,6 +358,19 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
     drawing.settingsChanged?.(kept.settings);
     drawing.visibilityChanged(kept.visible);
     return kept.id;
+  }
+
+  /**
+   * The settings a stored record carries after the tool's upgrade: the shape an older version of the tool
+   * wrote, turned into the current one before it is resolved. A record without settings, or a tool without
+   * an upgrade, passes through unchanged.
+   */
+  private upgradedSettings(storedSettings: ChartDrawingStart['settings']): ChartDrawingStart['settings'] {
+    const upgrade = this.rules.upgradeSettings;
+    if (upgrade === undefined || storedSettings === undefined) {
+      return storedSettings;
+    }
+    return upgrade(storedSettings);
   }
 
   /** Drops every drawing and the previews they hold, letting each release what it owns. */
