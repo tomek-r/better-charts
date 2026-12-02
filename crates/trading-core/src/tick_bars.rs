@@ -1,5 +1,8 @@
 //! The bars a chart's tick intervals group, built from raw ticks alone so a
-//! host can draw a tick chart without shipping the ticks to the client.
+//! host can draw a tick chart without shipping the ticks to the client. A range
+//! bar is bounded by price rather than by a count of ticks or a block of
+//! seconds: it spans at most a fixed number of ticks of price, and the ranges a
+//! price jump skips are left as empty bars.
 //!
 //! An N-tick bar groups `n` consecutive ticks; a seconds bar groups every tick
 //! of one block of its broker day's grid. A read starts mid-stream, so the ticks
@@ -327,6 +330,158 @@ fn timed_before(bars: Vec<TickBar>, next_time_s: i64) -> Vec<TickBar> {
     bars.into_iter()
         .map(|bar| shifted_earlier(bar, shift_seconds))
         .collect()
+}
+
+/// How wide a range bar may grow: `ticks` symbol ticks of `tick_size` each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RangeSize {
+    ticks: u32,
+    tick_size: Decimal,
+}
+
+impl RangeSize {
+    /// Builds a range size, or `None` when it could never hold a price move
+    /// (`ticks == 0`, or a tick size that is not strictly positive).
+    pub fn new(ticks: u32, tick_size: Decimal) -> Option<Self> {
+        if ticks == 0 || tick_size <= Decimal::ZERO {
+            return None;
+        }
+        Some(Self { ticks, tick_size })
+    }
+
+    /// Widest price distance one bar may cover: `high - low <= span`.
+    fn span(self) -> Decimal {
+        self.tick_size * Decimal::from(self.ticks)
+    }
+}
+
+/// Volume of a filler bar: the ranges it covers were jumped over, never traded.
+const FILLER_VOLUME: u64 = 0;
+
+/// Builds range bars from chronological ticks.
+///
+/// A range bar covers at most `range` ticks of price. A tick that would push
+/// the forming bar past its span closes that bar on the bound the range
+/// reaches - `low + span` on an up break, `high - span` on a down break - and
+/// opens the next bar from that same bound. The close sits on the bound
+/// because the range, not a tick, ends the bar: the extreme price was never
+/// traded, so no filled volume may be claimed there. A tick that jumps over
+/// several ranges has the skipped ranges drawn as empty filler bars, which
+/// keeps neighbouring bars contiguous in price. The last bar of the result is
+/// the one still forming; no ticks produce no bars.
+pub fn range_bars(ticks: &[PricedTick], range: RangeSize) -> Vec<TickBar> {
+    let mut bars = Vec::new();
+    let mut remaining_ticks = ticks.iter();
+    let Some(&first_tick) = remaining_ticks.next() else {
+        return bars;
+    };
+    let span = range.span();
+    let mut forming = opened_bar(tick_seconds_of(first_tick.time_ms), first_tick.price);
+    for tick in remaining_ticks {
+        forming = if tick.price - forming.low > span {
+            break_upwards(&mut bars, forming, *tick, span)
+        } else if forming.high - tick.price > span {
+            break_downwards(&mut bars, forming, *tick, span)
+        } else {
+            extended_bar(forming, tick.price)
+        };
+    }
+    push_timed_bar(&mut bars, forming);
+    bars
+}
+
+/// Handles a tick that leaves the forming bar upwards: closes the bar on its
+/// upper bound, fills the ranges the tick jumps over, and returns the bar the
+/// tick opens on the last bound reached.
+fn break_upwards(
+    bars: &mut Vec<TickBar>,
+    forming: TickBar,
+    tick: PricedTick,
+    span: Decimal,
+) -> TickBar {
+    let tick_s = tick_seconds_of(tick.time_ms);
+    let mut lower_bound = forming.low + span;
+    push_timed_bar(bars, close_on_upper_bound(forming, lower_bound));
+    while tick.price - lower_bound > span {
+        push_timed_bar(bars, upper_filler_bar(tick_s, lower_bound, span));
+        lower_bound += span;
+    }
+    bar_opened_on_bound(tick_s, lower_bound, tick.price)
+}
+
+/// Mirror of [`break_upwards`] for a tick that leaves the forming bar
+/// downwards.
+fn break_downwards(
+    bars: &mut Vec<TickBar>,
+    forming: TickBar,
+    tick: PricedTick,
+    span: Decimal,
+) -> TickBar {
+    let tick_s = tick_seconds_of(tick.time_ms);
+    let mut upper_bound = forming.high - span;
+    push_timed_bar(bars, close_on_lower_bound(forming, upper_bound));
+    while upper_bound - tick.price > span {
+        push_timed_bar(bars, lower_filler_bar(tick_s, upper_bound, span));
+        upper_bound -= span;
+    }
+    bar_opened_on_bound(tick_s, upper_bound, tick.price)
+}
+
+/// The bar a breaking tick opens on the bound the range reached: `bound` is its
+/// open, the tick's price sets its high, low and close, and the one tick it
+/// holds is its volume.
+fn bar_opened_on_bound(time_s: i64, bound: Decimal, price: Decimal) -> TickBar {
+    TickBar {
+        high: bound.max(price),
+        low: bound.min(price),
+        close: price,
+        ..opened_bar(time_s, bound)
+    }
+}
+
+/// Pushes `bar`, timed by the second of its first tick, yet kept at least a
+/// second after the bar before it.
+fn push_timed_bar(bars: &mut Vec<TickBar>, bar: TickBar) {
+    let time_s = bar_time_after(bars.last().map(|last_bar| last_bar.time_s), bar.time_s);
+    bars.push(TickBar { time_s, ..bar });
+}
+
+/// Closes `bar` on `upper_bound`: the range sets both the high and the close.
+fn close_on_upper_bound(bar: TickBar, upper_bound: Decimal) -> TickBar {
+    TickBar {
+        high: upper_bound,
+        close: upper_bound,
+        ..bar
+    }
+}
+
+/// Closes `bar` on `lower_bound`: the range sets both the low and the close.
+fn close_on_lower_bound(bar: TickBar, lower_bound: Decimal) -> TickBar {
+    TickBar {
+        low: lower_bound,
+        close: lower_bound,
+        ..bar
+    }
+}
+
+/// Empty bar covering the range from `lower_bound` up to `lower_bound + span`.
+fn upper_filler_bar(time_s: i64, lower_bound: Decimal, span: Decimal) -> TickBar {
+    let opened = opened_bar(time_s, lower_bound);
+    let closed = close_on_upper_bound(opened, lower_bound + span);
+    TickBar {
+        volume: FILLER_VOLUME,
+        ..closed
+    }
+}
+
+/// Empty bar covering the range from `upper_bound - span` up to `upper_bound`.
+fn lower_filler_bar(time_s: i64, upper_bound: Decimal, span: Decimal) -> TickBar {
+    let opened = opened_bar(time_s, upper_bound);
+    let closed = close_on_lower_bound(opened, upper_bound - span);
+    TickBar {
+        volume: FILLER_VOLUME,
+        ..closed
+    }
 }
 
 #[cfg(test)]
