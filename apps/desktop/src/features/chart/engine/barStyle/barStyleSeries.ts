@@ -36,6 +36,12 @@ export interface BarStyleSeriesState {
   readonly writes: BarStyleWrites;
 }
 
+/** The prices a bar is shown with: the bar itself, and the bar before it a change is measured against. */
+export interface LegendPrices {
+  readonly bar: RenderBar;
+  readonly previous: RenderBar | undefined;
+}
+
 /** The milliseconds in a second, which turns a footprint's bar time into the second its point is timed at. */
 const MS_PER_SECOND = 1000;
 
@@ -207,16 +213,26 @@ export class BarStyleSeries {
   }
 
   /**
+   * The prices the legend prints for the bar at `index`: the Heikin Ashi bar the chain holds, and the Heikin
+   * Ashi bar before it, while that style plots prices of its own; the raw bar given for every other style,
+   * whose prices are the ones the chart shows.
+   */
+  legendPrices(index: number, bar: RenderBar, previous: RenderBar | undefined): LegendPrices {
+    const appearance = this.appearance;
+    if (appearance.style !== 'heikinAshi' || appearance.realPrices) {
+      return { bar, previous };
+    }
+    return this.drawnPricesAt(index, bar, previous);
+  }
+
+  /**
    * The colour the body of the bar at `index` is drawn in, or null while the style draws no up and down
    * colours. For Heikin Ashi it is the drawn candle the chain holds at the cached bar's index, not the raw
    * bar given.
    */
   bodyColor(index: number, bar: RenderBar, previous: RenderBar | undefined): string | null {
-    if (this.appearance.style !== 'heikinAshi') {
-      return barBodyColor(this.appearance, bar, previous);
-    }
-    const drawn = this.heikinAshiChain.at(index);
-    return barBodyColor(this.appearance, drawn.bar ?? bar, drawn.previous);
+    const drawn = this.drawnPricesAt(index, bar, previous);
+    return barBodyColor(this.appearance, drawn.bar, drawn.previous);
   }
 
   /**
@@ -272,6 +288,19 @@ export class BarStyleSeries {
   private drawnAppearance(): DrawnBarStyleAppearance | null {
     const appearance = this.appearance;
     return appearance.style === 'candles' ? null : appearance;
+  }
+
+  /**
+   * The prices the style drew at `index`: the Heikin Ashi bar the chain holds and the Heikin Ashi bar before
+   * it, or the raw bar given for the styles the chart plots as they arrive. A chain holding nothing at that
+   * index falls back to the raw prices.
+   */
+  private drawnPricesAt(index: number, bar: RenderBar, previous: RenderBar | undefined): LegendPrices {
+    if (this.appearance.style !== 'heikinAshi') {
+      return { bar, previous };
+    }
+    const drawn = this.heikinAshiChain.at(index);
+    return { bar: drawn.bar ?? bar, previous: drawn.previous ?? previous };
   }
 
   /** Rewrites every point of the series, which only a replaced window or a redrawn style needs. */

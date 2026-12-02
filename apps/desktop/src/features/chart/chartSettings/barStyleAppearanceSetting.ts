@@ -10,6 +10,7 @@ import {
   type BaselineAppearance,
   type ColumnsAppearance,
   type DrawnBarStyleAppearance,
+  type HeikinAshiAppearance,
   type HighLowAppearance,
   type KagiAppearance,
   type LineBreakAppearance,
@@ -37,6 +38,7 @@ const COLOR_BY_PREVIOUS_CLOSE_KEY = 'colorByPreviousClose';
 const COLORS_KEY = 'colors';
 const THIN_BARS_KEY = 'thinBars';
 const HLC_BARS_KEY = 'hlcBars';
+const REAL_PRICES_ON_PRICE_SCALE_KEY = 'realPricesOnPriceScale';
 const PRICE_SOURCE_KEY = 'priceSource';
 const BASE_LEVEL_KEY = 'baseLevel';
 const LINE_COLOR_KEY = 'lineColor';
@@ -105,6 +107,8 @@ const HIGH_LOW_DEFAULTS: Omit<HighLowAppearance, 'style'> = {
   borders: HIGH_LOW_COLOR,
   labels: HIGH_LOW_COLOR,
 };
+/** The Heikin Ashi bars until their own settings say otherwise: the price scale labels the drawn close. */
+const HEIKIN_ASHI_DEFAULTS: Omit<HeikinAshiAppearance, 'style' | 'candles'> = { realPrices: false };
 
 /** The whole percent a stored share is written in, which the appearance keeps as a fraction of one. */
 const WHOLE_PERCENT = 100;
@@ -283,6 +287,14 @@ function highLowAppearance(values: BarStyleSettingValues): HighLowAppearance {
   };
 }
 
+function heikinAshiAppearance(values: BarStyleSettingValues): HeikinAshiAppearance {
+  return {
+    style: 'heikinAshi',
+    candles: candleAppearanceOf(values),
+    realPrices: readBoolean('heikinAshi', REAL_PRICES_ON_PRICE_SCALE_KEY, values) ?? HEIKIN_ASHI_DEFAULTS.realPrices,
+  };
+}
+
 function volumeCandlesAppearance(values: BarStyleSettingValues): VolumeCandlesAppearance {
   return {
     style: 'volumeCandles',
@@ -372,7 +384,7 @@ export function barStyleAppearanceOf(style: BarStyle, values: BarStyleSettingVal
     case 'volumeFootprint':
       return volumeFootprintAppearance(values);
     case 'heikinAshi':
-      return { style, candles: candleAppearanceOf(values) };
+      return heikinAshiAppearance(values);
     case 'renko':
       return renkoAppearance(values);
     case 'lineBreak':

@@ -368,6 +368,20 @@ const POINT_FIGURE_FIELDS: readonly ChartSettingField[] = [
   POINT_FIGURE_DOWN_COLOR_FIELD,
 ];
 
+/**
+ * Whether the price scale keeps the real MT5 prices on a Heikin Ashi chart: unticked, the drawn series
+ * labels its own close there and the legend prints the Heikin Ashi bars.
+ */
+const HEIKIN_ASHI_REAL_PRICES_FIELD: CheckboxSettingField = {
+  kind: 'checkbox',
+  key: 'realPricesOnPriceScale',
+  label: 'Real prices on price scale (instead of Heikin-Ashi price)',
+  defaultValue: false,
+};
+
+/** The Heikin Ashi candles' colours, then where the price scale keeps its labels. */
+const HEIKIN_ASHI_FIELDS: readonly ChartSettingField[] = [...CANDLE_FIELDS, HEIKIN_ASHI_REAL_PRICES_FIELD];
+
 function settingsSection(style: BarStyle, fields: readonly ChartSettingField[]): BarStyleSettingsSection {
   return { title: barStyleLabel(style), fields };
 }
@@ -386,7 +400,7 @@ export const BAR_STYLE_SETTINGS: Readonly<Record<BarStyle, BarStyleSettingsSecti
   baseline: settingsSection('baseline', BASELINE_FIELDS),
   columns: settingsSection('columns', COLUMNS_FIELDS),
   highLow: settingsSection('highLow', HIGH_LOW_FIELDS),
-  heikinAshi: settingsSection('heikinAshi', CANDLE_FIELDS),
+  heikinAshi: settingsSection('heikinAshi', HEIKIN_ASHI_FIELDS),
   renko: settingsSection('renko', RENKO_FIELDS),
   lineBreak: settingsSection('lineBreak', LINE_BREAK_FIELDS),
   kagi: settingsSection('kagi', KAGI_FIELDS),

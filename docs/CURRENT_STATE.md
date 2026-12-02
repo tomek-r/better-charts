@@ -344,10 +344,14 @@ Hollow candles, Volume candles, Line, Line with markers, Step line, Area, Baseli
 Columns, High-low and Heikin Ashi. The candle series stays the anchor the price tags, the
 countdown, the pointer readout and the drawings use, while a second series draws every
 other type; Heikin Ashi is computed from the MT5 bars, and Baseline's base level is a
-share of the visible price range. The legend and the price tags keep showing the real MT5
-prices. These twelve are the standard types; the bar style menu offers four chart types
-beside them: Renko, Line break, Kagi and Point & figure. While one of them is chosen the
-chart's bars are the bricks, lines or columns computed in Rust from the broker's bars
+share of the visible price range. The legend and the price tags show the real MT5 prices,
+except on Heikin Ashi, whose setting "Real prices on price scale (instead of Heikin-Ashi
+price)" is off by default: the Heikin Ashi close then gets its own label and line on the
+price axis and the legend prints the Heikin Ashi values; ticked, both stay on the real
+prices. The Bid/Ask tags always show the real quote. These twelve are the standard types;
+the bar style menu offers four chart types beside them: Renko, Line break, Kagi and
+Point & figure. While one of them is chosen the chart's bars are the bricks, lines or
+columns computed in Rust from the broker's bars
 (the `trading-core` `chart_types` module and Tauri command `compute_chart_type_bars`),
 so the time axis, the legend, the drawings and the indicators run on them, with
 synthetic times at least a second apart, second-precision time labels and no bar

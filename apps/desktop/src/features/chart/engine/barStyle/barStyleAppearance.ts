@@ -87,6 +87,11 @@ export interface BaselineAppearance {
 export interface HeikinAshiAppearance {
   readonly style: 'heikinAshi';
   readonly candles: CandleAppearance;
+  /**
+   * Whether the price scale keeps the real MT5 prices. Until it does, the drawn series labels its own close
+   * there and the legend prints the Heikin Ashi bars.
+   */
+  readonly realPrices: boolean;
 }
 
 /**
@@ -450,13 +455,18 @@ function samePointFigureAppearance(first: PointFigureAppearance, second: PointFi
   return samePointFigureParameters(first, second) && colors;
 }
 
+function sameHeikinAshiAppearance(first: HeikinAshiAppearance, second: HeikinAshiAppearance): boolean {
+  return first.realPrices === second.realPrices && sameCandleAppearance(first.candles, second.candles);
+}
+
 /** Whether two appearances draw the same bars, so a setting that did not change costs no repaint. */
 export function sameBarStyleAppearance(first: BarStyleAppearance, second: BarStyleAppearance): boolean {
   switch (first.style) {
     case 'candles':
     case 'hollowCandles':
-    case 'heikinAshi':
       return second.style === first.style && sameCandleAppearance(first.candles, second.candles);
+    case 'heikinAshi':
+      return second.style === 'heikinAshi' && sameHeikinAshiAppearance(first, second);
     case 'renko':
       return second.style === 'renko' && sameRenkoAppearance(first, second);
     case 'lineBreak':
