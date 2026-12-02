@@ -419,6 +419,34 @@ declares a text input edits that text in place: a press on its `+ Add text` cue 
 floating input over the chart frame, where Enter saves the text and Escape or a press
 elsewhere drops the edit.
 
+The line, channel and pitchfork tools carry these options in their settings dialog:
+- The horizontal line, the horizontal ray and the crossline have a Price label switch that tags their price
+  on the price axis.
+- The vertical line tags its time on the time axis (Time label). Its Extend switch, on by default, draws it
+  through every indicator pane below the price pane, with no text there. Its Text orientation writes the label
+  along the line, reading bottom to top, or upright.
+- The trend line, the ray, the extended line and the info line have a Middle point, Price labels for both
+  anchors, and a Left end and Right end that are either Normal or Arrow.
+- The trend line, the ray and the extended line can show a stats card with seven measures, all off by default:
+  price range, percent change, change in pips, bars range, date/time range, distance and angle. The card stands
+  beside the left or right anchor or over the midpoint (Stats position, right by default). It shows while the
+  drawing is selected, or always when Always show stats is on, and never while a drawing is being placed.
+- The info line has the same Text tab as the trend line and the same Stats options. Its measures start on, its
+  card is centred and always shown, and pips use 10 points on 3- and 5-digit quotes.
+- The trend angle has Extend left/right, Middle point, Price labels and four stats measures (price range,
+  percent, pips and bars), and no line ends.
+- The parallel channel has seven levels at coefficients -0.25 to 1.25, each with its own switch, colour, width
+  and dash. Only 0, 0.5 (dashed) and 1 show by default.
+- The flat top/bottom and disjoint channels have a Prices switch, with a font size (12 by default), that
+  writes each anchor's price beside it.
+- A pitchfork always draws its median, even one saved hidden.
+- Drawing tools paint on every indicator pane, not only the price pane.
+
+A tool may upgrade the settings a drawing was saved with when the drawing loads. A parallel channel saved with an
+edge and a midline opens with the levels they map to. An info line saved with its old card switches
+(`showPercentRange`, `showPipsRange`, `showDateRange`) opens with them under their current ids: a switch saved
+off stays off, and one never saved starts on.
+
 Settings are the tool's typed inputs (`int`, `float`, `bool`,
 `string`, `textArea`, `color`, `source`, `timeframe`, `symbol`, `session`, `price`,
 `time`, `enum`), rendered generically from the definitions a tool declares, one control
