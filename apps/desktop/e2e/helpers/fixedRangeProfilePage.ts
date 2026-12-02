@@ -40,6 +40,24 @@ export async function position(page: Page, index: number) {
   return { x: host.x + x, y: host.y + host.height * 0.3 };
 }
 
+/**
+ * A slot's pane point once two reads in a row agree: the app may still resize the chart after the window
+ * loads, and a point read before that lands the click bars away from the slot it named. Reads poll in real
+ * time, so a test that installed a fake clock still settles.
+ */
+async function settledPosition(page: Page, index: number) {
+  let last = await position(page, index);
+  await expect
+    .poll(async () => {
+      const next = await position(page, index);
+      const same = next.x === last.x && next.y === last.y;
+      last = next;
+      return same;
+    })
+    .toBe(true);
+  return last;
+}
+
 /** Waits for the window and keeps every real candle visible for real pointer interactions. */
 export async function ready(page: Page) {
   await expect.poll(async () => (await data(page)).length).toBe(10);
@@ -49,8 +67,8 @@ export async function ready(page: Page) {
 /** Selects the profile tool and places a range from bar `first` to bar `second` with two clicks. */
 export async function select(page: Page, first = 2, second = 6) {
   await page.getByRole('button', { name: 'Fixed range volume profile', exact: true }).click();
-  const from = await position(page, first);
-  const to = await position(page, second);
+  const from = await settledPosition(page, first);
+  const to = await settledPosition(page, second);
   await page.mouse.click(from.x, from.y);
   await page.mouse.click(to.x, to.y);
   await expect(page.getByRole('button', { name: 'Pointer tools', exact: true })).toHaveClass(/active/);
