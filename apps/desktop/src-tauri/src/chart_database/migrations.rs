@@ -27,6 +27,10 @@ const CHART_SETTINGS_VERSION: u32 = 5;
 /// styles together.
 const DRAWING_SETTINGS_VERSION: u32 = 6;
 
+/// The version that stores each drawing's own place in the paint order it shares with the
+/// indicators and the price bars.
+const DRAWING_Z_ORDER_VERSION: u32 = 7;
+
 /// The schema of the first version: one drawing, then its ordered points.
 const CREATE_SCHEMA: &str = "\
 CREATE TABLE chart_drawings (
@@ -153,6 +157,14 @@ const DROP_CHART_TIME_ZONE_TABLE: &str = "DROP TABLE chart_time_zones";
 const RENAME_DRAWING_INPUTS_TO_SETTINGS: &str =
     "ALTER TABLE chart_drawings RENAME COLUMN inputs TO settings";
 
+/// The place of one drawing in the paint order it shares with the indicators and the price bars:
+/// above the bars when positive, under them when negative, never 0. A drawing saved before this
+/// order existed keeps NULL, so the build reads the place its list position and stacking flag give
+/// it.
+const ADD_Z_ORDER_COLUMN: &str = "\
+ALTER TABLE chart_drawings
+  ADD COLUMN z_order INTEGER";
+
 /// The migrations of the app database, applied in order and never undone.
 pub(super) const MIGRATIONS: &[Migration] = &[
     Migration {
@@ -178,6 +190,10 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration {
         target_version: DRAWING_SETTINGS_VERSION,
         apply: rename_drawing_inputs_to_settings,
+    },
+    Migration {
+        target_version: DRAWING_Z_ORDER_VERSION,
+        apply: add_z_order_column,
     },
 ];
 
@@ -207,4 +223,8 @@ fn create_chart_settings_schema(transaction: &Transaction<'_>) -> rusqlite::Resu
 
 fn rename_drawing_inputs_to_settings(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
     transaction.execute_batch(RENAME_DRAWING_INPUTS_TO_SETTINGS)
+}
+
+fn add_z_order_column(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
+    transaction.execute_batch(ADD_Z_ORDER_COLUMN)
 }

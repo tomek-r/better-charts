@@ -22,6 +22,10 @@ const MAX_SETTING_STRING_BYTES: usize = 4096;
 pub(crate) const MAX_POINTS_PER_DRAWING: usize = 2000;
 /// Longest accepted price text: a full decimal, never an exponent.
 const MAX_PRICE_TEXT_CHARS: usize = 32;
+/// The place of the price bars in the paint order drawings share with them; no drawing takes it.
+const BARS_Z_ORDER: i64 = 0;
+/// How far from the price bars, in either direction, a drawing's z-order may sit.
+pub(crate) const MAX_Z_ORDER: i64 = 1_000_000;
 
 /// One anchor point of a drawing: a time, a price, or both.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +69,12 @@ pub(crate) struct ChartDrawingRecord {
     /// both sides of the bars. Absent in older payloads, which carry every drawing above them.
     #[serde(default)]
     pub(crate) below_bars: bool,
+    /// Where the drawing paints in the order it shares with the indicators and the price bars:
+    /// positive over the bars, negative under them, never the 0 the bars take. Absent from
+    /// payloads and rows saved before that order, which keep the place their list position and
+    /// stacking flag give them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) z_order: Option<i64>,
     /// On which timeframes the drawing paints. Absent in older payloads, which show it everywhere.
     #[serde(default)]
     pub(crate) timeframe_visibility: TimeframeVisibility,
@@ -90,6 +100,7 @@ impl ChartDrawingRecord {
         }
         self.timeframe_visibility.validate()?;
         self.validate_settings()?;
+        self.validate_z_order()?;
         self.validate_points()
     }
 
@@ -115,6 +126,28 @@ impl ChartDrawingRecord {
         Ok(())
     }
 
+    fn validate_z_order(&self) -> Result<(), ChartDrawingError> {
+        let Some(z_order) = self.z_order else {
+            return Ok(());
+        };
+        if z_order == BARS_Z_ORDER {
+            return Err(ChartDrawingError::Invalid(
+                "A drawing's z-order must not be 0, the place of the price bars".to_owned(),
+            ));
+        }
+        if !(-MAX_Z_ORDER..=MAX_Z_ORDER).contains(&z_order) {
+            return Err(ChartDrawingError::Invalid(format!(
+                "A drawing's z-order must be within {MAX_Z_ORDER} of the price bars"
+            )));
+        }
+        if paints_below_bars(z_order) != self.below_bars {
+            return Err(ChartDrawingError::Invalid(
+                "A drawing's z-order is negative exactly when it is below the bars".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
     fn validate_points(&self) -> Result<(), ChartDrawingError> {
         if self.points.is_empty() || self.points.len() > MAX_POINTS_PER_DRAWING {
             return Err(ChartDrawingError::Invalid(format!(
@@ -126,6 +159,11 @@ impl ChartDrawingRecord {
         }
         Ok(())
     }
+}
+
+/// Whether a drawing at `z_order` paints under the price bars.
+fn paints_below_bars(z_order: i64) -> bool {
+    z_order < BARS_Z_ORDER
 }
 
 fn is_storable_setting_value(value: &Value) -> bool {
@@ -175,6 +213,7 @@ mod tests {
             locked: false,
             visible: true,
             below_bars: false,
+            z_order: None,
             timeframe_visibility: TimeframeVisibility::default(),
             settings: BTreeMap::from([("rows".into(), json!(128))]),
             points: vec![point(Some(1), None), point(Some(2), None)],

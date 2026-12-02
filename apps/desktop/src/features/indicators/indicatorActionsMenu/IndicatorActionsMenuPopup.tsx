@@ -7,6 +7,9 @@ import { useOutsidePointerDismissal } from '../../../shared/ui/popup/useDismissa
 import { usePopupPlacement } from '../../../shared/ui/popup/usePopupPlacement';
 import { useOpenIndicatorSettings } from '../IndicatorSettingsProvider';
 import { useIndicatorRowCommands } from '../useIndicatorCommands';
+import { pricePaneRows } from '../../object-tree/pricePaneRows';
+import { useLayerList } from '../../object-tree/useLayerList';
+import { useMovePricePaneRow } from '../../object-tree/useMovePricePaneRow';
 import { IndicatorActionsMenu } from './IndicatorActionsMenu';
 import type { IndicatorActionsMenuRequest } from './indicatorActionsMenuRequest';
 import { visualOrderTargets } from './indicatorVisualOrder';
@@ -41,6 +44,8 @@ export function IndicatorActionsMenuPopup({ request, onClose }: IndicatorActions
   const menuRef = useRef<HTMLDivElement>(null);
   const { settings } = useChartSettings();
   const commands = useIndicatorRowCommands();
+  const layers = useLayerList();
+  const movePricePaneRow = useMovePricePaneRow();
   const openIndicatorSettings = useOpenIndicatorSettings();
   const { openDrawer } = useSideDrawerActions();
   usePopupPlacement(anchorRef, menuRef);
@@ -51,7 +56,7 @@ export function IndicatorActionsMenuPopup({ request, onClose }: IndicatorActions
   if (saved === undefined) {
     return null;
   }
-  const visualOrder = visualOrderTargets(settings.indicators, request.instanceId);
+  const visualOrder = visualOrderTargets(pricePaneRows(layers, settings.indicators), request.instanceId);
 
   /** Closes the menu and hands the focus back to the button or the row it was opened from. */
   const closeToOpener = () => {
@@ -78,8 +83,10 @@ export function IndicatorActionsMenuPopup({ request, onClose }: IndicatorActions
     onClose();
     openDrawer('objectTree');
   };
-  const moveInVisualOrder = (targetInstanceId: string) => {
-    commands.moveIndicatorRow(request.instanceId, targetInstanceId);
+  const moveInVisualOrder = (targetIndex: number) => {
+    if (visualOrder !== undefined) {
+      movePricePaneRow(visualOrder.ownIndex, targetIndex);
+    }
     closeToOpener();
   };
 
