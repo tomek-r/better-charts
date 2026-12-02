@@ -33,7 +33,7 @@ interface BridgeSessionHandlersDependencies {
   accountRefs: AccountRefs;
   marketRuntime: Pick<
     ReturnType<typeof createBridgeMarketRuntime>,
-    'cancelCandles' | 'cancelPrefetch' | 'resetPageState' | 'stopTickBars'
+    'cancelCandles' | 'cancelPrefetch' | 'resetPageState' | 'resetTickBars'
   >;
   restore: { restoreOnFirstConnection: () => Promise<void> };
   restoreState: SavedWindowRestoreState;
@@ -108,7 +108,7 @@ export function createBridgeSessionHandlers({
   const resetForNewSession = (nextState: BridgeStatus['state']) => {
     marketRuntime.cancelCandles();
     marketRuntime.cancelPrefetch();
-    marketRuntime.stopTickBars();
+    marketRuntime.resetTickBars();
     resources.adapterRef.current?.resetRequests();
     marketRuntime.resetPageState();
     loadingTimeframeRef.current = undefined;

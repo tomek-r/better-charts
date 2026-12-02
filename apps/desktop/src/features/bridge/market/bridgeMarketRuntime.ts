@@ -90,7 +90,8 @@ const emptyPageState = (): PageState => ({ key: '', symbol: '', timeframe: '', i
 /**
  * Market history, paging, profiles and live updates share one effect-run lifetime.
  * `tickBarsRef` is the slot the run publishes its tick bar source into, so the session's own
- * tick-interval commands show and stop the read this run owns.
+ * tick-interval commands show and stop the read this run owns. The slot belongs to the run, not to
+ * the session: a session that starts over stops that read and leaves the source published for it.
  */
 export function createBridgeMarketRuntime(
   run: BridgeEffectRun,
@@ -607,10 +608,18 @@ export function createBridgeMarketRuntime(
     }
   };
 
-  /** Drops the tick interval's read and bars, so a session that starts over shows the bridge's own window. */
-  const stopTickBars = () => {
+  /**
+   * Drops the tick interval's read and bars, so a session that starts over shows the bridge's own window.
+   * The published source stays: `tickBarsRef` belongs to this run, not to the session that read through it.
+   */
+  const resetTickBars = () => {
     tickBars.stop();
     requestedTickIntervalRef.current = null;
+  };
+
+  /** Releases the run's tick bar source, which only this run's disposal may do. */
+  const disposeTickBars = () => {
+    resetTickBars();
     if (tickBarsRef.current === tickBars) {
       tickBarsRef.current = null;
     }
@@ -620,7 +629,8 @@ export function createBridgeMarketRuntime(
     cancelCandles,
     cancelPrefetch: idlePrefetch.cancel,
     resetPageState,
-    stopTickBars,
+    resetTickBars,
+    disposeTickBars,
     requestOlderHistory,
     onAdapterHistoryError,
     onHistoryUnavailable,

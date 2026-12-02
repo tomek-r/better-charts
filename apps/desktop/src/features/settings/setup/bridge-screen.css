@@ -1,6 +1,6 @@
-/* Full-window blurred screen: the workspace below stays visible but blurred and inert while a first
-   setup waits for the bridge, or a finished setup waits for MetaTrader 5 to send its data. Above
-   the workspace, below the notifications and the dialogs. The finished screen's rules live here
+/* Full-window blurred screen: the workspace below stays visible but blurred while a first setup waits for the
+   bridge; a finished setup's wait and a chart's own wait cover it opaquely instead, so nothing behind them shows
+   through. Above the workspace, below the notifications and the dialogs. The finished screen's rules live here
    too, because it stands on this same backdrop. */
 
 .bridge-screen {
@@ -21,8 +21,13 @@
   pointer-events: none;
 }
 
-/* The first thing a launch shows, so it is simply there rather than fading in. */
+/* The screen stands in for a chart that is not there yet rather than arriving over one, so it is simply
+   there rather than fading in — at a launch, and at every later wait it covers. It stands on the window's own
+   colour rather than the translucent overlay, because nothing behind it may show through while it waits: not a
+   chart still switching, nor one about to be replaced. The blur underneath stays for the fade-out, which lifts it
+   off the chart the screen waited for. */
 .bridge-screen.bridge-awaiting-screen {
+  background: var(--color-root);
   animation: none;
 }
 

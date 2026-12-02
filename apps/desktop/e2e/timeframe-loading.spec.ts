@@ -10,7 +10,9 @@ import {
   gotoWithStub,
   pausePageClockAhead,
   pushEvent,
+  pushNewSessionBridgeStatus,
   stubInvocations,
+  windowCandles,
   type RecordedTicks,
 } from './helpers/tauriStub';
 
@@ -89,8 +91,11 @@ const waitNotice = (page: Page) => page.locator('.chart-wait-notice');
 /** The chart's section, which waits — its chart, overlay box and controls hidden — while it draws no bars. */
 const chartSection = (page: Page) => page.locator('.chart-section');
 
-/** The chart's startup loading view, which it shows — and hides its header with — while it draws no bars. */
+/** The one loading message the page shows, which belongs to the screen below rather than to the chart frame. */
 const loadingMessage = (page: Page) => page.locator('.loading-message');
+
+/** The full-window screen that stands in for the window, blurred and without its top bar, while the chart loads. */
+const loadingScreen = (page: Page) => page.getByRole('region', { name: 'Loading market data' });
 
 /** How many bars the chart draws, which a case polls until the chart's first read has landed. */
 async function barCount(page: Page): Promise<number> {
@@ -98,14 +103,23 @@ async function barCount(page: Page): Promise<number> {
 }
 
 /**
- * The app's startup view itself, which a pick or restore stays on — unchanged — from its own start until the bars
- * it waits for land: the section waiting with its chart, overlay box and controls hidden, under the startup copy.
+ * The app's loading screen itself, which a pick or restore stays on — unchanged — from its own start until the bars
+ * it waits for land: the full-window screen saying it loads the market data, and no second loading message drawn
+ * inside the chart frame below it.
  */
 async function expectStartupWait(page: Page): Promise<void> {
   await expect(chartSection(page)).toHaveClass(/chart-section-waiting/);
   await expect(page.locator('.chart-overlay')).not.toBeVisible();
-  await expect(loadingMessage(page)).toContainText('Loading market data');
-  await expect(loadingMessage(page)).toContainText('Loading the chart from MetaTrader 5.');
+  const screen = loadingScreen(page);
+  await expect(screen).toBeVisible();
+  await expect(screen).toContainText('Loading market data');
+  await expect(screen).toContainText('Loading the chart from MetaTrader 5.');
+  await expect(screen.locator('.loading-message')).toHaveCount(1);
+  await expect(loadingMessage(page)).toHaveCount(1);
+  // The screen covers the window in the window's own colour, so nothing behind it — a chart still switching, or
+  // the one it replaces — can show through the blur while it waits.
+  const backgroundColor = await screen.evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(backgroundColor).not.toMatch(/rgba\(.*,\s*0?\.\d+\)/);
 }
 
 /** How many invocations of `cmd` carried `value` under `key`, to prove a repeated pick sends none. */
@@ -427,6 +441,9 @@ test('a tick interval whose read found no bar can be picked again', async ({ pag
   expectNoErrors(errors);
 });
 
+/** How long the screen's fade-out keeps it in the window after the bars it waited for have landed. */
+const SCREEN_FADE_MS = 400;
+
 /** How long the window of the picked symbol and the tick read it starts need, the window answering first. */
 const SWITCH_ANSWERS_MS = 2 * ANSWER_DELAY_MS + ANSWER_MARGIN_MS;
 
@@ -470,6 +487,8 @@ test('switching symbol while a tick interval loads lands on the new symbol', asy
   // The new symbol's own reads only start at the pick, which that same wait moved later, so this one is unchanged.
   await page.clock.runFor(SWITCH_ANSWERS_MS);
   await expect(waitNotice(page)).toBeEmpty();
+  // The screen fades its blur off the drawn chart before it leaves the window.
+  await page.clock.runFor(SCREEN_FADE_MS);
   await expect(loadingMessage(page)).not.toBeVisible();
   await expect(heading(page)).toHaveText(SWITCHED_SYMBOL);
   await expect.poll(() => newestClose(page)).toBe(lastTickPriceOf(SWITCHED_SYMBOL_FIRST_TICK_PRICE));
@@ -507,8 +526,41 @@ test('a restored tick chart of another symbol draws nothing until its own bars l
 
   await page.clock.runFor(SWITCH_ANSWERS_MS);
   await expect(waitNotice(page)).toBeEmpty();
+  // The screen fades its blur off the drawn chart before it leaves the window.
+  await page.clock.runFor(SCREEN_FADE_MS);
   await expect(loadingMessage(page)).not.toBeVisible();
   await expect(heading(page)).toHaveText(RESTORED_SYMBOL);
   await expect.poll(() => newestClose(page)).toBe(lastTickPriceOf(RESTORED_SYMBOL_FIRST_TICK_PRICE));
+  expectNoErrors(errors);
+});
+
+/** The base of the window the restarted session's own first answer draws. */
+const NEW_SESSION_WINDOW_BASE = 1.2;
+
+/** The close of that window's newest bar, which tells it from the one the chart opened with. */
+const NEW_SESSION_CLOSE = 1.2005;
+
+/**
+ * A session that starts over keeps the run's tick bar source: the tick interval picked after it must still reach
+ * the host and draw its bars, instead of only spinning — and asking nothing — until the app restarts.
+ */
+test('a tick interval picked after the session started over reaches the host', async ({ page }) => {
+  const errors = await openSlowChart(page);
+
+  // The bridge announces another account without a separate disconnected status, as a reconnect does.
+  await pushNewSessionBridgeStatus(page);
+  await pushEvent(page, 'market-snapshot', {
+    symbol: 'EURUSD',
+    timeframe: 'M5',
+    complete: true,
+    candles: windowCandles(10, NEW_SESSION_WINDOW_BASE),
+  });
+  await expect.poll(() => newestClose(page)).toBe(NEW_SESSION_CLOSE);
+
+  await pickFromMenu(page, '1 tick');
+  await page.clock.runFor(ANSWER_DELAY_MS + ANSWER_MARGIN_MS);
+
+  expect(await invokesOf(page, 'show_chart_tick_bars', 'interval', 'T1')).toBe(1);
+  await expect.poll(() => newestClose(page)).toBe(lastTickPriceOf(FIRST_TICK_PRICE));
   expectNoErrors(errors);
 });

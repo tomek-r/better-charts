@@ -23,6 +23,7 @@ import {
   useTauriAvailable,
 } from '../../src/features/bridge/bridgeSelectors';
 import { BridgeAwaitingScreen, useAwaitingBridgeData } from '../../src/features/settings/setup/BridgeAwaitingScreen';
+import type { WaitCopy } from '../../src/features/settings/setup/BridgeAwaitingScreen';
 import { BridgeScreen } from '../../src/features/settings/setup/BridgeScreen';
 import { ChartWorkspaceProvider, useChartResources } from '../../src/features/chart/ChartWorkspaceProvider';
 import { ChartSettingsProvider } from '../../src/features/chart/chartSettings/ChartSettingsProvider';
@@ -483,10 +484,16 @@ function SettingsControls() {
   );
 }
 
+/** The copy the probe's screen says: the harness hides the blurred screens, so only their renders are observed. */
+const AWAITING_PROBE_COPY: WaitCopy = {
+  title: 'Waiting for MetaTrader 5',
+  hint: 'The harness bridge has not sent its data yet.',
+};
+
 /** The awaiting screen as the app mounts it: its own measurement of the wait, so its renders are real. */
 function AwaitingScreenProbe() {
   const { screenShown } = useAwaitingBridgeData();
-  return <BridgeAwaitingScreen screenShown={screenShown} />;
+  return <BridgeAwaitingScreen copy={screenShown ? AWAITING_PROBE_COPY : undefined} />;
 }
 
 function HeaderProbes() {

@@ -238,7 +238,9 @@ test('favorites persist and recents are recorded only after history accepts a se
   await answerSymbolSearch(page, input, 'NAS100', [brokerSymbolFixture('NAS100', 'US Tech 100')]);
   await chooseSearchResult(dialog, 'NAS100');
   await expect(dialog).toBeHidden();
-  await page.getByRole('button', { name: 'Search symbols' }).click();
+  // The opaque load screen covers the header button, so reopen with the shortcut while history is still pending.
+  await page.keyboard.press('Control+k');
+  await expect(dialog).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Add NAS100 to favorites' })).toHaveCount(0);
 
   await expect(page.locator('.chart-heading h1')).toHaveText('NAS100', { timeout: 10_000 });

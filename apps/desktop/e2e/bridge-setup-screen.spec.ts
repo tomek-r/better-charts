@@ -19,8 +19,10 @@ import {
   gotoWithStub,
   pausePageClockAhead,
   pushBridgeStatus,
+  pushEvent,
   setStubResponse,
   wasInvoked,
+  windowCandles,
   type TauriStubOptions,
 } from './helpers/tauriStub';
 
@@ -165,20 +167,25 @@ async function connectThroughStandaloneGuide(page: Page): Promise<Locator> {
   return complete;
 }
 
-/**
- * Opens the awaiting screen of a completed setup, ends the wait with `endingStatus`, and returns the
- * screen while its fade-out is still playing.
- */
-async function endAwaitingScreen(page: Page, endingStatus: BridgeStatus): Promise<Locator> {
+/** Opens the awaiting screen of a completed setup, still under the bridge's own wait, and returns it. */
+async function openAwaitingScreen(page: Page): Promise<Locator> {
   await markSetupCompleted(page);
   await gotoWithStub(page, { responses: WAITING_FOR_BRIDGE });
-  const screen = waitingScreen(page);
-  await expect(screen).toBeVisible();
+  // The bridge's own wait names the screen while it holds it.
+  await expect(waitingScreen(page)).toBeVisible();
+  // The one screen swaps its copy in place as the waits pass — the chart's own wait says its data is on the way —
+  // so it is found by the class that stays, and the copy it said first was read above.
+  return page.locator('.bridge-awaiting-screen');
+}
 
-  await pushBridgeStatus(page, endingStatus);
-  // The screen does not vanish: it fades out, so it is still there wearing `is-leaving`.
-  await expect(screen).toHaveClass(/is-leaving/);
-  return screen;
+/** The window the chart waited for, which a bridge that connected sends once it has the series. */
+async function pushChartWindow(page: Page): Promise<void> {
+  await pushEvent(page, 'market-snapshot', {
+    symbol: 'EURUSD',
+    timeframe: 'M5',
+    complete: true,
+    candles: windowCandles(10),
+  });
 }
 
 test('an unconnected bridge covers the workspace and offers the guide alone', async ({ page }) => {
@@ -217,8 +224,15 @@ test('a completed setup waits for MetaTrader 5 behind the blurred screen', async
 });
 
 test('the awaiting screen fades out when the data arrives', async ({ page }) => {
-  const screen = await endAwaitingScreen(page, CONNECTED_STATUS);
+  const screen = await openAwaitingScreen(page);
+  // The bridge connects, and the same screen swaps its copy in place for the chart's own wait.
+  await pushBridgeStatus(page, CONNECTED_STATUS);
+  await expect(screen).toHaveAttribute('aria-label', 'Loading market data');
+  // Then the window the chart waited for lands.
+  await pushChartWindow(page);
 
+  // The screen does not vanish: it fades out, so it is still there wearing `is-leaving`.
+  await expect(screen).toHaveClass(/is-leaving/);
   await expect(screen).toHaveCSS('animation-name', 'settings-fade-out');
   await expect(screen).toHaveCount(0);
 });
@@ -246,9 +260,12 @@ test('a completed setup that waits too long hands over to a notice that opens th
 });
 
 test('a completed setup with a token mismatch offers the install notice instead of the screen', async ({ page }) => {
-  const screen = await endAwaitingScreen(page, TOKEN_MISMATCH_STATUS);
-
+  const screen = await openAwaitingScreen(page);
+  await pushBridgeStatus(page, TOKEN_MISMATCH_STATUS);
+  // The refusal takes the wait over, so the screen fades out as it hands the window back.
+  await expect(screen).toHaveClass(/is-leaving/);
   await expect(screen).toHaveCount(0);
+
   const notice = bridgeNotice(page, 'MetaTrader 5 uses a different bridge token');
   await expect(notice.locator('span')).toHaveText('MetaTrader 5 uses a different bridge token.');
 

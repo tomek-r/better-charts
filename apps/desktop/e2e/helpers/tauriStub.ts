@@ -1543,6 +1543,21 @@ export async function pushBridgeStatus(page: Page, status: BridgeStatus): Promis
   await pushEvent(page, 'bridge-status', status);
 }
 
+/**
+ * Pushes the `bridge-status` a session that starts over announces: another account, so another
+ * bridge identity, and no separate disconnected status first, as a reconnect reaches the app.
+ */
+export async function pushNewSessionBridgeStatus(page: Page): Promise<void> {
+  await pushEvent(page, 'bridge-status', {
+    state: 'connected',
+    supportedTimeframes: ['M1', 'M5', 'M15', 'H1', 'H4', 'D1', 'MN1'],
+    terminal: 'MetaTrader 5 (demo)',
+    account: '50999999',
+    server: 'Broker-Demo',
+    tradingEnabled: true,
+  });
+}
+
 type StubListenerProbe = { __E2E_TAURI_STUB__: { listenerCount: (event: string) => number } };
 
 /** How many listeners the app has registered for one bridge event. */
