@@ -58,10 +58,12 @@ import {
   readTextHAlign,
   readTextItalic,
   readTextVAlign,
+  statsInputs,
   TEXT_COLOR_INPUT_ID,
   TEXT_INPUT_ID,
   twoPointStyleInputs,
 } from './lineSettings';
+import { drawLineStatsCard } from './lineStatsCard';
 
 /**
  * The two line shapes every line tool is one of. A tool that is drawn between two time-and-price anchors
@@ -134,6 +136,12 @@ export interface TwoPointLinePluginOptions<Id extends string> extends LinePlugin
    * turns them off.
    */
   readonly styleOptions?: boolean;
+  /**
+   * Whether the drawing offers TradingView's Stats options: the measures its card shows, which anchor that
+   * card stands beside and whether it shows always. Omitted offers none, which is what the info line, with
+   * its own card, and the trend angle, whose only measure is its angle, ask for.
+   */
+  readonly stats?: boolean;
   /** What the tool paints beside its line. */
   readonly decorate?: TwoPointDecoration;
 }
@@ -386,7 +394,7 @@ function twoPointLineSpec(options: TwoPointLinePluginOptions<string>): Geometric
     pointCount: 2,
     anchorKind: 'timePrice',
     rules: {
-      inputs: [...inputsOf(options), ...styleInputsOf(options)],
+      inputs: [...inputsOf(options), ...styleInputsOf(options), ...statsInputsOf(options)],
       styles: stylesOf(options),
       points: TWO_POINT_RULE,
     },
@@ -414,6 +422,9 @@ function twoPointLineSpec(options: TwoPointLinePluginOptions<string>): Geometric
       if (labelled(options)) {
         paintLineText(context, target, clipped);
       }
+      if (offersStats(options)) {
+        drawLineStatsCard(target.context, context, line);
+      }
       options.decorate?.(target, context, line);
     },
     hitTest: (x, y, context) => nearTwoPointLine(x, y, context, options),
@@ -429,6 +440,16 @@ function offersStyleOptions(definition: TwoPointLinePluginOptions<string>): bool
 /** The Style options the drawing declares, and none at all while its plugin turns them off. */
 function styleInputsOf(definition: TwoPointLinePluginOptions<string>): readonly SettingInputDefinition[] {
   return offersStyleOptions(definition) ? twoPointStyleInputs() : [];
+}
+
+/** Whether the drawing offers TradingView's Stats options, which only the trend line, ray and extended line do. */
+function offersStats(definition: TwoPointLinePluginOptions<string>): boolean {
+  return definition.stats === true;
+}
+
+/** The Stats options the drawing declares, and none at all while its plugin does not offer them. */
+function statsInputsOf(definition: TwoPointLinePluginOptions<string>): readonly SettingInputDefinition[] {
+  return offersStats(definition) ? statsInputs() : [];
 }
 
 /** The pane geometry of a two-point line, or null while an anchor names no pane point. */

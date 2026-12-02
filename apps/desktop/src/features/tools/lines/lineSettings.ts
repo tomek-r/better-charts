@@ -117,6 +117,72 @@ export function twoPointStyleInputs(): readonly SettingInputDefinition[] {
   return [MIDDLE_POINT_INPUT, PRICE_LABELS_INPUT, LEFT_END_INPUT, RIGHT_END_INPUT];
 }
 
+/** The group title TradingView's Stats options sit under in the drawing's dialog. */
+const STATS_GROUP = 'Stats';
+
+/** The input ids TradingView's Stats options are stored under: one per measure, the position, the always-on. */
+export const STATS_PRICE_RANGE_INPUT_ID = 'showPriceRange';
+export const STATS_PERCENT_RANGE_INPUT_ID = 'showPercentPriceRange';
+export const STATS_PIPS_RANGE_INPUT_ID = 'showPipsPriceRange';
+export const STATS_BARS_RANGE_INPUT_ID = 'showBarsRange';
+export const STATS_DATE_TIME_RANGE_INPUT_ID = 'showDateTimeRange';
+export const STATS_DISTANCE_INPUT_ID = 'showDistance';
+export const STATS_ANGLE_INPUT_ID = 'showAngle';
+export const STATS_POSITION_INPUT_ID = 'statsPosition';
+export const ALWAYS_SHOW_STATS_INPUT_ID = 'alwaysShowStats';
+
+/** Where a line's stats card stands beside the line, as TradingView's Stats position names it. */
+export type StatsPosition = 'left' | 'center' | 'right';
+
+/** The choices a line's Stats position offers, as TradingView writes them. */
+const STATS_POSITION_CHOICES: readonly SettingInputEnumOption[] = [
+  { value: 'left', title: 'Left' },
+  { value: 'center', title: 'Center' },
+  { value: 'right', title: 'Right' },
+];
+
+/** One of TradingView's Stats switches: a measure the line's card shows, off until the user asks for it. */
+function statsSwitchInput(id: string, title: string): SettingInputDefinition {
+  return { kind: 'bool', id, title, defaultValue: false, group: STATS_GROUP };
+}
+
+/** TradingView's Stats position: which anchor the card stands beside, the right one unless the user moves it. */
+const STATS_POSITION_INPUT: SettingInputDefinition = {
+  kind: 'enum',
+  id: STATS_POSITION_INPUT_ID,
+  title: 'Stats position',
+  defaultValue: 'right',
+  options: STATS_POSITION_CHOICES,
+  group: STATS_GROUP,
+};
+
+/** TradingView's Always show stats switch: whether the card shows whether or not the drawing is selected. */
+const ALWAYS_SHOW_STATS_INPUT: SettingInputDefinition = {
+  kind: 'bool',
+  id: ALWAYS_SHOW_STATS_INPUT_ID,
+  title: 'Always show stats',
+  defaultValue: false,
+  group: STATS_GROUP,
+};
+
+/**
+ * The Stats options a trend line, a ray and an extended line offer, in the order the dialog lists them: the
+ * seven measures the card can show, where it stands and whether it shows always.
+ */
+export function statsInputs(): readonly SettingInputDefinition[] {
+  return [
+    statsSwitchInput(STATS_PRICE_RANGE_INPUT_ID, 'Price range'),
+    statsSwitchInput(STATS_PERCENT_RANGE_INPUT_ID, 'Percent change'),
+    statsSwitchInput(STATS_PIPS_RANGE_INPUT_ID, 'Change in pips'),
+    statsSwitchInput(STATS_BARS_RANGE_INPUT_ID, 'Bars range'),
+    statsSwitchInput(STATS_DATE_TIME_RANGE_INPUT_ID, 'Date/time range'),
+    statsSwitchInput(STATS_DISTANCE_INPUT_ID, 'Distance'),
+    statsSwitchInput(STATS_ANGLE_INPUT_ID, 'Angle'),
+    STATS_POSITION_INPUT,
+    ALWAYS_SHOW_STATS_INPUT,
+  ];
+}
+
 /** The colour every line tool starts with: TradingView's blue, which is the app's selection colour too. */
 export const DEFAULT_LINE_COLOR = palette.selection;
 
@@ -222,4 +288,15 @@ export function readSwitch(settings: SettingValues, inputId: string): boolean {
 /** How one end of a line drawn between two points ends; a stored value that is not 'arrow' reads as plain. */
 export function readLineEnd(settings: SettingValues, inputId: string): LineEndStyle {
   return settings[inputId] === 'arrow' ? 'arrow' : 'normal';
+}
+
+/** Where the line's stats card stands; a stored value that is not one of the three reads as the right anchor. */
+export function readStatsPosition(settings: SettingValues): StatsPosition {
+  const position = settings[STATS_POSITION_INPUT_ID];
+  return isStatsPosition(position) ? position : 'right';
+}
+
+/** Whether the value is one of the positions a stats card offers. */
+function isStatsPosition(value: unknown): value is StatsPosition {
+  return STATS_POSITION_CHOICES.some((choice) => choice.value === value);
 }
