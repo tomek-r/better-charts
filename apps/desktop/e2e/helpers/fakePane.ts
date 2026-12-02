@@ -11,6 +11,8 @@ export interface PaneCalls {
   readonly moveTo: Array<readonly [number, number]>;
   readonly lineTo: Array<readonly [number, number]>;
   readonly strokes: Array<Readonly<Record<string, unknown>>>;
+  /** The dash pattern in force at each `stroke`, so a case can tell a dashed line from a solid one. */
+  readonly lineDashAtStroke: number[][];
   readonly fillText: string[];
   /** The `fillStyle` the pane carried at each `fillText`, so a mask behind a text cannot pass for its colour. */
   readonly fillStyleAtFillText: string[];
@@ -19,7 +21,15 @@ export interface PaneCalls {
 
 /** A blank record for one draw to fill in. */
 export function newPaneCalls(): PaneCalls {
-  return { moveTo: [], lineTo: [], strokes: [], fillText: [], fillStyleAtFillText: [], roundRect: [] };
+  return {
+    moveTo: [],
+    lineTo: [],
+    strokes: [],
+    lineDashAtStroke: [],
+    fillText: [],
+    fillStyleAtFillText: [],
+    roundRect: [],
+  };
 }
 
 /** The fake pane stands in for either of the two things drawing code is handed a pane as. */
@@ -33,8 +43,10 @@ export type FakePane = ChartDrawTarget & CanvasRenderingContext2D;
 export function fakePane(calls: PaneCalls): FakePane {
   /** Answers for a canvas call this file does not read back, handing the pane on so a chain still runs. */
   let handedOn: () => unknown = () => undefined;
-  /** The fill colours a `save` has put aside, which a `restore` puts back. */
-  const savedFillStyles: string[] = [];
+  /** The fill colour and dash a `save` has put aside, which its `restore` puts back. */
+  const savedStates: Array<{ readonly fillStyle: string; readonly lineDash: readonly number[] }> = [];
+  /** The dash pattern `setLineDash` last asked for, which the next `stroke` is recorded with. */
+  let lineDash: number[] = [];
 
   const pane: Record<string, unknown> = {
     canvas: { width: 800, height: 600 },
@@ -65,21 +77,31 @@ export function fakePane(calls: PaneCalls): FakePane {
       calls.fillText.push(text);
       calls.fillStyleAtFillText.push(String(pane.fillStyle));
     },
-    // The fake carries the fill colour across a save and a restore, the one canvas state a mask paints in and the
-    // text after it must not inherit; every other style stays as set, which is how the cases above read it back.
+    // The fake carries the fill colour and the dash across a save and a restore, the canvas state a mask or a
+    // styled line paints in and the paint after it must not inherit; every other style stays as set, which is
+    // how the cases above read it back.
     save: () => {
-      savedFillStyles.push(String(pane.fillStyle));
+      savedStates.push({ fillStyle: String(pane.fillStyle), lineDash: [...lineDash] });
     },
     restore: () => {
-      const saved = savedFillStyles.pop();
+      const saved = savedStates.pop();
       if (saved !== undefined) {
-        pane.fillStyle = saved;
+        pane.fillStyle = saved.fillStyle;
+        lineDash = [...saved.lineDash];
       }
     },
     // Every rounded mask is recorded by its box, so a case can tell which lines were masked at all.
     roundRect: (x: number, y: number, width: number, height: number) => calls.roundRect.push([x, y, width, height]),
-    // A stroke is recorded as the path it finished, so a case can tell the edges apart.
-    stroke: () => calls.strokes.push({ moveTo: calls.moveTo.length, lineTo: calls.lineTo.length }),
+    // A dash is recorded so a case can tell a solid line from a dashed one, at the stroke that ran with it.
+    setLineDash: (segments: number[] = []) => {
+      lineDash = [...segments];
+    },
+    // A stroke is recorded as the path it finished and the dash it finished it in, so a case can tell the
+    // edges apart and read the pattern each one ran with.
+    stroke: () => {
+      calls.lineDashAtStroke.push([...lineDash]);
+      calls.strokes.push({ moveTo: calls.moveTo.length, lineTo: calls.lineTo.length });
+    },
   };
 
   const fake = new Proxy(pane, {

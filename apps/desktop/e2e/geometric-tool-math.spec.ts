@@ -516,6 +516,15 @@ function textVAlignInput(plugin: ChartToolPlugin): SettingInputEnum | undefined 
   return input !== undefined && input.kind === 'enum' ? input : undefined;
 }
 
+/** The row a channel's toolbar edits, which is the row its label starts in the colour of. */
+function toolbarLineStyleId(plugin: ChartToolPlugin): string {
+  const lineStyleId = plugin.toolbarStyle?.lineStyleId;
+  if (lineStyleId === undefined) {
+    throw new Error(`The ${plugin.label} has no line row for its toolbar to edit.`);
+  }
+  return lineStyleId;
+}
+
 test.describe('channel tools', () => {
   test('channels preview the first edge after the first click', () => {
     for (const plugin of CHANNEL_PLUGINS) {
@@ -559,13 +568,13 @@ test.describe('channel tools', () => {
     });
   });
 
-  test('a channel starts its label at the top left of its band, written in the colour of its own edge', () => {
+  test('a channel starts its label at the top left of its band, written in the colour of its own line', () => {
     for (const plugin of CHANNEL_PLUGINS) {
       const values = resolveSettingValues(plugin, undefined);
 
       expect(values.textVAlign).toBe('top');
       expect(values.textHAlign).toBe('left');
-      expect(values.textColor).toBe(values[settingStyleKey('edge', 'color')]);
+      expect(values.textColor).toBe(values[settingStyleKey(toolbarLineStyleId(plugin), 'color')]);
     }
   });
 });

@@ -5,7 +5,7 @@ import type { RenderViewport } from '../surface/overlayRenderer';
 import type { ChartSizedLineAppearance } from '../surface/chartAppearance';
 import type { SettingInputDefinition } from '../settings/settingInputs';
 import type { SettingStyleDefinition } from '../settings/settingStyles';
-import type { ChartDrawingPointRule, ChartToolDrawings } from '../drawings/toolDrawings';
+import type { ChartDrawingPointRule, ChartDrawingRules, ChartToolDrawings } from '../drawings/toolDrawings';
 
 /** The viewport geometry a tool hit-tests against, in pane CSS pixels. */
 export interface ChartToolGeometry {
@@ -270,6 +270,12 @@ export interface ChartToolDefinition {
   readonly inputs?: readonly SettingInputDefinition[];
   /** The per-plot style settings of every drawing, stored beside the inputs; omitted means none. */
   readonly styles?: readonly SettingStyleDefinition[];
+  /**
+   * Turns the settings an older version of the tool stored into the current shape, before they are
+   * resolved: what keeps the drawings saved before a tool renamed or restructured its settings paintable.
+   * Omitted by a tool whose stored settings have never changed shape.
+   */
+  readonly upgradeSettings?: ChartDrawingRules['upgradeSettings'];
   /**
    * The anchors every drawing of this tool carries: how many, and whether each holds a time, a
    * price or both. A tool with drawings declares it together with `inputs`; a tool without

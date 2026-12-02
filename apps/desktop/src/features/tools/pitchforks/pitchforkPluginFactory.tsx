@@ -23,7 +23,7 @@ import {
   type PanePoint,
   type PaneSegment,
 } from '../geometry/lineGeometry';
-import { readLineStyle, type LineDrawStyle } from '../geometry/lineSettingsSchemas';
+import { levelStyleDef, readLineStyle, type LineDrawStyle } from '../geometry/lineSettingsSchemas';
 import {
   anchorDragHandle,
   paintTwoAnchorPreview,
@@ -69,6 +69,10 @@ const BAND_OPACITY_PERCENT = 20;
 
 /** The width every level of the fork is drawn at: TradingView draws every tine two pixels wide. */
 const LEVEL_WIDTH = 2;
+
+/** The lowest value a level may hold, and the step it is entered at: fine enough to type a Fibonacci ratio. */
+const LEVEL_VALUE_FLOOR = 0;
+const LEVEL_VALUE_STEP = 0.001;
 
 /** The width the median is drawn at: two pixels, as TradingView draws the fork's median. */
 const MEDIAN_WIDTH = 2;
@@ -144,14 +148,6 @@ const PITCHFORK_VARIANTS: readonly { readonly value: PitchforkVariant; readonly 
 ];
 
 /**
- * One `level` row: a tine's checkbox, colour, width and dash pattern, plus the value it sits at. The value is
- * a multiple of the B–C distance and is stepped finely enough to type a Fibonacci ratio, while 0 names no tine.
- */
-function levelStyleDef(id: string, title: string, defaults: SettingStyleLevel['defaults']): SettingStyleLevel {
-  return { kind: 'level', id, title, minValue: 0, step: 0.001, defaults };
-}
-
-/**
  * The median's row: always drawn, as TradingView's fork draws it, so the row carries a title instead of a
  * checkbox. The row still stores its `visible` slot, so a drawing saved with that slot hidden resolves.
  */
@@ -171,7 +167,9 @@ function pitchforkStyles(defaultVariant: PitchforkVariant): readonly SettingStyl
   return [
     { kind: 'toggle', id: EXTEND_LINES_STYLE_ID, title: 'Extend lines', defaults: { visible: false } },
     MEDIAN_STYLE,
-    ...PITCHFORK_LEVELS.map(({ id, title, defaults }) => levelStyleDef(id, title, defaults)),
+    ...PITCHFORK_LEVELS.map(({ id, title, defaults }) =>
+      levelStyleDef(id, title, defaults, { minValue: LEVEL_VALUE_FLOOR, step: LEVEL_VALUE_STEP }),
+    ),
     {
       kind: 'color',
       id: USE_ONE_COLOR_STYLE_ID,
