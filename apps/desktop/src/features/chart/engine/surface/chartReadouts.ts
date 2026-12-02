@@ -87,6 +87,7 @@ export class ChartReadouts {
       barTimeSeconds: () => seams.data.lastBar()?.time,
       bid: () => seams.overlayState.priceLines.bid,
       ask: () => seams.overlayState.priceLines.ask,
+      newestBarTicks: () => seams.data.lastBar()?.volume,
       chartTypeBars: () => seams.chartTypeBars().drawsOwnBars,
     });
   }
