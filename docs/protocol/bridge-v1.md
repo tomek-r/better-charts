@@ -1385,9 +1385,10 @@ The event `chart-tick-bars` carries each draw:
 `phase` is `opening` for the pane a read fills, `older` for a page a scroll asked
 for, and `rebuilt` for an older page of a range read, which republishes the whole
 series from the new oldest tick and replaces the chart's bars; `more` is false once
-nothing older will be read. Prices stay decimal strings. An opening with no bars
-found no whole bar; an older draw with no bars and `more: false` ends the chart's
-paging.
+nothing older will be read. Prices stay decimal strings. An opening read that ends
+short of a whole bar draws the ticks it found as one bar (`tickVolume` below `n` for
+an N-tick interval), which live ticks complete; an opening with no bars found no tick;
+an older draw with no bars and `more: false` ends the chart's paging.
 
 ### Chart footprint (desktop route, no wire change)
 

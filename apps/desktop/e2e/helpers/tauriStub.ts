@@ -1358,18 +1358,26 @@ export async function installTauriStub(
           return null;
         }
         const window = openingWindowOf(priced, grouping);
+        const heldTicks = window.heldTicks;
+        // A read that ends short of a whole bar draws the ticks it holds as that forming bar, and holds none.
+        const drawsHeldTicks = window.bars.length === 0 && heldTicks.length > 0;
+        const firstHeldTick = heldTicks[0];
+        const firstHeldSecond = firstHeldTick === undefined ? 0 : firstHeldTick.timeMs / MILLISECONDS_PER_SECOND;
+        const heldBarSecond =
+          grouping.kind === 'seconds' ? blockStartOf(firstHeldSecond, grouping.count) : firstHeldSecond;
+        const bars = drawsHeldTicks ? [chartBarOf(heldTicks, heldBarSecond)] : window.bars;
         const read: HeldChartTickRead = {
           symbol: args.symbol,
           interval: args.interval,
           grouping,
           cursor: window.oldestMs,
-          heldTicks: window.heldTicks,
-          oldestSecond: window.bars[0] === undefined ? 0 : window.bars[0].timeMs / MILLISECONDS_PER_SECOND,
+          heldTicks: drawsHeldTicks ? [] : heldTicks,
+          oldestSecond: bars[0] === undefined ? 0 : bars[0].timeMs / MILLISECONDS_PER_SECOND,
           newestMs,
         };
         chartTickRead = read;
         const more = hasOlderTicks(read.symbol, read.cursor);
-        const draw = chartTickBarsEventOf(read, 'opening', window.bars, more);
+        const draw = chartTickBarsEventOf(read, 'opening', bars, more);
         // Async emit, like the host's own read: the command resolves before its bars land.
         setTimeout(() => emit('chart-tick-bars', draw), opts.historyDelayMs ?? 0);
         return null;

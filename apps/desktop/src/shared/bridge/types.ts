@@ -259,7 +259,10 @@ export interface ChartTickBarsEvent {
    * whole series after an older page, which replaces the chart's bars.
    */
   phase: 'opening' | 'older' | 'rebuilt';
-  /** The bars the draw builds, oldest first; empty when the read found no whole bar. */
+  /**
+   * The bars the draw builds, oldest first; an ended opening short of a whole bar carries its ticks as one
+   * forming bar, and none when it found no tick.
+   */
   bars: ChartTickBar[];
   /** Whether the chart may ask for older bars after these. */
   more: boolean;
