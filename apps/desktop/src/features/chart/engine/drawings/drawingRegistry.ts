@@ -24,6 +24,11 @@ export interface DrawingRegistryListeners {
   drawingsChanged(): void;
   /** Asked, not told: whether something paints over a drawing's height at a point. Nothing does without it. */
   readonly coveredAt?: DrawingCoverage;
+  /**
+   * Asked, not told: the highest height the price pane's indicators paint at, so a new drawing lands over them.
+   * Nothing paints over a drawing without it, and the bars alone hold the pane at zero.
+   */
+  readonly highestIndicatorZOrder?: () => number;
 }
 
 /**
@@ -184,7 +189,7 @@ export class DrawingRegistry implements ChartDrawingCommands {
 
   /** The chart's single stacking order, bottom to top, healed against the drawings that really exist. */
   drawingStack(): readonly DrawingStackEntry[] {
-    return this.stack.entries(this.existingRefs());
+    return this.stack.entries(this.existingRefs(), this.listeners.highestIndicatorZOrder?.() ?? 0);
   }
 
   /** The height of every drawing in the stacking order, bottom first, with the drawing it holds. */

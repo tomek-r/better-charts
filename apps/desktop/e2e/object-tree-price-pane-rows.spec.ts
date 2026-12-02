@@ -2,7 +2,13 @@ import { expect, test } from '@playwright/test';
 import type { SavedIndicator } from '../src/features/chart/chartSettings/savedIndicators';
 import type { ChartLayerEntry } from '../src/features/chart/engine/drawings/chartDrawings';
 import { DEFAULT_TIMEFRAME_VISIBILITY } from '../src/features/chart/engine/drawings/timeframeVisibility';
-import { pricePaneRowEdits, pricePaneRows, type PricePaneRow } from '../src/features/object-tree/pricePaneRows';
+import {
+  highestPricePaneZOrder,
+  pricePaneRowEdits,
+  pricePaneRows,
+  visualOrderTargetIndex,
+  type PricePaneRow,
+} from '../src/features/object-tree/pricePaneRows';
 
 /**
  * The rows of the price pane and what a move of one of them means: the tree prints the drawings, the price-pane
@@ -110,4 +116,53 @@ test('a row dropped on its own place changes nothing, and so does an index outsi
   expect(pricePaneRowEdits(rows, 1, 1)).toEqual({});
   expect(pricePaneRowEdits(rows, 0, 5)).toEqual({});
   expect(pricePaneRowEdits(rows, -1, 0)).toEqual({});
+});
+
+/** The rows the paint-order cases move: two drawings and two plots, on either side of the bars. */
+function mixedRows(): readonly PricePaneRow[] {
+  return pricePaneRows([drawingAt('top', 3), BARS, drawingAt('low', -2)], [SAVED_SMA_AT_2, SAVED_EMA_AT_MINUS_1]);
+}
+
+/** The indexes of those rows: 'top' 0, 'sma-1' 1, 'bars' 2, 'ema-1' 3, 'low' 4. */
+const TOP_ROW_INDEX = 0;
+const SMA_ROW_INDEX = 1;
+const BARS_ROW_INDEX = 2;
+const EMA_ROW_INDEX = 3;
+const LOW_ROW_INDEX = 4;
+
+test('a paint-order command moves a row within its own side of the bars', () => {
+  const rows = mixedRows();
+  expect(rowKeys(rows)).toEqual(['top', 'sma-1', 'bars', 'ema-1', 'low']);
+
+  expect(visualOrderTargetIndex(rows, SMA_ROW_INDEX, 'front')).toBe(TOP_ROW_INDEX);
+  expect(visualOrderTargetIndex(rows, SMA_ROW_INDEX, 'forward')).toBe(TOP_ROW_INDEX);
+  expect(visualOrderTargetIndex(rows, TOP_ROW_INDEX, 'back')).toBe(SMA_ROW_INDEX);
+  expect(visualOrderTargetIndex(rows, LOW_ROW_INDEX, 'forward')).toBe(EMA_ROW_INDEX);
+  expect(visualOrderTargetIndex(rows, EMA_ROW_INDEX, 'backward')).toBe(LOW_ROW_INDEX);
+});
+
+test('a paint-order command that would leave the order as it is names no row', () => {
+  const rows = mixedRows();
+
+  // The bars are the next row under the SMA, and the low drawing ends its own side of them.
+  expect(visualOrderTargetIndex(rows, SMA_ROW_INDEX, 'backward')).toBeUndefined();
+  expect(visualOrderTargetIndex(rows, SMA_ROW_INDEX, 'back')).toBeUndefined();
+  expect(visualOrderTargetIndex(rows, TOP_ROW_INDEX, 'front')).toBeUndefined();
+  expect(visualOrderTargetIndex(rows, LOW_ROW_INDEX, 'backward')).toBeUndefined();
+  expect(visualOrderTargetIndex(rows, LOW_ROW_INDEX, 'back')).toBeUndefined();
+});
+
+test('the bars row and an index outside the rows name no row', () => {
+  const rows = mixedRows();
+
+  expect(visualOrderTargetIndex(rows, BARS_ROW_INDEX, 'front')).toBeUndefined();
+  expect(visualOrderTargetIndex(rows, BARS_ROW_INDEX, 'back')).toBeUndefined();
+  expect(visualOrderTargetIndex(rows, -1, 'front')).toBeUndefined();
+  expect(visualOrderTargetIndex(rows, rows.length, 'backward')).toBeUndefined();
+});
+
+test('the highest height of the pane is the height of its topmost row', () => {
+  expect(highestPricePaneZOrder(mixedRows())).toBe(3);
+  // The bars hold the pane at zero while no row paints over them.
+  expect(highestPricePaneZOrder(pricePaneRows([BARS], []))).toBe(0);
 });

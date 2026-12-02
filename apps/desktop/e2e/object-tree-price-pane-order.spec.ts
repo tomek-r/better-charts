@@ -1,12 +1,18 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readSavedIndicators, type SavedIndicator } from '../src/features/chart/chartSettings/savedIndicators';
-import { chartDrawings, savedDrawings } from './helpers/drawingToolbarPage';
+import {
+  BRING_TO_FRONT_LABEL,
+  MORE_ACTIONS_LABEL,
+  SEND_BACKWARD_LABEL,
+} from '../src/features/tools/drawingToolbar/drawingCommandLabels';
+import { chartDrawings, drawingToolbar, savedDrawings, selectedDrawing } from './helpers/drawingToolbarPage';
 import { PRICE_PANE_GROUP, openObjectTree, paneGroup } from './helpers/indicatorObjectTree';
 import { seriesOrderOf } from './helpers/indicatorOrder';
 import { openChart } from './helpers/openChart';
 import { failOnPageNoise } from './helpers/pageNoise';
 import { savedProfile } from './helpers/savedProfile';
-import { EURUSD_CHART, storedIndicators } from './helpers/savedIndicators';
+import { EURUSD_CHART, openWithSavedIndicators, storedIndicators } from './helpers/savedIndicators';
+import { placeDrawing, type AnchorClick } from './helpers/drawingToolsPage';
 import { gotoWithStub } from './helpers/tauriStub';
 
 failOnPageNoise();
@@ -49,18 +55,18 @@ async function drawingSeriesOrder(page: Page, drawingId: string): Promise<number
   return hosts.find((host) => host.drawingIds.includes(drawingId))?.seriesOrder ?? null;
 }
 
-/** Whether the chart paints the profile's host series over the EMA's plots: they share the pane's one series order. */
-async function profilePaintsOverEma(page: Page): Promise<boolean> {
-  const [profileOrder, emaOrder] = [
-    await drawingSeriesOrder(page, PROFILE_DRAWING_ID),
+/** Whether the chart paints the drawing's host series over the EMA's plots: they share the pane's one series order. */
+async function paintsOverEma(page: Page, drawingId: string): Promise<boolean> {
+  const [drawingOrder, emaOrder] = [
+    await drawingSeriesOrder(page, drawingId),
     await seriesOrderOf(page, EMA_INSTANCE_ID),
   ];
-  return profileOrder !== null && emaOrder !== null && profileOrder > emaOrder;
+  return drawingOrder !== null && emaOrder !== null && drawingOrder > emaOrder;
 }
 
-/** The height the profile's stored record carries, which a row move writes into the stub. */
-async function profileStoredHeight(page: Page): Promise<number | null> {
-  const record = (await savedDrawings(page)).find((stored) => stored.id === PROFILE_DRAWING_ID);
+/** The height the drawing's stored record carries, which a move writes into the stub. */
+async function storedHeight(page: Page, drawingId: string): Promise<number | null> {
+  const record = (await savedDrawings(page)).find((stored) => stored.id === drawingId);
   return typeof record?.zOrder === 'number' ? record.zOrder : null;
 }
 
@@ -70,19 +76,20 @@ async function emaStoredHeight(page: Page): Promise<number | null> {
   return saved.find((indicator) => indicator.instanceId === EMA_INSTANCE_ID)?.zOrder ?? null;
 }
 
-/** Whether the saved heights put the profile under the EMA and still over the bars. */
-async function profileSavedUnderEma(page: Page): Promise<boolean> {
-  const [profile, ema] = [await profileStoredHeight(page), await emaStoredHeight(page)];
-  return profile !== null && ema !== null && profile < ema && profile > 0;
+/** Whether the saved heights put the drawing under the EMA and still over the bars. */
+async function savedUnderEma(page: Page, drawingId: string): Promise<boolean> {
+  const [drawing, ema] = [await storedHeight(page, drawingId), await emaStoredHeight(page)];
+  return drawing !== null && ema !== null && drawing < ema && drawing > 0;
 }
 
-/** Whether the saved heights put the profile back over the EMA, which is over the bars. */
-async function profileSavedOverEma(page: Page): Promise<boolean> {
-  const [profile, ema] = [await profileStoredHeight(page), await emaStoredHeight(page)];
-  return profile !== null && ema !== null && profile > ema && ema > 0;
+/** Whether the saved heights put the drawing over the EMA, which is over the bars. */
+async function savedOverEma(page: Page, drawingId: string): Promise<boolean> {
+  const [drawing, ema] = [await storedHeight(page, drawingId), await emaStoredHeight(page)];
+  return drawing !== null && ema !== null && drawing > ema && ema > 0;
 }
 
-test('a drawing row moved past an indicator row paints the drawing under it and back over it', async ({ page }) => {
+/** Boots the chart with the saved EMA and profile and opens the object tree drawer on their rows. */
+async function openTreeWithEmaAndProfile(page: Page): Promise<void> {
   await gotoWithStub(page, {
     chartSettingOverrides: { [EURUSD_CHART]: { indicators: [SAVED_EMA_9] } },
     chartDrawings: { [EURUSD_CHART]: [savedProfile(PROFILE_DRAWING_ID, EDITABLE_PROFILE)] },
@@ -90,11 +97,15 @@ test('a drawing row moved past an indicator row paints the drawing under it and 
   await openChart(page);
   await expect.poll(async () => (await chartDrawings(page)).length).toBe(1);
   await openObjectTree(page);
+}
+
+test('a drawing row moved past an indicator row paints the drawing under it and back over it', async ({ page }) => {
+  await openTreeWithEmaAndProfile(page);
 
   // The profile was saved before drawings had heights, so it paints a legacy step over the bars, above the EMA.
   await expect(listedRows(page).first()).toHaveAttribute(DRAWING_ID_ATTRIBUTE, PROFILE_DRAWING_ID);
   await expect(listedRows(page).nth(1)).toHaveAttribute(INSTANCE_ID_ATTRIBUTE, EMA_INSTANCE_ID);
-  await expect.poll(() => profilePaintsOverEma(page)).toBe(true);
+  await expect.poll(() => paintsOverEma(page, PROFILE_DRAWING_ID)).toBe(true);
 
   const profileName = profileRowName(page);
   await profileName.focus();
@@ -103,12 +114,44 @@ test('a drawing row moved past an indicator row paints the drawing under it and 
   await expect(listedRows(page).first()).toHaveAttribute(INSTANCE_ID_ATTRIBUTE, EMA_INSTANCE_ID);
   await expect(listedRows(page).nth(1)).toHaveAttribute(DRAWING_ID_ATTRIBUTE, PROFILE_DRAWING_ID);
   await expect(profileName).toBeFocused();
-  await expect.poll(() => profilePaintsOverEma(page)).toBe(false);
-  await expect.poll(() => profileSavedUnderEma(page)).toBe(true);
+  await expect.poll(() => paintsOverEma(page, PROFILE_DRAWING_ID)).toBe(false);
+  await expect.poll(() => savedUnderEma(page, PROFILE_DRAWING_ID)).toBe(true);
 
   await page.keyboard.press('Alt+ArrowUp');
 
   await expect(listedRows(page).first()).toHaveAttribute(DRAWING_ID_ATTRIBUTE, PROFILE_DRAWING_ID);
-  await expect.poll(() => profilePaintsOverEma(page)).toBe(true);
-  await expect.poll(() => profileSavedOverEma(page)).toBe(true);
+  await expect.poll(() => paintsOverEma(page, PROFILE_DRAWING_ID)).toBe(true);
+  await expect.poll(() => savedOverEma(page, PROFILE_DRAWING_ID)).toBe(true);
+});
+
+/** The two anchors of the trend line the toolbar case places: bar slots and how far down the chart host. */
+const TRENDLINE_ANCHORS: readonly AnchorClick[] = [
+  [3, 0.3],
+  [7, 0.6],
+];
+
+/** Picks one paint-order command from the selected drawing's More actions menu. */
+async function pickDrawingVisualOrder(page: Page, label: string): Promise<void> {
+  await drawingToolbar(page).getByRole('button', { name: MORE_ACTIONS_LABEL }).click();
+  await page.getByRole('menuitem', { name: label, exact: true }).click();
+}
+
+test('a placed drawing paints over the indicators, and Send backward moves it under the one under it', async ({
+  page,
+}) => {
+  await openWithSavedIndicators(page, [SAVED_EMA_9]);
+  await placeDrawing(page, 'Trendline', TRENDLINE_ANCHORS);
+  const placedId = (await selectedDrawing(page))?.drawingId ?? '';
+
+  await expect.poll(() => paintsOverEma(page, placedId)).toBe(true);
+
+  await pickDrawingVisualOrder(page, SEND_BACKWARD_LABEL);
+
+  await expect.poll(() => paintsOverEma(page, placedId)).toBe(false);
+  await expect.poll(() => savedUnderEma(page, placedId)).toBe(true);
+
+  await pickDrawingVisualOrder(page, BRING_TO_FRONT_LABEL);
+
+  await expect.poll(() => paintsOverEma(page, placedId)).toBe(true);
+  await expect.poll(() => savedOverEma(page, placedId)).toBe(true);
 });

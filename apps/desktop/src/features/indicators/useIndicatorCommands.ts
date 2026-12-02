@@ -17,8 +17,11 @@ import {
 /** What one command does to the saved indicators: the list it should hold after the edit. */
 type IndicatorListEdit = (saved: readonly SavedIndicator[]) => readonly SavedIndicator[];
 
-/** The settings of the latest render, which a command reads when it is called rather than when it was made. */
-function useLatestSettings(): RefObject<ChartSettings> {
+/**
+ * The settings of the latest render, which a command reads when it is called rather than when it was made; the
+ * object tree's row moves and the paint-order commands share it with the indicator commands.
+ */
+export function useLatestSettings(): RefObject<ChartSettings> {
   const { settings } = useChartSettings();
   const latestSettings = useRef(settings);
   useEffect(() => {

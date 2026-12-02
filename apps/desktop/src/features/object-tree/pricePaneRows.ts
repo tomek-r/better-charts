@@ -41,6 +41,18 @@ export interface PricePaneRowEdits {
 }
 
 /**
+ * Where a paint-order command moves a row: front and back are the ends of the row's own side of the bars, and
+ * forward and backward are one row toward them, so no command ever crosses the bars.
+ */
+export type PricePaneVisualOrderDirection = 'front' | 'forward' | 'backward' | 'back';
+
+/** The first and last index of one side of the bars row: every row while no bars row is listed. */
+interface RowSide {
+  readonly first: number;
+  readonly last: number;
+}
+
+/**
  * The rows of the price pane, highest height first.
  *
  * The drawings and the price-pane indicators paint at the heights they were saved with; a drawing saved before
@@ -97,6 +109,68 @@ export function pricePaneRowEdits(
     edits.indicators = indicators;
   }
   return edits;
+}
+
+/**
+ * The row index a paint-order command moves the row at `index` to, kept on its own side of the bars: the rows over
+ * the bars are the ones listed before the bars row and the rows under them the ones listed after it. A command that
+ * would leave the order as it is names no row — the row already holds that end, or the bars row is next — and so do
+ * the bars row itself and an index outside the rows.
+ */
+export function visualOrderTargetIndex(
+  rows: readonly PricePaneRow[],
+  index: number,
+  direction: PricePaneVisualOrderDirection,
+): number | undefined {
+  if (!isRowIndex(rows, index) || isBarsRow(rows[index])) {
+    return undefined;
+  }
+  const targetIndex = targetIndexOnSide(index, sideOf(rows, index), direction);
+  return targetIndex === index ? undefined : targetIndex;
+}
+
+/**
+ * The greatest height the rows paint at, which is the height of the pane's topmost row. The bars row makes it at
+ * least zero, so an item added over the pane's rows lands on a positive height.
+ */
+export function highestPricePaneZOrder(rows: readonly PricePaneRow[]): number {
+  return rows.reduce((highest, row) => Math.max(highest, row.zOrder), BARS_Z_ORDER);
+}
+
+/** Whether an index addresses one of the rows, which a command of an index outside them does not. */
+function isRowIndex(rows: readonly PricePaneRow[], index: number): boolean {
+  return Number.isInteger(index) && index >= 0 && index < rows.length;
+}
+
+/** Whether a row is the bars row, which lists between the rows painted over the bars and the ones under them. */
+function isBarsRow(row: PricePaneRow): boolean {
+  return row.kind === 'layer' && row.layer.kind === 'bars';
+}
+
+/** The side of the bars the row at `index` is on, as the first and last index of that side. */
+function sideOf(rows: readonly PricePaneRow[], index: number): RowSide {
+  const barsIndex = rows.findIndex(isBarsRow);
+  if (barsIndex < 0) {
+    return { first: 0, last: rows.length - 1 };
+  }
+  if (index < barsIndex) {
+    return { first: 0, last: barsIndex - 1 };
+  }
+  return { first: barsIndex + 1, last: rows.length - 1 };
+}
+
+/** Where the command lands from `index` on its side: one of its ends, or one row toward one of them. */
+function targetIndexOnSide(index: number, side: RowSide, direction: PricePaneVisualOrderDirection): number {
+  switch (direction) {
+    case 'front':
+      return side.first;
+    case 'back':
+      return side.last;
+    case 'forward':
+      return Math.max(index - 1, side.first);
+    case 'backward':
+      return Math.min(index + 1, side.last);
+  }
 }
 
 /**

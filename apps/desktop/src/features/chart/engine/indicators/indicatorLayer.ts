@@ -561,3 +561,15 @@ export class IndicatorLayer {
     removeLevelLines(hostSeries, shown.levelLines);
   }
 }
+
+/**
+ * What the drawing registry asks the pane's plots about the shared order, which only the layer can answer: whether a
+ * plot paints over a drawing's height at a pane point, and the highest height the plots paint at, or zero while there
+ * is none, which a new drawing lands over.
+ */
+export function indicatorDrawingSeams(layer: Pick<IndicatorLayer, 'paintsOverAt' | 'indicatorZOrders'>) {
+  return {
+    coveredAt: (x: number, y: number, zOrder: number) => layer.paintsOverAt(x, y, zOrder),
+    highestIndicatorZOrder: () => Math.max(0, ...layer.indicatorZOrders().values()),
+  };
+}

@@ -35,6 +35,11 @@ export interface ChartToolSetListeners {
   drawingsChanged(): void;
   /** Whether an indicator plot paints over a drawing's height at a point; without it nothing covers a drawing. */
   readonly coveredAt?: DrawingCoverage;
+  /**
+   * The highest height the pane's indicators paint at, so a new drawing lands over them; the bars alone hold the
+   * pane at zero without it.
+   */
+  readonly highestIndicatorZOrder?: () => number;
 }
 
 function resolveTool(tool: ChartTool): ResolvedChartTool {

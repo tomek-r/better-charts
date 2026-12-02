@@ -93,13 +93,14 @@ export class DrawingStack {
    * The order, healed against the drawings that really exist: a stacked drawing that went away is
    * dropped, and a drawing not stacked yet takes a height one above the highest height stacked so far —
    * or just above the bars, when no drawing is — so the drawing the user just placed sits above every
-   * other. The healed order is kept.
+   * other. `floor` is the highest height another kind of layer paints at in the pane's shared order, so a
+   * new drawing lands over that layer too. The healed order is kept.
    */
-  entries(existing: readonly DrawingRef[]): readonly DrawingStackEntry[] {
+  entries(existing: readonly DrawingRef[], floor = 0): readonly DrawingStackEntry[] {
     this.stacked = this.stacked.filter(({ ref }) => holdsRef(existing, ref));
     for (const ref of existing) {
       if (this.zOrderOf(ref) === undefined) {
-        this.stacked.push({ ref, zOrder: this.highestZOrder() + 1 });
+        this.stacked.push({ ref, zOrder: Math.max(this.highestZOrder(), floor) + 1 });
       }
     }
     return paintOrder(this.stacked);

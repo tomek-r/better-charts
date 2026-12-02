@@ -1,7 +1,5 @@
 import type { ChartDrawingRecord, ChartDrawingSelection } from '../chart/engine/drawings/drawingRecord';
-import { useChartResources } from '../chart/ChartWorkspaceProvider';
 import { useChartSettings } from '../chart/chartSettings/ChartSettingsProvider';
-import { useIndicatorRowCommands } from '../indicators/useIndicatorCommands';
 import { findChartToolPlugin } from '../tools/registry';
 import { useDrawingSelection } from '../tools/drawingToolbar/useDrawingSelection';
 import { ObjectTreeBarsRow } from './ObjectTreeBarsRow';
@@ -9,9 +7,10 @@ import { ObjectTreeIndicatorRow } from './ObjectTreeIndicatorRow';
 import { ObjectTreeOwnPaneIndicators } from './ObjectTreeIndicators';
 import { ObjectTreePaneGroup, PRICE_PANE_GROUP_LABEL, PRICE_PANE_LIST_LABEL } from './ObjectTreePaneGroup';
 import { ObjectTreeRow } from './ObjectTreeRow';
-import { pricePaneRowEdits, pricePaneRows, type PricePaneRow } from './pricePaneRows';
+import { pricePaneRows, type PricePaneRow } from './pricePaneRows';
 import { useLayerList } from './useLayerList';
 import { useLayerReorder, type RowReorder } from './useLayerReorder';
+import { useMovePricePaneRow } from './useMovePricePaneRow';
 
 /** Whether the chart holds this row's drawing: ids repeat across tools, so both halves must match. */
 function isRecordSelected(selection: ChartDrawingSelection | null, record: ChartDrawingRecord): boolean {
@@ -70,18 +69,8 @@ export function ObjectTreePanel() {
   const layers = useLayerList();
   const { settings } = useChartSettings();
   const selection = useDrawingSelection();
-  const { chart } = useChartResources();
-  const { setPricePaneZOrders } = useIndicatorRowCommands();
+  const moveRow = useMovePricePaneRow();
   const rows = pricePaneRows(layers, settings.indicators);
-  const moveRow = (fromIndex: number, toIndex: number) => {
-    const edits = pricePaneRowEdits(rows, fromIndex, toIndex);
-    if (edits.drawings !== undefined) {
-      chart.current?.drawings.setZOrders(edits.drawings);
-    }
-    if (edits.indicators !== undefined) {
-      setPricePaneZOrders(edits.indicators);
-    }
-  };
   const { forRow, listRef } = useLayerReorder(rows.length, moveRow);
 
   return (

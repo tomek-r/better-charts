@@ -30,7 +30,7 @@ import { ChartHistory, type ReplaceHistoryOptions } from './chartHistory';
 import type { ChartFootprintView } from './chartFootprintView';
 import { ChartReadouts } from './chartReadouts';
 import { createChartIndicators } from './chartIndicatorWiring';
-import type { IndicatorLayer } from '../indicators/indicatorLayer';
+import { indicatorDrawingSeams, type IndicatorLayer } from '../indicators/indicatorLayer';
 import type { IndicatorRuntime } from '../indicators/indicatorRuntime';
 import { ChartIndicators } from '../indicators/chartIndicators';
 import { IndicatorSelection } from '../indicators/indicatorSelection';
@@ -169,7 +169,7 @@ export class ChartController {
         this.indicatorSelection.drawingSelected(selection);
       },
       drawingsChanged: () => this.drawings.drawingsChanged(),
-      coveredAt: (x, y, zOrder) => this.indicatorLayer.paintsOverAt(x, y, zOrder),
+      ...indicatorDrawingSeams(this.indicatorLayer),
     });
     this.toolInput = this.tools;
     this.drawings = new ChartDrawings(this.tools, () => this.refreshOverlays());

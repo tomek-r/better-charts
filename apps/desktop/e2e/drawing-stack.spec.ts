@@ -200,3 +200,13 @@ test('a move renumbers the drawings on both sides of the bars', () => {
   expect(stack.zOrderOf(over)).toBe(1);
   expect(stack.zOrderOf(under)).toBe(2);
 });
+
+test('a drawing stacked over a higher layer lands one whole height over the highest of them', () => {
+  const stack = new DrawingStack();
+  const added = refOf('a', 'new');
+
+  // The floor is the highest height the pane's indicators paint at, so the new drawing paints over them too.
+  stack.entries([added], 5);
+
+  expect(stack.zOrderOf(added)).toBe(6);
+});
