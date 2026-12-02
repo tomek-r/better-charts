@@ -4,8 +4,8 @@ import type { ChartDrawTarget } from '../../src/features/chart/engine/tools/tool
 
 /**
  * What one draw walked: the points it moved to, the points it lined to, each stroke it finished, the text
- * of every `fillText` it painted with the fill colour in force as it was written, and the box of every
- * rounded mask it asked for.
+ * of every `fillText` it painted with the fill colour in force as it was written, the box of every rounded
+ * mask it asked for, and the centre and radius of every arc it swept.
  */
 export interface PaneCalls {
   readonly moveTo: Array<readonly [number, number]>;
@@ -17,6 +17,8 @@ export interface PaneCalls {
   /** The `fillStyle` the pane carried at each `fillText`, so a mask behind a text cannot pass for its colour. */
   readonly fillStyleAtFillText: string[];
   readonly roundRect: Array<readonly [number, number, number, number]>;
+  /** The centre and radius of each arc the paint swept, so a case can tell a filled dot from a stroke. */
+  readonly arc: Array<readonly [number, number, number]>;
 }
 
 /** A blank record for one draw to fill in. */
@@ -29,6 +31,7 @@ export function newPaneCalls(): PaneCalls {
     fillText: [],
     fillStyleAtFillText: [],
     roundRect: [],
+    arc: [],
   };
 }
 
@@ -92,6 +95,8 @@ export function fakePane(calls: PaneCalls): FakePane {
     },
     // Every rounded mask is recorded by its box, so a case can tell which lines were masked at all.
     roundRect: (x: number, y: number, width: number, height: number) => calls.roundRect.push([x, y, width, height]),
+    // An arc is recorded by its centre and radius, so a case can tell a dot painted on the line from a stroke.
+    arc: (x: number, y: number, radius: number) => calls.arc.push([x, y, radius]),
     // A dash is recorded so a case can tell a solid line from a dashed one, at the stroke that ran with it.
     setLineDash: (segments: number[] = []) => {
       lineDash = [...segments];

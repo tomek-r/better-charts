@@ -3,6 +3,7 @@ import type { ChartDrawingPointRule } from '../../chart/engine/drawings/toolDraw
 import {
   isColorText,
   type SettingInputDefinition,
+  type SettingInputEnumOption,
   type SettingValues,
 } from '../../chart/engine/settings/settingInputs';
 import type { SettingStyleLine } from '../../chart/engine/settings/settingStyles';
@@ -58,6 +59,63 @@ export const TIME_LABEL_INPUT: SettingInputDefinition = {
   title: 'Time label',
   defaultValue: true,
 };
+
+/** The input ids TradingView's two-point Style options are stored under. */
+export const SHOW_MIDDLE_POINT_INPUT_ID = 'showMiddlePoint';
+export const SHOW_PRICE_LABELS_INPUT_ID = 'showPriceLabels';
+export const LEFT_END_INPUT_ID = 'leftEnd';
+export const RIGHT_END_INPUT_ID = 'rightEnd';
+
+/** How one end of a line drawn between two points ends: the line's own tip, or an arrowhead beyond it. */
+export type LineEndStyle = 'normal' | 'arrow';
+
+/** The choices a line end offers, as TradingView writes them. */
+const LINE_END_CHOICES: readonly SettingInputEnumOption[] = [
+  { value: 'normal', title: 'Normal' },
+  { value: 'arrow', title: 'Arrow' },
+];
+
+/** TradingView's Middle point switch: whether the line's midpoint shows, to drag the whole line by. */
+export const MIDDLE_POINT_INPUT: SettingInputDefinition = {
+  kind: 'bool',
+  id: SHOW_MIDDLE_POINT_INPUT_ID,
+  title: 'Middle point',
+  defaultValue: false,
+};
+
+/** TradingView's Price labels switch: whether each anchor's price is written beside that anchor. */
+export const PRICE_LABELS_INPUT: SettingInputDefinition = {
+  kind: 'bool',
+  id: SHOW_PRICE_LABELS_INPUT_ID,
+  title: 'Price labels',
+  defaultValue: false,
+};
+
+/** TradingView's Left end choice: how the line's anchor with the smaller x ends. */
+export const LEFT_END_INPUT: SettingInputDefinition = {
+  kind: 'enum',
+  id: LEFT_END_INPUT_ID,
+  title: 'Left end',
+  defaultValue: 'normal',
+  options: LINE_END_CHOICES,
+};
+
+/** TradingView's Right end choice: how the line's anchor with the larger x ends. */
+export const RIGHT_END_INPUT: SettingInputDefinition = {
+  kind: 'enum',
+  id: RIGHT_END_INPUT_ID,
+  title: 'Right end',
+  defaultValue: 'normal',
+  options: LINE_END_CHOICES,
+};
+
+/**
+ * The Style options a line drawn between two points offers, in the order TradingView's Style tab lists
+ * them: the middle point, the price labels of its anchors, and how each end of the line ends.
+ */
+export function twoPointStyleInputs(): readonly SettingInputDefinition[] {
+  return [MIDDLE_POINT_INPUT, PRICE_LABELS_INPUT, LEFT_END_INPUT, RIGHT_END_INPUT];
+}
 
 /** The colour every line tool starts with: TradingView's blue, which is the app's selection colour too. */
 export const DEFAULT_LINE_COLOR = palette.selection;
@@ -159,4 +217,9 @@ function isTextHAlign(value: unknown): value is TextHorizontalAlign {
 /** Whether one of the drawing's switches is on; a stored value that is not a boolean reads as off. */
 export function readSwitch(settings: SettingValues, inputId: string): boolean {
   return settings[inputId] === true;
+}
+
+/** How one end of a line drawn between two points ends; a stored value that is not 'arrow' reads as plain. */
+export function readLineEnd(settings: SettingValues, inputId: string): LineEndStyle {
+  return settings[inputId] === 'arrow' ? 'arrow' : 'normal';
 }

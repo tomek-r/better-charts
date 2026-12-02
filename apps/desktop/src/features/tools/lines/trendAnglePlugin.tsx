@@ -40,6 +40,7 @@ export const trendAnglePlugin: ChartToolPlugin<'trendAngle'> = createTwoPointLin
   inputs: [],
   styles: lineStyles(),
   ends: { left: false, right: false },
+  styleOptions: false,
   decorate: paintTrendAngleReference,
 });
 

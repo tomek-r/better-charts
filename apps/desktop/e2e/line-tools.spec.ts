@@ -24,6 +24,7 @@ import {
   SHOW_PRICE_INPUT_ID,
   SHOW_TIME_INPUT_ID,
   TWO_POINT_RULE,
+  twoPointStyleInputs,
 } from '../src/features/tools/lines/lineSettings';
 import { trendlinePlugin } from '../src/features/tools/lines/trendlinePlugin';
 import { verticalLinePlugin } from '../src/features/tools/lines/verticalLinePlugin';
@@ -156,18 +157,22 @@ test('a line drawn from one anchor holds that one anchor, of the kind its shape 
   }
 });
 
-test('a labelled line declares the shared text inputs and their toolbar buttons', () => {
+test('a labelled line declares the shared text inputs, its own, then the two-point Style options', () => {
   const plugin = createTwoPointLinePlugin({
     ...TWO_POINT,
     inputs: [{ kind: 'bool', id: 'extendLeft', title: 'Extend Left', defaultValue: false }],
   });
 
-  expect((plugin.inputs ?? []).map(({ id }) => id)).toEqual([...TEXT_INPUT_IDS, 'extendLeft']);
+  expect((plugin.inputs ?? []).map(({ id }) => id)).toEqual([
+    ...TEXT_INPUT_IDS,
+    'extendLeft',
+    ...twoPointStyleInputs().map(({ id }) => id),
+  ]);
   expect(plugin.toolbarStyle).toEqual({ lineStyleId: 'line', textColorId: 'textColor', textInputId: 'text' });
 });
 
 test('a line without text declares no text inputs and no text toolbar button', () => {
-  const plugin = createTwoPointLinePlugin({ ...TWO_POINT, withText: false });
+  const plugin = createTwoPointLinePlugin({ ...TWO_POINT, withText: false, styleOptions: false });
 
   expect(plugin.inputs).toEqual([]);
   expect(plugin.toolbarStyle).toEqual({ lineStyleId: 'line' });

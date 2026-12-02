@@ -35,12 +35,14 @@ import {
   type GeometricHandle,
   type GeometricToolSpec,
 } from '../geometry/pointDrawingTool';
+import { middlePointOf, paintLineStyleOptions, type TwoPointLineGeometry } from './lineDecorations';
 import {
   DEFAULT_LINE_COLOR,
   EXTEND_LEFT_INPUT_ID,
   EXTEND_RIGHT_INPUT_ID,
   LINE_STYLE_ID,
   PRICE_LABEL_INPUT,
+  SHOW_MIDDLE_POINT_INPUT_ID,
   SHOW_PRICE_INPUT_ID,
   SHOW_TIME_INPUT_ID,
   TIME_LABEL_INPUT,
@@ -58,6 +60,7 @@ import {
   readTextVAlign,
   TEXT_COLOR_INPUT_ID,
   TEXT_INPUT_ID,
+  twoPointStyleInputs,
 } from './lineSettings';
 
 /**
@@ -66,21 +69,16 @@ import {
  * decoration the tool paints beside it. A tool that is drawn from one anchor across the pane gets
  * `createOrthogonalLinePlugin`: the crisp one-pixel lines `drawCrispOrthogonalLine` paints, which is what a
  * horizontal, vertical or crossing line is. Both factories declare the rail, cursor, toolbar and settings a
- * line tool always has — the shared line style, the text inputs a labelled drawing carries and no own inputs
- * beyond them, unless the plugin names its own — so a plugin file is its icon, its shortcut and its own options.
+ * line tool always has — the shared line style, the text inputs a labelled drawing carries, the Style options
+ * a line drawn between two points offers and no own inputs beyond them, unless the plugin names its own — so a
+ * plugin file is its icon, its shortcut and its own options.
  */
 
 /** The pane point and segment types the decorations beside a line are told in: pane CSS px, y growing down. */
 export type { PanePoint, PaneSegment };
 
-/** The pane geometry of a two-point line: both anchors, the style it paints in and how far it reaches. */
-export interface TwoPointLineGeometry {
-  readonly p1: PanePoint;
-  readonly p2: PanePoint;
-  readonly style: LineDrawStyle;
-  readonly extendLeft: boolean;
-  readonly extendRight: boolean;
-}
+/** The pane geometry of a two-point line, which the decorations beside it paint from. */
+export type { TwoPointLineGeometry };
 
 /** What a two-point plugin paints beside its line, e.g. the info line's card or the trend angle's reference. */
 export type TwoPointDecoration = (
@@ -130,8 +128,12 @@ export interface LinePluginDefinition<Id extends string> {
 export interface TwoPointLinePluginOptions<Id extends string> extends LinePluginDefinition<Id> {
   /** Which ends of the line reach past its anchors: Extend Left past the first, Extend Right past the second. */
   readonly ends: TwoPointLineEnds;
-  /** The switch that shows the middle handle, which moves the whole line the way TradingView's does. */
-  readonly middlePointInputId?: string;
+  /**
+   * Whether the drawing offers TradingView's two-point Style options: its Middle point, its anchors' Price
+   * labels, and its Left end and Right end. Omitted offers them; the trend angle, which has no line ends,
+   * turns them off.
+   */
+  readonly styleOptions?: boolean;
   /** What the tool paints beside its line. */
   readonly decorate?: TwoPointDecoration;
 }
@@ -383,7 +385,11 @@ function twoPointLineSpec(options: TwoPointLinePluginOptions<string>): Geometric
     toolId: options.id,
     pointCount: 2,
     anchorKind: 'timePrice',
-    rules: { inputs: inputsOf(options), styles: stylesOf(options), points: TWO_POINT_RULE },
+    rules: {
+      inputs: [...inputsOf(options), ...styleInputsOf(options)],
+      styles: stylesOf(options),
+      points: TWO_POINT_RULE,
+    },
     paint(target, context) {
       const line = twoPointGeometryOf(context, options);
       if (line === null || !line.style.visible) {
@@ -402,6 +408,9 @@ function twoPointLineSpec(options: TwoPointLinePluginOptions<string>): Geometric
         return;
       }
       drawStyledSegment(target.context, clipped.x1, clipped.y1, clipped.x2, clipped.y2, line.style);
+      if (offersStyleOptions(options)) {
+        paintLineStyleOptions(target.context, context, line);
+      }
       if (labelled(options)) {
         paintLineText(context, target, clipped);
       }
@@ -410,6 +419,16 @@ function twoPointLineSpec(options: TwoPointLinePluginOptions<string>): Geometric
     hitTest: (x, y, context) => nearTwoPointLine(x, y, context, options),
     handlesFor: (context) => twoPointHandles(context, options),
   };
+}
+
+/** Whether the drawing offers TradingView's two-point Style options, which only the trend angle turns off. */
+function offersStyleOptions(definition: TwoPointLinePluginOptions<string>): boolean {
+  return definition.styleOptions !== false;
+}
+
+/** The Style options the drawing declares, and none at all while its plugin turns them off. */
+function styleInputsOf(definition: TwoPointLinePluginOptions<string>): readonly SettingInputDefinition[] {
+  return offersStyleOptions(definition) ? twoPointStyleInputs() : [];
 }
 
 /** The pane geometry of a two-point line, or null while an anchor names no pane point. */
@@ -469,9 +488,8 @@ function twoPointHandles(
     return [];
   }
   const handles = [anchorHandle(0, line.p1), anchorHandle(1, line.p2)];
-  const middlePointInputId = options.middlePointInputId;
-  if (middlePointInputId !== undefined && readSwitch(context.settings, middlePointInputId)) {
-    handles.push(middleHandle(middlePointInputId, line));
+  if (readSwitch(context.settings, SHOW_MIDDLE_POINT_INPUT_ID)) {
+    handles.push(middleHandle(line));
   }
   return handles;
 }
@@ -485,11 +503,12 @@ function anchorHandle(index: 0 | 1, at: PanePoint): GeometricHandle {
 }
 
 /** The middle point of TradingView's trend line: dragging it moves the whole line, both anchors together. */
-function middleHandle(id: string, line: TwoPointLineGeometry): GeometricHandle {
+function middleHandle(line: TwoPointLineGeometry): GeometricHandle {
+  const middle = middlePointOf(line);
   return {
-    id,
-    x: (line.p1.x + line.p2.x) / 2,
-    y: (line.p1.y + line.p2.y) / 2,
+    id: SHOW_MIDDLE_POINT_INPUT_ID,
+    x: middle.x,
+    y: middle.y,
     shape: 'circle',
     onDrag: moveEveryAnchor,
   };

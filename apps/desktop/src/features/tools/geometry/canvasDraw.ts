@@ -7,7 +7,8 @@ import type { LineDrawStyle, TextHorizontalAlign, TextVerticalAlign } from './li
 /**
  * The canvas work the geometric drawings share: a segment in its stored style, a crisp one-pixel
  * horizontal or vertical line, the handles a selected drawing shows, a filled polygon, the text a
- * line carries and the price-axis tags of a selected drawing's anchors.
+ * line carries, the style options a line paints on itself — its middle point, its anchors' price labels
+ * and an arrowhead on either end — and the price-axis tags of a selected drawing's anchors.
  *
  * Everything paints in pane CSS px on the target's media-space context, except the orthogonal line,
  * which snaps to the canvas' device pixels. Each function saves and restores what it sets, so no
@@ -232,6 +233,22 @@ function paintHandleHalo(
   ctx.restore();
 }
 
+/**
+ * The middle point of a line, painted for as long as the drawing is shown whether it is selected or not: a
+ * disc in the line's own colour, at the radius of a round handle, where a drag moves the whole line from.
+ */
+export function drawMiddlePointDot(ctx: CanvasRenderingContext2D, x: number, y: number, color: string): void {
+  if (!allFinite(x, y)) {
+    return;
+  }
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x, y, HANDLE_RADIUS, 0, FULL_CIRCLE_RADIANS);
+  ctx.fill();
+  ctx.restore();
+}
+
 /** A closed shape filled in one colour, e.g. the body of a triangle or the band of a channel. */
 export function drawFillPolygon(
   ctx: CanvasRenderingContext2D,
@@ -251,6 +268,44 @@ export function drawFillPolygon(
   ctx.fillStyle = color;
   ctx.fill();
   ctx.restore();
+}
+
+/** How long an end arrowhead is, as a multiple of the line's width, and the shortest one painted. */
+const ARROW_LENGTH_PER_WIDTH = 6;
+const ARROW_MIN_LENGTH = 8;
+/** How far an arrowhead's back corners spread from its axis, as a share of its length. */
+const ARROW_SPREAD_SHARE = 0.4;
+
+/**
+ * An arrowhead at one end of a line: a triangle filled in the line's colour and sized by its width, its tip
+ * on the anchor and its back corners turned towards the rest of the line, so it points away from the drawing.
+ * A tip with nothing to point away from paints nothing, as its direction is then undefined.
+ */
+export function drawLineEndArrow(
+  ctx: CanvasRenderingContext2D,
+  tip: { readonly x: number; readonly y: number },
+  awayFrom: { readonly x: number; readonly y: number },
+  style: LineDrawStyle,
+): void {
+  const reach = Math.hypot(tip.x - awayFrom.x, tip.y - awayFrom.y);
+  if (reach === 0) {
+    return;
+  }
+  const unitX = (tip.x - awayFrom.x) / reach;
+  const unitY = (tip.y - awayFrom.y) / reach;
+  const length = Math.max(ARROW_MIN_LENGTH, style.width * ARROW_LENGTH_PER_WIDTH);
+  const spread = length * ARROW_SPREAD_SHARE;
+  const tailX = tip.x - unitX * length;
+  const tailY = tip.y - unitY * length;
+  drawFillPolygon(
+    ctx,
+    [
+      tip,
+      { x: tailX - unitY * spread, y: tailY + unitX * spread },
+      { x: tailX + unitY * spread, y: tailY - unitX * spread },
+    ],
+    style.color,
+  );
 }
 
 /** How a line's text is painted, past the colour and size every label names. */
@@ -543,16 +598,16 @@ function paintTextMask(ctx: CanvasRenderingContext2D, left: number, top: number,
  * A box's corner radii, in the canvas' top-left, top-right, bottom-right and bottom-left order. Mutable
  * because `roundRect` takes a plain array of them.
  */
-type AxisTagCorners = [number, number, number, number];
+type TagCorners = [number, number, number, number];
 
 /**
- * One tag of an axis to paint: the text it holds and the colour it takes, in a box that is AXIS_TAG_HEIGHT
- * tall and as wide as its text needs, at the left edge and top the axis gives it.
+ * One tag to paint, on an axis or beside an anchor: the text it holds and the colour it takes, in a box that
+ * is AXIS_TAG_HEIGHT tall and as wide as its text needs, at the left edge and top the caller gives it.
  */
-interface AxisTag {
+interface TagBox {
   readonly accentColor: string;
   readonly text: string;
-  readonly corners: AxisTagCorners;
+  readonly corners: TagCorners;
   readonly left: number;
   readonly top: number;
   readonly width: number;
@@ -565,8 +620,8 @@ const AXIS_TAG_HEIGHT = AXIS_TAG_FONT_SIZE + AXIS_TAG_PADDING_Y * 2;
 const TIME_TAG_TOP = 0;
 
 /** The corners a tag squares against the edge of the axis it hangs from, and rounds on its far side. */
-const PRICE_TAG_CORNERS: AxisTagCorners = [0, AXIS_TAG_RADIUS, AXIS_TAG_RADIUS, 0];
-const TIME_TAG_CORNERS: AxisTagCorners = [0, 0, AXIS_TAG_RADIUS, AXIS_TAG_RADIUS];
+const PRICE_TAG_CORNERS: TagCorners = [0, AXIS_TAG_RADIUS, AXIS_TAG_RADIUS, 0];
+const TIME_TAG_CORNERS: TagCorners = [0, 0, AXIS_TAG_RADIUS, AXIS_TAG_RADIUS];
 
 /**
  * The price-axis tags of a selected drawing's anchors: one accent box per anchor price, at the axis'
@@ -593,13 +648,13 @@ export function drawPriceAxisAnchorTags(target: ChartDrawTarget, prices: readonl
     }
     tagged.add(price);
     const text = formatPointPrice(price);
-    paintAxisTag(context, {
+    paintTagBox(context, {
       accentColor,
       text,
       corners: PRICE_TAG_CORNERS,
       left: axisLeft,
       top: Math.round(y - AXIS_TAG_HEIGHT / 2),
-      width: axisTagWidthOf(context, text),
+      width: tagBoxWidthOf(context, text),
     });
   }
 }
@@ -630,8 +685,8 @@ export function drawTimeAxisAnchorTags(
     if (!Number.isFinite(x)) {
       continue;
     }
-    const width = axisTagWidthOf(context, text);
-    paintAxisTag(context, {
+    const width = tagBoxWidthOf(context, text);
+    paintTagBox(context, {
       accentColor,
       text,
       corners: TIME_TAG_CORNERS,
@@ -643,7 +698,7 @@ export function drawTimeAxisAnchorTags(
 }
 
 /** The width a tag's box needs around its text: the text in the tags' font, plus the shared padding. */
-function axisTagWidthOf(ctx: CanvasRenderingContext2D, text: string): number {
+function tagBoxWidthOf(ctx: CanvasRenderingContext2D, text: string): number {
   ctx.save();
   ctx.font = AXIS_TAG_FONT;
   const width = Math.ceil(ctx.measureText(text).width) + AXIS_TAG_PADDING_X * 2;
@@ -656,8 +711,8 @@ function clampInsideAxis(left: number, width: number, axisWidth: number): number
   return Math.max(0, Math.min(left, axisWidth - width));
 }
 
-/** Paints one tag of an axis: its rounded box in the given colour, its text centred inside it. */
-function paintAxisTag(ctx: CanvasRenderingContext2D, tag: AxisTag): void {
+/** Paints one tag: its rounded box in the given colour, its text centred inside it. */
+function paintTagBox(ctx: CanvasRenderingContext2D, tag: TagBox): void {
   const { left, top, width } = tag;
   ctx.save();
   ctx.font = AXIS_TAG_FONT;
@@ -670,4 +725,53 @@ function paintAxisTag(ctx: CanvasRenderingContext2D, tag: AxisTag): void {
   ctx.textBaseline = 'middle';
   ctx.fillText(tag.text, left + width / 2, top + AXIS_TAG_HEIGHT / 2);
   ctx.restore();
+}
+
+/** How far a price label stands clear of the anchor it names, in pane CSS px. */
+const ANCHOR_PRICE_LABEL_GAP = 4;
+
+/** The corners of a price label written beside an anchor: rounded on every side, clear of the pane's edges. */
+const ANCHOR_PRICE_LABEL_CORNERS: TagCorners = [AXIS_TAG_RADIUS, AXIS_TAG_RADIUS, AXIS_TAG_RADIUS, AXIS_TAG_RADIUS];
+
+/**
+ * One anchor of a line whose price is written beside it: where the anchor sits in pane CSS px, the price it
+ * holds, and the side of the anchor the label takes, so the two labels of a line do not cover each other.
+ */
+export interface AnchorPriceLabel {
+  readonly x: number;
+  readonly y: number;
+  readonly price: number;
+  readonly side: 'above' | 'below';
+}
+
+/**
+ * The prices of a line's anchors, each written in the tag style beside its own anchor, above or below it,
+ * and never on an axis. An anchor the scale cannot place, or a price it cannot write, paints nothing.
+ */
+export function drawAnchorPriceLabels(
+  ctx: CanvasRenderingContext2D,
+  labels: readonly AnchorPriceLabel[],
+  accentColor: string,
+): void {
+  for (const label of labels) {
+    paintAnchorPriceLabel(ctx, label, accentColor);
+  }
+}
+
+/** One anchor's price in a tag beside that anchor, standing clear of it by a small gap. */
+function paintAnchorPriceLabel(ctx: CanvasRenderingContext2D, label: AnchorPriceLabel, accentColor: string): void {
+  const { x, y, price, side } = label;
+  if (!allFinite(x, y, price)) {
+    return;
+  }
+  const text = formatPointPrice(price);
+  const width = tagBoxWidthOf(ctx, text);
+  paintTagBox(ctx, {
+    accentColor,
+    text,
+    corners: ANCHOR_PRICE_LABEL_CORNERS,
+    left: x - width / 2,
+    top: side === 'above' ? y - ANCHOR_PRICE_LABEL_GAP - AXIS_TAG_HEIGHT : y + ANCHOR_PRICE_LABEL_GAP,
+    width,
+  });
 }
