@@ -1,153 +1,241 @@
-import { paintsUnderBars, type SavedIndicator } from '../chart/chartSettings/savedIndicators';
+/**
+ * The price pane's rows: the drawings, the price pane's indicators and the bars, in one paint order.
+ *
+ * Every row carries the height (`zOrder`) the chart paints it at. The bars sit at zero, so a positive height paints
+ * over the bars and a negative one paints under them, and a greater height paints over a smaller one. The tree
+ * therefore lists one order, highest height first, so every row is painted over the rows listed under it: moving a
+ * drawing past an indicator, or an indicator past the bars, moves it on the chart.
+ *
+ * Moving a row renumbers the whole list of heights; the caller writes the heights that changed to the drawings and to
+ * the indicators, and the chart then paints the pane in exactly the order the tree lists.
+ */
+import type { SavedIndicator } from '../chart/chartSettings/savedIndicators';
 import type { ChartLayerEntry } from '../chart/engine/drawings/chartDrawings';
-import { objectTreeIndicatorPanes, type ObjectTreeIndicator } from './objectTreeIndicatorEntries';
+import type { ChartDrawingRecord } from '../chart/engine/drawings/drawingRecord';
+import type { DrawingZOrder } from '../chart/engine/drawings/drawingStack';
+import {
+  mergePricePane,
+  movedZOrders,
+  type PricePaneItem,
+  type PricePaneRef,
+  Z_ORDER_STEP,
+} from '../chart/engine/surface/pricePaneOrder';
+import { pricePaneIndicatorZOrders } from '../indicators/indicatorPaintOrder';
+import { objectTreeIndicatorPanes } from './objectTreeIndicatorEntries';
 
-/** One row of the price pane, topmost first: a drawing or the price bars, or an indicator the price pane draws. */
+/** The bars are the baseline: rows above them paint over them, rows below them paint under them. */
+const BARS_Z_ORDER = 0;
+
+/** One indicator the price pane draws: the saved entry and the plugin that draws it. */
+type PricePaneIndicator = ReturnType<typeof objectTreeIndicatorPanes>['pricePane'][number];
+
+/** One row of the tree's price-pane list: a layer of the drawing host (a drawing or the bars) or an indicator. */
 export type PricePaneRow =
-  | { readonly kind: 'layer'; readonly layer: ChartLayerEntry }
-  | { readonly kind: 'indicator'; readonly indicator: ObjectTreeIndicator };
+  | { readonly kind: 'layer'; readonly layer: ChartLayerEntry; readonly zOrder: number }
+  | { readonly kind: 'indicator'; readonly indicator: PricePaneIndicator; readonly zOrder: number };
 
-/** What moving those rows means to the chart's layer list and to the saved indicators. */
+/** The heights a row move changed, split by the pane content they belong to; a key is left out when it has none. */
 export interface PricePaneRowEdits {
-  /** The moved drawing or bars row, as topmost-first indexes of the chart's layer list. */
-  readonly layers?: { readonly fromIndex: number; readonly toIndex: number };
-  /** The price-pane indicators in their new order, and how many of them stand over the price bars. */
-  readonly indicators?: { readonly order: readonly string[]; readonly aboveBars: number };
-}
-
-/** The price-pane indicators in row order, and how many of them the rows list over the price bars. */
-interface IndicatorRowOrder {
-  readonly order: readonly string[];
-  readonly aboveBars: number;
-}
-
-/** The layer rows of one price pane: the ones over the bars, the bars row, and the ones under it. */
-interface LayerSides {
-  readonly overBars: readonly ChartLayerEntry[];
-  readonly bars: readonly ChartLayerEntry[];
-  readonly underBars: readonly ChartLayerEntry[];
-}
-
-/** A move that leaves both orders as they were, which a drag or a key that lands on the row's own place makes. */
-const NO_EDITS: PricePaneRowEdits = {};
-
-function layerRow(layer: ChartLayerEntry): PricePaneRow {
-  return { kind: 'layer', layer };
-}
-
-function indicatorRow(indicator: ObjectTreeIndicator): PricePaneRow {
-  return { kind: 'indicator', indicator };
-}
-
-/** The layer entries split around the bars marker, each side topmost first; the marker is always in the list. */
-function layerSides(layers: readonly ChartLayerEntry[]): LayerSides {
-  const barsIndex = layers.findIndex((layer) => layer.kind === 'bars');
-  if (barsIndex === -1) {
-    return { overBars: layers, bars: [], underBars: [] };
-  }
-  return {
-    overBars: layers.slice(0, barsIndex),
-    bars: layers.slice(barsIndex, barsIndex + 1),
-    underBars: layers.slice(barsIndex + 1),
-  };
+  readonly drawings?: readonly DrawingZOrder[];
+  readonly indicators?: ReadonlyMap<string, number>;
 }
 
 /**
- * The price pane's rows, topmost first: the drawings over the price bars, the price-pane indicators over the candles,
- * the bars row, the indicators under the candles and the drawings under the bars. A row paints over the candles while
- * it stands over the bars row and under them below it, which the chart follows through its series order.
+ * Where a paint-order command moves a row: front and back are the ends of the row's own side of the bars, and
+ * forward and backward are one row toward them, so no command ever crosses the bars.
+ */
+export type PricePaneVisualOrderDirection = 'front' | 'forward' | 'backward' | 'back';
+
+/** The first and last index of one side of the bars row: every row while no bars row is listed. */
+interface RowSide {
+  readonly first: number;
+  readonly last: number;
+}
+
+/**
+ * The rows of the price pane, highest height first.
+ *
+ * The drawings and the price-pane indicators paint at the heights they were saved with; a drawing saved before
+ * drawings had heights paints one legacy step from the bars, on the side it was saved on, so it does not jump when
+ * heights arrive. The bars paint at zero.
  */
 export function pricePaneRows(
   layers: readonly ChartLayerEntry[],
   saved: readonly SavedIndicator[],
 ): readonly PricePaneRow[] {
-  const { pricePane } = objectTreeIndicatorPanes(saved);
-  const sides = layerSides(layers);
-  return [
-    ...sides.overBars.map(layerRow),
-    ...pricePane.filter((entry) => !paintsUnderBars(entry.saved)).map(indicatorRow),
-    ...sides.bars.map(layerRow),
-    ...pricePane.filter((entry) => paintsUnderBars(entry.saved)).map(indicatorRow),
-    ...sides.underBars.map(layerRow),
+  const pricePaneIndicators = objectTreeIndicatorPanes(saved).pricePane;
+  const heights = pricePaneIndicatorZOrders(pricePaneIndicators.map((indicator) => indicator.saved));
+  const rows: readonly PricePaneRow[] = [
+    ...layers.map(layerRow),
+    ...pricePaneIndicators.map((indicator) => indicatorRow(indicator, heights)),
   ];
-}
-
-/** The layer entries of the rows, in their order: the chart's own layer list, which the tree prints topmost first. */
-function layerEntries(rows: readonly PricePaneRow[]): readonly ChartLayerEntry[] {
-  return rows.flatMap((row) => (row.kind === 'layer' ? [row.layer] : []));
-}
-
-/** The price-pane indicators of the rows in their order, and how many of them stand over the price bars. */
-function indicatorRowOrder(rows: readonly PricePaneRow[]): IndicatorRowOrder {
-  const order: string[] = [];
-  let aboveBars = 0;
-  let underBars = false;
-  for (const row of rows) {
-    if (row.kind === 'layer') {
-      if (row.layer.kind === 'bars') {
-        underBars = true;
-      }
-      continue;
-    }
-    order.push(row.indicator.saved.instanceId);
-    if (!underBars) {
-      aboveBars += 1;
-    }
-  }
-  return { order, aboveBars };
-}
-
-function isRowIndex(rows: readonly PricePaneRow[], index: number): boolean {
-  return Number.isInteger(index) && index >= 0 && index < rows.length;
-}
-
-/** The rows with the one at `fromIndex` moved to `toIndex`, which is what a dropped or lifted row does. */
-function movedRows(rows: readonly PricePaneRow[], fromIndex: number, toIndex: number): readonly PricePaneRow[] {
-  const moved = [...rows];
-  const [row] = moved.splice(fromIndex, 1);
-  moved.splice(toIndex, 0, row);
-  return moved;
-}
-
-/** The layer move the moved row implies, found by the identity of the chart's own entry; none while it stayed. */
-function layerMove(
-  rows: readonly PricePaneRow[],
-  moved: readonly PricePaneRow[],
-  movedRow: PricePaneRow,
-): PricePaneRowEdits {
-  if (movedRow.kind !== 'layer') {
-    return NO_EDITS;
-  }
-  const fromIndex = layerEntries(rows).indexOf(movedRow.layer);
-  const toIndex = layerEntries(moved).indexOf(movedRow.layer);
-  return fromIndex === -1 || toIndex === -1 || fromIndex === toIndex ? NO_EDITS : { layers: { fromIndex, toIndex } };
-}
-
-function sameOrder(left: readonly string[], right: readonly string[]): boolean {
-  return left.length === right.length && left.every((instanceId, index) => instanceId === right[index]);
-}
-
-/** The indicator order and the side of the bars the rows hold now; none while a moved drawing left both as they were. */
-function indicatorChange(rows: readonly PricePaneRow[], moved: readonly PricePaneRow[]): PricePaneRowEdits {
-  const before = indicatorRowOrder(rows);
-  const after = indicatorRowOrder(moved);
-  const settled = before.aboveBars === after.aboveBars && sameOrder(before.order, after.order);
-  return settled ? NO_EDITS : { indicators: after };
+  return rowsInPaintOrder(rows);
 }
 
 /**
- * What the chart and the saved settings make of a row move: the drawing stack move it implies, and the price-pane
- * order with the side of the price bars the moved indicator or bars row leaves them on.
+ * The heights to write after moving the row at `fromIndex` to `toIndex`: only the heights that move changed, so
+ * moving a row onto itself or outside the rows writes nothing at all.
  */
 export function pricePaneRowEdits(
   rows: readonly PricePaneRow[],
   fromIndex: number,
   toIndex: number,
 ): PricePaneRowEdits {
-  if (fromIndex === toIndex || !isRowIndex(rows, fromIndex) || !isRowIndex(rows, toIndex)) {
-    return NO_EDITS;
+  const items = rows.map(pricePaneItem);
+  const movedItems = movedZOrders(items, fromIndex, toIndex);
+  if (movedItems === undefined) {
+    return {};
   }
-  const movedRow = rows[fromIndex];
-  const moved = movedRows(rows, fromIndex, toIndex);
-  return { ...layerMove(rows, moved, movedRow), ...indicatorChange(rows, moved) };
+  const previousHeights = new Map(items.map((item) => [refKey(item.ref), item.zOrder]));
+  const drawings: DrawingZOrder[] = [];
+  const indicators = new Map<string, number>();
+  for (const movedItem of movedItems) {
+    if (previousHeights.get(refKey(movedItem.ref)) === movedItem.zOrder) {
+      continue;
+    }
+    if (movedItem.ref.kind === 'drawing') {
+      const { toolId, drawingId } = movedItem.ref;
+      drawings.push({ ref: { toolId, drawingId }, zOrder: movedItem.zOrder });
+    }
+    if (movedItem.ref.kind === 'indicator') {
+      indicators.set(movedItem.ref.instanceId, movedItem.zOrder);
+    }
+  }
+  const edits: { drawings?: readonly DrawingZOrder[]; indicators?: ReadonlyMap<string, number> } = {};
+  if (drawings.length > 0) {
+    edits.drawings = drawings;
+  }
+  if (indicators.size > 0) {
+    edits.indicators = indicators;
+  }
+  return edits;
+}
+
+/**
+ * The row index a paint-order command moves the row at `index` to, kept on its own side of the bars: the rows over
+ * the bars are the ones listed before the bars row and the rows under them the ones listed after it. A command that
+ * would leave the order as it is names no row — the row already holds that end, or the bars row is next — and so do
+ * the bars row itself and an index outside the rows.
+ */
+export function visualOrderTargetIndex(
+  rows: readonly PricePaneRow[],
+  index: number,
+  direction: PricePaneVisualOrderDirection,
+): number | undefined {
+  if (!isRowIndex(rows, index) || isBarsRow(rows[index])) {
+    return undefined;
+  }
+  const targetIndex = targetIndexOnSide(index, sideOf(rows, index), direction);
+  return targetIndex === index ? undefined : targetIndex;
+}
+
+/**
+ * The greatest height the rows paint at, which is the height of the pane's topmost row. The bars row makes it at
+ * least zero, so an item added over the pane's rows lands on a positive height.
+ */
+export function highestPricePaneZOrder(rows: readonly PricePaneRow[]): number {
+  return rows.reduce((highest, row) => Math.max(highest, row.zOrder), BARS_Z_ORDER);
+}
+
+/** Whether an index addresses one of the rows, which a command of an index outside them does not. */
+function isRowIndex(rows: readonly PricePaneRow[], index: number): boolean {
+  return Number.isInteger(index) && index >= 0 && index < rows.length;
+}
+
+/** Whether a row is the bars row, which lists between the rows painted over the bars and the ones under them. */
+function isBarsRow(row: PricePaneRow): boolean {
+  return row.kind === 'layer' && row.layer.kind === 'bars';
+}
+
+/** The side of the bars the row at `index` is on, as the first and last index of that side. */
+function sideOf(rows: readonly PricePaneRow[], index: number): RowSide {
+  const barsIndex = rows.findIndex(isBarsRow);
+  if (barsIndex < 0) {
+    return { first: 0, last: rows.length - 1 };
+  }
+  if (index < barsIndex) {
+    return { first: 0, last: barsIndex - 1 };
+  }
+  return { first: barsIndex + 1, last: rows.length - 1 };
+}
+
+/** Where the command lands from `index` on its side: one of its ends, or one row toward one of them. */
+function targetIndexOnSide(index: number, side: RowSide, direction: PricePaneVisualOrderDirection): number {
+  switch (direction) {
+    case 'front':
+      return side.first;
+    case 'back':
+      return side.last;
+    case 'forward':
+      return Math.max(index - 1, side.first);
+    case 'backward':
+      return Math.min(index + 1, side.last);
+  }
+}
+
+/**
+ * The rows in paint order, highest height first, as the shared order decides it: at one height a drawing paints over
+ * the bars and the bars over an indicator, and rows of one height keep the order they arrive in. Each item is looked
+ * up among the items the rows made, so the merged order hands back the rows themselves.
+ */
+function rowsInPaintOrder(rows: readonly PricePaneRow[]): readonly PricePaneRow[] {
+  const items = rows.map(pricePaneItem);
+  return mergePricePane(items).map((item) => rows[items.indexOf(item)]);
+}
+
+/** The row of one layer of the drawing host, at the height it paints at. */
+function layerRow(layer: ChartLayerEntry): PricePaneRow {
+  return { kind: 'layer', layer, zOrder: layerHeight(layer) };
+}
+
+/** The height of one layer: the bars paint at zero and a drawing at the height the engine gave it. */
+function layerHeight(layer: ChartLayerEntry): number {
+  return layer.kind === 'bars' ? BARS_Z_ORDER : drawingHeight(layer.record);
+}
+
+/**
+ * The height of one drawing: the one the engine saved with it, or else one legacy step from the bars on the side the
+ * drawing was saved on.
+ */
+function drawingHeight(record: ChartDrawingRecord): number {
+  if (record.zOrder !== undefined) {
+    return record.zOrder;
+  }
+  return record.belowBars === true ? -Z_ORDER_STEP : Z_ORDER_STEP;
+}
+
+/** The row of one price-pane indicator, at the height the price pane's order gives it. */
+function indicatorRow(indicator: PricePaneIndicator, heights: ReadonlyMap<string, number>): PricePaneRow {
+  return { kind: 'indicator', indicator, zOrder: indicatorHeight(heights, indicator.saved.instanceId) };
+}
+
+/** The height read for that instance id, which the price pane's order gives every price-pane entry it is passed. */
+function indicatorHeight(heights: ReadonlyMap<string, number>, instanceId: string): number {
+  return heights.get(instanceId) ?? BARS_Z_ORDER;
+}
+
+/** The item the shared order knows one row by: what the row holds and the height it paints at. */
+function pricePaneItem(row: PricePaneRow): PricePaneItem {
+  if (row.kind === 'indicator') {
+    const instanceId = row.indicator.saved.instanceId;
+    return { ref: { kind: 'indicator', instanceId }, zOrder: row.zOrder };
+  }
+  const { layer } = row;
+  if (layer.kind === 'bars') {
+    return { ref: { kind: 'bars' }, zOrder: row.zOrder };
+  }
+  const { toolId, id } = layer.record;
+  return { ref: { kind: 'drawing', toolId, drawingId: id }, zOrder: row.zOrder };
+}
+
+/** What tells the rows' refs apart: ids repeat across kinds and tools, so the kind and the tool come along. */
+function refKey(ref: PricePaneRef): string {
+  switch (ref.kind) {
+    case 'drawing':
+      return `drawing:${ref.toolId}:${ref.drawingId}`;
+    case 'indicator':
+      return `indicator:${ref.instanceId}`;
+    case 'bars':
+      return 'bars';
+  }
 }
