@@ -35,10 +35,14 @@ export const TEXT_BOLD_INPUT_ID = 'textBold';
 export const TEXT_ITALIC_INPUT_ID = 'textItalic';
 export const TEXT_V_ALIGN_INPUT_ID = 'textVAlign';
 export const TEXT_H_ALIGN_INPUT_ID = 'textHAlign';
+export const TEXT_ORIENTATION_INPUT_ID = 'textOrientation';
 
 /** The input ids the Extend Left and Extend Right switches are stored under. */
 export const EXTEND_LEFT_INPUT_ID = 'extendLeft';
 export const EXTEND_RIGHT_INPUT_ID = 'extendRight';
+
+/** The input id of the Extend switch that draws a line across every pane of the chart. */
+export const EXTEND_INPUT_ID = 'extendLine';
 
 /** The input ids the Price label and Time label switches are stored under. */
 export const SHOW_PRICE_INPUT_ID = 'showPrice';
@@ -183,6 +187,30 @@ export function statsInputs(): readonly SettingInputDefinition[] {
   ];
 }
 
+/** TradingView's Extend switch: whether the line is drawn across every pane of the chart, not the price pane alone. */
+export const EXTEND_INPUT: SettingInputDefinition = {
+  kind: 'bool',
+  id: EXTEND_INPUT_ID,
+  title: 'Extend',
+  defaultValue: true,
+};
+
+/** The ways a line's label reads: turned along a vertical line, or written upright across it. */
+export const TEXT_ORIENTATIONS = ['vertical', 'horizontal'] as const;
+export type TextOrientation = (typeof TEXT_ORIENTATIONS)[number];
+
+/** TradingView's Text orientation choice: the way a vertical line's label is written. */
+export const TEXT_ORIENTATION_INPUT: SettingInputDefinition = {
+  kind: 'enum',
+  id: TEXT_ORIENTATION_INPUT_ID,
+  title: 'Text orientation',
+  defaultValue: 'vertical',
+  options: [
+    { value: 'vertical', title: 'Vertical' },
+    { value: 'horizontal', title: 'Horizontal' },
+  ],
+};
+
 /** The colour every line tool starts with: TradingView's blue, which is the app's selection colour too. */
 export const DEFAULT_LINE_COLOR = palette.selection;
 
@@ -278,6 +306,17 @@ function isTextVAlign(value: unknown): value is TextVerticalAlign {
 /** Whether the value is one of the horizontal alignments a label offers. */
 function isTextHAlign(value: unknown): value is TextHorizontalAlign {
   return TEXT_HORIZONTAL_ALIGNMENTS.some((align) => align === value);
+}
+
+/** The way a line's label reads, with an unreadable value falling back to the vertical orientation. */
+export function readTextOrientation(settings: SettingValues): TextOrientation {
+  const orientation = settings[TEXT_ORIENTATION_INPUT_ID];
+  return isTextOrientation(orientation) ? orientation : 'vertical';
+}
+
+/** Whether the value is one of the ways a label reads. */
+function isTextOrientation(value: unknown): value is TextOrientation {
+  return TEXT_ORIENTATIONS.some((orientation) => orientation === value);
 }
 
 /** Whether one of the drawing's switches is on; a stored value that is not a boolean reads as off. */

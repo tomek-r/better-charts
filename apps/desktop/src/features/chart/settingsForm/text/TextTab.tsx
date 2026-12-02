@@ -60,6 +60,12 @@ function buildVAlignOptions(definitions: readonly SettingInputDefinition[] | und
   return definition.options.map(({ value, title }) => ({ value, label: title }));
 }
 
+/** The tool's own text orientation choices, or none when its text has only one way to sit. */
+function buildOrientationOptions(definitions: readonly SettingInputDefinition[] | undefined): readonly SelectOption[] {
+  const definition = definitions?.find((input) => input.id === 'textOrientation' && input.kind === 'enum');
+  return definition?.kind === 'enum' ? definition.options.map(({ value, title }) => ({ value, label: title })) : [];
+}
+
 interface TextTabProps {
   /** The tool's own Inputs, read for the names the Text tab offers; the shared ones stand in for any it lacks. */
   readonly definitions?: readonly SettingInputDefinition[];
@@ -78,6 +84,8 @@ export function TextTab({ definitions, values, onChange }: TextTabProps) {
   const fontSizeId = `${idPrefix}-fontSize`;
   const vAlignId = `${idPrefix}-textVAlign`;
   const hAlignId = `${idPrefix}-textHAlign`;
+  const orientationId = `${idPrefix}-textOrientation`;
+  const orientationOptions = buildOrientationOptions(definitions);
   const text = typeof values.text === 'string' ? values.text : '';
   const fontSize = typeof values.fontSize === 'number' ? values.fontSize : DEFAULT_TEXT_FONT_SIZE;
   const bold = readTextBold(values);
@@ -151,6 +159,20 @@ export function TextTab({ definitions, values, onChange }: TextTabProps) {
           onChange={(next) => onChange('textHAlign', next)}
         />
       </div>
+      {orientationOptions.length > 0 && (
+        <div className="drawing-settings-text-align">
+          <label className="drawing-settings-label" htmlFor={orientationId}>
+            Text orientation
+          </label>
+          <Select
+            id={orientationId}
+            listClassName={SETTINGS_SELECT_LIST_CLASS}
+            options={orientationOptions}
+            value={typeof values.textOrientation === 'string' ? values.textOrientation : orientationOptions[0].value}
+            onChange={(next) => onChange('textOrientation', next)}
+          />
+        </div>
+      )}
     </div>
   );
 }

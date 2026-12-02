@@ -65,6 +65,8 @@ const AXIS_TAG_RADIUS = 2;
 const FULL_CIRCLE_RADIANS = Math.PI * 2;
 const HALF_TURN_RADIANS = Math.PI;
 const QUARTER_TURN_RADIANS = HALF_TURN_RADIANS / 2;
+/** The angle an upright label is written at: no turn at all. */
+const UPRIGHT_TEXT_ANGLE = 0;
 
 /** The canvas font of a drawing's text, at the size, weight and slant its settings ask for. */
 function textFont(fontSize: number, bold: boolean, italic: boolean): string {
@@ -307,6 +309,11 @@ export function drawLineEndArrow(
     style.color,
   );
 }
+/**
+ * How a line's label reads: turned to the line's own angle, so the label of a vertical line reads bottom to top,
+ * or left upright to be written across the line.
+ */
+export type LineTextOrientation = 'alongLine' | 'upright';
 
 /** How a line's text is painted, past the colour and size every label names. */
 interface AngledTextOptions {
@@ -321,6 +328,8 @@ interface AngledTextOptions {
   readonly vAlign?: 'top' | 'middle' | 'bottom';
   /** Where the label sits along the line: on its middle, or a short inset inside one of its ends. */
   readonly hAlign?: 'left' | 'center' | 'right';
+  /** How the label reads; omitted turns it to the line's own angle, as every drawing without the choice does. */
+  readonly orientation?: LineTextOrientation;
 }
 
 /** A label as its painter reads it: every option resolved to what the canvas is told. */
@@ -331,6 +340,7 @@ interface AngledTextPaint {
   readonly italic: boolean;
   readonly vAlign: TextVerticalAlign;
   readonly hAlign: TextHorizontalAlign;
+  readonly orientation: LineTextOrientation;
 }
 
 /** The line's two ends in the order its text reads, left to right. */
@@ -357,7 +367,8 @@ interface TextPlacement {
  * weight, slant and alignment its settings ask for. A line pointing left is flipped a half turn, keeping the
  * text upright and left to right, and a panel-coloured mask behind each written line keeps it legible over the
  * bars. A text centred on the line sits on its midpoint; one aligned to an end sits a short inset inside that
- * end, and one aligned to the top or the bottom clears the line.
+ * end, and one aligned to the top or the bottom clears the line. A text asked for upright is written across the
+ * line with no turn at all, which is where the alignments then take their plain screen meaning.
  *
  * A selected line with no text offers the `+ Add text` cue instead, centred on the line's midpoint, and answers
  * the box it covers in pane CSS px together with its angle and text size, which is what a press on the cue is
@@ -393,7 +404,7 @@ export function drawAngledLineText(
   return hitBox === undefined ? {} : { hitBox };
 }
 
-/** The paint a line's label asks for, with an unset weight, slant or alignment reading as its plain default. */
+/** The paint a line's label asks for, with an unset weight, slant, alignment or orientation reading as its default. */
 function textPaintOf(options: AngledTextOptions): AngledTextPaint {
   return {
     color: options.color,
@@ -402,6 +413,7 @@ function textPaintOf(options: AngledTextOptions): AngledTextPaint {
     italic: options.italic === true,
     vAlign: options.vAlign ?? 'middle',
     hAlign: options.hAlign ?? 'center',
+    orientation: options.orientation ?? 'alongLine',
   };
 }
 
@@ -421,7 +433,7 @@ function paintAngledText(
   text: string,
   paint: AngledTextPaint,
 ): TextHitBox | undefined {
-  const angle = readableTextAngle(x1, y1, x2, y2);
+  const angle = textAngleOf(paint, x1, y1, x2, y2);
   const ends = readableEndsOf(x1, y1, x2, y2, angle);
   if (ends === undefined) {
     return undefined;
@@ -571,13 +583,22 @@ function cueHitBox(
 /** The screen angle of the line in radians, flipped a half turn whenever the line points left. */
 function readableTextAngle(x1: number, y1: number, x2: number, y2: number): number {
   const angle = Math.atan2(y2 - y1, x2 - x1);
-  if (angle > QUARTER_TURN_RADIANS) {
+  // An upright line is turned to -90°, so its text reads bottom to top as TradingView writes it.
+  if (angle >= QUARTER_TURN_RADIANS) {
     return angle - HALF_TURN_RADIANS;
   }
-  if (angle <= -QUARTER_TURN_RADIANS) {
+  if (angle < -QUARTER_TURN_RADIANS) {
     return angle + HALF_TURN_RADIANS;
   }
   return angle;
+}
+
+/**
+ * The angle a label is written at: the line's own readable angle, or no turn at all while the label reads upright
+ * across the line, which keeps a vertical line's text left to right.
+ */
+function textAngleOf({ orientation }: AngledTextPaint, x1: number, y1: number, x2: number, y2: number): number {
+  return orientation === 'upright' ? UPRIGHT_TEXT_ANGLE : readableTextAngle(x1, y1, x2, y2);
 }
 
 /** Fills a panel-coloured rounded mask behind one line of a text, in the text's own frame. */

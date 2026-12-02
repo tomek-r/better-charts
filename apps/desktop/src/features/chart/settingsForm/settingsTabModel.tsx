@@ -52,6 +52,7 @@ const TEXT_TAB_INPUT_IDS = new Set([
   'textItalic',
   'textVAlign',
   'textHAlign',
+  'textOrientation',
 ]);
 
 function isTextTabInput(definition: SettingInputDefinition): boolean {

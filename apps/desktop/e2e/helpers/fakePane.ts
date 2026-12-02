@@ -5,7 +5,8 @@ import type { ChartDrawTarget } from '../../src/features/chart/engine/tools/tool
 /**
  * What one draw walked: the points it moved to, the points it lined to, each stroke it finished, the text
  * of every `fillText` it painted with the fill colour in force as it was written, the box of every rounded
- * mask it asked for, and the centre and radius of every arc it swept.
+ * mask it asked for, the centre and radius of every arc it swept, and the device-pixel boxes a crisp
+ * orthogonal line fills instead of stroking.
  */
 export interface PaneCalls {
   readonly moveTo: Array<readonly [number, number]>;
@@ -19,6 +20,10 @@ export interface PaneCalls {
   readonly roundRect: Array<readonly [number, number, number, number]>;
   /** The centre and radius of each arc the paint swept, so a case can tell a filled dot from a stroke. */
   readonly arc: Array<readonly [number, number, number]>;
+  /** The box of every `fillRect`, in device pixels, which is how a crisp orthogonal line is painted. */
+  readonly fillRect: Array<readonly [number, number, number, number]>;
+  /** The angle of every `rotate`, in radians, so a case can tell a turned label from an upright one. */
+  readonly rotate: number[];
 }
 
 /** A blank record for one draw to fill in. */
@@ -32,6 +37,8 @@ export function newPaneCalls(): PaneCalls {
     fillStyleAtFillText: [],
     roundRect: [],
     arc: [],
+    fillRect: [],
+    rotate: [],
   };
 }
 
@@ -97,6 +104,10 @@ export function fakePane(calls: PaneCalls): FakePane {
     roundRect: (x: number, y: number, width: number, height: number) => calls.roundRect.push([x, y, width, height]),
     // An arc is recorded by its centre and radius, so a case can tell a dot painted on the line from a stroke.
     arc: (x: number, y: number, radius: number) => calls.arc.push([x, y, radius]),
+    // A crisp orthogonal line is filled rather than stroked, so its device-pixel box is what a case reads.
+    fillRect: (x: number, y: number, width: number, height: number) => calls.fillRect.push([x, y, width, height]),
+    // The turn a label was written at, so a case can tell one reading along its line from an upright one.
+    rotate: (angle: number) => calls.rotate.push(angle),
     // A dash is recorded so a case can tell a solid line from a dashed one, at the stroke that ran with it.
     setLineDash: (segments: number[] = []) => {
       lineDash = [...segments];

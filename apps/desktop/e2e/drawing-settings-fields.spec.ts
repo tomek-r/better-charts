@@ -3,6 +3,7 @@ import type { SettingValues } from '../src/features/chart/engine/settings/settin
 import { timeframeLabel } from '../src/shared/bridge/timeframes';
 import { chooseOption, mountSettingsForm, savedValues } from './helpers/drawingSettingsPage';
 import { STUB_M5_INTERVAL_MS, STUB_NOW } from './helpers/tauriStub';
+import { verticalLinePlugin } from '../src/features/tools/lines/verticalLinePlugin';
 
 /**
  * The drawing settings form on its own: one field per input kind, each edited and handed back with the
@@ -127,4 +128,14 @@ test('grouped inputs render as fieldsets with their legends', async ({ page }) =
   await expect(page.locator('fieldset')).toHaveCount(2);
   // An input no group claims stands outside every fieldset.
   expect(await page.getByLabel('Level', { exact: true }).evaluate((element) => element.closest('fieldset'))).toBeNull();
+});
+
+test("a vertical line's Text tab offers its text orientation and saves the choice", async ({ page }) => {
+  await mountSettingsForm(page, { inputs: verticalLinePlugin.inputs });
+  await page.getByRole('tab', { name: 'Text', exact: true }).click();
+
+  await chooseOption(page, 'Text orientation', 'Horizontal');
+  await page.getByRole('button', { name: 'OK', exact: true }).click();
+
+  expect((await savedValues(page)).at(-1)).toMatchObject({ textOrientation: 'horizontal' });
 });
