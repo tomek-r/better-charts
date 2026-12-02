@@ -318,6 +318,21 @@ test('the previous-close checkbox label reads on one line at the default window'
   expectNoErrors(collected);
 });
 
+/** The space between two settings rows, which keeps a column of checkboxes from crowding each other. */
+const SETTINGS_ROW_GAP_PX = 24;
+
+test('the checkbox rows of a tab keep a full row gap between them', async ({ page }) => {
+  const collected = await gotoWithStub(page);
+  await openChart(page);
+  const dialog = await openChartSettingsTab(page, 'Status line');
+
+  const row = (text: string) => dialog.locator('.chart-settings-row').filter({ hasText: text });
+  const first = (await row('Chart values').boundingBox())!;
+  const second = (await row('Bar change values').boundingBox())!;
+  expect(second.y - (first.y + first.height)).toBeCloseTo(SETTINGS_ROW_GAP_PX, 0);
+  expectNoErrors(collected);
+});
+
 test('in a narrow window the dialog fits, with its tabs above the panel and no sideways scroll', async ({ page }) => {
   await page.setViewportSize(NARROW_VIEWPORT);
   const collected = await gotoWithStub(page);

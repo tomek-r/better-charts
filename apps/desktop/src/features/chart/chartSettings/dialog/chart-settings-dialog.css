@@ -17,7 +17,7 @@
   grid-template-columns: 220px 240px;
   align-items: center;
   gap: 12px;
-  margin: 18px 0 8px;
+  margin: 24px 0 8px;
   color: var(--color-text-label);
 }
 
