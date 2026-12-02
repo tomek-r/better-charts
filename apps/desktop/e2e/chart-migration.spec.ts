@@ -647,7 +647,11 @@ async function commitFutureRangeWithProfile(page: Page): Promise<void> {
   await expect.poll(async () => (await profileState(page)).hasProfile).toBe(true);
 }
 
-/** Pushes a quote at `quoteMs` and a bar update opening at `barMs`, as the bridge would. */
+/**
+ * Pushes a quote at `quoteMs` and a bar update opening at `barMs`, as the bridge would, and waits until the chart
+ * draws that bar: bar updates land on the next frame, and a clock fast-forward before then would run the profile's
+ * refresh timer against the bars the update has not replaced yet.
+ */
 async function pushLiveTick(page: Page, quoteMs: number, barMs: number) {
   await pushEvent(page, 'quote-update', eurusdQuote(quoteMs));
   await pushEvent(page, 'bar-update', {
@@ -655,6 +659,7 @@ async function pushLiveTick(page: Page, quoteMs: number, barMs: number) {
     timeframe: 'M5',
     candle: { ...eurusdFormingBar, timeMs: barMs },
   });
+  await expect.poll(async () => (await data(page)).at(-1)?.time).toBe(barMs / 1000);
 }
 
 /** Distance between the end line and a time, both measured in the same frame (the pane may scroll on a new bar). */

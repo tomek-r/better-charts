@@ -7,7 +7,7 @@ import type {
   MarketSnapshot,
 } from '../../../shared/bridge/types';
 import { toRenderBar, type RenderBar } from '../../chart/engine/bars/renderBar';
-import { foldTick, type TickBarTimeline } from '../../chart/engine/bars/tickBarTimeline';
+import { foldGroupingOf, foldTick, type TickBarTimeline } from '../../chart/engine/bars/tickBarTimeline';
 import type { ChartController } from '../../chart/engine/surface/chartController';
 import type { BridgeSessionState } from '../useBridgeSession';
 import { applyAcceptedSnapshot, snapshotViewportMode } from './applyAcceptedSnapshot';
@@ -45,6 +45,8 @@ export interface ChartTickBarsDeps extends TickBarsWindowTarget {
   readonly bars: ChartTickBarsPort;
   /** The newest instant the bridge has reported for the feed; the desktop clock until it reports one. */
   readonly brokerNowMs: () => number;
+  /** The tick size the bridge reported for `symbol`, which a range's bars are measured in; unset while unknown. */
+  readonly tickSizeOf: (symbol: string) => number | undefined;
 }
 
 /** The message a tick read's window that the chart could not draw is reported with. */
@@ -195,11 +197,17 @@ export class ChartTickBars {
     if (tick.timeMs > this.newestTickMs) {
       this.newestTickMs = tick.timeMs;
     }
+    const symbol = this.deps.session.currentSymbol.current;
     const grouping = tickGroupingOf(this.deps.session.currentTimeframe.current);
-    if (grouping === undefined || this.timeline === null) {
+    // A range grouping measures its bars in the symbol's tick size, which the interval itself does not carry.
+    const foldGrouping =
+      symbol === undefined || grouping === undefined
+        ? undefined
+        : foldGroupingOf(grouping, this.deps.tickSizeOf(symbol));
+    if (foldGrouping === undefined || this.timeline === null) {
       return;
     }
-    const next = foldTick(this.timeline, tick, grouping);
+    const next = foldTick(this.timeline, tick, foldGrouping);
     if (next === this.timeline) {
       return;
     }
@@ -251,6 +259,10 @@ export class ChartTickBars {
     if (!isReadOf(this.drawing, draw.symbol, draw.interval)) {
       return;
     }
+    if (draw.phase === 'rebuilt') {
+      this.takeRebuiltDraw(draw);
+      return;
+    }
     if (draw.phase === 'older') {
       this.takeOlderDraw(draw);
       return;
@@ -265,19 +277,46 @@ export class ChartTickBars {
       return;
     }
     this.openingPending = false;
+    this.drawWholeSeries(drawing, draw);
+  }
+
+  /**
+   * Takes the whole series a range read rebuilt after an older page: the draw answers the scroll that asked
+   * for it, and its series reaches further back than the bars on screen, so it replaces them.
+   */
+  private takeRebuiltDraw(draw: ChartTickBarsEvent): void {
+    const drawing = this.drawing;
+    this.olderPending = false;
+    if (drawing === null) {
+      return;
+    }
+    this.drawWholeSeries(drawing, draw);
+  }
+
+  /**
+   * Draws `draw`'s bars as the read's whole series, which both an opening draw and a rebuilt one carry: the
+   * chart replaces its history with them and keeps its distance from the newest bar. A draw that found no
+   * whole bar leaves the bars on screen, and the read as open as it was for paging.
+   */
+  private drawWholeSeries(read: ChartRead, draw: ChartTickBarsEvent): void {
     const candles = draw.bars.map(candleOfHostBar);
     const bars = renderBarsOf(candles);
     if (bars.length === 0) {
-      this.deps.session.setChartError(NO_TICKS_MESSAGE);
+      // An opening with no bar found no tick at all; a rebuilt draw with none leaves the bars on screen.
+      if (draw.phase === 'opening') {
+        this.deps.session.setChartError(NO_TICKS_MESSAGE);
+      }
       return;
     }
+    // The paging follows the draw before the chart takes it: a carried viewport can ask for older bars inside
+    // the replacement, and a read that reached the end of the feed has no page to answer it.
+    this.readEnded = !draw.more;
     // A newest bar short of its interval's whole group keeps the ticks it drew as the forming bar, which
     // the live ticks complete; a bar holding a whole group lets the next tick open one of its own.
     const newestBar = bars[bars.length - 1];
-    this.timeline = { bars, formingPrices: formingPricesOf(newestBar, tickGroupingOf(drawing.interval)) };
-    this.drawnRead = drawing;
-    this.readEnded = !draw.more;
-    showTickBarsWindow(this.deps, { symbol: drawing.symbol, timeframe: drawing.interval, complete: true, candles });
+    this.timeline = { bars, formingPrices: formingPricesOf(newestBar, tickGroupingOf(read.interval)) };
+    this.drawnRead = read;
+    showTickBarsWindow(this.deps, { symbol: read.symbol, timeframe: read.interval, complete: true, candles });
   }
 
   /** Puts the bars of the page a scroll asked for in front of the chart's, or ends its paging. */

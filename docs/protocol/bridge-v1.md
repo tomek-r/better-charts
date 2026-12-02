@@ -1328,15 +1328,18 @@ A tick-built interval (`T<n>`, `S<n>`) draws bars the host builds from the chart
 symbol's raw ticks, so the frontend never receives the ticks themselves. The
 read-only desktop command `show_chart_tick_bars(state, symbol, interval,
 grouping, newestMs)` starts a read, where `grouping` is
-`{"kind": "ticks", "count": n}` (`n` in `1..=100000`) or
-`{"kind": "seconds", "count": n}` (`n` in `1..=86400`) and `newestMs` is the
-newest instant the chart knows the feed reached. It is refused, changing nothing,
-with `invalid tick chart interval`, `invalid tick chart instant` (`newestMs <= 0`),
-`bridge is not connected` or `symbol is not the chart's symbol`. A new
-`show_chart_tick_bars` replaces the read in flight (latest wins);
-`request_older_chart_tick_bars(state)` reads the page before the oldest bar it
-drew, and `stop_chart_tick_bars(state)` drops the read. A new session or a change
-of the chart symbol drops it too.
+`{"kind": "ticks", "count": n}` (`n` in `1..=100000`),
+`{"kind": "seconds", "count": n}` (`n` in `1..=86400`) or
+`{"kind": "range", "count": n}` (`n` in `1..=10000`, a bar spanning at most `n` of
+the symbol's own tick sizes, read from the host's symbol cache), and `newestMs` is
+the newest instant the chart knows the feed reached. It is refused, changing
+nothing, with `invalid tick chart interval`, `range tick size unknown` (a range
+grouping whose symbol the host's cache holds no tick size for), `invalid tick chart
+instant` (`newestMs <= 0`), `bridge is not connected` or `symbol is not the
+chart's symbol`. A new `show_chart_tick_bars` replaces the read in flight (latest
+wins); `request_older_chart_tick_bars(state)` reads the page before the oldest bar
+it drew, and `stop_chart_tick_bars(state)` drops the read. A new session or a
+change of the chart symbol drops it too.
 
 **Reserved key.** The read's pages are issued on the indicator ticks route under
 the reserved key `chart-tick-bars` (no wire change); their
@@ -1355,8 +1358,19 @@ bars it holds.
 price), timed at its first tick's second and at least one second after the bar
 before it; a seconds bar groups the ticks of one block of the broker day's grid,
 timed at the block start. The ticks short of the oldest bar a read would draw are
-held back and completed by the next older page. The event `chart-tick-bars`
-carries each draw:
+held back and completed by the next older page.
+
+**Range bars.** A range bar spans at most `n` of the symbol's tick sizes of price.
+Each tick extends the forming bar until one would push it past that span: that tick
+closes the bar on the bound the range reaches — `low + n × tick size` on an up
+break, `high - n × tick size` on a down break — and opens the next bar from that
+same bound, so neighbouring bars are contiguous in price, and a tick that jumps
+over several ranges draws the ranges it skipped as empty filler bars with
+`tickVolume` 0. A range series is path-dependent from its oldest tick, so a range
+read holds no tick back: every tick it took is kept, and the last bar of a draw is
+the one still forming.
+
+The event `chart-tick-bars` carries each draw:
 
 ```json
 {
@@ -1368,10 +1382,13 @@ carries each draw:
 }
 ```
 
-`phase` is `opening` for the pane a read fills and `older` for a page a scroll
-asked for; `more` is false once nothing older will be read. Prices stay decimal
-strings. An opening read that ends short of a whole bar draws the ticks it found as one bar (`tickVolume` below `n` for an N-tick interval), which live ticks complete; an opening with no bars found no tick; an older draw with no bars
-and `more: false` ends the chart's paging.
+`phase` is `opening` for the pane a read fills, `older` for a page a scroll asked
+for, and `rebuilt` for an older page of a range read, which republishes the whole
+series from the new oldest tick and replaces the chart's bars; `more` is false once
+nothing older will be read. Prices stay decimal strings. An opening read that ends
+short of a whole bar draws the ticks it found as one bar (`tickVolume` below `n` for
+an N-tick interval), which live ticks complete; an opening with no bars found no tick;
+an older draw with no bars and `more: false` ends the chart's paging.
 
 ### Chart footprint (desktop route, no wire change)
 

@@ -7,7 +7,8 @@
 //! covered whole is as wide as the ticks the read still wants, so a thousand-tick bar chart fills a
 //! pane in about four pages instead of ten with half of them thrown away. It holds the ticks of its
 //! opening pages until it draws them, then keeps only the ticks of the oldest bar it left short,
-//! which the page before them completes.
+//! which the page before them completes — or, for a range series, every tick it took: a range bar is
+//! path-dependent from the oldest tick, so an older page restarts its series.
 //!
 //! Nothing here touches the bridge, a symbol or a mutex: a read is a pure state machine whose caller
 //! binds it to a symbol, queues the window each step names and hands every answered page back — so a
@@ -92,6 +93,9 @@ impl TickWindow {
 pub(crate) enum DrawPhase {
     Opening,
     Older,
+    /// A range read's whole series rebuilt from an older page's first tick: the chart replaces the
+    /// bars it draws instead of stacking older ones in front of them.
+    Rebuilt,
 }
 
 impl DrawPhase {
@@ -100,6 +104,7 @@ impl DrawPhase {
         match self {
             Self::Opening => "opening",
             Self::Older => "older",
+            Self::Rebuilt => "rebuilt",
         }
     }
 }
@@ -162,7 +167,8 @@ pub(crate) struct ChartTickRead {
     drawn: bool,
     /// The rate the page answered last showed, which sizes an older walk's first window.
     last_rate: Option<PageRate>,
-    /// The ticks of the oldest drawn bar the read left short, which the page before it completes.
+    /// The ticks the read keeps for the page before it: those of the oldest drawn bar it left short,
+    /// which that page completes, or, for a range read, every tick it took.
     held_oldest: Vec<PricedTick>,
     /// The time of the oldest bar the chart draws: an older page's bars are timed before it.
     oldest_drawn_time_s: i64,
@@ -231,7 +237,11 @@ impl ChartTickRead {
         }
         match self.phase {
             DrawPhase::Opening => self.take_opening_page(window, priced, page_bound),
-            DrawPhase::Older => self.take_older_page(window, priced, page_bound),
+            // A read only walks opening or older pages: a rebuilt draw belongs to the older walk
+            // that published it.
+            DrawPhase::Older | DrawPhase::Rebuilt => {
+                self.take_older_page(window, priced, page_bound)
+            }
         }
     }
 
@@ -294,7 +304,9 @@ impl ChartTickRead {
         self.pending = None;
         let draw = match self.phase {
             DrawPhase::Opening => self.opening_draw(),
-            DrawPhase::Older => TickBarsDraw {
+            // An older walk that found nothing publishes an empty `older` draw, which keeps the
+            // bars the chart draws instead of rebuilding them away.
+            DrawPhase::Older | DrawPhase::Rebuilt => TickBarsDraw {
                 phase: DrawPhase::Older,
                 bars: Vec::new(),
                 more: self.more(),
@@ -353,18 +365,27 @@ impl ChartTickRead {
         if let Some(oldest_tick) = priced.first() {
             self.oldest_tick_ms = oldest_tick.time_ms;
         }
-        if joined.bars.is_empty() {
+        let Some(oldest_bar) = joined.bars.first() else {
             return self.ask(page_bound);
-        }
+        };
         self.drawn = true;
-        self.oldest_drawn_time_s = joined.bars[0].time_s;
+        self.oldest_drawn_time_s = oldest_bar.time_s;
         ReadStep {
             draw: Some(TickBarsDraw {
-                phase: DrawPhase::Older,
+                phase: self.older_draw_phase(),
                 bars: joined.bars,
                 more: self.more(),
             }),
             next: None,
+        }
+    }
+
+    /// The phase an older page publishes: a range series is path-dependent from its first tick, so
+    /// the page rebuilds it whole and the chart replaces the bars it draws.
+    fn older_draw_phase(&self) -> DrawPhase {
+        match self.grouping {
+            TickGrouping::Range(_) => DrawPhase::Rebuilt,
+            TickGrouping::Ticks(_) | TickGrouping::Seconds(_) => DrawPhase::Older,
         }
     }
 
@@ -389,15 +410,26 @@ impl ChartTickRead {
                 bars_of_ticks(self.opening_priced_ticks, ticks_per_bar) >= INITIAL_TICK_BARS
             }
             TickGrouping::Seconds(_) => self.opening_blocks.len() >= INITIAL_TICK_BARS,
+            // A range bar groups no fixed count of ticks, so only the whole series says how many
+            // bars the opening pages hold.
+            TickGrouping::Range(_) => {
+                whole_tick_bars(&self.opening_ticks(), self.grouping).len() >= INITIAL_TICK_BARS
+            }
         }
+    }
+
+    /// The opening pages' priced ticks, oldest page first.
+    fn opening_ticks(&self) -> Vec<PricedTick> {
+        let mut ticks = Vec::with_capacity(self.opening_priced_ticks);
+        for page in self.opening_pages.iter().rev() {
+            ticks.extend_from_slice(page);
+        }
+        ticks
     }
 
     /// The bars the opening pages build, and what an older page needs to join them.
     fn opening_draw(&mut self) -> TickBarsDraw {
-        let mut ticks: Vec<PricedTick> = Vec::with_capacity(self.opening_priced_ticks);
-        for page in self.opening_pages.iter().rev() {
-            ticks.extend_from_slice(page);
-        }
+        let ticks = self.opening_ticks();
         let mut hold = held_tick_bars(&ticks, self.grouping);
         // Only an ended read draws with no whole bar, so its ticks are the interval's forming bar.
         if hold.bars.is_empty() {
@@ -437,7 +469,7 @@ impl ChartTickRead {
     ) -> ReadStep {
         let halved_ms = self.window_ms / WINDOW_GROWTH;
         let narrowed_ms = match self.phase {
-            DrawPhase::Older => halved_ms,
+            DrawPhase::Older | DrawPhase::Rebuilt => halved_ms,
             DrawPhase::Opening => match priced.last() {
                 None => halved_ms,
                 Some(newest) => {
@@ -487,7 +519,7 @@ impl ChartTickRead {
                 let pane_ticks = INITIAL_TICK_BARS.saturating_mul(ticks_per_bar);
                 match self.phase {
                     DrawPhase::Opening => pane_ticks.saturating_sub(self.opening_priced_ticks),
-                    DrawPhase::Older => pane_ticks,
+                    DrawPhase::Older | DrawPhase::Rebuilt => pane_ticks,
                 }
             }
             TickGrouping::Seconds(seconds_per_bar) => {
@@ -495,10 +527,13 @@ impl ChartTickRead {
                     DrawPhase::Opening => {
                         INITIAL_TICK_BARS.saturating_sub(self.opening_blocks.len())
                     }
-                    DrawPhase::Older => INITIAL_TICK_BARS,
+                    DrawPhase::Older | DrawPhase::Rebuilt => INITIAL_TICK_BARS,
                 };
                 ticks_for_blocks(blocks_wanted, seconds_per_bar, rate)
             }
+            // A range bar groups no count of ticks at all, so the read asks for a full page and lets
+            // the caller clamp it to what one page may carry.
+            TickGrouping::Range(_) => usize::MAX,
         }
     }
 

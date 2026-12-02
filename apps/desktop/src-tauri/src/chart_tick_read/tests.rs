@@ -1,5 +1,6 @@
 use super::*;
 use rust_decimal::Decimal;
+use trading_core::tick_bars::RangeSize;
 
 /// The newest instant the bridge is known to have reached: every case reads back from it.
 const NOW_MS: i64 = 1_715_680_800_000;
@@ -80,6 +81,14 @@ impl TickFeed {
             newest_run: Vec::new(),
             older_anchor_ms: newest_ms - YEAR_MS,
             older_spacing_ms: YEAR_MS,
+        }
+    }
+
+    /// A feed whose only tick is the one at `newest_ms`, so every older window is empty.
+    fn only_newest(newest_ms: i64) -> Self {
+        Self {
+            newest_run: vec![newest_ms],
+            ..Self::none_near(newest_ms)
         }
     }
 
@@ -438,6 +447,121 @@ fn a_five_second_read_stops_at_five_hundred_blocks() {
         "the oldest block's ticks wait for the page before it"
     );
     assert!(step.next.is_none());
+}
+
+/// The range the range read cases measure a bar in: ten ticks of a tenth of a price each.
+fn ten_tick_range() -> RangeSize {
+    RangeSize::new(10, Decimal::new(1, 1)).expect("a range wider than no price move")
+}
+
+/// The price step of the range read cases' ticks: one whole range of the range they read.
+fn range_price_step() -> Decimal {
+    Decimal::new(1, 0)
+}
+
+/// How many ticks one page of the range read cases carries, and how far apart they sit: a minute's
+/// worth, so one page answers the newest window and no more.
+const RANGE_PAGE_TICKS: usize = 600;
+const RANGE_TICK_SPACING_MS: i64 = MILLISECONDS_PER_SECOND / 10;
+
+/// `count` ticks `RANGE_TICK_SPACING_MS` apart from `oldest_ms`, each a whole range above the one
+/// before it, so every tick after the second closes the forming bar.
+fn stepped_ticks(oldest_ms: i64, first_price: Decimal, count: usize) -> Vec<PricedTick> {
+    (0..count)
+        .map(|index| {
+            let steps = u32::try_from(index).expect("a page of ticks a u32 counts");
+            PricedTick {
+                time_ms: oldest_ms + RANGE_TICK_SPACING_MS * i64::from(steps),
+                price: first_price + range_price_step() * Decimal::from(steps),
+            }
+        })
+        .collect()
+}
+
+/// The price the newest page of the range read cases starts at, and the one the page before it ends
+/// just below, so the two pages walk one continuous run of prices.
+const NEWEST_PAGE_PRICE: i64 = 1_000;
+const OLDER_PAGE_PRICE: i64 = 400;
+
+#[test]
+fn a_range_pane_of_a_moving_price_rebuilds_its_whole_series_for_an_older_page() {
+    let (mut read, step) =
+        ChartTickRead::start(TickGrouping::Range(ten_tick_range()), NOW_MS, PAGE_BOUND);
+    let newest = step.next.expect("the read asks for its newest window");
+    let opening_ticks = stepped_ticks(
+        newest.from_ms,
+        Decimal::new(NEWEST_PAGE_PRICE, 0),
+        RANGE_PAGE_TICKS,
+    );
+
+    let step = read.accept_page(
+        newest.from_ms,
+        newest.to_ms,
+        true,
+        opening_ticks.len(),
+        &opening_ticks,
+        PAGE_BOUND,
+    );
+
+    let opening = step.draw.expect("the newest page fills the pane");
+    assert_eq!(opening.phase, DrawPhase::Opening);
+    assert!(opening.bars.len() >= INITIAL_TICK_BARS);
+    let opening_bar_count = opening.bars.len();
+    let opening_oldest_open = opening.bars[0].open;
+
+    let step = read.request_older(PAGE_BOUND);
+    let older = step.next.expect("the older read asks for a window");
+    let older_ticks = stepped_ticks(
+        older.from_ms,
+        Decimal::new(OLDER_PAGE_PRICE, 0),
+        RANGE_PAGE_TICKS,
+    );
+
+    let step = read.accept_page(
+        older.from_ms,
+        older.to_ms,
+        true,
+        older_ticks.len(),
+        &older_ticks,
+        PAGE_BOUND,
+    );
+
+    let rebuilt = step.draw.expect("the older page draws");
+    assert_eq!(rebuilt.phase, DrawPhase::Rebuilt);
+    assert_eq!(
+        rebuilt.bars.len(),
+        opening_bar_count + RANGE_PAGE_TICKS,
+        "every bar is built again from the older page's first tick"
+    );
+    assert_eq!(
+        rebuilt.bars[0].open,
+        Decimal::new(OLDER_PAGE_PRICE, 0),
+        "the older tick opens the series the chart replaces"
+    );
+    assert!(rebuilt.bars[0].open < opening_oldest_open);
+}
+
+#[test]
+fn a_range_read_of_a_price_that_never_moves_walks_its_empty_windows() {
+    let (mut driven, step) = DrivenRead::start(
+        TickGrouping::Range(ten_tick_range()),
+        TickFeed::only_newest(NOW_MS),
+        PAGE_BOUND,
+    );
+
+    let step = driven.read_until_draw(step, PAGE_BOUND);
+
+    // The fake feed prices every tick at 100, so no tick ever leaves the one bar a range read draws:
+    // the pane never fills, and the read walks its empty windows before it draws what it holds.
+    let draw = step.draw.expect("the read ends and draws");
+    assert_eq!(draw.phase, DrawPhase::Opening);
+    assert_eq!(draw.bars.len(), 1);
+    assert_eq!(draw.bars[0].volume, 1, "the one tick it read");
+    assert!(!draw.more);
+    assert_eq!(
+        driven.tally.pages.len(),
+        1 + usize::from(EMPTY_WINDOW_LIMIT)
+    );
 }
 
 /// The frame bound of the bridge's default transfer profile.
