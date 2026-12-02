@@ -263,19 +263,30 @@ test('a stored height wins over the list position and leaves its neighbour on it
   expect(heights.get(SAVED_SMA_21.instanceId)).toBe(341);
 });
 
-test('the price pane paints its indicators by height, whatever order the list holds them in', () => {
-  const order = indicatorPaintOrder([
+test('the price pane heights its indicators where the saved heights put them, whatever order the list holds them in', () => {
+  const heights = indicatorPaintOrder([
     { ...SAVED_SMA_9, zOrder: 10 },
     { ...SAVED_SMA_21, zOrder: 20 },
     { instanceId: 'sma-3', definitionId: 'sma', settings: {}, belowBars: true, zOrder: -3 },
     SAVED_RSI,
   ]);
 
-  expect(order).toEqual({ topFirst: ['sma-2', 'sma-1', 'sma-3'], aboveBars: 2 });
+  expect(heights).toEqual(
+    new Map([
+      ['sma-2', 20],
+      ['sma-1', 10],
+      ['sma-3', -3],
+    ]),
+  );
 });
 
-test('indicators without a stored height keep the order their list position and side of the bars gave them', () => {
-  const order = indicatorPaintOrder([SAVED_SMA_9, { ...SAVED_SMA_21, belowBars: true }]);
+test('indicators without a stored height keep the height their list position and side of the bars gave them', () => {
+  const heights = indicatorPaintOrder([SAVED_SMA_9, { ...SAVED_SMA_21, belowBars: true }]);
 
-  expect(order).toEqual({ topFirst: ['sma-1', 'sma-2'], aboveBars: 1 });
+  expect(heights).toEqual(
+    new Map([
+      ['sma-1', 512],
+      ['sma-2', -512],
+    ]),
+  );
 });

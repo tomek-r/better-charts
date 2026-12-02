@@ -1,12 +1,7 @@
 import type { ChartDrawingCommands, ShownDrawingSettings } from '../drawings/chartDrawings';
 import type { ChartDrawingPoint, ChartDrawingRecord, ChartDrawingSelection } from '../drawings/drawingRecord';
 import { DrawingRegistry } from '../drawings/drawingRegistry';
-import {
-  drawingsAroundBars,
-  type DrawingRef,
-  type DrawingStackEntry,
-  type DrawingZOrder,
-} from '../drawings/drawingStack';
+import type { DrawingRef, DrawingStackEntry, DrawingZOrder } from '../drawings/drawingStack';
 import type { DrawingTimeframeVisibility } from '../drawings/timeframeVisibility';
 import type { SettingValues } from '../settings/settingInputs';
 import type {
@@ -73,8 +68,10 @@ export interface ChartToolInput {
 
 /**
  * The instantiated tools and which one is active. It routes pointer events and lifecycle calls to
- * every tool, paints the drawings in the stacking order and knows no concrete tool: the default id
- * and the definitions come from the app. The drawing commands are answered by the `DrawingRegistry`.
+ * every tool and knows no concrete tool: the default id and the definitions come from the app. The
+ * drawing commands are answered by the `DrawingRegistry`, which also lists each drawing's height so
+ * that the price pane can place it among its series; the set paints one run of that order when the
+ * pane asks it to.
  *
  * The constructor only builds the tools. The default tool becomes active through
  * `activateDefaultTool()`, which the owner calls once it is fully constructed: a tool's
@@ -190,21 +187,13 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
 
   /**
    * One layer pass: every tool, in registry order, each isolated by save/restore so none leaks canvas
-   * state. On the pane's below-trading layer the drawings stacked over the price bars paint first, in
-   * the chart's order, so they stay under the trading overlays and over the candles.
+   * state. A tool draws only its own content here: the drawings paint from the price pane's host series,
+   * one run at a time, from the place the merged height order gives them.
    */
   draw(target: ChartDrawTarget): void {
-    if (target.layer.surface === 'pane' && target.layer.depth === 'belowTradingOverlays') {
-      this.paintDrawings(target, drawingsAroundBars(this.registry.drawingStack()).above);
-    }
     for (const tool of this.tools()) {
       this.paintIsolated(target.context, () => tool.draw(target));
     }
-  }
-
-  /** The pane pass under the candle series: every drawing stacked below the price bars, bottom to top. */
-  drawBelowBars(target: ChartDrawingPaintTarget): void {
-    this.paintDrawings(target, drawingsAroundBars(this.registry.drawingStack()).below);
   }
 
   cancelGestures(): void {
@@ -287,6 +276,11 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
     this.registry.setDrawingZOrders(heights);
   }
 
+  /** The height of every drawing in the price pane's shared order, bottom first, with the drawing it holds. */
+  drawingZOrders(): readonly DrawingZOrder[] {
+    return this.registry.drawingZOrders();
+  }
+
   /** The bars changed; a switch to another timeframe also drops a selection the new timeframe hides. */
   barsChanged(): void {
     this.tools().forEach((tool) => tool.barsChanged());
@@ -339,8 +333,8 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
     this.registry.selectDrawingAt(x, y);
   }
 
-  /** One side of the stacking order, bottom to top, each drawing painted by its own tool and isolated. */
-  private paintDrawings(target: ChartDrawingPaintTarget, refs: readonly DrawingRef[]): void {
+  /** One run of the stacking order, bottom to top, each drawing painted by its own tool and isolated. */
+  paintDrawingRefs(target: ChartDrawingPaintTarget, refs: readonly DrawingRef[]): void {
     for (const { toolId, drawingId } of refs) {
       const tool = this.findEntry(toolId)?.tool;
       // A hidden drawing, or one the current timeframe hides, keeps its place in the order but paints nothing.

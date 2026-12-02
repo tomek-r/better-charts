@@ -24,6 +24,7 @@ import {
 import type { ChartSizedLineAppearance } from './chartAppearance';
 import type { RenderViewport } from './overlayRenderer';
 import type { ChartScalesState } from './chartScalesAppearance';
+import type { DrawingHostOrder } from './pricePaneStacking';
 import type { ChartIndicatorPane } from '../indicators/indicatorContract';
 import type { IndicatorFrame } from '../indicators/indicatorFrame';
 import type { IndicatorLayer, IndicatorLayerState } from '../indicators/indicatorLayer';
@@ -132,6 +133,8 @@ export interface DevTestApi {
   paneScale(index: number): PaneScaleReading | null;
   /** The series types the price pane holds, in draw order, so a test can prove which series exist. */
   priceSeriesTypes(): string[];
+  /** The drawings each host series of the price pane paints, bottom first, and the place of that series. */
+  drawingHosts(): readonly DrawingHostOrder[];
   /** Draws a whole frame for indicator `id` in `pane`, replacing what it drew. */
   showIndicatorFrame(id: string, frame: IndicatorFrame, pane?: ChartIndicatorPane): void;
   /** Applies a live frame (the closed and the forming bar) to indicator `id`. */
@@ -221,6 +224,7 @@ interface DevTestApiSources {
   timeToX(timeMs: number): number;
   priceToY(price: number): number;
   toolTestApi(id: string): unknown;
+  drawingHosts(): readonly DrawingHostOrder[];
   drawings: ChartDrawings;
   indicatorLayer: IndicatorLayer;
   indicatorRuntime: IndicatorRuntime;
@@ -244,6 +248,7 @@ interface DevTestReadings {
   visibleRange(): { from: number; to: number } | null;
   timeToX(timeMs: number): number;
   viewport(): RenderViewport;
+  drawingHostOrders(): readonly DrawingHostOrder[];
   crosshairStyle(): ChartSizedLineAppearance;
   scalesState(): ChartScalesState;
   candleUpdateCount(): number;
@@ -315,6 +320,7 @@ function buildDevTestApi({
   timeToX,
   priceToY,
   toolTestApi,
+  drawingHosts,
   drawings,
   indicatorLayer,
   indicatorRuntime,
@@ -351,6 +357,7 @@ function buildDevTestApi({
         .panes()[0]
         ?.getSeries()
         .map((series) => series.seriesType()) ?? [],
+    drawingHosts,
     showIndicatorFrame: (id, frame, pane) => indicatorLayer.show(id, frame, pane),
     updateIndicatorFrame: (id, frame) => indicatorLayer.update(id, frame),
     removeIndicator: (id) => indicatorLayer.remove(id),
@@ -397,6 +404,7 @@ export function installChartDevTestApi(
     timeToX: (timeMs) => readings.timeToX(timeMs),
     priceToY: (price) => readings.viewport().priceToY(price),
     toolTestApi: (id) => tools.toolTestApi(id),
+    drawingHosts: () => readings.drawingHostOrders(),
     drawings: readings.drawings,
     indicatorLayer: readings.indicatorLayer,
     indicatorRuntime: readings.indicators,

@@ -40,15 +40,6 @@ export function drawingRefs(entries: readonly DrawingStackEntry[]): DrawingRef[]
   return entries.flatMap((entry) => (entry.kind === 'drawing' ? [entry.ref] : []));
 }
 
-/** The drawings on the two sides of the bars marker, each in list order. */
-export function drawingsAroundBars(entries: readonly DrawingStackEntry[]): {
-  readonly below: readonly DrawingRef[];
-  readonly above: readonly DrawingRef[];
-} {
-  const markerIndex = entries.findIndex((entry) => entry.kind === 'bars');
-  return { below: drawingRefs(entries.slice(0, markerIndex)), above: drawingRefs(entries.slice(markerIndex + 1)) };
-}
-
 /** Whether an index addresses an entry of the list. */
 function isIndexIn(entries: readonly DrawingStackEntry[], index: number): boolean {
   return Number.isInteger(index) && index >= 0 && index < entries.length;

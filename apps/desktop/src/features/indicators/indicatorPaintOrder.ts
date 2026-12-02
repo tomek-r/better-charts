@@ -1,4 +1,4 @@
-import type { IndicatorPaintOrder } from '../chart/engine/indicators/indicatorLayer';
+import type { IndicatorZOrders } from '../chart/engine/indicators/indicatorLayer';
 import { paintsUnderBars, type SavedIndicator } from '../chart/chartSettings/savedIndicators';
 import { legacyZOrders } from '../chart/engine/surface/pricePaneOrder';
 import { findChartIndicatorPlugin } from './registry';
@@ -45,19 +45,10 @@ function heightOf(heights: ReadonlyMap<string, number>, instanceId: string): num
 }
 
 /**
- * The price pane's paint order for the indicators the chart shows: their heights decide it, the highest painting
- * over the lower ones, and entries of one height keep the saved order the object tree lists their rows in. The
- * count over the bars says how many of them paint over the candles. An indicator of a pane of its own is left out,
- * because nothing in the price pane paints over or under it.
+ * The heights the price pane's indicators paint at, by instance id: the highest paints over the lower ones, and
+ * entries of one height keep the saved order the object tree lists their rows in. An indicator of a pane of its own
+ * is left out, because nothing in the price pane paints over or under it.
  */
-export function indicatorPaintOrder(shown: readonly SavedIndicator[]): IndicatorPaintOrder {
-  const pricePane = shown.filter(drawsInPricePane);
-  const heights = pricePaneIndicatorZOrders(pricePane);
-  const topFirst = pricePane
-    .map((saved) => saved.instanceId)
-    .sort((left, right) => heightOf(heights, right) - heightOf(heights, left));
-  return {
-    topFirst,
-    aboveBars: topFirst.filter((instanceId) => heightOf(heights, instanceId) > 0).length,
-  };
+export function indicatorPaintOrder(shown: readonly SavedIndicator[]): IndicatorZOrders {
+  return pricePaneIndicatorZOrders(shown.filter(drawsInPricePane));
 }

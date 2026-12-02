@@ -19,15 +19,11 @@ import type { BarStyleAppearance } from '../barStyle/barStyleAppearance';
 import { HistoryViewportMode } from '../bars/historyViewportMode';
 import { PriceLineController } from '../quotes/priceLineController';
 import { ViewportController, type DiagnosticViewport } from '../viewport/viewportController';
-import type {
-  ChartDrawingPaintTarget,
-  ChartDrawTarget,
-  ChartToolHostBase,
-  ChartToolResetReason,
-} from '../tools/toolContract';
+import type { ChartDrawTarget, ChartToolHostBase, ChartToolResetReason } from '../tools/toolContract';
 import { ChartToolSet, type ChartToolInput } from '../tools/toolSet';
 import { ChartDrawings } from '../drawings/chartDrawings';
 import { WorkspacePrimitive } from './workspacePrimitive';
+import { createPricePaneStacking, type DrawingHostOrder, type PricePaneStacking } from './pricePaneStacking';
 import { installChartDevTestApi, removeDevTestApi } from './devTestApi';
 import type { ChartControllerOptions } from './chartControllerOptions';
 import { ChartHistory, type ReplaceHistoryOptions } from './chartHistory';
@@ -56,6 +52,8 @@ export class ChartController {
   private readonly candles: ISeriesApi<'Candlestick'>;
   private readonly priceLines: PriceLineController;
   private readonly primitive: WorkspacePrimitive;
+  /** The empty host series the drawings paint from, one per run of them, placed among the pane's series. */
+  private readonly stacking: PricePaneStacking;
   private readonly observer: ResizeObserver;
   readonly footprints: ChartFootprintView; // the style's columns and the legend notice of what its ticks miss
   // The legend it sits in and the broker clock its dates are read in, with the countdown tag that counts the
@@ -176,6 +174,7 @@ export class ChartController {
     this.drawings = new ChartDrawings(this.tools, () => this.refreshOverlays());
     this.primitive = new WorkspacePrimitive(this, state);
     this.candles.attachPrimitive(this.primitive);
+    this.stacking = createPricePaneStacking(this.chart, this.indicatorLayer, this.tools, () => this.view.viewport());
     // The legend's lines, the footprint notice and the countdown tag, which is the chart's second primitive:
     // it paints on the axis canvas and owns the timer that repaints it, counting on the same broker time the
     // clock's format is read against. Built here, before the Bid/Ask tags and the pointer's labels.
@@ -415,6 +414,7 @@ export class ChartController {
       return;
     }
     this.scales.resyncAxis();
+    this.stacking.refresh();
     this.primitive.requestUpdate?.();
   }
   setBidAskPrices(ask?: number, bid?: number): void {
@@ -460,9 +460,9 @@ export class ChartController {
   drawTools(target: ChartDrawTarget): void {
     this.tools.draw(target);
   }
-  /** The drawings stacked under the price bars: the workspace primitive paints them below the series. */
-  drawDrawingsBelowBars(target: ChartDrawingPaintTarget): void {
-    this.tools.drawBelowBars(target);
+  /** The drawings each host series paints, bottom first, and the place the pane gives that series. */
+  drawingHostOrders(): readonly DrawingHostOrder[] {
+    return this.stacking.drawingHostOrders();
   }
   resetTools(reason: ChartToolResetReason): void {
     this.tools.resetTools(reason);
@@ -493,6 +493,7 @@ export class ChartController {
     this.candles.detachPrimitive(this.pointer.labels);
     this.candles.detachPrimitive(this.priceTags);
     this.candles.detachPrimitive(this.primitive);
+    this.stacking.destroy();
     this.chartIndicators.destroy();
     this.chartTypeBars.destroy();
     this.data.destroy();

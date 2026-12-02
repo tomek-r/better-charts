@@ -176,6 +176,14 @@ export class DrawingRegistry implements ChartDrawingCommands {
     return this.stack.entries(this.existingRefs());
   }
 
+  /** The height of every drawing in the stacking order, bottom first, with the drawing it holds. */
+  drawingZOrders(): DrawingZOrder[] {
+    return drawingRefs(this.drawingStack()).flatMap((ref) => {
+      const zOrder = this.stack.zOrderOf(ref);
+      return zOrder === undefined ? [] : [{ ref, zOrder }];
+    });
+  }
+
   /**
    * Moves one entry of the stacking order, both indexes bottom first, and answers whether it moved.
    * Every tool reorders its own drawings to match, so a press grabs the same drawing the user saw on

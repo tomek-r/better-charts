@@ -1,4 +1,10 @@
-import { MismatchDirection, type IChartApi, type IPriceLine, type ISeriesApi } from 'lightweight-charts';
+import {
+  MismatchDirection,
+  type IChartApi,
+  type IPriceLine,
+  type ISeriesApi,
+  type SeriesType,
+} from 'lightweight-charts';
 import type { ChartIndicatorPane } from './indicatorContract';
 import { IndicatorFillPrimitive } from './indicatorFillPrimitive';
 import type { IndicatorFill, IndicatorFillEdge, IndicatorFrame, IndicatorLevel } from './indicatorFrame';
@@ -71,12 +77,23 @@ export interface IndicatorPaneHeight {
   readonly paneHeight: number;
 }
 
+/** The height every price-pane indicator paints at, by instance id. */
+export type IndicatorZOrders = ReadonlyMap<string, number>;
+
 /**
- * The price pane's paint order: the indicators topmost first, and how many of the leading ones paint over the price
- * bars. The rest paint under the candles, which is the side the object tree's bars row gives them.
+ * One layer of the price pane's paint order: an indicator, which paints its plots, or a series the pane places
+ * directly, such as an empty series the drawings paint from.
  */
-export interface IndicatorPaintOrder {
-  readonly topFirst: readonly string[];
+export type PricePaneLayer =
+  | { readonly kind: 'indicator'; readonly instanceId: string }
+  | { readonly kind: 'series'; readonly series: ISeriesApi<SeriesType> };
+
+/**
+ * The price pane's paint order: the layers topmost first, and how many of the leading ones paint over the price bars.
+ * The rest paint under the candles, which is the side the object tree's bars row gives them.
+ */
+export interface PricePaneLayerOrder {
+  readonly topFirst: readonly PricePaneLayer[];
   readonly aboveBars: number;
 }
 
@@ -160,8 +177,11 @@ const TOP_PAINT_ORDER = Number.MAX_SAFE_INTEGER;
 /** The order that puts a series under every other one in its pane, which draws it under the candles. */
 const BOTTOM_PAINT_ORDER = 0;
 
-/** The order the layer starts on: nothing listed, so every plot keeps the place the chart gave it. */
-const NO_PAINT_ORDER: IndicatorPaintOrder = { topFirst: [], aboveBars: 0 };
+/** The heights the layer starts on: none listed, so every plot keeps the place the chart gave it. */
+const EMPTY_Z_ORDERS: IndicatorZOrders = new Map();
+
+/** The layer order the layer starts on: no layer listed, so the pane keeps the order the chart gave it. */
+const EMPTY_LAYER_ORDER: PricePaneLayerOrder = { topFirst: [], aboveBars: 0 };
 
 /**
  * The display layer for indicator frames: one series per plot, plus the levels and fills the frame
@@ -174,8 +194,12 @@ export class IndicatorLayer {
   private readonly shown = new Map<string, Shown>();
   /** The indicator the chart has selected; its plots paint the selection handles. */
   private selectedId: string | null = null;
-  /** The indicators the app lists topmost first, and how many of them paint over the price bars. */
-  private paintOrder: IndicatorPaintOrder = NO_PAINT_ORDER;
+  /** The height every price-pane indicator paints at, by instance id. */
+  private zOrders: IndicatorZOrders = EMPTY_Z_ORDERS;
+  /** The pane's layers topmost first, and how many of them paint over the price bars. */
+  private layerOrder: PricePaneLayerOrder = EMPTY_LAYER_ORDER;
+  /** The listeners told when the heights change, which is when the pane's layers are rebuilt. */
+  private readonly paintOrderListeners = new Set<() => void>();
 
   constructor(
     private readonly chart: IChartApi,
@@ -261,13 +285,35 @@ export class IndicatorLayer {
   }
 
   /**
-   * Paints the indicators in the given order: the leading ones, over the price bars, draw over the candles and the
-   * rest under them, each group's first over the ones below it. A frame drawn later keeps the place its indicator
-   * holds in the order.
+   * Takes the height every price-pane indicator paints at and tells the listeners, which rebuild the pane's layers.
+   * The heights alone say nothing about where an indicator stands among the drawings, so they only store the input.
    */
-  setPaintOrder(order: IndicatorPaintOrder): void {
-    this.paintOrder = order;
-    this.applyPaintOrder();
+  setPaintOrder(zOrders: IndicatorZOrders): void {
+    this.zOrders = zOrders;
+    for (const listener of this.paintOrderListeners) {
+      listener();
+    }
+  }
+
+  /** The heights it holds for the price-pane indicators, by instance id. */
+  indicatorZOrders(): IndicatorZOrders {
+    return this.zOrders;
+  }
+
+  /**
+   * Orders the pane's series by `order` and keeps it, so a frame drawn later takes the place its indicator holds in it.
+   */
+  applyLayerOrder(order: PricePaneLayerOrder): void {
+    this.layerOrder = order;
+    this.applyStoredLayerOrder();
+  }
+
+  /** Calls `listener` whenever the heights change; the returned function stops the calls. */
+  subscribePaintOrder(listener: () => void): () => void {
+    this.paintOrderListeners.add(listener);
+    return () => {
+      this.paintOrderListeners.delete(listener);
+    };
   }
 
   /** Removes everything `id` drew and gives back the pane it held, if any. */
@@ -376,44 +422,52 @@ export class IndicatorLayer {
     };
     this.shown.set(id, drawn);
     // A frame drawn again appends fresh series, so the whole listed order goes back over the pane.
-    this.applyPaintOrder();
+    this.applyStoredLayerOrder();
     if (id === this.selectedId) {
       this.showHandles(id, true);
     }
   }
 
   /**
-   * Orders the pane's series the way the listed indicators stand around the price bars: the ones under the bars drop
-   * to the pane's foot, each over the one listed after it, and then the ones over the bars rise to its top in the
-   * same way. Both passes work bottom row first, so each step leaves the series placed before it where it belongs.
+   * Puts the layers around the price bars: the ones under the bars drop to the pane's foot, each over the one listed
+   * after it, and then the ones over the bars rise to its top in the same way. Both passes work bottom row first, so
+   * each step leaves the series placed before it where it belongs.
    */
-  private applyPaintOrder(): void {
-    const { topFirst, aboveBars } = this.paintOrder;
-    for (const id of topFirst.slice(aboveBars)) {
-      this.lowerUnderPriceBars(id);
+  private applyStoredLayerOrder(): void {
+    const { topFirst, aboveBars } = this.layerOrder;
+    for (const layer of topFirst.slice(aboveBars)) {
+      this.lowerUnderPriceBars(layer);
     }
-    for (const id of topFirst.slice(0, aboveBars).reverse()) {
-      this.setSeriesOrderOf(id, TOP_PAINT_ORDER);
+    for (const layer of topFirst.slice(0, aboveBars).reverse()) {
+      this.raiseOverPriceBars(layer);
     }
   }
 
+  /** The series a layer places: the plots of an indicator, or the one series the layer names. */
+  private seriesOf(layer: PricePaneLayer): readonly ISeriesApi<SeriesType>[] {
+    if (layer.kind === 'series') {
+      return [layer.series];
+    }
+    return this.shown.get(layer.instanceId)?.series ?? [];
+  }
+
   /**
-   * Puts the plots of `id` under the price bars, at the pane's foot. The library writes the pane's price axis with
-   * the format of the series the pane lists first, so a plot that goes under the candles carries their format and the
-   * axis keeps labelling prices for the candles.
+   * Puts the series of `layer` under the price bars, at the pane's foot. The library writes the pane's price axis
+   * with the format of the series the pane lists first, so a series that goes under the candles carries their format
+   * and the axis keeps labelling prices for the candles.
    */
-  private lowerUnderPriceBars(id: string): void {
+  private lowerUnderPriceBars(layer: PricePaneLayer): void {
     const priceFormat = this.priceBars.options().priceFormat;
-    for (const series of this.shown.get(id)?.series ?? []) {
+    for (const series of this.seriesOf(layer)) {
       series.applyOptions({ priceFormat });
       series.setSeriesOrder(BOTTOM_PAINT_ORDER);
     }
   }
 
-  /** Gives every plot of `id` the same place among its pane's series; an unknown id orders nothing. */
-  private setSeriesOrderOf(id: string, order: number): void {
-    for (const series of this.shown.get(id)?.series ?? []) {
-      series.setSeriesOrder(order);
+  /** Gives every series of `layer` the pane's top place, which paints it over the candles. */
+  private raiseOverPriceBars(layer: PricePaneLayer): void {
+    for (const series of this.seriesOf(layer)) {
+      series.setSeriesOrder(TOP_PAINT_ORDER);
     }
   }
 
