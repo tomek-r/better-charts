@@ -2,6 +2,7 @@ import { paneHeightField, timeframeVisibilityField, type SavedIndicator } from '
 import type { DrawingTimeframeVisibility } from '../chart/engine/drawings/timeframeVisibility';
 import type { IndicatorPaneHeight } from '../chart/engine/indicators/indicatorLayer';
 import type { SettingValues } from '../chart/engine/settings/settingInputs';
+import { isStoredZOrder } from '../chart/engine/surface/pricePaneOrder';
 
 /**
  * Marks one saved indicator as hidden (or shown again) without touching the other entries.
@@ -119,9 +120,38 @@ export function withPricePaneOrder(
   });
 }
 
-/** The entry on the side of the price bars `above` names; one over the candles carries no flag at all. */
+/**
+ * Gives the named saved indicators the heights they paint at in the price pane's shared order, leaving every other
+ * entry untouched and the list in the order it has. A height's sign names its side of the bars: a negative height
+ * marks the entry as painting under the price bars, and a positive one drops that flag.
+ */
+export function withIndicatorZOrders(
+  indicators: readonly SavedIndicator[],
+  heights: ReadonlyMap<string, number>,
+): SavedIndicator[] {
+  return indicators.map((indicator) => {
+    const zOrder = heights.get(indicator.instanceId);
+    if (!isStoredZOrder(zOrder)) {
+      return indicator;
+    }
+    const placed: SavedIndicator = { ...withoutBelowBarsFlag(indicator), zOrder };
+    return zOrder < 0 ? { ...placed, belowBars: true } : placed;
+  });
+}
+
+/**
+ * The entry on the side of the price bars `above` names, without the height it stored: its new place in the list
+ * decides where it paints, so a height left over from the place it had would contradict it.
+ */
 function sideOfBars(indicator: SavedIndicator, above: boolean): SavedIndicator {
-  return above ? withoutBelowBarsFlag(indicator) : { ...indicator, belowBars: true };
+  const placed = withoutZOrder(indicator);
+  return above ? withoutBelowBarsFlag(placed) : { ...placed, belowBars: true };
+}
+
+/** The entry without its `zOrder` key, so no height but the one its new place gives it stays behind. */
+function withoutZOrder(indicator: SavedIndicator): SavedIndicator {
+  const { zOrder: _zOrder, ...rest } = indicator;
+  return rest;
 }
 
 /** The entry without its `belowBars` key, so an indicator moved over the candles leaves no trace of the flag. */

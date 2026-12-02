@@ -6,6 +6,7 @@ import {
 } from '../engine/drawings/timeframeVisibility';
 import type { SettingValue, SettingValues } from '../engine/settings/settingInputs';
 import { isPlainRecord } from '../engine/settings/settingInputs';
+import { isStoredZOrder } from '../engine/surface/pricePaneOrder';
 
 /** A chart indicator as it travels in the chart's settings document. */
 export interface SavedIndicator {
@@ -28,6 +29,12 @@ export interface SavedIndicator {
    * field puts it.
    */
   readonly belowBars?: true;
+  /**
+   * The height it paints at in the price pane's paint order shared with the drawings and the price bars: positive
+   * over the bars, negative under them. Absent on an entry saved before heights existed, which keeps the place its
+   * list position and its side of the bars give it. Its sign always agrees with belowBars.
+   */
+  readonly zOrder?: number;
 }
 
 /**
@@ -61,7 +68,8 @@ export function readSavedIndicators(raw: unknown): readonly SavedIndicator[] | u
 
 /**
  * True when both lists hold the same indicators, in the same order, the same settings, the same hidden state,
- * the same timeframes they show on, the same pane heights and the same side of the price bars.
+ * the same timeframes they show on, the same pane heights, the same height in the price pane's paint order and the
+ * same side of the price bars.
  */
 export function sameSavedIndicators(left: readonly SavedIndicator[], right: readonly SavedIndicator[]): boolean {
   if (left.length !== right.length) {
@@ -90,6 +98,7 @@ function readSavedIndicator(raw: unknown): SavedIndicator | undefined {
     ...timeframeVisibilityField(raw.timeframeVisibility),
     ...paneHeightField(raw.paneHeight),
     ...belowBarsFlag(raw.belowBars),
+    ...zOrderField(raw.zOrder, raw.belowBars === true),
   };
 }
 
@@ -101,6 +110,15 @@ function hiddenFlag(raw: unknown): { hidden?: true } {
 /** The `belowBars` flag as a spreadable field, so an indicator over the candles carries no key at all. */
 function belowBarsFlag(raw: unknown): Pick<SavedIndicator, 'belowBars'> {
   return raw === true ? { belowBars: true } : {};
+}
+
+/**
+ * The height the indicator paints at in the price pane's shared order as a spreadable field. A height the store
+ * does not accept, and one whose sign contradicts the side of the bars the entry stores, keep no key: the entry
+ * then keeps the place its list position and its side of the bars give it.
+ */
+function zOrderField(raw: unknown, underBars: boolean): Pick<SavedIndicator, 'zOrder'> {
+  return isStoredZOrder(raw) && raw < 0 === underBars ? { zOrder: raw } : {};
 }
 
 /**
@@ -163,6 +181,7 @@ function sameSavedIndicator(left: SavedIndicator, right: SavedIndicator): boolea
     left.definitionId === right.definitionId &&
     left.hidden === right.hidden &&
     left.paneHeight === right.paneHeight &&
+    left.zOrder === right.zOrder &&
     left.belowBars === right.belowBars &&
     sameTimeframeVisibility(
       left.timeframeVisibility ?? DEFAULT_TIMEFRAME_VISIBILITY,
