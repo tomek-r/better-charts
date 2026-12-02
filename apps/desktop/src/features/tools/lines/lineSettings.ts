@@ -114,11 +114,19 @@ export const RIGHT_END_INPUT: SettingInputDefinition = {
 };
 
 /**
- * The Style options a line drawn between two points offers, in the order TradingView's Style tab lists
- * them: the middle point, the price labels of its anchors, and how each end of the line ends.
+ * The Style options of a line's own anchors, in the order TradingView's Style tab lists them: the middle
+ * point that moves the whole line, and the price each anchor writes beside itself.
+ */
+export function twoPointAnchorStyleInputs(): readonly SettingInputDefinition[] {
+  return [MIDDLE_POINT_INPUT, PRICE_LABELS_INPUT];
+}
+
+/**
+ * The Style options a line drawn between two points offers: those of its anchors, then how each of its ends
+ * ends, which a line without ends — the trend angle — leaves out.
  */
 export function twoPointStyleInputs(): readonly SettingInputDefinition[] {
-  return [MIDDLE_POINT_INPUT, PRICE_LABELS_INPUT, LEFT_END_INPUT, RIGHT_END_INPUT];
+  return [...twoPointAnchorStyleInputs(), LEFT_END_INPUT, RIGHT_END_INPUT];
 }
 
 /** The group title TradingView's Stats options sit under in the drawing's dialog. */
@@ -145,45 +153,94 @@ const STATS_POSITION_CHOICES: readonly SettingInputEnumOption[] = [
   { value: 'right', title: 'Right' },
 ];
 
-/** One of TradingView's Stats switches: a measure the line's card shows, off until the user asks for it. */
-function statsSwitchInput(id: string, title: string): SettingInputDefinition {
-  return { kind: 'bool', id, title, defaultValue: false, group: STATS_GROUP };
+/** One of TradingView's Stats measures: the id its switch is stored under and the title the dialog lists it by. */
+export interface StatsMeasure {
+  readonly id: string;
+  readonly title: string;
 }
 
-/** TradingView's Stats position: which anchor the card stands beside, the right one unless the user moves it. */
-const STATS_POSITION_INPUT: SettingInputDefinition = {
-  kind: 'enum',
-  id: STATS_POSITION_INPUT_ID,
-  title: 'Stats position',
-  defaultValue: 'right',
-  options: STATS_POSITION_CHOICES,
-  group: STATS_GROUP,
-};
+const PRICE_RANGE_MEASURE: StatsMeasure = { id: STATS_PRICE_RANGE_INPUT_ID, title: 'Price range' };
+const PERCENT_RANGE_MEASURE: StatsMeasure = { id: STATS_PERCENT_RANGE_INPUT_ID, title: 'Percent change' };
+const PIPS_RANGE_MEASURE: StatsMeasure = { id: STATS_PIPS_RANGE_INPUT_ID, title: 'Change in pips' };
+const BARS_RANGE_MEASURE: StatsMeasure = { id: STATS_BARS_RANGE_INPUT_ID, title: 'Bars range' };
+const DATE_TIME_RANGE_MEASURE: StatsMeasure = { id: STATS_DATE_TIME_RANGE_INPUT_ID, title: 'Date/time range' };
+const DISTANCE_MEASURE: StatsMeasure = { id: STATS_DISTANCE_INPUT_ID, title: 'Distance' };
+const ANGLE_MEASURE: StatsMeasure = { id: STATS_ANGLE_INPUT_ID, title: 'Angle' };
 
-/** TradingView's Always show stats switch: whether the card shows whether or not the drawing is selected. */
-const ALWAYS_SHOW_STATS_INPUT: SettingInputDefinition = {
-  kind: 'bool',
-  id: ALWAYS_SHOW_STATS_INPUT_ID,
-  title: 'Always show stats',
-  defaultValue: false,
-  group: STATS_GROUP,
-};
+/** TradingView's seven Stats measures, in the order its dialog lists them. */
+const ALL_STATS_MEASURES: readonly StatsMeasure[] = [
+  PRICE_RANGE_MEASURE,
+  PERCENT_RANGE_MEASURE,
+  PIPS_RANGE_MEASURE,
+  BARS_RANGE_MEASURE,
+  DATE_TIME_RANGE_MEASURE,
+  DISTANCE_MEASURE,
+  ANGLE_MEASURE,
+];
 
 /**
- * The Stats options a trend line, a ray and an extended line offer, in the order the dialog lists them: the
- * seven measures the card can show, where it stands and whether it shows always.
+ * The four measures a trend angle offers, as TradingView's trend angle does: no date/time range, distance or
+ * angle, because the angle its line rises at is already written by its own reference arc.
  */
-export function statsInputs(): readonly SettingInputDefinition[] {
+export const TREND_ANGLE_STATS_MEASURES: readonly StatsMeasure[] = [
+  PRICE_RANGE_MEASURE,
+  PERCENT_RANGE_MEASURE,
+  PIPS_RANGE_MEASURE,
+  BARS_RANGE_MEASURE,
+];
+
+/** Which of TradingView's Stats measures a drawing offers, and the values its Stats options start at. */
+export interface StatsInputDefaults {
+  /** The measures the drawing's card can show, in TradingView's order; omitted offers all seven. */
+  readonly measures?: readonly StatsMeasure[];
+  /** The value every offered measure's switch starts at; omitted starts them off, as TradingView does. */
+  readonly measureDefault?: boolean;
+  /** Which anchor the card stands beside; omitted stands it past the right one. */
+  readonly position?: StatsPosition;
+  /** Whether the card shows while the drawing is not selected; omitted hides it then. */
+  readonly alwaysShown?: boolean;
+}
+
+/** One of TradingView's Stats switches: a measure the drawing's card shows. */
+function statsSwitchInput({ id, title }: StatsMeasure, defaultValue: boolean): SettingInputDefinition {
+  return { kind: 'bool', id, title, defaultValue, group: STATS_GROUP };
+}
+
+/** TradingView's Stats position: which anchor the card stands beside. */
+function statsPositionInput(defaultValue: StatsPosition): SettingInputDefinition {
+  return {
+    kind: 'enum',
+    id: STATS_POSITION_INPUT_ID,
+    title: 'Stats position',
+    defaultValue,
+    options: STATS_POSITION_CHOICES,
+    group: STATS_GROUP,
+  };
+}
+
+/** TradingView's Always show stats switch: whether the card shows whether or not the drawing is selected. */
+function alwaysShowStatsInput(defaultValue: boolean): SettingInputDefinition {
+  return {
+    kind: 'bool',
+    id: ALWAYS_SHOW_STATS_INPUT_ID,
+    title: 'Always show stats',
+    defaultValue,
+    group: STATS_GROUP,
+  };
+}
+
+/**
+ * The Stats options a drawing offers, in the order the dialog lists them: the measures its card can show,
+ * where that card stands and whether it shows always. Each tool names the measures it offers and the values
+ * they start at, so a tool never copies a definition to change one default.
+ */
+export function statsInputs(defaults: StatsInputDefaults = {}): readonly SettingInputDefinition[] {
+  const measures = defaults.measures ?? ALL_STATS_MEASURES;
+  const measureDefault = defaults.measureDefault ?? false;
   return [
-    statsSwitchInput(STATS_PRICE_RANGE_INPUT_ID, 'Price range'),
-    statsSwitchInput(STATS_PERCENT_RANGE_INPUT_ID, 'Percent change'),
-    statsSwitchInput(STATS_PIPS_RANGE_INPUT_ID, 'Change in pips'),
-    statsSwitchInput(STATS_BARS_RANGE_INPUT_ID, 'Bars range'),
-    statsSwitchInput(STATS_DATE_TIME_RANGE_INPUT_ID, 'Date/time range'),
-    statsSwitchInput(STATS_DISTANCE_INPUT_ID, 'Distance'),
-    statsSwitchInput(STATS_ANGLE_INPUT_ID, 'Angle'),
-    STATS_POSITION_INPUT,
-    ALWAYS_SHOW_STATS_INPUT,
+    ...measures.map((measure) => statsSwitchInput(measure, measureDefault)),
+    statsPositionInput(defaults.position ?? 'right'),
+    alwaysShowStatsInput(defaults.alwaysShown ?? false),
   ];
 }
 

@@ -27,5 +27,5 @@ export const trendlinePlugin: ChartToolPlugin<'trendline'> = createTwoPointLineP
   inputs: extendInputs(),
   styles: lineStyles(),
   ends: { left: 'input', right: 'input' },
-  stats: true,
+  stats: {},
 });

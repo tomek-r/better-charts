@@ -172,7 +172,7 @@ test('a labelled line declares the shared text inputs, its own, then the two-poi
 });
 
 test('a line without text declares no text inputs and no text toolbar button', () => {
-  const plugin = createTwoPointLinePlugin({ ...TWO_POINT, withText: false, styleOptions: false });
+  const plugin = createTwoPointLinePlugin({ ...TWO_POINT, withText: false, styleInputs: [] });
 
   expect(plugin.inputs).toEqual([]);
   expect(plugin.toolbarStyle).toEqual({ lineStyleId: 'line' });

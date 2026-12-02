@@ -25,5 +25,5 @@ export const rayPlugin: ChartToolPlugin<'ray'> = createTwoPointLinePlugin({
   inputs: extendInputs(false, true),
   styles: lineStyles(),
   ends: { left: 'input', right: 'input' },
-  stats: true,
+  stats: {},
 });

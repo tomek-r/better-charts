@@ -21,5 +21,5 @@ export const extendedLinePlugin: ChartToolPlugin<'extendedLine'> = createTwoPoin
   },
   inputs: extendInputs(true, true),
   ends: { left: 'input', right: 'input' },
-  stats: true,
+  stats: {},
 });

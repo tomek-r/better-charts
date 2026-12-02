@@ -20,7 +20,10 @@ import { trendlinePlugin } from '../../src/features/tools/lines/trendlinePlugin'
 /** The trend line, the ray and the extended line: the three lines that offer TradingView's Stats options. */
 export const STATS_TOOLS: readonly ChartToolPlugin<string>[] = [trendlinePlugin, rayPlugin, extendedLinePlugin];
 
-/** The four tools that draw a line between two anchors, which the trend angle carries no options beside. */
+/**
+ * The four tools that draw a line between two anchors: the stats tools and the info line. The trend angle
+ * draws one too, but offers a subset of their options, so the specs that check those name it themselves.
+ */
 export const TWO_POINT_TOOLS: readonly ChartToolPlugin<string>[] = [...STATS_TOOLS, infoLinePlugin];
 
 /** The two pane points every case paints between: the higher anchor on the left, the lower one on the right. */
@@ -41,9 +44,14 @@ export function twoPointLineGeometryOf(
   return { p1: first, p2: second, style: readLine(settings), extendLeft: false, extendRight: false };
 }
 
+/** A tool's resolved defaults, with the values a case gives on top of them. */
+export function settingsOf(plugin: ChartToolPlugin<string>, overrides: SettingValues = {}): SettingValues {
+  return { ...resolveSettingValues(plugin, undefined), ...overrides };
+}
+
 /** The trend line's resolved defaults, which every case starts from, with the values it gives on top. */
 export function trendLineSettingsOf(overrides: SettingValues): SettingValues {
-  return { ...resolveSettingValues(trendlinePlugin, undefined), ...overrides };
+  return settingsOf(trendlinePlugin, overrides);
 }
 
 /** A host with only what building a tool touches: the repaint its drawings ask for. */

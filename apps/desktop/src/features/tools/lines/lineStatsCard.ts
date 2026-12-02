@@ -19,14 +19,16 @@ import {
 import { pairText } from './lineStats';
 
 /**
- * The stats card a trend line, a ray and an extended line float beside themselves: the measures its Stats
- * switches leave on, in TradingView's order, in the info line's own card. The card stands beside the anchor
- * its Stats position names, or over the line's midpoint, so it never hides the point it reads; it shows
- * while the drawing is selected, or always while Always show stats is on, and never in a placement preview.
+ * The stats card a line drawn between two points floats beside itself: the measures its Stats switches leave
+ * on, in TradingView's order, in the info line's own card. The card stands beside the anchor its Stats position
+ * names, or over the line's midpoint, so it never hides the point it reads; it shows while the drawing is
+ * selected, or always while Always show stats is on, and never in a placement preview. The trend line, the ray
+ * and the extended line fill the card with their Stats measures; the info line fills it with its own rows and
+ * asks for the same seat.
  */
 
-/** The Stats switches the card's measures follow, one id per measure. */
-const STATS_MEASURE_SWITCHES: LineMeasureSwitches = {
+/** The Stats switches a drawing's card follows, one id per measure: the ids TradingView's Stats options store. */
+export const STATS_MEASURE_SWITCHES: LineMeasureSwitches = {
   priceRange: STATS_PRICE_RANGE_INPUT_ID,
   percentRange: STATS_PERCENT_RANGE_INPUT_ID,
   pipsRange: STATS_PIPS_RANGE_INPUT_ID,
@@ -36,17 +38,26 @@ const STATS_MEASURE_SWITCHES: LineMeasureSwitches = {
   angle: STATS_ANGLE_INPUT_ID,
 };
 
-/** Paints the drawing's stats card, and nothing while the drawing hides it or no measure is switched on. */
+/** Paints the drawing's stats card, and nothing while no measure is switched on. */
 export function drawLineStatsCard(
   paint: CanvasRenderingContext2D,
   context: GeometricDrawingContext,
   line: TwoPointLineGeometry,
 ): void {
-  if (!showsStats(context)) {
-    return;
-  }
-  const rows = statsRowsOf(context, line);
-  if (rows.length === 0) {
+  paintStatsCard(paint, context, line, statsRowsOf(context, line));
+}
+
+/**
+ * Paints a card of these rows where the drawing's Stats position puts it, and nothing while the drawing hides
+ * its stats or none of the rows carries text.
+ */
+export function paintStatsCard(
+  paint: CanvasRenderingContext2D,
+  context: GeometricDrawingContext,
+  line: TwoPointLineGeometry,
+  rows: readonly LineCardRow[],
+): void {
+  if (!showsStats(context) || rows.length === 0) {
     return;
   }
   paintLineCardAtSeat(paint, paneExtentOf(context.host), rows, [statsCardSeatOf(context, line)]);

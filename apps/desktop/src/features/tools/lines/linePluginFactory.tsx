@@ -1,5 +1,9 @@
 import type { TimeModel } from '../../chart/engine/bars/timeModel';
-import type { ChartDrawingAnchor, ChartDrawingPointRule } from '../../chart/engine/drawings/toolDrawings';
+import type {
+  ChartDrawingAnchor,
+  ChartDrawingPointRule,
+  ChartDrawingRules,
+} from '../../chart/engine/drawings/toolDrawings';
 import type { SettingInputDefinition, SettingValues } from '../../chart/engine/settings/settingInputs';
 import type { SettingStyleDefinition } from '../../chart/engine/settings/settingStyles';
 import type { ChartDrawingPaintTarget, ChartDrawTarget, ChartToolHost } from '../../chart/engine/tools/toolContract';
@@ -67,6 +71,7 @@ import {
   TEXT_COLOR_INPUT_ID,
   TEXT_INPUT_ID,
   twoPointStyleInputs,
+  type StatsInputDefaults,
   type TextOrientation,
 } from './lineSettings';
 import { drawLineStatsCard } from './lineStatsCard';
@@ -137,17 +142,19 @@ export interface TwoPointLinePluginOptions<Id extends string> extends LinePlugin
   /** Which ends of the line reach past its anchors: Extend Left past the first, Extend Right past the second. */
   readonly ends: TwoPointLineEnds;
   /**
-   * Whether the drawing offers TradingView's two-point Style options: its Middle point, its anchors' Price
-   * labels, and its Left end and Right end. Omitted offers them; the trend angle, which has no line ends,
-   * turns them off.
+   * The Style options the drawing offers, in the order its dialog lists them. Omitted offers TradingView's
+   * four: the middle point and the price labels of the anchors, then how each end of the line ends. The trend
+   * angle, whose line has no ends, names the anchors' two alone.
    */
-  readonly styleOptions?: boolean;
+  readonly styleInputs?: readonly SettingInputDefinition[];
   /**
-   * Whether the drawing offers TradingView's Stats options: the measures its card shows, which anchor that
-   * card stands beside and whether it shows always. Omitted offers none, which is what the info line, with
-   * its own card, and the trend angle, whose only measure is its angle, ask for.
+   * The Stats options the drawing offers, and how the card they place starts: every measure, and TradingView's
+   * own values for them, unless the tool names another subset or other defaults. Omitted offers no Stats
+   * options at all, which is what the info line, whose card carries its own rows, asks for.
    */
-  readonly stats?: boolean;
+  readonly stats?: StatsInputDefaults;
+  /** Turns the settings an older version of the tool stored into the rows it offers now. */
+  readonly upgradeSettings?: ChartDrawingRules['upgradeSettings'];
   /** What the tool paints beside its line. */
   readonly decorate?: TwoPointDecoration;
 }
@@ -239,6 +246,7 @@ function linePluginOf<Id extends string>(
     inputs: spec.rules.inputs,
     styles: spec.rules.styles,
     points: spec.rules.points,
+    upgradeSettings: spec.rules.upgradeSettings,
     toolbarStyle: toolbarStyleOf(labelled(definition)),
     toolClass: toolClassOf(spec, axisTags, crossPane),
   };
@@ -491,6 +499,7 @@ function twoPointLineSpec(options: TwoPointLinePluginOptions<string>): Geometric
       inputs: [...inputsOf(options), ...styleInputsOf(options), ...statsInputsOf(options)],
       styles: stylesOf(options),
       points: TWO_POINT_RULE,
+      upgradeSettings: options.upgradeSettings,
     },
     paint(target, context) {
       const line = twoPointGeometryOf(context, options);
@@ -510,9 +519,7 @@ function twoPointLineSpec(options: TwoPointLinePluginOptions<string>): Geometric
         return;
       }
       drawStyledSegment(target.context, clipped.x1, clipped.y1, clipped.x2, clipped.y2, line.style);
-      if (offersStyleOptions(options)) {
-        paintLineStyleOptions(target.context, context, line);
-      }
+      paintLineStyleOptions(target.context, context, line);
       if (labelled(options)) {
         paintLineText(context, target, clipped);
       }
@@ -526,24 +533,20 @@ function twoPointLineSpec(options: TwoPointLinePluginOptions<string>): Geometric
   };
 }
 
-/** Whether the drawing offers TradingView's two-point Style options, which only the trend angle turns off. */
-function offersStyleOptions(definition: TwoPointLinePluginOptions<string>): boolean {
-  return definition.styleOptions !== false;
-}
-
-/** The Style options the drawing declares, and none at all while its plugin turns them off. */
+/** The Style options the drawing declares, and the shared ones while its plugin names no subset. */
 function styleInputsOf(definition: TwoPointLinePluginOptions<string>): readonly SettingInputDefinition[] {
-  return offersStyleOptions(definition) ? twoPointStyleInputs() : [];
+  return definition.styleInputs ?? twoPointStyleInputs();
 }
 
-/** Whether the drawing offers TradingView's Stats options, which only the trend line, ray and extended line do. */
+/** Whether the drawing offers TradingView's Stats options, which the trend angle is offered as its own subset. */
 function offersStats(definition: TwoPointLinePluginOptions<string>): boolean {
-  return definition.stats === true;
+  return definition.stats !== undefined;
 }
 
 /** The Stats options the drawing declares, and none at all while its plugin does not offer them. */
 function statsInputsOf(definition: TwoPointLinePluginOptions<string>): readonly SettingInputDefinition[] {
-  return offersStats(definition) ? statsInputs() : [];
+  const defaults = definition.stats;
+  return defaults === undefined ? [] : statsInputs(defaults);
 }
 
 /** The pane geometry of a two-point line, or null while an anchor names no pane point. */

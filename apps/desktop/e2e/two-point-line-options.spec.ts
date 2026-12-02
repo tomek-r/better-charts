@@ -14,6 +14,7 @@ import {
   FIRST_POINT,
   inputOf,
   SECOND_POINT,
+  settingsOf,
   stubHost,
   trendLineSettingsOf,
   TWO_POINT_TOOLS,
@@ -22,8 +23,9 @@ import {
 
 /**
  * The Style options TradingView gives a line drawn between two points — the middle point, the price labels
- * of its anchors and the arrowheads its Left end and Right end choices ask for — as the four tools that
- * carry them declare and paint them. Pure Node, no browser.
+ * of its anchors and the arrowheads its Left end and Right end choices ask for — as the tools that carry them
+ * declare and paint them. The four lines offer all four; the trend angle offers the options of its anchors
+ * alone, since its line has no ends. Pure Node, no browser.
  */
 
 /** The four Style options, under the ids, titles and defaults TradingView gives them. */
@@ -36,6 +38,9 @@ const STYLE_OPTIONS: ReadonlyArray<readonly [string, string, string | boolean]> 
 
 /** The radius of every round grip the drawings paint, which the middle point shares. */
 const HANDLE_RADIUS = 4.5;
+
+/** The point halfway between the two pane points every case paints between. */
+const MIDDLE_POINT: PanePoint = { x: 200, y: 160 };
 
 /** The prices the two anchors hold, in the order the points name them. */
 const FIRST_PRICE = 300;
@@ -98,8 +103,23 @@ test('the Left end and Right end choices are TradingView’s Normal and Arrow', 
   expect(inputOf(trendlinePlugin, 'rightEnd')).toMatchObject({ options: choices });
 });
 
-test('the trend angle declares none of the two-point Style options', () => {
-  expect((trendAnglePlugin.inputs ?? []).map(({ id }) => id)).toEqual([]);
+test('the trend angle declares the Style options of its own anchors and none for its line ends', () => {
+  const declaredIds = (trendAnglePlugin.inputs ?? []).map(({ id }) => id);
+
+  expect(declaredIds).toContain('showMiddlePoint');
+  expect(declaredIds).toContain('showPriceLabels');
+  expect(declaredIds).not.toContain('leftEnd');
+  expect(declaredIds).not.toContain('rightEnd');
+});
+
+test('a trend angle with its middle point switched on paints the point halfway between its anchors', () => {
+  const line: PaintedLine = {
+    points: [FIRST_POINT, SECOND_POINT],
+    prices: [FIRST_PRICE, SECOND_PRICE],
+    settings: settingsOf(trendAnglePlugin, { showMiddlePoint: true }),
+  };
+
+  expect(paintStyleOptions(line).arc).toEqual([[MIDDLE_POINT.x, MIDDLE_POINT.y, HANDLE_RADIUS]]);
 });
 
 test('a drawing saved before the Style options existed resolves to their defaults', () => {
@@ -120,7 +140,7 @@ test('every two-point line plugin builds its tool from the chart host', () => {
 test('an unselected drawing paints one filled dot on its middle point while the switch is on', () => {
   const calls = paintStyleOptions(lineOf({ showMiddlePoint: true }));
 
-  expect(calls.arc).toEqual([[200, 160, HANDLE_RADIUS]]);
+  expect(calls.arc).toEqual([[MIDDLE_POINT.x, MIDDLE_POINT.y, HANDLE_RADIUS]]);
 });
 
 test('a drawing paints no middle point while its middle point switch is off', () => {
