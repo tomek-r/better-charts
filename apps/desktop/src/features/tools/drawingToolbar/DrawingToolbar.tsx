@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type KeyboardEvent, type Ref } from 'react';
+import { useState, type KeyboardEvent, type Ref } from 'react';
 import { CommandButton } from '../../../shared/ui/button/CommandButton';
 import { ToggleCommandButton } from '../../../shared/ui/button/ToggleCommandButton';
 import { arrowStep, wrapIndex, type ArrowSteps } from '../../../shared/ui/keyboard/arrowStep';
@@ -10,14 +10,21 @@ import {
   TrashIcon,
 } from '../../../shared/ui/icons/drawingActionIcons';
 import { SettingsIcon } from '../../../shared/ui/icons/SettingsIcon';
+import type { SettingValues } from '../../chart/engine/settings/settingInputs';
+import type { RegisteredChartToolPlugin } from '../registry';
+import type { DrawingVisualOrderDirection } from '../useDrawingCommands';
 import {
   DRAWING_LOCK_LABELS,
   DRAWING_SETTINGS_LABEL,
   DRAWING_VISIBILITY_LABELS,
   REMOVE_DRAWING_LABEL,
 } from './drawingCommandLabels';
+import { DrawingMoreActionsButton } from './DrawingMoreActionsButton';
+import { TOOLBAR_BUTTON_CLASS } from './drawingToolbarClasses';
+import { drawingToolbarButtonOrder, type DrawingToolbarButtonId, type ToolbarTabStop } from './drawingToolbarButtons';
 import { GripIcon, TOOLBAR_ICON_CLASS } from './drawingToolbarIcons';
-import type { DrawingToolbarPosition, GripHandlers } from './useDrawingToolbarPosition';
+import { QuickStyleControls } from './QuickStyleControls';
+import { framePanelStyle, type DrawingToolbarPosition, type GripHandlers } from './useDrawingToolbarPosition';
 
 /** Distance of the default position from the frame's top edge, in CSS px. */
 const DEFAULT_TOP_INSET_PX = 12;
@@ -29,21 +36,10 @@ const FOCUS_STEPS: ArrowSteps = {
   ArrowUp: -1,
 };
 
-const TOOLBAR_BUTTON_CLASS = 'drawing-toolbar-button';
-
-/** The toolbar's buttons in reading order, which is also their order in the arrow-key walk. */
-const BUTTON_ORDER = ['grip', 'settings', 'lock', 'visibility', 'remove'] as const;
-type ToolbarButtonId = (typeof BUTTON_ORDER)[number];
-
-/** The toolbar's place inside the chart frame; the default centres it over the top edge. */
-function toolbarStyle(position: DrawingToolbarPosition): CSSProperties {
-  if (position.anchor === 'dragged') {
-    return { left: position.left, top: position.top };
-  }
-  return { left: '50%', top: DEFAULT_TOP_INSET_PX, transform: 'translateX(-50%)' };
-}
-
 export interface DrawingToolbarProps {
+  readonly plugin: RegisteredChartToolPlugin;
+  /** The settings the drawing is shown with, resolved against the tool's schema. */
+  readonly settings: SettingValues;
   readonly position: DrawingToolbarPosition;
   readonly locked: boolean;
   readonly visible: boolean;
@@ -54,14 +50,20 @@ export interface DrawingToolbarProps {
   readonly onToggleLock: () => void;
   readonly onToggleVisibility: () => void;
   readonly onRemove: () => void;
+  /** Applies a quick-style edit to the drawing, one settings key at a time. */
+  readonly onSettingsChange: (updates: SettingValues) => void;
+  readonly onMoveVisualOrder: (direction: DrawingVisualOrderDirection) => void;
+  readonly onClone: () => void;
 }
 
 /**
- * The floating toolbar of the selected drawing: move, settings, lock, visibility and remove, in that
- * order. It is a WAI-ARIA toolbar with one tab stop, so Tab enters on the grip and the arrow keys walk
- * the buttons.
+ * The floating toolbar of the selected drawing: move, the quick styles its tool declares, settings, lock,
+ * visibility, remove and, for a tool with quick styles, the menu of its paint-order and copy commands. It
+ * is a WAI-ARIA toolbar with one tab stop, so Tab enters on one button and the arrow keys walk the rest.
  */
 export function DrawingToolbar({
+  plugin,
+  settings,
   position,
   locked,
   visible,
@@ -71,13 +73,17 @@ export function DrawingToolbar({
   onToggleLock,
   onToggleVisibility,
   onRemove,
+  onSettingsChange,
+  onMoveVisualOrder,
+  onClone,
 }: DrawingToolbarProps) {
+  const buttonOrder = drawingToolbarButtonOrder(plugin.toolbarStyle);
   const [tabStopIndex, setTabStopIndex] = useState(0);
   /** 0 for the one button Tab reaches; every other button is reached with the arrow keys. */
-  const tabStop = (button: ToolbarButtonId) => {
-    const index = BUTTON_ORDER.indexOf(button);
+  const tabStop = (button: DrawingToolbarButtonId): ToolbarTabStop => {
+    const index = buttonOrder.indexOf(button);
     return {
-      tabIndex: tabStopIndex === index ? 0 : -1,
+      tabIndex: Math.min(tabStopIndex, buttonOrder.length - 1) === index ? 0 : -1,
       onFocus: () => setTabStopIndex(index),
     };
   };
@@ -94,6 +100,7 @@ export function DrawingToolbar({
     event.preventDefault();
     buttons[wrapIndex(focusedIndex, step, buttons.length)]?.focus();
   };
+  const quickStyles = plugin.toolbarStyle;
 
   return (
     <div
@@ -101,7 +108,7 @@ export function DrawingToolbar({
       role="toolbar"
       aria-label="Drawing toolbar"
       className="drawing-toolbar"
-      style={toolbarStyle(position)}
+      style={framePanelStyle(position, DEFAULT_TOP_INSET_PX)}
       onKeyDown={onKeyDown}
     >
       <CommandButton
@@ -112,6 +119,9 @@ export function DrawingToolbar({
       >
         <GripIcon />
       </CommandButton>
+      {quickStyles === undefined ? null : (
+        <QuickStyleControls ids={quickStyles} settings={settings} onChange={onSettingsChange} tabStop={tabStop} />
+      )}
       <CommandButton
         label={DRAWING_SETTINGS_LABEL}
         className={TOOLBAR_BUTTON_CLASS}
@@ -146,6 +156,9 @@ export function DrawingToolbar({
       >
         <TrashIcon className={TOOLBAR_ICON_CLASS} />
       </CommandButton>
+      {quickStyles === undefined ? null : (
+        <DrawingMoreActionsButton {...tabStop('more')} onMoveVisualOrder={onMoveVisualOrder} onClone={onClone} />
+      )}
     </div>
   );
 }

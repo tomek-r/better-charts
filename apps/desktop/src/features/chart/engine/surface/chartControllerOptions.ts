@@ -6,8 +6,12 @@ import type { IndicatorTickSource } from '../indicators/indicatorTickSource';
 import type { SettingValues } from '../settings/settingInputs';
 import type { ChartTypeBarsPort } from '../bars/chartTypeBars';
 
+/** The tool host members the app supplies; the engine adds the bars, geometry and drawing callbacks itself. */
+type AppSuppliedToolHost = Pick<ChartToolHost, 'currentMarket' | 'marketDataPort' | 'notifyError'> &
+  Partial<Pick<ChartToolHost, 'requestTextEdit' | 'isEditingText'>>;
+
 /** What the app gives the chart for its tools; a tool sees it only through its `ChartToolHost`. */
-export type ChartControllerOptions = Pick<ChartToolHost, 'currentMarket' | 'marketDataPort' | 'notifyError'> & {
+export type ChartControllerOptions = AppSuppliedToolHost & {
   toolDefinitions: readonly ChartToolDefinition[];
   /** Every indicator a user can attach; the engine never imports the registry they come from. */
   indicatorDefinitions: readonly ChartIndicatorDefinition[];

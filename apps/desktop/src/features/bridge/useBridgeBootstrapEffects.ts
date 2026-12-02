@@ -207,7 +207,7 @@ export function useBridgeBootstrapEffects(
       run.disposed = true;
       marketRuntime.cancelCandles();
       marketRuntime.cancelPrefetch();
-      marketRuntime.stopTickBars();
+      marketRuntime.disposeTickBars();
       subscriptions.dispose();
     };
     // The app-level listeners are the sole source for history and realtime chart updates.

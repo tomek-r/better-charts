@@ -1,0 +1,156 @@
+import { useId } from 'react';
+import { palette } from '../../../../shared/theme/palette';
+import { ColorPickerButton } from '../../../../shared/ui/colorPicker/ColorPickerButton';
+import { Select, type SelectOption } from '../../../../shared/ui/select/Select';
+import type { SettingInputDefinition, SettingValue, SettingValues } from '../../engine/settings/settingInputs';
+import {
+  DEFAULT_TEXT_FONT_SIZE,
+  TEXT_FONT_SIZE_OPTIONS,
+  TEXT_HORIZONTAL_ALIGNMENTS,
+  TEXT_VERTICAL_ALIGNMENTS,
+  type TextHorizontalAlign,
+  type TextVerticalAlign,
+} from '../../../tools/geometry/lineSettingsSchemas';
+import { readTextBold, readTextHAlign, readTextItalic, readTextVAlign } from '../../../tools/lines/lineSettings';
+import { SETTINGS_SELECT_LIST_CLASS } from '../inputs/settingInputFields';
+
+/** The names the vertical choices are listed under, in the order the schema declares them. */
+const V_ALIGN_LABELS: Readonly<Record<TextVerticalAlign, string>> = {
+  top: 'Top',
+  middle: 'Middle',
+  bottom: 'Bottom',
+};
+
+/** The names the horizontal choices are listed under, in the order the schema declares them. */
+const H_ALIGN_LABELS: Readonly<Record<TextHorizontalAlign, string>> = {
+  left: 'Left',
+  center: 'Center',
+  right: 'Right',
+};
+
+/** The sizes the drop-down offers, built like the schema's own choices: the pixel size is its own label. */
+const FONT_SIZE_OPTIONS: readonly SelectOption[] = TEXT_FONT_SIZE_OPTIONS.map((size) => ({
+  value: String(size),
+  label: `${size}px`,
+}));
+
+/** The vertical choices when the tool declares none: the shared three, named as the schema names them. */
+const V_ALIGN_OPTIONS: readonly SelectOption[] = TEXT_VERTICAL_ALIGNMENTS.map((value) => ({
+  value,
+  label: V_ALIGN_LABELS[value],
+}));
+
+const H_ALIGN_OPTIONS: readonly SelectOption[] = TEXT_HORIZONTAL_ALIGNMENTS.map((value) => ({
+  value,
+  label: H_ALIGN_LABELS[value],
+}));
+
+/** Visible lines of the text area: enough for a short label without making the dialog tall. */
+const TEXT_AREA_ROWS = 4;
+
+/**
+ * The vertical choices the drop-down offers: the tool's own `textVAlign` enum when it declares one, so a
+ * drawing that renames its middle is listed as it names it, and the shared three otherwise.
+ */
+function buildVAlignOptions(definitions: readonly SettingInputDefinition[] | undefined): readonly SelectOption[] {
+  const definition = definitions?.find((input) => input.id === 'textVAlign' && input.kind === 'enum');
+  if (definition?.kind !== 'enum') {
+    return V_ALIGN_OPTIONS;
+  }
+  return definition.options.map(({ value, title }) => ({ value, label: title }));
+}
+
+interface TextTabProps {
+  /** The tool's own Inputs, read for the names the Text tab offers; the shared ones stand in for any it lacks. */
+  readonly definitions?: readonly SettingInputDefinition[];
+  readonly values: SettingValues;
+  readonly onChange: (key: string, value: SettingValue) => void;
+}
+
+/**
+ * The Text tab of a drawing that carries a label: its colour, size and weight in one row over the text
+ * itself, then where the text sits against the drawing's anchor. Every control writes the input id the
+ * tool's schema declares, so the painters read one set of keys.
+ */
+export function TextTab({ definitions, values, onChange }: TextTabProps) {
+  // A prefix per tab keeps two open forms from handing their controls the same ids.
+  const idPrefix = useId();
+  const fontSizeId = `${idPrefix}-fontSize`;
+  const vAlignId = `${idPrefix}-textVAlign`;
+  const hAlignId = `${idPrefix}-textHAlign`;
+  const text = typeof values.text === 'string' ? values.text : '';
+  const fontSize = typeof values.fontSize === 'number' ? values.fontSize : DEFAULT_TEXT_FONT_SIZE;
+  const bold = readTextBold(values);
+  const italic = readTextItalic(values);
+  const vAlignOptions = buildVAlignOptions(definitions);
+  return (
+    <div className="drawing-settings-text-tab">
+      <div className="drawing-settings-text-toolbar">
+        <ColorPickerButton
+          label="Text Color"
+          color={typeof values.textColor === 'string' ? values.textColor : palette.text}
+          onColorChange={(color) => onChange('textColor', color)}
+        />
+        <label className="visually-hidden" htmlFor={fontSizeId}>
+          Font Size
+        </label>
+        <Select
+          id={fontSizeId}
+          listClassName={SETTINGS_SELECT_LIST_CLASS}
+          options={FONT_SIZE_OPTIONS}
+          value={String(fontSize)}
+          onChange={(next) => onChange('fontSize', Number(next))}
+        />
+        <button
+          type="button"
+          className="drawing-settings-text-toggle"
+          aria-label="Bold"
+          aria-pressed={bold}
+          onClick={() => onChange('textBold', !bold)}
+        >
+          <strong>B</strong>
+        </button>
+        <button
+          type="button"
+          className="drawing-settings-text-toggle"
+          aria-label="Italic"
+          aria-pressed={italic}
+          onClick={() => onChange('textItalic', !italic)}
+        >
+          <em>I</em>
+        </button>
+      </div>
+      <textarea
+        className="drawing-settings-control drawing-settings-text-area"
+        rows={TEXT_AREA_ROWS}
+        aria-label="Text"
+        placeholder="Add text"
+        value={text}
+        onChange={(event) => onChange('text', event.target.value)}
+      />
+      <div className="drawing-settings-text-align">
+        <span className="drawing-settings-label">Text alignment</span>
+        <label className="visually-hidden" htmlFor={vAlignId}>
+          Vertical Alignment
+        </label>
+        <Select
+          id={vAlignId}
+          listClassName={SETTINGS_SELECT_LIST_CLASS}
+          options={vAlignOptions}
+          value={readTextVAlign(values)}
+          onChange={(next) => onChange('textVAlign', next)}
+        />
+        <label className="visually-hidden" htmlFor={hAlignId}>
+          Horizontal Alignment
+        </label>
+        <Select
+          id={hAlignId}
+          listClassName={SETTINGS_SELECT_LIST_CLASS}
+          options={H_ALIGN_OPTIONS}
+          value={readTextHAlign(values)}
+          onChange={(next) => onChange('textHAlign', next)}
+        />
+      </div>
+    </div>
+  );
+}

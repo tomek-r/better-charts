@@ -35,9 +35,11 @@ async function screenshotClip(page: Page, clip: Clip): Promise<DecodedPng> {
 }
 
 async function selectCrosshair(page: Page): Promise<void> {
+  // The rail holds a split button per group: the pointer group's is the one whose menu has the crosshair.
+  const pointers = page.locator('[data-tool-group="pointers"]');
   await page.mouse.move(700, 700);
-  await page.locator('.tool-rail-split').hover();
-  await page.locator('.tool-rail-arrow').click();
+  await pointers.locator('.tool-rail-split').hover();
+  await pointers.locator('.tool-rail-arrow').click();
   await page.locator('.tool-flyout').getByRole('menuitemradio', { name: 'Crosshair pointer' }).click();
 }
 

@@ -44,6 +44,9 @@ import { STUB_NOW } from './stubClock';
  *  - `request_indicator_ticks`  → `indicator-ticks` event with the recorded ticks inside the
  *                              requested range, or `indicator-ticks-unavailable` after
  *                              `setIndicatorTicksUnavailable`
+ *  - `show_chart_tick_bars`  → `chart-tick-bars` event with the newest bars the recorded ticks build,
+ *                              `request_older_chart_tick_bars` the bars of the page before them, and
+ *                              `stop_chart_tick_bars` answers null after forgetting the read
  *  - `set_chart_footprint`   → answers null, records the call, and after an enable publishes the
  *                              `chartFootprintEvent` / `chartFootprintFormingEvent` a spec recorded
  *  - `search_symbols`        → `symbol-search-result` event, answered from `brokerSymbols`
@@ -119,7 +122,8 @@ export interface TauriStubOptions {
   /**
    * Recorded raw ticks per symbol, ascending, which `request_indicator_ticks`
    * answers from: the ticks inside the requested half-open range, oldest first,
-   * `complete: false` once the page bound cut them.
+   * `complete: false` once the page bound cut them. The chart's own tick bars are
+   * grouped from the same recording, as the host groups them.
    */
   recordedTicks?: RecordedTicks[];
   /** Advertise the negotiated `partialClose` capability in the default bridge status. */
@@ -615,6 +619,10 @@ export async function installTauriStub(
       set_chart_footprint: 'reactive',
       request_indicator_series: 'reactive',
       request_indicator_ticks: 'reactive',
+      // The chart's tick read: the host groups the recorded ticks itself and publishes only the bars.
+      show_chart_tick_bars: 'reactive',
+      request_older_chart_tick_bars: 'reactive',
+      stop_chart_tick_bars: null,
       ...opts.responses,
     };
     if (primary && primaryLast) {
@@ -722,6 +730,199 @@ export async function installTauriStub(
       );
       return id;
     }
+
+    // ---- the chart's tick bars: the host's own read, emulated from the recorded ticks ----
+    // The block below is a deliberately independent stub copy of the host's tick bars.
+    // jscpd:ignore-start
+
+    const MILLISECONDS_PER_SECOND = 1000;
+    /** The seconds of a broker day: a seconds bar's block grid counts from each day's own start. */
+    const SECONDS_PER_DAY = 86_400;
+    /** The bars one read opens with: one pane, as the host's own read fills it. */
+    const TICK_CHART_PANE_BARS = 500;
+
+    /** How an interval groups the symbol's ticks, as the chart asks for it. */
+    type StubTickGrouping = { kind: 'ticks' | 'seconds'; count: number };
+
+    /** One recorded tick the host prices, with the decimal string its price came from. */
+    type PricedChartTick = { timeMs: number; price: number; priceText: string };
+
+    /** One bar of a tick chart, its prices the recorded decimal strings the host serializes. */
+    type StubChartTickBar = {
+      timeMs: number;
+      open: string;
+      high: string;
+      low: string;
+      close: string;
+      tickVolume: number;
+    };
+
+    /** What one window of the host's read draws, and the ticks short of a group it holds back. */
+    type ChartTickWindow = { bars: StubChartTickBar[]; heldTicks: PricedChartTick[]; oldestMs: number };
+
+    /** The chart's tick read, as the host holds it: a later show replaces it, and stop forgets it. */
+    type HeldChartTickRead = {
+      symbol: unknown;
+      interval: unknown;
+      grouping: StubTickGrouping;
+      /** The oldest instant the read covers: an older page reads the ticks before it. */
+      cursor: number;
+      /** The ticks short of a group the read holds back, which its next older page completes. */
+      heldTicks: PricedChartTick[];
+      /** The second of the oldest bar drawn so far, which an older page's bars land before. */
+      oldestSecond: number;
+    };
+
+    /** The chart's tick read the host holds; unset until a show starts one. */
+    let chartTickRead: HeldChartTickRead | null = null;
+
+    /** The price the host reads a tick at: its bid while positive, else its last; null when neither is. */
+    function pricedTickOf(tick: IndicatorTick): PricedChartTick | null {
+      const bid = Number(tick.bid);
+      if (bid > 0) {
+        return { timeMs: tick.timeMs, price: bid, priceText: tick.bid };
+      }
+      const last = Number(tick.last);
+      return last > 0 ? { timeMs: tick.timeMs, price: last, priceText: tick.last } : null;
+    }
+
+    /** The recorded ticks of `symbol` the host prices, oldest first. */
+    function pricedTicksOf(symbol: unknown): PricedChartTick[] {
+      const recordedTicks = opts.recordedTicks?.find((record) => record.symbol === symbol)?.ticks ?? [];
+      const priced: PricedChartTick[] = [];
+      for (const tick of recordedTicks) {
+        const pricedTick = pricedTickOf(tick);
+        if (pricedTick !== null) {
+          priced.push(pricedTick);
+        }
+      }
+      return priced;
+    }
+
+    /** The grouping the chart asked for: one bar per `count` ticks, or per `count` seconds of the broker day. */
+    function chartGroupingOf(rawGrouping: unknown): StubTickGrouping {
+      const asked = (rawGrouping ?? {}) as { kind?: unknown; count?: unknown };
+      const count = Math.max(1, Math.floor(Number(asked.count)) || 1);
+      return { kind: asked.kind === 'seconds' ? 'seconds' : 'ticks', count };
+    }
+
+    /** The start of the `secondsPerBar` block holding `second`, counted from its own broker day. */
+    function blockStartOf(second: number, secondsPerBar: number): number {
+      const dayStart = Math.floor(second / SECONDS_PER_DAY) * SECONDS_PER_DAY;
+      return dayStart + Math.floor((second - dayStart) / secondsPerBar) * secondsPerBar;
+    }
+
+    /** The second a bar is drawn at: its own, or the one after the bar drawn before it. */
+    function barSecondAfter(previousSecond: number | null, second: number): number {
+      return previousSecond === null ? second : Math.max(second, previousSecond + 1);
+    }
+
+    /** One bar of `ticks`, opening and closing on its edge ticks and its high and low by numeric compare. */
+    function chartBarOf(ticks: PricedChartTick[], barSecond: number): StubChartTickBar {
+      let highest = ticks[0];
+      let lowest = ticks[0];
+      for (const tick of ticks) {
+        highest = tick.price > highest.price ? tick : highest;
+        lowest = tick.price < lowest.price ? tick : lowest;
+      }
+      return {
+        timeMs: barSecond * MILLISECONDS_PER_SECOND,
+        open: ticks[0].priceText,
+        high: highest.priceText,
+        low: lowest.priceText,
+        close: ticks[ticks.length - 1].priceText,
+        tickVolume: ticks.length,
+      };
+    }
+
+    /** The N-tick bars `ticks` build, grouped from the newest end, and the ticks short of a group held back. */
+    function tickWindowOf(ticks: PricedChartTick[], ticksPerBar: number): ChartTickWindow {
+      const shortOfGroup = ticks.length % ticksPerBar;
+      const grouped = ticks.slice(shortOfGroup);
+      const bars: StubChartTickBar[] = [];
+      let previousSecond: number | null = null;
+      for (let start = 0; start < grouped.length; start += ticksPerBar) {
+        const group = grouped.slice(start, start + ticksPerBar);
+        const second = barSecondAfter(previousSecond, Math.floor(group[0].timeMs / MILLISECONDS_PER_SECOND));
+        bars.push(chartBarOf(group, second));
+        previousSecond = second;
+      }
+      return { bars, heldTicks: ticks.slice(0, shortOfGroup), oldestMs: ticks[0]?.timeMs ?? 0 };
+    }
+
+    /** The seconds bars `ticks` build, one per block, holding back the block a mid-block start left short. */
+    function secondWindowOf(ticks: PricedChartTick[], secondsPerBar: number): ChartTickWindow {
+      const blocks: Array<{ start: number; ticks: PricedChartTick[] }> = [];
+      for (const tick of ticks) {
+        const start = blockStartOf(Math.floor(tick.timeMs / MILLISECONDS_PER_SECOND), secondsPerBar);
+        const newestBlock = blocks[blocks.length - 1];
+        if (newestBlock === undefined || newestBlock.start !== start) {
+          blocks.push({ start, ticks: [tick] });
+          continue;
+        }
+        newestBlock.ticks.push(tick);
+      }
+      // A read starts mid-stream, so the oldest block it reaches is short of ticks: the page before completes it.
+      const shortBlock = blocks[0];
+      const drawn = blocks.slice(1).slice(-TICK_CHART_PANE_BARS);
+      return {
+        bars: drawn.map((block) => chartBarOf(block.ticks, block.start)),
+        heldTicks: shortBlock?.ticks ?? [],
+        oldestMs: ticks[0]?.timeMs ?? 0,
+      };
+    }
+
+    /** The newest ticks one draw of `grouping` may read: a pane of N-tick bars' worth, or every seconds tick. */
+    function newestTicksOf(pricedTicks: PricedChartTick[], grouping: StubTickGrouping): PricedChartTick[] {
+      if (grouping.kind === 'seconds') {
+        return pricedTicks;
+      }
+      return pricedTicks.slice(-TICK_CHART_PANE_BARS * grouping.count);
+    }
+
+    /** The bars `pricedTicks` build for `grouping`, and the ticks short of a group the draw holds back. */
+    function chartWindowOf(pricedTicks: PricedChartTick[], grouping: StubTickGrouping): ChartTickWindow {
+      if (pricedTicks.length === 0) {
+        return { bars: [], heldTicks: [], oldestMs: 0 };
+      }
+      if (grouping.kind === 'seconds') {
+        return secondWindowOf(pricedTicks, grouping.count);
+      }
+      return tickWindowOf(pricedTicks, grouping.count);
+    }
+
+    /** The window a read opens with: the newest pane of `pricedTicks`' bars. */
+    function openingWindowOf(pricedTicks: PricedChartTick[], grouping: StubTickGrouping): ChartTickWindow {
+      return chartWindowOf(newestTicksOf(pricedTicks, grouping), grouping);
+    }
+
+    /** Whether `symbol` holds priced ticks older than `cursorMs`, which an older page would read. */
+    function hasOlderTicks(symbol: unknown, cursorMs: number): boolean {
+      return pricedTicksOf(symbol).some((tick) => tick.timeMs < cursorMs);
+    }
+
+    /** `bars` moved back so the newest of them lands before the bar the chart already draws at `nextSecond`. */
+    function barsBefore(bars: StubChartTickBar[], nextSecond: number): StubChartTickBar[] {
+      const newest = bars[bars.length - 1];
+      const nextMs = nextSecond * MILLISECONDS_PER_SECOND;
+      if (newest === undefined || newest.timeMs < nextMs) {
+        return bars;
+      }
+      const shiftMs = newest.timeMs - nextMs + MILLISECONDS_PER_SECOND;
+      return bars.map((bar) => ({ ...bar, timeMs: bar.timeMs - shiftMs }));
+    }
+
+    /** The payload one draw of the chart's tick read publishes. */
+    function chartTickBarsEventOf(
+      read: HeldChartTickRead,
+      phase: 'opening' | 'older',
+      bars: StubChartTickBar[],
+      more: boolean,
+    ): Record<string, unknown> {
+      return { symbol: read.symbol, interval: read.interval, phase, bars, more };
+    }
+
+    // jscpd:ignore-end
 
     function runReactive(cmd: string, args: Record<string, unknown>): unknown {
       if (cmd === 'project_risk_preview') {
@@ -941,6 +1142,45 @@ export async function installTauriStub(
         }, opts.historyDelayMs ?? 0);
         return null;
       }
+      if (cmd === 'show_chart_tick_bars') {
+        const grouping = chartGroupingOf(args.grouping);
+        const newestMs = Number(args.newestMs ?? 0);
+        const priced = pricedTicksOf(args.symbol).filter((tick) => tick.timeMs <= newestMs);
+        const window = openingWindowOf(priced, grouping);
+        const read: HeldChartTickRead = {
+          symbol: args.symbol,
+          interval: args.interval,
+          grouping,
+          cursor: window.oldestMs,
+          heldTicks: window.heldTicks,
+          oldestSecond: window.bars[0] === undefined ? 0 : window.bars[0].timeMs / MILLISECONDS_PER_SECOND,
+        };
+        chartTickRead = read;
+        const more = hasOlderTicks(read.symbol, read.cursor);
+        const draw = chartTickBarsEventOf(read, 'opening', window.bars, more);
+        // Async emit, like the host's own read: the command resolves before its bars land.
+        setTimeout(() => emit('chart-tick-bars', draw), opts.historyDelayMs ?? 0);
+        return null;
+      }
+      if (cmd === 'request_older_chart_tick_bars') {
+        const read = chartTickRead;
+        if (read === null) {
+          return null;
+        }
+        // The page before the cursor completes the ticks the read holds short of a group.
+        const older = pricedTicksOf(read.symbol).filter((tick) => tick.timeMs < read.cursor);
+        const joined = [...newestTicksOf(older, read.grouping), ...read.heldTicks];
+        const window = chartWindowOf(joined, read.grouping);
+        const bars = barsBefore(window.bars, read.oldestSecond);
+        const cursor = joined[0]?.timeMs ?? read.cursor;
+        const oldestSecond = bars[0] === undefined ? read.oldestSecond : bars[0].timeMs / MILLISECONDS_PER_SECOND;
+        chartTickRead = { ...read, cursor, heldTicks: window.heldTicks, oldestSecond };
+        // An empty draw ends the chart's paging: it has nothing older left to read.
+        const more = bars.length > 0 && hasOlderTicks(read.symbol, cursor);
+        const draw = chartTickBarsEventOf(read, 'older', bars, more);
+        setTimeout(() => emit('chart-tick-bars', draw), opts.historyDelayMs ?? 0);
+        return null;
+      }
       if (cmd === 'set_chart_footprint') {
         // The call itself is in the invocation log; an enable answers with the payloads a spec
         // recorded, asynchronously like the host's own reads, and a disable publishes nothing.
@@ -1028,6 +1268,10 @@ export async function installTauriStub(
         const restarts = (w.__mt5Restarts as Array<Record<string, unknown>> | undefined) ?? [];
         restarts.push({ terminalPath: args.terminalPath, mql5Path: args.mql5Path });
         w.__mt5Restarts = restarts;
+      }
+      // The chart's tick read: stopping it publishes nothing, as the host's own stop answers nothing.
+      if (cmd === 'stop_chart_tick_bars') {
+        chartTickRead = null;
       }
       // The folder pick's chosen terminal, recorded for assertions.
       if (cmd === 'choose_mt5_installation') {
@@ -1297,6 +1541,21 @@ export async function pushEvent(page: Page, event: string, payload: unknown): Pr
 /** Pushes a `bridge-status` state into the app, exactly as the bridge's own listener receives it. */
 export async function pushBridgeStatus(page: Page, status: BridgeStatus): Promise<void> {
   await pushEvent(page, 'bridge-status', status);
+}
+
+/**
+ * Pushes the `bridge-status` a session that starts over announces: another account, so another
+ * bridge identity, and no separate disconnected status first, as a reconnect reaches the app.
+ */
+export async function pushNewSessionBridgeStatus(page: Page): Promise<void> {
+  await pushEvent(page, 'bridge-status', {
+    state: 'connected',
+    supportedTimeframes: ['M1', 'M5', 'M15', 'H1', 'H4', 'D1', 'MN1'],
+    terminal: 'MetaTrader 5 (demo)',
+    account: '50999999',
+    server: 'Broker-Demo',
+    tradingEnabled: true,
+  });
 }
 
 type StubListenerProbe = { __E2E_TAURI_STUB__: { listenerCount: (event: string) => number } };

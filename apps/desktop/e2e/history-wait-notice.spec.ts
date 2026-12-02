@@ -71,6 +71,22 @@ test('the startup loading message is centered on the window', async ({ page }) =
   expect(offset.y).toBeLessThanOrEqual(CENTER_TOLERANCE_PX);
 });
 
+test('the notice reads over the loading screen while a slow load counts down', async ({ page }) => {
+  // No candles ever land, so the full-window loading screen holds the window while the notice counts down: the
+  // snapshot names the series it holds no bars of, so the app asks the bridge for it and stays on the wait.
+  await pausePageClockAhead(page);
+  await gotoWithStub(page, {
+    historyDelayMs: NEVER_ANSWERED_MS,
+    responses: { get_market_snapshot: { symbol: 'EURUSD', timeframe: 'M5', complete: false, candles: [] } },
+  });
+  const screen = page.getByRole('region', { name: 'Loading market data' });
+  await expect(screen).toBeVisible();
+  await page.clock.runFor(5_250);
+  // The screen carries the notice itself, so the countdown reads over its blur instead of sinking under it.
+  await expect(screen.locator('.chart-wait-notice')).toBeVisible();
+  await expect(notice(page)).toHaveText(waitingText(5));
+});
+
 for (const panelOpen of [false, true]) {
   const panelState = panelOpen ? 'open' : 'closed';
 

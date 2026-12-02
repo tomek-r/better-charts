@@ -47,6 +47,8 @@
   pointer-events: none;
 }
 
+/* The history-wait notice of a slow chart load. The chart frame reads it over the chart; while the full-window
+   screen says the chart's own wait, the screen carries its own notice, so nothing has to out-stack the blur. */
 .chart-wait-notice {
   max-width: min(420px, calc(100% - 28px));
   padding: 9px 12px;

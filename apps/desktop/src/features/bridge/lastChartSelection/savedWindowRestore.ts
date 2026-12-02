@@ -27,6 +27,7 @@ type SavedWindowSession = Pick<
   | 'requestedTickIntervalRef'
   | 'setLoadingTimeframe'
   | 'setSymbolLoading'
+  | 'setTickPickPending'
   | 'setInstrument'
   | 'setQuote'
   | 'historyWaitSetters'
@@ -84,6 +85,7 @@ export function createSavedWindowRestore(
     historyWaitSetters,
     setLoadingTimeframe,
     setSymbolLoading,
+    setTickPickPending,
     setInstrument,
     setQuote,
   } = session;
@@ -110,6 +112,7 @@ export function createSavedWindowRestore(
     requestedTickIntervalRef.current = tickInterval ? saved.timeframe : null;
     setLoadingTimeframe(tickInterval ? undefined : saved.timeframe);
     setSymbolLoading(true);
+    setTickPickPending(tickInterval);
     setInstrument(undefined);
     setQuote(undefined);
     requestWindow(adapter, saved);

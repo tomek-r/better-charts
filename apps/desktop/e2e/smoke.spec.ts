@@ -304,18 +304,19 @@ test('the chart paints when the webview reports the invalid language tag "C" (Li
 });
 
 test.describe('tool rail', () => {
-  test('pointer tools and Fixed range volume profile are the entries; group menu closed by default', async ({
+  test('the pointer group, the line tools and Fixed range volume profile are the entries; group menu closed by default', async ({
     page,
   }) => {
     const { pageErrors, consoleErrors } = await gotoWithStub(page);
     const buttons = page.locator('.tool-rail .tool-rail-btn');
-    await expect(buttons).toHaveCount(2);
+    await expect(buttons).toHaveCount(3);
     await expect(buttons.nth(0)).toHaveAttribute('aria-label', 'Pointer tools');
-    await expect(buttons.nth(1)).toHaveAttribute('aria-label', 'Fixed range volume profile');
+    await expect(buttons.nth(1)).toHaveAttribute('aria-label', 'Trend line tools');
+    await expect(buttons.nth(2)).toHaveAttribute('aria-label', 'Fixed range volume profile');
     // The pointer group's head shows the active tool — the arrow pointer here.
     await expect(buttons.nth(0)).toHaveClass(/active/);
     await expect(buttons.nth(0).locator('.drawing-tool-icon')).toHaveAttribute('data-icon', 'arrow');
-    const arrow = page.locator('.tool-rail-arrow');
+    const arrow = page.locator('[data-tool-group="pointers"] .tool-rail-arrow');
     await expect(arrow).toHaveAttribute('aria-expanded', 'false');
     await expect(buttons.nth(0)).toHaveAttribute('aria-expanded', 'false');
     await expect(page.locator('.tool-flyout')).toHaveCount(0);

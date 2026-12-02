@@ -68,6 +68,11 @@ export class BollingerIndicator extends BarByBarIndicator {
   private mult = DEFAULT_MULT;
   private window = new ClosedValueWindow();
 
+  /** The bars of its own timeframe the bands need before their first value is right: the whole window. */
+  warmupBars(settings: SettingValues): number {
+    return resolveWindowSettings(settings, DEFAULT_WINDOW_SETTINGS).length;
+  }
+
   protected reset(settings: SettingValues): void {
     const { length, source } = resolveWindowSettings(settings, DEFAULT_WINDOW_SETTINGS);
     this.source = source;

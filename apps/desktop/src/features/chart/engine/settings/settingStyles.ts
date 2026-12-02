@@ -46,6 +46,28 @@ export interface SettingStyleLine extends SettingStyleCommon<'line'> {
   };
 }
 
+/**
+ * A level: a checkbox, a colour, a width and a dash pattern like a line's, plus the value the line sits at.
+ * Its value is bounded and stepped like an `int` input.
+ */
+export interface SettingStyleLevel extends SettingStyleCommon<'level'> {
+  readonly defaults: {
+    readonly visible: boolean;
+    readonly value: number;
+    readonly color: string;
+    readonly width: number;
+    readonly style: SettingStyleLineStyle;
+  };
+  readonly minValue?: number;
+  readonly maxValue?: number;
+  readonly step?: number;
+}
+
+/** An opacity: a checkbox, and how solid the drawn fill is, in whole percent. */
+export interface SettingStyleOpacity extends SettingStyleCommon<'opacity'> {
+  readonly defaults: { readonly visible: boolean; readonly opacity: number };
+}
+
 /** A colour row; it has a checkbox only when its defaults say `visible`. */
 export interface SettingStyleColor extends SettingStyleCommon<'color'> {
   readonly defaults: { readonly visible?: boolean; readonly color: string };
@@ -95,6 +117,8 @@ export interface SettingStylePlotType extends SettingStyleCommon<'plotType'>, Se
 /** Every kind of style a drawing may carry; `kind` says which one this is. */
 export type SettingStyleDefinition =
   | SettingStyleLine
+  | SettingStyleLevel
+  | SettingStyleOpacity
   | SettingStyleColor
   | SettingStyleToggle
   | SettingStyleNumber
@@ -102,7 +126,7 @@ export type SettingStyleDefinition =
   | SettingStylePlotType;
 
 /** The part of a style one stored key holds; a number or choice style is the key `id` itself. */
-export type SettingStyleField = 'visible' | 'color' | 'width' | 'style';
+export type SettingStyleField = 'visible' | 'color' | 'width' | 'style' | 'value' | 'opacity';
 
 /** The stored key of one part of a style: `${id}.${field}`. */
 export function settingStyleKey(id: string, field: SettingStyleField): string {
@@ -126,7 +150,14 @@ function colorSlot(id: string, defaultValue: string): SettingStyleSlot {
   return { key: settingStyleKey(id, 'color'), defaultValue, isValid: isColorText };
 }
 
-function lineSlots({ id, defaults }: SettingStyleLine): SettingStyleSlot[] {
+/** What a stroke carries: whether it draws, and how its line is coloured, weighted and dashed. */
+type SettingStyleStrokeDefaults = SettingStyleLine['defaults'] | SettingStyleLevel['defaults'];
+
+/**
+ * The keys a stroke stores, in the order it declares them: the checkbox, the colour, then the width and the
+ * dash pattern. A line and a level both draw with one, so they share this.
+ */
+function strokeSlots(id: string, defaults: SettingStyleStrokeDefaults): SettingStyleSlot[] {
   return [
     visibleSlot(id, defaults.visible),
     colorSlot(id, defaults.color),
@@ -139,6 +170,34 @@ function lineSlots({ id, defaults }: SettingStyleLine): SettingStyleSlot[] {
       key: settingStyleKey(id, 'style'),
       defaultValue: defaults.style,
       isValid: (value) => LINE_STYLE_VALUES.has(value),
+    },
+  ];
+}
+
+function lineSlots({ id, defaults }: SettingStyleLine): SettingStyleSlot[] {
+  return strokeSlots(id, defaults);
+}
+
+/** A level: the stroke it draws, then the value it sits at, bounded as its definition says. */
+function levelSlots(definition: SettingStyleLevel): SettingStyleSlot[] {
+  return [
+    ...strokeSlots(definition.id, definition.defaults),
+    {
+      key: settingStyleKey(definition.id, 'value'),
+      defaultValue: definition.defaults.value,
+      isValid: (value) => isNumberInBounds(definition, value),
+    },
+  ];
+}
+
+/** An opacity: its checkbox, then the whole percentage its fill is drawn at. */
+function opacitySlots({ id, defaults }: SettingStyleOpacity): SettingStyleSlot[] {
+  return [
+    visibleSlot(id, defaults.visible),
+    {
+      key: settingStyleKey(id, 'opacity'),
+      defaultValue: defaults.opacity,
+      isValid: (value) => isFiniteInteger(value) && isNumberInBounds({ minValue: 0, maxValue: 100 }, value),
     },
   ];
 }
@@ -177,6 +236,8 @@ type SettingStyleSlotBuilder = (definition: SettingStyleDefinition) => SettingSt
 /** One slot builder per kind, so adding a kind is one variant above and one entry here. */
 const SETTING_STYLE_SLOTS = {
   line: lineSlots,
+  level: levelSlots,
+  opacity: opacitySlots,
   color: colorSlots,
   toggle: toggleSlots,
   number: numberSlots,

@@ -6,7 +6,7 @@ import { BarByBarIndicator } from '../barByBarIndicator';
 import type { ClosedAverage } from '../closedAverage';
 import { booleanSetting, colorSetting, linePlotSetting, numberSetting, stringSetting } from '../indicatorSettingValues';
 import { plotDrawingOf } from '../plotTypes';
-import { SMA_TYPE, volumeAverageOf } from './volumeAverage';
+import { EMA_TYPE, SMA_TYPE, volumeAverageOf } from './volumeAverage';
 
 export const VOLUME_STYLE = 'volume';
 export const GROWING_STYLE = 'volumeGrowing';
@@ -63,6 +63,20 @@ export class VolumeIndicator extends BarByBarIndicator {
   private fallingColor = DEFAULT_FALLING_COLOR;
   private average: ClosedAverage = volumeAverageOf(DEFAULT_MA_TYPE, DEFAULT_MA_LENGTH);
   private averageVisible = DEFAULT_MA_VISIBLE;
+
+  /**
+   * The bars the volume MA needs before its first value is right: the simple average needs its own length, and
+   * the exponential one three times that, so it starts on a smoothed value rather than on its seed. With the MA
+   * switched off the line draws nothing, so it warms up nothing.
+   */
+  warmupBars(settings: SettingValues): number {
+    if (!booleanSetting(settings, settingStyleKey(MA_STYLE, 'visible'), DEFAULT_MA_VISIBLE)) {
+      return 0;
+    }
+    const length = numberSetting(settings, MA_LENGTH_INPUT, DEFAULT_MA_LENGTH);
+    const maType = stringSetting(settings, MA_TYPE_INPUT, DEFAULT_MA_TYPE);
+    return maType === EMA_TYPE ? length * 3 : length;
+  }
 
   protected reset(settings: SettingValues): void {
     this.growingColor = colorSetting(settings, GROWING_STYLE, DEFAULT_GROWING_COLOR);

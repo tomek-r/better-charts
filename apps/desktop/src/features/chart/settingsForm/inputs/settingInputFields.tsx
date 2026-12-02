@@ -5,6 +5,7 @@ import {
   type SettingValue,
 } from '../../engine/settings/settingInputs';
 import { timeframeOptions } from '../../../../shared/bridge/timeframes';
+import { ColorPickerButton } from '../../../../shared/ui/colorPicker/ColorPickerButton';
 import { Select, type SelectOption } from '../../../../shared/ui/select/Select';
 
 /** What one field is given: its definition, the draft value, and the ids its label needs. */
@@ -33,14 +34,13 @@ type FieldPropsFor<Kinds extends SettingInputDefinition['kind']> = Kinds extends
 /** The kinds a drop-down shows: a string with options, plus the three kinds that always list them. */
 type ChoiceKind = 'string' | 'enum' | 'source' | 'timeframe';
 
-/** A colour the picker can show while the draft is still invalid. */
-const FALLBACK_COLOR = '#000000';
-/** Characters of `#RRGGBB`; anything after them is the alpha suffix a colour input cannot show. */
-const COLOR_BASE_LENGTH = 7;
 /** Characters of the `YYYY-MM-DDTHH:mm` a `datetime-local` input shows. */
 const DATETIME_LOCAL_LENGTH = 16;
 /** Visible lines of a multi-line text input. */
 const TEXT_AREA_ROWS = 3;
+
+/** The open list is portalled out of the dialog, so it takes the dialog's size from this class. */
+export const SETTINGS_SELECT_LIST_CLASS = 'drawing-settings-select-list';
 
 /** The text a number input shows: empty while the draft holds no number. */
 export function numberText(value: SettingValue): string {
@@ -82,18 +82,6 @@ function epochMilliseconds(text: string): number | '' {
   return text === '' || Number.isNaN(parsed) ? '' : parsed;
 }
 
-/** The picker's `#RRGGBB` and the alpha suffix beside it, from a draft the definition already accepts. */
-export function colorParts({ value, invalid }: { value: SettingValue; invalid: boolean }): {
-  base: string;
-  alpha: string;
-} {
-  const colour = stringText(value);
-  if (invalid) {
-    return { base: FALLBACK_COLOR, alpha: '' };
-  }
-  return { base: colour.slice(0, COLOR_BASE_LENGTH), alpha: colour.slice(COLOR_BASE_LENGTH) };
-}
-
 /** The choices one drop-down lists, named per kind: the usual chart names for sources and timeframes. */
 function choiceOptions(definition: Extract<SettingInputDefinition, { kind: ChoiceKind }>): readonly SelectOption[] {
   if (definition.kind === 'enum') {
@@ -119,9 +107,28 @@ function controlAttributes(props: FieldPropsFor<SettingInputDefinition['kind']>)
   };
 }
 
-/** A whole number, a decimal, or a display-only price: bounded and stepped as its definition says. */
+/**
+ * A whole number, a decimal, or a display-only price: bounded and stepped as its definition says. An `int`
+ * that lists `options` offers them in a drop-down, which is the only way to pick one of them.
+ */
 function NumberControl(props: FieldPropsFor<'int' | 'float' | 'price'>) {
-  const bounds = 'minValue' in props.definition ? props.definition : undefined;
+  const { definition } = props;
+  if (definition.kind === 'int' && definition.options !== undefined) {
+    return (
+      <Select
+        id={props.controlId}
+        listClassName={SETTINGS_SELECT_LIST_CLASS}
+        title={definition.tooltip}
+        describedBy={props.tooltipId}
+        invalid={props.invalid}
+        disabled={props.disabled}
+        options={definition.options.map((option) => ({ value: String(option.value), label: option.title }))}
+        value={numberText(props.value)}
+        onChange={(next) => props.onChange(Number(next))}
+      />
+    );
+  }
+  const bounds = 'minValue' in definition ? definition : undefined;
   return (
     <input
       {...controlAttributes(props)}
@@ -174,9 +181,6 @@ function TextAreaControl(props: SettingInputFieldProps<'textArea'>) {
   );
 }
 
-/** The open list is portalled out of the dialog, so it takes the dialog's size from this class. */
-export const SETTINGS_SELECT_LIST_CLASS = 'drawing-settings-select-list';
-
 function SelectControl(props: FieldPropsFor<ChoiceKind>) {
   return (
     <Select
@@ -198,19 +202,17 @@ function StringControl(props: SettingInputFieldProps<'string'>) {
   return props.definition.options === undefined ? <TextControl {...props} /> : <SelectControl {...props} />;
 }
 
+/** A colour: the shared swatch button, whose picker also sets its opacity, so a stored alpha suffix survives. */
 function ColorControl(props: SettingInputFieldProps<'color'>) {
-  const { base, alpha } = colorParts(props);
   return (
-    <div className="drawing-settings-color">
-      <input
-        {...controlAttributes(props)}
-        className="drawing-settings-color-input"
-        type="color"
-        value={base}
-        onChange={(event) => props.onChange(`${event.target.value}${alpha}`)}
-      />
-      <span className="drawing-settings-color-hex">{stringText(props.value)}</span>
-    </div>
+    <ColorPickerButton
+      id={props.controlId}
+      label={props.definition.title}
+      describedBy={props.tooltipId}
+      color={stringText(props.value)}
+      disabled={props.disabled}
+      onColorChange={props.onChange}
+    />
   );
 }
 

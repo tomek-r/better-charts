@@ -1,4 +1,5 @@
 import { createPortal } from 'react-dom';
+import type { TimeModel } from '../../chart/engine/bars/timeModel';
 import type { ChartDrawingPoint } from '../../chart/engine/drawings/drawingRecord';
 import type { DrawingTimeframeVisibility } from '../../chart/engine/drawings/timeframeVisibility';
 import type { SettingValues } from '../../chart/engine/settings/settingInputs';
@@ -15,8 +16,12 @@ export interface DrawingSettingsDialogProps {
   readonly initialValues: SettingValues;
   readonly initialPoints: readonly ChartDrawingPoint[];
   readonly initialTimeframeVisibility: DrawingTimeframeVisibility;
+  /** The bars the drawing is read against, which the Coordinates tab dates its rows by. */
+  readonly timeModel?: TimeModel;
   /** Shows the draft on the drawing once the edits rest, without saving it. */
   readonly onPreview: (values: SettingValues) => void;
+  /** Shows the edited anchors on the drawing as they are typed, without saving them. */
+  readonly onPreviewPoints?: SettingsFormProps['onPreviewPoints'];
   /** Puts the stored settings back on the drawing, undoing a preview. */
   readonly onRevert: () => void;
   readonly onSave: SettingsFormProps['onSave'];
@@ -37,7 +42,9 @@ export function DrawingSettingsDialog({
   initialValues,
   initialPoints,
   initialTimeframeVisibility,
+  timeModel,
   onPreview,
+  onPreviewPoints,
   onRevert,
   onSave,
   onClose,
@@ -72,8 +79,10 @@ export function DrawingSettingsDialog({
         initialValues={initialValues}
         initialPoints={initialPoints}
         initialTimeframeVisibility={initialTimeframeVisibility}
+        timeModel={timeModel}
         // A draft still resting must not reach the chart once the dialog is leaving: OK kept it, Cancel reverted.
         onPreview={closing ? undefined : onPreview}
+        onPreviewPoints={closing ? undefined : onPreviewPoints}
         onSave={save}
         onCancel={cancel}
       />

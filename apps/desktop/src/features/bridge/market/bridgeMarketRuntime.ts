@@ -36,10 +36,10 @@ import {
 import type { BridgeSessionState } from '../useBridgeSession';
 import { applyAcceptedSnapshot, recordMt5Timeframe, snapshotViewportMode } from './applyAcceptedSnapshot';
 import { AggregatedSeries } from './aggregatedSeries';
-import { ChartTickBars, newestKnownInstantMs } from './chartTickBars';
+import { ChartTickBars, newestKnownInstantMs, showTickBarsWindow } from './chartTickBars';
+import { createChartTickBarsPort } from './chartTickBarsTransport';
 import { endHistoryWait } from './historyWait';
 import { createIdlePrefetch } from './idlePrefetch';
-import { createIndicatorTickSource } from './indicatorTicksTransport';
 
 export interface BridgeEffectRun {
   disposed: boolean;
@@ -57,6 +57,7 @@ type BridgeMarketSession = Pick<
   | 'setInstrument'
   | 'setLastSymbolSelection'
   | 'setSymbolLoading'
+  | 'setTickPickPending'
   | 'setHistoryWaitStartedAtMs'
   | 'setHistoryUnavailable'
   | 'targetSymbol'
@@ -89,7 +90,8 @@ const emptyPageState = (): PageState => ({ key: '', symbol: '', timeframe: '', i
 /**
  * Market history, paging, profiles and live updates share one effect-run lifetime.
  * `tickBarsRef` is the slot the run publishes its tick bar source into, so the session's own
- * tick-interval commands show and stop the read this run owns.
+ * tick-interval commands show and stop the read this run owns. The slot belongs to the run, not to
+ * the session: a session that starts over stops that read and leaves the source published for it.
  */
 export function createBridgeMarketRuntime(
   run: BridgeEffectRun,
@@ -109,6 +111,7 @@ export function createBridgeMarketRuntime(
     setInstrument,
     setLastSymbolSelection,
     setSymbolLoading,
+    setTickPickPending,
     setHistoryWaitStartedAtMs,
     setHistoryUnavailable,
     targetSymbol,
@@ -151,7 +154,7 @@ export function createBridgeMarketRuntime(
   const tickBars = new ChartTickBars({
     chart: chartRef,
     session,
-    ticks: createIndicatorTickSource(() => currentSymbolRef.current),
+    bars: createChartTickBarsPort(),
     brokerNowMs,
   });
   tickBarsRef.current = tickBars;
@@ -301,6 +304,7 @@ export function createBridgeMarketRuntime(
     pendingMetadata.current = undefined;
     targetSymbol.current = undefined;
     setSymbolLoading(false);
+    setTickPickPending(false);
   };
 
   const onAdapterHistoryError = (failure: Mt5HistoryError) => {
@@ -383,26 +387,41 @@ export function createBridgeMarketRuntime(
   };
 
   /**
-   * While a tick interval is shown the chart draws ticks, not candles: the only
-   * window it takes is the one that moved the bridge to a newly picked symbol,
-   * whose candles the symbol's own tick read replaces. That window's series is
-   * the last MT5 timeframe, which the next switch asks its own window on.
+   * Empties the chart for a tick read of `symbol`, so the bars of the symbol left behind never stand in for
+   * the ones it is about to draw — nor take its quotes. The empty window leaves the chart looking exactly
+   * like its startup loading screen until those bars land.
    */
-  const readTicksInsteadOfWindow = (
-    symbol: string | undefined,
-    tickInterval: string,
-    switchingWindowTimeframe: string | undefined,
-  ) => {
-    if (symbol === undefined || targetSymbol.current !== symbol) {
+  const clearChartForTickRead = (symbol: string, tickInterval: string) => {
+    // The same symbol's bars are the ones its own read replaces: they keep drawing live until it does.
+    if (currentSymbolRef.current === symbol) {
       return;
     }
-    recordMt5Timeframe(mt5TimeframeRef, switchingWindowTimeframe);
+    const accepted: MarketSnapshot = { symbol, timeframe: tickInterval, complete: true, candles: [] };
+    showTickBarsWindow({ chart: chartRef, session }, accepted);
+  };
+
+  /**
+   * While a tick interval is shown the chart draws ticks, not candles, so the window a snapshot brings is
+   * never drawn. The request it answers is settled all the same: left pending, the adapter keeps that series
+   * reserved and refuses to dispatch its next window, while a pick still waiting for it stays loading, and
+   * the repeated-pick guard would then swallow every later pick of that interval. Only the window that moved
+   * the bridge to a newly picked symbol has more to do: it empties the chart for that symbol, whose candles
+   * belong to the symbol whose own tick read replaces them, and whose last MT5 series the next switch asks
+   * its own window on.
+   */
+  const readTicksInsteadOfWindow = (snapshot: MarketSnapshot, tickInterval: string) => {
+    marketAdapterRef.current?.acceptSnapshot(snapshot);
     endHistoryWait(historyWaitSetters);
-    cancelCandles();
     loadingTimeframeRef.current = undefined;
     setLoadingTimeframe(undefined);
-    settlePickedSymbol(symbol);
-    tickBars.show(symbol, tickInterval);
+    if (!snapshot.symbol || targetSymbol.current !== snapshot.symbol) {
+      return;
+    }
+    recordMt5Timeframe(mt5TimeframeRef, snapshot.timeframe);
+    cancelCandles();
+    settlePickedSymbol(snapshot.symbol);
+    clearChartForTickRead(snapshot.symbol, tickInterval);
+    tickBars.show(snapshot.symbol, tickInterval);
   };
 
   /**
@@ -427,7 +446,7 @@ export function createBridgeMarketRuntime(
     const next = normalizeSnapshot(event.payload);
     const requestedTickInterval = requestedTickIntervalRef.current;
     if (requestedTickInterval !== null) {
-      readTicksInsteadOfWindow(next.symbol, requestedTickInterval, next.timeframe);
+      readTicksInsteadOfWindow(next, requestedTickInterval);
       return;
     }
     if (!isExpectedSelection(next.symbol, next.timeframe)) {
@@ -589,10 +608,18 @@ export function createBridgeMarketRuntime(
     }
   };
 
-  /** Drops the tick interval's read and bars, so a session that starts over shows the bridge's own window. */
-  const stopTickBars = () => {
+  /**
+   * Drops the tick interval's read and bars, so a session that starts over shows the bridge's own window.
+   * The published source stays: `tickBarsRef` belongs to this run, not to the session that read through it.
+   */
+  const resetTickBars = () => {
     tickBars.stop();
     requestedTickIntervalRef.current = null;
+  };
+
+  /** Releases the run's tick bar source, which only this run's disposal may do. */
+  const disposeTickBars = () => {
+    resetTickBars();
     if (tickBarsRef.current === tickBars) {
       tickBarsRef.current = null;
     }
@@ -602,7 +629,8 @@ export function createBridgeMarketRuntime(
     cancelCandles,
     cancelPrefetch: idlePrefetch.cancel,
     resetPageState,
-    stopTickBars,
+    resetTickBars,
+    disposeTickBars,
     requestOlderHistory,
     onAdapterHistoryError,
     onHistoryUnavailable,

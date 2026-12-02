@@ -1,5 +1,6 @@
-import { useState, type SubmitEvent } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type SubmitEvent } from 'react';
 import type { ChartDrawingPoint } from '../engine/drawings/drawingRecord';
+import type { TimeModel } from '../engine/bars/timeModel';
 import type { SettingValue, SettingValues } from '../engine/settings/settingInputs';
 import { DEFAULT_TIMEFRAME_VISIBILITY, type DrawingTimeframeVisibility } from '../engine/drawings/timeframeVisibility';
 import {
@@ -25,15 +26,25 @@ export interface SettingsFormProps {
   readonly initialValues: SettingValues;
   /** The anchors the drawing holds, read once when the dialog opened; they fill the Coordinates tab. */
   readonly initialPoints?: readonly ChartDrawingPoint[];
+  /**
+   * The loaded bars, read once when the dialog opened: a bar-anchored tool names its times as slots of them,
+   * and without them the Coordinates tab still edits a clock.
+   */
+  readonly timeModel?: TimeModel;
   /** The timeframes the drawing paints on, read once when the dialog opened; it fills the Visibility tab. */
   readonly initialTimeframeVisibility?: DrawingTimeframeVisibility;
   /** The tab the form opens on; the first tab while it is undefined or names no tab the tool built. */
   readonly initialTabId?: string;
   /**
-   * Called with the draft, as OK would save it, once the edits have rested for `PREVIEW_DELAY_MS` while every
-   * value is valid; a form without it previews nothing.
+   * Called with the draft, as OK would save it, whenever an edit leaves every value valid; a form without
+   * it previews nothing.
    */
   readonly onPreview?: (values: SettingValues) => void;
+  /**
+   * Called with the edited anchors whenever an edit makes them read as a different, valid set, so the owner
+   * can show them on the drawing as they are typed; a form without it previews no anchors.
+   */
+  readonly onPreviewPoints?: (points: readonly ChartDrawingPoint[]) => void;
   /**
    * The edited settings, then the edited anchors and the edited timeframe setting, each only when it
    * differs from the stored one. Answers false when the tool refused the anchors: the form then stays
@@ -56,17 +67,33 @@ export function SettingsForm({
   settings,
   initialValues,
   initialPoints = NO_POINTS,
+  timeModel,
   initialTimeframeVisibility = DEFAULT_TIMEFRAME_VISIBILITY,
   initialTabId,
   onPreview,
+  onPreviewPoints,
   onSave,
   onCancel,
 }: SettingsFormProps) {
   const [values, setValues] = useState(initialValues);
   const [selectedTabId, setSelectedTabId] = useState<string | undefined>(initialTabId);
-  const coordinates = useCoordinateDraft(initialPoints, settings.points);
+  const coordinates = useCoordinateDraft(initialPoints, settings.points, timeModel);
   const timeframeVisibility = useTimeframeVisibilityDraft(initialTimeframeVisibility);
   useDebouncedPreview(values, initialValues, settings, onPreview);
+  // The rows the form opened with, taken once: the draft object's identity says nothing about an edit, the
+  // row list's does, so an untouched Coordinates tab previews nothing. A caller may hand a new
+  // `onPreviewPoints` on every render, so the effect follows the rows alone.
+  const openedRowsRef = useRef(coordinates.rows);
+  const previewEditedPoints = useEffectEvent(() => {
+    if (coordinates.rows === openedRowsRef.current || !coordinates.valid || onPreviewPoints === undefined) {
+      return;
+    }
+    const nextPoints = coordinates.changedPoints() ?? initialPoints;
+    onPreviewPoints?.(nextPoints);
+  });
+  useEffect(() => {
+    previewEditedPoints();
+  }, [coordinates.rows]);
   const change = (key: string, value: SettingValue) => {
     setValues((current) => ({ ...current, [key]: value }));
   };

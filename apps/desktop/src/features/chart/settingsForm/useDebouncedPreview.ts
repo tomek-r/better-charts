@@ -4,13 +4,10 @@ import type { SettingValues } from '../engine/settings/settingInputs';
 import { areSettingValuesValid, withStoredValuesForInvalidInactiveInputs } from '../engine/settings/settingsSchema';
 import type { SettingsFormSchema } from './settingsTabModel';
 
-// A short pause after the last edit keeps typing responsive while the chart still follows along.
-const PREVIEW_DELAY_MS = 250;
-
 /**
- * Shows the draft on the chart once the edits rest, as OK would save it. Every edit restarts the pause,
- * unmounting cancels it, and an invalid draft shows nothing. An untouched draft never previews, whatever
- * `initialValues` object the owner passes: it is compared with the draft the form opened with.
+ * Shows the draft on the chart as it is edited, as OK would save it: every change previews at once, an
+ * invalid draft shows nothing. An untouched draft never previews, whatever `initialValues` object the owner
+ * passes: it is compared with the draft the form opened with.
  */
 export function useDebouncedPreview(
   values: SettingValues,
@@ -29,12 +26,11 @@ export function useDebouncedPreview(
     onPreview?.(withStoredValuesForInvalidInactiveInputs(settings, values, initialValues));
   });
 
-  // Keyed on the draft alone: a preview rewrites the settings read here, which must not reschedule the pause.
+  // Keyed on the draft alone: a preview rewrites the settings read here, which must not preview again.
   useEffect(() => {
     if (!previewsDraft) {
       return;
     }
-    const previewTimer = window.setTimeout(previewSettledDraft, PREVIEW_DELAY_MS);
-    return () => window.clearTimeout(previewTimer);
+    previewSettledDraft();
   }, [values, previewsDraft]);
 }

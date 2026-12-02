@@ -83,12 +83,12 @@ test('an empty favorites list leaves only the active timeframe and the chevron',
   await expect(chevron(page)).toBeVisible();
 });
 
-test('the active timeframe stays in the header even when it is not a favorite', async ({ page }) => {
+test('the active timeframe stays in the header, last, even when it is not a favorite', async ({ page }) => {
   await gotoWithStub(page);
   await chevron(page).click();
   await menu(page).getByRole('button', { name: '3 minutes', exact: true }).click();
-  await expect(headerLabels(page)).toHaveText(['1m', '3m', '5m', '15m', '1H', '4H', '1D', '1M']);
-  await expect(headerLabels(page).nth(1)).toHaveAttribute('aria-pressed', 'true');
+  await expect(headerLabels(page)).toHaveText(['1m', '5m', '15m', '1H', '4H', '1D', '1M', '3m']);
+  await expect(headerLabels(page).last()).toHaveAttribute('aria-pressed', 'true');
   await chevron(page).click();
   await expect(menu(page).getByRole('button', { name: '3 minutes', exact: true })).toHaveAttribute(
     'aria-current',

@@ -1,5 +1,10 @@
 import type { RenderBar } from '../../chart/engine/bars/renderBar';
-import type { ChartIndicator, ChartIndicatorOutlet } from '../../chart/engine/indicators/indicatorContract';
+import {
+  indicatorWarmupBars,
+  type ChartIndicator,
+  type ChartIndicatorOutlet,
+  type HistoryReplacedOptions,
+} from '../../chart/engine/indicators/indicatorContract';
 import type { IndicatorFrame, IndicatorPlot } from '../../chart/engine/indicators/indicatorFrame';
 import type { IndicatorTickSource } from '../../chart/engine/indicators/indicatorTickSource';
 import type { SettingValues } from '../../chart/engine/settings/settingInputs';
@@ -15,7 +20,7 @@ import type { HigherTimeframeSource } from './higherTimeframeFrame';
 import { IndicatorTicksRead } from './indicatorTicksRead';
 import type { LowerTimeframeSource } from './lowerTimeframeFrame';
 import { seriesReadPlan } from './seriesPages';
-import { acquireSeriesRead, dropSeriesReads, type SharedSeriesRead } from './seriesReadCache';
+import { acquireSeriesRead, dropSeriesRead, dropSeriesReads, type SharedSeriesRead } from './seriesReadCache';
 import { buildTickBars, type TickBarSeries } from './tickBars';
 import type { TickBarSource } from './tickFrame';
 import { tickReadRange } from './tickPages';
@@ -129,12 +134,29 @@ export class CalculationIndicator implements ChartIndicator {
     return { ...calculation.frame, bars: calculation.frame.bars.slice(calculation.liveFrom) };
   }
 
-  historyReplaced(): void {
+  historyReplaced(options?: HistoryReplacedOptions): void {
     this.chartBars = [];
     this.plots = [];
-    this.dropChartSeriesReads();
-    this.stopReads();
-    this.indicator.historyReplaced?.();
+    this.tickBarsCache = null;
+    this.stopTicksRead();
+    this.indicator.historyReplaced?.(options);
+    // Another symbol's candles are not this chart's, so only a same-symbol replacement keeps a read alive; the
+    // load that follows reuses it when its plan still covers the window the new chart bars ask for.
+    if (!options?.sameSymbol) {
+      this.dropChartSeriesReads();
+      this.stopSeriesRead();
+    }
+  }
+
+  /**
+   * The plugin's own lookback while it calculates on the chart's bars — the host default while it names none; a
+   * read of another timeframe warms up itself.
+   */
+  warmupBars(settings: SettingValues): number {
+    if (calculationModeOf(settings, this.chartTimeframe).kind === 'chart') {
+      return indicatorWarmupBars(this.indicator, settings);
+    }
+    return 0;
   }
 
   dispose(): void {
@@ -223,7 +245,9 @@ export class CalculationIndicator implements ChartIndicator {
 
   /**
    * Reads the calculation timeframe's candles through the chart's shared read of it, or drops the ticks the
-   * settings no longer read. A read of that timeframe another indicator already started is left as it is.
+   * settings no longer read. A read of that timeframe another indicator already started is left as it is, and a
+   * higher timeframe's read that already covers this window is kept across another chart timeframe, so a
+   * same-symbol switch draws the candles it holds instead of asking for them again.
    */
   private startSeriesRead(timeframe: string): void {
     const source = this.outlet?.seriesSource;
@@ -232,11 +256,25 @@ export class CalculationIndicator implements ChartIndicator {
       return;
     }
     this.stopTicksRead();
-    if (this.seriesRead?.timeframe === timeframe) {
-      return;
+    // The plugin's own warm-up, or the host default while it names none, rides along, so an indicator with a longer
+    // lookback than the shared warm-up reads enough candles before its first value is right.
+    const plan = seriesReadPlan(
+      this.chartBars,
+      this.chartTimeframe,
+      timeframe,
+      indicatorWarmupBars(this.indicator, this.settings),
+    );
+    const read = this.seriesRead;
+    if (read !== null && read.timeframe === timeframe) {
+      // A higher timeframe's read still covers this window, so another chart timeframe over the same symbol keeps
+      // the candles it holds instead of starting a read that draws nothing until its page arrives.
+      if (isHigherTimeframe(timeframe, this.chartTimeframe) && read.coversHigherPlan(plan)) {
+        return;
+      }
+      // The read on the same key holds a plan too narrow for this window, so it is dropped before one is asked.
+      dropSeriesRead(source, timeframe);
     }
     this.stopSeriesRead();
-    const plan = seriesReadPlan(this.chartBars, this.chartTimeframe, timeframe);
     this.seriesRead = acquireSeriesRead(source, timeframe, plan, this.drawRead);
   }
 

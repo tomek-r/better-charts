@@ -1,10 +1,15 @@
-import { useState, type RefObject } from 'react';
+import { useMemo, useState, type RefObject } from 'react';
+import type { ChartLayerEntry } from '../../chart/engine/drawings/chartDrawings';
 import type { ChartDrawingSelection } from '../../chart/engine/drawings/drawingRecord';
+import type { SettingValues } from '../../chart/engine/settings/settingInputs';
+import { resolveSettingValues } from '../../chart/engine/settings/settingsSchema';
 import { useChartResources } from '../../chart/ChartWorkspaceProvider';
+import { useLayerList } from '../../object-tree/useLayerList';
 import { useOpenDrawingSettings } from '../drawingSettings/DrawingSettingsProvider';
-import { findChartToolPlugin } from '../registry';
+import { findChartToolPlugin, type RegisteredChartToolPlugin } from '../registry';
 import { useDrawingCommands } from '../useDrawingCommands';
 import { DrawingToolbar, type DrawingToolbarProps } from './DrawingToolbar';
+import { InlineDrawingTextEditor } from './InlineDrawingTextEditor';
 import { useDrawingToolbarPosition } from './useDrawingToolbarPosition';
 import { useDrawingSelection } from './useDrawingSelection';
 
@@ -13,17 +18,36 @@ function focusChartHost(chartHost: RefObject<HTMLDivElement | null>): void {
   chartHost.current?.focus();
 }
 
-/** Whether the app registered the drawing's tool: only a registered tool can place a drawing. */
-function isRegisteredTool(toolId: string): boolean {
-  return findChartToolPlugin(toolId) !== undefined;
+/** The stored settings of one drawing, read from the chart's cached layer list. */
+function storedSettingsOf(
+  layers: readonly ChartLayerEntry[],
+  toolId: string,
+  drawingId: string,
+): SettingValues | undefined {
+  for (const entry of layers) {
+    if (entry.kind === 'drawing' && entry.record.toolId === toolId && entry.record.id === drawingId) {
+      return entry.record.settings;
+    }
+  }
+  return undefined;
 }
 
 interface SelectedDrawingToolbarProps extends Pick<DrawingToolbarProps, 'position' | 'gripHandlers' | 'panelRef'> {
+  readonly plugin: RegisteredChartToolPlugin;
   readonly selection: ChartDrawingSelection;
+  /** The settings the drawing is shown with, resolved against the tool's schema. */
+  readonly settings: SettingValues;
 }
 
 /** The toolbar of one selected drawing, whose commands run through that drawing's ids. */
-function SelectedDrawingToolbar({ selection, position, gripHandlers, panelRef }: SelectedDrawingToolbarProps) {
+function SelectedDrawingToolbar({
+  plugin,
+  selection,
+  settings,
+  position,
+  gripHandlers,
+  panelRef,
+}: SelectedDrawingToolbarProps) {
   const { chartHost } = useChartResources();
   const openDrawingSettings = useOpenDrawingSettings();
   const commands = useDrawingCommands(selection.toolId, selection.drawingId);
@@ -45,6 +69,8 @@ function SelectedDrawingToolbar({ selection, position, gripHandlers, panelRef }:
 
   return (
     <DrawingToolbar
+      plugin={plugin}
+      settings={settings}
       position={position}
       locked={selection.locked}
       visible={selection.visible}
@@ -54,6 +80,9 @@ function SelectedDrawingToolbar({ selection, position, gripHandlers, panelRef }:
       onToggleLock={toggleLock}
       onToggleVisibility={toggleVisibility}
       onRemove={removeDrawing}
+      onSettingsChange={commands.setSettings}
+      onMoveVisualOrder={commands.moveVisualOrder}
+      onClone={commands.clone}
     />
   );
 }
@@ -62,16 +91,34 @@ function SelectedDrawingToolbar({ selection, position, gripHandlers, panelRef }:
  * The toolbar of the selected drawing: the one place the app commands a drawing. It renders nothing
  * while nothing is selected, which is how the pointer tools get no toolbar. The settings dialog its
  * settings button opens lives in DrawingSettingsProvider, which the object tree opens too. The place
- * the user dragged it to is held here, so it survives the toolbar going away between selections.
+ * the user dragged it to is held here, so it survives the toolbar going away between selections. The
+ * inline text editor of a drawing that asks for one is mounted beside it, over the same frame.
  */
 export function ChartDrawingToolbar() {
   const selection = useDrawingSelection();
+  const layers = useLayerList();
   const [panel, setPanel] = useState<HTMLDivElement | null>(null);
   const { position, gripHandlers } = useDrawingToolbarPosition(panel);
-  if (selection === null || !isRegisteredTool(selection.toolId)) {
-    return null;
-  }
+  const plugin = selection === null ? undefined : findChartToolPlugin(selection.toolId);
+  const stored = selection === null ? undefined : storedSettingsOf(layers, selection.toolId, selection.drawingId);
+  const settings = useMemo(
+    () => (plugin === undefined ? undefined : resolveSettingValues(plugin, stored)),
+    [plugin, stored],
+  );
+
   return (
-    <SelectedDrawingToolbar selection={selection} position={position} gripHandlers={gripHandlers} panelRef={setPanel} />
+    <>
+      {selection === null || plugin === undefined || settings === undefined ? null : (
+        <SelectedDrawingToolbar
+          plugin={plugin}
+          selection={selection}
+          settings={settings}
+          position={position}
+          gripHandlers={gripHandlers}
+          panelRef={setPanel}
+        />
+      )}
+      <InlineDrawingTextEditor />
+    </>
   );
 }

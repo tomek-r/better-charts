@@ -1,8 +1,8 @@
 import { DrawingToolIcon } from './DrawingToolIcon';
-import type { ChartToolId, RegisteredChartToolPlugin } from './registry';
+import { DrawingToolRailFlyout } from './DrawingToolRailFlyout';
+import type { ChartToolId, RegisteredChartToolPlugin } from '../registry';
 
 const GROUP_ICON_SIZE_PX = 22;
-const FLYOUT_ROW_ICON_SIZE_PX = 18;
 
 export interface RailGroup {
   id: string;
@@ -34,6 +34,8 @@ function RailArrowGlyph() {
 interface DrawingToolRailGroupProps {
   readonly group: RailGroup;
   readonly activeChartToolId: ChartToolId;
+  /** The member this group activated last, which its head names while no member of it is active. */
+  readonly lastPickedId: ChartToolId | undefined;
   readonly flyoutOpen: boolean;
   readonly revealed: boolean;
   readonly onToggleFlyout: (groupId: string) => void;
@@ -42,10 +44,17 @@ interface DrawingToolRailGroupProps {
   readonly onPick: (tool: ChartToolId) => void;
 }
 
-/** One flyout group of the rail: the icon of its current member, the arrow tab and, while open, the menu. */
+/**
+ * One rail group: the icon of its current member, the arrow tab and, while open, the menu.
+ *
+ * The members decide what the head does. A pointer group's head and its tab both open the menu, the
+ * way they always have. A drawing group's head activates the tool it shows, like a direct button,
+ * and the tab beside it opens the menu of the group's other tools.
+ */
 export function DrawingToolRailGroup({
   group,
   activeChartToolId,
+  lastPickedId,
   flyoutOpen,
   revealed,
   onToggleFlyout,
@@ -53,13 +62,22 @@ export function DrawingToolRailGroup({
   onRegisterHead,
   onPick,
 }: DrawingToolRailGroupProps) {
-  // The member the group's button represents: the active one, else the
-  // group's first — so the icon always names what it is while the group
-  // owns the active tool, and what it would activate when it does not.
+  // The member the group's button represents: the active one, else the one the group picked last,
+  // else its first — so the icon always names what the group is doing, or would do.
   const activeMember = group.members.find((member) => member.id === activeChartToolId);
-  const groupHead = activeMember ?? group.members[0];
+  const lastPicked = group.members.find((member) => member.id === lastPickedId);
+  const groupHead = activeMember ?? lastPicked ?? group.members[0];
+  /** A pointer group's head opens its menu; a drawing group's head picks the tool it shows. */
+  const headOpensMenu = !groupHead.placesDrawings;
+  const activateHead = () => {
+    if (headOpensMenu) {
+      onToggleFlyout(group.id);
+      return;
+    }
+    onPick(groupHead.id);
+  };
   return (
-    <div className="tool-rail-group">
+    <div className="tool-rail-group" data-tool-group={group.id}>
       <div
         className={`tool-rail-split${revealed || flyoutOpen ? ' open' : ''}`}
         onPointerEnter={() => onReveal(group.id)}
@@ -70,12 +88,13 @@ export function DrawingToolRailGroup({
           className={`tool-rail-btn${activeMember ? ' active' : ''}`}
           aria-label={group.label}
           title={groupHead.label}
-          aria-haspopup="menu"
-          aria-expanded={flyoutOpen}
+          aria-haspopup={headOpensMenu ? 'menu' : undefined}
+          aria-expanded={headOpensMenu ? flyoutOpen : undefined}
+          aria-pressed={headOpensMenu ? undefined : activeMember !== undefined}
           ref={(element) => {
             onRegisterHead(group.id, element);
           }}
-          onClick={() => onToggleFlyout(group.id)}
+          onClick={activateHead}
         >
           <DrawingToolIcon name={groupHead.id} size={GROUP_ICON_SIZE_PX} />
         </button>
@@ -91,21 +110,12 @@ export function DrawingToolRailGroup({
         </button>
       </div>
       {flyoutOpen && (
-        <div className="tool-flyout" role="menu" aria-label={group.label}>
-          {group.members.map(({ id, label }) => (
-            <button
-              key={id}
-              type="button"
-              role="menuitemradio"
-              aria-checked={activeChartToolId === id}
-              className={`tool-flyout-row${activeChartToolId === id ? ' selected' : ''}`}
-              onClick={() => onPick(id)}
-            >
-              <DrawingToolIcon name={id} size={FLYOUT_ROW_ICON_SIZE_PX} />
-              <span className="tool-flyout-label">{label}</span>
-            </button>
-          ))}
-        </div>
+        <DrawingToolRailFlyout
+          label={group.label}
+          members={group.members}
+          activeChartToolId={activeChartToolId}
+          onPick={onPick}
+        />
       )}
     </div>
   );

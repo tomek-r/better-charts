@@ -5,6 +5,7 @@
 //! `use super::common::*`.
 
 mod chart_footprint;
+mod chart_tick_bars;
 mod common;
 mod connection;
 mod dispatch;

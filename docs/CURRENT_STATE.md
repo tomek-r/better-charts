@@ -39,11 +39,14 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   before the MT5 timeframes (a "Ticks" section, listed first in the menu as
   TradingView lists them), and a tick interval can be starred and is restored like
   any other interval. The codes are frontend-only and never reach the EA. The
-  chart's bars for one are built in the frontend from the chart symbol's raw ticks:
-  they are read backwards from the newest instant the bridge reported through the
-  read-only `request_indicator_ticks` route under the key `chart-ticks`, one page of
-  the negotiated tick bound at a time, until 500 bars are built or the
-  1,000,000-tick budget is spent, then drawn exactly as an accepted MT5 window is.
+  chart's bars for one are built by the host from the chart symbol's raw ticks
+  (`show_chart_tick_bars`, see `docs/protocol/bridge-v1.md`, "Chart tick bars"):
+  it reads them backwards from the newest instant the bridge reported, under the
+  reserved indicator ticks key `chart-tick-bars`, sizing every window from the
+  tick rate the page before showed (a 1000-tick chart fills its pane in about four
+  pages), until 500 bars are built or the 1,000,000-tick budget is spent, and
+  publishes only the bars on `chart-tick-bars`, which the chart draws exactly as an
+  accepted MT5 window. No raw tick of the read reaches the frontend.
   Every quote for the chart symbol adds a tick (bid, else last) to the forming bar,
   and the tick after a bar's N-th opens the next one. Quote updates are sampled, not
   lossless: a forming bar holds the ticks that reached the app, not every tick the
@@ -61,15 +64,14 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   in the zone the library would read them in), and the crosshair's time label reads
   the second the bar opened in, while every MT5 timeframe keeps the minute labels it
   always had.
-- Scrolling left past the oldest tick bar reads older ticks through the same
-  `chart-ticks` route: one page of the negotiated bound for the range before the
-  oldest tick held, joined to the oldest bar the chart already draws so no bar but
-  the newest is short of the ticks its interval groups, then prepended through the
-  chart's own older-history seam (`appendOlderHistory`), which re-anchors the pane
-  as an MT5 page does. Ticks that do not yet fill a bar wait undrawn for the next
-  page. The read stops at the 1,000,000-tick budget, and asks for nothing more: it
-  hands the chart an empty, final page so the chart's paging latches the end of
-  history and a scroll cannot start a request loop. There is no history-limit
+- Scrolling left past the oldest tick bar asks the host for older bars
+  (`request_older_chart_tick_bars`): it reads the ticks before the oldest one it
+  holds, joins them to the bar it left short so no bar but the newest is short of
+  the ticks its interval groups, and publishes those bars, which the chart
+  prepends through its own older-history seam (`appendOlderHistory`), re-anchoring
+  the pane as an MT5 page does. The read stops at the 1,000,000-tick budget, and
+  asks for nothing more: the last draw says no more history follows, so the chart's
+  paging latches the end of history and a scroll cannot start a request loop. There is no history-limit
   notice in the chart to reuse, so nothing is said on screen.
 - Seconds intervals (`S5`, `S15`, `S30`, `S90` through `S86400`) draw bars built
   from the same raw ticks on a fixed grid: a bar covers a block of N seconds
@@ -210,6 +212,13 @@ Not implemented: break even or multiple charts.
   icon; messages start with a capital letter. Failed OrderCheck shows one broker
   rejection notice, without a separate last-error-code notice. Negative free margin preserves charts.
 - Arrow/Crosshair share a toolbar group; Escape closes the menu without deselecting the tool.
+  A group's head button opens the menu when the group holds pointers; a group whose tools place
+  drawings picks the tool its head shows and opens the menu from the arrow tab beside it. The menu
+  lists a group's tools in registry order, split into the runs of the `section` each tool declares
+  (a heading and a divider between the runs), and a tool that declares a `shortcut` shows its
+  Alt/Option binding at the row's right edge. Every tool that places drawings carries a star in the
+  menu; the starred ones float in a draggable bar over the chart, whose place is kept across runs
+  (`better-charts.favorite-toolbar-pos`), and a starred tool activates on its declared `alt+key`.
   Volume Profile is separate; boundaries drag, Delete/Backspace clears it,
   timeframe changes preserve selection and symbol changes clear it. The two
   clicks may come in either order (earlier time = start); the end may be dropped
@@ -398,6 +407,17 @@ toolbar is built once against the shared drawing interface (`ChartDrawings`, the
 it reports, and each tool's declarations), so every tool that places drawings gets it
 without its own code; the Arrow and Crosshair pointers place no drawings and therefore
 never show it.
+
+A tool that declares quick styles (`toolbarStyle`) gets more buttons between the grip and
+Settings: the line colour, the fill colour and the text colour on the shared colour picker,
+the line's width in CSS px (1-4) and its dash pattern (solid, dashed, dotted) on small menus,
+each change saved on the drawing at once. Its last button, More, opens the paint order
+(Bring to front, Bring forward, Send backward, Send to back, kept on the drawing's side of
+the price bars) and Clone, which copies the drawing over itself and selects the copy. A tool
+that declares no quick styles keeps the five-button toolbar. A selected drawing whose tool
+declares a text input edits that text in place: a press on its `+ Add text` cue opens a
+floating input over the chart frame, where Enter saves the text and Escape or a press
+elsewhere drops the edit.
 
 Settings are the tool's typed inputs (`int`, `float`, `bool`,
 `string`, `textArea`, `color`, `source`, `timeframe`, `symbol`, `session`, `price`,

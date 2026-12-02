@@ -31,6 +31,12 @@ const SINCE_MS = STUB_NOW - 2 * STUB_M5_INTERVAL_MS;
 /** The text a `datetime-local` field shows for that instant, in UTC. */
 const SINCE_TEXT = new Date(SINCE_MS).toISOString().slice(0, 16);
 
+/** One of the picker's preset hues, which is not the `#3366ff` the Tint field starts with. */
+const PICKED_TINT = '#f23645';
+
+const tintButton = (page: Page) => page.getByRole('button', { name: 'Tint', exact: true });
+const tintPicker = (page: Page) => page.getByRole('dialog', { name: 'Tint options' });
+
 /** Mounts the form holding one input of every kind. */
 function mountForm(page: Page, overrides: SettingValues = {}): Promise<void> {
   return mountSettingsForm(page, undefined, overrides);
@@ -39,6 +45,13 @@ function mountForm(page: Page, overrides: SettingValues = {}): Promise<void> {
 /** Types into one field by its label, as a user typing into it would. */
 async function editField(page: Page, title: string, value: string): Promise<void> {
   await page.getByLabel(title, { exact: true }).fill(value);
+}
+
+/** Opens the Tint colour picker, picks a preset and closes the popover, which would cover the footer. */
+async function pickTint(page: Page, color: string): Promise<void> {
+  await tintButton(page).click();
+  await tintPicker(page).getByRole('button', { name: color, exact: true }).click();
+  await page.keyboard.press('Escape');
 }
 
 test('every kind of input renders a field with its own label', async ({ page }) => {
@@ -56,7 +69,7 @@ test('every edited field is saved with the type its kind stores', async ({ page 
   await page.getByLabel('Filled', { exact: true }).check();
   await chooseOption(page, 'Mode', 'trades');
   await editField(page, 'Note', 'opening range note');
-  await editField(page, 'Tint', '#ff0000');
+  await pickTint(page, PICKED_TINT);
   await chooseOption(page, 'Basis', 'hlc3');
   await chooseOption(page, 'Window', timeframeLabel('H1'));
   await editField(page, 'Target', 'GBPUSD');
@@ -74,7 +87,7 @@ test('every edited field is saved with the type its kind stores', async ({ page 
       filled: true,
       mode: 'trades',
       note: 'opening range note',
-      tint: '#ff0000',
+      tint: PICKED_TINT,
       basis: 'hlc3',
       window: 'H1',
       target: 'GBPUSD',
@@ -88,10 +101,10 @@ test('every edited field is saved with the type its kind stores', async ({ page 
 test('a colour keeps the alpha suffix it was stored with', async ({ page }) => {
   await mountForm(page, { tint: '#3366ff80' });
 
-  await editField(page, 'Tint', '#00ff00');
+  await pickTint(page, PICKED_TINT);
   await page.getByRole('button', { name: 'OK', exact: true }).click();
 
-  expect((await savedValues(page))[0].tint).toBe('#00ff0080');
+  expect((await savedValues(page))[0].tint).toBe(`${PICKED_TINT}80`);
 });
 
 test('an out-of-range integer keeps OK disabled until the value fits again', async ({ page }) => {

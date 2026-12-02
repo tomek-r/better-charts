@@ -232,6 +232,37 @@ export interface IndicatorTicksUnavailable {
 }
 
 /**
+ * One bar of a tick chart, its prices as the wire's decimal strings: the host groups it from the chart
+ * symbol's raw ticks, and the chart draws it exactly as it comes.
+ */
+export interface ChartTickBar {
+  /** The bar's opening time, epoch milliseconds. */
+  timeMs: number;
+  open: string;
+  high: string;
+  low: string;
+  close: string;
+  /** The ticks the bar groups: its own count, not a volume the broker reported. */
+  tickVolume: number;
+}
+
+/**
+ * Payload of the `chart-tick-bars` event: one draw of the host's tick read, answered by
+ * `show_chart_tick_bars` (the pane the read opened with) and by `request_older_chart_tick_bars` (the
+ * bars of the page a scroll past the oldest bar asked for).
+ */
+export interface ChartTickBarsEvent {
+  symbol: string;
+  interval: string;
+  /** `opening` for the pane the read filled, `older` for the bars of an older page. */
+  phase: 'opening' | 'older';
+  /** The bars the draw builds, oldest first; empty when the read found no whole bar. */
+  bars: ChartTickBar[];
+  /** Whether the chart may ask for older bars after these. */
+  more: boolean;
+}
+
+/**
  * A reconnect could not reopen the selection the user was viewing, so the
  * bridge requested `shownSymbol` (the EA's chart symbol) in its place.
  */

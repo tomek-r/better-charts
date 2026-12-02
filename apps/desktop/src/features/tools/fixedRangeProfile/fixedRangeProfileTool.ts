@@ -9,11 +9,12 @@ import {
   type ChartToolHost,
   type ChartToolResetReason,
 } from '../../chart/engine/tools/toolContract';
+import { routePress } from '../geometry/paneBounds';
 import { finishBoundaryDrag, moveBoundary, startBoundaryDrag, type BoundaryDrag } from './boundaryDrag';
 import { FixedRangeProfileDrawing } from './drawing/fixedRangeProfileDrawing';
 import { FixedRangeProfileFactory } from './drawing/fixedRangeProfileFactory';
 import { FIXED_RANGE_PROFILE_POINTS } from './drawing/fixedRangeProfilePoints';
-import { drawHandles, handleXsFor, outsidePane } from './drawing/handles';
+import { drawHandles, handleXsFor } from './drawing/handles';
 import { TickProfileRequestQueue } from './requests/tickProfileRequestQueue';
 import { spanBetweenAnchors, type PlacedFixedRangeProfile } from './fixedRangeProfileRange';
 import { FIXED_RANGE_PROFILE_INPUTS, FIXED_RANGE_PROFILE_STYLES } from './settingsSchema';
@@ -51,18 +52,10 @@ export class FixedRangeProfileTool implements ChartTool {
   }
 
   pointerDown(x: number, y: number, purpose: ChartPointerDownPurpose): boolean {
-    if (outsidePane(this.host.geometry.viewport().chartRect, x, y)) {
-      return false;
-    }
-    if (purpose === 'editExistingDrawing') {
-      return this.beginBoundaryDrag(x);
-    }
-    const anchor = anchorAtX(this.host, x);
-    if (anchor !== null) {
-      this.pressed = anchor;
-    }
-    this.host.requestRepaint();
-    return true;
+    return routePress(this.host, x, y, purpose, {
+      place: () => this.beginPlacement(x),
+      edit: () => this.beginBoundaryDrag(x),
+    });
   }
 
   pointerMove(x: number): boolean {
@@ -161,6 +154,16 @@ export class FixedRangeProfileTool implements ChartTool {
       return false;
     }
     this.drag = drag;
+    this.host.requestRepaint();
+    return true;
+  }
+
+  /** The first press of a range: inside the pane the tool consumes it, anchored or not. */
+  private beginPlacement(x: number): boolean {
+    const anchor = anchorAtX(this.host, x);
+    if (anchor !== null) {
+      this.pressed = anchor;
+    }
     this.host.requestRepaint();
     return true;
   }

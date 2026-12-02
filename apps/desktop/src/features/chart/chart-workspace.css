@@ -40,6 +40,11 @@
   visibility: hidden;
 }
 
+/* The veil dims drawn bars, and the waiting section draws none: left on, it would only paint a panel box. */
+.chart-section-waiting .chart-overlay {
+  display: none;
+}
+
 /* The timeframes and, right after them, the buttons of the header: the bar type the chart draws and the
    indicators attached to it. The timeframes keep their own row and wrapping: they take the room the
    buttons leave. */

@@ -1322,6 +1322,57 @@ reconciliation state, the dispatch gates, the tick profile and every other
 in-flight read keep running. An error with an uncorrelated id still fails closed
 as before.
 
+### Chart tick bars (desktop route, no wire change)
+
+A tick-built interval (`T<n>`, `S<n>`) draws bars the host builds from the chart
+symbol's raw ticks, so the frontend never receives the ticks themselves. The
+read-only desktop command `show_chart_tick_bars(state, symbol, interval,
+grouping, newestMs)` starts a read, where `grouping` is
+`{"kind": "ticks", "count": n}` (`n` in `1..=100000`) or
+`{"kind": "seconds", "count": n}` (`n` in `1..=86400`) and `newestMs` is the
+newest instant the chart knows the feed reached. It is refused, changing nothing,
+with `invalid tick chart interval`, `invalid tick chart instant` (`newestMs <= 0`),
+`bridge is not connected` or `symbol is not the chart's symbol`. A new
+`show_chart_tick_bars` replaces the read in flight (latest wins);
+`request_older_chart_tick_bars(state)` reads the page before the oldest bar it
+drew, and `stop_chart_tick_bars(state)` drops the read. A new session or a change
+of the chart symbol drops it too.
+
+**Reserved key.** The read's pages are issued on the indicator ticks route under
+the reserved key `chart-tick-bars` (no wire change); their
+`tick_history_snapshot` answers are consumed by Rust and never published as
+`indicator-ticks`, so a frontend key of that name is not answered. The read walks
+back from `newestMs + 1` (half-open), starting with one minute and sizing every
+next window from the rate the page before showed — as wide as the ticks it still
+wants, at most four fifths of the negotiated page bound and at most 1024 times the
+window before — so a page rarely comes back truncated; a truncated page is not used
+and its window is asked again narrower, and below one second the walk ends. It stops
+once it holds 500 bars, after 8 empty windows, or once 1,000,000 ticks are read. A
+page that fails (a correlated error or the answer timeout) ends the read with the
+bars it holds.
+
+**Bars.** An N-tick bar groups N consecutive priced ticks (the bid, else the last
+price), timed at its first tick's second and at least one second after the bar
+before it; a seconds bar groups the ticks of one block of the broker day's grid,
+timed at the block start. The ticks short of the oldest bar a read would draw are
+held back and completed by the next older page. The event `chart-tick-bars`
+carries each draw:
+
+```json
+{
+  "symbol": "NAS100", "interval": "T1000", "phase": "opening", "more": true,
+  "bars": [
+    {"timeMs": 1769999400000, "open": "25000.1", "high": "25003.4", "low": "24999.8",
+     "close": "25002.0", "tickVolume": 1000}
+  ]
+}
+```
+
+`phase` is `opening` for the pane a read fills and `older` for a page a scroll
+asked for; `more` is false once nothing older will be read. Prices stay decimal
+strings. An opening with no bars found no whole bar; an older draw with no bars
+and `more: false` ends the chart's paging.
+
 ### Chart footprint (desktop route, no wire change)
 
 The chart can draw the footprint of its own bars. It asks the host for one
@@ -1406,17 +1457,23 @@ when a correlated error ends the read while it is paging through that bar.
 The forming bar also comes from MT5's tick history, never from the sampled
 quotes: each accepted `quote_update` of the chart symbol re-reads the forming
 bar's ticks to the broker's time (the latest heartbeat's
-`market_session.server_time_ms`, or the bar's own opening millisecond while none
-is known) under `chart-footprint-live`, at most once per 1,000 ms, and a whole
-re-read replaces the forming bar's ticks; the read starts at the bar's open, and
-once a whole one has covered the bar up to a millisecond M the next asks only
-from M — M included, because MT5 may still add ticks to it — and its whole
+`market_session.server_time_ms`, or the quote's own `time_ms` when that is
+later, and the bar's own opening millisecond while neither is known) under
+`chart-footprint-live`, at most once per 500 ms, and a whole re-read replaces
+the forming bar's ticks; the read starts at the bar's open, and once a whole one
+has covered the bar up to a millisecond M the next asks only from M — M
+included, because MT5 may still add ticks to it — and its whole
 answer replaces the bar's ticks from M on, while a re-read that does not come
 back whole (more ticks than one page, or a correlated error) drops the bar's
-ticks and the one after starts at the bar's open again. When the chart's forming
-bar changes, the bar that just closed is read once more to its own end — resuming
-from that same millisecond too — and then counts as complete. A new session or a
-change of the chart symbol drops both reads and the ticks they collected.
+ticks and the one after starts at the bar's open again. A counted page the read
+no longer waits for — one for a range the forming bar has moved past — is let go
+instead of asked again: the next quote asks the page the bar's fresh end names.
+The closing read of the bar the chart left is the one read that retries such a
+page (three times) before it gives the bar up, which keeps it out of a loop
+nobody would leave. When the chart's forming bar changes, the bar that just
+closed is read once more to its own end — resuming from that same millisecond
+too — and then counts as complete. A new session or a change of the chart symbol
+drops both reads and the ticks they collected.
 
 Turning it on starts a read of the loaded window and re-reads the forming bar
 after each accepted quote of the chart symbol. A chart that asked for no

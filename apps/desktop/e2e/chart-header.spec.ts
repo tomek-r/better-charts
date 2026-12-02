@@ -2,9 +2,6 @@ import { expect, test, type Page } from '@playwright/test';
 import { answerSymbolSearch, chooseSearchResult, openSymbolSearch } from './helpers/panel';
 import { brokerSymbolFixture, gotoWithStub, pushEvent } from './helpers/tauriStub';
 
-/** The width every timeframe button takes while no tick interval is shown. */
-const TIMEFRAME_BUTTON_WIDTH = 44;
-
 const timeframeGroup = (page: Page) => page.getByRole('group', { name: 'Chart timeframe' });
 
 const timeframeButtons = (page: Page) => timeframeGroup(page).getByRole('button');
@@ -17,14 +14,15 @@ const buttonBounds = (page: Page) =>
     }),
   );
 
-test('timeframe buttons have equal widths and selection preserves their layout', async ({ page }) => {
+test('timeframe buttons size to their labels and selection preserves their layout', async ({ page }) => {
   await gotoWithStub(page);
-  // Larger system text must not let the longer labels resize their buttons.
+  // Larger system text widens every label, and each button follows its own.
   await page.addStyleTag({ content: '.timeframe-tabs button { font-size: 14px; }' });
   const tabs = timeframeGroup(page);
   await expect(tabs.getByRole('button', { name: '15m', exact: true })).toBeEnabled();
   const initial = await buttonBounds(page);
-  expect(new Set(initial.map((button) => button.width)).size).toBe(1);
+  expect(new Set(initial.map((button) => button.width)).size).toBeGreaterThan(1);
+  // The bold active label must not widen its button, so a click never moves its neighbours.
   for (const label of ['15m', '1m']) {
     await tabs.getByRole('button', { name: label, exact: true }).click();
     await expect(tabs.locator('[aria-pressed="true"]')).toHaveText(label);
@@ -32,13 +30,17 @@ test('timeframe buttons have equal widths and selection preserves their layout',
   }
 });
 
-test('timeframe buttons are 44px wide while only MT5 favourites are shown', async ({ page }) => {
+test('each timeframe button is as wide as its own label, never clipping it', async ({ page }) => {
   await gotoWithStub(page);
-  // The default favourites are MT5 timeframes, whose three-glyph labels fit the row's 44px base width.
   await expect(timeframeButtons(page)).toHaveText(['1m', '5m', '15m', '1H', '4H', '1D', '1M']);
-  for (const { width } of await buttonBounds(page)) {
-    expect(width).toBe(TIMEFRAME_BUTTON_WIDTH);
-  }
+  const widthOf = async (label: string) =>
+    (await timeframeGroup(page).getByRole('button', { name: label, exact: true }).boundingBox())!.width;
+  // A two-glyph label takes a narrower button than a three-glyph one.
+  expect(await widthOf('1m')).toBeLessThan(await widthOf('15m'));
+  const fits = await timeframeButtons(page).evaluateAll((elements) =>
+    elements.map((element) => element.scrollWidth <= element.clientWidth),
+  );
+  expect(fits.every(Boolean)).toBe(true);
 });
 
 test('chart title shows current broker description and updates it without changing the symbol', async ({ page }) => {

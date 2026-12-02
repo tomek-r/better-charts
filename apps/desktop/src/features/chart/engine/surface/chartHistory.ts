@@ -81,9 +81,14 @@ export class ChartHistory {
   }
 
   initialBars(): number {
-    const { chart, view } = this.options;
+    const { chart, view, indicators } = this.options;
     const scale = chart.timeScale();
-    return initialHistoryWindow(scale.width(), scale.options().barSpacing, view.rightMarginBars());
+    return initialHistoryWindow(
+      scale.width(),
+      scale.options().barSpacing,
+      view.rightMarginBars(),
+      indicators.warmupBars(),
+    );
   }
 
   private swap(candles: readonly Candle[], replaceOptions: ReplaceHistoryOptions): boolean {
@@ -108,7 +113,9 @@ export class ChartHistory {
     // pane empty when a paged series handed its index to a shorter one.
     const preserved = previousAnchor !== null && view.restoreVisibleAnchor(previousAnchor, previousSpacing);
     barsChanged();
-    indicators.historyReplaced();
+    // BarsFromEnd only carries the same symbol onto another timeframe, so the candles an indicator read of that
+    // symbol still belong to what the chart shows and are kept instead of asked for again.
+    indicators.historyReplaced({ sameSymbol: viewportMode === HistoryViewportMode.BarsFromEnd });
     // The carried-over position can sit deeper than this window reaches, which
     // leaves space before the oldest bar. Filling it is a page request, not a
     // nudge of the viewport: the range subscription may not notify for a restored

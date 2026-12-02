@@ -5,17 +5,19 @@ import { useBridgeSessionStores } from '../../bridge/BridgeSessionProvider';
 import { useHistoryWaitSecondsLeft } from './historyWaitCountdown';
 
 /**
- * Tells the user why the chart is still empty while MT5 synchronizes the
- * requested series, and when it gave up. The live region is always mounted so
- * screen readers announce the text when it appears; it is centered on the
- * window by the pointer-transparent viewport layer, so the top bar, symbol
- * search and timeframe buttons stay usable.
+ * Tells the user why the chart is still empty while MT5 synchronizes the requested series, and when it gave
+ * up. One live region reports the wait at a time: the chart frame reads it over the chart, from a window-sized
+ * pointer-transparent layer, and the full-window screen carries it inside its own content, where that layer's
+ * blur would hide it. Either way the top bar, symbol search and timeframe buttons stay usable.
  */
 export function HistoryWaitNotice() {
   const stores = useBridgeSessionStores();
   const { startedAtMs, unavailable } = useStore(
     stores.market,
-    useShallow((state) => ({ startedAtMs: state.historyWaitStartedAtMs, unavailable: state.historyUnavailable })),
+    useShallow((state) => ({
+      startedAtMs: state.historyWaitStartedAtMs,
+      unavailable: state.historyUnavailable,
+    })),
   );
   const secondsLeft = useHistoryWaitSecondsLeft(startedAtMs);
   let text: string | undefined;

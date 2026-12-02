@@ -6,21 +6,11 @@
 }
 
 .timeframe-favorites {
-  /* One width for every button of the row, 44px: a three-glyph MT5 label ('15m') fits inside it with the 8px side
-     paddings, and no label resizes its own button, so larger system text keeps the row's single width. */
-  --timeframe-button-width: 44px;
   display: flex;
   flex: 0 1 auto;
   flex-wrap: wrap;
   gap: 4px;
   min-width: 0;
-}
-
-/* A shown tick interval's label ('1000T', five glyphs and bold while it is the active one) needs more room: six
-   digit widths plus the button's 8px side paddings, in `ch` so it follows the text size the header is drawn with.
-   The whole row widens together and still wraps when the header is narrow. */
-.timeframe-favorites-tick {
-  --timeframe-button-width: calc(6ch + 16px);
 }
 
 /* Pre-handshake stand-in: same buttons, same wrapping, so the chart frame
@@ -42,12 +32,58 @@
   font-size: 12px;
 }
 
-/* A shared width, not a minimum: a button sized by its own label would be wider than its shorter neighbours. The
-   zero minimum stops a long label from widening its button, so all of them stay the same size. */
+/* Each button is as wide as its own label ('1m' narrower than '1000T'). The column stacks the label over a hidden
+   bold copy of it, so the button always takes the bold width and turning active never moves its neighbours. */
 .timeframe-favorites button {
+  display: inline-flex;
   flex: 0 0 auto;
-  width: var(--timeframe-button-width);
-  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+/* A picked interval the chart has not drawn after a few seconds: the label is kept for the button's width and
+   accessible name but painted transparent, and a ring spins in its place. */
+.timeframe-favorites button {
+  position: relative;
+}
+
+.timeframe-favorites button[aria-busy='true'] {
+  color: transparent;
+}
+
+.timeframe-spinner {
+  position: absolute;
+  inset: 0;
+  width: 12px;
+  height: 12px;
+  margin: auto;
+  border: 2px solid var(--color-muted-strong);
+  border-right-color: transparent;
+  border-radius: 50%;
+  box-sizing: border-box;
+  animation: timeframe-spin 0.8s linear infinite;
+}
+
+@keyframes timeframe-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .timeframe-spinner {
+    animation-duration: 2.4s;
+  }
+}
+
+.timeframe-favorites button::after {
+  content: attr(data-label);
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  font-weight: 700;
+  pointer-events: none;
 }
 
 .timeframe-chevron {

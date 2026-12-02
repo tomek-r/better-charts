@@ -1,7 +1,10 @@
 use super::counts::{level_ticks, MAX_UNLOADED_RETRIES};
-use super::{BarSpan, CountsLive, CountsPage, CountsRead};
+use super::{
+    BarSpan, CountsLive, CountsOutcome, CountsPage, CountsRead, FootprintFeed, FormingBars,
+};
 use rust_decimal::Decimal;
 use std::collections::BTreeMap;
+use std::time::Instant;
 use trading_core::footprint::{FootprintTick, TickSide};
 use trading_core::protocol::{
     FootprintBarCounts, FootprintCarry, FootprintLevel, FootprintSide, TickFootprintHistorySnapshot,
@@ -60,6 +63,23 @@ fn counted_minutes(counts: &[u64]) -> Vec<BarSpan> {
 /// The opens of `bars`, oldest first.
 fn opens(bars: &[BarSpan]) -> Vec<i64> {
     bars.iter().map(|bar| bar.open_ms).collect()
+}
+
+/// The forming bars a quote follows: the bar opening at minute `minute`, whose read ends at `end_ms` as
+/// the quote's own millisecond gives it, and the bar the chart left before it.
+fn forming_at(minute: i64, end_ms: i64) -> FormingBars {
+    let before = if minute > 0 {
+        Some(counted_bar(minute - 1, 2))
+    } else {
+        None
+    };
+    FormingBars {
+        forming: BarSpan {
+            end_ms,
+            ..counted_bar(minute, 2)
+        },
+        closed: before,
+    }
 }
 
 /// One counted trade of the bar opening at `open_ms`.
@@ -193,6 +213,12 @@ fn partial(
     carry: Option<FootprintCarry>,
 ) -> TickFootprintHistorySnapshot {
     answer(page, false, through_ms, texts, carry)
+}
+
+/// `page` answered whole with no tick at all, as MT5 answers a range of a symbol whose tick history it
+/// has not loaded yet.
+fn unloaded(page: &CountsPage) -> TickFootprintHistorySnapshot {
+    answer(page, true, page.to_ms(), &[], None)
 }
 
 #[test]
@@ -999,4 +1025,118 @@ fn a_page_asks_for_its_counts_over_its_range() {
     assert!(request.real_volume);
     assert_eq!(request.carry, Some(carry("100.5", FootprintSide::Buy)));
     assert_eq!(request.validate(), Ok(()), "a request the wire accepts");
+}
+
+#[test]
+fn a_forming_bar_whose_first_page_loaded_no_ticks_waits_for_the_next_quote() {
+    let mut feed = FootprintFeed::default();
+    feed.start_counts(counted_minutes(&[2, 2]), PAGE_TICKS)
+        .expect("the window's first page");
+    let start = Instant::now();
+
+    // The chart's new bar opens and the heartbeat's clock has not reached past that opening
+    // millisecond yet, so the bar's first page covers `[open, open + 1)`.
+    let first = feed
+        .follow_forming_bar_counts(forming_at(1, MINUTE_MS + 1), start)
+        .page
+        .expect("the forming bar's first page");
+    assert_eq!((first.from_ms, first.to_ms()), (MINUTE_MS, MINUTE_MS + 1));
+
+    // MT5 has not loaded the bar's ticks yet, and the page answers empty.
+    assert_eq!(
+        feed.accept_counts_live_page(&unloaded(&first)),
+        CountsOutcome::Idle,
+        "the stale page is let go instead of asked again"
+    );
+    assert!(
+        !feed.counts_live_awaited,
+        "the next quote may ask a page again"
+    );
+    assert_eq!(
+        feed.next_forming_read_at, None,
+        "no re-read waits out the interval"
+    );
+    assert!(
+        feed.forming_bar().is_none(),
+        "a bar whose ticks are not loaded yet names no trades"
+    );
+
+    // The next quote reaches past the bar's opening millisecond: the page it asks for covers it, so
+    // the read asks the fresh range instead of the stale one.
+    let later = feed
+        .follow_forming_bar_counts(forming_at(1, MINUTE_MS + 500), start)
+        .page
+        .expect("the page the later quote asks for");
+    assert_eq!(
+        (later.from_ms, later.to_ms()),
+        (MINUTE_MS, MINUTE_MS + 500),
+        "the page covers the quote's own millisecond"
+    );
+    assert_eq!(
+        feed.accept_counts_live_page(&whole(&later, &[("100", "3", "1")])),
+        CountsOutcome::Finished
+    );
+
+    let counted = vec![
+        trade(MINUTE_MS, "100", "3", TickSide::Buy),
+        trade(MINUTE_MS, "100", "1", TickSide::Sell),
+    ];
+    let (open_ms, ticks) = feed.forming_bar().expect("the bar's counted trades");
+    assert_eq!(open_ms, MINUTE_MS);
+    assert_eq!(ticks, counted.as_slice());
+}
+
+#[test]
+fn a_closing_read_that_stays_unloaded_drops_its_bar_and_reads_the_new_forming_one() {
+    let mut feed = FootprintFeed::default();
+    feed.start_counts(counted_minutes(&[2, 2, 2]), PAGE_TICKS)
+        .expect("the window's first page");
+    let start = Instant::now();
+
+    // The forming bar's read never lands, so the bar the chart leaves is read from its open.
+    feed.follow_forming_bar_counts(forming_at(2, 2 * MINUTE_MS + 1), start)
+        .page
+        .expect("the forming bar's first page");
+    assert!(
+        feed.abandon_counts_live_read(),
+        "the forming bar loses the trades the failed read counted"
+    );
+
+    let closing = feed
+        .follow_forming_bar_counts(forming_at(3, 3 * MINUTE_MS + 1), start)
+        .page
+        .expect("the bar the chart left is read from its open");
+    assert_eq!(
+        (closing.from_ms, closing.to_ms()),
+        (2 * MINUTE_MS, 3 * MINUTE_MS)
+    );
+    let stuck = unloaded(&closing);
+
+    for retried in 1..=MAX_UNLOADED_RETRIES {
+        assert_eq!(
+            feed.accept_counts_live_page(&stuck),
+            CountsOutcome::Next(closing.clone()),
+            "an unloaded page of a closing read is asked again the {retried}th time"
+        );
+        assert!(feed.counts_live_awaited, "the retried page is awaited");
+    }
+
+    let CountsOutcome::Next(rest) = feed.accept_counts_live_page(&stuck) else {
+        panic!("the read moves on to the new forming bar past its retries");
+    };
+
+    assert_eq!(
+        (rest.from_ms, rest.to_ms()),
+        (3 * MINUTE_MS, 3 * MINUTE_MS + 1),
+        "the new forming bar's first page"
+    );
+    assert_eq!(
+        feed.incomplete_bars(),
+        &[2 * MINUTE_MS],
+        "the bar no read could finish reads na"
+    );
+    assert!(
+        feed.counts_live_awaited,
+        "the new forming bar's page is awaited"
+    );
 }

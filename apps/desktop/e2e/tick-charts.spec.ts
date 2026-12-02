@@ -1,6 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
 import { TickMarkType } from 'lightweight-charts';
-import { TICKS_PER_PAGE } from '../src/shared/bridge/config';
 import { isDrawableInterval } from '../src/shared/bridge/chartIntervalModel';
 import {
   TICK_INTERVALS,
@@ -13,30 +12,17 @@ import {
   type TickGrouping,
 } from '../src/shared/bridge/chartIntervals';
 import { lastChartSelectionKey } from '../src/features/bridge/lastChartSelection/lastChartSelection';
-import { ChartTickBars, CHART_TICK_BUDGET, INITIAL_TICK_BARS } from '../src/features/bridge/market/chartTickBars';
-import type { ChartTickBarsDeps } from '../src/features/bridge/market/chartTickBars';
-import {
-  foldTick,
-  heldTickBars,
-  joinedTickBars,
-  tickBarTimeline,
-} from '../src/features/chart/engine/bars/tickBarTimeline';
-import type { RenderBar } from '../src/features/chart/engine/bars/renderBar';
-import type {
-  IndicatorTicksAnswer,
-  IndicatorTicksQuery,
-  IndicatorTickSource,
-} from '../src/features/chart/engine/indicators/indicatorTickSource';
+import { INITIAL_TICK_BARS } from '../src/features/bridge/market/chartTickBars';
+import { foldTick, tickBarTimeline } from '../src/features/chart/engine/bars/tickBarTimeline';
 import { indicatorSettingsSchema } from '../src/features/chart/engine/indicators/indicatorDisplaySettings';
 import { resolveSettingValues } from '../src/features/chart/engine/settings/settingsSchema';
-import type { ChartController } from '../src/features/chart/engine/surface/chartController';
 import { DEFAULT_CHART_TIME_LABELS, createChartTimeFormat } from '../src/features/chart/timeZone/chartTimeFormat';
 import { EXCHANGE_TIME_ZONE } from '../src/features/chart/timeZone/chartTimeZones';
 import { isHigherTimeframe } from '../src/features/indicators/calculation/calculationChoice';
 import { CalculationIndicator } from '../src/features/indicators/calculation/calculationIndicator';
 import { withCalculation } from '../src/features/indicators/calculation/withCalculation';
 import { smaPlugin } from '../src/features/indicators/sma/smaPlugin';
-import type { Candle, IndicatorTick } from '../src/shared/bridge/types';
+import type { IndicatorTick } from '../src/shared/bridge/types';
 import { averageOf } from './helpers/averageValues';
 import {
   assembleGlyphRows,
@@ -70,7 +56,6 @@ import {
  */
 
 const MILLISECONDS_PER_SECOND = 1000;
-const MILLISECONDS_PER_MINUTE = 60 * MILLISECONDS_PER_SECOND;
 /** Ten o'clock UTC, on a whole second, so every bar time of the pure cases is exact. */
 const FIRST_TICK_MS = Date.UTC(2024, 4, 14, 10, 0);
 const FIRST_TICK_SECONDS = FIRST_TICK_MS / MILLISECONDS_PER_SECOND;
@@ -239,14 +224,6 @@ test.describe('building the chart’s N-tick bars', () => {
 });
 
 test.describe('building the chart’s seconds bars', () => {
-  /** A read that starts two seconds into a block of five, so its oldest block is short of ticks. */
-  const MID_BLOCK_TICKS = [
-    tickAt(FIRST_TICK_MS + 2000, '1.0850'),
-    tickAt(FIRST_TICK_MS + 3000, '1.0851'),
-    tickAt(FIRST_TICK_MS + 6000, '1.0852'),
-    tickAt(FIRST_TICK_MS + 11_000, '1.0853'),
-  ];
-
   test('five seconds group the ticks of each block into the bar its block starts', () => {
     // Ten o'clock and one, four, six and fourteen seconds on: three blocks of five.
     const ticks = [
@@ -301,41 +278,6 @@ test.describe('building the chart’s seconds bars', () => {
     // A tick of a block older than the newest bar would rewrite history, so it is dropped.
     expect(foldTick(opened, tickAt(FIRST_TICK_MS, '1.2000'), secondsGrouping(5))).toBe(opened);
   });
-
-  test('a read that starts mid-block holds the ticks of its oldest block back', () => {
-    const hold = heldTickBars(MID_BLOCK_TICKS, secondsGrouping(5));
-
-    expect(hold.oldestTicks).toEqual(MID_BLOCK_TICKS.slice(0, 2));
-    expect(hold.bars).toEqual([
-      { time: FIRST_TICK_SECONDS + 5, open: 1.0852, high: 1.0852, low: 1.0852, close: 1.0852, volume: 1 },
-      { time: FIRST_TICK_SECONDS + 10, open: 1.0853, high: 1.0853, low: 1.0853, close: 1.0853, volume: 1 },
-    ]);
-  });
-
-  test('the page before that read completes the held block, and its own short block waits', () => {
-    const hold = heldTickBars(MID_BLOCK_TICKS, secondsGrouping(5));
-    const olderTicks = [
-      tickAt(Date.UTC(2024, 4, 14, 9, 59, 51), '1.0840'),
-      tickAt(Date.UTC(2024, 4, 14, 9, 59, 52), '1.0841'),
-      tickAt(Date.UTC(2024, 4, 14, 9, 59, 56), '1.0842'),
-    ];
-
-    const joined = joinedTickBars(olderTicks, hold.oldestTicks, secondsGrouping(5), hold.bars[0].time);
-
-    // The page's own oldest block is short as well, so its two ticks wait for the page before it.
-    expect(joined.oldestTicks).toEqual(olderTicks.slice(0, 2));
-    expect(joined.bars).toEqual([
-      {
-        time: Date.UTC(2024, 4, 14, 9, 59, 55) / MILLISECONDS_PER_SECOND,
-        open: 1.0842,
-        high: 1.0842,
-        low: 1.0842,
-        close: 1.0842,
-        volume: 1,
-      },
-      { time: FIRST_TICK_SECONDS, open: 1.085, high: 1.0851, low: 1.085, close: 1.0851, volume: 2 },
-    ]);
-  });
 });
 
 /** Twenty ticks a second apart inside the newest minute, which build two whole bars of ten. */
@@ -361,7 +303,7 @@ test('the interval menu lists a Ticks section first with its four choices', asyn
   await expect(rows.nth(4)).toHaveText('1 minute');
 });
 
-test('choosing 10 ticks reads the chart symbol’s ticks and draws the bars they build', async ({ page }) => {
+test('choosing 10 ticks asks the host for the bars of the chart symbol’s ticks', async ({ page }) => {
   await gotoWithStub(page, { recordedTicks: FEED });
   await openChart(page);
   // The start window's own request is the last history read; a tick interval must add none.
@@ -375,11 +317,19 @@ test('choosing 10 ticks reads the chart symbol’s ticks and draws the bars they
     { time: FEED_BAR_TIMES[0], open: 1.085, high: 1.094, low: 1.085, close: 1.094, volume: TICKS_PER_BAR },
     { time: FEED_BAR_TIMES[1], open: 1.095, high: 1.104, low: 1.095, close: 1.104, volume: TICKS_PER_BAR },
   ]);
-  const [read] = await invocationsOf(page, 'request_indicator_ticks');
-  expect(read.args).toMatchObject({ key: 'chart-ticks', symbol: 'EURUSD' });
-  // The read starts at the newest minute and asks for no more than the negotiated page bound.
-  expect(Number(read.args.toMs) - Number(read.args.fromMs)).toBe(MILLISECONDS_PER_MINUTE);
-  expect(Number(read.args.maxTicks)).toBe(Math.min(TICKS_PER_PAGE, CHART_TICK_BUDGET));
+  const shows = await invocationsOf(page, 'show_chart_tick_bars');
+  expect(shows).toHaveLength(1);
+  expect(shows[0].args).toMatchObject({
+    symbol: 'EURUSD',
+    interval: 'T10',
+    grouping: { kind: 'ticks', count: TICKS_PER_BAR },
+  });
+  expect(typeof shows[0].args.newestMs).toBe('number');
+  // The host reads the ticks itself: the chart never asks for them under its own key.
+  const chartTickReads = (await invocationsOf(page, 'request_indicator_ticks')).filter(
+    (entry) => entry.args.key === 'chart-ticks',
+  );
+  expect(chartTickReads).toEqual([]);
   expect((await invocationsOf(page, 'request_history')).length).toBe(historyBefore);
   await expect(intervalButton(page, '10T')).toHaveAttribute('aria-pressed', 'true');
 });
@@ -469,36 +419,6 @@ test.describe('the time labels of a tick chart', () => {
   });
 });
 
-test.describe('holding the oldest tick bar back', () => {
-  /** Twenty-three ticks a second apart: two whole bars of ten, and three ticks short of a third at the old end. */
-  const SHORT_OLDEST_TICKS = risingTicks(23, FIRST_TICK_MS);
-
-  test('a read whose oldest bar is short keeps its ticks back instead of drawing a bar of three', () => {
-    const hold = heldTickBars(SHORT_OLDEST_TICKS, ticksGrouping(TICKS_PER_BAR));
-
-    expect(hold.bars).toHaveLength(2);
-    expect(hold.bars.every((bar) => bar.volume === TICKS_PER_BAR)).toBe(true);
-    expect(hold.oldestTicks).toEqual(SHORT_OLDEST_TICKS.slice(0, 3));
-  });
-
-  test('the page before it completes that bar, and only the ticks short of one wait for the next page', () => {
-    const hold = heldTickBars(SHORT_OLDEST_TICKS, ticksGrouping(TICKS_PER_BAR));
-    const olderTicks = ticksFrom(FIRST_TICK_MS - 15 * MILLISECONDS_PER_SECOND, 15, 1.2);
-
-    const joined = joinedTickBars(olderTicks, hold.oldestTicks, ticksGrouping(TICKS_PER_BAR), hold.bars[0].time);
-
-    // Fifteen older ticks and the three held back make one whole bar, with eight ticks left over.
-    expect(joined.oldestTicks).toEqual(olderTicks.slice(0, 8));
-    expect(joined.bars).toHaveLength(1);
-    expect(joined.bars[0]).toMatchObject({
-      open: Number(olderTicks[8].bid),
-      close: Number(SHORT_OLDEST_TICKS[2].bid),
-      volume: TICKS_PER_BAR,
-    });
-    expect(joined.bars[0].time).toBeLessThan(hold.bars[0].time);
-  });
-});
-
 /** The digits an average is compared at: the last bits of a rolling sum are not what a case asserts. */
 const AVERAGE_DIGITS = 10;
 
@@ -564,9 +484,9 @@ async function axisReadsSeconds(page: Page): Promise<boolean> {
   return timeAxisTexts(await canvasPaints(page)).some((text) => /^\d{2}:\d{2}:\d{2}$/.test(text));
 }
 
-/** How many tick pages the chart has asked the bridge for. */
+/** How many older tick pages the chart has asked the host for. */
 async function tickReads(page: Page): Promise<number> {
-  return (await invocationsOf(page, 'request_indicator_ticks')).length;
+  return (await invocationsOf(page, 'request_older_chart_tick_bars')).length;
 }
 
 const pointerReadout = (page: Page) => page.evaluate(() => window.__chartTest?.pointerReadout() ?? null);
@@ -624,9 +544,7 @@ test('a tick interval labels its axis and crosshair to the second, and 5 minutes
   expect(fiveMinuteLabel).not.toMatch(/:\d{2}:\d{2}$/);
 });
 
-test('scrolling past the oldest tick bar reads the ticks before it and prepends the bars they build', async ({
-  page,
-}) => {
+test('scrolling past the oldest tick bar asks for the bars before it and prepends them', async ({ page }) => {
   await gotoWithStub(page, { recordedTicks: OLDER_FEED });
   await openChart(page);
   await chooseInterval(page, '10 ticks');
@@ -637,23 +555,11 @@ test('scrolling past the oldest tick bar reads the ticks before it and prepends 
   await page.evaluate(() => window.__chartTest?.scrollToRange({ from: -2, to: 14 }));
 
   await expect.poll(async () => tickReads(page), { timeout: 15_000 }).toBeGreaterThan(readsBefore);
-  const olderReads = (await invocationsOf(page, 'request_indicator_ticks')).slice(readsBefore);
-  // The first older page reads the minute before the oldest tick the chart held, and no more bytes than the bound.
-  expect(olderReads[0].args).toMatchObject({
-    key: 'chart-ticks',
-    symbol: 'EURUSD',
-    toMs: OLDEST_READ_TICK_MS,
-    fromMs: OLDEST_READ_TICK_MS - MILLISECONDS_PER_MINUTE,
-    maxTicks: Math.min(TICKS_PER_PAGE, CHART_TICK_BUDGET),
-  });
 
   await expect.poll(async () => (await chartBars(page)).length, { timeout: 15_000 }).toBe(INITIAL_TICK_BARS + 2);
   const drawnAfter = await chartBars(page);
-  // Every bar but the newest holds exactly the ticks the interval groups...
-  expect(drawnAfter.slice(0, -1).filter((bar) => bar.volume !== TICKS_PER_BAR)).toEqual([]);
-  // ...the two bars the older page built are its ticks' own groups, and the opening read held no tick back...
-  const olderBars = joinedTickBars(OLDER_TICKS, [], ticksGrouping(TICKS_PER_BAR), drawnBefore[0].time).bars;
-  expect(drawnAfter.slice(0, 2)).toEqual(olderBars);
+  // The two bars the older page brought are the bars its ticks group...
+  expect(drawnAfter.slice(0, 2)).toEqual(tickBarTimeline(OLDER_TICKS, ticksGrouping(TICKS_PER_BAR)).bars);
   // ...and the bars that were on screen are untouched.
   expect(drawnAfter.slice(2)).toEqual(drawnBefore);
 });
@@ -701,100 +607,4 @@ test('the Calculation drop-down disables the tick choices the chart already grou
 
   await expect.poll(async () => (await seriesRequests(page)).length).toBeGreaterThan(0);
   expect((await seriesRequests(page))[0].args).toMatchObject({ symbol: 'EURUSD', timeframe: 'H1', beforeMs: null });
-});
-
-/** A raw-tick route that answers every read, so a chart's read can be driven without a bridge. */
-class AnsweringTickPages {
-  readonly requests: IndicatorTicksQuery[] = [];
-  private listener: ((answer: IndicatorTicksAnswer) => void) | undefined;
-
-  constructor(private readonly ticksOf: (query: IndicatorTicksQuery) => readonly IndicatorTick[]) {}
-
-  readonly source: IndicatorTickSource = {
-    request: (query) => {
-      this.requests.push(query);
-      const { fromMs, toMs } = query;
-      this.listener?.({ kind: 'page', fromMs, toMs, complete: true, ticks: this.ticksOf(query) });
-    },
-    subscribe: (_key, listener) => {
-      this.listener = listener;
-      return () => {
-        this.listener = undefined;
-      };
-    },
-  };
-}
-
-/** One page of older history as the chart takes it: its bars, and whether more may follow. */
-interface RecordedPrepend {
-  readonly bars: readonly Candle[];
-  readonly complete: boolean;
-}
-
-/** A chart controller stand-in that records the older history a tick read hands it. */
-function recordingChart(): { chart: ChartController; prepends: RecordedPrepend[] } {
-  const prepends: RecordedPrepend[] = [];
-  const chart = {
-    getData: (): readonly RenderBar[] => [],
-    setSymbol: (): void => undefined,
-    replaceHistory: (): boolean => false,
-    resetView: (): void => undefined,
-    updateCandle: (): void => undefined,
-    appendOlderHistory: (bars: readonly Candle[], complete: boolean): void => {
-      prepends.push({ bars, complete });
-    },
-  };
-  return { chart: chart as unknown as ChartController, prepends };
-}
-
-/** The session refs a tick read writes through, which a chart library is not needed for. */
-function tickReadSession(): ChartTickBarsDeps['session'] {
-  return {
-    mt5TimeframeRef: { current: 'M5' },
-    currentSymbol: { current: undefined },
-    currentTimeframe: { current: undefined },
-    dataKeyRef: { current: '' },
-    latestCandleRef: { current: undefined },
-    setLatestCandle: () => undefined,
-    setSnapshot: () => undefined,
-    setChartError: () => undefined,
-  };
-}
-
-test('the tick budget stops the chart asking for older ticks', () => {
-  let pagesAnswered = 0;
-  const pages = new AnsweringTickPages((query) => {
-    pagesAnswered += 1;
-    // The read's first page carries a pane of bars' worth; every page after it fills the page bound.
-    const count = pagesAnswered === 1 ? INITIAL_TICK_BARS * TICKS_PER_BAR : query.maxTicks;
-    return Array.from({ length: count }, (_, index) => tickAt(STUB_NOW - index, '1.0850'));
-  });
-  const { chart, prepends } = recordingChart();
-  const tickBars = new ChartTickBars({
-    chart: { current: chart },
-    session: tickReadSession(),
-    ticks: pages.source,
-    brokerNowMs: () => STUB_NOW,
-  });
-
-  tickBars.show('EURUSD', 'T10');
-  const openingReads = pages.requests.length;
-  for (let scrolls = 0; scrolls < 5; scrolls += 1) {
-    tickBars.requestOlderTicks();
-  }
-
-  const readTicks = INITIAL_TICK_BARS * TICKS_PER_BAR;
-  const pagesWithinBudget = Math.ceil((CHART_TICK_BUDGET - readTicks) / TICKS_PER_PAGE);
-  expect(openingReads).toBe(1);
-  expect(pages.requests.slice(1).map((request) => request.maxTicks)).toEqual([
-    ...Array.from({ length: pagesWithinBudget - 1 }, () => TICKS_PER_PAGE),
-    CHART_TICK_BUDGET - readTicks - (pagesWithinBudget - 1) * TICKS_PER_PAGE,
-  ]);
-  // The page that spends the budget is the last one the chart takes, and it reports no more history.
-  expect(prepends).toHaveLength(pagesWithinBudget);
-  expect(prepends.at(-1)?.complete).toBe(false);
-
-  const readsAfterBudget = pages.requests.length;
-  tickBars.requestOlderTicks();
-  expect(pages.requests).toHaveLength(readsAfterBudget);
 });

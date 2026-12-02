@@ -77,6 +77,13 @@ const pointerHead = (page: Page) => page.locator('.tool-rail button[aria-label="
 const pointerHeadIcon = (page: Page) => pointerHead(page).locator('.drawing-tool-icon');
 
 /**
+ * The pointer group of the rail. The rail renders one split button per group, so the split button, its
+ * arrow tab and its chevron are only unambiguous inside the pointer group's own box — the trend line
+ * group has the same parts.
+ */
+const pointerGroup = (page: Page) => page.locator('[data-tool-group="pointers"]');
+
+/**
  * The arrow tab and the crosshair icon both open the tool menu, so the pointer has
  * to be on the split button first — the tab is revealed on hover/focus
  * (TV-style) and is not clickable while it is hidden.
@@ -85,15 +92,17 @@ async function openToolMenu(page: Page): Promise<void> {
   // Park off the rail first: Escape hides the chevron until the pointer comes
   // back, and hover() alone emits no fresh pointerenter while it is still there.
   await page.mouse.move(700, 700);
-  await page.locator('.tool-rail-split').hover();
-  await expect(page.locator('.tool-rail-arrow')).toBeVisible();
-  await page.locator('.tool-rail-arrow').click();
+  await pointerGroup(page).locator('.tool-rail-split').hover();
+  await expect(pointerGroup(page).locator('.tool-rail-arrow')).toBeVisible();
+  await pointerGroup(page).locator('.tool-rail-arrow').click();
   await expect(page.locator('.tool-flyout')).toBeVisible();
 }
 
 /** The chevron's computed transform: `none` while the menu is closed, a 180 degree turn while open. */
 async function arrowTransform(page: Page): Promise<string> {
-  return page.locator('.tool-rail-arrow-glyph').evaluate((glyph) => getComputedStyle(glyph).transform);
+  return pointerGroup(page)
+    .locator('.tool-rail-arrow-glyph')
+    .evaluate((glyph) => getComputedStyle(glyph).transform);
 }
 
 test.describe('crosshair', () => {
@@ -101,7 +110,7 @@ test.describe('crosshair', () => {
     page,
   }) => {
     const { pageErrors } = await gotoWithStub(page);
-    const arrow = page.locator('.tool-rail-arrow');
+    const arrow = pointerGroup(page).locator('.tool-rail-arrow');
     const head = pointerHead(page);
     const menu = page.locator('.tool-flyout');
     await expect(menu).toHaveCount(0);
@@ -130,7 +139,7 @@ test.describe('crosshair', () => {
     // hovering again (a fresh pointerenter) brings the chevron back.
     await page.mouse.move(700, 700);
     await expect(arrow).toBeHidden();
-    await page.locator('.tool-rail-split').hover();
+    await pointerGroup(page).locator('.tool-rail-split').hover();
     await expect(arrow).toBeVisible();
     // The group's icon opens the same menu; Escape closes it the same way.
     await head.click();

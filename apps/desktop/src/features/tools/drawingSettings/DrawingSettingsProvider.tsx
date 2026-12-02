@@ -1,4 +1,5 @@
 import { createContext, useCallback, useMemo, useState, type ReactNode } from 'react';
+import type { TimeModel } from '../../chart/engine/bars/timeModel';
 import type { ChartDrawings } from '../../chart/engine/drawings/chartDrawings';
 import type { ChartDrawingPoint, ChartDrawingSelection } from '../../chart/engine/drawings/drawingRecord';
 import {
@@ -20,6 +21,8 @@ interface OpenDrawingSettings {
   readonly values: SettingValues;
   readonly points: readonly ChartDrawingPoint[];
   readonly timeframeVisibility: DrawingTimeframeVisibility;
+  /** The bars the drawing is read against, captured as the dialog opens, as the rows are read once. */
+  readonly timeModel?: TimeModel;
 }
 
 /** What the app shares about drawing settings: the one command that opens them. */
@@ -68,6 +71,7 @@ interface OpenDrawingSettingsDialogProps {
   readonly target: OpenDrawingSettings | null;
   readonly selection: ChartDrawingSelection | null;
   readonly onPreview: DrawingSettingsDialogProps['onPreview'];
+  readonly onPreviewPoints: DrawingSettingsDialogProps['onPreviewPoints'];
   readonly onRevert: DrawingSettingsDialogProps['onRevert'];
   readonly onSave: DrawingSettingsDialogProps['onSave'];
   readonly onClose: () => void;
@@ -78,6 +82,7 @@ function OpenDrawingSettingsDialog({
   target,
   selection,
   onPreview,
+  onPreviewPoints,
   onRevert,
   onSave,
   onClose,
@@ -100,7 +105,9 @@ function OpenDrawingSettingsDialog({
       initialValues={target.values}
       initialPoints={target.points}
       initialTimeframeVisibility={target.timeframeVisibility}
+      timeModel={target.timeModel}
       onPreview={onPreview}
+      onPreviewPoints={onPreviewPoints}
       onRevert={onRevert}
       onSave={onSave}
       onClose={onClose}
@@ -131,7 +138,7 @@ export function DrawingSettingsProvider({ children }: DrawingSettingsProviderPro
       // Opening selects the drawing too, so the dialog clears itself when another drawing is picked.
       drawings?.select(toolId, drawingId);
       const stored = storedDrawingState(drawings, toolId, drawingId, plugin);
-      setTarget({ toolId, drawingId, ...stored });
+      setTarget({ toolId, drawingId, ...stored, timeModel: chart.current?.timeModel });
     },
     [chart],
   );
@@ -161,10 +168,18 @@ export function DrawingSettingsProvider({ children }: DrawingSettingsProviderPro
     }
   };
 
+  /** Shows the edited anchors on the open drawing without saving them: what a resting Coordinates tab does. */
+  const previewPoints: DrawingSettingsDialogProps['onPreviewPoints'] = (points) => {
+    if (target !== null) {
+      chart.current?.drawings.previewPoints(target.toolId, target.drawingId, points);
+    }
+  };
+
   // Closing without OK puts the stored settings back, undoing any preview; repeating it changes nothing.
   const revertPreview: DrawingSettingsDialogProps['onRevert'] = () => {
     if (target !== null) {
       chart.current?.drawings.endSettingsPreview(target.toolId, target.drawingId);
+      chart.current?.drawings.endPointsPreview(target.toolId, target.drawingId);
     }
   };
 
@@ -179,6 +194,7 @@ export function DrawingSettingsProvider({ children }: DrawingSettingsProviderPro
         target={target}
         selection={selection}
         onPreview={previewSettings}
+        onPreviewPoints={previewPoints}
         onRevert={revertPreview}
         onSave={saveSettings}
         onClose={closeSettings}

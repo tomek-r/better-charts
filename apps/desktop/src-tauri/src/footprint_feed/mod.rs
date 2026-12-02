@@ -43,7 +43,7 @@ use trading_core::volume_profile::TICK_FLAG_BID;
 pub(crate) const FOOTPRINT_TICK_BUDGET: usize = 500_000;
 /// Shortest interval between two live re-reads of the forming bar. Quotes arrive far more often than
 /// a bar's tick history needs reading again, and every re-read costs the EA a tick page.
-pub(crate) const FORMING_REREAD_INTERVAL: Duration = Duration::from_millis(1_000);
+pub(crate) const FORMING_REREAD_INTERVAL: Duration = Duration::from_millis(500);
 /// Bars one page asks for first when the candles report no tick count to size it from. The read
 /// doubles it while a page fits and halves it when one holds too many ticks, so a window of bars
 /// without counts costs few pages and a dense one stays within the EA's page.

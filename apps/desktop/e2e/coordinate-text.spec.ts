@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import type { TimeModel } from '../src/features/chart/engine/bars/timeModel';
 import type { ChartDrawingPoint } from '../src/features/chart/engine/drawings/drawingRecord';
 import {
   anchorFieldNames,
@@ -12,7 +13,8 @@ import { STUB_M5_INTERVAL_MS, STUB_NOW } from './helpers/tauriStub';
 
 /**
  * The Coordinates tab's text conversion: a stored anchor to the date, time and price a field shows and
- * back, in UTC, with each field validated on its own. Pure Node, no browser.
+ * back, in UTC, with each field validated on its own; a bar-anchored tool names its time as a slot of the
+ * loaded bars instead. Pure Node, no browser.
  */
 
 /** A stub-clock instant, so no calendar date is written down here. */
@@ -23,6 +25,30 @@ const BAR_DATE = BAR_ISO.slice(0, 10);
 const BAR_TIME = BAR_ISO.slice(11, 16);
 
 const VALID_ROW: CoordinateRowText = { date: BAR_DATE, time: BAR_TIME, price: '1.0850' };
+
+/** The open of the oldest of the five M5 bars a bar-mode row counts its slots from, on the stub clock's grid. */
+const FIRST_M5_BAR_MS = Math.floor(STUB_NOW / STUB_M5_INTERVAL_MS) * STUB_M5_INTERVAL_MS - 4 * STUB_M5_INTERVAL_MS;
+
+/** Five M5 bars one interval apart, with opens in epoch seconds as the chart keeps them. */
+function m5TimeModel(): TimeModel {
+  const bars = Array.from({ length: 5 }, (_, index) => ({
+    time: (FIRST_M5_BAR_MS + index * STUB_M5_INTERVAL_MS) / 1000,
+    open: 1.085,
+    high: 1.086,
+    low: 1.084,
+    close: 1.0855,
+    volume: 120,
+  }));
+  return {
+    bars,
+    timeframe: 'M5',
+    intervalSeconds: STUB_M5_INTERVAL_MS / 1000,
+    lastBar: () => bars[bars.length - 1],
+  };
+}
+
+/** The bars a bar-anchored tool names its times on: slot 2 is the third bar's open. */
+const M5_TIME_MODEL = m5TimeModel();
 
 test('a time and price anchor shows its UTC date, time of day and price text', () => {
   expect(pointToRowText({ timeMs: BAR_MS, price: '1.0850' })).toEqual(VALID_ROW);
@@ -115,3 +141,38 @@ test('rows are the same only when every field reads the same', () => {
   expect(sameRowTexts([VALID_ROW], [{ ...VALID_ROW, time: '00:00:00' }])).toBe(false);
   expect(sameRowTexts([VALID_ROW], [])).toBe(false);
 });
+
+/** Bar mode: a tool that names its times on the loaded bars asks for a whole slot instead of a clock. */
+
+test('a bar-mode anchor asks for the bar slot instead of the date and time of day', () => {
+  expect(anchorFieldNames('timePrice', 'bar')).toEqual(['price', 'bar']);
+  expect(anchorFieldNames('time', 'bar')).toEqual(['bar']);
+  expect(anchorFieldNames('price', 'bar')).toEqual(['price']);
+});
+
+test('a bar-mode anchor shows the slot of its bar and reads back to that bar open', () => {
+  const timeMs = FIRST_M5_BAR_MS + 2 * STUB_M5_INTERVAL_MS;
+  const row = pointToRowText({ timeMs, price: '1.0850' }, 'bar', M5_TIME_MODEL);
+
+  expect(row).toEqual({ date: '', time: '', price: '1.0850', bar: '2' });
+  expect(rowTextToPoint(row, 'timePrice', 'bar', M5_TIME_MODEL)).toEqual({ timeMs, price: '1.0850' });
+});
+
+test('a row shows a price on the digits the chart shows prices with, and as stored while it names none', () => {
+  const point: ChartDrawingPoint = { timeMs: BAR_MS, price: '27375.878158990003' };
+  const twoDigitModel: TimeModel = { ...M5_TIME_MODEL, pricePrecision: 2 };
+
+  expect(pointToRowText(point, 'bar', twoDigitModel).price).toBe('27375.88');
+  expect(pointToRowText(point, 'bar', M5_TIME_MODEL).price).toBe('27375.878158990003');
+});
+
+/** A slot is a whole number of bars, so its text holds no fraction and no other character. */
+const INVALID_BARS = ['', 'abc', '2.5'];
+
+for (const bar of INVALID_BARS) {
+  test(`the bar "${bar}" is rejected`, () => {
+    const row: CoordinateRowText = { date: '', time: '', price: '1.0850', bar };
+    expect(invalidCoordinateFields(row, 'timePrice', 'bar')).toEqual(['bar']);
+    expect(rowTextToPoint(row, 'timePrice', 'bar', M5_TIME_MODEL)).toBeUndefined();
+  });
+}

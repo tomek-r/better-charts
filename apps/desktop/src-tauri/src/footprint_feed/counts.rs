@@ -475,6 +475,10 @@ pub(crate) struct CountsLive {
     counts: BarCounts,
     /// Whether this read finishes the bar the chart left instead of following the forming one.
     closing: bool,
+    /// How many answers in a row this read could not count: a closing read asks such a page again within
+    /// [`MAX_UNLOADED_RETRIES`] before it drops the bar it cannot finish, and a page that counts resets
+    /// the count.
+    unloaded_answers: usize,
 }
 
 impl CountsLive {
@@ -483,6 +487,7 @@ impl CountsLive {
         Self {
             counts: BarCounts::new(span),
             closing,
+            unloaded_answers: 0,
         }
     }
 
@@ -496,9 +501,20 @@ impl CountsLive {
 
     /// Folds the answer to the page this read asks for in. A no-progress answer, one that loaded no tick
     /// of a bar whose candle counts trades, and one for another page leave the state unchanged, so the
-    /// read asks the same page again.
-    pub(crate) fn accept(&mut self, answer: &TickFootprintHistorySnapshot) {
-        self.counts.accept_page(answer);
+    /// read asks the same page again. Answers whether the answer counted the bar, which such an answer
+    /// does not.
+    pub(crate) fn accept(&mut self, answer: &TickFootprintHistorySnapshot) -> bool {
+        let counted = self.counts.accept_page(answer);
+        if counted {
+            self.unloaded_answers = 0;
+        }
+        counted
+    }
+
+    /// Whether `answer` loaded no tick of a bar whose candle counts trades, so it says nothing about the
+    /// bar's trades: the page is worth asking again while the EA loads them.
+    pub(crate) fn answered_without_ticks(&self, answer: &TickFootprintHistorySnapshot) -> bool {
+        answered_without_ticks(&self.counts.page(), answer)
     }
 
     /// The trades counted so far: one per level and side.
@@ -582,17 +598,19 @@ impl BarCounts {
 
     /// Folds the answer to the page this bar's read asks for in, when it is that page and moved the bar
     /// on: its levels merge into the bar's, and its boundary and carry become the ones the next page asks
-    /// from. A page of another range, one that certified no progress, and one that loaded no tick of a bar
-    /// whose candle counts trades, leave the bar untouched.
-    fn accept_page(&mut self, answer: &TickFootprintHistorySnapshot) {
+    /// from. Answers whether the answer counted, which only a page of this read's range that moved the
+    /// bar on does: a page of another range, one that certified no progress, and one that loaded no tick
+    /// of a bar whose candle counts trades, leave the bar untouched and answer `false`.
+    fn accept_page(&mut self, answer: &TickFootprintHistorySnapshot) -> bool {
         let continuing = self.page();
         if !continuing.awaits(answer) || answer.through_ms <= self.through_ms {
-            return;
+            return false;
         }
         if answered_without_ticks(&continuing, answer) {
-            return;
+            return false;
         }
         self.count_page(&continuing, answer);
+        true
     }
 
     /// Merges the answer to `continuing` into the bar's counts: its levels, the millisecond it reached
@@ -676,7 +694,9 @@ pub(crate) enum CountsOutcome {
     Next(CountsPage),
     /// The read is covered, spent or stopped: the observer hears the ticks.
     Finished,
-    /// The read was dropped before this page arrived, because the chart changed.
+    /// The page left the read as it was: it was dropped before the page arrived, because the chart
+    /// changed, or it answered a range the forming read has already moved past, so the next quote asks
+    /// the page that read's fresh end names.
     Idle,
 }
 
@@ -781,7 +801,8 @@ impl FootprintFeed {
     /// Folds one answered page of the forming bar's counts read in: its levels grow with every page, and
     /// a read that reached its end answers for the bar as far as it has formed. The closing read of the
     /// bar the chart left starts the following forming bar's first read the moment it lands, so that
-    /// bar is never left blank until the next quote.
+    /// bar is never left blank until the next quote. A page the read cannot count is recovered from
+    /// instead of asked again for ever — see [`FootprintFeed::recover_live_page`].
     pub(crate) fn accept_counts_live_page(
         &mut self,
         answer: &TickFootprintHistorySnapshot,
@@ -789,10 +810,15 @@ impl FootprintFeed {
         let Some(live) = self.counts_live.as_mut() else {
             return CountsOutcome::Idle;
         };
-        live.accept(answer);
+        if !live.accept(answer) {
+            return self.recover_live_page(answer);
+        }
+        let Some(live) = self.counts_live.as_ref() else {
+            return CountsOutcome::Idle;
+        };
         let next_page = live.next_page();
-        self.counts_live_awaited = next_page.is_some();
         let closed_bar_landed = next_page.is_none() && live.closing();
+        self.counts_live_awaited = next_page.is_some();
         if let Some(page) = next_page {
             return CountsOutcome::Next(page);
         }
@@ -800,6 +826,40 @@ impl FootprintFeed {
         if !closed_bar_landed {
             return CountsOutcome::Finished;
         }
+        match self.start_forming_bar_counts_read() {
+            Some(page) => CountsOutcome::Next(page),
+            None => CountsOutcome::Finished,
+        }
+    }
+
+    /// Recovers from an answer the forming bar's read could not count, which would otherwise leave the
+    /// read asking the same page again. A forming read lets the page go instead of asking a range the
+    /// bar has already moved past: clearing the wait and the interval lets the next quote ask the page
+    /// its fresh end names, and that read then asks only for the trades the bar gained. A closing read
+    /// asks a page that loaded none of the bar's trades again within [`MAX_UNLOADED_RETRIES`], and past
+    /// that drops the bar it cannot finish and reads the new forming bar at once, so no quote is needed
+    /// to leave the stuck read.
+    fn recover_live_page(&mut self, answer: &TickFootprintHistorySnapshot) -> CountsOutcome {
+        let Some(live) = self.counts_live.as_mut() else {
+            return CountsOutcome::Idle;
+        };
+        if !live.closing() {
+            self.counts_live_awaited = false;
+            self.next_forming_read_at = None;
+            return CountsOutcome::Idle;
+        }
+        if live.answered_without_ticks(answer) && live.unloaded_answers < MAX_UNLOADED_RETRIES {
+            live.unloaded_answers += 1;
+            self.counts_live_awaited = true;
+            return match live.next_page() {
+                Some(page) => CountsOutcome::Next(page),
+                None => CountsOutcome::Finished,
+            };
+        }
+        let open_ms = live.span().open_ms;
+        self.counts_live = None;
+        self.counts_live_awaited = false;
+        self.drop_partial_bar(open_ms);
         match self.start_forming_bar_counts_read() {
             Some(page) => CountsOutcome::Next(page),
             None => CountsOutcome::Finished,

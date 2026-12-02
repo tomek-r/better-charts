@@ -60,6 +60,11 @@ function recordOf(points: ChartDrawingPoint[], patch: Partial<ChartToolDrawingRe
   return { id: 'stored-1', locked: false, visible: true, settings: {}, points, ...patch };
 }
 
+/** The record of a drawing added with no state: the tool's default settings and its plain anchors. */
+function defaultRecord(id: string): ChartToolDrawingRecord {
+  return { id, locked: false, visible: true, settings: { period: 20 }, points: [TIME_POINT, TIME_POINT] };
+}
+
 test('an added drawing exports its id, flags, settings and points, and hears that it is shown', () => {
   const { collection } = buildCollection();
   const drawing = new FakeDrawingShape(10, [TIME_POINT, BOTH_POINT]);
@@ -76,9 +81,7 @@ test('an added drawing exports its id, flags, settings and points, and hears tha
 test('a drawing added without state starts unlocked, visible, with the tool default settings', () => {
   const { collection } = buildCollection();
   const id = collection.add(new FakeDrawingShape(10, [TIME_POINT, TIME_POINT]));
-  expect(collection.exportRecords()).toEqual([
-    { id, locked: false, visible: true, settings: { period: 20 }, points: [TIME_POINT, TIME_POINT] },
-  ]);
+  expect(collection.exportRecords()).toEqual([defaultRecord(id)]);
 });
 
 /** One rule kind: the anchor lists it keeps, and the ones it drops. */
@@ -360,4 +363,101 @@ test('anchors the tool cannot restore change nothing and leave the old drawing a
 
   expect(collection.entries()[0].drawing).toBe(old);
   expect(old.events).toEqual(['shown']);
+});
+
+/** Two more time anchors the two-time rule holds: what a second preview in a row paints. */
+const NEXT_PREVIEW_POINTS: ChartDrawingPoint[] = [
+  { timeMs: 6_000, price: null },
+  { timeMs: 7_000, price: null },
+];
+
+/** A collection holding one drawing with the stored anchors, with that drawing and its id. */
+interface PreviewHarness extends Harness {
+  readonly stored: FakeDrawingShape;
+  readonly id: string;
+}
+
+function collectionWithStoredDrawing(): PreviewHarness {
+  const harness = buildCollection();
+  const stored = new FakeDrawingShape(10, [TIME_POINT, TIME_POINT]);
+  return { ...harness, stored, id: harness.collection.add(stored) };
+}
+
+test('a preview of other anchors changes the entries and hits but not the exported records', () => {
+  const { collection, stored, id } = collectionWithStoredDrawing();
+
+  expect(collection.previewPoints(id, MOVED_POINTS)).toBe(true);
+
+  const previewed = collection.entries()[0].drawing;
+  expect(previewed).not.toBe(stored);
+  expect(previewed.points()).toEqual(MOVED_POINTS);
+  expect(previewed.events).toEqual(['shown']);
+  expect(collection.hits(id, 0, 0)).toBe(true);
+  expect(collection.hits(id, 10, 0)).toBe(false);
+  expect(collection.exportRecords()).toEqual([defaultRecord(id)]);
+});
+
+test('ending an anchors preview disposes of the preview drawing and shows the stored anchors again', () => {
+  const { collection, stored, id, repaints } = collectionWithStoredDrawing();
+  collection.previewPoints(id, MOVED_POINTS);
+  const previewed = collection.entries()[0].drawing;
+  const repaintsBefore = repaints();
+
+  expect(collection.endPointsPreview(id)).toBe(true);
+
+  expect(repaints()).toBe(repaintsBefore + 1);
+  expect(previewed.events).toEqual(['shown', 'disposed']);
+  expect(collection.entries()[0].drawing).toBe(stored);
+  expect(collection.hits(id, 10, 0)).toBe(true);
+  expect(collection.exportRecords()[0].points).toEqual([TIME_POINT, TIME_POINT]);
+  expect(collection.endPointsPreview(id)).toBe(false);
+  expect(collection.endPointsPreview('missing')).toBe(false);
+});
+
+test('anchors the rule refuses, or an unknown id, preview nothing and repaint nothing', () => {
+  const { collection, stored, id, repaints } = collectionWithStoredDrawing();
+  const repaintsBefore = repaints();
+
+  expect(collection.previewPoints(id, [TIME_POINT])).toBe(false);
+  expect(collection.previewPoints(id, [TIME_POINT, PRICE_POINT])).toBe(false);
+  expect(collection.previewPoints('missing', MOVED_POINTS)).toBe(false);
+
+  expect(collection.entries()[0].drawing).toBe(stored);
+  expect(repaints()).toBe(repaintsBefore);
+});
+
+test('a second preview replaces the first one and disposes of it', () => {
+  const { collection, id } = collectionWithStoredDrawing();
+  collection.previewPoints(id, MOVED_POINTS);
+  const first = collection.entries()[0].drawing;
+
+  collection.previewPoints(id, NEXT_PREVIEW_POINTS);
+
+  expect(first.events).toEqual(['shown', 'disposed']);
+  expect(collection.entries()[0].drawing.points()).toEqual(NEXT_PREVIEW_POINTS);
+});
+
+test('hiding or deleting a drawing reaches the preview painting over it too', () => {
+  const { collection, stored, id } = collectionWithStoredDrawing();
+  collection.previewPoints(id, MOVED_POINTS);
+  const previewed = collection.entries()[0].drawing;
+
+  collection.setVisible(id, false);
+  expect(previewed.events).toEqual(['shown', 'hidden']);
+  expect(stored.events).toEqual(['shown', 'hidden']);
+
+  collection.delete(id);
+  expect(previewed.events).toEqual(['shown', 'hidden', 'disposed']);
+  expect(stored.events).toEqual(['shown', 'hidden', 'disposed']);
+});
+
+test('clearing the collection disposes of the preview painting over a drawing', () => {
+  const { collection, id } = collectionWithStoredDrawing();
+  collection.previewPoints(id, MOVED_POINTS);
+  const previewed = collection.entries()[0].drawing;
+
+  collection.clear();
+
+  expect(previewed.events).toEqual(['shown', 'disposed']);
+  expect(collection.entries()).toEqual([]);
 });

@@ -63,6 +63,14 @@ The Exits hook selects draft-version and broker-preview changes only while both 
 
 `useBridgeQuotePresentation` selects only bid, ask, and last, then formats those values outside the external-store selector. Chart and ticket quote views share it. Timestamp-only updates leave these views idle; changes to last-price precision still update formatting. The ticket supplies its instrument point size explicitly for spread points, while the chart retains its existing spread-text policy.
 
+## Drawing tool stores
+
+The drawing tools' two shared domains are scoped to the mounted workspace as well. `DrawingContextProvider.tsx` creates one favorites store and one inline text edit store with lazy React initializers and injects them as `FavoriteToolsContext` and `InlineTextEditContext`; both store factories are plain zustand vanilla stores, so nothing is a module global and a remount starts from storage.
+
+`favoriteDrawingTools.ts` keeps only the storage helpers, the store factory, and the selector hook: toggling a star writes the list to `storage ?? localStorage` under `FAVORITE_DRAWING_TOOLS_KEY` and notifies this workspace's subscribers, and the rail's flyout and the favorites bar read the same list through `useStore` with `useShallow`. `shared/inlineTextEditStore.ts` replaces the old `shared/inlineTextEditBus.ts` listener set: a tool asks for the editor through `ChartToolHost.requestTextEdit`, which `ChartControllerOptions` carries into the controller the workspace builds, and `InlineDrawingTextEditor.tsx` subscribes to the injected store instead of the bus. `pointDrawingTool.ts` no longer imports a bus, and `ChartDrawingTextEditRequest` lives with the tool contract in the chart engine.
+
+`e2e/drawing-tool-stores.spec.ts` checks the scope directly: two store instances share neither the starred ids nor the open edit, and a list persists through the storage its store was created with.
+
 ## Frontend console removal
 
 Subsequent owner decision: remove production frontend `console.*` calls. The frontend had no forwarding to a Tauri file logger. Logging-only execution-safety/recovery/reconciliation reads and the reconciliation log listener are removed rather than retained as unused work. The remaining listener order and mounted-session effect are preserved. Backend readers and durable execution journaling are unchanged.

@@ -14,4 +14,5 @@ pub mod protocol;
 pub mod symbol_cache;
 #[cfg(test)]
 mod test_clock;
+pub mod tick_bars;
 pub mod volume_profile;

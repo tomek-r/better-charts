@@ -29,12 +29,21 @@ export class SharedSeriesRead {
   constructor(
     private readonly source: IndicatorSeriesSource,
     readonly timeframe: string,
-    plan: SeriesReadPlan,
+    private readonly plan: SeriesReadPlan,
     symbol?: string,
   ) {
     this.key = seriesReadKey(symbol, timeframe);
     this.read = new IndicatorSeriesRead(source, () => this.announce(), symbol);
     this.read.start(plan);
+  }
+
+  /**
+   * Whether the candles this read asked for cover `nextPlan` too: both are one newest page, and the one this
+   * read asked for is at least as large. A higher timeframe's read then stays valid when another chart
+   * timeframe over the same symbol asks for a window no wider than the one it already holds.
+   */
+  coversHigherPlan(nextPlan: SeriesReadPlan): boolean {
+    return this.plan.kind === 'newest' && nextPlan.kind === 'newest' && this.plan.pages[0] >= nextPlan.pages[0];
   }
 
   /** The candles read so far, oldest first, the lower bar the chart's live bars build following them. */
@@ -142,4 +151,19 @@ export function dropSeriesReads(source: IndicatorSeriesSource): void {
   for (const shared of reads.values()) {
     shared.dispose();
   }
+}
+
+/**
+ * Drops the chart's one read of `timeframe` — of `symbol`'s candles on it when given — so a read started on the
+ * same key asks the host afresh instead of handing back the candles a plan too narrow for it left.
+ */
+export function dropSeriesRead(source: IndicatorSeriesSource, timeframe: string, symbol?: string): void {
+  const reads = seriesReadsBySource.get(source);
+  const key = seriesReadKey(symbol, timeframe);
+  const shared = reads?.get(key);
+  if (reads === undefined || shared === undefined) {
+    return;
+  }
+  reads.delete(key);
+  shared.dispose();
 }

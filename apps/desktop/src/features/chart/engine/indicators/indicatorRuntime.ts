@@ -3,10 +3,17 @@
  * never imports a concrete indicator or the registry they are registered in.
  */
 import type { ISeriesApi } from 'lightweight-charts';
+import { isPositiveFinite } from '../../../../shared/finiteNumber';
 import type { RenderBar } from '../bars/renderBar';
 import type { SettingValues } from '../settings/settingInputs';
 import { resolveSettingValues } from '../settings/settingsSchema';
-import type { ChartIndicator, ChartIndicatorDefinition, ChartIndicatorOutlet } from './indicatorContract';
+import {
+  indicatorWarmupBars,
+  type ChartIndicator,
+  type ChartIndicatorDefinition,
+  type ChartIndicatorOutlet,
+  type HistoryReplacedOptions,
+} from './indicatorContract';
 import { indicatorDisplayOf, indicatorSettingsSchema } from './indicatorDisplaySettings';
 import type { IndicatorFrame } from './indicatorFrame';
 import type { IndicatorLayer, IndicatorPaintOrder } from './indicatorLayer';
@@ -116,9 +123,9 @@ export class IndicatorRuntime {
   }
 
   /** A whole new history replaced the series: every attached indicator is told so, then loads again. */
-  historyReplaced(): void {
+  historyReplaced(options?: HistoryReplacedOptions): void {
     for (const entry of this.attached.values()) {
-      entry.indicator.historyReplaced?.();
+      entry.indicator.historyReplaced?.(options);
     }
     this.historyChanged();
   }
@@ -157,6 +164,25 @@ export class IndicatorRuntime {
       this.historyChanged();
     }
     return added;
+  }
+
+  /**
+   * The warm-up the first history request must add to the pane's own window: the deepest lookback among the
+   * attached indicators, each read with the settings it holds. A hidden indicator draws nothing, so it needs
+   * no bars of its own, and an indicator whose lookback the host cannot know warms up the host default.
+   */
+  warmupBars(): number {
+    let warmup = 0;
+    for (const entry of this.attached.values()) {
+      if (entry.hidden) {
+        continue;
+      }
+      const needed = indicatorWarmupBars(entry.indicator, entry.settings);
+      if (isPositiveFinite(needed)) {
+        warmup = Math.max(warmup, Math.ceil(needed));
+      }
+    }
+    return warmup;
   }
 
   /** Every attached indicator in attach order, with its resolved settings, as plain copies. */

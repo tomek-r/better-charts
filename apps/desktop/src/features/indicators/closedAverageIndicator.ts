@@ -20,6 +20,16 @@ export abstract class ClosedAverageIndicator extends BarByBarIndicator {
   /** The average this indicator draws, started over from `length` on every load. */
   protected abstract averageOf(length: number): ClosedAverage;
 
+  /** The bars of its own timeframe the average needs before its first value is right, for its stored length. */
+  warmupBars(settings: SettingValues): number {
+    return this.warmupFor(resolveWindowSettings(settings, WINDOW_DEFAULTS).length);
+  }
+
+  /** The lookback an average of `length` needs: a simple one knows its first value once the window is full. */
+  protected warmupFor(length: number): number {
+    return length;
+  }
+
   protected reset(settings: SettingValues): void {
     const { length, source } = resolveWindowSettings(settings, WINDOW_DEFAULTS);
     this.source = source;

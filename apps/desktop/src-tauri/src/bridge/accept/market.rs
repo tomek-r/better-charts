@@ -218,8 +218,8 @@ pub(crate) fn accept_quote(
     }
     drop(market);
     // The quote only says the chart symbol traded: the forming bar's footprint comes from MT5's tick
-    // history, which the quote makes the host read again.
-    follow_footprint_quote(state, events);
+    // history, which the quote makes the host read again, as far as the quote's own millisecond.
+    follow_footprint_quote(state, events, quote.time_ms);
     let view = QuoteView::from(quote);
     *state.quote.lock().expect("quote mutex poisoned") = Some(view.clone());
     Some(view)

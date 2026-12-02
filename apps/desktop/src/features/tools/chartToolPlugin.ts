@@ -22,6 +22,26 @@ export type ChartToolPlugin<Id extends string = string> = ChartToolDefinition & 
   /**
    * Plugins sharing a group id render as one rail button whose flyout lists them in
    * registry order; `label` names the group. Plugins without one get a direct button.
+   * `section` titles the run of the flyout the member is listed under: consecutive members
+   * sharing one section sit together under that heading, and a divider separates the runs.
    */
-  readonly railGroup?: { id: string; label: string };
+  readonly railGroup?: { id: string; label: string; section?: string };
+  /**
+   * The tool's keyboard binding. `code` is the key the browser reports (`KeyboardEvent.code`,
+   * so the layout the user types on does not matter) and `key` the letter the flyout shows.
+   * Held with Alt alone: Option on macOS, Alt everywhere else.
+   */
+  readonly shortcut?: { readonly code: string; readonly key: string };
+  /**
+   * The settings the drawing toolbar edits directly, by setting input id. A tool leaves out
+   * the ids it has no input for, which is how the toolbar gets the buttons it shows.
+   */
+  readonly toolbarStyle?: {
+    readonly lineStyleId?: string;
+    /** The colour row that recolours every line the drawing paints, which the line colour button edits instead. */
+    readonly oneColorStyleId?: string;
+    readonly fillColorId?: string;
+    readonly textColorId?: string;
+    readonly textInputId?: string;
+  };
 };

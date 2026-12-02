@@ -14,6 +14,13 @@ export interface ChartDrawingCommands {
   setDrawingSettings(toolId: string, drawingId: string, settings: SettingValues): void;
   previewDrawingSettings(toolId: string, drawingId: string, settings: SettingValues): void;
   endDrawingSettingsPreview(toolId: string, drawingId: string): void;
+  /**
+   * Shows other anchors on one drawing, which is what a placement gesture paints while it drags. Optional,
+   * because a host that cannot restore a drawing from other anchors paints the stored ones instead.
+   */
+  previewDrawingPoints?(toolId: string, drawingId: string, points: readonly ChartDrawingPoint[]): void;
+  /** Drops an anchors preview and shows the stored anchors again; optional beside `previewDrawingPoints`. */
+  endDrawingPointsPreview?(toolId: string, drawingId: string): void;
   setDrawingTimeframeVisibility(toolId: string, drawingId: string, visibility: DrawingTimeframeVisibility): void;
   setDrawingPoints(toolId: string, drawingId: string, points: readonly ChartDrawingPoint[]): boolean;
   exportDrawings(): ChartDrawingRecord[];
@@ -204,6 +211,24 @@ export class ChartDrawings {
    */
   endSettingsPreview(toolId: string, drawingId: string): void {
     this.commands.endDrawingSettingsPreview(toolId, drawingId);
+    this.repaint();
+  }
+
+  /**
+   * Shows other anchors on one drawing of any tool without saving them, which is what a placement gesture
+   * paints while the user drags; nothing is reported as a change, so the stored set stays as it was.
+   */
+  previewPoints(toolId: string, drawingId: string, points: readonly ChartDrawingPoint[]): void {
+    this.commands.previewDrawingPoints?.(toolId, drawingId, points);
+    this.repaint();
+  }
+
+  /**
+   * Puts the stored anchors back on one drawing of any tool, dropping a preview: what ends a placement
+   * gesture. Nothing is reported as a change, so the stored set stays as it was.
+   */
+  endPointsPreview(toolId: string, drawingId: string): void {
+    this.commands.endDrawingPointsPreview?.(toolId, drawingId);
     this.repaint();
   }
 

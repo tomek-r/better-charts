@@ -145,6 +145,11 @@ export class RsiIndicator extends BarByBarIndicator {
   private source: SettingInputSource = DEFAULT_SOURCE;
   private state: RsiState = INITIAL_STATE;
 
+  /** The bars of its own timeframe the RSI needs before its first value is right: the seed, then three windows. */
+  warmupBars(settings: SettingValues): number {
+    return resolveWindowSettings(settings, DEFAULT_WINDOW_SETTINGS).length * 3 + 1;
+  }
+
   protected reset(settings: SettingValues): void {
     const { length, source } = resolveWindowSettings(settings, DEFAULT_WINDOW_SETTINGS);
     this.length = length;

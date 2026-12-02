@@ -15,8 +15,8 @@
 //! an EA that did not.
 
 use super::{
-    drop_footprint_feed, indicator_series::is_valid_series_key, BridgeState, KeyedRoute,
-    LatestPerKeySlots, OutboundSlot,
+    drop_chart_tick_read, drop_footprint_feed, indicator_series::is_valid_series_key, BridgeState,
+    KeyedRoute, LatestPerKeySlots, OutboundSlot,
 };
 use serde::Serialize;
 use std::{
@@ -229,10 +229,11 @@ pub(crate) fn queue_indicator_ticks(state: &BridgeState, request: IndicatorTicks
 
 /// Forgets every queued and awaited tick request of `state`: a new session or
 /// another chart symbol makes all of them stale. The chart's footprint reads travel through these
-/// requests, so their feed goes with them.
+/// requests, so their feed goes with them, and so does the chart's tick bars read.
 pub(crate) fn clear_indicator_ticks(state: &BridgeState) {
     ticks_slots(state).clear();
     drop_footprint_feed(state);
+    drop_chart_tick_read(state);
 }
 
 #[cfg(test)]

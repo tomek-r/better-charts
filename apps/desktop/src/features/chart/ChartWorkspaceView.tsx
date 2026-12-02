@@ -10,6 +10,7 @@ import { ChartPartialClose } from '../partial-close/ChartPartialClose';
 import { useChartDrawn } from './useChartDrawn';
 import { ChartDrawingPersistence } from './drawingPersistence/ChartDrawingPersistence';
 import { ChartDrawingToolbar } from '../tools/drawingToolbar/ChartDrawingToolbar';
+import { FavoriteDrawingToolsBar } from '../tools/favorites/FavoriteDrawingToolsBar';
 import { ChartSettingsDialogHost } from './chartSettings/dialog/ChartSettingsDialogHost';
 
 import { ChartIndicatorLegendCommands } from '../indicators/ChartIndicatorLegendCommands';
@@ -39,6 +40,7 @@ export function ChartWorkspaceView() {
             <ChartIndicatorSelectionKeys />
             <ChartPartialClose />
             <ChartDrawingToolbar />
+            <FavoriteDrawingToolsBar />
           </ChartCanvas>
         </section>
         <div className="chart-footer">

@@ -164,6 +164,17 @@ export class MacdIndicator extends BarByBarIndicator {
   private state: MacdState = INITIAL_STATE;
   private computed: ComputedMacd | null = null;
 
+  /**
+   * The bars of its own timeframe the MACD needs before its first value is right: the longer average seeds the
+   * difference and the signal smooths that difference, so three times their sum covers both seeds.
+   */
+  warmupBars(settings: SettingValues): number {
+    const fast = numberSetting(settings, FAST_LENGTH_INPUT, DEFAULT_FAST_LENGTH);
+    const slow = numberSetting(settings, SLOW_LENGTH_INPUT, DEFAULT_SLOW_LENGTH);
+    const signal = numberSetting(settings, SIGNAL_LENGTH_INPUT, DEFAULT_SIGNAL_LENGTH);
+    return (Math.max(fast, slow) + signal) * 3;
+  }
+
   protected reset(settings: SettingValues): void {
     this.fastLength = numberSetting(settings, FAST_LENGTH_INPUT, DEFAULT_FAST_LENGTH);
     this.slowLength = numberSetting(settings, SLOW_LENGTH_INPUT, DEFAULT_SLOW_LENGTH);

@@ -88,3 +88,30 @@ export function createFakeToolHost(marketDataPort: MarketDataPort): FakeToolHost
     },
   };
 }
+
+/**
+ * A host that actually maps a pointer to a time and a price, for the specs that only build a tool and paint
+ * its preview: four M1 bars twenty pixels apart over a 600×400 pane, so anchor 1080 ms sits at x = 20 and
+ * price 300 sits at y = 100. Every callback a preview does not reach for is an inert no-op.
+ */
+export function createPreviewToolHost(): ChartToolHost {
+  return {
+    barSeries: {
+      bars: [{ time: 1020 }, { time: 1080 }, { time: 1140 }, { time: 1200 }],
+      timeframe: 'M1',
+      intervalSeconds: 60,
+    },
+    geometry: {
+      viewport: () => ({ chartRect: { x: 0, y: 0, width: 600, height: 400 } }),
+      timeToX: (ms: number) => ((ms / 1000 - 1020) / 60) * 20,
+      xToTime: (x: number) => (1020 + (x / 20) * 60) * 1000,
+      priceToY: (p: number) => 400 - p,
+      yToPrice: (y: number) => 400 - y,
+      slotAt: (x: number) => Math.round(x / 20),
+    },
+    requestRepaint: () => undefined,
+    returnToDefaultTool: () => undefined,
+    drawingPlaced: () => undefined,
+    drawingsChanged: () => undefined,
+  } as unknown as ChartToolHost;
+}

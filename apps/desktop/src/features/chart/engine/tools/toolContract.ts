@@ -23,6 +23,12 @@ export interface ChartToolGeometry {
   yToPrice(y: number): number;
   /** Whole logical slot under a pane x: a bar index, or past the newest bar a future slot. */
   slotAt(x: number): number | null;
+  /**
+   * Fractional logical slot under a pane x: the continuous inverse of `timeToX`, for placing an anchor
+   * between two bars instead of on the nearer one. Null while the chart cannot place the x. Display-only:
+   * a slot from here is a chart coordinate and must never become an order input.
+   */
+  fractionalSlotAt?(x: number): number | null;
 }
 
 /**
@@ -70,6 +76,19 @@ export interface ChartBitmapSpace {
   readonly width: number;
   readonly height: number;
   withContext(paint: (context: CanvasRenderingContext2D) => void): void;
+}
+
+/** What the app needs to open an inline editor on one drawing's text, in pane CSS px. */
+export interface ChartDrawingTextEditRequest {
+  readonly toolId: string;
+  readonly drawingId: string;
+  readonly x: number;
+  readonly y: number;
+  readonly currentText: string;
+  /** The rotation the drawing's text is painted at, in radians; omitted when it is painted upright. */
+  readonly angle?: number;
+  /** The size the drawing's text is painted at, in pane CSS px; omitted leaves the editor its own size. */
+  readonly fontSize?: number;
 }
 
 /**
@@ -199,6 +218,17 @@ export interface ChartToolHost {
   drawingPlaced(drawingId: string): void;
   /** A user edit changed a committed drawing; reported for saving. Never called from reset or import. */
   drawingsChanged(): void;
+  /**
+   * Asks the app to edit one drawing's text in place, at the pane point the drawing's `+ Add text`
+   * cue sits on. Omitted on a chart whose app shows no editor, which then drops the request.
+   */
+  requestTextEdit?: (request: ChartDrawingTextEditRequest) => void;
+  /**
+   * Whether the app's editor is open on that drawing's text right now. A tool paints the text itself while
+   * this is false and leaves it to the editor while it is true, so the same text is never drawn twice.
+   * Omitted on a chart whose app shows no editor, which then always paints the text.
+   */
+  isEditingText?: (toolId: string, drawingId: string) => boolean;
 }
 
 /** What the owner of a tool set supplies; the set adds the drawing callbacks and the timeframe check. */

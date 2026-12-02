@@ -1373,3 +1373,63 @@ fn a_counts_snapshot_that_does_not_answer_its_request_ends_the_read() {
         .expect("the bars are a list")
         .is_empty());
 }
+
+#[test]
+fn a_new_bar_whose_first_counted_page_loaded_no_ticks_is_read_again_by_the_next_quote() {
+    let window = [candle(0, "100"), candle(MINUTE_MS, "100")];
+    let (state, recorded) = counted_chart(&window);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+
+    // The chart's new bar opens, and the heartbeat has not reached past its opening millisecond: the
+    // bar's first counted page covers that millisecond alone, and MT5 has not loaded its ticks yet.
+    assert!(accept_quote(&events, &state, SESSION, chart_quote(MINUTE_MS)).is_some());
+    let opening = claim_page(&state);
+    assert_eq!(opening.key, CHART_FOOTPRINT_LIVE_KEY);
+    assert_eq!(
+        (opening.page.from_ms, opening.page.to_ms),
+        (MINUTE_MS, MINUTE_MS + 1)
+    );
+    let empty = counts_page(MINUTE_MS, MINUTE_MS + 1, true, MINUTE_MS + 1, &[]);
+    assert!(accept_footprint_counts_page(
+        &state,
+        &events,
+        CHART_FOOTPRINT_LIVE_KEY,
+        &empty
+    ));
+    assert!(
+        claim_next_tick_request(&state, &state.next_request_id, Instant::now()).is_none(),
+        "the page the bar has moved past is not asked again"
+    );
+
+    // The next quote reaches past the bar's opening millisecond, so the page it asks for covers it and
+    // the trades the bar traded since.
+    assert!(accept_quote(&events, &state, SESSION, chart_quote(MINUTE_MS + 500)).is_some());
+    let live = claim_page(&state);
+    assert_eq!(live.key, CHART_FOOTPRINT_LIVE_KEY);
+    assert_eq!(
+        (live.page.from_ms, live.page.to_ms),
+        (MINUTE_MS, MINUTE_MS + 501),
+        "the page reaches the quote's own millisecond"
+    );
+    let answered = counts_page(
+        live.page.from_ms,
+        live.page.to_ms,
+        true,
+        live.page.to_ms,
+        &[("100", "3", "2")],
+    );
+    assert!(accept_footprint_counts_page(
+        &state,
+        &events,
+        CHART_FOOTPRINT_LIVE_KEY,
+        &answered
+    ));
+
+    let forming = recorded.named(CHART_FOOTPRINT_FORMING_EVENT);
+    let event = forming
+        .last()
+        .expect("the counted page publishes the forming bar");
+    assert_eq!(event["bar"]["openMs"], MINUTE_MS);
+    assert_eq!(event["bar"]["buyVolume"], "3");
+    assert_eq!(event["bar"]["sellVolume"], "2");
+}

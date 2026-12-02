@@ -246,6 +246,14 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
     this.registry.endDrawingSettingsPreview(toolId, drawingId);
   }
 
+  previewDrawingPoints(toolId: string, drawingId: string, points: readonly ChartDrawingPoint[]): void {
+    this.registry.previewDrawingPoints(toolId, drawingId, points);
+  }
+
+  endDrawingPointsPreview(toolId: string, drawingId: string): void {
+    this.registry.endDrawingPointsPreview(toolId, drawingId);
+  }
+
   setDrawingPoints(toolId: string, drawingId: string, points: readonly ChartDrawingPoint[]): boolean {
     return this.registry.setDrawingPoints(toolId, drawingId, points);
   }

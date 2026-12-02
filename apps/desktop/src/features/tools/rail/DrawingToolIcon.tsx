@@ -1,5 +1,5 @@
-import type { ChartToolIconSpec } from './chartToolPlugin';
-import { findChartToolPlugin, type ChartToolId } from './registry';
+import type { ChartToolIconSpec } from '../chartToolPlugin';
+import { findChartToolPlugin, type ChartToolId } from '../registry';
 
 export function DrawingToolIcon({
   name,

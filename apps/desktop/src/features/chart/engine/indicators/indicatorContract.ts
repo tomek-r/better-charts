@@ -29,6 +29,12 @@ export interface ChartIndicatorOutlet {
   readonly tickSource: IndicatorTickSource | undefined;
 }
 
+/** What the history replacing the series tells an indicator: whether it is the same symbol's, whose reads stay valid. */
+export interface HistoryReplacedOptions {
+  /** True when the replacement kept the symbol and changed only the timeframe, so candles read of it still hold. */
+  readonly sameSymbol?: boolean;
+}
+
 /**
  * An indicator attached to a chart, as the engine drives it: bars in, a frame out, nothing else.
  *
@@ -58,11 +64,32 @@ export interface ChartIndicator {
   /**
    * Told before the `load` that follows a whole new history — another symbol, another timeframe or a
    * reconnect — and never for an older page: an indicator holding results computed for the old bars drops
-   * them here, so it never draws them on the new ones.
+   * them here, so it never draws them on the new ones. `options.sameSymbol` says those bars are of the same
+   * symbol, so what was read of it stays valid.
    */
-  historyReplaced?(): void;
+  historyReplaced?(options?: HistoryReplacedOptions): void;
+  /**
+   * How many bars of its own timeframe the indicator needs before its first value is right: the first history
+   * request asks for that many more, so a long window does not draw empty until a second page arrives.
+   */
+  warmupBars?(settings: SettingValues): number;
   /** Development builds only: a read-only view of the indicator's state for the e2e suite. */
   testApi?(): unknown;
+}
+
+/**
+ * The warm-up the host assumes for an indicator whose lookback it cannot know — a Pine Script or external
+ * indicator, which names no `warmupBars` of its own. 600 bars cover a 200-bar EMA while staying within one
+ * history page, so such an indicator still starts on values that are right.
+ */
+export const DEFAULT_INDICATOR_WARMUP_BARS = 600;
+
+/**
+ * How many bars of its own timeframe `indicator` needs before its first value is right: the value its own
+ * `warmupBars` reports — zero included — or the host default when it names none.
+ */
+export function indicatorWarmupBars(indicator: ChartIndicator, settings: SettingValues): number {
+  return indicator.warmupBars === undefined ? DEFAULT_INDICATOR_WARMUP_BARS : indicator.warmupBars(settings);
 }
 
 /**
