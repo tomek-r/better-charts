@@ -13,13 +13,14 @@ import {
   SETTING_STYLE_LINE_WIDTHS,
   settingStyleKey,
   type SettingStyleColor,
+  type SettingStyleLevel,
   type SettingStyleLine,
 } from '../../chart/engine/settings/settingStyles';
 
 /**
- * The settings the line drawings share: the `line` and `color` rows of the Style tab and the Inputs of
- * a text label. A tool declares them and reads them back through `readLineStyle`, so one dash, width
- * and colour rule holds for every drawing instead of being copied into each tool.
+ * The settings the line drawings share: the `line`, `level` and `color` rows of the Style tab and the
+ * Inputs of a text label. A tool declares them and reads them back through `readLineStyle`, so one dash,
+ * width and colour rule holds for every drawing instead of being copied into each tool.
  */
 
 /** How one line of a drawing is painted, read from the flattened style values. */
@@ -72,6 +73,19 @@ export function lineStyleDef(id: string, title: string, defaults: LineDrawStyle)
 /** A fill row: a colour, shown with a checkbox of its own unless the fill is always painted. */
 export function fillColorDef(id: string, title: string, defaultColor: string, visible = true): SettingStyleColor {
   return { kind: 'color', id, title, defaults: { visible, color: defaultColor } };
+}
+
+/** The bounds and the step a `level` row offers; each is optional, so a row may sit at any number. */
+type LevelBounds = Pick<SettingStyleLevel, 'minValue' | 'maxValue' | 'step'>;
+
+/** A level row: a line's checkbox, colour, width and dash pattern, plus the value its line sits at. */
+export function levelStyleDef(
+  id: string,
+  title: string,
+  defaults: SettingStyleLevel['defaults'],
+  bounds?: LevelBounds,
+): SettingStyleLevel {
+  return { kind: 'level', id, title, ...bounds, defaults };
 }
 
 /** The Extend Left and Extend Right switches, in that order, off unless the tool says otherwise. */

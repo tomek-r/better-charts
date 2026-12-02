@@ -7,7 +7,8 @@ import type { LineDrawStyle, TextHorizontalAlign, TextVerticalAlign } from './li
 /**
  * The canvas work the geometric drawings share: a segment in its stored style, a crisp one-pixel
  * horizontal or vertical line, the handles a selected drawing shows, a filled polygon, the text a
- * line carries and the price-axis tags of a selected drawing's anchors.
+ * line carries, the style options a line paints on itself — its middle point, its anchors' price labels
+ * and an arrowhead on either end — and the price-axis tags of a selected drawing's anchors.
  *
  * Everything paints in pane CSS px on the target's media-space context, except the orthogonal line,
  * which snaps to the canvas' device pixels. Each function saves and restores what it sets, so no
@@ -56,7 +57,6 @@ const TEXT_MASK_COLOR = palette.panel;
 const ADD_TEXT_COLOR = palette.muted;
 
 const AXIS_TAG_FONT_SIZE = 11;
-const AXIS_TAG_FONT = `400 ${AXIS_TAG_FONT_SIZE}px system-ui, sans-serif`;
 const AXIS_TAG_PADDING_X = 4;
 const AXIS_TAG_PADDING_Y = 2;
 const AXIS_TAG_RADIUS = 2;
@@ -64,11 +64,27 @@ const AXIS_TAG_RADIUS = 2;
 const FULL_CIRCLE_RADIANS = Math.PI * 2;
 const HALF_TURN_RADIANS = Math.PI;
 const QUARTER_TURN_RADIANS = HALF_TURN_RADIANS / 2;
+/** The angle an upright label is written at: no turn at all. */
+const UPRIGHT_TEXT_ANGLE = 0;
 
 /** The canvas font of a drawing's text, at the size, weight and slant its settings ask for. */
 function textFont(fontSize: number, bold: boolean, italic: boolean): string {
   return `${italic ? 'italic ' : ''}${bold ? '700' : '400'} ${fontSize}px system-ui, sans-serif`;
 }
+
+/** How a tag's text is written: the canvas font itself, and the height of the box that holds the text. */
+interface TagFont {
+  readonly css: string;
+  readonly boxHeight: number;
+}
+
+/** A tag's font at one size, its box standing on the tag's own padding above and below the text. */
+function tagFontOf(size: number): TagFont {
+  return { css: textFont(size, false, false), boxHeight: size + AXIS_TAG_PADDING_Y * 2 };
+}
+
+/** The font every tag on an axis is written in: the tag style at its own size. */
+const AXIS_TAG_FONT = tagFontOf(AXIS_TAG_FONT_SIZE);
 
 /** Whether every coordinate the caller handed in can be painted; an off-scale price is NaN. */
 function allFinite(...values: number[]): boolean {
@@ -232,6 +248,22 @@ function paintHandleHalo(
   ctx.restore();
 }
 
+/**
+ * The middle point of a line, painted for as long as the drawing is shown whether it is selected or not: a
+ * disc in the line's own colour, at the radius of a round handle, where a drag moves the whole line from.
+ */
+export function drawMiddlePointDot(ctx: CanvasRenderingContext2D, x: number, y: number, color: string): void {
+  if (!allFinite(x, y)) {
+    return;
+  }
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x, y, HANDLE_RADIUS, 0, FULL_CIRCLE_RADIANS);
+  ctx.fill();
+  ctx.restore();
+}
+
 /** A closed shape filled in one colour, e.g. the body of a triangle or the band of a channel. */
 export function drawFillPolygon(
   ctx: CanvasRenderingContext2D,
@@ -253,6 +285,49 @@ export function drawFillPolygon(
   ctx.restore();
 }
 
+/** How long an end arrowhead is, as a multiple of the line's width, and the shortest one painted. */
+const ARROW_LENGTH_PER_WIDTH = 6;
+const ARROW_MIN_LENGTH = 8;
+/** How far an arrowhead's back corners spread from its axis, as a share of its length. */
+const ARROW_SPREAD_SHARE = 0.4;
+
+/**
+ * An arrowhead at one end of a line: a triangle filled in the line's colour and sized by its width, its tip
+ * on the anchor and its back corners turned towards the rest of the line, so it points away from the drawing.
+ * A tip with nothing to point away from paints nothing, as its direction is then undefined.
+ */
+export function drawLineEndArrow(
+  ctx: CanvasRenderingContext2D,
+  tip: { readonly x: number; readonly y: number },
+  awayFrom: { readonly x: number; readonly y: number },
+  style: LineDrawStyle,
+): void {
+  const reach = Math.hypot(tip.x - awayFrom.x, tip.y - awayFrom.y);
+  if (reach === 0) {
+    return;
+  }
+  const unitX = (tip.x - awayFrom.x) / reach;
+  const unitY = (tip.y - awayFrom.y) / reach;
+  const length = Math.max(ARROW_MIN_LENGTH, style.width * ARROW_LENGTH_PER_WIDTH);
+  const spread = length * ARROW_SPREAD_SHARE;
+  const tailX = tip.x - unitX * length;
+  const tailY = tip.y - unitY * length;
+  drawFillPolygon(
+    ctx,
+    [
+      tip,
+      { x: tailX - unitY * spread, y: tailY + unitX * spread },
+      { x: tailX + unitY * spread, y: tailY - unitX * spread },
+    ],
+    style.color,
+  );
+}
+/**
+ * How a line's label reads: turned to the line's own angle, so the label of a vertical line reads bottom to top,
+ * or left upright to be written across the line.
+ */
+export type LineTextOrientation = 'alongLine' | 'upright';
+
 /** How a line's text is painted, past the colour and size every label names. */
 interface AngledTextOptions {
   readonly color: string;
@@ -266,6 +341,8 @@ interface AngledTextOptions {
   readonly vAlign?: 'top' | 'middle' | 'bottom';
   /** Where the label sits along the line: on its middle, or a short inset inside one of its ends. */
   readonly hAlign?: 'left' | 'center' | 'right';
+  /** How the label reads; omitted turns it to the line's own angle, as every drawing without the choice does. */
+  readonly orientation?: LineTextOrientation;
 }
 
 /** A label as its painter reads it: every option resolved to what the canvas is told. */
@@ -276,6 +353,7 @@ interface AngledTextPaint {
   readonly italic: boolean;
   readonly vAlign: TextVerticalAlign;
   readonly hAlign: TextHorizontalAlign;
+  readonly orientation: LineTextOrientation;
 }
 
 /** The line's two ends in the order its text reads, left to right. */
@@ -302,7 +380,8 @@ interface TextPlacement {
  * weight, slant and alignment its settings ask for. A line pointing left is flipped a half turn, keeping the
  * text upright and left to right, and a panel-coloured mask behind each written line keeps it legible over the
  * bars. A text centred on the line sits on its midpoint; one aligned to an end sits a short inset inside that
- * end, and one aligned to the top or the bottom clears the line.
+ * end, and one aligned to the top or the bottom clears the line. A text asked for upright is written across the
+ * line with no turn at all, which is where the alignments then take their plain screen meaning.
  *
  * A selected line with no text offers the `+ Add text` cue instead, centred on the line's midpoint, and answers
  * the box it covers in pane CSS px together with its angle and text size, which is what a press on the cue is
@@ -338,7 +417,7 @@ export function drawAngledLineText(
   return hitBox === undefined ? {} : { hitBox };
 }
 
-/** The paint a line's label asks for, with an unset weight, slant or alignment reading as its plain default. */
+/** The paint a line's label asks for, with an unset weight, slant, alignment or orientation reading as its default. */
 function textPaintOf(options: AngledTextOptions): AngledTextPaint {
   return {
     color: options.color,
@@ -347,6 +426,7 @@ function textPaintOf(options: AngledTextOptions): AngledTextPaint {
     italic: options.italic === true,
     vAlign: options.vAlign ?? 'middle',
     hAlign: options.hAlign ?? 'center',
+    orientation: options.orientation ?? 'alongLine',
   };
 }
 
@@ -366,7 +446,7 @@ function paintAngledText(
   text: string,
   paint: AngledTextPaint,
 ): TextHitBox | undefined {
-  const angle = readableTextAngle(x1, y1, x2, y2);
+  const angle = textAngleOf(paint, x1, y1, x2, y2);
   const ends = readableEndsOf(x1, y1, x2, y2, angle);
   if (ends === undefined) {
     return undefined;
@@ -516,13 +596,22 @@ function cueHitBox(
 /** The screen angle of the line in radians, flipped a half turn whenever the line points left. */
 function readableTextAngle(x1: number, y1: number, x2: number, y2: number): number {
   const angle = Math.atan2(y2 - y1, x2 - x1);
-  if (angle > QUARTER_TURN_RADIANS) {
+  // An upright line is turned to -90°, so its text reads bottom to top as TradingView writes it.
+  if (angle >= QUARTER_TURN_RADIANS) {
     return angle - HALF_TURN_RADIANS;
   }
-  if (angle <= -QUARTER_TURN_RADIANS) {
+  if (angle < -QUARTER_TURN_RADIANS) {
     return angle + HALF_TURN_RADIANS;
   }
   return angle;
+}
+
+/**
+ * The angle a label is written at: the line's own readable angle, or no turn at all while the label reads upright
+ * across the line, which keeps a vertical line's text left to right.
+ */
+function textAngleOf({ orientation }: AngledTextPaint, x1: number, y1: number, x2: number, y2: number): number {
+  return orientation === 'upright' ? UPRIGHT_TEXT_ANGLE : readableTextAngle(x1, y1, x2, y2);
 }
 
 /** Fills a panel-coloured rounded mask behind one line of a text, in the text's own frame. */
@@ -540,6 +629,33 @@ function paintTextMask(ctx: CanvasRenderingContext2D, left: number, top: number,
 }
 
 /**
+ * A box's corner radii, in the canvas' top-left, top-right, bottom-right and bottom-left order. Mutable
+ * because `roundRect` takes a plain array of them.
+ */
+type TagCorners = [number, number, number, number];
+
+/**
+ * One tag to paint, on an axis or beside an anchor: the text it holds and the colour it takes, in a box as
+ * tall as its own font's tag height and as wide as its text needs, at the left edge and top the caller gives it.
+ */
+interface TagBox {
+  readonly accentColor: string;
+  readonly text: string;
+  readonly corners: TagCorners;
+  readonly font: TagFont;
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+}
+
+/** The top edge of the time axis, which is where every time tag hangs from. */
+const TIME_TAG_TOP = 0;
+
+/** The corners a tag squares against the edge of the axis it hangs from, and rounds on its far side. */
+const PRICE_TAG_CORNERS: TagCorners = [0, AXIS_TAG_RADIUS, AXIS_TAG_RADIUS, 0];
+const TIME_TAG_CORNERS: TagCorners = [0, 0, AXIS_TAG_RADIUS, AXIS_TAG_RADIUS];
+
+/**
  * The price-axis tags of a selected drawing's anchors: one accent box per anchor price, at the axis'
  * left edge with the price written in it, so the price of every grabbed anchor is readable without a
  * crosshair. The engine hands this pass a context shifted by the pane width, so pane x still applies
@@ -551,7 +667,7 @@ export function drawPriceAxisAnchorTags(target: ChartDrawTarget, prices: readonl
     return;
   }
   const { context, viewport } = target;
-  const paneWidth = viewport.chartRect.width;
+  const axisLeft = viewport.chartRect.width;
   const paneHeight = viewport.chartRect.height;
   const tagged = new Set<number>();
   for (const price of prices) {
@@ -563,30 +679,143 @@ export function drawPriceAxisAnchorTags(target: ChartDrawTarget, prices: readonl
       continue;
     }
     tagged.add(price);
-    paintAxisTag(context, paneWidth, y, formatPointPrice(price), accentColor);
+    const text = formatPointPrice(price);
+    paintTagBox(context, {
+      accentColor,
+      text,
+      corners: PRICE_TAG_CORNERS,
+      font: AXIS_TAG_FONT,
+      left: axisLeft,
+      top: Math.round(y - AXIS_TAG_FONT.boxHeight / 2),
+      width: tagBoxWidthOf(context, text, AXIS_TAG_FONT),
+    });
   }
 }
 
-/** One anchor tag: an accent box at the axis' left edge, the anchor price written inside it. */
-function paintAxisTag(
-  ctx: CanvasRenderingContext2D,
-  axisLeft: number,
-  y: number,
-  text: string,
+/** One drawing's time as its tag on the time axis writes it: the pane x it sits at, and the text to write. */
+export interface TimeAxisTag {
+  readonly x: number;
+  readonly text: string;
+}
+
+/**
+ * The time-axis tags of the drawings that mark an instant: one box per tag, holding the time written the way
+ * the axis writes it. The engine hands this pass the time axis as it is, and the axis is as wide as the pane,
+ * so pane x applies as it is; a tag is centred on its x and held inside the axis, so one near an edge stays
+ * readable instead of leaving the axis.
+ */
+export function drawTimeAxisAnchorTags(
+  target: ChartDrawTarget,
+  tags: readonly TimeAxisTag[],
   accentColor: string,
 ): void {
+  if (target.layer.surface !== 'timeAxis' || target.layer.depth !== 'belowTradingOverlays') {
+    return;
+  }
+  const { context, viewport } = target;
+  const axisWidth = viewport.chartRect.width;
+  for (const { x, text } of tags) {
+    if (!Number.isFinite(x)) {
+      continue;
+    }
+    const width = tagBoxWidthOf(context, text, AXIS_TAG_FONT);
+    paintTagBox(context, {
+      accentColor,
+      text,
+      corners: TIME_TAG_CORNERS,
+      font: AXIS_TAG_FONT,
+      left: clampInsideAxis(x - width / 2, width, axisWidth),
+      top: TIME_TAG_TOP,
+      width,
+    });
+  }
+}
+
+/** The width a tag's box needs around its text: the text in the tag's font, plus the shared padding. */
+function tagBoxWidthOf(ctx: CanvasRenderingContext2D, text: string, font: TagFont): number {
   ctx.save();
-  ctx.font = AXIS_TAG_FONT;
+  ctx.font = font.css;
   const width = Math.ceil(ctx.measureText(text).width) + AXIS_TAG_PADDING_X * 2;
-  const height = AXIS_TAG_FONT_SIZE + AXIS_TAG_PADDING_Y * 2;
-  const top = Math.round(y - height / 2);
+  ctx.restore();
+  return width;
+}
+
+/** A tag's left edge, centred on x and held between the axis' edges so the box never paints off the axis. */
+function clampInsideAxis(left: number, width: number, axisWidth: number): number {
+  return Math.max(0, Math.min(left, axisWidth - width));
+}
+
+/** Paints one tag: its rounded box in the given colour, its text centred inside it. */
+function paintTagBox(ctx: CanvasRenderingContext2D, tag: TagBox): void {
+  const { left, top, width, font } = tag;
+  const { boxHeight } = font;
+  ctx.save();
+  ctx.font = font.css;
   ctx.beginPath();
-  ctx.roundRect(axisLeft, top, width, height, [0, AXIS_TAG_RADIUS, AXIS_TAG_RADIUS, 0]);
-  ctx.fillStyle = accentColor;
+  ctx.roundRect(left, top, width, boxHeight, tag.corners);
+  ctx.fillStyle = tag.accentColor;
   ctx.fill();
   ctx.fillStyle = palette.textBright;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, axisLeft + width / 2, top + height / 2);
+  ctx.fillText(tag.text, left + width / 2, top + boxHeight / 2);
   ctx.restore();
+}
+
+/** How far a price label stands clear of the anchor it names, in pane CSS px. */
+const ANCHOR_PRICE_LABEL_GAP = 4;
+
+/** The corners of a price label written beside an anchor: rounded on every side, clear of the pane's edges. */
+const ANCHOR_PRICE_LABEL_CORNERS: TagCorners = [AXIS_TAG_RADIUS, AXIS_TAG_RADIUS, AXIS_TAG_RADIUS, AXIS_TAG_RADIUS];
+
+/**
+ * One anchor of a line whose price is written beside it: where the anchor sits in pane CSS px, the price it
+ * holds, and the side of the anchor the label takes, so the two labels of a line do not cover each other.
+ */
+export interface AnchorPriceLabel {
+  readonly x: number;
+  readonly y: number;
+  readonly price: number;
+  readonly side: 'above' | 'below';
+}
+
+/**
+ * The prices of a line's anchors, each written in the tag style beside its own anchor, above or below it,
+ * and never on an axis. An anchor the scale cannot place, or a price it cannot write, paints nothing. A
+ * drawing that writes its prices at a size of its own names it; without one the tag size applies.
+ */
+export function drawAnchorPriceLabels(
+  ctx: CanvasRenderingContext2D,
+  labels: readonly AnchorPriceLabel[],
+  accentColor: string,
+  fontSize?: number,
+): void {
+  const font = tagFontOf(fontSize ?? AXIS_TAG_FONT_SIZE);
+  for (const label of labels) {
+    paintAnchorPriceLabel(ctx, label, accentColor, font);
+  }
+}
+
+/** One anchor's price in a tag beside that anchor, standing clear of it by a small gap. */
+function paintAnchorPriceLabel(
+  ctx: CanvasRenderingContext2D,
+  label: AnchorPriceLabel,
+  accentColor: string,
+  font: TagFont,
+): void {
+  const { x, y, price, side } = label;
+  if (!allFinite(x, y, price)) {
+    return;
+  }
+  const text = formatPointPrice(price);
+  const width = tagBoxWidthOf(ctx, text, font);
+  paintTagBox(ctx, {
+    accentColor,
+    text,
+    corners: ANCHOR_PRICE_LABEL_CORNERS,
+    font,
+    left: x - width / 2,
+    top: side === 'above' ? y - ANCHOR_PRICE_LABEL_GAP - font.boxHeight : y + ANCHOR_PRICE_LABEL_GAP,
+    width,
+  });
 }

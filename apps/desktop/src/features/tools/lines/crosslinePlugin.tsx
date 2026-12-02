@@ -4,7 +4,8 @@ import { LINE_ICON_FRAME, lineStyles } from './lineSettings';
 
 /**
  * The crossline: one time-and-price anchor, a crisp full-width line and a crisp full-height line crossing
- * where it was placed. It carries no text: the two lines are what the drawing is.
+ * where it was placed, its price tagged on the price axis and its time on the time axis. It carries no
+ * text: the two lines are what the drawing is.
  */
 export const crosslinePlugin: ChartToolPlugin<'crossline'> = createOrthogonalLinePlugin({
   id: 'crossline',
@@ -24,4 +25,6 @@ export const crosslinePlugin: ChartToolPlugin<'crossline'> = createOrthogonalLin
   styles: lineStyles(),
   shape: 'cross',
   anchorKind: 'timePrice',
+  priceAxisTag: true,
+  timeAxisTag: true,
 });

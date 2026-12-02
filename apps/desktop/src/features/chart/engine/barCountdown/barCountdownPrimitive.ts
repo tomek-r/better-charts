@@ -7,7 +7,16 @@ import { priceTagHeight, tagStackTops } from '../quotes/tagStack';
 import { paintTag, tagLayout } from '../text/priceTag';
 import { barCountdownDefaultOptions, type BarCountdownOptions, type BarCountdownState } from './barCountdownOptions';
 import { DEFAULT_TIMEFRAME } from '../../../../shared/bridge/timeframes';
-import { isTickBuiltInterval } from '../../../../shared/bridge/chartIntervals';
+import { isTickBuiltInterval, ticksPerBarOf } from '../../../../shared/bridge/chartIntervals';
+
+/** The tag of an N-tick interval: the ticks the newest bar still needs, all of them once it is whole. */
+function ticksLeftText(ticksPerBar: number, newestBarTicks: number | undefined): string {
+  if (newestBarTicks === undefined) {
+    return '';
+  }
+  const ticksNeeded = ticksPerBar - newestBarTicks;
+  return String(ticksNeeded > 0 ? ticksNeeded : ticksPerBar);
+}
 
 /**
  * Counts the current bar down on the price axis, under the Bid label.
@@ -65,6 +74,7 @@ export class BarCountdownPrimitive extends ChartSeriesPrimitive {
     next.askPrice = state.askPrice;
     next.connected = state.connected;
     next.suspended = state.suspended;
+    next.newestBarTicks = state.newestBarTicks;
     next.chartTypeBars = state.chartTypeBars;
     // Quotes arrive far more often than the label changes; compare before
     // asking the chart for a frame.
@@ -147,17 +157,27 @@ export class BarCountdownPrimitive extends ChartSeriesPrimitive {
   }
 
   /**
-   * Whether the tag counts anything at all: a tick-built interval's bar has no MT5 series behind it and a chart
-   * type's bar closes when the move that draws it happens, so neither has a moment to count down to.
+   * Whether the tag counts down a time, which needs the wake-up timer: a chart type's bar closes on the move that
+   * draws it and a tick-built bar on its ticks, so neither has a moment to count down to. An N-tick bar's tag counts
+   * ticks instead, which change only with a bar update that already repaints.
    */
   private countsDown(): boolean {
-    const { connected, suspended, timeframe, chartTypeBars } = this.state;
-    return connected && !suspended && !chartTypeBars && !isTickBuiltInterval(timeframe);
+    return this.tagLive() && !isTickBuiltInterval(this.state.timeframe);
+  }
+
+  /** Connected, unsuspended and drawing its own bars: what any tag needs before it says anything. */
+  private tagLive(): boolean {
+    const { connected, suspended, chartTypeBars } = this.state;
+    return connected && !suspended && !chartTypeBars;
   }
 
   /** Countdown text for the current broker second, ignoring visibility. */
   private tagText(): string {
-    const { symbol, barTimeSeconds, timeframe } = this.state;
+    const { symbol, barTimeSeconds, timeframe, newestBarTicks } = this.state;
+    const ticksPerBar = ticksPerBarOf(timeframe);
+    if (ticksPerBar !== undefined) {
+      return this.tagLive() ? ticksLeftText(ticksPerBar, newestBarTicks) : '';
+    }
     return this.countsDown() ? this.clock.text(symbol, barTimeSeconds, timeframe) : '';
   }
 

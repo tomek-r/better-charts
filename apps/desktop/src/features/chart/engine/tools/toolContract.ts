@@ -5,7 +5,7 @@ import type { RenderViewport } from '../surface/overlayRenderer';
 import type { ChartSizedLineAppearance } from '../surface/chartAppearance';
 import type { SettingInputDefinition } from '../settings/settingInputs';
 import type { SettingStyleDefinition } from '../settings/settingStyles';
-import type { ChartDrawingPointRule, ChartToolDrawings } from '../drawings/toolDrawings';
+import type { ChartDrawingPointRule, ChartDrawingRules, ChartToolDrawings } from '../drawings/toolDrawings';
 
 /** The viewport geometry a tool hit-tests against, in pane CSS pixels. */
 export interface ChartToolGeometry {
@@ -42,23 +42,29 @@ export interface ChartToolGeometry {
  * - `priceAxis`: the price-axis canvas. At `belowTradingOverlays` the context is shifted
  *   so pane x coordinates still apply (anything left of the axis is off canvas); at
  *   `aboveTradingOverlays` it is the canvas as is, in its own CSS px.
+ * - `otherPane`: a pane below the price pane, on its own canvas. The viewport's `chartRect` is
+ *   that pane's own box: its `height` is the pane's media height, while the x coordinates are
+ *   the price pane's, which every pane shares, so a vertical line lands on the same x in all.
  *
  * `depth`:
  * - `belowTradingOverlays`: under the position/order/staged zones and labels (and, on
  *   the price axis, under the axis tags).
  * - `aboveTradingOverlays`: above every trading overlay, under the pointer readout labels.
  *
- * The combinations that exist are `pane` and `priceAxis` at `belowTradingOverlays`, and
- * `pane`, `timeAxis` and `priceAxis` at `aboveTradingOverlays`. The three
- * `aboveTradingOverlays` surfaces are painted only while the pointer is over the pane,
- * so a line can follow the pointer across the axes (separate canvases).
+ * The layers that exist are `pane`, `otherPane`, `priceAxis` and `timeAxis` at `belowTradingOverlays`,
+ * and `pane`, `timeAxis` and `priceAxis` at `aboveTradingOverlays`. `otherPane` exists only at
+ * `belowTradingOverlays`, once per pane below the price pane: those panes hold no trading overlay to
+ * sit above. The three `aboveTradingOverlays` surfaces are painted only while the pointer is over the
+ * pane, so a line can follow the pointer across the axes (separate canvases). The `timeAxis` pass at
+ * `belowTradingOverlays` is painted on every repaint instead, pointer over the pane or not, so a
+ * vertical line or a crossline keeps its time label on the axis as a price tag stays on the price axis.
  *
  * A drawing does not choose a layer: the engine calls `drawDrawing` in the chart's
  * stacking order, so the drawings of every tool interleave, some under the series and
  * some over it.
  */
 export interface ChartDrawLayer {
-  readonly surface: 'pane' | 'timeAxis' | 'priceAxis';
+  readonly surface: 'pane' | 'otherPane' | 'timeAxis' | 'priceAxis';
   readonly depth: 'belowTradingOverlays' | 'aboveTradingOverlays';
 }
 
@@ -229,6 +235,12 @@ export interface ChartToolHost {
    * Omitted on a chart whose app shows no editor, which then always paints the text.
    */
   isEditingText?: (toolId: string, drawingId: string) => boolean;
+  /**
+   * Writes an instant the way the time axis writes it, so a drawing's label on the time axis reads like the
+   * axis' own and follows its time zone, format and precision. Omitted by a host with no chart behind it,
+   * such as a test's, whose tools then write no time label.
+   */
+  formatTimeLabel?: (timeMs: number) => string;
 }
 
 /** What the owner of a tool set supplies; the set adds the drawing callbacks and the timeframe check. */
@@ -258,6 +270,12 @@ export interface ChartToolDefinition {
   readonly inputs?: readonly SettingInputDefinition[];
   /** The per-plot style settings of every drawing, stored beside the inputs; omitted means none. */
   readonly styles?: readonly SettingStyleDefinition[];
+  /**
+   * Turns the settings an older version of the tool stored into the current shape, before they are
+   * resolved: what keeps the drawings saved before a tool renamed or restructured its settings paintable.
+   * Omitted by a tool whose stored settings have never changed shape.
+   */
+  readonly upgradeSettings?: ChartDrawingRules['upgradeSettings'];
   /**
    * The anchors every drawing of this tool carries: how many, and whether each holds a time, a
    * price or both. A tool with drawings declares it together with `inputs`; a tool without
