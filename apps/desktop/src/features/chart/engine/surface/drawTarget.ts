@@ -11,6 +11,10 @@ export const PRICE_AXIS_BELOW_TRADING_OVERLAYS: ChartDrawLayer = {
   surface: 'priceAxis',
   depth: 'belowTradingOverlays',
 };
+export const TIME_AXIS_BELOW_TRADING_OVERLAYS: ChartDrawLayer = {
+  surface: 'timeAxis',
+  depth: 'belowTradingOverlays',
+};
 export const PANE_ABOVE_TRADING_OVERLAYS: ChartDrawLayer = { surface: 'pane', depth: 'aboveTradingOverlays' };
 export const TIME_AXIS_ABOVE_TRADING_OVERLAYS: ChartDrawLayer = { surface: 'timeAxis', depth: 'aboveTradingOverlays' };
 export const PRICE_AXIS_ABOVE_TRADING_OVERLAYS: ChartDrawLayer = {

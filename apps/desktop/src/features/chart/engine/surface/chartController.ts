@@ -163,6 +163,8 @@ export class ChartController {
         this.tools.returnToDefaultTool();
         this.onToolRelease?.();
       },
+      // Lazy: the readouts this writes through are built below, long after the tools hold the host.
+      formatTimeLabel: (timeMs) => this.readouts.timeLabels.timeLabel(timeMs),
     };
     this.tools = new ChartToolSet(toolDefinitions, defaultToolId, toolHost, {
       cursorChanged: (toolCursor) => this.pointer.setToolCursor(toolCursor),

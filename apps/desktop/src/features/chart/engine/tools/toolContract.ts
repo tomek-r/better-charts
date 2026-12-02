@@ -48,10 +48,12 @@ export interface ChartToolGeometry {
  *   the price axis, under the axis tags).
  * - `aboveTradingOverlays`: above every trading overlay, under the pointer readout labels.
  *
- * The combinations that exist are `pane` and `priceAxis` at `belowTradingOverlays`, and
- * `pane`, `timeAxis` and `priceAxis` at `aboveTradingOverlays`. The three
- * `aboveTradingOverlays` surfaces are painted only while the pointer is over the pane,
- * so a line can follow the pointer across the axes (separate canvases).
+ * The layers that exist are `pane`, `priceAxis` and `timeAxis` at `belowTradingOverlays`, and
+ * `pane`, `timeAxis` and `priceAxis` at `aboveTradingOverlays`. The three `aboveTradingOverlays`
+ * surfaces are painted only while the pointer is over the pane, so a line can follow the pointer
+ * across the axes (separate canvases). The `timeAxis` pass at `belowTradingOverlays` is painted on
+ * every repaint instead, pointer over the pane or not, so a vertical line or a crossline keeps its
+ * time label on the axis as a price tag stays on the price axis.
  *
  * A drawing does not choose a layer: the engine calls `drawDrawing` in the chart's
  * stacking order, so the drawings of every tool interleave, some under the series and
@@ -229,6 +231,12 @@ export interface ChartToolHost {
    * Omitted on a chart whose app shows no editor, which then always paints the text.
    */
   isEditingText?: (toolId: string, drawingId: string) => boolean;
+  /**
+   * Writes an instant the way the time axis writes it, so a drawing's label on the time axis reads like the
+   * axis' own and follows its time zone, format and precision. Omitted by a host with no chart behind it,
+   * such as a test's, whose tools then write no time label.
+   */
+  formatTimeLabel?: (timeMs: number) => string;
 }
 
 /** What the owner of a tool set supplies; the set adds the drawing callbacks and the timeframe check. */

@@ -10,6 +10,7 @@ import {
   createDrawTarget,
   PANE_BELOW_TRADING_OVERLAYS,
   PRICE_AXIS_BELOW_TRADING_OVERLAYS,
+  TIME_AXIS_BELOW_TRADING_OVERLAYS,
 } from './drawTarget';
 import type { ChartDrawingPaintTarget, ChartDrawTarget } from '../tools/toolContract';
 import type { RenderViewport } from './overlayRenderer';
@@ -31,7 +32,7 @@ export interface WorkspaceRenderHost {
 }
 
 /**
- * One primitive owns paint ordering in both the pane and its price axis.
+ * One primitive owns paint ordering in the pane, its price axis and its time axis.
  *
  * The pane has two views, so a drawing paints on the side of the candle series the
  * chart's stacking order puts it on: the `normal` view carries the drawings stacked
@@ -41,11 +42,16 @@ export interface WorkspaceRenderHost {
  * here, so the overlays keep receiving the live state refs the app mutates. In the
  * `top` view the drawings paint first (e.g. a profile fill and then its selection
  * handles), which places them below every ui-layer row.
+ *
+ * The time axis has a view of its own that the chart paints on every repaint, whatever the
+ * pointer is doing, so a tool can keep a label on the axis: no overlay paints there, as the
+ * overlays belong to the pane and its price axis.
  */
 export class WorkspacePrimitive implements ISeriesPrimitive {
   requestUpdate?: () => void;
   private readonly pane: readonly IPrimitivePaneView[];
-  private readonly axis: readonly IPrimitivePaneView[];
+  private readonly priceAxis: readonly IPrimitivePaneView[];
+  private readonly timeAxis: readonly IPrimitivePaneView[];
   constructor(host: WorkspaceRenderHost, state: ChartOverlayState) {
     const overlays = buildChartPlugins(state);
     const belowBars: IPrimitivePaneRenderer = {
@@ -56,15 +62,15 @@ export class WorkspacePrimitive implements ISeriesPrimitive {
       },
       draw() {},
     };
-    const withOverlays = (axis: boolean): IPrimitivePaneRenderer => ({
+    const withOverlays = (onPriceAxis: boolean): IPrimitivePaneRenderer => ({
       draw(renderTarget) {
         renderTarget.useMediaCoordinateSpace(({ context }) => {
           const viewport = host.viewport();
           context.save();
-          if (axis) {
+          if (onPriceAxis) {
             context.translate(-viewport.chartRect.width, 0);
           }
-          const layer = axis ? PRICE_AXIS_BELOW_TRADING_OVERLAYS : PANE_BELOW_TRADING_OVERLAYS;
+          const layer = onPriceAxis ? PRICE_AXIS_BELOW_TRADING_OVERLAYS : PANE_BELOW_TRADING_OVERLAYS;
           host.drawTools(createDrawTarget(renderTarget, context, viewport, layer));
           for (const overlay of overlays) {
             context.save();
@@ -75,11 +81,20 @@ export class WorkspacePrimitive implements ISeriesPrimitive {
         });
       },
     });
+    // The time axis shares the pane's x coordinates, so its pass keeps the context as it is.
+    const timeAxisPass: IPrimitivePaneRenderer = {
+      draw(renderTarget) {
+        renderTarget.useMediaCoordinateSpace(({ context }) => {
+          host.drawTools(createDrawTarget(renderTarget, context, host.viewport(), TIME_AXIS_BELOW_TRADING_OVERLAYS));
+        });
+      },
+    };
     this.pane = [
       { zOrder: () => 'normal', renderer: () => belowBars },
       { zOrder: () => 'top', renderer: () => withOverlays(false) },
     ];
-    this.axis = [{ zOrder: () => 'top', renderer: () => withOverlays(true) }];
+    this.priceAxis = [{ zOrder: () => 'top', renderer: () => withOverlays(true) }];
+    this.timeAxis = [{ zOrder: () => 'top', renderer: () => timeAxisPass }];
   }
   attached({ requestUpdate }: SeriesAttachedParameter): void {
     this.requestUpdate = requestUpdate;
@@ -91,6 +106,10 @@ export class WorkspacePrimitive implements ISeriesPrimitive {
     return this.pane;
   }
   priceAxisPaneViews(): readonly IPrimitivePaneView[] {
-    return this.axis;
+    return this.priceAxis;
+  }
+  /** The always-painted time-axis pass: the library runs it on every repaint, pointer over the pane or not. */
+  timeAxisPaneViews(): readonly IPrimitivePaneView[] {
+    return this.timeAxis;
   }
 }
