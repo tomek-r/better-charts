@@ -3,11 +3,12 @@ import type { ChartDrawingPoint, ChartToolDrawingRecord } from '../src/features/
 import type { SettingValues } from '../src/features/chart/engine/settings/settingInputs';
 import { assertUniqueSettingKeys, resolveSettingValues } from '../src/features/chart/engine/settings/settingsSchema';
 import { settingStyleKey } from '../src/features/chart/engine/settings/settingStyles';
-import type { ChartDrawTarget, ChartTool } from '../src/features/chart/engine/tools/toolContract';
+import type { ChartTool } from '../src/features/chart/engine/tools/toolContract';
 import { parallelChannelPlugin } from '../src/features/tools/channels/parallelChannelPlugin';
 import type { PaneSegment } from '../src/features/tools/geometry/lineGeometry';
 import { STYLED_DASHED_LINE_PATTERN } from '../src/shared/canvas/dashPatterns';
-import { fakePane, newPaneCalls, type PaneCalls } from './helpers/fakePane';
+import type { PaneCalls } from './helpers/fakePane';
+import { paintedDrawing, placeChannelWith, soleDrawingId } from './helpers/placedChannel';
 import { createPreviewToolHost } from './helpers/fakeToolHost';
 
 /**
@@ -86,7 +87,7 @@ test('a level may sit below the first edge, so its coefficient takes a negative 
 });
 
 test('the 0 level draws the first edge, the 1 level the second, and the half level a dashed line between them', () => {
-  const calls = paintPlacedChannel(placeChannel());
+  const calls = paintedDrawing(placeChannel());
 
   expect(strokedSegments(calls)).toEqual([
     { x1: 20, y1: 100, x2: 60, y2: 100 },
@@ -101,7 +102,7 @@ test('a level the settings show strokes its own line at its own coefficient', ()
   const shownQuarter = resolveSettingValues(parallelChannelPlugin, { [settingStyleKey('level3', 'visible')]: true });
   tool.drawings?.setSettings(soleDrawingId(tool), shownQuarter);
 
-  expect(strokedSegments(paintPlacedChannel(tool))).toEqual([
+  expect(strokedSegments(paintedDrawing(tool))).toEqual([
     { x1: 20, y1: 100, x2: 60, y2: 100 },
     { x1: 20, y1: 112.5, x2: 60, y2: 112.5 },
     { x1: 20, y1: 125, x2: 60, y2: 125 },
@@ -147,34 +148,8 @@ test('a channel saved with levels already passes through the upgrade unchanged',
 /** One channel placed by its three presses, on the host that maps a pointer to a time and a price. */
 function placeChannel(): ChartTool {
   const tool = new parallelChannelPlugin.toolClass(createPreviewToolHost());
-  for (const [x, y] of CHANNEL_PRESSES) {
-    tool.pointerDown?.(x, y, 'startNewDrawing');
-    tool.pointerUp?.('released');
-  }
+  placeChannelWith(tool, CHANNEL_PRESSES);
   return tool;
-}
-
-/** The id the tool holds the one channel it placed under. */
-function soleDrawingId(tool: ChartTool): string {
-  const [drawingId] = tool.drawings?.drawingIds() ?? [];
-  if (drawingId === undefined) {
-    throw new Error('The three presses placed no channel.');
-  }
-  return drawingId;
-}
-
-/** The pane painting of the one committed channel, as the fake pane recorded it. */
-function paintPlacedChannel(tool: ChartTool): PaneCalls {
-  const calls = newPaneCalls();
-  const target = {
-    context: fakePane(calls),
-    layer: { surface: 'pane', depth: 'belowTradingOverlays' },
-    isDark: false,
-    pixelRatio: 1,
-  } as unknown as ChartDrawTarget;
-
-  tool.drawDrawing?.(target, soleDrawingId(tool));
-  return calls;
 }
 
 /** The segment each stroke ran, from the path the fake pane recorded: a stroke names the end of its own pair. */

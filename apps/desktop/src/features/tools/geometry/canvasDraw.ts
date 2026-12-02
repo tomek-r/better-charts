@@ -57,7 +57,6 @@ const TEXT_MASK_COLOR = palette.panel;
 const ADD_TEXT_COLOR = palette.muted;
 
 const AXIS_TAG_FONT_SIZE = 11;
-const AXIS_TAG_FONT = `400 ${AXIS_TAG_FONT_SIZE}px system-ui, sans-serif`;
 const AXIS_TAG_PADDING_X = 4;
 const AXIS_TAG_PADDING_Y = 2;
 const AXIS_TAG_RADIUS = 2;
@@ -72,6 +71,20 @@ const UPRIGHT_TEXT_ANGLE = 0;
 function textFont(fontSize: number, bold: boolean, italic: boolean): string {
   return `${italic ? 'italic ' : ''}${bold ? '700' : '400'} ${fontSize}px system-ui, sans-serif`;
 }
+
+/** How a tag's text is written: the canvas font itself, and the height of the box that holds the text. */
+interface TagFont {
+  readonly css: string;
+  readonly boxHeight: number;
+}
+
+/** A tag's font at one size, its box standing on the tag's own padding above and below the text. */
+function tagFontOf(size: number): TagFont {
+  return { css: textFont(size, false, false), boxHeight: size + AXIS_TAG_PADDING_Y * 2 };
+}
+
+/** The font every tag on an axis is written in: the tag style at its own size. */
+const AXIS_TAG_FONT = tagFontOf(AXIS_TAG_FONT_SIZE);
 
 /** Whether every coordinate the caller handed in can be painted; an off-scale price is NaN. */
 function allFinite(...values: number[]): boolean {
@@ -622,20 +635,18 @@ function paintTextMask(ctx: CanvasRenderingContext2D, left: number, top: number,
 type TagCorners = [number, number, number, number];
 
 /**
- * One tag to paint, on an axis or beside an anchor: the text it holds and the colour it takes, in a box that
- * is AXIS_TAG_HEIGHT tall and as wide as its text needs, at the left edge and top the caller gives it.
+ * One tag to paint, on an axis or beside an anchor: the text it holds and the colour it takes, in a box as
+ * tall as its own font's tag height and as wide as its text needs, at the left edge and top the caller gives it.
  */
 interface TagBox {
   readonly accentColor: string;
   readonly text: string;
   readonly corners: TagCorners;
+  readonly font: TagFont;
   readonly left: number;
   readonly top: number;
   readonly width: number;
 }
-
-/** The height of every axis tag: its font's size plus the padding above and below it. */
-const AXIS_TAG_HEIGHT = AXIS_TAG_FONT_SIZE + AXIS_TAG_PADDING_Y * 2;
 
 /** The top edge of the time axis, which is where every time tag hangs from. */
 const TIME_TAG_TOP = 0;
@@ -673,9 +684,10 @@ export function drawPriceAxisAnchorTags(target: ChartDrawTarget, prices: readonl
       accentColor,
       text,
       corners: PRICE_TAG_CORNERS,
+      font: AXIS_TAG_FONT,
       left: axisLeft,
-      top: Math.round(y - AXIS_TAG_HEIGHT / 2),
-      width: tagBoxWidthOf(context, text),
+      top: Math.round(y - AXIS_TAG_FONT.boxHeight / 2),
+      width: tagBoxWidthOf(context, text, AXIS_TAG_FONT),
     });
   }
 }
@@ -706,11 +718,12 @@ export function drawTimeAxisAnchorTags(
     if (!Number.isFinite(x)) {
       continue;
     }
-    const width = tagBoxWidthOf(context, text);
+    const width = tagBoxWidthOf(context, text, AXIS_TAG_FONT);
     paintTagBox(context, {
       accentColor,
       text,
       corners: TIME_TAG_CORNERS,
+      font: AXIS_TAG_FONT,
       left: clampInsideAxis(x - width / 2, width, axisWidth),
       top: TIME_TAG_TOP,
       width,
@@ -718,10 +731,10 @@ export function drawTimeAxisAnchorTags(
   }
 }
 
-/** The width a tag's box needs around its text: the text in the tags' font, plus the shared padding. */
-function tagBoxWidthOf(ctx: CanvasRenderingContext2D, text: string): number {
+/** The width a tag's box needs around its text: the text in the tag's font, plus the shared padding. */
+function tagBoxWidthOf(ctx: CanvasRenderingContext2D, text: string, font: TagFont): number {
   ctx.save();
-  ctx.font = AXIS_TAG_FONT;
+  ctx.font = font.css;
   const width = Math.ceil(ctx.measureText(text).width) + AXIS_TAG_PADDING_X * 2;
   ctx.restore();
   return width;
@@ -734,17 +747,18 @@ function clampInsideAxis(left: number, width: number, axisWidth: number): number
 
 /** Paints one tag: its rounded box in the given colour, its text centred inside it. */
 function paintTagBox(ctx: CanvasRenderingContext2D, tag: TagBox): void {
-  const { left, top, width } = tag;
+  const { left, top, width, font } = tag;
+  const { boxHeight } = font;
   ctx.save();
-  ctx.font = AXIS_TAG_FONT;
+  ctx.font = font.css;
   ctx.beginPath();
-  ctx.roundRect(left, top, width, AXIS_TAG_HEIGHT, tag.corners);
+  ctx.roundRect(left, top, width, boxHeight, tag.corners);
   ctx.fillStyle = tag.accentColor;
   ctx.fill();
   ctx.fillStyle = palette.textBright;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(tag.text, left + width / 2, top + AXIS_TAG_HEIGHT / 2);
+  ctx.fillText(tag.text, left + width / 2, top + boxHeight / 2);
   ctx.restore();
 }
 
@@ -767,32 +781,41 @@ export interface AnchorPriceLabel {
 
 /**
  * The prices of a line's anchors, each written in the tag style beside its own anchor, above or below it,
- * and never on an axis. An anchor the scale cannot place, or a price it cannot write, paints nothing.
+ * and never on an axis. An anchor the scale cannot place, or a price it cannot write, paints nothing. A
+ * drawing that writes its prices at a size of its own names it; without one the tag size applies.
  */
 export function drawAnchorPriceLabels(
   ctx: CanvasRenderingContext2D,
   labels: readonly AnchorPriceLabel[],
   accentColor: string,
+  fontSize?: number,
 ): void {
+  const font = tagFontOf(fontSize ?? AXIS_TAG_FONT_SIZE);
   for (const label of labels) {
-    paintAnchorPriceLabel(ctx, label, accentColor);
+    paintAnchorPriceLabel(ctx, label, accentColor, font);
   }
 }
 
 /** One anchor's price in a tag beside that anchor, standing clear of it by a small gap. */
-function paintAnchorPriceLabel(ctx: CanvasRenderingContext2D, label: AnchorPriceLabel, accentColor: string): void {
+function paintAnchorPriceLabel(
+  ctx: CanvasRenderingContext2D,
+  label: AnchorPriceLabel,
+  accentColor: string,
+  font: TagFont,
+): void {
   const { x, y, price, side } = label;
   if (!allFinite(x, y, price)) {
     return;
   }
   const text = formatPointPrice(price);
-  const width = tagBoxWidthOf(ctx, text);
+  const width = tagBoxWidthOf(ctx, text, font);
   paintTagBox(ctx, {
     accentColor,
     text,
     corners: ANCHOR_PRICE_LABEL_CORNERS,
+    font,
     left: x - width / 2,
-    top: side === 'above' ? y - ANCHOR_PRICE_LABEL_GAP - AXIS_TAG_HEIGHT : y + ANCHOR_PRICE_LABEL_GAP,
+    top: side === 'above' ? y - ANCHOR_PRICE_LABEL_GAP - font.boxHeight : y + ANCHOR_PRICE_LABEL_GAP,
     width,
   });
 }

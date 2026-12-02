@@ -23,7 +23,13 @@ import {
   TEXT_INPUT_ID,
 } from '../lines/lineSettings';
 import { fractionalSlotOf, timePriceOf, type GeometricAnchor, type TimePriceAnchor } from '../geometry/anchorPoint';
-import { drawAngledLineText, drawFillPolygon, drawStyledSegment } from '../geometry/canvasDraw';
+import {
+  drawAnchorPriceLabels,
+  drawAngledLineText,
+  drawFillPolygon,
+  drawStyledSegment,
+  type AnchorPriceLabel,
+} from '../geometry/canvasDraw';
 import {
   clipLineToRect,
   distanceToLine,
@@ -40,6 +46,7 @@ import {
   lineStyleDef,
   readFillStyle,
   readLineStyle,
+  TEXT_FONT_SIZE_OPTIONS,
   textSettingsInputs,
   type LineDrawStyle,
   type TextVerticalAlign,
@@ -76,6 +83,33 @@ const CHANNEL_FILL_STYLE_ID = 'fill';
 
 /** The three time-and-price anchors a channel places: two for its edges and one that shapes the second. */
 const CHANNEL_POINTS: ChartDrawingPointRule = { min: 3, max: 3, anchor: 'timePrice', timeCoordinate: 'bar' };
+
+/** The input ids TradingView's Prices switch and the size it writes its prices in are stored under. */
+const SHOW_PRICES_INPUT_ID = 'showPrices';
+const PRICES_FONT_SIZE_INPUT_ID = 'pricesFontSize';
+
+/** The size TradingView writes an anchor's price at until the drawing's own Prices font size is chosen. */
+const DEFAULT_PRICES_FONT_SIZE = 12;
+
+/** TradingView's Prices switch: whether every anchor's price is written beside that anchor. */
+const PRICES_INPUT: SettingInputDefinition = {
+  kind: 'bool',
+  id: SHOW_PRICES_INPUT_ID,
+  title: 'Prices',
+  defaultValue: false,
+};
+
+/** The size a channel writes its anchor prices in, among the sizes every text of a drawing offers. */
+const PRICES_FONT_SIZE_INPUT: SettingInputDefinition = {
+  kind: 'int',
+  id: PRICES_FONT_SIZE_INPUT_ID,
+  title: 'Prices font size',
+  defaultValue: DEFAULT_PRICES_FONT_SIZE,
+  options: TEXT_FONT_SIZE_OPTIONS.map((size) => ({ value: size, title: `${size}px` })),
+};
+
+/** The Style rows of TradingView's Prices switch, which a channel that writes no prices leaves out. */
+const ANCHOR_PRICE_INPUTS: readonly SettingInputDefinition[] = [PRICES_INPUT, PRICES_FONT_SIZE_INPUT];
 
 /** One end of one of a channel's edges: the instant it sits on and the price it names. */
 interface ChannelEnd {
@@ -166,6 +200,11 @@ export interface ChannelPluginOptions<Id extends string> {
   readonly icon: ChartToolIconSpec;
   readonly shape: ChannelShape;
   readonly styles: ChannelStyleDefaults;
+  /**
+   * Whether the Style tab offers TradingView's Prices switch, which writes each anchor's price beside that
+   * anchor; a channel that leaves it out writes none, as the parallel channel does.
+   */
+  readonly anchorPrices?: boolean;
   /** Turns the settings an older version of the tool stored into the rows it draws with now. */
   readonly upgradeSettings?: ChartDrawingRules['upgradeSettings'];
 }
@@ -207,7 +246,7 @@ export function createChannelPlugin<Id extends string>(options: ChannelPluginOpt
       pointCount: 3,
       anchorKind: 'timePrice',
       rules: {
-        inputs: [...channelTextInputs(lines.leading.style.color), ...extendInputs()],
+        inputs: channelInputsOf(options, lines.leading.style.color),
         styles: [...lines.definitions, fillColorDef(CHANNEL_FILL_STYLE_ID, 'Background', options.styles.fill)],
         points: CHANNEL_POINTS,
         upgradeSettings: options.upgradeSettings,
@@ -298,6 +337,15 @@ function edgeLineRows(edge: LineDrawStyle | undefined): ChannelLineRows {
  */
 function channelTextInputs(color: string): SettingInputDefinition[] {
   return textSettingsInputs({ middleLabel: 'Inside', color, vAlign: 'top', hAlign: 'left' });
+}
+
+/** The Style inputs a channel declares: its label, its Extend switches and, while it offers them, its Prices. */
+function channelInputsOf<Id extends string>(
+  options: ChannelPluginOptions<Id>,
+  lineColor: string,
+): SettingInputDefinition[] {
+  const prices = options.anchorPrices === true ? ANCHOR_PRICE_INPUTS : [];
+  return [...channelTextInputs(lineColor), ...extendInputs(), ...prices];
 }
 
 /** The two edges a parallel channel draws: the anchors' own line, and the same line shifted onto the third. */
@@ -475,7 +523,7 @@ function midpointOf(from: PanePoint, to: PanePoint): PanePoint {
   return { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
 }
 
-/** The channel on the pane: its fill under the lines its own rows stroke. */
+/** The channel on the pane: its fill under the lines its own rows stroke, then its prices and its label. */
 function paintChannel(
   target: ChartDrawingPaintTarget,
   context: GeometricDrawingContext,
@@ -493,7 +541,60 @@ function paintChannel(
   for (const line of paneLinesOf(context, lines.linesOf(context.settings, band))) {
     paintChannelLine(target, channel, line);
   }
+  const lineColor = readLineStyle(context.settings, lines.leading.id).color;
+  paintAnchorPrices(context, target, channel, lineColor);
   paintChannelText(context, target, channel);
+}
+
+/**
+ * Every anchor's price written beside that anchor, while the drawing's Prices switch is on: in the channel's
+ * own line colour, at the size its Prices font size names.
+ */
+function paintAnchorPrices(
+  context: GeometricDrawingContext,
+  target: ChartDrawingPaintTarget,
+  channel: PaneChannel,
+  lineColor: string,
+): void {
+  if (!readSwitch(context.settings, SHOW_PRICES_INPUT_ID)) {
+    return;
+  }
+  const labels = anchorPriceLabelsOf(context, channel);
+  drawAnchorPriceLabels(target.context, labels, lineColor, readPricesFontSize(context.settings));
+}
+
+/** One price label per anchor of the channel, in the order the gesture placed them. */
+function anchorPriceLabelsOf(context: GeometricDrawingContext, channel: PaneChannel): AnchorPriceLabel[] {
+  const ends = channelEndsOf(context.anchors);
+  if (ends === null) {
+    return [];
+  }
+  return [ends.first, ends.second, ends.third].flatMap((end): AnchorPriceLabel[] => {
+    const point = panePointOf(context.host.geometry, end);
+    return point === null ? [] : [anchorPriceLabelOf(point, end.price, channel)];
+  });
+}
+
+/** One anchor's price beside that anchor, on the side its band leaves free so no label covers the band. */
+function anchorPriceLabelOf(anchor: PanePoint, price: number, channel: PaneChannel): AnchorPriceLabel {
+  const side = anchor.y <= bandMiddleYAt(channel, anchor.x) ? 'above' : 'below';
+  return { x: anchor.x, y: anchor.y, price, side };
+}
+
+/** Where the channel's band is centred at one pane x: halfway between its two edges there. */
+function bandMiddleYAt({ first, second }: PaneChannel, x: number): number {
+  return (segmentYAt(first, x) + segmentYAt(second, x)) / 2;
+}
+
+/** The y a segment passes through at one pane x; a segment without width keeps the y of its own ends. */
+function segmentYAt({ x1, y1, x2, y2 }: PaneSegment, x: number): number {
+  return x1 === x2 ? y1 : y1 + ((x - x1) / (x2 - x1)) * (y2 - y1);
+}
+
+/** The size a drawing writes its anchor prices in, falling back to TradingView's own when it holds none. */
+function readPricesFontSize(settings: SettingValues): number {
+  const size = settings[PRICES_FONT_SIZE_INPUT_ID];
+  return typeof size === 'number' && Number.isFinite(size) ? size : DEFAULT_PRICES_FONT_SIZE;
 }
 
 /** The channel's lines in pane CSS px; a line the pane cannot place is left out. */

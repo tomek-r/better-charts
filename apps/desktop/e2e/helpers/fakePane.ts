@@ -17,6 +17,8 @@ export interface PaneCalls {
   readonly fillText: string[];
   /** The `fillStyle` the pane carried at each `fillText`, so a mask behind a text cannot pass for its colour. */
   readonly fillStyleAtFillText: string[];
+  /** The `font` the pane carried at each `fillText`, so a case can tell the size a text was written at. */
+  readonly fontAtFillText: string[];
   readonly roundRect: Array<readonly [number, number, number, number]>;
   /** The centre and radius of each arc the paint swept, so a case can tell a filled dot from a stroke. */
   readonly arc: Array<readonly [number, number, number]>;
@@ -35,6 +37,7 @@ export function newPaneCalls(): PaneCalls {
     lineDashAtStroke: [],
     fillText: [],
     fillStyleAtFillText: [],
+    fontAtFillText: [],
     roundRect: [],
     arc: [],
     fillRect: [],
@@ -81,11 +84,12 @@ export function fakePane(calls: PaneCalls): FakePane {
     }),
     moveTo: (x: number, y: number) => calls.moveTo.push([x, y]),
     lineTo: (x: number, y: number) => calls.lineTo.push([x, y]),
-    // Only the text is read back: the line a text was painted on is the text's own business, while the fill it
-    // was written in is what the case reads, as that is what a mask behind it must leave alone.
+    // Only the text, its fill colour and its font are read back: the line a text was painted on is the text's
+    // own business, while a mask behind it must leave the fill alone and the font is what tells its own size.
     fillText: (text: string) => {
       calls.fillText.push(text);
       calls.fillStyleAtFillText.push(String(pane.fillStyle));
+      calls.fontAtFillText.push(String(pane.font));
     },
     // The fake carries the fill colour and the dash across a save and a restore, the canvas state a mask or a
     // styled line paints in and the paint after it must not inherit; every other style stays as set, which is

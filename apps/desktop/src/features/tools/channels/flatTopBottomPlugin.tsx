@@ -6,7 +6,8 @@ import { createChannelPlugin } from './channelPluginFactory';
 /**
  * The flat top/bottom: a sloped edge between its first two anchors and a flat edge over the same span at
  * the third anchor's price, the band between them filled. Its four corners are the handles; the two on the
- * flat edge move its price, so the band widens or narrows without any end-cap strokes.
+ * flat edge move its price, so the band widens or narrows without any end-cap strokes. Its Style tab offers
+ * TradingView's Prices switch, which writes each anchor's price beside that anchor.
  */
 export const flatTopBottomPlugin: ChartToolPlugin<'flatTopBottom'> = createChannelPlugin({
   id: 'flatTopBottom',
@@ -27,4 +28,5 @@ export const flatTopBottomPlugin: ChartToolPlugin<'flatTopBottom'> = createChann
     edge: { visible: true, color: palette.warn, width: 2, style: 'solid' },
     fill: '#ff980033',
   },
+  anchorPrices: true,
 });
