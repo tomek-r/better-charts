@@ -1322,6 +1322,57 @@ reconciliation state, the dispatch gates, the tick profile and every other
 in-flight read keep running. An error with an uncorrelated id still fails closed
 as before.
 
+### Chart tick bars (desktop route, no wire change)
+
+A tick-built interval (`T<n>`, `S<n>`) draws bars the host builds from the chart
+symbol's raw ticks, so the frontend never receives the ticks themselves. The
+read-only desktop command `show_chart_tick_bars(state, symbol, interval,
+grouping, newestMs)` starts a read, where `grouping` is
+`{"kind": "ticks", "count": n}` (`n` in `1..=100000`) or
+`{"kind": "seconds", "count": n}` (`n` in `1..=86400`) and `newestMs` is the
+newest instant the chart knows the feed reached. It is refused, changing nothing,
+with `invalid tick chart interval`, `invalid tick chart instant` (`newestMs <= 0`),
+`bridge is not connected` or `symbol is not the chart's symbol`. A new
+`show_chart_tick_bars` replaces the read in flight (latest wins);
+`request_older_chart_tick_bars(state)` reads the page before the oldest bar it
+drew, and `stop_chart_tick_bars(state)` drops the read. A new session or a change
+of the chart symbol drops it too.
+
+**Reserved key.** The read's pages are issued on the indicator ticks route under
+the reserved key `chart-tick-bars` (no wire change); their
+`tick_history_snapshot` answers are consumed by Rust and never published as
+`indicator-ticks`, so a frontend key of that name is not answered. The read walks
+back from `newestMs + 1` (half-open), starting with one minute and sizing every
+next window from the rate the page before showed — as wide as the ticks it still
+wants, at most four fifths of the negotiated page bound and at most 1024 times the
+window before — so a page rarely comes back truncated; a truncated page is not used
+and its window is asked again narrower, and below one second the walk ends. It stops
+once it holds 500 bars, after 8 empty windows, or once 1,000,000 ticks are read. A
+page that fails (a correlated error or the answer timeout) ends the read with the
+bars it holds.
+
+**Bars.** An N-tick bar groups N consecutive priced ticks (the bid, else the last
+price), timed at its first tick's second and at least one second after the bar
+before it; a seconds bar groups the ticks of one block of the broker day's grid,
+timed at the block start. The ticks short of the oldest bar a read would draw are
+held back and completed by the next older page. The event `chart-tick-bars`
+carries each draw:
+
+```json
+{
+  "symbol": "NAS100", "interval": "T1000", "phase": "opening", "more": true,
+  "bars": [
+    {"timeMs": 1769999400000, "open": "25000.1", "high": "25003.4", "low": "24999.8",
+     "close": "25002.0", "tickVolume": 1000}
+  ]
+}
+```
+
+`phase` is `opening` for the pane a read fills and `older` for a page a scroll
+asked for; `more` is false once nothing older will be read. Prices stay decimal
+strings. An opening with no bars found no whole bar; an older draw with no bars
+and `more: false` ends the chart's paging.
+
 ### Chart footprint (desktop route, no wire change)
 
 The chart can draw the footprint of its own bars. It asks the host for one

@@ -6,6 +6,7 @@ mod chart_database;
 mod chart_drawings;
 mod chart_footprint;
 mod chart_settings;
+mod chart_tick_read;
 mod chart_types;
 mod download_resources;
 mod execution_adapter;
@@ -18,6 +19,9 @@ mod runtime_config;
 mod test_clock;
 
 use app_settings::{get_app_settings, save_app_settings, AppSettingsState};
+use bridge::chart_tick_bars::{
+    request_older_chart_tick_bars, show_chart_tick_bars, stop_chart_tick_bars,
+};
 use bridge::commands::{
     cancel_order, cancel_tick_profile, close_position, get_account_snapshot, get_bridge_status,
     get_execution_queue_status, get_execution_recovery_snapshot, get_execution_safety_status,
@@ -204,6 +208,9 @@ pub fn run() {
             request_history_page,
             request_indicator_series,
             request_indicator_ticks,
+            show_chart_tick_bars,
+            request_older_chart_tick_bars,
+            stop_chart_tick_bars,
             request_tick_profile,
             cancel_tick_profile,
             search_symbols,

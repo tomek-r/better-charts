@@ -40,6 +40,7 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
     setLastSymbolSelection,
     setLoadingTimeframe,
     setSymbolLoading,
+    setTickPickPending,
     setChartError,
     setHistoryWaitStartedAtMs,
     setHistoryUnavailable,
@@ -69,6 +70,20 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
     async (wire: string) => {
       const symbol = targetSymbol.current ?? stores.market.getState().snapshot.symbol;
       if (!symbol || stores.connection.getState().status.state !== 'connected') {
+        return;
+      }
+      const isRepeatedPick = (): boolean => {
+        if (isTickBuiltInterval(wire)) {
+          return tickBarsRef.current?.isShowing(symbol, wire) ?? false;
+        }
+        if (loadingTimeframeRef.current !== undefined) {
+          return loadingTimeframeRef.current === wire;
+        }
+        // MT5 bars are drawn only while no tick interval is shown or owed.
+        return requestedTickIntervalRef.current === null && stores.market.getState().snapshot.timeframe === wire;
+      };
+      // A repeated pick would only resend the same request (the EA restarts a tick read), so it is ignored.
+      if (isRepeatedPick()) {
         return;
       }
       if (isTickBuiltInterval(wire)) {
@@ -107,9 +122,18 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
       setInstrument(metadata);
       setQuote(undefined);
       setSymbolLoading(true);
+      // A tick interval owes this pick's bars to its own tick read, so the chart puts the bars of the symbol
+      // left behind away and waits like it does at startup until the picked symbol's own bars land.
+      setTickPickPending(requestedTickIntervalRef.current !== null);
       setChartError(undefined);
       beginHistoryWait(historyWaitSetters);
       const generation = ++requestGeneration.current;
+      // A tick interval is owed by the chart, so the read of the symbol left behind must go with the pick:
+      // its late opening draw would otherwise put that symbol's bars — and its selection — back on the chart
+      // before the new symbol's own read starts.
+      if (requestedTickIntervalRef.current !== null) {
+        tickBarsRef.current?.stop();
+      }
       // A tick-built interval shows no MT5 series, so the window that moves the bridge to the
       // new symbol is requested on the last MT5 timeframe and its candles are dropped.
       const shown = loadingTimeframeRef.current ?? stores.market.getState().snapshot.timeframe;
@@ -126,11 +150,21 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
           setInstrument(undefined);
         }
         setSymbolLoading(false);
+        setTickPickPending(false);
         endHistoryWait(historyWaitSetters);
         setChartError('History request could not be sent.');
       }
     },
-    [historyWaitSetters, sendInitialHistory, setChartError, setInstrument, setQuote, setSymbolLoading, stores],
+    [
+      historyWaitSetters,
+      sendInitialHistory,
+      setChartError,
+      setInstrument,
+      setQuote,
+      setSymbolLoading,
+      setTickPickPending,
+      stores,
+    ],
   );
   const chooseSymbol = useCallback(
     (item: BrokerSymbol) => requestSymbolSelection(item.symbol, item),
@@ -164,6 +198,7 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
     setAccount,
     setPortfolio,
     setSymbolLoading,
+    setTickPickPending,
     setChartError,
     setHistoryWaitStartedAtMs,
     setHistoryUnavailable,

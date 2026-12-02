@@ -1,6 +1,7 @@
 use super::{
-    AccountView, ChartSelectionMemory, IndicatorSeriesState, IndicatorTicksState, MarketCandle,
-    PortfolioView, QuoteView, SymbolCacheState, TickCacheController,
+    AccountView, ChartSelectionMemory, HeldChartTickRead, IndicatorSeriesState,
+    IndicatorTicksState, MarketCandle, PortfolioView, QuoteView, SymbolCacheState,
+    TickCacheController,
 };
 use crate::footprint_feed::FootprintFeed;
 use serde::{Deserialize, Serialize};
@@ -299,6 +300,9 @@ pub(crate) struct BridgeState {
     /// What the chart asked the host to publish a footprint for, with the row width resolved for it.
     /// Off unless the chart turned it on.
     pub(crate) chart_footprint: Arc<Mutex<crate::chart_footprint::ChartFootprintState>>,
+    /// The chart's tick bars read: the chart symbol's raw ticks, read over the indicator ticks route
+    /// under its own reserved key and built into the bars of the tick interval the chart shows.
+    pub(crate) chart_tick_read: Arc<Mutex<Option<HeldChartTickRead>>>,
     /// Another build's consumer of the same ticks; unset here while the chart footprint publishes
     /// them. See [`FootprintObserver`].
     pub(crate) footprint_observer: Arc<OnceLock<Arc<dyn FootprintObserver>>>,

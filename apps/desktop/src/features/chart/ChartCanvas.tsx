@@ -36,7 +36,7 @@ interface LoadingCopy {
   hint: string;
 }
 
-const LOADING_MARKET_DATA: LoadingCopy = { title: 'Loading market data', hint: 'Loading candles from MetaTrader 5.' };
+const LOADING_MARKET_DATA: LoadingCopy = { title: 'Loading market data', hint: 'Loading the chart from MetaTrader 5.' };
 
 const RECONNECTING: LoadingCopy = {
   title: 'Reconnecting to MetaTrader 5…',

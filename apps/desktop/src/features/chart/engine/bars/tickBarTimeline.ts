@@ -27,14 +27,6 @@ export interface TickBarTimeline {
   readonly formingPrices: readonly number[];
 }
 
-/** The bars a chart's tick read draws, and the ticks an older page completes before they become a bar. */
-export interface TickBarHold {
-  /** The bars to draw, oldest first: each holds the ticks of one group or block of its interval. */
-  readonly bars: readonly RenderBar[];
-  /** The ticks of the oldest bar the read left short, which the next older page completes. */
-  readonly oldestTicks: readonly IndicatorTick[];
-}
-
 /** The bar a tick opens: its own price is all of its open, high, low and close. */
 function openedBar(timeSeconds: number, price: number): RenderBar {
   return { time: timeSeconds, open: price, high: price, low: price, close: price, volume: 1 };
@@ -54,11 +46,6 @@ function extendedBar(bar: RenderBar, price: number): RenderBar {
 /** When a bar whose own second is `timeSeconds` is drawn: then, unless the bar before it already has that second. */
 export function barTimeAfter(previousTime: number | undefined, timeSeconds: number): number {
   return previousTime === undefined ? timeSeconds : Math.max(timeSeconds, previousTime + MINIMUM_BAR_GAP_SECONDS);
-}
-
-/** The ticks a bar can be built from, in the order they arrived: one carrying no price is no tick at all. */
-function pricedTicks(ticks: readonly IndicatorTick[]): readonly IndicatorTick[] {
-  return ticks.filter((tick) => tickPrice(tick) !== null);
 }
 
 /** The broker second an instant of epoch milliseconds falls in. */
@@ -182,69 +169,4 @@ function foldSecondTick(
   const bars = [...timeline.bars];
   extendSecondBars(bars, blockStart, price);
   return { bars, formingPrices: [] };
-}
-
-/** How many of `priced`'s leading ticks fall in the block of its oldest tick. */
-function ticksInOldestBlock(priced: readonly IndicatorTick[], secondsPerBar: number): number {
-  const oldestBlock = blockStartSeconds(tickSecondsOf(priced[0].timeMs), secondsPerBar);
-  const outside = priced.findIndex(
-    (tick) => blockStartSeconds(tickSecondsOf(tick.timeMs), secondsPerBar) !== oldestBlock,
-  );
-  return outside === -1 ? priced.length : outside;
-}
-
-/** The seconds bars a read draws, and the ticks of its oldest block, which a read starting mid-block leaves short. */
-function heldSecondBars(priced: readonly IndicatorTick[], secondsPerBar: number): TickBarHold {
-  if (secondsPerBar < 1 || priced.length === 0) {
-    return { bars: [], oldestTicks: [] };
-  }
-  const heldCount = ticksInOldestBlock(priced, secondsPerBar);
-  return { bars: secondGroupBarsOf(priced.slice(heldCount), secondsPerBar), oldestTicks: priced.slice(0, heldCount) };
-}
-
-/**
- * The bars a read's ticks build for the chart, grouped from the newest tick back so every bar it draws holds the
- * ticks its interval groups: a read starts mid-stream, so the ticks short of a bar — or of a seconds block — are
- * its oldest ones, which an older page completes.
- */
-export function heldTickBars(ticks: readonly IndicatorTick[], grouping: TickGrouping): TickBarHold {
-  const priced = pricedTicks(ticks);
-  if (grouping.kind === 'seconds') {
-    return heldSecondBars(priced, grouping.seconds);
-  }
-  if (grouping.ticksPerBar < 1) {
-    return { bars: [], oldestTicks: [] };
-  }
-  const shortOfBar = priced.length % grouping.ticksPerBar;
-  const { bars } = tickBarTimeline(priced.slice(shortOfBar), grouping);
-  return { bars, oldestTicks: priced.slice(0, shortOfBar) };
-}
-
-/** `bars` timed so the newest of them sits just before `nextTime`, the bar the chart already draws after them. */
-function timedBefore(bars: readonly RenderBar[], nextTime: number): readonly RenderBar[] {
-  const newest = bars[bars.length - 1];
-  if (newest === undefined || newest.time < nextTime) {
-    return bars;
-  }
-  const shift = newest.time - nextTime + MINIMUM_BAR_GAP_SECONDS;
-  return bars.map((bar) => ({ ...bar, time: bar.time - shift }));
-}
-
-/**
- * The bars a page of older ticks puts in front of a chart's own: the newest of them complete the oldest bar the
- * chart held short, so every bar added groups the interval's ticks and the chart's first bar joins them without a
- * seam. The ticks still short of a bar after that wait for the next older page.
- */
-export function joinedTickBars(
-  olderTicks: readonly IndicatorTick[],
-  heldOldestTicks: readonly IndicatorTick[],
-  grouping: TickGrouping,
-  oldestDrawnTime: number,
-): TickBarHold {
-  const joined = heldTickBars([...olderTicks, ...heldOldestTicks], grouping);
-  if (grouping.kind === 'seconds') {
-    // A seconds block sits on a fixed grid, so one the chart already draws from cannot be moved: it is dropped.
-    return { bars: joined.bars.filter((bar) => bar.time < oldestDrawnTime), oldestTicks: joined.oldestTicks };
-  }
-  return { bars: timedBefore(joined.bars, oldestDrawnTime), oldestTicks: joined.oldestTicks };
 }

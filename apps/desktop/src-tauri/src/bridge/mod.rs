@@ -5,6 +5,7 @@
 
 pub(crate) mod accept;
 pub(crate) mod chart_selection;
+pub(crate) mod chart_tick_bars;
 pub(crate) mod commands;
 pub(crate) mod connection;
 pub(crate) mod endpoint;
@@ -28,6 +29,7 @@ mod tests;
 
 use accept::*;
 use chart_selection::*;
+use chart_tick_bars::*;
 use commands::*;
 // Only the test suite references it through `use super::*`.
 #[cfg(test)]

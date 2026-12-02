@@ -4,6 +4,7 @@ import { blockedStorage, fixedStorage, memoryStorage } from './helpers/memorySto
 import { readStoredJson, seedStoredValue } from './helpers/pageStorage';
 import { brokerSymbolFixture, expectNoErrors, gotoWithStub, pushEvent, stubInvocations } from './helpers/tauriStub';
 import { chooseSearchResult, openSymbolSearch } from './helpers/panel';
+import { STUB_ACCOUNT_KEY as ACCOUNT_KEY, seedSavedSelection } from './helpers/savedSelection';
 import {
   accountIdentityKey,
   isSameChartSelection,
@@ -11,11 +12,7 @@ import {
   loadLastChartSelection,
   restorableSelection,
   saveLastChartSelection,
-  type LastChartSelection,
 } from '../src/features/bridge/lastChartSelection/lastChartSelection';
-
-// The account the stub's bridge status, account snapshot and portfolio all report.
-const ACCOUNT_KEY = '50123456@Broker-Demo';
 
 const eurusd = brokerSymbolFixture('EURUSD', 'Euro vs US Dollar');
 const nas100 = brokerSymbolFixture('NAS100', 'US Tech 100');
@@ -28,11 +25,6 @@ const timeframeButton = (page: Page, label: string) =>
 async function expectDefaultWindow(page: Page): Promise<void> {
   await expect(heading(page)).toHaveText('EURUSD');
   await expect(timeframeButton(page, '5m')).toHaveAttribute('aria-pressed', 'true');
-}
-
-/** Writes a raw value under the saved-selection key once, so a reload keeps what the app stored. */
-async function seedSavedSelection(page: Page, selections: Record<string, LastChartSelection>): Promise<void> {
-  await seedStoredValue(page, lastChartSelectionKey, JSON.stringify(selections));
 }
 
 async function storedSelection(page: Page, accountKey: string) {

@@ -91,6 +91,15 @@ export function useHasCandles(): boolean {
   return useBridgeMarketSelector(marketHasCandles);
 }
 
+/**
+ * A pick or restore whose bars a tick interval reads from raw ticks is not a chart until those bars land:
+ * until then the workspace shows the same empty waiting screen the app starts on.
+ */
+export function useTickPickPending(): boolean {
+  const stores = useBridgeStoresOf('useTickPickPending');
+  return useStore(stores.market, (state) => state.tickPickPending);
+}
+
 export function useBridgeQuoteSelector<T>(selector: (quote: QuoteSnapshot | undefined) => T): T {
   const stores = useBridgeStoresOf('useBridgeQuoteSelector');
   return useStore(stores.quote, (state) => selector(state.quote));

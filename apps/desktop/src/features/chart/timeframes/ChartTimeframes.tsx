@@ -5,7 +5,6 @@ import {
   intervalLabel,
   intervalOrderKey,
   isTickBuiltInterval,
-  isTickInterval,
   seriesTimeframeOf,
 } from '../../../shared/bridge/chartIntervals';
 import { CaretIcon } from '../../../shared/ui/icons/CaretIcon';
@@ -13,6 +12,7 @@ import { useBridgeActions } from '../../bridge/BridgeSessionProvider';
 import { useBridgeChartState, useBridgeConnectionSelector } from '../../bridge/bridgeSelectors';
 import { TimeframeMenu } from './menu/TimeframeMenu';
 import { useCustomIntervals } from './useCustomIntervals';
+import { useSlowIntervalRequest } from './useSlowIntervalRequest';
 import { useTimeframeFavorites } from './useTimeframeFavorites';
 
 /** One shared empty list, so a bridge that advertises no timeframes allocates nothing per render. */
@@ -43,20 +43,15 @@ function useDismiss(open: boolean, anchor: React.RefObject<HTMLElement | null>, 
   }, [open, anchor, close]);
 }
 
-/** The row's buttons share one width; a shown tick interval's longer label ('1000T') widens all of them. */
-function favoritesRowClass(options: readonly { wire: string }[]): string {
-  const showsTickInterval = options.some((option) => isTickInterval(option.wire));
-  return showsTickInterval ? 'timeframe-favorites timeframe-favorites-tick' : 'timeframe-favorites';
-}
-
 export function ChartTimeframes() {
-  const { symbol, timeframe, symbolLoading } = useBridgeChartState();
+  const { symbol, timeframe, symbolLoading, chartError } = useBridgeChartState();
   // Only primitives: the advertised list arrives as a key, so a heartbeat that repeats it re-renders nothing.
   const { connected, supportedTimeframesKey } = useBridgeConnectionSelector(({ status }) => ({
     connected: status.state === 'connected',
     supportedTimeframesKey: (status.supportedTimeframes ?? []).join(','),
   }));
   const { requestInterval } = useBridgeActions();
+  const { pendingInterval, slowInterval, trackRequest } = useSlowIntervalRequest({ timeframe, symbol, chartError });
   const { favorites, toggleFavorite } = useTimeframeFavorites();
   const { customIntervals, addCustomInterval, removeCustomInterval } = useCustomIntervals();
   const [open, setOpen] = useState(false);
@@ -83,9 +78,9 @@ export function ChartTimeframes() {
     const reserved = [...tickOptions, ...timeframeOptions].filter((option) => favorites.includes(option.wire));
     return (
       <div className="timeframe-tabs placeholder" aria-hidden="true">
-        <div className={favoritesRowClass(reserved)}>
+        <div className="timeframe-favorites">
           {reserved.map((option) => (
-            <button key={option.wire} disabled tabIndex={-1}>
+            <button key={option.wire} disabled tabIndex={-1} data-label={intervalLabel(option.wire)}>
               {intervalLabel(option.wire)}
             </button>
           ))}
@@ -105,11 +100,19 @@ export function ChartTimeframes() {
   const options = [...tickOptions, ...customOptions, ...supportedOptions].sort(
     (first, second) => intervalOrderKey(first.wire) - intervalOrderKey(second.wire),
   );
-  // The active interval is always visible, even when it is not a favorite.
-  const shown = options.filter((option) => favorites.includes(option.wire) || option.wire === timeframe);
+  const favoriteOptions = options.filter((option) => favorites.includes(option.wire));
+  // Favourites keep their order; one interval that is not a favourite sits last, next to the menu:
+  // the one just picked, else the one shown.
+  const lastWire = [pendingInterval, timeframe].find((wire) => wire !== undefined && !favorites.includes(wire));
+  const lastOptions = options.filter((option) => option.wire === lastWire);
+  const shown = [...favoriteOptions, ...lastOptions];
+  const pick = (wire: string) => {
+    trackRequest(wire);
+    void requestInterval(wire);
+  };
   const select = (wire: string) => {
     closeMenu(false);
-    void requestInterval(wire);
+    pick(wire);
   };
   // A typed interval is remembered in the menu and drawn at once.
   const addInterval = (wire: string) => {
@@ -126,18 +129,22 @@ export function ChartTimeframes() {
 
   return (
     <div className="timeframe-tabs">
-      <div className={favoritesRowClass(shown)} role="group" aria-label="Chart timeframe">
+      <div className="timeframe-favorites" role="group" aria-label="Chart timeframe">
         {shown.map((option) => {
           const isActive = timeframe === option.wire;
+          const isLoading = slowInterval === option.wire;
           return (
             <button
               key={option.wire}
               className={isActive ? 'active' : ''}
               disabled={disabled}
               aria-pressed={isActive}
-              onClick={() => void requestInterval(option.wire)}
+              aria-busy={isLoading}
+              data-label={intervalLabel(option.wire)}
+              onClick={() => pick(option.wire)}
             >
               {intervalLabel(option.wire)}
+              {isLoading ? <span className="timeframe-spinner" aria-hidden="true" /> : null}
             </button>
           );
         })}

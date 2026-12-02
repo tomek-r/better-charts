@@ -5,13 +5,14 @@
 //! stream, cache and events never see them.
 //!
 //! The host's own footprint reads travel the same route under their reserved keys: their answers
-//! fill the chart's feed and never reach the frontend.
+//! fill the chart's feed and never reach the frontend. The chart's tick bars read travels it the same
+//! way, under a key of its own.
 
 use super::super::{
-    abandon_footprint_read, accept_footprint_counts_page, accept_footprint_page, bridge_emit,
-    claim_for_session, log_warn, ticks_slots, BridgeEvents, BridgeState, Inbound, InboundOutcome,
-    IndicatorTickView, IndicatorTicksRequest, IndicatorTicksUnavailableView, IndicatorTicksView,
-    TICK_ANSWER_TIMEOUT,
+    abandon_chart_tick_read, abandon_footprint_read, accept_chart_tick_page,
+    accept_footprint_counts_page, accept_footprint_page, bridge_emit, claim_for_session, log_warn,
+    ticks_slots, BridgeEvents, BridgeState, Inbound, InboundOutcome, IndicatorTickView,
+    IndicatorTicksRequest, IndicatorTicksUnavailableView, IndicatorTicksView, TICK_ANSWER_TIMEOUT,
 };
 use std::{sync::Arc, time::Instant};
 use trading_core::protocol::{
@@ -35,6 +36,9 @@ pub(super) fn ticks_snapshot(
             ErrorCode::InvalidMessage,
             "invalid tick history snapshot",
         ));
+    }
+    if accept_chart_tick_page(inbound.state, inbound.events, &request.key, snapshot) {
+        return Some(InboundOutcome::Continue);
     }
     if accept_footprint_page(inbound.state, inbound.events, &request.key, snapshot) {
         return Some(InboundOutcome::Continue);
@@ -154,6 +158,11 @@ fn fail_awaited_tick(
         "indicator ticks {} {} {}..{} failed: {message}",
         request.key, request.page.symbol, request.page.from_ms, request.page.to_ms
     ));
+    if abandon_chart_tick_read(state, events, &request.key) {
+        // No frontend waits for the chart's own key: the bars its pages built stay drawn, and the
+        // chart learns from them that nothing older is coming.
+        return;
+    }
     if abandon_footprint_read(state, events, &request.key) {
         // No frontend waits for a reserved key: the bars each read took whole keep their
         // footprints.
