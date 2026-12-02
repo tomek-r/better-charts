@@ -10,6 +10,7 @@ import {
   settingStyleKey,
   type SettingStyleDefinition,
   type SettingStyleLevel,
+  type SettingStyleLine,
 } from '../../chart/engine/settings/settingStyles';
 import type { ChartDrawingPaintTarget } from '../../chart/engine/tools/toolContract';
 import type { ChartToolIconSpec, ChartToolPlugin } from '../chartToolPlugin';
@@ -22,7 +23,7 @@ import {
   type PanePoint,
   type PaneSegment,
 } from '../geometry/lineGeometry';
-import { lineStyleDef, readLineStyle, type LineDrawStyle } from '../geometry/lineSettingsSchemas';
+import { levelStyleDef, readLineStyle, type LineDrawStyle } from '../geometry/lineSettingsSchemas';
 import {
   anchorDragHandle,
   paintTwoAnchorPreview,
@@ -68,6 +69,13 @@ const BAND_OPACITY_PERCENT = 20;
 
 /** The width every level of the fork is drawn at: TradingView draws every tine two pixels wide. */
 const LEVEL_WIDTH = 2;
+
+/** The lowest value a level may hold, and the step it is entered at: fine enough to type a Fibonacci ratio. */
+const LEVEL_VALUE_FLOOR = 0;
+const LEVEL_VALUE_STEP = 0.001;
+
+/** The width the median is drawn at: two pixels, as TradingView draws the fork's median. */
+const MEDIAN_WIDTH = 2;
 
 /** How far past the fork a ray is drawn, in pane diagonals: far enough that the canvas edge clips it. */
 const RAY_REACH_DIAGONALS = 2;
@@ -140,12 +148,16 @@ const PITCHFORK_VARIANTS: readonly { readonly value: PitchforkVariant; readonly 
 ];
 
 /**
- * One `level` row: a tine's checkbox, colour, width and dash pattern, plus the value it sits at. The value is
- * a multiple of the B–C distance and is stepped finely enough to type a Fibonacci ratio, while 0 names no tine.
+ * The median's row: always drawn, as TradingView's fork draws it, so the row carries a title instead of a
+ * checkbox. The row still stores its `visible` slot, so a drawing saved with that slot hidden resolves.
  */
-function levelStyleDef(id: string, title: string, defaults: SettingStyleLevel['defaults']): SettingStyleLevel {
-  return { kind: 'level', id, title, minValue: 0, step: 0.001, defaults };
-}
+const MEDIAN_STYLE: SettingStyleLine = {
+  kind: 'line',
+  id: MEDIAN_STYLE_ID,
+  title: 'Median',
+  alwaysVisible: true,
+  defaults: { visible: true, color: MEDIAN_COLOR, width: MEDIAN_WIDTH, style: 'solid' },
+};
 
 /**
  * The Style tab: the Extend lines switch, the median, the nine levels, whether every line takes one colour,
@@ -154,8 +166,10 @@ function levelStyleDef(id: string, title: string, defaults: SettingStyleLevel['d
 function pitchforkStyles(defaultVariant: PitchforkVariant): readonly SettingStyleDefinition[] {
   return [
     { kind: 'toggle', id: EXTEND_LINES_STYLE_ID, title: 'Extend lines', defaults: { visible: false } },
-    lineStyleDef(MEDIAN_STYLE_ID, 'Median', { visible: true, color: MEDIAN_COLOR, width: 2, style: 'solid' }),
-    ...PITCHFORK_LEVELS.map(({ id, title, defaults }) => levelStyleDef(id, title, defaults)),
+    MEDIAN_STYLE,
+    ...PITCHFORK_LEVELS.map(({ id, title, defaults }) =>
+      levelStyleDef(id, title, defaults, { minValue: LEVEL_VALUE_FLOOR, step: LEVEL_VALUE_STEP }),
+    ),
     {
       kind: 'color',
       id: USE_ONE_COLOR_STYLE_ID,
@@ -324,7 +338,7 @@ function pitchforkSettingsOf(settings: SettingValues, fallback: PitchforkVariant
   return {
     variant: variantOf(settings[PITCHFORK_STYLE_ID], fallback),
     extendLines: settings[settingStyleKey(EXTEND_LINES_STYLE_ID, 'visible')] === true,
-    median: withOneColor(readLineStyle(settings, MEDIAN_STYLE_ID), oneColor),
+    median: withOneColor(medianOf(settings), oneColor),
     levels: levelsOf(settings, oneColor),
     bandOpacityPercent: bandOpacityOf(settings),
   };
@@ -345,6 +359,14 @@ function oneColorOf(settings: SettingValues): string | null {
 /** The line as Use one color leaves it: the one colour while that row is on, the row's own colour otherwise. */
 function withOneColor(style: LineDrawStyle, oneColor: string | null): LineDrawStyle {
   return oneColor === null ? style : { ...style, color: oneColor };
+}
+
+/**
+ * The median's line, drawn whatever the stored `visible` slot says: the fork offers no median checkbox, so a
+ * drawing saved while it had one still paints its median.
+ */
+function medianOf(settings: SettingValues): LineDrawStyle {
+  return { ...readLineStyle(settings, MEDIAN_STYLE_ID), visible: true };
 }
 
 /** The shown levels that name a positive multiple, lowest first, so every band lies between neighbours. */

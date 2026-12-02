@@ -1,9 +1,10 @@
 import type { ChartDrawingPaintTarget } from '../../chart/engine/tools/toolContract';
 import type { ChartToolPlugin } from '../chartToolPlugin';
+import { extendInputs } from '../geometry/lineSettingsSchemas';
 import { formatAngleDegrees } from '../geometry/lineGeometry';
 import type { GeometricDrawingContext } from '../geometry/pointDrawingTool';
 import { createTwoPointLinePlugin, type TwoPointLineGeometry } from './linePluginFactory';
-import { LINE_ICON_FRAME, lineStyles } from './lineSettings';
+import { LINE_ICON_FRAME, lineStyles, TREND_ANGLE_STATS_MEASURES, twoPointAnchorStyleInputs } from './lineSettings';
 
 /** The share of the line's length the angle's horizontal reference reaches, held in a readable band. */
 const REFERENCE_RADIUS_SHARE = 0.45;
@@ -20,7 +21,10 @@ const DEGREES_FONT = '11px system-ui, sans-serif';
 /**
  * The trend angle: the solid segment between its two anchors, a dotted horizontal reference running right
  * from the first one, a dotted arc sweeping from that reference to the line, and the degrees written in the
- * line's own colour past the reference's end.
+ * line's own colour past the reference's end. Its Style options are the ones its own anchors carry — the
+ * middle point and the price labels — because it has no line ends to choose, and its Stats card counts only
+ * the prices and the bars it spans, standing past its right end while the drawing is selected, since its own
+ * arc already writes the angle.
  */
 export const trendAnglePlugin: ChartToolPlugin<'trendAngle'> = createTwoPointLinePlugin({
   id: 'trendAngle',
@@ -37,9 +41,11 @@ export const trendAnglePlugin: ChartToolPlugin<'trendAngle'> = createTwoPointLin
     ...LINE_ICON_FRAME,
   },
   withText: false,
-  inputs: [],
+  inputs: extendInputs(),
   styles: lineStyles(),
-  ends: { left: false, right: false },
+  ends: { left: 'input', right: 'input' },
+  styleInputs: twoPointAnchorStyleInputs(),
+  stats: { measures: TREND_ANGLE_STATS_MEASURES },
   decorate: paintTrendAngleReference,
 });
 

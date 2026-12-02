@@ -1,5 +1,9 @@
 import type { TimeModel } from '../../chart/engine/bars/timeModel';
-import type { ChartDrawingAnchor, ChartDrawingPointRule } from '../../chart/engine/drawings/toolDrawings';
+import type {
+  ChartDrawingAnchor,
+  ChartDrawingPointRule,
+  ChartDrawingRules,
+} from '../../chart/engine/drawings/toolDrawings';
 import type { SettingInputDefinition, SettingValues } from '../../chart/engine/settings/settingInputs';
 import type { SettingStyleDefinition } from '../../chart/engine/settings/settingStyles';
 import type { ChartDrawingPaintTarget, ChartDrawTarget, ChartToolHost } from '../../chart/engine/tools/toolContract';
@@ -16,6 +20,9 @@ import {
   drawCrispOrthogonalLine,
   drawPriceAxisAnchorTags,
   drawStyledSegment,
+  drawTimeAxisAnchorTags,
+  type LineTextOrientation,
+  type TimeAxisTag,
 } from '../geometry/canvasDraw';
 import {
   clipLineToRect,
@@ -33,11 +40,20 @@ import {
   type GeometricHandle,
   type GeometricToolSpec,
 } from '../geometry/pointDrawingTool';
+import { middlePointOf, paintLineStyleOptions, type TwoPointLineGeometry } from './lineDecorations';
 import {
   DEFAULT_LINE_COLOR,
+  EXTEND_INPUT,
+  EXTEND_INPUT_ID,
   EXTEND_LEFT_INPUT_ID,
+  TEXT_ORIENTATION_INPUT,
   EXTEND_RIGHT_INPUT_ID,
   LINE_STYLE_ID,
+  PRICE_LABEL_INPUT,
+  SHOW_MIDDLE_POINT_INPUT_ID,
+  SHOW_PRICE_INPUT_ID,
+  SHOW_TIME_INPUT_ID,
+  TIME_LABEL_INPUT,
   TWO_POINT_RULE,
   linePoints,
   lineStyles,
@@ -49,10 +65,16 @@ import {
   readTextFontSize,
   readTextHAlign,
   readTextItalic,
+  readTextOrientation,
   readTextVAlign,
+  statsInputs,
   TEXT_COLOR_INPUT_ID,
   TEXT_INPUT_ID,
+  twoPointStyleInputs,
+  type StatsInputDefaults,
+  type TextOrientation,
 } from './lineSettings';
+import { drawLineStatsCard } from './lineStatsCard';
 
 /**
  * The two line shapes every line tool is one of. A tool that is drawn between two time-and-price anchors
@@ -60,21 +82,16 @@ import {
  * decoration the tool paints beside it. A tool that is drawn from one anchor across the pane gets
  * `createOrthogonalLinePlugin`: the crisp one-pixel lines `drawCrispOrthogonalLine` paints, which is what a
  * horizontal, vertical or crossing line is. Both factories declare the rail, cursor, toolbar and settings a
- * line tool always has — the shared line style, the text inputs a labelled drawing carries and no own inputs
- * beyond them, unless the plugin names its own — so a plugin file is its icon, its shortcut and its own options.
+ * line tool always has — the shared line style, the text inputs a labelled drawing carries, the Style options
+ * a line drawn between two points offers and no own inputs beyond them, unless the plugin names its own — so a
+ * plugin file is its icon, its shortcut and its own options.
  */
 
 /** The pane point and segment types the decorations beside a line are told in: pane CSS px, y growing down. */
 export type { PanePoint, PaneSegment };
 
-/** The pane geometry of a two-point line: both anchors, the style it paints in and how far it reaches. */
-export interface TwoPointLineGeometry {
-  readonly p1: PanePoint;
-  readonly p2: PanePoint;
-  readonly style: LineDrawStyle;
-  readonly extendLeft: boolean;
-  readonly extendRight: boolean;
-}
+/** The pane geometry of a two-point line, which the decorations beside it paint from. */
+export type { TwoPointLineGeometry };
 
 /** What a two-point plugin paints beside its line, e.g. the info line's card or the trend angle's reference. */
 export type TwoPointDecoration = (
@@ -124,8 +141,20 @@ export interface LinePluginDefinition<Id extends string> {
 export interface TwoPointLinePluginOptions<Id extends string> extends LinePluginDefinition<Id> {
   /** Which ends of the line reach past its anchors: Extend Left past the first, Extend Right past the second. */
   readonly ends: TwoPointLineEnds;
-  /** The switch that shows the middle handle, which moves the whole line the way TradingView's does. */
-  readonly middlePointInputId?: string;
+  /**
+   * The Style options the drawing offers, in the order its dialog lists them. Omitted offers TradingView's
+   * four: the middle point and the price labels of the anchors, then how each end of the line ends. The trend
+   * angle, whose line has no ends, names the anchors' two alone.
+   */
+  readonly styleInputs?: readonly SettingInputDefinition[];
+  /**
+   * The Stats options the drawing offers, and how the card they place starts: every measure, and TradingView's
+   * own values for them, unless the tool names another subset or other defaults. Omitted offers no Stats
+   * options at all, which is what the info line, whose card carries its own rows, asks for.
+   */
+  readonly stats?: StatsInputDefaults;
+  /** Turns the settings an older version of the tool stored into the rows it offers now. */
+  readonly upgradeSettings?: ChartDrawingRules['upgradeSettings'];
   /** What the tool paints beside its line. */
   readonly decorate?: TwoPointDecoration;
 }
@@ -140,6 +169,42 @@ export interface OrthogonalLinePluginOptions<Id extends string> extends LinePlug
   readonly anchorKind: ChartDrawingAnchor;
   /** Whether each shown price is tagged on the price axis while the drawing is painted, not only selected. */
   readonly priceAxisTag?: boolean;
+  /**
+   * Whether each shown time is tagged on the time axis while the drawing is painted, in the line's colour and
+   * written the way the time axis writes it. Omitted leaves the drawing without a Time label switch.
+   */
+  readonly timeAxisTag?: boolean;
+  /**
+   * Whether the drawing's Extend switch reaches the panes below the price pane: while it is on, the line is drawn
+   * there as well, full height and at the same x, so it spans every pane of the chart. Only an upright line can
+   * span panes, so the option is ignored for every other shape. Omitted leaves the line on the price pane alone.
+   */
+  readonly crossPaneExtend?: boolean;
+}
+
+/** Which of its drawings' anchors a line tool tags on an axis: the price, the time, both, or neither. */
+interface LineAxisTags {
+  readonly price: boolean;
+  readonly time: boolean;
+}
+
+/** The tags of a line tool that names none: it paints its drawings and nothing on the axes. */
+const NO_AXIS_TAGS: LineAxisTags = { price: false, time: false };
+
+/** The switch a line follows onto the panes below the price pane, or null while the line stays on one pane. */
+interface CrossPaneExtend {
+  readonly inputId: string;
+}
+
+/** The axis tags an orthogonal line declares: each switch it names, the other one off. */
+function axisTagsOf(options: OrthogonalLinePluginOptions<string>): LineAxisTags {
+  return { price: options.priceAxisTag === true, time: options.timeAxisTag === true };
+}
+
+/** The reach an orthogonal line's Extend switch gives it, or null for a line that spans the price pane only. */
+function crossPaneExtendOf(options: OrthogonalLinePluginOptions<string>): CrossPaneExtend | null {
+  const spansPanes = options.crossPaneExtend === true && options.shape === 'vertical';
+  return spansPanes ? { inputId: EXTEND_INPUT_ID } : null;
 }
 
 /** How TradingView places the label of a line drawn between two points: above the line, centred along it. */
@@ -160,14 +225,15 @@ export function createTwoPointLinePlugin<Id extends string>(
 export function createOrthogonalLinePlugin<Id extends string>(
   options: OrthogonalLinePluginOptions<Id>,
 ): ChartToolPlugin<Id> {
-  return linePluginOf(options, orthogonalLineSpec(options), options.priceAxisTag === true);
+  return linePluginOf(options, orthogonalLineSpec(options), axisTagsOf(options), crossPaneExtendOf(options));
 }
 
 /** Everything a line plugin declares: the engine's behaviour and the rail's, both from one spec. */
 function linePluginOf<Id extends string>(
   definition: LinePluginDefinition<Id>,
   spec: GeometricToolSpec,
-  priceAxisTag = false,
+  axisTags: LineAxisTags = NO_AXIS_TAGS,
+  crossPane: CrossPaneExtend | null = null,
 ): ChartToolPlugin<Id> {
   return {
     id: definition.id,
@@ -180,8 +246,9 @@ function linePluginOf<Id extends string>(
     inputs: spec.rules.inputs,
     styles: spec.rules.styles,
     points: spec.rules.points,
+    upgradeSettings: spec.rules.upgradeSettings,
     toolbarStyle: toolbarStyleOf(labelled(definition)),
-    toolClass: toolClassOf(spec, priceAxisTag),
+    toolClass: toolClassOf(spec, axisTags, crossPane),
   };
 }
 
@@ -207,39 +274,64 @@ function inputsOf(definition: LinePluginDefinition<string>): readonly SettingInp
   return [...textSettingsInputs(textDefaults), ...own];
 }
 
+/**
+ * The switches a line drawn from one anchor offers beside its own inputs: the price and the time tags it may
+ * carry on their axes, and the Extend switch that reaches the panes below the price pane.
+ */
+function lineSwitchesOf(options: OrthogonalLinePluginOptions<string>): readonly SettingInputDefinition[] {
+  return [
+    ...(options.priceAxisTag === true ? [PRICE_LABEL_INPUT] : []),
+    ...(options.timeAxisTag === true ? [TIME_LABEL_INPUT] : []),
+    ...(crossPaneExtendOf(options) === null ? [] : [EXTEND_INPUT]),
+    // Only a vertical line's label has two ways to read; every other line writes it along itself.
+    ...(options.shape === 'vertical' && labelled(options) ? [TEXT_ORIENTATION_INPUT] : []),
+  ];
+}
+
 /** The style the drawing's line starts from: the tool's own, or the shared line style when it names none. */
 function stylesOf(definition: LinePluginDefinition<string>): readonly SettingStyleDefinition[] {
   return definition.styles ?? lineStyles();
 }
 
 /**
- * A tool class bound to one spec: the engine builds it once per chart with the host and nothing else. A
- * tool that tags its prices paints them on the price axis for as long as the line is shown, so the tag a
- * horizontal line always carries is not lost while nothing is selected.
+ * A tool class bound to one spec: the engine builds it once per chart with the host and nothing else. A tool
+ * that tags its prices or its times paints them on the axis for as long as the line is shown and its Price
+ * label or Time label switch is on, so the tag a line carries is not lost while nothing is selected. A tool
+ * whose line reaches the panes below the price pane paints it there too, while its Extend switch is on.
  */
-function toolClassOf(spec: GeometricToolSpec, tagsPriceAxis: boolean): ChartToolPlugin['toolClass'] {
+function toolClassOf(
+  spec: GeometricToolSpec,
+  axisTags: LineAxisTags,
+  crossPane: CrossPaneExtend | null,
+): ChartToolPlugin['toolClass'] {
   return class extends LineTool {
     constructor(host: ChartToolHost) {
-      super(host, spec, tagsPriceAxis);
+      super(host, spec, axisTags, crossPane);
     }
   };
 }
 
-/** The placement and edit gestures every line tool shares, plus the always-on price-axis tags. */
+/** The placement and edit gestures every line tool shares, plus the passes its drawings earn beside the pane. */
 class LineTool extends PointDrawingTool {
   constructor(
-    host: ChartToolHost,
+    private readonly chartHost: ChartToolHost,
     spec: GeometricToolSpec,
-    private readonly tagsPriceAxis: boolean,
+    private readonly axisTags: LineAxisTags,
+    private readonly crossPane: CrossPaneExtend | null,
   ) {
-    super(host, spec);
+    super(chartHost, spec);
   }
 
   draw(target: ChartDrawTarget): void {
     super.draw(target);
-    if (this.tagsPriceAxis) {
-      paintPriceAxisTags(target, this.taggedLines());
+    const lines = this.taggedLines();
+    if (this.axisTags.price) {
+      paintPriceAxisLabels(target, lines);
     }
+    if (this.axisTags.time) {
+      paintTimeAxisLabels(target, lines, this.chartHost);
+    }
+    paintCrossPaneLines(target, this.crossPaneLines());
   }
 
   /** Every drawing as the axis tags read it: whether it is shown, the anchor it marks and its settings. */
@@ -250,24 +342,88 @@ class LineTool extends PointDrawingTool {
       anchor: drawing.anchors()[0],
     }));
   }
+
+  /**
+   * The drawings that reach the panes below the price pane: those the chart shows here, with their line and
+   * their Extend switch on, each with the x it holds and the style it runs in.
+   */
+  private crossPaneLines(): readonly CrossPaneLine[] {
+    const extend = this.crossPane;
+    if (extend === null) {
+      return [];
+    }
+    const lines: CrossPaneLine[] = [];
+    for (const { id, visible, settings, drawing } of this.drawings.entries()) {
+      if (!visible || !this.chartHost.drawingShownOnTimeframe(id)) {
+        continue;
+      }
+      const style = readLine(settings);
+      if (!style.visible || !readSwitch(settings, extend.inputId)) {
+        continue;
+      }
+      const x = anchorXOf(drawing.anchors()[0], this.chartHost);
+      if (x !== undefined) {
+        lines.push({ x, style });
+      }
+    }
+    return lines;
+  }
 }
 
-/** One drawing as the price-axis tags read it. */
-interface TaggedLine {
+/** One drawing as the axis tags read it. */
+export interface TaggedLine {
   readonly visible: boolean;
   readonly settings: SettingValues;
   readonly anchor: GeometricAnchor | undefined;
 }
 
-/** The price-axis tags of the shown lines that mark a price: one per drawing, in the line's own colour. */
-function paintPriceAxisTags(target: ChartDrawTarget, lines: readonly TaggedLine[]): void {
-  for (const { visible, settings, anchor } of lines) {
-    const style = readLine(settings);
-    const price = visible && style.visible ? taggedPriceOf(anchor) : undefined;
+/** One drawing as an axis tag paints it: the colour its tag takes and the anchor it marks. */
+interface AxisTaggedLine {
+  readonly color: string;
+  readonly anchor: GeometricAnchor | undefined;
+}
+
+/**
+ * The price-axis tags of the shown lines that mark a price: one per drawing, in the line's own colour, and
+ * none for a line whose Price label switch is off.
+ */
+export function paintPriceAxisLabels(target: ChartDrawTarget, lines: readonly TaggedLine[]): void {
+  for (const { color, anchor } of axisTaggedLines(lines, SHOW_PRICE_INPUT_ID)) {
+    const price = taggedPriceOf(anchor);
     if (price !== undefined) {
-      drawPriceAxisAnchorTags(target, [price], style.color);
+      drawPriceAxisAnchorTags(target, [price], color);
     }
   }
+}
+
+/**
+ * The time-axis tags of the shown lines that mark an instant: one per drawing, in the line's own colour and
+ * written the way the time axis writes it, and none for a line whose Time label switch is off. A host with
+ * no time axis behind it writes no tag.
+ */
+export function paintTimeAxisLabels(target: ChartDrawTarget, lines: readonly TaggedLine[], host: ChartToolHost): void {
+  for (const { color, anchor } of axisTaggedLines(lines, SHOW_TIME_INPUT_ID)) {
+    const tag = timeAxisTagOf(anchor, host);
+    if (tag !== undefined) {
+      drawTimeAxisAnchorTags(target, [tag], color);
+    }
+  }
+}
+
+/**
+ * The drawings whose tag an axis paints, each with the colour its line gives it: the drawing is shown, its
+ * line is shown and its label switch, the one the axis' tag follows, is on.
+ */
+function axisTaggedLines(lines: readonly TaggedLine[], labelInputId: string): readonly AxisTaggedLine[] {
+  const tagged: AxisTaggedLine[] = [];
+  for (const { visible, settings, anchor } of lines) {
+    const style = readLine(settings);
+    if (!visible || !style.visible || !readSwitch(settings, labelInputId)) {
+      continue;
+    }
+    tagged.push({ color: style.color, anchor });
+  }
+  return tagged;
 }
 
 /** The price an anchor marks on the axis, or undefined while it holds none. */
@@ -278,13 +434,73 @@ function taggedPriceOf(anchor: GeometricAnchor | undefined): number | undefined 
   return anchor.price;
 }
 
+/**
+ * The time tag an anchor carries: its instant written the way the time axis writes it, at the pane x the
+ * vertical line is placed at, or undefined while it holds no time or the host writes no time labels.
+ */
+function timeAxisTagOf(anchor: GeometricAnchor | undefined, host: ChartToolHost): TimeAxisTag | undefined {
+  const timeMs = taggedTimeOf(anchor);
+  if (timeMs === undefined || host.formatTimeLabel === undefined) {
+    return undefined;
+  }
+  const text = host.formatTimeLabel(timeMs);
+  if (text === '') {
+    return undefined;
+  }
+  return { x: host.geometry.timeToX(timeMs), text };
+}
+
+/** The instant an anchor marks on the time axis, or undefined while it holds none. */
+function taggedTimeOf(anchor: GeometricAnchor | undefined): number | undefined {
+  if (anchor === undefined || !('timeMs' in anchor) || !Number.isFinite(anchor.timeMs)) {
+    return undefined;
+  }
+  return anchor.timeMs;
+}
+
+/** The pane x an anchor marks, or undefined while it holds no time or the scale cannot place it. */
+function anchorXOf(anchor: GeometricAnchor | undefined, host: ChartToolHost): number | undefined {
+  const timeMs = taggedTimeOf(anchor);
+  if (timeMs === undefined) {
+    return undefined;
+  }
+  const x = host.geometry.timeToX(timeMs);
+  return Number.isFinite(x) ? x : undefined;
+}
+
+/** One line as a pane below the price pane paints it: the x it stands at and the style it runs in. */
+interface CrossPaneLine {
+  readonly x: number;
+  readonly style: LineDrawStyle;
+}
+
+/**
+ * The lines a chart-wide line paints on a pane below the price pane: one crisp full-height segment per drawing,
+ * at the x it holds and in the style it runs in on the price pane. Nothing else goes there — no label, no time
+ * tag and no handle, which all belong to the price pane the drawing is edited on.
+ */
+function paintCrossPaneLines(target: ChartDrawTarget, lines: readonly CrossPaneLine[]): void {
+  if (target.layer.surface !== 'otherPane') {
+    return;
+  }
+  const paneHeight = target.viewport.chartRect.height;
+  for (const { x, style } of lines) {
+    drawCrispOrthogonalLine(target, 'vertical', x, 0, paneHeight, style);
+  }
+}
+
 /** The spec of a line drawn between two anchors: the segment, its extension, its text and its decoration. */
 function twoPointLineSpec(options: TwoPointLinePluginOptions<string>): GeometricToolSpec {
   return {
     toolId: options.id,
     pointCount: 2,
     anchorKind: 'timePrice',
-    rules: { inputs: inputsOf(options), styles: stylesOf(options), points: TWO_POINT_RULE },
+    rules: {
+      inputs: [...inputsOf(options), ...styleInputsOf(options), ...statsInputsOf(options)],
+      styles: stylesOf(options),
+      points: TWO_POINT_RULE,
+      upgradeSettings: options.upgradeSettings,
+    },
     paint(target, context) {
       const line = twoPointGeometryOf(context, options);
       if (line === null || !line.style.visible) {
@@ -303,14 +519,34 @@ function twoPointLineSpec(options: TwoPointLinePluginOptions<string>): Geometric
         return;
       }
       drawStyledSegment(target.context, clipped.x1, clipped.y1, clipped.x2, clipped.y2, line.style);
+      paintLineStyleOptions(target.context, context, line);
       if (labelled(options)) {
         paintLineText(context, target, clipped);
+      }
+      if (offersStats(options)) {
+        drawLineStatsCard(target.context, context, line);
       }
       options.decorate?.(target, context, line);
     },
     hitTest: (x, y, context) => nearTwoPointLine(x, y, context, options),
     handlesFor: (context) => twoPointHandles(context, options),
   };
+}
+
+/** The Style options the drawing declares, and the shared ones while its plugin names no subset. */
+function styleInputsOf(definition: TwoPointLinePluginOptions<string>): readonly SettingInputDefinition[] {
+  return definition.styleInputs ?? twoPointStyleInputs();
+}
+
+/** Whether the drawing offers TradingView's Stats options, which the trend angle is offered as its own subset. */
+function offersStats(definition: TwoPointLinePluginOptions<string>): boolean {
+  return definition.stats !== undefined;
+}
+
+/** The Stats options the drawing declares, and none at all while its plugin does not offer them. */
+function statsInputsOf(definition: TwoPointLinePluginOptions<string>): readonly SettingInputDefinition[] {
+  const defaults = definition.stats;
+  return defaults === undefined ? [] : statsInputs(defaults);
 }
 
 /** The pane geometry of a two-point line, or null while an anchor names no pane point. */
@@ -370,9 +606,8 @@ function twoPointHandles(
     return [];
   }
   const handles = [anchorHandle(0, line.p1), anchorHandle(1, line.p2)];
-  const middlePointInputId = options.middlePointInputId;
-  if (middlePointInputId !== undefined && readSwitch(context.settings, middlePointInputId)) {
-    handles.push(middleHandle(middlePointInputId, line));
+  if (readSwitch(context.settings, SHOW_MIDDLE_POINT_INPUT_ID)) {
+    handles.push(middleHandle(line));
   }
   return handles;
 }
@@ -386,11 +621,12 @@ function anchorHandle(index: 0 | 1, at: PanePoint): GeometricHandle {
 }
 
 /** The middle point of TradingView's trend line: dragging it moves the whole line, both anchors together. */
-function middleHandle(id: string, line: TwoPointLineGeometry): GeometricHandle {
+function middleHandle(line: TwoPointLineGeometry): GeometricHandle {
+  const middle = middlePointOf(line);
   return {
-    id,
-    x: (line.p1.x + line.p2.x) / 2,
-    y: (line.p1.y + line.p2.y) / 2,
+    id: SHOW_MIDDLE_POINT_INPUT_ID,
+    x: middle.x,
+    y: middle.y,
     shape: 'circle',
     onDrag: moveEveryAnchor,
   };
@@ -445,7 +681,7 @@ function orthogonalLineSpec(options: OrthogonalLinePluginOptions<string>): Geome
     toolId: options.id,
     pointCount: 1,
     anchorKind: options.anchorKind,
-    rules: { inputs: inputsOf(options), styles: stylesOf(options), points },
+    rules: { inputs: [...inputsOf(options), ...lineSwitchesOf(options)], styles: stylesOf(options), points },
     paint(target, context) {
       const geometry = orthogonalGeometryOf(context, options);
       if (geometry === null || !geometry.style.visible) {
@@ -455,12 +691,23 @@ function orthogonalLineSpec(options: OrthogonalLinePluginOptions<string>): Geome
         drawCrispOrthogonalLine(target, line.orientation, line.pos, line.from, line.to, geometry.style);
       }
       if (geometry.label !== null) {
-        paintLineText(context, target, geometry.label);
+        paintLineText(context, target, geometry.label, canvasOrientationOf(context.settings));
       }
     },
     hitTest: (x, y, context) => nearOrthogonalLine(x, y, context, options),
     handlesFor: (context) => orthogonalHandles(context, options),
   };
+}
+
+/** How each way a drawing's label reads is painted on the canvas. */
+const CANVAS_TEXT_ORIENTATIONS: Readonly<Record<TextOrientation, LineTextOrientation>> = {
+  vertical: 'alongLine',
+  horizontal: 'upright',
+};
+
+/** The orientation a line's label is painted in, from the drawing's Text orientation choice. */
+function canvasOrientationOf(settings: SettingValues): LineTextOrientation {
+  return CANVAS_TEXT_ORIENTATIONS[readTextOrientation(settings)];
 }
 
 /** The pane geometry of an orthogonal line: the lines it paints, its handle and the segment its label runs along. */
@@ -628,12 +875,14 @@ function segmentOf({ orientation, pos, from, to }: PaneLine): PaneSegment {
 
 /**
  * The inline text a line carries, drawn along the segment it was painted on, and the `+ Add text` cue while
- * it has none and is selected, which is also the box a press on the cue is matched against.
+ * it has none and is selected, which is also the box a press on the cue is matched against. A label written
+ * along its line is the default every drawing without a Text orientation choice keeps.
  */
 function paintLineText(
   context: GeometricDrawingContext,
   target: ChartDrawingPaintTarget,
   { x1, y1, x2, y2 }: PaneSegment,
+  orientation: LineTextOrientation = 'alongLine',
 ): void {
   // While the app's editor is open on this drawing it draws the text itself, so the line paints none and
   // reports no cue: the press that ends the edit belongs to the pointerdown listener, not to the chart.
@@ -648,6 +897,7 @@ function paintLineText(
     italic: readTextItalic(context.settings),
     vAlign: readTextVAlign(context.settings),
     hAlign: readTextHAlign(context.settings),
+    orientation,
     selected: context.selected,
   });
   context.setTextHitBox?.(hitBox);

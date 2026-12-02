@@ -1,7 +1,11 @@
 import type { TimeModel } from '../../chart/engine/bars/timeModel';
-import type { ChartDrawingPointRule } from '../../chart/engine/drawings/toolDrawings';
-import type { SettingInputDefinition } from '../../chart/engine/settings/settingInputs';
-import type { SettingStyleDefinition } from '../../chart/engine/settings/settingStyles';
+import type { ChartDrawingPointRule, ChartDrawingRules } from '../../chart/engine/drawings/toolDrawings';
+import type { SettingInputDefinition, SettingValues } from '../../chart/engine/settings/settingInputs';
+import {
+  settingStyleKey,
+  type SettingStyleDefinition,
+  type SettingStyleLevel,
+} from '../../chart/engine/settings/settingStyles';
 import type { ChartDrawingPaintTarget, ChartToolGeometry } from '../../chart/engine/tools/toolContract';
 import type { ChartToolIconSpec, ChartToolPlugin } from '../chartToolPlugin';
 import {
@@ -19,13 +23,18 @@ import {
   TEXT_INPUT_ID,
 } from '../lines/lineSettings';
 import { fractionalSlotOf, timePriceOf, type GeometricAnchor, type TimePriceAnchor } from '../geometry/anchorPoint';
-import { drawAngledLineText, drawFillPolygon, drawStyledSegment } from '../geometry/canvasDraw';
+import {
+  drawAnchorPriceLabels,
+  drawAngledLineText,
+  drawFillPolygon,
+  drawStyledSegment,
+  type AnchorPriceLabel,
+} from '../geometry/canvasDraw';
 import {
   clipLineToRect,
   distanceToLine,
   HIT_TOLERANCE_PX,
   paneSidesReach,
-  pointAtX,
   pointInPolygon,
   polygonBetweenLines,
   type PanePoint,
@@ -37,6 +46,7 @@ import {
   lineStyleDef,
   readFillStyle,
   readLineStyle,
+  TEXT_FONT_SIZE_OPTIONS,
   textSettingsInputs,
   type LineDrawStyle,
   type TextVerticalAlign,
@@ -56,6 +66,10 @@ import {
  * flat at its price, or mirrored — and everything else (the extents, the fill, the hit test, the schemas
  * and the rail presentation) is one rule here, so a channel plugin is its icon and its defaults.
  *
+ * A channel strokes its lines from either of two sets of Style rows: its own two edges in one style, or one
+ * line per level, which TradingView offers as seven editable coefficients counted in edge-to-edge shifts.
+ * The fill always spans the band between the 0 level and the 1 level, whichever set the channel declares.
+ *
  * `channelPluginOf` is the shell the whole family shares, the regression trend included: it declares the
  * rail, cursor, toolbar and settings every channel tool has around the spec that draws its own geometry.
  */
@@ -63,30 +77,39 @@ import {
 /** The rail every channel sits under, as one section of the trend line tools. */
 const CHANNEL_RAIL_GROUP = { id: 'trendLines', label: 'Trend line tools', section: 'Channels' } as const;
 
-/** The style ids a channel stores its two edges, the band between them and, when it has one, its midline. */
+/** The style ids a channel with no levels stores its two edges and the band between them under. */
 const CHANNEL_EDGE_STYLE_ID = 'edge';
 const CHANNEL_FILL_STYLE_ID = 'fill';
-const CHANNEL_MIDLINE_STYLE_ID = 'midline';
-
-/** The switch that shows a parallel channel's dashed midline. */
-const SHOW_MIDLINE_INPUT_ID = 'showMidline';
-const SHOW_MIDLINE_INPUT: SettingInputDefinition = {
-  kind: 'bool',
-  id: SHOW_MIDLINE_INPUT_ID,
-  title: 'Show Midline',
-  defaultValue: true,
-};
-
-/** The toolbar buttons every band channel offers: its line colour and width, its fill, and its label's text. */
-const CHANNEL_TOOLBAR_STYLE: NonNullable<ChartToolPlugin['toolbarStyle']> = {
-  lineStyleId: CHANNEL_EDGE_STYLE_ID,
-  fillColorId: CHANNEL_FILL_STYLE_ID,
-  textColorId: TEXT_COLOR_INPUT_ID,
-  textInputId: TEXT_INPUT_ID,
-};
 
 /** The three time-and-price anchors a channel places: two for its edges and one that shapes the second. */
 const CHANNEL_POINTS: ChartDrawingPointRule = { min: 3, max: 3, anchor: 'timePrice', timeCoordinate: 'bar' };
+
+/** The input ids TradingView's Prices switch and the size it writes its prices in are stored under. */
+const SHOW_PRICES_INPUT_ID = 'showPrices';
+const PRICES_FONT_SIZE_INPUT_ID = 'pricesFontSize';
+
+/** The size TradingView writes an anchor's price at until the drawing's own Prices font size is chosen. */
+const DEFAULT_PRICES_FONT_SIZE = 12;
+
+/** TradingView's Prices switch: whether every anchor's price is written beside that anchor. */
+const PRICES_INPUT: SettingInputDefinition = {
+  kind: 'bool',
+  id: SHOW_PRICES_INPUT_ID,
+  title: 'Prices',
+  defaultValue: false,
+};
+
+/** The size a channel writes its anchor prices in, among the sizes every text of a drawing offers. */
+const PRICES_FONT_SIZE_INPUT: SettingInputDefinition = {
+  kind: 'int',
+  id: PRICES_FONT_SIZE_INPUT_ID,
+  title: 'Prices font size',
+  defaultValue: DEFAULT_PRICES_FONT_SIZE,
+  options: TEXT_FONT_SIZE_OPTIONS.map((size) => ({ value: size, title: `${size}px` })),
+};
+
+/** The Style rows of TradingView's Prices switch, which a channel that writes no prices leaves out. */
+const ANCHOR_PRICE_INPUTS: readonly SettingInputDefinition[] = [PRICES_INPUT, PRICES_FONT_SIZE_INPUT];
 
 /** One end of one of a channel's edges: the instant it sits on and the price it names. */
 interface ChannelEnd {
@@ -119,13 +142,12 @@ interface PaneSize {
   readonly height: number;
 }
 
-/** A channel in pane CSS px: both edges, the band the fill covers, its midline and how far its ends reach. */
+/** A channel in pane CSS px: both edges, the band the fill covers and how far its ends reach. */
 interface PaneChannel {
   readonly pane: PaneSize;
   readonly first: PaneSegment;
   readonly second: PaneSegment;
   readonly band: readonly PanePoint[];
-  readonly midline: PaneSegment | null;
   readonly extendLeft: boolean;
   readonly extendRight: boolean;
 }
@@ -133,14 +155,42 @@ interface PaneChannel {
 /** How a channel's third anchor shapes its second edge. */
 export type ChannelShape = 'parallel' | 'flat' | 'mirrored';
 
+/** One line a channel strokes: the edge it follows and the row whose style paints it. */
+interface ChannelLine {
+  readonly edge: ChannelEdge;
+  readonly style: LineDrawStyle;
+}
+
+/** One line a channel strokes on the pane: where it runs, and the style its row paints it in. */
+interface PaneLine {
+  readonly segment: PaneSegment;
+  readonly style: LineDrawStyle;
+}
+
+/** One row of a channel's lines: the id its style is stored under and the style its lines start in. */
+interface ChannelLineRow {
+  readonly id: string;
+  readonly style: LineDrawStyle;
+}
+
+/** The lines one drawing of a channel strokes, from its own settings and the band its anchors name. */
+type ChannelLinesOf = (settings: SettingValues, band: ChannelBand) => ChannelLine[];
+
+/** The Style tab's line rows, the row the toolbar edits, and the lines a drawing of the channel strokes. */
+interface ChannelLineRows {
+  readonly definitions: readonly SettingStyleDefinition[];
+  readonly leading: ChannelLineRow;
+  readonly linesOf: ChannelLinesOf;
+}
+
 /** The colours, widths and dashes a channel tool starts with. */
 export interface ChannelStyleDefaults {
-  /** Both boundary edges, which one style paints. */
-  readonly edge: LineDrawStyle;
-  /** The band between them. */
+  /** Both boundary edges in one style; omitted by a channel drawn at its levels instead. */
+  readonly edge?: LineDrawStyle;
+  /** The band between its edges. */
   readonly fill: string;
-  /** The dashed midline of a parallel channel; omitted by a channel that has none. */
-  readonly midline?: LineDrawStyle;
+  /** One row per level the channel strokes, each in its own style; omitted by a channel with fixed edges. */
+  readonly levels?: readonly SettingStyleLevel[];
 }
 
 /** What one band channel declares: its identity, the way its third anchor shapes it, and its defaults. */
@@ -150,6 +200,13 @@ export interface ChannelPluginOptions<Id extends string> {
   readonly icon: ChartToolIconSpec;
   readonly shape: ChannelShape;
   readonly styles: ChannelStyleDefaults;
+  /**
+   * Whether the Style tab offers TradingView's Prices switch, which writes each anchor's price beside that
+   * anchor; a channel that leaves it out writes none, as the parallel channel does.
+   */
+  readonly anchorPrices?: boolean;
+  /** Turns the settings an older version of the tool stored into the rows it draws with now. */
+  readonly upgradeSettings?: ChartDrawingRules['upgradeSettings'];
 }
 
 /** A channel-family tool as the shared shell reads it: the rail's presentation and the drawing's own spec. */
@@ -178,31 +235,33 @@ const CHANNEL_SHAPES: Readonly<Record<ChannelShape, ChannelShapeSpec>> = {
 /** A channel drawn as a band between its two edges. */
 export function createChannelPlugin<Id extends string>(options: ChannelPluginOptions<Id>): ChartToolPlugin<Id> {
   const shape = CHANNEL_SHAPES[options.shape];
-  const hasMidline = options.styles.midline !== undefined;
+  const lines = channelLineRowsOf(options.styles);
   return channelPluginOf({
     id: options.id,
     label: options.label,
     icon: options.icon,
+    toolbarStyle: channelToolbarStyle(lines.leading.id),
     spec: {
       toolId: options.id,
       pointCount: 3,
       anchorKind: 'timePrice',
       rules: {
-        inputs: [...channelTextInputs(options.styles), ...extendInputs(), ...(hasMidline ? [SHOW_MIDLINE_INPUT] : [])],
-        styles: channelStyles(options.styles),
+        inputs: channelInputsOf(options, lines.leading.style.color),
+        styles: [...lines.definitions, fillColorDef(CHANNEL_FILL_STYLE_ID, 'Background', options.styles.fill)],
         points: CHANNEL_POINTS,
+        upgradeSettings: options.upgradeSettings,
       },
       paint(target, context) {
         const band = shape.band(context);
-        if (band !== null) {
-          paintChannel(target, context, band, hasMidline);
+        if (band === null) {
+          paintTwoAnchorPreview(target, context, readLineStyle(context.settings, lines.leading.id));
           return;
         }
-        paintTwoAnchorPreview(target, context, readLineStyle(context.settings, CHANNEL_EDGE_STYLE_ID));
+        paintChannel(target, context, band, lines);
       },
       hitTest: (x, y, context) => {
         const band = shape.band(context);
-        return band !== null && nearChannel(x, y, context, band, hasMidline);
+        return band !== null && nearChannel(x, y, context, band, lines);
       },
       handlesFor: (context) => {
         const band = shape.band(context);
@@ -225,33 +284,68 @@ export function channelPluginOf<Id extends string>(definition: ChannelToolDefini
     inputs: spec.rules.inputs,
     styles: spec.rules.styles,
     points: spec.rules.points,
-    toolbarStyle: definition.toolbarStyle ?? CHANNEL_TOOLBAR_STYLE,
+    upgradeSettings: spec.rules.upgradeSettings,
+    toolbarStyle: definition.toolbarStyle ?? channelToolbarStyle(CHANNEL_EDGE_STYLE_ID),
     toolClass: pointDrawingToolOf(spec),
   };
 }
 
-/** The Style tab of a channel: its edges, the band between them, and its midline when it has one. */
-function channelStyles(defaults: ChannelStyleDefaults): readonly SettingStyleDefinition[] {
-  const midline =
-    defaults.midline === undefined ? [] : [lineStyleDef(CHANNEL_MIDLINE_STYLE_ID, 'Midline', defaults.midline)];
-  return [
-    lineStyleDef(CHANNEL_EDGE_STYLE_ID, 'Lines', defaults.edge),
-    fillColorDef(CHANNEL_FILL_STYLE_ID, 'Background', defaults.fill),
-    ...midline,
-  ];
+/** The toolbar buttons every band channel offers: a line's colour, width and dash, the fill, and its label. */
+function channelToolbarStyle(lineStyleId: string): NonNullable<ChartToolPlugin['toolbarStyle']> {
+  return {
+    lineStyleId,
+    fillColorId: CHANNEL_FILL_STYLE_ID,
+    textColorId: TEXT_COLOR_INPUT_ID,
+    textInputId: TEXT_INPUT_ID,
+  };
+}
+
+/** The rows a channel strokes its lines in: one per level, or its two edges in a single row. */
+function channelLineRowsOf(styles: ChannelStyleDefaults): ChannelLineRows {
+  const levels = styles.levels ?? [];
+  if (levels.length > 0) {
+    return levelLineRowsOf(levels);
+  }
+  return edgeLineRows(styles.edge);
+}
+
+/** A channel's levels as its rows, the first level it shows leading them onto the toolbar. */
+function levelLineRowsOf(levels: readonly SettingStyleLevel[]): ChannelLineRows {
+  const leading = levels.find(({ defaults }) => defaults.visible) ?? levels[0];
+  return {
+    definitions: levels,
+    leading: { id: leading.id, style: leading.defaults },
+    linesOf: (settings, band) => levelLinesOf(settings, band, levels),
+  };
+}
+
+/** A channel's two edges in one row, which is the row its toolbar and its label read. */
+function edgeLineRows(edge: LineDrawStyle | undefined): ChannelLineRows {
+  if (edge === undefined) {
+    throw new Error('A channel declares the level or the edge its lines are drawn in.');
+  }
+  return {
+    definitions: [lineStyleDef(CHANNEL_EDGE_STYLE_ID, 'Lines', edge)],
+    leading: { id: CHANNEL_EDGE_STYLE_ID, style: edge },
+    linesOf: edgeLinesOf,
+  };
 }
 
 /**
  * The Inputs of a channel's label: TradingView starts it at the top-left of the band, written in the
  * channel's own line colour, and calls the middle of its vertical choice `Inside`.
  */
-function channelTextInputs(styles: ChannelStyleDefaults): SettingInputDefinition[] {
-  return textSettingsInputs({
-    middleLabel: 'Inside',
-    color: styles.edge.color,
-    vAlign: 'top',
-    hAlign: 'left',
-  });
+function channelTextInputs(color: string): SettingInputDefinition[] {
+  return textSettingsInputs({ middleLabel: 'Inside', color, vAlign: 'top', hAlign: 'left' });
+}
+
+/** The Style inputs a channel declares: its label, its Extend switches and, while it offers them, its Prices. */
+function channelInputsOf<Id extends string>(
+  options: ChannelPluginOptions<Id>,
+  lineColor: string,
+): SettingInputDefinition[] {
+  const prices = options.anchorPrices === true ? ANCHOR_PRICE_INPUTS : [];
+  return [...channelTextInputs(lineColor), ...extendInputs(), ...prices];
 }
 
 /** The two edges a parallel channel draws: the anchors' own line, and the same line shifted onto the third. */
@@ -298,7 +392,7 @@ function edgeOf(start: ChannelEnd, end: ChannelEnd): ChannelEdge {
   return { start, end };
 }
 
-/** The edge shifted by a price difference: the parallel edge of a channel. */
+/** The edge shifted by a price difference: the parallel edge of a channel, and a level of its band. */
 function shiftedEdge(edge: ChannelEdge, shift: number): ChannelEdge {
   return { start: shiftedEnd(edge.start, shift), end: shiftedEnd(edge.end, shift) };
 }
@@ -306,6 +400,14 @@ function shiftedEdge(edge: ChannelEdge, shift: number): ChannelEdge {
 /** One end of an edge moved by a price difference, keeping its instant. */
 function shiftedEnd(end: ChannelEnd, shift: number): ChannelEnd {
   return { timeMs: end.timeMs, price: end.price + shift };
+}
+
+/**
+ * The edge a level draws: the first edge shifted by its coefficient times the band's own shift, so 0 is the
+ * first edge, 1 the second one and a quarter a quarter of the way between them.
+ */
+function levelEdgeOf({ first, second }: ChannelBand, coefficient: number): ChannelEdge {
+  return shiftedEdge(first, coefficient * (second.start.price - first.start.price));
 }
 
 /** A horizontal edge over the two anchor instants, at one price. */
@@ -338,8 +440,32 @@ function priceAlongEdge(from: ChannelEnd, to: ChannelEnd, timeMs: number, barSer
   return from.price + ((slot - fromSlot) / (toSlot - fromSlot)) * (to.price - from.price);
 }
 
+/**
+ * The lines a channel with levels strokes: one edge at each coefficient it shows, in that level's own style.
+ * A level the settings leave hidden, or leave without a readable coefficient, strokes nothing.
+ */
+function levelLinesOf(settings: SettingValues, band: ChannelBand, levels: readonly SettingStyleLevel[]): ChannelLine[] {
+  return levels.flatMap(({ id }): ChannelLine[] => {
+    const style = readLineStyle(settings, id);
+    const coefficient = settings[settingStyleKey(id, 'value')];
+    if (!style.visible || typeof coefficient !== 'number' || !Number.isFinite(coefficient)) {
+      return [];
+    }
+    return [{ edge: levelEdgeOf(band, coefficient), style }];
+  });
+}
+
+/** The lines a channel with two fixed edges strokes, both in the one edge row's style. */
+function edgeLinesOf(settings: SettingValues, band: ChannelBand): ChannelLine[] {
+  const style = readLineStyle(settings, CHANNEL_EDGE_STYLE_ID);
+  return [
+    { edge: band.first, style },
+    { edge: band.second, style },
+  ];
+}
+
 /** The channel in pane CSS px, or null while an anchor names no pane point. */
-function paneChannelOf(context: GeometricDrawingContext, band: ChannelBand, hasMidline: boolean): PaneChannel | null {
+function paneChannelOf(context: GeometricDrawingContext, band: ChannelBand): PaneChannel | null {
   const edges = paneEdgesOf(context, band);
   if (edges === null) {
     return null;
@@ -355,16 +481,7 @@ function paneChannelOf(context: GeometricDrawingContext, band: ChannelBand, hasM
   );
   const from = extendLeft ? 0 : Math.min(first.x1, first.x2);
   const to = extendRight ? pane.width : Math.max(first.x1, first.x2);
-  const showsMidline = hasMidline && readSwitch(context.settings, SHOW_MIDLINE_INPUT_ID);
-  return {
-    pane,
-    first,
-    second,
-    band: polygonBetweenLines(first, second, from, to),
-    midline: showsMidline ? midlineOf(first, second, from, to) : null,
-    extendLeft,
-    extendRight,
-  };
+  return { pane, first, second, band: polygonBetweenLines(first, second, from, to), extendLeft, extendRight };
 }
 
 /** Both edges of a channel in pane CSS px, or null while an anchor names no point. */
@@ -391,25 +508,6 @@ function panePointOf(geometry: ChartToolGeometry, end: ChannelEnd): PanePoint | 
   return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
 }
 
-/** The midline of a parallel channel: halfway between its two edges, over the reach its edges have. */
-function midlineOf(first: PaneSegment, second: PaneSegment, from: number, to: number): PaneSegment | null {
-  const firstFrom = pointAtX(first, from);
-  const firstTo = pointAtX(first, to);
-  const secondFrom = pointAtX(second, from);
-  const secondTo = pointAtX(second, to);
-  if (firstFrom === null || firstTo === null || secondFrom === null || secondTo === null) {
-    return null;
-  }
-  const start = midpointOf(firstFrom, secondFrom);
-  const end = midpointOf(firstTo, secondTo);
-  return { x1: start.x, y1: start.y, x2: end.x, y2: end.y };
-}
-
-/** The point halfway between two pane points. */
-function midpointOf(from: PanePoint, to: PanePoint): PanePoint {
-  return { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
-}
-
 /** The first point of a segment. */
 function startOf({ x1, y1 }: PaneSegment): PanePoint {
   return { x: x1, y: y1 };
@@ -420,43 +518,100 @@ function endOf({ x2, y2 }: PaneSegment): PanePoint {
   return { x: x2, y: y2 };
 }
 
-/** The channel on the pane: its fill under its two edges and, for a parallel channel, its dashed midline. */
+/** The point halfway between two pane points. */
+function midpointOf(from: PanePoint, to: PanePoint): PanePoint {
+  return { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+}
+
+/** The channel on the pane: its fill under the lines its own rows stroke, then its prices and its label. */
 function paintChannel(
   target: ChartDrawingPaintTarget,
   context: GeometricDrawingContext,
   band: ChannelBand,
-  hasMidline: boolean,
+  lines: ChannelLineRows,
 ): void {
-  const channel = paneChannelOf(context, band, hasMidline);
+  const channel = paneChannelOf(context, band);
   if (channel === null) {
     return;
   }
-  const settings = context.settings;
-  const fill = readFillStyle(settings, CHANNEL_FILL_STYLE_ID);
-  const edge = readLineStyle(settings, CHANNEL_EDGE_STYLE_ID);
+  const fill = readFillStyle(context.settings, CHANNEL_FILL_STYLE_ID);
   if (fill.visible) {
     drawFillPolygon(target.context, channel.band, fill.color);
   }
-  for (const line of [channel.first, channel.second]) {
-    const clipped = clipLineToRect(
-      line.x1,
-      line.y1,
-      line.x2,
-      line.y2,
-      channel.pane,
-      channel.extendLeft,
-      channel.extendRight,
-    );
-    if (clipped !== null) {
-      drawStyledSegment(target.context, clipped.x1, clipped.y1, clipped.x2, clipped.y2, edge);
-    }
+  for (const line of paneLinesOf(context, lines.linesOf(context.settings, band))) {
+    paintChannelLine(target, channel, line);
   }
-  if (channel.midline !== null) {
-    const midline = readLineStyle(settings, CHANNEL_MIDLINE_STYLE_ID);
-    const { x1, y1, x2, y2 } = channel.midline;
-    drawStyledSegment(target.context, x1, y1, x2, y2, midline);
-  }
+  const lineColor = readLineStyle(context.settings, lines.leading.id).color;
+  paintAnchorPrices(context, target, channel, lineColor);
   paintChannelText(context, target, channel);
+}
+
+/**
+ * Every anchor's price written beside that anchor, while the drawing's Prices switch is on: in the channel's
+ * own line colour, at the size its Prices font size names.
+ */
+function paintAnchorPrices(
+  context: GeometricDrawingContext,
+  target: ChartDrawingPaintTarget,
+  channel: PaneChannel,
+  lineColor: string,
+): void {
+  if (!readSwitch(context.settings, SHOW_PRICES_INPUT_ID)) {
+    return;
+  }
+  const labels = anchorPriceLabelsOf(context, channel);
+  drawAnchorPriceLabels(target.context, labels, lineColor, readPricesFontSize(context.settings));
+}
+
+/** One price label per anchor of the channel, in the order the gesture placed them. */
+function anchorPriceLabelsOf(context: GeometricDrawingContext, channel: PaneChannel): AnchorPriceLabel[] {
+  const ends = channelEndsOf(context.anchors);
+  if (ends === null) {
+    return [];
+  }
+  return [ends.first, ends.second, ends.third].flatMap((end): AnchorPriceLabel[] => {
+    const point = panePointOf(context.host.geometry, end);
+    return point === null ? [] : [anchorPriceLabelOf(point, end.price, channel)];
+  });
+}
+
+/** One anchor's price beside that anchor, on the side its band leaves free so no label covers the band. */
+function anchorPriceLabelOf(anchor: PanePoint, price: number, channel: PaneChannel): AnchorPriceLabel {
+  const side = anchor.y <= bandMiddleYAt(channel, anchor.x) ? 'above' : 'below';
+  return { x: anchor.x, y: anchor.y, price, side };
+}
+
+/** Where the channel's band is centred at one pane x: halfway between its two edges there. */
+function bandMiddleYAt({ first, second }: PaneChannel, x: number): number {
+  return (segmentYAt(first, x) + segmentYAt(second, x)) / 2;
+}
+
+/** The y a segment passes through at one pane x; a segment without width keeps the y of its own ends. */
+function segmentYAt({ x1, y1, x2, y2 }: PaneSegment, x: number): number {
+  return x1 === x2 ? y1 : y1 + ((x - x1) / (x2 - x1)) * (y2 - y1);
+}
+
+/** The size a drawing writes its anchor prices in, falling back to TradingView's own when it holds none. */
+function readPricesFontSize(settings: SettingValues): number {
+  const size = settings[PRICES_FONT_SIZE_INPUT_ID];
+  return typeof size === 'number' && Number.isFinite(size) ? size : DEFAULT_PRICES_FONT_SIZE;
+}
+
+/** The channel's lines in pane CSS px; a line the pane cannot place is left out. */
+function paneLinesOf(context: GeometricDrawingContext, lines: readonly ChannelLine[]): PaneLine[] {
+  return lines.flatMap(({ edge, style }): PaneLine[] => {
+    const segment = paneSegmentOf(context.host.geometry, edge);
+    return segment === null ? [] : [{ segment, style }];
+  });
+}
+
+/** One channel line, cut to the plot area and reached past its ends by the channel's own switches. */
+function paintChannelLine(target: ChartDrawingPaintTarget, channel: PaneChannel, line: PaneLine): void {
+  const { x1, y1, x2, y2 } = line.segment;
+  const clipped = clipLineToRect(x1, y1, x2, y2, channel.pane, channel.extendLeft, channel.extendRight);
+  if (clipped !== null) {
+    drawStyledSegment(target.context, clipped.x1, clipped.y1, clipped.x2, clipped.y2, line.style);
+  }
 }
 
 /**
@@ -506,23 +661,28 @@ function channelTextSegment(channel: PaneChannel, text: string, vAlign: TextVert
   return vAlign === 'top' ? upperEdge : lowerEdge;
 }
 
-/** Whether a pane point selects the channel: on one of its edges, or inside the band they enclose. */
+/** Whether a pane point selects the channel: on one of the lines it strokes, or inside the band they enclose. */
 function nearChannel(
   x: number,
   y: number,
   context: GeometricDrawingContext,
   band: ChannelBand,
-  hasMidline: boolean,
+  lines: ChannelLineRows,
 ): boolean {
-  const channel = paneChannelOf(context, band, hasMidline);
+  const channel = paneChannelOf(context, band);
   if (channel === null) {
     return false;
   }
-  const onEdge = [channel.first, channel.second].some(
-    ({ x1, y1, x2, y2 }) =>
-      distanceToLine(x, y, x1, y1, x2, y2, channel.extendLeft, channel.extendRight) <= HIT_TOLERANCE_PX,
+  const onLine = paneLinesOf(context, lines.linesOf(context.settings, band)).some(({ segment }) =>
+    nearStrokedLine(x, y, segment, channel),
   );
-  return onEdge || pointInPolygon(x, y, channel.band);
+  return onLine || pointInPolygon(x, y, channel.band);
+}
+
+/** Whether the point lies within the hit tolerance of a stroked line, along the reach the channel's ends have. */
+function nearStrokedLine(x: number, y: number, segment: PaneSegment, channel: PaneChannel): boolean {
+  const { x1, y1, x2, y2 } = segment;
+  return distanceToLine(x, y, x1, y1, x2, y2, channel.extendLeft, channel.extendRight) <= HIT_TOLERANCE_PX;
 }
 
 /** The handles of a selected channel: two corners on its first edge, then the ones its shape adds. */

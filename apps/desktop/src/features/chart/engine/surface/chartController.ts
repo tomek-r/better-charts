@@ -130,7 +130,6 @@ export class ChartController {
       drawingSelected: () => this.drawings.selected() !== null,
       plotHoverChanged: (overPlot) => this.pointer.setOverPlot(overPlot),
     });
-    const { toolDefinitions, defaultToolId, toolHost: toolHostOptions } = indicatorWiring;
     this.indicatorSelection = indicatorWiring.selection;
     this.chartIndicators = indicatorWiring.indicators;
     this.indicatorLayer = this.chartIndicators.layer;
@@ -152,7 +151,7 @@ export class ChartController {
       },
     });
     const toolHost: ChartToolHostBase = {
-      ...toolHostOptions,
+      ...indicatorWiring.toolHost,
       barSeries: this.data,
       geometry: this.view,
       requestRepaint: () => this.refreshOverlays(),
@@ -161,8 +160,10 @@ export class ChartController {
         this.tools.returnToDefaultTool();
         this.onToolRelease?.();
       },
+      // Lazy: the readouts this writes through are built below, long after the tools hold the host.
+      formatTimeLabel: (timeMs) => this.readouts.timeLabels.timeLabel(timeMs),
     };
-    this.tools = new ChartToolSet(toolDefinitions, defaultToolId, toolHost, {
+    this.tools = new ChartToolSet(indicatorWiring.toolDefinitions, indicatorWiring.defaultToolId, toolHost, {
       cursorChanged: (toolCursor) => this.pointer.setToolCursor(toolCursor),
       selectionChanged: (selection) => {
         this.drawings.selectionChanged(selection);
@@ -416,7 +417,7 @@ export class ChartController {
     }
     this.scales.resyncAxis();
     this.stacking.refresh();
-    this.primitive.requestUpdate?.();
+    this.primitive.refresh();
   }
   setBidAskPrices(ask?: number, bid?: number): void {
     this.priceLines.setBidAsk(ask, bid);
