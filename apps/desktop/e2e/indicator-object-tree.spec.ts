@@ -29,6 +29,7 @@ import { gotoWithStub } from './helpers/tauriStub';
 import { readSavedIndicators } from '../src/features/chart/chartSettings/savedIndicators';
 import { INDICATOR_ACTION_LABELS } from '../src/features/indicators/indicatorActionsMenu/indicatorActionsMenuLabels';
 import { palette } from '../src/shared/theme/palette';
+import { Z_ORDER_STEP } from '../src/features/chart/engine/surface/pricePaneOrder';
 
 failOnPageNoise();
 
@@ -436,4 +437,16 @@ test('clicking a drawing keeps the drawing selected, even where a plot line cros
   await expect.poll(async () => (await selectedDrawing(page))?.drawingId).toBe(SELECTED_DRAWING_ID);
   expect(await selectedIndicatorId(page)).toBeNull();
   await expect(indicatorRows(page)).not.toHaveAttribute('data-selected', 'true');
+});
+
+test('clicking a plot line that paints over a drawing selects its indicator, not the drawing', async ({ page }) => {
+  // The profile was saved before drawings had heights, so it paints one legacy step over the bars; a greater height
+  // puts the moving average over it.
+  await openTreeWithSmaAndDrawing(page, { ...SAVED_SMA_OF_ONE, zOrder: 2 * Z_ORDER_STEP });
+  const crossing = await plotLinePoint(page, SMA_INSTANCE_ID, CLICKED_PLOT_POINT);
+
+  await page.mouse.click(crossing.x, crossing.y);
+
+  await expect.poll(() => selectedIndicatorId(page)).toBe(SMA_INSTANCE_ID);
+  expect(await selectedDrawing(page)).toBeNull();
 });

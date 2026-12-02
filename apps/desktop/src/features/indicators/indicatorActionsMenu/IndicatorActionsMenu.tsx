@@ -105,25 +105,25 @@ function VisualOrderRow({ rowRef, expanded, onOpen }: VisualOrderRowProps) {
 interface VisualOrderCommandRowProps {
   readonly label: string;
   /** The row the command moves the indicator to; undefined while the command cannot change the order. */
-  readonly targetInstanceId: string | undefined;
+  readonly targetIndex: number | undefined;
   /** Why the command cannot apply, for an indicator the price pane's paint order does not hold. */
   readonly unavailableTitle: string | undefined;
-  readonly onMove: (targetInstanceId: string) => void;
+  readonly onMove: (targetIndex: number) => void;
 }
 
 /** One paint-order command: it greys out, and does nothing, while it cannot change the order. */
 function VisualOrderCommandRow(props: VisualOrderCommandRowProps) {
-  const { label, targetInstanceId, unavailableTitle, onMove } = props;
+  const { label, targetIndex, unavailableTitle, onMove } = props;
   return (
     <button
       type="button"
       role="menuitem"
-      aria-disabled={targetInstanceId === undefined}
-      title={targetInstanceId === undefined ? unavailableTitle : undefined}
+      aria-disabled={targetIndex === undefined}
+      title={targetIndex === undefined ? unavailableTitle : undefined}
       className={MENU_ROW_CLASS}
       onClick={() => {
-        if (targetInstanceId !== undefined) {
-          onMove(targetInstanceId);
+        if (targetIndex !== undefined) {
+          onMove(targetIndex);
         }
       }}
     >
@@ -132,18 +132,21 @@ function VisualOrderCommandRow(props: VisualOrderCommandRowProps) {
   );
 }
 
+/** The row a paint-order command moves the indicator to, among the price pane's rows. */
+type VisualOrderCommandTarget = 'frontIndex' | 'forwardIndex' | 'backwardIndex' | 'backIndex';
+
 /** One paint-order command, with the target of the move it makes. */
 interface VisualOrderCommandSpec {
   readonly label: string;
-  readonly targetKey: keyof VisualOrderTargets;
+  readonly targetKey: VisualOrderCommandTarget;
 }
 
 /** The paint-order commands, in the order the submenu draws them. */
 const VISUAL_ORDER_COMMANDS: readonly VisualOrderCommandSpec[] = [
-  { label: INDICATOR_ACTION_LABELS.bringToFront, targetKey: 'frontInstanceId' },
-  { label: INDICATOR_ACTION_LABELS.sendToBack, targetKey: 'backInstanceId' },
-  { label: INDICATOR_ACTION_LABELS.bringForward, targetKey: 'forwardInstanceId' },
-  { label: INDICATOR_ACTION_LABELS.sendBackward, targetKey: 'backwardInstanceId' },
+  { label: INDICATOR_ACTION_LABELS.bringToFront, targetKey: 'frontIndex' },
+  { label: INDICATOR_ACTION_LABELS.sendToBack, targetKey: 'backIndex' },
+  { label: INDICATOR_ACTION_LABELS.bringForward, targetKey: 'forwardIndex' },
+  { label: INDICATOR_ACTION_LABELS.sendBackward, targetKey: 'backwardIndex' },
 ];
 
 /**
@@ -159,9 +162,9 @@ interface VisualOrderSubmenuProps {
   readonly menu: RefObject<HTMLDivElement | null>;
   /** Whether the submenu takes the focus as it opens, as a press or the keys ask and a hover does not. */
   readonly takeFocus: boolean;
-  /** Where the commands move the indicator; undefined for one the price pane's paint order does not hold. */
+  /** Where the commands move the indicator among the price pane's rows; undefined for one they do not hold. */
   readonly targets: VisualOrderTargets | undefined;
-  readonly onMove: (targetInstanceId: string) => void;
+  readonly onMove: (targetIndex: number) => void;
   readonly onClose: () => void;
 }
 
@@ -202,7 +205,7 @@ function VisualOrderSubmenu({ anchorRow, menu, takeFocus, targets, onMove, onClo
         <VisualOrderCommandRow
           key={label}
           label={label}
-          targetInstanceId={targets?.[targetKey]}
+          targetIndex={targets?.[targetKey]}
           unavailableTitle={unavailableTitle}
           onMove={onMove}
         />
@@ -216,10 +219,10 @@ export interface IndicatorActionsMenuProps {
   readonly menuRef: RefObject<HTMLDivElement | null>;
   /** Whether the indicator is hidden, which words its toggle "Show" instead of "Hide". */
   readonly hidden: boolean;
-  /** Where the paint-order rows move the indicator; undefined for one with a pane of its own. */
+  /** Where the paint-order rows move the indicator, among all the price pane's rows; undefined for its own pane. */
   readonly visualOrder: VisualOrderTargets | undefined;
   /** Moves the indicator to the row the picked paint-order command names. */
-  readonly onMoveInVisualOrder: (targetInstanceId: string) => void;
+  readonly onMoveInVisualOrder: (targetIndex: number) => void;
   readonly onOpenVisibility: () => void;
   readonly onSetHidden: () => void;
   readonly onRemove: () => void;

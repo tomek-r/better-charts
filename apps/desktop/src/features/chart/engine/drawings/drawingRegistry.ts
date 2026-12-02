@@ -6,7 +6,7 @@ import type {
   ChartToolDrawingRecord,
 } from './drawingRecord';
 import { DrawingSelectionState } from './drawingSelection';
-import { DrawingStack, drawingRefs, type DrawingRef, type DrawingStackEntry } from './drawingStack';
+import { DrawingStack, drawingRefs, type DrawingRef, type DrawingStackEntry, type DrawingZOrder } from './drawingStack';
 import type { DrawingTimeframeVisibility } from './timeframeVisibility';
 import { TimeframeVisibilityStore } from './timeframeVisibilityStore';
 import type { SettingValues } from '../settings/settingInputs';
@@ -22,7 +22,20 @@ export interface DrawingSource {
 export interface DrawingRegistryListeners {
   selectionChanged(selection: ChartDrawingSelection | null): void;
   drawingsChanged(): void;
+  /** Asked, not told: whether something paints over a drawing's height at a point. Nothing does without it. */
+  readonly coveredAt?: DrawingCoverage;
+  /**
+   * Asked, not told: the highest height the price pane's indicators paint at, so a new drawing lands over them.
+   * Nothing paints over a drawing without it, and the bars alone hold the pane at zero.
+   */
+  readonly highestIndicatorZOrder?: () => number;
 }
+
+/**
+ * Whether something that is not a drawing paints over the given height at a price pane point: an indicator plot
+ * higher in the pane's order hides the drawing under it there, so a press on that point belongs to the plot.
+ */
+export type DrawingCoverage = (x: number, y: number, zOrder: number) => boolean;
 
 /** The drawing a tool paints as selected, kept so the next selection can clear it first. */
 interface DrawingHighlight {
@@ -71,7 +84,10 @@ export class DrawingRegistry implements ChartDrawingCommands {
     this.selectionState.set(null);
   }
 
-  /** Picks the topmost drawing under a pane point, or clears the selection on a miss. */
+  /**
+   * Picks the topmost drawing under a pane point, or clears the selection on a miss. A drawing an indicator plot
+   * paints over at that point is a miss too, so the press goes on to pick the plot the user sees on top.
+   */
   selectDrawingAt(x: number, y: number): void {
     this.selectionState.set(this.hitTestDrawings(x, y));
   }
@@ -173,38 +189,37 @@ export class DrawingRegistry implements ChartDrawingCommands {
 
   /** The chart's single stacking order, bottom to top, healed against the drawings that really exist. */
   drawingStack(): readonly DrawingStackEntry[] {
-    return this.stack.entries(this.existingRefs());
+    return this.stack.entries(this.existingRefs(), this.listeners.highestIndicatorZOrder?.() ?? 0);
+  }
+
+  /** The height of every drawing in the stacking order, bottom first, with the drawing it holds. */
+  drawingZOrders(): DrawingZOrder[] {
+    return drawingRefs(this.drawingStack()).flatMap((ref) => {
+      const zOrder = this.stack.zOrderOf(ref);
+      return zOrder === undefined ? [] : [{ ref, zOrder }];
+    });
   }
 
   /**
-   * Moves one entry of the stacking order, both indexes bottom first, and answers whether it moved.
-   * Every tool reorders its own drawings to match, so a press grabs the same drawing the user saw on
-   * top, and the move is reported once for saving.
+   * Sets the height of drawings in the price pane's shared order, which is what a move of the indicators or of
+   * another tool leaves behind: a height that really changed reorders every tool to the new order and is
+   * reported once for saving.
    */
-  moveStackEntry(fromIndex: number, toIndex: number): boolean {
-    if (!this.stack.move(fromIndex, toIndex)) {
-      return false;
+  setDrawingZOrders(heights: readonly DrawingZOrder[]): void {
+    if (!this.stack.setZOrders(heights)) {
+      return;
     }
-    const entries = this.drawingStack();
-    for (const { toolId, drawings } of this.sources) {
-      drawings?.arrange(this.stackedIdsOf(toolId, entries));
-    }
+    this.arrangeTools();
     this.listeners.drawingsChanged();
-    return true;
   }
 
-  /** Every drawing in the chart's stacking order, bottom first, stamped with its tool and its side of the bars. */
+  /** Every drawing in the chart's stacking order, bottom first, stamped with its tool, its height and its side. */
   exportDrawings(): ChartDrawingRecord[] {
-    const entries = this.drawingStack();
-    const markerIndex = entries.findIndex((entry) => entry.kind === 'bars');
-    const records: ChartDrawingRecord[] = [];
-    for (const [index, entry] of entries.entries()) {
-      const record = entry.kind === 'drawing' ? this.exportedRecord(entry.ref) : undefined;
-      if (record !== undefined) {
-        records.push({ ...record, belowBars: index < markerIndex });
-      }
-    }
-    return records;
+    return drawingRefs(this.drawingStack()).flatMap<ChartDrawingRecord>((ref) => {
+      const record = this.exportedRecord(ref);
+      const zOrder = this.stack.zOrderOf(ref);
+      return record === undefined || zOrder === undefined ? [] : [{ ...record, zOrder, belowBars: zOrder < 0 }];
+    });
   }
 
   /**
@@ -228,7 +243,11 @@ export class DrawingRegistry implements ChartDrawingCommands {
     this.stack.replace(
       records
         .filter((record) => this.findSource(record.toolId) !== undefined)
-        .map((record) => ({ ref: { toolId: record.toolId, drawingId: record.id }, belowBars: record.belowBars })),
+        .map((record) => ({
+          ref: { toolId: record.toolId, drawingId: record.id },
+          belowBars: record.belowBars,
+          zOrder: record.zOrder,
+        })),
     );
   }
 
@@ -258,6 +277,14 @@ export class DrawingRegistry implements ChartDrawingCommands {
     );
   }
 
+  /** Reorders every tool's own drawings to the chart's stacking order, so each tool paints and hits in it too. */
+  private arrangeTools(): void {
+    const entries = this.drawingStack();
+    for (const { toolId, drawings } of this.sources) {
+      drawings?.arrange(this.stackedIdsOf(toolId, entries));
+    }
+  }
+
   /** The ids of one tool's drawings in the chart's order, which is the order its collection needs too. */
   private stackedIdsOf(toolId: string, entries: readonly DrawingStackEntry[]): string[] {
     return drawingRefs(entries)
@@ -265,15 +292,24 @@ export class DrawingRegistry implements ChartDrawingCommands {
       .map(({ drawingId }) => drawingId);
   }
 
-  /** The topmost drawing under a pane point in the chart's stacking order, below-bars drawings included. */
+  /**
+   * The topmost drawing under a pane point in the chart's stacking order, below-bars drawings included; null when
+   * none is hit or when an indicator plot over the topmost hit drawing covers the point.
+   */
   private hitTestDrawings(x: number, y: number): ChartDrawingSelection | null {
     for (const ref of drawingRefs(this.drawingStack()).reverse()) {
       const { toolId, drawingId } = ref;
       if (this.isShownHere(ref) && this.drawingsOf(toolId)?.hits(drawingId, x, y) === true) {
-        return this.selectionFor(toolId, drawingId);
+        return this.isCovered(ref, x, y) ? null : this.selectionFor(toolId, drawingId);
       }
     }
     return null;
+  }
+
+  /** Whether something higher in the price pane's order paints over the drawing at the point. */
+  private isCovered(ref: DrawingRef, x: number, y: number): boolean {
+    const zOrder = this.stack.zOrderOf(ref);
+    return zOrder !== undefined && this.listeners.coveredAt?.(x, y, zOrder) === true;
   }
 
   /** One drawing as its tool exports it; undefined when the tool is unknown or has no such drawing. */
@@ -283,8 +319,8 @@ export class DrawingRegistry implements ChartDrawingCommands {
       .find(({ id }) => id === drawingId);
   }
 
-  /** One drawing as the app stores it, minus the side of the bars, which only the stacking order knows. */
-  private exportedRecord(ref: DrawingRef): Omit<ChartDrawingRecord, 'belowBars'> | undefined {
+  /** One drawing as the app stores it, minus the side of the bars and the height, which only the order knows. */
+  private exportedRecord(ref: DrawingRef): Omit<ChartDrawingRecord, 'belowBars' | 'zOrder'> | undefined {
     const { toolId, drawingId } = ref;
     const record = this.recordOf(toolId, drawingId);
     return record === undefined

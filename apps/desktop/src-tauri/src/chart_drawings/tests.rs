@@ -2,7 +2,7 @@
 //! refuses, and what a row this build cannot trust reports.
 
 use super::{
-    record::{ChartDrawingPoint, ChartDrawingRecord, MAX_POINTS_PER_DRAWING},
+    record::{ChartDrawingPoint, ChartDrawingRecord, MAX_POINTS_PER_DRAWING, MAX_Z_ORDER},
     sqlite_drawing_store::SqliteChartDrawingStore,
     store::{ChartDrawingStore, MAX_DRAWINGS_PER_SCOPE},
     timeframe_visibility::{TimeframeCountRange, TimeframeVisibility},
@@ -29,12 +29,14 @@ const SECOND_CHART_ID: &str = "second-chart";
 /// Milliseconds of one five-minute bar, the slot width the test bar series uses.
 const BAR_MS: i64 = 300_000;
 /// Schema versions stay as they are in the migrations, so these stay valid: the one before the
-/// stacking flag, the one before the timeframe setting, the last one before the charts, and the
-/// one that still named a drawing's stored values its inputs.
+/// stacking flag, the one before the timeframe setting, the last one before the charts, the one
+/// that still named a drawing's stored values its inputs, and the one before a drawing's own
+/// place in the paint order.
 const BEFORE_BELOW_BARS_VERSION: u32 = 1;
 const BEFORE_TIMEFRAME_VISIBILITY_VERSION: u32 = 2;
 const BEFORE_CHART_SETTINGS_VERSION: u32 = 4;
 const BEFORE_DRAWING_SETTINGS_VERSION: u32 = 5;
+const BEFORE_DRAWING_Z_ORDER_VERSION: u32 = 6;
 
 /// The drawings of one chart database this test owns, with the chart the migration seeds.
 struct TestChart {
@@ -153,6 +155,7 @@ fn record(id: &str) -> ChartDrawingRecord {
         locked: false,
         visible: true,
         below_bars: false,
+        z_order: None,
         timeframe_visibility: TimeframeVisibility::default(),
         settings: BTreeMap::from([("rows".to_owned(), json!(128))]),
         points: vec![time_point(1_700_000_000_000), time_point(1_700_000_900_000)],
@@ -333,6 +336,29 @@ fn the_below_bars_flag_round_trips_both_values() {
 }
 
 #[test]
+fn the_z_order_round_trips_above_below_and_absent() {
+    let chart = TestChart::new();
+    let over_bars = ChartDrawingRecord {
+        z_order: Some(5),
+        ..record("over-bars")
+    };
+    let under_bars = ChartDrawingRecord {
+        below_bars: true,
+        z_order: Some(-3),
+        ..record("under-bars")
+    };
+    let unordered = record("unordered");
+
+    chart.save(ACCOUNT_KEY, "EURUSD", &[over_bars, under_bars, unordered]);
+
+    let restored = chart.loaded(ACCOUNT_KEY, "EURUSD");
+    assert_eq!(restored[0].z_order, Some(5));
+    assert_eq!(restored[1].z_order, Some(-3));
+    assert!(restored[1].below_bars);
+    assert_eq!(restored[2].z_order, None);
+}
+
+#[test]
 fn a_stored_payload_without_the_below_bars_flag_stands_above_the_bars() {
     let stored: ChartDrawingRecord = serde_json::from_str(
         r#"{"id":"profile-1","toolId":"fixedRangeProfile","locked":false,"visible":true,
@@ -341,6 +367,32 @@ fn a_stored_payload_without_the_below_bars_flag_stands_above_the_bars() {
     .expect("the record parses without the flag");
 
     assert!(!stored.below_bars);
+}
+
+#[test]
+fn a_stored_payload_without_a_z_order_keeps_the_place_it_has() {
+    let stored: ChartDrawingRecord = serde_json::from_str(
+        r#"{"id":"profile-1","toolId":"fixedRangeProfile","locked":false,"visible":true,
+            "settings":{},"points":[{"timeMs":1700000000000,"price":null}]}"#,
+    )
+    .expect("the record parses without a z-order");
+
+    assert_eq!(stored.z_order, None);
+
+    let written = serde_json::to_value(&stored).expect("the record serializes");
+    let fields = written.as_object().expect("a record writes as an object");
+    assert!(!fields.contains_key("zOrder"));
+}
+
+#[test]
+fn a_stored_payload_with_a_z_order_reads_it() {
+    let stored: ChartDrawingRecord = serde_json::from_str(
+        r#"{"id":"profile-1","toolId":"fixedRangeProfile","locked":false,"visible":true,
+            "zOrder":7,"settings":{},"points":[{"timeMs":1700000000000,"price":null}]}"#,
+    )
+    .expect("the record parses with a z-order");
+
+    assert_eq!(stored.z_order, Some(7));
 }
 
 /// Minutes 1 to 15 only, no hours and no weeks: a setting that differs from the default everywhere.
@@ -545,6 +597,37 @@ fn a_list_with_too_many_points_is_refused_and_writes_nothing() {
 }
 
 #[test]
+fn an_unreachable_or_misplaced_z_order_is_refused_and_writes_nothing() {
+    let chart = TestChart::new();
+    let at_the_bars = ChartDrawingRecord {
+        z_order: Some(0),
+        ..record("at-the-bars")
+    };
+    let out_of_reach = ChartDrawingRecord {
+        z_order: Some(MAX_Z_ORDER + 1),
+        ..record("out-of-reach")
+    };
+    let over_but_below = ChartDrawingRecord {
+        below_bars: true,
+        z_order: Some(4),
+        ..record("over-but-below")
+    };
+    let under_but_above = ChartDrawingRecord {
+        z_order: Some(-4),
+        ..record("under-but-above")
+    };
+
+    for refused in [at_the_bars, out_of_reach, over_but_below, under_but_above] {
+        let error = chart
+            .store()
+            .save(&chart.scope(ACCOUNT_KEY, "EURUSD"), &[refused])
+            .expect_err("the z-order is refused");
+        assert!(error.to_string().contains("z-order"), "{error}");
+    }
+    assert!(chart.loaded(ACCOUNT_KEY, "EURUSD").is_empty());
+}
+
+#[test]
 fn a_settings_column_that_is_not_json_fails_the_load() {
     let chart = TestChart::new();
     insert_drawing(&chart.database, &chart.chart_id, "corrupt", "not json");
@@ -717,6 +800,38 @@ fn a_drawing_saved_before_the_settings_column_keeps_its_settings() {
         restored[0].settings,
         BTreeMap::from([("rows".to_owned(), json!(128))])
     );
+}
+
+#[test]
+fn a_drawing_written_before_the_z_order_migration_keeps_the_place_it_had() {
+    let directory = TestDirectory::new();
+    let path = directory.path().join(chart_database::DATABASE_FILE_NAME);
+    {
+        let database = chart_database::open_at_version(&path, BEFORE_DRAWING_Z_ORDER_VERSION)
+            .expect("the database opens with the earlier migrations");
+        let chart_id = seeded_chart_id(&database);
+        // The row names the columns that build had, so only the migration can fill its z-order,
+        // and the column's NULL leaves the drawing where its list position put it.
+        insert_drawing(&database, &chart_id, "profile-1", r#"{"rows":128}"#);
+        insert_point(&database, "profile-1", 0, 1_700_000_000_000);
+        insert_point(&database, "profile-1", 1, 1_700_000_900_000);
+    }
+
+    let migrated =
+        open_chart_database(Some(directory.path().to_path_buf())).expect("the database migrates");
+    let store = SqliteChartDrawingStore::from_database(Arc::clone(&migrated));
+
+    let restored = store
+        .load(&scope_of(
+            &seeded_chart_id(&migrated),
+            ACCOUNT_KEY,
+            "EURUSD",
+        ))
+        .expect("the drawings load");
+
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0].z_order, None);
+    assert!(!restored[0].below_bars);
 }
 
 #[test]

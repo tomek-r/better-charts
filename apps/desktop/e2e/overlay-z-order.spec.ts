@@ -118,27 +118,13 @@ function renderTargetFor(context: CanvasRenderingContext2D) {
   } as never;
 }
 
-test('drawings below the price bars paint in the background pass, above the grid and under the series', () => {
-  let belowBarsPaints = 0;
+test('the workspace primitive keeps one pane view, which paints the tools and the overlays on top', () => {
   const primitive = new WorkspacePrimitive(
-    {
-      viewport: () => renderArgs.viewport,
-      drawTools: () => undefined,
-      drawDrawingsBelowBars: () => {
-        belowBarsPaints += 1;
-      },
-    },
+    { viewport: () => renderArgs.viewport, drawTools: () => undefined },
     collidingStates(),
   );
-  // 'bottom' would sit under the grid; 'normal' background passes run after it and before every foreground.
-  const belowBarsView = primitive.paneViews().find((view) => view.zOrder?.() === 'normal');
-  const renderer = belowBarsView!.renderer()!;
-  const renderTarget = renderTargetFor(recordFor([], 'workspace'));
-  renderer.draw(renderTarget);
-  expect(belowBarsPaints).toBe(0);
-  renderer.drawBackground!(renderTarget);
-  expect(belowBarsPaints).toBe(1);
-  expect(primitive.paneViews().some((view) => view.zOrder?.() === 'bottom')).toBe(false);
+
+  expect(primitive.paneViews().map((view) => view.zOrder?.())).toEqual(['top']);
 });
 
 test('drawing tools paint before every trading overlay', () => {
@@ -151,8 +137,6 @@ test('drawing tools paint before every trading overlay', () => {
         context.fillStyle = TOOL_FILL;
         context.fillRect(0, 0, 1, 1);
       },
-      // The below-bars pass has its own view; this case is about the pass over the series.
-      drawDrawingsBelowBars: () => undefined,
     },
     collidingStates(),
   );

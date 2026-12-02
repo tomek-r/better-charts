@@ -3,7 +3,7 @@ import { WorkspacePrimitive, type WorkspaceRenderHost } from '../src/features/ch
 import type { ChartOverlayState } from '../src/features/chart/engine/surface/buildChartPlugins';
 import type { RenderTarget } from '../src/features/chart/engine/surface/drawTarget';
 import type { RenderViewport } from '../src/features/chart/engine/surface/overlayRenderer';
-import type { ChartDrawingPaintTarget, ChartDrawTarget } from '../src/features/chart/engine/tools/toolContract';
+import type { ChartDrawTarget } from '../src/features/chart/engine/tools/toolContract';
 import { fakePane, newPaneCalls } from './helpers/fakePane';
 
 /**
@@ -47,22 +47,15 @@ function fakeRenderTarget(context: CanvasRenderingContext2D): RenderTarget {
 interface RecordingRenderHost extends WorkspaceRenderHost {
   /** Each tool pass the primitive asked for, in order, with the layer it asked for. */
   readonly toolTargets: ChartDrawTarget[];
-  /** Each below-bars pass the primitive asked for, in order. */
-  readonly belowBarsTargets: ChartDrawingPaintTarget[];
 }
 
 function recordingHost(): RecordingRenderHost {
   const toolTargets: ChartDrawTarget[] = [];
-  const belowBarsTargets: ChartDrawingPaintTarget[] = [];
   return {
     toolTargets,
-    belowBarsTargets,
     viewport: () => ({}) as RenderViewport,
     drawTools: (target) => {
       toolTargets.push(target);
-    },
-    drawDrawingsBelowBars: (target) => {
-      belowBarsTargets.push(target);
     },
   };
 }
@@ -95,7 +88,7 @@ test('the time-axis pass paints the tools on the time-axis layer below the tradi
   expect(host.toolTargets[0]?.layer).toEqual(TIME_AXIS_BELOW_TRADING_OVERLAYS);
 });
 
-test('the time-axis pass paints the tools on every repaint and leaves the drawings to their own pass', () => {
+test('the time-axis pass paints the tools on every repaint', () => {
   const { primitive, host } = buildWorkspace();
 
   drawTimeAxisPass(primitive);
@@ -105,7 +98,6 @@ test('the time-axis pass paints the tools on every repaint and leaves the drawin
     TIME_AXIS_BELOW_TRADING_OVERLAYS,
     TIME_AXIS_BELOW_TRADING_OVERLAYS,
   ]);
-  expect(host.belowBarsTargets).toEqual([]);
 });
 
 test('the time-axis view keeps its identity and its top z-order, which the library caches views by', () => {

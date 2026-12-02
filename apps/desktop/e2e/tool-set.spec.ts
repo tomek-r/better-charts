@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { ChartToolSet } from '../src/features/chart/engine/tools/toolSet';
 import { ChartDrawingCollection } from '../src/features/chart/engine/drawings/chartDrawingCollection';
+import { Z_ORDER_STEP } from '../src/features/chart/engine/surface/pricePaneOrder';
 import type {
   ChartDrawingPoint,
   ChartDrawingRecord,
@@ -680,47 +681,57 @@ test('an imported record keeps its id, flags and settings', () => {
 
   harness.tools.replaceDrawings([record]);
 
-  expect(harness.tools.exportDrawings()).toEqual([record]);
+  // A record stored before heights existed leaves with the legacy height of its place: first over the bars.
+  expect(harness.tools.exportDrawings()).toEqual([{ ...record, zOrder: Z_ORDER_STEP }]);
 });
 
-test('the drawings of every tool paint in one order, bottom to top', () => {
+test('the drawings of every tool paint in one run, bottom to top', () => {
   const harness = buildToolSet({ toolIds: ['a', 'b'] });
   const below = seedDrawing(harness, 'b', 10);
   const above = seedDrawing(harness, 'a', 20);
   harness.log.length = 0;
 
-  harness.tools.draw(paneTarget(createStateContext()));
+  const refs = harness.tools.drawingZOrders().map(({ ref }) => ref);
+  harness.tools.paintDrawingRefs(drawingTarget(createStateContext()), refs);
 
-  // The drawing of "b" paints first although "a" is registered first: place order decides.
-  expect(paintLog(harness)).toEqual([`b:drawDrawing:${below}`, `a:drawDrawing:${above}`, 'a:draw', 'b:draw']);
+  // The drawing of "b" paints first although "a" is registered first: the height order decides.
+  expect(paintLog(harness)).toEqual([`b:drawDrawing:${below}`, `a:drawDrawing:${above}`]);
 });
 
-test('a drawing below the bars paints in the below-bars pass only', () => {
+test("a pane pass paints each tool's own content and none of the drawings", () => {
+  const harness = buildToolSet({ toolIds: ['a', 'b'] });
+  seedDrawing(harness, 'b', 10);
+  seedDrawing(harness, 'a', 20);
+  harness.log.length = 0;
+
+  harness.tools.draw(paneTarget(createStateContext()));
+
+  expect(paintLog(harness)).toEqual(['a:draw', 'b:draw']);
+});
+
+test('the drawings come back bottom first, each with the side of the bars its height names', () => {
   const harness = buildToolSet({ toolIds: ['a'] });
   harness.tools.replaceDrawings([
     storedRecord({ id: 'under', belowBars: true }),
     storedRecord({ id: 'over', belowBars: false }),
   ]);
-  harness.log.length = 0;
 
-  harness.tools.draw(paneTarget(createStateContext()));
-  expect(paintLog(harness)).toEqual(['a:drawDrawing:over', 'a:draw']);
-
-  harness.log.length = 0;
-  harness.tools.drawBelowBars(drawingTarget(createStateContext()));
-  expect(paintLog(harness)).toEqual(['a:drawDrawing:under']);
+  expect(harness.tools.drawingZOrders()).toEqual([
+    { ref: { toolId: 'a', drawingId: 'under' }, zOrder: -1024 },
+    { ref: { toolId: 'a', drawingId: 'over' }, zOrder: 1024 },
+  ]);
 });
 
-test('a hidden drawing is painted in neither pass', () => {
+test('a hidden drawing keeps its place in the order and paints nothing', () => {
   const harness = buildToolSet({ toolIds: ['a'] });
   const drawingId = seedDrawing(harness, 'a', 10);
   harness.tools.setDrawingVisible('a', drawingId, false);
   harness.log.length = 0;
 
-  harness.tools.draw(paneTarget(createStateContext()));
-  harness.tools.drawBelowBars(drawingTarget(createStateContext()));
+  harness.tools.paintDrawingRefs(drawingTarget(createStateContext()), [{ toolId: 'a', drawingId }]);
 
-  expect(paintLog(harness)).toEqual(['a:draw']);
+  expect(paintLog(harness)).toEqual([]);
+  expect(harness.tools.drawingZOrders()).toHaveLength(1);
 });
 
 /** Minutes 1 to 3 only: the harness starts on M5, which this setting hides, and M1 shows. */
@@ -729,14 +740,14 @@ const SHOWN_ON_SHORT_MINUTES_ONLY: DrawingTimeframeVisibility = {
   minutes: { shown: true, from: 1, to: 3 },
 };
 
-test('a drawing the current timeframe hides is painted in neither pass and is not hit', () => {
+test('a drawing the current timeframe hides is not painted and is not hit', () => {
   const harness = buildToolSet({ toolIds: ['a'] });
   const drawingId = seedDrawing(harness, 'a', 5);
   harness.tools.setDrawingTimeframeVisibility('a', drawingId, SHOWN_ON_SHORT_MINUTES_ONLY);
   harness.log.length = 0;
 
+  harness.tools.paintDrawingRefs(drawingTarget(createStateContext()), [{ toolId: 'a', drawingId }]);
   harness.tools.draw(paneTarget(createStateContext()));
-  harness.tools.drawBelowBars(drawingTarget(createStateContext()));
   harness.tools.pointerDown(5, 1);
 
   expect(paintLog(harness)).toEqual(['a:draw']);
@@ -751,10 +762,10 @@ test('a drawing is painted and hit again on a timeframe its setting shows', () =
   harness.barSeries.timeframe = 'M1';
   harness.log.length = 0;
 
-  harness.tools.draw(paneTarget(createStateContext()));
+  harness.tools.paintDrawingRefs(drawingTarget(createStateContext()), [{ toolId: 'a', drawingId }]);
   harness.tools.pointerDown(5, 1);
 
-  expect(paintLog(harness)).toEqual([`a:drawDrawing:${drawingId}`, 'a:draw']);
+  expect(paintLog(harness)).toEqual([`a:drawDrawing:${drawingId}`]);
   expect(harness.tools.selectedDrawing()).toEqual(selectionOf('a', drawingId, false, true));
 });
 
@@ -808,7 +819,7 @@ test('the timeframe visibility survives an import and is forgotten with its draw
   };
 
   harness.tools.replaceDrawings([record]);
-  expect(harness.tools.exportDrawings()).toEqual([record]);
+  expect(harness.tools.exportDrawings()).toEqual([{ ...record, zOrder: Z_ORDER_STEP }]);
 
   harness.tools.deleteDrawing('a', 'a-1');
   harness.tools.replaceDrawings([storedRecord({ id: 'a-1', belowBars: false })]);
@@ -823,50 +834,24 @@ test('a press picks the topmost drawing of the one order, across tools and below
   harness.tools.pointerDown(5, 1);
   expect(harness.tools.selectedDrawing()).toEqual(selectionOf('b', upper, false, true));
 
-  // Below the bars the other drawing is on top, so the press follows the order, not the registry.
-  harness.tools.moveStackEntry(2, 0);
+  // A height under the bars drops the second tool's drawing beneath the first one's, so the press follows the
+  // chart's one order, not the registry's tool order.
+  harness.tools.setDrawingZOrders([
+    { ref: { toolId: 'a', drawingId: lower }, zOrder: 1 },
+    { ref: { toolId: 'b', drawingId: upper }, zOrder: -1 },
+  ]);
   harness.tools.pointerDown(5, 1);
   expect(harness.tools.selectedDrawing()).toEqual(selectionOf('a', lower, false, true));
 });
 
-test('moving an entry reorders the paint, reports one change and refuses an invalid move', () => {
-  const harness = buildToolSet({ toolIds: ['a', 'b'] });
-  const first = seedDrawing(harness, 'a', 10);
-  const second = seedDrawing(harness, 'b', 20);
-  harness.log.length = 0;
-  harness.reports.drawingsChanged = 0;
-
-  expect(harness.tools.moveStackEntry(2, 1)).toBe(true);
-
-  expect(harness.reports.drawingsChanged).toBe(1);
-  harness.tools.draw(paneTarget(createStateContext()));
-  expect(paintLog(harness)).toEqual([`b:drawDrawing:${second}`, `a:drawDrawing:${first}`, 'a:draw', 'b:draw']);
-
-  expect(harness.tools.moveStackEntry(0, 9)).toBe(false);
-  expect(harness.tools.moveStackEntry(1, 1)).toBe(false);
-  expect(harness.reports.drawingsChanged).toBe(1);
-});
-
-test('moving an entry keeps the drawing order of each tool in step with the chart order', () => {
-  const harness = buildToolSet({ toolIds: ['a'] });
-  const first = seedDrawing(harness, 'a', 10);
-  const second = seedDrawing(harness, 'a', 20);
-
-  harness.tools.moveStackEntry(1, 2);
-
-  expect(
-    harness.drawings
-      .get('a')
-      ?.exportRecords()
-      .map(({ id }) => id),
-  ).toEqual([second, first]);
-});
-
-test('an export stamps the side of the bars from the marker and keeps the order bottom first', () => {
+test('an export stamps the side of the bars from the height and keeps the order bottom first', () => {
   const harness = buildToolSet({ toolIds: ['a', 'b'] });
   const below = seedDrawing(harness, 'b', 10);
   const above = seedDrawing(harness, 'a', 20);
-  harness.tools.moveStackEntry(0, 1);
+  harness.tools.setDrawingZOrders([
+    { ref: { toolId: 'b', drawingId: below }, zOrder: -1 },
+    { ref: { toolId: 'a', drawingId: above }, zOrder: 1 },
+  ]);
 
   expect(harness.tools.exportDrawings().map(({ id, belowBars }) => `${id}:${belowBars}`)).toEqual([
     `${below}:true`,

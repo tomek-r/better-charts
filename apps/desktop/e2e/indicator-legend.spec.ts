@@ -9,6 +9,7 @@ import {
   REMOVE_SHORTCUT_HINT,
 } from '../src/features/indicators/indicatorActionsMenu/indicatorActionsMenuLabels';
 import { visualOrderTargets } from '../src/features/indicators/indicatorActionsMenu/indicatorVisualOrder';
+import { pricePaneRows } from '../src/features/object-tree/pricePaneRows';
 import { rsiPlugin } from '../src/features/indicators/rsi/rsiPlugin';
 import { smaPlugin } from '../src/features/indicators/sma/smaPlugin';
 import { palette } from '../src/shared/theme/palette';
@@ -91,7 +92,6 @@ const EMA_INSTANCE_ID = 'ema-1';
 const EMA_9_CLOSE = 'EMA 9 close';
 /** A third price-pane indicator, so one of them has a plot on either side of it in the paint order. */
 const BOLLINGER_ENTRY = { instanceId: 'bb-1', definitionId: 'bb', settings: {} };
-const BOLLINGER_INSTANCE_ID = 'bb-1';
 /** A saved indicator with a pane of its own, which has no paint order among the price pane's plots. */
 const RSI_ENTRY = { instanceId: RSI_INSTANCE_ID, definitionId: RSI_DEFINITION_ID, settings: {} };
 /** The tab the indicator's Visibility settings live on. */
@@ -763,25 +763,31 @@ test('indicatorLegendWords gives an unregistered definition no inputs', () => {
 });
 
 test('visualOrderTargets names the row each paint-order command moves to', () => {
-  const saved = [EMA_ENTRY, SMA_ENTRY, BOLLINGER_ENTRY];
+  const rows = pricePaneRows([], [EMA_ENTRY, SMA_ENTRY, BOLLINGER_ENTRY]);
 
-  expect(visualOrderTargets(saved, SMA_INSTANCE_ID)).toEqual({
-    frontInstanceId: EMA_INSTANCE_ID,
-    forwardInstanceId: EMA_INSTANCE_ID,
-    backwardInstanceId: BOLLINGER_INSTANCE_ID,
-    backInstanceId: BOLLINGER_INSTANCE_ID,
+  expect(visualOrderTargets(rows, SMA_INSTANCE_ID)).toEqual({
+    frontIndex: 0,
+    forwardIndex: 0,
+    backwardIndex: 2,
+    backIndex: 2,
+    ownIndex: 1,
   });
 });
 
 test('visualOrderTargets leaves the commands that would not change the order with no row', () => {
-  expect(visualOrderTargets([SMA_ENTRY, EMA_ENTRY], EMA_INSTANCE_ID)).toEqual({
-    frontInstanceId: SMA_INSTANCE_ID,
-    forwardInstanceId: SMA_INSTANCE_ID,
-    backwardInstanceId: undefined,
-    backInstanceId: undefined,
+  const rows = pricePaneRows([], [SMA_ENTRY, EMA_ENTRY]);
+
+  expect(visualOrderTargets(rows, EMA_INSTANCE_ID)).toEqual({
+    frontIndex: 0,
+    forwardIndex: 0,
+    backwardIndex: undefined,
+    backIndex: undefined,
+    ownIndex: 1,
   });
 });
 
 test('visualOrderTargets gives an indicator with a pane of its own no paint order', () => {
-  expect(visualOrderTargets([SMA_ENTRY, RSI_ENTRY], RSI_INSTANCE_ID)).toBeUndefined();
+  const rows = pricePaneRows([], [SMA_ENTRY, RSI_ENTRY]);
+
+  expect(visualOrderTargets(rows, RSI_INSTANCE_ID)).toBeUndefined();
 });

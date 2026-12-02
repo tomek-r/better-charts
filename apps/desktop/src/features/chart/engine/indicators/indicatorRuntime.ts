@@ -16,7 +16,7 @@ import {
 } from './indicatorContract';
 import { indicatorDisplayOf, indicatorSettingsSchema } from './indicatorDisplaySettings';
 import type { IndicatorFrame } from './indicatorFrame';
-import type { IndicatorLayer, IndicatorPaintOrder } from './indicatorLayer';
+import type { IndicatorLayer, IndicatorZOrders } from './indicatorLayer';
 import type { IndicatorSeriesSource } from './indicatorSeriesSource';
 import type { IndicatorTickSource } from './indicatorTickSource';
 
@@ -115,11 +115,12 @@ export class IndicatorRuntime {
   }
 
   /**
-   * Paints the attached indicators in the given order, which is the order the saved settings list them in and the
-   * side of the price bars they stand on; an indicator reloaded later keeps the place the order gives it.
+   * Paints the attached indicators at the heights the settings give them; the layer hands those heights to the price
+   * pane, which merges them with the drawings' heights. An indicator reloaded later keeps the place its height gives
+   * it.
    */
-  setPaintOrder(order: IndicatorPaintOrder): void {
-    this.layer.setPaintOrder(order);
+  setPaintOrder(zOrders: IndicatorZOrders): void {
+    this.layer.setPaintOrder(zOrders);
   }
 
   /** A whole new history replaced the series: every attached indicator is told so, then loads again. */
