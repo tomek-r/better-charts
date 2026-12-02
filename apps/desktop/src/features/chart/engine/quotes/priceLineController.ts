@@ -1,5 +1,6 @@
 import { LineStyle, type IPriceLine, type ISeriesApi } from 'lightweight-charts';
 import type { ChartOverlayState } from '../surface/buildChartPlugins';
+import type { BarStyleAppearance } from '../barStyle/barStyleAppearance';
 import { orderOverlayId } from '../trading/overlayIds';
 import { TRADING_COLORS } from '../trading/tradingOverlayDrawing';
 import {
@@ -29,12 +30,14 @@ const BID_QUOTE_LINE_ID = 'bid-ask:bid';
  * every tick, because it splits its labels around the series' last price and
  * that price alternates between the two sides of the spread.
  *
- * What is drawn of the pair, and in which colours, is the Bid and ask setting's:
- * the trading overlays keep the palette colours the trading rows give them.
+ * What is drawn of the pair, and in which colours, is the Bid and ask setting's, less the lines a bar style
+ * hides (see `followBarStyle`): the trading overlays keep the palette colours the trading rows give them.
  */
 export class PriceLineController {
   private readonly nativePriceLines = new Map<string, IPriceLine>();
   private bidAsk: ChartBidAskAppearance = DEFAULT_CHART_SCALES_APPEARANCE.bidAsk;
+  /** Whether the bar style on screen leaves the quote's lines off: a Heikin Ashi chart on its own close. */
+  private barStyleHidesQuoteLines = false;
 
   constructor(
     private readonly candles: ISeriesApi<'Candlestick'>,
@@ -60,10 +63,26 @@ export class PriceLineController {
     this.sync();
   }
 
+  /**
+   * What the bar style asks of the quote: a Heikin Ashi chart whose price scale keeps the Heikin Ashi close
+   * draws no Bid or Ask line, because the two mark real prices that axis does not show. The Bid and ask
+   * setting itself is untouched, so its tags keep drawing and the lines come back with the real prices or
+   * another style.
+   */
+  followBarStyle(appearance: BarStyleAppearance): void {
+    this.barStyleHidesQuoteLines = appearance.style === 'heikinAshi' && !appearance.realPrices;
+    this.sync();
+  }
+
   /** What is drawn of the quote right now, which the dev test hook reads back. */
   bidAskState(): BidAskDrawingState {
     const { mode, bid, ask } = this.bidAsk;
-    return { linesVisible: drawsBidAskLines(mode), labelsVisible: drawsBidAskLabels(mode), bid, ask };
+    return { linesVisible: this.quoteLinesDrawn, labelsVisible: drawsBidAskLabels(mode), bid, ask };
+  }
+
+  /** Whether the quote's two lines are on the chart: the setting draws them and the bar style leaves them. */
+  private get quoteLinesDrawn(): boolean {
+    return drawsBidAskLines(this.bidAsk.mode) && !this.barStyleHidesQuoteLines;
   }
 
   /** The tags follow the prices only while the setting draws them; hidden, they leave the axis alone. */
@@ -87,7 +106,7 @@ export class PriceLineController {
       add(id, price, color, false);
     };
     const { priceLines, staged, positions } = this.state;
-    if (drawsBidAskLines(this.bidAsk.mode)) {
+    if (this.quoteLinesDrawn) {
       addQuoteLine(ASK_QUOTE_LINE_ID, priceLines.ask, this.bidAsk.ask);
       addQuoteLine(BID_QUOTE_LINE_ID, priceLines.bid, this.bidAsk.bid);
     }

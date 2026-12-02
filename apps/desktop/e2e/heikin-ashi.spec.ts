@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { barStyleAppearanceOf } from '../src/features/chart/chartSettings/barStyleAppearanceSetting';
+import { BAR_STYLE_SETTINGS } from '../src/features/chart/chartSettings/barStyleSettings';
 import type { BarStyleSettingValues } from '../src/features/chart/chartSettings/chartSettings';
 import type { RenderBar } from '../src/features/chart/engine/bars/renderBar';
 import {
@@ -68,6 +69,10 @@ function heikinAshiAppearance(values: BarStyleSettingValues): HeikinAshiAppearan
 test('the Heikin Ashi chart keeps the real prices off its price scale until its own setting asks for them', () => {
   expect(heikinAshiAppearance({}).realPrices).toBe(false);
   expect(heikinAshiAppearance({ realPricesOnPriceScale: true }).realPrices).toBe(true);
+});
+
+test('the real prices checkbox opens the Heikin Ashi section, before the candle colours', () => {
+  expect(BAR_STYLE_SETTINGS.heikinAshi.fields[0]?.key).toBe('realPricesOnPriceScale');
 });
 
 test('a real prices value that is no boolean leaves the Heikin Ashi price scale alone', () => {
