@@ -1,8 +1,9 @@
 /**
  * One model for every chart interval the app can name. Codes are MT5-shaped, so a
  * native timeframe's code is already its `config/timeframes.json` code: `T<n>` bars
- * of n raw ticks, `S<n>` bars of n seconds, and the time units `M<n>` minutes,
- * `H<n>` hours, `D<n>` days, `W<n>` weeks and `MN<n>` months.
+ * of n raw ticks, `S<n>` bars of n seconds, `R<n>` bars spanning n ticks of the
+ * symbol's price, and the time units `M<n>` minutes, `H<n>` hours, `D<n>` days,
+ * `W<n>` weeks and `MN<n>` months.
  *
  * A time code the config carries is native and MT5 draws it. Any other, within its
  * unit's cap, is aggregated from the largest native timeframe of that unit dividing
@@ -12,6 +13,9 @@ import { timeframeLabel, timeframeLongLabel, timeframeOptions } from './timefram
 
 /** The ticks one bar may group: a tick chart beyond this is no tick chart, and the parser refuses it. */
 export const MAX_TICKS_PER_BAR = 100_000;
+
+/** The ticks of price one bar may span: the host builds no wider range bar, and the parser refuses it. */
+export const MAX_RANGE_TICKS_PER_BAR = 10_000;
 
 /** One day of seconds: a longer second bar would be a time interval instead. */
 export const MAX_SECONDS_PER_BAR = 86_400;
@@ -51,6 +55,12 @@ export type ChartInterval =
   | { readonly kind: 'ticks'; readonly code: string; readonly ticksPerBar: number }
   | { readonly kind: 'seconds'; readonly code: string; readonly seconds: number }
   | {
+      readonly kind: 'range';
+      readonly code: string;
+      /** The ticks of price one bar spans, counted in the symbol's own tick size. */
+      readonly rangeTicks: number;
+    }
+  | {
       readonly kind: 'aggregated';
       readonly code: string;
       readonly unit: TimeUnit;
@@ -72,6 +82,7 @@ const NATIVE_TIMEFRAME_CODES = new Set(timeframeOptions.map(({ wire }) => wire))
 type CodeParts =
   | { readonly code: string; readonly kind: 'ticks'; readonly count: number }
   | { readonly code: string; readonly kind: 'seconds'; readonly count: number }
+  | { readonly code: string; readonly kind: 'range'; readonly count: number }
   | { readonly code: string; readonly kind: 'time'; readonly unit: TimeUnit; readonly count: number };
 
 /** Whether the unit letter of a code counts a span of time. */
@@ -92,6 +103,9 @@ function codePartsOf(code: string): CodeParts | undefined {
   }
   if (unit === 'S') {
     return { code, kind: 'seconds', count };
+  }
+  if (unit === 'R') {
+    return { code, kind: 'range', count };
   }
   return isTimeUnit(unit) ? { code, kind: 'time', unit, count } : undefined;
 }
@@ -146,6 +160,9 @@ export function chartIntervalOf(code: string): ChartInterval | undefined {
   if (parts.kind === 'seconds') {
     return parts.count > MAX_SECONDS_PER_BAR ? undefined : { kind: 'seconds', code, seconds: parts.count };
   }
+  if (parts.kind === 'range') {
+    return parts.count > MAX_RANGE_TICKS_PER_BAR ? undefined : { kind: 'range', code, rangeTicks: parts.count };
+  }
   if (NATIVE_TIMEFRAME_CODES.has(code)) {
     return { kind: 'native', code };
   }
@@ -153,13 +170,13 @@ export function chartIntervalOf(code: string): ChartInterval | undefined {
 }
 
 /**
- * Whether the app can draw `code` today: MT5's native bars; the N-tick and N-second
- * bars it builds itself from the symbol's raw ticks; and the aggregated intervals it
- * groups from an MT5 base timeframe's bars, such as `M7` from `M1`.
+ * Whether the app can draw `code` today: MT5's native bars; the N-tick, N-second and
+ * N-range bars it builds itself from the symbol's raw ticks; and the aggregated
+ * intervals it groups from an MT5 base timeframe's bars, such as `M7` from `M1`.
  */
 export function isDrawableInterval(code: string): boolean {
   const kind = chartIntervalOf(code)?.kind;
-  return kind === 'native' || kind === 'ticks' || kind === 'seconds' || kind === 'aggregated';
+  return kind === 'native' || kind === 'ticks' || kind === 'seconds' || kind === 'range' || kind === 'aggregated';
 }
 
 /** `1 tick`, `10 ticks`: a count and the singular word of what it counts. */
@@ -167,7 +184,7 @@ function countedName(count: number, unitName: string): string {
   return `${count} ${unitName}${count === 1 ? '' : 's'}`;
 }
 
-/** The short label of a bar of `code`: `T37` → `37T`, `S5` → `5s`, `M7` → `7m`, `MN4` → `4M`. */
+/** The short label of a bar of `code`: `T37` → `37T`, `S5` → `5s`, `R10` → `10R`, `M7` → `7m`, `MN4` → `4M`. */
 export function chartIntervalLabel(code: string): string {
   const interval = chartIntervalOf(code);
   if (interval?.kind === 'ticks') {
@@ -176,10 +193,13 @@ export function chartIntervalLabel(code: string): string {
   if (interval?.kind === 'seconds') {
     return `${interval.seconds}s`;
   }
+  if (interval?.kind === 'range') {
+    return `${interval.rangeTicks}R`;
+  }
   return timeframeLabel(code);
 }
 
-/** The long label of a bar of `code`: `T37` → `37 ticks`, `S5` → `5 seconds`, `M7` → `7 minutes`. */
+/** The long label of a bar of `code`: `T37` → `37 ticks`, `R10` → `Range 10`, `M7` → `7 minutes`. */
 export function chartIntervalLongLabel(code: string): string {
   const interval = chartIntervalOf(code);
   if (interval?.kind === 'ticks') {
@@ -188,26 +208,31 @@ export function chartIntervalLongLabel(code: string): string {
   if (interval?.kind === 'seconds') {
     return countedName(interval.seconds, 'second');
   }
+  if (interval?.kind === 'range') {
+    return `Range ${interval.rangeTicks}`;
+  }
   return timeframeLongLabel(code);
 }
 
-/** A unit letter a typed input can name: a time unit, or the ticks and seconds the app builds itself. */
-type CodeUnit = TimeUnit | 'T' | 'S';
+/** A unit letter a typed input can name: a time unit, or the ticks, seconds and ranges the app builds itself. */
+type CodeUnit = TimeUnit | 'T' | 'S' | 'R';
 
 /** The units a typed suffix names; case is read before this lookup, so `M` here is months. */
 const SUFFIX_UNITS = new Map<string, CodeUnit>([
   ['T', 'T'],
   ['S', 'S'],
+  ['R', 'R'],
   ['H', 'H'],
   ['D', 'D'],
   ['W', 'W'],
   ['M', 'MN'],
 ]);
 
-/** The units a typed prefix names, so a canonical code typed as such is read back: `H4`, `MN1`, `T37`. */
+/** The units a typed prefix names, so a canonical code typed as such is read back: `H4`, `MN1`, `T37`, `R10`. */
 const PREFIX_UNITS = new Map<string, CodeUnit>([
   ['T', 'T'],
   ['S', 'S'],
+  ['R', 'R'],
   ['M', 'M'],
   ['H', 'H'],
   ['D', 'D'],

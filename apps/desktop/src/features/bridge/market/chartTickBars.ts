@@ -7,7 +7,7 @@ import type {
   MarketSnapshot,
 } from '../../../shared/bridge/types';
 import { toRenderBar, type RenderBar } from '../../chart/engine/bars/renderBar';
-import { foldTick, type TickBarTimeline } from '../../chart/engine/bars/tickBarTimeline';
+import { foldGroupingOf, foldTick, type TickBarTimeline } from '../../chart/engine/bars/tickBarTimeline';
 import type { ChartController } from '../../chart/engine/surface/chartController';
 import type { BridgeSessionState } from '../useBridgeSession';
 import { applyAcceptedSnapshot, snapshotViewportMode } from './applyAcceptedSnapshot';
@@ -181,10 +181,12 @@ export class ChartTickBars {
       this.newestTickMs = tick.timeMs;
     }
     const grouping = tickGroupingOf(this.deps.session.currentTimeframe.current);
-    if (grouping === undefined || this.timeline === null) {
+    // A range grouping measures its bars in the symbol's tick size, which the interval itself does not carry.
+    const foldGrouping = grouping === undefined ? undefined : foldGroupingOf(grouping, undefined);
+    if (foldGrouping === undefined || this.timeline === null) {
       return;
     }
-    const next = foldTick(this.timeline, tick, grouping);
+    const next = foldTick(this.timeline, tick, foldGrouping);
     if (next === this.timeline) {
       return;
     }

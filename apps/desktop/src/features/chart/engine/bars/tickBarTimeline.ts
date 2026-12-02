@@ -9,10 +9,10 @@ const MILLISECONDS_PER_SECOND = 1000;
 const SECONDS_PER_DAY = 86_400;
 
 /**
- * The chart library refuses equal times, so two N-tick bars whose ticks all
- * arrived within one second are drawn a second apart: the times are there to
- * order the bars, not to place them on the broker's clock. A seconds bar needs
- * none of that, because its block start already is its own.
+ * The chart library refuses equal times, so two N-tick or range bars whose ticks all
+ * arrived within one second are drawn a second apart: the times are there to order
+ * the bars, not to place them on the broker's clock. A seconds bar needs none of
+ * that, because its block start already is its own.
  */
 const MINIMUM_BAR_GAP_SECONDS = 1;
 
@@ -22,9 +22,29 @@ export interface TickBarTimeline {
   readonly bars: readonly RenderBar[];
   /**
    * Prices the newest bar groups so far, oldest first; empty once its last tick closed
-   * it, and always empty for a seconds interval, whose block closes on the clock.
+   * it, and always empty for a seconds or range interval, which close on the clock and
+   * on the price rather than on a count of ticks.
    */
   readonly formingPrices: readonly number[];
+}
+
+/**
+ * The grouping a timeline folds with: the interval's own grouping, and for a range the tick size
+ * its width is counted in, which the interval itself does not carry — the symbol does.
+ */
+export type FoldGrouping =
+  | Exclude<TickGrouping, { kind: 'range' }>
+  | { readonly kind: 'range'; readonly rangeTicks: number; readonly tickSize: number };
+
+/** The grouping `grouping` folds with, or undefined while a range grouping has no tick size to measure it in. */
+export function foldGroupingOf(grouping: TickGrouping, tickSize: number | undefined): FoldGrouping | undefined {
+  if (grouping.kind !== 'range') {
+    return grouping;
+  }
+  if (tickSize === undefined || !Number.isFinite(tickSize) || tickSize <= 0) {
+    return undefined;
+  }
+  return { kind: 'range', rangeTicks: grouping.rangeTicks, tickSize };
 }
 
 /** The bar a tick opens: its own price is all of its open, high, low and close. */
@@ -100,11 +120,112 @@ function secondGroupBarsOf(ticks: readonly IndicatorTick[], secondsPerBar: numbe
   return bars;
 }
 
+/** The range grouping a range fold measures with: the ticks a bar spans, and the price one of them moves. */
+type ResolvedRange = Extract<FoldGrouping, { kind: 'range' }>;
+
+/** An upward break leaves the forming bar by its low and closes it on its high side. */
+const UPWARDS = 1;
+
+/** A downward break leaves the forming bar by its high and closes it on its low side. */
+const DOWNWARDS = -1;
+
+/** The way a price leaves a range. */
+type RangeDirection = typeof UPWARDS | typeof DOWNWARDS;
+
+/** The price one range spans: the ticks a bar counts, each as wide as the symbol's own tick size. */
+function rangeSpanOf(range: ResolvedRange): number {
+  return range.rangeTicks * range.tickSize;
+}
+
+/** The whole ticks between `from` and `to`, so a float's last bit never opens or closes a bar a tick early. */
+function ticksBetween(from: number, to: number, tickSize: number): number {
+  return Math.round((to - from) / tickSize);
+}
+
+/** Whether `range` spans something measurable: ticks to count, each a positive step of price. */
+function isMeasurableRange(range: ResolvedRange): boolean {
+  return range.rangeTicks >= 1 && Number.isFinite(range.tickSize) && range.tickSize > 0;
+}
+
+/** The price `steps` ranges from `edge` in `direction`: one multiple of the span, never a sum of them. */
+function rangeBound(edge: number, steps: number, direction: RangeDirection, range: ResolvedRange): number {
+  return edge + direction * steps * rangeSpanOf(range);
+}
+
+/**
+ * The range a break lands on, counted from the closed bar's far edge: the tick's own bar opens one range
+ * past it, and one more for every whole range the break stepped over.
+ */
+function rangesSteppedOf(tickDistance: number, rangeTicks: number): number {
+  return Math.ceil(tickDistance / rangeTicks) - 1;
+}
+
+/** The way `price` leaves `forming`'s range, or undefined while it stays inside it, an exact range included. */
+function rangeBreakDirection(forming: RenderBar, price: number, range: ResolvedRange): RangeDirection | undefined {
+  if (ticksBetween(forming.low, price, range.tickSize) > range.rangeTicks) {
+    return UPWARDS;
+  }
+  return ticksBetween(price, forming.high, range.tickSize) > range.rangeTicks ? DOWNWARDS : undefined;
+}
+
+/** An empty bar spanning the range `start` → `end`, which the break skipped over without a tick of its own. */
+function fillerBar(start: number, end: number): Omit<RenderBar, 'time'> {
+  return { open: start, high: Math.max(start, end), low: Math.min(start, end), close: end, volume: 0 };
+}
+
+/** The bar a break's tick opens on `bound`, its own price reaching the other end of it. */
+function rangeTickBar(bound: number, price: number): Omit<RenderBar, 'time'> {
+  return { open: bound, high: Math.max(bound, price), low: Math.min(bound, price), close: price, volume: 1 };
+}
+
+/** `bar` timed at the tick's own second, kept a second past the newest bar already built so the chart takes it. */
+function timedBarAfter(bars: readonly RenderBar[], bar: Omit<RenderBar, 'time'>, timeSeconds: number): RenderBar {
+  return { ...bar, time: barTimeAfter(bars[bars.length - 1]?.time, timeSeconds) };
+}
+
+/**
+ * Closes `forming` on the range edge `price` broke, fills every whole range the break stepped over with
+ * an empty bar, and opens the tick's own bar on the bound it reached, as the host groups range bars.
+ */
+function breakRange(
+  bars: RenderBar[],
+  forming: RenderBar,
+  price: number,
+  timeSeconds: number,
+  direction: RangeDirection,
+  range: ResolvedRange,
+): void {
+  const edge = direction === UPWARDS ? forming.low : forming.high;
+  const steps = rangesSteppedOf(Math.abs(ticksBetween(edge, price, range.tickSize)), range.rangeTicks);
+  const closingEdge = rangeBound(edge, 1, direction, range);
+  bars[bars.length - 1] =
+    direction === UPWARDS
+      ? { ...forming, high: closingEdge, close: closingEdge }
+      : { ...forming, low: closingEdge, close: closingEdge };
+  for (let step = 1; step < steps; step += 1) {
+    const start = rangeBound(edge, step, direction, range);
+    const filler = fillerBar(start, rangeBound(edge, step + 1, direction, range));
+    bars.push(timedBarAfter(bars, filler, timeSeconds));
+  }
+  bars.push(timedBarAfter(bars, rangeTickBar(rangeBound(edge, steps, direction, range), price), timeSeconds));
+}
+
+/** The timeline `ticks` build for `range`: the series folded one tick at a time, as live quotes fold into it. */
+function rangeBarsOf(ticks: readonly IndicatorTick[], range: ResolvedRange): TickBarTimeline {
+  return ticks.reduce<TickBarTimeline>((timeline, tick) => foldTick(timeline, tick, range), {
+    bars: [],
+    formingPrices: [],
+  });
+}
+
 /** The bars `ticks` build for `grouping`, in the order they arrived and timed so the chart accepts them. */
-export function tickBarTimeline(ticks: readonly IndicatorTick[], grouping: TickGrouping): TickBarTimeline {
+export function tickBarTimeline(ticks: readonly IndicatorTick[], grouping: FoldGrouping): TickBarTimeline {
   if (grouping.kind === 'seconds') {
     // A block start is strictly increasing by construction, so the clock alone times its bar.
     return { bars: secondGroupBarsOf(ticks, grouping.seconds), formingPrices: [] };
+  }
+  if (grouping.kind === 'range') {
+    return rangeBarsOf(ticks, grouping);
   }
   return tickGroupTimelineOf(ticks, grouping.ticksPerBar);
 }
@@ -112,16 +233,20 @@ export function tickBarTimeline(ticks: readonly IndicatorTick[], grouping: TickG
 /**
  * The timeline with one more tick folded in: into the newest bar while it is still
  * forming, or into a bar of its own once the newest one holds every tick it groups.
- * A seconds tick folds into the block it falls in, and a tick carrying no price
- * leaves the timeline as it was.
+ * A seconds tick folds into the block it falls in, a range tick into the range bar
+ * it stays inside or the one it opens, and a tick carrying no price leaves the
+ * timeline as it was.
  */
-export function foldTick(timeline: TickBarTimeline, tick: IndicatorTick, grouping: TickGrouping): TickBarTimeline {
+export function foldTick(timeline: TickBarTimeline, tick: IndicatorTick, grouping: FoldGrouping): TickBarTimeline {
   const price = tickPrice(tick);
   if (price === null) {
     return timeline;
   }
   if (grouping.kind === 'seconds') {
     return foldSecondTick(timeline, tick, price, grouping.seconds);
+  }
+  if (grouping.kind === 'range') {
+    return foldRangeTick(timeline, tick, price, grouping);
   }
   return foldTickGroupTick(timeline, tick, price, grouping.ticksPerBar);
 }
@@ -168,5 +293,34 @@ function foldSecondTick(
   }
   const bars = [...timeline.bars];
   extendSecondBars(bars, blockStart, price);
+  return { bars, formingPrices: [] };
+}
+
+/**
+ * The timeline with one more tick folded into the range bar it belongs to: the newest bar while
+ * its own range holds the price, else the bars the break builds. A range bar closes on its price
+ * alone, so the newest bar is always the forming one.
+ */
+function foldRangeTick(
+  timeline: TickBarTimeline,
+  tick: IndicatorTick,
+  price: number,
+  range: ResolvedRange,
+): TickBarTimeline {
+  if (!isMeasurableRange(range)) {
+    return timeline;
+  }
+  const timeSeconds = tickSecondsOf(tick.timeMs);
+  const bars = [...timeline.bars];
+  const forming: RenderBar | undefined = bars[bars.length - 1];
+  if (forming === undefined) {
+    return { bars: [openedBar(timeSeconds, price)], formingPrices: [] };
+  }
+  const direction = rangeBreakDirection(forming, price, range);
+  if (direction === undefined) {
+    bars[bars.length - 1] = extendedBar(forming, price);
+    return { bars, formingPrices: [] };
+  }
+  breakRange(bars, forming, price, timeSeconds, direction, range);
   return { bars, formingPrices: [] };
 }

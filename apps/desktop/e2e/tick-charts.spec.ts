@@ -9,11 +9,10 @@ import {
   isTickBuiltInterval,
   isTickInterval,
   secondsPerBarOf,
-  type TickGrouping,
 } from '../src/shared/bridge/chartIntervals';
 import { lastChartSelectionKey } from '../src/features/bridge/lastChartSelection/lastChartSelection';
 import { INITIAL_TICK_BARS } from '../src/features/bridge/market/chartTickBars';
-import { foldTick, tickBarTimeline } from '../src/features/chart/engine/bars/tickBarTimeline';
+import { foldTick, tickBarTimeline, type FoldGrouping } from '../src/features/chart/engine/bars/tickBarTimeline';
 import { indicatorSettingsSchema } from '../src/features/chart/engine/indicators/indicatorDisplaySettings';
 import { resolveSettingValues } from '../src/features/chart/engine/settings/settingsSchema';
 import { DEFAULT_CHART_TIME_LABELS, createChartTimeFormat } from '../src/features/chart/timeZone/chartTimeFormat';
@@ -81,12 +80,12 @@ function risingTicks(count: number, startMs: number): IndicatorTick[] {
 }
 
 /** The grouping of a bar of `ticksPerBar` ticks, as the chart asks the timeline for one. */
-function ticksGrouping(ticksPerBar: number): TickGrouping {
+function ticksGrouping(ticksPerBar: number): FoldGrouping {
   return { kind: 'ticks', ticksPerBar };
 }
 
 /** The grouping of a bar of `seconds` seconds, as the chart asks the timeline for one. */
-function secondsGrouping(seconds: number): TickGrouping {
+function secondsGrouping(seconds: number): FoldGrouping {
   return { kind: 'seconds', seconds };
 }
 
