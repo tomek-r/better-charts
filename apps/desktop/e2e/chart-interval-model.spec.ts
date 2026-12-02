@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import {
   INTERVAL_OUT_OF_RANGE_MESSAGE,
   INTERVAL_UNREADABLE_MESSAGE,
+  MAX_RANGE_TICKS_PER_BAR,
   MAX_TICKS_PER_BAR,
   chartIntervalOf,
   isDrawableInterval,
@@ -11,8 +12,11 @@ import {
 import {
   intervalLabel,
   intervalLongLabel,
+  intervalSection,
+  isTickBuiltInterval,
   isTickInterval,
   seriesRequestOf,
+  tickGroupingOf,
   ticksPerBarOf,
 } from '../src/shared/bridge/chartIntervals';
 import { restorableSelection } from '../src/features/bridge/lastChartSelection/lastChartSelection';
@@ -61,6 +65,9 @@ const TYPED_CODES: readonly (readonly [string, string])[] = [
   ['4M', 'MN4'],
   ['H4', 'H4'],
   ['MN1', 'MN1'],
+  ['10R', 'R10'],
+  ['10r', 'R10'],
+  ['R10', 'R10'],
 ];
 
 test.describe('parsing an interval the user typed', () => {
@@ -90,7 +97,19 @@ test.describe('parsing an interval the user typed', () => {
   });
 
   test('a zero or a count over its unit’s cap is refused with the out-of-range message', () => {
-    const overItsCap = ['0', '0T', `${MAX_TICKS_PER_BAR + 1}T`, '1441m', '25h', '366D', '53W', '13M', '86401s'];
+    const overItsCap = [
+      '0',
+      '0T',
+      `${MAX_TICKS_PER_BAR + 1}T`,
+      '0R',
+      `${MAX_RANGE_TICKS_PER_BAR + 1}R`,
+      '1441m',
+      '25h',
+      '366D',
+      '53W',
+      '13M',
+      '86401s',
+    ];
     for (const text of overItsCap) {
       expect(refusalOf(text)).toBe(INTERVAL_OUT_OF_RANGE_MESSAGE);
     }
@@ -98,11 +117,12 @@ test.describe('parsing an interval the user typed', () => {
 });
 
 test.describe('classifying a code into the bars it needs', () => {
-  test('native codes, ticks and seconds are named by their own kind', () => {
+  test('native codes, ticks, seconds and ranges are named by their own kind', () => {
     expect(chartIntervalOf('M5')).toEqual({ kind: 'native', code: 'M5' });
     expect(chartIntervalOf('H12')).toEqual({ kind: 'native', code: 'H12' });
     expect(chartIntervalOf('T37')).toEqual({ kind: 'ticks', code: 'T37', ticksPerBar: 37 });
     expect(chartIntervalOf('S5')).toEqual({ kind: 'seconds', code: 'S5', seconds: 5 });
+    expect(chartIntervalOf('R10')).toEqual({ kind: 'range', code: 'R10', rangeTicks: 10 });
   });
 
   test('every other time code is aggregated from the largest native timeframe that divides it', () => {
@@ -132,12 +152,13 @@ test.describe('classifying a code into the bars it needs', () => {
     expect(seriesRequestOf('M15', 500)).toEqual({ timeframe: 'M15', bars: 500 });
   });
 
-  test('native, N-tick, seconds and aggregated intervals can be drawn', () => {
+  test('native, N-tick, seconds, range and aggregated intervals can be drawn', () => {
     expect(isDrawableInterval('M5')).toBe(true);
     expect(isDrawableInterval('T37')).toBe(true);
     expect(isDrawableInterval('S5')).toBe(true);
     expect(isDrawableInterval('D5')).toBe(true);
     expect(isDrawableInterval('M7')).toBe(true);
+    expect(isDrawableInterval('R10')).toBe(true);
     expect(isDrawableInterval('BOGUS')).toBe(false);
   });
 });
@@ -154,6 +175,7 @@ test.describe('labelling an interval', () => {
     expect(intervalLabel('D5')).toBe('5D');
     expect(intervalLabel('W2')).toBe('2W');
     expect(intervalLabel('MN4')).toBe('4M');
+    expect(intervalLabel('R10')).toBe('10R');
   });
 
   test('a native code keeps the labels the timeframe list already gives it', () => {
@@ -174,6 +196,16 @@ test.describe('labelling an interval', () => {
     expect(intervalLongLabel('D5')).toBe('5 days');
     expect(intervalLongLabel('W2')).toBe('2 weeks');
     expect(intervalLongLabel('MN4')).toBe('4 months');
+    expect(intervalLongLabel('R10')).toBe('Range 10');
+  });
+});
+
+test.describe('recognising a range code as built from raw ticks', () => {
+  test('a range interval groups raw ticks like a tick interval does', () => {
+    expect(tickGroupingOf('R10')).toEqual({ kind: 'range', rangeTicks: 10 });
+    expect(isTickBuiltInterval('R10')).toBe(true);
+    expect(intervalSection('R10')).toBe('range');
+    expect(isTickBuiltInterval('M10')).toBe(false);
   });
 });
 

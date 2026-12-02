@@ -1,0 +1,68 @@
+import { expect, type Locator, type Page } from '@playwright/test';
+import type { IndicatorTick } from '../../src/shared/bridge/types';
+import { assembleGlyphRows, priceAxisPaints } from './canvasText';
+import { eurusdQuote, stubInvocations, type RecordedInvoke } from './tauriStub';
+
+/**
+ * The page's side of a tick-built chart, shared by the specs that read the host's ticks: the interval the
+ * selector offers and the chart draws, the bars it drew, and the commands the app sent the host.
+ */
+
+export const MILLISECONDS_PER_SECOND = 1000;
+/** A price-axis tag that counts down the forming bar's time, which a tick-built interval never draws. */
+const COUNTDOWN_TEXT = /^\d{2}:\d{2}(:\d{2})?$/;
+
+/** A tick of `timeMs` quoting `price` on both sides, so the bar it builds carries that price. */
+export function tickAt(timeMs: number, price: string): IndicatorTick {
+  return { timeMs, bid: price, ask: price, last: price, volume: 1 };
+}
+
+/** A live EURUSD quote at `timeMs`; `bid` follows the price the quote carries. */
+export const quote = (timeMs: number, bid?: string) => eurusdQuote(timeMs, bid);
+
+/** The bars the chart draws, oldest first. */
+export async function chartBars(page: Page) {
+  return page.evaluate(() => window.__chartTest?.data() ?? []);
+}
+
+/** Every `mm:ss` the price axis painted since the paints were last cleared. */
+export async function countdownTexts(page: Page): Promise<string[]> {
+  const rows = assembleGlyphRows(await priceAxisPaints(page));
+  return rows.map((row) => row.text).filter((text) => COUNTDOWN_TEXT.test(text));
+}
+
+/** The commands of `cmd` the app invoked, oldest first. */
+export async function invocationsOf(page: Page, cmd: string): Promise<RecordedInvoke[]> {
+  return (await stubInvocations(page)).filter((entry) => entry.cmd === cmd);
+}
+
+/** How many older tick pages the chart has asked the host for. */
+export async function tickReads(page: Page): Promise<number> {
+  return (await invocationsOf(page, 'request_older_chart_tick_bars')).length;
+}
+
+/** The header button of the interval `label` names. */
+export const intervalButton = (page: Page, label: string) =>
+  page.getByRole('group', { name: 'Chart timeframe' }).getByRole('button', { name: label, exact: true });
+
+/** Opens the interval menu hanging from the header's chevron. */
+export async function openIntervalMenu(page: Page): Promise<Locator> {
+  await page.getByRole('button', { name: 'More timeframes' }).click();
+  return page.getByRole('dialog', { name: 'Timeframes' });
+}
+
+/** Picks the interval that `label` names from the menu the chevron opens. */
+export async function chooseInterval(page: Page, label: string): Promise<void> {
+  const menu = await openIntervalMenu(page);
+  await menu.getByRole('button', { name: label, exact: true }).click();
+  await expect(menu).toHaveCount(0);
+}
+
+/** Types `text` into the menu's interval input, which adds the interval it names and draws it at once. */
+export async function chooseTypedInterval(page: Page, text: string): Promise<void> {
+  const menu = await openIntervalMenu(page);
+  const input = menu.getByLabel('Custom interval', { exact: true });
+  await input.fill(text);
+  await input.press('Enter');
+  await expect(menu).toHaveCount(0);
+}
