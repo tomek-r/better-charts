@@ -28,7 +28,6 @@ export interface ChartDrawingCommands {
   shownDrawingSettings(): ShownDrawingSettings[];
   replaceDrawings(records: readonly ChartDrawingRecord[]): void;
   drawingStack(): readonly DrawingStackEntry[];
-  moveStackEntry(fromIndex: number, toIndex: number): boolean;
   /** Sets the height of drawings in the price pane's shared order, which they share with the indicators. */
   setDrawingZOrders(heights: readonly DrawingZOrder[]): void;
 }
@@ -245,17 +244,6 @@ export class ChartDrawings {
     const accepted = this.commands.setDrawingPoints(toolId, drawingId, points);
     this.repaint();
     return accepted;
-  }
-
-  /**
-   * Moves one row of the topmost-first list, which is what an object tree drags. The stack counts
-   * bottom first, so both indexes are mirrored before the move; nothing repaints when it did not move.
-   */
-  moveLayer(fromListIndex: number, toListIndex: number): void {
-    const layerCount = this.commands.drawingStack().length;
-    if (this.commands.moveStackEntry(layerCount - 1 - fromListIndex, layerCount - 1 - toListIndex)) {
-      this.repaint();
-    }
   }
 
   /**

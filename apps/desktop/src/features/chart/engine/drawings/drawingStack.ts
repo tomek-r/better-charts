@@ -40,11 +40,6 @@ export function drawingRefs(entries: readonly DrawingStackEntry[]): DrawingRef[]
   return entries.flatMap((entry) => (entry.kind === 'drawing' ? [entry.ref] : []));
 }
 
-/** Whether an index addresses an entry of the list. */
-function isIndexIn(entries: readonly DrawingStackEntry[], index: number): boolean {
-  return Number.isInteger(index) && index >= 0 && index < entries.length;
-}
-
 /** The entry of one drawing, as the order holds it. */
 function drawingEntryOf(ref: DrawingRef): DrawingStackEntry {
   return { kind: 'drawing', ref };
@@ -62,18 +57,6 @@ function paintOrder(stacked: readonly DrawingZOrder[]): readonly DrawingStackEnt
   const underBars = sorted.slice(0, underCount).map(({ ref }) => drawingEntryOf(ref));
   const overBars = sorted.slice(underCount).map(({ ref }) => drawingEntryOf(ref));
   return [...underBars, BARS_ENTRY, ...overBars];
-}
-
-/**
- * The drawings of one bottom-first entry list, each at a whole height: 1 and up over the bars, counting away
- * from them, and -1 and down under them.
- */
-function heightsAroundBars(entries: readonly DrawingStackEntry[]): DrawingZOrder[] {
-  const foundBars = entries.findIndex((entry) => entry.kind === 'bars');
-  const barsIndex = foundBars < 0 ? entries.length : foundBars;
-  return entries.flatMap((entry, index) =>
-    entry.kind === 'bars' ? [] : [{ ref: entry.ref, zOrder: index - barsIndex }],
-  );
 }
 
 /**
@@ -142,24 +125,6 @@ export class DrawingStack {
       return height === undefined ? entry : { ref: entry.ref, zOrder: height.zOrder };
     });
     return this.stacked.some((entry, index) => entry.zOrder !== before[index].zOrder);
-  }
-
-  /**
-   * Moves the entry at `fromIndex` to `toIndex`, both bottom-first indexes into `entries()`; moving a
-   * drawing across the marker is what puts it under the candles or back over them. An index out of
-   * range, or a move onto itself, changes nothing and answers false. The drawings are renumbered from
-   * the moved list, each a whole height away from the bars on its side of them.
-   */
-  move(fromIndex: number, toIndex: number): boolean {
-    const entries = paintOrder(this.stacked);
-    if (fromIndex === toIndex || !isIndexIn(entries, fromIndex) || !isIndexIn(entries, toIndex)) {
-      return false;
-    }
-    const moved = [...entries];
-    const [movedEntry] = moved.splice(fromIndex, 1);
-    moved.splice(toIndex, 0, movedEntry);
-    this.stacked = heightsAroundBars(moved);
-    return true;
   }
 
   /** Drops every drawing and leaves the bars alone, so the next drawing placed takes a height just over them. */

@@ -41,8 +41,6 @@ interface CommandAnswers {
   stack: readonly DrawingStackEntry[];
   /** Whether deleting finds a drawing to remove. */
   removes: boolean;
-  /** Whether the stack accepts the move it is asked for. */
-  moves: boolean;
   /** Whether the tool accepts the anchors it is given. */
   acceptsPoints: boolean;
 }
@@ -121,10 +119,6 @@ function commandsFor(answers: CommandAnswers, calls: CommandCall[]): ChartDrawin
       calls.push({ name: 'drawingStack', args: [] });
       return answers.stack;
     },
-    moveStackEntry: (fromIndex, toIndex) => {
-      calls.push({ name: 'moveStackEntry', args: [fromIndex, toIndex] });
-      return answers.moves;
-    },
     setDrawingZOrders: (heights) => {
       calls.push({ name: 'setDrawingZOrders', args: [heights] });
     },
@@ -179,7 +173,6 @@ function buildHarness(): Harness {
     records: [],
     stack: [],
     removes: false,
-    moves: false,
     acceptsPoints: true,
   };
   const drawings = new ChartDrawings(commandsFor(answers, calls), () => {
@@ -418,29 +411,6 @@ test('one layer notice reaches every reader and stops reaching an unsubscribed o
   harness.drawings.drawingsReplaced();
 
   expect(harness.timeline).toEqual(['first']);
-});
-
-test('moving a layer mirrors the topmost-first indexes into the bottom-first stack', () => {
-  const harness = buildHarness();
-  harness.answers.stack = [stackEntryOf('line-1'), BARS_STACK_ENTRY, stackEntryOf('line-2')];
-  harness.answers.moves = true;
-
-  harness.drawings.moveLayer(0, 2);
-  harness.drawings.moveLayer(1, 0);
-
-  expect(harness.calls).toContainEqual({ name: 'moveStackEntry', args: [2, 0] });
-  expect(harness.calls).toContainEqual({ name: 'moveStackEntry', args: [1, 2] });
-  expect(harness.timeline).toEqual(['repaint', 'repaint']);
-});
-
-test('a moved layer that the stack refuses repaints nothing', () => {
-  const harness = buildHarness();
-  harness.answers.stack = [stackEntryOf('line-1'), BARS_STACK_ENTRY, stackEntryOf('line-2')];
-
-  harness.drawings.moveLayer(1, 1);
-
-  expect(harness.calls).toContainEqual({ name: 'moveStackEntry', args: [1, 1] });
-  expect(harness.timeline).toEqual([]);
 });
 
 test('new drawing heights reach the commands with the same arguments and repaint once', () => {

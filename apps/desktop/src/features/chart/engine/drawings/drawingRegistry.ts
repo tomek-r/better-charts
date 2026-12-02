@@ -201,20 +201,6 @@ export class DrawingRegistry implements ChartDrawingCommands {
   }
 
   /**
-   * Moves one entry of the stacking order, both indexes bottom first, and answers whether it moved.
-   * Every tool reorders its own drawings to match, so a press grabs the same drawing the user saw on
-   * top, and the move is reported once for saving.
-   */
-  moveStackEntry(fromIndex: number, toIndex: number): boolean {
-    if (!this.stack.move(fromIndex, toIndex)) {
-      return false;
-    }
-    this.arrangeTools();
-    this.listeners.drawingsChanged();
-    return true;
-  }
-
-  /**
    * Sets the height of drawings in the price pane's shared order, which is what a move of the indicators or of
    * another tool leaves behind: a height that really changed reorders every tool to the new order and is
    * reported once for saving.

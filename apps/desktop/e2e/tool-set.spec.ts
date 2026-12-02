@@ -834,51 +834,24 @@ test('a press picks the topmost drawing of the one order, across tools and below
   harness.tools.pointerDown(5, 1);
   expect(harness.tools.selectedDrawing()).toEqual(selectionOf('b', upper, false, true));
 
-  // Below the bars the other drawing is on top, so the press follows the order, not the registry.
-  harness.tools.moveStackEntry(2, 0);
+  // A height under the bars drops the second tool's drawing beneath the first one's, so the press follows the
+  // chart's one order, not the registry's tool order.
+  harness.tools.setDrawingZOrders([
+    { ref: { toolId: 'a', drawingId: lower }, zOrder: 1 },
+    { ref: { toolId: 'b', drawingId: upper }, zOrder: -1 },
+  ]);
   harness.tools.pointerDown(5, 1);
   expect(harness.tools.selectedDrawing()).toEqual(selectionOf('a', lower, false, true));
 });
 
-test('moving an entry reorders the paint, reports one change and refuses an invalid move', () => {
-  const harness = buildToolSet({ toolIds: ['a', 'b'] });
-  const first = seedDrawing(harness, 'a', 10);
-  const second = seedDrawing(harness, 'b', 20);
-  harness.log.length = 0;
-  harness.reports.drawingsChanged = 0;
-
-  expect(harness.tools.moveStackEntry(2, 1)).toBe(true);
-
-  expect(harness.reports.drawingsChanged).toBe(1);
-  const refs = harness.tools.drawingZOrders().map(({ ref }) => ref);
-  harness.tools.paintDrawingRefs(drawingTarget(createStateContext()), refs);
-  expect(paintLog(harness)).toEqual([`b:drawDrawing:${second}`, `a:drawDrawing:${first}`]);
-
-  expect(harness.tools.moveStackEntry(0, 9)).toBe(false);
-  expect(harness.tools.moveStackEntry(1, 1)).toBe(false);
-  expect(harness.reports.drawingsChanged).toBe(1);
-});
-
-test('moving an entry keeps the drawing order of each tool in step with the chart order', () => {
-  const harness = buildToolSet({ toolIds: ['a'] });
-  const first = seedDrawing(harness, 'a', 10);
-  const second = seedDrawing(harness, 'a', 20);
-
-  harness.tools.moveStackEntry(1, 2);
-
-  expect(
-    harness.drawings
-      .get('a')
-      ?.exportRecords()
-      .map(({ id }) => id),
-  ).toEqual([second, first]);
-});
-
-test('an export stamps the side of the bars from the marker and keeps the order bottom first', () => {
+test('an export stamps the side of the bars from the height and keeps the order bottom first', () => {
   const harness = buildToolSet({ toolIds: ['a', 'b'] });
   const below = seedDrawing(harness, 'b', 10);
   const above = seedDrawing(harness, 'a', 20);
-  harness.tools.moveStackEntry(0, 1);
+  harness.tools.setDrawingZOrders([
+    { ref: { toolId: 'b', drawingId: below }, zOrder: -1 },
+    { ref: { toolId: 'a', drawingId: above }, zOrder: 1 },
+  ]);
 
   expect(harness.tools.exportDrawings().map(({ id, belowBars }) => `${id}:${belowBars}`)).toEqual([
     `${below}:true`,

@@ -7,7 +7,6 @@ import type { IndicatorPaneHeight } from '../chart/engine/indicators/indicatorLa
 import type { SettingValues } from '../chart/engine/settings/settingInputs';
 import {
   withIndicatorHidden,
-  withIndicatorMoved,
   withIndicatorPaneHeights,
   withIndicatorSettings,
   withIndicatorZOrders,
@@ -47,12 +46,6 @@ export interface IndicatorRowCommands {
   /** Saves whether the legend's rows are collapsed to their count, which the legend's chevron edits. */
   readonly setLegendCollapsed: (collapsed: boolean) => void;
   /**
-   * Moves one price-pane indicator to the row another one holds, which keeps the legend's rows in the order the user
-   * dropped them in: the list order heights an entry that stores none, so the chart paints the first of them over the
-   * ones under it.
-   */
-  readonly moveIndicatorRow: (movedInstanceId: string, targetInstanceId: string) => void;
-  /**
    * Saves the heights the price-pane rows paint at, which the object tree writes when a row moves past another: the
    * chart paints a greater height over a smaller one, and a negative height under the price bars.
    */
@@ -72,10 +65,9 @@ export interface IndicatorSettingsCommands {
 }
 
 /**
- * The commands of an indicator's row: hide or show one saved indicator, detach it, move it among its pane's
- * rows, save the heights the price pane's rows paint at and the heights of the panes the user resized, and save
- * the legend's collapsed state. Every one saves the settings through the chart settings, which the chart's sync
- * follows.
+ * The commands of an indicator's row: hide or show one saved indicator, detach it, save the heights the price
+ * pane's rows paint at and the heights of the panes the user resized, and save the legend's collapsed state.
+ * Every one saves the settings through the chart settings, which the chart's sync follows.
  */
 export function useIndicatorRowCommands(): IndicatorRowCommands {
   const { keep } = useChartSettings();
@@ -93,12 +85,6 @@ export function useIndicatorRowCommands(): IndicatorRowCommands {
         keep(withEditedIndicators(latestSettings.current, (saved) => withIndicatorPaneHeights(saved, heights))),
       setLegendCollapsed: (collapsed) =>
         keep(withStatusLineValue(latestSettings.current, 'indicatorLegendCollapsed', collapsed)),
-      moveIndicatorRow: (movedInstanceId, targetInstanceId) =>
-        keep(
-          withEditedIndicators(latestSettings.current, (saved) =>
-            withIndicatorMoved(saved, movedInstanceId, targetInstanceId),
-          ),
-        ),
       setPricePaneZOrders: (heights) =>
         keep(withEditedIndicators(latestSettings.current, (saved) => withIndicatorZOrders(saved, heights))),
     }),

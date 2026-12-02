@@ -275,10 +275,6 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
     return this.registry.drawingStack();
   }
 
-  moveStackEntry(fromIndex: number, toIndex: number): boolean {
-    return this.registry.moveStackEntry(fromIndex, toIndex);
-  }
-
   setDrawingZOrders(heights: readonly DrawingZOrder[]): void {
     this.registry.setDrawingZOrders(heights);
   }

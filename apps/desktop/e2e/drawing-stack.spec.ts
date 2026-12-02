@@ -83,38 +83,9 @@ test('replacing rebuilds both sides of the marker from the stored flag and order
   ]);
 });
 
-test('moving an entry reorders the order, across the marker as well', () => {
-  const stack = new DrawingStack();
-  const over = refOf('a', 'over');
-  const under = refOf('a', 'under');
-  stack.replace([
-    { ref: over, belowBars: false },
-    { ref: under, belowBars: true },
-  ]);
-  expect(stackedNames(stack, [over, under])).toEqual(['a:under', 'bars', 'a:over']);
-
-  expect(stack.move(1, 0)).toBe(true);
-
-  expect(stackedNames(stack, [over, under])).toEqual(['bars', 'a:under', 'a:over']);
-});
-
-test('a move out of range or onto itself changes nothing and answers false', () => {
-  const stack = new DrawingStack();
-  const one = refOf('a', 'one');
-  const two = refOf('a', 'two');
-  stack.entries([one, two]);
-
-  expect(stack.move(0, 3)).toBe(false);
-  expect(stack.move(-1, 0)).toBe(false);
-  expect(stack.move(1, 1)).toBe(false);
-
-  expect(stackedNames(stack, [one, two])).toEqual(['bars', 'a:one', 'a:two']);
-});
-
 test('clearing keeps the marker alone, at the bottom', () => {
   const stack = new DrawingStack();
   stack.entries([refOf('a', 'one')]);
-  stack.move(0, 1);
 
   stack.clear();
 
@@ -183,22 +154,6 @@ test('setting a height moves a drawing across the bars and answers whether one c
 
   expect(stackedNames(stack, [over])).toEqual(['a:over', 'bars']);
   expect(stack.setZOrders([{ ref: over, zOrder: -2 }])).toBe(false);
-});
-
-test('a move renumbers the drawings on both sides of the bars', () => {
-  const stack = new DrawingStack();
-  const over = refOf('a', 'over');
-  const under = refOf('a', 'under');
-  stack.replace([
-    { ref: over, belowBars: false, zOrder: 9 },
-    { ref: under, belowBars: true, zOrder: -9 },
-  ]);
-
-  expect(stack.move(0, 2)).toBe(true);
-
-  expect(stackedNames(stack, [over, under])).toEqual(['bars', 'a:over', 'a:under']);
-  expect(stack.zOrderOf(over)).toBe(1);
-  expect(stack.zOrderOf(under)).toBe(2);
 });
 
 test('a drawing stacked over a higher layer lands one whole height over the highest of them', () => {
