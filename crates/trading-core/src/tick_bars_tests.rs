@@ -492,6 +492,51 @@ fn no_ticks_build_no_range_bars() {
 }
 
 #[test]
+fn a_range_read_holds_every_tick_back_and_builds_the_whole_series() {
+    let priced = priced_ticks(&rising_ticks(FIRST_TICK_MS, 4, FIRST_PRICE));
+
+    let hold = held_tick_bars(&priced, TickGrouping::Range(range_size(TEN_TICK_RANGE)));
+
+    assert_eq!(
+        hold.oldest_ticks, priced,
+        "an older page restarts the series, so no tick may be dropped"
+    );
+    // rising_ticks steps by 0.0010, a whole ten-tick range, so each tick after the second opens a bar.
+    let expected = vec![
+        bar(FIRST_TICK_S, "1.0850,1.0860,1.0850,1.0860", 2),
+        bar(FIRST_TICK_S + 2, "1.0860,1.0870,1.0860,1.0870", 1),
+        bar(FIRST_TICK_S + 3, "1.0870,1.0880,1.0870,1.0880", 1),
+    ];
+    assert_eq!(hold.bars, expected);
+}
+
+#[test]
+fn a_range_page_rebuilds_the_series_from_its_older_first_tick() {
+    // The read starts on 1.0861, a tick past the range above the older page's
+    // 1.0850, so the rebuilt series opens on that older tick instead.
+    let read = [priced_tick(FIRST_TICK_MS, "1.0861")];
+    let grouping = TickGrouping::Range(range_size(TEN_TICK_RANGE));
+    let hold = held_tick_bars(&read, grouping);
+    let older = [priced_tick(
+        FIRST_TICK_MS - MILLISECONDS_PER_SECOND,
+        "1.0850",
+    )];
+
+    let joined = joined_tick_bars(&older, &hold.oldest_ticks, grouping, hold.bars[0].time_s);
+
+    assert_eq!(hold.bars[0].open, dec("1.0861"));
+    let expected = vec![
+        bar(FIRST_TICK_S - 1, "1.0850,1.0860,1.0850,1.0860", 1),
+        bar(FIRST_TICK_S, "1.0860,1.0861,1.0860,1.0861", 1),
+    ];
+    assert_eq!(
+        joined.bars, expected,
+        "the older tick opens the bar the chart's read opened elsewhere"
+    );
+    assert_eq!(joined.oldest_ticks, vec![older[0], read[0]]);
+}
+
+#[test]
 fn range_size_refuses_zero_ticks_and_a_tick_size_not_above_zero() {
     assert_eq!(RangeSize::new(0, dec(RANGE_TICK_SIZE)), None);
     assert_eq!(RangeSize::new(TEN_TICK_RANGE, dec("0")), None);

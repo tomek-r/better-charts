@@ -39,6 +39,8 @@ pub enum TickGrouping {
     Ticks(u32),
     /// One bar per block of this many seconds of the broker day.
     Seconds(u32),
+    /// One bar per span of this many of the symbol's tick sizes of price.
+    Range(RangeSize),
 }
 
 /// A tick a bar can be built from: when it arrived, and the price it carries.
@@ -66,7 +68,8 @@ pub struct TickBarHold {
     /// The bars to draw, oldest first, with strictly increasing times.
     pub bars: Vec<TickBar>,
     /// The ticks the read left short of a bar, oldest first, which an older page
-    /// completes.
+    /// completes - or, for a range read, every tick the read took, which an older
+    /// page restarts the series from.
     pub oldest_ticks: Vec<PricedTick>,
 }
 
@@ -100,8 +103,8 @@ pub fn priced_ticks(ticks: &[MarketTick]) -> Vec<PricedTick> {
 /// bar groups its interval's whole count.
 ///
 /// A read that starts mid-stream holds the ticks short of its oldest bar back
-/// ([`held_tick_bars`]); this one is for the ticks a whole range holds, where the
-/// oldest bar needs no page before it.
+/// ([`held_tick_bars`]); this one is for the ticks a whole window holds, where
+/// the oldest bar needs no page before it.
 pub fn whole_tick_bars(ticks: &[PricedTick], grouping: TickGrouping) -> Vec<TickBar> {
     match grouping {
         TickGrouping::Ticks(ticks_per_bar) => {
@@ -117,6 +120,7 @@ pub fn whole_tick_bars(ticks: &[PricedTick], grouping: TickGrouping) -> Vec<Tick
             }
             second_group_bars(ticks, i64::from(seconds_per_bar))
         }
+        TickGrouping::Range(range) => range_bars(ticks, range),
     }
 }
 
@@ -126,6 +130,12 @@ pub fn held_tick_bars(ticks: &[PricedTick], grouping: TickGrouping) -> TickBarHo
     match grouping {
         TickGrouping::Ticks(ticks_per_bar) => held_tick_group_bars(ticks, ticks_per_bar),
         TickGrouping::Seconds(seconds_per_bar) => held_second_bars(ticks, seconds_per_bar),
+        // A range read keeps every tick, since an older page changes where the
+        // series starts.
+        TickGrouping::Range(range) => TickBarHold {
+            bars: range_bars(ticks, range),
+            oldest_ticks: ticks.to_vec(),
+        },
     }
 }
 
@@ -134,7 +144,9 @@ pub fn held_tick_bars(ticks: &[PricedTick], grouping: TickGrouping) -> TickBarHo
 ///
 /// The newest of the older ticks complete the oldest bar the chart held short,
 /// so every bar added groups its interval's whole count and the chart's first
-/// bar joins them without a seam.
+/// bar joins them without a seam. A range series has no such seam: it is
+/// path-dependent from its oldest tick, so an older page rebuilds the whole
+/// series from the joined ticks instead of adding bars in front of them.
 pub fn joined_tick_bars(
     older: &[PricedTick],
     held_oldest: &[PricedTick],
@@ -144,14 +156,22 @@ pub fn joined_tick_bars(
     let mut joined_ticks = Vec::with_capacity(older.len() + held_oldest.len());
     joined_ticks.extend_from_slice(older);
     joined_ticks.extend_from_slice(held_oldest);
-    let joined = held_tick_bars(&joined_ticks, grouping);
-    let bars = match grouping {
-        TickGrouping::Seconds(_) => drawn_before(joined.bars, oldest_drawn_time_s),
-        TickGrouping::Ticks(_) => timed_before(joined.bars, oldest_drawn_time_s),
-    };
-    TickBarHold {
-        bars,
-        oldest_ticks: joined.oldest_ticks,
+    match grouping {
+        TickGrouping::Range(range) => TickBarHold {
+            bars: range_bars(&joined_ticks, range),
+            oldest_ticks: joined_ticks,
+        },
+        TickGrouping::Ticks(_) | TickGrouping::Seconds(_) => {
+            let joined = held_tick_bars(&joined_ticks, grouping);
+            let bars = match grouping {
+                TickGrouping::Seconds(_) => drawn_before(joined.bars, oldest_drawn_time_s),
+                _ => timed_before(joined.bars, oldest_drawn_time_s),
+            };
+            TickBarHold {
+                bars,
+                oldest_ticks: joined.oldest_ticks,
+            }
+        }
     }
 }
 
@@ -364,8 +384,7 @@ const FILLER_VOLUME: u64 = 0;
 /// the forming bar past its span closes that bar on the bound the range
 /// reaches - `low + span` on an up break, `high - span` on a down break - and
 /// opens the next bar from that same bound. The close sits on the bound
-/// because the range, not a tick, ends the bar: the extreme price was never
-/// traded, so no filled volume may be claimed there. A tick that jumps over
+/// because the range, not a tick, ends the bar. A tick that jumps over
 /// several ranges has the skipped ranges drawn as empty filler bars, which
 /// keeps neighbouring bars contiguous in price. The last bar of the result is
 /// the one still forming; no ticks produce no bars.
