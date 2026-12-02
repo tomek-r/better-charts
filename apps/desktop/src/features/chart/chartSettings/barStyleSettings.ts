@@ -370,8 +370,8 @@ const POINT_FIGURE_FIELDS: readonly ChartSettingField[] = [
 
 /**
  * Whether the price scale keeps the real MT5 prices on a Heikin Ashi chart: unticked, the drawn series
- * labels its own close there and the legend prints the Heikin Ashi bars, and the Bid and Ask lines are
- * left off the chart because they mark real prices the scale does not show.
+ * labels its own close there and the legend prints the Heikin Ashi bars, and the Bid and Ask lines and tags
+ * are left off the chart because they mark real prices the scale does not show.
  */
 const HEIKIN_ASHI_REAL_PRICES_FIELD: CheckboxSettingField = {
   kind: 'checkbox',

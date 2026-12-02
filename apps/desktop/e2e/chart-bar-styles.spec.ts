@@ -367,36 +367,36 @@ async function drawnQuote(page: Page) {
   return page.evaluate(() => window.__chartTest!.scales().bidAsk);
 }
 
-test('a heikin ashi chart draws no Bid or Ask line while real prices are off the scale', async ({ page }) => {
+test('a heikin ashi chart draws no Bid or Ask line or tag while real prices are off the scale', async ({ page }) => {
   const { collected } = await openHeikinAshi(page, {}, { scales: { bidAsk: SAVED_QUOTE } });
 
   const quote = await drawnQuote(page);
-  // Only the lines are held back: the saved Bid and ask setting still draws its tags, in its own colours.
+  // Both are held back, while the saved Bid and ask setting keeps its own colours for when they return.
   expect(quote.linesVisible).toBe(false);
-  expect(quote.labelsVisible).toBe(true);
+  expect(quote.labelsVisible).toBe(false);
   expect(quote.bid).toBe(SAVED_QUOTE.bid);
   expect(quote.ask).toBe(SAVED_QUOTE.ask);
   expectNoErrors(collected);
 });
 
-test('the Bid and Ask lines come back once the real prices are on the price scale', async ({ page }) => {
+test('the Bid and Ask lines and tags come back once the real prices are on the price scale', async ({ page }) => {
   const { collected } = await openHeikinAshi(
     page,
     { realPricesOnPriceScale: true },
     { scales: { bidAsk: SAVED_QUOTE } },
   );
 
-  expect((await drawnQuote(page)).linesVisible).toBe(true);
+  expect(await drawnQuote(page)).toMatchObject({ linesVisible: true, labelsVisible: true });
   expectNoErrors(collected);
 });
 
-test('the Bid and Ask lines come back when the chart stops drawing Heikin Ashi', async ({ page }) => {
+test('the Bid and Ask lines and tags come back when the chart stops drawing Heikin Ashi', async ({ page }) => {
   const { collected } = await openHeikinAshi(page, {}, { scales: { bidAsk: SAVED_QUOTE } });
-  expect((await drawnQuote(page)).linesVisible).toBe(false);
+  expect(await drawnQuote(page)).toMatchObject({ linesVisible: false, labelsVisible: false });
 
   await chooseBarStyle(page, 'Candles');
 
-  await expect.poll(async () => (await drawnQuote(page)).linesVisible).toBe(true);
+  await expect.poll(async () => drawnQuote(page)).toMatchObject({ linesVisible: true, labelsVisible: true });
   expectNoErrors(collected);
 });
 

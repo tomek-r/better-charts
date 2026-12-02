@@ -349,11 +349,11 @@ except on Heikin Ashi, whose setting "Real prices on price scale (instead of Hei
 price)" is off by default: the Heikin Ashi close then gets its own label and line on the
 price axis and the legend prints the Heikin Ashi values; ticked, both stay on the real
 prices. That setting is the first row of the Heikin Ashi section, before its candle
-colours, and while it is unticked the Bid and Ask lines are not drawn either, because
-they mark real prices the price scale does not show. That is a display override and not
-a change to the saved setting: the Bid and ask setting keeps what the user saved, its
-axis tags keep following it, and the two lines come back as soon as the box is ticked or
-the chart leaves Heikin Ashi. The Bid/Ask tags always show the real quote. These twelve
+colours, and while it is unticked the Bid and Ask lines and their axis tags are not drawn
+either, because they mark real prices the price scale does not show. That is a display
+override and not a change to the saved setting: the Bid and ask setting keeps what the
+user saved, and its lines and tags come back as soon as the box is ticked or the chart
+leaves Heikin Ashi. Whenever drawn, the Bid/Ask tags show the real quote. These twelve
 are the standard types; the bar style menu offers four chart types beside them: Renko, Line break, Kagi and
 Point & figure. While one of them is chosen the chart's bars are the bricks, lines or
 columns computed in Rust from the broker's bars
