@@ -1,5 +1,5 @@
 import { timeframeLabel, timeframeOptions, timeframeSeconds } from '../../../shared/bridge/timeframes';
-import { ticksPerBarOf } from '../../../shared/bridge/chartIntervals';
+import { isSpanlessInterval } from '../../../shared/bridge/chartIntervals';
 import type { SettingValues } from '../../chart/engine/settings/settingInputs';
 import { CALCULATION_TIMEFRAME_INPUT, WAIT_FOR_CLOSES_INPUT, tickChoiceOf } from './calculationInputs';
 
@@ -46,21 +46,21 @@ export function calculationModeOf(settings: SettingValues, chartTimeframe: strin
 
 /** Whether `timeframe`'s bars are longer than `chartTimeframe`'s. */
 export function isHigherTimeframe(timeframe: string, chartTimeframe: string): boolean {
-  if (ticksPerBarOf(chartTimeframe) !== undefined) {
-    // A tick bar holds no span of time, so every timeframe is the longer one and reads as a series.
-    return ticksPerBarOf(timeframe) === undefined;
+  if (isSpanlessInterval(chartTimeframe)) {
+    // A tick or range bar holds no span of time, so every timeframe is the longer one and reads as a series.
+    return !isSpanlessInterval(timeframe);
   }
   return timeframeSeconds(timeframe) > timeframeSeconds(chartTimeframe);
 }
 
 /**
  * Whether `chartTimeframe`'s bars partition `higherTimeframe`'s buckets cleanly without straddling any boundary:
- * tick charts, weekly charts, and multi-day charts never do; `D1` partitions `W1` and `MN1`; intraday charts
- * (`S<n>`, `M<n>`, `H<n>`) restart at 00:00 each day so they partition `D1`, `W1` and `MN1`, and partition an
- * intraday higher timeframe when its span is a whole multiple.
+ * tick and range charts, weekly charts, and multi-day charts never do; `D1` partitions `W1` and `MN1`; intraday
+ * charts (`S<n>`, `M<n>`, `H<n>`) restart at 00:00 each day so they partition `D1`, `W1` and `MN1`, and partition
+ * an intraday higher timeframe when its span is a whole multiple.
  */
 export function canGroupIntoHigherTimeframe(chartTimeframe: string, higherTimeframe: string): boolean {
-  if (!isHigherTimeframe(higherTimeframe, chartTimeframe) || ticksPerBarOf(chartTimeframe) !== undefined) {
+  if (!isHigherTimeframe(higherTimeframe, chartTimeframe) || isSpanlessInterval(chartTimeframe)) {
     return false;
   }
   if (chartTimeframe.startsWith('MN') || chartTimeframe.startsWith('W')) {
