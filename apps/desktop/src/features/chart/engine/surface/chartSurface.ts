@@ -56,6 +56,8 @@ export function createChartSurface(host: HTMLElement): ChartSurface {
   const { layout, grid, rightPriceScale, timeScale } = chartLayoutOptions(DEFAULT_CHART_APPEARANCE);
   const chart = createChart(host, {
     autoSize: false,
+    // A hovered series keeps its place in the stack: a line under the bars must not lift over them.
+    hoveredSeriesOnTop: false,
     // This background is also the fill the A/L price-scale toggles mask the axis labels with; see
     // features/chart/engine/priceScale/price-scale-controls.css.
     layout: {

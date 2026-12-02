@@ -11,6 +11,7 @@ import { paintsOverBars, savedIndicatorOrder, seriesOrderOf } from './helpers/in
 import { openChart } from './helpers/openChart';
 import { latestSavedIndicators, openWithSavedIndicators } from './helpers/savedIndicators';
 import { readSavedIndicators, type SavedIndicator } from '../src/features/chart/chartSettings/savedIndicators';
+import type { IndicatorPointState } from '../src/features/chart/engine/indicators/indicatorPlotState';
 
 /**
  * The price bars' place among the rows of the price pane, which decides what the chart paints over the candles:
@@ -84,6 +85,60 @@ async function openTreeWith(page: Page, savedIndicators: unknown[]): Promise<voi
 async function savedIndicators(page: Page): Promise<readonly SavedIndicator[] | undefined> {
   return readSavedIndicators(await latestSavedIndicators(page));
 }
+
+/** A point in the price pane, in the pane's own CSS pixels. */
+interface PanePoint {
+  readonly x: number;
+  readonly y: number;
+}
+
+/** The point of the price pane at `site`, in page pixels. */
+async function pagePointOf(page: Page, site: PanePoint): Promise<PanePoint> {
+  // The hook measures in the chart host's pixels, and every pane is a canvas inside that host, so the largest
+  // canvas the chart draws is the price pane and its corner is the origin those pixels start from.
+  const origin = await page.evaluate(() => {
+    const canvases = [...document.querySelectorAll('canvas')];
+    const largest = canvases.reduce((biggest, canvas) =>
+      canvas.clientWidth * canvas.clientHeight > biggest.clientWidth * biggest.clientHeight ? canvas : biggest,
+    );
+    const { left, top } = largest.getBoundingClientRect();
+    return { left, top };
+  });
+  return { x: origin.left + site.x, y: origin.top + site.y };
+}
+
+/** The last point of an indicator's first plot, which the line it draws runs through. */
+async function lastPlotPoint(page: Page, instanceId: string): Promise<IndicatorPointState> {
+  const point = await page.evaluate((id) => {
+    const drawn = window.__chartTest!.indicators().find((indicator) => indicator.id === id);
+    return drawn?.plots[0]?.points.at(-1) ?? null;
+  }, instanceId);
+  if (point === null) {
+    throw new Error(`indicator ${instanceId} draws no point to hover`);
+  }
+  return point;
+}
+
+/** The page point where the indicator's line runs through the last candle, a point its plot holds. */
+async function linePointOf(page: Page, instanceId: string): Promise<PanePoint> {
+  const point = await lastPlotPoint(page, instanceId);
+  const site = await page.evaluate(
+    (last) => ({ x: window.__chartTest!.timeToX(last.time * 1000), y: window.__chartTest!.priceToY(last.value) }),
+    point,
+  );
+  return pagePointOf(page, site);
+}
+
+test('hovering the line of an indicator under the price bars leaves it under them', async ({ page }) => {
+  await openTreeWith(page, [SAVED_EMA_UNDER_BARS]);
+  await expect.poll(() => paintsOverBars(page, EMA_INSTANCE_ID)).toBe(false);
+
+  const linePoint = await linePointOf(page, EMA_INSTANCE_ID);
+  await page.mouse.move(linePoint.x, linePoint.y);
+
+  // A hovered series must keep its place in the stacking order, or the library repaints this line over the candles.
+  expect(await page.evaluate(() => window.__chartTest!.chartOption('hoveredSeriesOnTop'))).toBe(false);
+});
 
 test('an indicator saved under the price bars lists under the bars row and paints under the candles', async ({
   page,

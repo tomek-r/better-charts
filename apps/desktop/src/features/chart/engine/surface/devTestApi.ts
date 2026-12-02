@@ -120,6 +120,8 @@ export interface DevTestApi {
   pointerReadout(): PointerReadout | null;
   /** What the Canvas tab sets: the chart's own paint, its margins and the crosshair. */
   appearance(): ChartAppearanceState;
+  /** A chart-wide option as the chart holds it, for a case that proves how the pane is configured. */
+  chartOption(name: 'hoveredSeriesOnTop'): boolean;
   /** What the scales settings set: the A/L row, the scale's shape and symbol tag, the countdown and the labels. */
   scales(): ChartScalesState;
   /** Every indicator the display layer draws, in the order it was shown, as plain copies of its lines. */
@@ -340,6 +342,7 @@ function buildDevTestApi({
     selectedIndicator: () => indicatorSelection.selected(),
     pointerReadout,
     appearance: () => appearanceState({ chart, rightMarginBars, crosshairStyle }),
+    chartOption: (name) => chart.options()[name],
     scales: scalesState,
     indicators: () => indicatorLayer.state(),
     paneCount: () => chart.panes().length,
