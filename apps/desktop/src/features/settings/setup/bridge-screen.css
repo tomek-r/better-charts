@@ -31,6 +31,12 @@
   animation: none;
 }
 
+/* The wait screen's hint stays on one line, so it lifts the loading message's width cap and never wraps. */
+.bridge-awaiting-screen .loading-message span:last-child {
+  max-width: none;
+  white-space: nowrap;
+}
+
 /* The wait ended, so the blur lifts off the chart instead of vanishing, and stops taking clicks
    as it goes. */
 .bridge-screen.bridge-awaiting-screen.is-leaving {

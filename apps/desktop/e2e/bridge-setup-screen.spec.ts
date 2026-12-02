@@ -225,6 +225,12 @@ test('a completed setup waits for MetaTrader 5 behind the blurred screen', async
 
 test('the awaiting screen fades out when the data arrives', async ({ page }) => {
   const screen = await openAwaitingScreen(page);
+  // The screen's hint stays on one line, so it is one box rather than one per wrapped line.
+  const hint = await page.locator('.bridge-awaiting-screen .loading-message span:last-child').evaluate((el) => ({
+    height: el.getBoundingClientRect().height,
+    line: parseFloat(getComputedStyle(el).lineHeight),
+  }));
+  expect(hint.height).toBeLessThan(1.5 * hint.line);
   // The bridge connects, and the same screen swaps its copy in place for the chart's own wait.
   await pushBridgeStatus(page, CONNECTED_STATUS);
   await expect(screen).toHaveAttribute('aria-label', 'Loading market data');
