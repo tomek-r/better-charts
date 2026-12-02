@@ -59,25 +59,27 @@ function ObjectTreePricePaneRow({ row, selected, reorder }: ObjectTreePricePaneR
 /**
  * The object tree drawer's body: the heading, then the panes of the chart as groups of rows, each group under the one
  * above it with a divider between. The price pane holds every row of the chart in one list, topmost first — the
- * drawings, the price-pane indicators and the price bars among them — so an indicator row dragged over the bars row
- * paints over the candles and one dragged under it paints under them; every pane after it holds the row of the
- * indicator that draws there. A tool the app no longer knows has no row, because its label and icon come from the
- * registry.
+ * drawings, the price-pane indicators and the price bars among them — ordered by the height each of them paints at, so
+ * an indicator row dragged over the bars row paints over the candles and one dragged under it paints under them, and a
+ * drawing row dragged past an indicator row really moves that drawing on the chart. A move renumbers the pane's
+ * heights, which the chart paints in exactly the order the rows then list. Every pane after the price pane holds the
+ * row of the indicator that draws there. A tool the app no longer knows has no row, because its label and icon come
+ * from the registry.
  */
 export function ObjectTreePanel() {
   const layers = useLayerList();
   const { settings } = useChartSettings();
   const selection = useDrawingSelection();
   const { chart } = useChartResources();
-  const { setPricePaneOrder } = useIndicatorRowCommands();
+  const { setPricePaneZOrders } = useIndicatorRowCommands();
   const rows = pricePaneRows(layers, settings.indicators);
   const moveRow = (fromIndex: number, toIndex: number) => {
     const edits = pricePaneRowEdits(rows, fromIndex, toIndex);
-    if (edits.layers !== undefined) {
-      chart.current?.drawings.moveLayer(edits.layers.fromIndex, edits.layers.toIndex);
+    if (edits.drawings !== undefined) {
+      chart.current?.drawings.setZOrders(edits.drawings);
     }
     if (edits.indicators !== undefined) {
-      setPricePaneOrder(edits.indicators.order, edits.indicators.aboveBars);
+      setPricePaneZOrders(edits.indicators);
     }
   };
   const { forRow, listRef } = useLayerReorder(rows.length, moveRow);

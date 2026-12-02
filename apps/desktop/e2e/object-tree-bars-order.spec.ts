@@ -7,7 +7,7 @@ import {
   paneGroupNames,
   paneIndicatorRows,
 } from './helpers/indicatorObjectTree';
-import { paintsOverBars, savedIndicatorOrder, seriesOrderOf } from './helpers/indicatorOrder';
+import { paintsOverBars, savedPaintOrder, seriesOrderOf } from './helpers/indicatorOrder';
 import { openChart } from './helpers/openChart';
 import { latestSavedIndicators, openWithSavedIndicators } from './helpers/savedIndicators';
 import { readSavedIndicators, type SavedIndicator } from '../src/features/chart/chartSettings/savedIndicators';
@@ -16,8 +16,9 @@ import type { IndicatorPointState } from '../src/features/chart/engine/indicator
 /**
  * The price bars' place among the rows of the price pane, which decides what the chart paints over the candles:
  * the bars row crosses into the price-pane indicator rows by a drag or by Alt+Arrow, so an indicator listed over
- * the bars row paints over the candles and one listed under it paints under them. The side of the bars is saved
- * with the indicators, so a reload paints the same way, and an indicator of a pane of its own never moves.
+ * the bars row paints over the candles and one listed under it paints under them. The heights that order the rows,
+ * and the side of the bars a height's sign names, are saved with the indicators, so a reload paints the same way,
+ * and an indicator of a pane of its own never moves.
  */
 
 /** The moving averages these cases seed, and the instance ids their rows carry. */
@@ -31,6 +32,12 @@ const SAVED_SMA_UNDER_BARS = { ...SAVED_SMA_9, belowBars: true };
 
 /** The second price-pane indicator, under the bars once one drag of the bars row passes it. */
 const SAVED_EMA_UNDER_BARS = { ...SAVED_EMA_9, belowBars: true };
+
+/** The moving average once a move wrote its height: over the bars, so no side flag and a height above zero. */
+const SAVED_SMA_AT_1 = { ...SAVED_SMA_9, zOrder: 1 };
+
+/** The second moving average once the bars row passed it: under the bars at the height just below them. */
+const SAVED_EMA_AT_MINUS_1 = { ...SAVED_EMA_UNDER_BARS, zOrder: -1 };
 
 /** The indicator with a pane of its own, which no move of the bars row may take out of its group. */
 const SAVED_RSI_14 = { instanceId: 'rsi-1', definitionId: 'rsi', settings: {} };
@@ -160,8 +167,8 @@ test('dragging the bars row under an indicator row paints it over the candles, a
 
   await expect.poll(() => pricePaneRowKeys(page)).toEqual([SMA_INSTANCE_ID, BARS_ROW_KEY]);
   await expect.poll(() => paintsOverBars(page, SMA_INSTANCE_ID)).toBe(true);
-  // The side of the bars is saved with the indicators, so an indicator over the candles names no flag.
-  await expect.poll(() => savedIndicators(page)).toEqual([SAVED_SMA_9]);
+  // The height is saved with the indicators, so an indicator over the candles names no side flag.
+  await expect.poll(() => savedIndicators(page)).toEqual([SAVED_SMA_AT_1]);
 
   await page.reload();
   await openChart(page);
@@ -178,7 +185,7 @@ test('dragging an indicator row over the bars row paints it over the candles', a
 
   await expect.poll(() => pricePaneRowKeys(page)).toEqual([SMA_INSTANCE_ID, BARS_ROW_KEY]);
   await expect.poll(() => paintsOverBars(page, SMA_INSTANCE_ID)).toBe(true);
-  await expect.poll(() => savedIndicators(page)).toEqual([SAVED_SMA_9]);
+  await expect.poll(() => savedIndicators(page)).toEqual([SAVED_SMA_AT_1]);
 });
 
 test('dragging the bars row under an indicator row paints the rows under it under the candles', async ({ page }) => {
@@ -191,8 +198,8 @@ test('dragging the bars row under an indicator row paints the rows under it unde
   await expect.poll(() => paintsOverBars(page, SMA_INSTANCE_ID)).toBe(true);
   await expect.poll(() => paintsOverBars(page, EMA_INSTANCE_ID)).toBe(false);
   // The two indicators keep their order among themselves; only the side of the bars changed.
-  await expect.poll(() => savedIndicatorOrder(page)).toEqual([SMA_INSTANCE_ID, EMA_INSTANCE_ID]);
-  await expect.poll(() => savedIndicators(page)).toEqual([SAVED_SMA_9, SAVED_EMA_UNDER_BARS]);
+  await expect.poll(() => savedPaintOrder(page)).toEqual([SMA_INSTANCE_ID, EMA_INSTANCE_ID]);
+  await expect.poll(() => savedIndicators(page)).toEqual([SAVED_SMA_AT_1, SAVED_EMA_AT_MINUS_1]);
 });
 
 test('Alt+ArrowDown on the bars row moves it past an indicator row and keeps the focus on it', async ({ page }) => {
@@ -230,5 +237,5 @@ test('crossing the bars row leaves an indicator of a pane of its own in its grou
   await expect.poll(() => paintsOverBars(page, SMA_INSTANCE_ID)).toBe(true);
   expect(await paneGroupNames(page)).toEqual([PRICE_PANE_GROUP, SECOND_PANE_GROUP]);
   await expect(paneIndicatorRows(paneGroup(page, SECOND_PANE_GROUP))).toHaveCount(1);
-  await expect.poll(() => savedIndicators(page)).toEqual([SAVED_SMA_9, SAVED_RSI_14]);
+  await expect.poll(() => savedIndicators(page)).toEqual([SAVED_SMA_AT_1, SAVED_RSI_14]);
 });
