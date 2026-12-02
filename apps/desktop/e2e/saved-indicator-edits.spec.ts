@@ -8,13 +8,13 @@ import {
   DEFAULT_TIMEFRAME_VISIBILITY,
   type DrawingTimeframeVisibility,
 } from '../src/features/chart/engine/drawings/timeframeVisibility';
+import { indicatorPaintOrder, pricePaneIndicatorZOrders } from '../src/features/indicators/indicatorPaintOrder';
 import { indicatorsShownOn } from '../src/features/indicators/indicatorsOnTimeframe';
 import {
   withIndicatorHidden,
-  withIndicatorMoved,
   withIndicatorPaneHeights,
   withIndicatorSettings,
-  withPricePaneOrder,
+  withIndicatorZOrders,
   withoutIndicator,
 } from '../src/features/indicators/savedIndicatorEdits';
 import { objectTreeIndicatorPanes } from '../src/features/object-tree/objectTreeIndicatorEntries';
@@ -102,26 +102,6 @@ test('removing drops only its own entry', () => {
   expect(remaining).toEqual([SAVED_SMA_21]);
 });
 
-test('moving an indicator takes the place another holds and leaves every other entry in order', () => {
-  const moved = withIndicatorMoved(
-    [SAVED_SMA_9, SAVED_RSI, SAVED_SMA_21],
-    SAVED_SMA_9.instanceId,
-    SAVED_SMA_21.instanceId,
-  );
-
-  expect(moved.map((entry) => entry.instanceId)).toEqual([
-    SAVED_RSI.instanceId,
-    SAVED_SMA_21.instanceId,
-    SAVED_SMA_9.instanceId,
-  ]);
-});
-
-test('moving an indicator the list does not hold leaves the order as it was', () => {
-  const unchanged = withIndicatorMoved([SAVED_SMA_9, SAVED_SMA_21], 'ghost-2', SAVED_SMA_21.instanceId);
-
-  expect(unchanged).toEqual([SAVED_SMA_9, SAVED_SMA_21]);
-});
-
 test('a dragged pane height lands on its own entry and keeps everything else it stores', () => {
   const resized = withIndicatorPaneHeights(
     [SAVED_LIMITED_RSI, SAVED_SMA_9],
@@ -131,20 +111,16 @@ test('a dragged pane height lands on its own entry and keeps everything else it 
   expect(resized).toEqual([{ ...SAVED_LIMITED_RSI, paneHeight: DRAGGED_RSI_PANE_HEIGHT }, SAVED_SMA_9]);
 });
 
-test('a price-pane order takes its entries in the rows order and flags the ones under the bars', () => {
-  const ordered = withPricePaneOrder([SAVED_SMA_9, SAVED_SMA_21], ['sma-2', 'sma-1'], 1);
+test('named heights land on their own entries, on the side of the bars their sign names', () => {
+  const heights = new Map([
+    [SAVED_SMA_9.instanceId, -5],
+    [SAVED_SMA_21.instanceId, 9],
+    [SAVED_RSI.instanceId, 0],
+  ]);
 
-  expect(ordered).toEqual([SAVED_SMA_21, { ...SAVED_SMA_9, belowBars: true }]);
-});
+  const placed = withIndicatorZOrders([SAVED_SMA_9, { ...SAVED_SMA_21, belowBars: true }, SAVED_RSI], heights);
 
-test('a price-pane order flags every entry under the bars and leaves the panes below theirs', () => {
-  const ordered = withPricePaneOrder([SAVED_SMA_9, SAVED_RSI], ['sma-1'], 0);
-
-  expect(ordered).toEqual([{ ...SAVED_SMA_9, belowBars: true }, SAVED_RSI]);
-});
-
-test('a price-pane order that names no saved entry leaves every entry where it is', () => {
-  expect(withPricePaneOrder([SAVED_SMA_9], ['ghost-2'], 0)).toEqual([SAVED_SMA_9]);
+  expect(placed).toEqual([{ ...SAVED_SMA_9, zOrder: -5, belowBars: true }, { ...SAVED_SMA_21, zOrder: 9 }, SAVED_RSI]);
 });
 
 test('sameSavedIndicators tells two entries apart by their side of the price bars', () => {
@@ -172,11 +148,36 @@ test('sameSavedIndicators tells two entries apart by the timeframes they show on
   expect(sameSavedIndicators([SAVED_LIMITED_SMA_9], [SAVED_LIMITED_SMA_9])).toBe(true);
 });
 
+test('readSavedIndicators keeps a height the store accepts on its own side of the bars and drops the rest', () => {
+  const read = readSavedIndicators([
+    { instanceId: 'over', definitionId: 'sma', settings: {}, zOrder: 300 },
+    { instanceId: 'under', definitionId: 'sma', settings: {}, belowBars: true, zOrder: -40 },
+    { instanceId: 'at-the-bars', definitionId: 'sma', settings: {}, zOrder: 0 },
+    { instanceId: 'fractional', definitionId: 'sma', settings: {}, zOrder: 2.5 },
+    { instanceId: 'too-far', definitionId: 'sma', settings: {}, zOrder: 1_000_001 },
+    { instanceId: 'a-string', definitionId: 'sma', settings: {}, zOrder: '7' },
+    { instanceId: 'contradiction', definitionId: 'sma', settings: {}, belowBars: true, zOrder: 300 },
+  ]);
+
+  expect(read?.slice(0, 2).map((entry) => entry.zOrder)).toEqual([300, -40]);
+  expect(read?.[1]?.belowBars).toBe(true);
+  // A height that does not read keeps no key at all, so the entry keeps the place its list position gives it.
+  expect(read?.slice(2).some((entry) => 'zOrder' in entry)).toBe(false);
+});
+
 test('sameSavedIndicators tells two entries apart by the height of their pane', () => {
   const resized: SavedIndicator = { ...SAVED_RSI, paneHeight: DRAGGED_RSI_PANE_HEIGHT };
 
   expect(sameSavedIndicators([SAVED_RSI], [resized])).toBe(false);
   expect(sameSavedIndicators([resized], [resized])).toBe(true);
+});
+
+test('sameSavedIndicators tells two entries apart by their height in the price pane', () => {
+  const high: SavedIndicator = { ...SAVED_SMA_9, belowBars: true, zOrder: -300 };
+  const low: SavedIndicator = { ...SAVED_SMA_9, belowBars: true, zOrder: -700 };
+
+  expect(sameSavedIndicators([high], [low])).toBe(false);
+  expect(sameSavedIndicators([high], [high])).toBe(true);
 });
 
 test('an indicator limited away from a timeframe is attached only on the other ones', () => {
@@ -201,4 +202,46 @@ test('the tree puts a saved own-pane indicator in a pane of its own and keeps th
 
   expect(pricePane.map((entry) => entry.saved.definitionId)).toEqual(['sma']);
   expect(ownPanes.map((entry) => entry.saved.definitionId)).toEqual(['rsi']);
+});
+
+test('a price-pane height comes from the list position until the entry stores one of its own', () => {
+  const heights = pricePaneIndicatorZOrders([SAVED_SMA_9, SAVED_SMA_21]);
+
+  expect(heights.get(SAVED_SMA_9.instanceId)).toBe(683);
+  expect(heights.get(SAVED_SMA_21.instanceId)).toBe(341);
+});
+
+test('a stored height wins over the list position and leaves its neighbour on its legacy height', () => {
+  const heights = pricePaneIndicatorZOrders([{ ...SAVED_SMA_9, zOrder: 5000 }, SAVED_SMA_21]);
+
+  expect(heights.get(SAVED_SMA_9.instanceId)).toBe(5000);
+  expect(heights.get(SAVED_SMA_21.instanceId)).toBe(341);
+});
+
+test('the price pane heights its indicators where the saved heights put them, whatever order the list holds them in', () => {
+  const heights = indicatorPaintOrder([
+    { ...SAVED_SMA_9, zOrder: 10 },
+    { ...SAVED_SMA_21, zOrder: 20 },
+    { instanceId: 'sma-3', definitionId: 'sma', settings: {}, belowBars: true, zOrder: -3 },
+    SAVED_RSI,
+  ]);
+
+  expect(heights).toEqual(
+    new Map([
+      ['sma-2', 20],
+      ['sma-1', 10],
+      ['sma-3', -3],
+    ]),
+  );
+});
+
+test('indicators without a stored height keep the height their list position and side of the bars gave them', () => {
+  const heights = indicatorPaintOrder([SAVED_SMA_9, { ...SAVED_SMA_21, belowBars: true }]);
+
+  expect(heights).toEqual(
+    new Map([
+      ['sma-1', 512],
+      ['sma-2', -512],
+    ]),
+  );
 });

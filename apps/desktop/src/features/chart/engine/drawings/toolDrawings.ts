@@ -58,6 +58,13 @@ export interface ChartDrawingRules {
   readonly inputs: readonly SettingInputDefinition[];
   /** The Style tab's settings, stored beside the inputs; omitted means the drawings have none. */
   readonly styles?: readonly SettingStyleDefinition[];
+  /**
+   * Turns the settings an older version of the tool stored into the current shape, before they are
+   * resolved: how a tool that renamed or restructured its settings keeps the drawings the app saved with
+   * the old ones. Omitted when the tool's stored settings have never changed shape. Must be idempotent on
+   * settings that are already current, because it runs on every load, and must not change `stored`.
+   */
+  readonly upgradeSettings?: (stored: SettingValues) => SettingValues;
   readonly points: ChartDrawingPointRule;
 }
 

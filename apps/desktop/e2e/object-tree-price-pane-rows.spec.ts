@@ -1,38 +1,65 @@
 import { expect, test } from '@playwright/test';
+import type { SavedIndicator } from '../src/features/chart/chartSettings/savedIndicators';
 import type { ChartLayerEntry } from '../src/features/chart/engine/drawings/chartDrawings';
 import { DEFAULT_TIMEFRAME_VISIBILITY } from '../src/features/chart/engine/drawings/timeframeVisibility';
-import type { SavedIndicator } from '../src/features/chart/chartSettings/savedIndicators';
-import { pricePaneRowEdits, pricePaneRows, type PricePaneRow } from '../src/features/object-tree/pricePaneRows';
+import {
+  highestPricePaneZOrder,
+  pricePaneRowEdits,
+  pricePaneRows,
+  visualOrderTargetIndex,
+  type PricePaneRow,
+} from '../src/features/object-tree/pricePaneRows';
 
 /**
  * The rows of the price pane and what a move of one of them means: the tree prints the drawings, the price-pane
- * indicators and the price bars in one list, so a row moved over the bars row turns a drawing into one under the
- * candles and an indicator into one the chart paints under them. All of it is pure, so no browser is involved.
+ * indicators and the price bars in one list, highest height first, so a row moved past another renumbers the heights
+ * the chart paints them at — whatever the two rows hold, a drawing, an indicator or the bars. All of it is pure, so no
+ * browser is involved.
  */
 
-/** The moving averages these cases list, with their rows' instance ids. */
+/** The tool every seeded drawing belongs to. */
+const PROFILE_TOOL_ID = 'fixed-range-volume-profile';
+
+/** The moving averages these cases list, with the heights the records of a chart that moved rows store. */
 const SAVED_SMA_9: SavedIndicator = { instanceId: 'sma-1', definitionId: 'sma', settings: {} };
 const SAVED_EMA_9: SavedIndicator = { instanceId: 'ema-1', definitionId: 'ema', settings: {} };
 const SAVED_EMA_UNDER_BARS: SavedIndicator = { ...SAVED_EMA_9, belowBars: true };
+const SAVED_SMA_AT_2: SavedIndicator = { ...SAVED_SMA_9, zOrder: 2 };
+const SAVED_EMA_AT_1: SavedIndicator = { ...SAVED_EMA_9, zOrder: 1 };
+const SAVED_EMA_AT_MINUS_1: SavedIndicator = { ...SAVED_EMA_UNDER_BARS, zOrder: -1 };
 
 /** The bars marker of the chart's layer list. */
 const BARS: ChartLayerEntry = { kind: 'bars' };
 
-/** One drawing of the chart's layer list, which only its id matters for here. */
-function drawing(id: string): ChartLayerEntry {
+/** The drawing these cases move, which its row lists by its id. */
+const MOVED_DRAWING_ID = 'profile';
+
+/** The fields every seeded drawing record shares: a profile over one bar of the stub's window. */
+function drawingRecord(id: string) {
   return {
-    kind: 'drawing',
-    record: {
-      id,
-      toolId: 'fixed-range-volume-profile',
-      locked: false,
-      visible: true,
-      belowBars: false,
-      timeframeVisibility: DEFAULT_TIMEFRAME_VISIBILITY,
-      settings: {},
-      points: [{ timeMs: 1, price: null }],
-    },
+    id,
+    toolId: PROFILE_TOOL_ID,
+    locked: false,
+    visible: true,
+    timeframeVisibility: DEFAULT_TIMEFRAME_VISIBILITY,
+    settings: {},
+    points: [{ timeMs: 1, price: null }],
   };
+}
+
+/** One drawing of the chart's layer list at the height the engine saved with it. */
+function drawingAt(id: string, zOrder: number): ChartLayerEntry {
+  return { kind: 'drawing', record: { ...drawingRecord(id), belowBars: zOrder < 0, zOrder } };
+}
+
+/** A drawing as a record from before drawings had heights holds it: painted over the bars. */
+function drawingOverBars(id: string): ChartLayerEntry {
+  return { kind: 'drawing', record: { ...drawingRecord(id), belowBars: false } };
+}
+
+/** A drawing as a record from before drawings had heights holds it: painted under the bars. */
+function drawingUnderBars(id: string): ChartLayerEntry {
+  return { kind: 'drawing', record: { ...drawingRecord(id), belowBars: true } };
 }
 
 /** The rows as plain keys, topmost first: an indicator by its instance id, a drawing by its id, the bars as 'bars'. */
@@ -45,44 +72,42 @@ function rowKeys(rows: readonly PricePaneRow[]): string[] {
   });
 }
 
-test('the price pane lists the indicators over the candles above the bars row and the rest under it', () => {
-  const rows = pricePaneRows([drawing('top'), BARS, drawing('bottom')], [SAVED_SMA_9, SAVED_EMA_UNDER_BARS]);
+test('the rows sort the drawings and the indicators by height around the bars row', () => {
+  const rows = pricePaneRows([drawingAt('top', 3), BARS, drawingAt('low', -2)], [SAVED_SMA_AT_2, SAVED_EMA_AT_MINUS_1]);
+
+  expect(rowKeys(rows)).toEqual(['top', 'sma-1', 'bars', 'ema-1', 'low']);
+});
+
+test('the rows of a chart saved without heights keep the order the chart painted them in', () => {
+  const rows = pricePaneRows(
+    [drawingOverBars('top'), BARS, drawingUnderBars('bottom')],
+    [SAVED_SMA_9, SAVED_EMA_UNDER_BARS],
+  );
 
   expect(rowKeys(rows)).toEqual(['top', 'sma-1', 'bars', 'ema-1', 'bottom']);
 });
 
-test('a chart without a saved indicator lists its drawings around the bars row alone', () => {
-  const rows = pricePaneRows([drawing('top'), BARS, drawing('bottom')], []);
+test('moving a drawing row under an indicator row renumbers the height of both of them', () => {
+  const rows = pricePaneRows([drawingAt(MOVED_DRAWING_ID, 2), BARS], [SAVED_EMA_AT_1]);
+  expect(rowKeys(rows)).toEqual([MOVED_DRAWING_ID, 'ema-1', 'bars']);
 
-  expect(rowKeys(rows)).toEqual(['top', 'bars', 'bottom']);
+  const edits = pricePaneRowEdits(rows, 0, 1);
+
+  expect(edits).toEqual({
+    drawings: [{ ref: { toolId: PROFILE_TOOL_ID, drawingId: MOVED_DRAWING_ID }, zOrder: 1 }],
+    indicators: new Map([['ema-1', 2]]),
+  });
 });
 
-test('moving an indicator over the bars row puts it over the candles and keeps the others in order', () => {
-  const rows = pricePaneRows([BARS], [SAVED_SMA_9, SAVED_EMA_UNDER_BARS]);
-
-  const edits = pricePaneRowEdits(rows, 2, 0);
-
-  expect(edits).toEqual({ indicators: { order: ['ema-1', 'sma-1'], aboveBars: 2 } });
-});
-
-test('moving an indicator under the bars row puts every row it passes under the candles', () => {
-  const rows = pricePaneRows([BARS], [SAVED_SMA_9, SAVED_EMA_9]);
+test('moving an indicator row across the bars row puts it under them and keeps the heights that did not change', () => {
+  const rows = pricePaneRows([BARS], [SAVED_SMA_AT_2, SAVED_EMA_AT_1]);
+  expect(rowKeys(rows)).toEqual(['sma-1', 'ema-1', 'bars']);
 
   const edits = pricePaneRowEdits(rows, 0, 2);
 
-  expect(edits).toEqual({ indicators: { order: ['ema-1', 'sma-1'], aboveBars: 1 } });
-});
-
-test('moving a drawing over the bars row moves it in the layer list and leaves the indicators alone', () => {
-  const rows = pricePaneRows([drawing('top'), BARS, drawing('bottom')], [SAVED_SMA_9]);
-
-  expect(pricePaneRowEdits(rows, 3, 0)).toEqual({ layers: { fromIndex: 2, toIndex: 0 } });
-});
-
-test('moving the bars row among the drawings moves it in the chart layer list too', () => {
-  const rows = pricePaneRows([drawing('top'), BARS, drawing('bottom')], []);
-
-  expect(pricePaneRowEdits(rows, 1, 2)).toEqual({ layers: { fromIndex: 1, toIndex: 2 } });
+  expect(edits).toEqual({
+    indicators: new Map([['sma-1', -1]]),
+  });
 });
 
 test('a row dropped on its own place changes nothing, and so does an index outside the list', () => {
@@ -91,4 +116,53 @@ test('a row dropped on its own place changes nothing, and so does an index outsi
   expect(pricePaneRowEdits(rows, 1, 1)).toEqual({});
   expect(pricePaneRowEdits(rows, 0, 5)).toEqual({});
   expect(pricePaneRowEdits(rows, -1, 0)).toEqual({});
+});
+
+/** The rows the paint-order cases move: two drawings and two plots, on either side of the bars. */
+function mixedRows(): readonly PricePaneRow[] {
+  return pricePaneRows([drawingAt('top', 3), BARS, drawingAt('low', -2)], [SAVED_SMA_AT_2, SAVED_EMA_AT_MINUS_1]);
+}
+
+/** The indexes of those rows: 'top' 0, 'sma-1' 1, 'bars' 2, 'ema-1' 3, 'low' 4. */
+const TOP_ROW_INDEX = 0;
+const SMA_ROW_INDEX = 1;
+const BARS_ROW_INDEX = 2;
+const EMA_ROW_INDEX = 3;
+const LOW_ROW_INDEX = 4;
+
+test('a paint-order command moves a row within its own side of the bars', () => {
+  const rows = mixedRows();
+  expect(rowKeys(rows)).toEqual(['top', 'sma-1', 'bars', 'ema-1', 'low']);
+
+  expect(visualOrderTargetIndex(rows, SMA_ROW_INDEX, 'front')).toBe(TOP_ROW_INDEX);
+  expect(visualOrderTargetIndex(rows, SMA_ROW_INDEX, 'forward')).toBe(TOP_ROW_INDEX);
+  expect(visualOrderTargetIndex(rows, TOP_ROW_INDEX, 'back')).toBe(SMA_ROW_INDEX);
+  expect(visualOrderTargetIndex(rows, LOW_ROW_INDEX, 'forward')).toBe(EMA_ROW_INDEX);
+  expect(visualOrderTargetIndex(rows, EMA_ROW_INDEX, 'backward')).toBe(LOW_ROW_INDEX);
+});
+
+test('a paint-order command that would leave the order as it is names no row', () => {
+  const rows = mixedRows();
+
+  // The bars are the next row under the SMA, and the low drawing ends its own side of them.
+  expect(visualOrderTargetIndex(rows, SMA_ROW_INDEX, 'backward')).toBeUndefined();
+  expect(visualOrderTargetIndex(rows, SMA_ROW_INDEX, 'back')).toBeUndefined();
+  expect(visualOrderTargetIndex(rows, TOP_ROW_INDEX, 'front')).toBeUndefined();
+  expect(visualOrderTargetIndex(rows, LOW_ROW_INDEX, 'backward')).toBeUndefined();
+  expect(visualOrderTargetIndex(rows, LOW_ROW_INDEX, 'back')).toBeUndefined();
+});
+
+test('the bars row and an index outside the rows name no row', () => {
+  const rows = mixedRows();
+
+  expect(visualOrderTargetIndex(rows, BARS_ROW_INDEX, 'front')).toBeUndefined();
+  expect(visualOrderTargetIndex(rows, BARS_ROW_INDEX, 'back')).toBeUndefined();
+  expect(visualOrderTargetIndex(rows, -1, 'front')).toBeUndefined();
+  expect(visualOrderTargetIndex(rows, rows.length, 'backward')).toBeUndefined();
+});
+
+test('the highest height of the pane is the height of its topmost row', () => {
+  expect(highestPricePaneZOrder(mixedRows())).toBe(3);
+  // The bars hold the pane at zero while no row paints over them.
+  expect(highestPricePaneZOrder(pricePaneRows([BARS], []))).toBe(0);
 });

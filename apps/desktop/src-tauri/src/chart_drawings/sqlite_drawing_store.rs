@@ -20,7 +20,8 @@ use std::{
 };
 
 const SELECT_SCOPE_DRAWINGS: &str = "\
-SELECT drawing_id, tool_id, is_locked, is_visible, is_below_bars, settings, timeframe_visibility
+SELECT drawing_id, tool_id, is_locked, is_visible, is_below_bars, settings, timeframe_visibility,
+       z_order
 FROM chart_drawings
 WHERE chart_id = ?1 AND account_key = ?2 AND symbol = ?3
 ORDER BY position";
@@ -38,8 +39,8 @@ DELETE FROM chart_drawings WHERE chart_id = ?1 AND account_key = ?2 AND symbol =
 const INSERT_DRAWING: &str = "\
 INSERT INTO chart_drawings
   (drawing_id, chart_id, account_key, symbol, position, tool_id, is_locked, is_visible,
-   is_below_bars, settings, timeframe_visibility)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)";
+   is_below_bars, settings, timeframe_visibility, z_order)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)";
 
 const INSERT_POINT: &str = "\
 INSERT INTO chart_drawing_points (drawing_id, point_index, time_ms, price)
@@ -112,6 +113,7 @@ fn read_scope(connection: &Connection, scope: &ChartScope) -> Outcome<Vec<ChartD
             below_bars: row.get(4)?,
             timeframe_visibility: serde_json::from_str(&timeframe_visibility)
                 .map_err(|_| StoreError::Corrupt)?,
+            z_order: row.get(7)?,
             settings: serde_json::from_str(&settings).map_err(|_| StoreError::Corrupt)?,
             points,
         });
@@ -177,6 +179,7 @@ fn replace_scope(
             record.below_bars,
             settings_text(&record.settings)?,
             timeframe_visibility_text(&record.timeframe_visibility)?,
+            record.z_order,
         ])?;
         insert_points(&mut insert_point, record)?;
     }

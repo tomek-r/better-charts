@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { ChartDrawingCollection } from '../src/features/chart/engine/drawings/chartDrawingCollection';
 import type { ChartDrawingPoint, ChartToolDrawingRecord } from '../src/features/chart/engine/drawings/drawingRecord';
-import type { ChartDrawingPointRule } from '../src/features/chart/engine/drawings/toolDrawings';
+import type { ChartDrawingPointRule, ChartDrawingRules } from '../src/features/chart/engine/drawings/toolDrawings';
 import type { SettingInputDefinition } from '../src/features/chart/engine/settings/settingInputs';
 import { FakeDrawingShape } from './helpers/fakeDrawingShape';
 
@@ -35,6 +35,9 @@ interface Harness {
   repaints(): number;
 }
 
+/** What a tool does to the settings an older version of it stored, before they are resolved. */
+type SettingsUpgrade = NonNullable<ChartDrawingRules['upgradeSettings']>;
+
 /** The id of the entry the collection paints as selected, null when none is. */
 function selectedId(collection: Collection): string | null {
   return collection.entries().find((entry) => entry.selected)?.id ?? null;
@@ -43,10 +46,16 @@ function selectedId(collection: Collection): string | null {
 function buildCollection(
   points: ChartDrawingPointRule = TWO_TIME_POINTS,
   inputs: readonly SettingInputDefinition[] = [PERIOD_INPUT],
+  upgradeSettings?: SettingsUpgrade,
 ): Harness {
   let repaintCount = 0;
+  const rules: ChartDrawingRules = {
+    inputs,
+    points,
+    ...(upgradeSettings === undefined ? {} : { upgradeSettings }),
+  };
   const collection = new ChartDrawingCollection<FakeDrawingShape>(
-    { inputs, points },
+    rules,
     { restore: (stored) => new FakeDrawingShape(0, stored) },
     () => {
       repaintCount += 1;
@@ -141,6 +150,78 @@ test('an import resolves the settings against the definitions, dropping unknown 
     { id: 'stored', settings: { period: 55 } },
     { id: 'invalid', settings: { period: 20 } },
   ]);
+});
+
+/** The one input of a tool that renamed its `old` setting to `new`: what its drawings resolve against. */
+const RENAMED_INPUT = {
+  kind: 'int',
+  id: 'new',
+  title: 'New',
+  defaultValue: 0,
+  minValue: 0,
+  maxValue: 100,
+} satisfies SettingInputDefinition;
+
+/** The value a drawing saved before the rename stored under the `old` key. */
+const OLD_SETTING_VALUE = 5;
+/** The value a drawing saved after the rename carries, which an upgrade must leave alone. */
+const CURRENT_SETTING_VALUE = 7;
+
+/** The tool's upgrade: the `old` key of an earlier version becomes `new`, and no other key moves. */
+const renameOldToNew: SettingsUpgrade = (stored) => {
+  if (!('old' in stored)) {
+    return stored;
+  }
+  const { old: oldValue, ...currentSettings } = stored;
+  return { ...currentSettings, new: oldValue };
+};
+
+interface UpgradingHarness extends Harness {
+  /** How many times the collection asked the tool to upgrade stored settings. */
+  upgrades(): number;
+}
+
+/** A collection of a tool that renamed `old` to `new`, counting every upgrade the collection asks for. */
+function buildRenamingCollection(): UpgradingHarness {
+  let upgradeCount = 0;
+  const harness = buildCollection(TWO_TIME_POINTS, [RENAMED_INPUT], (stored) => {
+    upgradeCount += 1;
+    return renameOldToNew(stored);
+  });
+  return { ...harness, upgrades: () => upgradeCount };
+}
+
+/** A record the app stored before the tool carried settings: its settings map is empty. */
+const RECORD_WITHOUT_SETTINGS: ChartToolDrawingRecord = {
+  id: 'stored-1',
+  locked: false,
+  visible: true,
+  points: [TIME_POINT, TIME_POINT],
+  settings: {},
+};
+
+test('an import turns settings stored under an older key into the current ones', () => {
+  const { collection } = buildRenamingCollection();
+
+  collection.importRecords([recordOf([TIME_POINT, TIME_POINT], { settings: { old: OLD_SETTING_VALUE } })]);
+
+  expect(collection.exportRecords().map(({ settings }) => settings)).toEqual([{ new: OLD_SETTING_VALUE }]);
+});
+
+test('an import keeps settings that already carry the current key', () => {
+  const { collection } = buildRenamingCollection();
+
+  collection.importRecords([recordOf([TIME_POINT, TIME_POINT], { settings: { new: CURRENT_SETTING_VALUE } })]);
+
+  expect(collection.exportRecords().map(({ settings }) => settings)).toEqual([{ new: CURRENT_SETTING_VALUE }]);
+});
+
+test('a record stored with no settings takes the tool defaults', () => {
+  const { collection } = buildRenamingCollection();
+
+  collection.importRecords([RECORD_WITHOUT_SETTINGS]);
+
+  expect(collection.exportRecords().map(({ settings }) => settings)).toEqual([{ new: 0 }]);
 });
 
 test('an import replaces the drawings the collection already held, disposing of them', () => {

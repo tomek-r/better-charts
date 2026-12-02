@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import type { ChartDrawTarget, ChartToolHost } from '../src/features/chart/engine/tools/toolContract';
+import type { ChartDrawTarget, ChartTool, ChartToolHost } from '../src/features/chart/engine/tools/toolContract';
 import { assertUniqueSettingKeys, resolveSettingValues } from '../src/features/chart/engine/settings/settingsSchema';
 import type { ChartToolPlugin } from '../src/features/tools/chartToolPlugin';
 import { insidePitchforkPlugin } from '../src/features/tools/pitchforks/insidePitchforkPlugin';
@@ -7,12 +7,12 @@ import { modifiedSchiffPitchforkPlugin } from '../src/features/tools/pitchforks/
 import type { PitchforkVariant } from '../src/features/tools/pitchforks/pitchforkGeometry';
 import { pitchforkPlugin } from '../src/features/tools/pitchforks/pitchforkPlugin';
 import { schiffPitchforkPlugin } from '../src/features/tools/pitchforks/schiffPitchforkPlugin';
-import { createPreviewToolHost } from './helpers/fakeToolHost';
+import { expectEachPluginBuildsItsTool, createPreviewToolHost } from './helpers/fakeToolHost';
 
 /**
  * The pitchfork tools' shared factory: the rail, cursor, toolbar and anchor rule every one of the four
- * variants declares the same way, and the style rows their painters draw with, plus the first segment a
- * half-placed fork previews. Pure Node, no browser.
+ * variants declares the same way, the style rows their painters draw with, the median they always draw and
+ * the first segment a half-placed fork previews. Pure Node, no browser.
  */
 
 /** The four registered variants, in registry order. */
@@ -64,6 +64,50 @@ function spyContext() {
   }) as unknown as CanvasRenderingContext2D;
 
   return { context, moveTo, lineTo, strokes, dashSets };
+}
+
+/** What one paint on the pane recorded: the path it built and the strokes it ran. */
+type PanePainting = ReturnType<typeof spyContext>;
+
+/** The recorded painting of one draw pass on the pane, under the trading overlays. */
+function paintOnPane(paint: (target: ChartDrawTarget) => void): PanePainting {
+  const painting = spyContext();
+  paint({
+    context: painting.context,
+    layer: { surface: 'pane', depth: 'belowTradingOverlays' },
+    isDark: false,
+    pixelRatio: 1,
+  } as unknown as ChartDrawTarget);
+  return painting;
+}
+
+/** The three presses that place one fork, one per anchor: A, B and C, in pane CSS px. */
+const FORK_PRESSES: ReadonlyArray<readonly [number, number]> = [
+  [20, 100],
+  [60, 200],
+  [160, 300],
+];
+
+/** The median's stroke as a fork starts: the red two-pixel line the Style tab's median row edits. */
+const MEDIAN_STROKE = { strokeStyle: '#f23645', lineWidth: 2 };
+
+/** One fork placed by its three presses on the host that maps a pointer to a time and a price. */
+function placeFork(plugin: ChartToolPlugin): ChartTool {
+  const tool = new plugin.toolClass(createPreviewToolHost());
+  for (const [x, y] of FORK_PRESSES) {
+    tool.pointerDown?.(x, y, 'startNewDrawing');
+    tool.pointerUp?.('released');
+  }
+  return tool;
+}
+
+/** The one fork the three presses placed, as the id the tool holds it under. */
+function soleDrawingId(tool: ChartTool): string {
+  const drawingIds = tool.drawings?.drawingIds() ?? [];
+  if (drawingIds.length !== 1) {
+    throw new Error(`The three presses placed ${drawingIds.length} forks instead of one.`);
+  }
+  return drawingIds[0];
 }
 
 test('the four variants are four tools with their own ids and rail labels', () => {
@@ -144,11 +188,7 @@ test('the fork starts red and solid at two pixels, shades the two inner levels a
 });
 
 test('every pitchfork builds its tool from the chart host', () => {
-  for (const plugin of PITCHFORKS) {
-    const tool = new plugin.toolClass(stubHost());
-    expect(typeof tool.pointerDown).toBe('function');
-    expect(tool.drawings).toBeDefined();
-  }
+  expectEachPluginBuildsItsTool(PITCHFORKS, stubHost);
 });
 
 test('after the first click on any pitchfork variant, moving the pointer previews the A–B segment', () => {
@@ -159,18 +199,33 @@ test('after the first click on any pitchfork variant, moving the pointer preview
     tool.pointerUp?.('released');
     tool.pointerHover?.(60, 200);
 
-    const spy = spyContext();
-    tool.draw?.({
-      context: spy.context,
-      layer: { surface: 'pane', depth: 'belowTradingOverlays' },
-      isDark: false,
-      pixelRatio: 1,
-    } as unknown as ChartDrawTarget);
+    const spy = paintOnPane((target) => tool.draw?.(target));
 
     expect(spy.moveTo).toContainEqual([20, 100]);
     expect(spy.lineTo).toContainEqual([60, 200]);
     expect(
       spy.strokes.filter(({ strokeStyle, lineWidth }) => strokeStyle === '#f23645' && lineWidth === 2),
     ).toHaveLength(1);
+  }
+});
+
+test('every pitchfork always draws its median, so its row carries no visibility checkbox', () => {
+  for (const plugin of PITCHFORKS) {
+    const median = plugin.styles?.find(({ id }) => id === 'median');
+    expect(median).toMatchObject({ kind: 'line', alwaysVisible: true });
+  }
+});
+
+test('a fork whose stored median visibility is false still strokes its median in the median colour', () => {
+  for (const plugin of PITCHFORKS) {
+    const tool = placeFork(plugin);
+    const drawingId = soleDrawingId(tool);
+    const hiddenMedian = resolveSettingValues(plugin, { 'median.visible': false });
+    expect(hiddenMedian['median.visible']).toBe(false);
+
+    tool.drawings?.setSettings(drawingId, hiddenMedian);
+    const painting = paintOnPane((target) => tool.drawDrawing?.(target, drawingId));
+
+    expect(painting.strokes).toContainEqual(MEDIAN_STROKE);
   }
 });

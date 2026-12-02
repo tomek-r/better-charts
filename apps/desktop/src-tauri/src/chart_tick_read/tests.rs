@@ -399,6 +399,35 @@ fn abandoning_the_opening_read_draws_the_bars_it_holds() {
 }
 
 #[test]
+fn an_ended_read_short_of_a_bar_draws_its_ticks_as_one_bar() {
+    let (mut driven, step) = DrivenRead::start(
+        TickGrouping::Ticks(1_000),
+        TickFeed::even(NOW_MS, MILLISECONDS_PER_SECOND),
+        PAGE_BOUND,
+    );
+    let step = driven.answer(step, PAGE_BOUND);
+    assert!(
+        step.next.is_some(),
+        "the answered page asked for the next one"
+    );
+
+    let abandoned = driven.read.abandon();
+
+    let draw = abandoned
+        .draw
+        .expect("the ended read draws the ticks it found");
+    assert_eq!(draw.phase, DrawPhase::Opening);
+    assert_eq!(draw.bars.len(), 1, "a short read draws its forming bar");
+    assert_eq!(
+        draw.bars[0].volume,
+        u64::try_from(driven.tally.pages[0]).expect("a page's tick count fits a bar's volume"),
+        "the forming bar holds every tick the read found"
+    );
+    assert!(!draw.more);
+    assert!(abandoned.next.is_none());
+}
+
+#[test]
 fn a_five_second_read_stops_at_five_hundred_blocks() {
     let (mut driven, step) = DrivenRead::start(
         TickGrouping::Seconds(5),

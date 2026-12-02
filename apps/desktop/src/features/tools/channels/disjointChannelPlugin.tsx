@@ -6,7 +6,8 @@ import { createChannelPlugin } from './channelPluginFactory';
  * The disjoint channel: the edge through its first two anchors and a second edge over the same span whose
  * price change mirrors it, anchored at the third anchor's price, the band between them filled. Its three
  * anchors are circles; the derived fourth corner is a square that widens the band by moving the third
- * anchor's price.
+ * anchor's price. Its Style tab offers TradingView's Prices switch, which writes each anchor's price beside
+ * that anchor.
  */
 export const disjointChannelPlugin: ChartToolPlugin<'disjointChannel'> = createChannelPlugin({
   id: 'disjointChannel',
@@ -27,4 +28,5 @@ export const disjointChannelPlugin: ChartToolPlugin<'disjointChannel'> = createC
     edge: { visible: true, color: '#089981', width: 2, style: 'solid' },
     fill: '#08998133',
   },
+  anchorPrices: true,
 });

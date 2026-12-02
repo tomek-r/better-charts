@@ -50,8 +50,9 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   Every quote for the chart symbol adds a tick (bid, else last) to the forming bar,
   and the tick after a bar's N-th opens the next one. Quote updates are sampled, not
   lossless: a forming bar holds the ticks that reached the app, not every tick the
-  broker saw. A tick bar has no fixed length, so the bar countdown and the legend's
-  previous-day close are off on tick intervals, and windows, live bars and pages of
+  broker saw. A tick bar has no fixed length, so the bar countdown shows the ticks the
+  newest N-tick bar still needs instead of a time, the legend's previous-day close is
+  off on tick intervals, and windows, live bars and pages of
   MT5 timeframes never replace the tick bars while one is shown. Switching back to
   an MT5 timeframe requests its history as before, and a symbol switch while a tick
   interval is shown reads the new symbol's ticks: the window that moves the bridge to
@@ -354,7 +355,7 @@ columns computed in Rust from the broker's bars
 (the `trading-core` `chart_types` module and Tauri command `compute_chart_type_bars`),
 so the time axis, the legend, the drawings and the indicators run on them, with
 synthetic times at least a second apart, second-precision time labels and no bar
-countdown, as on tick charts, and a live update is asked for again at most every 250 ms.
+countdown, and a live update is asked for again at most every 250 ms.
 Their settings and defaults are Renko's box by ATR 14, fixed or percentage of the last
 price with wicks on, Line break's 3 lines, Kagi's reversal by ATR 14, fixed or percentage
 with the yang and yin colours and widths, and Point & figure's high/low or close source,
@@ -426,12 +427,40 @@ A tool that declares quick styles (`toolbarStyle`) gets more buttons between the
 Settings: the line colour, the fill colour and the text colour on the shared colour picker,
 the line's width in CSS px (1-4) and its dash pattern (solid, dashed, dotted) on small menus,
 each change saved on the drawing at once. Its last button, More, opens the paint order
-(Bring to front, Bring forward, Send backward, Send to back, kept on the drawing's side of
-the price bars) and Clone, which copies the drawing over itself and selects the copy. A tool
+(Bring to front, Bring forward, Send backward, Send to back, which move the drawing among
+all the price pane's rows, indicators included, kept on the drawing's side of the price bars) and Clone, which copies the drawing over itself and selects the copy. A tool
 that declares no quick styles keeps the five-button toolbar. A selected drawing whose tool
 declares a text input edits that text in place: a press on its `+ Add text` cue opens a
 floating input over the chart frame, where Enter saves the text and Escape or a press
 elsewhere drops the edit.
+
+The line, channel and pitchfork tools carry these options in their settings dialog:
+- The horizontal line, the horizontal ray and the crossline have a Price label switch that tags their price
+  on the price axis.
+- The vertical line tags its time on the time axis (Time label). Its Extend switch, on by default, draws it
+  through every indicator pane below the price pane, with no text there. Its Text orientation writes the label
+  along the line, reading bottom to top, or upright.
+- The trend line, the ray, the extended line and the info line have a Middle point, Price labels for both
+  anchors, and a Left end and Right end that are either Normal or Arrow.
+- The trend line, the ray and the extended line can show a stats card with seven measures, all off by default:
+  price range, percent change, change in pips, bars range, date/time range, distance and angle. The card stands
+  beside the left or right anchor or over the midpoint (Stats position, right by default). It shows while the
+  drawing is selected, or always when Always show stats is on, and never while a drawing is being placed.
+- The info line has the same Text tab as the trend line and the same Stats options. Its measures start on, its
+  card is centred and always shown, and pips use 10 points on 3- and 5-digit quotes.
+- The trend angle has Extend left/right, Middle point, Price labels and four stats measures (price range,
+  percent, pips and bars), and no line ends.
+- The parallel channel has seven levels at coefficients -0.25 to 1.25, each with its own switch, colour, width
+  and dash. Only 0, 0.5 (dashed) and 1 show by default.
+- The flat top/bottom and disjoint channels have a Prices switch, with a font size (12 by default), that
+  writes each anchor's price beside it.
+- A pitchfork always draws its median, even one saved hidden.
+- Drawing tools paint on every indicator pane, not only the price pane.
+
+A tool may upgrade the settings a drawing was saved with when the drawing loads. A parallel channel saved with an
+edge and a midline opens with the levels they map to. An info line saved with its old card switches
+(`showPercentRange`, `showPipsRange`, `showDateRange`) opens with them under their current ids: a switch saved
+off stays off, and one never saved starts on.
 
 Settings are the tool's typed inputs (`int`, `float`, `bool`,
 `string`, `textArea`, `color`, `source`, `timeframe`, `symbol`, `session`, `price`,
@@ -535,7 +564,10 @@ Attached indicators are saved per chart, account and symbol in the chart's setti
 (id, indicator id, the settings the user changed, and `hidden: true` while hidden), so they
 come back when that chart opens. A price-pane indicator also saves `belowBars: true` while the
 object tree lists it under the price bars, and every document saved without that field keeps it
-over the candles, where the chart has always painted it. An entry that does not read is dropped,
+over the candles, where the chart has always painted it. Once the user moves a price-pane row, or adds
+a price-pane indicator, it also saves `zOrder`, its whole-number height in the price pane's paint
+order shared with the drawings (positive over the bars, negative under them); an entry without one
+takes the height its list position and side give it, so older documents paint as before. An entry that does not read is dropped,
 and one this build does not know stays saved and draws nothing.
 
 The OHLC line writes the four values of the bar under the pointer, or of the last bar while the
@@ -557,7 +589,7 @@ its own shows the same row at the top-left of that pane instead. A hovered row o
 Settings, Remove and More ("…") buttons, and a double click on its title opens the settings. The
 More button, and a right press on the indicator's Object tree row, open one actions menu at that
 point: Visual order, whose submenu brings a price-pane indicator to the front, forwards it, sends it
-backward or to the back of its pane's paint order, the commands that would leave the order as it is
+backward or to the back of the price pane's paint order, past drawings and indicators alike, the commands that would leave the order as it is
 greyed out (all four, with a title saying why, for an indicator with a pane of its own); Visibility
 on intervals, which opens the settings dialog on its Visibility tab; Hide or Show; Remove, which
 names the Del key that removes the selected indicator; then Object tree, which opens the tree's
@@ -586,14 +618,18 @@ or show it and remove it, and a double click or Delete on its name does the same
 row. A right press on a row opens the indicator's actions menu at the pointer, the menu the
 legend row's More button opens less its Object tree row, which would point back at the drawer the
 row is already in, and Escape closes it and gives the focus back to the row's name.
-The price-pane rows keep the saved order, the top one painting over the ones under it: a drag, or
-Alt+ArrowUp / Alt+ArrowDown on a focused row, moves one row among its pane's rows, keeps the focus
-on it, saves the new order and repaints the chart in it, so a reload keeps the order. A row crossed
+The price-pane rows are listed by height, the top one painting over the ones under it, whether it is
+a drawing or an indicator: a drag, or Alt+ArrowUp / Alt+ArrowDown on a focused row, moves one row
+among its pane's rows, keeps the focus on it, renumbers the pane's heights (saved on the drawings
+and the indicators) and repaints the chart in that order, so a drawing moved under an indicator
+paints under it and a reload keeps the order. A newly placed drawing or added price-pane indicator
+starts on top of the pane. A row crossed
 over the bars row paints over the candles and one crossed under it paints under them: a drag of the
 bars row onto an indicator row, or Alt+Arrow on either of them, moves the two past each other, and
 the chart paints the price-pane indicators the rows list over the bars row over the candles and the
-rest under them. The actions menu's four paint-order commands move an indicator to the first, the
-last or the row beside it among those rows and save the same order. Own-pane groups keep their
+rest under them. The actions menu's four paint-order commands, and the drawing toolbar's, move an
+item to the first, the last or the row beside it among those rows on its side of the bars and save
+the same heights. Own-pane groups keep their
 order, and a row of a pane of its own never crosses the price bars or leaves its group.
 A click on a row selects that indicator, and so does a click on its plotted lines, markers or
 columns: within 4 CSS pixels of the ink a plot draws in the pane it draws in. Either way the row is
@@ -601,7 +637,8 @@ highlighted like a selected drawing row, the chart frames its legend row with it
 and every plot of it shows a selection handle on every 10th visible bar and at the last bar: a
 hollow ring 9 CSS pixels across, stroked 1.5 CSS pixels in the selection blue and filled with the
 pane background, so the line it marks does not show through it. The pointer over a plotted line shows the pointer cursor; a
-click on a drawing picks the drawing even where a plot line crosses it.
+click on a drawing picks the drawing where a plot line under it crosses it, and picks the plot
+where a plot over it does.
 Delete or Backspace removes the selected indicator while the focus is not in a text field, and
 Escape, a click on empty chart space or a drawing's own selection clears it; selecting one clears the
 other, so the chart holds one selection at a time.

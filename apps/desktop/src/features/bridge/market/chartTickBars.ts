@@ -1,4 +1,4 @@
-import { tickGroupingOf } from '../../../shared/bridge/chartIntervals';
+import { tickGroupingOf, type TickGrouping } from '../../../shared/bridge/chartIntervals';
 import type {
   Candle,
   ChartTickBar,
@@ -110,6 +110,21 @@ function isReadOf(read: ChartRead | null, symbol: string, interval: string): boo
   return read !== null && read.symbol === symbol && read.interval === interval;
 }
 
+/** The chart error a tick read that found no tick at all ends its pick with. */
+const NO_TICKS_MESSAGE = 'No ticks were found for this interval.';
+
+/** Only the count of these prices is read: a full count closes the forming bar. */
+function formingPricesOf(newestBar: RenderBar | undefined, grouping: TickGrouping | undefined): number[] {
+  if (newestBar === undefined || grouping === undefined || grouping.kind !== 'ticks') {
+    return [];
+  }
+  if (newestBar.volume >= grouping.ticksPerBar) {
+    return [];
+  }
+  const formingPrice = newestBar.close;
+  return Array.from({ length: newestBar.volume }, () => formingPrice);
+}
+
 /**
  * The chart's bars while a tick-built interval is shown: the interval's bars as the host groups them
  * from the symbol's raw ticks, drawn one pane at a time and then one page of older bars per scroll
@@ -215,7 +230,7 @@ export class ChartTickBars {
   /**
    * Whether `interval` of `symbol` is drawn or its opening read is on its way, so picking it again
    * would only restart the read. Bars another interval's read left on screen are not drawn for this
-   * one: an opening that found no whole bar must leave its interval pickable again.
+   * one: an opening that found no tick must leave its interval pickable again.
    */
   isShowing(symbol: string, interval: string): boolean {
     if (!isReadOf(this.drawing, symbol, interval)) {
@@ -255,7 +270,7 @@ export class ChartTickBars {
     this.takeOpeningDraw(draw);
   }
 
-  /** Draws the pane the host opened with, or keeps the bars on screen when it found no whole bar. */
+  /** Draws the pane the host opened with, or reports a chart error when its read found no tick. */
   private takeOpeningDraw(draw: ChartTickBarsEvent): void {
     const drawing = this.drawing;
     if (drawing === null) {
@@ -287,14 +302,19 @@ export class ChartTickBars {
     const candles = draw.bars.map(candleOfHostBar);
     const bars = renderBarsOf(candles);
     if (bars.length === 0) {
+      // An opening with no bar found no tick at all; a rebuilt draw with none leaves the bars on screen.
+      if (draw.phase === 'opening') {
+        this.deps.session.setChartError(NO_TICKS_MESSAGE);
+      }
       return;
     }
     // The paging follows the draw before the chart takes it: a carried viewport can ask for older bars inside
     // the replacement, and a read that reached the end of the feed has no page to answer it.
     this.readEnded = !draw.more;
-    // Every bar holds its interval's whole group, so the next tick of a tick interval opens a bar of
-    // its own, while a seconds bar keeps taking the ticks of its block until it closes.
-    this.timeline = { bars, formingPrices: [] };
+    // A newest bar short of its interval's whole group keeps the ticks it drew as the forming bar, which
+    // the live ticks complete; a bar holding a whole group lets the next tick open one of its own.
+    const newestBar = bars[bars.length - 1];
+    this.timeline = { bars, formingPrices: formingPricesOf(newestBar, tickGroupingOf(read.interval)) };
     this.drawnRead = read;
     showTickBarsWindow(this.deps, { symbol: read.symbol, timeframe: read.interval, complete: true, candles });
   }

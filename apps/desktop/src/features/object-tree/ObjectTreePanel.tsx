@@ -1,7 +1,5 @@
 import type { ChartDrawingRecord, ChartDrawingSelection } from '../chart/engine/drawings/drawingRecord';
-import { useChartResources } from '../chart/ChartWorkspaceProvider';
 import { useChartSettings } from '../chart/chartSettings/ChartSettingsProvider';
-import { useIndicatorRowCommands } from '../indicators/useIndicatorCommands';
 import { findChartToolPlugin } from '../tools/registry';
 import { useDrawingSelection } from '../tools/drawingToolbar/useDrawingSelection';
 import { ObjectTreeBarsRow } from './ObjectTreeBarsRow';
@@ -9,9 +7,10 @@ import { ObjectTreeIndicatorRow } from './ObjectTreeIndicatorRow';
 import { ObjectTreeOwnPaneIndicators } from './ObjectTreeIndicators';
 import { ObjectTreePaneGroup, PRICE_PANE_GROUP_LABEL, PRICE_PANE_LIST_LABEL } from './ObjectTreePaneGroup';
 import { ObjectTreeRow } from './ObjectTreeRow';
-import { pricePaneRowEdits, pricePaneRows, type PricePaneRow } from './pricePaneRows';
+import { pricePaneRows, type PricePaneRow } from './pricePaneRows';
 import { useLayerList } from './useLayerList';
 import { useLayerReorder, type RowReorder } from './useLayerReorder';
+import { useMovePricePaneRow } from './useMovePricePaneRow';
 
 /** Whether the chart holds this row's drawing: ids repeat across tools, so both halves must match. */
 function isRecordSelected(selection: ChartDrawingSelection | null, record: ChartDrawingRecord): boolean {
@@ -59,27 +58,19 @@ function ObjectTreePricePaneRow({ row, selected, reorder }: ObjectTreePricePaneR
 /**
  * The object tree drawer's body: the heading, then the panes of the chart as groups of rows, each group under the one
  * above it with a divider between. The price pane holds every row of the chart in one list, topmost first — the
- * drawings, the price-pane indicators and the price bars among them — so an indicator row dragged over the bars row
- * paints over the candles and one dragged under it paints under them; every pane after it holds the row of the
- * indicator that draws there. A tool the app no longer knows has no row, because its label and icon come from the
- * registry.
+ * drawings, the price-pane indicators and the price bars among them — ordered by the height each of them paints at, so
+ * an indicator row dragged over the bars row paints over the candles and one dragged under it paints under them, and a
+ * drawing row dragged past an indicator row really moves that drawing on the chart. A move renumbers the pane's
+ * heights, which the chart paints in exactly the order the rows then list. Every pane after the price pane holds the
+ * row of the indicator that draws there. A tool the app no longer knows has no row, because its label and icon come
+ * from the registry.
  */
 export function ObjectTreePanel() {
   const layers = useLayerList();
   const { settings } = useChartSettings();
   const selection = useDrawingSelection();
-  const { chart } = useChartResources();
-  const { setPricePaneOrder } = useIndicatorRowCommands();
+  const moveRow = useMovePricePaneRow();
   const rows = pricePaneRows(layers, settings.indicators);
-  const moveRow = (fromIndex: number, toIndex: number) => {
-    const edits = pricePaneRowEdits(rows, fromIndex, toIndex);
-    if (edits.layers !== undefined) {
-      chart.current?.drawings.moveLayer(edits.layers.fromIndex, edits.layers.toIndex);
-    }
-    if (edits.indicators !== undefined) {
-      setPricePaneOrder(edits.indicators.order, edits.indicators.aboveBars);
-    }
-  };
   const { forRow, listRef } = useLayerReorder(rows.length, moveRow);
 
   return (

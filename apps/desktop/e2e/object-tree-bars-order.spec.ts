@@ -7,16 +7,18 @@ import {
   paneGroupNames,
   paneIndicatorRows,
 } from './helpers/indicatorObjectTree';
-import { paintsOverBars, savedIndicatorOrder, seriesOrderOf } from './helpers/indicatorOrder';
+import { paintsOverBars, savedPaintOrder, seriesOrderOf } from './helpers/indicatorOrder';
 import { openChart } from './helpers/openChart';
 import { latestSavedIndicators, openWithSavedIndicators } from './helpers/savedIndicators';
 import { readSavedIndicators, type SavedIndicator } from '../src/features/chart/chartSettings/savedIndicators';
+import type { IndicatorPointState } from '../src/features/chart/engine/indicators/indicatorPlotState';
 
 /**
  * The price bars' place among the rows of the price pane, which decides what the chart paints over the candles:
  * the bars row crosses into the price-pane indicator rows by a drag or by Alt+Arrow, so an indicator listed over
- * the bars row paints over the candles and one listed under it paints under them. The side of the bars is saved
- * with the indicators, so a reload paints the same way, and an indicator of a pane of its own never moves.
+ * the bars row paints over the candles and one listed under it paints under them. The heights that order the rows,
+ * and the side of the bars a height's sign names, are saved with the indicators, so a reload paints the same way,
+ * and an indicator of a pane of its own never moves.
  */
 
 /** The moving averages these cases seed, and the instance ids their rows carry. */
@@ -30,6 +32,12 @@ const SAVED_SMA_UNDER_BARS = { ...SAVED_SMA_9, belowBars: true };
 
 /** The second price-pane indicator, under the bars once one drag of the bars row passes it. */
 const SAVED_EMA_UNDER_BARS = { ...SAVED_EMA_9, belowBars: true };
+
+/** The moving average once a move wrote its height: over the bars, so no side flag and a height above zero. */
+const SAVED_SMA_AT_1 = { ...SAVED_SMA_9, zOrder: 1 };
+
+/** The second moving average once the bars row passed it: under the bars at the height just below them. */
+const SAVED_EMA_AT_MINUS_1 = { ...SAVED_EMA_UNDER_BARS, zOrder: -1 };
 
 /** The indicator with a pane of its own, which no move of the bars row may take out of its group. */
 const SAVED_RSI_14 = { instanceId: 'rsi-1', definitionId: 'rsi', settings: {} };
@@ -85,6 +93,60 @@ async function savedIndicators(page: Page): Promise<readonly SavedIndicator[] | 
   return readSavedIndicators(await latestSavedIndicators(page));
 }
 
+/** A point in the price pane, in the pane's own CSS pixels. */
+interface PanePoint {
+  readonly x: number;
+  readonly y: number;
+}
+
+/** The point of the price pane at `site`, in page pixels. */
+async function pagePointOf(page: Page, site: PanePoint): Promise<PanePoint> {
+  // The hook measures in the chart host's pixels, and every pane is a canvas inside that host, so the largest
+  // canvas the chart draws is the price pane and its corner is the origin those pixels start from.
+  const origin = await page.evaluate(() => {
+    const canvases = [...document.querySelectorAll('canvas')];
+    const largest = canvases.reduce((biggest, canvas) =>
+      canvas.clientWidth * canvas.clientHeight > biggest.clientWidth * biggest.clientHeight ? canvas : biggest,
+    );
+    const { left, top } = largest.getBoundingClientRect();
+    return { left, top };
+  });
+  return { x: origin.left + site.x, y: origin.top + site.y };
+}
+
+/** The last point of an indicator's first plot, which the line it draws runs through. */
+async function lastPlotPoint(page: Page, instanceId: string): Promise<IndicatorPointState> {
+  const point = await page.evaluate((id) => {
+    const drawn = window.__chartTest!.indicators().find((indicator) => indicator.id === id);
+    return drawn?.plots[0]?.points.at(-1) ?? null;
+  }, instanceId);
+  if (point === null) {
+    throw new Error(`indicator ${instanceId} draws no point to hover`);
+  }
+  return point;
+}
+
+/** The page point where the indicator's line runs through the last candle, a point its plot holds. */
+async function linePointOf(page: Page, instanceId: string): Promise<PanePoint> {
+  const point = await lastPlotPoint(page, instanceId);
+  const site = await page.evaluate(
+    (last) => ({ x: window.__chartTest!.timeToX(last.time * 1000), y: window.__chartTest!.priceToY(last.value) }),
+    point,
+  );
+  return pagePointOf(page, site);
+}
+
+test('hovering the line of an indicator under the price bars leaves it under them', async ({ page }) => {
+  await openTreeWith(page, [SAVED_EMA_UNDER_BARS]);
+  await expect.poll(() => paintsOverBars(page, EMA_INSTANCE_ID)).toBe(false);
+
+  const linePoint = await linePointOf(page, EMA_INSTANCE_ID);
+  await page.mouse.move(linePoint.x, linePoint.y);
+
+  // A hovered series must keep its place in the stacking order, or the library repaints this line over the candles.
+  expect(await page.evaluate(() => window.__chartTest!.chartOption('hoveredSeriesOnTop'))).toBe(false);
+});
+
 test('an indicator saved under the price bars lists under the bars row and paints under the candles', async ({
   page,
 }) => {
@@ -105,8 +167,8 @@ test('dragging the bars row under an indicator row paints it over the candles, a
 
   await expect.poll(() => pricePaneRowKeys(page)).toEqual([SMA_INSTANCE_ID, BARS_ROW_KEY]);
   await expect.poll(() => paintsOverBars(page, SMA_INSTANCE_ID)).toBe(true);
-  // The side of the bars is saved with the indicators, so an indicator over the candles names no flag.
-  await expect.poll(() => savedIndicators(page)).toEqual([SAVED_SMA_9]);
+  // The height is saved with the indicators, so an indicator over the candles names no side flag.
+  await expect.poll(() => savedIndicators(page)).toEqual([SAVED_SMA_AT_1]);
 
   await page.reload();
   await openChart(page);
@@ -123,7 +185,7 @@ test('dragging an indicator row over the bars row paints it over the candles', a
 
   await expect.poll(() => pricePaneRowKeys(page)).toEqual([SMA_INSTANCE_ID, BARS_ROW_KEY]);
   await expect.poll(() => paintsOverBars(page, SMA_INSTANCE_ID)).toBe(true);
-  await expect.poll(() => savedIndicators(page)).toEqual([SAVED_SMA_9]);
+  await expect.poll(() => savedIndicators(page)).toEqual([SAVED_SMA_AT_1]);
 });
 
 test('dragging the bars row under an indicator row paints the rows under it under the candles', async ({ page }) => {
@@ -136,8 +198,8 @@ test('dragging the bars row under an indicator row paints the rows under it unde
   await expect.poll(() => paintsOverBars(page, SMA_INSTANCE_ID)).toBe(true);
   await expect.poll(() => paintsOverBars(page, EMA_INSTANCE_ID)).toBe(false);
   // The two indicators keep their order among themselves; only the side of the bars changed.
-  await expect.poll(() => savedIndicatorOrder(page)).toEqual([SMA_INSTANCE_ID, EMA_INSTANCE_ID]);
-  await expect.poll(() => savedIndicators(page)).toEqual([SAVED_SMA_9, SAVED_EMA_UNDER_BARS]);
+  await expect.poll(() => savedPaintOrder(page)).toEqual([SMA_INSTANCE_ID, EMA_INSTANCE_ID]);
+  await expect.poll(() => savedIndicators(page)).toEqual([SAVED_SMA_AT_1, SAVED_EMA_AT_MINUS_1]);
 });
 
 test('Alt+ArrowDown on the bars row moves it past an indicator row and keeps the focus on it', async ({ page }) => {
@@ -175,5 +237,5 @@ test('crossing the bars row leaves an indicator of a pane of its own in its grou
   await expect.poll(() => paintsOverBars(page, SMA_INSTANCE_ID)).toBe(true);
   expect(await paneGroupNames(page)).toEqual([PRICE_PANE_GROUP, SECOND_PANE_GROUP]);
   await expect(paneIndicatorRows(paneGroup(page, SECOND_PANE_GROUP))).toHaveCount(1);
-  await expect.poll(() => savedIndicators(page)).toEqual([SAVED_SMA_9, SAVED_RSI_14]);
+  await expect.poll(() => savedIndicators(page)).toEqual([SAVED_SMA_AT_1, SAVED_RSI_14]);
 });
