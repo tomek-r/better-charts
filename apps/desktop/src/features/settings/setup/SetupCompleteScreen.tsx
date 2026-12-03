@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useExitAnimation } from '../../../shared/ui/animation/useExitAnimation';
 import {
   useAppSettingsActions,
@@ -8,49 +8,10 @@ import {
 } from '../AppSettingsProvider';
 import { SetupCompleteIcon } from './SetupCompleteIcon';
 
-type WindowFront = {
-  inFront: boolean;
-  /** The screen mounted while the window was behind, so its entrance waited for the front. */
-  enteredBehind: boolean;
-};
-
-/**
- * The finished screen usually appears while the user is still in MetaTrader 5, so its entrance waits
- * for the Better Charts window to come to the front; CSS then holds it a further moment, so the user
- * has settled on the window before it plays. Once the window has been in front the entrance has
- * played, so the answer never goes back to false.
- */
-function useWindowInFront(): WindowFront {
-  const [windowFront, setWindowFront] = useState<WindowFront>(() => {
-    const inFront = document.hasFocus();
-    return { inFront, enteredBehind: !inFront };
-  });
-
-  useEffect(() => {
-    if (windowFront.inFront) {
-      return;
-    }
-    const markWindowInFront = () => setWindowFront((current) => ({ ...current, inFront: true }));
-    window.addEventListener('focus', markWindowInFront);
-    return () => window.removeEventListener('focus', markWindowInFront);
-  }, [windowFront.inFront]);
-
-  return windowFront;
-}
-
-/** Holds the entrance while the window is behind, then lets CSS add the settle time once it is in front. */
-function entranceFrontClass({ inFront, enteredBehind }: WindowFront): string {
-  if (!inFront) {
-    return ' is-awaiting-front';
-  }
-  return enteredBehind ? ' is-returning-to-front' : '';
-}
-
 function SetupCompleteDialog() {
   const setupCompleteOverSetupScreen = useSetupCompleteOverSetupScreen();
   const isOpen = useSettingsDialogOpen();
   const { dismissSetupComplete } = useAppSettingsActions();
-  const windowFront = useWindowInFront();
   const happyTradingButton = useRef<HTMLButtonElement>(null);
   const screenRoot = useRef<HTMLDivElement>(null);
   const { exiting: leaving, startExit } = useExitAnimation(screenRoot);
@@ -77,12 +38,11 @@ function SetupCompleteDialog() {
   }, [leave]);
 
   const overSetupScreenClass = setupCompleteOverSetupScreen ? ' setup-complete-over-screen' : '';
-  const frontClass = entranceFrontClass(windowFront);
   const leavingClass = leaving ? ' is-leaving' : '';
   return (
     <div
       ref={screenRoot}
-      className={`bridge-screen setup-complete-screen${overSetupScreenClass}${frontClass}${leavingClass}`}
+      className={`bridge-screen setup-complete-screen${overSetupScreenClass}${leavingClass}`}
       role="dialog"
       aria-modal="true"
       aria-label="Setup complete"

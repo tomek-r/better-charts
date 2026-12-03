@@ -3,6 +3,7 @@ use super::compile::*;
 use super::discover::*;
 use super::install::*;
 use super::locate::*;
+use super::restart::wineserver_wait_command;
 use super::restart::*;
 use super::test_support::*;
 use crate::execution_adapter::ExecutionQueueView;
@@ -1474,6 +1475,10 @@ fn test_policy() -> RestartPolicy {
         stop_timeout: Duration::from_millis(10),
         cleanup_poll: Duration::from_millis(1),
         cleanup_timeout: Duration::from_millis(10),
+        wine_teardown_timeout: Duration::from_millis(10),
+        start_poll: Duration::from_millis(1),
+        start_timeout: Duration::from_millis(10),
+        start_settle: Duration::from_millis(0),
     }
 }
 
@@ -1551,6 +1556,8 @@ struct FakeTerminal {
     stop_result: Result<(), String>,
     stops: Cell<u32>,
     launches: RefCell<Vec<TerminalCommand>>,
+    /// Teardown commands the restart waited for, in call order.
+    teardowns: RefCell<Vec<TerminalCommand>>,
 }
 
 impl FakeTerminal {
@@ -1562,6 +1569,7 @@ impl FakeTerminal {
             stop_result: Ok(()),
             stops: Cell::new(0),
             launches: RefCell::new(Vec::new()),
+            teardowns: RefCell::new(Vec::new()),
         }
     }
 
@@ -1577,6 +1585,10 @@ impl FakeTerminal {
 
     fn launched(&self) -> Vec<TerminalCommand> {
         self.launches.borrow().clone()
+    }
+
+    fn teardowns(&self) -> Vec<TerminalCommand> {
+        self.teardowns.borrow().clone()
     }
 }
 
@@ -1599,6 +1611,10 @@ impl ProcessControl for FakeTerminal {
     }
 
     fn pause(&self, _duration: Duration) {}
+
+    fn wait_for_teardown(&self, command: &TerminalCommand, _timeout: Duration) {
+        self.teardowns.borrow_mut().push(command.clone());
+    }
 }
 
 #[test]
@@ -1879,12 +1895,58 @@ fn a_wine_installation_without_prefix_or_binary_is_refused() {
 }
 
 #[test]
+fn wineserver_wait_command_targets_wineserver_beside_wine_and_skips_windows() {
+    let fixture = TempFolder::new("restart-wineserver");
+    let install_folder = fixture.folder(INSTALL_FOLDER_IN_PREFIX);
+    let wine_prefix = fixture.path().to_string_lossy().into_owned();
+    let installation = discovered_wine_installation(&wine_prefix, MACOS_WINE_BINARY);
+
+    let wait = wineserver_wait_command(&installation, &install_folder)
+        .expect("a wine installation has a wineserver to wait for");
+
+    assert_eq!(
+        wait.program,
+        Path::new(MACOS_WINE_BINARY).with_file_name("wineserver")
+    );
+    assert_eq!(wait.args, vec!["-w".to_string()]);
+    assert_eq!(wait.working_directory, install_folder);
+    assert_eq!(
+        wait.env,
+        vec![("WINEPREFIX".to_string(), wine_prefix.clone())]
+    );
+
+    // Only a stopped Wine prefix has a wineserver to wait for.
+    let native = discovered_windows_installation(TERMINAL_EXE);
+    assert_eq!(wineserver_wait_command(&native, &install_folder), None);
+    let without_binary = Mt5Installation {
+        wine_binary: None,
+        ..discovered_wine_installation(&wine_prefix, MACOS_WINE_BINARY)
+    };
+    assert_eq!(
+        wineserver_wait_command(&without_binary, &install_folder),
+        None
+    );
+    let without_prefix = Mt5Installation {
+        wine_prefix: None,
+        ..discovered_wine_installation(&wine_prefix, MACOS_WINE_BINARY)
+    };
+    assert_eq!(
+        wineserver_wait_command(&without_prefix, &install_folder),
+        None
+    );
+}
+
+#[test]
 fn a_running_terminal_is_closed_and_started_again_with_the_advisor() {
     let fixture = TempFolder::new("restart-sequence");
     let (installation, data_folder) = restartable_installation(&fixture);
     let expected = expected_startup_files(&installation, &data_folder);
     let install_folder = install_dir(&installation).expect("the install folder resolves");
-    let terminal = FakeTerminal::reporting([ProcessCheck::Running, ProcessCheck::NotRunning]);
+    let terminal = FakeTerminal::reporting([
+        ProcessCheck::Running,
+        ProcessCheck::NotRunning,
+        ProcessCheck::Running,
+    ]);
     let request = restart_request(installation, data_folder);
 
     let files = restart_with_expert(&request, &idle_queue(), &terminal, &test_policy())
@@ -1898,6 +1960,14 @@ fn a_running_terminal_is_closed_and_started_again_with_the_advisor() {
         launched[0].working_directory, install_folder,
         "the config argument resolves from the install folder"
     );
+    let teardowns = terminal.teardowns();
+    assert_eq!(teardowns.len(), 1, "the wine teardown is awaited once");
+    assert!(
+        teardowns[0].program.ends_with("wineserver"),
+        "the waiter sits beside the wine binary: {:?}",
+        teardowns[0].program
+    );
+    assert_eq!(teardowns[0].args, vec!["-w".to_string()]);
     assert_eq!(
         fs::read(&files.ini).expect("the ini is readable"),
         startup_ini_bytes("Advisors\\BetterChartsBridge", STARTUP_PRESET_FILE)
@@ -1906,6 +1976,74 @@ fn a_running_terminal_is_closed_and_started_again_with_the_advisor() {
         fs::read(&files.preset).expect("the preset is readable"),
         startup_preset_bytes(&test_session())
     );
+}
+
+#[test]
+fn an_already_stopped_terminal_launches_without_waiting_for_wine_teardown() {
+    let fixture = TempFolder::new("restart-already-stopped");
+    let (installation, data_folder) = restartable_installation(&fixture);
+    let expected = expected_startup_files(&installation, &data_folder);
+    let terminal = FakeTerminal::reporting([ProcessCheck::NotRunning, ProcessCheck::Running]);
+    let request = restart_request(installation, data_folder);
+
+    let files = restart_with_expert(&request, &idle_queue(), &terminal, &test_policy())
+        .expect("a terminal that is already gone is started again");
+
+    assert_eq!(files, expected, "both startup files are reported");
+    assert_eq!(terminal.stop_count(), 0, "nothing is stopped");
+    assert!(
+        terminal.teardowns().is_empty(),
+        "without a stopped prefix no wine teardown is awaited"
+    );
+    assert_eq!(terminal.launched().len(), 1, "the terminal starts once");
+}
+
+#[test]
+fn a_launched_terminal_that_never_appears_fails_and_cleans_up_startup_files() {
+    let fixture = TempFolder::new("restart-start-timeout");
+    let (installation, data_folder) = restartable_installation(&fixture);
+    let expected = expected_startup_files(&installation, &data_folder);
+    let terminal = FakeTerminal::reporting([ProcessCheck::Running, ProcessCheck::NotRunning]);
+    let request = restart_request(installation, data_folder);
+
+    let error = restart_with_expert(&request, &idle_queue(), &terminal, &test_policy())
+        .expect_err("a terminal that never appears ends the restart");
+
+    let message = error.to_string();
+    assert!(
+        matches!(error, RestartError::StartTimedOut),
+        "unexpected error: {message}"
+    );
+    assert_eq!(terminal.launched().len(), 1, "the terminal is started once");
+    assert!(!expected.ini.exists(), "the ini is deleted again");
+    assert!(!expected.preset.exists(), "the preset is deleted again");
+}
+
+#[test]
+fn a_launched_terminal_that_exits_immediately_fails_and_cleans_up_startup_files() {
+    let fixture = TempFolder::new("restart-start-failed");
+    let (installation, data_folder) = restartable_installation(&fixture);
+    let expected = expected_startup_files(&installation, &data_folder);
+    // The launched terminal appears and is gone again before the settle time passed.
+    let terminal = FakeTerminal::reporting([
+        ProcessCheck::Running,
+        ProcessCheck::NotRunning,
+        ProcessCheck::Running,
+        ProcessCheck::NotRunning,
+    ]);
+    let request = restart_request(installation, data_folder);
+
+    let error = restart_with_expert(&request, &idle_queue(), &terminal, &test_policy())
+        .expect_err("a terminal that closes again right away ends the restart");
+
+    let message = error.to_string();
+    assert!(
+        matches!(error, RestartError::StartFailed),
+        "unexpected error: {message}"
+    );
+    assert_eq!(terminal.launched().len(), 1, "the terminal is started once");
+    assert!(!expected.ini.exists(), "the ini is deleted again");
+    assert!(!expected.preset.exists(), "the preset is deleted again");
 }
 
 #[test]
