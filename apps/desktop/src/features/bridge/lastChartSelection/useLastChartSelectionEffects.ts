@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import type { AccountSnapshot, BridgeStatus } from '../../../shared/bridge/types';
-import { accountIdentityKey, isStartRestoreSettled, saveLastChartSelection } from './lastChartSelection';
+import { accountIdentityKey, isAccountRestoreSettled, saveLastChartSelection } from './lastChartSelection';
 
 /** The chart window on screen. */
 export interface ChartSelectionWindow {
@@ -19,17 +19,23 @@ export function useLastChartSelectionEffects(
   account: Pick<AccountSnapshot, 'accountLogin' | 'brokerServer'> | undefined,
 ): void {
   const { symbol, timeframe } = shown;
-  const { state } = status;
+  const { state, account: statusAccount, server: statusServer } = status;
   const login = account?.accountLogin;
   const server = account?.brokerServer;
   useEffect(() => {
-    if (state !== 'connected' || !isStartRestoreSettled()) {
+    const accountKey = accountIdentityKey(login, server);
+    if (state !== 'connected' || !accountKey || !isAccountRestoreSettled(accountKey)) {
       return;
     }
-    const accountKey = accountIdentityKey(login, server);
-    if (!accountKey || !symbol || !timeframe) {
+    // The window on screen belongs to the status' account; a snapshot that still
+    // shows the previous session must not be stored under this one.
+    const statusAccountKey = accountIdentityKey(statusAccount, statusServer);
+    if (statusAccountKey && statusAccountKey !== accountKey) {
+      return;
+    }
+    if (!symbol || !timeframe) {
       return;
     }
     saveLastChartSelection(accountKey, { symbol, timeframe });
-  }, [login, server, state, symbol, timeframe]);
+  }, [login, server, state, statusAccount, statusServer, symbol, timeframe]);
 }

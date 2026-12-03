@@ -10,7 +10,7 @@ import {
   isSameChartSelection,
   loadLastChartSelection,
   restorableSelection,
-  settleStartRestore,
+  settleAccountRestore,
   type LastChartSelection,
 } from './lastChartSelection';
 
@@ -39,14 +39,18 @@ type SavedWindowSession = Pick<
  * because the account may arrive before or after the connected status.
  */
 export interface SavedWindowRestoreState {
-  /** The saved window is applied once per app run, so later reconnects never override the user's own picks. */
-  spent: boolean;
+  /**
+   * The account this app run has already decided about: each account is restored
+   * once, so a reconnect never overrides the user's own picks while another
+   * account still gets its own saved window back.
+   */
+  restoredAccountKey: string | undefined;
   connectedAccount: AccountIdentity | undefined;
   supportedTimeframes: readonly string[] | undefined;
 }
 
 export const createSavedWindowRestoreState = (): SavedWindowRestoreState => ({
-  spent: false,
+  restoredAccountKey: undefined,
   connectedAccount: undefined,
   supportedTimeframes: undefined,
 });
@@ -118,26 +122,35 @@ export function createSavedWindowRestore(
     requestWindow(adapter, saved);
   };
 
-  // Applied once per app run: on the first connected session with a known account.
-  const restoreOnFirstConnection = async () => {
+  const currentShownWindow = (): LastChartSelection | undefined =>
+    currentSymbol.current && currentTimeframe.current
+      ? { symbol: currentSymbol.current, timeframe: currentTimeframe.current }
+      : undefined;
+
+  // Applied once per account: on the first connected session that account owns.
+  const restoreForAccount = async () => {
     const adapter = resources.adapterRef.current;
     const account = state.connectedAccount;
-    if (state.spent || run.disposed || run.bridgeState !== 'connected' || !adapter || !account) {
+    if (run.disposed || run.bridgeState !== 'connected' || !adapter || !account) {
       return;
     }
-    if (!accountIdentityKey(account.accountLogin, account.brokerServer)) {
+    const accountKey = accountIdentityKey(account.accountLogin, account.brokerServer);
+    if (!accountKey || state.restoredAccountKey === accountKey) {
       return;
     }
-    state.spent = true;
-    const shownWindow =
-      currentSymbol.current && currentTimeframe.current
-        ? { symbol: currentSymbol.current, timeframe: currentTimeframe.current }
-        : undefined;
-    const saved = await savedSelectionFor(account, state.supportedTimeframes, shownWindow);
-    if (saved && !run.disposed && run.bridgeState === 'connected') {
+    state.restoredAccountKey = accountKey;
+    const saved = await savedSelectionFor(account, state.supportedTimeframes, currentShownWindow());
+    if (run.disposed || state.restoredAccountKey !== accountKey) {
+      return;
+    }
+    if (run.bridgeState !== 'connected') {
+      state.restoredAccountKey = undefined;
+      return;
+    }
+    if (saved && !isSameChartSelection(saved, currentShownWindow())) {
       openSavedWindow(adapter, saved);
     }
-    settleStartRestore();
+    settleAccountRestore(accountKey);
   };
 
   // The cached market snapshot has no instrument metadata. The existing
@@ -152,6 +165,7 @@ export function createSavedWindowRestore(
     },
   ) => {
     const { shownWindow } = start;
+    const accountKey = accountIdentityKey(start.account?.accountLogin, start.account?.brokerServer);
     const savedSelection =
       run.bridgeState === 'connected'
         ? await savedSelectionFor(start.account, start.supportedTimeframes, shownWindow)
@@ -159,15 +173,18 @@ export function createSavedWindowRestore(
     if (run.disposed) {
       return;
     }
+    if (accountKey && state.restoredAccountKey !== accountKey) {
+      return;
+    }
     if (run.bridgeState === 'connected' && savedSelection) {
       openSavedWindow(adapter, savedSelection);
     } else if (run.bridgeState === 'connected' && shownWindow) {
       requestWindow(adapter, shownWindow);
     }
-    if (state.spent) {
-      settleStartRestore();
+    if (accountKey && state.restoredAccountKey === accountKey) {
+      settleAccountRestore(accountKey);
     }
   };
 
-  return { restoreOnFirstConnection, openStartWindow };
+  return { restoreForAccount, openStartWindow };
 }

@@ -389,14 +389,15 @@ export class BarStyleSeries {
     if (series === null) {
       return;
     }
-    if (level !== null) {
-      series.detachPrimitive(level);
-    }
     this.baselineLevel = null;
-    this.chart.removeSeries(series);
     this.series = null;
     this.options = {};
     this.drawnStyle = null;
+    // `chart.removeSeries` fires `crosshairMove` synchronously, so the fields above must be cleared first.
+    if (level !== null) {
+      series.detachPrimitive(level);
+    }
+    this.chart.removeSeries(series);
   }
 
   /** The options the series was drawn with, plus the base price the level applied since. */

@@ -185,11 +185,12 @@ export class PricePaneStacking {
 
   destroy(): void {
     this.unsubscribePaintOrder();
-    for (const host of this.hosts) {
+    const hosts = this.hosts.splice(0);
+    this.appliedOrderKey = undefined;
+    // `removeHostSeries` fires `crosshairMove` synchronously, so the tracking state above must be empty first.
+    for (const host of hosts) {
       this.deps.removeHostSeries(host.series);
     }
-    this.hosts.length = 0;
-    this.appliedOrderKey = undefined;
   }
 
   private pricePaneRows(): readonly PricePaneItem[] {

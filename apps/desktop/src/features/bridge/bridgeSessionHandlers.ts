@@ -35,7 +35,7 @@ interface BridgeSessionHandlersDependencies {
     ReturnType<typeof createBridgeMarketRuntime>,
     'cancelCandles' | 'cancelPrefetch' | 'resetPageState' | 'resetTickBars'
   >;
-  restore: { restoreOnFirstConnection: () => Promise<void> };
+  restore: { restoreForAccount: () => Promise<void> };
   restoreState: SavedWindowRestoreState;
 }
 
@@ -150,7 +150,7 @@ export function createBridgeSessionHandlers({
     run.bridgeState = next.state;
     restoreState.supportedTimeframes = next.supportedTimeframes;
     setStatus(next);
-    void restore.restoreOnFirstConnection();
+    void restore.restoreForAccount();
   };
 
   const onAccountSnapshot = (event: PayloadEvent<AccountSnapshot>) => {
@@ -164,7 +164,7 @@ export function createBridgeSessionHandlers({
       setAccount(nextAccount);
     }
     restoreState.connectedAccount = nextAccount;
-    void restore.restoreOnFirstConnection();
+    void restore.restoreForAccount();
   };
 
   const onPortfolioSnapshot = (event: PayloadEvent<PortfolioSnapshot>) => {

@@ -1,9 +1,11 @@
 //! The chart selection a reconnect reopens.
 //!
 //! A new session starts from the EA's chart symbol and the default timeframe
-//! unless the same terminal and account were showing something else. The memory
-//! lives in [`super::BridgeState`], outside every per-session reset, so a drop
-//! and a reconnect never change what the user was looking at.
+//! unless the same terminal and account were showing something else. Every
+//! account keeps its own window, so switching to another account and back
+//! reopens the one it was watching. The memory lives in [`super::BridgeState`],
+//! outside every per-session reset, so a drop and a reconnect never change what
+//! the user was looking at.
 //!
 //! A restored symbol can be unavailable. The EA answers that two ways: a
 //! correlated history failure (the series never synchronizes), handled by
@@ -11,6 +13,8 @@
 //! error that ends the session, handled by [`ChartSelectionMemory::session_ended`].
 //! Either way the restore is attempted once: the next request is the chart
 //! symbol, so a bad symbol can never reconnect-loop.
+
+use std::collections::HashMap;
 
 use super::BridgeState;
 use serde::Serialize;
@@ -23,7 +27,7 @@ pub(crate) struct ChartSelection {
 }
 
 /// Who the selection belongs to: another terminal or account starts afresh.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct TerminalIdentity {
     pub(crate) terminal: String,
     pub(crate) account: String,
@@ -32,6 +36,7 @@ pub(crate) struct TerminalIdentity {
 
 #[derive(Debug, Clone)]
 struct Restore {
+    identity: TerminalIdentity,
     requested: ChartSelection,
     fallback: ChartSelection,
 }
@@ -66,10 +71,9 @@ pub(crate) struct SessionStart {
 
 #[derive(Debug, Default)]
 pub(crate) struct ChartSelectionMemory {
-    owner: Option<TerminalIdentity>,
-    shown: Option<ChartSelection>,
+    shown_by_identity: HashMap<TerminalIdentity, ChartSelection>,
     restoring: Option<Restore>,
-    rejected: Option<ChartSelection>,
+    rejected_by_identity: HashMap<TerminalIdentity, ChartSelection>,
 }
 
 impl ChartSelectionMemory {
@@ -84,19 +88,19 @@ impl ChartSelectionMemory {
             timeframe: default_timeframe().to_owned(),
         };
         self.restoring = None;
-        let same_owner = self.owner.as_ref() == Some(identity);
         let rejected = self
-            .rejected
-            .take()
-            .filter(|_| same_owner)
+            .rejected_by_identity
+            .remove(identity)
             .map(|requested| SelectionFallbackView::new(requested, &fallback));
         let restorable = self
-            .shown
-            .clone()
-            .filter(|shown| same_owner && supported_timeframes.contains(&shown.timeframe));
+            .shown_by_identity
+            .get(identity)
+            .filter(|shown| supported_timeframes.contains(&shown.timeframe))
+            .cloned();
         let request = match restorable {
             Some(requested) => {
                 self.restoring = Some(Restore {
+                    identity: identity.clone(),
                     requested: requested.clone(),
                     fallback,
                 });
@@ -109,8 +113,7 @@ impl ChartSelectionMemory {
 
     /// The window the user is looking at; it is what the next session reopens.
     pub(crate) fn window_accepted(&mut self, identity: TerminalIdentity, shown: ChartSelection) {
-        self.owner = Some(identity);
-        self.shown = Some(shown);
+        self.shown_by_identity.insert(identity, shown);
         self.restoring = None;
     }
 
@@ -124,7 +127,7 @@ impl ChartSelectionMemory {
             return None;
         }
         let restore = self.restoring.take()?;
-        self.shown = None;
+        self.shown_by_identity.remove(&restore.identity);
         let view = SelectionFallbackView::new(restore.requested, &restore.fallback);
         Some((view, restore.fallback))
     }
@@ -135,8 +138,9 @@ impl ChartSelectionMemory {
     pub(crate) fn session_ended(&mut self, protocol_error: bool) {
         if let Some(restore) = self.restoring.take() {
             if protocol_error {
-                self.shown = None;
-                self.rejected = Some(restore.requested);
+                self.shown_by_identity.remove(&restore.identity);
+                self.rejected_by_identity
+                    .insert(restore.identity, restore.requested);
             }
         }
     }
@@ -293,5 +297,21 @@ mod tests {
         memory.session_ended(true);
         let next = memory.begin_session(&identity("2"), "EURUSD", &all_timeframes());
         assert_eq!(next.rejected, None);
+    }
+
+    #[test]
+    fn switching_to_another_account_and_back_reopens_each_accounts_selection() {
+        let mut memory = ChartSelectionMemory::default();
+        memory.window_accepted(identity("1"), selection("GBPUSD", "H1"));
+
+        let second_account = memory.begin_session(&identity("2"), "EURUSD", &all_timeframes());
+        assert_eq!(second_account.request, chart_default());
+        memory.window_accepted(identity("2"), selection("USDJPY", "D1"));
+
+        let first_account = memory.begin_session(&identity("1"), "EURUSD", &all_timeframes());
+        assert_eq!(first_account.request, selection("GBPUSD", "H1"));
+
+        let second_account = memory.begin_session(&identity("2"), "EURUSD", &all_timeframes());
+        assert_eq!(second_account.request, selection("USDJPY", "D1"));
     }
 }
