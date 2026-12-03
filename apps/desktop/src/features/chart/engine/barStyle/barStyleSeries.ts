@@ -213,6 +213,18 @@ export class BarStyleSeries {
   }
 
   /**
+   * The close the price axis shows of the newest bar, which the Bid and Ask are drawn on: the Heikin Ashi close
+   * while that style keeps the real prices off the scale, and none for every other style and setting.
+   */
+  drawnQuoteClose(): number | undefined {
+    const appearance = this.appearance;
+    if (appearance.style !== 'heikinAshi' || appearance.realPrices) {
+      return undefined;
+    }
+    return this.heikinAshiChain.newest()?.close;
+  }
+
+  /**
    * The prices the legend prints for the bar at `index`: the Heikin Ashi bar the chain holds, and the Heikin
    * Ashi bar before it, while that style plots prices of its own; the raw bar given for every other style,
    * whose prices are the ones the chart shows.

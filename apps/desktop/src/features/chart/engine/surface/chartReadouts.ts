@@ -13,7 +13,7 @@ import { chartStatusLine, type ChartStatusLine } from '../legend/chartStatusLine
 import type { MarketStatus } from '../legend/marketStatus';
 import { MarketStatusIndicator } from '../legend/marketStatusIndicator';
 import { OhlcReadout } from '../legend/ohlcReadout';
-import type { ChartOverlayState } from './buildChartPlugins';
+import type { QuotePrices } from '../quotes/drawnQuote';
 import { ChartFootprintView } from './chartFootprintView';
 
 /** The pointer readout the chart's one time format is published to, as the time zone display takes it. */
@@ -35,8 +35,8 @@ export interface ChartReadoutSeams {
   readonly indicators: Pick<ChartIndicators, 'hoveredBar' | 'setStatusLine'>;
   /** The shown symbol, which the OHLC line names and the countdown tags. */
   readonly symbol: () => string;
-  /** The live quote state, whose Bid/Ask the countdown reads. */
-  readonly overlayState: ChartOverlayState;
+  /** The quote as the price axis draws it, which the countdown tag reads and sits under. */
+  readonly drawnQuote: () => QuotePrices;
   /** The bars a chart type draws, which close on a price move rather than at a time. */
   readonly chartTypeBars: () => ChartTypeBarSource;
   /** The pane the footprint style's zoom is written to. */
@@ -85,8 +85,8 @@ export class ChartReadouts {
       symbol: seams.symbol,
       timeframe: () => seams.data.timeframe,
       barTimeSeconds: () => seams.data.lastBar()?.time,
-      bid: () => seams.overlayState.priceLines.bid,
-      ask: () => seams.overlayState.priceLines.ask,
+      bid: () => seams.drawnQuote().bid,
+      ask: () => seams.drawnQuote().ask,
       newestBarTicks: () => seams.data.lastBar()?.volume,
       chartTypeBars: () => seams.chartTypeBars().drawsOwnBars,
     });

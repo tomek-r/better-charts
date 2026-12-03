@@ -1,6 +1,5 @@
 import { LineStyle, type IPriceLine, type ISeriesApi } from 'lightweight-charts';
 import type { ChartOverlayState } from '../surface/buildChartPlugins';
-import type { BarStyleAppearance } from '../barStyle/barStyleAppearance';
 import { orderOverlayId } from '../trading/overlayIds';
 import { TRADING_COLORS } from '../trading/tradingOverlayDrawing';
 import {
@@ -11,6 +10,7 @@ import {
   type BidAskDrawingState,
   type ChartBidAskAppearance,
 } from '../surface/chartScalesAppearance';
+import { quoteOnDrawnClose, type QuotePrices } from './drawnQuote';
 import type { PriceAxisTagsPrimitive } from './priceAxisTagsPrimitive';
 import { isPositiveFinite } from '../../../../shared/finiteNumber';
 import { palette } from '../../../../shared/theme/palette';
@@ -30,14 +30,15 @@ const BID_QUOTE_LINE_ID = 'bid-ask:bid';
  * every tick, because it splits its labels around the series' last price and
  * that price alternates between the two sides of the spread.
  *
- * What is drawn of the pair, and in which colours, is the Bid and ask setting's, less what a bar style
- * hides (see `followBarStyle`): the trading overlays keep the palette colours the trading rows give them.
+ * What is drawn of the pair, and in which colours, is the Bid and ask setting's. While the price axis shows
+ * a Heikin Ashi close instead of the real prices, the pair marks that close and keeps the real spread (see
+ * `setDrawnClose`); the trading overlays keep the palette colours the trading rows give them.
  */
 export class PriceLineController {
   private readonly nativePriceLines = new Map<string, IPriceLine>();
   private bidAsk: ChartBidAskAppearance = DEFAULT_CHART_SCALES_APPEARANCE.bidAsk;
-  /** Whether the bar style on screen leaves the quote's lines and tags off: a Heikin Ashi chart on its own close. */
-  private barStyleHidesQuote = false;
+  /** The newest Heikin Ashi close while the price axis shows it, which the pair is drawn on; else undefined. */
+  private drawnClose: number | undefined;
 
   constructor(
     private readonly candles: ISeriesApi<'Candlestick'>,
@@ -48,7 +49,7 @@ export class PriceLineController {
   setBidAsk(ask?: number, bid?: number): void {
     this.state.priceLines.ask = ask;
     this.state.priceLines.bid = bid;
-    this.syncQuoteTags(ask, bid);
+    this.syncQuoteTags();
   }
 
   /** What the Bid and ask setting asks: which of the line and the tag are drawn, and in which colours. */
@@ -58,43 +59,44 @@ export class PriceLineController {
     }
     this.bidAsk = appearance;
     this.priceTags.applyOptions({ askColor: appearance.ask, bidColor: appearance.bid });
-    const { ask, bid } = this.state.priceLines;
-    this.syncQuoteTags(ask, bid);
+    this.syncQuoteTags();
     this.sync();
   }
 
   /**
-   * What the bar style asks of the quote: a Heikin Ashi chart whose price scale keeps the Heikin Ashi close
-   * draws no Bid or Ask line and no Bid or Ask tag, because they mark real prices that axis does not show.
-   * The Bid and ask setting itself is untouched, so what it draws comes back with the real prices or another
-   * style.
+   * Draws the pair on the close the price axis now shows, or back on the real prices: a Heikin Ashi chart whose
+   * real prices stay off the scale hands its newest Heikin Ashi close, and every other chart hands nothing.
    */
-  followBarStyle(appearance: BarStyleAppearance): void {
-    this.barStyleHidesQuote = appearance.style === 'heikinAshi' && !appearance.realPrices;
-    const { ask, bid } = this.state.priceLines;
-    this.syncQuoteTags(ask, bid);
+  setDrawnClose(close: number | undefined): void {
+    if (close === this.drawnClose) {
+      return;
+    }
+    this.drawnClose = close;
+    this.syncQuoteTags();
     this.sync();
+  }
+
+  /** The quote as the axis draws it: the real Bid and Ask, or the prices the drawn close puts them at. */
+  drawnQuote(): QuotePrices {
+    return quoteOnDrawnClose(this.state.priceLines, this.drawnClose);
+  }
+
+  /** The real Bid and Ask and where the axis draws them, which the dev test hook reads back. */
+  quotePrices(): { real: QuotePrices; drawn: QuotePrices } {
+    const { ask, bid } = this.state.priceLines;
+    return { real: { ask, bid }, drawn: this.drawnQuote() };
   }
 
   /** What is drawn of the quote right now, which the dev test hook reads back. */
   bidAskState(): BidAskDrawingState {
-    const { bid, ask } = this.bidAsk;
-    return { linesVisible: this.quoteLinesDrawn, labelsVisible: this.quoteTagsDrawn, bid, ask };
+    const { bid, ask, mode } = this.bidAsk;
+    return { linesVisible: drawsBidAskLines(mode), labelsVisible: drawsBidAskLabels(mode), bid, ask };
   }
 
-  /** Whether the quote's two lines are on the chart: the setting draws them and the bar style leaves them. */
-  private get quoteLinesDrawn(): boolean {
-    return drawsBidAskLines(this.bidAsk.mode) && !this.barStyleHidesQuote;
-  }
-
-  /** Whether the quote's two tags are on the price axis: the setting draws them and the bar style leaves them. */
-  private get quoteTagsDrawn(): boolean {
-    return drawsBidAskLabels(this.bidAsk.mode) && !this.barStyleHidesQuote;
-  }
-
-  /** The tags follow the prices only while they are drawn; hidden, they leave the axis alone. */
-  private syncQuoteTags(ask: number | undefined, bid: number | undefined): void {
-    if (this.quoteTagsDrawn) {
+  /** The tags mark the quote only while they are drawn; hidden, they leave the axis alone. */
+  private syncQuoteTags(): void {
+    const { ask, bid } = this.drawnQuote();
+    if (drawsBidAskLabels(this.bidAsk.mode)) {
       this.priceTags.update({ ask, bid });
       return;
     }
@@ -112,10 +114,11 @@ export class PriceLineController {
     const addQuoteLine = (id: string, price: number | undefined, color: string): void => {
       add(id, price, color, false);
     };
-    const { priceLines, staged, positions } = this.state;
-    if (this.quoteLinesDrawn) {
-      addQuoteLine(ASK_QUOTE_LINE_ID, priceLines.ask, this.bidAsk.ask);
-      addQuoteLine(BID_QUOTE_LINE_ID, priceLines.bid, this.bidAsk.bid);
+    const { staged, positions } = this.state;
+    if (drawsBidAskLines(this.bidAsk.mode)) {
+      const quote = this.drawnQuote();
+      addQuoteLine(ASK_QUOTE_LINE_ID, quote.ask, this.bidAsk.ask);
+      addQuoteLine(BID_QUOTE_LINE_ID, quote.bid, this.bidAsk.bid);
     }
 
     const draft = staged.order;

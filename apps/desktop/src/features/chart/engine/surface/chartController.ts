@@ -104,7 +104,7 @@ export class ChartController {
 
   constructor(
     private readonly host: HTMLDivElement,
-    private readonly state: ChartOverlayState,
+    state: ChartOverlayState,
     options: ChartControllerOptions,
   ) {
     const { chart, candles, future } = createChartSurface(host);
@@ -188,7 +188,7 @@ export class ChartController {
       data: this.data,
       indicators: this.chartIndicators,
       symbol: () => this.symbol,
-      overlayState: this.state,
+      drawnQuote: () => this.priceLines.drawnQuote(),
       chartTypeBars: () => this.chartTypeBars,
       pane: this.view,
       isRemoved: () => this.removed,
@@ -347,7 +347,6 @@ export class ChartController {
     // The footprint style zooms the pane in for the room its columns need, and back out when it is left.
     this.readouts.followBarStyle(appearance.style);
     this.chartTypeBars.setAppearance(appearance);
-    this.priceLines.followBarStyle(appearance);
     this.afterBarsChanged();
   }
   /**
@@ -385,6 +384,8 @@ export class ChartController {
   scalesState(): ChartScalesState {
     return this.scales.drawnState();
   }
+  /** The real Bid and Ask and where the chart draws them, which the dev test hook reads back. */
+  readonly quotePrices = () => this.priceLines.quotePrices();
   /** The OHLC line and the indicator rows that the settings dialog's Status line tab controls. */
   statusLine(): ChartStatusLine {
     return this.readouts.statusLine();
@@ -506,6 +507,7 @@ export class ChartController {
 
   /** Brings everything that reads the bars up to date after they changed. */
   private afterBarsChanged(): void {
+    this.priceLines.setDrawnClose(this.data.drawnQuoteClose());
     this.readouts.barsChanged();
     this.refreshOverlays();
     this.scales.syncCountdown();

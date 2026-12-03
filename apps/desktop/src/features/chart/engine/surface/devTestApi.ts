@@ -21,6 +21,7 @@ import {
   type PaneScaleReading,
   type PriceScaleReading,
 } from '../priceScale/priceScaleReadings';
+import type { QuotePrices } from '../quotes/drawnQuote';
 import type { ChartSizedLineAppearance } from './chartAppearance';
 import type { RenderViewport } from './overlayRenderer';
 import type { ChartScalesState } from './chartScalesAppearance';
@@ -125,6 +126,8 @@ export interface DevTestApi {
   chartOption(name: 'hoveredSeriesOnTop'): boolean;
   /** What the scales settings set: the A/L row, the scale's shape and symbol tag, the countdown and the labels. */
   scales(): ChartScalesState;
+  /** The real Bid and Ask and where the chart draws them, which a Heikin Ashi chart moves onto its own close. */
+  quotePrices(): { real: QuotePrices; drawn: QuotePrices };
   /** Every indicator the display layer draws, in the order it was shown, as plain copies of its lines. */
   indicators(): IndicatorLayerState[];
   /** How many panes the chart has, the price pane included. */
@@ -233,6 +236,7 @@ interface DevTestApiSources {
   rightMarginBars(): number;
   crosshairStyle(): ChartSizedLineAppearance;
   scalesState(): ChartScalesState;
+  quotePrices(): { real: QuotePrices; drawn: QuotePrices };
   candleUpdateCount(): number;
 }
 
@@ -251,6 +255,7 @@ interface DevTestReadings {
   drawingHostOrders(): readonly DrawingHostOrder[];
   crosshairStyle(): ChartSizedLineAppearance;
   scalesState(): ChartScalesState;
+  quotePrices(): { real: QuotePrices; drawn: QuotePrices };
   candleUpdateCount(): number;
 }
 
@@ -329,6 +334,7 @@ function buildDevTestApi({
   rightMarginBars,
   crosshairStyle,
   scalesState,
+  quotePrices,
   candleUpdateCount,
 }: DevTestApiSources): DevTestApi {
   return {
@@ -350,6 +356,7 @@ function buildDevTestApi({
     appearance: () => appearanceState({ chart, rightMarginBars, crosshairStyle }),
     chartOption: (name) => chart.options()[name],
     scales: scalesState,
+    quotePrices,
     indicators: () => indicatorLayer.state(),
     paneCount: () => chart.panes().length,
     priceSeriesTypes: () =>
@@ -413,6 +420,7 @@ export function installChartDevTestApi(
     rightMarginBars: () => pane.rightMarginBars(),
     crosshairStyle: () => readings.crosshairStyle(),
     scalesState: () => readings.scalesState(),
+    quotePrices: () => readings.quotePrices(),
     candleUpdateCount: () => readings.candleUpdateCount(),
   });
 }
