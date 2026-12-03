@@ -494,11 +494,12 @@ export class IndicatorLayer {
     if (shown === undefined) {
       return;
     }
+    // `chart.removeSeries` fires `crosshairMove` synchronously, so `shown` must drop `id` before its series go.
+    this.shown.delete(id);
     this.detachExtras(shown);
     for (const series of shown.series) {
       removePlotSeries(this.chart, series);
     }
-    this.shown.delete(id);
   }
 
   /**

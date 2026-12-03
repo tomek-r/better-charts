@@ -246,3 +246,38 @@ async fn plain_drop_before_the_restored_window_keeps_asking_for_the_users_select
     assert_eq!(selection(&reopened.history), ("GBPUSD", "H1"));
     assert!(!harness.events.has_event("selection-fallback"));
 }
+
+#[tokio::test]
+async fn switching_to_another_account_and_back_reopens_the_previous_accounts_selection() {
+    let harness = bridge_for_sessions(3).await;
+    let mut first = BridgeClient::connect(harness.addr).await.unwrap();
+    show_user_selection(&harness, &mut first, "GBPUSD", "H1").await;
+    drop_connection(&harness, first).await;
+
+    // Another account of the same terminal opens its own default window.
+    let mut second = BridgeClient::connect(harness.addr).await.unwrap();
+    let hello = hello_with(|payload| payload["account_login"] = serde_json::json!("009999"));
+    let fresh = complete_handshake_with_hello(&mut second, hello).await;
+    let default_window = ("EURUSD", trading_core::protocol::default_timeframe());
+    assert_eq!(selection(&fresh.history), default_window);
+    second
+        .send(BridgeClient::envelope(
+            MessageType::HistorySnapshot,
+            "snap-fresh",
+            Some(&fresh.session),
+            history_snapshot(&fresh.history_id, default_window.0, default_window.1),
+        ))
+        .await
+        .unwrap();
+    let shown = wait_until(WAIT, || {
+        harness.state.market.lock().unwrap().symbol.as_deref() == Some(default_window.0)
+    })
+    .await;
+    assert!(shown, "the other account's window is on screen");
+    drop_connection(&harness, second).await;
+
+    let mut third = BridgeClient::connect(harness.addr).await.unwrap();
+    let reopened = complete_handshake(&mut third, &harness).await;
+    assert_eq!(selection(&reopened.history), ("GBPUSD", "H1"));
+    assert!(!harness.events.has_event("selection-fallback"));
+}

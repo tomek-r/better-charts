@@ -85,9 +85,10 @@ export class IndicatorRuntime {
     if (!entry) {
       return;
     }
+    // `chart.removeSeries` fires `crosshairMove` synchronously, so `attached` must drop the id before detaching.
+    this.attached.delete(instanceId);
     entry.indicator.dispose?.();
     this.layer.remove(instanceId);
-    this.attached.delete(instanceId);
     this.changed();
   }
 

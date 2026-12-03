@@ -10,17 +10,18 @@ export interface LastChartSelection {
 
 export const lastChartSelectionKey = 'better-charts.last-chart-selection.v1';
 
-// The session's default window is on screen before the saved one is read. Until the
-// start has decided what to reopen, persisting would overwrite the saved window with
-// that default. One app run decides once, so this is page-wide state.
-let startRestoreSettled = false;
+// The session's default window is on screen before the saved one is read. Until an
+// account's restore has decided what to reopen, persisting would overwrite that
+// account's saved window with the default. Every account settles once per app run,
+// so this is page-wide state.
+let settledRestoreAccountKey: string | undefined;
 
-export function settleStartRestore(): void {
-  startRestoreSettled = true;
+export function settleAccountRestore(accountKey: string): void {
+  settledRestoreAccountKey = accountKey;
 }
 
-export function isStartRestoreSettled(): boolean {
-  return startRestoreSettled;
+export function isAccountRestoreSettled(accountKey: string | undefined): boolean {
+  return Boolean(accountKey && settledRestoreAccountKey === accountKey);
 }
 
 /** One entry per account identity; the identity itself is the storage key. */

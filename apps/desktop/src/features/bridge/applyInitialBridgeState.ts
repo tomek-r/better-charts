@@ -81,7 +81,7 @@ export function applyInitialBridgeState(
   if (run.bridgeState === 'connected' && account) {
     restoreState.connectedAccount = account;
     // This start path applies the saved window itself, before any listener event.
-    restoreState.spent = Boolean(accountIdentityKey(account.accountLogin, account.brokerServer));
+    restoreState.restoredAccountKey = accountIdentityKey(account.accountLogin, account.brokerServer);
   }
   if (initialPortfolio) {
     session.setPortfolio(normalizePortfolio(initialPortfolio));
