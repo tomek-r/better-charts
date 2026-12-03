@@ -52,10 +52,12 @@ export interface ChartToolGeometry {
  * - `aboveTradingOverlays`: above every trading overlay, under the pointer readout labels.
  *
  * The layers that exist are `pane`, `otherPane`, `priceAxis` and `timeAxis` at `belowTradingOverlays`,
- * and `pane`, `timeAxis` and `priceAxis` at `aboveTradingOverlays`. `otherPane` exists only at
- * `belowTradingOverlays`, once per pane below the price pane: those panes hold no trading overlay to
- * sit above. The three `aboveTradingOverlays` surfaces are painted only while the pointer is over the
- * pane, so a line can follow the pointer across the axes (separate canvases). The `timeAxis` pass at
+ * and `pane`, `otherPane`, `timeAxis` and `priceAxis` at `aboveTradingOverlays`. `otherPane` exists at
+ * both depths, once per pane below the price pane: at `belowTradingOverlays` for the chart-wide
+ * drawings, and at `aboveTradingOverlays` for the pointer overlays such as the crosshair, which paint
+ * above that pane's series and above its own below-trading-overlays tools. The `aboveTradingOverlays`
+ * surfaces are painted only while the pointer is over the pane, so a line can follow the pointer
+ * across the axes (separate canvases). The `timeAxis` pass at
  * `belowTradingOverlays` is painted on every repaint instead, pointer over the pane or not, so a
  * vertical line or a crossline keeps its time label on the axis as a price tag stays on the price axis.
  *

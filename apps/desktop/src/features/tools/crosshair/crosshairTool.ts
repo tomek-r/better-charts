@@ -90,7 +90,7 @@ export class CrosshairTool implements ChartTool {
           context.fillRect(start, offset, thickness, run);
         });
       }
-      if (surface !== 'timeAxis') {
+      if (surface !== 'timeAxis' && surface !== 'otherPane') {
         const { start, thickness } = snappedLine(point.y, verticalPixelRatio, lineWidth);
         paintRun(width, pattern, horizontalPixelRatio, (offset, run) => {
           context.fillRect(offset, start, run, thickness);

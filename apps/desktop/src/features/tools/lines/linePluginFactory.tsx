@@ -480,7 +480,7 @@ interface CrossPaneLine {
  * tag and no handle, which all belong to the price pane the drawing is edited on.
  */
 function paintCrossPaneLines(target: ChartDrawTarget, lines: readonly CrossPaneLine[]): void {
-  if (target.layer.surface !== 'otherPane') {
+  if (target.layer.surface !== 'otherPane' || target.layer.depth !== 'belowTradingOverlays') {
     return;
   }
   const paneHeight = target.viewport.chartRect.height;

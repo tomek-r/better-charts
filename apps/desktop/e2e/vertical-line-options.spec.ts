@@ -1,7 +1,10 @@
 import { expect, test } from '@playwright/test';
 import type { SettingInputDefinition, SettingValues } from '../src/features/chart/engine/settings/settingInputs';
 import { resolveSettingValues } from '../src/features/chart/engine/settings/settingsSchema';
-import { OTHER_PANE_BELOW_TRADING_OVERLAYS } from '../src/features/chart/engine/surface/drawTarget';
+import {
+  OTHER_PANE_ABOVE_TRADING_OVERLAYS,
+  OTHER_PANE_BELOW_TRADING_OVERLAYS,
+} from '../src/features/chart/engine/surface/drawTarget';
 import type {
   ChartDrawLayer,
   ChartDrawTarget,
@@ -97,8 +100,12 @@ function paintOnPricePane({ tool, drawingId }: PlacedLine, calls: PaneCalls): vo
 }
 
 /** The tools' pass on a pane below the price pane, as the other-pane primitive hands it to every tool. */
-function paintOnLowerPane({ tool }: PlacedLine, calls: PaneCalls): void {
-  tool.draw?.(paneTarget(calls, OTHER_PANE_BELOW_TRADING_OVERLAYS, LOWER_PANE_HEIGHT));
+function paintOnLowerPane(
+  { tool }: PlacedLine,
+  calls: PaneCalls,
+  layer: ChartDrawLayer = OTHER_PANE_BELOW_TRADING_OVERLAYS,
+): void {
+  tool.draw?.(paneTarget(calls, layer, LOWER_PANE_HEIGHT));
 }
 
 /** The vertical lines a pass painted, read from the crisp fills a one-pixel orthogonal line is made of. */
@@ -165,6 +172,14 @@ test('with Extend on, the line is painted on a pane below the price pane at the 
   const [onPricePane] = paintedLines(pricePane);
   const [onLowerPane] = paintedLines(lowerPane);
   expect(onLowerPane).toEqual({ x: onPricePane.x, top: 0, height: LOWER_PANE_HEIGHT });
+});
+
+test('an extended line paints nothing above the lower pane, where the pointer overlay goes', () => {
+  const lowerPane = newPaneCalls();
+
+  paintOnLowerPane(placeVerticalLine({ text: LABEL }), lowerPane, OTHER_PANE_ABOVE_TRADING_OVERLAYS);
+
+  expect(paintedLines(lowerPane)).toEqual([]);
 });
 
 test('the extended line carries no label and no handle on the pane below the price pane', () => {
