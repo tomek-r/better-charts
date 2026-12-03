@@ -7,7 +7,8 @@ import type {
   Time,
 } from 'lightweight-charts';
 import { PRICE_PANE_INDEX } from '../indicators/indicatorPanes';
-import { createDrawTarget, OTHER_PANE_BELOW_TRADING_OVERLAYS } from './drawTarget';
+import { createDrawTarget, OTHER_PANE_ABOVE_TRADING_OVERLAYS, OTHER_PANE_BELOW_TRADING_OVERLAYS } from './drawTarget';
+import { OtherPaneSeam } from './otherPaneSeam';
 import type { RenderViewport } from './overlayRenderer';
 import type { ChartDrawTarget } from '../tools/toolContract';
 
@@ -35,12 +36,26 @@ function paneViewport(viewport: RenderViewport, paneHeight: number): RenderViewp
 export class OtherPaneToolPrimitive implements IPanePrimitive {
   requestUpdate?: () => void;
   private readonly pane: readonly IPrimitivePaneView[];
+  private readonly seam = new OtherPaneSeam();
   constructor(host: OtherPaneRenderHost) {
+    const seam = this.seam;
     const panePass: IPrimitivePaneRenderer = {
       draw(renderTarget) {
         renderTarget.useMediaCoordinateSpace(({ context, mediaSize }) => {
           const viewport = paneViewport(host.viewport(), mediaSize.height);
           host.drawTools(createDrawTarget(renderTarget, context, viewport, OTHER_PANE_BELOW_TRADING_OVERLAYS));
+          host.drawTools(createDrawTarget(renderTarget, context, viewport, OTHER_PANE_ABOVE_TRADING_OVERLAYS));
+          if (typeof HTMLCanvasElement === 'undefined' || !(context.canvas instanceof HTMLCanvasElement)) {
+            return;
+          }
+          const bitmap = renderTarget.useBitmapCoordinateSpace(
+            ({ horizontalPixelRatio, verticalPixelRatio, bitmapSize }) => ({
+              horizontalPixelRatio,
+              verticalPixelRatio,
+              width: bitmapSize.width,
+            }),
+          );
+          seam.paint(context.canvas.parentElement, bitmap, (target) => host.drawTools(target), host.viewport());
         });
       },
     };
@@ -51,6 +66,7 @@ export class OtherPaneToolPrimitive implements IPanePrimitive {
   }
   detached(): void {
     this.requestUpdate = undefined;
+    this.seam.remove();
   }
   // The library caches views by array identity, so the same array comes back every time.
   paneViews(): readonly IPrimitivePaneView[] {

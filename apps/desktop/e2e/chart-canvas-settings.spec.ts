@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { ColorType, LineStyle } from 'lightweight-charts';
 import type { ChartAppearanceState } from '../src/features/chart/engine/surface/devTestApi';
 import { palette } from '../src/shared/theme/palette';
+import { FAST_PLOT, frameOf, paneCount, showFrame } from './helpers/indicatorFrames';
 import { decodePng, parseHexColor, pixelAt } from './helpers/pngPixels';
 import { chartScopeKey, expectNoErrors, gotoWithStub } from './helpers/tauriStub';
 
@@ -34,6 +35,14 @@ const POINTER = { x: 300, y: 150 };
 const LINE_CLIP_HALF_WIDTH = 8;
 /** How far above the pointer the slice is taken, clear of the horizontal line. */
 const LINE_CLIP_ABOVE_POINTER = 30;
+/** The id the own-pane indicator is shown under, which owns the pane under the price pane. */
+const OSC_ID = 'osc';
+/** How far into the pane under the price pane the vertical line is measured, clear of its top edge. */
+const LOWER_PANE_INSET = 30;
+/** How far above the chart host the pointer is parked to make the crosshair leave the chart. */
+const POINTER_ABOVE_HOST = 40;
+/** The price pane and the one own-pane indicator: how many panes the chart holds under the test. */
+const TWO_PANES = 2;
 
 /** What the chart is drawn with right now, read back through the DEV test hook. */
 async function appearance(page: Page): Promise<ChartAppearanceState> {
@@ -56,17 +65,71 @@ async function selectCrosshairTool(page: Page): Promise<void> {
   await page.locator('.tool-flyout').getByRole('menuitemradio', { name: 'Crosshair pointer' }).click();
 }
 
-/** Device pixels of the crosshair's own colour across one row of the pane: how thick it draws the line. */
-async function drawnCrosshairWidth(page: Page, pointer: { x: number; y: number }): Promise<number> {
+/**
+ * Device pixels of the crosshair's own colour across one row of the pane: how thick it draws the line.
+ * `sampleY` is the page y of that row, the pointer's own pane row unless a case measures another pane.
+ */
+async function drawnCrosshairWidth(
+  page: Page,
+  pointer: { x: number; y: number },
+  sampleY: number = pointer.y - LINE_CLIP_ABOVE_POINTER,
+): Promise<number> {
   const clip = {
     x: pointer.x - LINE_CLIP_HALF_WIDTH,
-    y: pointer.y - LINE_CLIP_ABOVE_POINTER,
+    y: sampleY,
     width: 2 * LINE_CLIP_HALF_WIDTH,
     height: 1,
   };
   const row = decodePng(await page.screenshot({ clip }));
   const colors = Array.from({ length: row.width }, (_, x) => pixelAt(row, x, 0));
   return colors.filter((color) => color.join() === SEEDED_CROSSHAIR_RGB).length;
+}
+
+/** What the stub collected while the chart opened, for the error check at the end of a test. */
+type StubErrors = Awaited<ReturnType<typeof gotoWithStub>>;
+
+/** Seeds the thick crosshair, opens the chart and waits for that width to reach the appearance. */
+async function openChartWithCrosshair(page: Page): Promise<StubErrors> {
+  const collected = await gotoWithStub(page, {
+    chartSettingOverrides: {
+      [EURUSD_CHART]: {
+        canvas: { crosshair: { color: SEEDED_CROSSHAIR_COLOR, style: 'solid', width: SEEDED_CROSSHAIR_WIDTH } },
+      },
+    },
+  });
+  await openChart(page);
+  await expect.poll(async () => (await appearance(page)).crosshair.width).toBe(SEEDED_CROSSHAIR_WIDTH);
+  return collected;
+}
+
+/** The chart host's top left in page px: the origin every pointer position and clip here is measured from. */
+async function chartOrigin(page: Page): Promise<{ x: number; y: number }> {
+  const host = (await page.locator('.chart-host').boundingBox())!;
+  return { x: host.x, y: host.y };
+}
+
+/** POINTER inside the price pane, in page px. */
+function pointerInPane(origin: { x: number; y: number }): { x: number; y: number } {
+  return { x: origin.x + POINTER.x, y: origin.y + POINTER.y };
+}
+
+/** Selects the crosshair tool, rests the pointer at `point` and waits until it reports its lines drawn. */
+async function hoverWithCrosshair(page: Page, point: { x: number; y: number }): Promise<void> {
+  await selectCrosshairTool(page);
+  await page.mouse.move(point.x, point.y);
+  await expect.poll(async () => page.evaluate(() => window.__chartTest?.tool('crosshair')?.linesVisible())).toBe(true);
+}
+
+/** The device pixels a crosshair line of the seeded width covers on screen. */
+async function drawnCrosshairDeviceWidth(page: Page): Promise<number> {
+  // The tool draws whole device pixels, so a CSS px of thickness is one device pixel of the screenshot.
+  const pixelRatio = await page.evaluate(() => window.devicePixelRatio);
+  return Math.max(1, Math.round(SEEDED_CROSSHAIR_WIDTH * pixelRatio));
+}
+
+/** The UTC seconds of the bars the opened chart holds, which a frame's bars are keyed by. */
+async function barTimes(page: Page): Promise<number[]> {
+  return page.evaluate(() => window.__chartTest!.data().map((bar) => bar.time));
 }
 
 test('a default chart keeps the background, grids, scales and margins it has always had', async ({ page }) => {
@@ -167,25 +230,46 @@ test('a chart whose crosshair was recoloured draws the pointer lines in that col
 });
 
 test('a chart whose crosshair was made thicker draws the pointer lines that many pixels wide', async ({ page }) => {
-  const collected = await gotoWithStub(page, {
-    chartSettingOverrides: {
-      [EURUSD_CHART]: {
-        canvas: { crosshair: { color: SEEDED_CROSSHAIR_COLOR, style: 'solid', width: SEEDED_CROSSHAIR_WIDTH } },
-      },
-    },
-  });
-  await openChart(page);
-  await expect.poll(async () => (await appearance(page)).crosshair.width).toBe(SEEDED_CROSSHAIR_WIDTH);
+  const collected = await openChartWithCrosshair(page);
 
-  const host = (await page.locator('.chart-host').boundingBox())!;
-  await selectCrosshairTool(page);
-  const pointer = { x: host.x + POINTER.x, y: host.y + POINTER.y };
-  await page.mouse.move(pointer.x, pointer.y);
-  await expect.poll(async () => page.evaluate(() => window.__chartTest?.tool('crosshair')?.linesVisible())).toBe(true);
+  const pointer = pointerInPane(await chartOrigin(page));
+  await hoverWithCrosshair(page, pointer);
 
-  // The tool draws whole device pixels, so a CSS px of thickness is one device pixel of the screenshot.
-  const pixelRatio = await page.evaluate(() => window.devicePixelRatio);
-  const drawnWidth = Math.max(1, Math.round(SEEDED_CROSSHAIR_WIDTH * pixelRatio));
+  const drawnWidth = await drawnCrosshairDeviceWidth(page);
   await expect.poll(async () => drawnCrosshairWidth(page, pointer)).toBe(drawnWidth);
+  expectNoErrors(collected);
+});
+
+test('the pointer crosshair paints over the pane under the price pane', async ({ page }) => {
+  const collected = await openChartWithCrosshair(page);
+  await showFrame(
+    page,
+    OSC_ID,
+    frameOf([FAST_PLOT], await barTimes(page), (_plot, bar) => bar),
+    'own',
+  );
+  await expect.poll(async () => paneCount(page)).toBe(TWO_PANES);
+
+  const origin = await chartOrigin(page);
+  const pointer = pointerInPane(origin);
+  await hoverWithCrosshair(page, pointer);
+
+  // The pane's own canvas carries the same vertical line as the price pane, so it must paint over its series.
+  const { paneHeight } = await page.evaluate(() => window.__chartTest!.priceScale());
+  const lowerPaneY = origin.y + paneHeight + LOWER_PANE_INSET;
+  const drawnWidth = await drawnCrosshairDeviceWidth(page);
+  await expect.poll(async () => drawnCrosshairWidth(page, pointer, lowerPaneY)).toBe(drawnWidth);
+
+  // Rows across the horizontal pane edge: the bottom of the price pane, the separator row, the indicator
+  // pane's top border and its first rows. The seam fills the two rows no pane canvas paints over.
+  const edgeOffsets = [-2, -1, 0, 1, 2, 3];
+  for (const offset of edgeOffsets) {
+    const edgeY = origin.y + paneHeight + offset;
+    await expect.poll(async () => drawnCrosshairWidth(page, pointer, edgeY)).toBe(drawnWidth);
+  }
+
+  await page.mouse.move(pointer.x, origin.y - POINTER_ABOVE_HOST);
+  await expect.poll(async () => drawnCrosshairWidth(page, pointer, lowerPaneY)).toBe(0);
+  await expect.poll(async () => drawnCrosshairWidth(page, pointer, origin.y + paneHeight)).toBe(0);
   expectNoErrors(collected);
 });

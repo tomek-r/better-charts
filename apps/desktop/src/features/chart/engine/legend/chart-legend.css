@@ -233,6 +233,16 @@
   left: 12px;
 }
 
+/* Bridges the 1px separator row and the 1px top border of an indicator pane, so vertical lines
+   cross the horizontal edge without a gap. */
+.chart-pane-seam-canvas {
+  position: absolute;
+  top: 0;
+  z-index: 4;
+  height: 2px;
+  pointer-events: none;
+}
+
 /* The pane separator's hover band, drawn over the pane's width only: the library's own band (made
    transparent) spans the price axis too. It shows while the library's resize handle beside it is
    hovered, and while a drag shows the library's full-window backdrop. */
