@@ -1,7 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import { waitTwoAnimationFrames } from './helpers/animationFrames';
+import { chooseBarStyle } from './helpers/barStyleMenu';
 import { decodePng, parseHexColor, pixelAt, type DecodedPng } from './helpers/pngPixels';
 import { chartScopeKey, expectNoErrors, gotoWithStub, windowCandles } from './helpers/tauriStub';
+import type { ChartBidAskAppearance } from '../src/features/chart/engine/surface/chartScalesAppearance';
 
 /**
  * The bars the chart draws once its saved bar style is not candles: a second series draws every other
@@ -308,11 +310,22 @@ test('the heikin ashi style draws the candle series on the heikin ashi prices', 
   expectNoErrors(collected);
 });
 
-/** Opens the chart on Heikin Ashi with its saved settings, and reads its raw bars and its series' state. */
-async function openHeikinAshi(page: Page, heikinAshiSettings: Record<string, unknown> = {}) {
+/**
+ * Opens the chart on Heikin Ashi with its saved settings and any other saved override, such as the Bid and ask
+ * setting, and reads its raw bars and its series' state.
+ */
+async function openHeikinAshi(
+  page: Page,
+  heikinAshiSettings: Record<string, unknown> = {},
+  otherSettings: Record<string, unknown> = {},
+) {
   const collected = await gotoWithStub(page, {
     chartSettingOverrides: {
-      [EURUSD_CHART]: { barStyle: 'heikinAshi', barStyles: { heikinAshi: heikinAshiSettings } },
+      [EURUSD_CHART]: {
+        barStyle: 'heikinAshi',
+        barStyles: { heikinAshi: heikinAshiSettings },
+        ...otherSettings,
+      },
     },
   });
   await openChart(page);
@@ -343,6 +356,47 @@ test('the heikin ashi legend prints the real prices once the real prices are on 
   await expect(page.getByLabel(CANDLE_LEGEND_LABEL)).toContainText(
     await legendCloseText(page, bars[bars.length - 1]!.close),
   );
+  expectNoErrors(collected);
+});
+
+/** The Bid and ask setting the quote cases save: both its drawings on, in colours no default draws. */
+const SAVED_QUOTE: ChartBidAskAppearance = { mode: 'lineAndLabel', bid: '#112233', ask: '#445566' };
+
+/** The quote as the chart draws it now: whether its lines and its tags are on, and the colours it gave them. */
+async function drawnQuote(page: Page) {
+  return page.evaluate(() => window.__chartTest!.scales().bidAsk);
+}
+
+test('a heikin ashi chart draws no Bid or Ask line or tag while real prices are off the scale', async ({ page }) => {
+  const { collected } = await openHeikinAshi(page, {}, { scales: { bidAsk: SAVED_QUOTE } });
+
+  const quote = await drawnQuote(page);
+  // Both are held back, while the saved Bid and ask setting keeps its own colours for when they return.
+  expect(quote.linesVisible).toBe(false);
+  expect(quote.labelsVisible).toBe(false);
+  expect(quote.bid).toBe(SAVED_QUOTE.bid);
+  expect(quote.ask).toBe(SAVED_QUOTE.ask);
+  expectNoErrors(collected);
+});
+
+test('the Bid and Ask lines and tags come back once the real prices are on the price scale', async ({ page }) => {
+  const { collected } = await openHeikinAshi(
+    page,
+    { realPricesOnPriceScale: true },
+    { scales: { bidAsk: SAVED_QUOTE } },
+  );
+
+  expect(await drawnQuote(page)).toMatchObject({ linesVisible: true, labelsVisible: true });
+  expectNoErrors(collected);
+});
+
+test('the Bid and Ask lines and tags come back when the chart stops drawing Heikin Ashi', async ({ page }) => {
+  const { collected } = await openHeikinAshi(page, {}, { scales: { bidAsk: SAVED_QUOTE } });
+  expect(await drawnQuote(page)).toMatchObject({ linesVisible: false, labelsVisible: false });
+
+  await chooseBarStyle(page, 'Candles');
+
+  await expect.poll(async () => drawnQuote(page)).toMatchObject({ linesVisible: true, labelsVisible: true });
   expectNoErrors(collected);
 });
 

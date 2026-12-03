@@ -347,6 +347,7 @@ export class ChartController {
     // The footprint style zooms the pane in for the room its columns need, and back out when it is left.
     this.readouts.followBarStyle(appearance.style);
     this.chartTypeBars.setAppearance(appearance);
+    this.priceLines.followBarStyle(appearance);
     this.afterBarsChanged();
   }
   /**
@@ -492,9 +493,7 @@ export class ChartController {
     this.liveCandleHold.destroy();
     this.readouts.destroy();
     this.scaleControls.destroy();
-    this.candles.detachPrimitive(this.pointer.labels);
-    this.candles.detachPrimitive(this.priceTags);
-    this.candles.detachPrimitive(this.primitive);
+    [this.pointer.labels, this.priceTags, this.primitive].forEach((p) => this.candles.detachPrimitive(p));
     this.stacking.destroy();
     this.chartIndicators.destroy();
     this.chartTypeBars.destroy();

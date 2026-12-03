@@ -370,7 +370,8 @@ const POINT_FIGURE_FIELDS: readonly ChartSettingField[] = [
 
 /**
  * Whether the price scale keeps the real MT5 prices on a Heikin Ashi chart: unticked, the drawn series
- * labels its own close there and the legend prints the Heikin Ashi bars.
+ * labels its own close there and the legend prints the Heikin Ashi bars, and the Bid and Ask lines and tags
+ * are left off the chart because they mark real prices the scale does not show.
  */
 const HEIKIN_ASHI_REAL_PRICES_FIELD: CheckboxSettingField = {
   kind: 'checkbox',
@@ -379,8 +380,8 @@ const HEIKIN_ASHI_REAL_PRICES_FIELD: CheckboxSettingField = {
   defaultValue: false,
 };
 
-/** The Heikin Ashi candles' colours, then where the price scale keeps its labels. */
-const HEIKIN_ASHI_FIELDS: readonly ChartSettingField[] = [...CANDLE_FIELDS, HEIKIN_ASHI_REAL_PRICES_FIELD];
+/** The Heikin Ashi section opens on where the price scale keeps its labels, then offers the candles' colours. */
+const HEIKIN_ASHI_FIELDS: readonly ChartSettingField[] = [HEIKIN_ASHI_REAL_PRICES_FIELD, ...CANDLE_FIELDS];
 
 function settingsSection(style: BarStyle, fields: readonly ChartSettingField[]): BarStyleSettingsSection {
   return { title: barStyleLabel(style), fields };
