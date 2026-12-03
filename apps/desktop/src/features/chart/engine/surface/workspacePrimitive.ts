@@ -98,6 +98,10 @@ export class WorkspacePrimitive extends RepaintablePrimitive {
   /** Repaints the price pane's passes and gives every pane below it its tools' pass, new panes included. */
   refresh(): void {
     this.requestUpdate?.();
+    this.refreshOtherPanes();
+  }
+  /** Attaches a tools' pass to any new pane below the price pane and repaints every such pass. */
+  refreshOtherPanes(): void {
     if (this.chart !== undefined) {
       this.otherPanes.sync(this.chart.panes());
     }

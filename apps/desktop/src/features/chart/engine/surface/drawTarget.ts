@@ -25,6 +25,10 @@ export const PRICE_AXIS_ABOVE_TRADING_OVERLAYS: ChartDrawLayer = {
   surface: 'priceAxis',
   depth: 'aboveTradingOverlays',
 };
+export const OTHER_PANE_ABOVE_TRADING_OVERLAYS: ChartDrawLayer = {
+  surface: 'otherPane',
+  depth: 'aboveTradingOverlays',
+};
 
 /**
  * Builds the target of one drawing's paint pass on the pane: no layer with it, because the chart's

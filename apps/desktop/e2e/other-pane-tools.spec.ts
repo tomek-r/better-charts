@@ -7,8 +7,9 @@ import {
 } from '../src/features/chart/engine/surface/otherPaneToolPrimitive';
 import type { RenderTarget } from '../src/features/chart/engine/surface/drawTarget';
 import type { RenderViewport } from '../src/features/chart/engine/surface/overlayRenderer';
-import type { ChartDrawTarget } from '../src/features/chart/engine/tools/toolContract';
-import { fakePane, newPaneCalls } from './helpers/fakePane';
+import type { ChartDrawLayer, ChartDrawTarget } from '../src/features/chart/engine/tools/toolContract';
+import { CrosshairTool } from '../src/features/tools/crosshair/crosshairTool';
+import { fakePane, newPaneCalls, type PaneCalls } from './helpers/fakePane';
 
 /**
  * The tool pass of a pane below the price pane. Its views are handed to the library directly, so no browser
@@ -32,6 +33,15 @@ const PRICE_PANE_VIEWPORT: RenderViewport = {
 
 /** The layer such a pane must carry: below the trading overlays, on a pane other than the price pane. */
 const OTHER_PANE_BELOW_TRADING_OVERLAYS = { surface: 'otherPane', depth: 'belowTradingOverlays' } as const;
+
+/** The layer the pointer's own overlays carry on such a pane: over its series and its below-overlay tools. */
+const OTHER_PANE_ABOVE_TRADING_OVERLAYS = { surface: 'otherPane', depth: 'aboveTradingOverlays' } as const;
+
+/** Where the crosshair cases rest the pointer, in the lower pane's CSS px. */
+const CROSSHAIR_POINTER = { x: 120, y: 45 };
+
+/** The appearance the crosshair's host hands it: a solid line one device pixel thick. */
+const CROSSHAIR_STYLE = { color: '#ff0000', style: 'solid', width: 1 } as const;
 
 /** A host that records every tool pass the primitive asks for. */
 interface RecordingPaneHost extends OtherPaneRenderHost {
@@ -90,24 +100,49 @@ function drawPanePass(primitive: OtherPaneToolPrimitive): void {
   paneView.renderer()?.draw(paneRenderTarget(fakePane(newPaneCalls())));
 }
 
-test('a pane below the price pane paints the tools once, on its own surface below the trading overlays', () => {
+/** An active crosshair tool whose pointer rests at CROSSHAIR_POINTER. */
+function crosshairOverLowerPane(): CrosshairTool {
+  const tool = new CrosshairTool({ requestRepaint: () => undefined, crosshairStyle: () => CROSSHAIR_STYLE });
+  tool.activate();
+  tool.pointerHover(CROSSHAIR_POINTER.x, CROSSHAIR_POINTER.y);
+  return tool;
+}
+
+/** A tools' pass on the lower pane's canvas at a pixel ratio of 1, told that pane's own size. */
+function lowerPaneDrawTarget(layer: ChartDrawLayer, calls: PaneCalls): ChartDrawTarget {
+  const context = fakePane(calls);
+  return {
+    context,
+    viewport: { chartRect: { x: 0, y: 0, width: PANE_MEDIA_SIZE.width, height: PANE_MEDIA_SIZE.height } },
+    layer,
+    bitmap: {
+      horizontalPixelRatio: 1,
+      verticalPixelRatio: 1,
+      width: PANE_MEDIA_SIZE.width,
+      height: PANE_MEDIA_SIZE.height,
+      withContext: (paint: (bitmapContext: CanvasRenderingContext2D) => void) => paint(context),
+    },
+  } as unknown as ChartDrawTarget;
+}
+
+test('a pane below the price pane paints the tools on its own surface, below and then above the overlays', () => {
   const { primitive, host } = buildPane();
 
   drawPanePass(primitive);
 
-  expect(host.toolTargets).toHaveLength(1);
-  expect(host.toolTargets[0]?.layer).toEqual(OTHER_PANE_BELOW_TRADING_OVERLAYS);
+  expect(host.toolTargets.map(({ layer }) => layer)).toEqual([
+    OTHER_PANE_BELOW_TRADING_OVERLAYS,
+    OTHER_PANE_ABOVE_TRADING_OVERLAYS,
+  ]);
 });
 
-test('the pass sizes the tools to this pane while keeping the x coordinates the price pane shares', () => {
+test('the pass sizes both tool passes to this pane while keeping the x coordinates the price pane shares', () => {
   const { primitive, host } = buildPane();
 
   drawPanePass(primitive);
 
-  expect(host.toolTargets[0]?.viewport.chartRect).toEqual({
-    ...PRICE_PANE_VIEWPORT.chartRect,
-    height: PANE_MEDIA_SIZE.height,
-  });
+  const lowerPaneChartRect = { ...PRICE_PANE_VIEWPORT.chartRect, height: PANE_MEDIA_SIZE.height };
+  expect(host.toolTargets.map(({ viewport }) => viewport.chartRect)).toEqual([lowerPaneChartRect, lowerPaneChartRect]);
 });
 
 test('the pane view keeps its identity and its top z-order, which the library caches views by', () => {
@@ -150,4 +185,31 @@ test('every pane below the price pane gets one tools pass, attached once however
   passes.sync(panes as unknown as Parameters<OtherPaneToolPasses['sync']>[0]);
   passes.sync(panes as unknown as Parameters<OtherPaneToolPasses['sync']>[0]);
   expect(attachedTo).toEqual([1, 2]);
+});
+
+test('the crosshair paints its vertical line across the pane below the price pane', () => {
+  const calls = newPaneCalls();
+
+  crosshairOverLowerPane().draw?.(lowerPaneDrawTarget(OTHER_PANE_ABOVE_TRADING_OVERLAYS, calls));
+
+  // One full-height line only: the horizontal one stays on the price pane it passes through.
+  expect(calls.fillRect).toEqual([[CROSSHAIR_POINTER.x, 0, 1, PANE_MEDIA_SIZE.height]]);
+});
+
+test('the crosshair paints nothing on the layer the pane-wide drawings own', () => {
+  const calls = newPaneCalls();
+
+  crosshairOverLowerPane().draw?.(lowerPaneDrawTarget(OTHER_PANE_BELOW_TRADING_OVERLAYS, calls));
+
+  expect(calls.fillRect).toEqual([]);
+});
+
+test('the crosshair leaves the pane below the price pane as soon as the pointer leaves', () => {
+  const tool = crosshairOverLowerPane();
+  const calls = newPaneCalls();
+
+  tool.pointerLeave?.();
+  tool.draw?.(lowerPaneDrawTarget(OTHER_PANE_ABOVE_TRADING_OVERLAYS, calls));
+
+  expect(calls.fillRect).toEqual([]);
 });

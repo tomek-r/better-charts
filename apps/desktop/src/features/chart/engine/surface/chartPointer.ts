@@ -17,6 +17,7 @@ export class ChartPointer {
     pane: HTMLElement,
     private readonly view: () => ViewportController,
     private readonly tools: () => ChartToolSet,
+    private readonly repaintOtherPanes: () => void,
   ) {
     this.labels = new PointerReadoutPrimitive(
       () => this.view().viewport(),
@@ -33,13 +34,17 @@ export class ChartPointer {
       this.hide();
       return;
     }
-    this.labels.move(x, y);
     this.tools().pointerHover(x, y);
+    if (this.labels.move(x, y)) {
+      this.repaintOtherPanes();
+    }
   }
 
   hide(): void {
-    this.labels.hide();
     this.tools().pointerLeave();
+    if (this.labels.hide()) {
+      this.repaintOtherPanes();
+    }
   }
 
   /** Whether the pointer rests on a plotted line the user can click, which the pane's cursor follows. */

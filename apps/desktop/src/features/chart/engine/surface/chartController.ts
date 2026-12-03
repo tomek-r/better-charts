@@ -115,6 +115,7 @@ export class ChartController {
       host,
       () => this.view,
       () => this.tools,
+      () => this.primitive.refreshOtherPanes(),
     );
     this.data = new BarSeriesController(this.candles, this.chart);
     // Built before the history and the live bar it writes through: the wiring reads both on every seam.
@@ -194,8 +195,7 @@ export class ChartController {
       isRemoved: () => this.removed,
     });
     this.footprints = this.readouts.footprints;
-    this.candles.attachPrimitive(this.priceTags);
-    this.candles.attachPrimitive(this.pointer.labels);
+    [this.priceTags, this.pointer.labels].forEach((primitive) => this.candles.attachPrimitive(primitive));
     // The price scale is painted on the library's own canvas, so its toggles
     // (A = auto scale, L = the price scale mode) are DOM buttons in the axis column, as
     // is the gear in its corner; the gear asks for the settings with an event.

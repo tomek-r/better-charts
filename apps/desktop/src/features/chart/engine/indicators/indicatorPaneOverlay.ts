@@ -6,7 +6,7 @@ const BAND_CLASS = 'chart-pane-separator-band';
 const SEPARATOR_COLSPAN = '3';
 
 /** The cell of the separator row sitting above the pane whose content wrapper is `wrapper`. */
-function separatorCellAbove(wrapper: HTMLElement): HTMLElement | null {
+export function separatorCellAbove(wrapper: HTMLElement): HTMLElement | null {
   const separatorRow = wrapper.parentElement?.parentElement?.previousElementSibling;
   const cell = separatorRow?.firstElementChild;
   if (!(cell instanceof HTMLElement) || cell.getAttribute('colspan') !== SEPARATOR_COLSPAN) {

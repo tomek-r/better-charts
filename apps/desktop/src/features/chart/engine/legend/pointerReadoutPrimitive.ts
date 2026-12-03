@@ -146,22 +146,25 @@ export class PointerReadoutPrimitive extends ChartSeriesPrimitive {
     this.requestUpdate?.();
   }
 
-  /** Follow the pointer (pane CSS px). Cheap to call per pointermove. */
-  move(x: number, y: number): void {
+  /** Follow the pointer (pane CSS px); true when the position changed. Cheap to call per pointermove. */
+  move(x: number, y: number): boolean {
     const point = this.point;
     if (point !== null && point.x === x && point.y === y) {
-      return;
+      return false;
     }
     this.point = { x, y };
     this.requestUpdate?.();
+    return true;
   }
 
-  hide(): void {
+  /** Drops the readouts; true when there was a position to drop. */
+  hide(): boolean {
     if (this.point === null) {
-      return;
+      return false;
     }
     this.point = null;
     this.requestUpdate?.();
+    return true;
   }
 
   detached(): void {
