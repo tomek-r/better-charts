@@ -338,9 +338,10 @@ test('the heikin ashi legend prints the drawn prices while real prices are off t
   const { collected, bars, state } = await openHeikinAshi(page);
   const drawn = heikinAshiPrices(bars);
 
-  // Unticked by default, so the series labels its own close and the line prints the drawn bar.
-  expect(state.options.lastValueVisible).toBe(true);
-  expect(state.options.priceLineVisible).toBe(true);
+  // Unticked by default, so the legend prints the drawn bar. The series labels nothing itself: the Bid tag
+  // and its line mark the Heikin Ashi close instead.
+  expect(state.options.lastValueVisible).toBe(false);
+  expect(state.options.priceLineVisible).toBe(false);
   await expect(page.getByLabel(CANDLE_LEGEND_LABEL)).toContainText(
     await legendCloseText(page, drawn[drawn.length - 1]!.close),
   );
@@ -367,15 +368,40 @@ async function drawnQuote(page: Page) {
   return page.evaluate(() => window.__chartTest!.scales().bidAsk);
 }
 
-test('a heikin ashi chart draws no Bid or Ask line or tag while real prices are off the scale', async ({ page }) => {
+/** The real Bid and Ask the bridge sent, and where the chart draws them: on the Heikin Ashi close, or not. */
+async function quotePrices(page: Page) {
+  return page.evaluate(() => window.__chartTest!.quotePrices());
+}
+
+/** Waits for the stub's quote, then expects the pair drawn exactly on the real Bid and Ask. */
+async function expectQuoteOnRealPrices(page: Page): Promise<void> {
+  await expect.poll(async () => (await quotePrices(page)).real.bid).toBeDefined();
+  const { real, drawn } = await quotePrices(page);
+  expect(drawn).toEqual(real);
+}
+
+test('a heikin ashi chart draws the Bid and Ask on its own close while real prices are off the scale', async ({
+  page,
+}) => {
   const { collected } = await openHeikinAshi(page, {}, { scales: { bidAsk: SAVED_QUOTE } });
 
-  const quote = await drawnQuote(page);
-  // Both are held back, while the saved Bid and ask setting keeps its own colours for when they return.
-  expect(quote.linesVisible).toBe(false);
-  expect(quote.labelsVisible).toBe(false);
-  expect(quote.bid).toBe(SAVED_QUOTE.bid);
-  expect(quote.ask).toBe(SAVED_QUOTE.ask);
+  // Both are drawn, in the colours the saved Bid and ask setting gives them.
+  expect(await drawnQuote(page)).toMatchObject({
+    linesVisible: true,
+    labelsVisible: true,
+    bid: SAVED_QUOTE.bid,
+    ask: SAVED_QUOTE.ask,
+  });
+  // The pair waits for the stub's quote, and is then drawn on the newest Heikin Ashi close.
+  await expect.poll(async () => (await quotePrices(page)).real.bid).toBeDefined();
+  const { real, drawn, bars } = await page.evaluate(() => {
+    const quote = window.__chartTest!.quotePrices();
+    return { real: quote.real, drawn: quote.drawn, bars: window.__chartTest!.data() };
+  });
+
+  expect(drawn.bid).toBeCloseTo(heikinAshiPrices(bars).at(-1)!.close, 10);
+  // Only the two prices move onto the Heikin Ashi scale: the spread stays the real one.
+  expect(drawn.ask! - drawn.bid!).toBeCloseTo(real.ask! - real.bid!, 10);
   expectNoErrors(collected);
 });
 
@@ -387,16 +413,19 @@ test('the Bid and Ask lines and tags come back once the real prices are on the p
   );
 
   expect(await drawnQuote(page)).toMatchObject({ linesVisible: true, labelsVisible: true });
+  // Ticked, the axis keeps the real prices, so the pair stays exactly where the bridge put it.
+  await expectQuoteOnRealPrices(page);
   expectNoErrors(collected);
 });
 
-test('the Bid and Ask lines and tags come back when the chart stops drawing Heikin Ashi', async ({ page }) => {
+test('the Bid and Ask return to the real prices when the chart stops drawing Heikin Ashi', async ({ page }) => {
   const { collected } = await openHeikinAshi(page, {}, { scales: { bidAsk: SAVED_QUOTE } });
-  expect(await drawnQuote(page)).toMatchObject({ linesVisible: false, labelsVisible: false });
+  // The Heikin Ashi chart draws both, marking its own close rather than the real Bid and Ask.
+  expect(await drawnQuote(page)).toMatchObject({ linesVisible: true, labelsVisible: true });
 
   await chooseBarStyle(page, 'Candles');
 
-  await expect.poll(async () => drawnQuote(page)).toMatchObject({ linesVisible: true, labelsVisible: true });
+  await expectQuoteOnRealPrices(page);
   expectNoErrors(collected);
 });
 

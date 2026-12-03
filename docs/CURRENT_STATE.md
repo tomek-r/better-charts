@@ -346,14 +346,14 @@ countdown, the pointer readout and the drawings use, while a second series draws
 other type; Heikin Ashi is computed from the MT5 bars, and Baseline's base level is a
 share of the visible price range. The legend and the price tags show the real MT5 prices,
 except on Heikin Ashi, whose setting "Real prices on price scale (instead of Heikin-Ashi
-price)" is off by default: the Heikin Ashi close then gets its own label and line on the
-price axis and the legend prints the Heikin Ashi values; ticked, both stay on the real
-prices. That setting is the first row of the Heikin Ashi section, before its candle
-colours, and while it is unticked the Bid and Ask lines and their axis tags are not drawn
-either, because they mark real prices the price scale does not show. That is a display
-override and not a change to the saved setting: the Bid and ask setting keeps what the
-user saved, and its lines and tags come back as soon as the box is ticked or the chart
-leaves Heikin Ashi. Whenever drawn, the Bid/Ask tags show the real quote. These twelve
+price)" is off by default: the price axis then shows the Heikin Ashi close and the
+legend prints the Heikin Ashi values; ticked, both stay on the real prices. That setting
+is the first row of the Heikin Ashi section, before its candle colours. While it is
+unticked, the Bid line and tag are drawn on the newest Heikin Ashi close and the Ask
+line and tag the real spread above it, so the pair and the countdown under the Bid tag
+mark the close the axis shows rather than a real price it does not; the series draws no
+last-value label of its own, and the Bid and ask setting still decides which of the lines
+and tags are drawn. Ticked, or on any other style, the pair shows the real quote. These twelve
 are the standard types; the bar style menu offers four chart types beside them: Renko, Line break, Kagi and
 Point & figure. While one of them is chosen the chart's bars are the bricks, lines or
 columns computed in Rust from the broker's bars

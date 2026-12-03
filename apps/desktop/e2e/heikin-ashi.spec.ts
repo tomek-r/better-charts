@@ -7,7 +7,8 @@ import {
   sameBarStyleAppearance,
   type HeikinAshiAppearance,
 } from '../src/features/chart/engine/barStyle/barStyleAppearance';
-import { heikinAshiBars, nextHeikinAshiBar } from '../src/features/chart/engine/barStyle/heikinAshi';
+import { HeikinAshiChain, heikinAshiBars, nextHeikinAshiBar } from '../src/features/chart/engine/barStyle/heikinAshi';
+import { quoteOnDrawnClose } from '../src/features/chart/engine/quotes/drawnQuote';
 
 /**
  * The Heikin Ashi formula: the close averages the four prices, the open is the middle of the closes before
@@ -85,4 +86,46 @@ test('ticking the real prices setting repaints the Heikin Ashi chart', () => {
 
   expect(sameBarStyleAppearance(unticked, ticked)).toBe(false);
   expect(sameBarStyleAppearance(unticked, heikinAshiAppearance({}))).toBe(true);
+});
+
+/**
+ * The quote the price axis draws: the Bid tag and line mark the Heikin Ashi close while that close is what the
+ * scale shows, so the Ask keeps the real spread above it and the countdown tag sits under the same drawn Bid.
+ */
+
+test('a quote with no drawn close stays at the real bid and ask', () => {
+  expect(quoteOnDrawnClose({ bid: 11, ask: 11.25 }, undefined)).toEqual({ ask: 11.25, bid: 11 });
+});
+
+test('a drawn close puts the bid on it and keeps the real spread above it', () => {
+  expect(quoteOnDrawnClose({ bid: 11, ask: 11.25 }, 10.5)).toEqual({ bid: 10.5, ask: 10.75 });
+});
+
+test('a real bid alone is drawn on the close, with no ask to space above it', () => {
+  expect(quoteOnDrawnClose({ bid: 11 }, 10.5)).toEqual({ bid: 10.5, ask: undefined });
+});
+
+test('a real ask alone leaves the drawn quote without a bid', () => {
+  expect(quoteOnDrawnClose({ ask: 11.25 }, 10.5)).toEqual({ ask: 11.25, bid: undefined });
+});
+
+test('a Heikin Ashi chain holding no bar has no newest one', () => {
+  expect(new HeikinAshiChain().newest()).toBeUndefined();
+});
+
+test('the newest bar of a rebuilt Heikin Ashi chain is the last one it wrote', () => {
+  const chain = new HeikinAshiChain();
+  chain.rebuild([FIRST_BAR, SECOND_BAR, THIRD_BAR]);
+
+  expect(chain.newest()).toEqual(heikinAshiBars([FIRST_BAR, SECOND_BAR, THIRD_BAR])[2]);
+});
+
+test('an advanced bar becomes the newest bar of the Heikin Ashi chain', () => {
+  const chain = new HeikinAshiChain();
+  chain.rebuild([FIRST_BAR, SECOND_BAR]);
+
+  const advanced = chain.advance(THIRD_BAR).bar;
+
+  expect(advanced).toEqual(heikinAshiBars([FIRST_BAR, SECOND_BAR, THIRD_BAR])[2]);
+  expect(chain.newest()).toEqual(advanced);
 });

@@ -215,6 +215,11 @@ export class BarSeriesController {
     return this.barStyle.state();
   }
 
+  /** The close the price axis shows of the newest bar, which the Bid and Ask are drawn on; none for real prices. */
+  drawnQuoteClose(): number | undefined {
+    return this.barStyle.drawnQuoteClose();
+  }
+
   /**
    * Draws the footprints the host published for the bars it read whole. A bar the host holds no footprint for
    * keeps drawing as a plain candle, and a republish of the same footprints costs the series no write.

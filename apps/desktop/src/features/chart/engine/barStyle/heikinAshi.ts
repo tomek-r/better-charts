@@ -42,6 +42,11 @@ export class HeikinAshiChain {
     return { bar: chain[index], previous: chain[index - 1] };
   }
 
+  /** The newest Heikin Ashi bar the chain holds, which the chart's quote is drawn on; none while it is empty. */
+  newest(): RenderBar | undefined {
+    return this.chain[this.chain.length - 1];
+  }
+
   /**
    * The Heikin Ashi bar of one live update with the Heikin Ashi bar before it: a bar past the chain's
    * last one extends the chain, any other replaces the last, so a tick never falls back to a raw bar.
