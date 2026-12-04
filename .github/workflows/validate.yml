@@ -34,10 +34,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          # A failed run still saves its build, so one failure does not cost the next run a full compile.
-          cache-on-failure: true
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -47,8 +43,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
       - run: pnpm install --frozen-lockfile
-      - run: cargo fetch --locked
       - run: cargo fmt --all -- --check
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Save only after setup and formatting pass so an early failure never writes an empty cache.
+          cache-on-failure: true
+      - run: cargo fetch --locked
       - run: cargo test --workspace --locked --offline
       - run: cargo clippy --workspace --all-targets --locked --offline -- -D warnings
       - run: pnpm check
