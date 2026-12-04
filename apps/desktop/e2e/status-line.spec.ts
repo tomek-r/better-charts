@@ -41,6 +41,8 @@ const SMA_ENTRY = { instanceId: 'sma-1', definitionId: 'sma', settings: {} };
 const EMA_ENTRY = { instanceId: 'ema-1', definitionId: 'ema', settings: {} };
 /** How far two legend rows may miss each other's edge and still be drawn on each other. */
 const TOUCHING_TOLERANCE_PX = 1;
+/** The space the OHLC line keeps below its text, so its row meets the indicator row under it. */
+const OHLC_LINE_BOTTOM_PADDING = '2px';
 
 /** A bar of the stub's shape, flat and with one volume, so only the field a test reads varies. */
 function barOf(time: number, close: number): RenderBar {
@@ -243,7 +245,9 @@ test('the default volume value takes the rising body colour of the prices', asyn
   expectNoErrors(collected);
 });
 
-test('the status line background runs on from the OHLC row into the indicator rows', async ({ page }) => {
+test('the status line background runs on from the OHLC row into the indicator rows and the chevron', async ({
+  page,
+}) => {
   const statusLine = { background: { visible: true, color: BACKGROUND_HEX } };
   const indicators = [SMA_ENTRY, EMA_ENTRY];
   const chartOverrides = { [EURUSD_CHART]: { statusLine, indicators } };
@@ -263,6 +267,9 @@ test('the status line background runs on from the OHLC row into the indicator ro
   for (let index = 1; index < rows.length; index += 1) {
     expect(Math.abs(rows[index].top - rows[index - 1].bottom)).toBeLessThanOrEqual(TOUCHING_TOLERANCE_PX);
   }
+  // The chevron wears the same background, so no chart shows through it.
+  await expect(page.locator('.chart-indicator-legend-toggle')).toHaveCSS('background-color', BACKGROUND_RGB);
+  await expect(page.locator('.chart-legend')).toHaveCSS('padding-bottom', OHLC_LINE_BOTTOM_PADDING);
   expectNoErrors(collected);
 });
 
