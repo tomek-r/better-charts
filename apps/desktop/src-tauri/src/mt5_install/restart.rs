@@ -37,7 +37,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use thiserror::Error;
 
@@ -72,6 +72,10 @@ const SOURCE_EXTENSION: &str = ".mq5";
 const COMPILED_EXTENSION: &str = "ex5";
 /// Environment variable that points wine at the prefix holding `drive_c`.
 const WINEPREFIX_VARIABLE: &str = "WINEPREFIX";
+/// Wine stops its processes asynchronously, so a restart has to wait for the wineserver.
+const WINESERVER_FILE: &str = "wineserver";
+const WINESERVER_WAIT_ARG: &str = "-w";
+const WINESERVER_POLL: Duration = Duration::from_millis(50);
 /// Byte-order mark of the UTF-16LE files MT5 writes and reads.
 const UTF16_LE_BOM: [u8; 2] = [0xff, 0xfe];
 /// Line break both startup files use.
@@ -115,6 +119,10 @@ pub(crate) enum RestartError {
     ProcessStateUnknown,
     #[error("MT5 could not be started: {reason}")]
     LaunchFailed { reason: String },
+    #[error("MT5 did not start in time; start MetaTrader 5 manually and try again.")]
+    StartTimedOut,
+    #[error("MT5 closed right after starting; start MetaTrader 5 manually and try again.")]
+    StartFailed,
 }
 
 /// The bridge endpoint the preset hands to the advisor: where the app listens, and
@@ -424,11 +432,30 @@ pub(crate) trait ProcessControl {
     fn pause(&self, duration: Duration) {
         std::thread::sleep(duration);
     }
+    /// Blocks until `command` finished or `timeout` passed; best effort only.
+    fn wait_for_teardown(&self, _command: &TerminalCommand, _timeout: Duration) {}
 }
 
-/// Starts the terminal with no standard streams: wine is noisy on all three
-/// descriptors, and nothing is waited for, so MT5 outlives this call.
-fn spawn_terminal(command: &TerminalCommand) -> Result<(), String> {
+/// The command that waits for a stopped Wine prefix's wineserver to exit, so the
+/// terminal is not started while the prefix is still tearing itself down.
+pub(super) fn wineserver_wait_command(
+    installation: &Mt5Installation,
+    install_folder: &Path,
+) -> Option<TerminalCommand> {
+    if installation.host != HostPlatform::Wine {
+        return None;
+    }
+    let binary = installation.wine_binary.as_ref()?;
+    let prefix = installation.wine_prefix.as_ref()?;
+    Some(TerminalCommand {
+        program: binary.with_file_name(WINESERVER_FILE),
+        args: vec![WINESERVER_WAIT_ARG.to_string()],
+        working_directory: install_folder.to_path_buf(),
+        env: vec![(WINEPREFIX_VARIABLE.to_string(), argument_text(prefix))],
+    })
+}
+
+fn build_command(command: &TerminalCommand) -> Command {
     let mut process = Command::new(&command.program);
     process
         .args(&command.args)
@@ -439,10 +466,34 @@ fn spawn_terminal(command: &TerminalCommand) -> Result<(), String> {
     for (key, value) in &command.env {
         process.env(key, value);
     }
-    match process.spawn() {
+    process
+}
+
+/// Starts the terminal with no standard streams: wine is noisy on all three
+/// descriptors, and nothing is waited for, so MT5 outlives this call.
+fn spawn_terminal(command: &TerminalCommand) -> Result<(), String> {
+    match build_command(command).spawn() {
         Ok(_child) => Ok(()),
         Err(error) => Err(error.to_string()),
     }
+}
+
+/// Runs `command` and waits for it, giving up after `timeout`.
+///
+/// Best effort: a missing helper or a stuck process must never block a restart.
+fn wait_for_command(command: &TerminalCommand, timeout: Duration) {
+    let Ok(mut child) = build_command(command).spawn() else {
+        return;
+    };
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
+            return;
+        }
+        std::thread::sleep(WINESERVER_POLL);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// The real terminal: the backend's own process inspection and stop mechanism, and a
@@ -450,6 +501,10 @@ fn spawn_terminal(command: &TerminalCommand) -> Result<(), String> {
 pub(crate) struct SystemTerminal;
 
 impl ProcessControl for SystemTerminal {
+    fn wait_for_teardown(&self, command: &TerminalCommand, timeout: Duration) {
+        wait_for_command(command, timeout);
+    }
+
     fn inspect(&self) -> ProcessCheck {
         inspect_terminal()
     }
@@ -475,6 +530,14 @@ pub(crate) struct RestartPolicy {
     pub(crate) cleanup_poll: Duration,
     /// How long the startup files may stay before the cleanup deletes them anyway.
     pub(crate) cleanup_timeout: Duration,
+    /// How long a stopped Wine prefix's wineserver may take to exit.
+    pub(crate) wine_teardown_timeout: Duration,
+    /// How often the freshly launched terminal is polled.
+    pub(crate) start_poll: Duration,
+    /// How long the freshly launched terminal has to appear.
+    pub(crate) start_timeout: Duration,
+    /// How long the terminal has to survive before the start counts as successful.
+    pub(crate) start_settle: Duration,
 }
 
 impl Default for RestartPolicy {
@@ -484,6 +547,10 @@ impl Default for RestartPolicy {
             stop_timeout: Duration::from_secs(30),
             cleanup_poll: Duration::from_millis(250),
             cleanup_timeout: Duration::from_secs(120),
+            wine_teardown_timeout: Duration::from_secs(5),
+            start_poll: Duration::from_millis(250),
+            start_timeout: Duration::from_secs(15),
+            start_settle: Duration::from_millis(1500),
         }
     }
 }
@@ -517,20 +584,75 @@ fn wait_until_gone(
     Err(RestartError::StopTimedOut)
 }
 
-/// Closes a running terminal and waits until it is gone.
+/// Closes the running terminal and waits for it to be gone.
+///
+/// Returns whether a running terminal was stopped, so the caller knows whether a
+/// Wine teardown still has to be awaited before the terminal is started again.
 fn close_terminal(
     control: &dyn ProcessControl,
     policy: &RestartPolicy,
-) -> Result<(), RestartError> {
+) -> Result<bool, RestartError> {
     match control.inspect() {
-        ProcessCheck::NotRunning => return Ok(()),
+        ProcessCheck::NotRunning => return Ok(false),
         ProcessCheck::Unknown => return Err(RestartError::ProcessStateUnknown),
         ProcessCheck::Running => {}
     }
     control
         .stop()
         .map_err(|reason| RestartError::StopFailed { reason })?;
-    wait_until_gone(control, policy)
+    wait_until_gone(control, policy)?;
+    Ok(true)
+}
+
+/// Polls the terminal until it reports that it is running, or the start times out.
+fn terminal_appears(
+    control: &dyn ProcessControl,
+    policy: &RestartPolicy,
+) -> Result<bool, RestartError> {
+    let polls = poll_count(policy.start_poll, policy.start_timeout);
+    for poll in 0..polls {
+        match control.inspect() {
+            ProcessCheck::Running => return Ok(true),
+            ProcessCheck::Unknown => return Err(RestartError::ProcessStateUnknown),
+            ProcessCheck::NotRunning => {
+                if poll + 1 < polls {
+                    control.pause(policy.start_poll);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Waits until the launched terminal is running and stays running.
+fn wait_until_running(
+    control: &dyn ProcessControl,
+    policy: &RestartPolicy,
+) -> Result<(), RestartError> {
+    if !terminal_appears(control, policy)? {
+        return Err(RestartError::StartTimedOut);
+    }
+    if !policy.start_settle.is_zero() {
+        control.pause(policy.start_settle);
+    }
+    match control.inspect() {
+        ProcessCheck::Running => Ok(()),
+        ProcessCheck::NotRunning => Err(RestartError::StartFailed),
+        ProcessCheck::Unknown => Err(RestartError::ProcessStateUnknown),
+    }
+}
+
+/// Lets a stopped Wine prefix's wineserver exit before the terminal is started again.
+fn wait_for_wine_teardown(
+    control: &dyn ProcessControl,
+    installation: &Mt5Installation,
+    install_folder: &Path,
+    policy: &RestartPolicy,
+) {
+    let Some(teardown) = wineserver_wait_command(installation, install_folder) else {
+        return;
+    };
+    control.wait_for_teardown(&teardown, policy.wine_teardown_timeout);
 }
 
 /// Whether the cleanup may delete the startup files: the bridge is connected and its
@@ -566,8 +688,10 @@ pub(crate) struct RestartRequest {
 ///
 /// Refuses before the first write while an order is queued or in flight, when the
 /// bridge settings are unusable, when the advisor is not installed, and when the
-/// launch command cannot be built; a failure after the writes deletes them again, and
-/// the terminal is only started once the old process is observed to be gone.
+/// launch command cannot be built; a failure after the writes deletes them again. A
+/// stopped Wine prefix is given time to tear down, the terminal is only started once
+/// the old process is observed to be gone, and the restart only succeeds once the new
+/// one is observed to stay running.
 pub(crate) fn restart_with_expert(
     request: &RestartRequest,
     queue: &ExecutionQueueView,
@@ -599,13 +723,23 @@ pub(crate) fn restart_with_expert(
         &files.ini,
     )?;
     write_startup_files(&files, &expert_path, &session)?;
-    if let Err(error) = close_terminal(control, policy) {
-        remove_startup_files(&files);
-        return Err(error);
+    let stopped = match close_terminal(control, policy) {
+        Ok(stopped) => stopped,
+        Err(error) => {
+            remove_startup_files(&files);
+            return Err(error);
+        }
+    };
+    if stopped {
+        wait_for_wine_teardown(control, &request.installation, &install_folder, policy);
     }
     if let Err(reason) = control.launch(&command) {
         remove_startup_files(&files);
         return Err(RestartError::LaunchFailed { reason });
+    }
+    if let Err(error) = wait_until_running(control, policy) {
+        remove_startup_files(&files);
+        return Err(error);
     }
     Ok(files)
 }

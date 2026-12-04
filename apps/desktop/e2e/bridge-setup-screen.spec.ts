@@ -316,24 +316,13 @@ test('reduced motion shows the finished screen without its entrance animation', 
   await expect(complete.getByRole('button', { name: 'Happy trading' })).toHaveCSS('animation-name', 'none');
 });
 
-test('the finished screen holds its entrance until the window is in front, then a moment longer', async ({ page }) => {
-  // The user is still in MT5 when the bridge answers, so the window has not come to the front yet.
+test('the finished screen plays its entrance immediately even when the window is not focused', async ({ page }) => {
   await page.addInitScript(() => {
     Document.prototype.hasFocus = () => false;
   });
   const complete = await connectThroughStandaloneGuide(page);
-  const mark = complete.locator('.setup-complete-icon');
-  await expect(complete).toHaveClass(/is-awaiting-front/);
-  await expect(mark).toHaveCSS('animation-play-state', 'paused');
-
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-
-  // The class changes at once; CSS then adds the settle time to the entrance delays itself.
-  await expect(complete).not.toHaveClass(/is-awaiting-front/);
-  await expect(complete).toHaveClass(/is-returning-to-front/);
-  await expect(mark).toHaveCSS('animation-delay', '0.5s');
-  await expect(complete.getByRole('button', { name: 'Happy trading' })).toHaveCSS('animation-delay', '1.4s');
-  await expect(mark).toHaveCSS('animation-play-state', 'running');
+  await expect(complete.locator('.setup-complete-icon')).toHaveCSS('animation-play-state', 'running');
+  await expect(complete.getByRole('button', { name: 'Happy trading' })).toHaveCSS('animation-play-state', 'running');
 });
 
 test('a token mismatch explains itself on the setup screen without an error toast', async ({ page }) => {

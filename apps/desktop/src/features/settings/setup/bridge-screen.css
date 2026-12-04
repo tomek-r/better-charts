@@ -55,28 +55,6 @@
   animation: none;
 }
 
-/* The finished screen arrives while the user is still in MT5, so its entrance waits for the front. */
-.setup-complete-screen.is-awaiting-front:not(.is-leaving),
-.setup-complete-screen.is-awaiting-front:not(.is-leaving) .setup-complete-icon,
-.setup-complete-screen.is-awaiting-front:not(.is-leaving) .modal-dialog-button {
-  animation-play-state: paused;
-}
-
-/* The window has only just come to the front, so CSS holds the entrance a moment longer to settle. */
-.setup-complete-screen.is-returning-to-front:not(.is-leaving) {
-  --setup-complete-front-delay: 500ms;
-  animation-delay: var(--setup-complete-front-delay);
-  animation-fill-mode: backwards;
-}
-
-.setup-complete-screen.is-returning-to-front:not(.is-leaving) .setup-complete-icon {
-  animation-delay: var(--setup-complete-front-delay);
-}
-
-.setup-complete-screen.is-returning-to-front:not(.is-leaving) .modal-dialog-button {
-  animation-delay: calc(var(--setup-complete-front-delay) + var(--setup-complete-button-delay));
-}
-
 /* "Happy trading" leaves in the reverse order the screen arrived: the button sinks first, then the
    mark shrinks away, and only then does the blur lift off the chart. */
 .setup-complete-screen.is-leaving .modal-dialog-button {
