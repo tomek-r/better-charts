@@ -102,6 +102,15 @@ synchronize code, tests, and documentation in the same task.
 6. Do not commit while any test fails, including failures reproduced on the
    existing baseline. Do not bypass the pre-commit hook with `--no-verify`,
    `HUSKY=0`, or a hooks-path override, or weaken tests to obtain a passing gate.
+7. No shortcuts. Implement the whole documented behavior of what you touch.
+   Never ship a path that silently answers `na`, an empty value or a default,
+   ignores an argument or override, freezes a value that should update, or
+   covers only the cases a test happens to check. Where the full behavior is
+   genuinely impossible (for example data MT5 does not provide), fail visibly,
+   record the gap with its reason in `docs/CURRENT_STATE.md` in the same
+   change, and name it in the final report. A code comment or TODO alone is
+   not a record, and a passing coverage check does not prove that every
+   statement of a section is implemented.
 
 Do not add dependencies without a need. If a dependency is necessary, update
 the correct manifest and lockfile (`pnpm-lock.yaml` or `Cargo.lock`). Do not
@@ -247,6 +256,6 @@ environment setup, not part of normal code changes.
 
 A change is ready when it respects architecture boundaries and execution
 invariants, includes a regression test for new behavior, synchronizes all
-affected contract layers, and passes the appropriate gates. The final report
-should be brief and say what changed, what was verified, and any known risk or
-missing manual verification.
+affected contract layers, leaves no unrecorded shortcut, and passes the
+appropriate gates. The final report should be brief and say what changed, what
+was verified, and any known risk or missing manual verification.
