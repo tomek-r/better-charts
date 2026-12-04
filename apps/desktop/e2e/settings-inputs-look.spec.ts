@@ -91,6 +91,16 @@ test('labels wear the text colour and controls stay in the narrow control column
   }
   expect(cell.width).toBeCloseTo(CONTROL_COLUMN_WIDTH_PX, 0);
 
+  const labelBox = await label.boundingBox();
+  if (labelBox === null) {
+    throw new Error('the group is missing its label box');
+  }
+  expect(Math.abs(labelBox.x - boolRow.x)).toBeLessThanOrEqual(LAYOUT_SLACK_PX);
+  expect(labelBox.x + labelBox.width).toBeLessThan(cell.x);
+  const labelMidY = labelBox.y + labelBox.height / 2;
+  const cellMidY = cell.y + cell.height / 2;
+  expect(Math.abs(labelMidY - cellMidY)).toBeLessThanOrEqual(LAYOUT_SLACK_PX);
+
   const rowGap = cell.y - (boolRow.y + boolRow.height);
   expect(rowGap).toBeGreaterThanOrEqual(ROW_GAP_PX - LAYOUT_SLACK_PX);
   expect(rowGap).toBeLessThanOrEqual(ROW_GAP_PX + LAYOUT_SLACK_PX);

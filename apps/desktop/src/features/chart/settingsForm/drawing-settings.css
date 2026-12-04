@@ -68,6 +68,16 @@
   min-width: 0;
 }
 
+/* A standalone bool occupies its own row across both columns so the next input starts on a new line. */
+.drawing-settings-group > .drawing-settings-bool-row {
+  grid-column: 1 / -1;
+}
+
+/* A field's title always opens the label column so its control sits beside it on the same row. */
+.drawing-settings-field > .drawing-settings-label {
+  grid-column: 1;
+}
+
 /* The cell always holds the control column, even for an input that shows no title. */
 .drawing-settings-field > .drawing-settings-control-cell {
   grid-column: 2;
