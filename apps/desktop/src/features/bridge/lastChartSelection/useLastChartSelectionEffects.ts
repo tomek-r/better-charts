@@ -6,6 +6,8 @@ import { accountIdentityKey, isAccountRestoreSettled, saveLastChartSelection } f
 export interface ChartSelectionWindow {
   symbol?: string | undefined;
   timeframe?: string | undefined;
+  /** True while a window pick or account restore is still waiting for its snapshot. */
+  pending?: boolean | undefined;
 }
 
 /**
@@ -18,7 +20,7 @@ export function useLastChartSelectionEffects(
   status: BridgeStatus,
   account: Pick<AccountSnapshot, 'accountLogin' | 'brokerServer'> | undefined,
 ): void {
-  const { symbol, timeframe } = shown;
+  const { symbol, timeframe, pending } = shown;
   const { state, account: statusAccount, server: statusServer } = status;
   const login = account?.accountLogin;
   const server = account?.brokerServer;
@@ -36,6 +38,12 @@ export function useLastChartSelectionEffects(
     if (!symbol || !timeframe) {
       return;
     }
+    // A pick or restore still waiting for its snapshot leaves the previous account's
+    // (or the default) window in `snapshot`, which must not replace the saved selection
+    // of the account that just connected.
+    if (pending) {
+      return;
+    }
     saveLastChartSelection(accountKey, { symbol, timeframe });
-  }, [login, server, state, statusAccount, statusServer, symbol, timeframe]);
+  }, [login, server, state, statusAccount, statusServer, symbol, timeframe, pending]);
 }
