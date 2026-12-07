@@ -172,6 +172,13 @@ class TickReaderSourceGuards(unittest.TestCase):
         self.assertIn("BRIDGE_READER_MODE_RANGE_BARS", on_init)
         self.assertIn("ReadBarRange();", on_init)
 
+    def test_new_window_cancels_stale_pending_history_pages(self):
+        send = EA.split("bool SendHistorySnapshot(", 1)[1].split("void ReleaseReaderHandle(", 1)[0]
+        self.assertIn("CancelStaleHistoryPages(symbol,timeframe);", send)
+        cancel = EA.split("void CancelStaleHistoryPages(", 1)[1].split("void RemovePendingHistoryPage(", 1)[0]
+        for token in ("follows_active", "rust-history-page-", "RemovePendingHistoryPage("):
+            self.assertIn(token, cancel)
+
 
 if __name__ == "__main__":
     unittest.main()

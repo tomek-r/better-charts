@@ -1575,6 +1575,7 @@ bool SendHistorySnapshot(const string request_id,const string symbol,const strin
       SendCorrelatedHistoryError(request_id,"symbol not available");
       return false;
      }
+   CancelStaleHistoryPages(symbol,timeframe);
    ParkInitialHistory(request_id,symbol,timeframe_name,timeframe,bars);
    // The first attempt starts now; PollPendingInitialHistory retries on the
    // timer when the series needs longer, without ever blocking the timer turn.
@@ -1754,6 +1755,28 @@ void ClearPendingHistoryPages()
    for(int i=0;i<g_pending_page_count;i++)
       ReleaseReaderHandle(g_pending_pages[i].job.reader,g_pending_pages[i].job.file);
    g_pending_page_count=0;
+  }
+
+// Drops pending active-symbol pages superseded by a new chart selection:
+// every active-symbol page on a symbol change, and chart lazy-loading
+// pages (`rust-history-page-`) on a same-symbol timeframe change, leaving
+// other-symbol and timeframe-independent indicator/profile reads intact.
+void CancelStaleHistoryPages(const string symbol,const ENUM_TIMEFRAMES timeframe)
+  {
+   int index=0;
+   while(index<g_pending_page_count)
+     {
+      const PendingHistoryPage page=g_pending_pages[index];
+      const bool other_symbol=(page.follows_active && page.symbol!=symbol);
+      const bool stale_chart_page=(page.follows_active && page.timeframe!=timeframe && StringFind(page.request_id,"rust-history-page-")==0);
+      if(other_symbol || stale_chart_page)
+        {
+         PrintFormat("BetterChartsBridge history page dropped: id=%s selection changed",page.request_id);
+         RemovePendingHistoryPage(index);
+         continue;
+        }
+      index++;
+     }
   }
 
 void RemovePendingHistoryPage(const int index)
