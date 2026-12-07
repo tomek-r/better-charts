@@ -6,7 +6,7 @@ use super::{
 use crate::footprint_feed::FootprintFeed;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     sync::{atomic::AtomicU64, Arc, Mutex, OnceLock},
     time::Duration,
 };
@@ -318,6 +318,12 @@ pub(crate) struct BridgeState {
     /// caller key, apart from every chart slot so a series read can neither
     /// displace a page nor be consumed as one.
     pub(crate) indicator_series: Arc<Mutex<IndicatorSeriesState>>,
+    /// Other symbols this session's broker already answered with no history: the
+    /// series route stops asking for them until the session ends, because a
+    /// broker that does not list a symbol keeps answering every request for it
+    /// with no candle. Bounded to `indicator_series::MAX_UNAVAILABLE_OTHER_SYMBOLS`
+    /// entries; a new session clears it, another chart symbol does not.
+    pub(crate) unavailable_other_symbols: Arc<Mutex<HashSet<String>>>,
     /// The desktop's indicator ticks route: queued and awaited raw tick pages,
     /// one per caller key, apart from the tick profile's own request, cache and
     /// events, so a read can neither displace a profile page nor be consumed as

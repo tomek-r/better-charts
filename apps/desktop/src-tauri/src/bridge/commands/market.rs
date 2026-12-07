@@ -4,10 +4,10 @@
 
 use super::super::{
     build_streamed_tick_profile, build_tick_profile, cache_line, can_estimate,
-    clear_profile_bar_slots, invalidate_validated_order_check, log_decision, log_info, now_ms,
-    series_slots, ticks_slots, AccountView, BridgeState, BridgeStatus, HistoryRequest,
-    IndicatorSeriesRequest, IndicatorTicksRequest, MarketSnapshot, Mt5BackendState,
-    Mt5BackendStatus, PortfolioView, ProfileSettings, ProfileSource, QuoteView,
+    clear_profile_bar_slots, invalidate_validated_order_check, is_unavailable_other_symbol,
+    log_decision, log_info, now_ms, series_slots, ticks_slots, AccountView, BridgeState,
+    BridgeStatus, HistoryRequest, IndicatorSeriesRequest, IndicatorTicksRequest, MarketSnapshot,
+    Mt5BackendState, Mt5BackendStatus, PortfolioView, ProfileSettings, ProfileSource, QuoteView,
     ReconciliationStatus, SourceDecision, SourceReason, State, SymbolInfoRequest,
     SymbolSearchRequest, SymbolSearchResultView, TickHistoryRequest, TickPageResult,
     TickProfileCancelledView, TickProfileProgress, TickProfileRequest, TickProfileResult,
@@ -280,6 +280,12 @@ pub(crate) fn request_indicator_series_inner(
         .other_symbol_series;
     if !chart_symbol_is_requested && !other_symbol_negotiated {
         return Err("symbol is not the chart's symbol".into());
+    }
+    // This broker already answered the symbol with no history this session, so
+    // another read of it only wastes a round trip: the chart symbol is served,
+    // another one is refused before it is queued.
+    if !chart_symbol_is_requested && is_unavailable_other_symbol(state, &request.page.symbol) {
+        return Err("symbol is not available on this broker".into());
     }
     if !state
         .status

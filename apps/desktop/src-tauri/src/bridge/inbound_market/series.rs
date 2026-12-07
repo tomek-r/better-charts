@@ -4,10 +4,24 @@
 //! the chart's window and page slots never see them.
 
 use super::super::{
-    bridge_emit, claim_for_session, log_warn, series_slots, Inbound, InboundOutcome,
-    IndicatorSeriesUnavailableView, IndicatorSeriesView,
+    bridge_emit, claim_for_session, log_warn, mark_unavailable_other_symbol, series_slots,
+    BridgeState, Inbound, InboundOutcome, IndicatorSeriesUnavailableView, IndicatorSeriesView,
+    UNAVAILABLE_OTHER_SYMBOL_MESSAGE,
 };
 use trading_core::protocol::{ErrorCode, HistorySnapshot};
+
+/// Whether `symbol` is one the chart is not showing. The route serves those only
+/// through the EA's `other_symbol_series` capability, so a broker that does not
+/// list the symbol answers every page of it with no candle.
+fn is_other_symbol(state: &BridgeState, symbol: &str) -> bool {
+    state
+        .market
+        .lock()
+        .expect("market mutex poisoned")
+        .symbol
+        .as_deref()
+        != Some(symbol)
+}
 
 /// Handles `snapshot` when it answers an awaited series request; `None` when it
 /// is not one, so the caller keeps routing it. The caller holds the session gate.
@@ -21,6 +35,25 @@ pub(super) fn series_snapshot(
             ErrorCode::InvalidMessage,
             "invalid history snapshot",
         ));
+    }
+    // The newest page of another symbol came back empty: the broker holds no
+    // history for it at all, so the read ends here and the session stops asking.
+    if request.before_ms.is_none()
+        && snapshot.candles.is_empty()
+        && is_other_symbol(inbound.state, &snapshot.symbol)
+    {
+        mark_unavailable_other_symbol(inbound.state, &snapshot.symbol);
+        bridge_emit(
+            inbound.events,
+            "indicator-series-unavailable",
+            IndicatorSeriesUnavailableView {
+                key: request.key,
+                symbol: snapshot.symbol.clone(),
+                timeframe: snapshot.timeframe.clone(),
+                message: UNAVAILABLE_OTHER_SYMBOL_MESSAGE.to_owned(),
+            },
+        );
+        return Some(InboundOutcome::Continue);
     }
     bridge_emit(
         inbound.events,
@@ -54,6 +87,11 @@ pub(super) fn series_error(
             "indicator series {} {} {} failed: {message}",
             request.key, request.page.symbol, request.page.timeframe
         ));
+        // A broker that cannot serve another symbol will not serve it on the next
+        // try either: the read that just failed is its last one this session.
+        if is_other_symbol(inbound.state, &request.page.symbol) {
+            mark_unavailable_other_symbol(inbound.state, &request.page.symbol);
+        }
         bridge_emit(
             inbound.events,
             "indicator-series-unavailable",
