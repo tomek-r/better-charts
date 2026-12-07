@@ -9,7 +9,7 @@
 //! key wins.
 
 use super::{BridgeState, KeyedRoute, LatestPerKeySlots};
-use std::sync::MutexGuard;
+use std::{collections::HashSet, sync::MutexGuard};
 use trading_core::protocol::HistoryRequest;
 
 /// Caller keys this route keeps at once, queued or awaited; a request for a new
@@ -24,6 +24,15 @@ pub(crate) const INDICATOR_SERIES_ID_PREFIX: &str = "rust-series-";
 /// EA answers the newest candles strictly older than the anchor, so a year
 /// ahead is past any bar a broker holds without trusting the broker's clock.
 pub(crate) const NEWEST_SERIES_ANCHOR_LEAD_MS: i64 = 365 * 24 * 60 * 60 * 1000;
+/// Other symbols remembered as unserved by this broker's session. A broker that
+/// does not list a symbol answers every request for it with no candle, so the
+/// route stops asking after the first empty answer; the bound keeps a chart that
+/// cycles through symbols from growing the set without limit.
+pub(crate) const MAX_UNAVAILABLE_OTHER_SYMBOLS: usize = 64;
+/// Why an empty newest page of another symbol is reported to the caller: asking
+/// again would only page against a broker that holds nothing for the symbol.
+pub(crate) const UNAVAILABLE_OTHER_SYMBOL_MESSAGE: &str =
+    "symbol returned no history on this broker";
 
 /// One caller's request for an indicator series.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,4 +119,36 @@ pub(crate) fn series_slots(state: &BridgeState) -> MutexGuard<'_, IndicatorSerie
 /// chart symbol makes all of them stale.
 pub(crate) fn clear_indicator_series(state: &BridgeState) {
     series_slots(state).clear();
+}
+
+/// The other symbols this session's broker answered with no history: the single
+/// place naming the poisoned-mutex expectation of that set.
+fn unavailable_symbols(state: &BridgeState) -> MutexGuard<'_, HashSet<String>> {
+    state
+        .unavailable_other_symbols
+        .lock()
+        .expect("unavailable symbols mutex poisoned")
+}
+
+/// Whether this session's broker already answered `symbol` with no history, so
+/// the series route must not ask for it again before the session ends.
+pub(crate) fn is_unavailable_other_symbol(state: &BridgeState, symbol: &str) -> bool {
+    unavailable_symbols(state).contains(symbol)
+}
+
+/// Remembers that this session's broker holds no history for `symbol`, so later
+/// reads of it end without a round trip. A full set keeps the symbols it has: the
+/// bound only stops a chart cycling through symbols from growing it without
+/// limit.
+pub(crate) fn mark_unavailable_other_symbol(state: &BridgeState, symbol: &str) {
+    let mut symbols = unavailable_symbols(state);
+    if symbols.len() < MAX_UNAVAILABLE_OTHER_SYMBOLS {
+        symbols.insert(symbol.to_owned());
+    }
+}
+
+/// Forgets every symbol this broker answered with no history: a new session may
+/// reach a broker that lists them.
+pub(crate) fn clear_unavailable_other_symbols(state: &BridgeState) {
+    unavailable_symbols(state).clear();
 }

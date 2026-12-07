@@ -36,6 +36,8 @@
 //! process inspection, the stop, and the launch are injected, so the whole sequence is
 //! unit-tested without touching a real terminal.
 
+use std::cmp::Reverse;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -73,6 +75,9 @@ const BASES_FOLDER: &str = "bases";
 const HISTORY_FOLDER: &str = "history";
 /// Extension of the history file MT5 writes for a symbol it synced locally.
 const HISTORY_FILE_EXTENSION: &str = "hcc";
+/// Symbol the startup chart prefers: the pair most brokers list and most traders watch,
+/// so a chart for it is very likely to render.
+const PREFERRED_STARTUP_SYMBOL: &str = "EURUSD";
 /// Folder below `MQL5` holding expert presets.
 const PRESETS_FOLDER: &str = "Presets";
 /// Folder below `MQL5` from which MT5 loads expert advisors; `Expert=` is relative to
@@ -323,27 +328,20 @@ fn newest_hcc_modified(symbol_dir: &Path) -> Option<SystemTime> {
     newest
 }
 
-/// Symbol the startup ini opens a chart for: the locally synced symbol of the active
-/// broker server whose history the terminal wrote last.
+/// Symbols the terminal synced for one broker server, each with the time it last wrote
+/// a history file for it: the symbol folders below one `bases/<Server>/history` tree
+/// that carry at least one `.hcc` file.
 ///
-/// The chart MT5 shows by default remembers the last symbol it displayed, which may
-/// belong to a server the terminal is no longer logged in to; such a chart stays empty
-/// and the advisor waits for bars that never arrive. The newest `.hcc` file below
-/// `bases/<Server>/history/<symbol>` tells which symbols the terminal really synced for
-/// the server named in `config/common.ini`.
-pub(super) fn startup_symbol_for_data_folder(data_folder: &DataFolder) -> Option<String> {
-    let data_root = data_folder_root(data_folder);
-    let common_ini = data_root.join(CONFIG_FOLDER).join(COMMON_INI_FILE);
-    let bytes = fs::read(common_ini).ok()?;
-    let server = active_server_from_common_ini(&decode_log(&bytes))?;
-    let history = data_root
-        .join(BASES_FOLDER)
-        .join(&server)
-        .join(HISTORY_FOLDER);
-    let mut newest_symbol: Option<(String, SystemTime)> = None;
-    for entry in fs::read_dir(history).ok()? {
-        let entry = entry.ok()?;
-        if !entry.file_type().ok()?.is_dir() {
+/// A folder that cannot be read names no symbol, and a folder name that is neither one
+/// path component nor a safe ini value is skipped, because that name is written into
+/// the startup file.
+fn synced_symbols_in(history: &Path) -> Vec<(String, SystemTime)> {
+    let mut symbols = Vec::new();
+    let Ok(entries) = fs::read_dir(history) else {
+        return symbols;
+    };
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|file_type| file_type.is_dir()) {
             continue;
         }
         let file_name = entry.file_name();
@@ -356,18 +354,71 @@ pub(super) fn startup_symbol_for_data_folder(data_folder: &DataFolder) -> Option
         let Some(modified) = newest_hcc_modified(&entry.path()) else {
             continue;
         };
-        let is_better = match &newest_symbol {
-            Some((current_name, current_modified)) => {
-                modified > *current_modified
-                    || (modified == *current_modified && name < current_name.as_str())
-            }
-            None => true,
+        symbols.push((name.to_string(), modified));
+    }
+    symbols
+}
+
+/// Symbols each broker below `bases` other than the active one synced, one set per
+/// broker, so a symbol can be checked against every account the terminal may log in
+/// to. A broker without synced history contributes no set.
+fn other_broker_symbol_sets(bases: &Path, active_server: &str) -> Vec<HashSet<String>> {
+    let mut sets = Vec::new();
+    let Ok(entries) = fs::read_dir(bases) else {
+        return sets;
+    };
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|file_type| file_type.is_dir()) {
+            continue;
+        }
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
         };
-        if is_better {
-            newest_symbol = Some((name.to_string(), modified));
+        if name == active_server || !is_single_path_component(name) {
+            continue;
+        }
+        let symbols: HashSet<String> = synced_symbols_in(&entry.path().join(HISTORY_FOLDER))
+            .into_iter()
+            .map(|(symbol, _modified)| symbol)
+            .collect();
+        if !symbols.is_empty() {
+            sets.push(symbols);
         }
     }
-    newest_symbol.map(|(name, _modified)| name)
+    sets
+}
+
+/// Symbol the startup ini opens a chart for: a symbol the terminal synced for the
+/// active broker server, preferring those every other broker below `bases` offers too,
+/// then `EURUSD`, and among the rest the one it synced last.
+///
+/// The chart MT5 shows by default remembers the last symbol it displayed, which may
+/// belong to a server the terminal is no longer logged in to; such a chart stays empty
+/// and the advisor waits for bars that never arrive. The newest `.hcc` file below
+/// `bases/<Server>/history/<symbol>` tells which symbols the terminal really synced for
+/// the server named in `config/common.ini`. A symbol only that server lists goes blank
+/// as soon as the terminal logs in to another account, which is why one shared with the
+/// other brokers and `EURUSD` come first.
+pub(super) fn startup_symbol_for_data_folder(data_folder: &DataFolder) -> Option<String> {
+    let data_root = data_folder_root(data_folder);
+    let common_ini = data_root.join(CONFIG_FOLDER).join(COMMON_INI_FILE);
+    let bytes = fs::read(common_ini).ok()?;
+    let server = active_server_from_common_ini(&decode_log(&bytes))?;
+    let bases = data_root.join(BASES_FOLDER);
+    let active_symbols = synced_symbols_in(&bases.join(&server).join(HISTORY_FOLDER));
+    let other_sets = other_broker_symbol_sets(&bases, &server);
+    active_symbols
+        .into_iter()
+        .max_by_key(|(name, modified)| {
+            // With no other broker on record there is nothing to match, so every
+            // synced symbol counts as shared.
+            let shared = other_sets.is_empty() || other_sets.iter().all(|set| set.contains(name));
+            let is_preferred = name.eq_ignore_ascii_case(PREFERRED_STARTUP_SYMBOL);
+            // The newest sync wins, and the alphabetically first name breaks a tie.
+            (shared, is_preferred, *modified, Reverse(name.clone()))
+        })
+        .map(|(name, _modified)| name)
 }
 
 /// Lines as MT5 writes them: CRLF after every line, including the last.

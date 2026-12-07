@@ -84,10 +84,23 @@ async fn write_series_page(
     timeframe: &str,
     before_ms: Option<i64>,
 ) -> (String, HistoryRequest) {
+    write_symbol_series_page(harness, client, key, "EURUSD", timeframe, before_ms).await
+}
+
+/// The same for any symbol: the chart's own, or one the EA negotiated
+/// `other_symbol_series` for.
+async fn write_symbol_series_page(
+    harness: &BridgeHarness,
+    client: &mut BridgeClient,
+    key: &str,
+    symbol: &str,
+    timeframe: &str,
+    before_ms: Option<i64>,
+) -> (String, HistoryRequest) {
     request_indicator_series_inner(
         &harness.state,
         key.to_owned(),
-        "EURUSD".into(),
+        symbol.to_owned(),
         timeframe.to_owned(),
         200,
         before_ms,
@@ -420,5 +433,99 @@ async fn symbol_change_drops_the_series_in_flight() {
     assert!(
         !harness.events.has_event("indicator-series"),
         "a series for the previous symbol must not be published"
+    );
+}
+
+#[tokio::test]
+async fn other_symbol_with_empty_newest_page_is_marked_unavailable_for_the_session() {
+    let harness = default_harness().await;
+    let mut client = BridgeClient::connect(harness.addr).await.unwrap();
+    let session = bridge_with_window_history(&mut client, &harness).await;
+    // Only an EA that negotiated `other_symbol_series` serves a symbol the chart
+    // is not showing.
+    harness.state.status.lock().unwrap().other_symbol_series = true;
+
+    let (request_id, request) =
+        write_symbol_series_page(&harness, &mut client, "vix-h4", "VIX", "H4", None).await;
+    assert_eq!(request.symbol, "VIX");
+    assert_eq!(request.timeframe, "H4");
+    send_series_snapshot(&mut client, &session, &request_id, &request, vec![]).await;
+    assert!(
+        wait_until(WAIT, || harness
+            .events
+            .has_event("indicator-series-unavailable"))
+        .await,
+        "an empty newest page of another symbol must be reported"
+    );
+    let unavailable = emitted(&harness, "indicator-series-unavailable");
+    assert_eq!(unavailable["key"], "vix-h4");
+    assert_eq!(unavailable["symbol"], "VIX");
+    assert_eq!(unavailable["timeframe"], "H4");
+    assert_eq!(
+        unavailable["message"],
+        "symbol returned no history on this broker"
+    );
+    assert!(
+        !harness.events.has_event("indicator-series"),
+        "an empty page is not a series the indicator can draw"
+    );
+    assert!(
+        is_unavailable_other_symbol(&harness.state, "VIX"),
+        "the broker's empty answer is remembered for the session"
+    );
+
+    // The session stops asking: the command refuses the symbol before it queues
+    // anything to the EA.
+    assert_eq!(
+        request_indicator_series_inner(
+            &harness.state,
+            "vix-h4".into(),
+            "VIX".into(),
+            "H4".into(),
+            200,
+            None,
+        ),
+        Err("symbol is not available on this broker".to_owned())
+    );
+    assert!(harness
+        .state
+        .indicator_series
+        .lock()
+        .unwrap()
+        .claim_waiting(&harness.state.next_request_id)
+        .is_empty());
+
+    // Another session may reach a broker that lists the symbol, so the cache
+    // ends with the session and the read is served again.
+    clear_unavailable_other_symbols(&harness.state);
+    assert!(!is_unavailable_other_symbol(&harness.state, "VIX"));
+    let (_, reread) =
+        write_symbol_series_page(&harness, &mut client, "vix-h4", "VIX", "H4", None).await;
+    assert_eq!(reread.symbol, "VIX");
+}
+
+#[tokio::test]
+async fn chart_symbol_with_empty_newest_page_is_not_marked_unavailable() {
+    let harness = default_harness().await;
+    let mut client = BridgeClient::connect(harness.addr).await.unwrap();
+    let session = bridge_with_window_history(&mut client, &harness).await;
+
+    let (request_id, request) =
+        write_series_page(&harness, &mut client, "ema-h4", "H4", None).await;
+    send_series_snapshot(&mut client, &session, &request_id, &request, vec![]).await;
+    assert!(
+        wait_until(WAIT, || harness.events.has_event("indicator-series")).await,
+        "the chart's own symbol is always answered"
+    );
+    let series = emitted(&harness, "indicator-series");
+    assert_eq!(series["symbol"], "EURUSD");
+    assert_eq!(series["candles"], serde_json::json!([]));
+    assert!(
+        !harness.events.has_event("indicator-series-unavailable"),
+        "an empty chart series is a real answer, not an unavailable symbol"
+    );
+    assert!(
+        !is_unavailable_other_symbol(&harness.state, "EURUSD"),
+        "the chart's own symbol must stay readable"
     );
 }

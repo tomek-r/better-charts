@@ -1763,6 +1763,52 @@ fn startup_symbol_picks_the_most_recently_synced_symbol_for_the_active_broker() 
 }
 
 #[test]
+fn startup_symbol_prefers_eurusd_when_synced_for_the_active_broker() {
+    let fixture = TempFolder::new("restart-symbol-preferred");
+    let data_folder = expected_standard_folder(fixture.path());
+    write_common_ini(fixture.path(), "[Common]\r\nServer=OANDATMS-MT5\r\n");
+    // No other broker is on record, so nothing is shared and `EURUSD` is preferred
+    // even though the terminal wrote the other symbol last.
+    write_history_file(
+        &fixture.folder("bases/OANDATMS-MT5/history/EURUSD"),
+        Duration::from_secs(1_700_000_000),
+    );
+    write_history_file(
+        &fixture.folder("bases/OANDATMS-MT5/history/US100.pro"),
+        Duration::from_secs(1_700_001_000),
+    );
+
+    let symbol = super::restart::startup_symbol_for_data_folder(&data_folder);
+
+    assert_eq!(symbol, Some("EURUSD".to_string()));
+}
+
+#[test]
+fn startup_symbol_prefers_symbol_shared_across_brokers() {
+    let fixture = TempFolder::new("restart-symbol-shared");
+    let data_folder = expected_standard_folder(fixture.path());
+    write_common_ini(fixture.path(), "[Common]\r\nServer=OANDATMS-MT5\r\n");
+    write_history_file(
+        &fixture.folder("bases/OANDATMS-MT5/history/XAUUSD"),
+        Duration::from_secs(1_700_000_000),
+    );
+    write_history_file(
+        &fixture.folder("bases/OANDATMS-MT5/history/US100.pro"),
+        Duration::from_secs(1_700_001_000),
+    );
+    // The second broker below `bases` lists `XAUUSD` too, so that symbol still has
+    // bars when the terminal logs in to it, unlike the newer `US100.pro`.
+    write_history_file(
+        &fixture.folder("bases/OTHERBROKER-MT5/history/XAUUSD"),
+        Duration::from_secs(1_700_002_000),
+    );
+
+    let symbol = super::restart::startup_symbol_for_data_folder(&data_folder);
+
+    assert_eq!(symbol, Some("XAUUSD".to_string()));
+}
+
+#[test]
 fn startup_symbol_returns_none_when_common_ini_is_missing_or_server_is_unsafe() {
     let cases = [
         ("restart-symbol-missing-ini", None),

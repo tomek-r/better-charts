@@ -4,6 +4,7 @@ use super::{
 };
 use crate::footprint_feed::FootprintFeed;
 use std::{
+    collections::HashSet,
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -119,6 +120,7 @@ impl BridgeState {
             pending_history_page: Arc::new(Mutex::new(None)),
             expected_history_page: Arc::new(Mutex::new(None)),
             indicator_series: Arc::new(Mutex::new(IndicatorSeriesState::default())),
+            unavailable_other_symbols: Arc::new(Mutex::new(HashSet::new())),
             indicator_ticks: Arc::new(Mutex::new(IndicatorTicksState::default())),
             pending_tick_profile: Arc::new(Mutex::new(None)),
             expected_tick_profile: Arc::new(Mutex::new(None)),
