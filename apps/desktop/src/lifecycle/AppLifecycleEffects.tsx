@@ -147,6 +147,8 @@ export function LifecycleAccountAndCheck({
 }) {
   const { accountLoginRef, brokerServerRef } = accountRefs;
   const snapshot = useBridgeMarketSelector((m) => m.snapshot);
+  const symbolLoading = useBridgeMarketSelector((m) => m.symbolLoading);
+  const historyWaitStartedAtMs = useStore(session.stores.market, (state) => state.historyWaitStartedAtMs);
   const status = useBridgeConnectionSelector((c) => c.status);
   const account = useBridgeAccount();
   useEffect(() => {
@@ -154,7 +156,8 @@ export function LifecycleAccountAndCheck({
     brokerServerRef.current = account?.brokerServer;
   }, [accountLoginRef, brokerServerRef, account?.accountLogin, account?.brokerServer]);
   const sessionState = { ...session, snapshot, status, account };
-  useLastChartSelectionEffects(snapshot, status, account);
+  const pending = symbolLoading || historyWaitStartedAtMs !== undefined;
+  useLastChartSelectionEffects({ ...snapshot, pending }, status, account);
   const check = useOrderTicketCheckRuntime(sessionState);
   useOrderTicketOrderCheckEffects(check);
   useChartWorkspaceResetEffects(workspace, sessionState, {

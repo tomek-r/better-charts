@@ -5,8 +5,11 @@ import type { SymbolSearchResult } from '../../../shared/bridge/types';
 /** Results one lookup asks for; the broker matches the query, so one page covers the name. */
 const LOOKUP_LIMIT = 20;
 
-/** Longest an unanswered lookup may hold a start; past it the symbol counts as not listed. */
-const LOOKUP_TIMEOUT_MS = 2000;
+/**
+ * Longest an unanswered lookup may hold a start; past it the symbol counts as not listed.
+ * MT5 syncs its symbol list while an account switches, so the answer can take seconds.
+ */
+const LOOKUP_TIMEOUT_MS = 8000;
 
 /**
  * True when the broker's symbol list holds `symbol`. `search_symbols` answers on

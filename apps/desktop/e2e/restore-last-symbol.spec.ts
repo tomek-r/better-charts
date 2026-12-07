@@ -9,6 +9,7 @@ import {
   gotoWithStub,
   pushEvent,
   stubInvocations,
+  windowCandles,
 } from './helpers/tauriStub';
 import { chooseSearchResult, openSymbolSearch } from './helpers/panel';
 import { STUB_ACCOUNT_KEY as ACCOUNT_KEY, seedSavedSelection } from './helpers/savedSelection';
@@ -73,6 +74,14 @@ async function symbolLookups(page: Page): Promise<unknown[]> {
 async function historyRequestCount(page: Page): Promise<number> {
   const invocations = await stubInvocations(page);
   return invocations.filter((entry) => entry.cmd === 'request_history').length;
+}
+
+/** Whether the app already asked the bridge for `symbol`'s `timeframe` series. */
+async function requestedWindow(page: Page, symbol: string, timeframe: string): Promise<boolean> {
+  const invocations = await stubInvocations(page);
+  return invocations.some(
+    (entry) => entry.cmd === 'request_history' && entry.args.symbol === symbol && entry.args.timeframe === timeframe,
+  );
 }
 
 /** The default window opened and the broker's symbol list was never consulted. */
@@ -269,6 +278,32 @@ test('switching to an account with a saved chart restores it without overwriting
   await expectDefaultWindow(page);
 
   await switchToAccount(page, liveAccount);
+
+  await expectNas100On15mStored(page, LIVE_ACCOUNT_KEY);
+  expectNoErrors(collected);
+});
+
+test('switching to an account with a saved chart does not overwrite it while the restored window is still loading', async ({
+  page,
+}) => {
+  await seedSavedSelection(page, { [LIVE_ACCOUNT_KEY]: { symbol: 'NAS100', timeframe: 'M15' } });
+  const collected = await gotoWithStub(page, {
+    brokerSymbols: [eurusd, nas100],
+    responses: { request_history: null },
+  });
+
+  await switchToAccount(page, liveAccount);
+
+  // The restore asked for its window and its bars never landed: `snapshot` still holds the default window.
+  await expect.poll(() => requestedWindow(page, 'NAS100', 'M15')).toBe(true);
+  expect(await storedSelection(page, LIVE_ACCOUNT_KEY)).toEqual({ symbol: 'NAS100', timeframe: 'M15' });
+
+  await pushEvent(page, 'market-snapshot', {
+    symbol: 'NAS100',
+    timeframe: 'M15',
+    complete: true,
+    candles: windowCandles(10),
+  });
 
   await expectNas100On15mStored(page, LIVE_ACCOUNT_KEY);
   expectNoErrors(collected);
