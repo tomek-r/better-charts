@@ -132,6 +132,46 @@ class TickReaderSourceGuards(unittest.TestCase):
         self.assertEqual(allocations, 8)
         self.assertLess(copied, maximum)
 
+    def test_reader_and_ea_agree_on_the_bar_page_header(self):
+        magic = re.compile(r"#define\s+BRIDGE_BAR_READER_MAGIC\s+0x54434231\b")
+        self.assertRegex(READER, magic)
+        self.assertRegex(EA, magic)
+        header_bytes = re.compile(r"#define\s+BRIDGE_BAR_READER_HEADER_BYTES\s+32\b")
+        self.assertRegex(EA, header_bytes)
+        self.assertEqual(4 + 16 + 4 + 4 + 4, 32)
+
+    def test_dependent_indicator_reads_bars_during_initialization(self):
+        init = READER.split("int OnInit()", 1)[1].split("void ReadTickPage()", 1)[0]
+        self.assertIn("ReadTickPage();", init)
+        self.assertIn("ReadBarPage(", init)
+        self.assertIsNone(re.search(r"\bvoid\s+OnTimer\s*\(", READER))
+        self.assertNotIn("EventSetMillisecondTimer", READER)
+
+    def test_ea_never_calls_blocking_history_bar_api(self):
+        self.assertIsNone(re.search(r"\biBarShift\s*\(", EA))
+        live_tick_check = "CopyRates(g_active_symbol,g_active_timeframe,0,1,current)"
+        copy_rates_calls = re.findall(r"\bCopyRates\s*\([^)]*\)", EA)
+        self.assertLessEqual(len(copy_rates_calls), 1)
+        for call in copy_rates_calls:
+            self.assertEqual(call, live_tick_check)
+
+    def test_symbol_search_is_sliced_across_timer_turns(self):
+        on_timer = EA.split("void OnTimer()", 1)[1].split("int OnInit()", 1)[0]
+        self.assertIn("PollPendingSymbolSearch();", on_timer)
+
+        close_body = EA.split("void CloseConnection()", 1)[1]
+        on_close = close_body.split("void DisconnectAndRetry(", 1)[0]
+        self.assertIn("ClearPendingSymbolSearch();", on_close)
+
+        poll_body = EA.split("void PollPendingSymbolSearch()", 1)[1]
+        poll_search = poll_body.split("bool SendSymbolSearchResult(", 1)[0]
+        self.assertIn("BRIDGE_TICK_WORK_SLICE_MS", poll_search)
+
+    def test_reader_supports_bar_range_mode(self):
+        on_init = READER.split("int OnInit()", 1)[1].split("void ReadTickPage()", 1)[0]
+        self.assertIn("BRIDGE_READER_MODE_RANGE_BARS", on_init)
+        self.assertIn("ReadBarRange();", on_init)
+
 
 if __name__ == "__main__":
     unittest.main()

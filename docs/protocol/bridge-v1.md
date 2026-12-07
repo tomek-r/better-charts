@@ -88,9 +88,15 @@ the server's permission; the app's local Settings permission is an additional
 startup restriction, optionally overridden with `MT5_BRIDGE_TRADING_ENABLED`.
 Neither flag submits a command or bypasses execution gates.
 
-The app requires an exact EA `expert_version` match (`1.012` for this build)
-and an exact `tick_reader_version` match (`1.001`), the version of the
-`BetterChartsTickHistoryReader` indicator. Both expected versions live in
+The app requires an exact EA `expert_version` match (`1.017` for this build)
+and an exact `tick_reader_version` match (`1.002`), the version of the
+`BetterChartsTickHistoryReader` indicator. EA `1.017` reads bar history through
+that indicator: the initial window and every older-history page are copied in
+the reader's bar mode, so `CopyRates` and `iBarShift` never run on the EA's
+timer and a series MT5 is still building cannot delay heartbeats, quotes or
+commands. The EA polls the reader's result file on every 20 ms timer turn,
+relaunches an unready series every 250 ms and ends the request with its
+correlated error after 20 s. Both expected versions live in
 `config/mq5-versions.json`; regression guards check that the EA's
 `BRIDGE_EXPERT_VERSION` and the indicator's `BRIDGE_TICK_READER_VERSION` match
 it. The EA uses that same macro
@@ -248,9 +254,12 @@ snapshot; every response must fit the frame budget.
 reports the series for the symbol/timeframe synchronized, `CopyRates` returns
 whatever stale bars the terminal cached while it downloads the rest, so the EA
 neither sends them nor anchors its live feed (`g_last_bar`, `bar_update`
-staleness, bar countdown) on them. It parks the request and re-checks every
-100 ms on its timer (heartbeats keep flowing; a newer window request, a
-disconnect or a new session discards the waiting one). The distinction that
+staleness, bar countdown) on them. Since EA `1.017` the copy runs in the
+`BetterChartsTickHistoryReader` indicator, so the timer never blocks: the EA
+parks the request, picks the reader's result file up on every timer turn and
+relaunches an unready series after 250 ms (heartbeats keep flowing; a newer
+window request, a disconnect or a new session discards the waiting one). The
+distinction that
 matters is synchronization, not depth: a synchronized series holding fewer bars
 than requested (broker history depth, `TERMINAL_MAXBARS`) is a legitimate short
 history, sent at once with `complete=false` and no error.
@@ -306,7 +315,9 @@ depend on, and is not dropped by a change of, the active symbol.
 
 A timeframe no chart has open is built by MT5 on demand, so its series may still
 be synchronizing when the page arrives. The EA then keeps the page pending and
-retries on its timer instead of answering empty, for at most 10 s, with at most
+retries it with the bar reader on its timer instead of answering empty, for at
+most 20 s (`BRIDGE_HISTORY_PAGE_DEADLINE_MS`, EA 1.017+; an unready series is
+re-read 250 ms later), with at most
 4 pages waiting (a further page is answered with the error below at once).
 When the deadline passes it sends an `error` frame (`INTERNAL_ERROR`,
 `retryable: false`, message `history page synchronization timed out`) whose
@@ -1229,6 +1240,18 @@ The reader writes each result file as little-endian binary: `int32` magic
 The earlier magic `0x54435031` (no version field) is an outdated reader and the
 EA rejects it fail-closed.
 
+The same indicator also serves bar pages (EA 1.017+, reader 1.002): `int32`
+magic `0x54434231`, the same 16-byte NUL-padded version, `int32` flags, `int32`
+error, `int32` count, then `count` `MqlRates` records (32-byte header). Flag bit
+`0` marks a page the reader found usable and bit `1` the terminal's
+`SERIES_SYNCHRONIZED` state when it was read; the EA retries a page whose bit
+`0` is clear instead of delivering stale candles, and rejects a page whose magic,
+count or file size does not match the layout. The indicator's fourth input
+selects the mode: `0` a tick page, `1` the newest bars, `2` the bars strictly
+older than `from_ms`, and `3` the bars whose open lies in `[from_ms, to_ms)`, the
+range end being the fifth input `InpToMs`. The EA never reads bars itself, so
+neither `CopyRates` nor `iBarShift` runs on its timer.
+
 The hidden `BetterChartsTickHistoryReader` performs synchronized reads, and
 the EA chunks serialization so heartbeats remain responsive. A failed reader
 or 120-second synchronization timeout produces a correlated `error` whose
@@ -1244,6 +1267,11 @@ with the same count, adopted only by a `price_counts` request with the same sess
 symbol, `from_ms`, `max_ticks` and `to_ms` not beyond the origin. Any other request,
 cancel, failure, raw fallback or disconnect discards it; an unclaimed one is released
 after 30 s. Results match an on-demand read; `tick page delivered` logs `prefetch=hit|miss`.
+
+A symbol search is sliced the same way: the EA parks the scan of the terminal's
+symbol list and advances it by at most one slice per turn, so the
+`symbol_search_result` of a large list is sent on the turn that finishes the scan
+instead of stalling one turn.
 
 ### Indicator ticks (desktop route, no wire change)
 

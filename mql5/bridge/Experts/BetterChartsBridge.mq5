@@ -3,7 +3,7 @@
 //| MT5 bridge: market data and guarded trading commands.   |
 //+------------------------------------------------------------------+
 #property strict
-#define BRIDGE_EXPERT_VERSION "1.016"
+#define BRIDGE_EXPERT_VERSION "1.017"
 #property version BRIDGE_EXPERT_VERSION
 #property description "Better Charts MT5 bridge: market data and trading commands."
 
@@ -41,10 +41,16 @@ input uint InpBridgeMaxTicksPerPage = 262144;
 #define BRIDGE_READER_MAGIC_LEGACY  0x54435031
 #define BRIDGE_READER_VERSION_BYTES 16
 #define BRIDGE_READER_HEADER_BYTES  28
-// The probe resolves on the first timer turns after iCustom initializes the
-// reader, so a healthy reader answers within milliseconds. 3 s tolerates a
-// slow terminal without delaying the connect noticeably; on expiry the hello
-// carries a null version and the app reports the reader as missing.
+// Bar pages: int magic, the same 16-byte version, int flags, int error, int
+// count, then `count` MqlRates records. Bit 0 marks a ready page and bit 1 the
+// series' SERIES_SYNCHRONIZED state. The indicator reads them, never the EA.
+#define BRIDGE_BAR_READER_MAGIC         0x54434231
+#define BRIDGE_BAR_READER_HEADER_BYTES  32
+#define BRIDGE_READER_MODE_INITIAL_BARS 1
+#define BRIDGE_READER_MODE_OLDER_BARS   2
+#define BRIDGE_READER_MODE_RANGE_BARS   3
+// 3 s tolerates a slow terminal without delaying the connect; on expiry the
+// hello carries a null version and the app reports the reader as missing.
 #define BRIDGE_READER_PROBE_TIMEOUT_MS 3000
 #define BRIDGE_PREFETCH_TTL_MS 30000
 #define BRIDGE_IDLE_TIMEOUT_MS  6000
@@ -88,25 +94,19 @@ long g_tick_through=0;
 uint g_tick_rejected=0;
 double g_tick_min_quote=0,g_tick_max_quote=0;
 ulong g_tick_reader_ready_ms=0;
-// Footprint mode: the same read page counted into per-price buy/sell totals.
-// Levels are keyed by the traded price in tenths of a digit (a mid can carry
-// one more digit than the symbol), so two spellings of one value share a level.
+// Footprint mode: the same read page counted into per-price buy/sell totals,
+// keyed by the traded price in tenths of a digit.
 struct FootprintLevel { double price; double buy; double sell; };
 // One bar a multi-bar request splits at: its open and the trades counted in it.
 struct FootprintBarTotal { long open_ms; int trades; };
 // A level key is (bar index << BRIDGE_FOOTPRINT_LEVEL_BAR_SHIFT) + the traded
-// price in tenths of a digit, so one ascending sort orders the answer's bars
-// and each bar's prices. The stride 2^40 is far above the price key of any
-// symbol with up to 12 digits, and BRIDGE_FOOTPRINT_MAX_BARS bounds the opens.
+// price in tenths of a digit, so one ascending sort orders bars and prices.
 #define BRIDGE_FOOTPRINT_MAX_BARS        4096
 #define BRIDGE_FOOTPRINT_LEVEL_BAR_SHIFT 40
 #define BRIDGE_FOOTPRINT_LEVEL_STRIDE    ((long)1<<BRIDGE_FOOTPRINT_LEVEL_BAR_SHIFT)
 bool g_footprint_counts_enabled=false,g_tick_footprint=false,g_footprint_real_volume=false;
 // Tick-rule state: the price and side of the last counted trade of the bar
-// being counted, seeded from the request's optional carry. The price also keeps
-// its decimal key, so the rule's "equal price" test survives the carry's text
-// round trip. A bar open restarts the rule, so what the answer reports is kept
-// apart from it.
+// being counted, kept apart from the carry the answer returns.
 bool g_footprint_has_carry=false;
 double g_footprint_carry_price=0.0;
 long g_footprint_carry_key=0;
@@ -120,9 +120,7 @@ CHashMap<long,int> g_footprint_index;
 FootprintLevel g_footprint_levels[];
 long g_footprint_keys[];
 int g_footprint_level_count=0,g_footprint_cursor=0,g_footprint_emitted=0,g_footprint_trades=0;
-// The request's bars, ascending by open; none means a single-bar request, which
-// keeps today's top-level level list. Ticks arrive in time order, so the bar
-// index only moves forward, and each bar counts its own trades.
+// The request's bars, ascending by open; none means a single-bar request.
 FootprintBarTotal g_footprint_bars[];
 int g_footprint_bar_count=0,g_footprint_bar_index=0;
 // The bar whose level list the answer streams and how many of its levels went
@@ -243,6 +241,7 @@ void CloseConnection()
    CancelTickHistory();
    ClearPendingHistoryPages();
    ClearPendingInitialHistory();
+   ClearPendingSymbolSearch();
    if(g_socket!=INVALID_HANDLE)
      {
       SocketClose(g_socket);
@@ -616,9 +615,7 @@ string AccountPayload()
   }
 
 // True when the terminal now reports a different login/server than the one the
-// session was bound to at hello. Every account-stamped frame must be gated on
-// this, otherwise the app sees the new login on the old session and tears it
-// down as an account mismatch instead of a clean reconnect.
+// session was bound to at hello; every account-stamped frame is gated on this.
 bool AccountIdentityChanged()
   {
    const string current_login=IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN));
@@ -636,11 +633,8 @@ bool DisconnectIfAccountIdentityChanged()
    return true;
   }
 
-// The app reads trading_enabled only from the hello, so a mid-session change
-// (e.g. Algo Trading switched off by an account change, then back on) is
-// applied by reconnecting. The new hello carries the current value, which makes
-// this run once per change; DisconnectAndRetry's backoff bounds any flapping.
-// The new session still needs the handshake and complete reconciliation.
+// The app reads trading_enabled only from the hello, so a mid-session change is
+// applied by reconnecting, which carries the current value in the new hello.
 bool DisconnectIfTradingPermissionChanged()
   {
    if(TradingEnabled()==g_hello_trading_enabled) return false;
@@ -1417,6 +1411,42 @@ string SymbolMetadataJson(const string symbol)
    return StringSubstr(metadata,0,StringLen(metadata)-1)+","+AccountTickValuesJson(symbol,tick_size)+",\"currency_profit\":\""+profit_currency+"\",\"currency_base\":"+base_currency+",\"exchange\":"+exchange+",\"isin\":"+isin+",\"calc_mode\":"+calc_mode+",\"sector\":"+sector+"}";
   }
 
+struct PendingSymbolSearch { bool active; string needle; long limit; int cursor; int total; int found; string body; };
+PendingSymbolSearch g_symbol_search;
+
+void ClearPendingSymbolSearch()
+  {
+   g_symbol_search.active=false;
+   g_symbol_search.body="";
+  }
+
+// Advances the parked scan by at most one work slice per timer turn, then sends
+// the answer on the turn that finishes it.
+void PollPendingSymbolSearch()
+  {
+   if(!g_symbol_search.active || g_state!=BRIDGE_READY) return;
+   const ulong started=GetTickCount64();
+   while(g_symbol_search.cursor<g_symbol_search.total && g_symbol_search.found<(int)g_symbol_search.limit)
+     {
+      if(GetTickCount64()-started>=BRIDGE_TICK_WORK_SLICE_MS) return;
+      const int i=g_symbol_search.cursor++;
+      const string symbol=SymbolName(i,false);
+      const string description=SymbolInfoString(symbol,SYMBOL_DESCRIPTION);
+      string symbol_lower=symbol;
+      string description_lower=description;
+      StringToLower(symbol_lower);
+      StringToLower(description_lower);
+      if(g_symbol_search.needle!="" && StringFind(symbol_lower,g_symbol_search.needle)<0 && StringFind(description_lower,g_symbol_search.needle)<0) continue;
+      if(!HasValidSymbolMetadata(symbol)) continue;
+      if(g_symbol_search.found>0) g_symbol_search.body+=",";
+      g_symbol_search.body+=SymbolMetadataJson(symbol);
+      g_symbol_search.found++;
+     }
+   const string result=g_symbol_search.body+"]}}";
+   ClearPendingSymbolSearch();
+   if(!SendFrame(result)) SendProtocolError("FRAME_TOO_LARGE","symbol search result exceeds frame limit");
+  }
+
 bool SendSymbolSearchResult(const string request_id,const string query,const long limit)
   {
    if(limit<1 || limit>50)
@@ -1424,31 +1454,16 @@ bool SendSymbolSearchResult(const string request_id,const string query,const lon
       SendProtocolError("INVALID_MESSAGE","symbol search limit must be 1..50");
       return false;
      }
+   // Only the request is taken here: the scan itself runs on the timer.
    string needle=query;
    StringToLower(needle);
-   string result=StringFormat("{\"v\":1,\"type\":\"symbol_search_result\",\"id\":\"ea-symbols-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":{\"request_id\":\"%s\",\"query\":\"%s\",\"symbols\":[",++g_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,JsonEscape(request_id),JsonEscape(query));
-   int found=0;
-   const int total=SymbolsTotal(false);
-   for(int i=0;i<total && found<(int)limit;i++)
-     {
-      const string symbol=SymbolName(i,false);
-      const string description=SymbolInfoString(symbol,SYMBOL_DESCRIPTION);
-      string symbol_lower=symbol;
-      string description_lower=description;
-      StringToLower(symbol_lower);
-      StringToLower(description_lower);
-      if(needle!="" && StringFind(symbol_lower,needle)<0 && StringFind(description_lower,needle)<0) continue;
-      if(!HasValidSymbolMetadata(symbol)) continue;
-      if(found>0) result+=",";
-      result+=SymbolMetadataJson(symbol);
-      found++;
-     }
-   result+="]}}";
-   if(!SendFrame(result))
-     {
-      SendProtocolError("FRAME_TOO_LARGE","symbol search result exceeds frame limit");
-      return false;
-     }
+   g_symbol_search.active=true;
+   g_symbol_search.needle=needle;
+   g_symbol_search.limit=limit;
+   g_symbol_search.cursor=0;
+   g_symbol_search.total=SymbolsTotal(false);
+   g_symbol_search.found=0;
+   g_symbol_search.body=StringFormat("{\"v\":1,\"type\":\"symbol_search_result\",\"id\":\"ea-symbols-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":{\"request_id\":\"%s\",\"query\":\"%s\",\"symbols\":[",++g_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,JsonEscape(request_id),JsonEscape(query));
    return true;
   }
 
@@ -1475,19 +1490,23 @@ string CandleJson(const MqlRates &bar,const int digits)
                        (long)bar.time*1000,DoubleToString(bar.open,digits),DoubleToString(bar.high,digits),DoubleToString(bar.low,digits),DoubleToString(bar.close,digits),bar.tick_volume,bar.spread,bar.real_volume);
   }
 
+// The comma-separated candle objects of one snapshot payload.
+string BuildCandlesJson(const MqlRates &rates[],const int copied,const int digits)
+  {
+   string candles="";
+   for(int i=0;i<copied;i++)
+     {
+      if(i>0) candles+=",";
+      candles+=CandleJson(rates[i],digits);
+     }
+   return candles;
+  }
+
 void SendProtocolError(const string code,const string message)
   {
    g_message_id++;
    const string error=StringFormat("{\"v\":1,\"type\":\"error\",\"id\":\"ea-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":{\"code\":\"%s\",\"message\":\"%s\",\"retryable\":false}}",g_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,JsonEscape(code),JsonEscape(message));
    SendFrame(error);
-  }
-
-// SERIES_SYNCHRONIZED is the terminal's flag that the series for this
-// symbol/period is built and matches the server.
-bool IsSeriesSynchronized(const string symbol,const ENUM_TIMEFRAMES timeframe)
-  {
-   long synchronized_flag=0;
-   return (SeriesInfoInteger(symbol,timeframe,SERIES_SYNCHRONIZED,synchronized_flag) && synchronized_flag!=0);
   }
 
 bool SendHistorySnapshot(const string request_id,const string symbol,const string timeframe_name,const ENUM_TIMEFRAMES timeframe,const long bars)
@@ -1499,29 +1518,112 @@ bool SendHistorySnapshot(const string request_id,const string symbol,const strin
       SendProtocolError("INVALID_MESSAGE","unsupported history request");
       return false;
      }
-   // A symbol this terminal does not have fails just this request. The error
-   // carries the request id, so the bridge clears it and keeps the session; an
-   // uncorrelated error would end it and a reconnect would ask for the same
-   // symbol again.
+   // A symbol this terminal does not have fails just this request: the error
+   // carries the request id, so the bridge clears it and keeps the session.
    if(!EnsureSymbol(symbol))
      {
       SendCorrelatedHistoryError(request_id,"symbol not available");
       return false;
      }
-   MqlRates rates[];
-   int copied=0;
-   if(ReadSynchronizedHistory(symbol,timeframe,bars,rates,copied))
-      return DeliverInitialHistory(request_id,symbol,timeframe_name,timeframe,bars,rates,copied);
    ParkInitialHistory(request_id,symbol,timeframe_name,timeframe,bars);
+   // The first attempt starts now; PollPendingInitialHistory retries on the
+   // timer when the series needs longer, without ever blocking the timer turn.
+   if(!LaunchBarReader(symbol,timeframe,BRIDGE_READER_MODE_INITIAL_BARS,0,bars,g_pending_initial.job.reader,g_pending_initial.job.file,g_pending_initial.job.attempt_ms))
+     {
+      ClearPendingInitialHistory();
+      SendCorrelatedHistoryError(request_id,"bar history reader unavailable");
+      FailPendingHistoryPages("initial history unavailable");
+      return false;
+     }
    return true;
   }
 
-// The initial history of a selection is sent only once MT5 reports its series
-// synchronized. Before that, CopyRates returns whatever stale bars the terminal
-// cached locally while it downloads the rest, and anchoring the live feed on
-// such a bar would stretch the chart when current bars arrive. The request
-// waits on the timer (never blocking it, so heartbeats keep flowing) and, if
-// the series never synchronizes, ends with a correlated error and no data.
+// Bar history runs in the reader indicator: CopyRates and iBarShift block for
+// seconds while MT5 builds an unopened series, so neither may run on the EA's
+// timer. The EA waits for the reader's result file instead.
+void ReleaseBarReader(int &reader,string &file)
+  {
+   if(reader!=INVALID_HANDLE) IndicatorRelease(reader);
+   reader=INVALID_HANDLE;
+   if(file!="")
+     {
+      FileDelete(file);
+      FileDelete(file+".tmp");
+     }
+   file="";
+  }
+
+// One reader attempt for a bar page of `mode`: always a fresh one-shot
+// dependent indicator, so nothing of a failed attempt survives it. `attempt_ms`
+// is the moment the reader was launched.
+bool LaunchBarReader(const string symbol,const ENUM_TIMEFRAMES timeframe,const int mode,const long from_ms,const long bars,int &reader,string &file,ulong &attempt_ms)
+  {
+   ReleaseBarReader(reader,file);
+   const ulong now=GetTickCount64();
+   file=StringFormat("TradeCanvasTicks\\bars-%I64d-%I64u-%I64u.bin",ChartID(),now,++g_tick_job_sequence);
+   attempt_ms=now;
+   reader=iCustom(symbol,timeframe,"BetterChartsTickHistoryReader",from_ms,(uint)bars,file,mode);
+   return (reader!=INVALID_HANDLE);
+  }
+
+// Parses one bar page; false when the file is no whole page of this layout (a
+// wrong magic, an impossible count, or a size that does not match the count).
+// `copied` and `ready` are only meaningful on success; an unready page is
+// retried, never delivered.
+bool ReadBarReaderFile(const string file_path,const long max_bars,MqlRates &rates[],int &copied,bool &ready)
+  {
+   copied=0;
+   ready=false;
+   ArrayResize(rates,0);
+   const int file=FileOpen(file_path,FILE_READ|FILE_BIN);
+   if(file==INVALID_HANDLE) return false;
+   const int magic=FileReadInteger(file,INT_VALUE);
+   uchar version[BRIDGE_READER_VERSION_BYTES];
+   const uint version_bytes=FileReadArray(file,version,0,BRIDGE_READER_VERSION_BYTES);
+   const int flags=FileReadInteger(file,INT_VALUE);
+   // The reader's error code is advisory: flags and count already say whether
+   // the page is usable, so it is read only to reach the count.
+   FileReadInteger(file,INT_VALUE);
+   const int count=FileReadInteger(file,INT_VALUE);
+   bool valid=(version_bytes==(uint)BRIDGE_READER_VERSION_BYTES && magic==BRIDGE_BAR_READER_MAGIC &&
+               count>=0 && count<=max_bars &&
+               FileSize(file_path)==BRIDGE_BAR_READER_HEADER_BYTES+(ulong)count*sizeof(MqlRates));
+   if(valid && count>0)
+     {
+      if(ArrayResize(rates,count)!=count) valid=false;
+      else if(FileReadArray(file,rates,0,count)!=(uint)count) valid=false;
+     }
+   FileClose(file);
+   if(!valid) return false;
+   copied=count;
+   ready=((flags&1)!=0);
+   return true;
+  }
+
+// One bar-reader job: the dependent reader, its result file and the retry and
+// deadline clocks of the request that owns it. Both the initial history and
+// every waiting older-history page advance one job through StepBarReaderJob.
+enum BarJobStep
+  {
+   BAR_JOB_WAIT=0,
+   BAR_JOB_READY=1,
+   BAR_JOB_UNAVAILABLE=2,
+   BAR_JOB_FAILED=3,
+   BAR_JOB_TIMEOUT=4
+  };
+
+struct BarReaderJob
+  {
+   int             reader;
+   string          file;
+   ulong           attempt_ms;
+   ulong           deadline_ms;
+  };
+
+// The initial history is sent only once MT5 reports its series synchronized:
+// before that, CopyRates returns stale bars while the terminal downloads the
+// rest. The reader reports the flag with its page, so the request waits on the
+// timer and, if the series never synchronizes, ends with a correlated error.
 #define BRIDGE_INITIAL_HISTORY_SYNC_TIMEOUT_MS 10000
 
 struct PendingInitialHistory
@@ -1532,14 +1634,14 @@ struct PendingInitialHistory
    string          timeframe_name;
    ENUM_TIMEFRAMES timeframe;
    long            bars;
-   ulong           deadline_ms;
+   BarReaderJob    job;
   };
 
 PendingInitialHistory g_pending_initial;
-ulong g_pending_initial_poll_ms=0;
 
 void ClearPendingInitialHistory()
   {
+   ReleaseBarReader(g_pending_initial.job.reader,g_pending_initial.job.file);
    g_pending_initial.active=false;
   }
 
@@ -1551,40 +1653,14 @@ void ParkInitialHistory(const string request_id,const string symbol,const string
    g_pending_initial.timeframe_name=timeframe_name;
    g_pending_initial.timeframe=timeframe;
    g_pending_initial.bars=bars;
-   g_pending_initial.deadline_ms=GetTickCount64()+BRIDGE_INITIAL_HISTORY_SYNC_TIMEOUT_MS;
-   g_pending_initial_poll_ms=0;
-  }
-
-/**
- * Reads the newest `bars` candles; true only when the series was synchronized
- * before the copy and the copy produced candles. A synchronized series that
- * holds fewer than `bars` (broker depth or TERMINAL_MAXBARS) is a legitimate
- * short history and is returned as is. The copy is attempted even while the
- * series is not synchronized because that first call is what makes MT5 start
- * building it. The flag is read first so the copy cannot predate it.
- */
-bool ReadSynchronizedHistory(const string symbol,const ENUM_TIMEFRAMES timeframe,const long bars,MqlRates &rates[],int &copied)
-  {
-   copied=0;
-   ArrayResize(rates,0);
-   const bool synchronized=IsSeriesSynchronized(symbol,timeframe);
-   ArraySetAsSeries(rates,false);
-   const int result=CopyRates(symbol,timeframe,0,(int)bars,rates);
-   ArraySetAsSeries(rates,false);
-   if(!synchronized || result<=0) return false;
-   copied=result;
-   return true;
+   g_pending_initial.job.deadline_ms=GetTickCount64()+BRIDGE_INITIAL_HISTORY_SYNC_TIMEOUT_MS;
   }
 
 bool DeliverInitialHistory(const string request_id,const string symbol,const string timeframe_name,const ENUM_TIMEFRAMES timeframe,const long bars,const MqlRates &rates[],const int copied)
   {
    const int digits=(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS);
    string snapshot=StringFormat("{\"v\":1,\"type\":\"history_snapshot\",\"id\":\"ea-history-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":{\"request_id\":\"%s\",\"symbol\":\"%s\",\"timeframe\":\"%s\",\"complete\":%s,\"candles\":[",++g_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,JsonEscape(request_id),JsonEscape(symbol),timeframe_name,(copied==(int)bars?"true":"false"));
-   for(int i=0;i<copied;i++)
-     {
-      if(i>0) snapshot+=",";
-      snapshot+=CandleJson(rates[i],digits);
-     }
+   snapshot+=BuildCandlesJson(rates,copied,digits);
    snapshot+="]}}";
    if(!SendFrame(snapshot))
      {
@@ -1600,14 +1676,11 @@ bool DeliverInitialHistory(const string request_id,const string symbol,const str
    return true;
   }
 
-// Older-history pages that wait for MT5 to build or synchronize their series.
-// The desktop profile asks for timeframes no chart has open; MT5 builds those
-// on demand, so the first read can fail while the series synchronizes. At most
-// 4 pages wait (a profile needs one estimate page plus a few M1 pages), each
-// for at most 10 s, retried on the timer without ever blocking it.
+// Older-history pages that wait for MT5 to synchronize their series: at most 4
+// wait, each for at most 20 s, read by the reader on the timer.
 #define BRIDGE_HISTORY_PAGE_PENDING_MAX 4
-#define BRIDGE_HISTORY_PAGE_DEADLINE_MS 10000
-#define BRIDGE_HISTORY_PAGE_RETRY_MS    100
+#define BRIDGE_HISTORY_PAGE_DEADLINE_MS 20000
+#define BRIDGE_HISTORY_PAGE_RETRY_MS    250
 
 struct PendingHistoryPage
   {
@@ -1617,58 +1690,51 @@ struct PendingHistoryPage
    ENUM_TIMEFRAMES timeframe;
    long            bars;
    long            before_ms;
-   ulong           deadline_ms;
+   BarReaderJob    job;
    bool            follows_active;  // a page of the active symbol, dropped when that symbol changes
   };
 
 PendingHistoryPage g_pending_pages[BRIDGE_HISTORY_PAGE_PENDING_MAX];
 int g_pending_page_count=0;
-ulong g_pending_page_poll_ms=0;
 
 void ClearPendingHistoryPages()
   {
+   for(int i=0;i<g_pending_page_count;i++)
+      ReleaseBarReader(g_pending_pages[i].job.reader,g_pending_pages[i].job.file);
    g_pending_page_count=0;
   }
 
 void RemovePendingHistoryPage(const int index)
   {
+   ReleaseBarReader(g_pending_pages[index].job.reader,g_pending_pages[index].job.file);
    for(int i=index;i<g_pending_page_count-1;i++)
       g_pending_pages[i]=g_pending_pages[i+1];
    if(g_pending_page_count>0) g_pending_page_count--;
   }
 
-/**
- * Reads one page of candles strictly older than `before_ms`.
- *
- * Returns false while the series is not ready, so the caller keeps waiting
- * instead of reporting a false end of history. Returns true when `rates` and
- * `copied` are final: a full page, or a genuinely exhausted history (series
- * synchronized, fewer or no older bars).
- *
- * MQL5 semantics relied on: Bars()==0 means the series is not built yet; CopyRates returns -1
- * when data is not ready (e.g. ERR_HISTORY_WILL_UPDATED 4066) and the first
- * call for an unopened timeframe is what makes MT5 start building it. A full
- * page is valid whatever the flag says; a short page is only an end of history
- * once the series is synchronized.
- */
-bool ReadHistoryPage(const string symbol,const ENUM_TIMEFRAMES timeframe,const long bars,const long before_ms,MqlRates &rates[],int &copied)
+// Advances one job by at most one reader step: a first attempt (or a retry after
+// an unready page) on this turn, its result file on a later one. The slower retry
+// cadence spares MT5 from relaunching the reader every turn.
+BarJobStep StepBarReaderJob(BarReaderJob &job,const string symbol,const ENUM_TIMEFRAMES timeframe,const int mode,const long from_ms,const long max_bars,const ulong now,MqlRates &rates[],int &copied)
   {
-   copied=0;
-   ArrayResize(rates,0);
-   const bool synchronized=IsSeriesSynchronized(symbol,timeframe);
-   // The anchor is the open time of the oldest candle the client holds, so
-   // the page starts at the bar immediately older than it.
-   const int shift=iBarShift(symbol,timeframe,(datetime)(before_ms/1000),false);
-   if(shift<0)
-      // Without a synchronized, non-empty series there is nothing to place the
-      // anchor against yet; with one, the anchor lies before the first bar.
-      return (synchronized && Bars(symbol,timeframe)>0);
-   ArraySetAsSeries(rates,false);
-   const int result=CopyRates(symbol,timeframe,shift+1,(int)bars,rates);
-   ArraySetAsSeries(rates,false);
-   if(result<0) return false;
-   copied=result;
-   return (copied==(int)bars || synchronized);
+   if(job.reader==INVALID_HANDLE)
+     {
+      if(now>=job.deadline_ms) return BAR_JOB_TIMEOUT;
+      if(job.attempt_ms!=0 && now-job.attempt_ms<BRIDGE_HISTORY_PAGE_RETRY_MS) return BAR_JOB_WAIT;
+      if(!LaunchBarReader(symbol,timeframe,mode,from_ms,max_bars,job.reader,job.file,job.attempt_ms)) return BAR_JOB_UNAVAILABLE;
+      return BAR_JOB_WAIT;
+     }
+   if(FileIsExist(job.file))
+     {
+      bool ready=false;
+      const bool valid=ReadBarReaderFile(job.file,max_bars,rates,copied,ready);
+      // Releases the reader and deletes the page file either way.
+      ReleaseBarReader(job.reader,job.file);
+      if(!valid) return BAR_JOB_FAILED;
+      if(ready) return BAR_JOB_READY;
+     }
+   if(now>=job.deadline_ms) return BAR_JOB_TIMEOUT;
+   return BAR_JOB_WAIT;
   }
 
 bool SendHistoryPageFrame(const string request_id,const string symbol,const string timeframe_name,const MqlRates &rates[],const int copied,const long bars,const long before_ms)
@@ -1676,11 +1742,7 @@ bool SendHistoryPageFrame(const string request_id,const string symbol,const stri
    const bool complete=(copied==(int)bars);
    const int digits=(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS);
    string snapshot=StringFormat("{\"v\":1,\"type\":\"history_snapshot\",\"id\":\"ea-history-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":{\"request_id\":\"%s\",\"symbol\":\"%s\",\"timeframe\":\"%s\",\"complete\":%s,\"before_ms\":%I64d,\"candles\":[",++g_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,JsonEscape(request_id),JsonEscape(symbol),JsonEscape(timeframe_name),(complete?"true":"false"),before_ms);
-   for(int i=0;i<copied;i++)
-     {
-      if(i>0) snapshot+=",";
-      snapshot+=CandleJson(rates[i],digits);
-     }
+   snapshot+=BuildCandlesJson(rates,copied,digits);
    snapshot+="]}}";
    const bool sent=SendFrame(snapshot);
    if(sent)
@@ -1688,28 +1750,11 @@ bool SendHistoryPageFrame(const string request_id,const string symbol,const stri
    return sent;
   }
 
-/**
- * One page of candles strictly older than `before_ms`, for lazy loading, for
- * any supported timeframe of the active symbol (the hybrid volume profile
- * reads timeframes no chart has open); when the session negotiated
- * `other_symbol_series` (EA 1.012+), for any symbol the terminal has, served
- * the same way as the indicator series route.
- *
- * This deliberately never writes the live-feed state SendHistorySnapshot
- * establishes (`g_last_bar`, `g_have_last_bar`, `g_history_ready`,
- * `g_active_symbol`/`g_active_timeframe*`) and never cancels the tick reader: a
- * page reads the past, and moving those anchors would re-point the bar
- * countdown, the quote feed and the bar_update staleness check at an old
- * candle.
- *
- * A request that cannot be served (another symbol without
- * `other_symbol_series`, bad arguments) answers an empty, incomplete page. A
- * series that is still synchronizing waits in the pending list (see
- * PollPendingHistoryPages) rather than answering "no older candles". The only
- * error frame allowed here carries the page's own request id as its envelope
- * id: the bridge recognizes correlated ids and fails just that request, while
- * any other error id tears the session down.
- */
+// One page of candles strictly older than `before_ms`, for any supported
+// timeframe of the active symbol (and, with `other_symbol_series`, of any symbol
+// the terminal has). It never writes the live-feed state SendHistorySnapshot
+// establishes, a series still synchronizing waits in the pending list instead,
+// and the only error frame allowed here carries the page's own request id.
 void HandleHistoryPageRequest(const string request_id,const string symbol,const string timeframe_name,const ENUM_TIMEFRAMES timeframe,const long bars,const long before_ms)
   {
    MqlRates rates[];
@@ -1721,26 +1766,26 @@ void HandleHistoryPageRequest(const string request_id,const string symbol,const 
    if(EnsureSymbol(symbol) && timeframe!=PERIOD_CURRENT && bars>=1 && bars<=1000 && before_ms>0 &&
       (initial_history_waiting || (g_history_ready && (symbol==g_active_symbol || g_other_symbol_series_enabled))))
      {
-      if(initial_history_waiting || !ReadHistoryPage(symbol,timeframe,bars,before_ms,rates,copied))
+      if(g_pending_page_count>=BRIDGE_HISTORY_PAGE_PENDING_MAX)
         {
-         if(g_pending_page_count>=BRIDGE_HISTORY_PAGE_PENDING_MAX)
-           {
-            SendCorrelatedHistoryError(request_id,"history page queue is full");
-            return;
-           }
-         PendingHistoryPage page;
-         page.request_id=request_id;
-         page.symbol=symbol;
-         page.timeframe_name=timeframe_name;
-         page.timeframe=timeframe;
-         page.bars=bars;
-         page.before_ms=before_ms;
-         page.deadline_ms=GetTickCount64()+BRIDGE_HISTORY_PAGE_DEADLINE_MS;
-         page.follows_active=(initial_history_waiting || symbol==g_active_symbol);
-         g_pending_pages[g_pending_page_count]=page;
-         g_pending_page_count++;
+         SendCorrelatedHistoryError(request_id,"history page queue is full");
          return;
         }
+      PendingHistoryPage page;
+      page.request_id=request_id;
+      page.symbol=symbol;
+      page.timeframe_name=timeframe_name;
+      page.timeframe=timeframe;
+      page.bars=bars;
+      page.before_ms=before_ms;
+      page.job.reader=INVALID_HANDLE;
+      page.job.file="";
+      page.job.attempt_ms=0;
+      page.job.deadline_ms=GetTickCount64()+BRIDGE_HISTORY_PAGE_DEADLINE_MS;
+      page.follows_active=(initial_history_waiting || symbol==g_active_symbol);
+      g_pending_pages[g_pending_page_count]=page;
+      g_pending_page_count++;
+      return;
      }
    SendHistoryPageFrame(request_id,symbol,timeframe_name,rates,copied,bars,before_ms);
   }
@@ -1752,15 +1797,12 @@ void SendCorrelatedHistoryError(const string request_id,const string reason)
    if(!SendFrame(error)) DisconnectAndRetry("history page error send failed");
   }
 
-// Retries waiting pages on the timer. A page whose symbol is no longer the
-// active one is stale and dropped without an answer; the client discards
-// responses from an old symbol anyway.
+// Drives waiting pages on the timer, one reader step per page per turn. A page
+// whose symbol is no longer the active one is stale and dropped unanswered.
 void PollPendingHistoryPages()
   {
    if(g_pending_page_count==0 || g_state!=BRIDGE_READY) return;
    const ulong now=GetTickCount64();
-   if(now-g_pending_page_poll_ms<BRIDGE_HISTORY_PAGE_RETRY_MS) return;
-   g_pending_page_poll_ms=now;
    int index=0;
    while(index<g_pending_page_count && g_state==BRIDGE_READY)
      {
@@ -1773,13 +1815,25 @@ void PollPendingHistoryPages()
         }
       MqlRates rates[];
       int copied=0;
-      if(g_history_ready && ReadHistoryPage(page.symbol,page.timeframe,page.bars,page.before_ms,rates,copied))
+      // No page is read before the initial history has established the feed.
+      BarJobStep step=BAR_JOB_WAIT;
+      if(g_history_ready)
+         step=StepBarReaderJob(g_pending_pages[index].job,page.symbol,page.timeframe,BRIDGE_READER_MODE_OLDER_BARS,page.before_ms,page.bars,now,rates,copied);
+      if(step==BAR_JOB_READY)
         {
          RemovePendingHistoryPage(index);
          SendHistoryPageFrame(page.request_id,page.symbol,page.timeframe_name,rates,copied,page.bars,page.before_ms);
          continue;
         }
-      if(now>=page.deadline_ms)
+      if(step==BAR_JOB_UNAVAILABLE || step==BAR_JOB_FAILED)
+        {
+         RemovePendingHistoryPage(index);
+         SendCorrelatedHistoryError(page.request_id,(step==BAR_JOB_UNAVAILABLE ? "bar history reader unavailable" : "bar history reader failed"));
+         continue;
+        }
+      // A page waits for its series until its own deadline, whether or not the
+      // initial history is ready yet.
+      if(step==BAR_JOB_TIMEOUT || now>=page.job.deadline_ms)
         {
          RemovePendingHistoryPage(index);
          SendCorrelatedHistoryError(page.request_id,"history page synchronization timed out");
@@ -1790,8 +1844,7 @@ void PollPendingHistoryPages()
   }
 
 // Ends every waiting page with its own correlated error, so a page that waited
-// for an initial history that never arrived fails now instead of at its own
-// deadline.
+// for an initial history that never arrived fails now, not at its deadline.
 void FailPendingHistoryPages(const string reason)
   {
    while(g_pending_page_count>0)
@@ -1802,16 +1855,12 @@ void FailPendingHistoryPages(const string reason)
      }
   }
 
-// Retries the waiting initial history on the timer. On the deadline it ends
-// the request with an error whose envelope id is the request id, so the bridge
-// fails just that request and keeps the session; no stale candles are sent.
-// Pages that waited for it fail with the same outcome.
+// Drives the waiting initial history on the timer: one reader step at a time; a
+// deadline or a reader failure ends it with the correlated error.
 void PollPendingInitialHistory()
   {
    if(!g_pending_initial.active || g_state!=BRIDGE_READY) return;
    const ulong now=GetTickCount64();
-   if(now-g_pending_initial_poll_ms<BRIDGE_HISTORY_PAGE_RETRY_MS) return;
-   g_pending_initial_poll_ms=now;
    const string request_id=g_pending_initial.request_id;
    const string symbol=g_pending_initial.symbol;
    const string timeframe_name=g_pending_initial.timeframe_name;
@@ -1819,16 +1868,31 @@ void PollPendingInitialHistory()
    const long bars=g_pending_initial.bars;
    MqlRates rates[];
    int copied=0;
-   if(ReadSynchronizedHistory(symbol,timeframe,bars,rates,copied))
+   const BarJobStep step=StepBarReaderJob(g_pending_initial.job,symbol,timeframe,BRIDGE_READER_MODE_INITIAL_BARS,0,bars,now,rates,copied);
+   if(step==BAR_JOB_READY && copied>0)
      {
       ClearPendingInitialHistory();
       DeliverInitialHistory(request_id,symbol,timeframe_name,timeframe,bars,rates,copied);
       return;
      }
-   if(now<g_pending_initial.deadline_ms) return;
+   // A synchronized series without a usable bar is retried until the deadline.
+   if(step==BAR_JOB_WAIT || (step==BAR_JOB_READY && now<g_pending_initial.job.deadline_ms)) return;
    ClearPendingInitialHistory();
-   SendCorrelatedHistoryError(request_id,"history synchronization timed out");
-   FailPendingHistoryPages("initial history synchronization timed out");
+   if(step==BAR_JOB_UNAVAILABLE)
+     {
+      SendCorrelatedHistoryError(request_id,"bar history reader unavailable");
+      FailPendingHistoryPages("initial history unavailable");
+     }
+   else if(step==BAR_JOB_FAILED)
+     {
+      SendCorrelatedHistoryError(request_id,"bar history reader failed");
+      FailPendingHistoryPages("initial history unavailable");
+     }
+   else
+     {
+      SendCorrelatedHistoryError(request_id,"history synchronization timed out");
+      FailPendingHistoryPages("initial history synchronization timed out");
+     }
   }
 
 string TickJson(const MqlTick &tick,const int digits)
@@ -3136,8 +3200,7 @@ void HandleCommandTransaction(const MqlTradeTransaction &trans)
   }
 
 // A command that dispatched but never received broker confirmation becomes
-// unknown. It is released for the queue and never re-dispatched; the retained
-// watch still accepts late OnTradeTransaction evidence that resolves it.
+// unknown: released for the queue, never re-dispatched, watch kept.
 void CheckCommandAckTimeout(const ulong now)
   {
    if(!g_inflight) return;
@@ -3890,6 +3953,7 @@ void TryConnect()
    g_other_symbol_series_enabled=false;
    ClearPendingHistoryPages();
    ClearPendingInitialHistory();
+   ClearPendingSymbolSearch();
    g_history_ready=false;
    g_have_last_bar=false;
    g_have_last_quote=false;
@@ -3963,6 +4027,7 @@ void OnTimer()
      }
    PollPendingInitialHistory();
    PollPendingHistoryPages();
+   PollPendingSymbolSearch();
    PollTickHistory();
   }
 
@@ -3973,6 +4038,12 @@ int OnInit()
       return INIT_PARAMETERS_INCORRECT;
    PrintFormat("BetterChartsBridge control client: host=%s port=%u trading_enabled=%s",InpBridgeHost,InpBridgePort,(TradingEnabled() ? "yes" : "no"));
    g_next_connect_ms=0;
+   // Globals start at 0, which is not INVALID_HANDLE.
+   g_pending_initial.active=false;
+   g_pending_initial.job.reader=INVALID_HANDLE;
+   g_pending_initial.job.file="";
+   g_symbol_search.active=false;
+   g_symbol_search.body="";
    LoadCommandJournal();
    EventSetMillisecondTimer(BRIDGE_TIMER_MS);
    return INIT_SUCCEEDED;
