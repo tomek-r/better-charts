@@ -83,6 +83,8 @@ export class IndicatorSeriesRead extends LiveKeyedRead<IndicatorSeriesQuery, Ind
   private plan: SeriesReadPlan | null = null;
   private heldBars: readonly RenderBar[] = [];
   private pagesLeft: readonly number[] = [];
+  /** Whether an older page is still asked for: a live refresh in between must not cancel that walk. */
+  private walkingBack = false;
   /** The lower bar built from the chart's live bars, and the chart bar its volume was last counted on. */
   private formingLowerBar: RenderBar | null = null;
   private foldedChartBar: RenderBar | null = null;
@@ -123,6 +125,7 @@ export class IndicatorSeriesRead extends LiveKeyedRead<IndicatorSeriesQuery, Ind
     this.plan = plan;
     this.pagesLeft = plan.pages.slice(1);
     this.requestedBarStart = null;
+    this.walkingBack = false;
     this.requestPage(plan.pages[0], null);
   }
 
@@ -178,7 +181,7 @@ export class IndicatorSeriesRead extends LiveKeyedRead<IndicatorSeriesQuery, Ind
    * symbol's newest two candles; a tick inside the same bar asks for nothing.
    */
   followOtherSymbolClose(chartBarTimeSeconds: number): void {
-    if (this.symbol !== undefined) {
+    if (this.symbol !== undefined && !this.walkingBack) {
       this.requestNewestOnBucketChange(chartBarTimeSeconds);
     }
   }
@@ -188,7 +191,7 @@ export class IndicatorSeriesRead extends LiveKeyedRead<IndicatorSeriesQuery, Ind
    * chart's own bars cannot group into (such as `M15` on an `M7` or tick chart).
    */
   followHigherClose(chartBarTimeSeconds: number): void {
-    if (this.symbol === undefined) {
+    if (this.symbol === undefined && !this.walkingBack) {
       this.requestNewestOnBucketChange(chartBarTimeSeconds);
     }
   }
@@ -201,6 +204,7 @@ export class IndicatorSeriesRead extends LiveKeyedRead<IndicatorSeriesQuery, Ind
     this.formingLowerBar = null;
     this.foldedChartBar = null;
     this.requestedBarStart = null;
+    this.walkingBack = false;
   }
 
   /** Writes the answered candles over the ones they replace, then walks back while the range is still short. */
@@ -208,16 +212,25 @@ export class IndicatorSeriesRead extends LiveKeyedRead<IndicatorSeriesQuery, Ind
     if (answer.kind === 'unavailable') {
       // Nothing asked for this series again, so the candles held stay the last good ones it gave.
       this.pagesLeft = [];
+      this.walkingBack = false;
       return;
     }
     const page = pageBarsOf(answer.candles);
     if (page.length === 0) {
+      if (answer.beforeMs !== null) {
+        // An older page without candles is the start of the symbol's history, so the walk ends there.
+        this.pagesLeft = [];
+        this.walkingBack = false;
+      }
       return;
     }
     const isNewestPage = answer.beforeMs === null;
     this.heldBars = isNewestPage ? withNewestPage(this.heldBars, page) : withOlderPage(this.heldBars, page);
     if (isNewestPage) {
       this.markNewestBar(page);
+    } else {
+      // The older page asked for arrived; the next page, if any, starts a new walk from here.
+      this.walkingBack = false;
     }
     this.arrived();
     this.walkBack();
@@ -230,7 +243,10 @@ export class IndicatorSeriesRead extends LiveKeyedRead<IndicatorSeriesQuery, Ind
     if (newest === undefined || timeframe === null) {
       return;
     }
-    this.requestedBarStart = higherTimeframeBarTime(timeframe, newest.time);
+    const newestStart = higherTimeframeBarTime(timeframe, newest.time);
+    if (this.requestedBarStart === null || newestStart > this.requestedBarStart) {
+      this.requestedBarStart = newestStart;
+    }
   }
 
   /** Asks once for the newest two candles when `chartBarTimeSeconds` enters a new bar of this read's timeframe. */
@@ -242,7 +258,7 @@ export class IndicatorSeriesRead extends LiveKeyedRead<IndicatorSeriesQuery, Ind
     const start = higherTimeframeBarTime(timeframe, chartBarTimeSeconds);
     const previousStart = this.requestedBarStart;
     this.requestedBarStart = start;
-    if (previousStart === null || previousStart === start) {
+    if (previousStart === null || start <= previousStart) {
       return;
     }
     this.requestPage(CLOSED_BAR_CANDLES, null);
@@ -260,6 +276,7 @@ export class IndicatorSeriesRead extends LiveKeyedRead<IndicatorSeriesQuery, Ind
       return;
     }
     this.pagesLeft = this.pagesLeft.slice(1);
+    this.walkingBack = true;
     this.requestPage(pageBars, oldestHeld * MILLISECONDS_PER_SECOND);
   }
 

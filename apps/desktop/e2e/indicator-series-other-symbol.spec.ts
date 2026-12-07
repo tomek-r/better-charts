@@ -45,6 +45,23 @@ const HELD_CANDLES: readonly Candle[] = [
 ];
 const HELD_PAGE: IndicatorSeriesAnswer = { kind: 'page', beforeMs: null, complete: true, candles: HELD_CANDLES };
 const PLAN: SeriesReadPlan = { kind: 'newest', timeframe: TIMEFRAME, pages: [CLOSED_BAR_CANDLES] };
+/** A plan walking back one page past `HELD_PAGE`, to a chart bar one minute older than its oldest candle. */
+const PAGED_PLAN: SeriesReadPlan = {
+  kind: 'paged',
+  timeframe: TIMEFRAME,
+  pages: [CLOSED_BAR_CANDLES, CLOSED_BAR_CANDLES],
+  oldestMs: FIRST_CANDLE_MS - MILLISECONDS_PER_MINUTE,
+};
+/** The page the walk back asks for: the two minutes opening before the candles `HELD_PAGE` holds. */
+const OLDER_PAGE: IndicatorSeriesAnswer = {
+  kind: 'page',
+  beforeMs: FIRST_CANDLE_MS,
+  complete: true,
+  candles: [
+    quotedCandle(FIRST_CANDLE_MS - 2 * MILLISECONDS_PER_MINUTE, 5),
+    quotedCandle(FIRST_CANDLE_MS - MILLISECONDS_PER_MINUTE, 8),
+  ],
+};
 
 /** One chart bar, priced well above every candle read, so a bar built from it would stand out. */
 const CHART_BARS: readonly RenderBar[] = [
@@ -152,6 +169,20 @@ test.describe('keeping the candles of another symbol current', () => {
     return shared;
   }
 
+  /** The shared read of the other symbol, started on `PAGED_PLAN` and walking back for its older page. */
+  function walkingBackOtherRead(host: StubSource): SharedSeriesRead {
+    const shared = acquireSeriesRead(host.source, TIMEFRAME, PAGED_PLAN, () => undefined, OTHER_SYMBOL);
+    host.answerAll(HELD_PAGE);
+    return shared;
+  }
+
+  const NEWEST_QUERY: Partial<IndicatorSeriesQuery> = {
+    symbol: OTHER_SYMBOL,
+    timeframe: TIMEFRAME,
+    bars: CLOSED_BAR_CANDLES,
+    beforeMs: null,
+  };
+
   test('ticks inside the bar it already read ask for nothing, and the bar after it asks once', () => {
     const host = stubSource();
     const read = startedOtherRead(host);
@@ -164,12 +195,37 @@ test.describe('keeping the candles of another symbol current', () => {
     read.followOtherSymbolClose(NEXT_MINUTE_SECONDS);
     read.followOtherSymbolClose(NEXT_MINUTE_SECONDS);
     expect(host.sent).toHaveLength(sentAfterStart + 1);
-    expect(host.sent.at(-1)).toMatchObject({
-      symbol: OTHER_SYMBOL,
-      timeframe: TIMEFRAME,
-      bars: CLOSED_BAR_CANDLES,
-      beforeMs: null,
-    });
+    expect(host.sent.at(-1)).toMatchObject(NEWEST_QUERY);
+  });
+
+  test('a newest bar still behind the chart bucket is asked for once, not on every later bucket', () => {
+    const host = stubSource();
+    const read = startedOtherRead(host);
+    const sentAfterStart = host.sent.length;
+
+    read.followOtherSymbolClose(NEXT_MINUTE_SECONDS);
+    expect(host.sent).toHaveLength(sentAfterStart + 1);
+
+    // This symbol's newest bar still opens in the minute read before, a whole bucket behind the chart's own.
+    host.answerAll(HELD_PAGE);
+    read.followOtherSymbolClose(NEXT_MINUTE_SECONDS);
+    read.followOtherSymbolClose(NEXT_MINUTE_SECONDS);
+
+    expect(host.sent).toHaveLength(sentAfterStart + 1);
+  });
+
+  test('a walk back holds the newest request off until it ends, then the newest bars are asked for again', () => {
+    const host = stubSource();
+    const read = walkingBackOtherRead(host);
+    const sentWhileWalkingBack = host.sent.length;
+
+    read.followOtherSymbolClose(NEXT_MINUTE_SECONDS);
+    expect(host.sent).toHaveLength(sentWhileWalkingBack);
+
+    host.answerAll(OLDER_PAGE);
+    read.followOtherSymbolClose(NEXT_MINUTE_SECONDS);
+    expect(host.sent).toHaveLength(sentWhileWalkingBack + 1);
+    expect(host.sent.at(-1)).toMatchObject(NEWEST_QUERY);
   });
 
   test('the chart bars never rebuild the candles of another symbol', () => {

@@ -391,6 +391,17 @@ test.describe('planning the pages of a series read', () => {
       Array.from({ length: SERIES_MAX_PAGES }, () => SERIES_PAGE_BARS),
     );
   });
+
+  test('a higher timeframe read longer than one page walks back to the oldest chart bar', () => {
+    const warmupBars = SERIES_PAGE_BARS + SERIES_WARMUP_BARS;
+
+    expect(seriesReadPlan(THREE_HOURS_OF_M5, CHART_TIMEFRAME, 'H1', warmupBars)).toEqual({
+      kind: 'paged',
+      timeframe: 'H1',
+      pages: [SERIES_PAGE_BARS, SERIES_WARMUP_BARS + 4],
+      oldestMs: THREE_HOURS_OF_M5[0].time * MILLISECONDS_PER_SECOND,
+    });
+  });
 });
 
 /** A source that records every query and answers each read through the listener it subscribed. */
