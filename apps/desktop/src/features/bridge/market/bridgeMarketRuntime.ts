@@ -170,6 +170,15 @@ export function createBridgeMarketRuntime(
     brokerNowMs,
     // A range interval's bars are measured in the symbol's own tick size, which its spec carries.
     tickSizeOf: (symbol) => knownTickSize(stores.market.getState().instrument, symbol),
+    // A restored tick interval of the symbol on screen has no window of its own to settle its pick: the
+    // read's opening draw is what ends the loading screen, once its bars stand in place of the stale ones.
+    onOpeningSettled: () => {
+      if (targetSymbol.current !== undefined) {
+        return;
+      }
+      setSymbolLoading(false);
+      setTickPickPending(false);
+    },
   });
   tickBarsRef.current = tickBars;
 
@@ -391,13 +400,26 @@ export function createBridgeMarketRuntime(
   const viewportModeFor = (symbol: string | undefined) =>
     snapshotViewportMode(currentSymbolRef.current, (chartRef.current?.getData().length ?? 0) > 0, symbol);
 
-  /** A window that answers the symbol the user picked settles that pick, remembering the metadata it brought. */
-  const settlePickedSymbol = (symbol: string | undefined) => {
+  /** Remembers the metadata a window of `symbol` brought, once it answers the symbol the user picked. */
+  const acceptPickedSymbolMetadata = (symbol: string | undefined) => {
     const metadata = pendingMetadata.current;
     if (metadata && metadata.symbol === symbol) {
       setLastSymbolSelection(metadata);
     }
-    clearPickedSymbol(symbol);
+    if (targetSymbol.current === symbol) {
+      pendingMetadata.current = undefined;
+      targetSymbol.current = undefined;
+    }
+  };
+
+  /** A window that answers the symbol the user picked settles that pick, remembering the metadata it brought. */
+  const settlePickedSymbol = (symbol: string | undefined) => {
+    if (targetSymbol.current !== symbol) {
+      return;
+    }
+    acceptPickedSymbolMetadata(symbol);
+    setSymbolLoading(false);
+    setTickPickPending(false);
   };
 
   /**
@@ -421,7 +443,8 @@ export function createBridgeMarketRuntime(
    * the repeated-pick guard would then swallow every later pick of that interval. Only the window that moved
    * the bridge to a newly picked symbol has more to do: it empties the chart for that symbol, whose candles
    * belong to the symbol whose own tick read replaces them, and whose last MT5 series the next switch asks
-   * its own window on.
+   * its own window on. The pick itself settles on that read's opening draw: a window of the symbol already on
+   * screen would otherwise end the loading screen over the very bars the read is about to replace.
    */
   const readTicksInsteadOfWindow = (snapshot: MarketSnapshot, tickInterval: string) => {
     marketAdapterRef.current?.acceptSnapshot(snapshot);
@@ -433,7 +456,12 @@ export function createBridgeMarketRuntime(
     }
     recordMt5Timeframe(mt5TimeframeRef, snapshot.timeframe);
     cancelCandles();
-    settlePickedSymbol(snapshot.symbol);
+    // An interval no tick read draws settles its pick here, rather than leave it waiting for a draw.
+    if (!isTickBuiltInterval(tickInterval)) {
+      settlePickedSymbol(snapshot.symbol);
+      return;
+    }
+    acceptPickedSymbolMetadata(snapshot.symbol);
     clearChartForTickRead(snapshot.symbol, tickInterval);
     tickBars.show(snapshot.symbol, tickInterval);
   };
