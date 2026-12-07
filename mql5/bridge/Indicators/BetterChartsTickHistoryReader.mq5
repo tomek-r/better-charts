@@ -64,6 +64,40 @@ int OnInit()
    return INIT_PARAMETERS_INCORRECT;
   }
 
+// The terminal's SERIES_SYNCHRONIZED flag: a page is usable only once the series
+// is synchronized, so both bar readers ask it the same way.
+bool IsSeriesSynchronized()
+  {
+   long synchronized_flag=0;
+   return (SeriesInfoInteger(_Symbol,_Period,SERIES_SYNCHRONIZED,synchronized_flag) && synchronized_flag!=0);
+  }
+
+// Opens the staging `.tmp` page and writes the header every page shares: the
+// page magic and the NUL-padded ASCII reader version. `staging` receives the
+// staging path the caller commits or deletes.
+int OpenStagingPage(const int magic,string &staging)
+  {
+   staging=InpResultFile+".tmp";
+   const int file=FileOpen(staging,FILE_WRITE|FILE_BIN);
+   if(file==INVALID_HANDLE) return INVALID_HANDLE;
+   uchar version[BRIDGE_READER_VERSION_BYTES];
+   ArrayInitialize(version,0);
+   StringToCharArray(BRIDGE_TICK_READER_VERSION,version,0,BRIDGE_READER_VERSION_BYTES-1,CP_ACP);
+   FileWriteInteger(file,magic,INT_VALUE);
+   FileWriteArray(file,version,0,BRIDGE_READER_VERSION_BYTES);
+   return file;
+  }
+
+// Closes the staging page and renames it into place. A short write or a failed
+// rename deletes it: the EA sees only a closed, complete page, never a partially
+// written file.
+void CommitStagingPage(const int file,const string staging,const uint written,const int count)
+  {
+   FileClose(file);
+   if(written!=(uint)count) { FileDelete(staging); return; }
+   if(!FileMove(staging,0,InpResultFile,FILE_REWRITE)) return;
+  }
+
 void ReadTickPage()
   {
    MqlTick ticks[];
@@ -73,21 +107,13 @@ void ReadTickPage()
    // A synchronizing fragment is an error result, never a complete page.
    if(copied<0 && error==0) error=4403;
    const int count=(error==0 ? copied : 0);
-   const string staging=InpResultFile+".tmp";
-   const int file=FileOpen(staging,FILE_WRITE|FILE_BIN);
+   string staging;
+   const int file=OpenStagingPage(BRIDGE_READER_MAGIC,staging);
    if(file==INVALID_HANDLE) return;
-   uchar version[BRIDGE_READER_VERSION_BYTES];
-   ArrayInitialize(version,0);
-   StringToCharArray(BRIDGE_TICK_READER_VERSION,version,0,BRIDGE_READER_VERSION_BYTES-1,CP_ACP);
-   FileWriteInteger(file,BRIDGE_READER_MAGIC,INT_VALUE);
-   FileWriteArray(file,version,0,BRIDGE_READER_VERSION_BYTES);
    FileWriteInteger(file,error,INT_VALUE);
    FileWriteInteger(file,count,INT_VALUE);
    const uint written=(count>0 ? FileWriteArray(file,ticks,0,count) : 0);
-   FileClose(file);
-   if(written!=(uint)count) { FileDelete(staging); return; }
-   // The EA sees only a closed, complete page, never a partially written file.
-   if(!FileMove(staging,0,InpResultFile,FILE_REWRITE)) return;
+   CommitStagingPage(file,staging,written,count);
   }
 
 // Writes one bar page atomically: a staging `.tmp` file, then the rename that
@@ -97,22 +123,14 @@ void ReadTickPage()
 void WriteBarPageFile(const MqlRates &rates[],const int count,const bool ready,const bool synchronized,const int error)
   {
    const int flags=(ready ? 1 : 0) | (synchronized ? 2 : 0);
-   const string staging=InpResultFile+".tmp";
-   const int file=FileOpen(staging,FILE_WRITE|FILE_BIN);
+   string staging;
+   const int file=OpenStagingPage(BRIDGE_BAR_READER_MAGIC,staging);
    if(file==INVALID_HANDLE) return;
-   uchar version[BRIDGE_READER_VERSION_BYTES];
-   ArrayInitialize(version,0);
-   StringToCharArray(BRIDGE_TICK_READER_VERSION,version,0,BRIDGE_READER_VERSION_BYTES-1,CP_ACP);
-   FileWriteInteger(file,BRIDGE_BAR_READER_MAGIC,INT_VALUE);
-   FileWriteArray(file,version,0,BRIDGE_READER_VERSION_BYTES);
    FileWriteInteger(file,flags,INT_VALUE);
    FileWriteInteger(file,error,INT_VALUE);
    FileWriteInteger(file,count,INT_VALUE);
    const uint written=(count>0 ? FileWriteArray(file,rates,0,count) : 0);
-   FileClose(file);
-   if(written!=(uint)count) { FileDelete(staging); return; }
-   // The EA sees only a closed, complete page, never a partially written file.
-   if(!FileMove(staging,0,InpResultFile,FILE_REWRITE)) return;
+   CommitStagingPage(file,staging,written,count);
   }
 
 // One bar page, newest bars or the page strictly older than InpFromMs. The EA
@@ -121,8 +139,7 @@ void WriteBarPageFile(const MqlRates &rates[],const int count,const bool ready,c
 // full page, which is valid whatever the flag says; `flags` reports both.
 void ReadBarPage(const bool older)
   {
-   long synchronized_flag=0;
-   const bool synchronized=(SeriesInfoInteger(_Symbol,_Period,SERIES_SYNCHRONIZED,synchronized_flag) && synchronized_flag!=0);
+   const bool synchronized=IsSeriesSynchronized();
    MqlRates rates[];
    int copied=0;
    bool ready=false;
@@ -179,8 +196,7 @@ void ReadBarPage(const bool older)
 // A series still synchronizing is "not ready yet", never an empty range.
 void ReadBarRange()
   {
-   long synchronized_flag=0;
-   const bool synchronized=(SeriesInfoInteger(_Symbol,_Period,SERIES_SYNCHRONIZED,synchronized_flag) && synchronized_flag!=0);
+   const bool synchronized=IsSeriesSynchronized();
    MqlRates rates[];
    ArraySetAsSeries(rates,false);
    ResetLastError();
