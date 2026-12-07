@@ -1776,17 +1776,24 @@ struct PendingHistoryPage
 PendingHistoryPage g_pending_pages[BRIDGE_HISTORY_PAGE_PENDING_MAX];
 int g_pending_page_count=0;
 
+// Forgets the page a slot described, so the slot keeps no text of it and no
+// later request reads its series or file.
+void ResetPendingHistoryPageFields(PendingHistoryPage &page)
+  {
+   page.request_id="";
+   page.symbol="";
+   page.timeframe_name="";
+   page.job.reader=INVALID_HANDLE;
+   page.job.file="";
+  }
+
 void ClearPendingHistoryPages()
   {
    for(int i=0;i<g_pending_page_count;i++)
      {
       ReleaseReaderHandle(g_pending_pages[i].job.reader,g_pending_pages[i].job.file);
       // Every slot keeps no text of the page it described.
-      g_pending_pages[i].request_id="";
-      g_pending_pages[i].symbol="";
-      g_pending_pages[i].timeframe_name="";
-      g_pending_pages[i].job.reader=INVALID_HANDLE;
-      g_pending_pages[i].job.file="";
+      ResetPendingHistoryPageFields(g_pending_pages[i]);
      }
    g_pending_page_count=0;
   }
@@ -1820,11 +1827,7 @@ void RemovePendingHistoryPage(const int index)
       g_pending_pages[i]=g_pending_pages[i+1];
    if(g_pending_page_count>0) g_pending_page_count--;
    // The slot the shift vacated keeps no text of the page it held.
-   g_pending_pages[g_pending_page_count].request_id="";
-   g_pending_pages[g_pending_page_count].symbol="";
-   g_pending_pages[g_pending_page_count].timeframe_name="";
-   g_pending_pages[g_pending_page_count].job.reader=INVALID_HANDLE;
-   g_pending_pages[g_pending_page_count].job.file="";
+   ResetPendingHistoryPageFields(g_pending_pages[g_pending_page_count]);
   }
 
 // Advances one job by at most one reader step: a first attempt (or a retry after
