@@ -533,14 +533,16 @@ function openRestoredTickChart(page: Page): Promise<PageErrors> {
 }
 
 /**
- * A restored tick chart of another symbol waits exactly like the app's startup screen — the section waiting, no
- * chart panel, no overlay box, no controls, the startup copy alone — from the restore until its own tick bars
- * land: the session's default symbol's bars must never stand in for them, and no other screen may blink between.
+ * A restored tick chart of `symbol` waits exactly like the app's startup screen — the section waiting, no chart
+ * panel, no overlay box, no controls, the startup copy alone — from the restore until its own tick bars land: the
+ * session's default symbol's bars must never stand in for them, and no other screen may blink between.
  */
-test('a restored tick chart of another symbol draws nothing until its own bars land', async ({ page }) => {
-  await seedSavedSelection(page, { [STUB_ACCOUNT_KEY]: RESTORED_WINDOW });
-  const errors = await openRestoredTickChart(page);
-
+async function expectRestoredTickChart(
+  page: Page,
+  symbol: string,
+  firstTickPrice: number,
+  errors: PageErrors,
+): Promise<void> {
   // As soon as the restore starts, and still when its window lands: one unchanging screen.
   await expectStartupWait(page);
   await page.clock.runFor(RESTORED_WINDOW_WAIT_MS);
@@ -551,9 +553,33 @@ test('a restored tick chart of another symbol draws nothing until its own bars l
   // The screen fades its blur off the drawn chart before it leaves the window.
   await page.clock.runFor(SCREEN_FADE_MS);
   await expect(loadingMessage(page)).not.toBeVisible();
-  await expect(heading(page)).toHaveText(RESTORED_SYMBOL);
-  await expect.poll(() => newestClose(page)).toBe(lastTickPriceOf(RESTORED_SYMBOL_FIRST_TICK_PRICE));
+  await expect(heading(page)).toHaveText(symbol);
+  await expect.poll(() => newestClose(page)).toBe(lastTickPriceOf(firstTickPrice));
   expectNoErrors(errors);
+}
+
+/** The window of another symbol's tick chart the restore reopens, whose bars the default symbol's own never are. */
+test('a restored tick chart of another symbol draws nothing until its own bars land', async ({ page }) => {
+  await seedSavedSelection(page, { [STUB_ACCOUNT_KEY]: RESTORED_WINDOW });
+  const errors = await openRestoredTickChart(page);
+
+  await expectRestoredTickChart(page, RESTORED_SYMBOL, RESTORED_SYMBOL_FIRST_TICK_PRICE, errors);
+});
+
+/**
+ * A restored tick chart of the symbol already on screen has no window to settle its pick: only its own read's
+ * opening draw does, so the loading screen must wait for those bars instead of leaving the ones on screen.
+ */
+test('a restored tick chart of the same symbol keeps the loading screen until its own bars land', async ({ page }) => {
+  const symbol = 'EURUSD';
+  const description = 'Euro vs US Dollar';
+  await seedSavedSelection(page, { [STUB_ACCOUNT_KEY]: { symbol, timeframe: 'T1' } });
+  const errors = await openSlowApp(page, {
+    ...configuredFor(symbol, description, FIRST_TICK_PRICE),
+    brokerSymbols: [brokerSymbolFixture(symbol, description)],
+  });
+
+  await expectRestoredTickChart(page, symbol, FIRST_TICK_PRICE, errors);
 });
 
 /** The base of the window the restarted session's own first answer draws. */

@@ -47,6 +47,11 @@ export interface ChartTickBarsDeps extends TickBarsWindowTarget {
   readonly brokerNowMs: () => number;
   /** The tick size the bridge reported for `symbol`, which a range's bars are measured in; unset while unknown. */
   readonly tickSizeOf: (symbol: string) => number | undefined;
+  /**
+   * Called once the opening read settles — its draw taken, its read refused or the read stopped — so what waits for
+   * it can stop waiting, whatever the read found.
+   */
+  readonly onOpeningSettled?: () => void;
 }
 
 /** The message a tick read's window that the chart could not draw is reported with. */
@@ -173,7 +178,7 @@ export class ChartTickBars {
     this.openingPending = true;
     this.unsubscribe ??= this.deps.bars.subscribe((draw) => this.takeDraw(draw));
     void this.deps.bars.show({ symbol, interval, grouping, newestMs: this.newestKnownMs() }).catch(() => {
-      this.openingPending = false;
+      this.settleOpening();
       this.deps.session.setChartError('Tick bars could not be read.');
     });
   }
@@ -218,6 +223,7 @@ export class ChartTickBars {
   /** Drops the host's read and the bars it drew, so the chart stops taking this interval's bars. */
   stop(): void {
     this.timeline = null;
+    this.settleOpening();
     this.resetPaging();
     this.drawing = null;
     this.drawnRead = null;
@@ -237,6 +243,15 @@ export class ChartTickBars {
       return false;
     }
     return this.openingPending || (this.timeline !== null && isReadOf(this.drawnRead, symbol, interval));
+  }
+
+  /** Tells the host an opening read settled, once: what waits for that read stops waiting however it ended. */
+  private settleOpening(): void {
+    if (!this.openingPending) {
+      return;
+    }
+    this.openingPending = false;
+    this.deps.onOpeningSettled?.();
   }
 
   /** Forgets the paging of the read, so the read that follows starts from its opening draw. */
@@ -276,8 +291,8 @@ export class ChartTickBars {
     if (drawing === null) {
       return;
     }
-    this.openingPending = false;
     this.drawWholeSeries(drawing, draw);
+    this.settleOpening();
   }
 
   /**
