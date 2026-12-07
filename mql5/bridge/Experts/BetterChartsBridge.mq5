@@ -1638,7 +1638,7 @@ bool ReadBarReaderFile(const string file_path,const long max_bars,MqlRates &rate
    const int count=FileReadInteger(file,INT_VALUE);
    bool valid=(version_bytes==(uint)BRIDGE_READER_VERSION_BYTES && magic==BRIDGE_BAR_READER_MAGIC &&
                count>=0 && count<=max_bars &&
-               FileSize(file_path)==BRIDGE_BAR_READER_HEADER_BYTES+(ulong)count*sizeof(MqlRates));
+               FileSize(file)==BRIDGE_BAR_READER_HEADER_BYTES+(ulong)count*sizeof(MqlRates));
    if(valid && count>0)
      {
       if(ArrayResize(rates,count)!=count) valid=false;
