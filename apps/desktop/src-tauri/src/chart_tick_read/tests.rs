@@ -640,6 +640,65 @@ fn a_range_pane_of_a_moving_price_rebuilds_its_whole_series_for_an_older_page() 
 }
 
 #[test]
+fn an_empty_older_page_on_a_range_read_keeps_walking_instead_of_rebuilding_the_same_bars() {
+    let (mut read, step) =
+        ChartTickRead::start(TickGrouping::Range(ten_tick_range()), NOW_MS, PAGE_BOUND);
+    let newest = step.next.expect("the read asks for its newest window");
+    let opening_ticks = stepped_ticks(
+        newest.from_ms,
+        Decimal::new(NEWEST_PAGE_PRICE, 0),
+        RANGE_PAGE_TICKS,
+    );
+    let step = read.accept_page(
+        newest.from_ms,
+        newest.to_ms,
+        true,
+        opening_ticks.len(),
+        &opening_ticks,
+        PAGE_BOUND,
+    );
+    assert!(step.draw.is_some(), "the newest page fills the pane");
+
+    let step = read.request_older(PAGE_BOUND);
+    let first_older = step.next.expect("an older window is asked");
+    let mut step = read.accept_page(
+        first_older.from_ms,
+        first_older.to_ms,
+        true,
+        0,
+        &[],
+        PAGE_BOUND,
+    );
+
+    // A rebuilt draw would hand the chart the bars it already draws and leave `oldest_tick_ms`
+    // where it was, so every older scroll would ask that same empty window again.
+    assert!(
+        step.draw.is_none(),
+        "an empty older page draws nothing instead of rebuilding the bars the chart holds"
+    );
+    let next_older = step.next.expect("the walk continues to an older window");
+    assert_eq!(
+        next_older.to_ms, first_older.from_ms,
+        "the empty window steps the walk back instead of repeating it"
+    );
+
+    // Twenty pages is more than the empty-window limit a walk that finds nothing older stops at,
+    // so a read that keeps asking the same window fails here instead of looping forever.
+    for _ in 0..20 {
+        if step.draw.is_some() {
+            break;
+        }
+        let window = step.next.expect("the walk asks for its next empty window");
+        step = read.accept_page(window.from_ms, window.to_ms, true, 0, &[], PAGE_BOUND);
+    }
+
+    let draw = step.draw.expect("the empty walk ends instead of looping");
+    assert_eq!(draw.phase, DrawPhase::Older);
+    assert!(draw.bars.is_empty(), "no older tick was found to draw");
+    assert!(!draw.more, "the walk that found nothing older is over");
+}
+
+#[test]
 fn a_range_read_of_a_price_that_never_moves_walks_its_empty_windows() {
     let (mut driven, step) = DrivenRead::start(
         TickGrouping::Range(ten_tick_range()),

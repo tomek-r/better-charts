@@ -352,6 +352,12 @@ impl ChartTickRead {
         page_bound: u32,
     ) -> ReadStep {
         self.size_window(window, priced.len(), page_bound);
+        // An empty older page adds no tick to walk back from; for a range read, `held_oldest`
+        // still holds every tick already drawn, so rebuilding it would redraw the same bars and
+        // leave `oldest_tick_ms` stuck on the same empty window.
+        if priced.is_empty() {
+            return self.ask(page_bound);
+        }
         let joined = joined_tick_bars(
             priced,
             &self.held_oldest,
