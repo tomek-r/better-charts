@@ -249,7 +249,7 @@ void CloseConnection()
      }
    g_state=BRIDGE_DISCONNECTED;
    g_rx_size=0;
-   ArrayResize(g_rx,0);
+   ArrayFree(g_rx);
   }
 
 void DisconnectAndRetry(const string reason)
@@ -269,8 +269,19 @@ bool Utf8Bytes(const string text,uchar &bytes[])
 
 string JsonEscape(const string text)
   {
-   string out="";
    const int length=StringLen(text);
+   // Most escaped values (symbols, ids, versions, timeframes) hold nothing a
+   // JSON string must escape, so the common case returns the input untouched
+   // instead of rebuilding it one character at a time.
+   bool escaped=false;
+   for(int i=0;i<length;i++)
+     {
+      const ushort c=StringGetCharacter(text,i);
+      if(c==34 || c==92 || c<32) { escaped=true; break; }
+     }
+   if(!escaped) return text;
+   string out="";
+   StringReserve(out,length+8);
    for(int i=0;i<length;i++)
      {
       const ushort c=StringGetCharacter(text,i);
@@ -358,7 +369,8 @@ bool TakeFrame(string &json)
    const uint remaining=g_rx_size-length-4;
    if(remaining>0) ArrayCopy(g_rx,g_rx,0,(int)(length+4),(int)remaining);
    g_rx_size=remaining;
-   ArrayResize(g_rx,(int)remaining);
+   if(remaining==0) ArrayFree(g_rx);
+   else ArrayResize(g_rx,(int)remaining);
    return true;
   }
 
@@ -1468,6 +1480,7 @@ PendingSymbolSearch g_symbol_search;
 void ClearPendingSymbolSearch()
   {
    g_symbol_search.active=false;
+   g_symbol_search.needle="";
    g_symbol_search.body="";
   }
 
@@ -1482,12 +1495,24 @@ void PollPendingSymbolSearch()
       if(GetTickCount64()-started>=BRIDGE_TICK_WORK_SLICE_MS) return;
       const int i=g_symbol_search.cursor++;
       const string symbol=SymbolName(i,false);
-      const string description=SymbolInfoString(symbol,SYMBOL_DESCRIPTION);
+      // An empty needle matches every symbol, and a symbol name that already
+      // answers the query needs neither the description nor a second
+      // lowercased copy of it.
+      bool matches=(g_symbol_search.needle=="");
       string symbol_lower=symbol;
-      string description_lower=description;
-      StringToLower(symbol_lower);
-      StringToLower(description_lower);
-      if(g_symbol_search.needle!="" && StringFind(symbol_lower,g_symbol_search.needle)<0 && StringFind(description_lower,g_symbol_search.needle)<0) continue;
+      if(!matches)
+        {
+         StringToLower(symbol_lower);
+         matches=(StringFind(symbol_lower,g_symbol_search.needle)>=0);
+        }
+      if(!matches)
+        {
+         const string description=SymbolInfoString(symbol,SYMBOL_DESCRIPTION);
+         string description_lower=description;
+         StringToLower(description_lower);
+         matches=(StringFind(description_lower,g_symbol_search.needle)>=0);
+        }
+      if(!matches) continue;
       if(!HasValidSymbolMetadata(symbol)) continue;
       if(g_symbol_search.found>0) g_symbol_search.body+=",";
       g_symbol_search.body+=SymbolMetadataJson(symbol);
@@ -1545,6 +1570,7 @@ string CandleJson(const MqlRates &bar,const int digits)
 string BuildCandlesJson(const MqlRates &rates[],const int copied,const int digits)
   {
    string candles="";
+   if(copied>0) StringReserve(candles,copied*140);
    for(int i=0;i<copied;i++)
      {
       if(i>0) candles+=",";
@@ -1753,7 +1779,15 @@ int g_pending_page_count=0;
 void ClearPendingHistoryPages()
   {
    for(int i=0;i<g_pending_page_count;i++)
+     {
       ReleaseReaderHandle(g_pending_pages[i].job.reader,g_pending_pages[i].job.file);
+      // Every slot keeps no text of the page it described.
+      g_pending_pages[i].request_id="";
+      g_pending_pages[i].symbol="";
+      g_pending_pages[i].timeframe_name="";
+      g_pending_pages[i].job.reader=INVALID_HANDLE;
+      g_pending_pages[i].job.file="";
+     }
    g_pending_page_count=0;
   }
 
@@ -1785,6 +1819,12 @@ void RemovePendingHistoryPage(const int index)
    for(int i=index;i<g_pending_page_count-1;i++)
       g_pending_pages[i]=g_pending_pages[i+1];
    if(g_pending_page_count>0) g_pending_page_count--;
+   // The slot the shift vacated keeps no text of the page it held.
+   g_pending_pages[g_pending_page_count].request_id="";
+   g_pending_pages[g_pending_page_count].symbol="";
+   g_pending_pages[g_pending_page_count].timeframe_name="";
+   g_pending_pages[g_pending_page_count].job.reader=INVALID_HANDLE;
+   g_pending_pages[g_pending_page_count].job.file="";
   }
 
 // Advances one job by at most one reader step: a first attempt (or a retry after
@@ -2013,13 +2053,13 @@ void ResetFootprintState()
    g_footprint_answer_price=0.0;
    g_footprint_answer_side="";
    g_footprint_index.Clear();
-   ArrayResize(g_footprint_levels,0);
-   ArrayResize(g_footprint_keys,0);
+   ArrayFree(g_footprint_levels);
+   ArrayFree(g_footprint_keys);
    g_footprint_level_count=0;
    g_footprint_cursor=0;
    g_footprint_emitted=0;
    g_footprint_trades=0;
-   ArrayResize(g_footprint_bars,0);
+   ArrayFree(g_footprint_bars);
    g_footprint_bar_count=0;
    g_footprint_bar_index=0;
    g_footprint_emit_bar=-1;
@@ -2035,14 +2075,14 @@ void ResetActiveTickHistory()
    g_tick_request="";
    g_tick_header="";
    g_price_index.Clear();
-   ArrayResize(g_prices,0);
+   ArrayFree(g_prices);
    g_price_count=0;
    g_price_cursor=0;
    g_tick_aggregate=false;
    ResetFootprintState();
-   ArrayResize(g_tick_payload,0);
+   ArrayFree(g_tick_payload);
    g_tick_payload_size=0;
-   ArrayResize(g_tick_page,0);
+   ArrayFree(g_tick_page);
   }
 
 void CancelTickHistory()
@@ -2496,7 +2536,7 @@ void PollPriceTickPayload()
          g_tick_aggregate=false;
          ReleaseTickPrefetch();
          g_price_index.Clear();
-         ArrayResize(g_prices,0);
+         ArrayFree(g_prices);
          PrepareRawTickPayload();
          return;
         }
@@ -4043,6 +4083,7 @@ void OnDeinit(const int reason)
    EventKillTimer();
    ReleaseReaderProbe();
    CloseConnection();
+   ArrayFree(g_commands);
    PrintFormat("BetterChartsBridge stopped (reason=%d)",reason);
   }
 
