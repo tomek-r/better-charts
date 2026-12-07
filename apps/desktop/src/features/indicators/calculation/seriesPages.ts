@@ -5,8 +5,11 @@ import { isHigherTimeframe } from './calculationChoice';
 /** The most candles one request may ask for: the bridge's own history page bound. */
 export const SERIES_PAGE_BARS = 1000;
 
-/** The most pages a lower-timeframe read walks back before it accepts a shorter range than the chart's. */
-export const SERIES_MAX_PAGES = 5;
+/**
+ * The most pages a read walks back before it accepts a shorter range than the chart's: enough for a higher
+ * timeframe whose candles cover far more than one page of the chart's loaded bars.
+ */
+export const SERIES_MAX_PAGES = 25;
 
 /**
  * Bars of the calculation timeframe the plugin's state needs before its first value is right: longer than the
@@ -64,7 +67,7 @@ export function seriesPageSizes(candles: number): readonly number[] {
 
 /**
  * The candles a read asks for: one newest page, or pages walking back until they reach the oldest chart candle —
- * which a higher timeframe's read never needs, because its bars are longer than the chart's.
+ * which a higher timeframe's read needs only when its candles cover more than that one page.
  */
 export type SeriesReadPlan =
   | { readonly kind: 'newest'; readonly timeframe: string; readonly pages: readonly number[] }
@@ -84,7 +87,7 @@ export function seriesReadPlan(
   warmupBars = SERIES_WARMUP_BARS,
 ): SeriesReadPlan {
   const candles = seriesCandlesCovering(chartRangeSeconds(chartBars, chartTimeframe), timeframe, warmupBars);
-  if (isHigherTimeframe(timeframe, chartTimeframe)) {
+  if (isHigherTimeframe(timeframe, chartTimeframe) && candles <= SERIES_PAGE_BARS) {
     return { kind: 'newest', timeframe, pages: [seriesPageBars(candles)] };
   }
   const oldest = chartBars[0]?.time ?? 0;

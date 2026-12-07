@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 const TERMINAL_EXE: &str = "C:\\Program Files\\MetaTrader 5\\terminal64.exe";
 const INSTALL_FOLDER_WINDOWS: &str = "C:\\Program Files\\MetaTrader 5";
@@ -1639,7 +1639,7 @@ fn the_startup_files_sit_where_mt5_reads_them() {
 
 #[test]
 fn the_startup_ini_names_the_advisor_and_the_preset() {
-    let bytes = startup_ini_bytes("Advisors\\BetterChartsBridge", STARTUP_PRESET_FILE);
+    let bytes = startup_ini_bytes("Advisors\\BetterChartsBridge", STARTUP_PRESET_FILE, None);
 
     assert_eq!(
         bytes,
@@ -1649,6 +1649,104 @@ fn the_startup_ini_names_the_advisor_and_the_preset() {
              ExpertParameters=BetterChartsStartup.set\r\n"
         )
     );
+}
+
+#[test]
+fn the_startup_ini_includes_symbol_and_period_when_a_broker_symbol_is_known() {
+    let bytes = startup_ini_bytes(
+        "Advisors\\BetterChartsBridge",
+        STARTUP_PRESET_FILE,
+        Some("EURUSD.pro"),
+    );
+
+    assert_eq!(
+        bytes,
+        utf16_le_with_bom(
+            "[StartUp]\r\n\
+             Expert=Advisors\\BetterChartsBridge\r\n\
+             ExpertParameters=BetterChartsStartup.set\r\n\
+             Symbol=EURUSD.pro\r\n\
+             Period=H1\r\n"
+        )
+    );
+}
+
+/// Writes the `config/common.ini` MT5 keeps below `data_root`, naming the broker server
+/// the terminal is logged in to.
+fn write_common_ini(data_root: &Path, text: &str) {
+    let config = data_root.join("config");
+    fs::create_dir_all(&config).expect("the config folder is created");
+    let common_ini = config.join("common.ini");
+    fs::write(common_ini, utf16_le_with_bom(text)).expect("the ini is writable");
+}
+
+/// Writes one `.hcc` history file into `symbol_dir`, created if needed, and stamps it
+/// with `synced_at` after the epoch, which is when the terminal synced that symbol.
+fn write_history_file(symbol_dir: &Path, synced_at: Duration) {
+    fs::create_dir_all(symbol_dir).expect("the symbol folder is created");
+    let path = symbol_dir.join("2026.hcc");
+    let file = fs::File::create(path).expect("the history file is writable");
+    file.set_modified(UNIX_EPOCH + synced_at)
+        .expect("the time is settable");
+}
+
+#[test]
+fn startup_symbol_picks_the_most_recently_synced_symbol_for_the_active_broker() {
+    let fixture = TempFolder::new("restart-startup-symbol");
+    let data_folder = expected_standard_folder(fixture.path());
+    let common_ini = "[Other]\r\nServer=WrongBroker\r\n[Common]\r\nServer=OANDATMS-MT5\r\n";
+    write_common_ini(fixture.path(), common_ini);
+    // History of another server, and symbol folders without a `.hcc` file, cannot name
+    // the chart to open.
+    write_history_file(
+        &fixture.folder("bases/WrongBroker/history/XAUUSD"),
+        Duration::from_secs(1_700_002_000),
+    );
+    fixture.folder("bases/OANDATMS-MT5/history/EMPTY");
+    let without_history = fixture.folder("bases/OANDATMS-MT5/history/NOHCC");
+    fs::write(without_history.join("readme.txt"), b"no history here")
+        .expect("the readme is writable");
+    write_history_file(
+        &fixture.folder("bases/OANDATMS-MT5/history/EURUSD.pro"),
+        Duration::from_secs(1_700_000_000),
+    );
+    write_history_file(
+        &fixture.folder("bases/OANDATMS-MT5/history/GOLD"),
+        Duration::from_secs(1_700_001_000),
+    );
+
+    let symbol = super::restart::startup_symbol_for_data_folder(&data_folder);
+
+    assert_eq!(symbol, Some("GOLD".to_string()));
+}
+
+#[test]
+fn startup_symbol_returns_none_when_common_ini_is_missing_or_server_is_unsafe() {
+    let cases = [
+        ("restart-symbol-missing-ini", None),
+        (
+            "restart-symbol-without-server",
+            Some("[Common]\r\nLogin=123456\r\n"),
+        ),
+        (
+            "restart-symbol-unsafe-server",
+            Some("[Common]\r\nServer=../escape\r\n"),
+        ),
+        (
+            "restart-symbol-no-history",
+            Some("[Common]\r\nServer=OANDATMS-MT5\r\n"),
+        ),
+    ];
+    for (name, common_ini) in cases {
+        let fixture = TempFolder::new(name);
+        if let Some(text) = common_ini {
+            write_common_ini(fixture.path(), text);
+        }
+        let data_folder = expected_standard_folder(fixture.path());
+        let symbol = super::restart::startup_symbol_for_data_folder(&data_folder);
+
+        assert_eq!(symbol, None, "{name}");
+    }
 }
 
 #[test]
@@ -1970,12 +2068,43 @@ fn a_running_terminal_is_closed_and_started_again_with_the_advisor() {
     assert_eq!(teardowns[0].args, vec!["-w".to_string()]);
     assert_eq!(
         fs::read(&files.ini).expect("the ini is readable"),
-        startup_ini_bytes("Advisors\\BetterChartsBridge", STARTUP_PRESET_FILE)
+        startup_ini_bytes("Advisors\\BetterChartsBridge", STARTUP_PRESET_FILE, None)
     );
     assert_eq!(
         fs::read(&files.preset).expect("the preset is readable"),
         startup_preset_bytes(&test_session())
     );
+}
+
+#[test]
+fn restart_with_expert_writes_the_active_brokers_synced_symbol_into_the_ini() {
+    let fixture = TempFolder::new("restart-active-broker-symbol");
+    let (installation, data_folder) = restartable_installation(&fixture);
+    let data_root = data_folder
+        .mql5
+        .parent()
+        .expect("the data folder root sits above MQL5");
+    write_common_ini(data_root, "[Common]\r\nServer=OANDATMS-MT5\r\n");
+    let symbol_dir = data_root.join("bases/OANDATMS-MT5/history/EURUSD.pro");
+    write_history_file(&symbol_dir, Duration::from_secs(1_700_000_000));
+    let terminal = FakeTerminal::reporting([
+        ProcessCheck::Running,
+        ProcessCheck::NotRunning,
+        ProcessCheck::Running,
+    ]);
+    let request = restart_request(installation, data_folder);
+
+    let files = restart_with_expert(&request, &idle_queue(), &terminal, &test_policy())
+        .expect("the restart succeeds");
+
+    let written_ini = fs::read(&files.ini).expect("the ini is readable");
+    let expected_ini = startup_ini_bytes(
+        "Advisors\\BetterChartsBridge",
+        STARTUP_PRESET_FILE,
+        Some("EURUSD.pro"),
+    );
+
+    assert_eq!(written_ini, expected_ini, "the synced symbol is charted");
 }
 
 #[test]

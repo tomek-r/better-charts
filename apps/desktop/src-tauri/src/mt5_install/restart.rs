@@ -11,8 +11,10 @@
 //!   because wine re-quotes an absolute path whose folders contain a space and MT5
 //!   then silently ignores the option. On native Windows it sits below the data folder
 //!   instead, because `C:\Program Files` is not writable for a normal user, and is
-//!   passed as an absolute path. No `Symbol=`/`Period=` line, so MT5 opens its own
-//!   default chart; symbol names are broker-specific.
+//!   passed as an absolute path. `Symbol=` and `Period=H1` are written only when a
+//!   symbol with locally synced history sits under `bases/<Server>/history/` for the
+//!   active `Server=` in `config/common.ini`; otherwise both lines are omitted and MT5
+//!   opens its own default chart, whose symbol may belong to another broker.
 //! * `<data folder MQL5>/Presets/BetterChartsStartup.set` — UTF-16LE behind a
 //!   byte-order mark, CRLF, the three bridge inputs the advisor declares. MT5 has no
 //!   `Presets` folder until it saves one, so the write creates it.
@@ -35,13 +37,13 @@
 //! unit-tested without touching a real terminal.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
 
-use super::compile::relative_windows_path;
+use super::compile::{decode_log, relative_windows_path};
 use super::discover::Mt5Installation;
 use super::install::{ensure_no_order_pending, write_atomically};
 use super::locate::{default_path, install_dir, DataFolder, HostPlatform, Layout, Mql5File};
@@ -54,8 +56,23 @@ use crate::mt5_backend::{inspect_terminal, stop_terminal, ProcessCheck};
 pub(crate) const STARTUP_INI_FILE: &str = "BetterChartsStartup.ini";
 /// Preset of this app, holding the bridge inputs and therefore the token.
 pub(crate) const STARTUP_PRESET_FILE: &str = "BetterChartsStartup.set";
+/// Period of the chart the startup ini opens, so every restart opens the same one.
+const STARTUP_PERIOD: &str = "H1";
 /// Folder beside the terminal executable that `/config:` paths are read from.
 const CONFIG_FOLDER: &str = "config";
+/// File below `config` that holds the terminal's own settings, including the broker
+/// server it is logged in to.
+const COMMON_INI_FILE: &str = "common.ini";
+/// Section of `common.ini` that holds those settings.
+const COMMON_SECTION: &str = "[common]";
+/// Key below `[common]` naming the active broker server.
+const SERVER_KEY: &str = "server";
+/// Folder below a data folder root holding one history tree per broker server.
+const BASES_FOLDER: &str = "bases";
+/// Folder below one server's `bases` tree holding one folder per symbol.
+const HISTORY_FOLDER: &str = "history";
+/// Extension of the history file MT5 writes for a symbol it synced locally.
+const HISTORY_FILE_EXTENSION: &str = "hcc";
 /// Folder below `MQL5` holding expert presets.
 const PRESETS_FOLDER: &str = "Presets";
 /// Folder below `MQL5` from which MT5 loads expert advisors; `Expert=` is relative to
@@ -227,6 +244,124 @@ pub(super) fn startup_file_paths(
     }
 }
 
+/// Whether `value` names exactly one path component, so joining it cannot reach
+/// outside the folder it is appended to.
+fn is_single_path_component(value: &str) -> bool {
+    const FORBIDDEN_CHARACTERS: [char; 5] = ['\0', '\r', '\n', '/', '\\'];
+    if value.is_empty() || value.contains(FORBIDDEN_CHARACTERS) {
+        return false;
+    }
+    let mut components = Path::new(value).components();
+    matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
+}
+
+/// Whether `value` can carry an ini value: a line break would start another key, and
+/// `=` would end the value early.
+fn is_safe_ini_value(value: &str) -> bool {
+    !value.is_empty() && !value.contains(['\r', '\n', '\0', '='])
+}
+
+/// `Server=` of the `[common]` section of `common.ini`: the broker server the terminal
+/// is logged in to, and therefore the only one whose history is current.
+fn active_server_from_common_ini(text: &str) -> Option<String> {
+    let mut in_common = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.eq_ignore_ascii_case(COMMON_SECTION) {
+            in_common = true;
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_common = false;
+            continue;
+        }
+        if !in_common {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        if key.trim().eq_ignore_ascii_case(SERVER_KEY) && is_single_path_component(value) {
+            return Some(value.to_string());
+        }
+    }
+    None
+}
+
+/// Modification time of the most recently written `.hcc` file in `symbol_dir`, which
+/// is when the terminal last synced that symbol.
+fn newest_hcc_modified(symbol_dir: &Path) -> Option<SystemTime> {
+    let mut newest = None;
+    for entry in fs::read_dir(symbol_dir).ok()? {
+        let entry = entry.ok()?;
+        if !entry.file_type().ok()?.is_file() {
+            continue;
+        }
+        let is_history_file = entry
+            .path()
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case(HISTORY_FILE_EXTENSION));
+        if !is_history_file {
+            continue;
+        }
+        let modified = entry.metadata().ok()?.modified().unwrap_or(UNIX_EPOCH);
+        newest = Some(match newest {
+            Some(current) if current >= modified => current,
+            _ => modified,
+        });
+    }
+    newest
+}
+
+/// Symbol the startup ini opens a chart for: the locally synced symbol of the active
+/// broker server whose history the terminal wrote last.
+///
+/// The chart MT5 shows by default remembers the last symbol it displayed, which may
+/// belong to a server the terminal is no longer logged in to; such a chart stays empty
+/// and the advisor waits for bars that never arrive. The newest `.hcc` file below
+/// `bases/<Server>/history/<symbol>` tells which symbols the terminal really synced for
+/// the server named in `config/common.ini`.
+pub(super) fn startup_symbol_for_data_folder(data_folder: &DataFolder) -> Option<String> {
+    let data_root = data_folder_root(data_folder);
+    let common_ini = data_root.join(CONFIG_FOLDER).join(COMMON_INI_FILE);
+    let bytes = fs::read(common_ini).ok()?;
+    let server = active_server_from_common_ini(&decode_log(&bytes))?;
+    let history = data_root
+        .join(BASES_FOLDER)
+        .join(&server)
+        .join(HISTORY_FOLDER);
+    let mut newest_symbol: Option<(String, SystemTime)> = None;
+    for entry in fs::read_dir(history).ok()? {
+        let entry = entry.ok()?;
+        if !entry.file_type().ok()?.is_dir() {
+            continue;
+        }
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        if !is_safe_ini_value(name) || !is_single_path_component(name) {
+            continue;
+        }
+        let Some(modified) = newest_hcc_modified(&entry.path()) else {
+            continue;
+        };
+        let is_better = match &newest_symbol {
+            Some((current_name, current_modified)) => {
+                modified > *current_modified
+                    || (modified == *current_modified && name < current_name.as_str())
+            }
+            None => true,
+        };
+        if is_better {
+            newest_symbol = Some((name.to_string(), modified));
+        }
+    }
+    newest_symbol.map(|(name, _modified)| name)
+}
+
 /// Lines as MT5 writes them: CRLF after every line, including the last.
 fn startup_text(lines: &[&str]) -> String {
     let mut text = String::new();
@@ -237,12 +372,17 @@ fn startup_text(lines: &[&str]) -> String {
     text
 }
 
-/// Body of the startup ini: the advisor to load and the preset that supplies its
-/// inputs.
-fn startup_ini_text(expert_path: &str, preset_name: &str) -> String {
+/// Body of the startup ini: the advisor to load, the preset that supplies its inputs,
+/// and — when a symbol with local history is known — the chart to open.
+fn startup_ini_text(expert_path: &str, preset_name: &str, symbol: Option<&str>) -> String {
     let expert_line = format!("Expert={expert_path}");
     let preset_line = format!("ExpertParameters={preset_name}");
-    startup_text(&["[StartUp]", &expert_line, &preset_line])
+    let symbol_line = symbol.map(|symbol| format!("Symbol={symbol}"));
+    let period_line = symbol.map(|_| format!("Period={STARTUP_PERIOD}"));
+    let mut lines = vec!["[StartUp]", expert_line.as_str(), preset_line.as_str()];
+    lines.extend(symbol_line.as_deref());
+    lines.extend(period_line.as_deref());
+    startup_text(&lines)
 }
 
 /// Body of the startup preset: the advisor's three bridge inputs, in declaration
@@ -265,8 +405,12 @@ fn utf16_le_text_bytes(text: &str) -> Vec<u8> {
     bytes
 }
 
-pub(super) fn startup_ini_bytes(expert_path: &str, preset_name: &str) -> Vec<u8> {
-    utf16_le_text_bytes(&startup_ini_text(expert_path, preset_name))
+pub(super) fn startup_ini_bytes(
+    expert_path: &str,
+    preset_name: &str,
+    symbol: Option<&str>,
+) -> Vec<u8> {
+    utf16_le_text_bytes(&startup_ini_text(expert_path, preset_name, symbol))
 }
 
 pub(super) fn startup_preset_bytes(session: &StartupSession) -> Vec<u8> {
@@ -319,9 +463,10 @@ fn write_startup_files(
     files: &StartupFiles,
     expert_path: &str,
     session: &StartupSession,
+    symbol: Option<&str>,
 ) -> Result<(), RestartError> {
     write_startup_file(&files.preset, &startup_preset_bytes(session))?;
-    let ini_bytes = startup_ini_bytes(expert_path, STARTUP_PRESET_FILE);
+    let ini_bytes = startup_ini_bytes(expert_path, STARTUP_PRESET_FILE, symbol);
     write_startup_file(&files.ini, &ini_bytes)
 }
 
@@ -714,6 +859,9 @@ pub(crate) fn restart_with_expert(
         &install_folder,
         &request.data_folder,
     );
+    // MT5's own default chart may show a symbol the active broker server does not
+    // offer, so a locally synced one is preferred whenever there is one.
+    let symbol = startup_symbol_for_data_folder(&request.data_folder);
     // Built before the terminal is closed: a missing wine binary must not leave the
     // user without a running terminal.
     let command = startup_command(
@@ -722,7 +870,7 @@ pub(crate) fn restart_with_expert(
         request.data_folder.layout,
         &files.ini,
     )?;
-    write_startup_files(&files, &expert_path, &session)?;
+    write_startup_files(&files, &expert_path, &session, symbol.as_deref())?;
     let stopped = match close_terminal(control, policy) {
         Ok(stopped) => stopped,
         Err(error) => {
