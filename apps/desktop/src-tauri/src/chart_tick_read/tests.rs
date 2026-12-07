@@ -9,8 +9,8 @@ const NOW_MS: i64 = 1_715_680_800_000;
 /// sizes the windows of a feed that is not dense.
 const PAGE_BOUND: u32 = 262_144;
 
-/// The page bound of the case that spends the whole budget: a page carries all the ticks the read
-/// wants of it.
+/// The page bound of the case that reads its opening pages past the cap: a page carries every tick
+/// of the window it reads, so no page is truncated.
 const WIDE_PAGE_BOUND: u32 = 1_000_000;
 
 /// The pages one case may answer before the read must have drawn, so a walk that never fills a pane
@@ -73,13 +73,14 @@ impl TickFeed {
         }
     }
 
-    /// A feed read back from `newest_ms` whose ticks sit a year apart from a year before it, so every
-    /// window a read walks is empty.
+    /// A feed read back from `newest_ms` with no older ticks at all, so every window a read walks is
+    /// empty: the anchor sits at `-1`, before the epoch, and every window's `from_ms` is at least
+    /// `0`, so the oldest index it holds is negative and the count it yields is zero.
     fn none_near(newest_ms: i64) -> Self {
         Self {
             newest_ms,
             newest_run: Vec::new(),
-            older_anchor_ms: newest_ms - YEAR_MS,
+            older_anchor_ms: -1,
             older_spacing_ms: YEAR_MS,
         }
     }
@@ -156,7 +157,7 @@ struct FeedTally {
 }
 
 impl FeedTally {
-    /// The ticks the read took, which is what its budget is spent on.
+    /// The ticks the read took.
     fn transferred_ticks(&self) -> usize {
         self.pages.iter().sum()
     }
@@ -237,7 +238,7 @@ fn a_thousand_tick_bar_reads_its_pane_in_four_pages() {
     let draw = step.draw.expect("the pane fills");
     assert_eq!(draw.phase, DrawPhase::Opening);
     assert_eq!(draw.bars.len(), INITIAL_TICK_BARS);
-    assert!(draw.more, "the budget is half spent");
+    assert!(draw.more, "an older scroll is still open");
     assert!(step.next.is_none());
 }
 
@@ -275,7 +276,7 @@ fn a_quiet_newest_minute_costs_one_truncated_page() {
 }
 
 #[test]
-fn a_feed_with_no_tick_draws_nothing_after_eight_empty_windows() {
+fn a_feed_with_no_tick_draws_nothing_after_the_empty_window_limit() {
     let (mut driven, step) = DrivenRead::start(
         TickGrouping::Ticks(1_000),
         TickFeed::none_near(NOW_MS),
@@ -322,7 +323,7 @@ fn a_page_for_another_window_changes_nothing() {
     assert_eq!(
         answered.next.expect("the walk goes on").max_ticks,
         PAGE_BOUND,
-        "the ignored page spent none of the budget"
+        "the ignored page changed nothing"
     );
 }
 
@@ -353,25 +354,122 @@ fn an_older_page_draws_bars_before_the_ones_the_chart_holds() {
     assert!(older.more);
 }
 
+/// The lifetime ticks a read used to be capped at: a scrolling chart now reads past them.
+const FORMER_TICK_BUDGET: usize = 1_000_000;
+
 #[test]
-fn a_spent_budget_asks_for_nothing_more() {
+fn an_opening_read_past_the_opening_page_cap_draws_and_keeps_older_scrolling_open() {
     let (mut driven, step) = DrivenRead::start(
-        TickGrouping::Ticks(1_000),
+        TickGrouping::Ticks(100_000),
         TickFeed::even(NOW_MS, 1),
         WIDE_PAGE_BOUND,
     );
+
     let step = driven.read_until_draw(step, WIDE_PAGE_BOUND);
-    assert!(step.draw.expect("the pane fills").more);
+
+    let opening = step.draw.expect("the read draws the pages it holds");
+    assert_eq!(opening.phase, DrawPhase::Opening);
+    assert_eq!(
+        driven.tally.pages.len(),
+        MAX_OPENING_PAGES,
+        "a pane no feed fills in that many pages draws at the page cap"
+    );
+    assert!(opening.more, "an older scroll is still open");
 
     let step = driven.read.request_older(WIDE_PAGE_BOUND);
     let step = driven.read_until_draw(step, WIDE_PAGE_BOUND);
 
-    let spent = step.draw.expect("the last page of the budget draws");
-    assert!(!spent.more, "the budget is spent");
-    assert_eq!(driven.tally.transferred_ticks(), CHART_TICK_BUDGET);
-    let idle = driven.read.request_older(WIDE_PAGE_BOUND);
-    assert!(idle.draw.is_none());
-    assert!(idle.next.is_none());
+    let older = step.draw.expect("an older page draws");
+    assert_eq!(older.phase, DrawPhase::Older);
+    assert!(
+        older.more,
+        "the walk goes on instead of stopping at a lifetime budget"
+    );
+    assert!(
+        driven.tally.transferred_ticks() > FORMER_TICK_BUDGET,
+        "the read takes more than the budget it used to stop at: {:?}",
+        driven.tally.transferred_ticks()
+    );
+    let next = driven.read.request_older(WIDE_PAGE_BOUND);
+    let next_window = next.next.expect("the older walk asks for its next window");
+    assert_eq!(
+        next_window.max_ticks, WIDE_PAGE_BOUND,
+        "a page asks for every tick the peer accepts"
+    );
+}
+
+/// The hours a market closes for over a weekend, and the milliseconds they hold: the silent span a
+/// walk back must cross without ending.
+const WEEKEND_CLOSURE_HOURS: i64 = 54;
+const WEEKEND_CLOSURE_MS: i64 = WEEKEND_CLOSURE_HOURS * 60 * 60 * 1_000;
+
+/// The empty windows the walk may still spend after a page with a tick: more than the limit left its
+/// walk without a reset, and few enough that the windows it asks for still reach back from `NOW_MS`.
+const RESET_PROVED_WINDOWS: usize = 2;
+
+/// Answers `count` windows of `read` with no tick at all, and returns the windows answered and the
+/// step the last of them named.
+fn answer_empty_windows(
+    read: &mut ChartTickRead,
+    mut step: ReadStep,
+    count: usize,
+    page_bound: u32,
+) -> (Vec<TickWindow>, ReadStep) {
+    let mut windows = Vec::with_capacity(count);
+    for _ in 0..count {
+        let window = step.next.expect("an empty walk asks for its next window");
+        windows.push(window);
+        step = read.accept_page(window.from_ms, window.to_ms, true, 0, &[], page_bound);
+    }
+    (windows, step)
+}
+
+#[test]
+fn non_empty_pages_reset_empty_windows_and_weekend_gaps_are_crossed() {
+    let (mut read, step) = ChartTickRead::start(TickGrouping::Ticks(1_000), NOW_MS, PAGE_BOUND);
+
+    let (windows, step) = answer_empty_windows(
+        &mut read,
+        step,
+        usize::from(EMPTY_WINDOW_LIMIT) - 1,
+        PAGE_BOUND,
+    );
+
+    let newest_end_ms = windows
+        .first()
+        .expect("the walk answered its first empty window")
+        .to_ms;
+    let oldest_start_ms = windows
+        .last()
+        .expect("the walk answered its last empty window")
+        .from_ms;
+    let crossed_ms = newest_end_ms - oldest_start_ms;
+    assert!(
+        crossed_ms >= WEEKEND_CLOSURE_MS,
+        "the windows that double cross a {WEEKEND_CLOSURE_HOURS} hour closure: {crossed_ms} ms"
+    );
+
+    let window = step
+        .next
+        .expect("the walk goes on after fewer empty windows than its limit");
+    let ticks = [feed_tick(window.from_ms)];
+    let step = read.accept_page(
+        window.from_ms,
+        window.to_ms,
+        true,
+        ticks.len(),
+        &ticks,
+        PAGE_BOUND,
+    );
+    assert!(step.draw.is_none(), "the pane is far from filled");
+
+    let (resumed, step) = answer_empty_windows(&mut read, step, RESET_PROVED_WINDOWS, PAGE_BOUND);
+
+    assert!(
+        step.next.is_some(),
+        "a page with a tick resets the windows spent, so {} more empty windows ask on",
+        resumed.len()
+    );
 }
 
 #[test]

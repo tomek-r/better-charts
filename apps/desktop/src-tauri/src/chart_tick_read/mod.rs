@@ -20,17 +20,18 @@ use trading_core::tick_bars::{
     held_tick_bars, joined_tick_bars, whole_tick_bars, PricedTick, TickBar, TickGrouping,
 };
 
-/// The raw ticks a chart's read may take in total: what a walk back from the newest instant may
-/// spend, so no tick chart reads a whole day of ticks.
-pub(crate) const CHART_TICK_BUDGET: usize = 1_000_000;
-
 /// The bars a tick chart opens with: a pane's worth, so the read never pages a whole day of ticks.
 pub(crate) const INITIAL_TICK_BARS: usize = 500;
 
+/// The pages an opening read may take before it draws: a pane of bars fills in a few pages, and a
+/// grouping whose bars sit far apart still draws instead of paging on.
+pub(crate) const MAX_OPENING_PAGES: usize = 25;
+
 /// Empty windows a read walks through before it stops: a quiet minute is normal, but every older
 /// window costs the bridge a history scan, so a symbol with no ticks at all cannot walk back through
-/// the years one window at a time.
-const EMPTY_WINDOW_LIMIT: u8 = 8;
+/// the years one window at a time. Each empty window doubles the next, so this many of them cross
+/// the longest weekend or holiday a market closes for.
+const EMPTY_WINDOW_LIMIT: u8 = 13;
 
 /// The window a walk asks for first: the newest minute of a feed, which one page holds at any
 /// realistic rate.
@@ -149,8 +150,6 @@ pub(crate) struct ChartTickRead {
     /// The instant the window in flight or the next one ends: every tick at or after it is held.
     anchor_ms: i64,
     window_ms: i64,
-    /// The ticks the read may still take: the budget less every whole page taken so far.
-    budget_left: usize,
     /// The window the read asked for and no page has answered yet.
     pending: Option<TickWindow>,
     /// The opening pages' priced ticks, newest page first, joined oldest first when the read draws.
@@ -160,8 +159,8 @@ pub(crate) struct ChartTickRead {
     /// The blocks the opening pages' seconds bars cover, each page folded on its own ticks alone.
     opening_blocks: HashSet<i64>,
     empty_windows: u8,
-    /// Set once nothing older will be asked for: the walk ran out, the budget is spent, or the peer
-    /// could not answer a page.
+    /// Set once nothing older will be asked for: the walk ran out, or the peer could not answer a
+    /// page.
     ended: bool,
     /// Set once the read has drawn bars, which is what an older scroll builds on.
     drawn: bool,
@@ -189,7 +188,6 @@ impl ChartTickRead {
             phase: DrawPhase::Opening,
             anchor_ms: newest_ms.saturating_add(HALF_OPEN_END_OFFSET_MS),
             window_ms: FIRST_WINDOW_MS,
-            budget_left: CHART_TICK_BUDGET,
             pending: None,
             opening_pages: Vec::new(),
             opening_priced_ticks: 0,
@@ -227,12 +225,10 @@ impl ChartTickRead {
         if !complete {
             return self.narrow_window(window, priced, page_bound);
         }
-        self.budget_left = self.budget_left.saturating_sub(answered_ticks);
-        if self.budget_left == 0 {
-            self.ended = true;
-        }
         self.anchor_ms = window.from_ms;
-        if answered_ticks == 0 && self.spent_empty_window() {
+        if answered_ticks > 0 {
+            self.empty_windows = 0;
+        } else if self.spent_empty_window() {
             return self.end_read();
         }
         match self.phase {
@@ -283,15 +279,15 @@ impl ChartTickRead {
     }
 
     /// The window the read asks for next, once one is left to ask for: the anchor moves back one
-    /// window, and the page carries no more ticks than the budget still allows.
+    /// window, and the page carries no more ticks than the peer accepts.
     fn next_window(&mut self, page_bound: u32) -> Option<TickWindow> {
-        if self.budget_left == 0 || self.anchor_ms <= 0 {
+        if self.anchor_ms <= 0 {
             return None;
         }
         let window = TickWindow {
             from_ms: self.anchor_ms.saturating_sub(self.window_ms).max(0),
             to_ms: self.anchor_ms,
-            max_ticks: page_bound.min(u32::try_from(self.budget_left).unwrap_or(u32::MAX)),
+            max_ticks: page_bound,
         };
         self.pending = Some(window);
         Some(window)
@@ -326,7 +322,8 @@ impl ChartTickRead {
     }
 
     /// Folds one whole page of the opening read in: counts the bars it fills, sizes the window the
-    /// next page asks for from the rate it showed, and draws the pane once that many bars are held.
+    /// next page asks for from the rate it showed, and draws the pane once that many bars are held,
+    /// or once the read has taken as many pages as an opening read may.
     fn take_opening_page(
         &mut self,
         window: TickWindow,
@@ -336,7 +333,7 @@ impl ChartTickRead {
         self.count_opening_bars(priced);
         self.opening_pages.push(priced.to_vec());
         self.size_window(window, priced.len(), page_bound);
-        if !self.pane_is_filled() {
+        if !self.pane_is_filled() && self.opening_pages.len() < MAX_OPENING_PAGES {
             return self.ask(page_bound);
         }
         self.drawn = true;
@@ -537,10 +534,10 @@ impl ChartTickRead {
         }
     }
 
-    /// Whether the chart may ask for older bars after the ones a draw publishes: the budget is not
-    /// spent and the walk has not ended.
+    /// Whether the chart may ask for older bars after the ones a draw publishes: the walk has not
+    /// ended.
     fn more(&self) -> bool {
-        !self.ended && self.budget_left > 0
+        !self.ended
     }
 }
 
