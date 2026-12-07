@@ -1473,6 +1473,9 @@ fn test_policy() -> RestartPolicy {
     RestartPolicy {
         stop_poll: Duration::from_millis(1),
         stop_timeout: Duration::from_millis(10),
+        // No wait for a terminal to close itself, so the tests that do not care about
+        // the close request fall straight through to the forced stop.
+        graceful_stop_timeout: Duration::ZERO,
         cleanup_poll: Duration::from_millis(1),
         cleanup_timeout: Duration::from_millis(10),
         wine_teardown_timeout: Duration::from_millis(10),
@@ -1558,6 +1561,13 @@ struct FakeTerminal {
     launches: RefCell<Vec<TerminalCommand>>,
     /// Teardown commands the restart waited for, in call order.
     teardowns: RefCell<Vec<TerminalCommand>>,
+    /// Whether the terminal accepts a graceful close request; without one the restart
+    /// has to force the stop, which is what most tests exercise.
+    graceful_close_supported: bool,
+    /// What the terminal does while it closes itself, e.g. MT5 writing `common.ini`.
+    on_graceful_close: Option<Box<dyn Fn()>>,
+    /// Close requests the restart made, in call order.
+    graceful_closes: RefCell<Vec<TerminalCommand>>,
 }
 
 impl FakeTerminal {
@@ -1570,6 +1580,9 @@ impl FakeTerminal {
             stops: Cell::new(0),
             launches: RefCell::new(Vec::new()),
             teardowns: RefCell::new(Vec::new()),
+            graceful_close_supported: false,
+            on_graceful_close: None,
+            graceful_closes: RefCell::new(Vec::new()),
         }
     }
 
@@ -1577,6 +1590,20 @@ impl FakeTerminal {
     fn stop_failing(mut self) -> Self {
         self.stop_result = Err("MT5 refused to close".to_string());
         self
+    }
+
+    /// The same picture, with the terminal accepting the close request.
+    fn supporting_graceful_close(mut self) -> Self {
+        self.graceful_close_supported = true;
+        self
+    }
+
+    /// The same picture, with the terminal accepting the close request and doing
+    /// `while_closing` first — MT5 flushes `config/common.ini` there.
+    fn with_graceful_close(self, while_closing: impl Fn() + 'static) -> Self {
+        let mut terminal = self.supporting_graceful_close();
+        terminal.on_graceful_close = Some(Box::new(while_closing));
+        terminal
     }
 
     fn stop_count(&self) -> u32 {
@@ -1589,6 +1616,10 @@ impl FakeTerminal {
 
     fn teardowns(&self) -> Vec<TerminalCommand> {
         self.teardowns.borrow().clone()
+    }
+
+    fn graceful_closes(&self) -> Vec<TerminalCommand> {
+        self.graceful_closes.borrow().clone()
     }
 }
 
@@ -1603,6 +1634,17 @@ impl ProcessControl for FakeTerminal {
     fn stop(&self) -> Result<(), String> {
         self.stops.set(self.stops.get() + 1);
         self.stop_result.clone()
+    }
+
+    fn graceful_close(&self, command: &TerminalCommand, _timeout: Duration) -> bool {
+        self.graceful_closes.borrow_mut().push(command.clone());
+        if !self.graceful_close_supported {
+            return false;
+        }
+        if let Some(while_closing) = &self.on_graceful_close {
+            while_closing();
+        }
+        true
     }
 
     fn launch(&self, command: &TerminalCommand) -> Result<(), String> {
@@ -2035,6 +2077,37 @@ fn wineserver_wait_command_targets_wineserver_beside_wine_and_skips_windows() {
 }
 
 #[test]
+fn wine_graceful_close_command_uses_taskkill_without_force() {
+    let fixture = TempFolder::new("restart-graceful-close-command");
+    let install_folder = fixture.folder(INSTALL_FOLDER_IN_PREFIX);
+    let wine_prefix = fixture.path().to_string_lossy().into_owned();
+    let installation = discovered_wine_installation(&wine_prefix, MACOS_WINE_BINARY);
+
+    let close = wine_graceful_close_command(&installation, &install_folder)
+        .expect("a wine installation has a terminal to ask to close");
+
+    assert_eq!(close.program, PathBuf::from(MACOS_WINE_BINARY));
+    // No `/F`: wine's `taskkill` posts `WM_CLOSE`, so MT5 flushes `common.ini` itself.
+    assert_eq!(
+        close.args,
+        vec![
+            "taskkill".to_string(),
+            "/IM".to_string(),
+            "terminal64.exe".to_string(),
+        ]
+    );
+    assert_eq!(close.working_directory, install_folder);
+    assert_eq!(
+        close.env,
+        vec![("WINEPREFIX".to_string(), wine_prefix.clone())]
+    );
+
+    // The native terminal is closed by the backend instead.
+    let native = discovered_windows_installation(TERMINAL_EXE);
+    assert_eq!(wine_graceful_close_command(&native, &install_folder), None);
+}
+
+#[test]
 fn a_running_terminal_is_closed_and_started_again_with_the_advisor() {
     let fixture = TempFolder::new("restart-sequence");
     let (installation, data_folder) = restartable_installation(&fixture);
@@ -2105,6 +2178,98 @@ fn restart_with_expert_writes_the_active_brokers_synced_symbol_into_the_ini() {
     );
 
     assert_eq!(written_ini, expected_ini, "the synced symbol is charted");
+}
+
+#[test]
+fn restart_with_expert_closes_wine_gracefully_and_refreshes_symbol_from_flushed_common_ini() {
+    let fixture = TempFolder::new("restart-graceful-close");
+    let (installation, data_folder) = restartable_installation(&fixture);
+    let data_root = data_folder
+        .mql5
+        .parent()
+        .expect("the data folder root sits above MQL5");
+    // The terminal is still logged in to the first broker while the restart begins.
+    write_common_ini(data_root, "[Common]\r\nServer=OldBroker-MT5\r\n");
+    write_history_file(
+        &data_root.join("bases/OldBroker-MT5/history/OLDUSD"),
+        Duration::from_secs(1_700_000_000),
+    );
+    let flushed_root = data_root.to_path_buf();
+    // MT5 writes `config/common.ini` while it closes itself, and the login it settles
+    // on is the second broker.
+    let terminal = FakeTerminal::reporting([
+        ProcessCheck::Running,
+        ProcessCheck::NotRunning,
+        ProcessCheck::Running,
+    ])
+    .with_graceful_close(move || {
+        write_common_ini(&flushed_root, "[Common]\r\nServer=NewBroker-MT5\r\n");
+        write_history_file(
+            &flushed_root.join("bases/NewBroker-MT5/history/NEWUSD"),
+            Duration::from_secs(1_700_003_000),
+        );
+    });
+    let request = restart_request(installation, data_folder);
+
+    let files = restart_with_expert(&request, &idle_queue(), &terminal, &test_policy())
+        .expect("the restart succeeds");
+
+    assert_eq!(
+        terminal.graceful_closes().len(),
+        1,
+        "the terminal is asked to close itself once"
+    );
+    assert_eq!(
+        terminal.stop_count(),
+        0,
+        "a terminal that closed itself is not force stopped"
+    );
+    let written_ini = decode_log(&fs::read(&files.ini).expect("the ini is readable"));
+    assert!(
+        written_ini.contains("Symbol=NEWUSD"),
+        "the flushed broker's synced symbol is charted: {written_ini}"
+    );
+    assert_eq!(
+        terminal.launched().len(),
+        1,
+        "the terminal starts once with the rewritten ini"
+    );
+}
+
+#[test]
+fn restart_with_expert_falls_back_to_force_stop_when_graceful_close_times_out() {
+    let fixture = TempFolder::new("restart-graceful-close-timeout");
+    let (installation, data_folder) = restartable_installation(&fixture);
+    // The terminal accepts the close request and then keeps running, so it is gone
+    // only after the forced stop.
+    let terminal = FakeTerminal::reporting([
+        ProcessCheck::Running,
+        ProcessCheck::Running,
+        ProcessCheck::Running,
+        ProcessCheck::NotRunning,
+        ProcessCheck::Running,
+    ])
+    .supporting_graceful_close();
+    let policy = RestartPolicy {
+        graceful_stop_timeout: Duration::from_millis(2),
+        ..test_policy()
+    };
+    let request = restart_request(installation, data_folder);
+
+    restart_with_expert(&request, &idle_queue(), &terminal, &policy)
+        .expect("the terminal is force stopped and started again");
+
+    assert_eq!(
+        terminal.graceful_closes().len(),
+        1,
+        "the close is requested once"
+    );
+    assert_eq!(
+        terminal.stop_count(),
+        1,
+        "the ignored close request falls back to the forced stop"
+    );
+    assert_eq!(terminal.launched().len(), 1, "the terminal starts once");
 }
 
 #[test]

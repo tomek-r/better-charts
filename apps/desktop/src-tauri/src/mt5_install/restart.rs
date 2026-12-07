@@ -89,10 +89,18 @@ const SOURCE_EXTENSION: &str = ".mq5";
 const COMPILED_EXTENSION: &str = "ex5";
 /// Environment variable that points wine at the prefix holding `drive_c`.
 const WINEPREFIX_VARIABLE: &str = "WINEPREFIX";
+/// Windows helper wine runs inside the prefix; without `/F` it asks the terminal to
+/// close itself instead of killing it.
+const TASKKILL_EXE_FILE: &str = "taskkill";
+/// Option that makes `taskkill` pick the process by image name.
+const TASKKILL_IMAGE_OPTION: &str = "/IM";
 /// Wine stops its processes asynchronously, so a restart has to wait for the wineserver.
 const WINESERVER_FILE: &str = "wineserver";
 const WINESERVER_WAIT_ARG: &str = "-w";
 const WINESERVER_POLL: Duration = Duration::from_millis(50);
+/// Longest the close request itself may take; it only posts `WM_CLOSE` and returns,
+/// and a stuck helper must not hold up the restart.
+const GRACEFUL_CLOSE_COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 /// Byte-order mark of the UTF-16LE files MT5 writes and reads.
 const UTF16_LE_BOM: [u8; 2] = [0xff, 0xfe];
 /// Line break both startup files use.
@@ -573,6 +581,12 @@ pub(crate) trait ProcessControl {
     fn stop(&self) -> Result<(), String>;
     /// Starts the terminal and returns without waiting for it to exit.
     fn launch(&self, command: &TerminalCommand) -> Result<(), String>;
+    /// Asks the running terminal to close itself and reports whether the request was
+    /// made; the caller then waits for it to be gone. A test that does not provide a
+    /// close request leaves this at the default, so the forced stop is exercised.
+    fn graceful_close(&self, _command: &TerminalCommand, _timeout: Duration) -> bool {
+        false
+    }
     /// Waits between two polls; a test shortens this to nothing.
     fn pause(&self, duration: Duration) {
         std::thread::sleep(duration);
@@ -595,6 +609,33 @@ pub(super) fn wineserver_wait_command(
     Some(TerminalCommand {
         program: binary.with_file_name(WINESERVER_FILE),
         args: vec![WINESERVER_WAIT_ARG.to_string()],
+        working_directory: install_folder.to_path_buf(),
+        env: vec![(WINEPREFIX_VARIABLE.to_string(), argument_text(prefix))],
+    })
+}
+
+/// The command that asks the running terminal to close itself: wine's `taskkill`
+/// without `/F`, which posts `WM_CLOSE` instead of terminating the process.
+///
+/// MT5 only writes `config/common.ini` — the file naming the broker it is logged in to
+/// — while it shuts down on its own, so killing it loses the login and the next start
+/// asks for the account again.
+pub(super) fn wine_graceful_close_command(
+    installation: &Mt5Installation,
+    install_folder: &Path,
+) -> Option<TerminalCommand> {
+    if installation.host != HostPlatform::Wine {
+        return None;
+    }
+    let binary = installation.wine_binary.as_ref()?;
+    let prefix = installation.wine_prefix.as_ref()?;
+    Some(TerminalCommand {
+        program: binary.clone(),
+        args: vec![
+            TASKKILL_EXE_FILE.to_string(),
+            TASKKILL_IMAGE_OPTION.to_string(),
+            TERMINAL_EXE_FILE.to_string(),
+        ],
         working_directory: install_folder.to_path_buf(),
         env: vec![(WINEPREFIX_VARIABLE.to_string(), argument_text(prefix))],
     })
@@ -623,13 +664,10 @@ fn spawn_terminal(command: &TerminalCommand) -> Result<(), String> {
     }
 }
 
-/// Runs `command` and waits for it, giving up after `timeout`.
+/// Waits for a spawned helper to exit, killing it once `timeout` passed.
 ///
-/// Best effort: a missing helper or a stuck process must never block a restart.
-fn wait_for_command(command: &TerminalCommand, timeout: Duration) {
-    let Ok(mut child) = build_command(command).spawn() else {
-        return;
-    };
+/// Best effort: a stuck helper must never block a restart.
+fn wait_for_child_exit(mut child: std::process::Child, timeout: Duration) {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
@@ -641,6 +679,14 @@ fn wait_for_command(command: &TerminalCommand, timeout: Duration) {
     let _ = child.wait();
 }
 
+/// Runs `command` and waits for it, giving up after `timeout`.
+fn wait_for_command(command: &TerminalCommand, timeout: Duration) {
+    let Ok(child) = build_command(command).spawn() else {
+        return;
+    };
+    wait_for_child_exit(child, timeout);
+}
+
 /// The real terminal: the backend's own process inspection and stop mechanism, and a
 /// detached launch.
 pub(crate) struct SystemTerminal;
@@ -648,6 +694,14 @@ pub(crate) struct SystemTerminal;
 impl ProcessControl for SystemTerminal {
     fn wait_for_teardown(&self, command: &TerminalCommand, timeout: Duration) {
         wait_for_command(command, timeout);
+    }
+
+    fn graceful_close(&self, command: &TerminalCommand, timeout: Duration) -> bool {
+        let Ok(child) = build_command(command).spawn() else {
+            return false;
+        };
+        wait_for_child_exit(child, timeout.min(GRACEFUL_CLOSE_COMMAND_TIMEOUT));
+        true
     }
 
     fn inspect(&self) -> ProcessCheck {
@@ -671,6 +725,9 @@ pub(crate) struct RestartPolicy {
     pub(crate) stop_poll: Duration,
     /// How long a closing terminal has to be gone before the launch is abandoned.
     pub(crate) stop_timeout: Duration,
+    /// How long the terminal has to close itself after the close request, before it is
+    /// force stopped.
+    pub(crate) graceful_stop_timeout: Duration,
     /// How often the cleanup looks for the restarted terminal's bridge session.
     pub(crate) cleanup_poll: Duration,
     /// How long the startup files may stay before the cleanup deletes them anyway.
@@ -690,6 +747,7 @@ impl Default for RestartPolicy {
         Self {
             stop_poll: Duration::from_millis(250),
             stop_timeout: Duration::from_secs(30),
+            graceful_stop_timeout: Duration::from_secs(10),
             cleanup_poll: Duration::from_millis(250),
             cleanup_timeout: Duration::from_secs(120),
             wine_teardown_timeout: Duration::from_secs(5),
@@ -708,39 +766,66 @@ pub(crate) fn poll_count(poll: Duration, timeout: Duration) -> u32 {
     u32::try_from(total).unwrap_or(u32::MAX).max(1)
 }
 
-/// Polls the terminal until it is gone, and gives up once the timeout passed.
+/// Polls the terminal until it is gone, and gives up once `timeout` passed.
 ///
 /// `Unknown` ends the wait immediately: a failed inspection says nothing about
 /// whether the old terminal is still there, and starting a second one would make both
 /// fight over the same data folder.
-fn wait_until_gone(
+fn wait_until_gone_within(
     control: &dyn ProcessControl,
-    policy: &RestartPolicy,
+    poll: Duration,
+    timeout: Duration,
 ) -> Result<(), RestartError> {
-    let polls = poll_count(policy.stop_poll, policy.stop_timeout);
-    for poll in 1..=polls {
+    let polls = poll_count(poll, timeout);
+    for count in 1..=polls {
         match control.inspect() {
             ProcessCheck::NotRunning => return Ok(()),
             ProcessCheck::Unknown => return Err(RestartError::ProcessStateUnknown),
-            ProcessCheck::Running if poll == polls => break,
-            ProcessCheck::Running => control.pause(policy.stop_poll),
+            ProcessCheck::Running if count == polls => break,
+            ProcessCheck::Running => control.pause(poll),
         }
     }
     Err(RestartError::StopTimedOut)
 }
 
+/// Polls the terminal until it is gone, within the stop wait the policy sets.
+fn wait_until_gone(
+    control: &dyn ProcessControl,
+    policy: &RestartPolicy,
+) -> Result<(), RestartError> {
+    wait_until_gone_within(control, policy.stop_poll, policy.stop_timeout)
+}
+
 /// Closes the running terminal and waits for it to be gone.
+///
+/// A terminal that accepts the close request is not force stopped: MT5 flushes
+/// `config/common.ini` while it shuts itself down, and that file is what keeps the
+/// saved broker login. Only a terminal that ignores the request is stopped the hard
+/// way.
 ///
 /// Returns whether a running terminal was stopped, so the caller knows whether a
 /// Wine teardown still has to be awaited before the terminal is started again.
 fn close_terminal(
     control: &dyn ProcessControl,
+    installation: &Mt5Installation,
+    install_folder: &Path,
     policy: &RestartPolicy,
 ) -> Result<bool, RestartError> {
     match control.inspect() {
         ProcessCheck::NotRunning => return Ok(false),
         ProcessCheck::Unknown => return Err(RestartError::ProcessStateUnknown),
         ProcessCheck::Running => {}
+    }
+    let close_requested = match wine_graceful_close_command(installation, install_folder) {
+        Some(command) => control.graceful_close(&command, policy.graceful_stop_timeout),
+        None => false,
+    };
+    if close_requested {
+        match wait_until_gone_within(control, policy.stop_poll, policy.graceful_stop_timeout) {
+            Ok(()) => return Ok(true),
+            Err(RestartError::StopTimedOut) => {}
+            Err(other) => return Err(other),
+        }
     }
     control
         .stop()
@@ -871,7 +956,7 @@ pub(crate) fn restart_with_expert(
         &files.ini,
     )?;
     write_startup_files(&files, &expert_path, &session, symbol.as_deref())?;
-    let stopped = match close_terminal(control, policy) {
+    let stopped = match close_terminal(control, &request.installation, &install_folder, policy) {
         Ok(stopped) => stopped,
         Err(error) => {
             remove_startup_files(&files);
@@ -880,6 +965,20 @@ pub(crate) fn restart_with_expert(
     };
     if stopped {
         wait_for_wine_teardown(control, &request.installation, &install_folder, policy);
+    }
+    // A terminal that closed itself flushed `config/common.ini` on the way out, so the
+    // broker it is logged in to — and with it the symbol to chart — is only known now.
+    let refreshed_symbol = startup_symbol_for_data_folder(&request.data_folder);
+    if refreshed_symbol != symbol {
+        let ini_bytes = startup_ini_bytes(
+            &expert_path,
+            STARTUP_PRESET_FILE,
+            refreshed_symbol.as_deref(),
+        );
+        if let Err(error) = write_startup_file(&files.ini, &ini_bytes) {
+            remove_startup_files(&files);
+            return Err(error);
+        }
     }
     if let Err(reason) = control.launch(&command) {
         remove_startup_files(&files);
