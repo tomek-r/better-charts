@@ -3,7 +3,7 @@
 //| MT5 bridge: market data and guarded trading commands.   |
 //+------------------------------------------------------------------+
 #property strict
-#define BRIDGE_EXPERT_VERSION "1.016"
+#define BRIDGE_EXPERT_VERSION "1.017"
 #property version BRIDGE_EXPERT_VERSION
 #property description "Better Charts MT5 bridge: market data and trading commands."
 
@@ -41,10 +41,16 @@ input uint InpBridgeMaxTicksPerPage = 262144;
 #define BRIDGE_READER_MAGIC_LEGACY  0x54435031
 #define BRIDGE_READER_VERSION_BYTES 16
 #define BRIDGE_READER_HEADER_BYTES  28
-// The probe resolves on the first timer turns after iCustom initializes the
-// reader, so a healthy reader answers within milliseconds. 3 s tolerates a
-// slow terminal without delaying the connect noticeably; on expiry the hello
-// carries a null version and the app reports the reader as missing.
+// Bar pages: int magic, the same 16-byte version, int flags, int error, int
+// count, then `count` MqlRates records. Bit 0 marks a ready page and bit 1 the
+// series' SERIES_SYNCHRONIZED state. The indicator reads them, never the EA.
+#define BRIDGE_BAR_READER_MAGIC         0x54434231
+#define BRIDGE_BAR_READER_HEADER_BYTES  32
+#define BRIDGE_READER_MODE_INITIAL_BARS 1
+#define BRIDGE_READER_MODE_OLDER_BARS   2
+#define BRIDGE_READER_MODE_RANGE_BARS   3
+// 3 s tolerates a slow terminal without delaying the connect; on expiry the
+// hello carries a null version and the app reports the reader as missing.
 #define BRIDGE_READER_PROBE_TIMEOUT_MS 3000
 #define BRIDGE_PREFETCH_TTL_MS 30000
 #define BRIDGE_IDLE_TIMEOUT_MS  6000
@@ -88,25 +94,19 @@ long g_tick_through=0;
 uint g_tick_rejected=0;
 double g_tick_min_quote=0,g_tick_max_quote=0;
 ulong g_tick_reader_ready_ms=0;
-// Footprint mode: the same read page counted into per-price buy/sell totals.
-// Levels are keyed by the traded price in tenths of a digit (a mid can carry
-// one more digit than the symbol), so two spellings of one value share a level.
+// Footprint mode: the same read page counted into per-price buy/sell totals,
+// keyed by the traded price in tenths of a digit.
 struct FootprintLevel { double price; double buy; double sell; };
 // One bar a multi-bar request splits at: its open and the trades counted in it.
 struct FootprintBarTotal { long open_ms; int trades; };
 // A level key is (bar index << BRIDGE_FOOTPRINT_LEVEL_BAR_SHIFT) + the traded
-// price in tenths of a digit, so one ascending sort orders the answer's bars
-// and each bar's prices. The stride 2^40 is far above the price key of any
-// symbol with up to 12 digits, and BRIDGE_FOOTPRINT_MAX_BARS bounds the opens.
+// price in tenths of a digit, so one ascending sort orders bars and prices.
 #define BRIDGE_FOOTPRINT_MAX_BARS        4096
 #define BRIDGE_FOOTPRINT_LEVEL_BAR_SHIFT 40
 #define BRIDGE_FOOTPRINT_LEVEL_STRIDE    ((long)1<<BRIDGE_FOOTPRINT_LEVEL_BAR_SHIFT)
 bool g_footprint_counts_enabled=false,g_tick_footprint=false,g_footprint_real_volume=false;
 // Tick-rule state: the price and side of the last counted trade of the bar
-// being counted, seeded from the request's optional carry. The price also keeps
-// its decimal key, so the rule's "equal price" test survives the carry's text
-// round trip. A bar open restarts the rule, so what the answer reports is kept
-// apart from it.
+// being counted, kept apart from the carry the answer returns.
 bool g_footprint_has_carry=false;
 double g_footprint_carry_price=0.0;
 long g_footprint_carry_key=0;
@@ -120,9 +120,7 @@ CHashMap<long,int> g_footprint_index;
 FootprintLevel g_footprint_levels[];
 long g_footprint_keys[];
 int g_footprint_level_count=0,g_footprint_cursor=0,g_footprint_emitted=0,g_footprint_trades=0;
-// The request's bars, ascending by open; none means a single-bar request, which
-// keeps today's top-level level list. Ticks arrive in time order, so the bar
-// index only moves forward, and each bar counts its own trades.
+// The request's bars, ascending by open; none means a single-bar request.
 FootprintBarTotal g_footprint_bars[];
 int g_footprint_bar_count=0,g_footprint_bar_index=0;
 // The bar whose level list the answer streams and how many of its levels went
@@ -243,6 +241,7 @@ void CloseConnection()
    CancelTickHistory();
    ClearPendingHistoryPages();
    ClearPendingInitialHistory();
+   ClearPendingSymbolSearch();
    if(g_socket!=INVALID_HANDLE)
      {
       SocketClose(g_socket);
@@ -250,7 +249,7 @@ void CloseConnection()
      }
    g_state=BRIDGE_DISCONNECTED;
    g_rx_size=0;
-   ArrayResize(g_rx,0);
+   ArrayFree(g_rx);
   }
 
 void DisconnectAndRetry(const string reason)
@@ -270,8 +269,19 @@ bool Utf8Bytes(const string text,uchar &bytes[])
 
 string JsonEscape(const string text)
   {
-   string out="";
    const int length=StringLen(text);
+   // Most escaped values (symbols, ids, versions, timeframes) hold nothing a
+   // JSON string must escape, so the common case returns the input untouched
+   // instead of rebuilding it one character at a time.
+   bool escaped=false;
+   for(int i=0;i<length;i++)
+     {
+      const ushort c=StringGetCharacter(text,i);
+      if(c==34 || c==92 || c<32) { escaped=true; break; }
+     }
+   if(!escaped) return text;
+   string out="";
+   StringReserve(out,length+8);
    for(int i=0;i<length;i++)
      {
       const ushort c=StringGetCharacter(text,i);
@@ -359,26 +369,26 @@ bool TakeFrame(string &json)
    const uint remaining=g_rx_size-length-4;
    if(remaining>0) ArrayCopy(g_rx,g_rx,0,(int)(length+4),(int)remaining);
    g_rx_size=remaining;
-   ArrayResize(g_rx,(int)remaining);
+   if(remaining==0) ArrayFree(g_rx);
+   else ArrayResize(g_rx,(int)remaining);
    return true;
   }
 
 string ControlType(const string json)
   {
-   if(StringFind(json,"\"type\":\"hello_ack\"")>=0 || StringFind(json,"\"type\": \"hello_ack\"")>=0) return "hello_ack";
-   if(StringFind(json,"\"type\":\"heartbeat_ack\"")>=0 || StringFind(json,"\"type\": \"heartbeat_ack\"")>=0) return "heartbeat_ack";
-   if(StringFind(json,"\"type\":\"history_request\"")>=0 || StringFind(json,"\"type\": \"history_request\"")>=0) return "history_request";
-   if(StringFind(json,"\"type\":\"tick_history_request\"")>=0 || StringFind(json,"\"type\": \"tick_history_request\"")>=0) return "tick_history_request";
-   if(StringFind(json,"\"type\":\"symbol_search_request\"")>=0 || StringFind(json,"\"type\": \"symbol_search_request\"")>=0) return "symbol_search_request";
-   if(StringFind(json,"\"type\":\"symbol_info_request\"")>=0 || StringFind(json,"\"type\": \"symbol_info_request\"")>=0) return "symbol_info_request";
-   if(StringFind(json,"\"type\":\"risk_quote_request\"")>=0 || StringFind(json,"\"type\": \"risk_quote_request\"")>=0) return "risk_quote_request";
-   if(StringFind(json,"\"type\":\"order_check_request\"")>=0 || StringFind(json,"\"type\": \"order_check_request\"")>=0) return "order_check_request";
-   if(StringFind(json,"\"type\":\"reconcile_request\"")>=0 || StringFind(json,"\"type\": \"reconcile_request\"")>=0) return "reconcile_request";
-   if(StringFind(json,"\"type\":\"order_submit_request\"")>=0 || StringFind(json,"\"type\": \"order_submit_request\"")>=0) return "order_submit_request";
-   if(StringFind(json,"\"type\":\"order_modify_request\"")>=0 || StringFind(json,"\"type\": \"order_modify_request\"")>=0) return "order_modify_request";
-   if(StringFind(json,"\"type\":\"order_close_request\"")>=0 || StringFind(json,"\"type\": \"order_close_request\"")>=0) return "order_close_request";
-   if(StringFind(json,"\"type\":\"order_cancel_request\"")>=0 || StringFind(json,"\"type\": \"order_cancel_request\"")>=0) return "order_cancel_request";
-   if(StringFind(json,"\"type\":\"error\"")>=0 || StringFind(json,"\"type\": \"error\"")>=0) return "error";
+   // Same allowlist as before: `"type":"<name>"` with or without a space after
+   // the colon.
+   static string types[]=
+     {
+      "hello_ack","heartbeat_ack","history_request","tick_history_request",
+      "symbol_search_request","symbol_info_request","risk_quote_request",
+      "order_check_request","reconcile_request","order_submit_request",
+      "order_modify_request","order_close_request","order_cancel_request","error"
+     };
+   for(int i=0;i<ArraySize(types);i++)
+     {
+      if(StringFind(json,"\"type\":\""+types[i]+"\"")>=0 || StringFind(json,"\"type\": \""+types[i]+"\"")>=0) return types[i];
+     }
    return "";
   }
 
@@ -530,6 +540,13 @@ string BrokerUtcOffsetJson()
    return IntegerToString(offset_minutes);
   }
 
+// JSON encoding for optional text: an empty string means "not reported", so it
+// travels as JSON null.
+string NullableJsonString(const string value)
+  {
+   return(value=="" ? "null" : "\""+JsonEscape(value)+"\"");
+  }
+
 bool SendHello()
   {
    g_message_id++;
@@ -541,7 +558,7 @@ bool SendHello()
    g_identity_server=AccountInfoString(ACCOUNT_SERVER);
    // Rust reads this once per session; remembered so a later change reconnects.
    g_hello_trading_enabled=TradingEnabled();
-   string hello=StringFormat("{\"v\":%d,\"type\":\"hello\",\"id\":\"ea-%I64u\",\"session_id\":null,\"sent_at_ms\":%I64u,\"payload\":{\"token\":\"%s\",\"terminal_id\":\"%s\",\"terminal_build\":%s,\"account_login\":\"%s\",\"broker_server\":\"%s\",\"chart_symbol\":\"%s\",\"expert_version\":\"%s\",\"tick_reader_version\":%s,\"tick_price_counts\":true,\"tick_footprint_counts\":true,\"partial_close\":true,\"other_symbol_series\":true,\"supported_timeframes\":%s,\"trading_enabled\":%s,\"transfer_limits\":{\"max_frame_bytes\":%u,\"max_ticks_per_page\":%u}}}",BRIDGE_PROTOCOL_VERSION,g_message_id,(ulong)TimeGMT()*1000,JsonEscape(InpBridgeToken),terminal_id,terminal_build,account_login,broker_server,JsonEscape(_Symbol),BRIDGE_EXPERT_VERSION,(g_reader_version=="" ? "null" : "\""+g_reader_version+"\""),SupportedTimeframesJson(),(g_hello_trading_enabled ? "true" : "false"),InpBridgeMaxFrameMiB*1048576,InpBridgeMaxTicksPerPage);
+   string hello=StringFormat("{\"v\":%d,\"type\":\"hello\",\"id\":\"ea-%I64u\",\"session_id\":null,\"sent_at_ms\":%I64u,\"payload\":{\"token\":\"%s\",\"terminal_id\":\"%s\",\"terminal_build\":%s,\"account_login\":\"%s\",\"broker_server\":\"%s\",\"chart_symbol\":\"%s\",\"expert_version\":\"%s\",\"tick_reader_version\":%s,\"tick_price_counts\":true,\"tick_footprint_counts\":true,\"partial_close\":true,\"other_symbol_series\":true,\"supported_timeframes\":%s,\"trading_enabled\":%s,\"transfer_limits\":{\"max_frame_bytes\":%u,\"max_ticks_per_page\":%u}}}",BRIDGE_PROTOCOL_VERSION,g_message_id,(ulong)TimeGMT()*1000,JsonEscape(InpBridgeToken),terminal_id,terminal_build,account_login,broker_server,JsonEscape(_Symbol),BRIDGE_EXPERT_VERSION,NullableJsonString(g_reader_version),SupportedTimeframesJson(),(g_hello_trading_enabled ? "true" : "false"),InpBridgeMaxFrameMiB*1048576,InpBridgeMaxTicksPerPage);
    return SendFrame(hello);
   }
 
@@ -581,10 +598,17 @@ string AccountCompanyJson()
    return "\""+JsonEscape(company)+"\"";
   }
 
-string AccountPayload()
+// Decimal digits of the account currency: the broker's value when it is usable,
+// else 2, shared by every amount field of a snapshot payload.
+int AccountAmountDigits()
   {
    const int currency_digits=(int)AccountInfoInteger(ACCOUNT_CURRENCY_DIGITS);
-   const int amount_digits=(currency_digits>=0 && currency_digits<=8 ? currency_digits : 2);
+   return (currency_digits>=0 && currency_digits<=8 ? currency_digits : 2);
+  }
+
+string AccountPayload()
+  {
+   const int amount_digits=AccountAmountDigits();
    const double margin=AccountInfoDouble(ACCOUNT_MARGIN);
    double margin_level=(margin>0.0 ? AccountInfoDouble(ACCOUNT_MARGIN_LEVEL) : 0.0);
    if(!MathIsValidNumber(margin_level)) margin_level=0.0;
@@ -616,15 +640,22 @@ string AccountPayload()
   }
 
 // True when the terminal now reports a different login/server than the one the
-// session was bound to at hello. Every account-stamped frame must be gated on
-// this, otherwise the app sees the new login on the old session and tears it
-// down as an account mismatch instead of a clean reconnect.
+// session was bound to at hello; every account-stamped frame is gated on this.
 bool AccountIdentityChanged()
   {
    const string current_login=IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN));
    const string current_server=AccountInfoString(ACCOUNT_SERVER);
    return (g_identity_login!="" && current_login!=g_identity_login) ||
           (g_identity_server!="" && current_server!=g_identity_server);
+  }
+
+// True when `login` and `server` name the account this terminal is connected to;
+// every account-stamped request is gated on it, so a stale app cannot act on a
+// different account.
+bool MatchesConnectedAccount(const string login,const string server)
+  {
+   return (login==IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) &&
+           server==AccountInfoString(ACCOUNT_SERVER));
   }
 
 // Reconnects when the account identity changed; returns true when it did, so
@@ -636,16 +667,28 @@ bool DisconnectIfAccountIdentityChanged()
    return true;
   }
 
-// The app reads trading_enabled only from the hello, so a mid-session change
-// (e.g. Algo Trading switched off by an account change, then back on) is
-// applied by reconnecting. The new hello carries the current value, which makes
-// this run once per change; DisconnectAndRetry's backoff bounds any flapping.
-// The new session still needs the handshake and complete reconciliation.
+// The app reads trading_enabled only from the hello, so a mid-session change is
+// applied by reconnecting, which carries the current value in the new hello.
 bool DisconnectIfTradingPermissionChanged()
   {
    if(TradingEnabled()==g_hello_trading_enabled) return false;
    DisconnectAndRetry("trading permission changed");
    return true;
+  }
+
+// The envelope every frame shares, up to the payload: protocol version, type,
+// the message id built from `id_prefix`, the negotiated session and the send
+// clock. `id_override` reuses an id the payload already carries.
+string SessionEnvelopePrefix(const string type,const string id_prefix,const string id_override="")
+  {
+   const string message_id=(id_override!="" ? id_override : IntegerToString((long)++g_message_id));
+   return StringFormat("{\"v\":1,\"type\":\"%s\",\"id\":\"%s%s\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":",type,id_prefix,message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000);
+  }
+
+// One complete frame: the shared envelope prefix around the caller's payload.
+string SessionEnvelope(const string type,const string id_prefix,const string payload,const string id_override="")
+  {
+   return SessionEnvelopePrefix(type,id_prefix,id_override)+payload+"}";
   }
 
 bool PollAccountSnapshot()
@@ -654,8 +697,7 @@ bool PollAccountSnapshot()
    if(DisconnectIfAccountIdentityChanged()) return false;
    const string payload=AccountPayload();
    if(g_have_account_snapshot && payload==g_last_account_payload) return true;
-   g_message_id++;
-   const string snapshot=StringFormat("{\"v\":1,\"type\":\"account_snapshot\",\"id\":\"ea-account-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":%s}",g_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,payload);
+   const string snapshot=SessionEnvelope("account_snapshot","ea-account-",payload);
    if(!SendFrame(snapshot))
      {
       DisconnectAndRetry("account snapshot send failed");
@@ -695,8 +737,7 @@ string PositionJson()
    const long position_id=PositionGetInteger(POSITION_IDENTIFIER);
    const long ticket=PositionGetInteger(POSITION_TICKET);
    const long type=PositionGetInteger(POSITION_TYPE);
-   const int currency_digits=(int)AccountInfoInteger(ACCOUNT_CURRENCY_DIGITS);
-   const int amount_digits=(currency_digits>=0 && currency_digits<=8 ? currency_digits : 2);
+   const int amount_digits=AccountAmountDigits();
    const string metadata=StringFormat("{\"position_id\":\"%I64d\",\"ticket\":\"%I64d\",\"symbol\":\"%s\",\"side\":\"%s\",\"volume\":\"%s\",\"price_open\":\"%s\",\"price_current\":\"%s\",\"stop_loss\":%s,\"take_profit\":%s,\"profit\":\"%s\",\"swap\":\"%s\",\"time_ms\":%I64d,\"magic\":\"%I64d\"}",position_id,ticket,JsonEscape(symbol),(type==POSITION_TYPE_BUY?"buy":"sell"),DoubleToString(PositionGetDouble(POSITION_VOLUME),8),DoubleToString(PositionGetDouble(POSITION_PRICE_OPEN),digits),DoubleToString(PositionGetDouble(POSITION_PRICE_CURRENT),digits),NullablePrice(PositionGetDouble(POSITION_SL),digits),NullablePrice(PositionGetDouble(POSITION_TP),digits),DoubleToString(PositionGetDouble(POSITION_PROFIT),amount_digits),DoubleToString(PositionGetDouble(POSITION_SWAP),amount_digits),PositionGetInteger(POSITION_TIME_MSC),PositionGetInteger(POSITION_MAGIC));
    const ENUM_ORDER_TYPE side=(type==POSITION_TYPE_BUY ? ORDER_TYPE_BUY : ORDER_TYPE_SELL);
    const double volume=PositionGetDouble(POSITION_VOLUME);
@@ -756,43 +797,69 @@ string OrderJson()
           ExitProfitJson(symbol,side,volume,entry,OrderGetDouble(ORDER_TP))+"}";
   }
 
-bool PollPortfolioSnapshot()
+// The JSON array of the open positions, at most 500; `total_out` receives how
+// many the terminal holds, which a snapshot reports `complete` from.
+string ActivePositionsJson(int &total_out)
   {
-   if(g_state!=BRIDGE_READY || !g_have_account_snapshot) return true;
-   if(DisconnectIfAccountIdentityChanged()) return false;
-   const string account_login=JsonEscape(IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)));
    string positions_json="[";
    int emitted=0;
-   const int positions=PositionsTotal();
-   for(int i=0;i<positions && emitted<500;i++)
+   total_out=PositionsTotal();
+   for(int i=0;i<total_out && emitted<500;i++)
      {
       if(PositionGetTicket(i)==0) continue;
       if(emitted>0) positions_json+=",";
       positions_json+=PositionJson();
       emitted++;
      }
-   positions_json+="]";
+   return positions_json+"]";
+  }
+
+// The JSON array of the pending orders, at most 500, with the same total in
+// `total_out`. Rust accepts only the six pending order types represented here.
+string PendingOrdersJson(int &total_out)
+  {
    string orders_json="[";
-   int orders_emitted=0;
-   const int orders=OrdersTotal();
-   for(int i=0;i<orders && orders_emitted<500;i++)
+   int emitted=0;
+   total_out=OrdersTotal();
+   for(int i=0;i<total_out && emitted<500;i++)
      {
       if(OrderGetTicket(i)==0) continue;
-      // Rust accepts only the six pending order types represented here.
       if(!IsPendingOrderType(OrderGetInteger(ORDER_TYPE))) continue;
-      if(orders_emitted>0) orders_json+=",";
+      if(emitted>0) orders_json+=",";
       orders_json+=OrderJson();
-      orders_emitted++;
+      emitted++;
      }
-   orders_json+="]";
+   return orders_json+"]";
+  }
+
+bool PollPortfolioSnapshot()
+  {
+   if(g_state!=BRIDGE_READY || !g_have_account_snapshot) return true;
+   if(DisconnectIfAccountIdentityChanged()) return false;
+   const string account_login=JsonEscape(IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)));
+   int position_total=0;
+   int order_total=0;
+   const string positions_json=ActivePositionsJson(position_total);
+   const string orders_json=PendingOrdersJson(order_total);
    const string stable_body="{\"account_login\":\""+account_login+"\",\"positions\":"+positions_json+",\"orders\":"+orders_json+"}";
    if(g_have_portfolio_snapshot && stable_body==g_last_portfolio_payload) return true;
    const string payload="{\"account_login\":\""+account_login+"\",\"captured_at_ms\":"+IntegerToString((long)TimeGMT()*1000)+",\"positions\":"+positions_json+",\"orders\":"+orders_json+"}";
-   g_message_id++;
-   const string snapshot=StringFormat("{\"v\":1,\"type\":\"portfolio_snapshot\",\"id\":\"ea-portfolio-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":%s}",g_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,payload);
+   const string snapshot=SessionEnvelope("portfolio_snapshot","ea-portfolio-",payload);
    if(!SendFrame(snapshot)) return false;
    g_last_portfolio_payload=stable_body;
    g_have_portfolio_snapshot=true;
+   return true;
+  }
+
+// Publishes both snapshots and restarts their poll clocks, so a broker change or
+// the handshake is visible in this turn instead of at the next deadline.
+bool RefreshAccountAndPortfolioSnapshots()
+  {
+   if(!PollAccountSnapshot()) return false;
+   if(!PollPortfolioSnapshot()) return false;
+   const ulong now=GetTickCount64();
+   g_last_account_poll_ms=now;
+   g_last_portfolio_poll_ms=now;
    return true;
   }
 
@@ -873,15 +940,14 @@ string HistoryDealJson(const ulong ticket)
   {
    const string symbol=HistoryDealGetString(ticket,DEAL_SYMBOL);
    const int digits=(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS);
-   const int currency_digits=(int)AccountInfoInteger(ACCOUNT_CURRENCY_DIGITS);
-   const int amount_digits=(currency_digits>=0 && currency_digits<=8 ? currency_digits : 2);
+   const int amount_digits=AccountAmountDigits();
    return StringFormat("{\"deal_id\":\"%I64u\",\"order_id\":\"%I64d\",\"position_id\":%s,\"time_ms\":%I64d,\"symbol\":\"%s\",\"magic\":\"%I64d\",\"deal_type\":\"%s\",\"entry\":\"%s\",\"volume\":\"%s\",\"price\":\"%s\",\"profit\":\"%s\",\"commission\":\"%s\",\"swap\":\"%s\",\"fee\":\"%s\",\"comment\":%s}",ticket,HistoryDealGetInteger(ticket,DEAL_ORDER),OptionalIdJson(HistoryDealGetInteger(ticket,DEAL_POSITION_ID)),HistoryDealGetInteger(ticket,DEAL_TIME_MSC),JsonEscape(symbol),HistoryDealGetInteger(ticket,DEAL_MAGIC),HistoryDealTypeName(HistoryDealGetInteger(ticket,DEAL_TYPE)),HistoryDealEntryName(HistoryDealGetInteger(ticket,DEAL_ENTRY)),DoubleToString(HistoryDealGetDouble(ticket,DEAL_VOLUME),8),DoubleToString(HistoryDealGetDouble(ticket,DEAL_PRICE),digits),DoubleToString(HistoryDealGetDouble(ticket,DEAL_PROFIT),amount_digits),DoubleToString(HistoryDealGetDouble(ticket,DEAL_COMMISSION),amount_digits),DoubleToString(HistoryDealGetDouble(ticket,DEAL_SWAP),amount_digits),DoubleToString(HistoryDealGetDouble(ticket,DEAL_FEE),amount_digits),OptionalTextJson(HistoryDealGetString(ticket,DEAL_COMMENT)));
   }
 
 void SendReconcileError(const string request_id,const string code,const string message)
   {
-   const string response=StringFormat("{\"v\":1,\"type\":\"reconcile_error\",\"id\":\"ea-reconcile-error-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":{\"request_id\":\"%s\",\"code\":\"%s\",\"message\":\"%s\"}}",++g_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,JsonEscape(request_id),JsonEscape(code),JsonEscape(message));
-   if(!SendFrame(response)) DisconnectAndRetry("reconcile error send failed");
+   const string payload=StringFormat("{\"request_id\":\"%s\",\"code\":\"%s\",\"message\":\"%s\"}",JsonEscape(request_id),JsonEscape(code),JsonEscape(message));
+   if(!SendFrame(SessionEnvelope("reconcile_error","ea-reconcile-error-",payload))) DisconnectAndRetry("reconcile error send failed");
   }
 
 // A deal can be booked after the last quote and inside the second that the
@@ -904,7 +970,7 @@ bool SendReconcileSnapshot(const string request_id,const string account_login,co
   {
    if(request_id=="" || StringLen(request_id)>128 || account_login=="" || StringLen(account_login)>128 || broker_server=="" || StringLen(broker_server)>128 || history_from_ms<0 || max_orders<1 || max_orders>1000 || max_deals<1 || max_deals>1000)
      { SendReconcileError(request_id,"INVALID_MESSAGE","invalid reconcile request"); return false; }
-   if(account_login!=IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) || broker_server!=AccountInfoString(ACCOUNT_SERVER))
+   if(!MatchesConnectedAccount(account_login,broker_server))
      { SendReconcileError(request_id,"ACCOUNT_MISMATCH","request account does not match the connected MT5 account"); return false; }
    if(TerminalInfoInteger(TERMINAL_CONNECTED)==0 || account_login=="0")
      { SendReconcileError(request_id,"ACCOUNT_UNAVAILABLE","MT5 account is not connected"); return false; }
@@ -951,28 +1017,10 @@ bool SendReconcileSnapshot(const string request_id,const string account_login,co
    history_deals+="]";
 
    // Match the established portfolio schema for current positions and pending orders.
-   string positions="[";
-   int positions_emitted=0;
-   const int position_total=PositionsTotal();
-   for(int i=0;i<position_total && i<500;i++)
-     {
-      if(PositionGetTicket(i)==0) continue;
-      if(positions_emitted>0) positions+=",";
-      positions+=PositionJson();
-      positions_emitted++;
-     }
-   positions+="]";
-   string active_orders="[";
-   int active_emitted=0;
-   const int order_total=OrdersTotal();
-   for(int i=0;i<order_total && i<500;i++)
-     {
-      if(OrderGetTicket(i)==0 || !IsPendingOrderType(OrderGetInteger(ORDER_TYPE))) continue;
-      if(active_emitted>0) active_orders+=",";
-      active_orders+=OrderJson();
-      active_emitted++;
-     }
-   active_orders+="]";
+   int position_total=0;
+   int order_total=0;
+   const string positions=ActivePositionsJson(position_total);
+   const string active_orders=PendingOrdersJson(order_total);
 
    const ulong sequence_after=g_trade_sequence;
    long captured_at_ms=ServerNowMs();
@@ -980,7 +1028,7 @@ bool SendReconcileSnapshot(const string request_id,const string account_login,co
    const bool complete=(sequence_before==sequence_after && history_items_readable && position_total<=500 && order_total<=500);
    const ulong snapshot_message_id=++g_message_id;
    const string payload=StringFormat("{\"request_id\":\"%s\",\"account_login\":\"%s\",\"broker_server\":\"%s\",\"snapshot_id\":\"ea-reconcile-%I64u\",\"history_from_ms\":%I64d,\"history_to_ms\":%I64d,\"sequence_before\":%I64u,\"sequence_after\":%I64u,\"complete\":%s,\"captured_at_ms\":%I64d,\"positions\":%s,\"active_orders\":%s,\"history_orders\":%s,\"history_deals\":%s}",JsonEscape(request_id),JsonEscape(account_login),JsonEscape(broker_server),snapshot_message_id,history_from_ms,history_to_ms,sequence_before,sequence_after,(complete?"true":"false"),captured_at_ms,positions,active_orders,history_orders,history_deals);
-   const string response=StringFormat("{\"v\":1,\"type\":\"reconcile_snapshot\",\"id\":\"ea-reconcile-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":%s}",snapshot_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,payload);
+   const string response=SessionEnvelope("reconcile_snapshot","ea-reconcile-",payload,IntegerToString((long)snapshot_message_id));
    if(!SendFrame(response)) { SendReconcileError(request_id,"FRAME_TOO_LARGE","reconcile snapshot exceeds frame limit"); return false; }
    return true;
   }
@@ -991,26 +1039,9 @@ bool EnsureSymbol(const string symbol)
    return SymbolSelect(symbol,true);
   }
 
-bool ParsePositiveDecimal(const string text,double &value)
-  {
-   if(text=="") return false;
-   bool has_digit=false;
-   int dots=0;
-   for(int i=0;i<StringLen(text);i++)
-     {
-      const ushort c=StringGetCharacter(text,i);
-      if(c>='0' && c<='9') { has_digit=true; continue; }
-      if(c==46) { dots++; if(dots>1) return false; continue; }
-      return false;
-     }
-   if(!has_digit) return false;
-   value=StringToDouble(text);
-   return MathIsValidNumber(value) && value>0.0;
-  }
-
-// SL/TP level on a modify: same grammar as ParsePositiveDecimal but
-// explicitly accepting 0 — the "remove this level" sentinel (MT5 clears a
-// stop when PositionModify/OrderModify receives price 0).
+// SL/TP level on a modify: strictly "<digits>[.<digits>]" but explicitly
+// accepting 0 — the "remove this level" sentinel (MT5 clears a stop when
+// PositionModify/OrderModify receives price 0).
 bool ParseLevelDecimal(const string text,double &value)
   {
    if(text=="") return false;
@@ -1026,6 +1057,12 @@ bool ParseLevelDecimal(const string text,double &value)
    if(!has_digit) return false;
    value=StringToDouble(text);
    return MathIsValidNumber(value) && value>=0.0;
+  }
+
+// Volume and entry prices: the same grammar, strictly positive.
+bool ParsePositiveDecimal(const string text,double &value)
+  {
+   return (ParseLevelDecimal(text,value) && value>0.0);
   }
 
 double TickFloor(const double value,const double tick_size,const int digits)
@@ -1069,9 +1106,8 @@ bool ValidOrderStopDistances(const string symbol,const string side,const string 
 
 void SendRiskQuoteError(const string draft_id,const string code,const string message)
   {
-   g_message_id++;
-   const string error=StringFormat("{\"v\":1,\"type\":\"risk_quote_error\",\"id\":\"ea-risk-error-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":{\"draft_id\":\"%s\",\"code\":\"%s\",\"message\":\"%s\"}}",g_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,JsonEscape(draft_id),JsonEscape(code),JsonEscape(message));
-   SendFrame(error);
+   const string payload=StringFormat("{\"draft_id\":\"%s\",\"code\":\"%s\",\"message\":\"%s\"}",JsonEscape(draft_id),JsonEscape(code),JsonEscape(message));
+   SendFrame(SessionEnvelope("risk_quote_error","ea-risk-error-",payload));
   }
 
 bool SendRiskQuote(const string draft_id,const string symbol,const string side,const string entry_text,const string stop_text,const string take_text)
@@ -1118,17 +1154,15 @@ bool SendRiskQuote(const string draft_id,const string symbol,const string side,c
      { SendRiskQuoteError(draft_id,"INTERNAL_ERROR","OrderCalcProfit failed for take profit"); return false; }
    if(reward_at_reference<0.0) reward_at_reference=0.0;
    const string reward_json=(has_take_profit ? "\""+DoubleToString(reward_at_reference,8)+"\"" : "null");
-   g_message_id++;
-   const string response=StringFormat("{\"v\":1,\"type\":\"risk_quote_result\",\"id\":\"ea-risk-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":{\"draft_id\":\"%s\",\"symbol\":\"%s\",\"side\":\"%s\",\"entry\":\"%s\",\"stop_loss\":\"%s\",\"take_profit\":%s,\"reference_volume\":\"%s\",\"loss_at_reference\":\"%s\",\"reward_at_reference\":%s,\"margin_at_reference\":\"%s\",\"currency\":\"%s\",\"tick_size\":\"%s\",\"volume_min\":\"%s\",\"volume_max\":\"%s\",\"volume_step\":\"%s\",\"quoted_at_ms\":%I64u}}",g_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,JsonEscape(draft_id),JsonEscape(symbol),side,DoubleToString(entry,digits),DoubleToString(stop_loss,digits),(has_take_profit?"\""+DoubleToString(take_profit,digits)+"\"":"null"),DoubleToString(reference_volume,8),DoubleToString(loss_at_reference,8),reward_json,DoubleToString(margin_at_reference,8),JsonEscape(AccountInfoString(ACCOUNT_CURRENCY)),DoubleToString(tick_size,tick_digits),DoubleToString(volume_min,8),DoubleToString(volume_max,8),DoubleToString(volume_step,8),(ulong)TimeGMT()*1000);
-   if(!SendFrame(response)) { SendRiskQuoteError(draft_id,"FRAME_TOO_LARGE","risk quote exceeds frame limit"); return false; }
+   const string payload=StringFormat("{\"draft_id\":\"%s\",\"symbol\":\"%s\",\"side\":\"%s\",\"entry\":\"%s\",\"stop_loss\":\"%s\",\"take_profit\":%s,\"reference_volume\":\"%s\",\"loss_at_reference\":\"%s\",\"reward_at_reference\":%s,\"margin_at_reference\":\"%s\",\"currency\":\"%s\",\"tick_size\":\"%s\",\"volume_min\":\"%s\",\"volume_max\":\"%s\",\"volume_step\":\"%s\",\"quoted_at_ms\":%I64u}",JsonEscape(draft_id),JsonEscape(symbol),side,DoubleToString(entry,digits),DoubleToString(stop_loss,digits),(has_take_profit?"\""+DoubleToString(take_profit,digits)+"\"":"null"),DoubleToString(reference_volume,8),DoubleToString(loss_at_reference,8),reward_json,DoubleToString(margin_at_reference,8),JsonEscape(AccountInfoString(ACCOUNT_CURRENCY)),DoubleToString(tick_size,tick_digits),DoubleToString(volume_min,8),DoubleToString(volume_max,8),DoubleToString(volume_step,8),(ulong)TimeGMT()*1000);
+   if(!SendFrame(SessionEnvelope("risk_quote_result","ea-risk-",payload))) { SendRiskQuoteError(draft_id,"FRAME_TOO_LARGE","risk quote exceeds frame limit"); return false; }
    return true;
   }
 
 void SendOrderCheckError(const string draft_id,const string code,const string message)
   {
-   g_message_id++;
-   const string response=StringFormat("{\"v\":1,\"type\":\"order_check_error\",\"id\":\"ea-order-check-error-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":{\"draft_id\":\"%s\",\"code\":\"%s\",\"message\":\"%s\"}}",g_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,JsonEscape(draft_id),JsonEscape(code),JsonEscape(message));
-   SendFrame(response);
+   const string payload=StringFormat("{\"draft_id\":\"%s\",\"code\":\"%s\",\"message\":\"%s\"}",JsonEscape(draft_id),JsonEscape(code),JsonEscape(message));
+   SendFrame(SessionEnvelope("order_check_error","ea-order-check-error-",payload));
   }
 
 bool IsGridValue(const double value,const double minimum,const double maximum,const double step)
@@ -1158,12 +1192,6 @@ ENUM_ORDER_TYPE_TIME PendingExpiration(const string tif)
   {
    if(tif=="day") return(ORDER_TIME_DAY);
    return(ORDER_TIME_GTC);
-  }
-
-// JSON encoding for optional echo fields: "" -> null, else the raw string.
-string NullableJsonString(const string value)
-  {
-   return(value=="" ? "null" : "\""+JsonEscape(value)+"\"");
   }
 
 // Market filling resolution with the documented fallback chains (bridge-v1).
@@ -1222,17 +1250,25 @@ bool ResolvePendingFilling(const string symbol,const string tif,ENUM_ORDER_TYPE_
    return(true);
   }
 
-bool SendOrderCheck(const string draft_id,const string account_login,const string broker_server,const string symbol,const string side,const string order_kind,const string volume_text,const string entry_text,const string stop_text,const string take_text,const string time_in_force,const string limit_price_text)
+// The order preflight shared by the read-only check and the dispatch path:
+// symbol metadata, volume grid, tick alignment, a live quote, entry-side and
+// stop geometry, then the exact MqlTradeRequest both paths send. It never sends
+// anything to the broker. `error_code` is the order_check wire code of the
+// rejection; `error_message` is the same sentence the dispatch preflight
+// reports as its failure reason. The caller passes a zeroed `request`.
+bool BuildOrderTradeRequest(const string symbol,const string side,const string order_kind,const string volume_text,const string entry_text,const string stop_text,const string take_text,const string time_in_force,const string limit_price_text,MqlTradeRequest &request,double &check_price,double &volume_out,double &limit_price_out,int &digits_out,string &error_code,string &error_message,string &filling_note)
   {
-   // Bound untrusted strings before using them in symbol lookup or a response.
-   if(StringLen(draft_id)>128 || StringLen(account_login)>32 || StringLen(broker_server)>128 || StringLen(symbol)>64 || StringLen(volume_text)>32 || StringLen(entry_text)>32 || StringLen(stop_text)>32 || StringLen(take_text)>32 || StringLen(side)>8 || StringLen(order_kind)>16 || StringLen(time_in_force)>8 || StringLen(limit_price_text)>32)
-     { SendOrderCheckError(draft_id,"INVALID_MESSAGE","order check request contains an oversized field"); return false; }
-   if(g_state!=BRIDGE_READY || account_login!=IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) || broker_server!=AccountInfoString(ACCOUNT_SERVER))
-     { SendOrderCheckError(draft_id,"ACCOUNT_MISMATCH","request account does not match the connected MT5 account"); return false; }
-   if(!EnsureSymbol(symbol) || (side!="buy" && side!="sell") || (order_kind!="market" && order_kind!="limit" && order_kind!="stop" && order_kind!="stop_limit"))
-     { SendOrderCheckError(draft_id,"INVALID_MESSAGE","invalid symbol, side, or order kind"); return false; }
+   error_code="";
+   error_message="";
+   filling_note="";
+   check_price=0.0;
+   volume_out=0.0;
+   limit_price_out=0.0;
+   digits_out=0;
+   if(!EnsureSymbol(symbol) || !HasValidSymbolMetadata(symbol) || (side!="buy" && side!="sell") || (order_kind!="market" && order_kind!="limit" && order_kind!="stop" && order_kind!="stop_limit"))
+     { error_code="INVALID_MESSAGE"; error_message="invalid symbol, side, or order kind"; return false; }
    if(!IsValidTimeInForce(time_in_force))
-     { SendOrderCheckError(draft_id,"INVALID_MESSAGE","time_in_force must be gtc, day, ioc, or fok"); return false; }
+     { error_code="INVALID_MESSAGE"; error_message="time_in_force must be gtc, day, ioc, or fok"; return false; }
 
    double volume=0.0,entry=0.0,stop_loss=0.0,take_profit=0.0;
    const bool has_stop=(stop_text!="");
@@ -1240,11 +1276,11 @@ bool SendOrderCheck(const string draft_id,const string account_login,const strin
    double limit_price=0.0;
    const bool has_limit_price=(limit_price_text!="");
    if(!ParsePositiveDecimal(volume_text,volume) || !ParsePositiveDecimal(entry_text,entry) || (has_stop && !ParsePositiveDecimal(stop_text,stop_loss)) || (has_take && !ParsePositiveDecimal(take_text,take_profit)))
-     { SendOrderCheckError(draft_id,"INVALID_MESSAGE","volume and supplied prices must be positive decimal values"); return false; }
+     { error_code="INVALID_MESSAGE"; error_message="volume and supplied prices must be positive decimal values"; return false; }
    if(order_kind=="stop_limit" && !has_limit_price)
-     { SendOrderCheckError(draft_id,"INVALID_MESSAGE","stop_limit requires limit_price (resting limit price)"); return false; }
+     { error_code="INVALID_MESSAGE"; error_message="stop_limit requires limit_price (resting limit price)"; return false; }
    if(has_limit_price && !ParsePositiveDecimal(limit_price_text,limit_price))
-     { SendOrderCheckError(draft_id,"INVALID_MESSAGE","limit_price must be a positive decimal value"); return false; }
+     { error_code="INVALID_MESSAGE"; error_message="limit_price must be a positive decimal value"; return false; }
 
    const double volume_min=SymbolInfoDouble(symbol,SYMBOL_VOLUME_MIN);
    const double volume_max=SymbolInfoDouble(symbol,SYMBOL_VOLUME_MAX);
@@ -1252,39 +1288,39 @@ bool SendOrderCheck(const string draft_id,const string account_login,const strin
    const double tick_size=SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_SIZE);
    const int digits=(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS);
    if(!IsGridValue(volume,volume_min,volume_max,volume_step))
-     { SendOrderCheckError(draft_id,"INVALID_VOLUME","volume must be on the symbol min/max/step grid"); return false; }
+     { error_code="INVALID_VOLUME"; error_message="volume must be on the symbol min/max/step grid"; return false; }
    // Tick-alignment of limit_price applies to stop_limit only (ignored for
    // the other kinds, matching Rust); the positive-decimal check above stays.
    if(!IsTickPrice(entry,tick_size) || (has_stop && !IsTickPrice(stop_loss,tick_size)) || (has_take && !IsTickPrice(take_profit,tick_size)) || (order_kind=="stop_limit" && !IsTickPrice(limit_price,tick_size)))
-     { SendOrderCheckError(draft_id,"INVALID_PRICE","prices must align with the symbol tick size"); return false; }
+     { error_code="INVALID_PRICE"; error_message="prices must align with the symbol tick size"; return false; }
 
    MqlTick tick;
    if(!SymbolInfoTick(symbol,tick) || tick.bid<=0.0 || tick.ask<=0.0)
-     { SendOrderCheckError(draft_id,"QUOTE_UNAVAILABLE","live bid/ask quote is unavailable"); return false; }
+     { error_code="QUOTE_UNAVAILABLE"; error_message="live bid/ask quote is unavailable"; return false; }
    const bool is_buy=(side=="buy");
-   double check_price=entry;
-   if(order_kind=="market") check_price=(is_buy ? tick.ask : tick.bid);
+   // The prices were tick-aligned above; normalize to the symbol digits so the
+   // request never carries stray float residue on the wire.
+   check_price=(order_kind=="market" ? (is_buy ? tick.ask : tick.bid) : NormalizeDouble(entry,digits));
    if(order_kind=="limit" && (is_buy ? entry>=tick.ask : entry<=tick.bid))
-     { SendOrderCheckError(draft_id,"INVALID_PRICE","limit entry must be below ask for buy or above bid for sell"); return false; }
+     { error_code="INVALID_PRICE"; error_message="limit entry must be below ask for buy or above bid for sell"; return false; }
    if(order_kind=="stop" && (is_buy ? entry<=tick.ask : entry>=tick.bid))
-     { SendOrderCheckError(draft_id,"INVALID_PRICE","stop entry must be above ask for buy or below bid for sell"); return false; }
+     { error_code="INVALID_PRICE"; error_message="stop entry must be above ask for buy or below bid for sell"; return false; }
    if(order_kind=="stop_limit" && (is_buy ? entry<=tick.ask : entry>=tick.bid))
-     { SendOrderCheckError(draft_id,"INVALID_PRICE","stop_limit trigger must be above ask for buy or below bid for sell"); return false; }
+     { error_code="INVALID_PRICE"; error_message="stop_limit trigger must be above ask for buy or below bid for sell"; return false; }
    const double geometry_entry=(order_kind=="stop_limit" ? limit_price : check_price);
-   if((has_stop || has_take) && ((is_buy && ((has_stop && stop_loss>=geometry_entry) || (has_take && take_profit<=geometry_entry))) || (!is_buy && ((has_stop && stop_loss<=geometry_entry) || (has_take && take_profit>=geometry_entry)))))
-     { SendOrderCheckError(draft_id,"INVALID_PRICE","stop loss or take profit has invalid side geometry"); return false; }
-   string stop_failure="";
-   if(!ValidOrderStopDistances(symbol,side,order_kind,geometry_entry,has_stop,stop_loss,has_take,take_profit,tick,stop_failure))
-     { SendOrderCheckError(draft_id,"INVALID_PRICE",stop_failure); return false; }
+   if(!ValidRiskGeometry(side,geometry_entry,has_stop,stop_loss,has_take,take_profit))
+     { error_code="INVALID_PRICE"; error_message="stop loss or take profit has invalid side geometry"; return false; }
+   // The distance rule is the last check, so a violation never reaches
+   // OrderSend on the dispatch path; its own reason is the failure message.
+   if(!ValidOrderStopDistances(symbol,side,order_kind,geometry_entry,has_stop,stop_loss,has_take,take_profit,tick,error_message))
+     { error_code="INVALID_PRICE"; return false; }
 
-   MqlTradeRequest request={};
-   MqlTradeCheckResult checked={};
-   string filling_note="";
    request.symbol=symbol;
    request.volume=volume;
    request.price=check_price;
-   request.sl=(has_stop ? stop_loss : 0.0);
-   request.tp=(has_take ? take_profit : 0.0);
+   // An absent stop loss sends sl=0.0 (MQL5: no stop loss attached).
+   request.sl=(has_stop ? NormalizeDouble(stop_loss,digits) : 0.0);
+   request.tp=(has_take ? NormalizeDouble(take_profit,digits) : 0.0);
    request.type_time=ORDER_TIME_GTC;
    if(order_kind=="market")
      {
@@ -1293,11 +1329,13 @@ bool SendOrderCheck(const string draft_id,const string account_login,const strin
       const long execution=(long)SymbolInfoInteger(symbol,SYMBOL_TRADE_EXEMODE);
       // Market execution fills at market: send price 0.0 so no stale fixed price
       // reaches the server — a fixed price on TRADE_ACTION_DEAL can make some
-      // servers reject the attached stops (TRADE_RETCODE_INVALID_STOPS).
-      // Request/execution modes keep the checked market price above.
+      // servers reject the attached stops (TRADE_RETCODE_INVALID_STOPS). This is
+      // the suspected root cause of the observed 10016 rejection on a market
+      // buy with stops far beyond stops_level. Request/execution modes keep the
+      // normalized entry price assigned above.
       if(execution==SYMBOL_TRADE_EXECUTION_MARKET) request.price=0.0;
       if(!ResolveMarketFilling(symbol,time_in_force,execution,request.type_filling,filling_note))
-        { SendOrderCheckError(draft_id,"UNSUPPORTED_FILLING","symbol has no allowed market filling mode"); return false; }
+        { error_code="UNSUPPORTED_FILLING"; error_message="symbol has no allowed market filling mode"; return false; }
      }
    else
      {
@@ -1311,23 +1349,50 @@ bool SendOrderCheck(const string draft_id,const string account_login,const strin
          // standard library: its `limit_price` argument lands in
          // m_request.stoplimit): request.price carries the STOP trigger,
          // request.stoplimit the resting LIMIT price. Resting orders split
-         // ORDER_PRICE_OPEN (trigger) / ORDER_PRICE_STOPLIMIT (limit) the
-         // same way.
+         // ORDER_PRICE_OPEN (trigger) / ORDER_PRICE_STOPLIMIT (limit).
          request.price=NormalizeDouble(entry,digits);
          request.stoplimit=NormalizeDouble(limit_price,digits);
         }
       request.type_time=PendingExpiration(time_in_force);
       if(!ResolvePendingFilling(symbol,time_in_force,request.type_filling,filling_note))
-        { SendOrderCheckError(draft_id,"UNSUPPORTED_FILLING","symbol has no allowed pending filling mode"); return false; }
+        { error_code="UNSUPPORTED_FILLING"; error_message="symbol has no allowed pending filling mode"; return false; }
      }
+   volume_out=volume;
+   limit_price_out=limit_price;
+   digits_out=digits;
+   return true;
+  }
+
+bool SendOrderCheck(const string draft_id,const string account_login,const string broker_server,const string symbol,const string side,const string order_kind,const string volume_text,const string entry_text,const string stop_text,const string take_text,const string time_in_force,const string limit_price_text)
+  {
+   // Bound untrusted strings before using them in symbol lookup or a response.
+   if(StringLen(draft_id)>128 || StringLen(account_login)>32 || StringLen(broker_server)>128 || StringLen(symbol)>64 || StringLen(volume_text)>32 || StringLen(entry_text)>32 || StringLen(stop_text)>32 || StringLen(take_text)>32 || StringLen(side)>8 || StringLen(order_kind)>16 || StringLen(time_in_force)>8 || StringLen(limit_price_text)>32)
+     { SendOrderCheckError(draft_id,"INVALID_MESSAGE","order check request contains an oversized field"); return false; }
+   if(g_state!=BRIDGE_READY || !MatchesConnectedAccount(account_login,broker_server))
+     { SendOrderCheckError(draft_id,"ACCOUNT_MISMATCH","request account does not match the connected MT5 account"); return false; }
+   MqlTradeRequest request={};
+   string error_code="";
+   string error_message="";
+   string filling_note="";
+   double check_price=0.0;
+   double volume=0.0;
+   double limit_price=0.0;
+   int digits=0;
+   // Symbol metadata, volume grid, quote, entry and stop geometry, and the
+   // request itself are shared with the dispatch preflight; only the wire error
+   // codes and the OrderCheck result below are specific to this check.
+   if(!BuildOrderTradeRequest(symbol,side,order_kind,volume_text,entry_text,stop_text,take_text,time_in_force,limit_price_text,request,check_price,volume,limit_price,digits,error_code,error_message,filling_note))
+     { SendOrderCheckError(draft_id,error_code,error_message); return false; }
+
+   const bool is_buy=(side=="buy");
+   MqlTradeCheckResult checked={};
    ResetLastError();
    const bool check_passed=OrderCheck(request,checked);
    const int last_error=GetLastError();
    string comment_text=checked.comment;
    if(filling_note!="") comment_text=comment_text+" | "+filling_note;
    if(StringLen(comment_text)>256) comment_text=StringSubstr(comment_text,0,256);
-   const int currency_digits=(int)AccountInfoInteger(ACCOUNT_CURRENCY_DIGITS);
-   const int amount_digits=(currency_digits>=0 && currency_digits<=8 ? currency_digits : 2);
+   const int amount_digits=AccountAmountDigits();
    // Margin projection inputs, sampled right after OrderCheck. The fill price
    // is where the order ends up executing: the live side price for market,
    // the entry for limit/stop, and the resting limit price for stop_limit
@@ -1340,9 +1405,8 @@ bool SendOrderCheck(const string draft_id,const string account_login,const strin
    // MT5 evaluated the request (zero for e.g. retcode 10027), so the
    // projection uses the account's equity instead.
    const string account_equity_json=AmountJsonOrNull(AccountInfoDouble(ACCOUNT_EQUITY),true,amount_digits);
-   const string result=StringFormat("{\"v\":1,\"type\":\"order_check_result\",\"id\":\"ea-order-check-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":{\"draft_id\":\"%s\",\"account_login\":\"%s\",\"broker_server\":\"%s\",\"symbol\":\"%s\",\"side\":\"%s\",\"order_kind\":\"%s\",\"volume\":\"%s\",\"requested_entry\":\"%s\",\"check_price\":\"%s\",\"stop_loss\":%s,\"take_profit\":%s,\"check_passed\":%s,\"retcode\":%u,\"last_error\":%d,\"balance\":\"%s\",\"equity\":\"%s\",\"profit\":\"%s\",\"margin\":\"%s\",\"free_margin\":\"%s\",\"margin_level\":\"%s\",\"comment\":\"%s\",\"checked_at_ms\":%I64u,\"time_in_force\":%s,\"limit_price\":%s,\"margin_at_fill\":%s,\"account_margin_used\":%s,\"account_free_margin\":%s,\"account_equity\":%s}}",g_message_id+1,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,JsonEscape(draft_id),JsonEscape(account_login),JsonEscape(broker_server),JsonEscape(symbol),side,order_kind,JsonEscape(volume_text),JsonEscape(entry_text),DoubleToString(check_price,digits),NullableJsonString(stop_text),(has_take?"\""+JsonEscape(take_text)+"\"":"null"),(check_passed?"true":"false"),checked.retcode,last_error,DoubleToString(checked.balance,amount_digits),DoubleToString(checked.equity,amount_digits),DoubleToString(checked.profit,amount_digits),DoubleToString(checked.margin,amount_digits),DoubleToString(checked.margin_free,amount_digits),DoubleToString(checked.margin_level,4),JsonEscape(comment_text),(ulong)TimeGMT()*1000,NullableJsonString(time_in_force),NullableJsonString(limit_price_text),margin_at_fill_json,account_margin_used_json,account_free_margin_json,account_equity_json);
-   g_message_id++;
-   if(!SendFrame(result)) { SendOrderCheckError(draft_id,"FRAME_TOO_LARGE","order check result exceeds frame limit"); return false; }
+   const string payload=StringFormat("{\"draft_id\":\"%s\",\"account_login\":\"%s\",\"broker_server\":\"%s\",\"symbol\":\"%s\",\"side\":\"%s\",\"order_kind\":\"%s\",\"volume\":\"%s\",\"requested_entry\":\"%s\",\"check_price\":\"%s\",\"stop_loss\":%s,\"take_profit\":%s,\"check_passed\":%s,\"retcode\":%u,\"last_error\":%d,\"balance\":\"%s\",\"equity\":\"%s\",\"profit\":\"%s\",\"margin\":\"%s\",\"free_margin\":\"%s\",\"margin_level\":\"%s\",\"comment\":\"%s\",\"checked_at_ms\":%I64u,\"time_in_force\":%s,\"limit_price\":%s,\"margin_at_fill\":%s,\"account_margin_used\":%s,\"account_free_margin\":%s,\"account_equity\":%s}",JsonEscape(draft_id),JsonEscape(account_login),JsonEscape(broker_server),JsonEscape(symbol),side,order_kind,JsonEscape(volume_text),JsonEscape(entry_text),DoubleToString(check_price,digits),NullableJsonString(stop_text),NullableJsonString(take_text),(check_passed?"true":"false"),checked.retcode,last_error,DoubleToString(checked.balance,amount_digits),DoubleToString(checked.equity,amount_digits),DoubleToString(checked.profit,amount_digits),DoubleToString(checked.margin,amount_digits),DoubleToString(checked.margin_free,amount_digits),DoubleToString(checked.margin_level,4),JsonEscape(comment_text),(ulong)TimeGMT()*1000,NullableJsonString(time_in_force),NullableJsonString(limit_price_text),margin_at_fill_json,account_margin_used_json,account_free_margin_json,account_equity_json);
+   if(!SendFrame(SessionEnvelope("order_check_result","ea-order-check-",payload))) { SendOrderCheckError(draft_id,"FRAME_TOO_LARGE","order check result exceeds frame limit"); return false; }
    return true;
   }
 
@@ -1369,10 +1433,10 @@ string AccountTickValuesJson(const string symbol,const double tick_size)
    if(minimum<=0.0 || maximum<minimum || step<=0.0 || tick_size<=0.0 || !SymbolInfoTick(symbol,quote)) return unavailable;
    const double cap=MathMax(minimum,MathMin(1.0,maximum));
    const double volume=minimum+MathFloor((cap-minimum)/step+1e-9)*step;
-   const int digits=(int)AccountInfoInteger(ACCOUNT_CURRENCY_DIGITS);
+   const int digits=AccountAmountDigits();
    // A minimum-lot single tick may round to zero in the deposit currency.
    // Probe enough money for useful precision, then scale back to one lot/tick.
-   const double threshold=100.0*MathPow(10.0,-(digits>=0 && digits<=8 ? digits : 2));
+   const double threshold=100.0*MathPow(10.0,-digits);
    double ticks=1.0;
    for(int attempt=0;attempt<6;attempt++,ticks*=10.0)
      {
@@ -1389,13 +1453,6 @@ string AccountTickValuesJson(const string symbol,const double tick_size)
    return unavailable;
   }
 
-// Optional MT5 text: an empty string means "not reported", so it travels as JSON null.
-string OptionalJsonString(const string text)
-  {
-   if(StringLen(text)==0) return "null";
-   return "\""+JsonEscape(text)+"\"";
-  }
-
 string SymbolMetadataJson(const string symbol)
   {
    const int digits=(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS);
@@ -1408,13 +1465,62 @@ string SymbolMetadataJson(const string symbol)
    const double contract_size=SymbolInfoDouble(symbol,SYMBOL_TRADE_CONTRACT_SIZE);
    const string description=JsonEscape(SymbolInfoString(symbol,SYMBOL_DESCRIPTION));
    const string profit_currency=JsonEscape(SymbolInfoString(symbol,SYMBOL_CURRENCY_PROFIT));
-   const string base_currency=OptionalJsonString(SymbolInfoString(symbol,SYMBOL_CURRENCY_BASE));
-   const string exchange=OptionalJsonString(SymbolInfoString(symbol,SYMBOL_EXCHANGE));
-   const string isin=OptionalJsonString(SymbolInfoString(symbol,SYMBOL_ISIN));
+   const string base_currency=NullableJsonString(SymbolInfoString(symbol,SYMBOL_CURRENCY_BASE));
+   const string exchange=NullableJsonString(SymbolInfoString(symbol,SYMBOL_EXCHANGE));
+   const string isin=NullableJsonString(SymbolInfoString(symbol,SYMBOL_ISIN));
    const string calc_mode=StringFormat("%I64d",(long)SymbolInfoInteger(symbol,SYMBOL_TRADE_CALC_MODE));
    const string sector=StringFormat("%I64d",SymbolInfoInteger(symbol,SYMBOL_SECTOR));
    const string metadata=StringFormat("{\"symbol\":\"%s\",\"description\":\"%s\",\"digits\":%d,\"tick_size\":\"%s\",\"volume_min\":\"%s\",\"volume_max\":\"%s\",\"volume_step\":\"%s\",\"trade_mode\":%I64d,\"point_size\":\"%s\",\"contract_size\":\"%s\",\"stops_level\":%I64d,\"freeze_level\":%I64d,\"filling_mode\":%I64d,\"order_mode\":%I64d,\"expiration_mode\":%I64d,\"trade_execution\":%I64d}",JsonEscape(symbol),description,digits,DoubleToString(tick_size,tick_digits),DoubleToString(volume_min,8),DoubleToString(volume_max,8),DoubleToString(volume_step,8),SymbolInfoInteger(symbol,SYMBOL_TRADE_MODE),DoubleToString(point_size,tick_digits),DoubleToString(contract_size,8),SymbolInfoInteger(symbol,SYMBOL_TRADE_STOPS_LEVEL),SymbolInfoInteger(symbol,SYMBOL_TRADE_FREEZE_LEVEL),SymbolInfoInteger(symbol,SYMBOL_FILLING_MODE),SymbolInfoInteger(symbol,SYMBOL_ORDER_MODE),SymbolInfoInteger(symbol,SYMBOL_EXPIRATION_MODE),SymbolInfoInteger(symbol,SYMBOL_TRADE_EXEMODE));
    return StringSubstr(metadata,0,StringLen(metadata)-1)+","+AccountTickValuesJson(symbol,tick_size)+",\"currency_profit\":\""+profit_currency+"\",\"currency_base\":"+base_currency+",\"exchange\":"+exchange+",\"isin\":"+isin+",\"calc_mode\":"+calc_mode+",\"sector\":"+sector+"}";
+  }
+
+struct PendingSymbolSearch { bool active; string needle; long limit; int cursor; int total; int found; string body; };
+PendingSymbolSearch g_symbol_search;
+
+void ClearPendingSymbolSearch()
+  {
+   g_symbol_search.active=false;
+   g_symbol_search.needle="";
+   g_symbol_search.body="";
+  }
+
+// Advances the parked scan by at most one work slice per timer turn, then sends
+// the answer on the turn that finishes it.
+void PollPendingSymbolSearch()
+  {
+   if(!g_symbol_search.active || g_state!=BRIDGE_READY) return;
+   const ulong started=GetTickCount64();
+   while(g_symbol_search.cursor<g_symbol_search.total && g_symbol_search.found<(int)g_symbol_search.limit)
+     {
+      if(GetTickCount64()-started>=BRIDGE_TICK_WORK_SLICE_MS) return;
+      const int i=g_symbol_search.cursor++;
+      const string symbol=SymbolName(i,false);
+      // An empty needle matches every symbol, and a symbol name that already
+      // answers the query needs neither the description nor a second
+      // lowercased copy of it.
+      bool matches=(g_symbol_search.needle=="");
+      string symbol_lower=symbol;
+      if(!matches)
+        {
+         StringToLower(symbol_lower);
+         matches=(StringFind(symbol_lower,g_symbol_search.needle)>=0);
+        }
+      if(!matches)
+        {
+         const string description=SymbolInfoString(symbol,SYMBOL_DESCRIPTION);
+         string description_lower=description;
+         StringToLower(description_lower);
+         matches=(StringFind(description_lower,g_symbol_search.needle)>=0);
+        }
+      if(!matches) continue;
+      if(!HasValidSymbolMetadata(symbol)) continue;
+      if(g_symbol_search.found>0) g_symbol_search.body+=",";
+      g_symbol_search.body+=SymbolMetadataJson(symbol);
+      g_symbol_search.found++;
+     }
+   const string result=g_symbol_search.body+"]}}";
+   ClearPendingSymbolSearch();
+   if(!SendFrame(result)) SendProtocolError("FRAME_TOO_LARGE","symbol search result exceeds frame limit");
   }
 
 bool SendSymbolSearchResult(const string request_id,const string query,const long limit)
@@ -1424,31 +1530,17 @@ bool SendSymbolSearchResult(const string request_id,const string query,const lon
       SendProtocolError("INVALID_MESSAGE","symbol search limit must be 1..50");
       return false;
      }
+   // Only the request is taken here: the scan itself runs on the timer.
    string needle=query;
    StringToLower(needle);
-   string result=StringFormat("{\"v\":1,\"type\":\"symbol_search_result\",\"id\":\"ea-symbols-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":{\"request_id\":\"%s\",\"query\":\"%s\",\"symbols\":[",++g_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,JsonEscape(request_id),JsonEscape(query));
-   int found=0;
-   const int total=SymbolsTotal(false);
-   for(int i=0;i<total && found<(int)limit;i++)
-     {
-      const string symbol=SymbolName(i,false);
-      const string description=SymbolInfoString(symbol,SYMBOL_DESCRIPTION);
-      string symbol_lower=symbol;
-      string description_lower=description;
-      StringToLower(symbol_lower);
-      StringToLower(description_lower);
-      if(needle!="" && StringFind(symbol_lower,needle)<0 && StringFind(description_lower,needle)<0) continue;
-      if(!HasValidSymbolMetadata(symbol)) continue;
-      if(found>0) result+=",";
-      result+=SymbolMetadataJson(symbol);
-      found++;
-     }
-   result+="]}}";
-   if(!SendFrame(result))
-     {
-      SendProtocolError("FRAME_TOO_LARGE","symbol search result exceeds frame limit");
-      return false;
-     }
+   g_symbol_search.active=true;
+   g_symbol_search.needle=needle;
+   g_symbol_search.limit=limit;
+   g_symbol_search.cursor=0;
+   g_symbol_search.total=SymbolsTotal(false);
+   g_symbol_search.found=0;
+   g_symbol_search.body=SessionEnvelopePrefix("symbol_search_result","ea-symbols-")+
+                        StringFormat("{\"request_id\":\"%s\",\"query\":\"%s\",\"symbols\":[",JsonEscape(request_id),JsonEscape(query));
    return true;
   }
 
@@ -1459,9 +1551,8 @@ bool SendSymbolInfoResult(const string request_id,const string symbol)
       SendProtocolError("INVALID_MESSAGE","unsupported symbol info request");
       return false;
      }
-   g_message_id++;
-   const string response=StringFormat("{\"v\":1,\"type\":\"symbol_info_result\",\"id\":\"ea-symbol-info-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":{\"request_id\":\"%s\",\"symbol_info\":%s}}",g_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,JsonEscape(request_id),SymbolMetadataJson(symbol));
-   if(!SendFrame(response))
+   const string payload=StringFormat("{\"request_id\":\"%s\",\"symbol_info\":%s}",JsonEscape(request_id),SymbolMetadataJson(symbol));
+   if(!SendFrame(SessionEnvelope("symbol_info_result","ea-symbol-info-",payload)))
      {
       SendProtocolError("FRAME_TOO_LARGE","symbol info result exceeds frame limit");
       return false;
@@ -1475,19 +1566,23 @@ string CandleJson(const MqlRates &bar,const int digits)
                        (long)bar.time*1000,DoubleToString(bar.open,digits),DoubleToString(bar.high,digits),DoubleToString(bar.low,digits),DoubleToString(bar.close,digits),bar.tick_volume,bar.spread,bar.real_volume);
   }
 
-void SendProtocolError(const string code,const string message)
+// The comma-separated candle objects of one snapshot payload.
+string BuildCandlesJson(const MqlRates &rates[],const int copied,const int digits)
   {
-   g_message_id++;
-   const string error=StringFormat("{\"v\":1,\"type\":\"error\",\"id\":\"ea-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":{\"code\":\"%s\",\"message\":\"%s\",\"retryable\":false}}",g_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,JsonEscape(code),JsonEscape(message));
-   SendFrame(error);
+   string candles="";
+   if(copied>0) StringReserve(candles,copied*140);
+   for(int i=0;i<copied;i++)
+     {
+      if(i>0) candles+=",";
+      candles+=CandleJson(rates[i],digits);
+     }
+   return candles;
   }
 
-// SERIES_SYNCHRONIZED is the terminal's flag that the series for this
-// symbol/period is built and matches the server.
-bool IsSeriesSynchronized(const string symbol,const ENUM_TIMEFRAMES timeframe)
+void SendProtocolError(const string code,const string message)
   {
-   long synchronized_flag=0;
-   return (SeriesInfoInteger(symbol,timeframe,SERIES_SYNCHRONIZED,synchronized_flag) && synchronized_flag!=0);
+   const string payload=StringFormat("{\"code\":\"%s\",\"message\":\"%s\",\"retryable\":false}",JsonEscape(code),JsonEscape(message));
+   SendFrame(SessionEnvelope("error","ea-",payload));
   }
 
 bool SendHistorySnapshot(const string request_id,const string symbol,const string timeframe_name,const ENUM_TIMEFRAMES timeframe,const long bars)
@@ -1499,29 +1594,114 @@ bool SendHistorySnapshot(const string request_id,const string symbol,const strin
       SendProtocolError("INVALID_MESSAGE","unsupported history request");
       return false;
      }
-   // A symbol this terminal does not have fails just this request. The error
-   // carries the request id, so the bridge clears it and keeps the session; an
-   // uncorrelated error would end it and a reconnect would ask for the same
-   // symbol again.
+   // A symbol this terminal does not have fails just this request: the error
+   // carries the request id, so the bridge clears it and keeps the session.
    if(!EnsureSymbol(symbol))
      {
       SendCorrelatedHistoryError(request_id,"symbol not available");
       return false;
      }
-   MqlRates rates[];
-   int copied=0;
-   if(ReadSynchronizedHistory(symbol,timeframe,bars,rates,copied))
-      return DeliverInitialHistory(request_id,symbol,timeframe_name,timeframe,bars,rates,copied);
+   CancelStaleHistoryPages(symbol,timeframe);
    ParkInitialHistory(request_id,symbol,timeframe_name,timeframe,bars);
+   // The first attempt starts now; PollPendingInitialHistory retries on the
+   // timer when the series needs longer, without ever blocking the timer turn.
+   if(!LaunchBarReader(symbol,timeframe,BRIDGE_READER_MODE_INITIAL_BARS,0,bars,g_pending_initial.job.reader,g_pending_initial.job.file,g_pending_initial.job.attempt_ms))
+     {
+      ClearPendingInitialHistory();
+      SendCorrelatedHistoryError(request_id,"bar history reader unavailable");
+      FailPendingHistoryPages("initial history unavailable");
+      return false;
+     }
    return true;
   }
 
-// The initial history of a selection is sent only once MT5 reports its series
-// synchronized. Before that, CopyRates returns whatever stale bars the terminal
-// cached locally while it downloads the rest, and anchoring the live feed on
-// such a bar would stretch the chart when current bars arrive. The request
-// waits on the timer (never blocking it, so heartbeats keep flowing) and, if
-// the series never synchronizes, ends with a correlated error and no data.
+// Releases one reader indicator and deletes its page file, so a finished or a
+// superseded attempt leaves neither a handle nor a stale file behind.
+void ReleaseReaderHandle(int &reader,string &file)
+  {
+   if(reader!=INVALID_HANDLE) IndicatorRelease(reader);
+   reader=INVALID_HANDLE;
+   if(file!="")
+     {
+      FileDelete(file);
+      FileDelete(file+".tmp");
+     }
+   file="";
+  }
+
+// One reader attempt for a bar page of `mode`: always a fresh one-shot
+// dependent indicator, so nothing of a failed attempt survives it. `attempt_ms`
+// is the moment the reader was launched. Bar history runs in the reader
+// indicator: CopyRates and iBarShift block for seconds while MT5 builds an
+// unopened series, so neither may run on the EA's timer.
+bool LaunchBarReader(const string symbol,const ENUM_TIMEFRAMES timeframe,const int mode,const long from_ms,const long bars,int &reader,string &file,ulong &attempt_ms)
+  {
+   ReleaseReaderHandle(reader,file);
+   const ulong now=GetTickCount64();
+   file=StringFormat("TradeCanvasTicks\\bars-%I64d-%I64u-%I64u.bin",ChartID(),now,++g_tick_job_sequence);
+   attempt_ms=now;
+   reader=iCustom(symbol,timeframe,"BetterChartsTickHistoryReader",from_ms,(uint)bars,file,mode);
+   return (reader!=INVALID_HANDLE);
+  }
+
+// Parses one bar page; false when the file is no whole page of this layout (a
+// wrong magic, an impossible count, or a size that does not match the count).
+// `copied` and `ready` are only meaningful on success; an unready page is
+// retried, never delivered.
+bool ReadBarReaderFile(const string file_path,const long max_bars,MqlRates &rates[],int &copied,bool &ready)
+  {
+   copied=0;
+   ready=false;
+   ArrayResize(rates,0);
+   const int file=FileOpen(file_path,FILE_READ|FILE_BIN);
+   if(file==INVALID_HANDLE) return false;
+   const int magic=FileReadInteger(file,INT_VALUE);
+   uchar version[BRIDGE_READER_VERSION_BYTES];
+   const uint version_bytes=FileReadArray(file,version,0,BRIDGE_READER_VERSION_BYTES);
+   const int flags=FileReadInteger(file,INT_VALUE);
+   // The reader's error code is advisory: flags and count already say whether
+   // the page is usable, so it is read only to reach the count.
+   FileReadInteger(file,INT_VALUE);
+   const int count=FileReadInteger(file,INT_VALUE);
+   bool valid=(version_bytes==(uint)BRIDGE_READER_VERSION_BYTES && magic==BRIDGE_BAR_READER_MAGIC &&
+               count>=0 && count<=max_bars &&
+               FileSize(file)==BRIDGE_BAR_READER_HEADER_BYTES+(ulong)count*sizeof(MqlRates));
+   if(valid && count>0)
+     {
+      if(ArrayResize(rates,count)!=count) valid=false;
+      else if(FileReadArray(file,rates,0,count)!=(uint)count) valid=false;
+     }
+   FileClose(file);
+   if(!valid) return false;
+   copied=count;
+   ready=((flags&1)!=0);
+   return true;
+  }
+
+// One bar-reader job: the dependent reader, its result file and the retry and
+// deadline clocks of the request that owns it. Both the initial history and
+// every waiting older-history page advance one job through StepBarReaderJob.
+enum BarJobStep
+  {
+   BAR_JOB_WAIT=0,
+   BAR_JOB_READY=1,
+   BAR_JOB_UNAVAILABLE=2,
+   BAR_JOB_FAILED=3,
+   BAR_JOB_TIMEOUT=4
+  };
+
+struct BarReaderJob
+  {
+   int             reader;
+   string          file;
+   ulong           attempt_ms;
+   ulong           deadline_ms;
+  };
+
+// The initial history is sent only once MT5 reports its series synchronized:
+// before that, CopyRates returns stale bars while the terminal downloads the
+// rest. The reader reports the flag with its page, so the request waits on the
+// timer and, if the series never synchronizes, ends with a correlated error.
 #define BRIDGE_INITIAL_HISTORY_SYNC_TIMEOUT_MS 10000
 
 struct PendingInitialHistory
@@ -1532,14 +1712,14 @@ struct PendingInitialHistory
    string          timeframe_name;
    ENUM_TIMEFRAMES timeframe;
    long            bars;
-   ulong           deadline_ms;
+   BarReaderJob    job;
   };
 
 PendingInitialHistory g_pending_initial;
-ulong g_pending_initial_poll_ms=0;
 
 void ClearPendingInitialHistory()
   {
+   ReleaseReaderHandle(g_pending_initial.job.reader,g_pending_initial.job.file);
    g_pending_initial.active=false;
   }
 
@@ -1551,40 +1731,15 @@ void ParkInitialHistory(const string request_id,const string symbol,const string
    g_pending_initial.timeframe_name=timeframe_name;
    g_pending_initial.timeframe=timeframe;
    g_pending_initial.bars=bars;
-   g_pending_initial.deadline_ms=GetTickCount64()+BRIDGE_INITIAL_HISTORY_SYNC_TIMEOUT_MS;
-   g_pending_initial_poll_ms=0;
-  }
-
-/**
- * Reads the newest `bars` candles; true only when the series was synchronized
- * before the copy and the copy produced candles. A synchronized series that
- * holds fewer than `bars` (broker depth or TERMINAL_MAXBARS) is a legitimate
- * short history and is returned as is. The copy is attempted even while the
- * series is not synchronized because that first call is what makes MT5 start
- * building it. The flag is read first so the copy cannot predate it.
- */
-bool ReadSynchronizedHistory(const string symbol,const ENUM_TIMEFRAMES timeframe,const long bars,MqlRates &rates[],int &copied)
-  {
-   copied=0;
-   ArrayResize(rates,0);
-   const bool synchronized=IsSeriesSynchronized(symbol,timeframe);
-   ArraySetAsSeries(rates,false);
-   const int result=CopyRates(symbol,timeframe,0,(int)bars,rates);
-   ArraySetAsSeries(rates,false);
-   if(!synchronized || result<=0) return false;
-   copied=result;
-   return true;
+   g_pending_initial.job.deadline_ms=GetTickCount64()+BRIDGE_INITIAL_HISTORY_SYNC_TIMEOUT_MS;
   }
 
 bool DeliverInitialHistory(const string request_id,const string symbol,const string timeframe_name,const ENUM_TIMEFRAMES timeframe,const long bars,const MqlRates &rates[],const int copied)
   {
    const int digits=(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS);
-   string snapshot=StringFormat("{\"v\":1,\"type\":\"history_snapshot\",\"id\":\"ea-history-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":{\"request_id\":\"%s\",\"symbol\":\"%s\",\"timeframe\":\"%s\",\"complete\":%s,\"candles\":[",++g_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,JsonEscape(request_id),JsonEscape(symbol),timeframe_name,(copied==(int)bars?"true":"false"));
-   for(int i=0;i<copied;i++)
-     {
-      if(i>0) snapshot+=",";
-      snapshot+=CandleJson(rates[i],digits);
-     }
+   string snapshot=SessionEnvelopePrefix("history_snapshot","ea-history-")+
+                   StringFormat("{\"request_id\":\"%s\",\"symbol\":\"%s\",\"timeframe\":\"%s\",\"complete\":%s,\"candles\":[",JsonEscape(request_id),JsonEscape(symbol),timeframe_name,(copied==(int)bars?"true":"false"));
+   snapshot+=BuildCandlesJson(rates,copied,digits);
    snapshot+="]}}";
    if(!SendFrame(snapshot))
      {
@@ -1600,14 +1755,11 @@ bool DeliverInitialHistory(const string request_id,const string symbol,const str
    return true;
   }
 
-// Older-history pages that wait for MT5 to build or synchronize their series.
-// The desktop profile asks for timeframes no chart has open; MT5 builds those
-// on demand, so the first read can fail while the series synchronizes. At most
-// 4 pages wait (a profile needs one estimate page plus a few M1 pages), each
-// for at most 10 s, retried on the timer without ever blocking it.
+// Older-history pages that wait for MT5 to synchronize their series: at most 4
+// wait, each for at most 20 s, read by the reader on the timer.
 #define BRIDGE_HISTORY_PAGE_PENDING_MAX 4
-#define BRIDGE_HISTORY_PAGE_DEADLINE_MS 10000
-#define BRIDGE_HISTORY_PAGE_RETRY_MS    100
+#define BRIDGE_HISTORY_PAGE_DEADLINE_MS 20000
+#define BRIDGE_HISTORY_PAGE_RETRY_MS    250
 
 struct PendingHistoryPage
   {
@@ -1617,70 +1769,99 @@ struct PendingHistoryPage
    ENUM_TIMEFRAMES timeframe;
    long            bars;
    long            before_ms;
-   ulong           deadline_ms;
+   BarReaderJob    job;
    bool            follows_active;  // a page of the active symbol, dropped when that symbol changes
   };
 
 PendingHistoryPage g_pending_pages[BRIDGE_HISTORY_PAGE_PENDING_MAX];
 int g_pending_page_count=0;
-ulong g_pending_page_poll_ms=0;
+
+// Forgets the page a slot described, so the slot keeps no text of it and no
+// later request reads its series or file.
+void ResetPendingHistoryPageFields(PendingHistoryPage &page)
+  {
+   page.request_id="";
+   page.symbol="";
+   page.timeframe_name="";
+   page.job.reader=INVALID_HANDLE;
+   page.job.file="";
+  }
 
 void ClearPendingHistoryPages()
   {
+   for(int i=0;i<g_pending_page_count;i++)
+     {
+      ReleaseReaderHandle(g_pending_pages[i].job.reader,g_pending_pages[i].job.file);
+      // Every slot keeps no text of the page it described.
+      ResetPendingHistoryPageFields(g_pending_pages[i]);
+     }
    g_pending_page_count=0;
+  }
+
+// Drops pending active-symbol pages superseded by a new chart selection:
+// every active-symbol page on a symbol change, and chart lazy-loading
+// pages (`rust-history-page-`) on a same-symbol timeframe change, leaving
+// other-symbol and timeframe-independent indicator/profile reads intact.
+void CancelStaleHistoryPages(const string symbol,const ENUM_TIMEFRAMES timeframe)
+  {
+   int index=0;
+   while(index<g_pending_page_count)
+     {
+      const PendingHistoryPage page=g_pending_pages[index];
+      const bool other_symbol=(page.follows_active && page.symbol!=symbol);
+      const bool stale_chart_page=(page.follows_active && page.timeframe!=timeframe && StringFind(page.request_id,"rust-history-page-")==0);
+      if(other_symbol || stale_chart_page)
+        {
+         PrintFormat("BetterChartsBridge history page dropped: id=%s selection changed",page.request_id);
+         RemovePendingHistoryPage(index);
+         continue;
+        }
+      index++;
+     }
   }
 
 void RemovePendingHistoryPage(const int index)
   {
+   ReleaseReaderHandle(g_pending_pages[index].job.reader,g_pending_pages[index].job.file);
    for(int i=index;i<g_pending_page_count-1;i++)
       g_pending_pages[i]=g_pending_pages[i+1];
    if(g_pending_page_count>0) g_pending_page_count--;
+   // The slot the shift vacated keeps no text of the page it held.
+   ResetPendingHistoryPageFields(g_pending_pages[g_pending_page_count]);
   }
 
-/**
- * Reads one page of candles strictly older than `before_ms`.
- *
- * Returns false while the series is not ready, so the caller keeps waiting
- * instead of reporting a false end of history. Returns true when `rates` and
- * `copied` are final: a full page, or a genuinely exhausted history (series
- * synchronized, fewer or no older bars).
- *
- * MQL5 semantics relied on: Bars()==0 means the series is not built yet; CopyRates returns -1
- * when data is not ready (e.g. ERR_HISTORY_WILL_UPDATED 4066) and the first
- * call for an unopened timeframe is what makes MT5 start building it. A full
- * page is valid whatever the flag says; a short page is only an end of history
- * once the series is synchronized.
- */
-bool ReadHistoryPage(const string symbol,const ENUM_TIMEFRAMES timeframe,const long bars,const long before_ms,MqlRates &rates[],int &copied)
+// Advances one job by at most one reader step: a first attempt (or a retry after
+// an unready page) on this turn, its result file on a later one. The slower retry
+// cadence spares MT5 from relaunching the reader every turn.
+BarJobStep StepBarReaderJob(BarReaderJob &job,const string symbol,const ENUM_TIMEFRAMES timeframe,const int mode,const long from_ms,const long max_bars,const ulong now,MqlRates &rates[],int &copied)
   {
-   copied=0;
-   ArrayResize(rates,0);
-   const bool synchronized=IsSeriesSynchronized(symbol,timeframe);
-   // The anchor is the open time of the oldest candle the client holds, so
-   // the page starts at the bar immediately older than it.
-   const int shift=iBarShift(symbol,timeframe,(datetime)(before_ms/1000),false);
-   if(shift<0)
-      // Without a synchronized, non-empty series there is nothing to place the
-      // anchor against yet; with one, the anchor lies before the first bar.
-      return (synchronized && Bars(symbol,timeframe)>0);
-   ArraySetAsSeries(rates,false);
-   const int result=CopyRates(symbol,timeframe,shift+1,(int)bars,rates);
-   ArraySetAsSeries(rates,false);
-   if(result<0) return false;
-   copied=result;
-   return (copied==(int)bars || synchronized);
+   if(job.reader==INVALID_HANDLE)
+     {
+      if(now>=job.deadline_ms) return BAR_JOB_TIMEOUT;
+      if(job.attempt_ms!=0 && now-job.attempt_ms<BRIDGE_HISTORY_PAGE_RETRY_MS) return BAR_JOB_WAIT;
+      if(!LaunchBarReader(symbol,timeframe,mode,from_ms,max_bars,job.reader,job.file,job.attempt_ms)) return BAR_JOB_UNAVAILABLE;
+      return BAR_JOB_WAIT;
+     }
+   if(FileIsExist(job.file))
+     {
+      bool ready=false;
+      const bool valid=ReadBarReaderFile(job.file,max_bars,rates,copied,ready);
+      // Releases the reader and deletes the page file either way.
+      ReleaseReaderHandle(job.reader,job.file);
+      if(!valid) return BAR_JOB_FAILED;
+      if(ready) return BAR_JOB_READY;
+     }
+   if(now>=job.deadline_ms) return BAR_JOB_TIMEOUT;
+   return BAR_JOB_WAIT;
   }
 
 bool SendHistoryPageFrame(const string request_id,const string symbol,const string timeframe_name,const MqlRates &rates[],const int copied,const long bars,const long before_ms)
   {
    const bool complete=(copied==(int)bars);
    const int digits=(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS);
-   string snapshot=StringFormat("{\"v\":1,\"type\":\"history_snapshot\",\"id\":\"ea-history-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":{\"request_id\":\"%s\",\"symbol\":\"%s\",\"timeframe\":\"%s\",\"complete\":%s,\"before_ms\":%I64d,\"candles\":[",++g_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,JsonEscape(request_id),JsonEscape(symbol),JsonEscape(timeframe_name),(complete?"true":"false"),before_ms);
-   for(int i=0;i<copied;i++)
-     {
-      if(i>0) snapshot+=",";
-      snapshot+=CandleJson(rates[i],digits);
-     }
+   string snapshot=SessionEnvelopePrefix("history_snapshot","ea-history-")+
+                   StringFormat("{\"request_id\":\"%s\",\"symbol\":\"%s\",\"timeframe\":\"%s\",\"complete\":%s,\"before_ms\":%I64d,\"candles\":[",JsonEscape(request_id),JsonEscape(symbol),JsonEscape(timeframe_name),(complete?"true":"false"),before_ms);
+   snapshot+=BuildCandlesJson(rates,copied,digits);
    snapshot+="]}}";
    const bool sent=SendFrame(snapshot);
    if(sent)
@@ -1688,28 +1869,11 @@ bool SendHistoryPageFrame(const string request_id,const string symbol,const stri
    return sent;
   }
 
-/**
- * One page of candles strictly older than `before_ms`, for lazy loading, for
- * any supported timeframe of the active symbol (the hybrid volume profile
- * reads timeframes no chart has open); when the session negotiated
- * `other_symbol_series` (EA 1.012+), for any symbol the terminal has, served
- * the same way as the indicator series route.
- *
- * This deliberately never writes the live-feed state SendHistorySnapshot
- * establishes (`g_last_bar`, `g_have_last_bar`, `g_history_ready`,
- * `g_active_symbol`/`g_active_timeframe*`) and never cancels the tick reader: a
- * page reads the past, and moving those anchors would re-point the bar
- * countdown, the quote feed and the bar_update staleness check at an old
- * candle.
- *
- * A request that cannot be served (another symbol without
- * `other_symbol_series`, bad arguments) answers an empty, incomplete page. A
- * series that is still synchronizing waits in the pending list (see
- * PollPendingHistoryPages) rather than answering "no older candles". The only
- * error frame allowed here carries the page's own request id as its envelope
- * id: the bridge recognizes correlated ids and fails just that request, while
- * any other error id tears the session down.
- */
+// One page of candles strictly older than `before_ms`, for any supported
+// timeframe of the active symbol (and, with `other_symbol_series`, of any symbol
+// the terminal has). It never writes the live-feed state SendHistorySnapshot
+// establishes, a series still synchronizing waits in the pending list instead,
+// and the only error frame allowed here carries the page's own request id.
 void HandleHistoryPageRequest(const string request_id,const string symbol,const string timeframe_name,const ENUM_TIMEFRAMES timeframe,const long bars,const long before_ms)
   {
    MqlRates rates[];
@@ -1721,46 +1885,51 @@ void HandleHistoryPageRequest(const string request_id,const string symbol,const 
    if(EnsureSymbol(symbol) && timeframe!=PERIOD_CURRENT && bars>=1 && bars<=1000 && before_ms>0 &&
       (initial_history_waiting || (g_history_ready && (symbol==g_active_symbol || g_other_symbol_series_enabled))))
      {
-      if(initial_history_waiting || !ReadHistoryPage(symbol,timeframe,bars,before_ms,rates,copied))
+      if(g_pending_page_count>=BRIDGE_HISTORY_PAGE_PENDING_MAX)
         {
-         if(g_pending_page_count>=BRIDGE_HISTORY_PAGE_PENDING_MAX)
-           {
-            SendCorrelatedHistoryError(request_id,"history page queue is full");
-            return;
-           }
-         PendingHistoryPage page;
-         page.request_id=request_id;
-         page.symbol=symbol;
-         page.timeframe_name=timeframe_name;
-         page.timeframe=timeframe;
-         page.bars=bars;
-         page.before_ms=before_ms;
-         page.deadline_ms=GetTickCount64()+BRIDGE_HISTORY_PAGE_DEADLINE_MS;
-         page.follows_active=(initial_history_waiting || symbol==g_active_symbol);
-         g_pending_pages[g_pending_page_count]=page;
-         g_pending_page_count++;
+         SendCorrelatedHistoryError(request_id,"history page queue is full");
          return;
         }
+      PendingHistoryPage page;
+      page.request_id=request_id;
+      page.symbol=symbol;
+      page.timeframe_name=timeframe_name;
+      page.timeframe=timeframe;
+      page.bars=bars;
+      page.before_ms=before_ms;
+      page.job.reader=INVALID_HANDLE;
+      page.job.file="";
+      page.job.attempt_ms=0;
+      page.job.deadline_ms=GetTickCount64()+BRIDGE_HISTORY_PAGE_DEADLINE_MS;
+      page.follows_active=(initial_history_waiting || symbol==g_active_symbol);
+      g_pending_pages[g_pending_page_count]=page;
+      g_pending_page_count++;
+      return;
      }
    SendHistoryPageFrame(request_id,symbol,timeframe_name,rates,copied,bars,before_ms);
+  }
+
+// A correlated failure of one market-data request: the frame carries the
+// request's own id, so the app fails that request, not the session.
+void SendCorrelatedError(const string request_id,const string reason,const string disconnect_reason)
+  {
+   const string payload=StringFormat("{\"code\":\"INTERNAL_ERROR\",\"message\":\"%s\",\"retryable\":false}",JsonEscape(reason));
+   const string error=StringFormat("{\"v\":1,\"type\":\"error\",\"id\":\"%s\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":%s}",JsonEscape(request_id),JsonEscape(g_session_id),(ulong)TimeGMT()*1000,payload);
+   if(!SendFrame(error)) DisconnectAndRetry(disconnect_reason);
   }
 
 void SendCorrelatedHistoryError(const string request_id,const string reason)
   {
    PrintFormat("BetterChartsBridge history request failed: id=%s reason=%s",request_id,reason);
-   const string error=StringFormat("{\"v\":1,\"type\":\"error\",\"id\":\"%s\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":{\"code\":\"INTERNAL_ERROR\",\"message\":\"%s\",\"retryable\":false}}",JsonEscape(request_id),JsonEscape(g_session_id),(ulong)TimeGMT()*1000,JsonEscape(reason));
-   if(!SendFrame(error)) DisconnectAndRetry("history page error send failed");
+   SendCorrelatedError(request_id,reason,"history page error send failed");
   }
 
-// Retries waiting pages on the timer. A page whose symbol is no longer the
-// active one is stale and dropped without an answer; the client discards
-// responses from an old symbol anyway.
+// Drives waiting pages on the timer, one reader step per page per turn. A page
+// whose symbol is no longer the active one is stale and dropped unanswered.
 void PollPendingHistoryPages()
   {
    if(g_pending_page_count==0 || g_state!=BRIDGE_READY) return;
    const ulong now=GetTickCount64();
-   if(now-g_pending_page_poll_ms<BRIDGE_HISTORY_PAGE_RETRY_MS) return;
-   g_pending_page_poll_ms=now;
    int index=0;
    while(index<g_pending_page_count && g_state==BRIDGE_READY)
      {
@@ -1773,13 +1942,25 @@ void PollPendingHistoryPages()
         }
       MqlRates rates[];
       int copied=0;
-      if(g_history_ready && ReadHistoryPage(page.symbol,page.timeframe,page.bars,page.before_ms,rates,copied))
+      // No page is read before the initial history has established the feed.
+      BarJobStep step=BAR_JOB_WAIT;
+      if(g_history_ready)
+         step=StepBarReaderJob(g_pending_pages[index].job,page.symbol,page.timeframe,BRIDGE_READER_MODE_OLDER_BARS,page.before_ms,page.bars,now,rates,copied);
+      if(step==BAR_JOB_READY)
         {
          RemovePendingHistoryPage(index);
          SendHistoryPageFrame(page.request_id,page.symbol,page.timeframe_name,rates,copied,page.bars,page.before_ms);
          continue;
         }
-      if(now>=page.deadline_ms)
+      if(step==BAR_JOB_UNAVAILABLE || step==BAR_JOB_FAILED)
+        {
+         RemovePendingHistoryPage(index);
+         SendCorrelatedHistoryError(page.request_id,(step==BAR_JOB_UNAVAILABLE ? "bar history reader unavailable" : "bar history reader failed"));
+         continue;
+        }
+      // A page waits for its series until its own deadline, whether or not the
+      // initial history is ready yet.
+      if(step==BAR_JOB_TIMEOUT || now>=page.job.deadline_ms)
         {
          RemovePendingHistoryPage(index);
          SendCorrelatedHistoryError(page.request_id,"history page synchronization timed out");
@@ -1790,8 +1971,7 @@ void PollPendingHistoryPages()
   }
 
 // Ends every waiting page with its own correlated error, so a page that waited
-// for an initial history that never arrived fails now instead of at its own
-// deadline.
+// for an initial history that never arrived fails now, not at its deadline.
 void FailPendingHistoryPages(const string reason)
   {
    while(g_pending_page_count>0)
@@ -1802,16 +1982,12 @@ void FailPendingHistoryPages(const string reason)
      }
   }
 
-// Retries the waiting initial history on the timer. On the deadline it ends
-// the request with an error whose envelope id is the request id, so the bridge
-// fails just that request and keeps the session; no stale candles are sent.
-// Pages that waited for it fail with the same outcome.
+// Drives the waiting initial history on the timer: one reader step at a time; a
+// deadline or a reader failure ends it with the correlated error.
 void PollPendingInitialHistory()
   {
    if(!g_pending_initial.active || g_state!=BRIDGE_READY) return;
    const ulong now=GetTickCount64();
-   if(now-g_pending_initial_poll_ms<BRIDGE_HISTORY_PAGE_RETRY_MS) return;
-   g_pending_initial_poll_ms=now;
    const string request_id=g_pending_initial.request_id;
    const string symbol=g_pending_initial.symbol;
    const string timeframe_name=g_pending_initial.timeframe_name;
@@ -1819,16 +1995,31 @@ void PollPendingInitialHistory()
    const long bars=g_pending_initial.bars;
    MqlRates rates[];
    int copied=0;
-   if(ReadSynchronizedHistory(symbol,timeframe,bars,rates,copied))
+   const BarJobStep step=StepBarReaderJob(g_pending_initial.job,symbol,timeframe,BRIDGE_READER_MODE_INITIAL_BARS,0,bars,now,rates,copied);
+   if(step==BAR_JOB_READY && copied>0)
      {
       ClearPendingInitialHistory();
       DeliverInitialHistory(request_id,symbol,timeframe_name,timeframe,bars,rates,copied);
       return;
      }
-   if(now<g_pending_initial.deadline_ms) return;
+   // A synchronized series without a usable bar is retried until the deadline.
+   if(step==BAR_JOB_WAIT || (step==BAR_JOB_READY && now<g_pending_initial.job.deadline_ms)) return;
    ClearPendingInitialHistory();
-   SendCorrelatedHistoryError(request_id,"history synchronization timed out");
-   FailPendingHistoryPages("initial history synchronization timed out");
+   if(step==BAR_JOB_UNAVAILABLE)
+     {
+      SendCorrelatedHistoryError(request_id,"bar history reader unavailable");
+      FailPendingHistoryPages("initial history unavailable");
+     }
+   else if(step==BAR_JOB_FAILED)
+     {
+      SendCorrelatedHistoryError(request_id,"bar history reader failed");
+      FailPendingHistoryPages("initial history unavailable");
+     }
+   else
+     {
+      SendCorrelatedHistoryError(request_id,"history synchronization timed out");
+      FailPendingHistoryPages("initial history synchronization timed out");
+     }
   }
 
 string TickJson(const MqlTick &tick,const int digits)
@@ -1844,26 +2035,12 @@ string TickJsonFields(const MqlTick &tick,const int digits)
 
 void ReleaseTickReader()
   {
-   if(g_tick_reader!=INVALID_HANDLE) IndicatorRelease(g_tick_reader);
-   g_tick_reader=INVALID_HANDLE;
-   if(g_tick_file!="")
-     {
-      FileDelete(g_tick_file);
-      FileDelete(g_tick_file+".tmp");
-     }
-   g_tick_file="";
+   ReleaseReaderHandle(g_tick_reader,g_tick_file);
   }
 
 void ReleaseTickPrefetch()
   {
-   if(g_prefetch_reader!=INVALID_HANDLE) IndicatorRelease(g_prefetch_reader);
-   g_prefetch_reader=INVALID_HANDLE;
-   if(g_prefetch_file!="")
-     {
-      FileDelete(g_prefetch_file);
-      FileDelete(g_prefetch_file+".tmp");
-     }
-   g_prefetch_file="";
+   ReleaseReaderHandle(g_prefetch_reader,g_prefetch_file);
    g_prefetch_symbol="";
    g_prefetch_session="";
   }
@@ -1879,13 +2056,13 @@ void ResetFootprintState()
    g_footprint_answer_price=0.0;
    g_footprint_answer_side="";
    g_footprint_index.Clear();
-   ArrayResize(g_footprint_levels,0);
-   ArrayResize(g_footprint_keys,0);
+   ArrayFree(g_footprint_levels);
+   ArrayFree(g_footprint_keys);
    g_footprint_level_count=0;
    g_footprint_cursor=0;
    g_footprint_emitted=0;
    g_footprint_trades=0;
-   ArrayResize(g_footprint_bars,0);
+   ArrayFree(g_footprint_bars);
    g_footprint_bar_count=0;
    g_footprint_bar_index=0;
    g_footprint_emit_bar=-1;
@@ -1901,14 +2078,14 @@ void ResetActiveTickHistory()
    g_tick_request="";
    g_tick_header="";
    g_price_index.Clear();
-   ArrayResize(g_prices,0);
+   ArrayFree(g_prices);
    g_price_count=0;
    g_price_cursor=0;
    g_tick_aggregate=false;
    ResetFootprintState();
-   ArrayResize(g_tick_payload,0);
+   ArrayFree(g_tick_payload);
    g_tick_payload_size=0;
-   ArrayResize(g_tick_page,0);
+   ArrayFree(g_tick_page);
   }
 
 void CancelTickHistory()
@@ -1923,8 +2100,7 @@ void FailTickHistory(const string reason)
    PrintFormat("BetterChartsBridge tick history failed: %s",reason);
    CancelTickHistory();
    // A correlated market-data failure ends this profile, not the session.
-   const string error=StringFormat("{\"v\":1,\"type\":\"error\",\"id\":\"%s\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":{\"code\":\"INTERNAL_ERROR\",\"message\":\"%s\",\"retryable\":false}}",JsonEscape(request_id),JsonEscape(g_session_id),(ulong)TimeGMT()*1000,JsonEscape(reason));
-   if(!SendFrame(error)) DisconnectAndRetry("tick history error send failed");
+   SendCorrelatedError(request_id,reason,"tick history error send failed");
   }
 
 // Starts the reader for the page after the one just parsed. Best effort: a
@@ -1965,14 +2141,7 @@ bool StartTickReaderAttempt()
 
 void ReleaseReaderProbe()
   {
-   if(g_probe_reader!=INVALID_HANDLE) IndicatorRelease(g_probe_reader);
-   g_probe_reader=INVALID_HANDLE;
-   if(g_probe_file!="")
-     {
-      FileDelete(g_probe_file);
-      FileDelete(g_probe_file+".tmp");
-     }
-   g_probe_file="";
+   ReleaseReaderHandle(g_probe_reader,g_probe_file);
    g_probe_active=false;
   }
 
@@ -2088,24 +2257,24 @@ bool QueueTickHistory(const string request_id,const string symbol,const long fro
    return StartTickReaderAttempt();
   }
 
-bool JsonBooleanIsTrue(const string json,const string name)
-  {
-   const string marker="\""+name+"\"";
-   int index=StringFind(json,marker);
-   if(index<0) return false;
-   index+=StringLen(marker);
-   while(index<StringLen(json) && StringGetCharacter(json,index)<=32) index++;
-   if(index>=StringLen(json) || StringGetCharacter(json,index)!=':') return false;
-   index++;
-   while(index<StringLen(json) && StringGetCharacter(json,index)<=32) index++;
-   return StringSubstr(json,index,4)=="true";
-  }
-
 // Skips the JSON whitespace before the next token.
 int JsonNextValueStart(const string json,int index)
   {
    while(index<StringLen(json) && StringGetCharacter(json,index)<=32) index++;
    return index;
+  }
+
+// True only for a literal boolean `true` under `name`; an absent field or any
+// other token reads false.
+bool JsonBooleanIsTrue(const string json,const string name)
+  {
+   const string marker="\""+name+"\"";
+   int index=StringFind(json,marker);
+   if(index<0) return false;
+   index=JsonNextValueStart(json,index+StringLen(marker));
+   if(index>=StringLen(json) || StringGetCharacter(json,index)!=':') return false;
+   index=JsonNextValueStart(json,index+1);
+   return StringSubstr(json,index,4)=="true";
   }
 
 // Parses the request's optional array of integer timestamps into `values`: at
@@ -2355,7 +2524,8 @@ void PollPriceTickPayload()
    if(g_tick_payload_size==0)
      {
       const string tick_size=DoubleToString(SymbolInfoDouble(g_tick_symbol,SYMBOL_TRADE_TICK_SIZE),digits);
-      const string header=StringFormat("{\"v\":1,\"type\":\"tick_price_history_snapshot\",\"id\":\"ea-ticks-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":{\"request_id\":\"%s\",\"symbol\":\"%s\",\"from_ms\":%I64d,\"to_ms\":%I64d,\"tick_size\":\"%s\",\"prices\":[",++g_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,JsonEscape(g_tick_request),JsonEscape(g_tick_symbol),g_tick_from,g_tick_to,tick_size);
+      const string header=SessionEnvelopePrefix("tick_price_history_snapshot","ea-ticks-")+
+                          StringFormat("{\"request_id\":\"%s\",\"symbol\":\"%s\",\"from_ms\":%I64d,\"to_ms\":%I64d,\"tick_size\":\"%s\",\"prices\":[",JsonEscape(g_tick_request),JsonEscape(g_tick_symbol),g_tick_from,g_tick_to,tick_size);
       if(!AppendTickPayload(header)) { FailTickHistory("price envelope exceeds frame limit"); return; }
      }
    while(g_price_cursor<g_price_count)
@@ -2369,7 +2539,7 @@ void PollPriceTickPayload()
          g_tick_aggregate=false;
          ReleaseTickPrefetch();
          g_price_index.Clear();
-         ArrayResize(g_prices,0);
+         ArrayFree(g_prices);
          PrepareRawTickPayload();
          return;
         }
@@ -2625,7 +2795,8 @@ void PollFootprintPayload()
      {
       SortFootprintLevels();
       const string tick_size=DoubleToString(SymbolInfoDouble(g_tick_symbol,SYMBOL_TRADE_TICK_SIZE),digits);
-      const string prefix=StringFormat("{\"v\":1,\"type\":\"tick_footprint_history_snapshot\",\"id\":\"ea-ticks-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":{\"request_id\":\"%s\",\"symbol\":\"%s\",\"from_ms\":%I64d,\"to_ms\":%I64d,\"tick_size\":\"%s\",\"complete\":%s,\"through_ms\":%I64d,\"loaded_ticks\":%d,\"trade_ticks\":%d,\"carry\":%s",++g_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,JsonEscape(g_tick_request),JsonEscape(g_tick_symbol),g_tick_from,g_tick_to,tick_size,(g_tick_complete ? "true" : "false"),g_tick_through,g_tick_accepted,g_footprint_trades,FootprintCarryJson(digits+1));
+      const string prefix=SessionEnvelopePrefix("tick_footprint_history_snapshot","ea-ticks-")+
+                          StringFormat("{\"request_id\":\"%s\",\"symbol\":\"%s\",\"from_ms\":%I64d,\"to_ms\":%I64d,\"tick_size\":\"%s\",\"complete\":%s,\"through_ms\":%I64d,\"loaded_ticks\":%d,\"trade_ticks\":%d,\"carry\":%s",JsonEscape(g_tick_request),JsonEscape(g_tick_symbol),g_tick_from,g_tick_to,tick_size,(g_tick_complete ? "true" : "false"),g_tick_through,g_tick_accepted,g_footprint_trades,FootprintCarryJson(digits+1));
       const string header=prefix+(g_footprint_bar_count>0 ? ",\"levels\":[],\"bars\":[" : ",\"levels\":[");
       if(!AppendTickPayload(header)) { FailTickHistory("footprint envelope exceeds frame limit"); return; }
      }
@@ -2665,7 +2836,8 @@ bool PrepareRawTickPayload()
   {
       const int digits=(int)SymbolInfoInteger(g_tick_symbol,SYMBOL_DIGITS);
       const string tick_size=DoubleToString(SymbolInfoDouble(g_tick_symbol,SYMBOL_TRADE_TICK_SIZE),digits);
-      g_tick_header=StringFormat("{\"v\":1,\"type\":\"tick_history_snapshot\",\"id\":\"ea-ticks-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":{\"request_id\":\"%s\",\"symbol\":\"%s\",\"from_ms\":%I64d,\"to_ms\":%I64d,\"tick_size\":\"%s\",\"ticks\":[",++g_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,JsonEscape(g_tick_request),JsonEscape(g_tick_symbol),g_tick_from,g_tick_to,tick_size);
+      g_tick_header=SessionEnvelopePrefix("tick_history_snapshot","ea-ticks-")+
+                    StringFormat("{\"request_id\":\"%s\",\"symbol\":\"%s\",\"from_ms\":%I64d,\"to_ms\":%I64d,\"tick_size\":\"%s\",\"ticks\":[",JsonEscape(g_tick_request),JsonEscape(g_tick_symbol),g_tick_from,g_tick_to,tick_size);
       uchar header_bytes[];
       if(!Utf8Bytes(g_tick_header,header_bytes)) { FailTickHistory("invalid tick history envelope"); return false; }
       // Reserve the larger false-complete suffix; true is one byte shorter.
@@ -2795,8 +2967,8 @@ bool PollCurrentQuote()
    if(!SymbolInfoTick(g_active_symbol,current)) return false;
    if(g_have_last_quote && SameTick(current,g_last_quote)) return false;
    const int digits=(int)SymbolInfoInteger(g_active_symbol,SYMBOL_DIGITS);
-   g_message_id++;
-   const string quote=StringFormat("{\"v\":1,\"type\":\"quote_update\",\"id\":\"ea-quote-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":{\"symbol\":\"%s\",%s}}",g_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,JsonEscape(g_active_symbol),TickJsonFields(current,digits));
+   const string payload=StringFormat("{\"symbol\":\"%s\",%s}",JsonEscape(g_active_symbol),TickJsonFields(current,digits));
+   const string quote=SessionEnvelope("quote_update","ea-quote-",payload);
    if(SendFrame(quote))
      {
       g_last_quote=current;
@@ -2815,8 +2987,8 @@ void PollCurrentBar()
    ArraySetAsSeries(current,false);
    if(g_have_last_bar && SameBar(current[0],g_last_bar)) return;
    const int digits=(int)SymbolInfoInteger(g_active_symbol,SYMBOL_DIGITS);
-   g_message_id++;
-   const string update=StringFormat("{\"v\":1,\"type\":\"bar_update\",\"id\":\"ea-bar-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":{\"symbol\":\"%s\",\"timeframe\":\"%s\",\"candle\":%s}}",g_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,JsonEscape(g_active_symbol),g_active_timeframe_name,CandleJson(current[0],digits));
+   const string payload=StringFormat("{\"symbol\":\"%s\",\"timeframe\":\"%s\",\"candle\":%s}",JsonEscape(g_active_symbol),g_active_timeframe_name,CandleJson(current[0],digits));
+   const string update=SessionEnvelope("bar_update","ea-bar-",payload);
    if(SendFrame(update))
      {
       g_last_bar=current[0];
@@ -2839,9 +3011,6 @@ void PollMarketData()
 
 //--- command registry, durable journal, and order-command frames -------------
 
-string CommandTextJson(const string value)
-  { return (value==""?"null":"\""+JsonEscape(value)+"\""); }
-
 string CommandLongJson(const long value)
   { return (value<0?"null":IntegerToString(value)); }
 
@@ -2859,8 +3028,8 @@ string CommandJournalLine(const BridgeCommandRecord &rec)
   {
    return StringFormat("{\"command_id\":\"%s\",\"payload_hash\":\"%s\",\"at_update\":%I64d,\"status\":\"%s\",\"retcode\":%s,\"last_error\":%s,\"broker_order_id\":%s,\"deal_id\":%s,\"position_id\":%s,\"filled_volume\":%s,\"message\":%s,\"updated_at_ms\":%I64d}",
                        JsonEscape(rec.command_id),JsonEscape(rec.payload_hash),rec.at_update,JsonEscape(rec.status),
-                       CommandLongJson(rec.retcode),CommandLongJson(rec.last_error),CommandTextJson(rec.broker_order_id),
-                       CommandTextJson(rec.deal_id),CommandTextJson(rec.position_id),CommandTextJson(rec.filled_volume),
+                       CommandLongJson(rec.retcode),CommandLongJson(rec.last_error),NullableJsonString(rec.broker_order_id),
+                       NullableJsonString(rec.deal_id),NullableJsonString(rec.position_id),NullableJsonString(rec.filled_volume),
                        OptionalTextJson(rec.message),rec.updated_at_ms);
   }
 
@@ -3002,20 +3171,18 @@ void SendOrderCommandUpdate(const string command_id)
    const string payload=StringFormat("{\"command_id\":\"%s\",\"status\":\"%s\",\"retcode\":%s,\"last_error\":%s,\"broker_order_id\":%s,\"deal_id\":%s,\"position_id\":%s,\"filled_volume\":%s,\"message\":%s,\"updated_at_ms\":%I64d,\"at_update\":%I64d}",
                                      JsonEscape(g_commands[idx].command_id),JsonEscape(g_commands[idx].status),
                                      CommandLongJson(g_commands[idx].retcode),CommandLongJson(g_commands[idx].last_error),
-                                     CommandTextJson(g_commands[idx].broker_order_id),CommandTextJson(g_commands[idx].deal_id),
-                                     CommandTextJson(g_commands[idx].position_id),CommandTextJson(g_commands[idx].filled_volume),
+                                     NullableJsonString(g_commands[idx].broker_order_id),NullableJsonString(g_commands[idx].deal_id),
+                                     NullableJsonString(g_commands[idx].position_id),NullableJsonString(g_commands[idx].filled_volume),
                                      OptionalTextJson(g_commands[idx].message),g_commands[idx].updated_at_ms,g_commands[idx].at_update);
-   g_message_id++;
-   const string frame=StringFormat("{\"v\":1,\"type\":\"order_command_update\",\"id\":\"ea-order-cmd-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":%s}",g_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,payload);
+   const string frame=SessionEnvelope("order_command_update","ea-order-cmd-",payload);
    SendFrame(frame);
   }
 
 void SendOrderCommandError(const string command_id,const string code,string message)
   {
    if(StringLen(message)>256) message=StringSubstr(message,0,256);
-   g_message_id++;
-   const string frame=StringFormat("{\"v\":1,\"type\":\"order_command_error\",\"id\":\"ea-order-cmd-error-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":{\"command_id\":%s,\"code\":\"%s\",\"message\":\"%s\"}}",g_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,(command_id==""?"null":"\""+JsonEscape(command_id)+"\""),JsonEscape(code),JsonEscape(message));
-   SendFrame(frame);
+   const string payload=StringFormat("{\"command_id\":%s,\"code\":\"%s\",\"message\":\"%s\"}",NullableJsonString(command_id),JsonEscape(code),JsonEscape(message));
+   SendFrame(SessionEnvelope("order_command_error","ea-order-cmd-error-",payload));
   }
 
 string CommandPayloadHash(const string canonical)
@@ -3030,16 +3197,24 @@ string CommandPayloadHash(const string canonical)
    return StringFormat("%08X",hash);
   }
 
-void RecordTradeCallResult(const string command_id,const string status,const long retcode,const int last_error,const ulong order,const ulong deal,const ulong position,const string message)
+// One command status write plus the report that follows it. The journal verdict
+// alone decides the rest: -1 writes nothing (unknown command), 1 sends the
+// update frame, anything else tells the app the journal is unavailable. Returns
+// that verdict so a caller can still clear its own state on -1. The trailing
+// parameters carry the evidence of a fill that a broker transaction reports
+// (deal id and volume) and the terminal error of a failed call.
+int PersistAndNotifyCommandUpdate(const string command_id,const string status,const string broker_order_id,const string position_id,const long retcode,const string message,const long last_error=-1,const string deal_id="",const string volume_text="")
   {
-   const int journal_state=RecordCommandUpdate(command_id,status,retcode,(long)last_error,
-                                                (order==0?"":IntegerToString((long)order)),
-                                                (deal==0?"":IntegerToString((long)deal)),
-                                                (position==0?"":IntegerToString((long)position)),
-                                                "",message);
-   if(journal_state==-1) return;
+   const int journal_state=RecordCommandUpdate(command_id,status,retcode,last_error,broker_order_id,deal_id,position_id,volume_text,message);
+   if(journal_state==-1) return -1;
    if(journal_state!=1) SendOrderCommandError(command_id,"JOURNAL_UNAVAILABLE","unable to write command journal");
    SendOrderCommandUpdate(command_id);
+   return journal_state;
+  }
+
+void RecordTradeCallResult(const string command_id,const string status,const long retcode,const int last_error,const ulong order,const ulong deal,const ulong position,const string message)
+  {
+   PersistAndNotifyCommandUpdate(command_id,status,(order==0?"":IntegerToString((long)order)),(position==0?"":IntegerToString((long)position)),retcode,message,(long)last_error,(deal==0?"":IntegerToString((long)deal)));
   }
 
 string TradeCallStatus(const bool ok,const uint retcode,const ulong order,const ulong deal)
@@ -3118,15 +3293,8 @@ void HandleCommandTransaction(const MqlTradeTransaction &trans)
      }
    const bool full=(g_watch_volume<=0.0 || g_watch_filled>=g_watch_volume-step*0.5);
    const string new_status=(full?"filled":"partially_filled");
-   const int journal_state=RecordCommandUpdate(g_watch_id,new_status,-1,-1,
-                                                (deal_order==0?"":IntegerToString((long)deal_order)),
-                                                IntegerToString((long)trans.deal),
-                                                (deal_position==0?"":IntegerToString((long)deal_position)),
-                                                DoubleToString(deal_volume,8),
-                                                (full?"fill confirmed by OnTradeTransaction":"partial fill confirmed by OnTradeTransaction"));
+   const int journal_state=PersistAndNotifyCommandUpdate(g_watch_id,new_status,(deal_order==0?"":IntegerToString((long)deal_order)),(deal_position==0?"":IntegerToString((long)deal_position)),-1,(full?"fill confirmed by OnTradeTransaction":"partial fill confirmed by OnTradeTransaction"),-1,IntegerToString((long)trans.deal),DoubleToString(deal_volume,8));
    if(journal_state==-1) { ClearWatch(); return; }
-   if(journal_state!=1) SendOrderCommandError(g_watch_id,"JOURNAL_UNAVAILABLE","unable to write command journal");
-   SendOrderCommandUpdate(g_watch_id);
    if(full)
      {
       ReleaseCommandInFlight();
@@ -3136,18 +3304,14 @@ void HandleCommandTransaction(const MqlTradeTransaction &trans)
   }
 
 // A command that dispatched but never received broker confirmation becomes
-// unknown. It is released for the queue and never re-dispatched; the retained
-// watch still accepts late OnTradeTransaction evidence that resolves it.
+// unknown: released for the queue, never re-dispatched, watch kept.
 void CheckCommandAckTimeout(const ulong now)
   {
    if(!g_inflight) return;
    if(now-g_inflight_since_ms<=BRIDGE_COMMAND_ACK_TIMEOUT_MS) return;
    const string timed_out_id=g_inflight_id;
    ReleaseCommandInFlight();
-   const int journal_state=RecordCommandUpdate(timed_out_id,"unknown",-1,-1,"","","","","no broker confirmation arrived in time");
-   if(journal_state==-1) return;
-   if(journal_state!=1) SendOrderCommandError(timed_out_id,"JOURNAL_UNAVAILABLE","unable to write command journal");
-   SendOrderCommandUpdate(timed_out_id);
+   PersistAndNotifyCommandUpdate(timed_out_id,"unknown","","",-1,"no broker confirmation arrived in time");
   }
 
 bool BeginCommandDispatch(const string command_id)
@@ -3228,92 +3392,16 @@ bool BuildSubmitRequest(const BridgeCommandRequest &req,MqlTradeRequest &request
    filling_note="";
    if(StringLen(req.draft_id)>128 || StringLen(req.symbol)>64 || StringLen(req.volume)>32 || StringLen(req.entry)>32 || StringLen(req.stop_loss)>32 || StringLen(req.take_profit)>32 || StringLen(req.order_kind)>16 || StringLen(req.time_in_force)>8 || StringLen(req.limit_price)>32)
      { failure="preflight rejected an oversized field"; return false; }
-   if(!EnsureSymbol(req.symbol) || !HasValidSymbolMetadata(req.symbol))
-     { failure="symbol is unavailable or has invalid trading metadata"; return false; }
-   double volume=0.0,entry=0.0,stop_loss=0.0,take_profit=0.0;
-   const bool has_stop=(req.stop_loss!="");
-   const bool has_take=(req.take_profit!="");
+   string error_code="";
+   double volume=0.0;
+   double check_price=0.0;
    double limit_price=0.0;
-   const bool has_limit_price=(req.limit_price!="");
-   if(!ParsePositiveDecimal(req.volume,volume) || !ParsePositiveDecimal(req.entry,entry) || (has_stop && !ParsePositiveDecimal(req.stop_loss,stop_loss)) || (has_take && !ParsePositiveDecimal(req.take_profit,take_profit)))
-     { failure="volume and supplied prices must be positive decimal values"; return false; }
-   if(!IsValidTimeInForce(req.time_in_force))
-     { failure="time_in_force must be gtc, day, ioc, or fok"; return false; }
-   if(req.order_kind=="stop_limit" && !has_limit_price)
-     { failure="stop_limit requires limit_price (resting limit price)"; return false; }
-   if(has_limit_price && !ParsePositiveDecimal(req.limit_price,limit_price))
-     { failure="limit_price must be a positive decimal value"; return false; }
-   const double tick_size=SymbolInfoDouble(req.symbol,SYMBOL_TRADE_TICK_SIZE);
-   const double volume_min=SymbolInfoDouble(req.symbol,SYMBOL_VOLUME_MIN);
-   const double volume_max=SymbolInfoDouble(req.symbol,SYMBOL_VOLUME_MAX);
-   const double volume_step=SymbolInfoDouble(req.symbol,SYMBOL_VOLUME_STEP);
-   if(!IsGridValue(volume,volume_min,volume_max,volume_step))
-     { failure="volume must be on the symbol min/max/step grid"; return false; }
-   // Tick-alignment of limit_price applies to stop_limit only (ignored for
-   // the other kinds, matching Rust); the positive-decimal check above stays.
-   if(!IsTickPrice(entry,tick_size) || (has_stop && !IsTickPrice(stop_loss,tick_size)) || (has_take && !IsTickPrice(take_profit,tick_size)) || (req.order_kind=="stop_limit" && !IsTickPrice(limit_price,tick_size)))
-     { failure="prices must align with the symbol tick size"; return false; }
-   MqlTick tick;
-   if(!SymbolInfoTick(req.symbol,tick) || tick.bid<=0.0 || tick.ask<=0.0)
-     { failure="live bid/ask quote is unavailable"; return false; }
-   const bool is_buy=(req.side=="buy");
-   const double check_price=(req.order_kind=="market" ? (is_buy ? tick.ask : tick.bid) : NormalizeDouble(entry,(int)SymbolInfoInteger(req.symbol,SYMBOL_DIGITS)));
-   if(req.order_kind=="limit" && (is_buy ? entry>=tick.ask : entry<=tick.bid))
-     { failure="limit entry must be below ask for buy or above bid for sell"; return false; }
-   if(req.order_kind=="stop" && (is_buy ? entry<=tick.ask : entry>=tick.bid))
-     { failure="stop entry must be above ask for buy or below bid for sell"; return false; }
-   if(req.order_kind=="stop_limit" && (is_buy ? entry<=tick.ask : entry>=tick.bid))
-     { failure="stop_limit trigger must be above ask for buy or below bid for sell"; return false; }
-   const double geometry_entry=(req.order_kind=="stop_limit" ? limit_price : check_price);
-   if(!ValidRiskGeometry(req.side,geometry_entry,has_stop,stop_loss,has_take,take_profit))
-     { failure="stop loss or take profit has invalid side geometry"; return false; }
-   // Apply the same distance rule as the read-only check before dispatch. A
-   // violation becomes PREFLIGHT_FAILED and never reaches OrderSend.
-   const int digits=(int)SymbolInfoInteger(req.symbol,SYMBOL_DIGITS);
-   if(!ValidOrderStopDistances(req.symbol,req.side,req.order_kind,geometry_entry,has_stop,stop_loss,has_take,take_profit,tick,failure)) return false;
-   request.symbol=req.symbol;
-   request.volume=volume;
-   request.price=check_price;
-   // Prices were tick-aligned above; normalize to the symbol digits so the
-   // request never carries stray float residue on the wire. An absent stop
-   // loss sends sl=0.0 (MQL5: no stop loss attached).
-   request.sl=(has_stop ? NormalizeDouble(stop_loss,digits) : 0.0);
-   request.tp=(has_take ? NormalizeDouble(take_profit,digits) : 0.0);
-   request.type_time=ORDER_TIME_GTC;
-   if(req.order_kind=="market")
-     {
-      request.action=TRADE_ACTION_DEAL;
-      request.type=(is_buy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL);
-      const long execution=(long)SymbolInfoInteger(req.symbol,SYMBOL_TRADE_EXEMODE);
-      // Market execution fills at market: send price 0.0 so no stale fixed price
-      // reaches the server — a fixed price on TRADE_ACTION_DEAL can make some
-      // servers reject the attached stops (TRADE_RETCODE_INVALID_STOPS). This is
-      // the suspected root cause of the observed 10016 rejection on a market
-      // buy with stops far beyond stops_level. Request/execution modes keep the
-      // normalized entry price assigned above.
-      if(execution==SYMBOL_TRADE_EXECUTION_MARKET) request.price=0.0;
-      if(!ResolveMarketFilling(req.symbol,req.time_in_force,execution,request.type_filling,filling_note))
-        { failure="symbol has no allowed market filling mode"; return false; }
-     }
-   else
-     {
-      request.action=TRADE_ACTION_PENDING;
-      if(req.order_kind=="limit") request.type=(is_buy ? ORDER_TYPE_BUY_LIMIT : ORDER_TYPE_SELL_LIMIT);
-      else if(req.order_kind=="stop") request.type=(is_buy ? ORDER_TYPE_BUY_STOP : ORDER_TYPE_SELL_STOP);
-      else
-        {
-         request.type=(is_buy ? ORDER_TYPE_BUY_STOP_LIMIT : ORDER_TYPE_SELL_STOP_LIMIT);
-         // MQL5 mapping (verified against CTrade::OrderOpen in this install's
-         // standard library: its `limit_price` argument lands in
-         // m_request.stoplimit): request.price carries the STOP trigger,
-         // request.stoplimit the resting LIMIT price.
-         request.price=NormalizeDouble(entry,digits);
-         request.stoplimit=NormalizeDouble(limit_price,digits);
-        }
-      request.type_time=PendingExpiration(req.time_in_force);
-      if(!ResolvePendingFilling(req.symbol,req.time_in_force,request.type_filling,filling_note))
-        { failure="symbol has no allowed pending filling mode"; return false; }
-     }
+   int digits=0;
+   // Symbol metadata, volume grid, quote, entry and stop geometry, and the
+   // request itself come from the preflight shared with the read-only order
+   // check; only the request and the failure reason matter here.
+   if(!BuildOrderTradeRequest(req.symbol,req.side,req.order_kind,req.volume,req.entry,req.stop_loss,req.take_profit,req.time_in_force,req.limit_price,request,check_price,volume,limit_price,digits,error_code,failure,filling_note))
+      return false;
    MqlTradeCheckResult checked={};
    ResetLastError();
    const bool passed=OrderCheck(request,checked);
@@ -3395,6 +3483,27 @@ string TradeResultMessage(const string action,const int last_error)
    return message;
   }
 
+// Journals one CTrade wrapper call: the broker retcode, the terminal last error
+// and the per-call evidence text, then reports the update to the app. `action`
+// names the call in a rejection; `success_message` is what an accepted call
+// reports.
+void RecordCTradeCall(const string command_id,const string action,const bool ok,const int err,const ulong order_id,const ulong position_id,const string success_message)
+  {
+   RecordTradeCallResult(command_id,(ok?"server_accepted":"rejected"),TradeResultRetcode(),err,order_id,0,position_id,
+                         (ok ? success_message : TradeResultMessage(action,err)));
+  }
+
+// A pending order targeted by modify or cancel: it must exist and still be a
+// pending order, else `failure` is the rejection reason.
+bool SelectPendingOrder(const ulong ticket,string &failure)
+  {
+   if(!OrderSelect(ticket))
+     { failure="target order does not exist"; return false; }
+   if(!IsPendingOrderType(OrderGetInteger(ORDER_TYPE)))
+     { failure="target is not a pending order"; return false; }
+   return true;
+  }
+
 void DispatchModify(const BridgeCommandRequest &req)
   {
    const long ticket=StringToInteger(req.target_id);
@@ -3413,15 +3522,12 @@ void DispatchModify(const BridgeCommandRequest &req)
       ResetLastError();
       const bool ok=g_trade.PositionModify((ulong)ticket,sl,tp);
       const int modify_error=GetLastError();
-      const string modify_status=(ok?"server_accepted":"rejected");
-      RecordTradeCallResult(req.command_id,modify_status,TradeResultRetcode(),modify_error,0,0,(ulong)ticket,
-                            (ok ? "position modification accepted" : TradeResultMessage("Modify SL/TP",modify_error)));
+      RecordCTradeCall(req.command_id,"Modify SL/TP",ok,modify_error,0,(ulong)ticket,"position modification accepted");
       return;
      }
-   if(!OrderSelect((ulong)ticket))
-     { SendOrderCommandError(req.command_id,"INVALID_REQUEST","target order does not exist"); return; }
-   if(!IsPendingOrderType(OrderGetInteger(ORDER_TYPE)))
-     { SendOrderCommandError(req.command_id,"INVALID_REQUEST","target is not a pending order"); return; }
+   string select_failure="";
+   if(!SelectPendingOrder((ulong)ticket,select_failure))
+     { SendOrderCommandError(req.command_id,"INVALID_REQUEST",select_failure); return; }
    double pending_sl=OrderGetDouble(ORDER_SL);
    double pending_tp=OrderGetDouble(ORDER_TP);
    double pending_price=OrderGetDouble(ORDER_PRICE_OPEN);
@@ -3432,9 +3538,7 @@ void DispatchModify(const BridgeCommandRequest &req)
    ResetLastError();
    const bool ok=g_trade.OrderModify((ulong)ticket,pending_price,pending_sl,pending_tp,ORDER_TIME_GTC,0);
    const int modify_error=GetLastError();
-   const string modify_status=(ok?"server_accepted":"rejected");
-   RecordTradeCallResult(req.command_id,modify_status,TradeResultRetcode(),modify_error,(ok?(ulong)ticket:(ulong)0),0,0,
-                         (ok ? "pending order modification accepted" : TradeResultMessage("Modify order",modify_error)));
+   RecordCTradeCall(req.command_id,"Modify order",ok,modify_error,(ok?(ulong)ticket:(ulong)0),0,"pending order modification accepted");
   }
 
 // The one place that defines and reports a malformed close volume.
@@ -3507,9 +3611,7 @@ void DispatchClose(const BridgeCommandRequest &req)
    ResetLastError();
    const bool ok=(is_partial ? g_trade.PositionClosePartial((ulong)ticket,close_volume) : g_trade.PositionClose((ulong)ticket));
    const int close_error=GetLastError();
-   const string close_status=(ok?"server_accepted":"rejected");
-   RecordTradeCallResult(req.command_id,close_status,TradeResultRetcode(),close_error,0,0,(ulong)ticket,
-                         (ok ? "close order submitted; awaiting fill confirmation" : TradeResultMessage((is_partial ? "Partial close" : "Close position"),close_error)));
+   RecordCTradeCall(req.command_id,(is_partial ? "Partial close" : "Close position"),ok,close_error,0,(ulong)ticket,"close order submitted; awaiting fill confirmation");
    if(!ok)
      {
       ReleaseCommandInFlight();
@@ -3520,17 +3622,14 @@ void DispatchClose(const BridgeCommandRequest &req)
 void DispatchCancel(const BridgeCommandRequest &req)
   {
    const long ticket=StringToInteger(req.order_id);
-   if(!OrderSelect((ulong)ticket))
-     { SendOrderCommandError(req.command_id,"INVALID_REQUEST","target order does not exist"); return; }
-   if(!IsPendingOrderType(OrderGetInteger(ORDER_TYPE)))
-     { SendOrderCommandError(req.command_id,"INVALID_REQUEST","target is not a pending order"); return; }
+   string select_failure="";
+   if(!SelectPendingOrder((ulong)ticket,select_failure))
+     { SendOrderCommandError(req.command_id,"INVALID_REQUEST",select_failure); return; }
    if(!BeginCommandDispatch(req.command_id)) return;
    ResetLastError();
    const bool ok=g_trade.OrderDelete((ulong)ticket);
    const int cancel_error=GetLastError();
-   const string cancel_status=(ok?"server_accepted":"rejected");
-   RecordTradeCallResult(req.command_id,cancel_status,TradeResultRetcode(),cancel_error,(ok?(ulong)ticket:(ulong)0),0,0,
-                         (ok ? "pending order cancelled" : TradeResultMessage("Cancel order",cancel_error)));
+   RecordCTradeCall(req.command_id,"Cancel order",ok,cancel_error,(ok?(ulong)ticket:(ulong)0),0,"pending order cancelled");
   }
 
 void ExecuteCommand(const BridgeCommandRequest &req)
@@ -3538,7 +3637,7 @@ void ExecuteCommand(const BridgeCommandRequest &req)
    // Session identity and trading permissions are re-checked at dispatch time.
    if(g_state!=BRIDGE_READY)
      { SendOrderCommandError(req.command_id,"INVALID_REQUEST","bridge session is not ready"); return; }
-   if(req.account_login!=IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) || req.broker_server!=AccountInfoString(ACCOUNT_SERVER))
+   if(!MatchesConnectedAccount(req.account_login,req.broker_server))
      { SendOrderCommandError(req.command_id,"INVALID_REQUEST","request account does not match the connected MT5 account"); return; }
    if(!TradingEnabled())
      { SendOrderCommandError(req.command_id,"BROKER_UNAVAILABLE","terminal, EA, or account does not permit trading"); return; }
@@ -3662,7 +3761,7 @@ void HandleOrderCommand(const string kind,const string json)
 
    if(req.account_login=="" || StringLen(req.account_login)>128 || req.broker_server=="" || StringLen(req.broker_server)>128)
      { SendOrderCommandError(command_id,"INVALID_REQUEST","account_login and broker_server are required"); return; }
-   if(req.account_login!=IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) || req.broker_server!=AccountInfoString(ACCOUNT_SERVER))
+   if(!MatchesConnectedAccount(req.account_login,req.broker_server))
      { SendOrderCommandError(command_id,"INVALID_REQUEST","request account does not match the connected MT5 account"); return; }
    if(!TradingEnabled())
      { SendOrderCommandError(command_id,"BROKER_UNAVAILABLE","terminal, EA, or account does not permit trading"); return; }
@@ -3728,11 +3827,7 @@ void HandleFrame(const string json)
       g_state=BRIDGE_READY;
       g_backoff_index=0;
       Print("BetterChartsBridge handshake acknowledged");
-      if(!PollAccountSnapshot()) return;
-      if(!PollPortfolioSnapshot()) return;
-      const ulong now=GetTickCount64();
-      g_last_account_poll_ms=now;
-      g_last_portfolio_poll_ms=now;
+      RefreshAccountAndPortfolioSnapshots();
      }
    else if(type=="heartbeat_ack") g_last_rx_ms=GetTickCount64();
    else if(type=="history_request")
@@ -3890,6 +3985,7 @@ void TryConnect()
    g_other_symbol_series_enabled=false;
    ClearPendingHistoryPages();
    ClearPendingInitialHistory();
+   ClearPendingSymbolSearch();
    g_history_ready=false;
    g_have_last_bar=false;
    g_have_last_quote=false;
@@ -3963,6 +4059,7 @@ void OnTimer()
      }
    PollPendingInitialHistory();
    PollPendingHistoryPages();
+   PollPendingSymbolSearch();
    PollTickHistory();
   }
 
@@ -3973,6 +4070,12 @@ int OnInit()
       return INIT_PARAMETERS_INCORRECT;
    PrintFormat("BetterChartsBridge control client: host=%s port=%u trading_enabled=%s",InpBridgeHost,InpBridgePort,(TradingEnabled() ? "yes" : "no"));
    g_next_connect_ms=0;
+   // Globals start at 0, which is not INVALID_HANDLE.
+   g_pending_initial.active=false;
+   g_pending_initial.job.reader=INVALID_HANDLE;
+   g_pending_initial.job.file="";
+   g_symbol_search.active=false;
+   g_symbol_search.body="";
    LoadCommandJournal();
    EventSetMillisecondTimer(BRIDGE_TIMER_MS);
    return INIT_SUCCEEDED;
@@ -3983,6 +4086,7 @@ void OnDeinit(const int reason)
    EventKillTimer();
    ReleaseReaderProbe();
    CloseConnection();
+   ArrayFree(g_commands);
    PrintFormat("BetterChartsBridge stopped (reason=%d)",reason);
   }
 
@@ -4003,12 +4107,5 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,const MqlTradeRequest &
    // liveness signal and never gates portfolio/account visibility in the UI.
    g_trade_sequence++;
    HandleCommandTransaction(trans);
-   if(g_state==BRIDGE_READY)
-     {
-      if(!PollAccountSnapshot()) return;
-      if(!PollPortfolioSnapshot()) return;
-      const ulong now=GetTickCount64();
-      g_last_account_poll_ms=now;
-      g_last_portfolio_poll_ms=now;
-     }
+   if(g_state==BRIDGE_READY) RefreshAccountAndPortfolioSnapshots();
   }
