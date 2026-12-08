@@ -130,6 +130,12 @@ export function createBridgeSessionHandlers({
     // A pick belongs to the account that made it: left set, it would be recorded as a recent symbol of
     // the account this session switches to.
     setLastSymbolSelection(undefined);
+    // The portfolio belonged to the account that published it: left set, it would render the old
+    // session's positions until the new session publishes its own.
+    setPortfolio(undefined);
+    // These refs gate every event of the next session; its own account snapshot sets them again.
+    accountLoginRef.current = undefined;
+    brokerServerRef.current = undefined;
     // A fresh connection makes the bridge request the initial history itself.
     if (nextState === 'connected') {
       beginHistoryWait(historyWaitSetters);
@@ -173,8 +179,15 @@ export function createBridgeSessionHandlers({
   };
 
   const onPortfolioSnapshot = (event: PayloadEvent<PortfolioSnapshot>) => {
-    if (!run.disposed && accountLoginRef.current && event.payload.accountLogin === accountLoginRef.current) {
-      setPortfolio(normalizePortfolio(event.payload));
+    if (run.disposed) {
+      return;
+    }
+    const payload = event.payload;
+    const sameAccount = payload.accountLogin === accountLoginRef.current;
+    // An older bridge omits the server: the login alone then decides, as it always did.
+    const sameBrokerServer = !payload.brokerServer || payload.brokerServer === brokerServerRef.current;
+    if (sameAccount && sameBrokerServer) {
+      setPortfolio(normalizePortfolio(payload));
     }
   };
 

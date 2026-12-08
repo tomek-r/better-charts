@@ -326,6 +326,10 @@ pub(crate) struct AccountView {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PortfolioView {
     account_login: String,
+    /// The server the account is bound to; omitted when the host knows none, so the
+    /// frontend falls back to the login alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    broker_server: Option<String>,
     captured_at_ms: i64,
     positions: Vec<OpenPositionView>,
     orders: Vec<PendingOrderView>,
@@ -415,6 +419,13 @@ impl From<PendingOrder> for PendingOrderView {
     }
 }
 impl PortfolioView {
+    /// Bind the snapshot to the broker server of the account it was accepted for, so the
+    /// frontend can tell a snapshot of another server apart from the session's own.
+    pub(crate) fn with_broker_server(mut self, broker_server: String) -> Self {
+        self.broker_server = Some(broker_server);
+        self
+    }
+
     /// Volume constraints of one cached position; `None` when the position is
     /// unknown or its EA did not report (valid) limits, so callers fail closed.
     pub(crate) fn partial_close_limits(
@@ -437,6 +448,7 @@ impl From<PortfolioSnapshot> for PortfolioView {
     fn from(v: PortfolioSnapshot) -> Self {
         Self {
             account_login: v.account_login,
+            broker_server: None,
             captured_at_ms: v.captured_at_ms,
             positions: v.positions.into_iter().map(Into::into).collect(),
             orders: v.orders.into_iter().map(Into::into).collect(),

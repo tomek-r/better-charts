@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { accountSnapshotFixture, connectedStatus } from './helpers/bridgeConnect';
-import { gotoWithStub, pushEvent, windowCandles } from './helpers/tauriStub';
+import { openTradePanel } from './helpers/panel';
+import { gotoWithStub, pushEvent, waitForBridgeListeners, windowCandles } from './helpers/tauriStub';
 
 // A bridge-status event that keeps the connected session (same terminal,
 // account and server) leaves the selection on screen, so a window for another
@@ -51,4 +52,48 @@ test('a different account identity starts a new session that accepts any first w
   await pushForeignWindow(page);
 
   await expect(heading(page)).toHaveText('GBPUSD');
+});
+
+// A login alone is shared by different brokers, so a portfolio snapshot is bound
+// to the account AND the server it was captured for, and never outlives its session.
+test('disconnect clears portfolio and portfolio snapshots from another broker server are ignored', async ({ page }) => {
+  await gotoWithStub(page);
+  await openTradePanel(page);
+  await waitForBridgeListeners(page);
+  // A snapshot is bound to the session's own account, so that account has to be on screen first: its
+  // balance only reads in the account currency once the account snapshot has landed.
+  await expect(page.locator('.portfolio-account-row dd').first()).toContainText('USD');
+  const rows = page.locator('.portfolio-row');
+  const snapshotOf = (brokerServer: string, position: Record<string, unknown>) => ({
+    accountLogin: '50123456',
+    brokerServer,
+    capturedAtMs: 1700000000000,
+    positions: [position],
+    orders: [],
+  });
+  const eurusdPosition = {
+    positionId: 'pos-1',
+    ticket: '101',
+    symbol: 'EURUSD',
+    side: 'buy',
+    volume: '0.10',
+    priceOpen: '1.08500',
+    priceCurrent: '1.08600',
+    profit: '10.00',
+    swap: '0.00',
+    timeMs: 1700000000000,
+    magic: '0',
+  };
+
+  await pushEvent(page, 'portfolio-snapshot', snapshotOf('Broker-Demo', eurusdPosition));
+  await expect(rows.filter({ hasText: 'EURUSD' })).toHaveCount(1);
+
+  const gbpusdPosition = { ...eurusdPosition, positionId: 'pos-foreign', ticket: '102', symbol: 'GBPUSD' };
+  await pushEvent(page, 'portfolio-snapshot', snapshotOf('Foreign-Broker', gbpusdPosition));
+  await page.waitForTimeout(300);
+  await expect(rows.filter({ hasText: 'GBPUSD' })).toHaveCount(0);
+  await expect(rows.filter({ hasText: 'EURUSD' })).toHaveCount(1);
+
+  await pushEvent(page, 'bridge-status', { state: 'disconnected', message: 'MT5 exited' });
+  await expect(rows.filter({ hasText: 'EURUSD' })).toHaveCount(0);
 });

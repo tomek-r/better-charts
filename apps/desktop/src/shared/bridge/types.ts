@@ -554,6 +554,8 @@ export interface PendingOrder {
 
 export interface PortfolioSnapshot {
   accountLogin: string;
+  /** The server the account belongs to; absent when the bridge reports none, so the login alone binds it. */
+  brokerServer?: string;
   capturedAtMs: number;
   positions: OpenPosition[];
   orders: PendingOrder[];
