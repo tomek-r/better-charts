@@ -134,3 +134,46 @@ fn corrupt_symbol_cache_file_fails_open_and_search_still_works() {
     assert_eq!(recovered.symbols[0].symbol, "NAS100");
     let _ = std::fs::remove_file(path);
 }
+
+/// Symbol names the cached search answers with; no session is connected, so the
+/// local cache must answer.
+fn cached_symbol_names(state: &BridgeState, query: &str) -> Vec<String> {
+    search_symbols_inner(state, query.into(), 10)
+        .unwrap()
+        .expect("a missing session must answer from the local cache")
+        .symbols
+        .into_iter()
+        .map(|symbol| symbol.symbol)
+        .collect()
+}
+
+#[test]
+fn symbol_cache_is_isolated_per_account_and_broker() {
+    let path = temp_symbol_cache_path();
+    let broker_a_path = account_symbol_cache_path(&path, "1001@Broker-A");
+    let broker_b_path = account_symbol_cache_path(&path, "1001@Broker-B");
+    // Per-account file names ignore the unique base name, so clear whatever an
+    // interrupted earlier run left behind before asserting isolation.
+    let _ = std::fs::remove_file(&broker_a_path);
+    let _ = std::fs::remove_file(&broker_b_path);
+    let state = BridgeState::with_symbol_cache_path(Some(path.clone()));
+
+    state.bind_symbol_cache_account("1001", "Broker-A");
+    state.remember_symbols([broker_symbol("EURUSD")]);
+    assert_eq!(cached_symbol_names(&state, "eur"), ["EURUSD"]);
+
+    // The same login on another broker starts empty: Broker-A's symbols and
+    // metadata never leak across the server boundary.
+    state.bind_symbol_cache_account("1001", "Broker-B");
+    assert!(cached_symbol_names(&state, "eur").is_empty());
+    state.remember_symbols([broker_symbol("US30.pro")]);
+
+    // Binding Broker-A back restores exactly the symbols that broker listed.
+    state.bind_symbol_cache_account("1001", "Broker-A");
+    assert_eq!(cached_symbol_names(&state, "eur"), ["EURUSD"]);
+    assert!(cached_symbol_names(&state, "30").is_empty());
+
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(&broker_a_path);
+    let _ = std::fs::remove_file(&broker_b_path);
+}

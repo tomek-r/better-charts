@@ -15,6 +15,7 @@ type BridgeSessionHandlersSession = Pick<
   | 'setLoadingTimeframe'
   | 'setSymbolLoading'
   | 'setLatestCandle'
+  | 'setLastSymbolSelection'
   | 'loadingTimeframeRef'
   | 'targetSymbol'
   | 'pendingMetadata'
@@ -89,6 +90,7 @@ export function createBridgeSessionHandlers({
     setLoadingTimeframe,
     setSymbolLoading,
     setLatestCandle,
+    setLastSymbolSelection,
     loadingTimeframeRef,
     targetSymbol,
     pendingMetadata,
@@ -125,6 +127,9 @@ export function createBridgeSessionHandlers({
     dataKeyRef.current = '';
     latestCandleRef.current = undefined;
     setLatestCandle(undefined);
+    // A pick belongs to the account that made it: left set, it would be recorded as a recent symbol of
+    // the account this session switches to.
+    setLastSymbolSelection(undefined);
     // A fresh connection makes the bridge request the initial history itself.
     if (nextState === 'connected') {
       beginHistoryWait(historyWaitSetters);

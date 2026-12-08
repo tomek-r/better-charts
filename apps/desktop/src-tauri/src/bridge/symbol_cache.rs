@@ -20,10 +20,27 @@ use trading_core::{
 /// `SymbolCacheFile` version.
 pub(crate) const SYMBOL_CACHE_FILE_NAME: &str = "symbol-cache-v1.json";
 
+/// Prefix of the per-account mirror files written next to the base cache path
+/// once a session is bound to a broker account: two accounts or brokers never
+/// share a file.
+const ACCOUNT_CACHE_FILE_PREFIX: &str = "symbol-cache";
+
+/// Longest sanitized account fragment kept in a per-account cache filename.
+const ACCOUNT_CACHE_SLUG_MAX_CHARS: usize = 48;
+
+/// FNV-1a 64-bit offset basis and prime: a stable hash is required because the
+/// filename is persisted across restarts (unlike `DefaultHasher`, whose output
+/// may change between releases).
+const FNV1A_64_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV1A_64_PRIME: u64 = 0x0000_0100_0000_01b3;
+
 /// The local symbol mirror plus the file it persists to (`None` disables
 /// persistence for this state).
 pub(crate) struct SymbolCacheState {
     path: Option<PathBuf>,
+    /// `login@server` of the session that owns the cached symbols; the cache
+    /// switches files whenever the bridge binds another account.
+    account_key: Option<String>,
     pub(crate) cache: SymbolCache,
 }
 
@@ -32,6 +49,57 @@ pub(crate) struct SymbolCacheState {
 /// cannot be resolved.
 pub(crate) fn symbol_cache_path() -> Option<PathBuf> {
     Some(app_data_dir()?.join(SYMBOL_CACHE_FILE_NAME))
+}
+
+/// FNV-1a 64-bit hash, used to keep the per-account cache filenames short and
+/// filesystem-safe without losing account identity.
+fn fnv1a_64(input: &str) -> u64 {
+    let mut hash = FNV1A_64_OFFSET_BASIS;
+    for byte in input.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(FNV1A_64_PRIME);
+    }
+    hash
+}
+
+/// Filesystem-safe view of a `login@server` key: characters that could escape
+/// the app data directory are replaced with `_` and the result is capped.
+fn account_cache_slug(account_key: &str) -> String {
+    account_key
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '@' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(ACCOUNT_CACHE_SLUG_MAX_CHARS)
+        .collect()
+}
+
+/// Cache path of one `login@server` account: a sibling of `base` whose name
+/// carries the sanitized slug plus a stable hash, so two keys with the same slug
+/// still get separate files. Exposed to the test suite so it can clean up the
+/// files it created.
+pub(crate) fn account_symbol_cache_path(base: &Path, account_key: &str) -> PathBuf {
+    let slug = account_cache_slug(account_key);
+    base.with_file_name(format!(
+        "{ACCOUNT_CACHE_FILE_PREFIX}-{slug}-{:016x}-v2.json",
+        fnv1a_64(account_key)
+    ))
+}
+
+/// File the state currently persists to: the base path until a session binds an
+/// account, the account-specific file afterwards.
+fn active_cache_path(state: &SymbolCacheState) -> Option<PathBuf> {
+    state
+        .path
+        .as_ref()
+        .map(|base| match state.account_key.as_deref() {
+            Some(key) => account_symbol_cache_path(base, key),
+            None => base.clone(),
+        })
 }
 
 /// Fail-open load: a missing, corrupt, or undecodable file starts an empty
@@ -149,6 +217,7 @@ impl BridgeState {
             outbound_signal,
             symbol_cache: Arc::new(Mutex::new(SymbolCacheState {
                 path: cache_path,
+                account_key: None,
                 cache,
             })),
         }
@@ -157,6 +226,25 @@ impl BridgeState {
     pub(crate) fn wake_outbound(&self) {
         self.outbound_signal
             .send_modify(|generation| *generation = generation.wrapping_add(1));
+    }
+
+    /// Pins the symbol mirror to `login@server`, so symbols and broker metadata
+    /// (`tick_size`, `stops_level`, ...) of one account or broker never leak
+    /// into another. Binding a new key swaps in that key's file; binding a key
+    /// already seen restores its own symbols. Rebinding the same key is a no-op
+    /// and keeps the in-memory cache.
+    pub(crate) fn bind_symbol_cache_account(&self, account_login: &str, broker_server: &str) {
+        let next_key = format!("{account_login}@{broker_server}");
+        let mut guard = self
+            .symbol_cache
+            .lock()
+            .expect("symbol cache mutex poisoned");
+        if guard.account_key.as_deref() == Some(next_key.as_str()) {
+            return;
+        }
+        guard.account_key = Some(next_key);
+        let cache_path = active_cache_path(&guard);
+        guard.cache = load_symbol_cache(cache_path.as_deref());
     }
 
     /// Mirrors accepted MT5 symbols into the local cache and persists the
@@ -175,7 +263,7 @@ impl BridgeState {
         if !accepted {
             return;
         }
-        if let Some(path) = guard.path.clone() {
+        if let Some(path) = active_cache_path(&guard) {
             persist_symbol_cache(&path, &guard.cache);
         }
     }

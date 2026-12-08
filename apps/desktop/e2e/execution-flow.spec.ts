@@ -1148,7 +1148,10 @@ test('fixed range volume profile survives a timeframe switch and clears on a sym
       tradeExecution: 0,
       tradeMode: 0,
     });
-    localStorage.setItem('better-charts.symbol-favorites.v1', JSON.stringify([item('NAS100', 'US Tech 100', 2)]));
+    localStorage.setItem(
+      'better-charts.symbol-favorites.v2',
+      JSON.stringify({ '50123456@Broker-Demo': [item('NAS100', 'US Tech 100', 2)] }),
+    );
   });
   const collected = await gotoWithStub(page);
   type ProfileSelectionState = { range: { fromMs: number; toMs: number } | null; hasProfile: boolean };
@@ -1605,7 +1608,10 @@ test('symbol switch re-fits the price scale — the previous ticker scale must n
       tradeExecution: 0,
       tradeMode: 0,
     });
-    localStorage.setItem('better-charts.symbol-favorites.v1', JSON.stringify([item('NAS100', 'US Tech 100', 2)]));
+    localStorage.setItem(
+      'better-charts.symbol-favorites.v2',
+      JSON.stringify({ '50123456@Broker-Demo': [item('NAS100', 'US Tech 100', 2)] }),
+    );
   });
   const collected = await gotoWithStub(page);
   const range = async () => (await stagedGeom(page))?.priceRange ?? null;
@@ -1674,7 +1680,10 @@ test('Risk, USD sizing must not break the chart scale after a symbol switch (own
       tradeExecution: 0,
       tradeMode: 0,
     });
-    localStorage.setItem('better-charts.symbol-favorites.v1', JSON.stringify([item('NAS100', 'US Tech 100', 2)]));
+    localStorage.setItem(
+      'better-charts.symbol-favorites.v2',
+      JSON.stringify({ '50123456@Broker-Demo': [item('NAS100', 'US Tech 100', 2)] }),
+    );
   });
   const collected = await gotoWithStub(page);
   await openTradePanel(page);

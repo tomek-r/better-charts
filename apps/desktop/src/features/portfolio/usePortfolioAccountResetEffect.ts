@@ -1,5 +1,18 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type { BridgeSessionState } from '../bridge/useBridgeSession';
+
+/** The account a portfolio belongs to; a login alone is shared by different brokers. */
+interface PortfolioAccountIdentity {
+  accountLogin: string;
+  brokerServer: string;
+}
+
+function isSamePortfolioAccount(
+  first: PortfolioAccountIdentity,
+  second: PortfolioAccountIdentity | undefined,
+): boolean {
+  return first.accountLogin === second?.accountLogin && first.brokerServer === second?.brokerServer;
+}
 
 /**
  * Portfolio guard: drops the portfolio as soon as the account identity changes,
@@ -11,9 +24,23 @@ import type { BridgeSessionState } from '../bridge/useBridgeSession';
  */
 export function usePortfolioAccountResetEffect(session: Pick<BridgeSessionState, 'account' | 'setPortfolio'>): void {
   const { account, setPortfolio } = session;
+  const accountLogin = account?.accountLogin;
+  const brokerServer = account?.brokerServer;
+  const currency = account?.currency;
+  const previousAccountRef = useRef<PortfolioAccountIdentity | undefined>(undefined);
   useEffect(() => {
-    setPortfolio((previous) =>
-      previous && account?.accountLogin && previous.accountLogin === account.accountLogin ? previous : undefined,
-    );
-  }, [account?.accountLogin, account?.currency, setPortfolio]);
+    const identity =
+      accountLogin !== undefined && brokerServer !== undefined ? { accountLogin, brokerServer } : undefined;
+    const previous = previousAccountRef.current;
+    // The run's first account is no switch. Two brokers can report the same login and currency, so only
+    // the login-and-server pair tells a switch apart.
+    const switchedAccount = previous !== undefined && !isSamePortfolioAccount(previous, identity);
+    previousAccountRef.current = identity;
+    setPortfolio((current) => {
+      if (!current || switchedAccount) {
+        return undefined;
+      }
+      return current.accountLogin === identity?.accountLogin ? current : undefined;
+    });
+  }, [accountLogin, brokerServer, currency, setPortfolio]);
 }

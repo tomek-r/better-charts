@@ -1,5 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { accountSnapshotFixture, connectBridgeSession } from './helpers/bridgeConnect';
 import { dragBy } from './helpers/dragPanel';
+import { readStoredJson } from './helpers/pageStorage';
 import { answerSymbolSearch, chooseSearchResult, openSymbolSearch } from './helpers/panel';
 import { brokerSymbolFixture, gotoWithStub, pushEvent, stubInvocations, type StubInternals } from './helpers/tauriStub';
 
@@ -15,6 +17,25 @@ type SearchInternals = StubInternals & {
   __rejectFirstSearch?: () => void;
   __searchCalls?: string[];
 };
+
+/** A saved list as local storage holds it: one account's symbols per key. */
+type StoredLists = Record<string, Array<{ symbol: string }>>;
+
+/** The symbols a saved list holds for one account, whose `login@server` identity is the storage key. */
+async function storedListSymbols(page: Page, storageKey: string, accountKey: string): Promise<string[]> {
+  const stored = (await readStoredJson(page, storageKey)) as StoredLists;
+  return (stored[accountKey] ?? []).map((item) => item.symbol);
+}
+
+/** Reconnects the bridge to another account and dismisses the notice that announces the switch. */
+async function switchToAccount(page: Page, accountLogin: string, brokerServer: string): Promise<void> {
+  await pushEvent(page, 'bridge-status', { state: 'disconnected', message: 'account identity changed' });
+  await connectBridgeSession(page, accountSnapshotFixture({ accountLogin, brokerServer }));
+  const switchNotice = page.getByRole('dialog', { name: `Account was switched to Demo ${accountLogin}` });
+  await expect(switchNotice).toBeVisible();
+  await switchNotice.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(switchNotice).toBeHidden();
+}
 
 /**
  * Records every `search_symbols` query in `__searchCalls`, leaves the first one
@@ -158,7 +179,7 @@ test('favorite stars do not move horizontally when removing rows ends overflow',
     brokerSymbolFixture(`TEST${index}`, `Test symbol ${index}`),
   );
   await page.addInitScript((symbols) => {
-    localStorage.setItem('better-charts.symbol-favorites.v1', JSON.stringify(symbols));
+    localStorage.setItem('better-charts.symbol-favorites.v2', JSON.stringify({ '50123456@Broker-Demo': symbols }));
   }, favorites);
   await gotoWithStub(page);
   await page.getByRole('button', { name: 'Search symbols' }).click();
@@ -226,7 +247,7 @@ test('favorites persist and recents are recorded only after history accepts a se
     tickValueLoss: '0.00001',
   });
   await page.addInitScript((saved) => {
-    localStorage.setItem('better-charts.symbol-favorites.v1', JSON.stringify([saved]));
+    localStorage.setItem('better-charts.symbol-favorites.v2', JSON.stringify({ '50123456@Broker-Demo': [saved] }));
   }, favorite);
   await gotoWithStub(page, { historyDelayMs: 900 });
   const { dialog, input } = await openSymbolSearch(page);
@@ -246,11 +267,12 @@ test('favorites persist and recents are recorded only after history accepts a se
   await expect(page.locator('.chart-heading h1')).toHaveText('NAS100', { timeout: 10_000 });
   await expect(dialog.getByRole('button', { name: 'Add NAS100 to favorites' })).toBeVisible();
   const stored = await page.evaluate(() => ({
-    favorites: JSON.parse(localStorage.getItem('better-charts.symbol-favorites.v1') ?? '[]'),
-    recent: JSON.parse(localStorage.getItem('better-charts.symbol-recent.v1') ?? '[]'),
+    favorites: JSON.parse(localStorage.getItem('better-charts.symbol-favorites.v2') ?? '{}'),
+    recent: JSON.parse(localStorage.getItem('better-charts.symbol-recent.v2') ?? '{}'),
   }));
-  expect(stored.favorites.map((item: { symbol: string }) => item.symbol)).toEqual(['EURUSD']);
-  expect(stored.recent.map((item: { symbol: string }) => item.symbol)).toEqual(['NAS100']);
+  const storedSymbols = (lists: StoredLists) => (lists['50123456@Broker-Demo'] ?? []).map((item) => item.symbol);
+  expect(storedSymbols(stored.favorites)).toEqual(['EURUSD']);
+  expect(storedSymbols(stored.recent)).toEqual(['NAS100']);
 });
 
 test('empty-query Enter chooses the first favorite and hides it from Recent', async ({ page }) => {
@@ -259,8 +281,11 @@ test('empty-query Enter chooses the first favorite and hides it from Recent', as
   const recent = [recentDuplicate, brokerSymbolFixture('NAS100', 'US Tech 100')];
   await page.addInitScript(
     ({ favoriteSymbol, recentSymbols }) => {
-      localStorage.setItem('better-charts.symbol-favorites.v1', JSON.stringify([favoriteSymbol]));
-      localStorage.setItem('better-charts.symbol-recent.v1', JSON.stringify(recentSymbols));
+      localStorage.setItem(
+        'better-charts.symbol-favorites.v2',
+        JSON.stringify({ '50123456@Broker-Demo': [favoriteSymbol] }),
+      );
+      localStorage.setItem('better-charts.symbol-recent.v2', JSON.stringify({ '50123456@Broker-Demo': recentSymbols }));
     },
     { favoriteSymbol: favorite, recentSymbols: recent },
   );
@@ -304,9 +329,10 @@ test('failed symbol history clears loading and does not record a recent selectio
   await expect(page.getByText('History request could not be sent.')).toBeVisible();
   await expect(page.locator('.chart-heading h1')).toHaveText('EURUSD');
   await expect(page.locator('.chart-overlay')).toHaveCount(0);
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('better-charts.symbol-recent.v1') ?? '[]'))).toEqual(
-    [],
+  const storedRecent = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem('better-charts.symbol-recent.v2') ?? '{}'),
   );
+  expect(storedRecent['50123456@Broker-Demo'] ?? []).toEqual([]);
 });
 
 test('a stale symbol history failure cannot affect a newer accepted selection', async ({ page }) => {
@@ -347,8 +373,10 @@ test('a stale symbol history failure cannot affect a newer accepted selection', 
   await expect(page.locator('.chart-heading h1')).toHaveText('NEW');
   await expect(page.getByText('History request could not be sent.')).toHaveCount(0);
   await expect(page.locator('.chart-overlay')).toHaveCount(0);
-  const recent = await page.evaluate(() => JSON.parse(localStorage.getItem('better-charts.symbol-recent.v1') ?? '[]'));
-  expect(recent.map((item: { symbol: string }) => item.symbol)).toEqual(['NEW']);
+  const storedRecent: StoredLists = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem('better-charts.symbol-recent.v2') ?? '{}'),
+  );
+  expect((storedRecent['50123456@Broker-Demo'] ?? []).map((item) => item.symbol)).toEqual(['NEW']);
 });
 
 test('the search panel follows the pointer when its title is dragged', async ({ page }) => {
@@ -363,4 +391,68 @@ test('the search panel follows the pointer when its title is dragged', async ({ 
   const after = await dialog.boundingBox();
   expect(after!.x).toBeCloseTo(before!.x + DRAG_RIGHT, 0);
   expect(after!.y).toBeCloseTo(before!.y + DRAG_DOWN, 0);
+});
+
+test('favorites and recent symbols are isolated per broker and account', async ({ page }) => {
+  const demoFavorite = brokerSymbolFixture('EURUSD', 'Demo Euro');
+  const sameBrokerOtherAccountFavorite = brokerSymbolFixture('GBPUSD', 'Other Account GBP');
+  const otherBrokerFavorite = brokerSymbolFixture('US30.pro', 'Other Broker US30');
+  const legacyFavorite = brokerSymbolFixture('LEGACY', 'Legacy Unscoped');
+  await page.addInitScript(
+    ({ demo, otherAccount, otherBroker, legacy }) => {
+      localStorage.setItem(
+        'better-charts.symbol-favorites.v2',
+        JSON.stringify({
+          '50123456@Broker-Demo': [demo],
+          '70009999@Broker-Demo': [otherAccount],
+          '70001234@Other-Broker': [otherBroker],
+        }),
+      );
+      // The pre-scoping key: its symbols belong to no account, so no session may show them.
+      localStorage.setItem('better-charts.symbol-favorites.v1', JSON.stringify([legacy]));
+    },
+    {
+      demo: demoFavorite,
+      otherAccount: sameBrokerOtherAccountFavorite,
+      otherBroker: otherBrokerFavorite,
+      legacy: legacyFavorite,
+    },
+  );
+  await gotoWithStub(page);
+  const { dialog, input } = await openSymbolSearch(page);
+  await expect(dialog.getByText('Demo Euro')).toBeVisible();
+  await expect(dialog.getByText('Other Account GBP')).toHaveCount(0);
+  await expect(dialog.getByText('Other Broker US30')).toHaveCount(0);
+  await expect(dialog.getByText('Legacy Unscoped')).toHaveCount(0);
+
+  await answerSymbolSearch(page, input, 'NAS100', [brokerSymbolFixture('NAS100', 'US Tech 100')]);
+  await dialog.getByRole('button', { name: 'Add NAS100 to favorites' }).click();
+  const storedFavorites = (accountKey: string) =>
+    storedListSymbols(page, 'better-charts.symbol-favorites.v2', accountKey);
+  const storedRecent = (accountKey: string) => storedListSymbols(page, 'better-charts.symbol-recent.v2', accountKey);
+  // Only the account that starred it gains the symbol: no other login, on this broker or another, is written.
+  await expect.poll(() => storedFavorites('50123456@Broker-Demo')).toEqual(['NAS100', 'EURUSD']);
+  await expect.poll(() => storedFavorites('70009999@Broker-Demo')).toEqual(['GBPUSD']);
+  await expect.poll(() => storedFavorites('70001234@Other-Broker')).toEqual(['US30.pro']);
+
+  // A pick belongs to the account that made it, so the demo account's own list records it…
+  await chooseSearchResult(dialog, 'NAS100');
+  await expect(page.locator('.chart-heading h1')).toHaveText('NAS100', { timeout: 10_000 });
+  await expect.poll(() => storedRecent('50123456@Broker-Demo')).toEqual(['NAS100']);
+
+  // …and the switch to the sibling login starts on that account's lists alone.
+  await switchToAccount(page, '70009999', 'Broker-Demo');
+  await openSymbolSearch(page);
+  await expect(dialog.getByText('Other Account GBP')).toBeVisible();
+  await expect(dialog.getByText('Demo Euro')).toHaveCount(0);
+  await expect(dialog.getByText('US Tech 100')).toHaveCount(0);
+  await expect.poll(() => storedRecent('70009999@Broker-Demo')).toEqual([]);
+  await dialog.getByRole('button', { name: 'Close search' }).click();
+  await expect(dialog).toBeHidden();
+
+  await switchToAccount(page, '70001234', 'Other-Broker');
+  await openSymbolSearch(page);
+  await expect(dialog.getByText('Other Broker US30')).toBeVisible();
+  await expect(dialog.getByText('Other Account GBP')).toHaveCount(0);
+  await expect(dialog.getByText('Demo Euro')).toHaveCount(0);
 });
