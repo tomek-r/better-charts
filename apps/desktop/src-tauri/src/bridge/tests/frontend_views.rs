@@ -1,6 +1,7 @@
 //! Frontend wire-shape tests for bridge status, symbol, quote, risk and account views.
 use super::common::*;
 use super::*;
+use trading_core::protocol::PortfolioSnapshot;
 
 #[test]
 fn status_uses_frontend_wire_shape() {
@@ -266,4 +267,24 @@ fn account_view_uses_frontend_camel_case_shape_and_identity_is_checked() {
         }
     )
     .is_err());
+}
+
+#[test]
+fn portfolio_view_serializes_broker_server_only_when_present() {
+    let snapshot = PortfolioSnapshot {
+        account_login: "123".into(),
+        captured_at_ms: 1,
+        positions: vec![],
+        orders: vec![],
+    };
+    let unbound = serde_json::to_value(PortfolioView::from(snapshot.clone())).unwrap();
+    assert!(unbound.get("brokerServer").is_none());
+    assert!(unbound.get("broker_server").is_none());
+
+    let bound = serde_json::to_value(
+        PortfolioView::from(snapshot).with_broker_server("Broker-Demo".into()),
+    )
+    .unwrap();
+    assert_eq!(bound["brokerServer"], "Broker-Demo");
+    assert!(bound.get("broker_server").is_none());
 }

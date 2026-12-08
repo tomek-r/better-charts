@@ -8,6 +8,9 @@ const SEARCH_DEBOUNCE_MS = 200;
 
 interface SymbolSearchResultsState {
   searchOpen: boolean;
+  connected: boolean;
+  /** The `login@server` identity the answers belong to: another account searches through its own session. */
+  accountKey: string | undefined;
   searchQuery: string;
   searchQueryRef: RefObject<string>;
   setSearchResults: Dispatch<SetStateAction<BrokerSymbol[]>>;
@@ -17,11 +20,13 @@ interface SymbolSearchResultsState {
 }
 
 /**
- * While the search is open: takes the backend's `symbol-search-result` events for the current query,
- * and asks the backend for the typed query after a short pause.
+ * While the search is open on a connected bridge: takes the backend's `symbol-search-result` events for the
+ * current query, and asks the backend for the typed query after a short pause.
  */
 export function useSymbolSearchResults({
   searchOpen,
+  connected,
+  accountKey,
   searchQuery,
   searchQueryRef,
   setSearchResults,
@@ -63,10 +68,11 @@ export function useSymbolSearchResults({
   }, [searchOpen, searchQueryRef, setSearchError, setSearchLoading, setSearchResults, setSearchSource]);
 
   useEffect(() => {
-    if (!searchOpen || !searchQuery.trim()) {
+    if (!searchOpen || !connected || !searchQuery.trim()) {
       setSearchResults([]);
       setSearchSource(undefined);
       setSearchLoading(false);
+      setSearchError(undefined);
       return;
     }
     let active = true;
@@ -87,5 +93,14 @@ export function useSymbolSearchResults({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [searchOpen, searchQuery, setSearchError, setSearchLoading, setSearchResults, setSearchSource]);
+  }, [
+    searchOpen,
+    connected,
+    accountKey,
+    searchQuery,
+    setSearchError,
+    setSearchLoading,
+    setSearchResults,
+    setSearchSource,
+  ]);
 }

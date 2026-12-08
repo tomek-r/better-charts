@@ -166,6 +166,7 @@ function normalizeOrder(raw: Partial<PendingOrder>): PendingOrder {
 export function normalizePortfolio(raw: PortfolioSnapshot): PortfolioSnapshot {
   return {
     accountLogin: String(raw.accountLogin ?? ''),
+    ...(raw.brokerServer ? { brokerServer: String(raw.brokerServer) } : {}),
     capturedAtMs: Number(raw.capturedAtMs ?? 0),
     positions: (raw.positions ?? []).map(normalizePosition),
     orders: (raw.orders ?? []).map(normalizeOrder),

@@ -282,6 +282,9 @@ pub(crate) async fn run_handshake(
     // account or broker may list them.
     clear_indicator_series(state);
     clear_unavailable_other_symbols(state);
+    // Symbols and broker metadata belong to one `login@server`: rebind the
+    // mirror so another account or broker never sees them.
+    state.bind_symbol_cache_account(&hello_payload.account_login, &hello_payload.broker_server);
     clear_indicator_ticks(state);
     *state
         .pending_tick_profile

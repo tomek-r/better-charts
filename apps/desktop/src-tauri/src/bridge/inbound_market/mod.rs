@@ -167,14 +167,14 @@ pub(crate) async fn portfolio_snapshot(inbound: &Inbound<'_>, message: Envelope)
         Err(_) => return InboundOutcome::Teardown("invalid portfolio snapshot"),
     };
     match claim_for_session(inbound.state, inbound.session_id, || {
-        let account_login = inbound
+        let account = inbound
             .state
             .account
             .lock()
             .expect("account mutex poisoned")
             .as_ref()
-            .map(|value| value.account_login.clone());
-        let Some(account_login) = account_login else {
+            .map(|value| (value.account_login.clone(), value.broker_server.clone()));
+        let Some((account_login, broker_server)) = account else {
             return InboundOutcome::Continue;
         };
         if snapshot.account_login != account_login {
@@ -183,7 +183,8 @@ pub(crate) async fn portfolio_snapshot(inbound: &Inbound<'_>, message: Envelope)
         if snapshot.validate().is_err() {
             return InboundOutcome::Teardown("invalid portfolio snapshot");
         }
-        let view = PortfolioView::from(snapshot);
+        // The event carries the server too: a login alone is shared by different brokers.
+        let view = PortfolioView::from(snapshot).with_broker_server(broker_server);
         *inbound
             .state
             .portfolio

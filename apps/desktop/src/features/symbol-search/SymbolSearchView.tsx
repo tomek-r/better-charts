@@ -3,8 +3,13 @@ import { SymbolSearchDialog } from './SymbolSearchDialog';
 import { useSymbolSearch } from './useSymbolSearch';
 import type { BrokerSymbol } from '../../shared/bridge/types';
 import { useBridgeActions } from '../bridge/BridgeSessionProvider';
-import { useBridgeConnectionSelector, useLastSymbolSelection } from '../bridge/bridgeSelectors';
+import {
+  useBridgeAccountSelector,
+  useBridgeConnectionSelector,
+  useLastSymbolSelection,
+} from '../bridge/bridgeSelectors';
 import { useSymbolSearchControls, useSymbolSearchOpen } from './SymbolSearchProvider';
+import { accountIdentityKey } from '../bridge/lastChartSelection/lastChartSelection';
 import { useRecentSymbols, useSymbolListPersistence } from './useSymbolLists';
 import { useSymbolSearchHotkeys } from './useSymbolSearchHotkeys';
 import { useSymbolSearchResults } from './useSymbolSearchResults';
@@ -26,7 +31,14 @@ export function SymbolSearchView() {
     }
     setSearchClosing(true);
   }, [searchOpen, searchClosing]);
-  const search = useSymbolSearch();
+  // Favorites and recents belong to the MT5 account that listed the symbols, so a switch to another
+  // broker or another login starts on that account's lists instead of showing symbols it does not offer.
+  const accountLogin = useBridgeAccountSelector((account) => account?.accountLogin);
+  const accountBrokerServer = useBridgeAccountSelector((account) => account?.brokerServer);
+  const statusAccount = useBridgeConnectionSelector(({ status }) => status.account);
+  const statusServer = useBridgeConnectionSelector(({ status }) => status.server);
+  const accountKey = accountIdentityKey(accountLogin || statusAccount, accountBrokerServer || statusServer);
+  const search = useSymbolSearch(accountKey);
   const { chooseSymbol } = useBridgeActions();
   // A boolean, so a heartbeat that leaves the state alone does not re-render the search view.
   const connected = useBridgeConnectionSelector(({ status }) => status.state === 'connected');
@@ -44,6 +56,7 @@ export function SymbolSearchView() {
     setSearchError,
     favorites,
     recent,
+    listsAccountKey,
     setRecent,
     searchQueryRef,
     toggleFavorite,
@@ -55,6 +68,8 @@ export function SymbolSearchView() {
 
   useSymbolSearchResults({
     searchOpen,
+    connected,
+    accountKey,
     searchQuery,
     searchQueryRef,
     setSearchResults,
@@ -62,7 +77,7 @@ export function SymbolSearchView() {
     setSearchLoading,
     setSearchError,
   });
-  useSymbolListPersistence(favorites, recent);
+  useSymbolListPersistence(accountKey, listsAccountKey, favorites, recent);
   useRecentSymbols(lastSymbolSelection, setRecent);
 
   useEffect(() => {
