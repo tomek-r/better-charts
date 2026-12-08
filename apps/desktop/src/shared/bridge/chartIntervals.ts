@@ -14,6 +14,7 @@ import {
   chartIntervalLabel,
   chartIntervalLongLabel,
   chartIntervalOf,
+  MAX_RANGE_TICKS_PER_BAR,
   MAX_TICKS_PER_BAR,
   type AggregatedInterval,
 } from './chartIntervalModel';
@@ -192,15 +193,18 @@ export function intervalSection(code: string): IntervalSection {
 }
 
 /**
- * Where an interval sorts, within its own section of the menu: a tick interval by its tick count, a range
- * interval by the range it spans, and every other one by its own length. The offset keeps the orders of
- * different kinds apart: a tick code counts at most `MAX_TICKS_PER_BAR` ticks, so its key stays below the
- * shortest time interval's seconds.
+ * Where an interval sorts: ticks first, then ranges, then time-based intervals, and by count or length
+ * within each group. The offsets keep the three groups apart because a tick code counts at most
+ * `MAX_TICKS_PER_BAR` and a range code counts at most `MAX_RANGE_TICKS_PER_BAR`, while time-based
+ * intervals start at 1 second.
  */
 export function intervalOrderKey(code: string): number {
   const grouping = tickGroupingOf(code);
   if (grouping?.kind === 'ticks') {
-    return grouping.ticksPerBar - MAX_TICKS_PER_BAR - 1;
+    return grouping.ticksPerBar - MAX_TICKS_PER_BAR - MAX_RANGE_TICKS_PER_BAR - 2;
   }
-  return grouping?.kind === 'range' ? grouping.rangeTicks : timeframeSeconds(code);
+  if (grouping?.kind === 'range') {
+    return grouping.rangeTicks - MAX_RANGE_TICKS_PER_BAR - 1;
+  }
+  return timeframeSeconds(code);
 }
