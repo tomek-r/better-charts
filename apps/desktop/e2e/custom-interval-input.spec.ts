@@ -87,12 +87,12 @@ test.describe('where an interval sits in the menu', () => {
     expect(intervalSection('MN4')).toBe('days');
   });
 
-  test('tick intervals sort first by their count, then every other interval by its length', () => {
-    const sorted = ['MN4', 'M7', 'T37', 'S5', 'M1', 'T1'].sort(
+  test('intervals sort by group (ticks, ranges, time-based) and by count or length within each group', () => {
+    const sorted = ['MN4', 'R4000', 'M7', 'T37', 'R400', 'S5', 'M1', 'T1'].sort(
       (first, second) => intervalOrderKey(first) - intervalOrderKey(second),
     );
 
-    expect(sorted).toEqual(['T1', 'T37', 'S5', 'M1', 'M7', 'MN4']);
+    expect(sorted).toEqual(['T1', 'T37', 'R400', 'R4000', 'S5', 'M1', 'M7', 'MN4']);
   });
 });
 
