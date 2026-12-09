@@ -731,7 +731,8 @@ stub. Real-account testing is unvalidated. See [release checklist](RELEASING.md)
 
 The MetaEditor compile command and the attach-on-restart startup files were
 verified by hand on macOS with the official MT5 application; the in-app restart
-flow still needs a manual check there. Windows and Linux discovery, compile
+flow was checked there on 2026-12-09. Windows and Linux discovery, compile
 commands and launches are covered by unit tests only; the restart closes MT5 with
 `taskkill`/`pkill`, which may close it less gracefully than quitting it. The EA's
-move onto an ordinary chart is not yet verified on a real terminal.
+move onto an ordinary chart was verified in that same check (a quit and relaunch
+kept the EA attached); Windows and Linux are unverified.
