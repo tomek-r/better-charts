@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import { INITIAL_TICK_BARS } from '../src/features/bridge/market/chartTickBars';
-import { tickBarTimeline, type FoldGrouping } from '../src/features/chart/engine/bars/tickBarTimeline';
 import type { IndicatorTick } from '../src/shared/bridge/types';
 import { clearPriceAxisPaints, priceAxisPaints, recordPriceAxisText } from './helpers/canvasText';
 import { openChart } from './helpers/openChart';
+import { tickBarTimeline, type FoldGrouping } from './helpers/tickBarTimeline';
 import {
   chartBars,
   chooseInterval,
@@ -27,8 +27,9 @@ import {
 import { MS_PER_SECOND } from '../src/shared/time/units';
 
 /**
- * The chart's range intervals: bars of N ticks of price, which the host groups from the chart symbol's raw
- * ticks, which the chart keeps live from the quotes, and whose older pages a scroll reads back to.
+ * The chart's range intervals: bars of N ticks of price, which the host groups from the chart symbol's raw ticks.
+ * The host reads MT5's ticks again after each quote and publishes the bars they changed, so a quote's ticks
+ * extend the bars on screen while a quote of its own changes none; a scroll reads the older pages back to.
  */
 
 /** The ticks of price one R10 bar spans, and the tick size the stub's EURUSD trades in. */
@@ -59,6 +60,13 @@ const SMALL_FEED: RecordedTicks[] = [{ symbol: 'EURUSD', ticks: SMALL_TICKS }];
 /** The price a bar closes on when a tick breaks its range: the bar's far edge and one range past it. */
 const FIRST_BOUND = 1.085 + RANGE_SPAN;
 const SECOND_BOUND = FIRST_BOUND + RANGE_SPAN;
+/** The tick MT5 records after the stub clock, which the quoted read takes: it breaks the newest bar's range. */
+const BREAKING_TICKS = [tickAt(STUB_NOW + MS_PER_SECOND, '1.0853')];
+const BREAKING_FEED: RecordedTicks[] = [{ symbol: 'EURUSD', ticks: [...SMALL_TICKS, ...BREAKING_TICKS] }];
+/** The ticks MT5 records after the clock, each a range and a tick above the one before: a bar with a tick of its own. */
+const JUMP_TICK_COUNT = 5;
+const JUMP_TICKS = risingRangeTicks(STUB_NOW + MS_PER_SECOND, JUMP_TICK_COUNT, SECOND_BOUND + TICK_SIZE);
+const JUMP_FEED: RecordedTicks[] = [{ symbol: 'EURUSD', ticks: [...SMALL_TICKS, ...JUMP_TICKS] }];
 
 /** The instant a rebuild test's feed starts at, which its ticks then walk a second at a time. */
 const FEED_START_MS = STUB_NOW - 3000 * MS_PER_SECOND;
@@ -97,6 +105,14 @@ const REBUILT_FEED = rangeFeed(200, 500);
 const REBUILT_SERIES = tickBarTimeline(REBUILT_FEED[0].ticks, RANGE_GROUPING).bars;
 /** A feed whose older ticks need more than one page, so a scroll that rebuilt once can ask for another. */
 const PAGED_FEED = rangeFeed(200, 1400);
+/** The price the ticks after the clock continue the rebuilt feed's rise from: one break step above its newest tick. */
+const LATER_TICK_PRICE =
+  Number(REBUILT_FEED[0].ticks[REBUILT_FEED[0].ticks.length - 1].bid) + RANGE_BREAK_TICKS * TICK_SIZE;
+/** The ticks MT5 records after the stub clock, each a whole range and a tick above the one before. */
+const LATER_TICK_COUNT = 3;
+const LATER_TICKS = risingRangeTicks(STUB_NOW + MS_PER_SECOND, LATER_TICK_COUNT, LATER_TICK_PRICE);
+/** The rebuilt feed, plus the ticks only a quote after the clock makes the chart draw. */
+const REBUILT_LIVE_FEED: RecordedTicks[] = [{ symbol: 'EURUSD', ticks: [...REBUILT_FEED[0].ticks, ...LATER_TICKS] }];
 
 /** Scrolls the pane to the bars before its oldest one, which is what asks the host for an older page. */
 async function scrollToOldestBar(page: Page): Promise<void> {
@@ -151,14 +167,32 @@ test('picking R10 asks the host for its range bars, which draw two bars of ten t
 });
 
 test('a quote that breaks the range closes the bar on its bound and opens the next on it', async ({ page }) => {
-  await openRangeChart(page, SMALL_FEED, 2);
+  await openRangeChart(page, BREAKING_FEED, 2);
 
-  await pushEvent(page, 'quote-update', quote(STUB_NOW + MS_PER_SECOND, '1.0853'));
+  // The quote's own instant carries the tick MT5 recorded for it, which the host reads after accepting it.
+  await pushEvent(page, 'quote-update', quote(BREAKING_TICKS[0].timeMs, '1.0853'));
 
   await expect.poll(async () => (await chartBars(page)).length).toBe(3);
   const bars = await chartBars(page);
   expect(bars[1]).toMatchObject({ close: SECOND_BOUND, high: SECOND_BOUND });
   expect(bars[2]).toMatchObject({ open: SECOND_BOUND, low: SECOND_BOUND, close: 1.0853, volume: 1 });
+});
+
+test('a quote after a jump draws every range bar the recorded ticks build, each with ticks of its own', async ({
+  page,
+}) => {
+  await openRangeChart(page, JUMP_FEED, 2);
+
+  // One quote at the last of the ticks MT5 recorded after the read opened: the host reads the whole jump at once.
+  const newestTick = JUMP_TICKS[JUMP_TICKS.length - 1];
+  await pushEvent(page, 'quote-update', quote(newestTick.timeMs, newestTick.bid));
+
+  const recordedBars = tickBarTimeline(JUMP_FEED[0].ticks, RANGE_GROUPING).bars;
+  await expect.poll(async () => (await chartBars(page)).length).toBe(recordedBars.length);
+  expect(await chartBars(page)).toEqual(recordedBars);
+  // Every bar the jump drew groups a tick of its own: none of them was stepped over without one.
+  const jumpedBars = (await chartBars(page)).slice(2);
+  expect(jumpedBars.every((bar) => bar.volume >= 1)).toBe(true);
 });
 
 test('an R10 chart draws no bar countdown', async ({ page }) => {
@@ -213,6 +247,29 @@ test('a rebuilt range draw settles the older ask, so the next scroll asks for th
 
   // The rebuilt draw settled the ask in flight: this scroll reads the page before the one it drew.
   await expect.poll(() => tickReads(page), { timeout: 15_000 }).toBeGreaterThan(readsAfterRebuild);
+});
+
+test('scrolling left after live bars keeps them', async ({ page }) => {
+  await openRangeChart(page, REBUILT_LIVE_FEED, INITIAL_TICK_BARS);
+  const newestTick = LATER_TICKS[LATER_TICKS.length - 1];
+  await pushEvent(page, 'quote-update', quote(newestTick.timeMs, newestTick.bid));
+
+  // A break can step over a whole range, so the oracle decides how many bars the live read adds.
+  const recordedBars = tickBarTimeline(REBUILT_LIVE_FEED[0].ticks, RANGE_GROUPING).bars;
+  const addedBars = recordedBars.length - REBUILT_SERIES.length;
+  await expect
+    .poll(async () => (await chartBars(page)).length, { timeout: 15_000 })
+    .toBe(INITIAL_TICK_BARS + addedBars);
+  // The live read replaced the newest bar and added the rest, which reach the chart as the oracle groups them.
+  const liveBars = (await chartBars(page)).slice(-(addedBars + 1));
+  expect(liveBars).toEqual(recordedBars.slice(-(addedBars + 1)));
+
+  await scrollUntilOlderRead(page);
+  await expect.poll(async () => (await chartBars(page)).length, { timeout: 15_000 }).toBe(recordedBars.length);
+  const rebuilt = await chartBars(page);
+  // The rebuilt series covers every recorded tick, the live ones included, and still ends on the live bars.
+  expect(rebuilt).toEqual(recordedBars);
+  expect(rebuilt.slice(-(addedBars + 1))).toEqual(liveBars);
 });
 
 test.describe('the range intervals in the interval menu', () => {

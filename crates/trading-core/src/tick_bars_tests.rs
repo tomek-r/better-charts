@@ -541,3 +541,129 @@ fn range_size_refuses_zero_ticks_and_a_tick_size_not_above_zero() {
     assert_eq!(RangeSize::new(0, dec(RANGE_TICK_SIZE)), None);
     assert_eq!(RangeSize::new(TEN_TICK_RANGE, dec("0")), None);
 }
+
+/// Asserts that continuing the series every split of `walk` builds with the ticks
+/// after it is the series the whole walk builds: the forming bar of the earlier
+/// series takes the later ticks, so a host that reads on never rebuilds a bar.
+fn assert_every_split_continues_the_whole_series(walk: &[PricedTick], grouping: TickGrouping) {
+    let whole = whole_tick_bars(walk, grouping);
+    for split in 0..=walk.len() {
+        let mut continued = whole_tick_bars(&walk[..split], grouping);
+        let forming = continued.pop();
+        continued.extend(extend_tick_bars(forming, &walk[split..], grouping));
+
+        assert_eq!(
+            continued, whole,
+            "continued from the split at tick {}",
+            split
+        );
+    }
+}
+
+#[test]
+fn an_n_tick_series_continued_from_its_forming_bar_is_the_whole_series() {
+    // Twenty-three ticks a second apart: two whole bars and the three ticks of a
+    // third, so the splits fall inside and on the end of a forming bar.
+    let walk = priced_ticks(&rising_ticks(FIRST_TICK_MS, 23, FIRST_PRICE));
+    let grouping = TickGrouping::Ticks(TICKS_PER_BAR);
+
+    assert_every_split_continues_the_whole_series(&walk, grouping);
+}
+
+#[test]
+fn a_seconds_series_continued_from_its_forming_bar_is_the_whole_series() {
+    // Thirteen ticks a second apart, on the blocks of five seconds the cases hold
+    // a bar to.
+    let walk = priced_ticks(&rising_ticks(FIRST_TICK_MS, 13, FIRST_PRICE));
+    let grouping = TickGrouping::Seconds(SECONDS_PER_BAR);
+
+    assert_every_split_continues_the_whole_series(&walk, grouping);
+}
+
+#[test]
+fn a_range_series_continued_from_its_forming_bar_is_the_whole_series() {
+    // 1.0885 is three ranges above the bar opened at 1.0850, and 1.0850 is three
+    // ranges below the 1.0886 high reached after it, so the walk draws the filler
+    // bars of a jump upwards and of a break downwards.
+    let walk = [
+        priced_tick(FIRST_TICK_MS, "1.0850"),
+        priced_tick(FIRST_TICK_MS, "1.0885"),
+        priced_tick(FIRST_TICK_MS, "1.0886"),
+        priced_tick(FIRST_TICK_MS + MILLISECONDS_PER_SECOND, "1.0850"),
+        priced_tick(FIRST_TICK_MS + 2 * MILLISECONDS_PER_SECOND, "1.0851"),
+    ];
+    let grouping = TickGrouping::Range(range_size(TEN_TICK_RANGE));
+
+    assert_every_split_continues_the_whole_series(&walk, grouping);
+}
+
+#[test]
+fn extending_a_series_with_no_ticks_leaves_its_forming_bar_alone() {
+    let forming = bar(FIRST_TICK_S, "1.0850,1.0860,1.0850,1.0855", 4);
+    let groupings = [
+        TickGrouping::Ticks(TICKS_PER_BAR),
+        TickGrouping::Seconds(SECONDS_PER_BAR),
+        TickGrouping::Range(range_size(TEN_TICK_RANGE)),
+    ];
+
+    for grouping in groupings {
+        assert_eq!(
+            extend_tick_bars(Some(forming), &[], grouping),
+            vec![forming]
+        );
+    }
+}
+
+#[test]
+fn extending_no_forming_bar_builds_the_series_the_whole_walk_builds() {
+    let walk = priced_ticks(&rising_ticks(FIRST_TICK_MS, 13, FIRST_PRICE));
+    let groupings = [
+        TickGrouping::Ticks(TICKS_PER_BAR),
+        TickGrouping::Seconds(SECONDS_PER_BAR),
+        TickGrouping::Range(range_size(TEN_TICK_RANGE)),
+    ];
+
+    for grouping in groupings {
+        assert_eq!(
+            extend_tick_bars(None, &walk, grouping),
+            whole_tick_bars(&walk, grouping)
+        );
+    }
+}
+
+#[test]
+fn an_n_tick_forming_bar_takes_three_ticks_and_the_fourth_opens_a_bar_a_second_later() {
+    // A forming bar three ticks short of ten, then four ticks all inside its own
+    // second: the third makes the bar whole and the fourth opens the next one.
+    let forming = bar(FIRST_TICK_S, "1.0850,1.0870,1.0850,1.0860", 7);
+    let ticks = [
+        priced_tick(FIRST_TICK_MS, "1.0861"),
+        priced_tick(FIRST_TICK_MS, "1.0862"),
+        priced_tick(FIRST_TICK_MS, "1.0863"),
+        priced_tick(FIRST_TICK_MS, "1.0864"),
+    ];
+
+    let bars = extend_tick_bars(Some(forming), &ticks, TickGrouping::Ticks(TICKS_PER_BAR));
+
+    let expected = vec![
+        bar(FIRST_TICK_S, "1.0850,1.0870,1.0850,1.0863", 10),
+        bar(FIRST_TICK_S + 1, "1.0864,1.0864,1.0864,1.0864", 1),
+    ];
+    assert_eq!(bars, expected);
+}
+
+#[test]
+fn a_seconds_tick_of_a_block_older_than_the_forming_bar_is_dropped() {
+    // The forming bar is the block ten o'clock's first five seconds make, so a
+    // tick of the block before it would rewrite history.
+    let forming = bar(FIRST_TICK_S + 5, "1.0860,1.0862,1.0860,1.0861", 2);
+    let older_tick = priced_tick(FIRST_TICK_MS, "1.0850");
+
+    let bars = extend_tick_bars(
+        Some(forming),
+        &[older_tick],
+        TickGrouping::Seconds(SECONDS_PER_BAR),
+    );
+
+    assert_eq!(bars, vec![forming]);
+}

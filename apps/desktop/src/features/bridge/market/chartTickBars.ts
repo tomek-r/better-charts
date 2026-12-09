@@ -1,4 +1,4 @@
-import { tickGroupingOf, type TickGrouping } from '../../../shared/bridge/chartIntervals';
+import { tickGroupingOf } from '../../../shared/bridge/chartIntervals';
 import type {
   Candle,
   ChartTickBar,
@@ -7,7 +7,6 @@ import type {
   MarketSnapshot,
 } from '../../../shared/bridge/types';
 import { toRenderBar, type RenderBar } from '../../chart/engine/bars/renderBar';
-import { foldGroupingOf, foldTick, type TickBarTimeline } from '../../chart/engine/bars/tickBarTimeline';
 import type { ChartController } from '../../chart/engine/surface/chartController';
 import type { BridgeSessionState } from '../useBridgeSession';
 import { applyAcceptedSnapshot, snapshotViewportMode } from './applyAcceptedSnapshot';
@@ -44,8 +43,6 @@ export interface ChartTickBarsDeps extends TickBarsWindowTarget {
   readonly bars: ChartTickBarsPort;
   /** The newest instant the bridge has reported for the feed; the desktop clock until it reports one. */
   readonly brokerNowMs: () => number;
-  /** The tick size the bridge reported for `symbol`, which a range's bars are measured in; unset while unknown. */
-  readonly tickSizeOf: (symbol: string) => number | undefined;
   /**
    * Called once the opening read settles — its draw taken, its read refused or the read stopped — so what waits for
    * it can stop waiting, whatever the read found.
@@ -106,6 +103,19 @@ function renderBarsOf(candles: readonly Candle[]): RenderBar[] {
   return candles.map(toRenderBar).filter((bar): bar is RenderBar => bar !== null);
 }
 
+/** The candles the host's own bars are drawn from, exactly as the draw carries them. */
+function candlesOfDraw(draw: ChartTickBarsEvent): Candle[] {
+  return draw.bars.map(candleOfHostBar);
+}
+
+/**
+ * The bars `draw` carries, as the chart draws them: a tick bar the host grouped is drawn exactly as it comes,
+ * short of the ones the chart library refuses.
+ */
+function renderBarsOfDraw(draw: ChartTickBarsEvent): RenderBar[] {
+  return renderBarsOf(candlesOfDraw(draw));
+}
+
 /** The symbol and interval a read draws, which is what tells one read from another. */
 type ChartRead = { readonly symbol: string; readonly interval: string };
 
@@ -117,33 +127,27 @@ function isReadOf(read: ChartRead | null, symbol: string, interval: string): boo
 /** The chart error a tick read that found no tick at all ends its pick with. */
 const NO_TICKS_MESSAGE = 'No ticks were found for this interval.';
 
-/** Only the count of these prices is read: a full count closes the forming bar. */
-function formingPricesOf(newestBar: RenderBar | undefined, grouping: TickGrouping | undefined): number[] {
-  if (newestBar === undefined || grouping === undefined || grouping.kind !== 'ticks') {
-    return [];
-  }
-  if (newestBar.volume >= grouping.ticksPerBar) {
-    return [];
-  }
-  const formingPrice = newestBar.close;
-  return Array.from({ length: newestBar.volume }, () => formingPrice);
-}
+/**
+ * The newest bar a live draw may replace in place, through the chart's own live update. A draw reaching further
+ * back changed older bars too, which only a redrawn series shows.
+ */
+const LIVE_REPLACED_BARS = 1;
 
 /**
  * The chart's bars while a tick-built interval is shown: the interval's bars as the host groups them
  * from the symbol's raw ticks, drawn one pane at a time and then one page of older bars per scroll
  * past the oldest bar.
  *
- * The host reads the ticks, sizes its windows around the rate the page before showed, holds the bars
- * short of a group and stops at a pane; the chart only draws what each draw brings. Quotes are
- * sampled, not lossless (see docs/CURRENT_STATE.md), so a forming bar holds the ticks that reached the
- * app rather than every tick the broker saw.
+ * The host reads MT5's ticks itself, after each quote as much as on demand, and publishes the bars those
+ * ticks changed; the chart only draws what each draw brings. A quote alone changes no bar: only the ticks
+ * the host reads after it build one.
  */
 export class ChartTickBars {
-  private timeline: TickBarTimeline | null = null;
+  /** The bars the read on screen drew, oldest first; null while it drew none. */
+  private drawnBars: RenderBar[] | null = null;
   private drawing: ChartRead | null = null;
   /**
-   * The read whose bars the timeline holds: the opening draw that drew them names it, so the bars another
+   * The read whose bars are drawn: the opening draw that drew them names it, so the bars another
    * interval's read left on screen are not taken for this read's own.
    */
   private drawnRead: ChartRead | null = null;
@@ -161,8 +165,8 @@ export class ChartTickBars {
 
   /**
    * Draws `interval`'s bars of `symbol` from the host's read, replacing any read in flight. The same symbol's
-   * bars keep drawing live ticks until the new read's opening draw replaces them; another symbol's bars go at
-   * once, because the new symbol's quotes must not fold into them.
+   * bars keep drawing the read's live bars until the new read's opening draw replaces them; another symbol's
+   * bars go at once, because the new read's live bars must not be taken for them.
    */
   show(symbol: string, interval: string): void {
     const grouping = tickGroupingOf(interval);
@@ -170,8 +174,8 @@ export class ChartTickBars {
       return;
     }
     this.dropBarsOfAnotherSymbol(symbol);
-    // The shown timeframe, and so the grouping live ticks fold with, moves on with the opening draw
-    // alone: keeping the bars on screen is what keeps the chart drawing them until then.
+    // The bars on screen, and so what a live draw replaces, stay with the read that drew them until this
+    // read's opening draw replaces them.
     this.resetPaging();
     this.drawing = { symbol, interval };
     this.openingPending = true;
@@ -186,7 +190,7 @@ export class ChartTickBars {
   requestOlderTicks(): void {
     // While an opening is pending, the read in flight is about to be replaced: an older page of it would
     // be drawn by a read that is gone.
-    if (this.timeline === null || this.openingPending || this.olderPending || this.readEnded) {
+    if (this.drawnBars === null || this.openingPending || this.olderPending || this.readEnded) {
       return;
     }
     this.olderPending = true;
@@ -196,32 +200,16 @@ export class ChartTickBars {
     });
   }
 
-  /** Folds a live quote into the forming bar of the tick interval on screen, when one is shown. */
-  addTick(tick: IndicatorTick): void {
+  /** Notes the newest instant a live tick carried, which a later read must not look past. */
+  noteNewestTick(tick: IndicatorTick): void {
     if (tick.timeMs > this.newestTickMs) {
       this.newestTickMs = tick.timeMs;
     }
-    const symbol = this.deps.session.currentSymbol.current;
-    const grouping = tickGroupingOf(this.deps.session.currentTimeframe.current);
-    // A range grouping measures its bars in the symbol's tick size, which the interval itself does not carry.
-    const foldGrouping =
-      symbol === undefined || grouping === undefined
-        ? undefined
-        : foldGroupingOf(grouping, this.deps.tickSizeOf(symbol));
-    if (foldGrouping === undefined || this.timeline === null) {
-      return;
-    }
-    const next = foldTick(this.timeline, tick, foldGrouping);
-    if (next === this.timeline) {
-      return;
-    }
-    this.timeline = next;
-    this.drawNewestBar();
   }
 
   /** Drops the host's read and the bars it drew, so the chart stops taking this interval's bars. */
   stop(): void {
-    this.timeline = null;
+    this.drawnBars = null;
     this.settleOpening();
     this.resetPaging();
     this.drawing = null;
@@ -241,7 +229,7 @@ export class ChartTickBars {
     if (!isReadOf(this.drawing, symbol, interval)) {
       return false;
     }
-    return this.openingPending || (this.timeline !== null && isReadOf(this.drawnRead, symbol, interval));
+    return this.openingPending || (this.drawnBars !== null && isReadOf(this.drawnRead, symbol, interval));
   }
 
   /** Tells the host an opening read settled, once: what waits for that read stops waiting however it ended. */
@@ -259,17 +247,26 @@ export class ChartTickBars {
     this.readEnded = false;
   }
 
-  /** Drops the bars on screen when they belong to another symbol, whose quotes they must never take. */
+  /** Drops the bars on screen when they belong to another symbol, whose live bars they must never take. */
   private dropBarsOfAnotherSymbol(symbol: string): void {
     if (this.drawnRead === null || this.drawnRead.symbol === symbol) {
       return;
     }
-    this.timeline = null;
+    this.drawnBars = null;
     this.drawnRead = null;
   }
 
-  /** Takes one draw of the host's read, unless the chart moved on to another symbol or interval. */
+  /**
+   * Takes one draw of the host's read: a live draw goes to the read whose bars are drawn, every other draw only
+   * while it names the read in flight.
+   */
   private takeDraw(draw: ChartTickBarsEvent): void {
+    if (draw.phase === 'live') {
+      // Live bars belong to the read whose bars are drawn, which until the new opening lands is the outgoing
+      // one: the read in flight has drawn nothing yet for them to land on.
+      this.takeLiveDraw(draw);
+      return;
+    }
     if (!isReadOf(this.drawing, draw.symbol, draw.interval)) {
       return;
     }
@@ -290,7 +287,14 @@ export class ChartTickBars {
     if (drawing === null) {
       return;
     }
-    this.drawWholeSeries(drawing, draw);
+    const candles = candlesOfDraw(draw);
+    if (candles.length === 0) {
+      // An opening with no whole bar found no tick at all, which its pick reports rather than draws.
+      this.deps.session.setChartError(NO_TICKS_MESSAGE);
+    } else {
+      this.readEnded = !draw.more;
+      this.drawWholeSeries(drawing, candles);
+    }
     this.settleOpening();
   }
 
@@ -304,65 +308,94 @@ export class ChartTickBars {
     if (drawing === null) {
       return;
     }
-    this.drawWholeSeries(drawing, draw);
+    const candles = candlesOfDraw(draw);
+    if (candles.length === 0) {
+      return;
+    }
+    this.readEnded = !draw.more;
+    this.drawWholeSeries(drawing, candles);
   }
 
   /**
-   * Draws `draw`'s bars as the read's whole series, which both an opening draw and a rebuilt one carry: the
-   * chart replaces its history with them and keeps its distance from the newest bar. A draw that found no
-   * whole bar leaves the bars on screen, and the read as open as it was for paging.
+   * Takes the bars MT5's ticks changed after a quote: the bars before the first of them stay, and the draw's own
+   * replace the rest. A draw that replaces no more than the newest bar drawn lands through the chart's live
+   * update; one that reached back past it changes older history, which only a redrawn series shows.
    */
-  private drawWholeSeries(read: ChartRead, draw: ChartTickBarsEvent): void {
-    const candles = draw.bars.map(candleOfHostBar);
-    const bars = renderBarsOf(candles);
-    if (bars.length === 0) {
-      // An opening with no bar found no tick at all; a rebuilt draw with none leaves the bars on screen.
-      if (draw.phase === 'opening') {
-        this.deps.session.setChartError(NO_TICKS_MESSAGE);
-      }
+  private takeLiveDraw(draw: ChartTickBarsEvent): void {
+    const drawn = this.drawnBars;
+    if (drawn === null || !isReadOf(this.drawnRead, draw.symbol, draw.interval)) {
       return;
     }
-    // The paging follows the draw before the chart takes it: a carried viewport can ask for older bars inside
-    // the replacement, and a read that reached the end of the feed has no page to answer it.
-    this.readEnded = !draw.more;
-    // A newest bar short of its interval's whole group keeps the ticks it drew as the forming bar, which
-    // the live ticks complete; a bar holding a whole group lets the next tick open one of its own.
-    const newestBar = bars[bars.length - 1];
-    this.timeline = { bars, formingPrices: formingPricesOf(newestBar, tickGroupingOf(read.interval)) };
+    const live = renderBarsOfDraw(draw);
+    const first = live[0];
+    if (first === undefined) {
+      return;
+    }
+    const kept = drawn.filter((bar) => bar.time < first.time);
+    const replaced = drawn.length - kept.length;
+    if (replaced > LIVE_REPLACED_BARS) {
+      // The bars kept on screen are drawn from their own candles, then the draw's bars as the host sent them.
+      const read = { symbol: draw.symbol, interval: draw.interval };
+      this.drawWholeSeries(read, [...kept.map(candleOfRenderBar), ...candlesOfDraw(draw)]);
+      return;
+    }
+    this.drawnBars = [...kept, ...live];
+    this.drawLiveBars(live);
+  }
+
+  /**
+   * Draws `candles` as the read's whole series, which both an opening draw and a rebuilt one carry, and which a live
+   * draw that reached back past the newest bar needs: the chart replaces its history with them and keeps its
+   * distance from the newest bar.
+   */
+  private drawWholeSeries(read: ChartRead, candles: readonly Candle[]): void {
+    this.drawnBars = renderBarsOf(candles);
     this.drawnRead = read;
-    showTickBarsWindow(this.deps, { symbol: read.symbol, timeframe: read.interval, complete: true, candles });
+    showTickBarsWindow(this.deps, {
+      symbol: read.symbol,
+      timeframe: read.interval,
+      complete: true,
+      candles: [...candles],
+    });
   }
 
   /** Puts the bars of the page a scroll asked for in front of the chart's, or ends its paging. */
   private takeOlderDraw(draw: ChartTickBarsEvent): void {
-    const timeline = this.timeline;
+    const drawn = this.drawnBars;
     this.olderPending = false;
-    if (timeline === null) {
+    if (drawn === null) {
       return;
     }
-    const candles = draw.bars.map(candleOfHostBar);
+    const candles = candlesOfDraw(draw);
     this.readEnded = !draw.more;
     if (candles.length === 0) {
       // Nothing older is left: the chart's paging learns there is no more history.
       this.deps.chart.current?.appendOlderHistory([], false);
       return;
     }
-    this.timeline = { bars: [...renderBarsOf(candles), ...timeline.bars], formingPrices: timeline.formingPrices };
+    this.drawnBars = [...renderBarsOf(candles), ...drawn];
     this.deps.chart.current?.appendOlderHistory(candles, draw.more);
   }
 
-  /** Draws the bar the newest tick belongs to, which the chart appends or replaces in place. */
-  private drawNewestBar(): void {
-    const bars = this.timeline?.bars ?? [];
-    const newest = bars[bars.length - 1];
+  /**
+   * Draws a live draw's bars through the chart's live update: the first replaces the newest bar drawn and the
+   * rest follow it, so the chart's history grows by those bars instead of being replaced.
+   */
+  private drawLiveBars(bars: readonly RenderBar[]): void {
     const { chart, session } = this.deps;
-    if (newest === undefined || !chart.current) {
+    if (!chart.current) {
       return;
     }
-    const candle = candleOfRenderBar(newest);
-    chart.current.updateCandle(candle);
-    session.latestCandleRef.current = candle;
-    session.setLatestCandle(candle);
+    let newest: Candle | undefined;
+    for (const bar of bars) {
+      newest = candleOfRenderBar(bar);
+      chart.current.updateCandle(newest);
+    }
+    if (newest === undefined) {
+      return;
+    }
+    session.latestCandleRef.current = newest;
+    session.setLatestCandle(newest);
   }
 
   /** Where the host's read ends: the newest instant the chart symbol is known to have reached. */

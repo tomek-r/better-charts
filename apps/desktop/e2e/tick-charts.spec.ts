@@ -12,7 +12,6 @@ import {
 } from '../src/shared/bridge/chartIntervals';
 import { lastChartSelectionKey } from '../src/features/bridge/lastChartSelection/lastChartSelection';
 import { INITIAL_TICK_BARS } from '../src/features/bridge/market/chartTickBars';
-import { foldTick, tickBarTimeline, type FoldGrouping } from '../src/features/chart/engine/bars/tickBarTimeline';
 import { indicatorSettingsSchema } from '../src/features/chart/engine/indicators/indicatorDisplaySettings';
 import { resolveSettingValues } from '../src/features/chart/engine/settings/settingsSchema';
 import { DEFAULT_CHART_TIME_LABELS, createChartTimeFormat } from '../src/features/chart/timeZone/chartTimeFormat';
@@ -37,6 +36,7 @@ import { openSmaSettingsFromRow } from './helpers/indicatorObjectTree';
 import { openChart } from './helpers/openChart';
 import { readStoredJson } from './helpers/pageStorage';
 import { EURUSD_CHART } from './helpers/savedIndicators';
+import { tickBarTimeline, type FoldGrouping } from './helpers/tickBarTimeline';
 import {
   chartBars,
   chooseInterval,
@@ -59,8 +59,9 @@ import {
 import { MS_PER_SECOND } from '../src/shared/time/units';
 
 /**
- * The chart's tick intervals: the interval model the selector offers, the N-tick
- * bars built from the symbol's raw ticks, and those bars kept live from the quotes.
+ * The chart's tick intervals: the interval model the selector offers, the N-tick bars built from the
+ * symbol's raw ticks, and those bars kept live from the ticks MT5 records, which the host reads after
+ * each quote — a quote of its own changes no bar.
  */
 
 /** Ten o'clock UTC, on a whole second, so every bar time of the pure cases is exact. */
@@ -155,48 +156,6 @@ test.describe('building the chart’s N-tick bars', () => {
       { time: FIRST_TICK_SECONDS + 2, open: 1.087, high: 1.088, low: 1.087, close: 1.088, volume: 2 },
     ]);
   });
-
-  test('a live tick extends the forming bar, and the tick after N closes it with a bar of its own', () => {
-    const closed = tickBarTimeline(risingTicks(TICKS_PER_BAR, FIRST_TICK_MS), ticksGrouping(TICKS_PER_BAR));
-    expect(closed.bars).toHaveLength(1);
-    expect(closed.formingPrices).toEqual([]);
-
-    let forming = foldTick(closed, tickAt(FIRST_TICK_MS + 30_000, '1.2000'), ticksGrouping(TICKS_PER_BAR));
-    expect(forming.bars).toHaveLength(2);
-    expect(forming.bars[1]).toEqual({
-      time: FIRST_TICK_SECONDS + 30,
-      open: 1.2,
-      high: 1.2,
-      low: 1.2,
-      close: 1.2,
-      volume: 1,
-    });
-
-    for (let taken = 2; taken <= TICKS_PER_BAR; taken += 1) {
-      const price = (1.2 + taken * 0.001).toFixed(4);
-      forming = foldTick(forming, tickAt(FIRST_TICK_MS + 30_000 + taken, price), ticksGrouping(TICKS_PER_BAR));
-    }
-    expect(forming.bars).toHaveLength(2);
-    expect(forming.formingPrices).toEqual([]);
-    expect(forming.bars[1]).toMatchObject({ volume: TICKS_PER_BAR, open: 1.2, high: 1.21, close: 1.21 });
-
-    const eleventh = foldTick(forming, tickAt(FIRST_TICK_MS + 40_000, '1.3000'), ticksGrouping(TICKS_PER_BAR));
-    expect(eleventh.bars).toHaveLength(3);
-    expect(eleventh.bars[2]).toEqual({
-      time: FIRST_TICK_SECONDS + 40,
-      open: 1.3,
-      high: 1.3,
-      low: 1.3,
-      close: 1.3,
-      volume: 1,
-    });
-  });
-
-  test('a tick carrying no price leaves the timeline as it was', () => {
-    const timeline = tickBarTimeline(risingTicks(2, FIRST_TICK_MS), ticksGrouping(TICKS_PER_BAR));
-
-    expect(foldTick(timeline, tickAt(FIRST_TICK_MS + 5000, '0'), ticksGrouping(TICKS_PER_BAR))).toBe(timeline);
-  });
 });
 
 test.describe('building the chart’s seconds bars', () => {
@@ -232,28 +191,6 @@ test.describe('building the chart’s seconds bars', () => {
     ]);
     expect(timeline.bars.map((bar) => bar.volume)).toEqual([1, 1]);
   });
-
-  test('a live tick extends the newest block, and the tick after it opens the next', () => {
-    const first = tickBarTimeline([tickAt(FIRST_TICK_MS + 1000, '1.0850')], secondsGrouping(5));
-
-    const extended = foldTick(first, tickAt(FIRST_TICK_MS + 4000, '1.0860'), secondsGrouping(5));
-    expect(extended.bars).toEqual([
-      { time: FIRST_TICK_SECONDS, open: 1.085, high: 1.086, low: 1.085, close: 1.086, volume: 2 },
-    ]);
-
-    const opened = foldTick(extended, tickAt(FIRST_TICK_MS + 6000, '1.0840'), secondsGrouping(5));
-    expect(opened.bars).toHaveLength(2);
-    expect(opened.bars[1]).toEqual({
-      time: FIRST_TICK_SECONDS + 5,
-      open: 1.084,
-      high: 1.084,
-      low: 1.084,
-      close: 1.084,
-      volume: 1,
-    });
-    // A tick of a block older than the newest bar would rewrite history, so it is dropped.
-    expect(foldTick(opened, tickAt(FIRST_TICK_MS, '1.2000'), secondsGrouping(5))).toBe(opened);
-  });
 });
 
 /** Twenty ticks a second apart inside the newest minute, which build two whole bars of ten. */
@@ -261,6 +198,18 @@ const FEED_TICKS = risingTicks(20, STUB_NOW - 19 * MS_PER_SECOND);
 const FEED: RecordedTicks[] = [{ symbol: 'EURUSD', ticks: FEED_TICKS }];
 /** The chart times of the two bars the feed builds. */
 const FEED_BAR_TIMES = [STUB_NOW / MS_PER_SECOND - 19, STUB_NOW / MS_PER_SECOND - 9];
+
+/** Ten ticks MT5 records a second apart after the stub clock, which reach the chart through the quotes after them. */
+const LATER_TICKS = risingTicks(TICKS_PER_BAR, STUB_NOW + MS_PER_SECOND);
+/** The tick after those ten, a point above the newest: its own quote opens the eleventh tick's bar. */
+const ELEVENTH_TICK = tickAt(STUB_NOW + (TICKS_PER_BAR + 1) * MS_PER_SECOND, '1.3000');
+/** The feed the quote cases read: the bars the chart opens with, then the ticks a quote then draws. */
+const QUOTED_FEED: RecordedTicks[] = [{ symbol: 'EURUSD', ticks: [...FEED_TICKS, ...LATER_TICKS, ELEVENTH_TICK] }];
+/** Three whole bars' ticks MT5 records before the chart hears of them, which one quote then draws at once. */
+const UNQUOTED_TICKS = risingTicks(3 * TICKS_PER_BAR, STUB_NOW + MS_PER_SECOND);
+const UNQUOTED_FEED: RecordedTicks[] = [{ symbol: 'EURUSD', ticks: [...FEED_TICKS, ...UNQUOTED_TICKS] }];
+/** The instant of a quote MT5 recorded no tick at: past the read's own last tick, before the next of the feed. */
+const TICKLESS_QUOTE_MS = STUB_NOW + 500;
 
 const eurusd = brokerSymbolFixture('EURUSD', 'Euro vs US Dollar');
 
@@ -310,26 +259,59 @@ test('choosing 10 ticks asks the host for the bars of the chart symbol’s ticks
   await expect(intervalButton(page, '10T')).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('each quote adds a tick to the forming bar and the eleventh opens a new bar', async ({ page }) => {
-  await gotoWithStub(page, { recordedTicks: FEED });
+/** Opens EURUSD on 10 ticks over `recordedTicks` and waits for the two bars its read opens on. */
+async function openTenTickChart(page: Page, recordedTicks: RecordedTicks[]): Promise<void> {
+  await gotoWithStub(page, { recordedTicks });
   await openChart(page);
   await chooseInterval(page, '10 ticks');
   await expect.poll(async () => (await chartBars(page)).length).toBe(2);
-  const firstQuoteMs = STUB_NOW + 5 * MS_PER_SECOND;
+}
 
-  await pushEvent(page, 'quote-update', quote(firstQuoteMs, priceOf(0)));
+test('each quote adds a tick to the forming bar and the eleventh opens a new bar', async ({ page }) => {
+  await openTenTickChart(page, QUOTED_FEED);
+
+  // Each quote's own instant carries one recorded tick, which the host reads for it.
+  await pushEvent(page, 'quote-update', quote(LATER_TICKS[0].timeMs, priceOf(0)));
   await expect.poll(async () => (await chartBars(page)).length).toBe(3);
   expect((await chartBars(page)).at(-1)).toMatchObject({ open: 1.085, high: 1.085, close: 1.085, volume: 1 });
 
   for (let index = 1; index < TICKS_PER_BAR; index += 1) {
-    await pushEvent(page, 'quote-update', quote(firstQuoteMs + index * MS_PER_SECOND, priceOf(index)));
+    await pushEvent(page, 'quote-update', quote(LATER_TICKS[index].timeMs, priceOf(index)));
   }
   await expect.poll(async () => (await chartBars(page)).at(-1)?.volume).toBe(TICKS_PER_BAR);
   expect((await chartBars(page)).at(-1)).toMatchObject({ open: 1.085, low: 1.085, close: 1.094, volume: 10 });
 
-  await pushEvent(page, 'quote-update', quote(firstQuoteMs + TICKS_PER_BAR * MS_PER_SECOND, '1.3000'));
+  await pushEvent(page, 'quote-update', quote(ELEVENTH_TICK.timeMs, '1.3000'));
   await expect.poll(async () => (await chartBars(page)).length).toBe(4);
   expect((await chartBars(page)).at(-1)).toMatchObject({ open: 1.3, high: 1.3, low: 1.3, close: 1.3, volume: 1 });
+});
+
+test('a quote after several unsent ticks draws every bar MT5 recorded, with their real volumes', async ({ page }) => {
+  await openTenTickChart(page, UNQUOTED_FEED);
+
+  // One quote at the newest tick MT5 recorded after the read opened: the host reads all three bars' ticks at once.
+  const newestTick = UNQUOTED_TICKS[UNQUOTED_TICKS.length - 1];
+  await pushEvent(page, 'quote-update', quote(newestTick.timeMs, '1.1140'));
+
+  const recordedBars = tickBarTimeline(UNQUOTED_FEED[0].ticks, ticksGrouping(TICKS_PER_BAR)).bars;
+  await expect.poll(async () => (await chartBars(page)).length).toBe(recordedBars.length);
+  expect(await chartBars(page)).toEqual(recordedBars);
+  // The bars that quote drew hold the ticks MT5 recorded for them, ten each.
+  const drawnVolumes = (await chartBars(page)).slice(2).map((bar) => bar.volume);
+  expect(drawnVolumes).toEqual([TICKS_PER_BAR, TICKS_PER_BAR, TICKS_PER_BAR]);
+});
+
+test('a quote with no new tick behind it changes no bar', async ({ page }) => {
+  await openTenTickChart(page, QUOTED_FEED);
+
+  // MT5 recorded no tick at this quote's instant, so the read behind it takes none and draws no bar.
+  await pushEvent(page, 'quote-update', quote(TICKLESS_QUOTE_MS, '1.3000'));
+  // The whole bar recorded after the clock reaches the chart through the next quote alone.
+  await pushEvent(page, 'quote-update', quote(LATER_TICKS[TICKS_PER_BAR - 1].timeMs, priceOf(TICKS_PER_BAR - 1)));
+
+  const recordedBars = tickBarTimeline([...FEED_TICKS, ...LATER_TICKS], ticksGrouping(TICKS_PER_BAR)).bars;
+  await expect.poll(async () => (await chartBars(page)).length).toBe(recordedBars.length);
+  expect(await chartBars(page)).toEqual(recordedBars);
 });
 
 /** The tag of a tick interval: a bare integer, where every price carries a decimal point. */
@@ -342,11 +324,16 @@ async function tickCountdownTexts(page: Page): Promise<string[]> {
     .filter((text) => TICK_COUNTDOWN_TEXT.test(text));
 }
 
+/** The ticks the countdown quotes stand for, recorded at the instants those quotes arrive at. */
+const COUNTDOWN_TICKS = [tickAt(STUB_NOW + 16_500, '1.0900'), tickAt(STUB_NOW + 17_500, '1.0901')];
+/** The feed that read opens on: the bars before the clock, and the two ticks the quotes then take. */
+const COUNTDOWN_FEED: RecordedTicks[] = [{ symbol: 'EURUSD', ticks: [...FEED_TICKS, ...COUNTDOWN_TICKS] }];
+
 test('a tick interval counts the ticks its bar still needs, and 5 minutes requests its history again', async ({
   page,
 }) => {
   await recordPriceAxisText(page);
-  await gotoWithStub(page, { recordedTicks: FEED });
+  await gotoWithStub(page, { recordedTicks: COUNTDOWN_FEED });
   await openChart(page);
   await page.evaluate(() => window.__chartTest?.scrollToRange({ from: -2, to: 14 }));
   // Light the countdown on the M5 window first, so its absence afterwards is the tick interval's doing.
@@ -358,12 +345,12 @@ test('a tick interval counts the ticks its bar still needs, and 5 minutes reques
   await chooseInterval(page, '10 ticks');
   await expect.poll(async () => (await chartBars(page)).length).toBe(2);
   await clearPriceAxisPaints(page);
-  // The newest of the two bars is whole, so the first quote opens the next bar and the tag counts it down.
-  await pushEvent(page, 'quote-update', quote(STUB_NOW + 16_500, '1.0900'));
+  // The newest of the two bars is whole, so the first quote's tick opens the next bar and the tag counts it down.
+  await pushEvent(page, 'quote-update', quote(COUNTDOWN_TICKS[0].timeMs, '1.0900'));
   await expect.poll(async () => tickCountdownTexts(page)).toContain('9');
-  // A second tick grows that same bar, so it still needs one fewer.
+  // A second recorded tick grows that same bar, so it still needs one fewer.
   await clearPriceAxisPaints(page);
-  await pushEvent(page, 'quote-update', quote(STUB_NOW + 17_500));
+  await pushEvent(page, 'quote-update', quote(COUNTDOWN_TICKS[1].timeMs, '1.0901'));
   await expect.poll(async () => tickCountdownTexts(page)).toContain('8');
   // Time has no say on a tick interval: the tag counts ticks, and the M5 window's mm:ss stays away.
   expect(await countdownTexts(page)).toEqual([]);

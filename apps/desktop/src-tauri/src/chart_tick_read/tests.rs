@@ -1,6 +1,6 @@
 use super::*;
 use rust_decimal::Decimal;
-use trading_core::tick_bars::RangeSize;
+use trading_core::tick_bars::{range_bars, RangeSize};
 
 /// The newest instant the bridge is known to have reached: every case reads back from it.
 const NOW_MS: i64 = 1_715_680_800_000;
@@ -777,5 +777,418 @@ fn a_dense_thousand_tick_read_never_truncates_a_frame_sized_page() {
     assert_eq!(
         step.draw.expect("the pane fills").bars.len(),
         INITIAL_TICK_BARS
+    );
+}
+
+/// The end of the live windows the live cases follow: five seconds past the newest instant the
+/// bridge is known to have reached.
+const LIVE_QUOTE_END_MS: i64 = NOW_MS + 5_000;
+
+/// The ticks that fill a pane of the live cases' one-tick bar read: one bar a tick.
+const PANE_TICKS_OF_ONE_TICK_BARS: usize = INITIAL_TICK_BARS;
+
+/// The ticks one bar of the live cases' N-tick read groups.
+const TICKS_PER_LIVE_BAR: u32 = 10;
+
+/// The ticks that fill a pane of ten-tick bars: a whole number of bars, so the newest bar the
+/// opening draws is whole.
+const PANE_TICKS_OF_TEN_TICK_BARS: usize = 5_000;
+
+/// A millisecond: how far one step moves a live window, and the one millisecond a page cut for size
+/// answers of its window's start.
+const ONE_MILLISECOND: i64 = 1;
+
+/// The facts a published bar carries, which a case compares bars by.
+type BarFacts = (i64, Decimal, Decimal, Decimal, Decimal, u64);
+
+/// What each of `bars` holds, oldest first.
+fn bar_facts(bars: &[TickBar]) -> Vec<BarFacts> {
+    bars.iter()
+        .map(|bar| {
+            (
+                bar.time_s, bar.open, bar.high, bar.low, bar.close, bar.volume,
+            )
+        })
+        .collect()
+}
+
+/// `count` ticks of the fake feed `spacing_ms` apart from `oldest_ms`.
+fn spaced_ticks(oldest_ms: i64, spacing_ms: i64, count: usize) -> Vec<PricedTick> {
+    (0..count)
+        .map(|index| {
+            let steps = i64::try_from(index).expect("a test's tick index an i64 counts");
+            feed_tick(oldest_ms + spacing_ms * steps)
+        })
+        .collect()
+}
+
+/// A read of `grouping` that has drawn: `pane_ticks` fake-feed ticks answer its newest window,
+/// spread evenly enough that one page holds them, and return the draw they filled the pane with.
+fn drawn_read(grouping: TickGrouping, pane_ticks: usize) -> (ChartTickRead, TickBarsDraw) {
+    let (mut read, step) = ChartTickRead::start(grouping, NOW_MS, PAGE_BOUND);
+    let newest = step.next.expect("the read asks for its newest window");
+    let pane_count = i64::try_from(pane_ticks).expect("a test's tick count an i64 counts");
+    let spacing_ms = (FIRST_WINDOW_MS / pane_count).max(1);
+    let ticks = spaced_ticks(newest.from_ms, spacing_ms, pane_ticks);
+    let step = read.accept_page(
+        newest.from_ms,
+        newest.to_ms,
+        true,
+        ticks.len(),
+        &ticks,
+        PAGE_BOUND,
+    );
+    let draw = step
+        .draw
+        .expect("a pane of ticks fills the pane in one page");
+    (read, draw)
+}
+
+#[test]
+fn a_range_read_folds_live_ticks_into_its_newest_bar_and_keeps_them_for_a_rebuild() {
+    let (mut read, step) =
+        ChartTickRead::start(TickGrouping::Range(ten_tick_range()), NOW_MS, PAGE_BOUND);
+    let newest = step.next.expect("the read asks for its newest window");
+    let opening_ticks = stepped_ticks(
+        newest.from_ms,
+        Decimal::new(NEWEST_PAGE_PRICE, 0),
+        RANGE_PAGE_TICKS,
+    );
+    let step = read.accept_page(
+        newest.from_ms,
+        newest.to_ms,
+        true,
+        opening_ticks.len(),
+        &opening_ticks,
+        PAGE_BOUND,
+    );
+    let opening = step.draw.expect("the newest page fills the pane");
+
+    let live_window = read
+        .follow_quote(LIVE_QUOTE_END_MS, PAGE_BOUND)
+        .expect("a drawn read follows the feed");
+    assert_eq!(
+        live_window.from_ms,
+        NOW_MS + HALF_OPEN_END_OFFSET_MS,
+        "the live tail reads the ticks newer than the ones the read took"
+    );
+    assert_eq!(live_window.to_ms, LIVE_QUOTE_END_MS);
+
+    // One range above the newest opening price, then a jump over three ranges and a break down.
+    let live_ticks = [
+        PricedTick {
+            time_ms: NOW_MS + 1,
+            price: Decimal::new(1_600, 0),
+        },
+        PricedTick {
+            time_ms: NOW_MS + 101,
+            price: Decimal::new(1_601, 0),
+        },
+        PricedTick {
+            time_ms: NOW_MS + 201,
+            price: Decimal::new(1_604, 0),
+        },
+        PricedTick {
+            time_ms: NOW_MS + 301,
+            price: Decimal::new(1_590, 0),
+        },
+    ];
+    let step = read.accept_live_page(
+        live_window.from_ms,
+        live_window.to_ms,
+        true,
+        live_ticks.last().map(|tick| tick.time_ms),
+        &live_ticks,
+        PAGE_BOUND,
+    );
+
+    let live = step.draw.expect("the live ticks change bars");
+    assert_eq!(live.phase, DrawPhase::Live);
+    assert_eq!(live.phase.as_str(), "live");
+    assert!(live.more, "an older scroll is still open");
+    let mut opening_and_live = opening_ticks.clone();
+    opening_and_live.extend(live_ticks.iter().copied());
+    let mut published = opening.bars[..opening.bars.len() - 1].to_vec();
+    published.extend(live.bars.iter().copied());
+    assert_eq!(
+        bar_facts(&published),
+        bar_facts(&range_bars(&opening_and_live, ten_tick_range())),
+        "the live bars continue the series from the newest bar the opening drew"
+    );
+
+    let step = read.request_older(PAGE_BOUND);
+    let older_window = step.next.expect("the older read asks for its window");
+    let older_ticks = stepped_ticks(
+        older_window.from_ms,
+        Decimal::new(OLDER_PAGE_PRICE, 0),
+        RANGE_PAGE_TICKS,
+    );
+    let step = read.accept_page(
+        older_window.from_ms,
+        older_window.to_ms,
+        true,
+        older_ticks.len(),
+        &older_ticks,
+        PAGE_BOUND,
+    );
+
+    let rebuilt = step.draw.expect("the older page rebuilds the series");
+    assert_eq!(rebuilt.phase, DrawPhase::Rebuilt);
+    let mut whole_series = older_ticks.clone();
+    whole_series.extend(opening_ticks.iter().copied());
+    whole_series.extend(live_ticks.iter().copied());
+    assert_eq!(
+        bar_facts(&rebuilt.bars),
+        bar_facts(&range_bars(&whole_series, ten_tick_range())),
+        "the live ticks survive the rebuild instead of ending where the opening read ended"
+    );
+
+    let live_window = read
+        .follow_quote(LIVE_QUOTE_END_MS + MILLISECONDS_PER_SECOND, PAGE_BOUND)
+        .expect("the live tail asks for the ticks newer than the rebuilt series");
+    assert_eq!(
+        live_window.from_ms, LIVE_QUOTE_END_MS,
+        "from where the live ticks the read took end"
+    );
+    let fold_tick = PricedTick {
+        time_ms: live_window.from_ms,
+        price: live_ticks
+            .last()
+            .expect("the live page carries a tick")
+            .price,
+    };
+    let step = read.accept_live_page(
+        live_window.from_ms,
+        live_window.to_ms,
+        true,
+        Some(fold_tick.time_ms),
+        &[fold_tick],
+        PAGE_BOUND,
+    );
+
+    let folded = step.draw.expect("the live tick folds into the newest bar");
+    let rebuilt_newest = rebuilt.bars.last().expect("the rebuild draws bars");
+    assert_eq!(folded.phase, DrawPhase::Live);
+    assert_eq!(
+        folded.bars.len(),
+        1,
+        "a tick at the newest bar's own price opens no bar"
+    );
+    assert_eq!(
+        folded.bars[0].open, rebuilt_newest.open,
+        "it folds onto the bar the rebuild left forming"
+    );
+    assert_eq!(folded.bars[0].volume, rebuilt_newest.volume + 1);
+}
+
+#[test]
+fn a_live_page_in_flight_holds_the_quotes_that_arrive_meanwhile() {
+    let (mut undrawn, step) = ChartTickRead::start(TickGrouping::Ticks(1), NOW_MS, PAGE_BOUND);
+    assert!(
+        undrawn
+            .follow_quote(LIVE_QUOTE_END_MS, PAGE_BOUND)
+            .is_none(),
+        "a read that has not drawn follows nothing"
+    );
+    assert!(
+        step.next.is_some(),
+        "the opening walk still asks for its pages"
+    );
+
+    let (mut read, _) = drawn_read(TickGrouping::Ticks(1), PANE_TICKS_OF_ONE_TICK_BARS);
+    let window = read
+        .follow_quote(LIVE_QUOTE_END_MS, PAGE_BOUND)
+        .expect("the first quote asks for its window");
+    assert!(
+        read.follow_quote(LIVE_QUOTE_END_MS + 1_000, PAGE_BOUND)
+            .is_none(),
+        "the live page in flight holds the quote"
+    );
+
+    let ticks = [feed_tick(window.from_ms)];
+    let step = read.accept_live_page(
+        window.from_ms,
+        window.to_ms,
+        true,
+        Some(window.from_ms),
+        &ticks,
+        PAGE_BOUND,
+    );
+
+    let next = step
+        .next
+        .expect("the quote that arrived meanwhile asks further");
+    assert_eq!(
+        next.from_ms, LIVE_QUOTE_END_MS,
+        "from the end of the page taken"
+    );
+    assert_eq!(
+        next.to_ms,
+        LIVE_QUOTE_END_MS + 1_000,
+        "to the furthest end quoted"
+    );
+}
+
+#[test]
+fn a_truncated_live_page_takes_the_ticks_before_its_newest_answered_millisecond() {
+    let (mut read, _) = drawn_read(TickGrouping::Ticks(1), PANE_TICKS_OF_ONE_TICK_BARS);
+    let window = read
+        .follow_quote(LIVE_QUOTE_END_MS, PAGE_BOUND)
+        .expect("a drawn read follows the feed");
+    let cut_ms = window.from_ms + ONE_MILLISECOND;
+    let priced = [
+        PricedTick {
+            time_ms: window.from_ms,
+            price: Decimal::new(101, 0),
+        },
+        PricedTick {
+            time_ms: cut_ms,
+            price: Decimal::new(102, 0),
+        },
+        PricedTick {
+            time_ms: cut_ms,
+            price: Decimal::new(103, 0),
+        },
+    ];
+
+    let step = read.accept_live_page(
+        window.from_ms,
+        window.to_ms,
+        false,
+        Some(cut_ms),
+        &priced,
+        PAGE_BOUND,
+    );
+
+    let live = step.draw.expect("the ticks before the cut are taken");
+    assert_eq!(live.phase, DrawPhase::Live);
+    assert_eq!(
+        live.bars.len(),
+        2,
+        "the bar the opening drew and the one the taken tick opens"
+    );
+    assert_eq!(
+        live.bars[1].close,
+        Decimal::new(101, 0),
+        "the ticks of the millisecond the page was cut in are not taken"
+    );
+    let next = step.next.expect("the live tail asks on from the cut");
+    assert_eq!(next.from_ms, cut_ms, "from the millisecond it was cut at");
+    assert_eq!(next.to_ms, LIVE_QUOTE_END_MS);
+}
+
+#[test]
+fn a_truncated_live_page_cut_inside_its_first_millisecond_stalls_the_tail() {
+    let (mut read, _) = drawn_read(TickGrouping::Ticks(1), PANE_TICKS_OF_ONE_TICK_BARS);
+    let window = read
+        .follow_quote(LIVE_QUOTE_END_MS, PAGE_BOUND)
+        .expect("a drawn read follows the feed");
+    let priced = [
+        PricedTick {
+            time_ms: window.from_ms,
+            price: Decimal::new(101, 0),
+        },
+        PricedTick {
+            time_ms: window.from_ms,
+            price: Decimal::new(102, 0),
+        },
+    ];
+
+    let step = read.accept_live_page(
+        window.from_ms,
+        window.to_ms,
+        false,
+        Some(window.from_ms),
+        &priced,
+        PAGE_BOUND,
+    );
+
+    assert!(
+        step.stalled,
+        "no tick can be taken without hiding the one that cut the page"
+    );
+    assert!(step.draw.is_none(), "a stalled tail draws nothing");
+    assert!(step.next.is_none(), "a stalled tail asks nothing");
+    assert!(
+        read.follow_quote(LIVE_QUOTE_END_MS + 1_000, PAGE_BOUND)
+            .is_none(),
+        "a stalled tail stays stalled"
+    );
+}
+
+#[test]
+fn a_live_tick_opens_a_new_bar_when_the_opening_newest_bar_is_whole() {
+    let (mut read, opening) = drawn_read(
+        TickGrouping::Ticks(TICKS_PER_LIVE_BAR),
+        PANE_TICKS_OF_TEN_TICK_BARS,
+    );
+    let newest_bar = *opening
+        .bars
+        .last()
+        .expect("the opening draws a pane of bars");
+    assert_eq!(
+        newest_bar.volume,
+        u64::from(TICKS_PER_LIVE_BAR),
+        "the newest bar the opening drew is whole"
+    );
+
+    let window = read
+        .follow_quote(LIVE_QUOTE_END_MS, PAGE_BOUND)
+        .expect("a drawn read follows the feed");
+    let ticks = [feed_tick(window.from_ms)];
+    let step = read.accept_live_page(
+        window.from_ms,
+        window.to_ms,
+        true,
+        Some(window.from_ms),
+        &ticks,
+        PAGE_BOUND,
+    );
+
+    let live = step.draw.expect("the live tick opens a bar");
+    assert_eq!(live.phase, DrawPhase::Live);
+    assert_eq!(
+        live.bars.len(),
+        2,
+        "the whole bar stands and the tick opens one after it"
+    );
+    assert_eq!(
+        bar_facts(&live.bars[..1]),
+        bar_facts(&[newest_bar]),
+        "a whole bar takes no more tick"
+    );
+    assert_eq!(live.bars[1].volume, 1, "the new bar holds the one tick");
+}
+
+#[test]
+fn a_live_page_for_another_window_is_ignored_and_an_abandoned_one_is_asked_again() {
+    let (mut read, _) = drawn_read(TickGrouping::Ticks(1), PANE_TICKS_OF_ONE_TICK_BARS);
+    let window = read
+        .follow_quote(LIVE_QUOTE_END_MS, PAGE_BOUND)
+        .expect("a drawn read follows the feed");
+
+    let ignored = read.accept_live_page(
+        window.from_ms - ONE_MILLISECOND,
+        window.to_ms,
+        true,
+        None,
+        &[],
+        PAGE_BOUND,
+    );
+
+    assert!(ignored.draw.is_none());
+    assert!(ignored.next.is_none());
+    assert!(!ignored.stalled);
+    assert!(
+        read.follow_quote(LIVE_QUOTE_END_MS, PAGE_BOUND).is_none(),
+        "the live window in flight is still the one asked for"
+    );
+
+    read.abandon_live();
+
+    assert_eq!(
+        read.follow_quote(LIVE_QUOTE_END_MS, PAGE_BOUND),
+        Some(window),
+        "the abandoned window is asked again"
     );
 }

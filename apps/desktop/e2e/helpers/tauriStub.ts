@@ -46,7 +46,9 @@ import { STUB_NOW } from './stubClock';
  *                              `setIndicatorTicksUnavailable`
  *  - `show_chart_tick_bars`  → `chart-tick-bars` event with the newest bars the recorded ticks build,
  *                              `request_older_chart_tick_bars` the bars of the page before them, and
- *                              `stop_chart_tick_bars` answers null after forgetting the read
+ *                              `stop_chart_tick_bars` answers null after forgetting the read. After the
+ *                              opening draw, every `quote-update` reads the recorded ticks the host has not
+ *                              taken yet and publishes the bars they changed, as the host does per quote
  *  - `set_chart_footprint`   → answers null, records the call, and after an enable publishes the
  *                              `chartFootprintEvent` / `chartFootprintFormingEvent` a spec recorded
  *  - `search_symbols`        → `symbol-search-result` event, answered from `brokerSymbols`
@@ -714,6 +716,10 @@ export async function installTauriStub(
           handler({ event, id, payload });
         }
       }
+      // The host reads MT5's ticks after each accepted quote, and publishes the bars those ticks changed.
+      if (event === 'quote-update') {
+        publishLiveDrawOf(payload);
+      }
     }
 
     function transformCallback(callback: (data: unknown) => unknown, once = false): number {
@@ -762,9 +768,15 @@ export async function installTauriStub(
     };
 
     /** What one window of the host's read draws, and the ticks short of a group it holds back. */
-    type ChartTickWindow = { bars: StubChartTickBar[]; heldTicks: PricedChartTick[]; oldestMs: number };
+    type ChartTickWindow = {
+      bars: StubChartTickBar[];
+      /** The ticks the newest drawn bar groups, which a live draw extends it with. */
+      newestTicks: PricedChartTick[];
+      heldTicks: PricedChartTick[];
+      oldestMs: number;
+    };
 
-    /** The chart's tick read, as the host holds it: a later show replaces it, and stop forgets it. */
+    /** The chart's tick read, as the host holds it: a later show keeps it while its bars stay, and stop forgets it. */
     type HeldChartTickRead = {
       symbol: unknown;
       interval: unknown;
@@ -775,12 +787,51 @@ export async function installTauriStub(
       heldTicks: PricedChartTick[];
       /** The second of the oldest bar drawn so far, which an older page's bars land before. */
       oldestSecond: number;
-      /** The newest instant the read covers: no draw of it reads a tick after it. */
+      /** The newest instant the read has taken: what a range read's series covers up to. */
       newestMs: number;
+      /** The instant the read's next live call starts at: the one after the newest tick it has taken. */
+      liveEndMs: number;
+      /** The newest bar drawn so far, as the instant it is timed at, which a live draw replaces in place. */
+      newestBarMs: number;
+      /** The ticks the newest drawn bar groups, which a live N-tick or seconds draw extends it with. */
+      newestBarTicks: PricedChartTick[];
+      /** The ticks a range read's series is folded from, the live ticks it has taken included. */
+      coveredTicks: PricedChartTick[];
+      /** Whether the opening draw reached the chart: no live draw lands before it. */
+      openingEmitted: boolean;
     };
 
     /** The chart's tick read the host holds; unset until a show starts one. */
     let chartTickRead: HeldChartTickRead | null = null;
+
+    /**
+     * The read of the interval the chart showed before, held while its bars are still the ones on screen: a show
+     * of another interval keeps it until the new read's opening lands, and it keeps following the feed until then.
+     */
+    let outgoingChartTickRead: HeldChartTickRead | null = null;
+
+    /** The chart shows `read`'s interval from now on, keeping the read of the interval it still draws as outgoing. */
+    function showChartTickRead(read: HeldChartTickRead): void {
+      outgoingChartTickRead = outgoingReadBefore(read);
+      chartTickRead = read;
+    }
+
+    /** The read the chart may keep drawing while `read` opens: the one on screen, once it emitted its opening. */
+    function outgoingReadBefore(read: HeldChartTickRead): HeldChartTickRead | null {
+      const shown = chartTickRead;
+      if (shown === null || !shown.openingEmitted || shown.symbol !== read.symbol) {
+        return null;
+      }
+      return shown;
+    }
+
+    /** Drops the outgoing read once the read on screen has emitted its opening: its bars and live tail are its own. */
+    function forgetOutgoingOnceOpened(): void {
+      if (chartTickRead?.openingEmitted !== true) {
+        return;
+      }
+      outgoingChartTickRead = null;
+    }
 
     /** The price the host reads a tick at: its bid while positive, else its last; null when neither is. */
     function pricedTickOf(tick: IndicatorTick): PricedChartTick | null {
@@ -852,7 +903,10 @@ export async function installTauriStub(
       };
     }
 
-    /** The N-tick bars `ticks` build, grouped from the newest end, and the ticks short of a group held back. */
+    /**
+     * The N-tick bars `ticks` build, grouped from the newest end: their bars, the ticks of the newest bar, and the
+     * ticks short of a group held back.
+     */
     function tickWindowOf(ticks: PricedChartTick[], ticksPerBar: number): ChartTickWindow {
       const shortOfGroup = ticks.length % ticksPerBar;
       const grouped = ticks.slice(shortOfGroup);
@@ -864,7 +918,12 @@ export async function installTauriStub(
         bars.push(chartBarOf(group, second));
         previousSecond = second;
       }
-      return { bars, heldTicks: ticks.slice(0, shortOfGroup), oldestMs: ticks[0]?.timeMs ?? 0 };
+      return {
+        bars,
+        newestTicks: grouped.slice(-ticksPerBar),
+        heldTicks: ticks.slice(0, shortOfGroup),
+        oldestMs: ticks[0]?.timeMs ?? 0,
+      };
     }
 
     /** The seconds bars `ticks` build, one per block, holding back the block a mid-block start left short. */
@@ -884,6 +943,7 @@ export async function installTauriStub(
       const drawn = blocks.slice(1).slice(-TICK_CHART_PANE_BARS);
       return {
         bars: drawn.map((block) => chartBarOf(block.ticks, block.start)),
+        newestTicks: blocks[blocks.length - 1]?.ticks ?? [],
         heldTicks: shortBlock?.ticks ?? [],
         oldestMs: ticks[0]?.timeMs ?? 0,
       };
@@ -900,7 +960,7 @@ export async function installTauriStub(
     /** The bars `pricedTicks` build for `grouping`, and the ticks short of a group the draw holds back. */
     function chartWindowOf(pricedTicks: PricedChartTick[], grouping: StubTickGrouping): ChartTickWindow {
       if (pricedTicks.length === 0) {
-        return { bars: [], heldTicks: [], oldestMs: 0 };
+        return { bars: [], newestTicks: [], heldTicks: [], oldestMs: 0 };
       }
       if (grouping.kind === 'seconds') {
         return secondWindowOf(pricedTicks, grouping.count);
@@ -932,7 +992,7 @@ export async function installTauriStub(
     /** The payload one draw of the chart's tick read publishes. */
     function chartTickBarsEventOf(
       read: HeldChartTickRead,
-      phase: 'opening' | 'older' | 'rebuilt',
+      phase: 'opening' | 'older' | 'rebuilt' | 'live',
       bars: StubChartTickBar[],
       more: boolean,
     ): Record<string, unknown> {
@@ -1085,14 +1145,20 @@ export async function installTauriStub(
       return ticks[series.firstTickIndex[startIndex]]?.timeMs ?? ticks[ticks.length - 1]?.timeMs ?? 0;
     }
 
-    /** The draw a range read opens with: the newest pane of its series, and the ticks its older pages read. */
-    function openingRangeDrawOf(
+    /** The ticks of `ticks` from `fromMs` through `toMs`: the series a range read's bars are folded from. */
+    function ticksCoveredOf(ticks: PricedChartTick[], fromMs: number, toMs: number): PricedChartTick[] {
+      return ticks.filter((tick) => tick.timeMs >= fromMs && tick.timeMs <= toMs);
+    }
+
+    /** The read a range chart opens with, and the newest pane of its series, which its older pages page back from. */
+    function openingRangeReadOf(
       request: Record<string, unknown>,
       grouping: StubTickGrouping,
       ticks: PricedChartTick[],
       range: StubRange,
-    ): Record<string, unknown> {
+    ): { read: HeldChartTickRead; bars: StubChartTickBar[] } {
       const series = rangeSeriesOf(ticks, range);
+      const newestMs = Number(request.newestMs ?? 0);
       const read: HeldChartTickRead = {
         symbol: request.symbol,
         interval: request.interval,
@@ -1100,26 +1166,175 @@ export async function installTauriStub(
         cursor: rangePaneStartMs(series, ticks),
         heldTicks: [],
         oldestSecond: 0,
-        newestMs: Number(request.newestMs ?? 0),
+        newestMs,
+        liveEndMs: newestMs + 1,
+        newestBarMs: series.bars[series.bars.length - 1]?.timeMs ?? newestMs,
+        newestBarTicks: [],
+        coveredTicks: ticks,
+        openingEmitted: false,
       };
-      chartTickRead = read;
-      const pane = series.bars.slice(-TICK_CHART_PANE_BARS).map(wireBarOfRange);
-      return chartTickBarsEventOf(read, 'opening', pane, hasOlderTicks(read.symbol, read.cursor));
+      showChartTickRead(read);
+      return { read, bars: series.bars.slice(-TICK_CHART_PANE_BARS).map(wireBarOfRange) };
     }
 
     /**
      * The draw a range read rebuilds once a scroll reads older ticks: the whole series of every tick the read
-     * now covers, which replaces the chart's bars. A page adds a pane of older ticks, and the read ends once
-     * none is left.
+     * now covers — the live ones it has taken included — which replaces the chart's bars. A page adds a pane of
+     * older ticks, and the read ends once none is left.
      */
     function rebuiltRangeDrawOf(read: HeldChartTickRead, range: StubRange): Record<string, unknown> {
       const priced = pricedTicksOf(read.symbol);
       const page = priced.filter((tick) => tick.timeMs < read.cursor).slice(-TICK_CHART_PAGE_TICKS);
       const cursor = page[0]?.timeMs ?? read.cursor;
-      const covered = priced.filter((tick) => tick.timeMs >= cursor && tick.timeMs <= read.newestMs);
-      const bars = rangeSeriesOf(covered, range).bars.map(wireBarOfRange);
-      chartTickRead = { ...read, cursor, heldTicks: [] };
+      const covered = ticksCoveredOf(priced, cursor, read.newestMs);
+      const series = rangeSeriesOf(covered, range);
+      const newestBarMs = series.bars[series.bars.length - 1]?.timeMs ?? read.newestBarMs;
+      chartTickRead = { ...read, cursor, heldTicks: [], coveredTicks: covered, newestBarMs };
+      const bars = series.bars.map(wireBarOfRange);
       return chartTickBarsEventOf(read, 'rebuilt', bars, hasOlderTicks(read.symbol, cursor));
+    }
+
+    // ---- a read's live bars: the ticks MT5 recorded after a quote, as the host groups them ----
+
+    /** One bar a live draw builds: the second it is timed at, and the ticks it groups. */
+    type LiveBarGroup = { readonly second: number; readonly ticks: PricedChartTick[] };
+
+    /** What a live draw leaves behind: the bars it draws, and the read as it stands after them. */
+    type LiveTickDraw = { readonly read: HeldChartTickRead; readonly bars: StubChartTickBar[] };
+
+    /** The ticks a live read takes: the recorded ones after the read's end, through the quote's own instant. */
+    function liveTicksOf(read: HeldChartTickRead, quoteMs: number): PricedChartTick[] {
+      return pricedTicksOf(read.symbol).filter((tick) => tick.timeMs >= read.liveEndMs && tick.timeMs <= quoteMs);
+    }
+
+    /** The groups a live N-tick draw builds: its newest drawn bar filled to a whole group, then one per group. */
+    function liveTickGroupsOf(read: HeldChartTickRead, ticks: PricedChartTick[]): LiveBarGroup[] {
+      const grouped = [...read.newestBarTicks, ...ticks];
+      const groups: LiveBarGroup[] = [];
+      for (let start = 0; start < grouped.length; start += read.grouping.count) {
+        const group = grouped.slice(start, start + read.grouping.count);
+        const previous = groups[groups.length - 1];
+        const second =
+          previous === undefined
+            ? read.newestBarMs / MILLISECONDS_PER_SECOND
+            : barSecondAfter(previous.second, Math.floor(group[0].timeMs / MILLISECONDS_PER_SECOND));
+        groups.push({ second, ticks: group });
+      }
+      return groups;
+    }
+
+    /** The groups a live seconds draw builds: the ticks of each block, its newest drawn block extended. */
+    function liveSecondGroupsOf(read: HeldChartTickRead, ticks: PricedChartTick[]): LiveBarGroup[] {
+      const newestSecond = read.newestBarMs / MILLISECONDS_PER_SECOND;
+      const groups: LiveBarGroup[] = [{ second: newestSecond, ticks: [...read.newestBarTicks] }];
+      for (const tick of ticks) {
+        const blockStart = blockStartOf(Math.floor(tick.timeMs / MILLISECONDS_PER_SECOND), read.grouping.count);
+        const newest = groups[groups.length - 1];
+        if (blockStart <= newest.second) {
+          newest.ticks.push(tick);
+          continue;
+        }
+        groups.push({ second: blockStart, ticks: [tick] });
+      }
+      return groups;
+    }
+
+    /** The read as a live draw leaves it: it has taken `ticks`, and its next read starts after the quote. */
+    function readAfterLiveDraw(read: HeldChartTickRead, ticks: PricedChartTick[], quoteMs: number): HeldChartTickRead {
+      return { ...read, newestMs: ticks[ticks.length - 1].timeMs, liveEndMs: quoteMs + 1 };
+    }
+
+    /** The live draw of a count-based read: its newest drawn bar filled, then a bar for every group after it. */
+    function liveGroupDrawOf(read: HeldChartTickRead, ticks: PricedChartTick[], quoteMs: number): LiveTickDraw {
+      const groups = read.grouping.kind === 'seconds' ? liveSecondGroupsOf(read, ticks) : liveTickGroupsOf(read, ticks);
+      const newest = groups[groups.length - 1];
+      return {
+        bars: groups.map((group) => chartBarOf(group.ticks, group.second)),
+        read: {
+          ...readAfterLiveDraw(read, ticks, quoteMs),
+          newestBarMs: newest.second * MILLISECONDS_PER_SECOND,
+          newestBarTicks: newest.ticks,
+        },
+      };
+    }
+
+    /**
+     * The live draw of a range read: its whole covered series folded again with the ticks it just took, from the
+     * newest bar it drew on — the range fold is path-dependent, so the ticks under that bar decide how it extends.
+     */
+    function liveRangeDrawOf(
+      read: HeldChartTickRead,
+      ticks: PricedChartTick[],
+      range: StubRange,
+      quoteMs: number,
+    ): LiveTickDraw {
+      const coveredTicks = [...read.coveredTicks, ...ticks];
+      const series = rangeSeriesOf(coveredTicks, range);
+      const newestBarMs = series.bars[series.bars.length - 1]?.timeMs ?? read.newestBarMs;
+      return {
+        bars: series.bars.filter((bar) => bar.timeMs >= read.newestBarMs).map(wireBarOfRange),
+        read: { ...readAfterLiveDraw(read, ticks, quoteMs), newestBarMs, coveredTicks },
+      };
+    }
+
+    /** The live draw `ticks` make of `read`, or null for a range read that knows no tick size to measure it in. */
+    function liveDrawOf(read: HeldChartTickRead, ticks: PricedChartTick[], quoteMs: number): LiveTickDraw | null {
+      if (read.grouping.kind !== 'range') {
+        return liveGroupDrawOf(read, ticks, quoteMs);
+      }
+      const tickSize = symbolTickSizeOf(read.symbol);
+      if (tickSize === undefined) {
+        return null;
+      }
+      return liveRangeDrawOf(read, ticks, { rangeTicks: read.grouping.count, tickSize }, quoteMs);
+    }
+
+    /** Publishes a read's opening draw, from which on the read takes the ticks each later quote brings. */
+    function publishOpeningDraw(read: HeldChartTickRead, bars: StubChartTickBar[]): void {
+      const more = hasOlderTicks(read.symbol, read.cursor);
+      const draw = chartTickBarsEventOf(read, 'opening', bars, more);
+      // Async emit, like the host's own read: the command resolves before its bars land.
+      setTimeout(() => {
+        read.openingEmitted = true;
+        forgetOutgoingOnceOpened();
+        emit('chart-tick-bars', draw);
+      }, opts.historyDelayMs ?? 0);
+    }
+
+    /**
+     * Publishes what the ticks behind a quote changed, as the host does once it accepts a quote: the read whose
+     * bars the chart draws takes the ticks MT5 recorded since its last read, and draws the bars from its newest one
+     * on. That read is the outgoing one while the chart still draws the bars of the interval before.
+     */
+    function publishLiveDrawOf(payload: unknown): void {
+      const liveIsOutgoing = outgoingChartTickRead !== null;
+      const read = liveIsOutgoing ? outgoingChartTickRead : chartTickRead;
+      if (read === null || !read.openingEmitted) {
+        return;
+      }
+      const quote = payload as { symbol?: unknown; timeMs?: unknown };
+      if (quote.symbol !== read.symbol) {
+        return;
+      }
+      const quoteMs = Number(quote.timeMs ?? 0);
+      const ticks = liveTicksOf(read, quoteMs);
+      if (ticks.length === 0) {
+        return;
+      }
+      const draw = liveDrawOf(read, ticks, quoteMs);
+      if (draw === null) {
+        return;
+      }
+      if (liveIsOutgoing) {
+        outgoingChartTickRead = draw.read;
+      } else {
+        chartTickRead = draw.read;
+      }
+      const more = hasOlderTicks(draw.read.symbol, draw.read.cursor);
+      const live = chartTickBarsEventOf(draw.read, 'live', draw.bars, more);
+      // The host's live tail reads the few ticks after a quote without the history delay, and lands
+      // asynchronously on the next zero-delay turn.
+      setTimeout(() => emit('chart-tick-bars', live), 0);
     }
 
     // jscpd:ignore-end
@@ -1352,9 +1567,9 @@ export async function installTauriStub(
             // A range bar is measured in the symbol's own tick size, which only its reported spec carries.
             throw new Error(RANGE_TICK_SIZE_UNKNOWN);
           }
-          const draw = openingRangeDrawOf(args, grouping, priced, { rangeTicks: grouping.count, tickSize });
-          // Async emit, like the host's own read: the command resolves before its bars land.
-          setTimeout(() => emit('chart-tick-bars', draw), opts.historyDelayMs ?? 0);
+          const range = { rangeTicks: grouping.count, tickSize };
+          const { read, bars } = openingRangeReadOf(args, grouping, priced, range);
+          publishOpeningDraw(read, bars);
           return null;
         }
         const window = openingWindowOf(priced, grouping);
@@ -1374,12 +1589,14 @@ export async function installTauriStub(
           heldTicks: drawsHeldTicks ? [] : heldTicks,
           oldestSecond: bars[0] === undefined ? 0 : bars[0].timeMs / MILLISECONDS_PER_SECOND,
           newestMs,
+          liveEndMs: newestMs + 1,
+          newestBarMs: bars[bars.length - 1]?.timeMs ?? newestMs,
+          newestBarTicks: drawsHeldTicks ? heldTicks : window.newestTicks,
+          coveredTicks: [],
+          openingEmitted: false,
         };
-        chartTickRead = read;
-        const more = hasOlderTicks(read.symbol, read.cursor);
-        const draw = chartTickBarsEventOf(read, 'opening', bars, more);
-        // Async emit, like the host's own read: the command resolves before its bars land.
-        setTimeout(() => emit('chart-tick-bars', draw), opts.historyDelayMs ?? 0);
+        showChartTickRead(read);
+        publishOpeningDraw(read, bars);
         return null;
       }
       if (cmd === 'request_older_chart_tick_bars') {
@@ -1499,9 +1716,10 @@ export async function installTauriStub(
         restarts.push({ terminalPath: args.terminalPath, mql5Path: args.mql5Path });
         w.__mt5Restarts = restarts;
       }
-      // The chart's tick read: stopping it publishes nothing, as the host's own stop answers nothing.
+      // The chart's tick reads: stopping them publishes nothing, as the host's own stop answers nothing.
       if (cmd === 'stop_chart_tick_bars') {
         chartTickRead = null;
+        outgoingChartTickRead = null;
       }
       // The folder pick's chosen terminal, recorded for assertions.
       if (cmd === 'choose_mt5_installation') {

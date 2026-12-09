@@ -1370,9 +1370,10 @@ it drew, and `stop_chart_tick_bars(state)` drops the read. A new session or a
 change of the chart symbol drops it too.
 
 **Reserved key.** The read's pages are issued on the indicator ticks route under
-the reserved key `chart-tick-bars` (no wire change); their
+the reserved key `chart-tick-bars`, and the pages of its live tail under
+`chart-tick-bars-live` beside them (no wire change); their
 `tick_history_snapshot` answers are consumed by Rust and never published as
-`indicator-ticks`, so a frontend key of that name is not answered. The read walks
+`indicator-ticks`, so a frontend key of either name is not answered. The read walks
 back from `newestMs + 1` (half-open), starting with one minute and sizing every
 next window from the rate the page before showed — as wide as the ticks it still
 wants, at most four fifths of the negotiated page bound and at most 1024 times the
@@ -1411,12 +1412,41 @@ The event `chart-tick-bars` carries each draw:
 ```
 
 `phase` is `opening` for the pane a read fills, `older` for a page a scroll asked
-for, and `rebuilt` for an older page of a range read, which republishes the whole
-series from the new oldest tick and replaces the chart's bars; `more` is false once
-nothing older will be read. Prices stay decimal strings. An opening read that ends
-short of a whole bar draws the ticks it found as one bar (`tickVolume` below `n` for
-an N-tick interval), which live ticks complete; an opening with no bars found no tick;
-an older draw with no bars and `more: false` ends the chart's paging.
+for, `rebuilt` for an older page of a range read, which republishes the whole
+series from the new oldest tick and replaces the chart's bars, and `live` for the
+bars a quote's ticks changed (below); `more` is false once nothing older will be
+read. Prices stay decimal strings. An opening read that ends short of a whole bar
+draws the ticks it found as one bar (`tickVolume` below `n` for an N-tick interval),
+which live ticks complete; an opening with no bars found no tick; an older draw with
+no bars and `more: false` ends the chart's paging.
+
+**Live tail.** Once the opening has drawn, the chart's tick bars follow the feed:
+every accepted quote of the chart symbol asks the read for the ticks after the ones
+it took, in the half-open window from that end to the later of the broker clock and
+the quote's own `time_ms + 1` — the read end the chart footprint's forming bar uses
+— and the ticks those pages bring extend the chart's newest bar, rather than the
+frontend folding quotes into bars. Its pages travel the same route under their own
+reserved key `chart-tick-bars-live`, one page in flight at a time: a quote that
+arrives while one is out is not lost, it widens the window the next one asks for. A
+complete page is taken whole; a truncated page is taken only up to the newest
+millisecond it answered — its oldest prefix, the ticks before the tick it was cut at
+— and the next window starts from there. The taken ticks extend the chart's newest
+bar exactly as the whole series would have grouped them (N ticks fill an N-tick bar
+and then open the ones after it, a seconds bar takes the ticks of the block they
+fall in, and a range bar folds along the path from the forming bar) and publish as a
+`live` draw on `chart-tick-bars`: the newest bar as extended first, then every bar
+after it, so the chart keeps its bars before the first live bar's time and replaces
+the rest, and a quote with no tick behind it changes no bar. A range read keeps the
+live ticks, so an older page's rebuilt series covers them instead of ending where
+the opening read ended. A live page that fails (a correlated error or the answer
+timeout) is only let go, with no tick taken from it: the next quote asks the same
+window again.
+
+A truncated page cut inside its first millisecond cannot be taken without leaving a
+hole — more ticks share that millisecond than one page holds — so the live tail
+stalls there: the host prints a `[bridge] WARN` line and publishes no live draw
+after it, and the chart's bars stop following the feed until the interval is shown
+again.
 
 ### Chart footprint (desktop route, no wire change)
 

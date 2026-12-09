@@ -68,7 +68,13 @@ function lastTickPriceOf(firstPrice: number): number {
   return Number((firstPrice + (RECORDED_TICK_COUNT - 1) * TICK_PRICE_STEP).toFixed(4));
 }
 
-const RECORDED_TICKS: RecordedTicks[] = [recordedTicksOf('EURUSD', FIRST_TICK_PRICE)];
+/** The symbol the app opens on, whose ticks every tick interval case below draws. */
+const CHART_SYMBOL = 'EURUSD';
+
+/** The chart symbol's recorded ticks, which every case below opens with. */
+const CHART_TICKS = recordedTicksOf(CHART_SYMBOL, FIRST_TICK_PRICE);
+
+const RECORDED_TICKS: RecordedTicks[] = [CHART_TICKS];
 
 /** The symbol the switch case below picks through the search dialog, which the stub's broker offers. */
 const SWITCHED_SYMBOL = 'GBPUSD';
@@ -378,11 +384,22 @@ test('a timeframe whose window the tick interval dropped draws when it is picked
   expectNoErrors(errors);
 });
 
-/** How far past the recorded ticks the live quote below sits, so it opens a bar of the 1 tick interval. */
+/** How far past the recorded ticks the live quotes below sit, so the ticks they stand for open a bar each. */
 const LIVE_TICK_OFFSET_MS = 1000;
 
 /** The bid of that live quote, which is the close of the bar it opens. */
 const LIVE_TICK_BID = 1.0999;
+
+/** The tick a live quote of `bid` stands for, recorded so the read behind the quote takes it as its own. */
+function liveTickOf(bid: number): IndicatorTick {
+  const price = bid.toFixed(4);
+  return { timeMs: STUB_NOW + LIVE_TICK_OFFSET_MS, bid: price, ask: price, last: price, volume: 1 };
+}
+
+/** The chart symbol's feed with that live tick after its recorded ones, which the cases below open with. */
+function ticksWithLiveTick(bid: number): RecordedTicks[] {
+  return [{ ...CHART_TICKS, ticks: [...CHART_TICKS.ticks, liveTickOf(bid)] }];
+}
 
 /**
  * Picking another tick interval leaves the shown interval's bars on screen until the new read's opening draw
@@ -390,7 +407,7 @@ const LIVE_TICK_BID = 1.0999;
  * the price lines keep moving.
  */
 test('the shown tick interval keeps drawing live ticks while another one loads', async ({ page }) => {
-  const errors = await openSlowChart(page);
+  const errors = await openSlowChart(page, { recordedTicks: ticksWithLiveTick(LIVE_TICK_BID) });
 
   await pickFromMenu(page, '1 tick');
   await page.clock.runFor(ANSWER_DELAY_MS + ANSWER_MARGIN_MS);
@@ -423,7 +440,7 @@ const FORMING_BAR_LIVE_TICK_BID = 1.09;
  * pick lands, its button stops loading, and the live ticks that follow extend that bar rather than open another.
  */
 test('a tick interval with fewer ticks than one bar shows them as its forming bar', async ({ page }) => {
-  const errors = await openSlowChart(page);
+  const errors = await openSlowChart(page, { recordedTicks: ticksWithLiveTick(FORMING_BAR_LIVE_TICK_BID) });
 
   await pickFromMenu(page, '1 tick');
   await page.clock.runFor(ANSWER_DELAY_MS + ANSWER_MARGIN_MS);

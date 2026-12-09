@@ -47,13 +47,26 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   pages), until 500 bars are built or the 1,000,000-tick budget is spent, and
   publishes only the bars on `chart-tick-bars`, which the chart draws exactly as an
   accepted MT5 window. No raw tick of the read reaches the frontend.
-  Every quote for the chart symbol adds a tick (bid, else last) to the forming bar,
-  and the tick after a bar's N-th opens the next one. Quote updates are sampled, not
-  lossless: a forming bar holds the ticks that reached the app, not every tick the
-  broker saw. A tick bar has no fixed length, so the bar countdown shows the ticks the
+  Once the opening has drawn, the host keeps the bars following the feed itself:
+  each accepted quote of the chart symbol asks the read for MT5's ticks after the
+  ones it took (pages on the reserved indicator ticks key `chart-tick-bars-live`,
+  one in flight at a time), up to the later of the broker clock and the quote's own
+  time plus a millisecond — the read end the chart footprint's forming bar uses.
+  Those ticks extend the chart's newest bar as the whole series would have grouped
+  them (N ticks fill the bar then open new ones; seconds by block; range by its
+  path-dependent fold), and the bars they changed publish as a new `live` phase of
+  `chart-tick-bars`, the newest bar as extended first: the chart keeps its bars
+  before the first of them and replaces the rest. The frontend no longer folds
+  quotes into tick bars, so a quote with no tick behind it changes no bar, and a
+  forming bar of a tick interval holds MT5's ticks, not the quotes that reached the
+  app. A tick bar has no fixed length, so the bar countdown shows the ticks the
   newest N-tick bar still needs instead of a time, the legend's previous-day close is
   off on tick intervals, and windows, live bars and pages of
-  MT5 timeframes never replace the tick bars while one is shown. Switching back to
+  MT5 timeframes never replace the tick bars while one is shown. A live page cut
+  inside its first millisecond cannot be read across without a hole — more ticks
+  share that millisecond than one page holds — so the tail stalls there instead:
+  the host logs a warning and the bars stop following the feed until the interval
+  is shown again, a genuine gap in the ticks after it. Switching back to
   an MT5 timeframe requests its history as before, and a symbol switch while a tick
   interval is shown reads the new symbol's ticks: the window that moves the bridge to
   the new symbol is requested on the last MT5 timeframe and its candles are dropped.
