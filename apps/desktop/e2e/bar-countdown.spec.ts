@@ -6,7 +6,6 @@ import {
   recordPriceAxisText,
   type AxisPaint,
 } from './helpers/canvasText';
-import { MS_PER_DAY } from './helpers/stubClock';
 import {
   eurusdFormingBar,
   eurusdQuote,
@@ -15,6 +14,7 @@ import {
   pushEvent,
   STUB_NOW,
 } from './helpers/tauriStub';
+import { MS_PER_DAY } from '../src/shared/time/units';
 
 const quote = (timeMs: number) => eurusdQuote(timeMs);
 const candle = eurusdFormingBar;

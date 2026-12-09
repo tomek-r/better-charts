@@ -1,5 +1,6 @@
 import { timeframeBarTime } from '../../../shared/bridge/timeframes';
 import type { RenderBar } from '../../chart/engine/bars/renderBar';
+import { MS_PER_SECOND } from '../../../shared/time/units';
 
 /** The raw ticks one chart's read holds at most, in total: what a walk back from now may spend. */
 export const TICK_BUDGET = 200_000;
@@ -10,7 +11,6 @@ const FIRST_WINDOW_MS = 60_000;
 const WINDOW_GROWTH = 2;
 /** A truncated page narrows its window; a page that does not fit a window this narrow ends the walk. */
 const NARROWEST_WINDOW_MS = 1_000;
-const MILLISECONDS_PER_SECOND = 1000;
 
 /** The instants a chart's loaded bars ask ticks for: its oldest bar's open, and its newest bar's end. */
 export interface TickReadRange {
@@ -51,8 +51,8 @@ export function tickReadRange(chartBars: readonly RenderBar[], chartTimeframe: s
     return null;
   }
   return {
-    oldestMs: oldest.time * MILLISECONDS_PER_SECOND,
-    newestMs: timeframeBarTime(chartTimeframe, newest.time, 1) * MILLISECONDS_PER_SECOND,
+    oldestMs: oldest.time * MS_PER_SECOND,
+    newestMs: timeframeBarTime(chartTimeframe, newest.time, 1) * MS_PER_SECOND,
   };
 }
 

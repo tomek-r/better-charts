@@ -10,6 +10,7 @@ import { IndicatorSeriesRead } from '../src/features/indicators/calculation/indi
 import { acquireSeriesRead, type SharedSeriesRead } from '../src/features/indicators/calculation/seriesReadCache';
 import type { SeriesReadPlan } from '../src/features/indicators/calculation/seriesPages';
 import type { Candle } from '../src/shared/bridge/types';
+import { MS_PER_MINUTE, MS_PER_SECOND, SECONDS_PER_MINUTE } from '../src/shared/time/units';
 
 /**
  * A series read of another symbol: the query names the symbol, the shared cache keeps that read apart from the
@@ -17,9 +18,6 @@ import type { Candle } from '../src/shared/bridge/types';
  * tick.
  */
 
-const MILLISECONDS_PER_SECOND = 1000;
-const SECONDS_PER_MINUTE = 60;
-const MILLISECONDS_PER_MINUTE = SECONDS_PER_MINUTE * MILLISECONDS_PER_SECOND;
 /** Ten minutes past nine UTC, on a minute boundary, so every minute bar of these cases opens there. */
 const FIRST_CANDLE_MS = Date.UTC(2024, 0, 2, 9, 10);
 const CHART_SYMBOL = 'EURUSD';
@@ -29,7 +27,7 @@ const TIMEFRAME = 'M1';
 const CLOSED_BAR_CANDLES = 2;
 
 /** The minute the newest candle read opens in, and the one after it, in seconds as a bar time is. */
-const HELD_MINUTE_SECONDS = (FIRST_CANDLE_MS + MILLISECONDS_PER_MINUTE) / MILLISECONDS_PER_SECOND;
+const HELD_MINUTE_SECONDS = (FIRST_CANDLE_MS + MS_PER_MINUTE) / MS_PER_SECOND;
 const NEXT_MINUTE_SECONDS = HELD_MINUTE_SECONDS + SECONDS_PER_MINUTE;
 
 /** A bridge candle at `timeMs`, quoting `close` on every price and carrying one tick and one real lot. */
@@ -41,7 +39,7 @@ function quotedCandle(timeMs: number, close: number): Candle {
 /** The two candles a read of the other symbol holds: the two minutes that open at `FIRST_CANDLE_MS`. */
 const HELD_CANDLES: readonly Candle[] = [
   quotedCandle(FIRST_CANDLE_MS, 10),
-  quotedCandle(FIRST_CANDLE_MS + MILLISECONDS_PER_MINUTE, 20),
+  quotedCandle(FIRST_CANDLE_MS + MS_PER_MINUTE, 20),
 ];
 const HELD_PAGE: IndicatorSeriesAnswer = { kind: 'page', beforeMs: null, complete: true, candles: HELD_CANDLES };
 const PLAN: SeriesReadPlan = { kind: 'newest', timeframe: TIMEFRAME, pages: [CLOSED_BAR_CANDLES] };
@@ -50,17 +48,14 @@ const PAGED_PLAN: SeriesReadPlan = {
   kind: 'paged',
   timeframe: TIMEFRAME,
   pages: [CLOSED_BAR_CANDLES, CLOSED_BAR_CANDLES],
-  oldestMs: FIRST_CANDLE_MS - MILLISECONDS_PER_MINUTE,
+  oldestMs: FIRST_CANDLE_MS - MS_PER_MINUTE,
 };
 /** The page the walk back asks for: the two minutes opening before the candles `HELD_PAGE` holds. */
 const OLDER_PAGE: IndicatorSeriesAnswer = {
   kind: 'page',
   beforeMs: FIRST_CANDLE_MS,
   complete: true,
-  candles: [
-    quotedCandle(FIRST_CANDLE_MS - 2 * MILLISECONDS_PER_MINUTE, 5),
-    quotedCandle(FIRST_CANDLE_MS - MILLISECONDS_PER_MINUTE, 8),
-  ],
+  candles: [quotedCandle(FIRST_CANDLE_MS - 2 * MS_PER_MINUTE, 5), quotedCandle(FIRST_CANDLE_MS - MS_PER_MINUTE, 8)],
 };
 
 /** One chart bar, priced well above every candle read, so a bar built from it would stand out. */

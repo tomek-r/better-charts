@@ -8,7 +8,6 @@ import { eurusdQuote, stubInvocations, type RecordedInvoke } from './tauriStub';
  * selector offers and the chart draws, the bars it drew, and the commands the app sent the host.
  */
 
-export const MILLISECONDS_PER_SECOND = 1000;
 /** A price-axis tag that counts down the forming bar's time, which a tick-built interval never draws. */
 const COUNTDOWN_TEXT = /^\d{2}:\d{2}(:\d{2})?$/;
 

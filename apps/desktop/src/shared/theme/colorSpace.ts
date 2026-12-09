@@ -9,7 +9,7 @@ export interface HsvColor {
   readonly value: number;
 }
 
-const HUE_CIRCLE = 360;
+export const HUE_CIRCLE = 360;
 const HUE_SECTORS = 6;
 const HUE_PER_SECTOR = HUE_CIRCLE / HUE_SECTORS;
 const BYTE_MAX = 255;

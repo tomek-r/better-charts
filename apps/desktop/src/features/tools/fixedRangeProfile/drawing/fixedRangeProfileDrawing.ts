@@ -25,9 +25,7 @@ import {
 import type { TickProfileRequestQueue } from '../requests/tickProfileRequestQueue';
 import { fixedRangeProfilePoints } from './fixedRangeProfilePoints';
 import { boundaryAtX, drawHandles, handleXsFor, type HandleEdges } from './handles';
-
-/** Bar times arrive in epoch seconds; the viewport maps epoch milliseconds. */
-const MS_PER_SECOND = 1000;
+import { MS_PER_SECOND } from '../../../../shared/time/units';
 
 /** How far above or below a painted level line a press still selects the profile. */
 const LEVEL_LINE_HIT_PX = 4;

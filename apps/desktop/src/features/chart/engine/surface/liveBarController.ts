@@ -1,6 +1,6 @@
 import type { IChartApi } from 'lightweight-charts';
 import type { Candle } from '../../../../shared/bridge/types';
-import { toRenderBar } from '../bars/renderBar';
+import { candleTimeSeconds, toRenderBar } from '../bars/renderBar';
 import type { BarSeriesController } from '../bars/barSeriesController';
 import type { PointerCandleHold } from '../bars/pointerCandleHold';
 import type { ViewportController } from '../viewport/viewportController';
@@ -25,6 +25,9 @@ interface LiveBarHooks {
  * Applies the live candle's ticks to the bar cache and keeps the pane where the user left it: a
  * new bar extends the helper points, and a pane that is following the newest candle moves with it.
  *
+ * Only a candle that opens a new bar waits for a pointer release, since an appended bar moves the
+ * right edge under a pane drag; a tick on the forming bar moves nothing and is written at once.
+ *
  * A tick the surface cannot place is dropped rather than drawn: outside a chart that still exists,
  * while a held candle is being placed, for a candle the series has no bar for, and for one older
  * than the last bar already applied.
@@ -34,7 +37,7 @@ export class LiveBarController {
     private readonly chart: IChartApi,
     private readonly bars: LiveBarCache,
     private readonly pane: LivePane,
-    private readonly heldCandles: Pick<PointerCandleHold, 'hold'>,
+    private readonly heldCandles: Pick<PointerCandleHold, 'hold' | 'hasHeld'>,
     private readonly hooks: LiveBarHooks,
   ) {}
 
@@ -42,10 +45,13 @@ export class LiveBarController {
     if (this.hooks.isDisposed()) {
       return;
     }
-    if (this.heldCandles.hold(candle)) {
+    if (!this.heldCandles.hasHeld() && !this.opensBar(candle)) {
+      this.write(candle);
       return;
     }
-    this.write(candle);
+    if (!this.heldCandles.hold(candle)) {
+      this.write(candle);
+    }
   }
 
   /**
@@ -58,6 +64,12 @@ export class LiveBarController {
       return;
     }
     this.write(candle);
+  }
+
+  /** True when `candle` starts a bar the chart has not drawn yet, so its arrival moves the right edge. */
+  private opensBar(candle: Candle): boolean {
+    const lastBar = this.bars.lastBar();
+    return !lastBar || candleTimeSeconds(candle) > lastBar.time;
   }
 
   private write(candle: Candle): void {

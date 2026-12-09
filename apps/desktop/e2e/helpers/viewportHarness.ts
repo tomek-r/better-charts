@@ -10,6 +10,25 @@ export const VIEWPORT_WINDOW_BARS = 300;
 
 const INTERVAL_SECONDS = STUB_M5_INTERVAL_MS / 1000;
 
+/** The four prices of a live candle a spec sends. */
+export interface LiveBarPrices {
+  open: string;
+  high: string;
+  low: string;
+  close: string;
+}
+
+/**
+ * The candle `emitLiveBars` sends unless a spec needs prices it can tell apart
+ * from the loaded window's, whose bars all close at `LIVE_BAR_PRICES.close`.
+ */
+export const LIVE_BAR_PRICES: LiveBarPrices = {
+  open: '1.0850',
+  high: '1.0860',
+  low: '1.0840',
+  close: '1.0855',
+};
+
 /**
  * Loads an EURUSD M5 window and waits for the startup sequence to finish. The app
  * replaces the history more than once (the cached snapshot, then the answer to its
@@ -85,12 +104,16 @@ export function emitLiveBar(page: Page, slotsAhead = 1): Promise<number> {
 /**
  * Delivers one bar per entry of `gaps` in a single task, each opening that many
  * intervals after the previous one (the first after the chart's newest), so the app
- * flushes them together as it does after a stalled frame. Returns the last open
- * time in seconds.
+ * flushes them together as it does after a stalled frame. Every bar carries `prices`.
+ * Returns the last open time in seconds.
  */
-export async function emitLiveBars(page: Page, gaps: number[]): Promise<number> {
+export async function emitLiveBars(
+  page: Page,
+  gaps: number[],
+  prices: LiveBarPrices = LIVE_BAR_PRICES,
+): Promise<number> {
   return page.evaluate(
-    ({ steps, intervalSeconds }) => {
+    ({ steps, intervalSeconds, candlePrices }) => {
       const stub = (window as unknown as { __E2E_TAURI_STUB__: { emit(name: string, body: unknown): void } })
         .__E2E_TAURI_STUB__;
       let time = window.__chartTest!.data().at(-1)!.time;
@@ -101,10 +124,7 @@ export async function emitLiveBars(page: Page, gaps: number[]): Promise<number> 
           timeframe: 'M5',
           candle: {
             timeMs: time * 1000,
-            open: '1.0850',
-            high: '1.0860',
-            low: '1.0840',
-            close: '1.0855',
+            ...candlePrices,
             tickVolume: 10,
             spread: 2,
             realVolume: 0,
@@ -113,7 +133,7 @@ export async function emitLiveBars(page: Page, gaps: number[]): Promise<number> 
       }
       return time;
     },
-    { steps: gaps, intervalSeconds: INTERVAL_SECONDS },
+    { steps: gaps, intervalSeconds: INTERVAL_SECONDS, candlePrices: prices },
   );
 }
 

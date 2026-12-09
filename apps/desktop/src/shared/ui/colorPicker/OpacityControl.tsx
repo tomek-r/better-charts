@@ -1,7 +1,6 @@
 import { useId, useState, type CSSProperties } from 'react';
+import { PERCENT } from '../../percent';
 import { colorOpacityPercent, solidHexColor, withOpacityPercent } from '../../theme/hexColor';
-
-const MAX_PERCENT = 100;
 
 interface OpacityControlProps {
   readonly color: string;
@@ -22,7 +21,7 @@ export function OpacityControl({ color, onChange }: OpacityControlProps) {
     setTypedText(text);
     const typed = Number(text);
     if (text.trim() !== '' && Number.isFinite(typed)) {
-      applyPercent(Math.min(MAX_PERCENT, Math.max(0, Math.round(typed))));
+      applyPercent(Math.min(PERCENT, Math.max(0, Math.round(typed))));
     }
   };
 
@@ -36,7 +35,7 @@ export function OpacityControl({ color, onChange }: OpacityControlProps) {
         style={trackStyle}
         type="range"
         min={0}
-        max={MAX_PERCENT}
+        max={PERCENT}
         step={1}
         value={percent}
         aria-labelledby={titleId}
@@ -49,7 +48,7 @@ export function OpacityControl({ color, onChange }: OpacityControlProps) {
         className="color-opacity-percent"
         type="number"
         min={0}
-        max={MAX_PERCENT}
+        max={PERCENT}
         step={1}
         aria-label="Opacity percent"
         value={typedText ?? String(percent)}

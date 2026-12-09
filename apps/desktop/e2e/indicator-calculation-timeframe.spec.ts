@@ -57,6 +57,14 @@ import {
   type RecordedHistory,
   type RecordedInvoke,
 } from './helpers/tauriStub';
+import {
+  MS_PER_HOUR,
+  MS_PER_MINUTE,
+  MS_PER_SECOND,
+  SECONDS_PER_DAY,
+  SECONDS_PER_HOUR,
+  SECONDS_PER_MINUTE,
+} from '../src/shared/time/units';
 
 failOnPageNoise();
 
@@ -66,16 +74,10 @@ failOnPageNoise();
  * and the values they give projected back onto the chart bars.
  */
 
-const MILLISECONDS_PER_SECOND = 1000;
-const SECONDS_PER_MINUTE = 60;
-const SECONDS_PER_HOUR = 60 * SECONDS_PER_MINUTE;
-const SECONDS_PER_DAY = 24 * SECONDS_PER_HOUR;
 const SECONDS_PER_M5 = 5 * SECONDS_PER_MINUTE;
-const MILLISECONDS_PER_MINUTE = SECONDS_PER_MINUTE * MILLISECONDS_PER_SECOND;
-const MILLISECONDS_PER_M5 = SECONDS_PER_M5 * MILLISECONDS_PER_SECOND;
-const MILLISECONDS_PER_HOUR = SECONDS_PER_HOUR * MILLISECONDS_PER_SECOND;
+const MILLISECONDS_PER_M5 = SECONDS_PER_M5 * MS_PER_SECOND;
 /** Nine o'clock UTC, on a minute and a five-minute boundary, so every bucket of these cases starts there. */
-const FIRST_BAR_SECONDS = Date.UTC(2023, 10, 14, 9, 0) / MILLISECONDS_PER_SECOND;
+const FIRST_BAR_SECONDS = Date.UTC(2023, 10, 14, 9, 0) / MS_PER_SECOND;
 
 /**
  * The stub chart's own timeframe, and the long words the drop-down rows these cases read are written with; the
@@ -103,13 +105,13 @@ const TICK_OFFSET = 10;
 /** The stub's fixed clock sits on a five-minute boundary, so the chart's newest M5 bar opens there. */
 const NEWEST_M5_OPEN_MS = Math.floor(STUB_NOW / MILLISECONDS_PER_M5) * MILLISECONDS_PER_M5;
 /** The hour that clock sits in: where the higher-timeframe cases' forming H1 bucket starts. */
-const NEWEST_HOUR_OPEN_MS = Math.floor(STUB_NOW / MILLISECONDS_PER_HOUR) * MILLISECONDS_PER_HOUR;
+const NEWEST_HOUR_OPEN_MS = Math.floor(STUB_NOW / MS_PER_HOUR) * MS_PER_HOUR;
 /** The last M5 bar of that hour: the chart bar a case opens to close the hour it forms. */
-const LAST_M5_OF_HOUR_MS = NEWEST_HOUR_OPEN_MS + MILLISECONDS_PER_HOUR - MILLISECONDS_PER_M5;
+const LAST_M5_OF_HOUR_MS = NEWEST_HOUR_OPEN_MS + MS_PER_HOUR - MILLISECONDS_PER_M5;
 /** The M5 bars the recorded chart of a lower-timeframe case holds. */
 const CHART_BAR_COUNT = 5;
 /** The first M5 bar the higher-timeframe cases record: it opens the oldest hour their H1 series covers. */
-const FIRST_M5_OF_HOUR_SERIES_MS = NEWEST_HOUR_OPEN_MS - 3 * MILLISECONDS_PER_HOUR;
+const FIRST_M5_OF_HOUR_SERIES_MS = NEWEST_HOUR_OPEN_MS - 3 * MS_PER_HOUR;
 
 /** How many live updates of one chart bar a live-tick case pushes. */
 const LIVE_TICKS = 3;
@@ -244,8 +246,8 @@ test.describe('grouping the chart bars into a higher timeframe', () => {
     expect(higherTimeframeBarTime('M5', FIRST_BAR_SECONDS + 7 * SECONDS_PER_MINUTE)).toBe(
       FIRST_BAR_SECONDS + SECONDS_PER_M5,
     );
-    expect(higherTimeframeBarTime('W1', threeDaysLater)).toBe(Date.UTC(2023, 10, 13) / MILLISECONDS_PER_SECOND);
-    expect(higherTimeframeBarTime('MN1', threeDaysLater)).toBe(Date.UTC(2023, 10, 1) / MILLISECONDS_PER_SECOND);
+    expect(higherTimeframeBarTime('W1', threeDaysLater)).toBe(Date.UTC(2023, 10, 13) / MS_PER_SECOND);
+    expect(higherTimeframeBarTime('MN1', threeDaysLater)).toBe(Date.UTC(2023, 10, 1) / MS_PER_SECOND);
   });
 });
 
@@ -258,8 +260,8 @@ test.describe('projecting a higher-timeframe frame onto the chart bars', () => {
   const FIVE_MINUTE_FRAME: IndicatorFrame = {
     plots: [{ title: 'value', style: 'line', color: '#26a69a', lineWidth: 1 }],
     bars: [
-      { timeMs: FIVE_MINUTE_BARS.bars[0].time * MILLISECONDS_PER_SECOND, confirmed: true, values: [10] },
-      { timeMs: FIVE_MINUTE_BARS.bars[1].time * MILLISECONDS_PER_SECOND, confirmed: false, values: [20] },
+      { timeMs: FIVE_MINUTE_BARS.bars[0].time * MS_PER_SECOND, confirmed: true, values: [10] },
+      { timeMs: FIVE_MINUTE_BARS.bars[1].time * MS_PER_SECOND, confirmed: false, values: [20] },
     ],
   };
 
@@ -288,7 +290,7 @@ test.describe('projecting a higher-timeframe frame onto the chart bars', () => {
       'its-bucket',
     );
 
-    expect(frame.map((bar) => bar.timeMs)).toEqual(SIX_MINUTES.map((bar) => bar.time * MILLISECONDS_PER_SECOND));
+    expect(frame.map((bar) => bar.timeMs)).toEqual(SIX_MINUTES.map((bar) => bar.time * MS_PER_SECOND));
     expect(frame.map((bar) => bar.confirmed)).toEqual([true, true, true, true, true, false]);
   });
 });
@@ -302,7 +304,7 @@ test.describe('projecting a lower-timeframe frame onto the chart bars', () => {
   const LOWER_FRAME: IndicatorFrame = {
     plots: [{ title: 'value', style: 'line', color: '#26a69a', lineWidth: 1 }],
     bars: LOWER_BARS.map((bar, index) => ({
-      timeMs: bar.time * MILLISECONDS_PER_SECOND,
+      timeMs: bar.time * MS_PER_SECOND,
       confirmed: index !== LOWER_BARS.length - 1,
       values: [index + 1],
     })),
@@ -332,7 +334,7 @@ test.describe('projecting a lower-timeframe frame onto the chart bars', () => {
     const shownOf = shownLowerBars(LOWER_BARS, chartBars, SECONDS_PER_M5, 'last-in-chart-bar');
     const frame = projectLowerTimeframeFrame(LOWER_FRAME, chartBars, shownOf);
 
-    expect(frame.map((bar) => bar.timeMs)).toEqual(chartBars.map((bar) => bar.time * MILLISECONDS_PER_SECOND));
+    expect(frame.map((bar) => bar.timeMs)).toEqual(chartBars.map((bar) => bar.time * MS_PER_SECOND));
     expect(frame.map((bar) => bar.confirmed)).toEqual([true, true, false]);
   });
 });
@@ -381,7 +383,7 @@ test.describe('planning the pages of a series read', () => {
       kind: 'paged',
       timeframe: 'M1',
       pages: [SERIES_WARMUP_BARS + 181],
-      oldestMs: THREE_HOURS_OF_M5[0].time * MILLISECONDS_PER_SECOND,
+      oldestMs: THREE_HOURS_OF_M5[0].time * MS_PER_SECOND,
     });
   });
 
@@ -399,7 +401,7 @@ test.describe('planning the pages of a series read', () => {
       kind: 'paged',
       timeframe: 'H1',
       pages: [SERIES_PAGE_BARS, SERIES_WARMUP_BARS + 4],
-      oldestMs: THREE_HOURS_OF_M5[0].time * MILLISECONDS_PER_SECOND,
+      oldestMs: THREE_HOURS_OF_M5[0].time * MS_PER_SECOND,
     });
   });
 });
@@ -444,10 +446,10 @@ function pageAnswer(candles: readonly Candle[], beforeMs: number | null): Indica
 }
 
 test.describe('reading another timeframe through the host', () => {
-  const OLDEST_CHART_MS = FIRST_BAR_SECONDS * MILLISECONDS_PER_SECOND;
-  const SECOND_MINUTE_MS = OLDEST_CHART_MS + MILLISECONDS_PER_MINUTE;
-  const THIRD_MINUTE_MS = OLDEST_CHART_MS + 2 * MILLISECONDS_PER_MINUTE;
-  const FOURTH_MINUTE_MS = OLDEST_CHART_MS + 3 * MILLISECONDS_PER_MINUTE;
+  const OLDEST_CHART_MS = FIRST_BAR_SECONDS * MS_PER_SECOND;
+  const SECOND_MINUTE_MS = OLDEST_CHART_MS + MS_PER_MINUTE;
+  const THIRD_MINUTE_MS = OLDEST_CHART_MS + 2 * MS_PER_MINUTE;
+  const FOURTH_MINUTE_MS = OLDEST_CHART_MS + 3 * MS_PER_MINUTE;
   const PLAN: SeriesReadPlan = { kind: 'paged', timeframe: 'M1', pages: [2, 2], oldestMs: OLDEST_CHART_MS };
   const NEWEST_PAGE = [candleAt(THIRD_MINUTE_MS, 30), candleAt(FOURTH_MINUTE_MS, 40)];
   const OLDER_PAGE = [candleAt(OLDEST_CHART_MS, 10), candleAt(SECOND_MINUTE_MS, 20)];
@@ -509,9 +511,7 @@ test.describe('an SMA calculated on a higher timeframe', () => {
       CHART_TIMEFRAME,
     );
 
-    expect(frame.bars.map((bar) => bar.timeMs)).toEqual(
-      THREE_HOURS_OF_M5.map((bar) => bar.time * MILLISECONDS_PER_SECOND),
-    );
+    expect(frame.bars.map((bar) => bar.timeMs)).toEqual(THREE_HOURS_OF_M5.map((bar) => bar.time * MS_PER_SECOND));
     expect(frame.bars.map((bar) => bar.values[0])).toEqual(
       HOURLY_BARS.bucketOf.map((bucketIndex) => HOURLY_SMA[bucketIndex]),
     );
@@ -631,7 +631,7 @@ async function openWithSeriesCalculation(
 /** Opens the app on five M5 chart bars with the recorded M1 series these lower-timeframe cases read. */
 async function openWithRecordedMinutes(page: Page, readers = 1): Promise<Candle[]> {
   const chartCandles = risingSeries(CHART_BAR_COUNT, MILLISECONDS_PER_M5, NEWEST_M5_OPEN_MS, 100);
-  const minuteCandles = risingSeries(19, MILLISECONDS_PER_MINUTE, NEWEST_M5_OPEN_MS - MILLISECONDS_PER_MINUTE, 1000);
+  const minuteCandles = risingSeries(19, MS_PER_MINUTE, NEWEST_M5_OPEN_MS - MS_PER_MINUTE, 1000);
   await openWithSeriesCalculation(
     page,
     [
@@ -656,7 +656,7 @@ function m5BarsTo(newestM5OpenMs: number): Candle[] {
  */
 async function openWithRecordedHours(page: Page, newestM5OpenMs = NEWEST_M5_OPEN_MS): Promise<Candle[]> {
   const chartCandles = m5BarsTo(newestM5OpenMs);
-  const hourlyCandles = risingSeries(4, MILLISECONDS_PER_HOUR, NEWEST_HOUR_OPEN_MS, 500);
+  const hourlyCandles = risingSeries(4, MS_PER_HOUR, NEWEST_HOUR_OPEN_MS, 500);
   await openWithSeriesCalculation(
     page,
     [
@@ -678,7 +678,7 @@ function tickQuote(timeMs: number, price: number): IndicatorTick {
 function ticksBeforeNewestBarEnd(): IndicatorTick[] {
   const rangeEndMs = NEWEST_M5_OPEN_MS + MILLISECONDS_PER_M5;
   return Array.from({ length: TICK_FEED_SIZE }, (_, index) =>
-    tickQuote(rangeEndMs - (TICK_FEED_SIZE - index) * MILLISECONDS_PER_SECOND, 100 + index),
+    tickQuote(rangeEndMs - (TICK_FEED_SIZE - index) * MS_PER_SECOND, 100 + index),
   );
 }
 
@@ -935,8 +935,8 @@ test.describe('calculating on aggregated and custom chart intervals', () => {
   });
 
   test('lower-timeframe projection and range planning follow short day-end bars and 4-month quarters', () => {
-    const dayEndOpen = Date.UTC(2024, 0, 3, 23, 55) / MILLISECONDS_PER_SECOND;
-    const nextDayOpen = Date.UTC(2024, 0, 4, 0, 0) / MILLISECONDS_PER_SECOND;
+    const dayEndOpen = Date.UTC(2024, 0, 3, 23, 55) / MS_PER_SECOND;
+    const nextDayOpen = Date.UTC(2024, 0, 4, 0, 0) / MS_PER_SECOND;
     const m7Chart = [flatBar(dayEndOpen, 10), flatBar(nextDayOpen, 20)];
     const m1Lower = [
       flatBar(nextDayOpen - SECONDS_PER_MINUTE, 11),
@@ -946,9 +946,9 @@ test.describe('calculating on aggregated and custom chart intervals', () => {
 
     expect(shownLowerBars(m1Lower, m7Chart, 'M7', 'last-closed-in-chart-bar')).toEqual([0, 1]);
 
-    const mayOpen = Date.UTC(2024, 4, 1) / MILLISECONDS_PER_SECOND;
-    const aug30 = Date.UTC(2024, 7, 30) / MILLISECONDS_PER_SECOND;
-    const sep1 = Date.UTC(2024, 8, 1) / MILLISECONDS_PER_SECOND;
+    const mayOpen = Date.UTC(2024, 4, 1) / MS_PER_SECOND;
+    const aug30 = Date.UTC(2024, 7, 30) / MS_PER_SECOND;
+    const sep1 = Date.UTC(2024, 8, 1) / MS_PER_SECOND;
     const mn4Chart = [flatBar(mayOpen, 10)];
 
     expect(shownLowerBars([flatBar(aug30, 1), flatBar(sep1, 2)], mn4Chart, 'MN4', 'last-closed-in-chart-bar')).toEqual([
@@ -996,7 +996,7 @@ test.describe('calculating on aggregated and custom chart intervals', () => {
     expect(queries).toHaveLength(1);
 
     const m15Candle = (offsetMinutes: number, close: string): Candle => ({
-      timeMs: (FIRST_BAR_SECONDS + offsetMinutes * SECONDS_PER_MINUTE) * MILLISECONDS_PER_SECOND,
+      timeMs: (FIRST_BAR_SECONDS + offsetMinutes * SECONDS_PER_MINUTE) * MS_PER_SECOND,
       open: close,
       high: close,
       low: close,
@@ -1046,7 +1046,7 @@ test.describe('keeping a higher-timeframe read across a chart timeframe switch',
   );
   /** The hourly candles the host answers with, one more than the chart's hours so the read holds a spare. */
   const HOURLY_CANDLES: readonly Candle[] = Array.from({ length: HOURS + 1 }, (_, index) =>
-    candleAt((FIRST_BAR_SECONDS + index * SECONDS_PER_HOUR) * MILLISECONDS_PER_SECOND, 500 + index),
+    candleAt((FIRST_BAR_SECONDS + index * SECONDS_PER_HOUR) * MS_PER_SECOND, 500 + index),
   );
 
   /**

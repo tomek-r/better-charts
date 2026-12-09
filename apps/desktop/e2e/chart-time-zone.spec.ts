@@ -7,6 +7,7 @@ import {
   STUB_CHART_ID,
   stubChartSettingOverrides,
 } from './helpers/tauriStub';
+import { MINUTES_PER_DAY, MINUTES_PER_HOUR } from '../src/shared/time/units';
 
 /**
  * The chart's time zone picker: the live clock under the chart, the menu that opens from it, and the
@@ -27,8 +28,6 @@ const BROKER_OFFSET_MINUTES = 180;
 const EXCHANGE_ROW_TEXT = '(UTC+3) Exchange';
 const BROKER_CLOCK = /^\d{2}:\d{2}:\d{2} UTC\+3$/;
 const TOKYO_CLOCK = /^\d{2}:\d{2}:\d{2} UTC\+9$/;
-const MINUTES_PER_HOUR = 60;
-const MINUTES_PER_DAY = 24 * MINUTES_PER_HOUR;
 /** A pointer position inside the pane, so two reads at it resolve the same bar. */
 const POINTER_X = 460;
 const POINTER_Y = 150;

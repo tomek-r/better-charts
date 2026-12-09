@@ -7,7 +7,8 @@ import { settingStyleKey } from '../src/features/chart/engine/settings/settingSt
 import { findChartIndicatorPlugin } from '../src/features/indicators/registry';
 import { PLOT_STYLE, SmaIndicator } from '../src/features/indicators/sma/smaIndicator';
 import { smaPlugin } from '../src/features/indicators/sma/smaPlugin';
-import { MILLISECONDS_PER_SECOND, barAt, barsFromCloses } from './helpers/indicatorBars';
+import { barAt, barsFromCloses } from './helpers/indicatorBars';
+import { MS_PER_SECOND } from '../src/shared/time/units';
 
 const SMA_LENGTH = 3;
 const SOURCE_LENGTH = 2;
@@ -31,7 +32,7 @@ test('the SMA averages the last length closes and has no value before them', () 
   const frame = new SmaIndicator().load(SIX_BARS, settings);
 
   expect(frame.bars.map((bar) => bar.values[0])).toEqual([...LEADING_NULLS, 2, 3, 4, 5]);
-  expect(frame.bars.map((bar) => bar.timeMs)).toEqual(SIX_BARS.map((bar) => bar.time * MILLISECONDS_PER_SECOND));
+  expect(frame.bars.map((bar) => bar.timeMs)).toEqual(SIX_BARS.map((bar) => bar.time * MS_PER_SECOND));
   expect(frame.bars.map((bar) => bar.confirmed)).toEqual([true, true, true, true, true, false]);
 });
 
@@ -47,7 +48,7 @@ test('a newer bar closes the forming bar and starts a new one', () => {
   const settings = resolveSettingValues(smaPlugin, { length: SMA_LENGTH });
   const indicator = new SmaIndicator();
   indicator.load(SIX_BARS.slice(0, 5), settings);
-  const liveTimes = SIX_BARS.slice(4).map((bar) => bar.time * MILLISECONDS_PER_SECOND);
+  const liveTimes = SIX_BARS.slice(4).map((bar) => bar.time * MS_PER_SECOND);
 
   const frame = indicator.update(barAt(5, 6), settings);
 
@@ -66,7 +67,7 @@ test('a tick replaces the forming bar only', () => {
 
   expect(frame.bars.map((bar) => bar.values[0])).toEqual([6]);
   expect(frame.bars.map((bar) => bar.confirmed)).toEqual([false]);
-  expect(frame.bars.map((bar) => bar.timeMs)).toEqual([tick.time * MILLISECONDS_PER_SECOND]);
+  expect(frame.bars.map((bar) => bar.timeMs)).toEqual([tick.time * MS_PER_SECOND]);
 });
 
 test('a tick after a new bar averages from the closed bars only', () => {

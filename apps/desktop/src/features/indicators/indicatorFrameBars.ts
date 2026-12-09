@@ -1,7 +1,6 @@
 import type { RenderBar } from '../chart/engine/bars/renderBar';
 import type { IndicatorBar, IndicatorFrame } from '../chart/engine/indicators/indicatorFrame';
-
-const MILLISECONDS_PER_SECOND = 1000;
+import { MS_PER_SECOND } from '../../shared/time/units';
 
 /** The index a chart bar carries while the frame holds no bar for it. */
 export const NO_FRAME_BAR = -1;
@@ -13,7 +12,7 @@ export function indicatorFrameBar(
   confirmed: boolean,
   colors?: readonly (string | null)[],
 ): IndicatorBar {
-  const frameBar = { timeMs: bar.time * MILLISECONDS_PER_SECOND, confirmed, values };
+  const frameBar = { timeMs: bar.time * MS_PER_SECOND, confirmed, values };
   return colors === undefined ? frameBar : { ...frameBar, colors: [...colors] };
 }
 

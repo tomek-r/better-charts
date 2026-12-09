@@ -1,7 +1,6 @@
 import type { IndicatorTick } from '../../../shared/bridge/types';
 import type { RenderBar } from '../../chart/engine/bars/renderBar';
-
-const MILLISECONDS_PER_SECOND = 1000;
+import { MS_PER_SECOND } from '../../../shared/time/units';
 
 /** One tick as a bar can use it: when it arrived, and the price it carries. */
 interface PricedTick {
@@ -48,7 +47,7 @@ function pricedTicks(ticks: readonly IndicatorTick[]): readonly PricedTick[] {
 function tickBarOf(group: readonly PricedTick[]): RenderBar {
   const prices = group.map((tick) => tick.price);
   return {
-    time: Math.floor(group[0].timeMs / MILLISECONDS_PER_SECOND),
+    time: Math.floor(group[0].timeMs / MS_PER_SECOND),
     open: prices[0],
     high: Math.max(...prices),
     low: Math.min(...prices),

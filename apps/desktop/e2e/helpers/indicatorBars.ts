@@ -3,6 +3,7 @@ import { expect } from '@playwright/test';
 import type { RenderBar } from '../../src/features/chart/engine/bars/renderBar';
 import type { ChartIndicator } from '../../src/features/chart/engine/indicators/indicatorContract';
 import type { SettingValues } from '../../src/features/chart/engine/settings/settingInputs';
+import { MS_PER_SECOND } from '../../src/shared/time/units';
 
 /** The timeframe of the bars these helpers build: five minutes apart, like the stub chart's own. */
 const CHART_TIMEFRAME = 'M5';
@@ -24,13 +25,12 @@ export function expectNewerBarClosesTheFormingOne(
 
   expect(frame.bars.map((bar) => bar.confirmed)).toEqual([true, false]);
   expect(frame.bars.map((bar) => bar.timeMs)).toEqual(
-    [closedBar, nextBar].map((bar) => (bar?.time ?? 0) * MILLISECONDS_PER_SECOND),
+    [closedBar, nextBar].map((bar) => (bar?.time ?? 0) * MS_PER_SECOND),
   );
 }
 
 export const FIRST_BAR_TIME = 1_700_000_000;
 export const BAR_SPACING_SECONDS = 300;
-export const MILLISECONDS_PER_SECOND = 1000;
 
 /** A bar one `BAR_SPACING_SECONDS` later than the bar before it, so its index also dates it. */
 export function barAt(index: number, close: number, high = close, low = close): RenderBar {

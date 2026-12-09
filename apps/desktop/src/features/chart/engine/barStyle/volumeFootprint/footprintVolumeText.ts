@@ -1,5 +1,5 @@
-/** How many units one K, and one M, of the compact form hold. */
-const THOUSAND = 1000;
+import { THOUSAND } from '../../../../../shared/compactNumber';
+
 const MILLION = 1_000_000;
 /** The decimals a figure keeps at most, which is what makes "219.51K" out of 219507 and "12.5" out of 12.5. */
 const SHOWN_DECIMALS = 2;

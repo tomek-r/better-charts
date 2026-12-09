@@ -8,8 +8,8 @@ import type {
 import { higherTimeframeBarTime, withFormingBucket } from './higherTimeframeBars';
 import { LiveKeyedRead } from './liveKeyedRead';
 import type { SeriesReadPlan } from './seriesPages';
+import { MS_PER_SECOND } from '../../../shared/time/units';
 
-const MILLISECONDS_PER_SECOND = 1000;
 /** The bridge's key charset is `[A-Za-z0-9_:-]`, so a read's key needs no escaping. */
 const SERIES_KEY_PREFIX = 'calculation';
 /** The candles one closed bar asks for: the bar that just closed, and the one forming after it. */
@@ -272,12 +272,12 @@ export class IndicatorSeriesRead extends LiveKeyedRead<IndicatorSeriesQuery, Ind
     if (plan?.kind !== 'paged' || pageBars === undefined || oldestHeld === undefined) {
       return;
     }
-    if (oldestHeld * MILLISECONDS_PER_SECOND <= plan.oldestMs) {
+    if (oldestHeld * MS_PER_SECOND <= plan.oldestMs) {
       return;
     }
     this.pagesLeft = this.pagesLeft.slice(1);
     this.walkingBack = true;
-    this.requestPage(pageBars, oldestHeld * MILLISECONDS_PER_SECOND);
+    this.requestPage(pageBars, oldestHeld * MS_PER_SECOND);
   }
 
   private requestPage(bars: number | undefined, beforeMs: number | null): void {

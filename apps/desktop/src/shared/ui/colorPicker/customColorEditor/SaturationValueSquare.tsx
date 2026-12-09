@@ -1,8 +1,8 @@
 import type { KeyboardEvent } from 'react';
+import { PERCENT } from '../../../percent';
 import { clampUnit, hsvToHex } from '../../../theme/colorSpace';
 import { dragHandlers, type PointerPoint } from './dragHandlers';
 
-const PERCENT = 100;
 const FINE_STEP = 1 / PERCENT;
 const COARSE_STEP = 10 / PERCENT;
 

@@ -9,11 +9,9 @@ import {
 } from 'lightweight-charts';
 import type { RenderBar } from '../bars/renderBar';
 import { PRICE_SCALE_ID } from '../priceScale/priceScaleId';
+import { PERCENT } from '../../../../shared/percent';
 import type { BaselineAppearance } from './barStyleAppearance';
 import { priceAt } from './priceSource';
-
-/** The baseline's level is a whole percent: a hundred steps from the bottom of the range to its top. */
-const WHOLE_PERCENT = 100;
 
 /** What the level reads off the saved appearance: its share of the range and the price it falls back to. */
 type BaselineLevelSetting = Pick<BaselineAppearance, 'baseLevel' | 'priceSource'>;
@@ -25,7 +23,7 @@ export function priceBaseValue(price: number) {
 
 /** The price `levelPercent` of the way up a visible price range, whose `from` is its lowest price. */
 function basePriceIn(range: { from: number; to: number }, levelPercent: number): number {
-  return range.from + ((range.to - range.from) * levelPercent) / WHOLE_PERCENT;
+  return range.from + ((range.to - range.from) * levelPercent) / PERCENT;
 }
 
 /** Whether two settings put the level at the same price. */

@@ -1,3 +1,5 @@
+import { MINUTES_PER_HOUR } from '../../../shared/time/units';
+
 export const EXCHANGE_TIME_ZONE = 'exchange';
 export const UTC_TIME_ZONE = 'UTC';
 
@@ -10,8 +12,6 @@ interface TimeZoneCity {
   readonly name: string;
   readonly zone: string;
 }
-
-const MINUTES_PER_HOUR = 60;
 
 /** The cities the menu offers; the menu orders them by the offset in force at the chosen instant. */
 const CITIES: readonly TimeZoneCity[] = [

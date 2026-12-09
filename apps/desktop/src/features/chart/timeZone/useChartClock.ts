@@ -2,8 +2,7 @@ import { useEffect, useState, type RefObject } from 'react';
 import type { ChartTimeFormat } from './chartTimeFormat';
 import type { ChartController } from '../engine/surface/chartController';
 import { useChartResources } from '../ChartWorkspaceProvider';
-
-const MS_PER_SECOND = 1000;
+import { MS_PER_SECOND } from '../../../shared/time/units';
 
 /**
  * How long until the chart clock's next whole second, so the label never reads a second behind.

@@ -3,6 +3,7 @@ import { timeframeBarTime } from '../../../shared/bridge/timeframes';
 import type { RenderBar } from '../../chart/engine/bars/renderBar';
 import { NO_FRAME_BAR } from '../indicatorFrameBars';
 import type { TickBarSeries } from './tickBars';
+import { MS_PER_SECOND } from '../../../shared/time/units';
 
 /** Which tick bar a chart bar takes its values from. */
 export type TickBarSource =
@@ -10,8 +11,6 @@ export type TickBarSource =
   | 'last-in-chart-bar'
   /** The last tick bar inside it that has all its ticks, so the forming one is left out. */
   | 'last-closed-in-chart-bar';
-
-const MILLISECONDS_PER_SECOND = 1000;
 
 /** How many of `series`' bars a chart bar may show: the closed ones, or the closed and the forming one. */
 function shownCount(series: TickBarSeries, source: TickBarSource): number {
@@ -24,13 +23,13 @@ function shownCount(series: TickBarSeries, source: TickBarSource): number {
  */
 function chartBarEndMs(chartBars: readonly RenderBar[], index: number, chartSpan: number | string): number {
   if (typeof chartSpan === 'number') {
-    return (chartBars[index].time + chartSpan) * MILLISECONDS_PER_SECOND;
+    return (chartBars[index].time + chartSpan) * MS_PER_SECOND;
   }
   if (isSpanlessInterval(chartSpan)) {
     const nextBar = chartBars[index + 1];
-    return nextBar === undefined ? Number.POSITIVE_INFINITY : nextBar.time * MILLISECONDS_PER_SECOND;
+    return nextBar === undefined ? Number.POSITIVE_INFINITY : nextBar.time * MS_PER_SECOND;
   }
-  return timeframeBarTime(chartSpan, chartBars[index].time, 1) * MILLISECONDS_PER_SECOND;
+  return timeframeBarTime(chartSpan, chartBars[index].time, 1) * MS_PER_SECOND;
 }
 
 /**
@@ -48,7 +47,7 @@ export function shownTickBars(
   const shownOf: number[] = [];
   let next = 0;
   for (let index = 0; index < chartBars.length; index += 1) {
-    const chartStartMs = chartBars[index].time * MILLISECONDS_PER_SECOND;
+    const chartStartMs = chartBars[index].time * MS_PER_SECOND;
     const chartEndMs = chartBarEndMs(chartBars, index, chartSpan);
     while (next <= lastShown && series.endsMs[next] < chartStartMs) {
       next += 1;

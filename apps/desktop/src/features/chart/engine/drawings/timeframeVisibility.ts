@@ -1,4 +1,5 @@
 import { timeframeOptions, timeframeSection } from '../../../../shared/bridge/timeframes';
+import { SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from '../../../../shared/time/units';
 import { isPlainRecord } from '../settings/settingInputs';
 
 /** Minutes or hours of one timeframe family: shown between `from` and `to` counts, both included. */
@@ -21,9 +22,6 @@ export interface DrawingTimeframeVisibility {
 }
 
 export type TimeframeCountFamily = 'minutes' | 'hours';
-
-const SECONDS_PER_MINUTE = 60;
-const SECONDS_PER_HOUR = 3600;
 
 const FAMILY_SECONDS: Record<TimeframeCountFamily, number> = {
   minutes: SECONDS_PER_MINUTE,

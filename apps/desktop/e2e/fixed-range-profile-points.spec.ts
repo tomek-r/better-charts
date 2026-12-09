@@ -9,6 +9,7 @@ import {
   lastSlotOpenBefore,
   minuteAlignedWindow,
 } from '../src/features/tools/fixedRangeProfile/fixedRangeProfileRange';
+import { MS_PER_MINUTE } from '../src/shared/time/units';
 
 /**
  * The points one fixed range volume profile drawing stores, and the handle position a restored drawing derives from
@@ -17,15 +18,14 @@ import {
  */
 
 const NOW_MS = Date.now();
-const ONE_MINUTE_MS = 60_000;
 /** The open of the oldest bar every M1 series here starts from, an hour before now. */
 const FIRST_BAR_SECONDS = Math.floor(NOW_MS / 1000) - 3_600;
 
 /** The start of the current minute: a window sits on whole-minute boundaries. */
-const NOW_MINUTE_MS = Math.floor(NOW_MS / ONE_MINUTE_MS) * ONE_MINUTE_MS;
+const NOW_MINUTE_MS = Math.floor(NOW_MS / MS_PER_MINUTE) * MS_PER_MINUTE;
 
 /** A window from a minute before this minute to this minute: the smallest range the codec accepts. */
-const WINDOW = { fromMs: NOW_MINUTE_MS - ONE_MINUTE_MS, endMs: NOW_MINUTE_MS };
+const WINDOW = { fromMs: NOW_MINUTE_MS - MS_PER_MINUTE, endMs: NOW_MINUTE_MS };
 
 /** A bar series the range helpers read: whole seconds, as the chart keeps them. */
 function barSeries(timeframe: string, intervalSeconds: number, barTimes: readonly number[]): TimeModel {
@@ -57,14 +57,14 @@ test('a window is stored as its two time-only anchors and read back', () => {
 test('a window with seconds rounds each edge to the nearest minute: 29 s down, 30 s up', () => {
   expect(minuteAlignedWindow({ fromMs: WINDOW.fromMs + 29_000, endMs: WINDOW.endMs + 30_000 })).toEqual({
     fromMs: WINDOW.fromMs,
-    endMs: WINDOW.endMs + ONE_MINUTE_MS,
+    endMs: WINDOW.endMs + MS_PER_MINUTE,
   });
 });
 
 test('a window that rounds to nothing ends one minute after it starts', () => {
   expect(minuteAlignedWindow({ fromMs: WINDOW.fromMs + 10_000, endMs: WINDOW.fromMs + 25_000 })).toEqual({
     fromMs: WINDOW.fromMs,
-    endMs: WINDOW.fromMs + ONE_MINUTE_MS,
+    endMs: WINDOW.fromMs + MS_PER_MINUTE,
   });
 });
 
@@ -75,11 +75,11 @@ test('a window already on whole minutes is unchanged', () => {
 test('stored anchors with seconds are read back on whole minutes', () => {
   const stored = fixedRangeProfilePoints({
     fromMs: WINDOW.fromMs + 40_000,
-    endMs: WINDOW.endMs + ONE_MINUTE_MS + 20_000,
+    endMs: WINDOW.endMs + MS_PER_MINUTE + 20_000,
   });
   expect(readFixedRangeProfilePoints(stored)).toEqual({
-    fromMs: WINDOW.fromMs + ONE_MINUTE_MS,
-    endMs: WINDOW.endMs + ONE_MINUTE_MS,
+    fromMs: WINDOW.fromMs + MS_PER_MINUTE,
+    endMs: WINDOW.endMs + MS_PER_MINUTE,
   });
 });
 
@@ -140,7 +140,7 @@ test('a window ending past the newest bar has its last slot stepped by the timef
   const newestOpenMs = (FIRST_BAR_SECONDS + 60) * 1000;
 
   // The window ends two minutes past the newest open, so its last slot is the empty one in between.
-  expect(lastSlotOpenBefore(series, newestOpenMs + 2 * ONE_MINUTE_MS)).toBe(newestOpenMs + ONE_MINUTE_MS);
+  expect(lastSlotOpenBefore(series, newestOpenMs + 2 * MS_PER_MINUTE)).toBe(newestOpenMs + MS_PER_MINUTE);
 });
 
 test('a window that predates the loaded bars has no slot at all', () => {

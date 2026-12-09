@@ -1,6 +1,6 @@
 import { MINUS_SIGN } from './format';
 
-const THOUSAND = 1000;
+export const THOUSAND = 1000;
 const UNIT_SUFFIXES = ['K', 'M', 'B'];
 /** A K, M or B figure keeps at most this many decimals: 5183 is "5.18 K". */
 const SCALED_DECIMALS = 2;

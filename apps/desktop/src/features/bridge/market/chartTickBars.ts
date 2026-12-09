@@ -12,14 +12,13 @@ import type { ChartController } from '../../chart/engine/surface/chartController
 import type { BridgeSessionState } from '../useBridgeSession';
 import { applyAcceptedSnapshot, snapshotViewportMode } from './applyAcceptedSnapshot';
 import type { ChartTickBarsPort } from './chartTickBarsTransport';
+import { MS_PER_SECOND } from '../../../shared/time/units';
 
 /**
  * The bars a tick chart opens with: one pane, as the host's own read fills it
  * (`chart_tick_read::INITIAL_TICK_BARS`).
  */
 export const INITIAL_TICK_BARS = 500;
-
-const MILLISECONDS_PER_SECOND = 1000;
 
 type TickBarsSession = Pick<
   BridgeSessionState,
@@ -91,7 +90,7 @@ function candleOfHostBar(bar: ChartTickBar): Candle {
 /** The candle a rendered bar is drawn from, its prices back in the wire's decimal strings. */
 function candleOfRenderBar(bar: RenderBar): Candle {
   return {
-    timeMs: bar.time * MILLISECONDS_PER_SECOND,
+    timeMs: bar.time * MS_PER_SECOND,
     open: String(bar.open),
     high: String(bar.high),
     low: String(bar.low),

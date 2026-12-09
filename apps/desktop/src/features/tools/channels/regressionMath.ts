@@ -1,6 +1,7 @@
 import type { RenderBar } from '../../chart/engine/bars/renderBar';
 import { sourceValue } from '../../chart/engine/indicators/indicatorSource';
 import type { SettingInputSource } from '../../chart/engine/settings/settingInputs';
+import { MS_PER_SECOND } from '../../../shared/time/units';
 
 /**
  * The least-squares line through the bars of a time slice: the pure maths a regression drawing needs,
@@ -36,9 +37,6 @@ export interface RegressionResult {
   /** How many bars of the slice were fitted. */
   barCount: number;
 }
-
-/** Bar times arrive in epoch seconds; a slice is named in epoch milliseconds. */
-const MS_PER_SECOND = 1000;
 
 /** Fewer bars than this name no line: two points are the smallest fit there is. */
 const MIN_FIT_BARS = 2;

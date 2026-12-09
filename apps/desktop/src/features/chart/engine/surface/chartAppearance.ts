@@ -1,5 +1,6 @@
 import { ColorType, LineStyle, type Background, type GridLineOptions } from 'lightweight-charts';
 import type { LineDashKind } from '../../../../shared/canvas/dashPatterns';
+import { PERCENT } from '../../../../shared/percent';
 import { palette } from '../../../../shared/theme/palette';
 import { CHART_FONT_SIZE } from './chartFont';
 
@@ -90,8 +91,6 @@ const LINE_STYLE_BY_DASH: Readonly<Record<LineDashKind, LineStyle>> = {
   dashed: LineStyle.LargeDashed,
   dotted: LineStyle.SparseDotted,
 };
-
-const PERCENT = 100;
 
 function backgroundOptions({ mode, color, bottomColor }: ChartBackgroundAppearance): Background {
   return mode === 'gradient'

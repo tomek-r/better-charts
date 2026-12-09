@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import type { IndicatorPointState } from '../../src/features/chart/engine/indicators/indicatorPlotState';
 import { CHART_HOST_SELECTOR } from './chartHost';
-import { MILLISECONDS_PER_SECOND } from './indicatorBars';
+import { MS_PER_SECOND } from '../../src/shared/time/units';
 
 /**
  * Where an indicator's plotted line is on the chart, for the specs that click it. The bar's x comes from
@@ -114,7 +114,7 @@ export async function plotLinePoint(page: Page, instanceId: string, pointIndex: 
       throw new Error('The plot point has no bar coordinate');
     }
     return x;
-  }, point.time * MILLISECONDS_PER_SECOND);
+  }, point.time * MS_PER_SECOND);
   return { x: host.x + x, y: host.y + (await paneYOfPrice(page, host, point.value)) };
 }
 

@@ -17,12 +17,12 @@ import { waitTwoAnimationFrames } from './helpers/animationFrames';
 import { CHART_HOST_SELECTOR } from './helpers/chartHost';
 import { attachSma } from './helpers/indicatorsDialog';
 import { chartScopeKey, gotoWithStub } from './helpers/tauriStub';
+import { MS_PER_SECOND } from '../src/shared/time/units';
 
 const STUB_BAR_COUNT = 10;
 const LEGEND_VALUE_COUNT = 4;
 /** The default candle body colours the stub's chart draws with. */
 const RISING_BODY_COLOR = 'rgb(38, 166, 154)';
-const SECONDS_TO_MS = 1000;
 const CANDLE_LEGEND_LABEL = 'Candle OHLC';
 const NO_VALUE_TEXT = '∅';
 /** Bar 0 in the pane with empty space right of the last bar, so the pointer meets one bar at a time. */
@@ -96,7 +96,7 @@ async function pointFromBar0(page: Page, spacings: number): Promise<void> {
   const xs = await page.evaluate((secondsToMs) => {
     const chart = window.__chartTest!;
     return chart.data().map((bar) => chart.timeToX(bar.time * secondsToMs));
-  }, SECONDS_TO_MS);
+  }, MS_PER_SECOND);
   const host = await page.locator(CHART_HOST_SELECTOR).boundingBox();
   if (host === null) {
     throw new Error('The chart host is not laid out.');

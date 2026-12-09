@@ -271,9 +271,10 @@ Not implemented: break even or multiple charts.
   and the distance from the newest bar. The chart follows new bars while the
   newest bar is in view, keeping the distance from the right edge the user chose
   (zoomed, or panned into the right margin); moving it out of view stops
-  following and bringing it back resumes. Live candles wait for the release
-  while a pointer is pressed on the pane (at most 10 s), so a drag is not shifted
-  by a new bar.
+  following and bringing it back resumes. While the left button is pressed on
+  the chart (pane or either axis), a candle that opens a new bar waits for the
+  release (at most 10 s), together with any candle after it, so a drag is not
+  shifted by a new bar; ticks on the forming bar are drawn at once.
   Clicking the current portfolio symbol keeps the chart.
 - The EA (1.012) sends the initial history only after MT5 reports the series
   synchronized, so stale cached bars never anchor the live feed. A synchronized
