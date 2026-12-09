@@ -4,6 +4,7 @@ use super::discover::*;
 use super::install::*;
 use super::locate::*;
 use super::restart::wineserver_wait_command;
+use super::restart::STARTUP_HANDOFF_TEMPLATE_FILE;
 use super::restart::*;
 use super::test_support::*;
 use crate::execution_adapter::ExecutionQueueView;
@@ -1528,8 +1529,8 @@ fn restart_request(installation: Mt5Installation, data_folder: DataFolder) -> Re
     }
 }
 
-/// The two startup files a restart of `installation` has to write, at the paths MT5
-/// reads them from.
+/// The startup files a restart of `installation` leaves behind, at the paths MT5 reads
+/// them from.
 fn expected_startup_files(
     installation: &Mt5Installation,
     data_folder: &DataFolder,
@@ -1539,6 +1540,10 @@ fn expected_startup_files(
     StartupFiles {
         ini: install_folder.join("config").join(STARTUP_INI_FILE),
         preset: mql5.join("Presets").join(STARTUP_PRESET_FILE),
+        handoff_template: mql5
+            .join("Profiles")
+            .join("Templates")
+            .join(STARTUP_HANDOFF_TEMPLATE_FILE),
     }
 }
 
@@ -2531,7 +2536,7 @@ fn a_data_folder_without_the_advisor_refuses_the_restart_before_anything_is_writ
 }
 
 #[test]
-fn the_cleanup_deletes_both_startup_files() {
+fn the_cleanup_deletes_every_startup_file() {
     let fixture = TempFolder::new("restart-cleanup");
     let install_folder = fixture.folder(INSTALL_FOLDER_IN_PREFIX);
     let mql5 = install_folder.join("MQL5");
@@ -2543,11 +2548,17 @@ fn the_cleanup_deletes_both_startup_files() {
     );
     write_atomically(&files.ini, b"leftover ini").expect("the ini is writable");
     write_atomically(&files.preset, b"leftover preset").expect("the preset is writable");
+    write_atomically(&files.handoff_template, b"leftover template")
+        .expect("the template is writable");
 
     remove_startup_files(&files);
 
     assert!(!files.ini.exists(), "the ini is deleted");
     assert!(!files.preset.exists(), "the preset is deleted");
+    assert!(
+        !files.handoff_template.exists(),
+        "the handoff template is deleted"
+    );
     // The cleanup runs on every path, so a file that is already gone is fine.
     remove_startup_files(&files);
 }
@@ -2564,6 +2575,8 @@ fn the_startup_cleanup_deletes_what_an_interrupted_restart_left_behind() {
     let data_folder_ini = data_root.join("config").join(STARTUP_INI_FILE);
     write_atomically(&files.ini, b"leftover ini").expect("the ini is writable");
     write_atomically(&files.preset, b"leftover preset").expect("the preset is writable");
+    write_atomically(&files.handoff_template, b"leftover template")
+        .expect("the template is writable");
     write_atomically(&data_folder_ini, b"leftover ini").expect("the data folder ini is writable");
 
     remove_startup_files_in(&installation, std::slice::from_ref(&data_folder));
@@ -2571,13 +2584,37 @@ fn the_startup_cleanup_deletes_what_an_interrupted_restart_left_behind() {
     assert!(!files.ini.exists(), "the leftover ini is deleted");
     assert!(!files.preset.exists(), "the leftover preset is deleted");
     assert!(
+        !files.handoff_template.exists(),
+        "the leftover template is deleted"
+    );
+    assert!(
         !data_folder_ini.exists(),
         "the data folder ini is deleted too"
     );
-    // Only the two startup files are ours: the advisor copy stays.
+    // Only the startup files are ours: the advisor copy stays.
     assert!(
         is_installed(&data_folder.mql5, Mql5File::ExpertAdvisor),
         "the advisor copy stays"
+    );
+}
+
+/// The EA source, which names the template it saves the startup chart as.
+const EXPERT_SOURCE: &str =
+    include_str!("../../../../../mql5/bridge/Experts/BetterChartsBridge.mq5");
+
+#[test]
+fn the_handoff_template_is_the_one_the_expert_saves() {
+    // MT5 appends `.tpl` to the name it is given, so the EA's define and this module's
+    // file name have to agree for the cleanup to find the template.
+    let expected_define = format!(
+        "#define BRIDGE_HANDOFF_TEMPLATE \"{}\"",
+        STARTUP_HANDOFF_TEMPLATE_FILE.trim_end_matches(".tpl")
+    );
+
+    assert!(
+        EXPERT_SOURCE.contains(&expected_define),
+        "the cleanup deletes {STARTUP_HANDOFF_TEMPLATE_FILE}, so the expert has to define \
+         {expected_define}"
     );
 }
 

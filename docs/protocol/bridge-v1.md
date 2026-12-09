@@ -88,7 +88,7 @@ the server's permission; the app's local Settings permission is an additional
 startup restriction, optionally overridden with `MT5_BRIDGE_TRADING_ENABLED`.
 Neither flag submits a command or bypasses execution gates.
 
-The app requires an exact EA `expert_version` match (`1.017` for this build)
+The app requires an exact EA `expert_version` match (`1.019` for this build)
 and an exact `tick_reader_version` match (`1.002`), the version of the
 `BetterChartsTickHistoryReader` indicator. EA `1.017` reads bar history through
 that indicator: the initial window and every older-history page are copied in

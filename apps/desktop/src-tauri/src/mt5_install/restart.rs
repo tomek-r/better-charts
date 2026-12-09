@@ -19,10 +19,11 @@
 //!   byte-order mark, CRLF, the three bridge inputs the advisor declares. MT5 has no
 //!   `Presets` folder until it saves one, so the write creates it.
 //!
-//! Both files carry the bridge token, so both are deleted again: as soon as the
-//! restarted terminal has a bridge session of its own, or after a timeout, and at
-//! every app start for whatever an interrupted run left behind. There is one fixed
-//! pair of names precisely so that cleanup can find them.
+//! The preset carries the bridge token, and so does the template the EA saves from the
+//! startup chart, so all three files are deleted again: as soon as the restarted
+//! terminal has a bridge session of its own, or after a timeout, and at every app start
+//! for whatever an interrupted run left behind. There is one fixed set of names
+//! precisely so that cleanup can find them.
 //!
 //! Verified invocation on the owner's Mac (official MT5 application, Wine): working
 //! folder = the install folder, program = the wine binary with `WINEPREFIX`, arguments
@@ -58,6 +59,9 @@ use crate::mt5_backend::{inspect_terminal, stop_terminal, ProcessCheck};
 pub(crate) const STARTUP_INI_FILE: &str = "BetterChartsStartup.ini";
 /// Preset of this app, holding the bridge inputs and therefore the token.
 pub(crate) const STARTUP_PRESET_FILE: &str = "BetterChartsStartup.set";
+/// Template the EA saves when MT5 started it from the startup ini: `BRIDGE_HANDOFF_TEMPLATE`
+/// in the EA plus `.tpl`. It holds the EA inputs, and therefore the token.
+pub(crate) const STARTUP_HANDOFF_TEMPLATE_FILE: &str = "BetterChartsBridgeHandoff.tpl";
 /// Period of the chart the startup ini opens, so every restart opens the same one.
 const STARTUP_PERIOD: &str = "H1";
 /// Folder beside the terminal executable that `/config:` paths are read from.
@@ -80,6 +84,10 @@ const HISTORY_FILE_EXTENSION: &str = "hcc";
 const PREFERRED_STARTUP_SYMBOL: &str = "EURUSD";
 /// Folder below `MQL5` holding expert presets.
 const PRESETS_FOLDER: &str = "Presets";
+/// Folder below `MQL5` holding the profiles MT5 keeps, templates among them.
+const PROFILES_FOLDER: &str = "Profiles";
+/// Folder below `Profiles` holding the chart templates MT5 saves and applies.
+const TEMPLATES_FOLDER: &str = "Templates";
 /// Folder below `MQL5` from which MT5 loads expert advisors; `Expert=` is relative to
 /// it.
 const EXPERTS_FOLDER: &str = "Experts";
@@ -204,12 +212,14 @@ impl std::fmt::Debug for StartupSession {
     }
 }
 
-/// The two files one restart writes. Both are deleted again once the terminal read
-/// them, because the preset holds the bridge token.
+/// The three files one restart leaves behind: the two this module writes, and the
+/// handoff template the EA saves. All are deleted again once the terminal read them,
+/// because the preset and the template hold the bridge token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StartupFiles {
     pub(crate) ini: PathBuf,
     pub(crate) preset: PathBuf,
+    pub(crate) handoff_template: PathBuf,
 }
 
 /// Root of a data folder: the folder holding its `MQL5` tree.
@@ -246,6 +256,14 @@ fn preset_path(mql5: &Path) -> PathBuf {
     mql5.join(PRESETS_FOLDER).join(STARTUP_PRESET_FILE)
 }
 
+/// Path of the handoff template below the data folder's `MQL5` tree, where the EA
+/// saves it and MT5 loads it from.
+fn handoff_template_path(mql5: &Path) -> PathBuf {
+    mql5.join(PROFILES_FOLDER)
+        .join(TEMPLATES_FOLDER)
+        .join(STARTUP_HANDOFF_TEMPLATE_FILE)
+}
+
 pub(super) fn startup_file_paths(
     host: HostPlatform,
     install_folder: &Path,
@@ -254,6 +272,7 @@ pub(super) fn startup_file_paths(
     StartupFiles {
         ini: startup_ini_path(host, install_folder, data_folder),
         preset: preset_path(&data_folder.mql5),
+        handoff_template: handoff_template_path(&data_folder.mql5),
     }
 }
 
@@ -533,19 +552,20 @@ fn remove_file(path: &Path) {
     let _ = fs::remove_file(path);
 }
 
-/// Deletes both startup files. A file that is already gone is not an error, so the
+/// Deletes every startup file. A file that is already gone is not an error, so the
 /// cleanup runs on every path without having to know which files exist.
 pub(crate) fn remove_startup_files(files: &StartupFiles) {
     remove_file(&files.ini);
     remove_file(&files.preset);
+    remove_file(&files.handoff_template);
 }
 
 /// Deletes whatever an interrupted restart left behind for one installation and the
 /// data folders located under it: the ini below the install folder and, per data
-/// folder, the ini below its root's `config` and the preset. Both ini locations are
-/// swept because the host decides which one a restart writes. Best effort: a folder
-/// that cannot be read or written is not the startup hook's problem, so nothing is
-/// reported.
+/// folder, the ini below its root's `config`, the preset and the handoff template.
+/// Both ini locations are swept because the host decides which one a restart writes.
+/// Best effort: a folder that cannot be read or written is not the startup hook's
+/// problem, so nothing is reported.
 pub(crate) fn remove_startup_files_in(installation: &Mt5Installation, data_folders: &[DataFolder]) {
     if let Some(install_folder) = install_dir(installation) {
         // The wine location, and where earlier Windows builds also tried to write.
@@ -554,6 +574,7 @@ pub(crate) fn remove_startup_files_in(installation: &Mt5Installation, data_folde
     for data_folder in data_folders {
         remove_file(&config_ini_path(data_folder_root(data_folder)));
         remove_file(&preset_path(&data_folder.mql5));
+        remove_file(&handoff_template_path(&data_folder.mql5));
     }
 }
 
@@ -963,9 +984,9 @@ pub(crate) struct RestartRequest {
     pub(crate) token: String,
 }
 
-/// Restarts the terminal with the bridge advisor attached and reports the two files
-/// that carry the bridge settings, so the caller can delete them once the terminal has
-/// read them.
+/// Restarts the terminal with the bridge advisor attached and reports the two files it
+/// wrote together with the handoff template the EA saves, so the caller can delete
+/// them once the terminal has read them.
 ///
 /// Refuses before the first write while an order is queued or in flight, when the
 /// bridge settings are unusable, when the advisor is not installed, and when the
