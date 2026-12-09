@@ -8,6 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react';
+import { capturePointerDrag } from '../pointerDrag/capturePointerDrag';
 
 /** The drag keeps at least this much of the panel inside the window, and its top edge never above it. */
 const HANDLE_MIN_VISIBLE_PX = 48;
@@ -37,11 +38,10 @@ interface DragLimits {
 }
 
 /**
- * The drag in progress: the pointer that owns it, where it pressed, the offset the panel already had when the
- * press began, and how far each axis may go.
+ * The drag in progress: where it pressed, the offset the panel already had when the press began, and how far each
+ * axis may go.
  */
 interface PanelDrag extends DragLimits {
-  readonly pointerId: number;
   readonly startX: number;
   readonly startY: number;
   /** The offset the panel stood at when this press began: a second drag moves on from it, never back to zero. */
@@ -112,7 +112,7 @@ export function useDraggablePanel(panelRef: RefObject<HTMLElement | null>): Drag
 
   const followPointer = useCallback((event: PointerEvent) => {
     const current = drag.current;
-    if (current === null || current.pointerId !== event.pointerId) {
+    if (current === null) {
       return;
     }
     setOffset({
@@ -130,20 +130,16 @@ export function useDraggablePanel(panelRef: RefObject<HTMLElement | null>): Drag
     // The rect carries the offset a panel dragged before still has, so the modal's own place is the rect
     // minus that offset.
     drag.current = {
-      pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
       startOffset: offset,
       ...dragLimits(rect.left - offset.x, rect.top - offset.y, rect.width),
     };
-    // A drag selects nothing, and the captured pointer keeps its moves and its release on the header.
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    const controller = new AbortController();
-    dragListeners.current = controller;
-    event.currentTarget.addEventListener('pointermove', followPointer, { signal: controller.signal });
-    event.currentTarget.addEventListener('pointerup', dropDragListeners, { signal: controller.signal });
-    event.currentTarget.addEventListener('pointercancel', dropDragListeners, { signal: controller.signal });
+    dragListeners.current = capturePointerDrag(event, {
+      onMove: followPointer,
+      onRelease: dropDragListeners,
+      onCancel: dropDragListeners,
+    });
   };
 
   const dragged = offset.x !== 0 || offset.y !== 0;
