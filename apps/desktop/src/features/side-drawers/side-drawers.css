@@ -74,9 +74,62 @@
     visibility 0s linear 0s;
 }
 
+/* Resize handle: the free 8px gap between the chart card and an open drawer. It
+   mirrors the drawer's anchoring, so widening the drawer moves the handle left. */
+.side-drawer-resize-handle {
+  position: fixed;
+  /* 68px topbar + 8px: same top line as the drawer it resizes. */
+  top: 76px;
+  bottom: 0;
+  right: calc(var(--side-drawer-strip-width) + var(--side-drawer-gap) + var(--side-drawer-width));
+  width: var(--side-drawer-gap);
+  z-index: 21;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+/* A 2px line centred in the gap stays invisible until the handle is hovered, focused
+   or dragged, so the gap keeps its 8px standoff from the chart. */
+.side-drawer-resize-handle::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(50% - 1px);
+  width: 2px;
+  background: transparent;
+}
+
+.side-drawer-resize-handle:hover::after,
+.side-drawer-resize-handle:focus-visible::after,
+html.side-drawer-resizing .side-drawer-resize-handle::after {
+  background: var(--color-accent);
+}
+
+/* The line itself is the focus indicator: an extra outline ring would double it. */
+.side-drawer-resize-handle:focus-visible {
+  outline: none;
+}
+
+/* Mid-drag the 0.2s padding and slide transitions would make the chart lag behind
+   the pointer, so the drag pins the cursor and drops them. */
+html.side-drawer-resizing {
+  cursor: ew-resize;
+}
+
+html.side-drawer-resizing .side-drawer,
+html.side-drawer-resizing .dashboard {
+  transition: none;
+}
+
 @media (max-width: 900px) {
   .side-drawer {
     width: min(var(--side-drawer-width), 88vw);
+  }
+
+  /* The drawer caps itself at 88vw here, so the handle follows the capped width. */
+  .side-drawer-resize-handle {
+    right: calc(var(--side-drawer-strip-width) + var(--side-drawer-gap) + min(var(--side-drawer-width), 88vw));
   }
 }
 

@@ -58,3 +58,35 @@ export async function fillExitPrice(page: Page, label: 'Take profit' | 'Stop los
   await page.getByLabel(`Swap ${label} input to price`).click();
   await page.getByLabel(`${label} price`).fill(price);
 }
+
+/**
+ * A portfolio snapshot whose single NAS100 buy position carries the long index values that once
+ * overflowed the trade panel: the Positions card has to fit them (wrap them, or clip them without
+ * widening the panel) at any drawer width.
+ *
+ * `capturedAtMs` stamps both the snapshot and the position, so each spec keeps its own fixed instant.
+ */
+export function longIndexPortfolioSnapshot(capturedAtMs: number) {
+  return {
+    accountLogin: '50123456',
+    capturedAtMs,
+    positions: [
+      {
+        ticket: '1001',
+        positionId: '885001',
+        symbol: 'NAS100',
+        timeMs: capturedAtMs,
+        magic: 0,
+        side: 'buy' as const,
+        volume: '4.00000000',
+        priceOpen: '30335.00',
+        priceCurrent: '30375.67',
+        profit: '80.68',
+        swap: '0.00',
+        stopLoss: '30355.63',
+        takeProfit: '30385.99',
+      },
+    ],
+    orders: [],
+  };
+}

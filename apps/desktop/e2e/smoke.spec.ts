@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { openTradePanel } from './helpers/panel';
+import { longIndexPortfolioSnapshot, openTradePanel } from './helpers/panel';
 import { setupScreen } from './helpers/setupGuide';
 import { gotoCollectingErrors, gotoWithStub, pushEvent, STUB_NOW } from './helpers/tauriStub';
 
@@ -223,30 +223,7 @@ test.describe('portfolio card overflow regression', () => {
 
   test('long index position values wrap and stay inside the drawer', async ({ page }) => {
     const { pageErrors, consoleErrors } = await gotoWithStub(page, {
-      responses: {
-        get_portfolio_snapshot: {
-          accountLogin: '50123456',
-          capturedAtMs: STUB_NOW,
-          positions: [
-            {
-              ticket: '1001',
-              positionId: '885001',
-              symbol: 'NAS100',
-              timeMs: STUB_NOW,
-              magic: 0,
-              side: 'buy',
-              volume: '4.00000000',
-              priceOpen: '30335.00',
-              priceCurrent: '30375.67',
-              profit: '80.68',
-              swap: '0.00',
-              stopLoss: '30355.63',
-              takeProfit: '30385.99',
-            },
-          ],
-          orders: [],
-        },
-      },
+      responses: { get_portfolio_snapshot: longIndexPortfolioSnapshot(STUB_NOW) },
     });
     await openTradePanel(page);
     const row = page.locator('.portfolio-row');
