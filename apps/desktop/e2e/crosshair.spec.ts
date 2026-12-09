@@ -105,7 +105,25 @@ async function arrowTransform(page: Page): Promise<string> {
     .evaluate((glyph) => getComputedStyle(glyph).transform);
 }
 
+/** The gap the rail CSS leaves between the chevron tab and the menu it opens. */
+const MENU_GAP_PX = 7;
+
 test.describe('crosshair', () => {
+  test('the tool menu opens 7px to the right of the chevron tab', async ({ page }) => {
+    const { pageErrors } = await gotoWithStub(page);
+    await openToolMenu(page);
+
+    const tabBox = await pointerGroup(page).locator('.tool-rail-arrow').boundingBox();
+    const menuBox = await page.locator('.tool-flyout').boundingBox();
+    if (!tabBox || !menuBox) {
+      throw new Error('expected the chevron tab and the tool menu to be laid out');
+    }
+
+    const tabRightEdge = tabBox.x + tabBox.width;
+    expect(menuBox.x - tabRightEdge).toBeCloseTo(MENU_GAP_PX, 0);
+    expect(pageErrors).toEqual([]);
+  });
+
   test('the rail arrow opens the tool menu, Escape closes only the menu, and the crosshair becomes the active tool', async ({
     page,
   }) => {
