@@ -481,11 +481,11 @@ A strip down the chart's right edge holds the Trade panel and Object tree button
 right of the chart header holds a Settings button that opens the chart's settings dialog: one
 drawer is open at a time, and the chart shrinks beside the open drawer instead of sitting
 under it. Dragging the open drawer's left edge (or its focused edge with the Left/Right arrow
-keys) resizes it; the width is shared by every drawer, stays between 240px (the trade panel's
-position values need 230px, so TradingView's 200px minimum would clip them) and the width that
-leaves the chart 400px (88% of a window 900px or narrower, where the drawer overlays the chart),
-and is remembered across restarts; releasing a drag that would leave it narrower than 50px closes
-the drawer, which reopens at 240px. The Object tree lists every
+keys) resizes it; the width is shared by every drawer, stays between its 340px default (the drawer
+never narrows below it) and 480px, narrowed further where needed to leave the chart 400px (or to
+88% of a window 900px or narrower, where the drawer overlays the chart), and is remembered across
+restarts; releasing a drag that would leave it narrower than 50px closes the drawer, which
+reopens at 340px. The Object tree lists every
 drawing of the account and symbol, topmost first,
 the way TradingView lists its objects. A click on a row selects that drawing on the chart,
 hovering a row reveals Settings, Lock, Hide/Show and Remove buttons (the floating

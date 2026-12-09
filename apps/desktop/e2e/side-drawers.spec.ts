@@ -3,6 +3,7 @@ import {
   SIDE_DRAWER_CLOSE_BELOW_PX,
   SIDE_DRAWER_DEFAULT_WIDTH_PX,
   SIDE_DRAWER_KEYBOARD_STEP_PX,
+  SIDE_DRAWER_MAX_WIDTH_PX,
   SIDE_DRAWER_MIN_WIDTH_PX,
   sideDrawerMaxWidth,
   sideDrawerWidthKey,
@@ -71,6 +72,8 @@ const WIDTH_BELOW_CLOSE_THRESHOLD_PX = SIDE_DRAWER_CLOSE_BELOW_PX / 2;
 /** How far right the edge travels from the default width to reach each of those two widths. */
 const NARROW_TO_MINIMUM_BY_PX = SIDE_DRAWER_DEFAULT_WIDTH_PX - WIDTH_BETWEEN_CLOSE_THRESHOLD_AND_MINIMUM_PX;
 const NARROW_TO_CLOSE_BY_PX = SIDE_DRAWER_DEFAULT_WIDTH_PX - WIDTH_BELOW_CLOSE_THRESHOLD_PX;
+/** A drag far past the drawer's maximum width, so the cap alone decides where the drawer stops. */
+const FAR_PAST_MAXIMUM_BY_PX = 600;
 /** Pointer moves per drag: a real drag arrives in steps, not as one jump. */
 const DRAG_STEPS = 5;
 const WIDENED_WIDTH_PX = SIDE_DRAWER_DEFAULT_WIDTH_PX + WIDEN_BY_PX;
@@ -260,6 +263,16 @@ test('dragging the drawer edge right stops at the minimum width', async ({ page 
   await expect.poll(() => widthOf(tradePanelDrawer)).toBe(SIDE_DRAWER_MIN_WIDTH_PX);
 });
 
+test('dragging the drawer edge far left stops at the maximum width', async ({ page }) => {
+  await gotoWithStub(page);
+  const tradePanelDrawer = await openTradePanel(page);
+
+  await dragResizeHandle(page, -FAR_PAST_MAXIMUM_BY_PX);
+
+  await expect.poll(() => widthOf(tradePanelDrawer)).toBe(SIDE_DRAWER_MAX_WIDTH_PX);
+  await expect(resizeHandle(page)).toHaveAttribute('aria-valuemax', `${SIDE_DRAWER_MAX_WIDTH_PX}`);
+});
+
 test('dragging past the close threshold closes the drawer and it reopens at the minimum width', async ({ page }) => {
   await gotoWithStub(page);
   const tradePanelDrawer = await openTradePanel(page);
@@ -298,6 +311,12 @@ test('the drawer edge resizes from the keyboard', async ({ page }) => {
 
   await handle.press('ArrowRight');
   await expect.poll(() => widthOf(tradePanelDrawer)).toBe(WIDTH_AFTER_ONE_KEY_STEP_PX);
+
+  /* The second press would cross the default, which is also the minimum, so the drawer stays at the default. */
+  await handle.press('ArrowRight');
+  await handle.press('ArrowRight');
+  await expect.poll(() => widthOf(tradePanelDrawer)).toBe(SIDE_DRAWER_DEFAULT_WIDTH_PX);
+  await expect(handle).toHaveAttribute('aria-valuemin', `${SIDE_DRAWER_DEFAULT_WIDTH_PX}`);
 });
 
 test('a stored drawer width too wide for the window is clamped', async ({ page }) => {
@@ -322,8 +341,8 @@ test('the drawer stops at a minimum width that fits the trade panel content', as
 test.describe('a window narrow enough for the open drawer to overlay the chart', () => {
   test.use({ viewport: { width: OVERLAY_VIEWPORT_WIDTH_PX, height: OVERLAY_VIEWPORT_HEIGHT_PX } });
 
-  /* The overlay reserves no chart space, so the drawer keeps the default width and stops only at
-     the stylesheet's share of the window instead of at the chart-reserving maximum. */
+  /* The overlay reserves no chart space, so the drawer keeps the default width and stops at its fixed
+     maximum instead of at the chart-reserving bound, which would pin it to the minimum here. */
   test('the trade panel opens at the default width rather than the chart-reserving one', async ({ page }) => {
     await gotoWithStub(page);
     const tradePanelDrawer = await openDrawer(page, TRADE_PANEL_LABEL, TRADE_PANEL_DRAWER);
