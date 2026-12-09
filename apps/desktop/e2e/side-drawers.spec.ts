@@ -311,6 +311,12 @@ test('the drawer edge resizes from the keyboard', async ({ page }) => {
 
   await handle.press('ArrowRight');
   await expect.poll(() => widthOf(tradePanelDrawer)).toBe(WIDTH_AFTER_ONE_KEY_STEP_PX);
+
+  /* The second press would cross the default, which is also the minimum, so the drawer stays at the default. */
+  await handle.press('ArrowRight');
+  await handle.press('ArrowRight');
+  await expect.poll(() => widthOf(tradePanelDrawer)).toBe(SIDE_DRAWER_DEFAULT_WIDTH_PX);
+  await expect(handle).toHaveAttribute('aria-valuemin', `${SIDE_DRAWER_DEFAULT_WIDTH_PX}`);
 });
 
 test('a stored drawer width too wide for the window is clamped', async ({ page }) => {

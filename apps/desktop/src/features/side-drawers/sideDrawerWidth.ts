@@ -8,11 +8,10 @@ export const sideDrawerWidthKey = 'better-charts.side-drawer-width.v1';
 
 export const SIDE_DRAWER_DEFAULT_WIDTH_PX = 340;
 /**
- * TradingView lets its right panel shrink to 200px, but our trade panel's position values need
- * 230px of content width: at 200px a `.ticket-value` is clipped sideways, so the drawer stops at
- * 240px and keeps a little room for longer values.
+ * A drawer never shrinks below the width its content is laid out for by default, the trade panel's,
+ * so the edge only ever widens it.
  */
-export const SIDE_DRAWER_MIN_WIDTH_PX = 240;
+export const SIDE_DRAWER_MIN_WIDTH_PX = SIDE_DRAWER_DEFAULT_WIDTH_PX;
 /**
  * A drawer only ever grows a little past its 340px default, however wide the window: without this
  * cap the window-based bound let a drag stretch it across most of a wide window, swallowing the chart.
