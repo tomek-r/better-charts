@@ -19,6 +19,17 @@
   visibility: hidden;
 }
 
+/* The tick, range and time-based groups read apart at a glance. `align-self` keeps the hairline centred in the
+   30px button row instead of stretching it, so it cannot change the row height. */
+.timeframe-group-separator {
+  flex: 0 0 auto;
+  align-self: center;
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--color-border);
+}
+
 .timeframe-favorites button,
 .timeframe-chevron {
   border: 1px solid transparent;
