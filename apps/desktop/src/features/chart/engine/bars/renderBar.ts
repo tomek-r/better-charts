@@ -1,4 +1,5 @@
 import type { Candle } from '../../../../shared/bridge/types';
+import { MS_PER_SECOND } from '../../../../shared/time/seconds';
 
 /** Numeric values used only at the rendering boundary. Bridge models retain ms and decimal strings. */
 export interface RenderBar {
@@ -10,9 +11,14 @@ export interface RenderBar {
   volume: number;
 }
 
+/** The chart time of a candle: its open in whole seconds. */
+export function candleTimeSeconds(candle: Candle): number {
+  return Math.floor(candle.timeMs / MS_PER_SECOND);
+}
+
 export function toRenderBar(candle: Candle): RenderBar | null {
   const bar = {
-    time: Math.floor(candle.timeMs / 1000),
+    time: candleTimeSeconds(candle),
     open: Number(candle.open),
     high: Number(candle.high),
     low: Number(candle.low),

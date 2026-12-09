@@ -4,12 +4,13 @@ import type { Candle } from '../../../../shared/bridge/types';
 const MAX_HOLD_MS = 10_000;
 
 /**
- * Holds live candles back while a pointer is pressed on the pane.
+ * Holds live candles back while a pointer is pressed on the chart host.
  *
  * The library scrolls a pressed pane from the offset it saw at the press. A bar
  * appended meanwhile moves its right edge by a whole bar, which that scroll never
  * learns about, so the next pointer move would shift the bars under the pointer.
- * Candles wait for the release and are then applied in arrival order.
+ * Only a candle that opens a new bar waits for the release, taking whatever arrives after it
+ * along so arrival order is kept; ticks on the forming bar move nothing and are applied at once.
  */
 export class PointerCandleHold {
   private pressStartedAtMs: number | null = null;
@@ -33,6 +34,11 @@ export class PointerCandleHold {
     }
     this.held.push(candle);
     return true;
+  }
+
+  /** True while candles wait for the pointer release. */
+  hasHeld(): boolean {
+    return this.held.length > 0;
   }
 
   /** Drops what was held, for candles that belong to a history that was replaced. */
