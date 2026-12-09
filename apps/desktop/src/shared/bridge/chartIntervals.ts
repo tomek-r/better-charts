@@ -208,3 +208,15 @@ export function intervalOrderKey(code: string): number {
   }
   return timeframeSeconds(code);
 }
+
+/** The chart header's groups, in the order `intervalOrderKey` sorts them: ticks, ranges, then time-based ones. */
+export type IntervalGroup = 'ticks' | 'range' | 'time';
+
+/** The group `code` belongs to: a tick interval, a range interval, or every time-based one, seconds included. */
+export function intervalGroup(code: string): IntervalGroup {
+  const kind = tickGroupingOf(code)?.kind;
+  if (kind === 'ticks') {
+    return 'ticks';
+  }
+  return kind === 'range' ? 'range' : 'time';
+}

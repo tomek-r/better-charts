@@ -7,6 +7,9 @@ import { timeframeFavoritesKey } from '../src/features/chart/timeframes/timefram
 const headerLabels = (page: Page) => page.getByRole('group', { name: 'Chart timeframe' }).getByRole('button');
 const chevron = (page: Page) => page.getByRole('button', { name: 'More timeframes' });
 const menu = (page: Page) => page.getByRole('dialog', { name: 'Timeframes' });
+const groupSeparatorSelector = '.timeframe-favorites .timeframe-group-separator';
+const groupSeparators = (page: Page) => page.locator(groupSeparatorSelector);
+const headerCells = (page: Page) => page.locator('.timeframe-favorites > *');
 
 /** Seeds storage once, so a later reload keeps whatever the app saved. */
 async function seedStorage(page: Page, value: string) {
@@ -25,6 +28,25 @@ test('the header shows the default favorites in canonical order', async ({ page 
   await gotoWithStub(page);
   await expect(headerLabels(page)).toHaveText(['1m', '5m', '15m', '1H', '4H', '1D', '1M']);
   await expect(chevron(page)).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('the header shows no group separator while every favourite is time-based', async ({ page }) => {
+  await gotoWithStub(page);
+  await expect(headerLabels(page)).toHaveText(['1m', '5m', '15m', '1H', '4H', '1D', '1M']);
+  await expect(groupSeparators(page)).toHaveCount(0);
+});
+
+test('a separator stands between each pair of neighbouring timeframe groups', async ({ page }) => {
+  await seedStorage(page, JSON.stringify(['T1000', 'R500', 'M1', 'M5']));
+  await gotoWithStub(page);
+  await expect(headerLabels(page)).toHaveText(['1000T', '500R', '1m', '5m']);
+  await expect(groupSeparators(page)).toHaveCount(2);
+  const rowCells = await headerCells(page).evaluateAll((cells) =>
+    cells.map((cell) =>
+      cell.classList.contains('timeframe-group-separator') ? 'sep' : cell.getAttribute('data-label'),
+    ),
+  );
+  expect(rowCells).toEqual(['1000T', 'sep', '500R', 'sep', '1m', '5m']);
 });
 
 test('starring and unstarring a timeframe updates the header at once and keeps the menu open', async ({ page }) => {

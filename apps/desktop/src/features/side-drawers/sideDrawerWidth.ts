@@ -8,11 +8,15 @@ export const sideDrawerWidthKey = 'better-charts.side-drawer-width.v1';
 
 export const SIDE_DRAWER_DEFAULT_WIDTH_PX = 340;
 /**
- * TradingView lets its right panel shrink to 200px, but our trade panel's position values need
- * 230px of content width: at 200px a `.ticket-value` is clipped sideways, so the drawer stops at
- * 240px and keeps a little room for longer values.
+ * A drawer never shrinks below the width its content is laid out for by default, the trade panel's,
+ * so the edge only ever widens it.
  */
-export const SIDE_DRAWER_MIN_WIDTH_PX = 240;
+export const SIDE_DRAWER_MIN_WIDTH_PX = SIDE_DRAWER_DEFAULT_WIDTH_PX;
+/**
+ * A drawer only ever grows a little past its 340px default, however wide the window: without this
+ * cap the window-based bound let a drag stretch it across most of a wide window, swallowing the chart.
+ */
+export const SIDE_DRAWER_MAX_WIDTH_PX = 480;
 export const SIDE_DRAWER_KEYBOARD_STEP_PX = 10;
 
 /**
@@ -42,16 +46,17 @@ const OVERLAY_BREAKPOINT_PX = 900;
 const OVERLAY_WIDTH_SHARE = 0.88;
 
 /**
- * Widest the drawer may grow for this window. A window at or under the overlay breakpoint keeps
+ * Widest the drawer may grow for this window: never past SIDE_DRAWER_MAX_WIDTH_PX, and pulled in
+ * further when the window itself has less room. A window at or under the overlay breakpoint keeps
  * the drawer over the chart, so the chart reserves no space and only the stylesheet's share caps
  * it; a wider window leaves the chart its minimum width. Never narrower than the minimum.
  */
 export function sideDrawerMaxWidth(windowWidth: number): number {
-  if (windowWidth <= OVERLAY_BREAKPOINT_PX) {
-    return Math.max(SIDE_DRAWER_MIN_WIDTH_PX, Math.floor(windowWidth * OVERLAY_WIDTH_SHARE));
-  }
-  const widthLeftForDrawer = windowWidth - LAYOUT_SPACE_BESIDE_DRAWER_PX - CHART_MIN_WIDTH_PX;
-  return Math.max(SIDE_DRAWER_MIN_WIDTH_PX, widthLeftForDrawer);
+  const windowBound =
+    windowWidth <= OVERLAY_BREAKPOINT_PX
+      ? Math.floor(windowWidth * OVERLAY_WIDTH_SHARE)
+      : windowWidth - LAYOUT_SPACE_BESIDE_DRAWER_PX - CHART_MIN_WIDTH_PX;
+  return Math.max(SIDE_DRAWER_MIN_WIDTH_PX, Math.min(SIDE_DRAWER_MAX_WIDTH_PX, windowBound));
 }
 
 /** Whole-pixel drawer width kept inside the allowed range for this window. */
