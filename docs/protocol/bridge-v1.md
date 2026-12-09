@@ -1664,10 +1664,12 @@ replaced and future data is not cached. Terminal incomplete fragments yield
 Desktop behavior, no wire change: every profile request's `endMs` is clipped
 to the newest quote time (`quote_update.time_ms`; fallback: newest bar open
 time), because ticks before the newest quote are final while a completed raw
-page is cached by its requested end. A range refreshes with ticks at most once per 2 s,
-never while a request is pending, while the newest bar opens before its `endMs`
-(the end may be an empty future slot); when a bar opens at or after `endMs` it
-refreshes once more, then never. A range ended on an older bar never refreshes.
+page is cached by its requested end. A range refreshes with ticks at most once
+per 2 s — that reload is the fallback while no live result arrives (see "Live
+profile" below) — never while a request is pending, while the newest bar opens
+before its `endMs` (the end may be an empty future slot); when a bar opens at or
+after `endMs` it refreshes once more, then never. A range ended on an older bar
+never refreshes.
 
 `cancel_tick_profile` invalidates the active generation and emits:
 
@@ -1679,6 +1681,40 @@ refreshes once more, then never. A range ended on an older bar never refreshes.
 
 Cancellation preserves the bridge session. With no active profile, the
 command succeeds without emitting an event. Late snapshots are ignored.
+
+### Live profile (no wire change)
+
+An open range is kept live from the terminal's ticks between two full loads.
+`request_tick_profile` takes one additive argument, `liveUntilMs` (a number or
+`null`): the frontend sends the range's own end there when the request's `endMs`
+was clipped to the live edge, so the host knows where the open window stops. The
+host keeps that window live only while `liveUntilMs` is beyond `endMs`; a newer
+request of any window, and `cancel_tick_profile`, replaces or ends it, so one
+window is live at a time — the newest request's.
+
+Those reads use the indicator ticks route under the reserved key `profile-live`
+(no wire change): Rust consumes their `tick_history_snapshot` answers and never
+publishes them as `indicator-ticks`, so a frontend key of that name is not
+answered, like the other reserved keys. After each accepted `quote_update` of the
+chart symbol the host reads only the ticks after the profile's edge, up to the
+quote's `time_ms` and never past the range end, at most once per 250 ms and one
+read at a time.
+
+Each page it can fold advances the profile and is published as
+`tick-profile-live`, whose payload is a `tick-profile` result — the same fields,
+`source` and `complete` included. Its `endMs` is the newest instant the host
+folded, the exclusive end of the ticks it read, so it moves the profile's end
+forward; the page reaching the range end publishes it and closes the window. A
+page the host cannot fold — one of another symbol, one that does not advance the
+edge, or a failed read — ends the live window until a full load seeds a new one,
+and the 2 s reload covers the range meanwhile.
+
+The frontend paints a live result at once, and only when the awaited
+`tick-profile` has settled, the result names the same symbol and `fromMs`, and
+its `endMs` is newer than the painted one and at most the committed range's end;
+the painted end then moves to that `endMs`. While live results keep arriving
+(within 4 s of the last one) the 2 s reload is skipped, so an open range follows
+the tape instead of reloading it.
 
 ### Hybrid profile: ticks or bars (no wire change)
 

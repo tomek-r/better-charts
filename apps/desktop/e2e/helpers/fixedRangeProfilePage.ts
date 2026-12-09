@@ -74,16 +74,25 @@ export async function select(page: Page, first = 2, second = 6) {
   await expect(page.getByRole('button', { name: 'Pointer tools', exact: true })).toHaveClass(/active/);
 }
 
-/** Answers the `requestIndex`-th profile request with two rows, complete unless told otherwise. */
-export async function respond(page: Page, requestIndex = 0, complete = true) {
+/**
+ * Pushes the profile the `requestIndex`-th request asks for, ending at `endMs` when one is named, as the full
+ * result on `tick-profile` or as the live result the host publishes between two full loads.
+ */
+async function pushProfile(
+  page: Page,
+  event: 'tick-profile' | 'tick-profile-live',
+  requestIndex: number,
+  complete: boolean,
+  endMs?: number,
+) {
   const request = (await requests(page))[requestIndex];
-  await pushEvent(page, 'tick-profile', {
+  await pushEvent(page, event, {
     source: 'ticks',
     barTimeframe: null,
     coveredFromMs: null,
     symbol: request.args.symbol,
     fromMs: request.args.fromMs,
-    endMs: request.args.endMs,
+    endMs: endMs ?? request.args.endMs,
     complete,
     rejectedTicks: 0,
     actualRows: 2,
@@ -98,6 +107,16 @@ export async function respond(page: Page, requestIndex = 0, complete = true) {
       { low: '1.0850', high: '1.0855', total: '2', bid: '1', ask: '1' },
     ],
   });
+}
+
+/** Answers the `requestIndex`-th profile request with two rows, complete unless told otherwise. */
+export async function respond(page: Page, requestIndex = 0, complete = true) {
+  await pushProfile(page, 'tick-profile', requestIndex, complete);
+}
+
+/** Publishes the live result the host folded for the `requestIndex`-th request's open window, up to `endMs`. */
+export async function respondLive(page: Page, requestIndex: number, endMs: number) {
+  await pushProfile(page, 'tick-profile-live', requestIndex, true, endMs);
 }
 
 /**

@@ -20,6 +20,11 @@ export interface TickProfileRequest extends ProfileRequestParams {
   symbol: string;
   fromMs: number;
   endMs: number;
+  /**
+   * The range's own end when the request was clipped to the live edge: the host then keeps that window live up to
+   * it, folding every newer quote and publishing `tick-profile-live`. Absent for a range that is already closed.
+   */
+  liveUntilMs?: number;
 }
 
 export type Unsubscribe = () => void;
@@ -35,6 +40,7 @@ export interface MarketDataPort {
   requestTickProfile(request: TickProfileRequest): void;
   cancelTickProfile(): void;
   onTickProfile(handler: (profile: ProfileResult) => void): Unsubscribe;
+  onTickProfileLive(handler: (profile: ProfileResult) => void): Unsubscribe;
   onTickProfileCancelled(handler: (event: ProfileCancelled) => void): Unsubscribe;
   onTickProfileError(handler: (event: ProfileError) => void): Unsubscribe;
 }
@@ -42,6 +48,7 @@ export interface MarketDataPort {
 /** The bridge-side publisher: the market runtime forwards events it accepted into the port. */
 export interface MarketDataPublisher {
   publishTickProfile(profile: ProfileResult): void;
+  publishTickProfileLive(profile: ProfileResult): void;
   publishTickProfileCancelled(event: ProfileCancelled): void;
   publishTickProfileError(event: ProfileError): void;
 }
@@ -71,23 +78,30 @@ function createEventChannel<T>() {
 /** One long-lived instance per bridge session; it outlives the market runtime's effect runs. */
 export function createMarketDataConnection(): MarketDataConnection {
   const profile = createEventChannel<ProfileResult>();
+  const live = createEventChannel<ProfileResult>();
   const cancelled = createEventChannel<ProfileCancelled>();
   const failed = createEventChannel<ProfileError>();
   return {
     port: {
-      requestTickProfile: ({ symbol, fromMs, endMs, rowsLayout, valueAreaPercent }) => {
+      requestTickProfile: ({ symbol, fromMs, endMs, liveUntilMs, rowsLayout, valueAreaPercent }) => {
         // A rejected command never produces a backend event, so the requester would wait
         // forever: report it as the same error event a backend failure would send.
-        invoke('request_tick_profile', { symbol, fromMs, endMs, rowsLayout, valueAreaPercent }).catch(
-          (reason: unknown) => {
-            failed.publish({
-              symbol,
-              fromMs,
-              endMs,
-              message: `Volume profile request failed: ${errorText(reason)}`,
-            });
-          },
-        );
+        invoke('request_tick_profile', {
+          symbol,
+          fromMs,
+          endMs,
+          // The command takes null for "no live window", which is the one-off profile.
+          liveUntilMs: liveUntilMs ?? null,
+          rowsLayout,
+          valueAreaPercent,
+        }).catch((reason: unknown) => {
+          failed.publish({
+            symbol,
+            fromMs,
+            endMs,
+            message: `Volume profile request failed: ${errorText(reason)}`,
+          });
+        });
       },
       // Silent on failure by design: a cancel names no request, so there is no
       // `ProfileError` to attribute; the tool has already abandoned the request locally.
@@ -95,11 +109,13 @@ export function createMarketDataConnection(): MarketDataConnection {
         void invoke('cancel_tick_profile').catch(() => undefined);
       },
       onTickProfile: profile.subscribe,
+      onTickProfileLive: live.subscribe,
       onTickProfileCancelled: cancelled.subscribe,
       onTickProfileError: failed.subscribe,
     },
     publisher: {
       publishTickProfile: profile.publish,
+      publishTickProfileLive: live.publish,
       publishTickProfileCancelled: cancelled.publish,
       publishTickProfileError: failed.publish,
     },

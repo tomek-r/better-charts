@@ -81,6 +81,18 @@ test('an event for another window leaves the queue as it is', () => {
   expect(market.requests).toEqual([FIRST]);
 });
 
+test('a live result frees nothing for the waiting request and still reaches the drawing that asked', () => {
+  const session = createTwoOwnerQueue();
+  const liveEnds: number[] = [];
+  session.queue.portFor('second').onTickProfileLive((profile) => liveEnds.push(profile.endMs));
+  const liveEndMs = FIRST.endMs + 1;
+  const liveResult = profileResultFor({ fromMs: FIRST.fromMs, endMs: liveEndMs }, SYMBOL);
+  session.market.publisher.publishTickProfileLive(liveResult);
+  // The host is still folding the live window, so the load in flight is not over and the second request still waits.
+  expect(session.market.requests).toEqual([FIRST]);
+  expect(liveEnds).toEqual([liveEndMs]);
+});
+
 test('a waiting owner asks again and replaces its waiting request', () => {
   const { queue, market } = createTwoOwnerQueue();
   queue.portFor('second').requestTickProfile(REPLACEMENT);

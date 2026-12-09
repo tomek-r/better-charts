@@ -16,6 +16,7 @@ mod market_data;
 mod order_check;
 mod partial_close;
 mod profile_bars;
+mod profile_live;
 mod reconciliation;
 mod risk_sizing;
 mod symbol_cache;

@@ -250,6 +250,21 @@ Not implemented: break even or multiple charts.
   profile refreshes with ticks (at most every 2 s, old histogram kept until the
   new one arrives); when a bar opens at or after `endMs` it refreshes once more
   and the range is fixed. A range ended on an older bar never refreshes.
+  An open range is kept live from MT5's ticks: after each accepted quote the host
+  reads only the ticks after the profile's edge (at most once per 250 ms, one read
+  at a time, never past the range end) under the reserved key `profile-live`, and
+  publishes `tick-profile-live`; the frontend paints it at once, moving the
+  painted end to the newest instant folded while the committed range's end stays
+  on its slot. The 2 s reload is the fallback: a live result within the last 4 s
+  skips it. Known gaps, each with its reason: only one window is live at a time,
+  the newest request's, so with several profiles open the others still reload
+  every 2 s; bar-sourced (approximate) profiles are never live, because their
+  bid/ask series are up/down bar volume rather than quote sides; a profile with
+  more than 50,000 distinct prices stays on the 2 s reload, because every live
+  result recomputes the whole histogram under the session gate; and a live page
+  that cannot be folded (another symbol's page, a page that does not advance the
+  edge, or a failed read) ends the live window until the next full load re-seeds
+  it.
   A press selects the profile on a handle, between the handles, on the painted
   histogram bars (including the part outside the range, e.g. the down bars left of
   the start line) and on the painted value labels column; with no profile painted

@@ -1,3 +1,4 @@
+use super::super::profile_live::{start_live_from_seed, wants_live_profile, LiveSeed};
 use super::super::{
     bridge_emit, build_streamed_tick_profile_with_tick_size, build_tick_profile_with_tick_size,
     cached_tick_size, claim_for_session, collect_timeframe, completion_line, log_info, log_warn,
@@ -348,10 +349,16 @@ async fn complete_prepared_tick_page(
             elapsed_ms,
             pages,
         } => {
-            let Ok((result, request)) = tokio::task::spawn_blocking(move || {
+            // The seed is taken before the build consumes the counts, and only
+            // while the frontend still wants this window kept live.
+            let wanted = wants_live_profile(inbound.state, &request);
+            let complete = compact.complete;
+            let Ok((result, request, seed)) = tokio::task::spawn_blocking(move || {
+                let seed = wanted.then(|| LiveSeed::from_counts(compact.counts.clone(), complete));
                 (
                     build_streamed_tick_profile_with_tick_size(cached, compact, &request),
                     request,
+                    seed,
                 )
             })
             .await
@@ -382,6 +389,7 @@ async fn complete_prepared_tick_page(
                 Ok(result) => {
                     bridge_emit(inbound.events, "tick-profile", result);
                     log_tick_completion(&request, elapsed_ms, pages);
+                    start_live_from_seed(inbound.state, &request, seed);
                 }
                 Err(error) => bridge_emit(
                     inbound.events,
@@ -402,10 +410,16 @@ async fn complete_prepared_tick_page(
             snapshot,
             request,
         } => {
-            let Ok((result, final_request)) = tokio::task::spawn_blocking(move || {
+            // The seed is folded from the same snapshot the build consumes.
+            let wanted = wants_live_profile(inbound.state, &request);
+            let Ok((result, final_request, seed)) = tokio::task::spawn_blocking(move || {
+                let seed = wanted
+                    .then_some(&snapshot)
+                    .and_then(LiveSeed::from_snapshot);
                 (
                     build_tick_profile_with_tick_size(cached, snapshot, &request),
                     request,
+                    seed,
                 )
             })
             .await
@@ -450,6 +464,7 @@ async fn complete_prepared_tick_page(
             };
             bridge_emit(inbound.events, "tick-profile", result);
             log_tick_completion(&final_request, elapsed_ms, pages);
+            start_live_from_seed(inbound.state, &final_request, seed);
             InboundOutcome::Continue
         }
     }

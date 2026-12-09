@@ -332,6 +332,8 @@ pub(crate) struct BridgeState {
     pub(crate) pending_tick_profile: Arc<Mutex<Option<TickProfileRequest>>>,
     pub(crate) expected_tick_profile: Arc<Mutex<Option<(u64, String, TickProfileRequest)>>>,
     pub(crate) tick_controller: Arc<Mutex<TickCacheController>>,
+    /// The open profile kept live between full loads; see `profile_live`.
+    pub(crate) profile_live: Arc<Mutex<super::profile_live::LiveProfileSlot>>,
     /// The tick profile's own bar-history request (load estimate or bar pages),
     /// kept apart from the chart's `*_history_page` slots so neither pipeline
     /// can displace or consume the other's request. The `u64` is the

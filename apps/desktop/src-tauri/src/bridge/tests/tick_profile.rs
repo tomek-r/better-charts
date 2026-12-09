@@ -349,11 +349,11 @@ fn empty_profile_modes_serialize_null_bid_and_ask_levels() {
 // and the real inbound handlers consume the EA's answers. Every test ends by
 // asserting that the newest request got a terminal event carrying its own end.
 
-const LIVE_SYMBOL: &str = "NAS100";
+pub(super) const LIVE_SYMBOL: &str = "NAS100";
 const LIVE_SESSION: &str = "session-live";
-const LIVE_FROM_MS: i64 = 1_721_000_000_000;
+pub(super) const LIVE_FROM_MS: i64 = 1_721_000_000_000;
 /// The end of the first load: the newest quote when the profile was placed.
-const FIRST_END_MS: i64 = LIVE_FROM_MS + 60_000;
+pub(super) const FIRST_END_MS: i64 = LIVE_FROM_MS + 60_000;
 /// Two seconds later the newest quote moved the end a minute further.
 const SECOND_END_MS: i64 = LIVE_FROM_MS + 120_000;
 const MINUTE_MS: i64 = 60_000;
@@ -361,7 +361,7 @@ const MINUTE_MS: i64 = 60_000;
 /// A connected bridge with the chart on [`LIVE_SYMBOL`]. With symbol metadata
 /// cached (`true`) the request runs the bar estimate first, exactly as it does
 /// for a real chart symbol; without it the tick load starts directly.
-fn live_state(with_symbol_metadata: bool) -> BridgeState {
+pub(super) fn live_state(with_symbol_metadata: bool) -> BridgeState {
     let state = BridgeState::with_symbol_cache_path(None);
     *state.current_session.lock().unwrap() = Some(LIVE_SESSION.into());
     state.market.lock().unwrap().symbol = Some(LIVE_SYMBOL.into());
@@ -381,7 +381,7 @@ fn live_tick(time_ms: i64) -> MarketTick {
 }
 
 /// Starts the profile the way the frontend does and returns how it started.
-fn start_profile(state: &BridgeState, end_ms: i64) -> ProfileStart {
+pub(super) fn start_profile(state: &BridgeState, end_ms: i64) -> ProfileStart {
     request_tick_profile_inner(
         state,
         LIVE_SYMBOL.into(),

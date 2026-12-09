@@ -8,6 +8,7 @@ const NO_MARKET_DATA = {
   requestTickProfile: () => undefined,
   cancelTickProfile: () => undefined,
   onTickProfile: () => () => undefined,
+  onTickProfileLive: () => () => undefined,
   onTickProfileCancelled: () => () => undefined,
   onTickProfileError: () => () => undefined,
 };
