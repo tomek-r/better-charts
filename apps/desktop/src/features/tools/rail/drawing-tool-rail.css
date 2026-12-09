@@ -138,13 +138,14 @@
   display: flex;
 }
 
-/* Revealed tool menu. Left edge clears the arrow tab (rail width + tab + gap)
-   so the tab stays visible next to the list it opened. A long menu scrolls
-   instead of running off the window: 92px is the rail's top offset plus a gap. */
+/* Revealed tool menu. Left edge clears the arrow tab (the centred head button's
+   right edge + tab + gap) so the tab stays visible next to the list it opened.
+   A long menu scrolls instead of running off the window: 92px is the rail's top
+   offset plus a gap. */
 .tool-flyout {
   position: absolute;
   top: -4px;
-  left: calc(100% + 20px + 7px);
+  left: calc(50% + 40px / 2 + 20px + 7px);
   z-index: 26;
   min-width: 214px;
   max-height: calc(100vh - 92px);
