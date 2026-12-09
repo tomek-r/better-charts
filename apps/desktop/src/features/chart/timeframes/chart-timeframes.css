@@ -24,7 +24,7 @@
 .timeframe-group-separator {
   flex: 0 0 auto;
   align-self: center;
-  width: 1px;
+  width: 2px;
   height: 18px;
   margin: 0 4px;
   background: var(--color-border);
