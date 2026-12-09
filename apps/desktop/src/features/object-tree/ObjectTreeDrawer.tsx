@@ -6,7 +6,7 @@ import { ObjectTreePanel } from './ObjectTreePanel';
 export function ObjectTreeDrawer() {
   const open = useSideDrawerOpen('objectTree');
   return (
-    <SideDrawer open={open} className="object-tree-drawer" label="Object tree">
+    <SideDrawer drawer="objectTree" className="object-tree-drawer" label="Object tree">
       {open && <ObjectTreePanel />}
     </SideDrawer>
   );

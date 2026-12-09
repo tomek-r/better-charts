@@ -12,7 +12,7 @@ export function OrderTicketPanel() {
   }
 
   return (
-    <SideDrawer open={panelOpen} className="trade-panel">
+    <SideDrawer drawer="tradePanel" className="trade-panel">
       {hasOpened && <OrderTicketPanelContent />}
     </SideDrawer>
   );
