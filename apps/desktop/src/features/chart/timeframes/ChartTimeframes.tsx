@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { timeframeOptions } from '../../../shared/bridge/timeframes';
 import {
   RANGE_INTERVALS,
   TICK_INTERVALS,
+  intervalGroup,
   intervalLabel,
   intervalOrderKey,
   isTickBuiltInterval,
@@ -18,6 +19,21 @@ import { useTimeframeFavorites } from './useTimeframeFavorites';
 
 /** One shared empty list, so a bridge that advertises no timeframes allocates nothing per render. */
 const NO_TIMEFRAMES: readonly string[] = [];
+
+/** A hairline before a button that opens a new group, so the header's groups read apart at a glance. */
+function TimeframeGroupSeparator() {
+  return <span className="timeframe-group-separator" aria-hidden="true" />;
+}
+
+/** Whether `wire` opens a group of its own after `previousWire`: the first button divides from nothing. */
+function startsNewGroup(previousWire: string | undefined, wire: string): boolean {
+  return previousWire !== undefined && intervalGroup(previousWire) !== intervalGroup(wire);
+}
+
+/** The wire of the button before `index`, or undefined for the first button of the row. */
+function wireBefore(entries: readonly { wire: string }[], index: number): string | undefined {
+  return entries[index - 1]?.wire;
+}
 
 /** Closes on Escape (returning focus to the trigger) and on a pointer press outside `anchor`. */
 function useDismiss(open: boolean, anchor: React.RefObject<HTMLElement | null>, close: (refocus: boolean) => void) {
@@ -77,15 +93,18 @@ export function ChartTimeframes() {
   if (supported.length === 0) {
     // supportedTimeframes arrives with the handshake. Reserve the exact rows the
     // buttons will occupy (they wrap with the viewport width) using the same
-    // buttons and styles, so no breakpoint-specific height can drift.
+    // buttons, separators and styles, so no breakpoint-specific height can drift.
     const reserved = [...tickOptions, ...rangeOptions, ...timeframeOptions].filter(isFavoriteOption);
     return (
       <div className="timeframe-tabs placeholder" aria-hidden="true">
         <div className="timeframe-favorites">
-          {reserved.map((option) => (
-            <button key={option.wire} disabled tabIndex={-1} data-label={intervalLabel(option.wire)}>
-              {intervalLabel(option.wire)}
-            </button>
+          {reserved.map((option, index) => (
+            <Fragment key={option.wire}>
+              {startsNewGroup(wireBefore(reserved, index), option.wire) ? <TimeframeGroupSeparator /> : null}
+              <button disabled tabIndex={-1} data-label={intervalLabel(option.wire)}>
+                {intervalLabel(option.wire)}
+              </button>
+            </Fragment>
           ))}
         </div>
         <button className="timeframe-chevron" disabled tabIndex={-1}>
@@ -133,22 +152,24 @@ export function ChartTimeframes() {
   return (
     <div className="timeframe-tabs">
       <div className="timeframe-favorites" role="group" aria-label="Chart timeframe">
-        {shown.map((option) => {
+        {shown.map((option, index) => {
           const isActive = timeframe === option.wire;
           const isLoading = slowInterval === option.wire;
           return (
-            <button
-              key={option.wire}
-              className={isActive ? 'active' : ''}
-              disabled={disabled}
-              aria-pressed={isActive}
-              aria-busy={isLoading}
-              data-label={intervalLabel(option.wire)}
-              onClick={() => pick(option.wire)}
-            >
-              {intervalLabel(option.wire)}
-              {isLoading ? <span className="timeframe-spinner" aria-hidden="true" /> : null}
-            </button>
+            <Fragment key={option.wire}>
+              {startsNewGroup(wireBefore(shown, index), option.wire) ? <TimeframeGroupSeparator /> : null}
+              <button
+                className={isActive ? 'active' : ''}
+                disabled={disabled}
+                aria-pressed={isActive}
+                aria-busy={isLoading}
+                data-label={intervalLabel(option.wire)}
+                onClick={() => pick(option.wire)}
+              >
+                {intervalLabel(option.wire)}
+                {isLoading ? <span className="timeframe-spinner" aria-hidden="true" /> : null}
+              </button>
+            </Fragment>
           );
         })}
       </div>
