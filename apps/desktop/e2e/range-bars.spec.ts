@@ -60,6 +60,16 @@ const SMALL_FEED: RecordedTicks[] = [{ symbol: 'EURUSD', ticks: SMALL_TICKS }];
 const FIRST_BOUND = 1.085 + RANGE_SPAN;
 const SECOND_BOUND = FIRST_BOUND + RANGE_SPAN;
 
+/** The quote that jumps several ranges: three and a half ranges above the forming bar's edge. */
+const JUMP_MS = STUB_NOW + MS_PER_SECOND;
+const JUMP_PRICE = '1.08555';
+/** The bars that jump draws: the bar it closes on its edge, one filler per range it skipped, and its own bar. */
+const JUMPED_BAR_COUNT = 6;
+/** The fillers the jump appends, one per range it skipped over and no tick quoted in. */
+const SKIPPED_BAR_INDICES = [2, 3, 4];
+/** The volume a bar holding no tick of its own carries. */
+const FILLER_VOLUME = 0;
+
 /** The instant a rebuild test's feed starts at, which its ticks then walk a second at a time. */
 const FEED_START_MS = STUB_NOW - 3000 * MS_PER_SECOND;
 /** The price the ticks before the opening pane quote at, which a rebuilt first bar opens on. */
@@ -159,6 +169,21 @@ test('a quote that breaks the range closes the bar on its bound and opens the ne
   const bars = await chartBars(page);
   expect(bars[1]).toMatchObject({ close: SECOND_BOUND, high: SECOND_BOUND });
   expect(bars[2]).toMatchObject({ open: SECOND_BOUND, low: SECOND_BOUND, close: 1.0853, volume: 1 });
+});
+
+test('a quote that jumps several ranges draws the closed bar, a filler for every range it skipped and its own bar', async ({
+  page,
+}) => {
+  await openRangeChart(page, SMALL_FEED, 2);
+
+  await pushEvent(page, 'quote-update', quote(JUMP_MS, JUMP_PRICE));
+
+  await expect.poll(async () => (await chartBars(page)).length).toBe(JUMPED_BAR_COUNT);
+  const bars = await chartBars(page);
+  expect(bars).toEqual(tickBarTimeline([...SMALL_TICKS, tickAt(JUMP_MS, JUMP_PRICE)], RANGE_GROUPING).bars);
+  // The ranges the jump skipped hold no tick, so the bars filling them carry no volume.
+  const fillerVolumes = SKIPPED_BAR_INDICES.map((index) => bars[index].volume);
+  expect(fillerVolumes).toEqual(SKIPPED_BAR_INDICES.map(() => FILLER_VOLUME));
 });
 
 test('an R10 chart draws no bar countdown', async ({ page }) => {

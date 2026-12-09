@@ -211,12 +211,13 @@ export class ChartTickBars {
     if (foldGrouping === undefined || this.timeline === null) {
       return;
     }
+    const previousBarCount = this.timeline.bars.length;
     const next = foldTick(this.timeline, tick, foldGrouping);
     if (next === this.timeline) {
       return;
     }
     this.timeline = next;
-    this.drawNewestBar();
+    this.drawBarsFrom(Math.max(0, previousBarCount - 1));
   }
 
   /** Drops the host's read and the bars it drew, so the chart stops taking this interval's bars. */
@@ -351,18 +352,25 @@ export class ChartTickBars {
     this.deps.chart.current?.appendOlderHistory(candles, draw.more);
   }
 
-  /** Draws the bar the newest tick belongs to, which the chart appends or replaces in place. */
-  private drawNewestBar(): void {
+  /**
+   * Draws the bars a fold changed: the previously newest bar, which a range break closes on its edge, and every bar
+   * the fold appended, fillers included. They go in order, so the chart replaces the first and appends the rest, and
+   * the newest becomes the latest candle.
+   */
+  private drawBarsFrom(firstIndex: number): void {
     const bars = this.timeline?.bars ?? [];
     const newest = bars[bars.length - 1];
     const { chart, session } = this.deps;
-    if (newest === undefined || !chart.current) {
+    const liveChart = chart.current;
+    if (newest === undefined || liveChart === null) {
       return;
     }
-    const candle = candleOfRenderBar(newest);
-    chart.current.updateCandle(candle);
-    session.latestCandleRef.current = candle;
-    session.setLatestCandle(candle);
+    for (const bar of bars.slice(Math.max(0, firstIndex))) {
+      liveChart.updateCandle(candleOfRenderBar(bar));
+    }
+    const newestCandle = candleOfRenderBar(newest);
+    session.latestCandleRef.current = newestCandle;
+    session.setLatestCandle(newestCandle);
   }
 
   /** Where the host's read ends: the newest instant the chart symbol is known to have reached. */
