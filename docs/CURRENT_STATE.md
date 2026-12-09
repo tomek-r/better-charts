@@ -167,7 +167,12 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   `MQL5/Profiles/Templates/BetterChartsBridgeHandoff.tpl`, opens an ordinary chart of
   the same symbol and period, applies the template there and removes itself from the
   startup chart; the new chart is kept across restarts, and the app deletes the
-  template with the other startup files.
+  template with the other startup files. The EA keeps one copy per terminal:
+  once the app has accepted a copy (it accepts only the version it installs),
+  every copy the app has not accepted — older or newer — removes itself within a
+  second, and of two accepted copies the one on the newest chart (highest chart
+  id) stays, so two copies never take the bridge session from each other. Copies
+  check on the first timer turn and every second.
 - While no chart can be drawn — the bridge is unreachable or still without candles —
   a full-window blurred setup screen replaces the workspace until the setup is
   completed on this device: it names the missing MetaTrader 5 connection, keeps the
@@ -735,4 +740,5 @@ flow was checked there on 2026-12-09. Windows and Linux discovery, compile
 commands and launches are covered by unit tests only; the restart closes MT5 with
 `taskkill`/`pkill`, which may close it less gracefully than quitting it. The EA's
 move onto an ordinary chart was verified in that same check (a quit and relaunch
-kept the EA attached); Windows and Linux are unverified.
+kept the EA attached); Windows and Linux are unverified. The single-copy rule is
+not yet verified on a real terminal.

@@ -27,6 +27,12 @@ submit/modify/close/cancel can execute trades. Commands are session-bound,
 journaled and sequential, with no automatic retries. See the
 [protocol contract](../../docs/protocol/bridge-v1.md).
 
+EA version `1.019` keeps one copy per terminal: once the app has accepted a copy
+(it accepts only the version it installs), every copy the app has not accepted —
+older or newer — removes itself within a second, and of two accepted copies the
+one on the newest chart (highest chart id) stays, so two copies never take the
+bridge session from each other.
+
 EA version `1.018` moves itself from the chart a startup configuration opened
 (the app's "Install and restart MT5") onto an ordinary chart of the same symbol
 and period before it connects, because MT5 does not save that startup chart; the

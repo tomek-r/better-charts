@@ -3,7 +3,7 @@
 //| MT5 bridge: market data and guarded trading commands.   |
 //+------------------------------------------------------------------+
 #property strict
-#define BRIDGE_EXPERT_VERSION "1.018"
+#define BRIDGE_EXPERT_VERSION "1.019"
 #property version BRIDGE_EXPERT_VERSION
 #property description "Better Charts MT5 bridge: market data and trading commands."
 
@@ -57,6 +57,12 @@ input uint InpBridgeMaxTicksPerPage = 262144;
 // MT5 never saves the chart a [StartUp] configuration opens, so an EA started
 // there moves to an ordinary chart; the app deletes the template (with the token).
 #define BRIDGE_HANDOFF_TEMPLATE "BetterChartsBridgeHandoff"
+// A second copy would steal the bridge session, so look for one every second.
+#define BRIDGE_DUPLICATE_CHECK_MS 1000
+// The app acks only the version it installs, so an accepted copy marks its chart
+// with a temporary global variable that tells a stale copy it does not run there.
+#define BRIDGE_EXPERT_NAME_PREFIX "BetterChartsBridge"
+#define BRIDGE_ACCEPTED_PREFIX    "BetterChartsBridge.accepted."
 
 enum BridgeState { BRIDGE_DISCONNECTED=0, BRIDGE_CONNECTING=1, BRIDGE_HELLO_SENT=2, BRIDGE_READY=3 };
 int g_socket=INVALID_HANDLE;
@@ -70,6 +76,10 @@ ulong g_last_account_poll_ms=0, g_last_portfolio_poll_ms=0;
 int g_backoff_index=0;
 bool g_warned_oversize=false;
 bool g_handoff_pending=false;
+ulong g_last_duplicate_check_ms=0;
+// Set once the app acknowledged this copy; it means "the app accepts this
+// version", not "holds the session now", so a disconnect keeps it.
+bool g_accepted=false;
 ulong g_message_id=0;
 ulong g_heartbeat_sequence=0;
 uint g_max_frame_bytes=BRIDGE_MAX_FRAME;
@@ -3830,6 +3840,14 @@ void HandleFrame(const string json)
       g_session_id=session_id;
       g_state=BRIDGE_READY;
       g_backoff_index=0;
+      if(!g_accepted)
+        {
+         g_accepted=true;
+         const string mark=BRIDGE_ACCEPTED_PREFIX+IntegerToString(ChartID());
+         GlobalVariableTemp(mark);
+         GlobalVariableSet(mark,1.0);
+         PrintFormat("BetterChartsBridge accepted by the app; marked chart %I64d",ChartID());
+        }
       Print("BetterChartsBridge handshake acknowledged");
       RefreshAccountAndPortfolioSnapshots();
      }
@@ -4014,6 +4032,34 @@ void TryConnect()
    Print("BetterChartsBridge connected; awaiting handshake");
   }
 
+// One bridge session per terminal, decided by the app: an accepted copy (only
+// the version the app installs gets a hello_ack) marks its chart, so a copy the
+// app did not accept and, of two accepted copies, the one on a lower chart id
+// removes itself. The rule is asymmetric on purpose: an unaccepted copy is not
+// evidence against anyone and the highest accepted chart never gives way, so two
+// copies can never both leave, and while every copy is refused all of them stay
+// (the app shows its update prompt).
+bool GiveWayToAcceptedCopy()
+  {
+   const long own_chart=ChartID();
+   long other=-1;
+   for(long chart=ChartFirst();chart>=0;chart=ChartNext(chart))
+     {
+      if(chart==own_chart) continue;
+      if(StringFind(ChartGetString(chart,CHART_EXPERT_NAME),BRIDGE_EXPERT_NAME_PREFIX)!=0) continue;
+      if(!GlobalVariableCheck(BRIDGE_ACCEPTED_PREFIX+IntegerToString(chart))) continue;
+      if(!g_accepted || chart>own_chart)
+        {
+         other=chart;
+         break;
+        }
+     }
+   if(other<0) return false;
+   PrintFormat("BetterChartsBridge %s copy on chart %I64d gives way to the copy the app accepted on chart %I64d",(g_accepted ? "duplicate" : "unaccepted"),ChartID(),other);
+   ExpertRemove();
+   return true;
+  }
+
 // MT5 never saves the chart a [StartUp] configuration opens, so an EA the
 // terminal started there would be gone after the next restart. This saves the
 // EA and its inputs as a template, applies that template to an ordinary chart
@@ -4052,6 +4098,12 @@ void OnTimer()
      {
       g_handoff_pending=false;
       if(HandOffToSavedChart()) return;
+     }
+   const ulong duplicate_now=GetTickCount64();
+   if(duplicate_now-g_last_duplicate_check_ms>=BRIDGE_DUPLICATE_CHECK_MS)
+     {
+      g_last_duplicate_check_ms=duplicate_now;
+      if(GiveWayToAcceptedCopy()) return;
      }
    if(g_state==BRIDGE_DISCONNECTED) { TryConnect(); return; }
    if(!SocketIsConnected(g_socket)) { DisconnectAndRetry("socket is no longer connected"); return; }
@@ -4129,6 +4181,7 @@ void OnDeinit(const int reason)
    EventKillTimer();
    ReleaseReaderProbe();
    CloseConnection();
+   if(g_accepted) GlobalVariableDel(BRIDGE_ACCEPTED_PREFIX+IntegerToString(ChartID()));
    ArrayFree(g_commands);
    PrintFormat("BetterChartsBridge stopped (reason=%d)",reason);
   }
