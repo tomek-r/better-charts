@@ -29,6 +29,7 @@ import {
   type RecordedInvoke,
   type RecordedTicks,
 } from './helpers/tauriStub';
+import { MS_PER_MINUTE, MS_PER_SECOND, SECONDS_PER_MINUTE } from '../src/shared/time/units';
 
 /**
  * The Calculation section's tick timeframes: the N-tick bars built from the ticks the bridge reads, how a read
@@ -36,14 +37,11 @@ import {
  * chart draws.
  */
 
-const MILLISECONDS_PER_SECOND = 1000;
-const SECONDS_PER_MINUTE = 60;
 const SECONDS_PER_M5 = 5 * SECONDS_PER_MINUTE;
-const MILLISECONDS_PER_MINUTE = SECONDS_PER_MINUTE * MILLISECONDS_PER_SECOND;
-const MILLISECONDS_PER_M5 = SECONDS_PER_M5 * MILLISECONDS_PER_SECOND;
+const MILLISECONDS_PER_M5 = SECONDS_PER_M5 * MS_PER_SECOND;
 /** Nine o'clock UTC, on a five-minute boundary, so every bar of these cases starts there. */
-const FIRST_BAR_SECONDS = Date.UTC(2023, 10, 14, 9, 0) / MILLISECONDS_PER_SECOND;
-const FIRST_BAR_MS = FIRST_BAR_SECONDS * MILLISECONDS_PER_SECOND;
+const FIRST_BAR_SECONDS = Date.UTC(2023, 10, 14, 9, 0) / MS_PER_SECOND;
+const FIRST_BAR_MS = FIRST_BAR_SECONDS * MS_PER_SECOND;
 
 const CHART_TIMEFRAME = 'M5';
 /** The saved moving average the page cases start from, short enough to average two bars. */
@@ -76,7 +74,7 @@ function m5Bar(offsetBars: number, close: number): RenderBar {
 
 /** The chart's bar time of an epoch-millisecond instant, which a drawn point is keyed by. */
 function secondsOf(timeMs: number): number {
-  return timeMs / MILLISECONDS_PER_SECOND;
+  return timeMs / MS_PER_SECOND;
 }
 
 test.describe('building N-tick bars from raw ticks', () => {
@@ -126,7 +124,7 @@ test.describe('building N-tick bars from raw ticks', () => {
 test.describe('projecting N-tick bars onto the chart bars', () => {
   const CHART_BARS: readonly RenderBar[] = [m5Bar(0, 100), m5Bar(1, 200), m5Bar(2, 300)];
   /** Twenty-three ticks half a minute apart: four whole bars of five, and one still forming. */
-  const SERIES = buildTickBars(risingTicks(23, 100, FIRST_BAR_MS, 30 * MILLISECONDS_PER_SECOND), 5);
+  const SERIES = buildTickBars(risingTicks(23, 100, FIRST_BAR_MS, 30 * MS_PER_SECOND), 5);
 
   /** The index each of `chartBars` shows when the values are read `source`'s way. */
   function shownIndexes(chartBars: readonly RenderBar[], source: TickBarSource): readonly number[] {
@@ -164,7 +162,7 @@ test.describe('projecting N-tick bars onto the chart bars', () => {
 });
 
 test.describe('planning the windows of a tick read', () => {
-  const RANGE = { oldestMs: STUB_NOW - 10 * MILLISECONDS_PER_MINUTE, newestMs: STUB_NOW };
+  const RANGE = { oldestMs: STUB_NOW - 10 * MS_PER_MINUTE, newestMs: STUB_NOW };
 
   /** The window `walk` asks for next, which these cases always leave it a range and budget for. */
   function requiredWindow(walk: TickWalk): TickWindow {
@@ -179,13 +177,13 @@ test.describe('planning the windows of a tick read', () => {
     const walk = startTickWalk(RANGE);
 
     expect(requiredWindow(walk)).toEqual({
-      fromMs: STUB_NOW - MILLISECONDS_PER_MINUTE,
+      fromMs: STUB_NOW - MS_PER_MINUTE,
       toMs: STUB_NOW,
       maxTicks: TICK_BUDGET,
     });
     expect(requiredWindow(coveredTickWalk(walk, requiredWindow(walk)))).toEqual({
-      fromMs: STUB_NOW - 3 * MILLISECONDS_PER_MINUTE,
-      toMs: STUB_NOW - MILLISECONDS_PER_MINUTE,
+      fromMs: STUB_NOW - 3 * MS_PER_MINUTE,
+      toMs: STUB_NOW - MS_PER_MINUTE,
       maxTicks: TICK_BUDGET,
     });
   });
@@ -199,7 +197,7 @@ test.describe('planning the windows of a tick read', () => {
   });
 
   test('the walk stops once it reaches the oldest chart bar, its first window clipped to it', () => {
-    const shortRange = { oldestMs: STUB_NOW - 20 * MILLISECONDS_PER_SECOND, newestMs: STUB_NOW };
+    const shortRange = { oldestMs: STUB_NOW - 20 * MS_PER_SECOND, newestMs: STUB_NOW };
     const walk = startTickWalk(shortRange);
     const first = requiredWindow(walk);
 
@@ -223,7 +221,7 @@ test.describe('planning the windows of a tick read', () => {
 
   test('a closed chart bar asks only for the ticks after the newest one held, up to the new range end', () => {
     const walk = startTickWalk(RANGE);
-    const newestHeldMs = STUB_NOW - 20 * MILLISECONDS_PER_SECOND;
+    const newestHeldMs = STUB_NOW - 20 * MS_PER_SECOND;
 
     expect(newerTickWindow(walk, newestHeldMs, 200_000, TICK_BUDGET)).toEqual({
       fromMs: newestHeldMs + 1,
@@ -237,7 +235,7 @@ test.describe('planning the windows of a tick read', () => {
   test('a chart’s loaded bars ask for ticks from the oldest bar to the end of the newest one', () => {
     const chartBars = [m5Bar(0, 100), m5Bar(1, 110)];
     const dayEndM7Bar: RenderBar = {
-      time: Date.UTC(2024, 0, 3, 23, 55) / MILLISECONDS_PER_SECOND,
+      time: Date.UTC(2024, 0, 3, 23, 55) / MS_PER_SECOND,
       open: 100,
       high: 100,
       low: 100,
@@ -247,10 +245,10 @@ test.describe('planning the windows of a tick read', () => {
 
     expect(tickReadRange(chartBars, CHART_TIMEFRAME)).toEqual({
       oldestMs: FIRST_BAR_MS,
-      newestMs: (FIRST_BAR_SECONDS + 2 * SECONDS_PER_M5) * MILLISECONDS_PER_SECOND,
+      newestMs: (FIRST_BAR_SECONDS + 2 * SECONDS_PER_M5) * MS_PER_SECOND,
     });
     expect(tickReadRange([dayEndM7Bar], 'M7')).toEqual({
-      oldestMs: dayEndM7Bar.time * MILLISECONDS_PER_SECOND,
+      oldestMs: dayEndM7Bar.time * MS_PER_SECOND,
       newestMs: Date.UTC(2024, 0, 4, 0, 0),
     });
     expect(tickReadRange([], CHART_TIMEFRAME)).toBeNull();
@@ -259,8 +257,8 @@ test.describe('planning the windows of a tick read', () => {
 
 /** The ticks the page cases feed: three bars of ten, the first two inside the M5 bar before the newest one. */
 const FEED_TICKS: IndicatorTick[] = [
-  ...risingTicks(20, 100, PREVIOUS_M5_OPEN_MS, 14 * MILLISECONDS_PER_SECOND),
-  ...risingTicks(10, 120, NEWEST_M5_OPEN_MS, 14 * MILLISECONDS_PER_SECOND),
+  ...risingTicks(20, 100, PREVIOUS_M5_OPEN_MS, 14 * MS_PER_SECOND),
+  ...risingTicks(10, 120, NEWEST_M5_OPEN_MS, 14 * MS_PER_SECOND),
 ];
 const FEED: RecordedTicks[] = [{ symbol: 'EURUSD', ticks: FEED_TICKS }];
 

@@ -1,10 +1,10 @@
 import { timeframeLabel, timeframeOptions, timeframeSeconds } from '../../../shared/bridge/timeframes';
 import { isSpanlessInterval } from '../../../shared/bridge/chartIntervals';
+import { SECONDS_PER_DAY } from '../../../shared/time/units';
 import type { SettingValues } from '../../chart/engine/settings/settingInputs';
 import { CALCULATION_TIMEFRAME_INPUT, WAIT_FOR_CLOSES_INPUT, tickChoiceOf } from './calculationInputs';
 
 const TIMEFRAME_WIRES: ReadonlySet<string> = new Set(timeframeOptions.map(({ wire }) => wire));
-const SECONDS_PER_DAY = 86_400;
 
 /** A calculation on another timeframe's bars, or on bars built from the chart's raw ticks. */
 export type OffChartCalculation =

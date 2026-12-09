@@ -5,7 +5,6 @@ import type { IndicatorTick } from '../src/shared/bridge/types';
 import { clearPriceAxisPaints, priceAxisPaints, recordPriceAxisText } from './helpers/canvasText';
 import { openChart } from './helpers/openChart';
 import {
-  MILLISECONDS_PER_SECOND,
   chartBars,
   chooseInterval,
   chooseTypedInterval,
@@ -25,6 +24,7 @@ import {
   pushEvent,
   type RecordedTicks,
 } from './helpers/tauriStub';
+import { MS_PER_SECOND } from '../src/shared/time/units';
 
 /**
  * The chart's range intervals: bars of N ticks of price, which the host groups from the chart symbol's raw
@@ -47,13 +47,13 @@ const RANGE_LABEL = '10R';
 const eurusd = brokerSymbolFixture('EURUSD', 'Euro vs US Dollar');
 
 /** The instant the first of the three ticks quotes at. */
-const FIRST_TICK_MS = STUB_NOW - 3 * MILLISECONDS_PER_SECOND;
-const FIRST_TICK_SECONDS = FIRST_TICK_MS / MILLISECONDS_PER_SECOND;
+const FIRST_TICK_MS = STUB_NOW - 3 * MS_PER_SECOND;
+const FIRST_TICK_SECONDS = FIRST_TICK_MS / MS_PER_SECOND;
 /** Three ticks that build two R10 bars: the second reaches the bar's far edge, the third breaks it. */
 const SMALL_TICKS = [
   tickAt(FIRST_TICK_MS, '1.0850'),
-  tickAt(FIRST_TICK_MS + MILLISECONDS_PER_SECOND, '1.0851'),
-  tickAt(FIRST_TICK_MS + 2 * MILLISECONDS_PER_SECOND, '1.0852'),
+  tickAt(FIRST_TICK_MS + MS_PER_SECOND, '1.0851'),
+  tickAt(FIRST_TICK_MS + 2 * MS_PER_SECOND, '1.0852'),
 ];
 const SMALL_FEED: RecordedTicks[] = [{ symbol: 'EURUSD', ticks: SMALL_TICKS }];
 /** The price a bar closes on when a tick breaks its range: the bar's far edge and one range past it. */
@@ -61,7 +61,7 @@ const FIRST_BOUND = 1.085 + RANGE_SPAN;
 const SECOND_BOUND = FIRST_BOUND + RANGE_SPAN;
 
 /** The instant a rebuild test's feed starts at, which its ticks then walk a second at a time. */
-const FEED_START_MS = STUB_NOW - 3000 * MILLISECONDS_PER_SECOND;
+const FEED_START_MS = STUB_NOW - 3000 * MS_PER_SECOND;
 /** The price the ticks before the opening pane quote at, which a rebuilt first bar opens on. */
 const OLDER_TICK_PRICE = 1.0845;
 /** The price the ticks of the opening pane quote at. */
@@ -74,7 +74,7 @@ const READ_TICK_PRICE = 1.085;
  */
 function risingRangeTicks(firstMs: number, count: number, basePrice: number): IndicatorTick[] {
   return Array.from({ length: count }, (_, index) =>
-    tickAt(firstMs + index * MILLISECONDS_PER_SECOND, (basePrice + index * RANGE_BREAK_TICKS * TICK_SIZE).toFixed(5)),
+    tickAt(firstMs + index * MS_PER_SECOND, (basePrice + index * RANGE_BREAK_TICKS * TICK_SIZE).toFixed(5)),
   );
 }
 
@@ -85,7 +85,7 @@ function rangeFeed(olderCount: number, readCount: number): RecordedTicks[] {
       symbol: 'EURUSD',
       ticks: [
         ...risingRangeTicks(FEED_START_MS, olderCount, OLDER_TICK_PRICE),
-        ...risingRangeTicks(FEED_START_MS + olderCount * MILLISECONDS_PER_SECOND, readCount, READ_TICK_PRICE),
+        ...risingRangeTicks(FEED_START_MS + olderCount * MS_PER_SECOND, readCount, READ_TICK_PRICE),
       ],
     },
   ];
@@ -105,7 +105,7 @@ async function scrollToOldestBar(page: Page): Promise<void> {
 
 /** The price the feed's tick at `barSeconds` quoted, which the first bar of a rebuilt series opens on. */
 function tickPriceAt(barSeconds: number): number {
-  const tick = PAGED_FEED[0].ticks.find((entry) => entry.timeMs === barSeconds * MILLISECONDS_PER_SECOND);
+  const tick = PAGED_FEED[0].ticks.find((entry) => entry.timeMs === barSeconds * MS_PER_SECOND);
   if (tick === undefined) {
     throw new Error('No recorded tick opened that bar.');
   }
@@ -153,7 +153,7 @@ test('picking R10 asks the host for its range bars, which draw two bars of ten t
 test('a quote that breaks the range closes the bar on its bound and opens the next on it', async ({ page }) => {
   await openRangeChart(page, SMALL_FEED, 2);
 
-  await pushEvent(page, 'quote-update', quote(STUB_NOW + MILLISECONDS_PER_SECOND, '1.0853'));
+  await pushEvent(page, 'quote-update', quote(STUB_NOW + MS_PER_SECOND, '1.0853'));
 
   await expect.poll(async () => (await chartBars(page)).length).toBe(3);
   const bars = await chartBars(page);

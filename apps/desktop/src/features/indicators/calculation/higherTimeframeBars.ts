@@ -1,6 +1,7 @@
 import { timeframeBarTime, timeframeSeconds } from '../../../shared/bridge/timeframes';
 import type { RenderBar } from '../../chart/engine/bars/renderBar';
 import { NO_FRAME_BAR } from '../indicatorFrameBars';
+import { DAYS_PER_WEEK, MS_PER_SECOND, SECONDS_PER_DAY } from '../../../shared/time/units';
 
 /** The chart's bars grouped into a higher timeframe's bars, and the bucket each chart bar falls in. */
 export interface HigherTimeframeBars {
@@ -10,16 +11,13 @@ export interface HigherTimeframeBars {
   readonly bucketOf: readonly number[];
 }
 
-const SECONDS_PER_DAY = 86_400;
-const DAYS_PER_WEEK = 7;
 /** 1970-01-01 was a Thursday, three days after the Monday that opened its week. */
 const DAYS_FROM_MONDAY_TO_EPOCH = 3;
-const MILLISECONDS_PER_SECOND = 1000;
 
 /** The first instant of the month `timeSeconds` falls in, in the UTC calendar the bar times are written in. */
 function monthStart(timeSeconds: number): number {
-  const time = new Date(timeSeconds * MILLISECONDS_PER_SECOND);
-  return Date.UTC(time.getUTCFullYear(), time.getUTCMonth(), 1) / MILLISECONDS_PER_SECOND;
+  const time = new Date(timeSeconds * MS_PER_SECOND);
+  return Date.UTC(time.getUTCFullYear(), time.getUTCMonth(), 1) / MS_PER_SECOND;
 }
 
 /** The midnight that opened the Monday of the week `timeSeconds` falls in. */

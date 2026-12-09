@@ -1,4 +1,5 @@
 import { withMinusSign } from '../../../shared/format';
+import { PERCENT } from '../../../shared/percent';
 import { formatAngleDegrees, formatDuration } from '../geometry/lineGeometry';
 import type { PanePoint } from './linePluginFactory';
 
@@ -19,8 +20,7 @@ const SINGLE_STEP = 1;
 const TEN_STEP_PIP_DECIMALS = 1;
 const SINGLE_STEP_PIP_DECIMALS = 0;
 
-/** One whole as a percentage, and the decimals a percentage reads with. */
-const PERCENT = 100;
+/** The decimals a percentage reads with. */
 const PERCENT_DECIMALS = 2;
 
 /** The price distance of one pip: ten price steps on a 3- or 5-decimal quote, one step on every other. */

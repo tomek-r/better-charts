@@ -1,3 +1,5 @@
+import { PERCENT } from '../percent';
+
 /**
  * Stored colours are `#rrggbb` (opaque) or `#rrggbbaa`. An opaque colour is always written with six digits,
  * so a colour that never had an alpha channel stores exactly the text it had before alpha existed.
@@ -12,7 +14,6 @@ interface RgbaColor {
 }
 
 const OPAQUE_ALPHA = 255;
-const MAX_PERCENT = 100;
 const HEX_COLOR_PATTERN = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})?$/i;
 
 /** The bytes of a `#rrggbb` or `#rrggbbaa` text; undefined for any other text. */
@@ -42,13 +43,13 @@ export function formatHexColor({ red, green, blue, alpha }: RgbaColor): string {
 
 /** The alpha byte of an opacity in percent; out-of-range percents are clamped to 0..100. */
 export function opacityPercentToAlpha(percent: number): number {
-  const clamped = Math.min(MAX_PERCENT, Math.max(0, percent));
-  return Math.round((clamped * OPAQUE_ALPHA) / MAX_PERCENT);
+  const clamped = Math.min(PERCENT, Math.max(0, percent));
+  return Math.round((clamped * OPAQUE_ALPHA) / PERCENT);
 }
 
 /** The opacity in whole percent of an alpha byte. */
 export function alphaToOpacityPercent(alpha: number): number {
-  return Math.round((alpha * MAX_PERCENT) / OPAQUE_ALPHA);
+  return Math.round((alpha * PERCENT) / OPAQUE_ALPHA);
 }
 
 /** The colour with its alpha dropped: `#rrggbb`, or undefined for text that is no colour. */

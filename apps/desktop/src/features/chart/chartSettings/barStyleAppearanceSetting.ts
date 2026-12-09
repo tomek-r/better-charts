@@ -1,3 +1,4 @@
+import { PERCENT } from '../../../shared/percent';
 import { palette } from '../../../shared/theme/palette';
 import type { BarStyle } from '../engine/barStyle/barStyles';
 import {
@@ -110,13 +111,11 @@ const HIGH_LOW_DEFAULTS: Omit<HighLowAppearance, 'style'> = {
 /** The Heikin Ashi bars until their own settings say otherwise: the price scale labels the drawn close. */
 const HEIKIN_ASHI_DEFAULTS: Omit<HeikinAshiAppearance, 'style' | 'candles'> = { realPrices: false };
 
-/** The whole percent a stored share is written in, which the appearance keeps as a fraction of one. */
-const WHOLE_PERCENT = 100;
 /**
  * How far the quietest visible body narrows when its own setting holds nothing readable: the default of its
  * field, so the chart and its settings dialog cannot disagree on it.
  */
-const DEFAULT_WIDTH_SENSITIVITY = WIDTH_SENSITIVITY_FIELD.defaultValue / WHOLE_PERCENT;
+const DEFAULT_WIDTH_SENSITIVITY = WIDTH_SENSITIVITY_FIELD.defaultValue / PERCENT;
 
 /** How a chart type sizes its bars until its own settings say otherwise: TradingView's own defaults. */
 const RENKO_DEFAULTS: Omit<RenkoAppearance, 'style' | 'candles'> = {
@@ -220,7 +219,7 @@ function readBaseLevel(values: BarStyleSettingValues): number | undefined {
 /** The stored percent as the fraction of the body width the appearance takes off the quietest visible bar. */
 function readWidthSensitivity(values: BarStyleSettingValues): number | undefined {
   const value = fieldValue('volumeCandles', WIDTH_SENSITIVITY_KEY, values);
-  return typeof value === 'number' ? value / WHOLE_PERCENT : undefined;
+  return typeof value === 'number' ? value / PERCENT : undefined;
 }
 
 function barsAppearance(style: BarStyle, values: BarStyleSettingValues): BarsAppearance {

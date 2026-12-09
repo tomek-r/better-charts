@@ -2,7 +2,15 @@ import { formatPointPrice, parsePointPrice, type ChartDrawingPoint } from '../..
 import type { ChartDrawingAnchor } from '../../engine/drawings/toolDrawings';
 import { fractionalSlotOf, slotToTimeMs } from '../../engine/bars/barSlotTime';
 import type { TimeModel } from '../../engine/bars/timeModel';
-import { MS_PER_MINUTE, nearestMinuteMs } from '../../../../shared/time/minutes';
+import { nearestMinuteMs } from '../../../../shared/time/minutes';
+import {
+  HOURS_PER_DAY,
+  MINUTES_PER_HOUR,
+  MS_PER_HOUR,
+  MS_PER_MINUTE,
+  MS_PER_SECOND,
+  SECONDS_PER_MINUTE,
+} from '../../../../shared/time/units';
 
 /**
  * The text of one anchor as the Coordinates tab edits it. Times are UTC, the zone of the chart's time
@@ -32,11 +40,6 @@ const BAR_TEXT = /^-?\d+$/;
 const DATE_CHARS = 10;
 const TIME_CHARS_START = 11;
 const TIME_CHARS_END = 16;
-const MS_PER_SECOND = 1000;
-const MS_PER_HOUR = 60 * MS_PER_MINUTE;
-const HOURS_PER_DAY = 24;
-const MINUTES_PER_HOUR = 60;
-const SECONDS_PER_MINUTE = 60;
 
 /** The row of an anchor that holds nothing yet. */
 const EMPTY_ROW: CoordinateRowText = { date: '', time: '', price: '' };

@@ -1,5 +1,6 @@
 import { timeframeBarOffset, timeframeBarTime } from '../../../shared/bridge/timeframes';
-import { MS_PER_MINUTE, nearestMinuteMs } from '../../../shared/time/minutes';
+import { nearestMinuteMs } from '../../../shared/time/minutes';
+import { MS_PER_MINUTE } from '../../../shared/time/units';
 import { anchorAtBar, reanchorToCurrentBars, type BarAnchor } from '../../chart/engine/tools/barAnchor';
 import type { TimeModel } from '../../chart/engine/bars/timeModel';
 

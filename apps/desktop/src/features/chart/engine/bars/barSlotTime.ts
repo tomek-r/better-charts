@@ -1,5 +1,6 @@
 import { timeframeBarOffset, timeframeBarTime } from '../../../../shared/bridge/timeframes';
 import type { TimeModel } from './timeModel';
+import { MS_PER_SECOND } from '../../../../shared/time/units';
 
 /**
  * A slot is the pane's own unit of x: the bars are whole slots, an instant between two bars falls
@@ -7,9 +8,6 @@ import type { TimeModel } from './timeModel';
  * timeframe's step. These are the two conversions between a clock and that unit, which the pane, the
  * drawings and the settings dialog all read a time through.
  */
-
-/** Bar times arrive in epoch seconds; a slot names its instant in epoch milliseconds. */
-const MS_PER_SECOND = 1000;
 
 /**
  * The fractional slot of an instant among the bars: a whole number on a bar, a fraction between the

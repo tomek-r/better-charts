@@ -18,6 +18,7 @@ import { canRepaintBarStyleSeries, drawBarStyleSeries } from './barStyleSeriesFa
 import { BaselineLevel, priceBaseValue } from './baselineLevel';
 import { HeikinAshiChain } from './heikinAshi';
 import type { BarFootprint, ChartFootprintRow } from './volumeFootprint/footprintData';
+import { MS_PER_SECOND } from '../../../../shared/time/units';
 
 /** How often the series wrote its points: a whole rewrite, or one bar's point at a time. */
 export interface BarStyleWrites {
@@ -41,9 +42,6 @@ export interface LegendPrices {
   readonly bar: RenderBar;
   readonly previous: RenderBar | undefined;
 }
-
-/** The milliseconds in a second, which turns a footprint's bar time into the second its point is timed at. */
-const MS_PER_SECOND = 1000;
 
 /** The second the bar a footprint belongs to opens at, which is how the series keys its points. */
 function footprintSeconds(openMs: number): number {

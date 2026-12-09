@@ -11,15 +11,11 @@
  * time points and the drawing anchors step on the bars the chart draws.
  */
 import config from '../../../../../config/timeframes.json' with { type: 'json' };
+import { SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE, SECONDS_PER_WEEK } from '../time/units';
 
 /** Wire code shape: a unit and an amount (`M15`, `H1`, `MN1`). Declared before
  *  the options below, which label each code while this module initialises. */
 const WIRE_CODE = /^(MN|[A-Z])(\d+)$/;
-
-const SECONDS_PER_MINUTE = 60;
-const SECONDS_PER_HOUR = 60 * SECONDS_PER_MINUTE;
-const SECONDS_PER_DAY = 24 * SECONDS_PER_HOUR;
-const SECONDS_PER_WEEK = 7 * SECONDS_PER_DAY;
 
 /** Fixed span of a unit. `MN` counts calendar months instead. */
 const UNIT_SECONDS: Record<string, number> = {

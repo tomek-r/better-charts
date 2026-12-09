@@ -27,15 +27,11 @@ import {
 import { rsiPlugin } from '../src/features/indicators/rsi/rsiPlugin';
 import { waitTwoAnimationFrames } from './helpers/animationFrames';
 import { CHART_HOST_SELECTOR } from './helpers/chartHost';
-import {
-  MILLISECONDS_PER_SECOND,
-  barAt,
-  barsFromCloses,
-  expectNewerBarClosesTheFormingOne,
-} from './helpers/indicatorBars';
+import { barAt, barsFromCloses, expectNewerBarClosesTheFormingOne } from './helpers/indicatorBars';
 import { DEMO_ID, frameOf, openChartTimes, showFrame } from './helpers/indicatorFrames';
 import { failOnPageNoise } from './helpers/pageNoise';
 import { decodePng, parseHexColor, pixelAt, type DecodedPng } from './helpers/pngPixels';
+import { MS_PER_SECOND } from '../src/shared/time/units';
 
 type SettingOverrides = Readonly<Record<string, number | string | boolean>>;
 
@@ -196,7 +192,7 @@ function bandFrame(times: readonly number[], fill: IndicatorFill, plot: Indicato
 
 /** The pane's x of a bar, in CSS pixels from the pane's left edge. */
 async function barX(page: Page, timeSeconds: number): Promise<number> {
-  return page.evaluate((timeMs) => window.__chartTest!.timeToX(timeMs), timeSeconds * MILLISECONDS_PER_SECOND);
+  return page.evaluate((timeMs) => window.__chartTest!.timeToX(timeMs), timeSeconds * MS_PER_SECOND);
 }
 
 /** The pane's width in CSS pixels: the chart host less the price axis it draws on the right. */
@@ -392,7 +388,7 @@ test('a tick redraws only the forming bar and leaves the state alone', () => {
   const repeatedFrame = indicator.update(tickedBar, settings);
 
   expect(firstFrame.bars.map((bar) => bar.confirmed)).toEqual([false]);
-  expect(firstFrame.bars[0]?.timeMs).toBe(tickedBar.time * MILLISECONDS_PER_SECOND);
+  expect(firstFrame.bars[0]?.timeMs).toBe(tickedBar.time * MS_PER_SECOND);
   expectValuesCloseTo(
     firstFrame.bars.map((bar) => bar.values[0] ?? null),
     [oracleNewest([...LIVE_CLOSES.slice(0, -1), 2], LIVE_LENGTH)],

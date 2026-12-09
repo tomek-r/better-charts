@@ -3,8 +3,8 @@
  * Browser-safe (no Playwright import): the provider-isolation harness runs in the page.
  */
 
-export const MS_PER_DAY = 86_400_000;
-const MS_PER_MINUTE = 60_000;
+import { MS_PER_DAY, MS_PER_MINUTE } from '../../src/shared/time/units';
+
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** 21:20 UTC. Fixes how the stub clock sits on every bar grid (M5, H1, H4...), whatever the date. */

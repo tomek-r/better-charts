@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { type AggregatedInterval, chartIntervalOf } from '../src/shared/bridge/chartIntervalModel';
 import type { Candle } from '../src/shared/bridge/types';
+import { HOURS_PER_DAY, MONTHS_PER_YEAR, MS_PER_DAY, MS_PER_HOUR, MS_PER_MINUTE } from '../src/shared/time/units';
 import {
   aggregateCandles,
   aggregatedBlockStartMs,
@@ -11,12 +12,6 @@ import {
  * The aggregation grid: which base candles one aggregated candle groups, what it keeps of them,
  * and how one live base candle folds into the forming aggregated candle.
  */
-
-const MS_PER_MINUTE = 60_000;
-const MS_PER_HOUR = 60 * MS_PER_MINUTE;
-const MS_PER_DAY = 24 * MS_PER_HOUR;
-const HOURS_PER_DAY = 24;
-const MONTHS_PER_YEAR = 12;
 
 /** 2026-03-10 00:00 on the broker's server clock, which these cases read as UTC. */
 const DAY_START_MS = Date.UTC(2026, 2, 10);

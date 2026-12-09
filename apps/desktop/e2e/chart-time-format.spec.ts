@@ -2,11 +2,10 @@ import { expect, test } from '@playwright/test';
 import { TickMarkType } from 'lightweight-charts';
 import { createChartTimeFormat, MONTH_ABBREVIATIONS } from '../src/features/chart/timeZone/chartTimeFormat';
 import { EXCHANGE_TIME_ZONE, UTC_TIME_ZONE } from '../src/features/chart/timeZone/chartTimeZones';
+import { MS_PER_MINUTE, MS_PER_SECOND } from '../src/shared/time/units';
 
 /** The time axis, pointer and clock text of a chosen zone. Pure Node. */
 
-const MS_PER_SECOND = 1000;
-const MS_PER_MINUTE = 60 * MS_PER_SECOND;
 const BROKER_OFFSET_MINUTES = 180;
 
 /** `HH:mm:ss` of an instant read as UTC, from the raw Date fields rather than a formatter. */

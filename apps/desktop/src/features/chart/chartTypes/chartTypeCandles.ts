@@ -1,8 +1,7 @@
 import type { Candle } from '../../../shared/bridge/types';
 import { barTimeAfter } from '../engine/bars/tickBarTimeline';
 import type { ChartTypeBar } from './chartTypeCommands';
-
-const MILLISECONDS_PER_SECOND = 1000;
+import { MS_PER_SECOND } from '../../../shared/time/units';
 
 /** The volume a brick or a line carries, as the whole count the chart draws. */
 function volumeOf(volume: string): number {
@@ -13,7 +12,7 @@ function volumeOf(volume: string): number {
 /** One bar the command drew, as the candle the chart draws: the prices stay the broker's decimal text. */
 function candleOf(bar: ChartTypeBar, timeSeconds: number): Candle {
   return {
-    timeMs: timeSeconds * MILLISECONDS_PER_SECOND,
+    timeMs: timeSeconds * MS_PER_SECOND,
     open: bar.open,
     high: bar.high,
     low: bar.low,
@@ -34,7 +33,7 @@ export function chartTypeCandles(bars: readonly ChartTypeBar[]): Candle[] {
   const candles: Candle[] = [];
   let previousTime: number | undefined;
   for (const bar of bars) {
-    const time = barTimeAfter(previousTime, Math.floor(bar.timeMs / MILLISECONDS_PER_SECOND));
+    const time = barTimeAfter(previousTime, Math.floor(bar.timeMs / MS_PER_SECOND));
     previousTime = time;
     candles.push(candleOf(bar, time));
   }

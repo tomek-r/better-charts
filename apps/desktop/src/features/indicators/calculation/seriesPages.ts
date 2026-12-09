@@ -1,6 +1,7 @@
 import { timeframeBarTime, timeframeSeconds } from '../../../shared/bridge/timeframes';
 import type { RenderBar } from '../../chart/engine/bars/renderBar';
 import { isHigherTimeframe } from './calculationChoice';
+import { MS_PER_SECOND } from '../../../shared/time/units';
 
 /** The most candles one request may ask for: the bridge's own history page bound. */
 export const SERIES_PAGE_BARS = 1000;
@@ -19,7 +20,6 @@ export const SERIES_WARMUP_BARS = 200;
 
 /** One bar for each end of the range, which the oldest and the newest timeframe bar only partly cover. */
 const EDGE_BARS = 1;
-const MILLISECONDS_PER_SECOND = 1000;
 
 /** The seconds the chart's loaded bars span, the one still forming included. */
 export function chartRangeSeconds(chartBars: readonly RenderBar[], chartTimeframe: string): number {
@@ -91,5 +91,5 @@ export function seriesReadPlan(
     return { kind: 'newest', timeframe, pages: [seriesPageBars(candles)] };
   }
   const oldest = chartBars[0]?.time ?? 0;
-  return { kind: 'paged', timeframe, pages: seriesPageSizes(candles), oldestMs: oldest * MILLISECONDS_PER_SECOND };
+  return { kind: 'paged', timeframe, pages: seriesPageSizes(candles), oldestMs: oldest * MS_PER_SECOND };
 }

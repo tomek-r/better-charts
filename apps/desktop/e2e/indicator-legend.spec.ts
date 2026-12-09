@@ -35,6 +35,7 @@ import { openChart } from './helpers/openChart';
 import { EURUSD_CHART, openWithSavedIndicators } from './helpers/savedIndicators';
 import { savedOverrides } from './helpers/savedOverrides';
 import { gotoWithStub } from './helpers/tauriStub';
+import { MS_PER_SECOND } from '../src/shared/time/units';
 
 const INDICATOR_LEGEND_LABEL = 'Indicator legend';
 const CANDLE_LEGEND_LABEL = 'Candle OHLC';
@@ -46,7 +47,6 @@ const SMA_INPUTS = '9 close';
 const SMA_ROW_TEXT = `${SMA_SHORT_TITLE} ${SMA_INPUTS}`;
 const NO_VALUE_TEXT = '∅';
 const SMA_ROW_COUNT = '1';
-const SECONDS_TO_MS = 1000;
 const CLOSE_PRICE_PATTERN = /C \d+\.(\d+)/;
 const HIDE_BUTTON_LABEL = 'Hide indicator';
 const SHOW_BUTTON_LABEL = 'Show indicator';
@@ -252,7 +252,7 @@ test.describe('indicator legend', () => {
     await expect(async () => {
       const firstBarX = await page.evaluate(
         (timeMs) => window.__chartTest!.timeToX(timeMs),
-        firstBarSeconds * SECONDS_TO_MS,
+        firstBarSeconds * MS_PER_SECOND,
       );
       await page.mouse.move(hostBox.x + firstBarX, hostBox.y + hostBox.height / 2);
       await expect(rows.first()).toHaveText(`${SMA_ROW_TEXT} ${NO_VALUE_TEXT}`, { timeout: 1000 });

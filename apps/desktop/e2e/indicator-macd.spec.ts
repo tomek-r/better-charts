@@ -24,12 +24,8 @@ import {
 } from '../src/features/indicators/macd/macdIndicator';
 import { macdPlugin } from '../src/features/indicators/macd/macdPlugin';
 import { findChartIndicatorPlugin } from '../src/features/indicators/registry';
-import {
-  MILLISECONDS_PER_SECOND,
-  barAt,
-  barsFromCloses,
-  expectNewerBarClosesTheFormingOne,
-} from './helpers/indicatorBars';
+import { barAt, barsFromCloses, expectNewerBarClosesTheFormingOne } from './helpers/indicatorBars';
+import { MS_PER_SECOND } from '../src/shared/time/units';
 
 type SettingOverrides = Readonly<Record<string, number | string | boolean>>;
 
@@ -234,7 +230,7 @@ test('a tick redraws only the forming bar and leaves the state alone', () => {
   const freshBars = loadedBars([...barsFromCloses(SHORT_CLOSES.slice(0, -1)), tickedBar], settings);
 
   expect(firstFrame.bars.map((bar) => bar.confirmed)).toEqual([false]);
-  expect(firstFrame.bars[0]?.timeMs).toBe(tickedBar.time * MILLISECONDS_PER_SECOND);
+  expect(firstFrame.bars[0]?.timeMs).toBe(tickedBar.time * MS_PER_SECOND);
   expect(firstFrame.bars[0]).toEqual(freshBars[freshBars.length - 1]);
   expect(repeatedFrame.bars).toEqual(firstFrame.bars);
 });

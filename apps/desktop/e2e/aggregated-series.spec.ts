@@ -14,15 +14,14 @@ import { AggregatedSeries } from '../src/features/bridge/market/aggregatedSeries
 import { aggregatedBlockStartMs } from '../src/features/chart/engine/bars/aggregatedBars';
 import { lastChartSelectionKey } from '../src/features/bridge/lastChartSelection/lastChartSelection';
 import type { Candle } from '../src/shared/bridge/types';
-
-const MINUTE_MS = 60_000;
+import { MS_PER_MINUTE, MS_PER_SECOND } from '../src/shared/time/units';
 
 /** Midnight UTC of 2024-01-03, the day the minute blocks of these tests count from. */
 const MIDNIGHT_MS = Date.UTC(2024, 0, 3);
 
 /** The M1 candle opening `minute` minutes after midnight, its prices taken from its own minute. */
 const m1Candle = (minute: number): Candle => ({
-  timeMs: MIDNIGHT_MS + minute * MINUTE_MS,
+  timeMs: MIDNIGHT_MS + minute * MS_PER_MINUTE,
   open: `${100 + minute}.00`,
   high: `${101 + minute}.00`,
   low: `${99 + minute}.00`,
@@ -47,7 +46,7 @@ interface AggregatedFields {
 
 /** The M7 candle of the block opening `minute` minutes after midnight. */
 const m7Candle = (minute: number, fields: AggregatedFields): Candle => ({
-  timeMs: MIDNIGHT_MS + minute * MINUTE_MS,
+  timeMs: MIDNIGHT_MS + minute * MS_PER_MINUTE,
   ...fields,
   spread: 1,
   realVolume: 0,
@@ -150,16 +149,14 @@ test('reset forgets every block, so the next live candle opens one of its own', 
   );
 });
 
-const MILLISECONDS_PER_SECOND = 1_000;
-
 /** The symbol and intervals these on-screen tests save, request and draw. */
 const SYMBOL = 'EURUSD';
 const AGGREGATED_CODE = 'M7';
 const BASE_TIMEFRAME = 'M1';
 
 /** One aggregated block of the shown interval, on the minute grid its base candles are grouped by. */
-const BLOCK_MS = 7 * MINUTE_MS;
-const BLOCK_SECONDS = BLOCK_MS / MILLISECONDS_PER_SECOND;
+const BLOCK_MS = 7 * MS_PER_MINUTE;
+const BLOCK_SECONDS = BLOCK_MS / MS_PER_SECOND;
 
 /** The stub's demo account, the identity a saved chart window is stored under. */
 const SAVED_ACCOUNT_KEY = '50123456@Broker-Demo';
@@ -171,8 +168,8 @@ const AGGREGATED_INTERVAL = aggregated(AGGREGATED_CODE);
 const blockStartMs = (timeMs: number): number => aggregatedBlockStartMs(AGGREGATED_INTERVAL, timeMs);
 
 /** The forming block of the saved window: the one holding the minute STUB_NOW falls in. */
-const FORMING_BLOCK_START_MS = blockStartMs(Math.floor(STUB_NOW / MINUTE_MS) * MINUTE_MS);
-const FORMING_BLOCK_START_SECONDS = FORMING_BLOCK_START_MS / MILLISECONDS_PER_SECOND;
+const FORMING_BLOCK_START_MS = blockStartMs(Math.floor(STUB_NOW / MS_PER_MINUTE) * MS_PER_MINUTE);
+const FORMING_BLOCK_START_SECONDS = FORMING_BLOCK_START_MS / MS_PER_SECOND;
 
 /** The price scale the M1 fixtures are written on: five decimals, one price unit being 100 000 ticks. */
 const PRICE_DECIMALS = 5;
@@ -216,7 +213,7 @@ const ladderCandle = (timeMs: number, baseTicks: number, row: LadderRow): Candle
 /** The M1 candles of the `minutes` first minutes of the block opening at `startMs`. */
 const blockCandles = (startMs: number, baseTicks: number, minutes: number): Candle[] => {
   const blockRows = BLOCK_LADDER.slice(0, minutes);
-  return blockRows.map((row, minute) => ladderCandle(startMs + minute * MINUTE_MS, baseTicks, row));
+  return blockRows.map((row, minute) => ladderCandle(startMs + minute * MS_PER_MINUTE, baseTicks, row));
 };
 
 /**
@@ -292,7 +289,7 @@ const liveCandle = (timeMs: number, prices: CandlePrices): Candle => ({
 });
 
 /** A live minute inside the forming block, trading above its history: the forming M7 candle must move. */
-const LIVE_INSIDE_FORMING_BLOCK = liveCandle(FORMING_BLOCK_START_MS + MINUTE_MS, {
+const LIVE_INSIDE_FORMING_BLOCK = liveCandle(FORMING_BLOCK_START_MS + MS_PER_MINUTE, {
   open: '1.13004',
   high: '1.13020',
   low: '1.13002',

@@ -38,7 +38,6 @@ import { openChart } from './helpers/openChart';
 import { readStoredJson } from './helpers/pageStorage';
 import { EURUSD_CHART } from './helpers/savedIndicators';
 import {
-  MILLISECONDS_PER_SECOND,
   chartBars,
   chooseInterval,
   countdownTexts,
@@ -57,6 +56,7 @@ import {
   type RecordedInvoke,
   type RecordedTicks,
 } from './helpers/tauriStub';
+import { MS_PER_SECOND } from '../src/shared/time/units';
 
 /**
  * The chart's tick intervals: the interval model the selector offers, the N-tick
@@ -65,7 +65,7 @@ import {
 
 /** Ten o'clock UTC, on a whole second, so every bar time of the pure cases is exact. */
 const FIRST_TICK_MS = Date.UTC(2024, 4, 14, 10, 0);
-const FIRST_TICK_SECONDS = FIRST_TICK_MS / MILLISECONDS_PER_SECOND;
+const FIRST_TICK_SECONDS = FIRST_TICK_MS / MS_PER_SECOND;
 /** The stub's bridge account, which owns the saved chart selection. */
 const ACCOUNT_KEY = '50123456@Broker-Demo';
 /** The ticks one bar of the interval these cases read groups. */
@@ -78,7 +78,7 @@ function priceOf(index: number): string {
 
 /** `count` ticks a second apart from `startMs`, each a step above the one before. */
 function risingTicks(count: number, startMs: number): IndicatorTick[] {
-  return Array.from({ length: count }, (_, index) => tickAt(startMs + index * MILLISECONDS_PER_SECOND, priceOf(index)));
+  return Array.from({ length: count }, (_, index) => tickAt(startMs + index * MS_PER_SECOND, priceOf(index)));
 }
 
 /** The grouping of a bar of `ticksPerBar` ticks, as the chart asks the timeline for one. */
@@ -227,8 +227,8 @@ test.describe('building the chart’s seconds bars', () => {
 
     // Twelve blocks of 7000 seconds fit the day, so its last one opens at 23:20:00; the next day starts a new grid.
     expect(timeline.bars.map((bar) => bar.time)).toEqual([
-      Date.UTC(2024, 4, 14, 23, 20) / MILLISECONDS_PER_SECOND,
-      Date.UTC(2024, 4, 15, 0, 0) / MILLISECONDS_PER_SECOND,
+      Date.UTC(2024, 4, 14, 23, 20) / MS_PER_SECOND,
+      Date.UTC(2024, 4, 15, 0, 0) / MS_PER_SECOND,
     ]);
     expect(timeline.bars.map((bar) => bar.volume)).toEqual([1, 1]);
   });
@@ -257,10 +257,10 @@ test.describe('building the chart’s seconds bars', () => {
 });
 
 /** Twenty ticks a second apart inside the newest minute, which build two whole bars of ten. */
-const FEED_TICKS = risingTicks(20, STUB_NOW - 19 * MILLISECONDS_PER_SECOND);
+const FEED_TICKS = risingTicks(20, STUB_NOW - 19 * MS_PER_SECOND);
 const FEED: RecordedTicks[] = [{ symbol: 'EURUSD', ticks: FEED_TICKS }];
 /** The chart times of the two bars the feed builds. */
-const FEED_BAR_TIMES = [STUB_NOW / MILLISECONDS_PER_SECOND - 19, STUB_NOW / MILLISECONDS_PER_SECOND - 9];
+const FEED_BAR_TIMES = [STUB_NOW / MS_PER_SECOND - 19, STUB_NOW / MS_PER_SECOND - 9];
 
 const eurusd = brokerSymbolFixture('EURUSD', 'Euro vs US Dollar');
 
@@ -315,19 +315,19 @@ test('each quote adds a tick to the forming bar and the eleventh opens a new bar
   await openChart(page);
   await chooseInterval(page, '10 ticks');
   await expect.poll(async () => (await chartBars(page)).length).toBe(2);
-  const firstQuoteMs = STUB_NOW + 5 * MILLISECONDS_PER_SECOND;
+  const firstQuoteMs = STUB_NOW + 5 * MS_PER_SECOND;
 
   await pushEvent(page, 'quote-update', quote(firstQuoteMs, priceOf(0)));
   await expect.poll(async () => (await chartBars(page)).length).toBe(3);
   expect((await chartBars(page)).at(-1)).toMatchObject({ open: 1.085, high: 1.085, close: 1.085, volume: 1 });
 
   for (let index = 1; index < TICKS_PER_BAR; index += 1) {
-    await pushEvent(page, 'quote-update', quote(firstQuoteMs + index * MILLISECONDS_PER_SECOND, priceOf(index)));
+    await pushEvent(page, 'quote-update', quote(firstQuoteMs + index * MS_PER_SECOND, priceOf(index)));
   }
   await expect.poll(async () => (await chartBars(page)).at(-1)?.volume).toBe(TICKS_PER_BAR);
   expect((await chartBars(page)).at(-1)).toMatchObject({ open: 1.085, low: 1.085, close: 1.094, volume: 10 });
 
-  await pushEvent(page, 'quote-update', quote(firstQuoteMs + TICKS_PER_BAR * MILLISECONDS_PER_SECOND, '1.3000'));
+  await pushEvent(page, 'quote-update', quote(firstQuoteMs + TICKS_PER_BAR * MS_PER_SECOND, '1.3000'));
   await expect.poll(async () => (await chartBars(page)).length).toBe(4);
   expect((await chartBars(page)).at(-1)).toMatchObject({ open: 1.3, high: 1.3, low: 1.3, close: 1.3, volume: 1 });
 });
@@ -394,7 +394,7 @@ test('a reload reopens the tick interval the chart was last on', async ({ page }
 /** `count` ticks a second apart from `firstMs`, each a step above the one before. */
 function ticksFrom(firstMs: number, count: number, firstPrice: number): IndicatorTick[] {
   return Array.from({ length: count }, (_, index) =>
-    tickAt(firstMs + index * MILLISECONDS_PER_SECOND, (firstPrice + index * 0.001).toFixed(4)),
+    tickAt(firstMs + index * MS_PER_SECOND, (firstPrice + index * 0.001).toFixed(4)),
   );
 }
 
@@ -444,7 +444,7 @@ test.describe('calculating on a tick chart', () => {
       SMA_LENGTH,
     );
 
-    expect(frame.bars.map((bar) => bar.timeMs)).toEqual(CHART_BARS.map((bar) => bar.time * MILLISECONDS_PER_SECOND));
+    expect(frame.bars.map((bar) => bar.timeMs)).toEqual(CHART_BARS.map((bar) => bar.time * MS_PER_SECOND));
     expect(atAverageDigits(frame.bars.map((bar) => bar.values[0]))).toEqual(atAverageDigits(means));
   });
 });
@@ -455,12 +455,12 @@ const PANE_MIN_WIDTH = 300;
 
 /** The ticks the chart opens on: five thousand a second apart, which build a pane of five hundred bars. */
 const READ_TICK_COUNT = 5000;
-const READ_TICKS = ticksFrom(STUB_NOW - READ_TICK_COUNT * MILLISECONDS_PER_SECOND, READ_TICK_COUNT, 1.085);
+const READ_TICKS = ticksFrom(STUB_NOW - READ_TICK_COUNT * MS_PER_SECOND, READ_TICK_COUNT, 1.085);
 const READ_FEED: RecordedTicks[] = [{ symbol: 'EURUSD', ticks: READ_TICKS }];
 /** The oldest tick the read holds, which the first older page reads before. */
 const OLDEST_READ_TICK_MS = READ_TICKS[0].timeMs;
 /** How far before that tick the older page's own ticks sit: past every window the opening read walks. */
-const OLDER_TICKS_GAP_MS = 3_000 * MILLISECONDS_PER_SECOND;
+const OLDER_TICKS_GAP_MS = 3_000 * MS_PER_SECOND;
 /** The ticks an older page brings: twenty a second apart, two bars of ten. */
 const OLDER_TICKS = ticksFrom(OLDEST_READ_TICK_MS - OLDER_TICKS_GAP_MS, 20, 1.2);
 const OLDER_FEED: RecordedTicks[] = [{ symbol: 'EURUSD', ticks: [...OLDER_TICKS, ...READ_TICKS] }];
@@ -483,7 +483,7 @@ const pointerReadout = (page: Page) => page.evaluate(() => window.__chartTest?.p
 async function barX(page: Page, barSeconds: number): Promise<number> {
   const x = await page.evaluate(
     (timeMs) => window.__chartTest?.timeToX(timeMs) ?? Number.NaN,
-    barSeconds * MILLISECONDS_PER_SECOND,
+    barSeconds * MS_PER_SECOND,
   );
   if (!Number.isFinite(x)) {
     throw new Error('That bar has no rendered coordinate.');

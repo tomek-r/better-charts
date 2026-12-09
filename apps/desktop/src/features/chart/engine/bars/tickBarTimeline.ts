@@ -2,11 +2,7 @@ import type { TickGrouping } from '../../../../shared/bridge/chartIntervals';
 import type { IndicatorTick } from '../../../../shared/bridge/types';
 import { buildTickBars, tickPrice } from '../../../indicators/calculation/tickBars';
 import type { RenderBar } from './renderBar';
-
-const MILLISECONDS_PER_SECOND = 1000;
-
-/** The seconds of a broker day: a seconds interval's block grid counts from each day's own start. */
-const SECONDS_PER_DAY = 86_400;
+import { MS_PER_SECOND, SECONDS_PER_DAY } from '../../../../shared/time/units';
 
 /**
  * The chart library refuses equal times, so two N-tick or range bars whose ticks all
@@ -70,7 +66,7 @@ export function barTimeAfter(previousTime: number | undefined, timeSeconds: numb
 
 /** The broker second an instant of epoch milliseconds falls in. */
 function tickSecondsOf(timeMs: number): number {
-  return Math.floor(timeMs / MILLISECONDS_PER_SECOND);
+  return Math.floor(timeMs / MS_PER_SECOND);
 }
 
 /**

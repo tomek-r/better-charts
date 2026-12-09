@@ -11,6 +11,7 @@ import {
   previousDayClose,
 } from '../src/features/chart/engine/legend/legendValues';
 import { statusLineTitle } from '../src/features/chart/engine/legend/statusLineAppearance';
+import { SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_WEEK } from '../src/shared/time/units';
 
 /**
  * The Status line tab and the line it draws: the OHLC readout's title, prices, bar change, volume and last
@@ -21,11 +22,8 @@ const ACCOUNT_KEY = '50123456@Broker-Demo';
 const EURUSD_CHART = chartScopeKey(ACCOUNT_KEY, 'EURUSD');
 const SYMBOL = 'EURUSD';
 const DESCRIPTION = 'Euro vs US Dollar';
-const HOUR_SECONDS = 3_600;
-const DAY_SECONDS = 86_400;
-const WEEK_SECONDS = 604_800;
-const FIRST_DAY = 10 * DAY_SECONDS;
-const SECOND_DAY = 11 * DAY_SECONDS;
+const FIRST_DAY = 10 * SECONDS_PER_DAY;
+const SECOND_DAY = 11 * SECONDS_PER_DAY;
 const STUB_VOLUME = 120;
 const OHLC_VALUE_COUNT = 4;
 const RISING_BODY_COLOR = 'rgb(38, 166, 154)';
@@ -53,9 +51,9 @@ function barOf(time: number, close: number): RenderBar {
 function barsAcrossDays(): RenderBar[] {
   return [
     barOf(FIRST_DAY, 1),
-    barOf(FIRST_DAY + HOUR_SECONDS, 2),
+    barOf(FIRST_DAY + SECONDS_PER_HOUR, 2),
     barOf(SECOND_DAY, 3),
-    barOf(SECOND_DAY + HOUR_SECONDS, 4),
+    barOf(SECOND_DAY + SECONDS_PER_HOUR, 4),
   ];
 }
 
@@ -170,17 +168,17 @@ test('the bar change reference is the previous close, or the bar own open when i
 });
 
 test('the last day close is the newest close of a broker day before the last bar', () => {
-  expect(previousDayClose(barsAcrossDays(), HOUR_SECONDS)).toBe(2);
+  expect(previousDayClose(barsAcrossDays(), SECONDS_PER_HOUR)).toBe(2);
 });
 
 test('the last day close is missing while no earlier day is loaded', () => {
-  expect(previousDayClose([barOf(SECOND_DAY, 3)], HOUR_SECONDS)).toBeNull();
-  expect(previousDayClose([], HOUR_SECONDS)).toBeNull();
+  expect(previousDayClose([barOf(SECOND_DAY, 3)], SECONDS_PER_HOUR)).toBeNull();
+  expect(previousDayClose([], SECONDS_PER_HOUR)).toBeNull();
 });
 
 test('a bar longer than a day has no previous day close, while a daily bar has the day before', () => {
-  expect(previousDayClose(barsAcrossDays(), WEEK_SECONDS)).toBeNull();
-  expect(previousDayClose([barOf(FIRST_DAY, 1.5), barOf(SECOND_DAY, 2)], DAY_SECONDS)).toBe(1.5);
+  expect(previousDayClose(barsAcrossDays(), SECONDS_PER_WEEK)).toBeNull();
+  expect(previousDayClose([barOf(FIRST_DAY, 1.5), barOf(SECOND_DAY, 2)], SECONDS_PER_DAY)).toBe(1.5);
 });
 
 test('the title format chooses between the name, the symbol and both', () => {

@@ -6,13 +6,13 @@ import {
   type ChartTimeLabels,
 } from '../src/features/chart/timeZone/chartTimeFormat';
 import { UTC_TIME_ZONE } from '../src/features/chart/timeZone/chartTimeZones';
+import { MS_PER_SECOND } from '../src/shared/time/units';
 
 /**
  * The labels the Scales and lines tab's time settings write: the weekday, the date format and the
  * hour format, on the pointer readout, the time axis and the footer clock. Pure Node.
  */
 
-const MS_PER_SECOND = 1000;
 /** Wednesday 30 September 2026, 08:03:20 UTC: a weekday, a month name and a clock to read back. */
 const INSTANT_SECONDS = Date.UTC(2026, 8, 30, 8, 3, 20) / MS_PER_SECOND;
 /** Thursday 3 September of that year: the day of the month has a single digit. */

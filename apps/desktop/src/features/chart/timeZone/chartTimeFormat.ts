@@ -1,5 +1,6 @@
 import { TickMarkType } from 'lightweight-charts';
 import { EXCHANGE_TIME_ZONE, UTC_TIME_ZONE, formatUtcOffset, utcOffsetMinutes } from './chartTimeZones';
+import { MS_PER_MINUTE, MS_PER_SECOND } from '../../../shared/time/units';
 
 export interface ChartTimeFormat {
   pointerLabel(barSeconds: number): string;
@@ -42,9 +43,6 @@ export function sameChartTimeLabels(first: ChartTimeLabels, second: ChartTimeLab
     first.hourFormat === second.hourFormat
   );
 }
-
-const MS_PER_SECOND = 1000;
-const MS_PER_MINUTE = 60 * MS_PER_SECOND;
 
 /** A wall clock reading at midnight: the one tick time at which a date is the truth about the bar. */
 const WALL_MIDNIGHT = '00:00';

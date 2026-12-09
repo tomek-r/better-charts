@@ -1,9 +1,8 @@
 import type { KeyboardEvent } from 'react';
-import { clampHue } from '../../../theme/colorSpace';
+import { PERCENT } from '../../../percent';
+import { HUE_CIRCLE, clampHue } from '../../../theme/colorSpace';
 import { dragHandlers } from './dragHandlers';
 
-const HUE_CIRCLE = 360;
-const PERCENT = 100;
 const FINE_STEP = 1;
 const COARSE_STEP = 10;
 

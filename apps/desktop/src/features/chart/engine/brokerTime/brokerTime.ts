@@ -1,6 +1,5 @@
 import type { BridgeState } from '../../../../shared/bridge/types';
-
-const MS_PER_MINUTE = 60_000;
+import { MS_PER_MINUTE } from '../../../../shared/time/units';
 
 /** A broker tick timestamp for one symbol. */
 export interface BrokerQuote {

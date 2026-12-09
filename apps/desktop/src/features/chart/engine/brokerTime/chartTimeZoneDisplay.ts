@@ -10,14 +10,12 @@ import {
 } from '../../timeZone/chartTimeFormat';
 import { EXCHANGE_TIME_ZONE } from '../../timeZone/chartTimeZones';
 import type { BrokerTime } from './brokerTime';
+import { MS_PER_SECOND } from '../../../../shared/time/units';
 
 /** The pointer readout's seam: the display only ever hands it a new format. */
 interface TimeFormatTarget {
   setTimeFormat(format: ChartTimeFormat): void;
 }
-
-/** How many milliseconds one bar second stands for, which is what a bar time is given in. */
-const MS_PER_SECOND = 1000;
 
 /**
  * The chart's time-zone display: the format the axis' tick labels and the pointer's

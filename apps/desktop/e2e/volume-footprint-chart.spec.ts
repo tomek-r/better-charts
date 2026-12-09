@@ -38,6 +38,7 @@ import {
   stubInvocations,
   type RecordedHistory,
 } from './helpers/tauriStub';
+import { MS_PER_SECOND } from '../src/shared/time/units';
 
 /**
  * The volume footprint bar style on a live chart: the host's chart footprint follows the style, the bars'
@@ -110,8 +111,6 @@ const BAR_BODY_WIDTH = barBodyWidth(FOOTPRINT_BAR_SPACING, 1);
 const MIN_CANDLE_GAP = 5;
 /** The device pixels one css px of the suite's screenshots covers, which Playwright keeps at its default ratio. */
 const PANE_PIXEL_RATIO = 1;
-/** The milliseconds in a second, which turns a point's bar time into the ms the chart's time hook takes. */
-const MS_PER_SECOND = 1000;
 /** How many device px tall a candle body is read at least, so the row read across its middle lies inside it. */
 const MIN_BODY_HEIGHT = 3;
 /** How far into a cell row the gap is read, in css px, clear of the number written in the middle of the cell. */

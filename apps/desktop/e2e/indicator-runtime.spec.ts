@@ -2,11 +2,11 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { openChart } from './helpers/openChart';
 import { gotoWithStub, pushEvent } from './helpers/tauriStub';
+import { MS_PER_SECOND } from '../src/shared/time/units';
 
 const SYMBOL = 'EURUSD';
 const TIMEFRAME = 'M5';
 const BAR_SECONDS = 300;
-const MILLIS_PER_SECOND = 1000;
 const SMA_DEFINITION_ID = 'sma';
 const SMA_INSTANCE_ID = 'sma-1';
 const SMA_LENGTH = 3;
@@ -45,7 +45,7 @@ test('a tick moves only the forming value', async ({ page }) => {
   await expectDrawnSma(page, SMA_LENGTH);
   const formingPoints = await lineLength(page);
   const last = await lastBar(page);
-  await pushLiveCandle(page, last.time * MILLIS_PER_SECOND, last.close + TICK_STEP);
+  await pushLiveCandle(page, last.time * MS_PER_SECOND, last.close + TICK_STEP);
   await expectDrawnSma(page, SMA_LENGTH);
   expect(await lineLength(page)).toBe(formingPoints);
 });
@@ -55,7 +55,7 @@ test('a new bar closes the forming value and adds the next one', async ({ page }
   await expectDrawnSma(page, SMA_LENGTH);
   const before = await drawnValues(page);
   const last = await lastBar(page);
-  await pushLiveCandle(page, (last.time + BAR_SECONDS) * MILLIS_PER_SECOND, last.close + TICK_STEP);
+  await pushLiveCandle(page, (last.time + BAR_SECONDS) * MS_PER_SECOND, last.close + TICK_STEP);
   await expectDrawnSma(page, SMA_LENGTH);
   const after = await drawnValues(page);
   expect(after).toHaveLength(before.length + 1);
@@ -168,14 +168,14 @@ async function lineLength(page: Page): Promise<number> {
 async function pushLiveCandle(page: Page, timeMs: number, price: number): Promise<void> {
   const candle = candleAt(timeMs, price);
   await pushEvent(page, 'bar-update', { symbol: SYMBOL, timeframe: TIMEFRAME, candle });
-  await expect.poll(async () => (await lastBar(page)).time).toBe(timeMs / MILLIS_PER_SECOND);
+  await expect.poll(async () => (await lastBar(page)).time).toBe(timeMs / MS_PER_SECOND);
   await expect.poll(async () => (await lastBar(page)).close).toBeCloseTo(Number(candle.close), COMPARISON_DIGITS);
 }
 
 async function pushSnapshot(page: Page, closes: readonly number[]): Promise<void> {
-  const lastTimeMs = (await lastBar(page)).time * MILLIS_PER_SECOND;
-  const firstTimeMs = lastTimeMs - (closes.length - 1) * BAR_SECONDS * MILLIS_PER_SECOND;
-  const candles = closes.map((close, index) => candleAt(firstTimeMs + index * BAR_SECONDS * MILLIS_PER_SECOND, close));
+  const lastTimeMs = (await lastBar(page)).time * MS_PER_SECOND;
+  const firstTimeMs = lastTimeMs - (closes.length - 1) * BAR_SECONDS * MS_PER_SECOND;
+  const candles = closes.map((close, index) => candleAt(firstTimeMs + index * BAR_SECONDS * MS_PER_SECOND, close));
   await pushEvent(page, 'market-snapshot', { symbol: SYMBOL, timeframe: TIMEFRAME, complete: true, candles });
 }
 

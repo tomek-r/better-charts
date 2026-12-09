@@ -1,5 +1,5 @@
 import type { Candle } from '../../../../shared/bridge/types';
-import { MS_PER_SECOND } from '../../../../shared/time/seconds';
+import { MS_PER_SECOND } from '../../../../shared/time/units';
 
 /** Numeric values used only at the rendering boundary. Bridge models retain ms and decimal strings. */
 export interface RenderBar {

@@ -1,8 +1,8 @@
 import type { RenderBar } from '../bars/renderBar';
 import { formatCompactNumber } from '../../../../shared/compactNumber';
+import { PERCENT } from '../../../../shared/percent';
+import { SECONDS_PER_DAY } from '../../../../shared/time/units';
 
-const SECONDS_PER_DAY = 86_400;
-const PERCENT = 100;
 const PERCENT_DIGITS = 2;
 const PLUS_SIGN = '+';
 const MINUS_SIGN = '\u2212';

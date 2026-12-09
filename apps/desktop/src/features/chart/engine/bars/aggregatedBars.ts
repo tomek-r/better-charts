@@ -8,19 +8,13 @@
  */
 import type { AggregatedInterval } from '../../../../shared/bridge/chartIntervalModel';
 import type { Candle } from '../../../../shared/bridge/types';
-
-const MS_PER_MINUTE = 60_000;
-const MS_PER_HOUR = 60 * MS_PER_MINUTE;
-const MS_PER_DAY = 24 * MS_PER_HOUR;
-const MS_PER_WEEK = 7 * MS_PER_DAY;
+import { MONTHS_PER_YEAR, MS_PER_DAY, MS_PER_HOUR, MS_PER_MINUTE, MS_PER_WEEK } from '../../../../shared/time/units';
 
 /** 1970-01-01 00:00: the day blocks count from. */
 const DAY_EPOCH_MS = Date.UTC(1970, 0, 1);
 
 /** Monday 1970-01-05 00:00: the first whole week, which the week blocks count from. */
 const WEEK_EPOCH_MS = Date.UTC(1970, 0, 5);
-
-const MONTHS_PER_YEAR = 12;
 
 /** The start of the block of `interval` that `timeMs` falls in. */
 export function aggregatedBlockStartMs(interval: AggregatedInterval, timeMs: number): number {

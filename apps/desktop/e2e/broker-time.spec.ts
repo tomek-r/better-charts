@@ -1,12 +1,12 @@
 import { test, expect } from '@playwright/test';
 import { BrokerTime } from '../src/features/chart/engine/brokerTime/brokerTime';
+import { MS_PER_MINUTE } from '../src/shared/time/units';
 
 const SYMBOL = 'XBRUSD';
 const OTHER_SYMBOL = 'EURUSD';
 const SESSION = 'session-1';
 const TICK_GAP_MS = 1000;
 const BROKER_OFFSET_MINUTES = 180;
-const MS_PER_MINUTE = 60_000;
 
 function liveBrokerTime(): { brokerTime: BrokerTime; liveTickMs: number } {
   const brokerTime = new BrokerTime();

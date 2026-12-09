@@ -3,8 +3,7 @@ import type { BarStyleAppearance } from '../barStyle/barStyleAppearance';
 import { chartTypeAppearanceOf, type ChartTypeAppearance } from '../barStyle/chartTypeAppearance';
 import { olderCandles, onlyNewestChanged, sameCandle, sameCandles, sameChartType } from './chartTypeBaseCandles';
 import { HistoryViewportMode } from './historyViewportMode';
-
-const MILLISECONDS_PER_SECOND = 1000;
+import { MS_PER_SECOND } from '../../../../shared/time/units';
 
 /**
  * How long a burst of live candles waits before it asks for the chart type's bars again. A tick storm costs one
@@ -81,7 +80,7 @@ export class ChartTypeBarSource {
   /** The oldest base candle in the chart's own seconds, which the paging asks its next page before. */
   oldestBarTimeSeconds(): number | undefined {
     const oldest = this.base[0];
-    return oldest === undefined ? undefined : Math.floor(oldest.timeMs / MILLISECONDS_PER_SECOND);
+    return oldest === undefined ? undefined : Math.floor(oldest.timeMs / MS_PER_SECOND);
   }
 
   /** The chart's bar style changed; a chart type asks for its bars and a standard style brings the candles back. */

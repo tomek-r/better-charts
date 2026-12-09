@@ -16,12 +16,8 @@ import {
 import { bollingerPlugin } from '../src/features/indicators/bollinger/bollingerPlugin';
 import { indicatorLegendTitle } from '../src/features/indicators/indicatorLegendTitle';
 import { findChartIndicatorPlugin } from '../src/features/indicators/registry';
-import {
-  MILLISECONDS_PER_SECOND,
-  barAt,
-  barsFromCloses,
-  expectNewerBarClosesTheFormingOne,
-} from './helpers/indicatorBars';
+import { barAt, barsFromCloses, expectNewerBarClosesTheFormingOne } from './helpers/indicatorBars';
+import { MS_PER_SECOND } from '../src/shared/time/units';
 
 const BOLLINGER_LENGTH = 3;
 const BOLLINGER_MULT = 2;
@@ -132,7 +128,7 @@ test('a tick replaces the forming bar only', () => {
 
   expect(frame.bars).toHaveLength(1);
   expect(frame.bars[0]?.confirmed).toBe(false);
-  expect(frame.bars[0]?.timeMs).toBe(tick.time * MILLISECONDS_PER_SECOND);
+  expect(frame.bars[0]?.timeMs).toBe(tick.time * MS_PER_SECOND);
   expectValuesCloseTo(frame.bars[0]?.values ?? [], oracleBand([4, 5, 9]));
 });
 

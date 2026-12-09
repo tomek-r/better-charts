@@ -26,7 +26,8 @@ import {
   loaderRowWidths,
 } from '../src/shared/canvas/loader';
 import type { ProfileResult, TickProfileBin } from '../src/shared/bridge/types';
-import { formatDayMonth, MS_PER_DAY, STUB_NOW } from './helpers/stubClock';
+import { MS_PER_DAY } from '../src/shared/time/units';
+import { formatDayMonth, STUB_NOW } from './helpers/stubClock';
 
 /**
  * Geometry + paint-order regression for the fixed-range volume-profile overlay.

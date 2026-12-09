@@ -1,4 +1,5 @@
 import { withMinusSign } from '../../../shared/format';
+import { MS_PER_SECOND, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from '../../../shared/time/units';
 
 /**
  * The pane-space geometry the line drawings share: clipping a line to the plot area, measuring how far
@@ -23,10 +24,6 @@ export interface PaneSegment {
   readonly y2: number;
 }
 
-const MS_PER_SECOND = 1000;
-const SECONDS_PER_MINUTE = 60;
-const SECONDS_PER_HOUR = 60 * SECONDS_PER_MINUTE;
-const SECONDS_PER_DAY = 24 * SECONDS_PER_HOUR;
 const DEGREES_PER_RADIAN = 180 / Math.PI;
 
 /**
