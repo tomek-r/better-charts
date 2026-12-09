@@ -3,7 +3,7 @@
 //| MT5 bridge: market data and guarded trading commands.   |
 //+------------------------------------------------------------------+
 #property strict
-#define BRIDGE_EXPERT_VERSION "1.017"
+#define BRIDGE_EXPERT_VERSION "1.018"
 #property version BRIDGE_EXPERT_VERSION
 #property description "Better Charts MT5 bridge: market data and trading commands."
 
@@ -54,6 +54,9 @@ input uint InpBridgeMaxTicksPerPage = 262144;
 #define BRIDGE_READER_PROBE_TIMEOUT_MS 3000
 #define BRIDGE_PREFETCH_TTL_MS 30000
 #define BRIDGE_IDLE_TIMEOUT_MS  6000
+// MT5 never saves the chart a [StartUp] configuration opens, so an EA started
+// there moves to an ordinary chart; the app deletes the template (with the token).
+#define BRIDGE_HANDOFF_TEMPLATE "BetterChartsBridgeHandoff"
 
 enum BridgeState { BRIDGE_DISCONNECTED=0, BRIDGE_CONNECTING=1, BRIDGE_HELLO_SENT=2, BRIDGE_READY=3 };
 int g_socket=INVALID_HANDLE;
@@ -66,6 +69,7 @@ ulong g_last_bar_poll_ms=0;
 ulong g_last_account_poll_ms=0, g_last_portfolio_poll_ms=0;
 int g_backoff_index=0;
 bool g_warned_oversize=false;
+bool g_handoff_pending=false;
 ulong g_message_id=0;
 ulong g_heartbeat_sequence=0;
 uint g_max_frame_bytes=BRIDGE_MAX_FRAME;
@@ -4010,8 +4014,45 @@ void TryConnect()
    Print("BetterChartsBridge connected; awaiting handshake");
   }
 
+// MT5 never saves the chart a [StartUp] configuration opens, so an EA the
+// terminal started there would be gone after the next restart. This saves the
+// EA and its inputs as a template, applies that template to an ordinary chart
+// of the same symbol and period, which MT5 does save, and then stops this copy.
+// The app deletes the template together with its other startup files.
+bool HandOffToSavedChart()
+  {
+   const string template_file=BRIDGE_HANDOFF_TEMPLATE+".tpl";
+   // Chart 0 is this EA's own chart: the startup chart being left behind.
+   // MT5 appends `.tpl` to the name it is asked to save, so the define is passed as is.
+   if(!ChartSaveTemplate(0,BRIDGE_HANDOFF_TEMPLATE))
+     {
+      PrintFormat("BetterChartsBridge could not save template %s (error %d): the EA stays on the startup chart, which MT5 never saves, and will not survive a restart",template_file,GetLastError());
+      return false;
+     }
+   const long chart=ChartOpen(_Symbol,_Period);
+   if(chart==0)
+     {
+      PrintFormat("BetterChartsBridge could not open a %s %s chart (error %d): the EA stays on the startup chart, which MT5 never saves, and will not survive a restart",_Symbol,EnumToString(_Period),GetLastError());
+      return false;
+     }
+   if(!ChartApplyTemplate(chart,template_file))
+     {
+      PrintFormat("BetterChartsBridge could not apply template %s to chart %I64d (error %d): the EA stays on the startup chart, which MT5 never saves, and will not survive a restart",template_file,chart,GetLastError());
+      ChartClose(chart);
+      return false;
+     }
+   PrintFormat("BetterChartsBridge moved to chart %I64d, which MT5 keeps across restarts",chart);
+   ExpertRemove();
+   return true;
+  }
+
 void OnTimer()
   {
+   if(g_handoff_pending)
+     {
+      g_handoff_pending=false;
+      if(HandOffToSavedChart()) return;
+     }
    if(g_state==BRIDGE_DISCONNECTED) { TryConnect(); return; }
    if(!SocketIsConnected(g_socket)) { DisconnectAndRetry("socket is no longer connected"); return; }
    ReadAvailable();
@@ -4068,6 +4109,8 @@ int OnInit()
    if(InpBridgeMaxFrameMiB<1 || InpBridgeMaxFrameMiB>2047 ||
       InpBridgeMaxTicksPerPage<1 || InpBridgeMaxTicksPerPage>262144)
       return INIT_PARAMETERS_INCORRECT;
+   // The move waits for the first timer turn, when the EA is fully on its chart.
+   g_handoff_pending=(MQLInfoInteger(MQL_STARTED_FROM_CONFIG)!=0);
    PrintFormat("BetterChartsBridge control client: host=%s port=%u trading_enabled=%s",InpBridgeHost,InpBridgePort,(TradingEnabled() ? "yes" : "no"));
    g_next_connect_ms=0;
    // Globals start at 0, which is not INVALID_HANDLE.

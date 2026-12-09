@@ -27,7 +27,11 @@ submit/modify/close/cancel can execute trades. Commands are session-bound,
 journaled and sequential, with no automatic retries. See the
 [protocol contract](../../docs/protocol/bridge-v1.md).
 
-EA version `1.017` reads the initial window and every older-history page
+EA version `1.018` moves itself from the chart a startup configuration opened
+(the app's "Install and restart MT5") onto an ordinary chart of the same symbol
+and period before it connects, because MT5 does not save that startup chart; the
+template it uses (`BetterChartsBridgeHandoff.tpl`) is deleted by the app with its
+other startup files. EA version `1.017` reads the initial window and every older-history page
 through the `BetterChartsTickHistoryReader` indicator (reader `1.002`, bar
 mode), so `CopyRates`/`iBarShift` never run on the EA's timer: a series MT5 is
 still building can no longer stall the 20 ms timer turn, and heartbeats, quotes

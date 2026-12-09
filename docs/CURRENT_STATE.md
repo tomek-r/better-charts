@@ -158,10 +158,16 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   MT5 data folder on native Windows (passed as an absolute `/config:` path; no
   symbol, so MT5 opens its own default chart) and a preset with the bridge token,
   host and port (`<MQL5>/Presets/BetterChartsStartup.set`), relaunches
-  `terminal64.exe` (`/portable` for the portable layout) and deletes both files once
+  `terminal64.exe` (`/portable` for the portable layout) and deletes these files once
   the bridge connects, after 120 s, or at the next app start. It never enables Algo
   Trading, and is refused while an order is queued or in flight, without a token, or
-  before the EA is installed.
+  before the EA is installed. A chart the startup configuration opens is never saved
+  (MT5 help, Platform Start), so the EA, seeing it was started from that
+  configuration, saves its chart as
+  `MQL5/Profiles/Templates/BetterChartsBridgeHandoff.tpl`, opens an ordinary chart of
+  the same symbol and period, applies the template there and removes itself from the
+  startup chart; the new chart is kept across restarts, and the app deletes the
+  template with the other startup files.
 - While no chart can be drawn — the bridge is unreachable or still without candles —
   a full-window blurred setup screen replaces the workspace until the setup is
   completed on this device: it names the missing MetaTrader 5 connection, keeps the
@@ -727,4 +733,5 @@ The MetaEditor compile command and the attach-on-restart startup files were
 verified by hand on macOS with the official MT5 application; the in-app restart
 flow still needs a manual check there. Windows and Linux discovery, compile
 commands and launches are covered by unit tests only; the restart closes MT5 with
-`taskkill`/`pkill`, which may close it less gracefully than quitting it.
+`taskkill`/`pkill`, which may close it less gracefully than quitting it. The EA's
+move onto an ordinary chart is not yet verified on a real terminal.
