@@ -180,8 +180,19 @@ struct DrivenRead {
 impl DrivenRead {
     /// Starts a read of `grouping` against `feed`, and the window it asks for first.
     fn start(grouping: TickGrouping, feed: TickFeed, page_bound: u32) -> (Self, ReadStep) {
+        Self::start_with_pane(grouping, feed, page_bound, MAX_PANE_BARS)
+    }
+
+    /// Starts a read of `grouping` whose chart shows `pane_bars` bars at once against `feed`, and the
+    /// window it asks for first.
+    fn start_with_pane(
+        grouping: TickGrouping,
+        feed: TickFeed,
+        page_bound: u32,
+        pane_bars: usize,
+    ) -> (Self, ReadStep) {
         let newest_ms = feed.newest_ms;
-        let (read, step) = ChartTickRead::start(grouping, newest_ms, page_bound);
+        let (read, step) = ChartTickRead::start(grouping, newest_ms, page_bound, pane_bars);
         let driven = Self {
             read,
             feed,
@@ -239,9 +250,40 @@ fn a_thousand_tick_bar_reads_its_pane_in_four_pages() {
     assert_eq!(driven.tally.truncated_pages(), 0, "every page fits");
     let draw = step.draw.expect("the pane fills");
     assert_eq!(draw.phase, DrawPhase::Opening);
-    assert_eq!(draw.bars.len(), INITIAL_TICK_BARS);
+    assert_eq!(draw.bars.len(), MAX_PANE_BARS);
     assert!(draw.more, "an older scroll is still open");
     assert!(step.next.is_none());
+}
+
+/// The bars the small chart of the pane cases shows at once: fewer than a full pane.
+const SMALL_PANE_BARS: usize = 120;
+
+/// The ticks one bar of the small chart groups, which is what its pane's ticks are counted in.
+const SMALL_PANE_TICKS_PER_BAR: u32 = 10;
+
+#[test]
+fn a_small_pane_reads_the_bars_its_chart_shows_and_no_more() {
+    let (mut driven, step) = DrivenRead::start_with_pane(
+        TickGrouping::Ticks(SMALL_PANE_TICKS_PER_BAR),
+        TickFeed::even(NOW_MS, MILLISECONDS_PER_SECOND),
+        PAGE_BOUND,
+        SMALL_PANE_BARS,
+    );
+
+    let step = driven.read_until_draw(step, PAGE_BOUND);
+
+    assert_eq!(
+        driven.tally.pages,
+        vec![60, 1_140],
+        "the newest minute, then the ticks its chart's 120 bars still need"
+    );
+    let draw = step.draw.expect("the small pane fills");
+    assert_eq!(draw.phase, DrawPhase::Opening);
+    assert_eq!(
+        draw.bars.len(),
+        SMALL_PANE_BARS,
+        "the read draws the bars its chart shows, not a full pane"
+    );
 }
 
 #[test]
@@ -359,6 +401,56 @@ fn an_older_page_draws_bars_before_the_ones_the_chart_holds() {
 /// The lifetime ticks a read used to be capped at: a scrolling chart now reads past them.
 const FORMER_TICK_BUDGET: usize = 1_000_000;
 
+/// The bars of the small pane the older scroll case reads: a hundred ten-tick bars, so the pane's
+/// ticks fill 1,000 seconds at the feed's one tick a second. That fits both caps such a window is
+/// held to, so the scroll asks the pane's own window instead of a clamped or narrowed one: the last
+/// page of the opening sizes a one-second window, and a rate-sized window may grow by
+/// [`MAX_WINDOW_GROWTH`] of it — 1,024 ticks — while one page of [`PAGE_BOUND`] fills many times
+/// the 1,000 ticks these bars group.
+const SCROLL_PANE_BARS: usize = 100;
+
+#[test]
+fn an_older_scroll_of_a_small_pane_asks_the_ticks_its_chart_shows() {
+    let (mut driven, step) = DrivenRead::start_with_pane(
+        TickGrouping::Ticks(SMALL_PANE_TICKS_PER_BAR),
+        TickFeed::even(NOW_MS, MILLISECONDS_PER_SECOND),
+        PAGE_BOUND,
+        SCROLL_PANE_BARS,
+    );
+    let step = driven.read_until_draw(step, PAGE_BOUND);
+    assert!(step.draw.is_some(), "the small pane filled");
+
+    let older = driven
+        .read
+        .request_older(PAGE_BOUND)
+        .next
+        .expect("the scroll asks for the page before the oldest bar");
+
+    let pane_bars = i64::try_from(SCROLL_PANE_BARS).expect("a test's bar count an i64 counts");
+    let pane_tick_count = pane_bars * i64::from(SMALL_PANE_TICKS_PER_BAR);
+    assert_eq!(
+        older.span_ms(),
+        pane_tick_count * MILLISECONDS_PER_SECOND,
+        "one screen of the small chart's bars, at the rate its opening showed"
+    );
+    let pane_ticks = usize::try_from(pane_tick_count).expect("a test's tick count a usize counts");
+    assert!(
+        pane_ticks <= usize::try_from(MAX_WINDOW_GROWTH).expect("a growth cap a usize counts"),
+        "the pane's {pane_ticks} ticks fit the growth cap a one-second window allows"
+    );
+    assert!(
+        pane_ticks <= page_fill_ticks(PAGE_BOUND),
+        "the pane's {pane_ticks} ticks fit one page's fill"
+    );
+    let full_pane_ticks = i64::try_from(MAX_PANE_BARS).expect("a pane's bar count an i64 counts")
+        * i64::from(SMALL_PANE_TICKS_PER_BAR);
+    assert!(
+        older.span_ms() < full_pane_ticks * MILLISECONDS_PER_SECOND,
+        "the scroll asks one screen of a {SCROLL_PANE_BARS}-bar chart, not the ticks of all \
+         {MAX_PANE_BARS} bars"
+    );
+}
+
 #[test]
 fn an_opening_read_past_the_opening_page_cap_draws_and_keeps_older_scrolling_open() {
     let (mut driven, step) = DrivenRead::start(
@@ -428,7 +520,12 @@ fn answer_empty_windows(
 
 #[test]
 fn non_empty_pages_reset_empty_windows_and_weekend_gaps_are_crossed() {
-    let (mut read, step) = ChartTickRead::start(TickGrouping::Ticks(1_000), NOW_MS, PAGE_BOUND);
+    let (mut read, step) = ChartTickRead::start(
+        TickGrouping::Ticks(1_000),
+        NOW_MS,
+        PAGE_BOUND,
+        MAX_PANE_BARS,
+    );
 
     let (windows, step) = answer_empty_windows(
         &mut read,
@@ -543,7 +640,7 @@ fn a_five_second_read_stops_at_five_hundred_blocks() {
     assert_eq!(draw.phase, DrawPhase::Opening);
     assert_eq!(
         draw.bars.len(),
-        INITIAL_TICK_BARS - 1,
+        MAX_PANE_BARS - 1,
         "the oldest block's ticks wait for the page before it"
     );
     assert!(step.next.is_none());
@@ -584,10 +681,84 @@ fn stepped_ticks(oldest_ms: i64, first_price: Decimal, count: usize) -> Vec<Pric
 const NEWEST_PAGE_PRICE: i64 = 1_000;
 const OLDER_PAGE_PRICE: i64 = 400;
 
+/// The range the dense range case measures a bar in: a thousand ticks of price, so one bar groups a
+/// thousand of the case's ticks and a page of them holds only a few bars.
+fn thousand_tick_range() -> RangeSize {
+    RangeSize::new(1_000, Decimal::new(1, 0)).expect("a range wider than no price move")
+}
+
+/// The page the dense range case's feed answers `window` with: a tick every
+/// [`RANGE_TICK_SPACING_MS`], no more than the page carries, and whether it held its whole window.
+fn dense_range_page(window: TickWindow) -> (Vec<PricedTick>, bool) {
+    let held = usize::try_from(window.span_ms() / RANGE_TICK_SPACING_MS)
+        .expect("a window's tick count a usize counts");
+    let page_ticks = usize::try_from(window.max_ticks).expect("a page's tick bound a usize counts");
+    let carried = held.min(page_ticks);
+    (
+        stepped_ticks(window.from_ms, Decimal::new(NEWEST_PAGE_PRICE, 0), carried),
+        carried == held,
+    )
+}
+
+#[test]
+fn a_dense_range_read_draws_at_the_opening_page_cap_with_the_bars_it_holds() {
+    let page_bound = chart_read_page_bound(PAGE_BOUND);
+    let (mut read, mut step) = ChartTickRead::start(
+        TickGrouping::Range(thousand_tick_range()),
+        NOW_MS,
+        page_bound,
+        MAX_PANE_BARS,
+    );
+    let mut answered_pages = 0;
+    let draw = loop {
+        let Some(window) = step.next else {
+            panic!("the read ended after {answered_pages} pages instead of drawing");
+        };
+        let (ticks, complete) = dense_range_page(window);
+        step = read.accept_page(
+            window.from_ms,
+            window.to_ms,
+            complete,
+            ticks.len(),
+            &ticks,
+            page_bound,
+        );
+        answered_pages += 1;
+        if let Some(draw) = step.draw {
+            break draw;
+        }
+    };
+
+    assert_eq!(
+        answered_pages, MAX_OPENING_PAGES,
+        "a pane no feed fills in that many pages draws at the page cap"
+    );
+    assert_eq!(draw.phase, DrawPhase::Opening);
+    assert!(
+        !draw.bars.is_empty() && draw.bars.len() < MAX_PANE_BARS,
+        "the pages hold fewer bars than the pane: {}",
+        draw.bars.len()
+    );
+    assert!(
+        step.next.is_none(),
+        "the read asks no window after its opening"
+    );
+
+    let older = read.request_older(page_bound);
+    assert!(
+        older.next.is_some(),
+        "the scroll asks the page before the oldest bar it drew"
+    );
+}
+
 #[test]
 fn a_range_pane_of_a_moving_price_rebuilds_its_whole_series_for_an_older_page() {
-    let (mut read, step) =
-        ChartTickRead::start(TickGrouping::Range(ten_tick_range()), NOW_MS, PAGE_BOUND);
+    let (mut read, step) = ChartTickRead::start(
+        TickGrouping::Range(ten_tick_range()),
+        NOW_MS,
+        PAGE_BOUND,
+        MAX_PANE_BARS,
+    );
     let newest = step.next.expect("the read asks for its newest window");
     let opening_ticks = stepped_ticks(
         newest.from_ms,
@@ -606,7 +777,7 @@ fn a_range_pane_of_a_moving_price_rebuilds_its_whole_series_for_an_older_page() 
 
     let opening = step.draw.expect("the newest page fills the pane");
     assert_eq!(opening.phase, DrawPhase::Opening);
-    assert!(opening.bars.len() >= INITIAL_TICK_BARS);
+    assert!(opening.bars.len() >= MAX_PANE_BARS);
     let opening_bar_count = opening.bars.len();
     let opening_oldest_open = opening.bars[0].open;
 
@@ -644,8 +815,12 @@ fn a_range_pane_of_a_moving_price_rebuilds_its_whole_series_for_an_older_page() 
 
 #[test]
 fn an_empty_older_page_on_a_range_read_keeps_walking_instead_of_rebuilding_the_same_bars() {
-    let (mut read, step) =
-        ChartTickRead::start(TickGrouping::Range(ten_tick_range()), NOW_MS, PAGE_BOUND);
+    let (mut read, step) = ChartTickRead::start(
+        TickGrouping::Range(ten_tick_range()),
+        NOW_MS,
+        PAGE_BOUND,
+        MAX_PANE_BARS,
+    );
     let newest = step.next.expect("the read asks for its newest window");
     let opening_ticks = stepped_ticks(
         newest.from_ms,
@@ -747,6 +922,20 @@ fn a_page_bound_keeps_every_raw_page_inside_one_frame() {
 }
 
 #[test]
+fn a_chart_read_page_keeps_a_dense_page_quick_to_read() {
+    assert_eq!(
+        chart_read_page_bound(PAGE_BOUND),
+        CHART_READ_PAGE_TICKS,
+        "a chart read asks no page of ticks wider than it reads quickly"
+    );
+    assert_eq!(
+        chart_read_page_bound(5_000),
+        5_000,
+        "a page bound below the read's own wins"
+    );
+}
+
+#[test]
 fn a_dense_thousand_tick_read_never_truncates_a_frame_sized_page() {
     let page_bound = frame_page_bound(PAGE_BOUND, DEFAULT_FRAME_BYTES);
     let (mut driven, step) = DrivenRead::start(
@@ -772,14 +961,17 @@ fn a_dense_thousand_tick_read_never_truncates_a_frame_sized_page() {
         "every page fits one frame: {:?}",
         driven.tally.pages
     );
-    assert!(
-        driven.tally.pages.len() <= 13,
-        "a pane of half a million ticks takes a dozen pages: {:?}",
+    assert_eq!(
+        driven.tally.pages.len(),
+        MAX_OPENING_PAGES,
+        "a pane of half a million ticks draws at the page cap: {:?}",
         driven.tally.pages
     );
-    assert_eq!(
-        step.draw.expect("the pane fills").bars.len(),
-        INITIAL_TICK_BARS
+    let draw = step.draw.expect("the read draws the pages it holds");
+    assert!(
+        draw.bars.len() < MAX_PANE_BARS,
+        "the pages hold fewer bars than the pane: {}",
+        draw.bars.len()
     );
 }
 
@@ -788,7 +980,7 @@ fn a_dense_thousand_tick_read_never_truncates_a_frame_sized_page() {
 const LIVE_QUOTE_END_MS: i64 = NOW_MS + 5_000;
 
 /// The ticks that fill a pane of the live cases' one-tick bar read: one bar a tick.
-const PANE_TICKS_OF_ONE_TICK_BARS: usize = INITIAL_TICK_BARS;
+const PANE_TICKS_OF_ONE_TICK_BARS: usize = MAX_PANE_BARS;
 
 /// The ticks one bar of the live cases' N-tick read groups.
 const TICKS_PER_LIVE_BAR: u32 = 10;
@@ -854,7 +1046,7 @@ fn opening_page(
     pane_ticks: usize,
     ticks_of: fn(Vec<PricedTick>) -> Vec<PricedTick>,
 ) -> (ChartTickRead, TickBarsDraw, Vec<PricedTick>) {
-    let (mut read, step) = ChartTickRead::start(grouping, NOW_MS, PAGE_BOUND);
+    let (mut read, step) = ChartTickRead::start(grouping, NOW_MS, PAGE_BOUND, MAX_PANE_BARS);
     let newest = step.next.expect("the read asks for its newest window");
     let pane_count = i64::try_from(pane_ticks).expect("a test's tick count an i64 counts");
     let spacing_ms = (FIRST_WINDOW_MS / pane_count).max(1);
@@ -882,8 +1074,12 @@ fn drawn_read(grouping: TickGrouping, pane_ticks: usize) -> (ChartTickRead, Tick
 
 #[test]
 fn a_range_read_folds_live_ticks_into_its_newest_bar_and_keeps_them_for_a_rebuild() {
-    let (mut read, step) =
-        ChartTickRead::start(TickGrouping::Range(ten_tick_range()), NOW_MS, PAGE_BOUND);
+    let (mut read, step) = ChartTickRead::start(
+        TickGrouping::Range(ten_tick_range()),
+        NOW_MS,
+        PAGE_BOUND,
+        MAX_PANE_BARS,
+    );
     let newest = step.next.expect("the read asks for its newest window");
     let opening_ticks = traded(stepped_ticks(
         newest.from_ms,
@@ -1056,8 +1252,8 @@ fn traded_opening(
 fn an_n_tick_opening_draw_carries_each_bars_trades_and_its_live_draw_the_added_ones() {
     let (mut read, opening, ticks) = traded_opening(TEN_TICKS, OPENING_TRADE_TICKS);
 
-    assert_eq!(opening.bars.len(), INITIAL_TICK_BARS);
-    assert_eq!(opening.bar_trades.len(), INITIAL_TICK_BARS);
+    assert_eq!(opening.bars.len(), MAX_PANE_BARS);
+    assert_eq!(opening.bar_trades.len(), MAX_PANE_BARS);
     for (index, bar) in opening.bars.iter().enumerate() {
         assert_eq!(
             bar.volume,
@@ -1131,7 +1327,8 @@ fn an_n_tick_older_draw_carries_the_trades_of_the_ticks_it_joins() {
 
 #[test]
 fn a_live_page_in_flight_holds_the_quotes_that_arrive_meanwhile() {
-    let (mut undrawn, step) = ChartTickRead::start(TickGrouping::Ticks(1), NOW_MS, PAGE_BOUND);
+    let (mut undrawn, step) =
+        ChartTickRead::start(TickGrouping::Ticks(1), NOW_MS, PAGE_BOUND, MAX_PANE_BARS);
     assert!(
         undrawn
             .follow_quote(LIVE_QUOTE_END_MS, PAGE_BOUND)

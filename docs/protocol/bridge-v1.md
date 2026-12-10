@@ -1381,23 +1381,28 @@ as before.
 A tick-built interval (`T<n>`, `S<n>`) draws bars the host builds from the chart
 symbol's raw ticks, so the frontend never receives the ticks themselves. The
 read-only desktop command `show_chart_tick_bars(state, symbol, interval,
-grouping, priceBasis, newestMs)` starts a read, where `grouping` is
+grouping, priceBasis, paneBars, newestMs)` starts a read, where `grouping` is
 `{"kind": "ticks", "count": n}` (`n` in `1..=100000`),
 `{"kind": "seconds", "count": n}` (`n` in `1..=86400`) or
 `{"kind": "range", "count": n}` (`n` in `1..=10000`, a bar spanning at most `n` of
 the symbol's own tick sizes, read from the host's symbol cache), `priceBasis` is
 the optional `"bid"`, `"last"` or `null` — the chart's own choice of the price the
 interval's bars and footprint trades are built from, `null` following the symbol's
-`chart_mode` — and `newestMs` is the newest instant the chart knows the feed
-reached. The read keeps the basis it started with, so a mirror that changes
-mid-read never reprices the bars on screen. It is refused, changing nothing,
-with `invalid tick chart interval`, `range tick size unknown` (a range grouping
-whose symbol the host's cache holds no tick size for), `invalid tick chart
-instant` (`newestMs <= 0`), `bridge is not connected` or `symbol is not the
-chart's symbol`. A new `show_chart_tick_bars` replaces the read in flight (latest
-wins); `request_older_chart_tick_bars(state)` reads the page before the oldest bar
-it drew, and `stop_chart_tick_bars(state)` drops the read. A new session or a
-change of the chart symbol drops it too.
+`chart_mode` — `paneBars` is the optional number of bars the chart shows at once
+(`1..=500`; absent or `null` reads a pane of 500, the most one pane asks for), and
+`newestMs` is the newest instant the chart knows the feed reached. An opening read
+reads only those bars and draws after at most four pages with the bars it holds, so
+the chart shows its bars at once and the rest of its pane loads one screen per
+scroll. The read keeps the basis it started with, so a mirror that changes mid-read
+never reprices the bars on screen. It is refused, changing nothing, with `invalid
+tick chart interval`, `range tick size unknown` (a range grouping whose symbol the
+host's cache holds no tick size for), `invalid tick chart pane bars` (`paneBars`
+below 1 or above 500), `invalid tick chart instant` (`newestMs <= 0`), `bridge is
+not connected` or `symbol is not the chart's symbol`. A new `show_chart_tick_bars`
+replaces the read in flight (latest wins);
+`request_older_chart_tick_bars(state)` reads the page before the oldest bar it
+drew, one screen of the chart's bars per call, and `stop_chart_tick_bars(state)`
+drops the read. A new session or a change of the chart symbol drops it too.
 
 **Reserved key.** The read's pages are issued on the indicator ticks route under
 the reserved key `chart-tick-bars`, and the pages of its live tail under
@@ -1406,12 +1411,17 @@ the reserved key `chart-tick-bars`, and the pages of its live tail under
 `indicator-ticks`, so a frontend key of either name is not answered. The read walks
 back from `newestMs + 1` (half-open), starting with one minute and sizing every
 next window from the rate the page before showed — as wide as the ticks it still
-wants, at most four fifths of the negotiated page bound and at most 1024 times the
+wants, at most four fifths of the page bound and at most 1024 times the
 window before — so a page rarely comes back truncated; a truncated page is not used
-and its window is asked again narrower, and below one second the walk ends. It stops
-once it holds 500 bars, after 8 empty windows, or once 1,000,000 ticks are read. A
-page that fails (a correlated error or the answer timeout) ends the read with the
-bars it holds.
+and its window is asked again narrower, and below one second the walk ends. No page
+of a chart read asks for more than 50,000 ticks, however wide the negotiated page
+bound is, so one page stays a quick read for MT5 even on a dense feed. An opening
+read stops once it holds the chart's pane of bars, once it has read four pages that
+carried ticks, or after 8 empty windows — whichever comes first — and draws the
+bars it holds; the rest of its pane loads one screen per
+`request_older_chart_tick_bars`, each of which asks a window sized for the chart's
+own bars rather than for a full pane. A page that fails (a correlated error or the
+answer timeout) ends the read with the bars it holds.
 
 **Bars.** An N-tick bar groups N consecutive priced ticks (the bid, else the last
 price), timed at its first tick's second and at least one second after the bar

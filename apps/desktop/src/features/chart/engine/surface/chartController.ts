@@ -35,9 +35,8 @@ import type { IndicatorRuntime } from '../indicators/indicatorRuntime';
 import { ChartIndicators } from '../indicators/chartIndicators';
 import { IndicatorSelection } from '../indicators/indicatorSelection';
 import type { IndicatorLegendCommands } from '../legend/indicatorLegend';
-import { LiveBarController } from './liveBarController';
+import { ChartLiveBars } from './chartLiveBars';
 import { resetPaneToEnd, sizeChartToHost } from './chartPaneView';
-import { PointerCandleHold } from '../bars/pointerCandleHold';
 import type { ChartTypeBarSource } from '../bars/chartTypeBars';
 import { createChartTypeBars } from './chartTypeWiring';
 
@@ -78,8 +77,7 @@ export class ChartController {
   private symbol = '';
   private removed = false;
   private readonly appearance: ChartAppearanceController;
-  private readonly liveCandleHold: PointerCandleHold;
-  private readonly liveBar: LiveBarController;
+  private readonly liveBars: ChartLiveBars;
   private readonly view: ViewportController;
   private readonly tools: ChartToolSet;
   /** Pointer and selection commands for the active tool; the same tool set, narrowed to what input routing needs. */
@@ -122,7 +120,7 @@ export class ChartController {
     this.chartTypeBars = createChartTypeBars({
       port: options.chartTypeBars,
       history: () => this.history,
-      liveBar: () => this.liveBar,
+      liveBar: () => this.liveBars.liveBar,
       resetView: () => this.resetView(),
     });
     // The drawings are built further down, so the selection reaches them when it clears them, not before.
@@ -144,7 +142,7 @@ export class ChartController {
       indicators: this.indicators,
       isDestroyed: () => this.removed,
       oldestBarTimeSeconds: () => this.chartTypeBars.oldestBarTimeSeconds() ?? this.data.bars[0]?.time,
-      discardHeldCandles: () => this.liveCandleHold.discard(),
+      discardHeldCandles: () => this.liveBars.discardHeld(),
       barsChanged: () => this.afterBarsChanged(),
       olderBarsAdded: () => {
         this.readouts.refresh();
@@ -211,14 +209,14 @@ export class ChartController {
     this.appearance = new ChartAppearanceController(this.chart, this.view, this.scaleControls);
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(host);
-    this.liveCandleHold = new PointerCandleHold(host, (candle) => this.updateCandle(candle));
-    this.liveBar = new LiveBarController(this.chart, this.data, this.view, this.liveCandleHold, {
+    this.liveBars = new ChartLiveBars(host, this.chartTypeBars, {
+      chart: this.chart,
+      data: this.data,
+      view: this.view,
       isDisposed: () => this.removed,
       resetView: () => this.resetView(),
-      barsChanged: () => {
-        this.afterBarsChanged();
-        this.indicators.liveBarChanged();
-      },
+      barsChanged: () => this.afterBarsChanged(),
+      liveBarChanged: () => this.indicators.liveBarChanged(),
     });
     this.resize();
     this.view.onViewportChanged = () => this.history.requestIfGapRevealed();
@@ -260,18 +258,12 @@ export class ChartController {
     return this.history.replace(candles, options);
   }
 
-  private candleUpdateCalls = 0;
-
   updateCandle(candle: Candle): void {
-    this.candleUpdateCalls += 1;
-    if (this.chartTypeBars.update(candle)) {
-      return;
-    }
-    this.liveBar.apply(candle);
+    this.liveBars.update(candle);
   }
 
   candleUpdateCount(): number {
-    return this.candleUpdateCalls;
+    return this.liveBars.updateCount();
   }
 
   resetView(): void {
@@ -295,6 +287,15 @@ export class ChartController {
   /** Asks for one older page now; the idle prefetch calls it, the scroll path gates it on a revealed gap. */
   prefetchOlderHistory(): void {
     this.history.prefetchOlder();
+  }
+
+  /**
+   * Asks for one older page while the pane still shows empty space before its oldest bar, which a draw that
+   * filled only part of the screen leaves. The pane answers the range its queued write will produce, so the gap
+   * is read exactly as the bars just handed over lay it out.
+   */
+  requestOlderIfGapRevealed(): void {
+    this.history.requestIfGapRevealed();
   }
 
   /** Bars the first history request should ask for, given the pane as measured now. */
@@ -491,7 +492,7 @@ export class ChartController {
     this.tools.disposeTools();
     this.view.destroy();
     this.observer.disconnect();
-    this.liveCandleHold.destroy();
+    this.liveBars.destroy();
     this.readouts.destroy();
     this.scaleControls.destroy();
     [this.pointer.labels, this.priceTags, this.primitive].forEach((p) => this.candles.detachPrimitive(p));

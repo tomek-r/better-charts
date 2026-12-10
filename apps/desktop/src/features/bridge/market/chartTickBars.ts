@@ -6,6 +6,7 @@ import type {
   IndicatorTick,
   MarketSnapshot,
 } from '../../../shared/bridge/types';
+import { initialHistoryBarsFor } from '../../chart/engine/bars/initialHistoryWindow';
 import { toRenderBar, type RenderBar } from '../../chart/engine/bars/renderBar';
 import type { ChartController } from '../../chart/engine/surface/chartController';
 import type { BridgeSessionState } from '../useBridgeSession';
@@ -14,10 +15,18 @@ import type { ChartTickBarsPort, ChartTickPriceBasis } from './chartTickBarsTran
 import { MS_PER_SECOND } from '../../../shared/time/units';
 
 /**
- * The bars a tick chart opens with: one pane, as the host's own read fills it
- * (`chart_tick_read::INITIAL_TICK_BARS`).
+ * The widest pane of bars a tick read draws at once: the host's own bound (`chart_tick_read::MAX_PANE_BARS`),
+ * which the chart asks for no more of however wide its pane is.
  */
-export const INITIAL_TICK_BARS = 500;
+export const MAX_PANE_BARS = 500;
+
+/**
+ * The bars the chart shows at once, which its read draws and pages by: the window its pane needs, never fewer
+ * than one bar and never more than the host draws.
+ */
+function paneBarsOf(chart: ChartController | null): number {
+  return Math.max(1, Math.min(MAX_PANE_BARS, initialHistoryBarsFor(chart)));
+}
 
 type TickBarsSession = Pick<
   BridgeSessionState,
@@ -140,8 +149,8 @@ const LIVE_REPLACED_BARS = 1;
 
 /**
  * The chart's bars while a tick-built interval is shown: the interval's bars as the host groups them
- * from the symbol's raw ticks, drawn one pane at a time and then one page of older bars per scroll
- * past the oldest bar.
+ * from the symbol's raw ticks, read page by page until the pane is full and then one page of older bars
+ * per scroll past the oldest bar.
  *
  * The host reads MT5's ticks itself, after each quote as much as on demand, and publishes the bars those
  * ticks changed; the chart only draws what each draw brings. A quote alone changes no bar: only the ticks
@@ -158,10 +167,12 @@ export class ChartTickBars {
   private drawnRead: ChartRead | null = null;
   /** Whether an opening read is on its way: set by show, cleared by its opening draw or a failed show. */
   private openingPending = false;
-  /** Whether an older draw is on its way: one scroll asks one page, and its draw answers it. */
+  /** Whether an older draw is on its way: one page is asked at a time, and its draw answers it. */
   private olderPending = false;
   /** Set once the host holds nothing older: no scroll asks it for another page. */
   private readEnded = false;
+  /** The frame the pane's fill is checked on once a prepended page is laid out; dropped when the read moves on. */
+  private fillFrame: number | undefined;
   /** The newest instant a live tick carried, which a later read must not look past. */
   private newestTickMs = 0;
   private unsubscribe: (() => void) | undefined;
@@ -191,6 +202,7 @@ export class ChartTickBars {
         interval,
         grouping,
         priceBasis: this.deps.priceBasis(),
+        paneBars: paneBarsOf(this.deps.chart.current),
         newestMs: this.newestKnownMs(),
       })
       .catch(() => {
@@ -211,7 +223,10 @@ export class ChartTickBars {
     this.show(drawing.symbol, drawing.interval);
   }
 
-  /** Reads the bars before the oldest one on screen, which is what a scroll past it asks for. */
+  /**
+   * Reads the bars before the oldest one on screen, which a scroll past it asks for, and which a draw that left
+   * the pane short of bars asks for until the screen is full.
+   */
   requestOlderTicks(): void {
     // While an opening is pending, the read in flight is about to be replaced: an older page of it would
     // be drawn by a read that is gone.
@@ -268,6 +283,7 @@ export class ChartTickBars {
 
   /** Forgets the paging of the read, so the read that follows starts from its opening draw. */
   private resetPaging(): void {
+    this.cancelFillCheck();
     this.olderPending = false;
     this.readEnded = false;
   }
@@ -316,11 +332,14 @@ export class ChartTickBars {
     if (candles.length === 0) {
       // An opening with no whole bar found no tick at all, which its pick reports rather than draws.
       this.deps.session.setChartError(NO_TICKS_MESSAGE);
-    } else {
-      this.readEnded = !draw.more;
-      this.drawWholeSeries(drawing, candles);
+      this.settleOpening();
+      return;
     }
+    this.readEnded = !draw.more;
+    this.drawWholeSeries(drawing, candles);
+    // Settled before the fill: a page asked while the opening is pending would be refused.
     this.settleOpening();
+    this.fillPaneIfOlderBarsLeft(draw.more);
   }
 
   /**
@@ -400,6 +419,34 @@ export class ChartTickBars {
     }
     this.drawnBars = [...renderBarsOf(candles), ...drawn];
     this.deps.chart.current?.appendOlderHistory(candles, draw.more);
+    this.fillPaneIfOlderBarsLeft(draw.more);
+  }
+
+  /**
+   * Asks for the page before the oldest bar drawn while the pane still shows empty space before it: a draw that
+   * filled only part of the screen leaves the chart to read the rest page by page, as a scroll would. The gap is
+   * read on the frame after the bars land, because until the prepended bars and the re-anchored range are laid
+   * out the pane still answers the range before them — the empty space the page just filled — and would ask for
+   * a page on screen already.
+   */
+  private fillPaneIfOlderBarsLeft(more: boolean): void {
+    this.cancelFillCheck();
+    if (!more) {
+      return;
+    }
+    this.fillFrame = requestAnimationFrame(() => {
+      this.fillFrame = undefined;
+      this.deps.chart.current?.requestOlderIfGapRevealed();
+    });
+  }
+
+  /** Drops the frame the pane's fill was to be checked on, which a later draw, another read or a stop supersedes. */
+  private cancelFillCheck(): void {
+    if (this.fillFrame === undefined) {
+      return;
+    }
+    cancelAnimationFrame(this.fillFrame);
+    this.fillFrame = undefined;
   }
 
   /**

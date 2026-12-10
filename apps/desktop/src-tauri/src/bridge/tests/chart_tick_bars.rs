@@ -4,7 +4,7 @@ use super::common::{broker_symbol, RecordedEvents};
 use super::*;
 use crate::chart_footprint::events::{CHART_FOOTPRINT_EVENT, CHART_FOOTPRINT_FORMING_EVENT};
 use crate::chart_footprint::{self, ChartFootprintRequest, ChartFootprintRowSize};
-use crate::chart_tick_read::MILLISECONDS_PER_SECOND;
+use crate::chart_tick_read::{CHART_READ_PAGE_TICKS, MAX_PANE_BARS, MILLISECONDS_PER_SECOND};
 use rust_decimal::Decimal;
 use std::time::Instant;
 use trading_core::footprint::{footprint_trade, TradeRule, TradeWeighting, TICK_FLAG_LAST};
@@ -115,58 +115,49 @@ fn grouping_ticks(count: u32) -> ChartTickGroupingInput {
 }
 
 /// Shows the chart's `10T` interval, reading back from the newest instant the bridge knows.
-fn show(state: &BridgeState, events: &Arc<dyn BridgeEvents>) -> Result<(), String> {
-    show_interval(state, events, INTERVAL, TICKS_PER_BAR)
+fn show(state: &BridgeState) -> Result<(), String> {
+    show_interval(state, INTERVAL, TICKS_PER_BAR)
 }
 
 /// Shows `interval` of the chart symbol, its bars grouping `ticks_per_bar` ticks, built from the
 /// price the symbol's mirror names.
-fn show_interval(
-    state: &BridgeState,
-    events: &Arc<dyn BridgeEvents>,
-    interval: &str,
-    ticks_per_bar: u32,
-) -> Result<(), String> {
-    show_interval_with_basis(state, events, interval, ticks_per_bar, None)
+fn show_interval(state: &BridgeState, interval: &str, ticks_per_bar: u32) -> Result<(), String> {
+    show_interval_with_basis(state, interval, ticks_per_bar, None)
 }
 
 /// Shows `interval` of the chart symbol, its bars grouping `ticks_per_bar` ticks, built from
-/// `price_basis` when the chart chose one and else from the price the symbol's mirror names.
+/// `price_basis` when the chart chose one and else from the price the symbol's mirror names. The
+/// chart asks for no pane of its own, so the read opens a pane's worth of bars.
 fn show_interval_with_basis(
     state: &BridgeState,
-    events: &Arc<dyn BridgeEvents>,
     interval: &str,
     ticks_per_bar: u32,
     price_basis: Option<PriceBasis>,
 ) -> Result<(), String> {
     show_chart_tick_bars_inner(
         state,
-        events,
         SYMBOL.into(),
         interval.into(),
         grouping_ticks(ticks_per_bar),
         price_basis,
+        None,
         NOW_MS,
     )
 }
 
 /// Shows the tick read of `symbol`, as picking that symbol in the header does: the chart's market
 /// follows it first.
-fn show_switched_symbol(
-    state: &BridgeState,
-    events: &Arc<dyn BridgeEvents>,
-    symbol: &str,
-) -> Result<(), String> {
+fn show_switched_symbol(state: &BridgeState, symbol: &str) -> Result<(), String> {
     *state.market.lock().unwrap() = MarketSnapshot {
         symbol: Some(symbol.into()),
         ..MarketSnapshot::default()
     };
     show_chart_tick_bars_inner(
         state,
-        events,
         symbol.into(),
         INTERVAL.into(),
         grouping_ticks(TICKS_PER_BAR),
+        None,
         None,
         NOW_MS,
     )
@@ -278,7 +269,7 @@ fn footprint_on(state: &BridgeState, events: &Arc<dyn BridgeEvents>) {
 fn drawn_tick_chart(feed: &[MarketTick]) -> (BridgeState, Arc<RecordedEvents>) {
     let (state, recorded) = tick_chart_state();
     let events: Arc<dyn BridgeEvents> = recorded.clone();
-    show(&state, &events).expect("a live chart symbol");
+    show(&state).expect("a live chart symbol");
     answer_first_page(&state, &events, feed);
     answer_remaining_pages(&state, &events, feed);
     (state, recorded)
@@ -365,19 +356,18 @@ fn tick_bars_of(ticks: &[MarketTick]) -> Vec<TickBar> {
 #[test]
 fn the_chart_s_tick_read_refuses_a_disconnected_bridge_another_symbol_and_no_bars() {
     let disconnected = BridgeState::with_symbol_cache_path(None);
-    let events: Arc<dyn BridgeEvents> = Arc::new(RecordedEvents::default());
     assert_eq!(
-        show(&disconnected, &events).err().as_deref(),
+        show(&disconnected).err().as_deref(),
         Some("bridge is not connected")
     );
 
     let (state, _recorded) = tick_chart_state();
     let other_symbol = show_chart_tick_bars_inner(
         &state,
-        &events,
         "OTHER".into(),
         INTERVAL.into(),
         grouping_ticks(TICKS_PER_BAR),
+        None,
         None,
         NOW_MS,
     );
@@ -388,10 +378,10 @@ fn the_chart_s_tick_read_refuses_a_disconnected_bridge_another_symbol_and_no_bar
 
     let no_ticks_per_bar = show_chart_tick_bars_inner(
         &state,
-        &events,
         SYMBOL.into(),
         INTERVAL.into(),
         grouping_ticks(0),
+        None,
         None,
         NOW_MS,
     );
@@ -402,10 +392,10 @@ fn the_chart_s_tick_read_refuses_a_disconnected_bridge_another_symbol_and_no_bar
 
     let no_instant = show_chart_tick_bars_inner(
         &state,
-        &events,
         SYMBOL.into(),
         INTERVAL.into(),
         grouping_ticks(TICKS_PER_BAR),
+        None,
         None,
         0,
     );
@@ -413,6 +403,38 @@ fn the_chart_s_tick_read_refuses_a_disconnected_bridge_another_symbol_and_no_bar
         no_instant.err().as_deref(),
         Some("invalid tick chart instant")
     );
+}
+
+/// The panes of bars a chart cannot show: none at all, and one past the widest a pane holds.
+fn unshowable_panes() -> [u32; 2] {
+    [
+        0,
+        u32::try_from(MAX_PANE_BARS).expect("a pane's bars a u32 counts") + 1,
+    ]
+}
+
+#[test]
+fn a_chart_of_no_pane_of_bars_or_one_past_the_widest_is_refused() {
+    let (state, _recorded) = tick_chart_state();
+
+    for pane_bars in unshowable_panes() {
+        let refused = show_chart_tick_bars_inner(
+            &state,
+            SYMBOL.into(),
+            INTERVAL.into(),
+            grouping_ticks(TICKS_PER_BAR),
+            None,
+            Some(pane_bars),
+            NOW_MS,
+        );
+
+        assert_eq!(
+            refused.err().as_deref(),
+            Some("invalid tick chart pane bars"),
+            "a pane of {pane_bars} bars"
+        );
+        assert_no_tick_request(&state);
+    }
 }
 
 /// The range a range chart asks for, and the one past the widest a chart offers.
@@ -443,15 +465,14 @@ fn remember_tick_size(state: &BridgeState) {
 
 #[test]
 fn a_range_chart_is_refused_while_its_symbol_has_no_tick_size() {
-    let (state, recorded) = tick_chart_state();
-    let events: Arc<dyn BridgeEvents> = recorded;
+    let (state, _recorded) = tick_chart_state();
 
     let refused = show_chart_tick_bars_inner(
         &state,
-        &events,
         SYMBOL.into(),
         INTERVAL.into(),
         grouping_range(RANGE_TICKS),
+        None,
         None,
         NOW_MS,
     );
@@ -461,16 +482,15 @@ fn a_range_chart_is_refused_while_its_symbol_has_no_tick_size() {
 
 #[test]
 fn a_range_chart_of_a_symbol_with_a_tick_size_queues_its_newest_minute() {
-    let (state, recorded) = tick_chart_state();
-    let events: Arc<dyn BridgeEvents> = recorded;
+    let (state, _recorded) = tick_chart_state();
     remember_tick_size(&state);
 
     show_chart_tick_bars_inner(
         &state,
-        &events,
         SYMBOL.into(),
         INTERVAL.into(),
         grouping_range(RANGE_TICKS),
+        None,
         None,
         NOW_MS,
     )
@@ -488,17 +508,16 @@ fn a_range_chart_of_a_symbol_with_a_tick_size_queues_its_newest_minute() {
 
 #[test]
 fn a_range_chart_of_no_range_or_one_past_the_widest_is_refused() {
-    let (state, recorded) = tick_chart_state();
-    let events: Arc<dyn BridgeEvents> = recorded;
+    let (state, _recorded) = tick_chart_state();
     remember_tick_size(&state);
 
     for count in [0, TOO_WIDE_RANGE_TICKS] {
         let refused = show_chart_tick_bars_inner(
             &state,
-            &events,
             SYMBOL.into(),
             INTERVAL.into(),
             grouping_range(count),
+            None,
             None,
             NOW_MS,
         );
@@ -517,7 +536,7 @@ fn showing_a_tick_chart_queues_the_newest_minute_and_publishes_bars_only() {
     let events: Arc<dyn BridgeEvents> = recorded.clone();
     let feed = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
 
-    show(&state, &events).expect("a live chart symbol");
+    show(&state).expect("a live chart symbol");
     let queued = claim_next_tick_request(&state, &state.next_request_id, Instant::now())
         .expect("the read queued its newest window");
     assert_eq!(queued.request.key, CHART_TICK_BARS_KEY);
@@ -562,7 +581,7 @@ fn a_page_of_another_symbol_publishes_nothing() {
     let (state, recorded) = tick_chart_state();
     let events: Arc<dyn BridgeEvents> = recorded.clone();
     let feed = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
-    show(&state, &events).expect("a live chart symbol");
+    show(&state).expect("a live chart symbol");
     let queued = claim_next_tick_request(&state, &state.next_request_id, Instant::now())
         .expect("the read queued its newest window");
     let request = ticks_slots(&state)
@@ -589,7 +608,7 @@ fn a_failed_page_publishes_the_bars_the_read_holds() {
     let (state, recorded) = tick_chart_state();
     let events: Arc<dyn BridgeEvents> = recorded.clone();
     let feed = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
-    show(&state, &events).expect("a live chart symbol");
+    show(&state).expect("a live chart symbol");
     let covered = answer_first_page(&state, &events, &feed);
     assert_eq!(
         (covered.from_ms, covered.to_ms),
@@ -620,7 +639,7 @@ fn an_answer_after_the_read_was_cleared_publishes_nothing() {
     let (state, recorded) = tick_chart_state();
     let events: Arc<dyn BridgeEvents> = recorded.clone();
     let feed = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
-    show(&state, &events).expect("a live chart symbol");
+    show(&state).expect("a live chart symbol");
     let queued = claim_next_tick_request(&state, &state.next_request_id, Instant::now())
         .expect("the read queued its newest window");
     let request = ticks_slots(&state)
@@ -645,17 +664,34 @@ fn an_answer_after_the_read_was_cleared_publishes_nothing() {
 
 #[test]
 fn the_chart_s_tick_read_asks_no_more_ticks_than_one_frame_carries() {
-    let (state, recorded) = tick_chart_state();
+    let (state, _recorded) = tick_chart_state();
     state.transfer_limits.lock().unwrap().max_frame_bytes = 1024 * 1024;
-    let events: Arc<dyn BridgeEvents> = recorded;
 
-    show(&state, &events).expect("the read starts");
+    show(&state).expect("the read starts");
 
     let queued = claim_next_tick_request(&state, &state.next_request_id, Instant::now())
         .expect("the read queued its newest window");
     assert_eq!(
         queued.request.page.max_ticks, 6_547,
         "a mebibyte frame carries this many raw ticks at the wire's widest tick"
+    );
+}
+
+/// A frame that carries more raw ticks than one page of a chart read asks for.
+const WIDE_FRAME_BYTES: u32 = 8 * 1024 * 1024;
+
+#[test]
+fn the_chart_s_tick_read_asks_no_more_ticks_than_it_reads_quickly() {
+    let (state, _recorded) = tick_chart_state();
+    state.transfer_limits.lock().unwrap().max_frame_bytes = WIDE_FRAME_BYTES;
+
+    show(&state).expect("the read starts");
+
+    let queued = claim_next_tick_request(&state, &state.next_request_id, Instant::now())
+        .expect("the read queued its newest window");
+    assert_eq!(
+        queued.request.page.max_ticks, CHART_READ_PAGE_TICKS,
+        "a page of a chart read asks no more ticks than MT5 reads quickly"
     );
 }
 
@@ -820,7 +856,7 @@ fn an_invalid_live_page_releases_the_read_so_the_tail_asks_its_window_again() {
 fn a_quote_before_the_opening_drew_asks_no_live_read() {
     let (state, recorded) = tick_chart_state();
     let events: Arc<dyn BridgeEvents> = recorded.clone();
-    show(&state, &events).expect("a live chart symbol");
+    show(&state).expect("a live chart symbol");
     let newest_window = claim_next_tick_request(&state, &state.next_request_id, Instant::now())
         .expect("the read queued its newest window");
     assert_eq!(newest_window.request.key, CHART_TICK_BARS_KEY);
@@ -873,7 +909,7 @@ fn a_quote_while_another_interval_loads_reads_the_ticks_of_the_interval_the_char
     let events: Arc<dyn BridgeEvents> = recorded.clone();
 
     // The picked interval's opening is still on its way: the chart draws the bars of the one before.
-    show_interval(&state, &events, NEXT_INTERVAL, NEXT_TICKS_PER_BAR).expect("a live chart symbol");
+    show_interval(&state, NEXT_INTERVAL, NEXT_TICKS_PER_BAR).expect("a live chart symbol");
     take_walk_page(&state);
     assert!(
         holds_outgoing_read(&state),
@@ -919,7 +955,7 @@ fn once_the_loaded_interval_draws_a_late_answer_of_the_interval_before_it_publis
         (NOW_MS + 1, stale_quote_ms + 1)
     );
 
-    show_interval(&state, &events, NEXT_INTERVAL, NEXT_TICKS_PER_BAR).expect("a live chart symbol");
+    show_interval(&state, NEXT_INTERVAL, NEXT_TICKS_PER_BAR).expect("a live chart symbol");
     // The ticks route holds one page awaited at a time, so the loaded read's opening waits behind the
     // live page still on the wire: that page has to leave the wire before the opening can be claimed.
     // Its answer is delivered below, once the interval before it has been replaced.
@@ -983,7 +1019,7 @@ fn showing_another_symbol_keeps_no_outgoing_read() {
     let (state, recorded) = drawn_tick_chart(&opening);
     let events: Arc<dyn BridgeEvents> = recorded.clone();
 
-    show_switched_symbol(&state, &events, SWITCHED_SYMBOL).expect("a live chart symbol");
+    show_switched_symbol(&state, SWITCHED_SYMBOL).expect("a live chart symbol");
     assert!(
         !holds_outgoing_read(&state),
         "the bars of the symbol before it were dropped with it"
@@ -1021,7 +1057,7 @@ fn a_drawn_tick_chart_publishes_its_bars_footprints_when_the_footprint_is_on() {
     footprint_on(&state, &events);
     let feed = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
 
-    show(&state, &events).expect("a live chart symbol");
+    show(&state).expect("a live chart symbol");
     answer_first_page(&state, &events, &feed);
     answer_remaining_pages(&state, &events, &feed);
 
@@ -1121,7 +1157,7 @@ fn a_live_draw_after_the_opening_publishes_the_window_with_its_new_bars() {
     let events: Arc<dyn BridgeEvents> = recorded.clone();
     footprint_on(&state, &events);
     let opening = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
-    show(&state, &events).expect("a live chart symbol");
+    show(&state).expect("a live chart symbol");
     answer_first_page(&state, &events, &opening);
     answer_remaining_pages(&state, &events, &opening);
 
@@ -1171,7 +1207,7 @@ fn stopping_the_chart_drops_the_read_it_draws_and_the_one_it_kept() {
     let opening = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
     let (state, recorded) = drawn_tick_chart(&opening);
     let events: Arc<dyn BridgeEvents> = recorded.clone();
-    show_interval(&state, &events, NEXT_INTERVAL, NEXT_TICKS_PER_BAR).expect("a live chart symbol");
+    show_interval(&state, NEXT_INTERVAL, NEXT_TICKS_PER_BAR).expect("a live chart symbol");
     take_walk_page(&state);
     assert!(holds_outgoing_read(&state));
 
@@ -1298,10 +1334,10 @@ fn drawn_live_chart_of(
     remember_tick_size(&state);
     show_chart_tick_bars_inner(
         &state,
-        &events,
         SYMBOL.into(),
         interval.into(),
         grouping,
+        None,
         None,
         NOW_MS,
     )
@@ -1592,7 +1628,7 @@ fn a_last_built_symbol_draws_its_tick_bars_from_its_last_records() {
     remember_last_built_symbol(&state);
     let feed = last_price_feed(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
 
-    show(&state, &events).expect("a live chart symbol");
+    show(&state).expect("a live chart symbol");
     answer_first_page(&state, &events, &feed);
     answer_remaining_pages(&state, &events, &feed);
 
@@ -1610,14 +1646,8 @@ fn a_chart_s_last_price_choice_builds_bars_from_last_records_of_a_bid_built_symb
     remember_tick_size(&state);
     let feed = last_price_feed(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
 
-    show_interval_with_basis(
-        &state,
-        &events,
-        INTERVAL,
-        TICKS_PER_BAR,
-        Some(PriceBasis::Last),
-    )
-    .expect("a live chart symbol");
+    show_interval_with_basis(&state, INTERVAL, TICKS_PER_BAR, Some(PriceBasis::Last))
+        .expect("a live chart symbol");
     answer_first_page(&state, &events, &feed);
     answer_remaining_pages(&state, &events, &feed);
 
@@ -1637,14 +1667,8 @@ fn a_chart_s_bid_choice_builds_bars_from_the_bid_of_a_last_built_symbol() {
     remember_last_built_symbol(&state);
     let feed = last_price_feed(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
 
-    show_interval_with_basis(
-        &state,
-        &events,
-        INTERVAL,
-        TICKS_PER_BAR,
-        Some(PriceBasis::Bid),
-    )
-    .expect("a live chart symbol");
+    show_interval_with_basis(&state, INTERVAL, TICKS_PER_BAR, Some(PriceBasis::Bid))
+        .expect("a live chart symbol");
     answer_first_page(&state, &events, &feed);
     answer_remaining_pages(&state, &events, &feed);
 

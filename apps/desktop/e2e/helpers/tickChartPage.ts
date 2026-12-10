@@ -40,6 +40,13 @@ export async function tickReads(page: Page): Promise<number> {
   return (await invocationsOf(page, 'request_older_chart_tick_bars')).length;
 }
 
+/** The bars the chart asked the host's tick read to show at once, once its opening show is recorded. */
+export async function openingPaneBars(page: Page): Promise<number> {
+  await expect.poll(async () => (await invocationsOf(page, 'show_chart_tick_bars')).length).toBeGreaterThan(0);
+  const shows = await invocationsOf(page, 'show_chart_tick_bars');
+  return Number(shows.at(-1)?.args.paneBars);
+}
+
 /** The header button of the interval `label` names. */
 export const intervalButton = (page: Page, label: string) =>
   page.getByRole('group', { name: 'Chart timeframe' }).getByRole('button', { name: label, exact: true });
