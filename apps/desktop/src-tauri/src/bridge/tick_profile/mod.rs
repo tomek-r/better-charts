@@ -9,7 +9,9 @@ use super::{
 };
 use std::collections::VecDeque;
 use trading_core::protocol::TickPriceHistorySnapshot;
-use trading_core::volume_profile::{FixedRangeProfileAccumulator, Tick as ProfileTick};
+use trading_core::volume_profile::{
+    plan_tick_ranges, FixedRangeProfileAccumulator, Tick as ProfileTick, TickRange,
+};
 
 #[derive(Debug, Default)]
 pub(crate) struct TickCacheController {
@@ -38,27 +40,23 @@ impl TickCacheController {
             .map(|item| item.snapshot.ticks.len())
             .sum()
     }
-    pub(crate) fn begin(
-        &mut self,
-        request: TickProfileRequest,
-    ) -> Vec<trading_core::volume_profile::TickRange> {
+    pub(crate) fn begin(&mut self, request: TickProfileRequest) -> Vec<TickRange> {
         self.generation += 1;
         self.bar_job = None;
         self.profile_started = Some(std::time::Instant::now());
-        let range = trading_core::volume_profile::TickRange {
+        // Cloned up front: the price-summary filter below still needs it once
+        // `request` has moved into `active`.
+        let symbol = request.wire.symbol.clone();
+        let range = TickRange {
             start_ms: request.wire.from_ms,
             end_ms: request.wire.to_ms,
         };
         let mut cached = self
             .entries
             .iter()
-            .filter(|item| {
-                item.snapshot.symbol == request.wire.symbol
-                    && item.range.start_ms < range.end_ms
-                    && range.start_ms < item.range.end_ms
-            })
+            .filter(|item| item.snapshot.symbol == symbol && overlaps(item.range, range))
             .map(|item| {
-                let clipped_range = trading_core::volume_profile::TickRange {
+                let clipped_range = TickRange {
                     start_ms: item.range.start_ms.max(range.start_ms),
                     end_ms: item.range.end_ms.min(range.end_ms),
                 };
@@ -96,7 +94,7 @@ impl TickCacheController {
         }
         let mut covered = cached.iter().map(|item| item.range).collect::<Vec<_>>();
         covered.sort_unstable_by_key(|range| range.start_ms);
-        let gaps = trading_core::volume_profile::plan_tick_ranges(range, &covered);
+        let gaps = plan_tick_ranges(range, &covered);
         let loaded_ticks = cached.iter().map(|item| item.snapshot.ticks.len()).sum();
         let parts = cached.into_iter().map(|item| item.snapshot).collect();
         self.active = Some(ActiveTickProfile {
@@ -115,14 +113,7 @@ impl TickCacheController {
             .price_entries
             .iter()
             .filter(|page| {
-                page.symbol
-                    == self
-                        .active
-                        .as_ref()
-                        .expect("initialized")
-                        .request
-                        .wire
-                        .symbol
+                page.symbol == symbol
                     && range.start_ms <= page.from_ms
                     && page.to_ms <= range.end_ms
                     // Raw cache ranges are disjoint, so ends increase with starts.
@@ -133,34 +124,24 @@ impl TickCacheController {
         if summaries.is_empty() {
             return gaps;
         }
+        // Fold the cached pages, then the summaries on top of them. A limit
+        // hit leaves `active.parts` untouched, so only the raw gaps go back.
         let active = self.active.as_mut().expect("initialized");
-        let mut compact = CompactTickProfile {
-            tick_size: summaries[0].tick_size.clone(),
-            complete: false,
-            counts: FixedRangeProfileAccumulator::new(MAX_PROFILE_PRICES),
-        };
-        let merge = (|| {
-            for part in &active.parts {
-                Self::accumulate_page(&mut compact, part)?;
-            }
-            for page in &summaries {
-                Self::accumulate_summary(&mut compact, page)?;
-            }
-            Ok::<_, TickProfileLimit>(())
-        })();
-        if merge.is_err() {
+        let tick_size = summaries[0].tick_size.clone();
+        let Ok(mut compact) = Self::compact_of(tick_size, &active.parts) else {
             return gaps;
+        };
+        for page in &summaries {
+            if Self::accumulate_summary(&mut compact, page).is_err() {
+                return gaps;
+            }
         }
         let mut all_covered = covered;
-        all_covered.extend(
-            summaries
-                .iter()
-                .map(|page| trading_core::volume_profile::TickRange {
-                    start_ms: page.from_ms,
-                    end_ms: page.to_ms,
-                }),
-        );
-        active.gaps = trading_core::volume_profile::plan_tick_ranges(range, &all_covered);
+        all_covered.extend(summaries.iter().map(|page| TickRange {
+            start_ms: page.from_ms,
+            end_ms: page.to_ms,
+        }));
+        active.gaps = plan_tick_ranges(range, &all_covered);
         active.loaded_ticks += summaries
             .iter()
             .map(|page| page.loaded_ticks as usize)
@@ -194,10 +175,7 @@ impl TickCacheController {
         Some((active.generation, page))
     }
 
-    fn page_request(
-        active: &ActiveTickProfile,
-        range: trading_core::volume_profile::TickRange,
-    ) -> TickProfileRequest {
+    fn page_request(active: &ActiveTickProfile, range: TickRange) -> TickProfileRequest {
         let mut page = active.request.clone();
         page.wire.from_ms = range.start_ms;
         page.wire.to_ms = range.end_ms;
@@ -255,6 +233,27 @@ impl TickCacheController {
         })
     }
 
+    /// What a page leaves the profile with: its result once no gap is left,
+    /// the page limit, or the next gap to read.
+    fn settle_page(active: &mut ActiveTickProfile) -> TickPageResult {
+        if active.gaps.is_empty() {
+            let request = active.request.clone();
+            if let Some(mut compact) = active.compact.take() {
+                compact.complete = !active.incomplete;
+                return TickPageResult::Streamed(compact, request);
+            }
+            return match Self::aggregate(&request, &active.parts, !active.incomplete) {
+                Ok(snapshot) => TickPageResult::Final(snapshot, request),
+                Err(error) => TickPageResult::Error(error),
+            };
+        }
+        if active.completed_pages >= MAX_ACTIVE_TICK_PAGES {
+            return TickPageResult::Limit(active.request.clone(), TickProfileLimit::Pages);
+        }
+        let next = active.gaps.first().copied().expect("non-empty gaps");
+        TickPageResult::Next(Self::page_request(active, next))
+    }
+
     pub(crate) fn ingest(
         &mut self,
         generation: u64,
@@ -266,7 +265,7 @@ impl TickCacheController {
         if active.generation != generation {
             return TickPageResult::Stale;
         }
-        let range = trading_core::volume_profile::TickRange {
+        let range = TickRange {
             start_ms: snapshot.from_ms,
             end_ms: snapshot.to_ms,
         };
@@ -295,7 +294,7 @@ impl TickCacheController {
                     .ticks
                     .first()
                     .filter(|first| first.time_ms < last.time_ms)
-                    .map(|_| trading_core::volume_profile::TickRange {
+                    .map(|_| TickRange {
                         start_ms: range.start_ms,
                         end_ms: last.time_ms,
                     })
@@ -325,11 +324,11 @@ impl TickCacheController {
         } else if range.end_ms - range.start_ms > 1 {
             let mid = range.start_ms + (range.end_ms - range.start_ms) / 2;
             active.gaps.retain(|gap| *gap != range);
-            active.gaps.push(trading_core::volume_profile::TickRange {
+            active.gaps.push(TickRange {
                 start_ms: range.start_ms,
                 end_ms: mid,
             });
-            active.gaps.push(trading_core::volume_profile::TickRange {
+            active.gaps.push(TickRange {
                 start_ms: mid,
                 end_ms: range.end_ms,
             });
@@ -340,23 +339,7 @@ impl TickCacheController {
             active.incomplete = true;
             active.gaps.retain(|gap| *gap != range);
         }
-        if active.gaps.is_empty() {
-            let request = active.request.clone();
-            if let Some(mut compact) = active.compact.take() {
-                compact.complete = !active.incomplete;
-                return TickPageResult::Streamed(compact, request);
-            }
-            return match Self::aggregate(&request, &active.parts, !active.incomplete) {
-                Ok(snapshot) => TickPageResult::Final(snapshot, request),
-                Err(error) => TickPageResult::Error(error),
-            };
-        }
-        if active.completed_pages >= MAX_ACTIVE_TICK_PAGES {
-            return TickPageResult::Limit(active.request.clone(), TickProfileLimit::Pages);
-        }
-        let next = active.gaps.first().copied().expect("non-empty gaps");
-        let page = Self::page_request(active, next);
-        TickPageResult::Next(page)
+        Self::settle_page(active)
     }
 
     /// Milliseconds since the current profile began, and the tick pages it
@@ -385,7 +368,7 @@ impl TickCacheController {
         let Some(active) = self.active.as_mut() else {
             return TickPageResult::Stale;
         };
-        let range = trading_core::volume_profile::TickRange {
+        let range = TickRange {
             start_ms: snapshot.from_ms,
             end_ms: snapshot.to_ms,
         };
@@ -405,16 +388,10 @@ impl TickCacheController {
             return TickPageResult::Limit(active.request.clone(), TickProfileLimit::Pages);
         }
         if active.compact.is_none() {
-            let mut compact = CompactTickProfile {
-                tick_size: snapshot.tick_size.clone(),
-                complete: false,
-                counts: FixedRangeProfileAccumulator::new(MAX_PROFILE_PRICES),
+            let compact = match Self::compact_of(snapshot.tick_size.clone(), &active.parts) {
+                Ok(compact) => compact,
+                Err(limit) => return TickPageResult::Limit(active.request.clone(), limit),
             };
-            for part in &active.parts {
-                if let Err(limit) = Self::accumulate_page(&mut compact, part) {
-                    return TickPageResult::Limit(active.request.clone(), limit);
-                }
-            }
             active.parts.clear();
             active.compact = Some(compact);
         }
@@ -456,7 +433,7 @@ impl TickCacheController {
             active.gaps[0].end_ms = mid;
             active.gaps.insert(
                 1,
-                trading_core::volume_profile::TickRange {
+                TickRange {
                     start_ms: mid,
                     end_ms: range.end_ms,
                 },
@@ -468,15 +445,7 @@ impl TickCacheController {
                 TickProfileLimit::UncertifiableMillisecond,
             );
         }
-        if active.gaps.is_empty() {
-            let mut compact = active.compact.take().expect("compact initialized");
-            compact.complete = !active.incomplete;
-            return TickPageResult::Streamed(compact, active.request.clone());
-        }
-        if active.completed_pages >= MAX_ACTIVE_TICK_PAGES {
-            return TickPageResult::Limit(active.request.clone(), TickProfileLimit::Pages);
-        }
-        TickPageResult::Next(Self::page_request(active, active.gaps[0]))
+        Self::settle_page(active)
     }
 
     fn accumulate_summary(
@@ -541,6 +510,23 @@ impl TickCacheController {
             .map(|snapshot| (snapshot, active.request.clone()))
     }
 
+    /// The compact profile of `parts` on `tick_size`: the pages folded so far,
+    /// before the next one is added.
+    fn compact_of(
+        tick_size: String,
+        parts: &[TickHistorySnapshot],
+    ) -> Result<CompactTickProfile, TickProfileLimit> {
+        let mut compact = CompactTickProfile {
+            tick_size,
+            complete: false,
+            counts: FixedRangeProfileAccumulator::new(MAX_PROFILE_PRICES),
+        };
+        for part in parts {
+            Self::accumulate_page(&mut compact, part)?;
+        }
+        Ok(compact)
+    }
+
     fn store_page(
         active: &mut ActiveTickProfile,
         snapshot: TickHistorySnapshot,
@@ -549,14 +535,7 @@ impl TickCacheController {
         if active.compact.is_none()
             && count > MAX_RETAINED_PROFILE_TICKS.saturating_sub(active.loaded_ticks)
         {
-            let mut compact = CompactTickProfile {
-                tick_size: snapshot.tick_size.clone(),
-                complete: false,
-                counts: FixedRangeProfileAccumulator::new(MAX_PROFILE_PRICES),
-            };
-            for part in &active.parts {
-                Self::accumulate_page(&mut compact, part)?;
-            }
+            let compact = Self::compact_of(snapshot.tick_size.clone(), &active.parts)?;
             active.parts.clear();
             active.compact = Some(compact);
         }
@@ -596,16 +575,12 @@ impl TickCacheController {
         Ok(())
     }
 
-    pub(crate) fn insert_cache(
-        &mut self,
-        range: trading_core::volume_profile::TickRange,
-        snapshot: TickHistorySnapshot,
-    ) {
-        if self.entries.iter().any(|item| {
-            item.snapshot.symbol == snapshot.symbol
-                && item.range.start_ms < range.end_ms
-                && range.start_ms < item.range.end_ms
-        }) {
+    pub(crate) fn insert_cache(&mut self, range: TickRange, snapshot: TickHistorySnapshot) {
+        if self
+            .entries
+            .iter()
+            .any(|item| item.snapshot.symbol == snapshot.symbol && overlaps(item.range, range))
+        {
             return;
         }
         self.entries.push_back(CachedTickRange { range, snapshot });
@@ -648,4 +623,9 @@ impl TickCacheController {
             total = total.saturating_sub(remove.snapshot.ticks.len());
         }
     }
+}
+
+/// Whether two half-open millisecond ranges share at least one millisecond.
+fn overlaps(a: TickRange, b: TickRange) -> bool {
+    a.start_ms < b.end_ms && b.start_ms < a.end_ms
 }
