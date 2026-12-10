@@ -36,8 +36,8 @@
 //! chart load, the quote and the ticks answer all run inside that gate.
 
 use super::{
-    log_info, log_warn, queue_indicator_ticks, BridgeEvents, BridgeState, IndicatorTicksRequest,
-    TickHistorySnapshot,
+    cached_price_basis, log_info, log_warn, queue_indicator_ticks, BridgeEvents, BridgeState,
+    IndicatorTicksRequest, TickHistorySnapshot,
 };
 use crate::chart_footprint;
 use crate::chart_footprint::events::FootprintChart;
@@ -88,10 +88,12 @@ pub(crate) fn start_footprint_read(state: &BridgeState, symbol: &str, candles: &
     }
 }
 
-/// Queues the first page of the raw window read.
+/// Queues the first page of the raw window read, its ticks trading at the price MT5 builds the chart
+/// symbol's bars from.
 fn start_ticks_read(state: &BridgeState, symbol: &str, bars: Vec<BarSpan>) {
     let page_bound = page_bound(state);
-    let Some(page) = footprint_feed(state).start(bars, page_bound) else {
+    let basis = cached_price_basis(state, symbol);
+    let Some(page) = footprint_feed(state).start(bars, basis, page_bound) else {
         return;
     };
     queue_footprint_page(state, CHART_FOOTPRINT_KEY, symbol, page, page_bound);

@@ -7,10 +7,10 @@ use crate::chart_footprint::{self, ChartFootprintRequest, ChartFootprintRowSize}
 use crate::chart_tick_read::MILLISECONDS_PER_SECOND;
 use rust_decimal::Decimal;
 use std::time::Instant;
-use trading_core::footprint::{footprint_trade, FootprintTick, TradeWeighting};
-use trading_core::protocol::MarketTick;
+use trading_core::footprint::{footprint_trade, TradeRule, TradeWeighting, TICK_FLAG_LAST};
+use trading_core::protocol::{MarketTick, PriceBasis};
 use trading_core::tick_bars::{priced_ticks, whole_tick_bars, TickBar, TickGrouping};
-use trading_core::volume_profile::TICK_FLAG_BID;
+use trading_core::volume_profile::{TICK_FLAG_ASK, TICK_FLAG_BID};
 
 const SESSION: &str = "session-1";
 const SYMBOL: &str = "NAS100";
@@ -334,16 +334,15 @@ fn answer_live_page(
     ));
 }
 
-/// The trade a wire tick reads as on a chart whose MT5 window holds no candle: one whole trade per
-/// tick, whatever tick volume the tick reports.
-fn counted_trade(tick: &MarketTick) -> Option<FootprintTick> {
-    footprint_trade(tick, TradeWeighting::TradeCount)
-}
-
-/// The whole `TICKS_PER_BAR`-tick bars `ticks` build, oldest first.
+/// The whole `TICKS_PER_BAR`-tick bars `ticks` build, oldest first, read as the chart's bid-built
+/// symbol reads them: one whole trade per tick, whatever tick volume the tick reports.
 fn tick_bars_of(ticks: &[MarketTick]) -> Vec<TickBar> {
+    let rule = TradeRule {
+        weighting: TradeWeighting::TradeCount,
+        basis: PriceBasis::Bid,
+    };
     whole_tick_bars(
-        &priced_ticks(ticks, counted_trade),
+        &priced_ticks(ticks, rule.basis, |tick| footprint_trade(tick, rule)),
         TickGrouping::Ticks(TICKS_PER_BAR),
     )
 }
@@ -410,11 +409,18 @@ fn grouping_range(count: u32) -> ChartTickGroupingInput {
     ChartTickGroupingInput::Range { count }
 }
 
-/// Remembers the tick size of the chart symbol, so the host can measure a range bar on it.
-fn remember_tick_size(state: &BridgeState) {
+/// Mirrors the chart symbol with the tick size its footprint's rows are measured in, and `chart_mode`
+/// naming the price MT5 builds its bars from.
+fn remember_chart_symbol(state: &BridgeState, chart_mode: Option<u32>) {
     let mut symbol = broker_symbol(SYMBOL);
     symbol.tick_size = SYMBOL_TICK_SIZE.into();
+    symbol.chart_mode = chart_mode;
     state.remember_symbols([symbol]);
+}
+
+/// Remembers the tick size of the chart symbol, so the host can measure a range bar on it.
+fn remember_tick_size(state: &BridgeState) {
+    remember_chart_symbol(state, None);
 }
 
 #[test]
@@ -1480,4 +1486,87 @@ fn a_rounded_mid_last_takes_no_buy_side() {
         bar["sellTrades"].as_u64().expect("sell trades") > 0,
         "a mid that steps down inside a bar counts sells once the quote rule names no side"
     );
+}
+
+/// The `chart_mode` MT5 reports for a symbol whose bars it builds from the last price.
+const CHART_MODE_LAST: u32 = 1;
+/// The flags of the quote record a last-built feed opens each price update with: its bid and its ask
+/// moved, while its last price still carries the update before it.
+const PRICE_UPDATE_QUOTE_FLAGS: u32 = TICK_FLAG_BID | TICK_FLAG_ASK;
+
+/// Mirrors the chart symbol as a broker whose MT5 bars are built from the last price.
+fn remember_last_built_symbol(state: &BridgeState) {
+    remember_chart_symbol(state, Some(CHART_MODE_LAST));
+}
+
+/// The two records a last-built feed sends at one millisecond for the price update that traded at
+/// `last`: the quote record, whose last is still `previous_last`, then the record that reports the new
+/// last price. Neither carries a volume.
+fn price_update_records(time_ms: i64, previous_last: &str, last: &str) -> [MarketTick; 2] {
+    [
+        MarketTick {
+            last: previous_last.into(),
+            volume: 0,
+            volume_real: "0".into(),
+            flags: PRICE_UPDATE_QUOTE_FLAGS,
+            ..tick(time_ms)
+        },
+        MarketTick {
+            last: last.into(),
+            volume: 0,
+            volume_real: "0".into(),
+            flags: TICK_FLAG_LAST,
+            ..tick(time_ms)
+        },
+    ]
+}
+
+/// `count` price updates of the chart symbol, newest first, `spacing_ms` apart and the newest at
+/// `newest_ms`: the last price climbs one tick size per update, so the newest bar closes on the newest
+/// last record.
+fn last_price_feed(newest_ms: i64, spacing_ms: i64, count: i64) -> Vec<MarketTick> {
+    let step = ZIGZAG_STEP.parse::<Decimal>().expect("a decimal step");
+    let base = Decimal::from(ZIGZAG_BASE);
+    (0..count)
+        .flat_map(|age| {
+            let last = base + step * Decimal::from(count - 1 - age);
+            price_update_records(
+                newest_ms - age * spacing_ms,
+                &(last - step).to_string(),
+                &last.to_string(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_last_built_symbol_draws_its_tick_bars_from_its_last_records() {
+    let (state, recorded) = tick_chart_state();
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    footprint_on(&state, &events);
+    remember_last_built_symbol(&state);
+    let feed = last_price_feed(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+
+    show(&state, &events).expect("a live chart symbol");
+    answer_first_page(&state, &events, &feed);
+    answer_remaining_pages(&state, &events, &feed);
+
+    let published = recorded.named(CHART_TICK_BARS_EVENT);
+    let bars = published[0]["bars"]
+        .as_array()
+        .expect("the bars are a list");
+    for bar in bars {
+        assert_eq!(
+            bar["tickVolume"].as_u64(),
+            Some(u64::from(TICKS_PER_BAR)),
+            "a bar groups the ten last records of its ten updates, not their quote records"
+        );
+    }
+    let newest_last_record = &feed[1];
+    assert_eq!(
+        bars.last().expect("the pane drew bars")["close"].as_str(),
+        Some(newest_last_record.last.as_str()),
+        "the newest bar closes on the price of the newest last record"
+    );
+    assert_forming_matches_newest_bar(&recorded, "a last-built symbol");
 }

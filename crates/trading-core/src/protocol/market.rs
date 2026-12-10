@@ -285,8 +285,11 @@ fn is_known_chart_mode(chart_mode: u32) -> bool {
 /// The price MT5 builds a symbol's bars from. It differs per broker and per
 /// symbol — a US index CFD is built from the last price on one venue and from
 /// the bid on another — so it is read per symbol, never assumed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PriceBasis {
+    /// The bid: MT5's default chart mode, and the basis of every symbol an EA
+    /// older than 1.020 reports none for.
+    #[default]
     Bid,
     Last,
 }

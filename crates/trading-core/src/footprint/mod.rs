@@ -11,10 +11,11 @@
 //!
 //! A feed reports its trades as ticks, and this model reads two things from them:
 //!
-//! * **Which ticks are trades.** On a feed whose ticks carry a volume, a tick without one is a quote
-//!   update: it moves no volume, takes no side and hands the tick rule no price to compare with. On a
-//!   feed where no tick carries a volume (as a forex feed has it), every tick counts as one trade.
-//!   [`FootprintVolume`] reports which of the two a bar's rows were built from.
+//! * **Which ticks are trades.** The price MT5 builds a symbol's bars from decides it: a symbol built
+//!   from the last price trades on the record that reports a last trade — the quote record a feed pairs
+//!   it with carries the previous, stale last and is no trade — and a symbol built from the bid trades
+//!   on the record that moved a volume or the bid. [`FootprintVolume`] reports what a bar's rows were
+//!   built from.
 //! * **Which side a trade took.** The side the feed flagged, or — for [`TickSide::Unknown`] — the side
 //!   the tick rule gives it: a trade above the previous counted trade's price is a buy, below it a
 //!   sell, and at the same price it takes that trade's side. The first trade of a bar counts as a buy.
@@ -46,11 +47,14 @@ pub use chart::{FootprintSettings, FootprintVolume};
 pub use rows::footprint_rows;
 pub use stacked::{stacked_imbalance_zones, ImbalanceZone};
 pub use summary::{summarize_footprint, FootprintSummary};
-pub use trade::{footprint_trade, TradeWeighting};
+pub use trade::{footprint_trade, reports_last_trade, TradeRule, TradeWeighting};
 
 use rust_decimal::Decimal;
 use serde::Serialize;
 
+/// MT5's `TICK_FLAG_LAST`: the tick moved the last price, which is the price MT5 builds a last-built
+/// symbol's bars from.
+pub const TICK_FLAG_LAST: u32 = 8;
 /// MT5's `TICK_FLAG_BUY`: the tick is a buy deal.
 pub const TICK_FLAG_BUY: u32 = 32;
 /// MT5's `TICK_FLAG_SELL`: the tick is a sell deal.

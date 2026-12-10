@@ -20,8 +20,8 @@
 use super::footprint_ticks::quote_read_end_ms;
 use super::state::ChartTickReads;
 use super::{
-    bridge_emit, cached_tick_size, log_warn, queue_indicator_ticks, tauri_events, BridgeEvents,
-    BridgeState, IndicatorTicksRequest, TickHistorySnapshot,
+    bridge_emit, cached_price_basis, cached_tick_size, log_warn, queue_indicator_ticks,
+    tauri_events, BridgeEvents, BridgeState, IndicatorTicksRequest, TickHistorySnapshot,
 };
 use crate::chart_footprint::events::{
     FootprintChart, CHART_FOOTPRINT_EVENT, CHART_FOOTPRINT_FORMING_EVENT,
@@ -34,8 +34,8 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, MutexGuard};
 use tauri::State;
-use trading_core::footprint::{footprint_trade, FootprintSettings, TradeWeighting};
-use trading_core::tick_bars::{priced_ticks, RangeSize, TickBar, TickGrouping};
+use trading_core::footprint::{footprint_trade, FootprintSettings, TradeRule, TradeWeighting};
+use trading_core::tick_bars::{priced_ticks, PricedTick, RangeSize, TickBar, TickGrouping};
 
 /// The key the chart's tick read is routed under. The frontend never asks for it, and an answer under
 /// it fills the chart's own read instead of being published as `indicator-ticks`.
@@ -443,8 +443,7 @@ fn accept_walk_page(
     events: &Arc<dyn BridgeEvents>,
     snapshot: &TickHistorySnapshot,
 ) {
-    let weighting = tick_chart_weighting(state);
-    let priced = priced_ticks(&snapshot.ticks, |tick| footprint_trade(tick, weighting));
+    let priced = chart_priced_ticks(state, snapshot);
     let folded = fold_chart_tick_page(state, snapshot, walk_read, |held, page_bound| {
         let step = held.read.accept_page(
             snapshot.from_ms,
@@ -470,8 +469,7 @@ fn accept_live_tail_page(
     events: &Arc<dyn BridgeEvents>,
     snapshot: &TickHistorySnapshot,
 ) {
-    let weighting = tick_chart_weighting(state);
-    let priced = priced_ticks(&snapshot.ticks, |tick| footprint_trade(tick, weighting));
+    let priced = chart_priced_ticks(state, snapshot);
     let newest_answered_ms = snapshot.ticks.last().map(|tick| tick.time_ms);
     let folded = fold_chart_tick_page(state, snapshot, live_read, |held, page_bound| {
         let live = held.read.accept_live_page(
@@ -652,10 +650,20 @@ fn chart_symbol(state: &BridgeState) -> Option<String> {
         .clone()
 }
 
-/// The weighting the chart's ticks take: the volume each tick moved while the chart's MT5 window
-/// reports real volumes, and whole trades while it reports none — as a window holding no candle does,
-/// which leaves only the ticks' own count to weigh them by.
-fn tick_chart_weighting(state: &BridgeState) -> TradeWeighting {
+/// The chart's ticks of one answered page, each priced on the basis MT5 builds the symbol's bars from
+/// and carrying the trade the tick reports, if it is one.
+fn chart_priced_ticks(state: &BridgeState, snapshot: &TickHistorySnapshot) -> Vec<PricedTick> {
+    let rule = tick_chart_trade_rule(state, &snapshot.symbol);
+    priced_ticks(&snapshot.ticks, rule.basis, |tick| {
+        footprint_trade(tick, rule)
+    })
+}
+
+/// The rule the chart's ticks are read by: its trades weigh the volume each moved while the chart's
+/// MT5 window reports real volumes, and count one trade each while it reports none — as a window
+/// holding no candle does, which leaves only the ticks' own count to weigh them by; and they trade at
+/// the price MT5 builds the symbol's bars from.
+fn tick_chart_trade_rule(state: &BridgeState, symbol: &str) -> TradeRule {
     let reports_real_volume = state
         .market
         .lock()
@@ -663,7 +671,10 @@ fn tick_chart_weighting(state: &BridgeState) -> TradeWeighting {
         .candles
         .last()
         .is_some_and(|candle| candle.real_volume > 0);
-    TradeWeighting::of_real_volume(reports_real_volume)
+    TradeRule {
+        weighting: TradeWeighting::of_real_volume(reports_real_volume),
+        basis: cached_price_basis(state, symbol),
+    }
 }
 
 /// The read the chart's own walk takes: the interval whose bars it shows now. Its older pages are its

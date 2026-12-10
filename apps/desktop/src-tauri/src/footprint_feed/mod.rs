@@ -1,6 +1,10 @@
 //! The trades behind a footprint: the wire's ticks of each loaded bar, the newest-first read that
 //! fills them, and the live re-read of the forming bar.
 //!
+//! Every tick is read as a trade at the price MT5 builds the chart symbol's bars from, so a footprint
+//! counts the records that moved those bars — the last records of a last-built symbol, and the quotes
+//! that moved a bid-built one.
+//!
 //! A bar's prices carry no trades, so a footprint can only answer from the raw ticks inside the bar.
 //! The read asks for them over the desktop's indicator ticks route (no wire change), newest bar
 //! first, and stops once the oldest loaded bar is covered or the tick budget is spent. A page is
@@ -32,9 +36,10 @@ use rust_decimal::Decimal;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 use trading_core::footprint::{
-    bar_footprint, footprint_trade, BarFootprint, FootprintSettings, FootprintTick, TradeWeighting,
+    bar_footprint, footprint_trade, BarFootprint, FootprintSettings, FootprintTick, TradeRule,
+    TradeWeighting,
 };
-use trading_core::protocol::{MarketCandle, MarketTick};
+use trading_core::protocol::{MarketCandle, MarketTick, PriceBasis};
 
 /// Most ticks one footprint read keeps. A deeper read costs the EA's reader one page at a time, and a
 /// footprint's history is limited to the recent bars too; the bars beyond the budget read `na`.
@@ -112,12 +117,14 @@ pub(crate) fn forming_bars(candles: &[MarketCandle], read_end_ms: i64) -> Option
 
 /// The trades of each bar of `bars`, keyed by the bar's opening time. A tick belongs to the bar whose
 /// `[open, next open)` holds its time; the newest bar is open-ended, and a tick before the first bar
-/// belongs to no bar of the window and is dropped. Each tick is weighed and sided by
-/// [`footprint_trade`], with the weighting its bar's candle reported: the volume the tick moved when
-/// the candle reported a real volume, whole trades otherwise.
+/// belongs to no bar of the window and is dropped. Each tick is read as a trade by [`footprint_trade`],
+/// with the weighting its bar's candle reported — the volume the tick moved when the candle reported a
+/// real volume, whole trades otherwise — and with `basis`, the price MT5 builds the chart symbol's bars
+/// from: their bid, or the last price of the records that report a trade.
 pub(crate) fn group_ticks(
     ticks: &[MarketTick],
     bars: &[BarSpan],
+    basis: PriceBasis,
 ) -> BTreeMap<i64, Vec<FootprintTick>> {
     let mut by_bar: BTreeMap<i64, Vec<FootprintTick>> = BTreeMap::new();
     for tick in ticks {
@@ -126,7 +133,7 @@ pub(crate) fn group_ticks(
         };
         let bar = bars[index];
         let weighting = TradeWeighting::of_real_volume(bar.real_volume);
-        let Some(trade) = footprint_trade(tick, weighting) else {
+        let Some(trade) = footprint_trade(tick, TradeRule { weighting, basis }) else {
             continue;
         };
         by_bar.entry(bar.open_ms).or_default().push(trade);
@@ -176,6 +183,9 @@ pub(crate) struct FootprintRead {
 /// newest bar until the oldest is covered or the tick budget is spent.
 pub(crate) struct FootprintTicks {
     bars: Vec<BarSpan>,
+    /// The price MT5 builds the chart symbol's bars from, which decides the ticks that trade and the
+    /// price they trade at.
+    basis: PriceBasis,
     ticks_by_bar: BTreeMap<i64, Vec<FootprintTick>>,
     /// Where the next page of a bar that did not fit in one page starts; `None` when no bar is half
     /// read.
@@ -200,8 +210,8 @@ pub(crate) struct FootprintTicks {
 }
 
 impl FootprintTicks {
-    /// A read of `bars`, or `None` when there is nothing to read.
-    pub(crate) fn new(bars: Vec<BarSpan>, tick_budget: usize) -> Option<Self> {
+    /// A read of `bars`, whose ticks trade at `basis`'s price, or `None` when there is nothing to read.
+    pub(crate) fn new(bars: Vec<BarSpan>, basis: PriceBasis, tick_budget: usize) -> Option<Self> {
         if bars.is_empty() || tick_budget == 0 {
             return None;
         }
@@ -209,6 +219,7 @@ impl FootprintTicks {
         Some(Self {
             unread_from,
             bars,
+            basis,
             ticks_by_bar: BTreeMap::new(),
             within_from_ms: None,
             stopped_in: None,
@@ -418,7 +429,7 @@ impl FootprintTicks {
 
     /// Groups `ticks` into their bars and keeps them.
     fn keep(&mut self, ticks: &[MarketTick]) {
-        for (open_ms, trades) in group_ticks(ticks, &self.bars) {
+        for (open_ms, trades) in group_ticks(ticks, &self.bars, self.basis) {
             self.ticks_by_bar.entry(open_ms).or_default().extend(trades);
         }
         self.read_ticks += ticks.len();
@@ -592,21 +603,24 @@ struct LiveKept {
 }
 
 impl LiveRead {
-    /// A read of `span` alone from its open; `None` when a one-bar read is not a window to read.
-    fn new(span: BarSpan, closing: bool) -> Option<Self> {
-        Self::build(span, closing, None)
+    /// A read of `span` alone from its open, its ticks trading at `basis`'s price; `None` when a
+    /// one-bar read is not a window to read.
+    fn new(span: BarSpan, basis: PriceBasis, closing: bool) -> Option<Self> {
+        Self::build(span, basis, closing, None)
     }
 
     /// A read of `span` from `from_ms`, the millisecond a whole read of the bar reached, added to the
     /// ticks that read kept before it.
     fn resumed(
         span: BarSpan,
+        basis: PriceBasis,
         closing: bool,
         from_ms: i64,
         kept_before: Vec<FootprintTick>,
     ) -> Option<Self> {
         Self::build(
             span,
+            basis,
             closing,
             Some(ResumePoint {
                 from_ms,
@@ -616,7 +630,12 @@ impl LiveRead {
     }
 
     /// A read of `span` whose pages ask for the range `resume` names, or for the bar's whole span.
-    fn build(span: BarSpan, closing: bool, resume: Option<ResumePoint>) -> Option<Self> {
+    fn build(
+        span: BarSpan,
+        basis: PriceBasis,
+        closing: bool,
+        resume: Option<ResumePoint>,
+    ) -> Option<Self> {
         let asked = resume.as_ref().map_or(span, |point| BarSpan {
             open_ms: point.from_ms,
             end_ms: span.end_ms,
@@ -627,7 +646,7 @@ impl LiveRead {
             span,
             closing,
             resume,
-            read: FootprintTicks::new(vec![asked], FOOTPRINT_TICK_BUDGET)?,
+            read: FootprintTicks::new(vec![asked], basis, FOOTPRINT_TICK_BUDGET)?,
         })
     }
 
@@ -747,6 +766,9 @@ impl FootprintCache {
 pub(crate) struct FootprintFeed {
     /// The window the ticks belong to, oldest bar first.
     bars: Vec<BarSpan>,
+    /// The price MT5 builds the chart symbol's bars from: every tick the window and the live reads
+    /// group trades at.
+    basis: PriceBasis,
     /// The ticks of each bar a read took whole, keyed by the bar's opening time. The bar the chart
     /// left may hold the footprint its counted levels already name until the read that finishes it
     /// lands.
@@ -786,11 +808,18 @@ pub(crate) struct FootprintFeed {
 }
 
 impl FootprintFeed {
-    /// Replaces the feed with a read of `bars` and answers the page to ask for first.
-    pub(crate) fn start(&mut self, bars: Vec<BarSpan>, page_bound: u32) -> Option<TickPage> {
+    /// Replaces the feed with a read of `bars`, whose ticks trade at `basis`'s price, and answers the
+    /// page to ask for first.
+    pub(crate) fn start(
+        &mut self,
+        bars: Vec<BarSpan>,
+        basis: PriceBasis,
+        page_bound: u32,
+    ) -> Option<TickPage> {
         *self = Self::default();
         self.bars = bars.clone();
-        self.read = FootprintTicks::new(bars, FOOTPRINT_TICK_BUDGET);
+        self.basis = basis;
+        self.read = FootprintTicks::new(bars, basis, FOOTPRINT_TICK_BUDGET);
         self.read_started = Some(Instant::now());
         let page = self.read.as_mut()?.next_page(page_bound);
         self.note_page(page)
@@ -1121,9 +1150,9 @@ impl FootprintFeed {
         let live = match self.resume_from(span) {
             Some(from_ms) => {
                 let kept_before = self.forming_ticks_before(from_ms);
-                LiveRead::resumed(span, closing, from_ms, kept_before)?
+                LiveRead::resumed(span, self.basis, closing, from_ms, kept_before)?
             }
-            None => LiveRead::new(span, closing)?,
+            None => LiveRead::new(span, self.basis, closing)?,
         };
         self.begin_live_read(live, page_bound)
     }
@@ -1136,7 +1165,7 @@ impl FootprintFeed {
         closing: bool,
         page_bound: u32,
     ) -> Option<TickPage> {
-        let live = LiveRead::new(span, closing)?;
+        let live = LiveRead::new(span, self.basis, closing)?;
         self.begin_live_read(live, page_bound)
     }
 
