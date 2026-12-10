@@ -1,5 +1,5 @@
 use super::{
-    bridge_emit, clear_indicator_series, clear_indicator_ticks, clear_profile_bar_slots,
+    bridge_emit, clear_indicator_series, clear_indicator_ticks, clear_profile_request_slots,
     clear_unavailable_other_symbols, disconnect, invalidate_validated_order_check, now_ms,
     protocol_error, protocol_error_component_outdated, protocol_error_session,
     protocol_error_token_mismatch, publish, publish_market, publish_reconciliation_status,
@@ -286,20 +286,12 @@ pub(crate) async fn run_handshake(
     // mirror so another account or broker never sees them.
     state.bind_symbol_cache_account(&hello_payload.account_login, &hello_payload.broker_server);
     clear_indicator_ticks(state);
-    *state
-        .pending_tick_profile
-        .lock()
-        .expect("tick profile mutex poisoned") = None;
-    *state
-        .expected_tick_profile
-        .lock()
-        .expect("tick profile mutex poisoned") = None;
+    clear_profile_request_slots(state);
     state
         .tick_controller
         .lock()
         .expect("tick controller mutex poisoned")
         .clear();
-    clear_profile_bar_slots(state);
     *state
         .pending_symbol_search
         .lock()

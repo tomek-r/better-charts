@@ -5,14 +5,14 @@
 use super::super::profile_live::{start_live_from_seed, wants_live_profile, LiveSeed};
 use super::super::{
     build_streamed_tick_profile, build_tick_profile, cache_line, can_estimate,
-    clear_profile_bar_slots, drop_live_profile, invalidate_validated_order_check,
-    is_unavailable_other_symbol, log_decision, log_info, now_ms, series_slots, target_live_profile,
-    ticks_slots, AccountView, BridgeState, BridgeStatus, HistoryRequest, IndicatorSeriesRequest,
-    IndicatorTicksRequest, LiveTarget, MarketSnapshot, Mt5BackendState, Mt5BackendStatus,
-    PortfolioView, ProfileSettings, ProfileSource, QuoteView, ReconciliationStatus, SourceDecision,
-    SourceReason, State, SymbolInfoRequest, SymbolSearchRequest, SymbolSearchResultView,
-    TickHistoryRequest, TickPageResult, TickProfileCancelledView, TickProfileProgress,
-    TickProfileRequest, TickProfileResult,
+    clear_profile_request_slots, drop_live_profile, invalidate_validated_order_check,
+    is_unavailable_other_symbol, log_decision, log_info, now_ms, series_slots,
+    supported_timeframes, target_live_profile, ticks_slots, AccountView, BridgeState, BridgeStatus,
+    HistoryRequest, IndicatorSeriesRequest, IndicatorTicksRequest, LiveTarget, MarketSnapshot,
+    Mt5BackendState, Mt5BackendStatus, PortfolioView, ProfileSettings, ProfileSource, QuoteView,
+    ReconciliationStatus, SourceDecision, SourceReason, State, SymbolInfoRequest,
+    SymbolSearchRequest, SymbolSearchResultView, TickHistoryRequest, TickPageResult,
+    TickProfileCancelledView, TickProfileProgress, TickProfileRequest, TickProfileResult,
 };
 use tauri::Emitter;
 use trading_core::volume_profile::{value_area_fraction, RowLayout};
@@ -466,21 +466,8 @@ pub(crate) fn start_tick_profile(
     };
     // Invalidate the old wire request before creating a new generation.  A
     // response already in flight retains its old generation and is ignored.
-    *state
-        .pending_tick_profile
-        .lock()
-        .expect("tick profile mutex poisoned") = None;
-    *state
-        .expected_tick_profile
-        .lock()
-        .expect("tick profile mutex poisoned") = None;
-    clear_profile_bar_slots(state);
-    let supported_timeframes = state
-        .status
-        .lock()
-        .expect("bridge status mutex poisoned")
-        .supported_timeframes
-        .clone();
+    clear_profile_request_slots(state);
+    let supported = supported_timeframes(state);
     let (cached, progress) = {
         let mut controller = state
             .tick_controller
@@ -536,7 +523,7 @@ pub(crate) fn start_tick_profile(
             .tick_controller
             .lock()
             .expect("tick controller mutex poisoned")
-            .begin_estimate(&supported_timeframes);
+            .begin_estimate(&supported);
         if first_page.is_none() {
             log_decision(
                 state,
@@ -632,15 +619,7 @@ pub(crate) fn cancel_active_tick_profile(state: &BridgeState) -> Option<TickProf
 /// it.
 fn cancel_tick_profile_locked(state: &BridgeState) -> Option<TickProfileCancelledView> {
     drop_live_profile(state);
-    *state
-        .pending_tick_profile
-        .lock()
-        .expect("tick profile mutex poisoned") = None;
-    *state
-        .expected_tick_profile
-        .lock()
-        .expect("tick profile mutex poisoned") = None;
-    clear_profile_bar_slots(state);
+    clear_profile_request_slots(state);
     let mut controller = state
         .tick_controller
         .lock()

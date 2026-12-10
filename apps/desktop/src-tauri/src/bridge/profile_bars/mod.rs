@@ -147,6 +147,35 @@ struct CollectPlan {
 }
 
 impl ProfileBarJob {
+    /// A job about to ask for its first page: nothing fetched or held yet.
+    fn new(
+        generation: u64,
+        request: TickProfileRequest,
+        phase: BarPhase,
+        timeframe: String,
+        anchor_ms: i64,
+        bars_per_page: u16,
+    ) -> Self {
+        Self {
+            generation,
+            request,
+            phase,
+            timeframe,
+            anchor_ms,
+            bars_per_page,
+            pages: 0,
+            stage: CollectStage::Newest,
+            stage_pages: 0,
+            uses_cache: false,
+            bars: Vec::new(),
+            later: VecDeque::new(),
+            exhausted: Vec::new(),
+            furthest: None,
+            is_final: false,
+            attempt_first_page: 0,
+        }
+    }
+
     fn page_request(&self) -> HistoryRequest {
         HistoryRequest {
             symbol: self.request.wire.symbol.clone(),
@@ -242,24 +271,15 @@ impl TickCacheController {
         let needed =
             u64::try_from(range_ms(&request) / bar_ms).unwrap_or(0) + 1 + ESTIMATE_EDGE_BARS;
         let bars_per_page = u16::try_from(needed.min(u64::from(history_bars()))).ok()?;
-        let job = ProfileBarJob {
-            generation: self.generation,
-            anchor_ms: request.wire.to_ms,
+        let anchor_ms = request.wire.to_ms;
+        let job = ProfileBarJob::new(
+            self.generation,
             request,
-            phase: BarPhase::Estimate,
+            BarPhase::Estimate,
             timeframe,
+            anchor_ms,
             bars_per_page,
-            pages: 0,
-            stage: CollectStage::Newest,
-            stage_pages: 0,
-            uses_cache: false,
-            bars: Vec::new(),
-            later: VecDeque::new(),
-            exhausted: Vec::new(),
-            furthest: None,
-            is_final: false,
-            attempt_first_page: 0,
-        };
+        );
         let first = job.page_request();
         self.bar_job = Some(job);
         Some((self.generation, first))
@@ -388,22 +408,19 @@ impl TickCacheController {
         let plan = self.plan_attempts(&request, supported)?;
         let (stage, anchor_ms, uses_cache) = self.attempt_start(&request, &plan.timeframe);
         let job = ProfileBarJob {
-            generation: self.generation,
-            anchor_ms,
-            request,
-            phase: BarPhase::Collect,
-            timeframe: plan.timeframe,
-            bars_per_page: history_bars(),
-            pages: 0,
             stage,
-            stage_pages: 0,
             uses_cache,
-            bars: Vec::new(),
             later: plan.later,
             exhausted: plan.exhausted,
-            furthest: None,
             is_final: plan.is_final,
-            attempt_first_page: 0,
+            ..ProfileBarJob::new(
+                self.generation,
+                request,
+                BarPhase::Collect,
+                plan.timeframe,
+                anchor_ms,
+                history_bars(),
+            )
         };
         let first = job.page_request();
         self.bar_job = Some(job);
@@ -632,23 +649,27 @@ impl TickCacheController {
         step: CollectStep,
         history_ended: bool,
     ) -> CollectOutcome {
-        let symbol = job.request.wire.symbol.clone();
         match step {
             CollectStep::Continue => CollectOutcome::More,
             CollectStep::DropCacheAndContinue => {
-                self.bar_cache.remove(&symbol, &job.timeframe);
-                job.uses_cache = false;
+                self.drop_cached_series(job);
                 CollectOutcome::More
             }
             CollectStep::Restart => self.restart_fresh(job),
             CollectStep::DropCacheAndFinish => {
-                self.bar_cache.remove(&symbol, &job.timeframe);
-                job.uses_cache = false;
+                self.drop_cached_series(job);
                 self.finish_fresh(job, history_ended)
             }
             CollectStep::FinishFresh => self.finish_fresh(job, history_ended),
             CollectStep::Merge => self.merge_into_cache(job, history_ended),
         }
+    }
+
+    /// Drops the cached series the job was extending; the walk goes on fresh.
+    fn drop_cached_series(&mut self, job: &mut ProfileBarJob) {
+        self.bar_cache
+            .remove(&job.request.wire.symbol, &job.timeframe);
+        job.uses_cache = false;
     }
 
     /// Abandons the cache and walks the whole range again from its end.
@@ -828,17 +849,22 @@ pub(crate) fn choose_source(
     .with_estimate(timeframe, bars.len())
 }
 
+/// The timeframes the connected EA supports.
+pub(crate) fn supported_timeframes(state: &BridgeState) -> Vec<String> {
+    state
+        .status
+        .lock()
+        .expect("bridge status mutex poisoned")
+        .supported_timeframes
+        .clone()
+}
+
 /// Timeframe an approximate profile of `request` would page, for the log.
 pub(crate) fn collect_timeframe(
     state: &BridgeState,
     request: &TickProfileRequest,
 ) -> Option<String> {
-    let supported = state
-        .status
-        .lock()
-        .expect("bridge status mutex poisoned")
-        .supported_timeframes
-        .clone();
+    let supported = supported_timeframes(state);
     timeframe_for(range_ms(request), &supported, MAX_PROFILE_BARS)
 }
 
@@ -929,12 +955,7 @@ pub(crate) fn start_bar_collect(
     state: &BridgeState,
     request: TickProfileRequest,
 ) {
-    let supported = state
-        .status
-        .lock()
-        .expect("bridge status mutex poisoned")
-        .supported_timeframes
-        .clone();
+    let supported = supported_timeframes(state);
     let started = {
         let mut controller = state
             .tick_controller
@@ -1004,4 +1025,18 @@ pub(crate) fn clear_profile_bar_slots(state: &BridgeState) {
         .expected_profile_bars
         .lock()
         .expect("profile bars mutex poisoned") = None;
+}
+
+/// Forgets every profile request in flight, tick pages and bar pages alike, so
+/// no late answer is taken for it.
+pub(crate) fn clear_profile_request_slots(state: &BridgeState) {
+    *state
+        .pending_tick_profile
+        .lock()
+        .expect("tick profile mutex poisoned") = None;
+    *state
+        .expected_tick_profile
+        .lock()
+        .expect("tick profile mutex poisoned") = None;
+    clear_profile_bar_slots(state);
 }
