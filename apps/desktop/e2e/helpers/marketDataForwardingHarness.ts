@@ -10,6 +10,7 @@ export async function startMarketDataForwarding() {
   const connection = createMarketDataConnection();
   const received: string[] = [];
   connection.port.onTickProfile((profile) => received.push(`profile:${profile.symbol}`));
+  connection.port.onTickProfileLive((profile) => received.push(`live:${profile.symbol}`));
   connection.port.onTickProfileCancelled((event) => received.push(`cancelled:${event.symbol}`));
   connection.port.onTickProfileError((event) => received.push(`error:${event.symbol}`));
   const run: BridgeEffectRun = { disposed: false, bridgeState: 'connected' };

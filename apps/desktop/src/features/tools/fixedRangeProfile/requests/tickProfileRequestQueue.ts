@@ -59,6 +59,8 @@ export class TickProfileRequestQueue {
       requestTickProfile: (request) => this.enqueue(ownerId, request),
       cancelTickProfile: () => this.cancel(ownerId),
       onTickProfile: (handler) => this.port.onTickProfile(handler),
+      // A live result is not a terminal event: it never ends the load in flight, it only reaches the drawings.
+      onTickProfileLive: (handler) => this.port.onTickProfileLive(handler),
       onTickProfileCancelled: (handler) => this.port.onTickProfileCancelled(handler),
       onTickProfileError: (handler) => this.port.onTickProfileError(handler),
     };

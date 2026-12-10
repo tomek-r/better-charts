@@ -9,21 +9,36 @@ import {
 } from '../src/features/tools/fixedRangeProfile/requests/fixedRangeProfileRequester';
 import type { FixedRangeProfileState } from '../src/features/tools/fixedRangeProfile/profileState';
 import type { FixedRangeProfileRange } from '../src/features/tools/fixedRangeProfile/fixedRangeProfileRange';
+import type { TickProfileRequest } from '../src/features/bridge/marketDataPort';
+import type { ProfileResult } from '../src/shared/bridge/types';
 
 /**
  * The request side of the fixed range profile, with a fake clock and a fake market data
- * port: throttling, the pending-request wait, stale-result rejection, disposal and the
- * clip of the request end to the quote time.
+ * port: throttling, the pending-request wait, stale-result rejection, disposal, the clip
+ * of the request end to the quote time that opens a live window, and the live results
+ * that replace the periodic reload.
  */
 
 const SYMBOL = 'DEMO.TEST';
 const THROTTLE_MS = 2000;
+/** Two refresh periods: the reload returns only once the host's live results have stopped. */
+const LIVE_RESULT_FRESH_MS = 4000;
+/** How often the host folds a quote into the live window while it keeps it open. */
+const LIVE_TICK_MS = THROTTLE_MS / 2;
 const PENDING_MAX_MS = 300_000;
 const SPINNER_DELAY_MS = SLOW_PROFILE_SPINNER_DELAY_MS;
 const RANGE: FixedRangeProfileRange = { fromMs: 1_000_000, endMs: 9_000_000 };
+/** A range whose end the quote time already passed, so nothing about it is live. */
+const CLOSED_RANGE: FixedRangeProfileRange = { fromMs: 1_000_000, endMs: 3_000_000 };
 const QUOTE_TIME_MS = 5_000_000;
+/** How far past the loaded window a live result folds: inside RANGE, past its clip to the quote time. */
+const LIVE_STEP_MS = 60_000;
 
 const resultFor = (window: { fromMs: number; endMs: number }, symbol = SYMBOL) => profileResultFor(window, symbol);
+
+/** A live result of the request's window, folded `LIVE_STEP_MS` past the end it loaded. */
+const liveResultOf = (request: { fromMs: number; endMs: number }, symbol = SYMBOL) =>
+  resultFor({ fromMs: request.fromMs, endMs: request.endMs + LIVE_STEP_MS }, symbol);
 
 function createRequester(committed: FixedRangeProfileRange | null = RANGE) {
   const market = createFakeMarketDataPort();
@@ -43,14 +58,38 @@ function createRequester(committed: FixedRangeProfileRange | null = RANGE) {
   };
 }
 
-test('the request end is clipped to the quote time', () =>
+/** A requester whose first request for RANGE already came back, with the request it awaited. */
+function createSettledRequester(committed: FixedRangeProfileRange | null = RANGE) {
+  const created = createRequester(committed);
+  created.requester.requestProfile(RANGE);
+  const [request] = created.market.requests;
+  created.market.publisher.publishTickProfile(resultFor(request));
+  return { ...created, request };
+}
+
+test('the request end is clipped to the quote time and the live window keeps running to the range end', () =>
   withFakeClock(() => {
     const { requester, market, state } = createRequester();
     requester.requestProfile(RANGE);
     expect(market.requests).toEqual([
-      { symbol: SYMBOL, fromMs: RANGE.fromMs, endMs: QUOTE_TIME_MS, ...DEFAULT_PROFILE_REQUEST_PARAMS },
+      {
+        symbol: SYMBOL,
+        fromMs: RANGE.fromMs,
+        endMs: QUOTE_TIME_MS,
+        liveUntilMs: RANGE.endMs,
+        ...DEFAULT_PROFILE_REQUEST_PARAMS,
+      },
     ]);
     expect(state.range).toEqual({ fromMs: RANGE.fromMs, toMs: QUOTE_TIME_MS });
+  }));
+
+test('a range that closed before the quote time asks for a one-off profile', () =>
+  withFakeClock(() => {
+    const { requester, market } = createRequester(CLOSED_RANGE);
+    requester.requestProfile(CLOSED_RANGE);
+    expect(market.requests).toEqual([
+      { symbol: SYMBOL, fromMs: CLOSED_RANGE.fromMs, endMs: CLOSED_RANGE.endMs, ...DEFAULT_PROFILE_REQUEST_PARAMS },
+    ]);
   }));
 
 test('a result for the awaited request is painted, a result for any other request is ignored', () =>
@@ -86,6 +125,51 @@ test('a result of an earlier request is ignored once a newer request replaced it
     market.publisher.publishTickProfile(resultFor(market.requests[1]));
     expect(state.profile).toBeDefined();
   }));
+
+test('a live result after the awaited one is painted at once and moves the range end', () =>
+  withFakeClock(() => {
+    const { market, state, request } = createSettledRequester();
+    const live = liveResultOf(request);
+    market.publisher.publishTickProfileLive(live);
+    expect(state.profile).toBe(live);
+    expect(state.range).toEqual({ fromMs: request.fromMs, toMs: live.endMs });
+    // The awaited end moved with the paint, so the full result of the older window no longer belongs here.
+    market.publisher.publishTickProfile(resultFor(request));
+    expect(state.profile).toBe(live);
+  }));
+
+test('a live result for a window that has not settled yet is ignored', () =>
+  withFakeClock(() => {
+    const { requester, market, state } = createRequester();
+    requester.requestProfile(RANGE);
+    market.publisher.publishTickProfileLive(liveResultOf(market.requests[0]));
+    expect(state.profile).toBeUndefined();
+  }));
+
+/** Live results that do not continue this drawing's awaited window inside the committed range it belongs to. */
+const STRAY_LIVE_RESULTS: ReadonlyArray<{ name: string; live: (request: TickProfileRequest) => ProfileResult }> = [
+  { name: 'of another symbol', live: (request) => liveResultOf(request, 'OTHER') },
+  {
+    name: 'starting at another instant',
+    live: (request) => resultFor({ fromMs: request.fromMs + 1, endMs: request.endMs + LIVE_STEP_MS }),
+  },
+  { name: 'that folds no newer instant', live: (request) => resultFor(request) },
+  {
+    name: 'past the committed range end',
+    live: (request) => resultFor({ fromMs: request.fromMs, endMs: RANGE.endMs + 1 }),
+  },
+];
+
+for (const { name, live } of STRAY_LIVE_RESULTS) {
+  test(`a live result ${name} is ignored`, () =>
+    withFakeClock(() => {
+      const { market, state, request } = createSettledRequester();
+      const painted = state.profile;
+      market.publisher.publishTickProfileLive(live(request));
+      expect(state.profile).toBe(painted);
+      expect(state.range).toEqual({ fromMs: request.fromMs, toMs: request.endMs });
+    }));
+}
 
 test('a cancelled or failed event for the awaited request abandons it, one for another request does not', () =>
   withFakeClock(() => {
@@ -124,6 +208,24 @@ test('many refreshes within the throttle window coalesce into one request', () =
     clock.advance(THROTTLE_MS);
     expect(market.requests).toHaveLength(2);
     clock.advance(THROTTLE_MS * 5);
+    expect(market.requests).toHaveLength(2);
+  }));
+
+test('live results hold the 2 s reload back until 4 s after the last one, then the reload is sent', () =>
+  withFakeClock((clock) => {
+    const { requester, market, request } = createSettledRequester();
+    requester.requestThrottledRefresh(RANGE);
+    let foldedEndMs = request.endMs;
+    for (let elapsedMs = 0; elapsedMs < LIVE_RESULT_FRESH_MS; elapsedMs += LIVE_TICK_MS) {
+      clock.advance(LIVE_TICK_MS);
+      foldedEndMs += 1;
+      market.publisher.publishTickProfileLive(resultFor({ fromMs: request.fromMs, endMs: foldedEndMs }));
+      requester.requestThrottledRefresh(RANGE);
+    }
+    expect(market.requests).toHaveLength(1);
+    clock.advance(LIVE_RESULT_FRESH_MS - 1);
+    expect(market.requests).toHaveLength(1);
+    clock.advance(1);
     expect(market.requests).toHaveLength(2);
   }));
 

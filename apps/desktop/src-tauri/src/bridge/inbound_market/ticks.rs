@@ -6,13 +6,15 @@
 //!
 //! The host's own footprint reads travel the same route under their reserved keys: their answers
 //! fill the chart's feed and never reach the frontend. The chart's tick bars read travels it the same
-//! way, under a key of its own.
+//! way, under a key of its own, and so does the open price profile's live read.
 
 use super::super::{
-    abandon_chart_tick_read, abandon_footprint_read, accept_chart_tick_page,
-    accept_footprint_counts_page, accept_footprint_page, bridge_emit, claim_for_session, log_warn,
+    abandon_chart_tick_read, abandon_footprint_read, abandon_profile_live_read,
+    accept_chart_tick_page, accept_footprint_counts_page, accept_footprint_page,
+    accept_profile_live_page, bridge_emit, claim_for_session, drop_live_profile, log_warn,
     ticks_slots, BridgeEvents, BridgeState, Inbound, InboundOutcome, IndicatorTickView,
-    IndicatorTicksRequest, IndicatorTicksUnavailableView, IndicatorTicksView, TICK_ANSWER_TIMEOUT,
+    IndicatorTicksRequest, IndicatorTicksUnavailableView, IndicatorTicksView, PROFILE_LIVE_KEY,
+    TICK_ANSWER_TIMEOUT,
 };
 use std::{sync::Arc, time::Instant};
 use trading_core::protocol::{
@@ -32,6 +34,10 @@ pub(super) fn ticks_snapshot(
 ) -> Option<InboundOutcome> {
     let request = ticks_slots(inbound.state).take_awaited(&snapshot.request_id)?;
     if snapshot.validate(&request.page).is_err() {
+        if request.key == PROFILE_LIVE_KEY {
+            // The page the profile waited for is gone: keeping the read in flight would freeze it.
+            drop_live_profile(inbound.state);
+        }
         return Some(InboundOutcome::ErrorFrame(
             ErrorCode::InvalidMessage,
             "invalid tick history snapshot",
@@ -41,6 +47,9 @@ pub(super) fn ticks_snapshot(
         return Some(InboundOutcome::Continue);
     }
     if accept_footprint_page(inbound.state, inbound.events, &request.key, snapshot) {
+        return Some(InboundOutcome::Continue);
+    }
+    if accept_profile_live_page(inbound.state, inbound.events, &request.key, snapshot) {
         return Some(InboundOutcome::Continue);
     }
     bridge_emit(
@@ -147,7 +156,8 @@ pub(crate) fn expire_awaited_ticks(
 
 /// Ends one awaited tick request with `message`, exactly like a correlated error:
 /// the host warns, a reserved read of the chart's own ticks folds what it kept,
-/// and a frontend read reports its key as unavailable.
+/// the open profile's read is released for the next quote, and a frontend read
+/// reports its key as unavailable.
 fn fail_awaited_tick(
     state: &BridgeState,
     events: &Arc<dyn BridgeEvents>,
@@ -166,6 +176,10 @@ fn fail_awaited_tick(
     if abandon_footprint_read(state, events, &request.key) {
         // No frontend waits for a reserved key: the bars each read took whole keep their
         // footprints.
+        return;
+    }
+    if abandon_profile_live_read(state, &request.key) {
+        // No frontend waits for the live profile's key: the next quote reads those ticks again.
         return;
     }
     bridge_emit(

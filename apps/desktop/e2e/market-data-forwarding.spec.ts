@@ -10,6 +10,8 @@ import { pushEvent } from './helpers/tauriStub';
 
 const profileWindow = { symbol: 'EURUSD', fromMs: 1, endMs: 2 };
 const result = { ...profileWindow, complete: true, bins: [] };
+/** A live result names the newest tick instant folded, past the window the request loaded. */
+const liveResult = { ...result, endMs: profileWindow.endMs + 1 };
 
 test('profile events are forwarded while the run is live and dropped once it is disposed', async ({ page }) => {
   await gotoHarness(page, {});
@@ -23,13 +25,15 @@ test('profile events are forwarded while the run is live and dropped once it is 
     page.evaluate(() => ((globalThis as Record<string, unknown>).forwarding as { received: string[] }).received);
 
   await pushEvent(page, 'tick-profile', result);
+  await pushEvent(page, 'tick-profile-live', liveResult);
   await pushEvent(page, 'tick-profile-cancelled', profileWindow);
   await pushEvent(page, 'tick-profile-error', { ...profileWindow, message: 'boom' });
-  expect(await received()).toEqual(['profile:EURUSD', 'cancelled:EURUSD', 'error:EURUSD']);
+  expect(await received()).toEqual(['profile:EURUSD', 'live:EURUSD', 'cancelled:EURUSD', 'error:EURUSD']);
 
   await page.evaluate(() => ((globalThis as Record<string, unknown>).forwarding as { endRun(): void }).endRun());
   await pushEvent(page, 'tick-profile', result);
+  await pushEvent(page, 'tick-profile-live', liveResult);
   await pushEvent(page, 'tick-profile-cancelled', profileWindow);
   await pushEvent(page, 'tick-profile-error', { ...profileWindow, message: 'late' });
-  expect(await received()).toEqual(['profile:EURUSD', 'cancelled:EURUSD', 'error:EURUSD']);
+  expect(await received()).toEqual(['profile:EURUSD', 'live:EURUSD', 'cancelled:EURUSD', 'error:EURUSD']);
 });

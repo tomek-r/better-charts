@@ -9,6 +9,7 @@ import {
   requestProfile,
   requests,
   respond,
+  respondLive,
   select,
 } from './helpers/fixedRangeProfilePage';
 import { openTradePanel } from './helpers/panel';
@@ -454,6 +455,38 @@ for (const event of ['tick-profile-error', 'tick-profile-cancelled']) {
     expect((await profileState(page)).hasProfile).toBe(false);
   });
 }
+
+/** One minute of ticks: the fold a live result of an open range brings between two full loads. */
+const LIVE_FOLD_MS = 60_000;
+
+test("a live result after the profile paints at once and moves the range's painted end", async ({ page }) => {
+  await commitFutureRange(page);
+  const selected = (await boundaries(page))!.range;
+  const request = (await requests(page))[0];
+  // The stub's quote is older than the selection's end, so the request was clipped to the quote and the host was
+  // asked to keep that window live up to the range's own end.
+  expect(request.args).toMatchObject({
+    fromMs: selected.fromMs,
+    endMs: STUB_NOW,
+    liveUntilMs: selected.endMs,
+  });
+
+  await respond(page);
+  await expect.poll(async () => (await profileState(page)).hasProfile).toBe(true);
+  const paintedEndMs = (await profileState(page)).range!.toMs;
+  expect(paintedEndMs).toBe(STUB_NOW);
+  const liveEndMs = paintedEndMs + LIVE_FOLD_MS;
+  expect(liveEndMs).toBeGreaterThan(paintedEndMs);
+  expect(liveEndMs).toBeLessThanOrEqual(selected.endMs);
+
+  await respondLive(page, 0, liveEndMs);
+
+  const live = await profileState(page);
+  expect(live.range!.toMs).toBe(liveEndMs);
+  expect(live.hasProfile).toBe(true);
+  // The live event painted it; no reload was asked for.
+  expect(await requests(page)).toHaveLength(1);
+});
 
 test('a rejected request_tick_profile surfaces an error and leaves no profile pending', async ({ page }) => {
   await gotoWithStub(page, { failures: { request_tick_profile: 'Tick service unavailable' } });
