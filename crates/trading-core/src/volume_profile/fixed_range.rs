@@ -2,6 +2,7 @@ use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use thiserror::Error;
 
 use super::{price_string, Tick, TICK_FLAG_ASK, TICK_FLAG_BID};
 
@@ -18,31 +19,15 @@ pub const MAX_PROFILE_BINS: u32 = 1000;
 pub const DEFAULT_VALUE_AREA_PERCENT: u8 = 70;
 
 /// A rejected profile setting; the variants name the violated bound.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum ProfileSettingError {
+    #[error("rows must be between 1 and {}", MAX_REQUEST_ROWS)]
     RowCountOutOfRange,
+    #[error("ticks per row must be between 1 and {}", MAX_TICKS_PER_ROW)]
     TicksPerRowOutOfRange,
+    #[error("value area percent must be between 1 and 100")]
     ValueAreaPercentOutOfRange,
 }
-
-impl std::fmt::Display for ProfileSettingError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::RowCountOutOfRange => {
-                write!(formatter, "rows must be between 1 and {MAX_REQUEST_ROWS}")
-            }
-            Self::TicksPerRowOutOfRange => write!(
-                formatter,
-                "ticks per row must be between 1 and {MAX_TICKS_PER_ROW}"
-            ),
-            Self::ValueAreaPercentOutOfRange => {
-                write!(formatter, "value area percent must be between 1 and 100")
-            }
-        }
-    }
-}
-
-impl std::error::Error for ProfileSettingError {}
 
 /// How the price range is cut into rows.
 ///
@@ -496,6 +481,11 @@ pub(super) fn finish_profile(
     }
 }
 
+/// Adds two counters, mapping overflow to the accumulator's error message.
+fn add_count(count: u64, added: u64) -> Result<u64, &'static str> {
+    count.checked_add(added).ok_or("profile count overflow")
+}
+
 /// Exact streaming price counts: memory scales with distinct contributing
 /// prices rather than the number of historical ticks. No sampling or rebinning.
 #[derive(Debug, Clone)]
@@ -541,9 +531,7 @@ impl FixedRangeProfileAccumulator {
         let old = self.prices.get(&price).copied().unwrap_or_default();
         let mut next = [0; 3];
         for index in 0..3 {
-            next[index] = old[index]
-                .checked_add(counts[index])
-                .ok_or("profile count overflow")?;
+            next[index] = add_count(old[index], counts[index])?;
         }
         if bid_seen {
             self.bids.insert(price);
@@ -559,15 +547,17 @@ impl FixedRangeProfileAccumulator {
         rejected: u64,
         quotes: Option<(Decimal, Decimal)>,
     ) -> Result<(), &'static str> {
-        self.rejected_ticks = self
-            .rejected_ticks
-            .checked_add(rejected)
-            .ok_or("profile count overflow")?;
+        self.rejected_ticks = add_count(self.rejected_ticks, rejected)?;
         if let Some((low, high)) = quotes {
-            self.min_quote = Some(self.min_quote.map_or(low, |value| value.min(low)));
-            self.max_quote = Some(self.max_quote.map_or(high, |value| value.max(high)));
+            self.widen_quotes(low, high);
         }
         Ok(())
+    }
+
+    /// Widens the quote extremes [`Self::inferred_tick_size`] falls back on.
+    fn widen_quotes(&mut self, low: Decimal, high: Decimal) {
+        self.min_quote = Some(self.min_quote.map_or(low, |value| value.min(low)));
+        self.max_quote = Some(self.max_quote.map_or(high, |value| value.max(high)));
     }
 
     pub fn push(&mut self, tick: &Tick) -> Result<(), &'static str> {
@@ -586,28 +576,22 @@ impl FixedRangeProfileAccumulator {
             return Err("too many distinct profile prices");
         }
         self.bids.insert(tick.bid);
-        let low = tick.bid.min(tick.ask);
-        let high = tick.bid.max(tick.ask);
-        self.min_quote = Some(self.min_quote.map_or(low, |value| value.min(low)));
-        self.max_quote = Some(self.max_quote.map_or(high, |value| value.max(high)));
+        self.widen_quotes(tick.bid.min(tick.ask), tick.bid.max(tick.ask));
         if !valid {
-            self.rejected_ticks = self
-                .rejected_ticks
-                .checked_add(1)
-                .ok_or("profile count overflow")?;
+            self.rejected_ticks = add_count(self.rejected_ticks, 1)?;
             return Ok(());
         }
         if !flagged {
             return Ok(());
         }
         let bid = self.prices.entry(tick.bid).or_default();
-        bid[0] = bid[0].checked_add(1).ok_or("profile count overflow")?;
+        bid[0] = add_count(bid[0], 1)?;
         if bid_changed {
-            bid[1] = bid[1].checked_add(1).ok_or("profile count overflow")?;
+            bid[1] = add_count(bid[1], 1)?;
         }
         if ask_changed {
             let ask = self.prices.entry(tick.ask).or_default();
-            ask[2] = ask[2].checked_add(1).ok_or("profile count overflow")?;
+            ask[2] = add_count(ask[2], 1)?;
         }
         Ok(())
     }
