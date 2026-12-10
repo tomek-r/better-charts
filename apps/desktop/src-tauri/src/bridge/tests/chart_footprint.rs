@@ -49,6 +49,18 @@ fn candle_with_ticks(time_ms: i64, close: &str, tick_volume: u64) -> MarketCandl
     }
 }
 
+/// A bar whose every price is `close`, with one tick counted in it and a real volume of its own, as a
+/// symbol that reports the lots it traded sends it: a window of these weighs its trades by the volume
+/// their ticks report rather than by the trades it counts.
+fn candle_with_real_volume(time_ms: i64, close: &str) -> MarketCandle {
+    MarketCandle {
+        // Any real volume above zero names a symbol that reports the lots traded, so the window weighs
+        // the volume each of its ticks moved.
+        real_volume: 2,
+        ..candle(time_ms, close)
+    }
+}
+
 /// The window the chart loads over these tests' symbols.
 fn snapshot(window: &[MarketCandle]) -> MarketSnapshot {
     MarketSnapshot {
@@ -217,9 +229,9 @@ fn enabling_the_chart_footprint_reads_the_window_it_shows() {
 #[test]
 fn a_finished_window_read_publishes_its_complete_bars_oldest_first() {
     let window = [
-        candle(0, "100"),
-        candle(MINUTE_MS, "100"),
-        candle(2 * MINUTE_MS, "100"),
+        candle_with_real_volume(0, "100"),
+        candle_with_real_volume(MINUTE_MS, "100"),
+        candle_with_real_volume(2 * MINUTE_MS, "100"),
     ];
     let (state, recorded) = chart_state(&window);
     let events: Arc<dyn BridgeEvents> = recorded.clone();
@@ -373,7 +385,10 @@ fn a_window_read_publishes_the_newest_bars_after_its_first_page() {
 
 #[test]
 fn a_whole_reread_of_the_forming_bar_publishes_its_footprint() {
-    let window = [candle(0, "100"), candle(MINUTE_MS, "100")];
+    let window = [
+        candle_with_real_volume(0, "100"),
+        candle_with_real_volume(MINUTE_MS, "100"),
+    ];
     let (state, recorded) = chart_state(&window);
     let events: Arc<dyn BridgeEvents> = recorded.clone();
     enable(&state);

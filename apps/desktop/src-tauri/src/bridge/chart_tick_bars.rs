@@ -30,12 +30,11 @@ use crate::chart_footprint::tick_bars::{TickBarFootprintEvents, TickBarFootprint
 use crate::chart_tick_read::{
     frame_page_bound, ChartTickRead, ReadStep, TickBarsDraw, TickWindow, MILLISECONDS_PER_SECOND,
 };
-use crate::footprint_feed::to_trade_tick;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, MutexGuard};
 use tauri::State;
-use trading_core::footprint::FootprintSettings;
+use trading_core::footprint::{footprint_trade, FootprintSettings, TradeWeighting};
 use trading_core::tick_bars::{priced_ticks, RangeSize, TickBar, TickGrouping};
 
 /// The key the chart's tick read is routed under. The frontend never asks for it, and an answer under
@@ -444,7 +443,8 @@ fn accept_walk_page(
     events: &Arc<dyn BridgeEvents>,
     snapshot: &TickHistorySnapshot,
 ) {
-    let priced = priced_ticks(&snapshot.ticks, to_trade_tick);
+    let weighting = tick_chart_weighting(state);
+    let priced = priced_ticks(&snapshot.ticks, |tick| footprint_trade(tick, weighting));
     let folded = fold_chart_tick_page(state, snapshot, walk_read, |held, page_bound| {
         let step = held.read.accept_page(
             snapshot.from_ms,
@@ -470,7 +470,8 @@ fn accept_live_tail_page(
     events: &Arc<dyn BridgeEvents>,
     snapshot: &TickHistorySnapshot,
 ) {
-    let priced = priced_ticks(&snapshot.ticks, to_trade_tick);
+    let weighting = tick_chart_weighting(state);
+    let priced = priced_ticks(&snapshot.ticks, |tick| footprint_trade(tick, weighting));
     let newest_answered_ms = snapshot.ticks.last().map(|tick| tick.time_ms);
     let folded = fold_chart_tick_page(state, snapshot, live_read, |held, page_bound| {
         let live = held.read.accept_live_page(
@@ -649,6 +650,20 @@ fn chart_symbol(state: &BridgeState) -> Option<String> {
         .expect("market mutex poisoned")
         .symbol
         .clone()
+}
+
+/// The weighting the chart's ticks take: the volume each tick moved while the chart's MT5 window
+/// reports real volumes, and whole trades while it reports none — as a window holding no candle does,
+/// which leaves only the ticks' own count to weigh them by.
+fn tick_chart_weighting(state: &BridgeState) -> TradeWeighting {
+    let reports_real_volume = state
+        .market
+        .lock()
+        .expect("market mutex poisoned")
+        .candles
+        .last()
+        .is_some_and(|candle| candle.real_volume > 0);
+    TradeWeighting::of_real_volume(reports_real_volume)
 }
 
 /// The read the chart's own walk takes: the interval whose bars it shows now. Its older pages are its

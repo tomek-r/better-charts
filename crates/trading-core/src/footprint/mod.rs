@@ -19,6 +19,10 @@
 //!   the tick rule gives it: a trade above the previous counted trade's price is a buy, below it a
 //!   sell, and at the same price it takes that trade's side. The first trade of a bar counts as a buy.
 //!
+//! [`footprint_trade`] is that rule, and it is the one rule: the MT5-timeframe footprint feed, the
+//! tick-built bars of a tick, seconds or range chart, and the EA's counted pages all read a wire tick
+//! through it, so a bar weighs and sides its trades the same whichever path filled it.
+//!
 //! A trade is one tick whatever volume it moved, so a row's trade counts are the ticks behind its
 //! volume and not the volume itself: a tick of two and a half lots is one trade.
 //!
@@ -35,12 +39,14 @@ mod chart;
 mod rows;
 mod stacked;
 mod summary;
+mod trade;
 
 pub use chart::{bar_footprint, BarFootprint, ChartFootprintRow};
 pub use chart::{FootprintSettings, FootprintVolume};
 pub use rows::footprint_rows;
 pub use stacked::{stacked_imbalance_zones, ImbalanceZone};
 pub use summary::{summarize_footprint, FootprintSummary};
+pub use trade::{footprint_trade, TradeWeighting};
 
 use rust_decimal::Decimal;
 use serde::Serialize;

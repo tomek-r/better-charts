@@ -29,14 +29,12 @@ mod counts;
 pub(crate) use counts::{CountsLive, CountsOutcome, CountsPage, CountsRead};
 
 use rust_decimal::Decimal;
-use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 use trading_core::footprint::{
-    bar_footprint, BarFootprint, FootprintSettings, FootprintTick, TickSide,
+    bar_footprint, footprint_trade, BarFootprint, FootprintSettings, FootprintTick, TradeWeighting,
 };
 use trading_core::protocol::{MarketCandle, MarketTick};
-use trading_core::volume_profile::TICK_FLAG_BID;
 
 /// Most ticks one footprint read keeps. A deeper read costs the EA's reader one page at a time, and a
 /// footprint's history is limited to the recent bars too; the bars beyond the budget read `na`.
@@ -114,17 +112,24 @@ pub(crate) fn forming_bars(candles: &[MarketCandle], read_end_ms: i64) -> Option
 
 /// The trades of each bar of `bars`, keyed by the bar's opening time. A tick belongs to the bar whose
 /// `[open, next open)` holds its time; the newest bar is open-ended, and a tick before the first bar
-/// belongs to no bar of the window and is dropped.
+/// belongs to no bar of the window and is dropped. Each tick is weighed and sided by
+/// [`footprint_trade`], with the weighting its bar's candle reported: the volume the tick moved when
+/// the candle reported a real volume, whole trades otherwise.
 pub(crate) fn group_ticks(
     ticks: &[MarketTick],
     bars: &[BarSpan],
 ) -> BTreeMap<i64, Vec<FootprintTick>> {
     let mut by_bar: BTreeMap<i64, Vec<FootprintTick>> = BTreeMap::new();
     for tick in ticks {
-        let (Some(index), Some(trade)) = (bar_of(bars, tick.time_ms), to_trade_tick(tick)) else {
+        let Some(index) = bar_of(bars, tick.time_ms) else {
             continue;
         };
-        by_bar.entry(bars[index].open_ms).or_default().push(trade);
+        let bar = bars[index];
+        let weighting = TradeWeighting::of_real_volume(bar.real_volume);
+        let Some(trade) = footprint_trade(tick, weighting) else {
+            continue;
+        };
+        by_bar.entry(bar.open_ms).or_default().push(trade);
     }
     by_bar
 }
@@ -133,93 +138,6 @@ pub(crate) fn group_ticks(
 fn bar_of(bars: &[BarSpan], time_ms: i64) -> Option<usize> {
     bars.partition_point(|bar| bar.open_ms <= time_ms)
         .checked_sub(1)
-}
-
-/// One wire tick as a footprint trade: the price it moved at, the volume it moved and the side its
-/// flags name.
-///
-/// A tick whose flags name no side — neither, or both — takes the side the quote rule reads from its
-/// own prices: with a last price and a bid and an ask, a last above their mid bought and one below it
-/// sold, and a last at the mid names no side, which the tick rule then decides. A tick without a last
-/// price is a quote priced at its mid already and keeps no side of its own either. `None` when the wire
-/// names no positive price to trade at, or when a tick that moved no volume and no bid is no trade.
-pub(crate) fn to_trade_tick(tick: &MarketTick) -> Option<FootprintTick> {
-    let volume = traded_volume(tick);
-    if !counts_as_trade(tick, volume) {
-        return None;
-    }
-    Some(FootprintTick {
-        time_ms: tick.time_ms,
-        price: traded_price(tick)?,
-        volume,
-        side: trade_side(tick),
-    })
-}
-
-/// Whether the tick is one of its bar's trades: a tick that moved a volume always is, and a tick that
-/// moved none — a quote update — only when it moved the bid. MT5's Tick Volume counts the ticks that
-/// changed the bid, so leaving a quote-only tick that moved only the ask or the last price out is what
-/// makes a bar's footprint volume equal it.
-fn counts_as_trade(tick: &MarketTick, volume: Decimal) -> bool {
-    volume > Decimal::ZERO || tick.flags & TICK_FLAG_BID != 0
-}
-
-/// The side the tick trades on: the side its flags name, or — when they name none, neither or both —
-/// the side its own last price gives against its own bid/ask mid.
-fn trade_side(tick: &MarketTick) -> TickSide {
-    match TickSide::from_flags(tick.flags) {
-        TickSide::Unknown => quote_rule_side(tick),
-        side => side,
-    }
-}
-
-/// The side the tick's own last price names against its own bid/ask mid, the quote rule of Lee and
-/// Ready: above the mid the trade took the ask, below it the bid, and at the mid it names no side,
-/// which leaves the tick rule to decide.
-///
-/// A tick without a last price is a quote priced at its mid already, and one without both quotes has
-/// no mid to compare with: both name no side here.
-fn quote_rule_side(tick: &MarketTick) -> TickSide {
-    let (Some(last), Some(mid)) = (positive_decimal(&tick.last), positive_mid(tick)) else {
-        return TickSide::Unknown;
-    };
-    match last.cmp(&mid) {
-        Ordering::Greater => TickSide::Buy,
-        Ordering::Less => TickSide::Sell,
-        Ordering::Equal => TickSide::Unknown,
-    }
-}
-
-/// The price the tick traded at: the last price when the broker reports one. A quote-only feed (CFDs,
-/// forex) reports none, so its tick trades at the mid price, which moves whichever side re-quotes and
-/// so gives the tick rule a change to read; without an ask the bid stands in.
-fn traded_price(tick: &MarketTick) -> Option<Decimal> {
-    positive_decimal(&tick.last).or_else(|| mid_price(tick))
-}
-
-/// The mid of the tick's bid and ask when both are positive, the bid alone when only it is.
-fn mid_price(tick: &MarketTick) -> Option<Decimal> {
-    positive_mid(tick).or_else(|| positive_decimal(&tick.bid))
-}
-
-/// The mid of the tick's bid and ask when both are positive: the price a quote trades at, and the
-/// price the quote rule compares a last price with.
-fn positive_mid(tick: &MarketTick) -> Option<Decimal> {
-    let bid = positive_decimal(&tick.bid)?;
-    let ask = positive_decimal(&tick.ask)?;
-    Some((bid + ask) / Decimal::TWO)
-}
-
-/// The volume the tick moved: the real volume when the symbol reports one, the tick count otherwise,
-/// which is all a forex tick carries. `0` means "no volume", which the footprint counts as one trade.
-fn traded_volume(tick: &MarketTick) -> Decimal {
-    positive_decimal(&tick.volume_real).unwrap_or_else(|| Decimal::from(tick.volume))
-}
-
-/// `value` as a decimal above zero; `None` when the wire text is not one.
-fn positive_decimal(value: &str) -> Option<Decimal> {
-    let decimal = value.parse::<Decimal>().ok()?;
-    (decimal > Decimal::ZERO).then_some(decimal)
 }
 
 /// One page of a footprint read: the bars it covers, and the ticks it may bring.

@@ -1,10 +1,12 @@
 use super::{
-    footprint_window, forming_bars, group_ticks, to_trade_tick, BarSpan, FootprintFeed,
-    FootprintTicks, FormingBars, PageAnswer, PageOutcome, TickPage, FORMING_REREAD_INTERVAL,
+    footprint_window, forming_bars, group_ticks, BarSpan, FootprintFeed, FootprintTicks,
+    FormingBars, PageAnswer, PageOutcome, TickPage, FORMING_REREAD_INTERVAL,
 };
 use rust_decimal::Decimal;
 use std::time::{Duration, Instant};
-use trading_core::footprint::{FootprintTick, TickSide, TICK_FLAG_BUY, TICK_FLAG_SELL};
+use trading_core::footprint::{
+    footprint_trade, FootprintTick, TickSide, TradeWeighting, TICK_FLAG_BUY, TICK_FLAG_SELL,
+};
 use trading_core::protocol::{MarketCandle, MarketTick};
 use trading_core::volume_profile::{TICK_FLAG_ASK, TICK_FLAG_BID};
 
@@ -96,9 +98,10 @@ fn quoted_tick(last: &str, flags: u32) -> MarketTick {
     }
 }
 
-/// The side `to_trade_tick` gives a tick trading `last` between [`MID_BID`] and [`MID_ASK`].
+/// The side `footprint_trade` gives a tick trading `last` between [`MID_BID`] and [`MID_ASK`], on a
+/// feed whose ticks count as whole trades.
 fn side_between(last: &str, flags: u32) -> Option<TickSide> {
-    to_trade_tick(&quoted_tick(last, flags)).map(|trade| trade.side)
+    footprint_trade(&quoted_tick(last, flags), TradeWeighting::TradeCount).map(|trade| trade.side)
 }
 
 /// Three M1 bars opening every minute from 0; the newest reaches `read_end_ms`.
@@ -265,38 +268,41 @@ fn the_forming_bar_and_the_one_before_it_end_where_the_chart_says() {
 
 #[test]
 fn the_last_price_is_the_traded_price_and_the_bid_stands_in_for_it() {
+    // The price rule both weightings share: the last price, the mid of a quote, the bid alone.
     let mut tick = wire_tick(1_000, "1.5", "1", TICK_FLAG_BUY);
     assert_eq!(
-        to_trade_tick(&tick).map(|trade| trade.price),
+        footprint_trade(&tick, TradeWeighting::TradeCount).map(|trade| trade.price),
         Some(dec("1.5"))
     );
 
     tick.last = "1.6".to_string();
     assert_eq!(
-        to_trade_tick(&tick).map(|trade| trade.price),
+        footprint_trade(&tick, TradeWeighting::TradeCount).map(|trade| trade.price),
         Some(dec("1.6")),
         "the last price wins over the bid"
     );
 
     tick.last = "0".to_string();
     assert_eq!(
-        to_trade_tick(&tick).map(|trade| trade.price),
+        footprint_trade(&tick, TradeWeighting::TradeCount).map(|trade| trade.price),
         Some(dec("1.5")),
-        "a last of zero is no price at all"
+        "a last of zero is no price at all, so the quote trades at its mid"
     );
 
     tick.bid = "0".to_string();
     assert!(
-        to_trade_tick(&tick).is_none(),
+        footprint_trade(&tick, TradeWeighting::TradeCount).is_none(),
         "a tick with no positive price names no trade"
     );
 }
 
 #[test]
 fn the_real_volume_is_the_traded_volume_and_the_tick_count_stands_in_for_it() {
+    // The real-volume weighting: the volume the tick moved, or its tick count when the broker reports
+    // no real volume.
     let mut tick = wire_tick(1_000, "1.5", "2.75", TICK_FLAG_BUY);
     assert_eq!(
-        to_trade_tick(&tick).map(|trade| trade.volume),
+        footprint_trade(&tick, TradeWeighting::RealVolume).map(|trade| trade.volume),
         Some(dec("2.75")),
         "the real volume wins"
     );
@@ -304,35 +310,53 @@ fn the_real_volume_is_the_traded_volume_and_the_tick_count_stands_in_for_it() {
     tick.volume_real = "0".to_string();
     tick.volume = 7;
     assert_eq!(
-        to_trade_tick(&tick).map(|trade| trade.volume),
+        footprint_trade(&tick, TradeWeighting::RealVolume).map(|trade| trade.volume),
         Some(dec("7")),
-        "a symbol without real volume trades one tick at a time"
+        "a tick that reports no real volume weighs its tick count"
     );
 }
 
 #[test]
 fn a_tick_that_moved_no_volume_counts_only_when_it_moved_the_bid() {
+    // The trade-count weighting: a tick that moved no volume is a trade only when it moved the bid,
+    // and it then counts as one trade of no volume of its own, like every other counted trade.
     assert!(
-        to_trade_tick(&volume_less_tick(1_000, TICK_FLAG_ASK)).is_none(),
+        footprint_trade(
+            &volume_less_tick(1_000, TICK_FLAG_ASK),
+            TradeWeighting::TradeCount
+        )
+        .is_none(),
         "an ask-only quote is no trade: MT5's Tick Volume does not count it"
     );
     assert!(
-        to_trade_tick(&volume_less_tick(1_000, TICK_FLAG_LAST)).is_none(),
+        footprint_trade(
+            &volume_less_tick(1_000, TICK_FLAG_LAST),
+            TradeWeighting::TradeCount
+        )
+        .is_none(),
         "nor is a quote that only moved the last price"
     );
     assert_eq!(
-        to_trade_tick(&volume_less_tick(1_000, TICK_FLAG_BID)).map(|trade| trade.volume),
-        Some(dec("0")),
-        "a bid change is a trade even without a volume, as Tick Volume counts it"
+        footprint_trade(
+            &volume_less_tick(1_000, TICK_FLAG_BID),
+            TradeWeighting::TradeCount
+        )
+        .map(|trade| trade.volume),
+        Some(Decimal::ZERO),
+        "a bid change is a trade, and the bar counts it as one trade of no volume"
     );
 }
 
 #[test]
 fn a_tick_that_moved_a_volume_is_a_trade_whatever_its_flags() {
     assert_eq!(
-        to_trade_tick(&wire_tick(1_000, "100", "2.5", TICK_FLAG_ASK)).map(|trade| trade.volume),
+        footprint_trade(
+            &wire_tick(1_000, "100", "2.5", TICK_FLAG_ASK),
+            TradeWeighting::RealVolume
+        )
+        .map(|trade| trade.volume),
         Some(dec("2.5")),
-        "a tick of real volume is a trade without a bid change"
+        "a tick of real volume is a trade without a bid change, and weighs the volume it moved"
     );
 }
 
@@ -358,17 +382,18 @@ fn the_flags_name_the_side_and_time_of_the_trade() {
     let tick = wire_tick(1_234, "1.5", "0", TICK_FLAG_SELL);
 
     assert_eq!(
-        to_trade_tick(&tick),
+        footprint_trade(&tick, TradeWeighting::TradeCount),
         Some(FootprintTick {
             time_ms: 1_234,
             price: dec("1.5"),
-            volume: dec("1"),
+            volume: Decimal::ZERO,
             side: TickSide::Sell,
         }),
-        "a tick without real volume trades its one tick"
+        "a tick whose flags name a sell counts one sell trade, weighing no volume of its own"
     );
     assert_eq!(
-        to_trade_tick(&wire_tick(1, "1.5", "1", 0)).map(|trade| trade.side),
+        footprint_trade(&wire_tick(1, "1.5", "1", 0), TradeWeighting::TradeCount)
+            .map(|trade| trade.side),
         Some(TickSide::Unknown),
         "an unflagged tick converts, with no side of its own"
     );
@@ -383,30 +408,32 @@ fn an_unreadable_price_names_no_trade() {
     };
 
     assert_eq!(
-        to_trade_tick(&tick).map(|trade| trade.price),
+        footprint_trade(&tick, TradeWeighting::TradeCount).map(|trade| trade.price),
         Some(dec("1.5")),
-        "the bid still names a price"
+        "the mid of the positive bid and ask still names a price"
     );
     let unreadable = MarketTick {
         bid: "also not a price".to_string(),
         ..tick
     };
-    assert!(to_trade_tick(&unreadable).is_none());
+    assert!(footprint_trade(&unreadable, TradeWeighting::TradeCount).is_none());
 }
 
 #[test]
 fn a_tick_flagged_both_ways_takes_the_side_its_last_price_gives_against_its_mid() {
+    // A tick whose flags name both sides falls to the quote rule, read with the half point a last
+    // rounded to the price's digits may sit off its mid.
     let both = TICK_FLAG_BUY | TICK_FLAG_SELL;
 
     assert_eq!(
-        to_trade_tick(&quoted_tick("100.6", both)),
+        footprint_trade(&quoted_tick("100.6", both), TradeWeighting::TradeCount),
         Some(FootprintTick {
             time_ms: 1_000,
             price: dec("100.6"),
-            volume: dec("1"),
+            volume: Decimal::ZERO,
             side: TickSide::Buy,
         }),
-        "a last above the mid took the ask, and the trade keeps the tick's price and volume"
+        "a last above the mid took the ask, and the trade keeps the price and no volume"
     );
     assert_eq!(
         side_between("100.2", both),
@@ -464,7 +491,7 @@ fn a_tick_without_a_last_price_keeps_no_side_of_its_own() {
         ..quoted_tick("100.6", both)
     };
     assert_eq!(
-        to_trade_tick(&no_ask).map(|trade| trade.side),
+        footprint_trade(&no_ask, TradeWeighting::TradeCount).map(|trade| trade.side),
         Some(TickSide::Unknown),
         "without an ask there is no mid to compare a last price with"
     );
@@ -929,16 +956,45 @@ fn a_read_keeps_exactly_the_ticks_of_the_bars_it_took_whole() {
             .iter()
             .map(|trade| (trade.time_ms, trade.volume))
             .collect::<Vec<_>>(),
-        vec![(5, dec("3")), (MINUTE_MS - 1, dec("4"))]
+        vec![(5, Decimal::ZERO), (MINUTE_MS - 1, Decimal::ZERO)],
+        "a window whose candles report no real volume counts every tick one trade of no volume"
     );
     assert_eq!(
         ticks[&(2 * MINUTE_MS)]
             .iter()
             .map(|trade| (trade.time_ms, trade.volume))
             .collect::<Vec<_>>(),
-        vec![(2 * MINUTE_MS + 1, dec("2")), (2 * MINUTE_MS + 7, dec("1")),]
+        vec![
+            (2 * MINUTE_MS + 1, Decimal::ZERO),
+            (2 * MINUTE_MS + 7, Decimal::ZERO),
+        ]
     );
     assert!(feed.incomplete_bars().is_empty());
+}
+
+#[test]
+fn a_bar_whose_candle_reported_a_real_volume_weighs_the_volume_each_tick_moved() {
+    let bars = vec![BarSpan {
+        open_ms: 0,
+        end_ms: MINUTE_MS,
+        tick_volume: 0,
+        real_volume: true,
+    }];
+    let ticks = [
+        wire_tick(1, "100", "2.5", TICK_FLAG_BUY),
+        wire_tick(2, "100", "3", TICK_FLAG_SELL),
+    ];
+
+    let by_bar = group_ticks(&ticks, &bars);
+
+    assert_eq!(
+        by_bar[&0]
+            .iter()
+            .map(|trade| trade.volume)
+            .collect::<Vec<_>>(),
+        vec![dec("2.5"), dec("3")],
+        "the real-volume weighting weighs the real volume each tick moved"
+    );
 }
 
 #[test]
@@ -1172,10 +1228,10 @@ fn the_incremental_reread_keeps_the_ticks_before_the_millisecond_it_asks_from() 
             .map(|trade| (trade.time_ms, trade.volume))
             .collect::<Vec<_>>(),
         vec![
-            (MINUTE_MS + 1, dec("2")),
-            (MINUTE_MS + 2, dec("1")),
-            (MINUTE_MS + 2, dec("3")),
-            (MINUTE_MS + 3, dec("5")),
+            (MINUTE_MS + 1, Decimal::ZERO),
+            (MINUTE_MS + 2, Decimal::ZERO),
+            (MINUTE_MS + 2, Decimal::ZERO),
+            (MINUTE_MS + 3, Decimal::ZERO),
         ],
         "the ticks before the asked millisecond are kept and the one asked for is counted once"
     );
@@ -1340,11 +1396,11 @@ fn the_closing_read_resumes_from_the_last_millisecond_of_the_whole_reread() {
             .map(|trade| (trade.time_ms, trade.volume))
             .collect::<Vec<_>>(),
         vec![
-            (MINUTE_MS + 1, dec("2")),
-            (MINUTE_MS + 2, dec("1")),
-            (MINUTE_MS + 5, dec("4")),
+            (MINUTE_MS + 1, Decimal::ZERO),
+            (MINUTE_MS + 2, Decimal::ZERO),
+            (MINUTE_MS + 5, Decimal::ZERO),
         ],
-        "the closed bar holds the ticks before the resumed millisecond and those from it on"
+        "the closed bar holds the ticks before the resumed millisecond and those from it on, one trade each"
     );
     assert!(feed.incomplete_bars().is_empty());
 }
@@ -1577,6 +1633,8 @@ fn a_live_read_costs_one_page_while_it_fits() {
 
 #[test]
 fn a_quote_tick_trades_at_the_mid_price_and_the_bid_stands_in_without_an_ask() {
+    // The quote's price under the trade-count weighting: a tick without a last price trades at the mid
+    // of its bid and ask, and at its bid alone when it quotes no ask.
     let quote = MarketTick {
         bid: "25657.69".to_string(),
         ask: "25658.99".to_string(),
@@ -1584,7 +1642,7 @@ fn a_quote_tick_trades_at_the_mid_price_and_the_bid_stands_in_without_an_ask() {
         ..wire_tick(1, "0", "0", 0)
     };
     assert_eq!(
-        to_trade_tick(&quote).map(|trade| trade.price),
+        footprint_trade(&quote, TradeWeighting::TradeCount).map(|trade| trade.price),
         Some(dec("25658.34")),
         "a tick without a last price trades between its bid and its ask"
     );
@@ -1593,7 +1651,7 @@ fn a_quote_tick_trades_at_the_mid_price_and_the_bid_stands_in_without_an_ask() {
         ..quote.clone()
     };
     assert_eq!(
-        to_trade_tick(&bid_only).map(|trade| trade.price),
+        footprint_trade(&bid_only, TradeWeighting::TradeCount).map(|trade| trade.price),
         Some(dec("25657.69")),
         "without an ask the bid names the price"
     );
@@ -1603,7 +1661,7 @@ fn a_quote_tick_trades_at_the_mid_price_and_the_bid_stands_in_without_an_ask() {
 fn a_tick_flagged_both_ways_converts_with_no_side_of_its_own() {
     let tick = wire_tick(1, "1.5", "0", 2 | 4 | TICK_FLAG_BUY | TICK_FLAG_SELL);
     assert_eq!(
-        to_trade_tick(&tick).map(|trade| trade.side),
+        footprint_trade(&tick, TradeWeighting::TradeCount).map(|trade| trade.side),
         Some(TickSide::Unknown)
     );
 }

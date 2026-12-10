@@ -120,7 +120,7 @@ pub fn tick_price(tick: &MarketTick) -> Option<Decimal> {
 /// tick as a trade.
 pub fn priced_ticks(
     ticks: &[MarketTick],
-    trade_of: fn(&MarketTick) -> Option<FootprintTick>,
+    trade_of: impl Fn(&MarketTick) -> Option<FootprintTick>,
 ) -> Vec<PricedTick> {
     let mut priced = Vec::with_capacity(ticks.len());
     for tick in ticks {
