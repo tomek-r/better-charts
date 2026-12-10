@@ -23,13 +23,19 @@ use super::{
     bridge_emit, cached_tick_size, log_warn, queue_indicator_ticks, tauri_events, BridgeEvents,
     BridgeState, IndicatorTicksRequest, TickHistorySnapshot,
 };
+use crate::chart_footprint::events::{
+    FootprintChart, CHART_FOOTPRINT_EVENT, CHART_FOOTPRINT_FORMING_EVENT,
+};
+use crate::chart_footprint::tick_bars::{TickBarFootprintEvents, TickBarFootprints};
 use crate::chart_tick_read::{
     frame_page_bound, ChartTickRead, ReadStep, TickBarsDraw, TickWindow, MILLISECONDS_PER_SECOND,
 };
+use crate::footprint_feed::to_trade_tick;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, MutexGuard};
 use tauri::State;
+use trading_core::footprint::FootprintSettings;
 use trading_core::tick_bars::{priced_ticks, RangeSize, TickBar, TickGrouping};
 
 /// The key the chart's tick read is routed under. The frontend never asks for it, and an answer under
@@ -109,19 +115,71 @@ pub(crate) struct HeldChartTickRead {
     symbol: String,
     interval: String,
     read: ChartTickRead,
+    footprints: TickBarFootprints,
 }
 
 impl HeldChartTickRead {
-    /// The bars a step publishes, named with the symbol and interval the read draws, and the page it
-    /// asks next.
-    fn take_step(&self, step: ReadStep) -> ChartTickStep {
+    /// The bars a step publishes, named with the symbol and interval the read draws, the footprint
+    /// events of the draw it holds, and the page it asks next. Every draw feeds the footprints first,
+    /// even while the chart footprint is off, so turning it on later finds the bars already drawn.
+    fn take_step(&mut self, state: &BridgeState, step: ReadStep) -> ChartTickStep {
+        let (published, footprints) = match &step.draw {
+            Some(draw) => {
+                let footprints = self.footprint_events(state, draw);
+                (step.draw.map(|draw| self.view_of(draw)), footprints)
+            }
+            None => (None, TickBarFootprintEvents::default()),
+        };
         ChartTickStep {
-            published: step.draw.map(|draw| self.view_of(draw)),
+            published,
+            footprints,
             next: step.next.map(|window| ChartTickPage {
                 symbol: self.symbol.clone(),
                 window,
             }),
         }
+    }
+
+    /// Folds `draw` into the footprints and names the events to publish for it: the closed bars'
+    /// window when the draw changed them, and the forming bar when the draw holds bars. Nothing while
+    /// the footprint is off, the symbol has no tick size, or no settings stand.
+    fn footprint_events(
+        &mut self,
+        state: &BridgeState,
+        draw: &TickBarsDraw,
+    ) -> TickBarFootprintEvents {
+        let closed_changed = self.footprints.apply_draw(draw);
+        let Some((chart, settings)) = self.footprint_chart_settings(state) else {
+            return TickBarFootprintEvents::default();
+        };
+        TickBarFootprintEvents {
+            window: closed_changed.then(|| self.footprints.window_event(&chart, &settings)),
+            forming: (!draw.bars.is_empty())
+                .then(|| self.footprints.forming_event(&chart, &settings)),
+        }
+    }
+
+    /// The chart the footprint events name — this read's symbol, its interval as the timeframe, and
+    /// the symbol's tick size — with the settings over the bars drawn so far; `None` while the chart
+    /// footprint is off or either is unknown.
+    fn footprint_chart_settings(
+        &self,
+        state: &BridgeState,
+    ) -> Option<(FootprintChart, FootprintSettings)> {
+        if !crate::chart_footprint::is_on(state) {
+            return None;
+        }
+        let mintick = crate::chart_footprint::mintick_of(state, &self.symbol)?;
+        let settings =
+            crate::chart_footprint::tick_bar_settings(state, self.footprints.row_basis(), mintick)?;
+        Some((
+            FootprintChart {
+                symbol: self.symbol.clone(),
+                timeframe: self.interval.clone(),
+                mintick,
+            },
+            settings,
+        ))
     }
 
     /// The payload one draw publishes.
@@ -140,6 +198,7 @@ impl HeldChartTickRead {
 /// asks the peer for.
 struct ChartTickStep {
     published: Option<ChartTickBarsView>,
+    footprints: TickBarFootprintEvents,
     next: Option<ChartTickPage>,
 }
 
@@ -254,12 +313,13 @@ pub(crate) fn show_chart_tick_bars_inner(
     }
     let (read, step) = ChartTickRead::start(grouping, newest_ms, page_bound);
     let step = {
-        let held = HeldChartTickRead {
+        let mut held = HeldChartTickRead {
             symbol,
             interval,
             read,
+            footprints: TickBarFootprints::default(),
         };
-        let step = held.take_step(step);
+        let step = held.take_step(state, step);
         let mut slot = chart_tick_reads(state);
         let outgoing = outgoing_read(slot.take(), &held);
         *slot = Some(ChartTickReads {
@@ -299,7 +359,7 @@ pub(crate) fn request_older_chart_tick_bars_inner(
             return Ok(());
         };
         let step = reads.current.read.request_older(page_bound);
-        reads.current.take_step(step)
+        reads.current.take_step(state, step)
     };
     publish_step(state, events, CHART_TICK_BARS_KEY, step, page_bound);
     Ok(())
@@ -384,7 +444,7 @@ fn accept_walk_page(
     events: &Arc<dyn BridgeEvents>,
     snapshot: &TickHistorySnapshot,
 ) {
-    let priced = priced_ticks(&snapshot.ticks);
+    let priced = priced_ticks(&snapshot.ticks, to_trade_tick);
     let folded = fold_chart_tick_page(state, snapshot, walk_read, |held, page_bound| {
         let step = held.read.accept_page(
             snapshot.from_ms,
@@ -394,7 +454,7 @@ fn accept_walk_page(
             &priced,
             page_bound,
         );
-        held.take_step(step)
+        held.take_step(state, step)
     });
     let Some((step, page_bound)) = folded else {
         return;
@@ -410,7 +470,7 @@ fn accept_live_tail_page(
     events: &Arc<dyn BridgeEvents>,
     snapshot: &TickHistorySnapshot,
 ) {
-    let priced = priced_ticks(&snapshot.ticks);
+    let priced = priced_ticks(&snapshot.ticks, to_trade_tick);
     let newest_answered_ms = snapshot.ticks.last().map(|tick| tick.time_ms);
     let folded = fold_chart_tick_page(state, snapshot, live_read, |held, page_bound| {
         let live = held.read.accept_live_page(
@@ -421,10 +481,13 @@ fn accept_live_tail_page(
             &priced,
             page_bound,
         );
-        let step = held.take_step(ReadStep {
-            draw: live.draw,
-            next: live.next,
-        });
+        let step = held.take_step(
+            state,
+            ReadStep {
+                draw: live.draw,
+                next: live.next,
+            },
+        );
         (step, live.stalled)
     });
     let Some(((step, stalled), page_bound)) = folded else {
@@ -480,7 +543,7 @@ pub(crate) fn abandon_chart_tick_read(
             return true;
         };
         let step = reads.current.read.abandon();
-        reads.current.take_step(step)
+        reads.current.take_step(state, step)
     };
     forget_outgoing_once_drawn(state);
     publish_step(state, events, CHART_TICK_BARS_KEY, step, page_bound);
@@ -503,7 +566,8 @@ pub(crate) fn drop_chart_tick_read(state: &BridgeState) {
 }
 
 /// Publishes the bars one step draws and queues the page it asks next, with no read locked: the
-/// chart hears its bars before the wire hears the next window.
+/// chart hears its bars before the wire hears the next window. The footprint events of the step go
+/// out with its bars, the closed window before the forming bar.
 fn publish_step(
     state: &BridgeState,
     events: &Arc<dyn BridgeEvents>,
@@ -514,9 +578,46 @@ fn publish_step(
     if let Some(view) = step.published {
         bridge_emit(events, CHART_TICK_BARS_EVENT, view);
     }
+    publish_footprint_events(events, step.footprints);
     if let Some(page) = step.next {
         queue_page(state, key, page, page_bound);
     }
+}
+
+/// Publishes the footprint events one batch of tick-built bars carries: the closed bars' window, then
+/// the newest bar forming.
+fn publish_footprint_events(events: &Arc<dyn BridgeEvents>, footprints: TickBarFootprintEvents) {
+    if let Some(window) = footprints.window {
+        bridge_emit(events, CHART_FOOTPRINT_EVENT, window);
+    }
+    if let Some(forming) = footprints.forming {
+        bridge_emit(events, CHART_FOOTPRINT_FORMING_EVENT, forming);
+    }
+}
+
+/// Publishes the footprints of the bars the read the chart draws already holds, for a chart that
+/// turned its footprint on while a tick interval stands drawn: the closed window and the forming
+/// bar, built by [`HeldChartTickRead::footprint_chart_settings`] from the store. Nothing while no
+/// read holds a bar, the footprint is off, or the read's symbol has no tick size.
+pub(crate) fn publish_tick_bar_footprints(state: &BridgeState, events: &Arc<dyn BridgeEvents>) {
+    let footprints = {
+        let mut slot = chart_tick_reads(state);
+        let Some(reads) = slot.as_mut() else {
+            return;
+        };
+        let held = live_read(reads);
+        if held.footprints.is_empty() {
+            return;
+        }
+        let Some((chart, settings)) = held.footprint_chart_settings(state) else {
+            return;
+        };
+        TickBarFootprintEvents {
+            window: Some(held.footprints.window_event(&chart, &settings)),
+            forming: Some(held.footprints.forming_event(&chart, &settings)),
+        }
+    };
+    publish_footprint_events(events, footprints);
 }
 
 /// Queues one page of the chart's tick read on the indicator ticks route, under the key its pages are

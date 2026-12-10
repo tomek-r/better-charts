@@ -10,11 +10,13 @@ import type {
   ChartFootprintFormingEvent,
   ChartFootprintRow,
   Candle,
+  IndicatorTick,
 } from '../src/shared/bridge/types';
 import { palette } from '../src/shared/theme/palette';
 import { waitTwoAnimationFrames } from './helpers/animationFrames';
 import { openChartSettingsTab } from './helpers/chartSettingsDialog';
 import { chooseOption } from './helpers/select';
+import { chartBars, chooseInterval, tickAt } from './helpers/tickChartPage';
 import { DEFAULT_FOOTPRINT_SETTINGS } from './helpers/footprintFixtures';
 import { openChart } from './helpers/openChart';
 import {
@@ -684,6 +686,89 @@ test('choosing Volume footprint keeps the newest bar in view when the pane shows
   expect(view.range).not.toBeNull();
   expect(view.newest).toBeGreaterThanOrEqual(view.range!.from);
   expect(view.newest).toBeLessThanOrEqual(view.range!.to);
+  expectNoErrors(collected);
+});
+
+/** The interval code a tick chart's snapshot carries while the 10-tick interval is shown. */
+const TICK_INTERVAL_CODE = 'T10';
+/** How many ticks one bar of the 10-tick interval is built from. */
+const TICKS_PER_TICK_BAR = 10;
+/** How many tick bars the recorded ticks build, so each publishes one footprint bar. */
+const TICK_BARS_DRAWN = 2;
+/** How many ticks the stub records, enough for every drawn tick bar. */
+const TICK_CHART_TICK_COUNT = TICKS_PER_TICK_BAR * TICK_BARS_DRAWN;
+/** How many seconds before `STUB_NOW` the older drawn tick bar opens. */
+const OLDER_TICK_BAR_SECONDS_BEFORE_NOW = 19;
+/** How many seconds before `STUB_NOW` the newer drawn tick bar opens. */
+const NEWER_TICK_BAR_SECONDS_BEFORE_NOW = 9;
+/** The price every recorded tick quotes, on the fixture rows' lowest price. */
+const TICK_CHART_PRICE = '1.0852';
+/** The opening time of the older tick bar the host's closed footprint for a tick chart belongs to. */
+const OLDER_TICK_BAR_OPEN_MS = STUB_NOW - OLDER_TICK_BAR_SECONDS_BEFORE_NOW * MS_PER_SECOND;
+/** The opening time of the newer tick bar the host's forming footprint for a tick chart belongs to. */
+const NEWER_TICK_BAR_OPEN_MS = STUB_NOW - NEWER_TICK_BAR_SECONDS_BEFORE_NOW * MS_PER_SECOND;
+
+/** The recorded ticks, one a second and ending at `STUB_NOW`, that build the drawn tick bars. */
+function tickChartTicks(): IndicatorTick[] {
+  const ticks: IndicatorTick[] = [];
+  for (let index = 0; index < TICK_CHART_TICK_COUNT; index += 1) {
+    ticks.push(tickAt(STUB_NOW - (OLDER_TICK_BAR_SECONDS_BEFORE_NOW - index) * MS_PER_SECOND, TICK_CHART_PRICE));
+  }
+  return ticks;
+}
+
+/** The closed footprint window naming `timeframe`, its one bar standing on the older tick bar. */
+function tickChartFootprintEvent(timeframe: string): ChartFootprintEvent {
+  return {
+    ...FOOTPRINT_EVENT,
+    timeframe,
+    bars: [{ ...FOOTPRINT_EVENT.bars[0], openMs: OLDER_TICK_BAR_OPEN_MS }],
+  };
+}
+
+/** The forming footprint naming `timeframe`, its bar standing on the newer tick bar. */
+function tickChartFormingEvent(timeframe: string): ChartFootprintFormingEvent {
+  return {
+    symbol: 'EURUSD',
+    timeframe,
+    ticksPerRow: TICKS_PER_ROW,
+    bar: { ...FOOTPRINT_EVENT.bars[0], openMs: NEWER_TICK_BAR_OPEN_MS },
+  };
+}
+
+test('a 10-tick chart draws the footprints the host publishes for its own interval', async ({ page }) => {
+  const collected = await gotoWithStub(page, {
+    recordedTicks: [{ symbol: 'EURUSD', ticks: tickChartTicks() }],
+    chartFootprintEvent: tickChartFootprintEvent(TICK_INTERVAL_CODE),
+    chartFootprintFormingEvent: tickChartFormingEvent(TICK_INTERVAL_CODE),
+  });
+  await openChart(page);
+  await chooseInterval(page, '10 ticks');
+  await expect.poll(async () => await chartBars(page)).toHaveLength(TICK_BARS_DRAWN);
+
+  await chooseBarStyle(page, 'Volume footprint');
+
+  await expect.poll(() => footprintPointCount(page)).toBe(TICK_BARS_DRAWN);
+  expect(await footprintOfPoint(page, NEWEST_POINT)).not.toBeNull();
+  expect(await footprintOfPoint(page, OLDER_POINT)).not.toBeNull();
+  expectNoErrors(collected);
+});
+
+test('a 10-tick chart leaves out a footprint named for an MT5 timeframe', async ({ page }) => {
+  const collected = await gotoWithStub(page, {
+    recordedTicks: [{ symbol: 'EURUSD', ticks: tickChartTicks() }],
+    chartFootprintEvent: tickChartFootprintEvent('M5'),
+    chartFootprintFormingEvent: tickChartFormingEvent('M5'),
+  });
+  await openChart(page);
+  await chooseInterval(page, '10 ticks');
+  await expect.poll(async () => await chartBars(page)).toHaveLength(TICK_BARS_DRAWN);
+
+  await chooseBarStyle(page, 'Volume footprint');
+
+  await expect.poll(async () => await footprintSettings(page)).toHaveLength(1);
+  await waitTwoAnimationFrames(page);
+  expect(await footprintPointCount(page)).toBe(0);
   expectNoErrors(collected);
 });
 

@@ -16,6 +16,7 @@
 
 use rust_decimal::Decimal;
 
+use crate::footprint::FootprintTick;
 use crate::protocol::MarketTick;
 
 /// The milliseconds in a second: ticks arrive timed in epoch milliseconds and a
@@ -43,11 +44,15 @@ pub enum TickGrouping {
     Range(RangeSize),
 }
 
-/// A tick a bar can be built from: when it arrived, and the price it carries.
+/// A tick a bar can be built from: when it arrived, the price it carries, and
+/// the trade a footprint counts for it, if it is one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PricedTick {
     pub time_ms: i64,
     pub price: Decimal,
+    /// The trade a footprint counts for this tick, or `None` when the tick
+    /// prices a bar but is no trade.
+    pub trade: Option<FootprintTick>,
 }
 
 /// One bar of a tick chart, timed in the broker's seconds.
@@ -62,15 +67,40 @@ pub struct TickBar {
     pub volume: u64,
 }
 
+/// The bars a fold builds, with the trades each bar folded in.
+///
+/// `bar_trades` has one entry per bar, and `bar_trades[i]` holds, oldest first,
+/// the trade of every tick folded into `bars[i]`. A filler range bar, a tick
+/// whose trade is `None`, and a seconds tick of a block older than the newest
+/// bar (which the fold ignores) add none.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TickBarFold {
+    pub bars: Vec<TickBar>,
+    pub bar_trades: Vec<Vec<FootprintTick>>,
+}
+
 /// The bars a read builds, and the ticks of the oldest bar it left short.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TickBarHold {
     /// The bars to draw, oldest first, with strictly increasing times.
     pub bars: Vec<TickBar>,
+    /// The trades each bar folded in, one entry per bar, as in [`TickBarFold`].
+    pub bar_trades: Vec<Vec<FootprintTick>>,
     /// The ticks the read left short of a bar, oldest first, which an older page
     /// completes - or, for a range read, every tick the read took, which an older
     /// page restarts the series from.
     pub oldest_ticks: Vec<PricedTick>,
+}
+
+impl TickBarHold {
+    /// The hold of a fold's bars and trades with the ticks it keeps for the next page.
+    fn holding(fold: TickBarFold, oldest_ticks: Vec<PricedTick>) -> Self {
+        Self {
+            bars: fold.bars,
+            bar_trades: fold.bar_trades,
+            oldest_ticks,
+        }
+    }
 }
 
 /// The price a bar can read off a tick: its bid, or its last price when the feed
@@ -85,18 +115,41 @@ pub fn tick_price(tick: &MarketTick) -> Option<Decimal> {
 }
 
 /// The ticks a bar can be built from, in the order the wire delivered them: a
-/// tick carrying no price is no tick at all.
-pub fn priced_ticks(ticks: &[MarketTick]) -> Vec<PricedTick> {
+/// tick carrying no price is no tick at all. A kept tick carries the trade
+/// `trade_of` reads it as, if it is one: the host passes its reading of a wire
+/// tick as a trade.
+pub fn priced_ticks(
+    ticks: &[MarketTick],
+    trade_of: fn(&MarketTick) -> Option<FootprintTick>,
+) -> Vec<PricedTick> {
     let mut priced = Vec::with_capacity(ticks.len());
     for tick in ticks {
         if let Some(price) = tick_price(tick) {
             priced.push(PricedTick {
                 time_ms: tick.time_ms,
                 price,
+                trade: trade_of(tick),
             });
         }
     }
     priced
+}
+
+/// The bars `ticks` build for `grouping`, whole, with the trades each bar
+/// folded in: no tick is held back, so every bar groups its interval's whole
+/// count.
+///
+/// A read that starts mid-stream holds the ticks short of its oldest bar back
+/// ([`held_tick_bars`]); this one is for the ticks a whole window holds, where
+/// the oldest bar needs no page before it.
+pub fn whole_tick_bar_fold(ticks: &[PricedTick], grouping: TickGrouping) -> TickBarFold {
+    match grouping {
+        TickGrouping::Ticks(ticks_per_bar) => tick_group_bars(ticks, ticks_per_bar),
+        TickGrouping::Seconds(seconds_per_bar) => {
+            second_group_bars(ticks, i64::from(seconds_per_bar))
+        }
+        TickGrouping::Range(range) => fold_range_bars(None, ticks, range),
+    }
 }
 
 /// The bars `ticks` build for `grouping`, whole: no tick is held back, so every
@@ -106,12 +159,32 @@ pub fn priced_ticks(ticks: &[MarketTick]) -> Vec<PricedTick> {
 /// ([`held_tick_bars`]); this one is for the ticks a whole window holds, where
 /// the oldest bar needs no page before it.
 pub fn whole_tick_bars(ticks: &[PricedTick], grouping: TickGrouping) -> Vec<TickBar> {
+    whole_tick_bar_fold(ticks, grouping).bars
+}
+
+/// The bars a series whose newest bar is `forming` becomes once `ticks` - every
+/// one of them newer than the ticks that built it - fold in, with the trades the
+/// ticks folded in, oldest first: the former forming bar first, extended or
+/// closed, then every bar the ticks open, the last of them still forming. A host
+/// that reads on after building a series continues it from its forming bar
+/// instead of rebuilding every bar from every tick.
+///
+/// With a forming bar, `bar_trades[0]` holds only the trades from `ticks` that
+/// the former forming bar took; its earlier trades are the caller's. With no
+/// forming bar the ticks build the series from nothing, as [`whole_tick_bars`]
+/// does. A grouping of zero ticks or zero seconds groups nothing, so the series
+/// stays as it is.
+pub fn extend_tick_bar_fold(
+    forming: Option<TickBar>,
+    ticks: &[PricedTick],
+    grouping: TickGrouping,
+) -> TickBarFold {
     match grouping {
-        TickGrouping::Ticks(ticks_per_bar) => tick_group_bars(ticks, ticks_per_bar),
+        TickGrouping::Ticks(ticks_per_bar) => fold_tick_group_bars(forming, ticks, ticks_per_bar),
         TickGrouping::Seconds(seconds_per_bar) => {
-            second_group_bars(ticks, i64::from(seconds_per_bar))
+            fold_second_group_bars(forming, ticks, i64::from(seconds_per_bar))
         }
-        TickGrouping::Range(range) => range_bars(ticks, range),
+        TickGrouping::Range(range) => fold_range_bars(forming, ticks, range),
     }
 }
 
@@ -130,32 +203,27 @@ pub fn extend_tick_bars(
     ticks: &[PricedTick],
     grouping: TickGrouping,
 ) -> Vec<TickBar> {
-    match grouping {
-        TickGrouping::Ticks(ticks_per_bar) => fold_tick_group_bars(forming, ticks, ticks_per_bar),
-        TickGrouping::Seconds(seconds_per_bar) => {
-            fold_second_group_bars(forming, ticks, i64::from(seconds_per_bar))
-        }
-        TickGrouping::Range(range) => fold_range_bars(forming, ticks, range),
-    }
+    extend_tick_bar_fold(forming, ticks, grouping).bars
 }
 
-/// The bars `ticks` build for `grouping`, and the ticks held back for the page
-/// before them.
+/// The bars `ticks` build for `grouping`, the trades each bar folded in, and the
+/// ticks held back for the page before them.
 pub fn held_tick_bars(ticks: &[PricedTick], grouping: TickGrouping) -> TickBarHold {
     match grouping {
         TickGrouping::Ticks(ticks_per_bar) => held_tick_group_bars(ticks, ticks_per_bar),
         TickGrouping::Seconds(seconds_per_bar) => held_second_bars(ticks, seconds_per_bar),
         // A range read keeps every tick, since an older page changes where the
         // series starts.
-        TickGrouping::Range(range) => TickBarHold {
-            bars: range_bars(ticks, range),
-            oldest_ticks: ticks.to_vec(),
-        },
+        TickGrouping::Range(range) => {
+            let fold = fold_range_bars(None, ticks, range);
+            TickBarHold::holding(fold, ticks.to_vec())
+        }
     }
 }
 
 /// The bars a page of `older` ticks puts in front of the bars a chart already
-/// draws from `oldest_drawn_time_s`, and the ticks still short of a bar.
+/// draws from `oldest_drawn_time_s`, with the trades each bar folded in, and the
+/// ticks still short of a bar.
 ///
 /// The newest of the older ticks complete the oldest bar the chart held short,
 /// so every bar added groups its interval's whole count and the chart's first
@@ -172,18 +240,27 @@ pub fn joined_tick_bars(
     joined_ticks.extend_from_slice(older);
     joined_ticks.extend_from_slice(held_oldest);
     match grouping {
-        TickGrouping::Range(range) => TickBarHold {
-            bars: range_bars(&joined_ticks, range),
-            oldest_ticks: joined_ticks,
-        },
+        TickGrouping::Range(range) => {
+            let fold = fold_range_bars(None, &joined_ticks, range);
+            TickBarHold {
+                bars: fold.bars,
+                bar_trades: fold.bar_trades,
+                oldest_ticks: joined_ticks,
+            }
+        }
         TickGrouping::Ticks(_) | TickGrouping::Seconds(_) => {
             let joined = held_tick_bars(&joined_ticks, grouping);
-            let bars = match grouping {
-                TickGrouping::Seconds(_) => drawn_before(joined.bars, oldest_drawn_time_s),
-                _ => timed_before(joined.bars, oldest_drawn_time_s),
+            let fold = TickBarFold {
+                bars: joined.bars,
+                bar_trades: joined.bar_trades,
+            };
+            let fold = match grouping {
+                TickGrouping::Seconds(_) => drawn_before(fold, oldest_drawn_time_s),
+                _ => timed_before(fold, oldest_drawn_time_s),
             };
             TickBarHold {
-                bars,
+                bars: fold.bars,
+                bar_trades: fold.bar_trades,
                 oldest_ticks: joined.oldest_ticks,
             }
         }
@@ -251,25 +328,58 @@ fn block_start_s(seconds: i64, seconds_per_bar: i64) -> i64 {
     day_start + (seconds - day_start).div_euclid(seconds_per_bar) * seconds_per_bar
 }
 
+/// Records `trade` on the bar at `bar_index`, growing `bar_trades` with empty
+/// entries up to it: a tick with no trade records nothing.
+fn record_trade(
+    bar_trades: &mut Vec<Vec<FootprintTick>>,
+    bar_index: usize,
+    trade: Option<FootprintTick>,
+) {
+    let Some(trade) = trade else {
+        return;
+    };
+    if bar_trades.len() <= bar_index {
+        bar_trades.resize(bar_index + 1, Vec::new());
+    }
+    bar_trades[bar_index].push(trade);
+}
+
+/// The fold of `bars` with `bar_trades`, grown with empty entries so the trades
+/// line up one entry per bar.
+fn fold_of(bars: Vec<TickBar>, mut bar_trades: Vec<Vec<FootprintTick>>) -> TickBarFold {
+    bar_trades.resize(bars.len(), Vec::new());
+    TickBarFold { bars, bar_trades }
+}
+
+/// The fold a grouping of zero leaves: the forming bar alone, holding no trades
+/// yet, so the trades still line up one entry per bar.
+fn unfolded(forming: Option<TickBar>) -> TickBarFold {
+    let bars: Vec<TickBar> = forming.into_iter().collect();
+    let bar_trades = vec![Vec::new(); bars.len()];
+    TickBarFold { bars, bar_trades }
+}
+
 /// The N-tick bars `ticks` build, each timed so the one before it does not share
-/// its second.
-fn tick_group_bars(ticks: &[PricedTick], ticks_per_bar: u32) -> Vec<TickBar> {
+/// its second, with the trades each bar folded in.
+fn tick_group_bars(ticks: &[PricedTick], ticks_per_bar: u32) -> TickBarFold {
     fold_tick_group_bars(None, ticks, ticks_per_bar)
 }
 
 /// The N-tick bars `forming` then `ticks` build, oldest first, the last still
 /// forming: `forming` takes ticks until it holds a whole bar of `ticks_per_bar`
-/// ticks, and every tick after that opens a bar of its own.
+/// ticks, and every tick after that opens a bar of its own. Each tick's trade is
+/// recorded on the newest bar once it folds in.
 fn fold_tick_group_bars(
     forming: Option<TickBar>,
     ticks: &[PricedTick],
     ticks_per_bar: u32,
-) -> Vec<TickBar> {
+) -> TickBarFold {
     if ticks_per_bar == 0 {
-        return forming.into_iter().collect();
+        return unfolded(forming);
     }
     let whole_bar_volume = u64::from(ticks_per_bar);
     let mut closed_bars = Vec::new();
+    let mut bar_trades = Vec::new();
     let mut newest_bar = forming;
     for tick in ticks {
         newest_bar = Some(next_tick_group_bar(
@@ -278,9 +388,10 @@ fn fold_tick_group_bars(
             *tick,
             whole_bar_volume,
         ));
+        record_trade(&mut bar_trades, closed_bars.len(), tick.trade);
     }
     closed_bars.extend(newest_bar);
-    closed_bars
+    fold_of(closed_bars, bar_trades)
 }
 
 /// The newest N-tick bar once `tick` folds in: `newest_bar` extended while it
@@ -311,46 +422,59 @@ fn held_tick_group_bars(ticks: &[PricedTick], ticks_per_bar: u32) -> TickBarHold
         return TickBarHold::default();
     }
     let held_count = ticks.len() % group_size;
+    let fold = tick_group_bars(&ticks[held_count..], ticks_per_bar);
     TickBarHold {
-        bars: tick_group_bars(&ticks[held_count..], ticks_per_bar),
+        bars: fold.bars,
+        bar_trades: fold.bar_trades,
         oldest_ticks: ticks[..held_count].to_vec(),
     }
 }
 
 /// The seconds bars `ticks` build on the block grid of `seconds_per_bar`
-/// seconds: one bar per block, opened by its block start.
-fn second_group_bars(ticks: &[PricedTick], seconds_per_bar: i64) -> Vec<TickBar> {
+/// seconds: one bar per block, opened by its block start, with the trades each
+/// bar folded in.
+fn second_group_bars(ticks: &[PricedTick], seconds_per_bar: i64) -> TickBarFold {
     fold_second_group_bars(None, ticks, seconds_per_bar)
 }
 
 /// The seconds bars `forming` then `ticks` build, oldest first, the last still
 /// forming: `forming` while the ticks fall in its block, then a bar per block.
+/// A tick of a block older than the newest bar is ignored, and each tick that
+/// folds in records its trade on the newest bar.
 fn fold_second_group_bars(
     forming: Option<TickBar>,
     ticks: &[PricedTick],
     seconds_per_bar: i64,
-) -> Vec<TickBar> {
+) -> TickBarFold {
     if seconds_per_bar == 0 {
-        return forming.into_iter().collect();
+        return unfolded(forming);
     }
     let mut closed_bars = Vec::new();
+    let mut bar_trades = Vec::new();
     let mut newest_bar = forming;
     for tick in ticks {
+        let block_start = block_start_s(tick_seconds_of(tick.time_ms), seconds_per_bar);
+        if let Some(bar) = &newest_bar {
+            if block_start < bar.time_s {
+                continue;
+            }
+        }
         newest_bar = Some(next_second_bar(
             &mut closed_bars,
             newest_bar,
             *tick,
             seconds_per_bar,
         ));
+        record_trade(&mut bar_trades, closed_bars.len(), tick.trade);
     }
     closed_bars.extend(newest_bar);
-    closed_bars
+    fold_of(closed_bars, bar_trades)
 }
 
 /// The newest seconds bar once `tick` folds in: `newest_bar` extended by a tick of
-/// its own block, kept as it is by a tick of an older block, which would rewrite
-/// history, and closed into `closed_bars` by a tick of a newer one, which opens
-/// that block's bar.
+/// its own block, and closed into `closed_bars` by a tick of a newer one, which
+/// opens that block's bar. A tick of an older block never reaches here: the fold
+/// ignores it.
 fn next_second_bar(
     closed_bars: &mut Vec<TickBar>,
     newest_bar: Option<TickBar>,
@@ -363,9 +487,6 @@ fn next_second_bar(
     };
     if block_start == bar.time_s {
         return extended_bar(bar, tick.price);
-    }
-    if block_start < bar.time_s {
-        return bar;
     }
     closed_bars.push(bar);
     opened_bar(block_start, tick.price)
@@ -393,33 +514,47 @@ fn held_second_bars(ticks: &[PricedTick], seconds_per_bar: u32) -> TickBarHold {
     }
     let seconds_per_bar = i64::from(seconds_per_bar);
     let held_count = ticks_in_oldest_block(ticks, seconds_per_bar);
+    let fold = second_group_bars(&ticks[held_count..], seconds_per_bar);
     TickBarHold {
-        bars: second_group_bars(&ticks[held_count..], seconds_per_bar),
+        bars: fold.bars,
+        bar_trades: fold.bar_trades,
         oldest_ticks: ticks[..held_count].to_vec(),
     }
 }
 
-/// `bars` without the ones a chart that already draws from
+/// `fold` without the bars a chart that already draws from
 /// `oldest_drawn_time_s` cannot take: a seconds bar keeps its own second, so one
-/// the chart draws from is dropped instead of moved off the grid.
-fn drawn_before(mut bars: Vec<TickBar>, oldest_drawn_time_s: i64) -> Vec<TickBar> {
-    bars.retain(|bar| bar.time_s < oldest_drawn_time_s);
-    bars
+/// the chart draws from is dropped instead of moved off the grid. The bars
+/// strictly increase, so the ones kept are a prefix, and the trades are cut to
+/// the same length.
+fn drawn_before(mut fold: TickBarFold, oldest_drawn_time_s: i64) -> TickBarFold {
+    let kept = fold
+        .bars
+        .partition_point(|bar| bar.time_s < oldest_drawn_time_s);
+    fold.bars.truncate(kept);
+    fold.bar_trades.truncate(kept);
+    fold
 }
 
-/// `bars` timed so the newest of them sits just before `next_time_s`, the bar the
-/// chart already draws after them.
-fn timed_before(bars: Vec<TickBar>, next_time_s: i64) -> Vec<TickBar> {
-    let Some(newest_time_s) = bars.last().map(|bar| bar.time_s) else {
-        return bars;
+/// `fold` timed so the newest of its bars sits just before `next_time_s`, the bar
+/// the chart already draws after them: only the bars move, so the trades stay
+/// as they are.
+fn timed_before(fold: TickBarFold, next_time_s: i64) -> TickBarFold {
+    let Some(newest_time_s) = fold.bars.last().map(|bar| bar.time_s) else {
+        return fold;
     };
     if newest_time_s < next_time_s {
-        return bars;
+        return fold;
     }
     let shift_seconds = newest_time_s - next_time_s + MINIMUM_BAR_GAP_SECONDS;
-    bars.into_iter()
-        .map(|bar| shifted_earlier(bar, shift_seconds))
-        .collect()
+    TickBarFold {
+        bars: fold
+            .bars
+            .into_iter()
+            .map(|bar| shifted_earlier(bar, shift_seconds))
+            .collect(),
+        bar_trades: fold.bar_trades,
+    }
 }
 
 /// How wide a range bar may grow: `ticks` symbol ticks of `tick_size` each.
@@ -459,27 +594,31 @@ const FILLER_VOLUME: u64 = 0;
 /// keeps neighbouring bars contiguous in price. The last bar of the result is
 /// the one still forming; no ticks produce no bars.
 pub fn range_bars(ticks: &[PricedTick], range: RangeSize) -> Vec<TickBar> {
-    fold_range_bars(None, ticks, range)
+    fold_range_bars(None, ticks, range).bars
 }
 
 /// The range bars `forming` then `ticks` build, oldest first, the last still
-/// forming: `forming` extended by every tick its span holds, and closed by the
-/// ticks that break it over one or more ranges.
+/// forming, with the trades each bar folded in: `forming` extended by every tick
+/// its span holds, and closed by the ticks that break it over one or more
+/// ranges. A breaking tick records its trade on the bar it opens, after the
+/// closed and filler bars it pushed.
 fn fold_range_bars(
     forming: Option<TickBar>,
     ticks: &[PricedTick],
     range: RangeSize,
-) -> Vec<TickBar> {
+) -> TickBarFold {
     let span = range.span();
     let mut closed_bars = Vec::new();
+    let mut bar_trades = Vec::new();
     let mut newest_bar = forming;
     for tick in ticks {
         newest_bar = Some(next_range_bar(&mut closed_bars, newest_bar, *tick, span));
+        record_trade(&mut bar_trades, closed_bars.len(), tick.trade);
     }
     if let Some(newest_bar) = newest_bar {
         push_timed_bar(&mut closed_bars, newest_bar);
     }
-    closed_bars
+    fold_of(closed_bars, bar_trades)
 }
 
 /// The newest range bar once `tick` folds in: the bar the tick opens when none is

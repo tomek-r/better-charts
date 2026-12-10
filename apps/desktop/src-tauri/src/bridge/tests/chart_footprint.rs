@@ -83,7 +83,10 @@ fn manual_request(ticks_per_row: u32) -> ChartFootprintRequest {
 /// Turns the chart footprint on with the row width these tests ask for.
 fn enable(state: &BridgeState) {
     let request = manual_request(TICKS_PER_ROW);
-    chart_footprint::apply(state, Some(request)).expect("a valid request");
+    // No event of these tests is read back from enabling: the window read is answered through the
+    // recorded events each test already holds, so a throwaway sink stands in here.
+    let events: Arc<dyn BridgeEvents> = Arc::new(RecordedEvents::default());
+    chart_footprint::apply(state, &events, Some(request)).expect("a valid request");
 }
 
 /// One tick the EA writes: the price it traded at, the volume it moved and the side its flags name.
@@ -480,7 +483,7 @@ fn nothing_is_published_while_the_chart_footprint_is_off() {
     let (state, recorded) = chart_state(&window);
     let events: Arc<dyn BridgeEvents> = recorded.clone();
     enable(&state);
-    chart_footprint::apply(&state, None).expect("turning it off never fails");
+    chart_footprint::apply(&state, &events, None).expect("turning it off never fails");
 
     read_window(&state, &events, &window);
 

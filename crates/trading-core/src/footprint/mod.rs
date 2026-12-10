@@ -83,7 +83,7 @@ pub enum Side {
 }
 
 /// One trade of a bar, as the feed reports it.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FootprintTick {
     /// The trade's time, UNIX milliseconds.
     pub time_ms: i64,

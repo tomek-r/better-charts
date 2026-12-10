@@ -2,7 +2,11 @@
 //! reserved key, and publishes only the bars they build, so the frontend never takes the raw ticks.
 use super::common::{broker_symbol, RecordedEvents};
 use super::*;
+use crate::chart_footprint::events::{CHART_FOOTPRINT_EVENT, CHART_FOOTPRINT_FORMING_EVENT};
+use crate::chart_footprint::{self, ChartFootprintRequest, ChartFootprintRowSize};
 use crate::chart_tick_read::MILLISECONDS_PER_SECOND;
+use crate::footprint_feed::to_trade_tick;
+use rust_decimal::Decimal;
 use std::time::Instant;
 use trading_core::protocol::MarketTick;
 use trading_core::tick_bars::{priced_ticks, whole_tick_bars, TickBar, TickGrouping};
@@ -27,6 +31,17 @@ const LIVE_TICK_SPACING_MS: i64 = 200;
 const LIVE_TICKS: i64 = 20;
 /// How far past the newest instant the opening reached the tests' quotes land.
 const QUOTE_MOVE_MS: i64 = 5_000;
+/// The bars one drawn pane of the `10T` interval holds — `PANE_TICKS` of ten — all of them full.
+const PANE_BARS: usize = 500;
+/// The closed bars a drawn pane publishes: the pane without its newest, still-forming bar.
+const CLOSED_PANE_BARS: usize = PANE_BARS - 1;
+/// The closed bars after the live page's two new bars close the pane's forming bar and one of its own.
+const LIVE_CLOSED_BARS: usize = PANE_BARS + 1;
+/// The row width the footprint tests ask for: one symbol tick per row.
+const FOOTPRINT_TICKS_PER_ROW: u32 = 1;
+/// The value area and imbalance percentages the footprint tests ask for.
+const VA_PERCENT: i64 = 70;
+const IMBALANCE_PERCENT: i64 = 300;
 
 /// The interval the chart switches to while the bars of the one it drew stay on screen, and the ticks
 /// each of its bars groups.
@@ -225,6 +240,24 @@ fn answer_remaining_pages(
     }
 }
 
+/// Turns the chart footprint on for a tick chart: the symbol mirror holds its tick size, so the
+/// footprints of the tick-built bars have a row to measure in.
+fn footprint_on(state: &BridgeState, events: &Arc<dyn BridgeEvents>) {
+    state.remember_symbols([broker_symbol(SYMBOL)]);
+    chart_footprint::apply(
+        state,
+        events,
+        Some(ChartFootprintRequest {
+            row_size: ChartFootprintRowSize::Manual {
+                ticks_per_row: FOOTPRINT_TICKS_PER_ROW,
+            },
+            va_percent: Decimal::from(VA_PERCENT),
+            imbalance_percent: Decimal::from(IMBALANCE_PERCENT),
+        }),
+    )
+    .expect("a valid footprint request");
+}
+
 /// A bridge whose chart tick read has drawn its pane out of `feed`, and the events it published.
 fn drawn_tick_chart(feed: &[MarketTick]) -> (BridgeState, Arc<RecordedEvents>) {
     let (state, recorded) = tick_chart_state();
@@ -302,7 +335,10 @@ fn answer_live_page(
 
 /// The whole `TICKS_PER_BAR`-tick bars `ticks` build, oldest first.
 fn tick_bars_of(ticks: &[MarketTick]) -> Vec<TickBar> {
-    whole_tick_bars(&priced_ticks(ticks), TickGrouping::Ticks(TICKS_PER_BAR))
+    whole_tick_bars(
+        &priced_ticks(ticks, to_trade_tick),
+        TickGrouping::Ticks(TICKS_PER_BAR),
+    )
 }
 
 #[test]
@@ -471,11 +507,13 @@ fn showing_a_tick_chart_queues_the_newest_minute_and_publishes_bars_only() {
     assert_eq!(event["phase"], "opening");
     assert_eq!(event["more"], true);
     let bars = event["bars"].as_array().expect("the bars are a list");
-    assert_eq!(bars.len(), 500, "500 bars of ten ticks");
+    assert_eq!(bars.len(), PANE_BARS, "500 bars of ten ticks");
     assert_eq!(bars[0]["open"], "100", "a price stays a decimal string");
     assert_eq!(bars[0]["tickVolume"], TICKS_PER_BAR);
     assert!(
-        bars[499]["timeMs"].as_i64().expect("a bar names its time")
+        bars[PANE_BARS - 1]["timeMs"]
+            .as_i64()
+            .expect("a bar names its time")
             > bars[0]["timeMs"].as_i64().expect("a bar names its time"),
         "the bars come oldest first"
     );
@@ -929,6 +967,169 @@ fn showing_another_symbol_keeps_no_outgoing_read() {
         "the chart follows the symbols it switched to"
     );
     assert_no_tick_request(&state);
+}
+
+/// The `timeMs` of every bar of the chart-tick-bars opening this state published.
+fn opening_bar_times(recorded: &RecordedEvents) -> Vec<i64> {
+    let published = recorded.named(CHART_TICK_BARS_EVENT);
+    let bars = published[0]["bars"]
+        .as_array()
+        .expect("the bars are a list");
+    bars.iter()
+        .map(|bar| bar["timeMs"].as_i64().expect("a bar names its time"))
+        .collect()
+}
+
+#[test]
+fn a_drawn_tick_chart_publishes_its_bars_footprints_when_the_footprint_is_on() {
+    let (state, recorded) = tick_chart_state();
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    footprint_on(&state, &events);
+    let feed = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+
+    show(&state, &events).expect("a live chart symbol");
+    answer_first_page(&state, &events, &feed);
+    answer_remaining_pages(&state, &events, &feed);
+
+    let times = opening_bar_times(&recorded);
+    assert_eq!(times.len(), PANE_BARS);
+    let windows = recorded.named(CHART_FOOTPRINT_EVENT);
+    assert_eq!(windows.len(), 1, "the opening window publishes once");
+    let window = &windows[0];
+    assert_eq!(window["symbol"], SYMBOL);
+    assert_eq!(window["timeframe"], INTERVAL);
+    assert_eq!(window["ticksPerRow"], FOOTPRINT_TICKS_PER_ROW);
+    assert_eq!(window["incompleteBefore"], serde_json::Value::Null);
+    assert!(window["incomplete"]
+        .as_array()
+        .expect("the incomplete bars are a list")
+        .is_empty());
+    let bars = window["bars"].as_array().expect("the bars are a list");
+    assert_eq!(
+        bars.len(),
+        CLOSED_PANE_BARS,
+        "every bar but the forming one"
+    );
+    for (bar, open_ms) in bars.iter().zip(times.iter()) {
+        assert_eq!(bar["openMs"].as_i64(), Some(*open_ms));
+        assert_eq!(
+            bar["buyTrades"].as_u64().expect("buy trades")
+                + bar["sellTrades"].as_u64().expect("sell trades"),
+            u64::from(TICKS_PER_BAR),
+            "every tick of the bar is one of its trades"
+        );
+    }
+    let forming = recorded.named(CHART_FOOTPRINT_FORMING_EVENT);
+    assert_eq!(forming.len(), 1, "the forming bar publishes once");
+    assert_eq!(forming[0]["symbol"], SYMBOL);
+    assert_eq!(forming[0]["timeframe"], INTERVAL);
+    assert_eq!(
+        forming[0]["bar"]["openMs"].as_i64(),
+        times.last().copied(),
+        "the newest bar of the pane still forms"
+    );
+}
+
+#[test]
+fn a_drawn_tick_chart_publishes_no_footprints_while_the_footprint_is_off() {
+    let (state, recorded) = drawn_tick_chart(&ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS));
+
+    assert!(
+        recorded.named(CHART_FOOTPRINT_EVENT).is_empty(),
+        "nothing is published while the footprint is off"
+    );
+    assert!(
+        recorded.named(CHART_FOOTPRINT_FORMING_EVENT).is_empty(),
+        "no forming bar is published while the footprint is off"
+    );
+    assert_eq!(
+        recorded.named(CHART_TICK_BARS_EVENT).len(),
+        1,
+        "the bars themselves still draw"
+    );
+    assert!(state.chart_tick_read.lock().unwrap().is_some());
+}
+
+#[test]
+fn turning_the_footprint_on_publishes_the_footprints_of_the_drawn_tick_chart() {
+    let (state, recorded) = drawn_tick_chart(&ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS));
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    let times = opening_bar_times(&recorded);
+
+    footprint_on(&state, &events);
+
+    let windows = recorded.named(CHART_FOOTPRINT_EVENT);
+    assert_eq!(
+        windows.len(),
+        1,
+        "turning it on publishes the drawn bars at once"
+    );
+    assert_eq!(windows[0]["symbol"], SYMBOL);
+    assert_eq!(windows[0]["timeframe"], INTERVAL);
+    assert_eq!(windows[0]["ticksPerRow"], FOOTPRINT_TICKS_PER_ROW);
+    let bars = windows[0]["bars"].as_array().expect("the bars are a list");
+    assert_eq!(bars.len(), CLOSED_PANE_BARS);
+    for (bar, open_ms) in bars.iter().zip(times.iter()) {
+        assert_eq!(bar["openMs"].as_i64(), Some(*open_ms));
+    }
+    let forming = recorded.named(CHART_FOOTPRINT_FORMING_EVENT);
+    assert_eq!(forming.len(), 1);
+    assert_eq!(
+        forming[0]["bar"]["openMs"].as_i64(),
+        times.last().copied(),
+        "the newest drawn bar still forms"
+    );
+}
+
+#[test]
+fn a_live_draw_after_the_opening_publishes_the_window_with_its_new_bars() {
+    let (state, recorded) = tick_chart_state();
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    footprint_on(&state, &events);
+    let opening = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+    show(&state, &events).expect("a live chart symbol");
+    answer_first_page(&state, &events, &opening);
+    answer_remaining_pages(&state, &events, &opening);
+
+    let quote_time_ms = NOW_MS + QUOTE_MOVE_MS;
+    assert!(
+        accept_quote(&events, &state, SESSION, quote_at(SYMBOL, quote_time_ms)).is_some(),
+        "the chart's own quote is accepted"
+    );
+    let (request_id, _, _) = claim_live_tail_page(&state);
+    let live = live_feed(quote_time_ms);
+    answer_live_page(&state, &events, &request_id, &live);
+
+    let tick_bars = recorded.named(CHART_TICK_BARS_EVENT);
+    let live_draw = tick_bars.last().expect("the quote drew its bars");
+    assert_eq!(live_draw["phase"], "live");
+    let live_bars = live_draw["bars"].as_array().expect("the bars are a list");
+    let live_newest_ms = live_bars.last().expect("the live draw holds bars")["timeMs"]
+        .as_i64()
+        .expect("a bar names its time");
+
+    let windows = recorded.named(CHART_FOOTPRINT_EVENT);
+    assert_eq!(
+        windows.len(),
+        2,
+        "the opening and the live draw each publish"
+    );
+    let second = &windows[1];
+    assert_eq!(second["symbol"], SYMBOL);
+    assert_eq!(second["timeframe"], INTERVAL);
+    let bars = second["bars"].as_array().expect("the bars are a list");
+    assert_eq!(
+        bars.len(),
+        LIVE_CLOSED_BARS,
+        "the pane's forming bar and all but the live page's newest close"
+    );
+    let forming = recorded.named(CHART_FOOTPRINT_FORMING_EVENT);
+    assert_eq!(forming.len(), 2);
+    assert_eq!(
+        forming[1]["bar"]["openMs"].as_i64(),
+        Some(live_newest_ms),
+        "the live draw's last bar still forms"
+    );
 }
 
 #[test]

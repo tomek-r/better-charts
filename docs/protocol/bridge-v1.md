@@ -1660,6 +1660,14 @@ re-read that did not come back whole, and at the moment the chart leaves the bar
 behind to read it to its end. Neither event is published while the chart
 footprint is off.
 
+On a tick-built interval (ticks, seconds or range) the host computes each drawn
+bar's footprint from the very ticks that built it and publishes both events named
+with the interval code as `timeframe` (for example `"T10"`, `"S5"` or `"R40"`)
+after every draw and when the footprint is turned on. `chart-footprint` then
+carries the closed bars only: `incomplete` is always empty and
+`incompleteBefore` always `null`. This is a desktop naming choice only; there is
+no wire change.
+
 ## Desktop tick-profile events
 
 These are camelCase Tauri events, not additional TCP message types. Sequential
