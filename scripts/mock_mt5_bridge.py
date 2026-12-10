@@ -134,11 +134,15 @@ def tick_price_summary(message: dict) -> dict:
     return {**message, "type": "tick_price_history_snapshot", "payload": payload}
 
 
-# MT5 MqlTick flags the footprint rules read: BID marks a bid change (ASK alone
-# never counts a trade), BUY/SELL name the side of a counted trade.
+# MT5 MqlTick flags the footprint rules read: LAST marks the record that moved the
+# last price, BID a bid change (ASK alone never counts a trade), BUY/SELL the side
+# of a counted trade.
 TICK_FLAG_BID = 2
+TICK_FLAG_LAST = 8
 TICK_FLAG_BUY = 32
 TICK_FLAG_SELL = 64
+PRICE_BASIS_BID = "bid"
+PRICE_BASIS_LAST = "last"
 FOOTPRINT_TICK_SIZE = "0.1"
 DECIMAL_ZERO = Decimal(0)
 FOOTPRINT_CASES_PATH = Path(__file__).resolve().parent / "fixtures/footprint_counts_cases.json"
@@ -189,15 +193,28 @@ def tick_quotes(tick: dict) -> tuple[Decimal, Decimal, Decimal]:
     return positive_quote(tick, "last"), positive_quote(tick, "bid"), positive_quote(tick, "ask")
 
 
-def traded_price(tick: dict) -> Decimal | None:
-    """Where a counted trade trades: its last, else the bid/ask mid, else its bid;
-    None when the tick carries no positive price and so no trade."""
-    last, bid, ask = tick_quotes(tick)
-    if last > 0:
-        return last
-    if bid > 0 and ask > 0:
-        return (bid + ask) / 2
-    return bid if bid > 0 else None
+def request_price_basis(request: dict) -> str:
+    """The price basis a request names; absent or unknown reads as the bid, as an
+    EA older than the field does."""
+    return PRICE_BASIS_LAST if request.get("price_basis") == PRICE_BASIS_LAST else PRICE_BASIS_BID
+
+
+def reports_last_trade(tick: dict) -> bool:
+    """Whether the record reports a last trade: MT5 flags the record that moved the
+    last price, a trade record carries the volume it moved, and a trade feed often
+    flags the side it took."""
+    flags = tick_flags(tick)
+    volume = decimal_price(tick.get("volume"))
+    return bool(flags & TICK_FLAG_LAST) or (volume is not None and volume != 0) or bool(flags & (TICK_FLAG_BUY | TICK_FLAG_SELL))
+
+
+def traded_price(tick: dict, price_basis: str) -> Decimal | None:
+    """Where a counted trade trades: the last price of a last-built symbol's bars,
+    and the bid of a bid-built one, which stands in the last when the feed quotes
+    no bid; None when the tick carries no such positive price and so no trade."""
+    last, bid, _ask = tick_quotes(tick)
+    price = last if price_basis == PRICE_BASIS_LAST else (bid if bid > 0 else last)
+    return price if price > 0 else None
 
 
 def tick_rule_side(price: Decimal, carry: dict | None) -> str:
@@ -212,8 +229,17 @@ def tick_rule_side(price: Decimal, carry: dict | None) -> str:
     return carry["side"]
 
 
+def half_point(price: Decimal) -> Decimal:
+    """Half of the last digit `price` is quoted in: how far a last rounded to that
+    digit may sit off its mid."""
+    return Decimal(1).scaleb(price.as_tuple().exponent) / 2
+
+
 def trade_side(tick: dict, price: Decimal, carry: dict | None) -> str:
-    """The side of a counted trade: its own flag, else the quote rule, else the tick rule."""
+    """The side of a counted trade: its own flag, else the quote rule, else the tick rule.
+
+    The quote rule keeps a half point of tolerance around the mid, because a feed
+    may report a last that is only its mid rounded to the price's digits."""
     flags = tick_flags(tick)
     buys, sells = flags & TICK_FLAG_BUY, flags & TICK_FLAG_SELL
     if buys and not sells:
@@ -223,26 +249,33 @@ def trade_side(tick: dict, price: Decimal, carry: dict | None) -> str:
     last, bid, ask = tick_quotes(tick)
     if last > 0 and bid > 0 and ask > 0:
         mid = (bid + ask) / 2
-        if last > mid:
+        tolerance = half_point(last)
+        if last - mid > tolerance:
             return "buy"
-        if last < mid:
+        if mid - last > tolerance:
             return "sell"
     return tick_rule_side(price, carry)
 
 
-def trade_weight(tick: dict, real_volume: bool) -> Decimal:
-    """The weight of a counted trade, or zero when the tick is not a trade.
+def trade_weight(tick: dict, real_volume: bool, price_basis: str) -> Decimal:
+    """The weight of a counted trade, or zero when the tick is no trade of the basis.
 
+    Only a record that reports a last trade moves a last-built symbol's price.
     Real volume weighs the volume the tick reports — `volume_real` when it is
     above zero, else `volume`, as the host reads a raw tick. Without it the tick
     volume counts one per trade, and MT5's tick volume counts bid changes.
     """
+    if price_basis == PRICE_BASIS_LAST and not reports_last_trade(tick):
+        return DECIMAL_ZERO
     if real_volume:
         for field in ("volume_real", "volume"):
             weight = decimal_price(tick.get(field))
             if weight is not None and weight > 0:
                 return weight
         return DECIMAL_ZERO
+    if price_basis == PRICE_BASIS_LAST:
+        # Every record left here reports a last trade, so it counts as one trade.
+        return Decimal(1)
     volume = decimal_price(tick.get("volume"))
     counts_as_trade = (volume is not None and volume > 0) or bool(tick_flags(tick) & TICK_FLAG_BID)
     return Decimal(1) if counts_as_trade else DECIMAL_ZERO
@@ -275,14 +308,14 @@ def footprint_bar_ticks(request: dict, ticks: list[dict]) -> list[tuple[int, lis
     return [(open_ms, bar_ticks) for open_ms, bar_ticks in groups]
 
 
-def footprint_bar_counts(ticks: list[dict], carry: dict | None, real_volume: bool) -> dict:
+def footprint_bar_counts(ticks: list[dict], carry: dict | None, real_volume: bool, price_basis: str) -> dict:
     """One bar's counted trades: its trade count, the carry it leaves and the
     buy/sell volume every traded price took."""
     trade_ticks = 0
     levels: dict[Decimal, dict] = {}
     for tick in ticks:
-        weight = trade_weight(tick, real_volume)
-        price = traded_price(tick)
+        weight = trade_weight(tick, real_volume, price_basis)
+        price = traded_price(tick, price_basis)
         if weight <= 0 or price is None:
             continue
         side = trade_side(tick, price, carry)
@@ -306,15 +339,16 @@ def footprint_counts(request: dict, ticks: list[dict]) -> dict:
     bar separately and omits a bar that counted no trade; a single-bar request
     keeps today's level-only answer."""
     real_volume = bool(request.get("real_volume", False))
+    price_basis = request_price_basis(request)
     base_carry = valid_carry(request.get("carry"))
     groups = footprint_bar_ticks(request, ticks)
     if len(groups) == 1:
-        return {**footprint_bar_counts(groups[0][1], base_carry, real_volume), "bars": []}
+        return {**footprint_bar_counts(groups[0][1], base_carry, real_volume, price_basis), "bars": []}
     page_carry = base_carry
     trade_ticks = 0
     bars = []
     for index, (open_ms, bar_ticks) in enumerate(groups):
-        counts = footprint_bar_counts(bar_ticks, base_carry if index == 0 else None, real_volume)
+        counts = footprint_bar_counts(bar_ticks, base_carry if index == 0 else None, real_volume, price_basis)
         trade_ticks += counts["trade_ticks"]
         if counts["trade_ticks"] > 0:
             bars.append({"open_ms": open_ms, "trade_ticks": counts["trade_ticks"], "levels": counts["levels"]})
@@ -600,9 +634,10 @@ def carry_of(row: list | None) -> dict | None:
 
 
 def case_request(case: dict) -> dict:
-    """The request a compact case names: its volume rule and carry, plus the
-    opens when it covers more than one bar."""
-    request = {"real_volume": case["real_volume"], "carry": carry_of(case["carry"])}
+    """The request a compact case names: its price basis, volume rule and carry,
+    plus the opens when it covers more than one bar."""
+    request = {"real_volume": case["real_volume"], "price_basis": case.get("price_basis", PRICE_BASIS_BID),
+               "carry": carry_of(case["carry"])}
     if "bar_opens" in case:
         request["bar_opens"] = case["bar_opens"]
         request["first_open_ms"] = case["first_open_ms"]
@@ -653,11 +688,11 @@ def self_test_footprint_counts() -> int:
     assert payload["tick_size"] == "0.1" and payload["complete"] is True
     assert payload["through_ms"] == request["to_ms"]
     assert payload["loaded_ticks"] == len(raw["payload"]["ticks"])
-    # The synthetic quotes move the bid (flags 6) at a mid of 100.05 with no last price, so each is one trade, and the
-    # tick rule keeps the carry's sell side at its own price.
+    # The synthetic quotes move the bid (flags 6) with no last price, so each is one bid-basis trade at its bid, and the
+    # tick rule keeps the carry's sell side below the carry's price.
     assert payload["trade_ticks"] == 100
-    assert payload["levels"] == [{"price": "100.05", "buy": "0", "sell": "100"}]
-    assert payload["carry"] == request["carry"]
+    assert payload["levels"] == [{"price": "100", "buy": "0", "sell": "100"}]
+    assert payload["carry"] == {"price": "100", "side": "sell"}
     assert "bars" not in payload, "a single-bar request keeps today's shape"
     # A multi-bar request splits at its open, where the tick rule starts fresh.
     multibar = {**request, "bar_opens": [MOCK_DATA_START_MS + 500], "first_open_ms": MOCK_DATA_START_MS}
@@ -666,11 +701,11 @@ def self_test_footprint_counts() -> int:
     assert multi["levels"] == [] and multi["trade_ticks"] == 100
     assert multi["bars"] == [
         {"open_ms": MOCK_DATA_START_MS, "trade_ticks": 50,
-         "levels": [{"price": "100.05", "buy": "0", "sell": "50"}]},
+         "levels": [{"price": "100", "buy": "0", "sell": "50"}]},
         {"open_ms": MOCK_DATA_START_MS + 500, "trade_ticks": 50,
-         "levels": [{"price": "100.05", "buy": "50", "sell": "0"}]},
+         "levels": [{"price": "100", "buy": "50", "sell": "0"}]},
     ]
-    assert multi["carry"] == {"price": "100.05", "side": "buy"}
+    assert multi["carry"] == {"price": "100", "side": "buy"}
     # A malformed carry price rejects the request instead of guessing a side.
     rejected = False
     try:
@@ -794,7 +829,7 @@ def symbol_info(symbol: str, description: str) -> dict:
         "calc_mode": 2, "sector": None,
         "volume_min": "0.01", "volume_max": "100.00", "volume_step": "0.01", "trade_mode": 0,
         "stops_level": 0, "freeze_level": 0, "filling_mode": 1, "order_mode": 127,
-        "expiration_mode": 15, "trade_execution": 2,
+        "expiration_mode": 15, "trade_execution": 2, "chart_mode": 0,
     }
 
 

@@ -2,6 +2,7 @@ use super::super::{
     BridgeState, CompactTickProfile, ProfileSource, TickHistoryRequest, TickHistorySnapshot,
     TickProfileBin, TickProfileLevels, TickProfileRequest, TickProfileResult,
 };
+use trading_core::protocol::{BrokerSymbol, PriceBasis};
 use trading_core::volume_profile::{
     calculate_fixed_range_profile, FixedRangeProfile, Tick as ProfileTick,
 };
@@ -29,6 +30,19 @@ pub(crate) fn cached_tick_size(state: &BridgeState, symbol: &str) -> Option<rust
         .get(symbol)
         .and_then(|entry| entry.tick_size.parse::<rust_decimal::Decimal>().ok())
         .filter(|tick_size| *tick_size > rust_decimal::Decimal::ZERO)
+}
+
+/// The price MT5 builds `symbol`'s bars from, as the symbol mirror remembers it: the bid while the
+/// mirror holds no entry for the symbol, which is MT5's default chart mode.
+pub(crate) fn cached_price_basis(state: &BridgeState, symbol: &str) -> PriceBasis {
+    let guard = state
+        .symbol_cache
+        .lock()
+        .expect("symbol cache mutex poisoned");
+    guard
+        .cache
+        .get(symbol)
+        .map_or(PriceBasis::Bid, BrokerSymbol::price_basis)
 }
 
 /// Heuristic grid when symbol metadata is unavailable: the smallest positive

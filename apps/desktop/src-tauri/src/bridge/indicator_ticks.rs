@@ -24,7 +24,9 @@ use std::{
     sync::{atomic::AtomicU64, MutexGuard},
     time::{Duration, Instant},
 };
-use trading_core::protocol::{FootprintCarry, TickFootprintHistoryRequest, TickHistoryRequest};
+use trading_core::protocol::{
+    FootprintCarry, PriceBasis, TickFootprintHistoryRequest, TickHistoryRequest,
+};
 
 /// Caller keys this route keeps at once, queued or awaited; a request for a new
 /// key beyond the bound drops the oldest one.
@@ -38,11 +40,13 @@ pub(crate) const INDICATOR_TICKS_ID_PREFIX: &str = "rust-indicator-ticks-";
 pub(crate) const TICK_ANSWER_TIMEOUT: Duration = Duration::from_secs(150);
 
 /// What a counted footprint page asks the peer for: each counted trade weighted by the volume it moved
-/// — or counted as one when it moved none — the tick-rule state the page's range starts from, and the
-/// bars it covers, so the peer answers one entry per bar instead of the page's levels top-level.
+/// — or counted as one when it moved none — the price MT5 builds the symbol's bars from, the tick-rule
+/// state the page's range starts from, and the bars it covers, so the peer answers one entry per bar
+/// instead of the page's levels top-level.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FootprintCountsOptions {
     pub(crate) real_volume: bool,
+    pub(crate) price_basis: PriceBasis,
     pub(crate) carry: Option<FootprintCarry>,
     /// Strictly ascending opens of the page's bars after its first one.
     pub(crate) bar_opens: Vec<i64>,
@@ -59,6 +63,7 @@ impl FootprintCountsOptions {
             // refuses one.
             footprint_counts: true,
             real_volume: self.real_volume,
+            price_basis: self.price_basis,
             carry: self.carry.clone(),
             bar_opens: self.bar_opens.clone(),
             first_open_ms: self.first_open_ms,
@@ -133,6 +138,7 @@ impl IndicatorTicksRequest {
         request.validate().map_err(str::to_owned)?;
         let counts = FootprintCountsOptions {
             real_volume: request.real_volume,
+            price_basis: request.price_basis,
             carry: request.carry,
             bar_opens: request.bar_opens,
             first_open_ms: request.first_open_ms,
@@ -242,12 +248,13 @@ pub(crate) fn clear_indicator_ticks(state: &BridgeState) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use trading_core::protocol::FootprintSide;
+    use trading_core::protocol::{FootprintSide, PriceBasis};
 
     /// The counted page a footprint read asks for: a one-second range of `NAS100`, over the bar opening
     /// at `1_000` and the one opening at `1_500`.
     fn counts_request(
         real_volume: bool,
+        price_basis: PriceBasis,
         carry: Option<FootprintCarry>,
     ) -> TickFootprintHistoryRequest {
         TickFootprintHistoryRequest {
@@ -259,6 +266,7 @@ mod tests {
             },
             footprint_counts: true,
             real_volume,
+            price_basis,
             carry,
             bar_opens: vec![1_500],
             first_open_ms: Some(1_000),
@@ -273,7 +281,7 @@ mod tests {
         });
         let request = IndicatorTicksRequest::build_footprint_counts(
             "chart-footprint".to_owned(),
-            counts_request(true, carry.clone()),
+            counts_request(true, PriceBasis::Last, carry.clone()),
             5_000,
         )
         .expect("a counts page the wire accepts");
@@ -286,6 +294,7 @@ mod tests {
         assert_eq!(wire["max_ticks"], 500);
         assert_eq!(wire["footprint_counts"], true);
         assert_eq!(wire["real_volume"], true);
+        assert_eq!(wire["price_basis"], "last");
         assert_eq!(
             wire["carry"],
             serde_json::json!({"price": "25001.75", "side": "sell"})
@@ -296,6 +305,7 @@ mod tests {
             request.footprint_counts,
             Some(FootprintCountsOptions {
                 real_volume: true,
+                price_basis: PriceBasis::Last,
                 carry,
                 bar_opens: vec![1_500],
                 first_open_ms: Some(1_000),
@@ -308,7 +318,7 @@ mod tests {
     fn a_counts_slot_refuses_a_page_the_ea_would_not_serve() {
         let too_many = IndicatorTicksRequest::build_footprint_counts(
             "chart-footprint".to_owned(),
-            counts_request(false, None),
+            counts_request(false, PriceBasis::Bid, None),
             499,
         );
         assert_eq!(
@@ -318,7 +328,7 @@ mod tests {
 
         let raw = TickFootprintHistoryRequest {
             footprint_counts: false,
-            ..counts_request(false, None)
+            ..counts_request(false, PriceBasis::Bid, None)
         };
         assert!(
             IndicatorTicksRequest::build_footprint_counts("chart-footprint".to_owned(), raw, 500)

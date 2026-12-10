@@ -10,14 +10,18 @@
 //! ([`TickBarHold::oldest_ticks`]) for the page before it, which
 //! [`joined_tick_bars`] completes into a whole bar.
 //!
+//! Every bar is priced from the price MT5 builds the symbol's bars from
+//! ([`PriceBasis`]): the bid of a bid-built symbol, and the last price of a
+//! last-built one, whose feed reports its trades on records of their own.
+//!
 //! Bars come oldest first and their times strictly increase, because the chart
 //! library refuses equal times; prices are [`Decimal`]s and are never turned
 //! into floats.
 
 use rust_decimal::Decimal;
 
-use crate::footprint::FootprintTick;
-use crate::protocol::MarketTick;
+use crate::footprint::{reports_last_trade, FootprintTick};
+use crate::protocol::{MarketTick, PriceBasis};
 
 /// The milliseconds in a second: ticks arrive timed in epoch milliseconds and a
 /// bar is timed in epoch seconds.
@@ -103,28 +107,35 @@ impl TickBarHold {
     }
 }
 
-/// The price a bar can read off a tick: its bid, or its last price when the feed
-/// quotes no bid.
-pub fn tick_price(tick: &MarketTick) -> Option<Decimal> {
-    if let Some(bid) = price_above_zero(&tick.bid) {
-        return Some(bid);
+/// The price a bar can read off a tick, for the price basis MT5 builds the symbol's bars from: the bid
+/// of a bid-built symbol, or its last price when the feed quotes no bid, and the last price of a
+/// last-built one — of the record that reports a last trade, since the quote record a feed pairs with it
+/// carries the previous, stale last and prices no bar.
+pub fn tick_price(tick: &MarketTick, basis: PriceBasis) -> Option<Decimal> {
+    match basis {
+        PriceBasis::Bid => bid_or_last(tick),
+        PriceBasis::Last if reports_last_trade(tick) => price_above_zero(&tick.last),
+        PriceBasis::Last => None,
     }
-    // An exchange feed quotes no bid: its trades carry the price on the last
-    // price instead.
-    price_above_zero(&tick.last)
 }
 
-/// The ticks a bar can be built from, in the order the wire delivered them: a
-/// tick carrying no price is no tick at all. A kept tick carries the trade
-/// `trade_of` reads it as, if it is one: the host passes its reading of a wire
-/// tick as a trade.
+/// The bid a tick quotes, or its last price when the feed quotes no bid: an exchange feed quotes none
+/// and carries the price on the last price instead.
+fn bid_or_last(tick: &MarketTick) -> Option<Decimal> {
+    price_above_zero(&tick.bid).or_else(|| price_above_zero(&tick.last))
+}
+
+/// The ticks a bar can be built from, in the order the wire delivered them: a tick carrying no price is
+/// no tick at all. A kept tick carries the trade `trade_of` reads it as, if it is one: the host passes
+/// its reading of a wire tick as a trade.
 pub fn priced_ticks(
     ticks: &[MarketTick],
-    trade_of: fn(&MarketTick) -> Option<FootprintTick>,
+    basis: PriceBasis,
+    trade_of: impl Fn(&MarketTick) -> Option<FootprintTick>,
 ) -> Vec<PricedTick> {
     let mut priced = Vec::with_capacity(ticks.len());
     for tick in ticks {
-        if let Some(price) = tick_price(tick) {
+        if let Some(price) = tick_price(tick, basis) {
             priced.push(PricedTick {
                 time_ms: tick.time_ms,
                 price,

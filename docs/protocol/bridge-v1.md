@@ -88,7 +88,7 @@ the server's permission; the app's local Settings permission is an additional
 startup restriction, optionally overridden with `MT5_BRIDGE_TRADING_ENABLED`.
 Neither flag submits a command or bypasses execution gates.
 
-The app requires an exact EA `expert_version` match (`1.019` for this build)
+The app requires an exact EA `expert_version` match (`1.020` for this build)
 and an exact `tick_reader_version` match (`1.002`), the version of the
 `BetterChartsTickHistoryReader` indicator. EA `1.017` reads bar history through
 that indicator: the initial window and every older-history page are copied in
@@ -466,7 +466,8 @@ for a different feed.
     {
       "symbol": "NAS100", "description": "Nasdaq 100 CFD", "digits": 1, "tick_size": "0.1",
       "point_size": "0.1", "contract_size": "1", "currency_profit": "USD",
-      "currency_base": "USD", "exchange": null, "isin": null, "calc_mode": 2, "sector": null,
+      "currency_base": "USD", "exchange": null, "isin": null, "calc_mode": 2,
+      "sector": null, "chart_mode": 0,
       "volume_min": "0.01", "volume_max": "100",
       "volume_step": "0.01", "trade_mode": 4, "stops_level": 0, "freeze_level": 0,
       "filling_mode": 1, "order_mode": 127, "expiration_mode": 15, "trade_execution": 2
@@ -496,6 +497,11 @@ nonempty strings, and the raw `SYMBOL_TRADE_CALC_MODE` and `SYMBOL_SECTOR` as
 unsigned integers. Older EAs omit them, and the EA sends an empty MT5 string as
 `null`; both read as unknown, while a present but blank `exchange`, `isin` or
 `currency_base` rejects the record.
+`chart_mode` (EA 1.020+, additive) is the raw `SYMBOL_CHART_MODE`, 0 when MT5
+builds the symbol's bars from the bid and 1 from the last price; older EAs omit
+it, which Rust reads as the bid; any other value rejects the record. The host
+builds tick, seconds and range bars and the footprint's trades from the same
+price.
 Restriction levels and mode masks are unsigned integers passed directly from
 MT5. Selecting a symbol uses the same history feed; it does not create another
 connection. Rust publishes active metadata as the camelCase `symbol-info`
@@ -1108,7 +1114,7 @@ are the shared cases the EA, the mock and the host must agree on.
 ```json
 {
   "symbol": "NAS100", "from_ms": 1769999400000, "to_ms": 1769999460000, "max_ticks": 5000,
-  "footprint_counts": true, "real_volume": true,
+  "footprint_counts": true, "real_volume": true, "price_basis": "last",
   "carry": {"price": "25001.7", "side": "buy"}
 }
 ```
@@ -1130,9 +1136,14 @@ are the shared cases the EA, the mock and the host must agree on.
 
 `footprint_counts` must be `true`; a request without it is not a footprint
 request. `real_volume` selects the weight below and is echoed in the rules, not
-in the answer. `carry` is the tick-rule state — the price and side of the last
-counted trade — and is optional: absent, the page starts with no carry. A
-malformed or non-positive carry price rejects the request.
+in the answer. `price_basis` names the price MT5 builds the symbol's bars from —
+`"bid"` (the default when absent, MT5's default chart mode) or `"last"` — and so
+selects the records that count and the price they trade at below; the host sends
+the mirrored symbol's chart mode. It is additive: a request without it is read
+as a bid-built symbol, which is what every EA before it traded at. `carry` is the
+tick-rule state — the price and side of the last counted trade — and is optional:
+absent, the page starts with no carry. A malformed or non-positive carry price
+rejects the request.
 
 One request covers one bar's range, or its continuation from the previous
 answer's `through_ms`; the host passes the `carry` the previous page returned.
@@ -1184,28 +1195,43 @@ A multi-bar request and its answer:
 }
 ```
 
-**Counted trades.** With `real_volume:true` a tick is a trade when its
-`volume_real` is greater than zero, or else its `volume` is, and its weight is
-the first of the two that is. With `real_volume:false`
-a tick is a trade when its `volume` is greater than zero, or when it carries
-MT5's BID flag (`2`, the bid changed), and its weight is `1`: MT5's Tick Volume
-counts bid changes, so quotes count there. A tick that is not a trade is
-skipped; it still counts as a loaded tick.
+**Counted trades.** A tick is a trade only on the basis `price_basis` names. On
+the last basis (`"last"`, a feed that reports its trades: an index, a stock or a
+future, for example OANDA's US100) only a record that reports a last trade
+counts — one carrying MT5's LAST flag (`8`, the last price changed), one that
+moved a volume, or one carrying `TICK_FLAG_BUY` (`32`) or `TICK_FLAG_SELL`
+(`64`). Such a feed sends each price update as two records at the same
+millisecond: a quote record, whose flags name the bid or ask that changed while
+its `last` still carries the previous price, and a last record flagged `8`
+carrying the new one, so only the second counts. On the bid basis (`"bid"`,
+absent, the default: MT5's default chart mode and most forex and CFD feeds) a
+record counts when its weight is above zero: with `real_volume:false` that means
+a `volume` greater than zero or MT5's BID flag (`2`, the bid changed), so a quote
+that moved only the ask or the last price is no trade, while with
+`real_volume:true` every record is weighed. With `real_volume:true` a trade's
+weight is its `volume_real` when that is greater than zero, else its `volume`,
+and a trade that moved neither is skipped; with `real_volume:false` its weight is
+`1`, because MT5's Tick Volume counts bid changes, so quotes count there. A tick
+that is not a trade is skipped; it still counts as a loaded tick.
 
-**Traded price.** A counted trade trades at `last` when that is greater than
-zero, else at `(bid + ask) / 2` when both are greater than zero, else at `bid`.
-A tick without a positive price is no trade. Levels are keyed by the traded
-price exactly, compared as decimals: a mid can carry one digit more than the
-symbol's `digits`, and two spellings of the same value are the same level.
+**Traded price.** A counted trade trades at `last` on the last basis, and at
+`bid` on the bid basis when that is greater than zero, else at `last`: the bid is
+the price MT5 builds such a symbol's bars from, and the last price stands in for
+a feed that quotes no bid. A tick without a positive traded price is no trade.
+Levels are keyed by the traded price exactly, compared as decimals: two spellings
+of the same value are the same level.
 
 **Side.** Exactly one of MT5's `TICK_FLAG_BUY` (`32`) and `TICK_FLAG_SELL`
 (`64`) names the side. Otherwise, with `last`, `bid` and `ask` all greater than
-zero, a `last` above the mid `(bid + ask) / 2` is a buy and one below it a sell.
-Otherwise the tick rule decides against the carry: a traded price above the
-carry price is a buy, below it a sell, equal to it keeps the carry's side, and
-with no carry it is a buy. A tick flagged both ways names no side by its flags
-and goes through the same two rules. Every counted trade then
-becomes the carry, which the answer returns.
+zero, a `last` more than half a point above the mid `(bid + ask) / 2` is a buy
+and one more than half a point below it a sell; a last within half a point of
+the mid names no side, because a feed may report a last that is only its mid
+rounded to the price's digits — OANDA's "last" is exactly that — and read
+strictly every such tick would be a buy. Otherwise the tick rule decides against
+the carry: a traded price above the carry price is a buy, below it a sell, equal
+to it keeps the carry's side, and with no carry it is a buy. A tick flagged both
+ways names no side by its flags and goes through the same two rules. Every
+counted trade then becomes the carry, which the answer returns.
 
 **Pages.** A footprint page is bounded by `max_ticks` records read and by the
 frame byte budget exactly like an exact price summary: `complete` pages end at
@@ -1499,8 +1525,9 @@ fits, and a page planned from bars keeps its own halving.
 
 When both peers negotiated `tick_footprint_counts:true`, these same two reads ask
 for MT5's counted pages ("Footprint counts" above) instead: each request carries
-`footprint_counts:true`, the bar's `real_volume` rule and the `carry` its last
-page returned, one page covering one bar or the rest of it, and the answer's
+`footprint_counts:true`, the mirrored symbol's `price_basis`, the bar's
+`real_volume` rule and the `carry` its last page returned, one page covering one
+bar or the rest of it, and the answer's
 per-price levels become the bar's ticks, so a bar costs one page per page of its
 trades rather than a page per slice of its raw ticks. A peer without the
 capability keeps the raw tick pages described here unchanged, and the keys, the
@@ -1596,13 +1623,12 @@ error ended — and again whenever the bar the chart left behind lands complete.
 traded, and `poc`, `vah` and `val` name rows by row number.
 
 Each row also carries `buyTrades` and `sellTrades`: the number of trades that
-side took in it. A trade is one tick the bar's trade-only rule counts — a bar
-where any tick reports a volume counts only the ticks that report one, and a bar
-where none does (forex) counts every tick — on the side its own tick flag names,
-or, for a tick flagged neither or both ways, the side its own prices give it: a
-tick with a last price, a bid and an ask is classified by comparing its last
-price with its own bid/ask mid (above the mid a buy, below it a sell), and
-otherwise, or at the mid, the side the tick rule gives it (above the previous
+side took in it. A trade is one tick the bar's trade-only rule counts — on the
+symbol's price basis, below — on the side its own tick flag names, or, for a tick
+flagged neither or both ways, the side its own prices give it: a tick with a last
+price, a bid and an ask is classified by comparing its last price with its own
+bid/ask mid (above the mid a buy, below it a sell), and otherwise, or within
+half a point of the mid, the side the tick rule gives it (above the previous
 price a buy, below it a sell, at the same price the previous trade's side), so a
 tick of two and a half lots is one trade and a row's trade counts are the ticks
 behind its volumes, not the volumes themselves. A bar's own `buyTrades` and
@@ -1610,17 +1636,22 @@ behind its volumes, not the volumes themselves. A bar's own `buyTrades` and
 `0` on both sides. The four fields are additive: a consumer that writes volumes
 ignores them.
 
-The read keeps a tick that carries no volume only when it moved the bid (MT5's
-Bid flag): a quote that changed only the ask or the last price is no trade of
-the bar, while a tick of real volume is a trade whatever its flags. MT5's Tick
-Volume counts the ticks that changed the bid, so a quote-only bar's trades — and
-its volume, which counts one trade per tick — match it.
+Which records this trade-only rule counts, and the price they trade at, follows
+the symbol's price basis, the same rule the counted footprint pages apply
+("Footprint counts" above): on a last-built symbol (an index, a stock or a
+future) only a record that reports a last trade counts — MT5's LAST flag (`8`), a
+volume, or a side flag — and it trades at its last price; on a bid-built one
+(most forex and CFD feeds) a record counts when it moved a volume or the bid
+(MT5's Bid flag), so a quote that changed only the ask or the last price is no
+trade, and it trades at its bid, or at its last price when the feed quotes no
+bid. MT5's Tick Volume counts the ticks that changed the bid, so a bid-built
+quote-only bar's trades — and its volume, which counts one trade per tick —
+match it. A tick of real volume is a trade whatever its flags.
 
-A tick trades at its last price; a tick without one (a CFD or forex quote) trades at
-the mid of its bid and ask, or at its bid when it has no ask. Some CFD feeds set
-both MT5 side flags (`TICK_FLAG_BUY` and `TICK_FLAG_SELL`) on every quote, which
-names no side; those quote ticks carry no last price, so the tick rule decides
-them too.
+Some CFD feeds set both MT5 side flags (`TICK_FLAG_BUY` and `TICK_FLAG_SELL`) on
+every quote, which names no side; such a record, and any record whose flags name
+neither or both, goes through the quote rule with its half point of tolerance
+around its own bid/ask mid and then the tick rule, as the counted pages do.
 
 `volume` is `real` when MT5 reports lots and `ticks` when no tick of the bar
 carries one and each tick counts as a trade. A bar the engine rows no level of

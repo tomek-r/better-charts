@@ -1,5 +1,7 @@
 use super::*;
-use crate::footprint::TickSide;
+use crate::footprint::{TickSide, TICK_FLAG_LAST};
+use crate::protocol::PriceBasis;
+use crate::volume_profile::{TICK_FLAG_ASK, TICK_FLAG_BID};
 
 /// Ten o'clock UTC on 14 May 2024, on a whole second, so every bar time of these
 /// cases is exact.
@@ -15,6 +17,10 @@ const NEXT_DAY_START_S: i64 = DAY_START_S + SECONDS_PER_DAY;
 const FIRST_PRICE: &str = "1.0850";
 const TICKS_PER_BAR: u32 = 10;
 const SECONDS_PER_BAR: u32 = 5;
+
+/// The flags of the quote record a last-built feed opens each price update with: the bid and the ask
+/// moved, while its last price still carries the previous one.
+const QUOTE_RECORD_FLAGS: u32 = TICK_FLAG_BID | TICK_FLAG_ASK;
 
 /// A decimal read from the text a case hand-computes it as.
 fn dec(text: &str) -> Decimal {
@@ -40,8 +46,25 @@ fn tick(time_ms: i64, price: &str) -> MarketTick {
     quoted_tick(time_ms, price, price)
 }
 
+/// A market tick at `time_ms` quoting `bid` and `last` with `flags`, carrying no volume: the record a
+/// last-built feed reports its price update with, whose own last report is its flags' business.
+fn flagged_tick(time_ms: i64, bid: &str, last: &str, flags: u32) -> MarketTick {
+    MarketTick {
+        volume: 0,
+        volume_real: "0".to_owned(),
+        flags,
+        ..quoted_tick(time_ms, bid, last)
+    }
+}
+
 fn no_trade(_tick: &MarketTick) -> Option<FootprintTick> {
     None
+}
+
+/// The ticks `wire` prices as a bid-built symbol's bars read them, none of them a trade: the basis MT5
+/// reports for most symbols.
+fn bid_priced(wire: &[MarketTick]) -> Vec<PricedTick> {
+    priced_ticks(wire, PriceBasis::Bid, no_trade)
 }
 
 /// The priced tick `time_ms` carries when it quotes `price`.
@@ -136,14 +159,14 @@ fn mid_block_ticks() -> [MarketTick; 4] {
 /// Every seconds bar `ticks` build on the grid, as a read that starts before
 /// their oldest block draws them.
 fn whole_read_second_bars(ticks: &[MarketTick], seconds_per_bar: u32) -> Vec<TickBar> {
-    second_group_bars(&priced_ticks(ticks, no_trade), i64::from(seconds_per_bar)).bars
+    second_group_bars(&bid_priced(ticks), i64::from(seconds_per_bar)).bars
 }
 
 #[test]
 fn tick_price_reads_the_bid_a_tick_quotes() {
     let quoted = quoted_tick(FIRST_TICK_MS, "1.0850", "1.0852");
 
-    assert_eq!(tick_price(&quoted), Some(dec("1.0850")));
+    assert_eq!(tick_price(&quoted, PriceBasis::Bid), Some(dec("1.0850")));
 }
 
 #[test]
@@ -152,7 +175,7 @@ fn tick_price_falls_back_to_the_last_when_the_bid_is_zero() {
     // price instead.
     let quoted = quoted_tick(FIRST_TICK_MS, "0.0000", "1.0852");
 
-    assert_eq!(tick_price(&quoted), Some(dec("1.0852")));
+    assert_eq!(tick_price(&quoted, PriceBasis::Bid), Some(dec("1.0852")));
 }
 
 #[test]
@@ -160,8 +183,46 @@ fn tick_price_is_none_when_no_price_reads_as_one() {
     let unreadable = quoted_tick(FIRST_TICK_MS, "n/a", "");
     let zero = quoted_tick(FIRST_TICK_MS, "0", "0.0000");
 
-    assert_eq!(tick_price(&unreadable), None);
-    assert_eq!(tick_price(&zero), None);
+    assert_eq!(tick_price(&unreadable, PriceBasis::Bid), None);
+    assert_eq!(tick_price(&zero, PriceBasis::Bid), None);
+}
+
+#[test]
+fn tick_price_of_a_last_built_symbol_reads_only_the_record_that_reports_the_last_trade() {
+    let quote_record = flagged_tick(FIRST_TICK_MS, "1.0850", "1.0852", QUOTE_RECORD_FLAGS);
+    let last_record = flagged_tick(FIRST_TICK_MS, "1.0850", "1.0853", TICK_FLAG_LAST);
+
+    assert_eq!(
+        tick_price(&quote_record, PriceBasis::Last),
+        None,
+        "the quote record carries the previous, stale last and prices no bar"
+    );
+    assert_eq!(
+        tick_price(&last_record, PriceBasis::Last),
+        Some(dec("1.0853")),
+        "the record that moved the last price prices the bar"
+    );
+}
+
+#[test]
+fn priced_ticks_of_a_last_built_symbol_keep_only_the_last_records() {
+    let ticks = [
+        flagged_tick(second_ms(0), "1.0850", "1.0852", QUOTE_RECORD_FLAGS),
+        flagged_tick(second_ms(0), "1.0850", "1.0853", TICK_FLAG_LAST),
+        flagged_tick(second_ms(1), "1.0850", "1.0854", QUOTE_RECORD_FLAGS),
+        flagged_tick(second_ms(1), "1.0850", "1.0855", TICK_FLAG_LAST),
+    ];
+
+    let priced = priced_ticks(&ticks, PriceBasis::Last, no_trade);
+
+    assert_eq!(
+        priced,
+        vec![
+            priced_tick(second_ms(0), "1.0853"),
+            priced_tick(second_ms(1), "1.0855")
+        ],
+        "the two records of each update price one bar tick between them"
+    );
 }
 
 #[test]
@@ -176,7 +237,7 @@ fn priced_ticks_drop_the_ticks_carrying_no_price_and_keep_the_order() {
         priced_tick(FIRST_TICK_MS, "1.0850"),
         priced_tick(FIRST_TICK_MS + 2 * MILLISECONDS_PER_SECOND, "1.0860"),
     ];
-    assert_eq!(priced_ticks(&ticks, no_trade), expected);
+    assert_eq!(bid_priced(&ticks), expected);
 }
 
 #[test]
@@ -185,7 +246,7 @@ fn n_tick_bars_of_ticks_inside_one_second_are_a_second_apart() {
     // second the group before it opened in.
     let ticks = ticks_apart(20, MILLISECONDS_PER_SECOND / 10, "1.0850");
 
-    let hold = held_tick_bars(&priced_ticks(&ticks, no_trade), TickGrouping::Ticks(2));
+    let hold = held_tick_bars(&bid_priced(&ticks), TickGrouping::Ticks(2));
 
     let times: Vec<i64> = hold.bars.iter().map(|bar| bar.time_s).collect();
     let expected: Vec<i64> = (0..10).map(|index| FIRST_TICK_S + index).collect();
@@ -198,7 +259,7 @@ fn n_tick_bars_of_ticks_inside_one_second_are_a_second_apart() {
 fn n_tick_bars_keep_the_second_their_first_tick_arrived_in() {
     let ticks = rising_ticks(FIRST_TICK_MS, 4, FIRST_PRICE);
 
-    let hold = held_tick_bars(&priced_ticks(&ticks, no_trade), TickGrouping::Ticks(2));
+    let hold = held_tick_bars(&bid_priced(&ticks), TickGrouping::Ticks(2));
 
     let expected = vec![
         bar(FIRST_TICK_S, "1.0850,1.0860,1.0850,1.0860", 2),
@@ -211,7 +272,7 @@ fn n_tick_bars_keep_the_second_their_first_tick_arrived_in() {
 fn a_read_short_of_a_bar_holds_its_oldest_ticks_back() {
     // Twenty-three ticks a second apart: two whole bars of ten, and three ticks
     // short of a third at the old end.
-    let priced = priced_ticks(&rising_ticks(FIRST_TICK_MS, 23, FIRST_PRICE), no_trade);
+    let priced = bid_priced(&rising_ticks(FIRST_TICK_MS, 23, FIRST_PRICE));
 
     let hold = held_tick_bars(&priced, TickGrouping::Ticks(TICKS_PER_BAR));
 
@@ -224,10 +285,10 @@ fn a_read_short_of_a_bar_holds_its_oldest_ticks_back() {
 
 #[test]
 fn the_page_before_completes_the_held_bar_and_holds_its_own_short_start() {
-    let read = priced_ticks(&rising_ticks(FIRST_TICK_MS, 23, FIRST_PRICE), no_trade);
+    let read = bid_priced(&rising_ticks(FIRST_TICK_MS, 23, FIRST_PRICE));
     let hold = held_tick_bars(&read, TickGrouping::Ticks(TICKS_PER_BAR));
     let older_start_ms = FIRST_TICK_MS - 15 * MILLISECONDS_PER_SECOND;
-    let older = priced_ticks(&rising_ticks(older_start_ms, 15, "1.2000"), no_trade);
+    let older = bid_priced(&rising_ticks(older_start_ms, 15, "1.2000"));
 
     let joined = joined_tick_bars(
         &older,
@@ -247,10 +308,7 @@ fn the_page_before_completes_the_held_bar_and_holds_its_own_short_start() {
 fn a_page_of_ticks_the_chart_also_draws_is_moved_just_before_it() {
     // Twenty ticks all inside the chart's own second build two N-tick bars, each
     // of which the chart would draw at or after the first bar it draws.
-    let ticks = priced_ticks(
-        &ticks_apart(20, MILLISECONDS_PER_SECOND / 20, "1.2000"),
-        no_trade,
-    );
+    let ticks = bid_priced(&ticks_apart(20, MILLISECONDS_PER_SECOND / 20, "1.2000"));
     let grouping = TickGrouping::Ticks(TICKS_PER_BAR);
 
     let joined = joined_tick_bars(&ticks, &[], grouping, FIRST_TICK_S);
@@ -301,7 +359,7 @@ fn a_block_grid_that_does_not_divide_the_day_restarts_at_midnight() {
 
 #[test]
 fn a_read_starting_mid_block_holds_the_ticks_of_its_oldest_block() {
-    let priced = priced_ticks(&mid_block_ticks(), no_trade);
+    let priced = bid_priced(&mid_block_ticks());
 
     let hold = held_tick_bars(&priced, TickGrouping::Seconds(SECONDS_PER_BAR));
 
@@ -316,19 +374,16 @@ fn a_read_starting_mid_block_holds_the_ticks_of_its_oldest_block() {
 #[test]
 fn the_page_before_completes_the_held_block_and_its_own_short_block_waits() {
     let hold = held_tick_bars(
-        &priced_ticks(&mid_block_ticks(), no_trade),
+        &bid_priced(&mid_block_ticks()),
         TickGrouping::Seconds(SECONDS_PER_BAR),
     );
     // Nine, eight and four seconds before ten o'clock: two in one block of five,
     // one in the block after it.
-    let older = priced_ticks(
-        &[
-            tick((FIRST_TICK_S - 9) * MILLISECONDS_PER_SECOND, "1.0840"),
-            tick((FIRST_TICK_S - 8) * MILLISECONDS_PER_SECOND, "1.0841"),
-            tick((FIRST_TICK_S - 4) * MILLISECONDS_PER_SECOND, "1.0842"),
-        ],
-        no_trade,
-    );
+    let older = bid_priced(&[
+        tick((FIRST_TICK_S - 9) * MILLISECONDS_PER_SECOND, "1.0840"),
+        tick((FIRST_TICK_S - 8) * MILLISECONDS_PER_SECOND, "1.0841"),
+        tick((FIRST_TICK_S - 4) * MILLISECONDS_PER_SECOND, "1.0842"),
+    ]);
 
     let joined = joined_tick_bars(
         &older,
@@ -352,8 +407,8 @@ fn a_joined_block_the_chart_already_draws_from_is_dropped() {
     // One tick of the block before ten o'clock, and the two ticks a read held back
     // from the block that starts it.
     let only_tick = tick((FIRST_TICK_S - 4) * MILLISECONDS_PER_SECOND, "1.0842");
-    let older = priced_ticks(&[only_tick], no_trade);
-    let held = priced_ticks(&mid_block_ticks(), no_trade);
+    let older = bid_priced(&[only_tick]);
+    let held = bid_priced(&mid_block_ticks());
 
     let joined = joined_tick_bars(
         &older,
@@ -372,7 +427,7 @@ fn a_joined_block_the_chart_already_draws_from_is_dropped() {
 fn a_whole_read_builds_the_bar_a_read_starting_mid_stream_holds_back() {
     // Twenty-three ticks a second apart: two whole bars of ten and three ticks
     // that make a third, which only a whole read draws.
-    let priced = priced_ticks(&rising_ticks(FIRST_TICK_MS, 23, FIRST_PRICE), no_trade);
+    let priced = bid_priced(&rising_ticks(FIRST_TICK_MS, 23, FIRST_PRICE));
 
     let bars = whole_tick_bars(&priced, TickGrouping::Ticks(TICKS_PER_BAR));
 
@@ -393,7 +448,7 @@ fn a_whole_read_builds_the_bar_a_read_starting_mid_stream_holds_back() {
 
 #[test]
 fn a_zero_bar_groups_nothing_and_holds_nothing() {
-    let ticks = priced_ticks(&rising_ticks(FIRST_TICK_MS, 4, FIRST_PRICE), no_trade);
+    let ticks = bid_priced(&rising_ticks(FIRST_TICK_MS, 4, FIRST_PRICE));
     let empty_hold = TickBarHold::default();
 
     assert_eq!(held_tick_bars(&ticks, TickGrouping::Ticks(0)), empty_hold);
@@ -529,7 +584,7 @@ fn no_ticks_build_no_range_bars() {
 
 #[test]
 fn a_range_read_holds_every_tick_back_and_builds_the_whole_series() {
-    let priced = priced_ticks(&rising_ticks(FIRST_TICK_MS, 4, FIRST_PRICE), no_trade);
+    let priced = bid_priced(&rising_ticks(FIRST_TICK_MS, 4, FIRST_PRICE));
 
     let hold = held_tick_bars(&priced, TickGrouping::Range(range_size(TEN_TICK_RANGE)));
 
@@ -600,7 +655,7 @@ fn assert_every_split_continues_the_whole_series(walk: &[PricedTick], grouping: 
 fn an_n_tick_series_continued_from_its_forming_bar_is_the_whole_series() {
     // Twenty-three ticks a second apart: two whole bars and the three ticks of a
     // third, so the splits fall inside and on the end of a forming bar.
-    let walk = priced_ticks(&rising_ticks(FIRST_TICK_MS, 23, FIRST_PRICE), no_trade);
+    let walk = bid_priced(&rising_ticks(FIRST_TICK_MS, 23, FIRST_PRICE));
     let grouping = TickGrouping::Ticks(TICKS_PER_BAR);
 
     assert_every_split_continues_the_whole_series(&walk, grouping);
@@ -610,7 +665,7 @@ fn an_n_tick_series_continued_from_its_forming_bar_is_the_whole_series() {
 fn a_seconds_series_continued_from_its_forming_bar_is_the_whole_series() {
     // Thirteen ticks a second apart, on the blocks of five seconds the cases hold
     // a bar to.
-    let walk = priced_ticks(&rising_ticks(FIRST_TICK_MS, 13, FIRST_PRICE), no_trade);
+    let walk = bid_priced(&rising_ticks(FIRST_TICK_MS, 13, FIRST_PRICE));
     let grouping = TickGrouping::Seconds(SECONDS_PER_BAR);
 
     assert_every_split_continues_the_whole_series(&walk, grouping);
@@ -652,7 +707,7 @@ fn extending_a_series_with_no_ticks_leaves_its_forming_bar_alone() {
 
 #[test]
 fn extending_no_forming_bar_builds_the_series_the_whole_walk_builds() {
-    let walk = priced_ticks(&rising_ticks(FIRST_TICK_MS, 13, FIRST_PRICE), no_trade);
+    let walk = bid_priced(&rising_ticks(FIRST_TICK_MS, 13, FIRST_PRICE));
     let groupings = [
         TickGrouping::Ticks(TICKS_PER_BAR),
         TickGrouping::Seconds(SECONDS_PER_BAR),
@@ -706,7 +761,7 @@ fn a_seconds_tick_of_a_block_older_than_the_forming_bar_is_dropped() {
 
 #[test]
 fn priced_ticks_keep_the_trade_the_reading_gives_them() {
-    let priced = priced_ticks(&[tick(second_ms(0), "1.0850")], |wire| {
+    let priced = priced_ticks(&[tick(second_ms(0), "1.0850")], PriceBasis::Bid, |wire| {
         Some(trade_at(wire.time_ms, "1.0850"))
     });
 

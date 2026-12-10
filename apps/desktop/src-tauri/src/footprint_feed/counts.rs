@@ -38,8 +38,8 @@ use std::ops::Range;
 use std::time::Instant;
 use trading_core::footprint::{FootprintTick, TickSide};
 use trading_core::protocol::{
-    FootprintCarry, FootprintLevel, TickFootprintHistoryRequest, TickFootprintHistorySnapshot,
-    TickHistoryRequest,
+    FootprintCarry, FootprintLevel, PriceBasis, TickFootprintHistoryRequest,
+    TickFootprintHistorySnapshot, TickHistoryRequest,
 };
 
 /// Pages one counted window read may ask for: a page covers the run of bars its tick counts fit, and a
@@ -69,6 +69,9 @@ pub(crate) struct CountsPage {
     /// Whether each counted trade is weighted by the volume it moved instead of counting one. Every bar
     /// of a page shares it, because one request carries one rule.
     pub(crate) real_volume: bool,
+    /// The price MT5 builds the symbol's bars from, which decides the records that count and the price
+    /// they trade at. Every bar of a page shares it, like `real_volume`.
+    pub(crate) basis: PriceBasis,
     /// Tick-rule state the page starts from: the one a page that stopped inside the first bar left, and
     /// `None` at a bar's open, because a bar starts a fresh range.
     pub(crate) carry: Option<FootprintCarry>,
@@ -112,6 +115,7 @@ impl CountsPage {
             },
             footprint_counts: COUNTS_REQUESTED,
             real_volume: self.real_volume,
+            price_basis: self.basis,
             carry: self.carry.clone(),
             bar_opens: self.bar_opens(),
             first_open_ms: self.first_open_ms(),
@@ -130,6 +134,8 @@ impl CountsPage {
 pub(crate) struct CountsRead {
     /// The window's bars, oldest first.
     bars: Vec<BarSpan>,
+    /// The price MT5 builds the symbol's bars from, which every page of the read names.
+    basis: PriceBasis,
     /// Whether each bar is whole: no page asks for one again, and a page is one range, so a run never
     /// crosses a whole bar.
     whole: Vec<bool>,
@@ -151,15 +157,16 @@ pub(crate) struct CountsRead {
 }
 
 impl CountsRead {
-    /// A read of `bars`, newest first, that asks for at most `max_pages` pages; `None` when the window
-    /// holds no bar to read.
-    pub(crate) fn new(bars: Vec<BarSpan>, max_pages: usize) -> Option<Self> {
+    /// A read of `bars`, newest first, whose trades trade at `basis`'s price and that asks for at most
+    /// `max_pages` pages; `None` when the window holds no bar to read.
+    pub(crate) fn new(bars: Vec<BarSpan>, basis: PriceBasis, max_pages: usize) -> Option<Self> {
         if bars.is_empty() {
             return None;
         }
         let count = bars.len();
         Some(Self {
             bars,
+            basis,
             whole: vec![false; count],
             counting: None,
             awaiting: None,
@@ -259,6 +266,7 @@ impl CountsRead {
                 .as_ref()
                 .map_or(start.open_ms, |counts| counts.through_ms),
             real_volume: start.real_volume,
+            basis: self.basis,
             carry: self
                 .counting
                 .as_ref()
@@ -393,7 +401,7 @@ impl CountsRead {
         };
         let mut counts = match self.counting.take() {
             Some(counts) if counts.span.open_ms == bar.open_ms => counts,
-            _ => BarCounts::new(*bar),
+            _ => BarCounts::new(*bar, self.basis),
         };
         counts.count_page(page, answer);
         self.counting = Some(counts);
@@ -482,10 +490,11 @@ pub(crate) struct CountsLive {
 }
 
 impl CountsLive {
-    /// A read of `span` from its open: `closing` for the read that finishes the bar the chart left.
-    pub(crate) fn new(span: BarSpan, closing: bool) -> Self {
+    /// A read of `span` from its open, whose ticks trade at `basis`'s price: `closing` for the read that
+    /// finishes the bar the chart left.
+    pub(crate) fn new(span: BarSpan, basis: PriceBasis, closing: bool) -> Self {
         Self {
-            counts: BarCounts::new(span),
+            counts: BarCounts::new(span, basis),
             closing,
             unloaded_answers: 0,
         }
@@ -565,6 +574,8 @@ impl CountsLive {
 struct BarCounts {
     /// The bar being counted, with the end its read goes to.
     span: BarSpan,
+    /// The price the bar's trades trade at: every page of the bar names it.
+    basis: PriceBasis,
     /// The millisecond the last page stopped at: the page after it asks from there.
     through_ms: i64,
     /// The tick rule's state after the last page, which the next one continues from.
@@ -576,9 +587,10 @@ struct BarCounts {
 impl BarCounts {
     /// The counts of `span` before any page answered: its read starts at the bar's open with no carry,
     /// because a bar starts a fresh range.
-    fn new(span: BarSpan) -> Self {
+    fn new(span: BarSpan, basis: PriceBasis) -> Self {
         Self {
             span,
+            basis,
             through_ms: span.open_ms,
             carry: None,
             levels: BTreeMap::new(),
@@ -592,6 +604,7 @@ impl BarCounts {
             bars: vec![self.span],
             from_ms: self.through_ms,
             real_volume: self.span.real_volume,
+            basis: self.basis,
             carry: self.carry.clone(),
         }
     }
@@ -701,16 +714,18 @@ pub(crate) enum CountsOutcome {
 }
 
 impl FootprintFeed {
-    /// Replaces the feed with a counts read of `bars` and answers the page to ask for first, covering at
-    /// most `page_bound` records.
+    /// Replaces the feed with a counts read of `bars`, whose trades trade at `basis`'s price, and answers
+    /// the page to ask for first, covering at most `page_bound` records.
     pub(crate) fn start_counts(
         &mut self,
         bars: Vec<BarSpan>,
+        basis: PriceBasis,
         page_bound: u32,
     ) -> Option<CountsPage> {
         *self = Self::default();
         self.bars = bars.clone();
-        self.counts_read = CountsRead::new(bars, MAX_COUNTS_PAGES);
+        self.basis = basis;
+        self.counts_read = CountsRead::new(bars, basis, MAX_COUNTS_PAGES);
         self.read_started = Some(Instant::now());
         let page = self.counts_read.as_mut()?.next_page(page_bound);
         self.note_counts_page(page)
@@ -910,7 +925,7 @@ impl FootprintFeed {
     /// gained; `closing` starts the read of the bar the chart left.
     fn start_counts_live_read(&mut self, span: BarSpan, closing: bool) -> Option<CountsPage> {
         if self.counts_live.is_none() {
-            self.counts_live = Some(CountsLive::new(span, closing));
+            self.counts_live = Some(CountsLive::new(span, self.basis, closing));
         }
         let live = self.counts_live.as_mut()?;
         live.set_end(span.end_ms);

@@ -170,6 +170,10 @@ pub struct BrokerSymbol {
     /// Raw `SYMBOL_SECTOR`; `None` from EAs older than 1.016.
     #[serde(default)]
     pub sector: Option<u32>,
+    /// Raw `SYMBOL_CHART_MODE`: 0 builds the symbol's bars from the bid, 1 from
+    /// the last price; `None` from EAs older than 1.020.
+    #[serde(default)]
+    pub chart_mode: Option<u32>,
     pub volume_min: String,
     pub volume_max: String,
     pub volume_step: String,
@@ -207,6 +211,12 @@ impl BrokerSymbol {
         }
         if is_blank_text(self.currency_base.as_deref()) {
             return Err("empty base currency");
+        }
+        if self
+            .chart_mode
+            .is_some_and(|chart_mode| !is_known_chart_mode(chart_mode))
+        {
+            return Err("invalid chart mode");
         }
         match (&self.tick_value_profit, &self.tick_value_loss) {
             (None, None) => {}
@@ -255,6 +265,44 @@ impl BrokerSymbol {
             return Err("invalid symbol trading parameters");
         }
         Ok(())
+    }
+
+    /// The price MT5 builds this symbol's bars from, so the host can build tick,
+    /// seconds and range bars and footprint trades from the same side.
+    pub fn price_basis(&self) -> PriceBasis {
+        PriceBasis::of_chart_mode(self.chart_mode)
+    }
+}
+
+/// Raw values of MT5's `ENUM_SYMBOL_CHART_MODE`.
+const CHART_MODE_BID: u32 = 0;
+const CHART_MODE_LAST: u32 = 1;
+
+fn is_known_chart_mode(chart_mode: u32) -> bool {
+    chart_mode == CHART_MODE_BID || chart_mode == CHART_MODE_LAST
+}
+
+/// The price MT5 builds a symbol's bars from. It differs per broker and per
+/// symbol — a US index CFD is built from the last price on one venue and from
+/// the bid on another — so it is read per symbol, never assumed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PriceBasis {
+    /// The bid: MT5's default chart mode, and the basis of every symbol an EA
+    /// older than 1.020 reports none for.
+    #[default]
+    Bid,
+    Last,
+}
+
+impl PriceBasis {
+    /// The bid for anything but the last price: MT5's default chart mode, and
+    /// what an EA older than 1.020 (which omits the field) reports as.
+    pub fn of_chart_mode(chart_mode: Option<u32>) -> Self {
+        match chart_mode {
+            Some(CHART_MODE_LAST) => Self::Last,
+            _ => Self::Bid,
+        }
     }
 }
 
@@ -632,6 +680,10 @@ pub struct TickFootprintHistoryRequest {
     /// True weights each counted trade by its real volume, false counts one per
     /// traded tick.
     pub real_volume: bool,
+    /// The price the symbol's bars are built from, which decides the records
+    /// that count and the price they trade at; absent reads as the bid.
+    #[serde(default)]
+    pub price_basis: PriceBasis,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub carry: Option<FootprintCarry>,
     /// Strictly ascending opens of the bars inside the range after its first
@@ -687,8 +739,9 @@ impl TickFootprintHistoryRequest {
 /// Volume traded at one price, kept as the wire's text so no precision is lost.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FootprintLevel {
-    /// Traded price exactly as counted; a mid can carry one digit more than the
-    /// symbol's digits, so levels are keyed by the text's value.
+    /// Traded price exactly as counted; a feed that quotes no bid trades at its
+    /// last price, whose digits can be finer than the symbol's, so levels are
+    /// keyed by the text's value.
     pub price: String,
     pub buy: String,
     pub sell: String,

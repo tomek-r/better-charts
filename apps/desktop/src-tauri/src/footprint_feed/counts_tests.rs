@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 use trading_core::footprint::{FootprintTick, TickSide};
 use trading_core::protocol::{
-    FootprintBarCounts, FootprintCarry, FootprintLevel, FootprintSide, TickFootprintHistorySnapshot,
+    FootprintBarCounts, FootprintCarry, FootprintLevel, FootprintSide, PriceBasis,
+    TickFootprintHistorySnapshot,
 };
 
 const MINUTE_MS: i64 = 60_000;
@@ -20,10 +21,17 @@ const WIDE_PAGES: usize = 10;
 const PAGE_TICKS: u32 = 500;
 /// The symbol the requests of these tests are written for.
 const SYMBOL: &str = "NAS100";
+/// The price MT5 builds these tests' symbol's bars from: the bid.
+const BID: PriceBasis = PriceBasis::Bid;
 
 /// The decimal `value` names.
 fn dec(value: &str) -> Decimal {
     value.parse().expect("a decimal")
+}
+
+/// A counted read of `bars`, whose trades trade at the bid, asking for at most `max_pages` pages.
+fn bid_read(bars: Vec<BarSpan>, max_pages: usize) -> Option<CountsRead> {
+    CountsRead::new(bars, BID, max_pages)
 }
 
 /// The bar opening at minute `minute` of a test's window, a minute long, whose candle reported no real
@@ -223,7 +231,7 @@ fn unloaded(page: &CountsPage) -> TickFootprintHistorySnapshot {
 
 #[test]
 fn a_window_without_bars_is_no_read() {
-    assert!(CountsRead::new(Vec::new(), WIDE_PAGES).is_none());
+    assert!(bid_read(Vec::new(), WIDE_PAGES).is_none());
 }
 
 #[test]
@@ -231,7 +239,7 @@ fn a_page_covers_the_newest_run_of_bars_its_tick_counts_fit() {
     // Four bars whose candles counted two ticks each: two of them are five records widened by a quarter
     // and three are seven, so a page of six records covers the newest two bars.
     let bars = counted_minutes(&[2, 2, 2, 2]);
-    let mut read = CountsRead::new(bars, WIDE_PAGES).expect("four bars");
+    let mut read = bid_read(bars, WIDE_PAGES).expect("four bars");
 
     let newest = read.next_page(6).expect("the newest run's page");
     assert_eq!(opens(&newest.bars), vec![2 * MINUTE_MS, 3 * MINUTE_MS]);
@@ -264,7 +272,7 @@ fn a_page_covers_the_newest_run_of_bars_its_tick_counts_fit() {
 fn a_bar_whose_candle_counted_no_tick_is_read_alone() {
     // No estimate can size a page from a bar without a tick count: the newest one is asked for on its
     // own, and the bars under it are planned from their own counts once it is whole.
-    let mut read = CountsRead::new(counted_minutes(&[2, 2, 0]), WIDE_PAGES).expect("three bars");
+    let mut read = bid_read(counted_minutes(&[2, 2, 0]), WIDE_PAGES).expect("three bars");
 
     let alone = read.next_page(PAGE_TICKS).expect("the newest bar's page");
     assert_eq!(opens(&alone.bars), vec![2 * MINUTE_MS]);
@@ -282,7 +290,7 @@ fn a_bar_whose_candle_counted_no_tick_is_read_alone() {
 fn a_bar_counted_under_another_real_volume_rule_is_read_alone() {
     let mut bars = counted_minutes(&[2, 2]);
     bars[1].real_volume = true;
-    let mut read = CountsRead::new(bars, WIDE_PAGES).expect("two bars");
+    let mut read = bid_read(bars, WIDE_PAGES).expect("two bars");
 
     let newest = read.next_page(PAGE_TICKS).expect("the newest bar's page");
     assert_eq!(opens(&newest.bars), vec![MINUTE_MS]);
@@ -296,7 +304,7 @@ fn a_bar_counted_under_another_real_volume_rule_is_read_alone() {
 
 #[test]
 fn a_bar_whose_count_exceeds_the_page_bound_is_asked_for_alone() {
-    let mut read = CountsRead::new(counted_minutes(&[2, 1000]), WIDE_PAGES).expect("two bars");
+    let mut read = bid_read(counted_minutes(&[2, 1000]), WIDE_PAGES).expect("two bars");
 
     let page = read.next_page(10).expect("the newest bar's page");
 
@@ -309,7 +317,7 @@ fn a_bar_whose_count_exceeds_the_page_bound_is_asked_for_alone() {
 
 #[test]
 fn a_read_asks_for_the_newest_runs_first_and_hands_each_bar_out_once() {
-    let mut read = CountsRead::new(minutes(3), WIDE_PAGES).expect("three bars are a window");
+    let mut read = bid_read(minutes(3), WIDE_PAGES).expect("three bars are a window");
 
     let newest = read.next_page(PAGE_TICKS).expect("the newest bar's page");
     assert_eq!(opens(&newest.bars), vec![2 * MINUTE_MS]);
@@ -342,7 +350,7 @@ fn a_read_asks_for_the_newest_runs_first_and_hands_each_bar_out_once() {
 
 #[test]
 fn a_multi_bar_page_lists_the_opens_after_its_first_bar_and_where_its_range_starts() {
-    let mut read = CountsRead::new(counted_minutes(&[2, 2, 2]), WIDE_PAGES).expect("three bars");
+    let mut read = bid_read(counted_minutes(&[2, 2, 2]), WIDE_PAGES).expect("three bars");
 
     let page = read.next_page(PAGE_TICKS).expect("the run of three");
     let request = page.request(SYMBOL, PAGE_TICKS);
@@ -366,7 +374,7 @@ fn a_multi_bar_page_lists_the_opens_after_its_first_bar_and_where_its_range_star
 
 #[test]
 fn a_single_bar_page_keeps_the_request_shape_of_one_bar() {
-    let mut read = CountsRead::new(minutes(1), WIDE_PAGES).expect("a one-bar window");
+    let mut read = bid_read(minutes(1), WIDE_PAGES).expect("a one-bar window");
 
     let page = read.next_page(PAGE_TICKS).expect("the bar's page");
     let request = page.request(SYMBOL, PAGE_TICKS);
@@ -380,8 +388,20 @@ fn a_single_bar_page_keeps_the_request_shape_of_one_bar() {
 }
 
 #[test]
+fn a_last_basis_read_asks_for_the_trades_of_a_last_built_symbol() {
+    let mut read = CountsRead::new(minutes(1), PriceBasis::Last, WIDE_PAGES);
+    let read = read.as_mut().expect("a one-bar window");
+
+    let page = read.next_page(PAGE_TICKS).expect("the bar's page");
+    let request = page.request(SYMBOL, PAGE_TICKS);
+
+    assert_eq!(request.price_basis, PriceBasis::Last);
+    assert_eq!(request.validate(), Ok(()), "a request the wire accepts");
+}
+
+#[test]
 fn a_complete_page_hands_every_bar_it_lists_whole() {
-    let mut read = CountsRead::new(counted_minutes(&[2, 2, 2]), WIDE_PAGES).expect("three bars");
+    let mut read = bid_read(counted_minutes(&[2, 2, 2]), WIDE_PAGES).expect("three bars");
     let page = read.next_page(PAGE_TICKS).expect("the run of three");
 
     // The answer names the first and the third bar only: a bar it leaves out counted no trade, so it is
@@ -419,7 +439,7 @@ fn a_complete_page_hands_every_bar_it_lists_whole() {
 
 #[test]
 fn an_incomplete_page_hands_out_the_bars_before_the_one_it_stopped_in_and_continues_it() {
-    let mut read = CountsRead::new(counted_minutes(&[2, 2, 2]), WIDE_PAGES).expect("three bars");
+    let mut read = bid_read(counted_minutes(&[2, 2, 2]), WIDE_PAGES).expect("three bars");
     let first = read.next_page(PAGE_TICKS).expect("the run of three");
     let given = Some(carry("101", FootprintSide::Sell));
 
@@ -499,7 +519,7 @@ fn an_incomplete_page_hands_out_the_bars_before_the_one_it_stopped_in_and_contin
 
 #[test]
 fn a_continued_bar_starts_a_fresh_tick_rule_when_the_answer_ended_before_it() {
-    let mut read = CountsRead::new(counted_minutes(&[2, 2]), WIDE_PAGES).expect("two bars");
+    let mut read = bid_read(counted_minutes(&[2, 2]), WIDE_PAGES).expect("two bars");
     let page = read.next_page(PAGE_TICKS).expect("the run of two");
     let given = Some(carry("100", FootprintSide::Buy));
 
@@ -527,7 +547,7 @@ fn a_page_carries_the_bar_s_real_volume_rule() {
         real_volume: true,
         ..bar_at(0)
     };
-    let mut read = CountsRead::new(vec![bar], WIDE_PAGES).expect("a one-bar window");
+    let mut read = bid_read(vec![bar], WIDE_PAGES).expect("a one-bar window");
 
     let page = read.next_page(PAGE_TICKS).expect("the bar's page");
 
@@ -539,7 +559,7 @@ fn a_page_carries_the_bar_s_real_volume_rule() {
 
 #[test]
 fn an_incomplete_page_continues_from_its_through_ms_with_its_carry() {
-    let mut read = CountsRead::new(vec![bar_at(0)], WIDE_PAGES).expect("a one-bar window");
+    let mut read = bid_read(vec![bar_at(0)], WIDE_PAGES).expect("a one-bar window");
     let first = read.next_page(PAGE_TICKS).expect("the bar's page");
     let given = Some(carry("100", FootprintSide::Sell));
 
@@ -574,7 +594,7 @@ fn an_incomplete_page_continues_from_its_through_ms_with_its_carry() {
 
 #[test]
 fn a_bar_s_continuation_merges_into_the_levels_it_already_counted() {
-    let mut read = CountsRead::new(vec![bar_at(0)], WIDE_PAGES).expect("a one-bar window");
+    let mut read = bid_read(vec![bar_at(0)], WIDE_PAGES).expect("a one-bar window");
     let first = read.next_page(PAGE_TICKS).expect("the bar's page");
     let given = Some(carry("101", FootprintSide::Buy));
 
@@ -604,7 +624,7 @@ fn a_bar_s_continuation_merges_into_the_levels_it_already_counted() {
 
 #[test]
 fn a_page_that_makes_no_progress_stops_its_bar_and_the_read() {
-    let mut read = CountsRead::new(minutes(2), WIDE_PAGES).expect("two bars are a window");
+    let mut read = bid_read(minutes(2), WIDE_PAGES).expect("two bars are a window");
     let newest = read.next_page(PAGE_TICKS).expect("the newest bar's page");
     // The newer of the bars opening at 0 and a minute.
     let half_past = MINUTE_MS + HALF_MINUTE_MS;
@@ -633,7 +653,7 @@ fn a_page_that_makes_no_progress_stops_its_bar_and_the_read() {
 fn an_incomplete_page_that_loaded_no_ticks_stops_the_read_at_once() {
     // An answer that really was not loaded is complete, so an incomplete one that loaded nothing
     // reached no further than it started: the bar is not asked again.
-    let mut read = CountsRead::new(counted_minutes(&[2]), WIDE_PAGES).expect("a one-bar window");
+    let mut read = bid_read(counted_minutes(&[2]), WIDE_PAGES).expect("a one-bar window");
     let page = read.next_page(PAGE_TICKS).expect("the bar's page");
 
     read.accept(&partial(&page, page.from_ms, &[], None));
@@ -644,7 +664,7 @@ fn an_incomplete_page_that_loaded_no_ticks_stops_the_read_at_once() {
 
 #[test]
 fn an_unloaded_page_hands_no_bar_out_and_is_asked_again() {
-    let mut read = CountsRead::new(counted_minutes(&[2, 2]), WIDE_PAGES).expect("two bars");
+    let mut read = bid_read(counted_minutes(&[2, 2]), WIDE_PAGES).expect("two bars");
     let page = read.next_page(PAGE_TICKS).expect("the run of both bars");
     assert_eq!(page.from_ms, 0);
 
@@ -665,7 +685,7 @@ fn an_unloaded_page_hands_no_bar_out_and_is_asked_again() {
 
 #[test]
 fn a_page_that_stays_unloaded_stops_the_read_in_its_first_bar() {
-    let mut read = CountsRead::new(counted_minutes(&[2, 2]), WIDE_PAGES).expect("two bars");
+    let mut read = bid_read(counted_minutes(&[2, 2]), WIDE_PAGES).expect("two bars");
 
     for _ in 0..=MAX_UNLOADED_RETRIES {
         let page = read.next_page(PAGE_TICKS).expect("the page once more");
@@ -686,7 +706,7 @@ fn a_page_that_stays_unloaded_stops_the_read_in_its_first_bar() {
 
 #[test]
 fn a_read_that_recovers_from_unloaded_pages_still_hands_its_bars_out() {
-    let mut read = CountsRead::new(counted_minutes(&[2, 2]), WIDE_PAGES).expect("two bars");
+    let mut read = bid_read(counted_minutes(&[2, 2]), WIDE_PAGES).expect("two bars");
     for _ in 0..MAX_UNLOADED_RETRIES {
         let page = read.next_page(PAGE_TICKS).expect("the page once more");
         read.accept(&bars_answer(&page, true, page.to_ms(), &[], None));
@@ -717,7 +737,7 @@ fn a_read_that_recovers_from_unloaded_pages_still_hands_its_bars_out() {
 
 #[test]
 fn an_unloaded_page_of_bars_without_a_tick_count_is_whole_without_trades() {
-    let mut read = CountsRead::new(minutes(1), WIDE_PAGES).expect("a one-bar window");
+    let mut read = bid_read(minutes(1), WIDE_PAGES).expect("a one-bar window");
     let page = read.next_page(PAGE_TICKS).expect("the bar's page");
 
     read.accept(&whole(&page, &[]));
@@ -733,7 +753,7 @@ fn an_unloaded_page_of_bars_without_a_tick_count_is_whole_without_trades() {
 
 #[test]
 fn a_continuation_page_that_loaded_no_ticks_finishes_the_bar_it_continues() {
-    let mut read = CountsRead::new(counted_minutes(&[2]), WIDE_PAGES).expect("a one-bar window");
+    let mut read = bid_read(counted_minutes(&[2]), WIDE_PAGES).expect("a one-bar window");
     let first = read.next_page(PAGE_TICKS).expect("the bar's page");
     read.accept(&partial(&first, HALF_MINUTE_MS, &[("100", "1", "2")], None));
 
@@ -762,7 +782,7 @@ fn a_continuation_page_that_loaded_no_ticks_finishes_the_bar_it_continues() {
 
 #[test]
 fn a_read_asks_for_no_more_pages_than_its_limit() {
-    let mut read = CountsRead::new(minutes(3), 2).expect("three bars are a window");
+    let mut read = bid_read(minutes(3), 2).expect("three bars are a window");
     let half_past = 2 * MINUTE_MS + HALF_MINUTE_MS;
     let given = Some(carry("100", FootprintSide::Buy));
 
@@ -788,7 +808,7 @@ fn a_read_asks_for_no_more_pages_than_its_limit() {
 
 #[test]
 fn an_answer_for_another_page_is_ignored() {
-    let mut read = CountsRead::new(vec![bar_at(0)], WIDE_PAGES).expect("a one-bar window");
+    let mut read = bid_read(vec![bar_at(0)], WIDE_PAGES).expect("a one-bar window");
     let page = read.next_page(PAGE_TICKS).expect("the bar's page");
     let foreign = CountsPage {
         from_ms: page.from_ms + 1,
@@ -813,7 +833,7 @@ fn an_answer_for_another_page_is_ignored() {
 
 #[test]
 fn a_level_the_wire_does_not_spell_as_a_decimal_is_skipped() {
-    let mut read = CountsRead::new(vec![bar_at(0)], WIDE_PAGES).expect("a one-bar window");
+    let mut read = bid_read(vec![bar_at(0)], WIDE_PAGES).expect("a one-bar window");
     let page = read.next_page(PAGE_TICKS).expect("the bar's page");
     let levels = [
         ("100", "1", "1"),
@@ -864,7 +884,7 @@ fn a_level_that_traded_no_volume_names_no_tick() {
 
 #[test]
 fn a_live_read_asks_from_the_bar_s_open_and_then_from_where_it_stopped() {
-    let mut live = CountsLive::new(bar_at(1), false);
+    let mut live = CountsLive::new(bar_at(1), BID, false);
 
     let first = live.next_page().expect("the bar's first page");
     assert_eq!(
@@ -900,14 +920,14 @@ fn a_live_read_asks_from_the_bar_s_open_and_then_from_where_it_stopped() {
 
 #[test]
 fn a_forming_read_that_reaches_the_end_is_not_whole_and_a_closing_one_is() {
-    let mut forming = CountsLive::new(bar_at(0), false);
+    let mut forming = CountsLive::new(bar_at(0), BID, false);
     let page = forming.next_page().expect("the forming bar's page");
     forming.accept(&whole(&page, &[("100", "1", "1")]));
 
     assert_eq!(forming.next_page(), None, "the read reached the bar's end");
     assert!(!forming.is_whole(), "a forming bar keeps gaining trades");
 
-    let mut closing = CountsLive::new(bar_at(0), true);
+    let mut closing = CountsLive::new(bar_at(0), BID, true);
     let page = closing.next_page().expect("the closed bar's page");
     closing.accept(&whole(&page, &[("100", "1", "1")]));
 
@@ -916,7 +936,7 @@ fn a_forming_read_that_reaches_the_end_is_not_whole_and_a_closing_one_is() {
 
 #[test]
 fn a_forming_read_extends_to_a_later_broker_time() {
-    let mut live = CountsLive::new(bar_at(0), false);
+    let mut live = CountsLive::new(bar_at(0), BID, false);
     let page = live.next_page().expect("the bar's page");
     live.accept(&whole(&page, &[("100", "1", "1")]));
     assert_eq!(live.next_page(), None);
@@ -943,7 +963,7 @@ fn a_forming_read_extends_to_a_later_broker_time() {
 
 #[test]
 fn a_live_read_ignores_a_page_that_made_no_progress_or_another_bar_s_page() {
-    let mut live = CountsLive::new(bar_at(0), false);
+    let mut live = CountsLive::new(bar_at(0), BID, false);
     let page = live.next_page().expect("the bar's page");
     let given = Some(carry("100", FootprintSide::Buy));
 
@@ -977,7 +997,7 @@ fn a_live_read_ignores_a_page_that_made_no_progress_or_another_bar_s_page() {
 
 #[test]
 fn a_closing_read_of_a_counted_bar_ignores_a_page_that_loaded_no_ticks() {
-    let mut live = CountsLive::new(counted_bar(0, 5), true);
+    let mut live = CountsLive::new(counted_bar(0, 5), BID, true);
     let page = live.next_page().expect("the bar's page");
 
     live.accept(&whole(&page, &[]));
@@ -994,7 +1014,7 @@ fn a_closing_read_of_a_counted_bar_ignores_a_page_that_loaded_no_ticks() {
 
 #[test]
 fn a_closing_read_of_a_bar_without_a_tick_count_is_whole_without_trades() {
-    let mut live = CountsLive::new(bar_at(0), true);
+    let mut live = CountsLive::new(bar_at(0), BID, true);
     let page = live.next_page().expect("the bar's page");
 
     live.accept(&whole(&page, &[]));
@@ -1012,6 +1032,7 @@ fn a_page_asks_for_its_counts_over_its_range() {
         bars: vec![bar_at(2)],
         from_ms: 2 * MINUTE_MS + HALF_MINUTE_MS,
         real_volume: true,
+        basis: BID,
         carry: Some(carry("100.5", FootprintSide::Buy)),
     };
 
@@ -1023,6 +1044,7 @@ fn a_page_asks_for_its_counts_over_its_range() {
     assert_eq!(request.history.max_ticks, PAGE_TICKS);
     assert!(request.footprint_counts, "the page counts trades per price");
     assert!(request.real_volume);
+    assert_eq!(request.price_basis, BID);
     assert_eq!(request.carry, Some(carry("100.5", FootprintSide::Buy)));
     assert_eq!(request.validate(), Ok(()), "a request the wire accepts");
 }
@@ -1030,7 +1052,7 @@ fn a_page_asks_for_its_counts_over_its_range() {
 #[test]
 fn a_forming_bar_whose_first_page_loaded_no_ticks_waits_for_the_next_quote() {
     let mut feed = FootprintFeed::default();
-    feed.start_counts(counted_minutes(&[2, 2]), PAGE_TICKS)
+    feed.start_counts(counted_minutes(&[2, 2]), BID, PAGE_TICKS)
         .expect("the window's first page");
     let start = Instant::now();
 
@@ -1089,7 +1111,7 @@ fn a_forming_bar_whose_first_page_loaded_no_ticks_waits_for_the_next_quote() {
 #[test]
 fn a_closing_read_that_stays_unloaded_drops_its_bar_and_reads_the_new_forming_one() {
     let mut feed = FootprintFeed::default();
-    feed.start_counts(counted_minutes(&[2, 2, 2]), PAGE_TICKS)
+    feed.start_counts(counted_minutes(&[2, 2, 2]), BID, PAGE_TICKS)
         .expect("the window's first page");
     let start = Instant::now();
 
