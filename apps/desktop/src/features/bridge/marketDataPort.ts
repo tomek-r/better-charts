@@ -4,7 +4,7 @@ import { errorText } from '../../shared/errorText';
 
 /**
  * How the profile's price range is cut into rows: a row count (1-128), or a fixed row height of `ticks` symbol
- * ticks (1-1000) whose row count follows the range. The backend coarsens a range that would need over 1000 rows.
+ * ticks (1-100000) whose row count follows the range. The backend coarsens a range that would need over 1000 rows.
  */
 export type ProfileRowsLayout = { kind: 'rows'; count: number } | { kind: 'ticksPerRow'; ticks: number };
 

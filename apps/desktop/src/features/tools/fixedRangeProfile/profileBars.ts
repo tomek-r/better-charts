@@ -40,6 +40,12 @@ export interface ProfileBarsLayout {
   readonly rows: readonly ProfileRow[];
   readonly reachLeft: number;
   readonly reachRight: number;
+  /**
+   * The rows' vertical extent in pane px: the highest row top and the lowest row bottom; +∞ and −∞ while there are
+   * no rows.
+   */
+  readonly top: number;
+  readonly bottom: number;
 }
 
 /** Turns a weight into a bar length in px. */
@@ -135,6 +141,8 @@ export function layoutProfileBars(
   let pocClaimed = false;
   let reachLeft = Number.POSITIVE_INFINITY;
   let reachRight = Number.NEGATIVE_INFINITY;
+  let top = Number.POSITIVE_INFINITY;
+  let bottom = Number.NEGATIVE_INFINITY;
   const rows: ProfileRow[] = [];
   for (const bin of profile.bins) {
     const low = Number(bin.low);
@@ -154,10 +162,17 @@ export function layoutProfileBars(
       reachLeft = Math.min(reachLeft, from);
       reachRight = Math.max(reachRight, to);
     }
-    rows.push({ top: viewport.priceToY(binHigh), bottom: viewport.priceToY(binLow), isPoc, weights, segments });
+    const rowTop = viewport.priceToY(binHigh);
+    const rowBottom = viewport.priceToY(binLow);
+    rows.push({ top: rowTop, bottom: rowBottom, isPoc, weights, segments });
+    top = Math.min(top, rowTop);
+    bottom = Math.max(bottom, rowBottom);
   }
   // Nothing painted reaches nowhere: the extent collapses onto the anchor.
-  return rows.length === 0 ? { rows, reachLeft: 0, reachRight: 0 } : { rows, reachLeft, reachRight };
+  if (rows.length === 0) {
+    return { rows, reachLeft: 0, reachRight: 0, top, bottom };
+  }
+  return { rows, reachLeft, reachRight, top, bottom };
 }
 
 /** Paints the rows hanging from `anchorX`; a side without volume paints nothing (a zero-width rect is an empty op). */
