@@ -1,20 +1,7 @@
 import type { ProfileCancelled, ProfileError, ProfileResult } from '../../../../shared/bridge/types';
 import type { MarketDataPort, TickProfileRequest, Unsubscribe } from '../../../bridge/marketDataPort';
 import { IN_FLIGHT_SAFETY_MS } from './profileRequestLimits';
-
-/** The identity the backend echoes back: which window it computed, whatever the outcome. */
-interface TickProfileOutcome {
-  symbol: string;
-  fromMs: number;
-  endMs: number;
-}
-
-/** The request the backend is working on and the drawing that asked for it. */
-interface InFlightTickProfile {
-  readonly ownerId: string;
-  readonly request: TickProfileRequest;
-  readonly sentAt: number;
-}
+import { sameProfileWindow, type ProfileWindow } from './profileWindow';
 
 /** A request a drawing asked for while another one was in flight. */
 interface WaitingTickProfile {
@@ -22,9 +9,9 @@ interface WaitingTickProfile {
   readonly request: TickProfileRequest;
 }
 
-/** Whether a terminal event belongs to a request. */
-function isOutcomeOf(outcome: TickProfileOutcome, request: TickProfileRequest): boolean {
-  return outcome.symbol === request.symbol && outcome.fromMs === request.fromMs && outcome.endMs === request.endMs;
+/** The request the backend is working on and the drawing that asked for it. */
+interface InFlightTickProfile extends WaitingTickProfile {
+  readonly sentAt: number;
 }
 
 /**
@@ -139,8 +126,8 @@ export class TickProfileRequestQueue {
   }
 
   /** A terminal event for the load in flight frees the backend for the next waiting request. */
-  private finish(outcome: TickProfileOutcome): void {
-    if (this.inFlight === null || !isOutcomeOf(outcome, this.inFlight.request)) {
+  private finish(outcome: ProfileWindow): void {
+    if (this.inFlight === null || !sameProfileWindow(outcome, this.inFlight.request)) {
       return;
     }
     this.inFlight = null;

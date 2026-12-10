@@ -4,6 +4,7 @@ import { drawSeparatedText } from '../../../shared/canvas/separatedText';
 import { palette } from '../../../shared/theme/palette';
 import { isFullyTransparent } from '../../../shared/theme/hexColor';
 import type { HandleEdges } from './drawing/handles';
+import { fillOpaqueRect, type PixelRect } from './pixelRect';
 import { drawProfileBars, layoutProfileBars, type ProfileBarsLayout } from './profileBars';
 import type { FixedRangeProfileState } from './profileState';
 import { drawProfileValueLabels, MAX_VALUE_FONT_PX, valueFont } from './profileValueLabels';
@@ -94,35 +95,26 @@ function drawLevelLines(
   }
 }
 
-/** The painted histogram box: from the range's left edge to where Extend Right reaches, the rows' extent vertically. */
-interface HistogramBox {
-  readonly left: number;
-  readonly right: number;
-  readonly top: number;
-  readonly bottom: number;
-}
-
-/** The box to paint, or undefined when there are no rows, an edge is off the scale, or the colour is fully transparent. */
-function histogramBoxOf(
-  layout: ProfileBarsLayout,
-  color: string,
-  left: number,
-  right: number,
-): HistogramBox | undefined {
+/**
+ * The painted histogram box: from the range's left edge to where Extend Right reaches, the rows' extent vertically.
+ * Undefined when there are no rows, an edge is off the scale, or the colour is fully transparent.
+ */
+function histogramBoxOf(layout: ProfileBarsLayout, color: string, left: number, right: number): PixelRect | undefined {
   if (layout.rows.length === 0 || isFullyTransparent(color)) {
     return undefined;
   }
-  const top = Math.min(...layout.rows.map((row) => row.top));
-  const bottom = Math.max(...layout.rows.map((row) => row.bottom));
+  const { top, bottom } = layout;
   return [left, right, top, bottom].every(Number.isFinite) ? { left, right, top, bottom } : undefined;
 }
 
-function drawHistogramBox(ctx: CanvasRenderingContext2D, box: HistogramBox, color: string): void {
-  ctx.save();
-  ctx.globalAlpha = 1;
-  ctx.fillStyle = color;
-  ctx.fillRect(box.left, box.top, box.right - box.left, box.bottom - box.top);
-  ctx.restore();
+type ReportedRectPrefix = 'box' | 'valuesColumn' | 'valuesBox';
+
+/** Writes a painted rect's edges into the hit geometry, under the prefix the dev hook and the e2e tests read. */
+function reportRect(hit: FixedRangeProfileState['hit'], prefix: ReportedRectPrefix, rect: PixelRect): void {
+  hit[`${prefix}Left`] = rect.left;
+  hit[`${prefix}Right`] = rect.right;
+  hit[`${prefix}Top`] = rect.top;
+  hit[`${prefix}Bottom`] = rect.bottom;
 }
 
 /** `20 Mar`: UTC day and short English month, independent of the browser locale. */
@@ -186,8 +178,8 @@ export function drawFixedRangeProfile(
     anchorX,
     profileLeft: anchorX + layout.reachLeft,
     profileRight: anchorX + layout.reachRight,
-    profileTop: Math.min(...layout.rows.map((row) => row.top)),
-    profileBottom: Math.max(...layout.rows.map((row) => row.bottom)),
+    profileTop: layout.top,
+    profileBottom: layout.bottom,
   };
 
   ctx.save();
@@ -196,8 +188,8 @@ export function drawFixedRangeProfile(
   ctx.clip();
   const box = histogramBoxOf(layout, appearance.histogramBoxColor, handles?.fromX ?? startX, rightX);
   if (box !== undefined) {
-    drawHistogramBox(ctx, box, appearance.histogramBoxColor);
-    Object.assign(hit, { boxLeft: box.left, boxRight: box.right, boxTop: box.top, boxBottom: box.bottom });
+    fillOpaqueRect(ctx, box, appearance.histogramBoxColor);
+    reportRect(hit, 'box', box);
   }
   drawProfileBars(ctx, anchorX, layout, appearance);
   const valueLabels = drawProfileValueLabels(ctx, anchorX, layout, appearance);
@@ -205,17 +197,10 @@ export function drawFixedRangeProfile(
   hit.headerTopY = valueLabels.headerTopY;
   hit.headerBottomY = valueLabels.headerBottomY;
   if (valueLabels.column !== undefined) {
-    const { left, right, top, bottom } = valueLabels.column;
-    Object.assign(hit, {
-      valuesColumnLeft: left,
-      valuesColumnRight: right,
-      valuesColumnTop: top,
-      valuesColumnBottom: bottom,
-    });
+    reportRect(hit, 'valuesColumn', valueLabels.column);
   }
   if (valueLabels.box !== undefined) {
-    const { left, right, top, bottom } = valueLabels.box;
-    Object.assign(hit, { valuesBoxLeft: left, valuesBoxRight: right, valuesBoxTop: top, valuesBoxBottom: bottom });
+    reportRect(hit, 'valuesBox', valueLabels.box);
   }
   hit.valueLabelX = valueLabels.textX;
   hit.valueLabelAlign = valueLabels.textAlign;

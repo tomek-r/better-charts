@@ -57,7 +57,7 @@ use trading_core::protocol::{
 };
 use trading_core::volume_profile::{
     bar_timeframe_for_range, bar_timeframes_coarser_than, bars_overlapping_range,
-    calculate_bar_profile, estimate_profile_load, partial_coverage_start, BarSeries, ProfileBudget,
+    calculate_bar_profile, estimate_profile_load, partial_coverage_start, BarSeries,
 };
 
 /// The estimate page must cover the range in one request: with a margin of two
@@ -147,6 +147,35 @@ struct CollectPlan {
 }
 
 impl ProfileBarJob {
+    /// A job about to ask for its first page: nothing fetched or held yet.
+    fn new(
+        generation: u64,
+        request: TickProfileRequest,
+        phase: BarPhase,
+        timeframe: String,
+        anchor_ms: i64,
+        bars_per_page: u16,
+    ) -> Self {
+        Self {
+            generation,
+            request,
+            phase,
+            timeframe,
+            anchor_ms,
+            bars_per_page,
+            pages: 0,
+            stage: CollectStage::Newest,
+            stage_pages: 0,
+            uses_cache: false,
+            bars: Vec::new(),
+            later: VecDeque::new(),
+            exhausted: Vec::new(),
+            furthest: None,
+            is_final: false,
+            attempt_first_page: 0,
+        }
+    }
+
     fn page_request(&self) -> HistoryRequest {
         HistoryRequest {
             symbol: self.request.wire.symbol.clone(),
@@ -242,24 +271,15 @@ impl TickCacheController {
         let needed =
             u64::try_from(range_ms(&request) / bar_ms).unwrap_or(0) + 1 + ESTIMATE_EDGE_BARS;
         let bars_per_page = u16::try_from(needed.min(u64::from(history_bars()))).ok()?;
-        let job = ProfileBarJob {
-            generation: self.generation,
-            anchor_ms: request.wire.to_ms,
+        let anchor_ms = request.wire.to_ms;
+        let job = ProfileBarJob::new(
+            self.generation,
             request,
-            phase: BarPhase::Estimate,
+            BarPhase::Estimate,
             timeframe,
+            anchor_ms,
             bars_per_page,
-            pages: 0,
-            stage: CollectStage::Newest,
-            stage_pages: 0,
-            uses_cache: false,
-            bars: Vec::new(),
-            later: VecDeque::new(),
-            exhausted: Vec::new(),
-            furthest: None,
-            is_final: false,
-            attempt_first_page: 0,
-        };
+        );
         let first = job.page_request();
         self.bar_job = Some(job);
         Some((self.generation, first))
@@ -388,22 +408,19 @@ impl TickCacheController {
         let plan = self.plan_attempts(&request, supported)?;
         let (stage, anchor_ms, uses_cache) = self.attempt_start(&request, &plan.timeframe);
         let job = ProfileBarJob {
-            generation: self.generation,
-            anchor_ms,
-            request,
-            phase: BarPhase::Collect,
-            timeframe: plan.timeframe,
-            bars_per_page: history_bars(),
-            pages: 0,
             stage,
-            stage_pages: 0,
             uses_cache,
-            bars: Vec::new(),
             later: plan.later,
             exhausted: plan.exhausted,
-            furthest: None,
             is_final: plan.is_final,
-            attempt_first_page: 0,
+            ..ProfileBarJob::new(
+                self.generation,
+                request,
+                BarPhase::Collect,
+                plan.timeframe,
+                anchor_ms,
+                history_bars(),
+            )
         };
         let first = job.page_request();
         self.bar_job = Some(job);
@@ -632,23 +649,27 @@ impl TickCacheController {
         step: CollectStep,
         history_ended: bool,
     ) -> CollectOutcome {
-        let symbol = job.request.wire.symbol.clone();
         match step {
             CollectStep::Continue => CollectOutcome::More,
             CollectStep::DropCacheAndContinue => {
-                self.bar_cache.remove(&symbol, &job.timeframe);
-                job.uses_cache = false;
+                self.drop_cached_series(job);
                 CollectOutcome::More
             }
             CollectStep::Restart => self.restart_fresh(job),
             CollectStep::DropCacheAndFinish => {
-                self.bar_cache.remove(&symbol, &job.timeframe);
-                job.uses_cache = false;
+                self.drop_cached_series(job);
                 self.finish_fresh(job, history_ended)
             }
             CollectStep::FinishFresh => self.finish_fresh(job, history_ended),
             CollectStep::Merge => self.merge_into_cache(job, history_ended),
         }
+    }
+
+    /// Drops the cached series the job was extending; the walk goes on fresh.
+    fn drop_cached_series(&mut self, job: &mut ProfileBarJob) {
+        self.bar_cache
+            .remove(&job.request.wire.symbol, &job.timeframe);
+        job.uses_cache = false;
     }
 
     /// Abandons the cache and walks the whole range again from its end.
@@ -799,33 +820,38 @@ pub(crate) fn choose_source(
     let Ok(estimate) = estimate_profile_load(&in_range, tick_size, point) else {
         return ticks(SourceReason::EstimateInvalid);
     };
-    let budget = ProfileBudget {
-        max_ticks: max_estimated_profile_ticks(),
-        max_distinct_prices: MAX_PROFILE_PRICES as u64,
-        max_pages: MAX_ACTIVE_TICK_PAGES as u64,
-        ticks_per_page: u64::from(
-            state
-                .transfer_limits
-                .lock()
-                .expect("transfer limits mutex poisoned")
-                .max_ticks_per_page,
-        ),
-    };
-    // A zero page size is unaffordable (as in `exceeds`): report it as an
-    // unbounded page count so the figures reach the same verdict.
+    let ticks_per_page = u64::from(
+        state
+            .transfer_limits
+            .lock()
+            .expect("transfer limits mutex poisoned")
+            .max_ticks_per_page,
+    );
+    // A zero page size is unaffordable: report it as an unbounded page count
+    // so the figures reach the same verdict.
     let pages = estimate
         .ticks
-        .checked_div(budget.ticks_per_page)
-        .map_or(u64::MAX, |_| estimate.ticks.div_ceil(budget.ticks_per_page));
+        .checked_div(ticks_per_page)
+        .map_or(u64::MAX, |_| estimate.ticks.div_ceil(ticks_per_page));
     SourceDecision::from_load(LoadFigures {
         ticks: estimate.ticks,
-        max_ticks: budget.max_ticks,
+        max_ticks: max_estimated_profile_ticks(),
         prices: estimate.distinct_prices,
-        max_prices: budget.max_distinct_prices,
+        max_prices: MAX_PROFILE_PRICES as u64,
         pages,
-        max_pages: budget.max_pages,
+        max_pages: MAX_ACTIVE_TICK_PAGES as u64,
     })
     .with_estimate(timeframe, bars.len())
+}
+
+/// The timeframes the connected EA supports.
+pub(crate) fn supported_timeframes(state: &BridgeState) -> Vec<String> {
+    state
+        .status
+        .lock()
+        .expect("bridge status mutex poisoned")
+        .supported_timeframes
+        .clone()
 }
 
 /// Timeframe an approximate profile of `request` would page, for the log.
@@ -833,12 +859,7 @@ pub(crate) fn collect_timeframe(
     state: &BridgeState,
     request: &TickProfileRequest,
 ) -> Option<String> {
-    let supported = state
-        .status
-        .lock()
-        .expect("bridge status mutex poisoned")
-        .supported_timeframes
-        .clone();
+    let supported = supported_timeframes(state);
     timeframe_for(range_ms(request), &supported, MAX_PROFILE_BARS)
 }
 
@@ -929,12 +950,7 @@ pub(crate) fn start_bar_collect(
     state: &BridgeState,
     request: TickProfileRequest,
 ) {
-    let supported = state
-        .status
-        .lock()
-        .expect("bridge status mutex poisoned")
-        .supported_timeframes
-        .clone();
+    let supported = supported_timeframes(state);
     let started = {
         let mut controller = state
             .tick_controller
@@ -1004,4 +1020,18 @@ pub(crate) fn clear_profile_bar_slots(state: &BridgeState) {
         .expected_profile_bars
         .lock()
         .expect("profile bars mutex poisoned") = None;
+}
+
+/// Forgets every profile request in flight, tick pages and bar pages alike, so
+/// no late answer is taken for it.
+pub(crate) fn clear_profile_request_slots(state: &BridgeState) {
+    *state
+        .pending_tick_profile
+        .lock()
+        .expect("tick profile mutex poisoned") = None;
+    *state
+        .expected_tick_profile
+        .lock()
+        .expect("tick profile mutex poisoned") = None;
+    clear_profile_bar_slots(state);
 }

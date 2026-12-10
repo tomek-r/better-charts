@@ -1,3 +1,4 @@
+use super::super::profile_live::LiveSeed;
 use super::super::{
     BridgeState, CompactTickProfile, ProfileSource, TickHistoryRequest, TickHistorySnapshot,
     TickProfileBin, TickProfileLevels, TickProfileRequest, TickProfileResult,
@@ -95,6 +96,7 @@ pub(crate) fn profile_levels(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn build_tick_profile(
     state: &BridgeState,
     snapshot: TickHistorySnapshot,
@@ -137,6 +139,7 @@ pub(crate) fn build_tick_profile_with_tick_size(
     ))
 }
 
+#[cfg(test)]
 pub(crate) fn build_streamed_tick_profile(
     state: &BridgeState,
     compact: CompactTickProfile,
@@ -170,6 +173,44 @@ pub(crate) fn build_streamed_tick_profile_with_tick_size(
         compact.complete,
         calculated,
     ))
+}
+
+/// The ticks a finished profile was built from: every raw tick, or the page set's counts.
+pub(crate) enum FinishedTicks {
+    Raw(TickHistorySnapshot),
+    Streamed(CompactTickProfile),
+}
+
+impl FinishedTicks {
+    /// Builds the profile of `request`, first taking the live seed when the
+    /// window is wanted live (the build consumes the ticks).
+    pub(crate) fn build(
+        self,
+        cached: Option<rust_decimal::Decimal>,
+        request: &TickProfileRequest,
+        wanted_live: bool,
+    ) -> (Result<TickProfileResult, &'static str>, Option<LiveSeed>) {
+        match self {
+            Self::Raw(snapshot) => {
+                let seed = wanted_live
+                    .then_some(&snapshot)
+                    .and_then(LiveSeed::from_snapshot);
+                (
+                    build_tick_profile_with_tick_size(cached, snapshot, request),
+                    seed,
+                )
+            }
+            Self::Streamed(compact) => {
+                // Taken before the build consumes the counts.
+                let seed = wanted_live
+                    .then(|| LiveSeed::from_counts(compact.counts.clone(), compact.complete));
+                (
+                    build_streamed_tick_profile_with_tick_size(cached, compact, request),
+                    seed,
+                )
+            }
+        }
+    }
 }
 
 pub(crate) fn profile_result(

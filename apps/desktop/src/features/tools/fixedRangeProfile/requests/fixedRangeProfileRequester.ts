@@ -5,6 +5,7 @@ import type { ExpectedFixedRangeProfile, FixedRangeProfileState } from '../profi
 import { currentQuoteTimeMs } from '../currentQuoteTimeMs';
 import type { FixedRangeProfileRange } from '../fixedRangeProfileRange';
 import { DEFAULT_TICKS_PER_ROW, DEFAULT_VALUE_AREA_PERCENT, IN_FLIGHT_SAFETY_MS } from './profileRequestLimits';
+import { sameProfileWindow, type ProfileWindow } from './profileWindow';
 
 /** The histogram settings of a profile whose owner supplies none: 1 tick per row and a 70% value area. */
 export const DEFAULT_PROFILE_REQUEST_PARAMS: ProfileRequestParams = {
@@ -171,11 +172,9 @@ export class FixedRangeProfileRequester {
           return;
         }
         const expected = this.expected;
-        if (expected && !expected.settled && Date.now() - expected.sentAt < IN_FLIGHT_SAFETY_MS) {
-          scheduleRefresh(LIVE_PROFILE_REFRESH_MS);
-          return;
-        }
-        if (this.liveResultsArriving()) {
+        const loadInFlight =
+          expected !== undefined && !expected.settled && Date.now() - expected.sentAt < IN_FLIGHT_SAFETY_MS;
+        if (loadInFlight || this.liveResultsArriving()) {
           scheduleRefresh(LIVE_PROFILE_REFRESH_MS);
           return;
         }
@@ -229,14 +228,8 @@ export class FixedRangeProfileRequester {
   }
 
   /** The event belongs to the profile request still awaited. */
-  private isAwaitedRequest(payload: { symbol: string; fromMs: number; endMs: number }): boolean {
-    const expected = this.expected;
-    return (
-      expected !== undefined &&
-      payload.symbol === expected.symbol &&
-      payload.fromMs === expected.fromMs &&
-      payload.endMs === expected.endMs
-    );
+  private isAwaitedRequest(payload: ProfileWindow): boolean {
+    return this.expected !== undefined && sameProfileWindow(payload, this.expected);
   }
 
   private acceptProfileResult(profile: ProfileResult): void {
@@ -271,16 +264,12 @@ export class FixedRangeProfileRequester {
     if (profile.fromMs !== expected.fromMs || profile.endMs <= expected.endMs || profile.endMs > range.endMs) {
       return;
     }
-    this.paintLiveResult(profile);
-    // The awaited end moves with the paint, so the full result of the older window is stale from here on.
-    this.expected = { ...expected, endMs: profile.endMs };
-    this.lastLiveResultAtMs = Date.now();
-  }
-
-  private paintLiveResult(profile: ProfileResult): void {
     this.state.profile = profile;
     this.state.range = { fromMs: profile.fromMs, toMs: profile.endMs };
     this.host.requestRepaint();
+    // The awaited end moves with the paint, so the full result of the older window is stale from here on.
+    this.expected = { ...expected, endMs: profile.endMs };
+    this.lastLiveResultAtMs = Date.now();
   }
 
   /** Whether the host is still folding quotes: while it is, the throttled reload waits another period. */

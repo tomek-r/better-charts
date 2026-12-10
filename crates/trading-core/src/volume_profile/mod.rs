@@ -3,12 +3,10 @@ use rust_decimal::Decimal;
 mod bar_profile;
 mod bar_series;
 mod fixed_range;
-mod legacy;
 mod range_planning;
 pub use bar_profile::{
     bar_close_ms, bar_timeframe_for_range, bar_timeframes_coarser_than, bars_overlapping_range,
-    calculate_bar_profile, estimate_profile_load, partial_coverage_start, ProfileBudget,
-    ProfileLoadEstimate,
+    calculate_bar_profile, estimate_profile_load, partial_coverage_start, ProfileLoadEstimate,
 };
 pub use bar_series::{BarCoverage, BarSeries, BarSeriesError};
 pub use fixed_range::{
@@ -16,9 +14,6 @@ pub use fixed_range::{
     FixedRangeProfileAccumulator, FixedRangeProfileConfig, ProfileSettingError, RowLayout,
     DEFAULT_PROFILE_ROWS, DEFAULT_VALUE_AREA_PERCENT, MAX_PROFILE_BINS, MAX_REQUEST_ROWS,
     MAX_TICKS_PER_ROW,
-};
-pub use legacy::{
-    calculate_volume_profile, ProfileBin, VolumeProfile, VolumeProfileConfig, VolumeProfileError,
 };
 pub use range_planning::{plan_tick_ranges, TickRange};
 

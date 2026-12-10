@@ -1,5 +1,5 @@
 use super::{
-    bridge_emit, clear_profile_bar_slots, clear_validated_order_check,
+    bridge_emit, clear_profile_bar_slots, clear_profile_request_slots, clear_validated_order_check,
     invalidate_validated_order_check, AccountView, BridgeConnectionState, BridgeEvents,
     BridgeState, BridgeStatus, BrokerSymbolView, ExecutionAdapterState, ExpectedOrderCheck,
     MarginRiskView, OrderCheckError, OrderCheckErrorView, OrderCheckResult, OrderCheckResultView,
@@ -500,20 +500,12 @@ pub(crate) fn disconnect(
             .expected_history
             .lock()
             .expect("history mutex poisoned") = None;
-        *state
-            .pending_tick_profile
-            .lock()
-            .expect("tick profile mutex poisoned") = None;
-        *state
-            .expected_tick_profile
-            .lock()
-            .expect("tick profile mutex poisoned") = None;
+        clear_profile_request_slots(state);
         state
             .tick_controller
             .lock()
             .expect("tick controller mutex poisoned")
             .end_session();
-        clear_profile_bar_slots(state);
         *state
             .pending_symbol_search
             .lock()
@@ -608,20 +600,12 @@ pub(crate) fn protocol_error_session(
             .expected_history
             .lock()
             .expect("history mutex poisoned") = None;
-        *state
-            .pending_tick_profile
-            .lock()
-            .expect("tick profile mutex poisoned") = None;
-        *state
-            .expected_tick_profile
-            .lock()
-            .expect("tick profile mutex poisoned") = None;
+        clear_profile_request_slots(state);
         state
             .tick_controller
             .lock()
             .expect("tick controller mutex poisoned")
             .end_session();
-        clear_profile_bar_slots(state);
         *state
             .pending_symbol_search
             .lock()

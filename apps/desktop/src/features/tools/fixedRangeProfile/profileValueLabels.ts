@@ -1,5 +1,6 @@
 import { formatCompactNumber } from '../../../shared/compactNumber';
 import { isFullyTransparent } from '../../../shared/theme/hexColor';
+import { fillOpaqueRect, type PixelRect } from './pixelRect';
 import type { ProfileBarsLayout, RowWeights } from './profileBars';
 import type { FixedRangeProfileAppearance, FixedRangeProfileVolumeMode } from './fixedRangeProfileSettings';
 
@@ -43,14 +44,6 @@ export function rowValueText(mode: FixedRangeProfileVolumeMode, weights: RowWeig
   return VALUE_LABELS_BY_MODE[mode].text(weights);
 }
 
-/** Where the box behind the labels column is, in canvas pixels. */
-interface ValuesBox {
-  readonly left: number;
-  readonly right: number;
-  readonly top: number;
-  readonly bottom: number;
-}
-
 /** What the value labels painted, for the dev hook and tests. */
 export interface PaintedValueLabels {
   readonly rowLabels: number;
@@ -60,9 +53,9 @@ export interface PaintedValueLabels {
   readonly textX?: number;
   readonly textAlign?: CanvasTextAlign;
   /** The area the labels and headers cover, for hit testing; painted as the box when there is a background. */
-  readonly column?: ValuesBox;
+  readonly column?: PixelRect;
   /** The box painted behind the labels; absent when Values Background is fully transparent. */
-  readonly box?: ValuesBox;
+  readonly box?: PixelRect;
 }
 
 const NOTHING_PAINTED: PaintedValueLabels = { rowLabels: 0 };
@@ -115,17 +108,6 @@ function widestTextWidth(ctx: CanvasRenderingContext2D, texts: readonly LabelTex
     widest = Math.max(widest, ctx.measureText(text).width);
   }
   return widest;
-}
-
-/** The bottom of the lowest row, which the column ends at. */
-function lowestRowBottomOf(rows: ProfileBarsLayout['rows']): number {
-  let lowest = Number.NEGATIVE_INFINITY;
-  for (const { bottom } of rows) {
-    if (bottom > lowest) {
-      lowest = bottom;
-    }
-  }
-  return lowest;
 }
 
 /** The smallest font the rows are written in, which the Bid×Ask headers take. */
@@ -185,14 +167,6 @@ function columnExtentOf({ labelledRows, lowestRowBottom, smallFontPx, hasHeaders
   return { top: headerTopY - smallFontPx, bottom: headerBottomY + smallFontPx, headerTopY, headerBottomY };
 }
 
-function drawValuesBox(ctx: CanvasRenderingContext2D, { left, right, top, bottom }: ValuesBox, color: string): void {
-  ctx.save();
-  ctx.globalAlpha = 1;
-  ctx.fillStyle = color;
-  ctx.fillRect(left, top, right - left, bottom - top);
-  ctx.restore();
-}
-
 function drawHeader(ctx: CanvasRenderingContext2D, textX: number, y: number, baseline: CanvasTextBaseline): void {
   ctx.textBaseline = baseline;
   ctx.fillText(UP_DOWN_HEADER, textX, y);
@@ -209,14 +183,15 @@ function drawHeader(ctx: CanvasRenderingContext2D, textX: number, y: number, bas
 export function drawProfileValueLabels(
   ctx: CanvasRenderingContext2D,
   anchorX: number,
-  { rows }: ProfileBarsLayout,
+  layout: ProfileBarsLayout,
   appearance: FixedRangeProfileAppearance,
 ): PaintedValueLabels {
+  const { rows } = layout;
   if (!appearance.valuesVisible || rows.length === 0) {
     return NOTHING_PAINTED;
   }
   const labelledRows = rows.filter(isRowLabelled);
-  const lowestRowBottom = lowestRowBottomOf(rows);
+  const lowestRowBottom = layout.bottom;
   const smallFontPx = smallestRowFontPx(rows);
   const { hasHeaders } = VALUE_LABELS_BY_MODE[appearance.volumeMode];
   const extent = columnExtentOf({ labelledRows, lowestRowBottom, smallFontPx, hasHeaders });
@@ -237,10 +212,10 @@ export function drawProfileValueLabels(
     boxLeft,
     boxRight,
   } = COLUMN_PLACEMENT_BY_SIDE[appearance.valuesSide](anchorX, widestTextWidth(ctx, measuredTexts));
-  const column: ValuesBox = { left: boxLeft, right: boxRight, top: extent.top, bottom: extent.bottom };
+  const column: PixelRect = { left: boxLeft, right: boxRight, top: extent.top, bottom: extent.bottom };
   const box = isFullyTransparent(appearance.valuesBackgroundColor) ? undefined : column;
   if (box !== undefined) {
-    drawValuesBox(ctx, box, appearance.valuesBackgroundColor);
+    fillOpaqueRect(ctx, box, appearance.valuesBackgroundColor);
   }
 
   ctx.fillStyle = appearance.valuesColor;
