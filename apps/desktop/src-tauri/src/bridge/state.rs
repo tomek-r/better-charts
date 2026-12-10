@@ -442,7 +442,6 @@ impl TickProfileRequest {
     }
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub(crate) struct CachedTickRange {
     pub(crate) range: trading_core::volume_profile::TickRange,

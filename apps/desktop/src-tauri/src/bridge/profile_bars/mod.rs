@@ -57,7 +57,7 @@ use trading_core::protocol::{
 };
 use trading_core::volume_profile::{
     bar_timeframe_for_range, bar_timeframes_coarser_than, bars_overlapping_range,
-    calculate_bar_profile, estimate_profile_load, partial_coverage_start, BarSeries, ProfileBudget,
+    calculate_bar_profile, estimate_profile_load, partial_coverage_start, BarSeries,
 };
 
 /// The estimate page must cover the range in one request: with a margin of two
@@ -820,31 +820,26 @@ pub(crate) fn choose_source(
     let Ok(estimate) = estimate_profile_load(&in_range, tick_size, point) else {
         return ticks(SourceReason::EstimateInvalid);
     };
-    let budget = ProfileBudget {
-        max_ticks: max_estimated_profile_ticks(),
-        max_distinct_prices: MAX_PROFILE_PRICES as u64,
-        max_pages: MAX_ACTIVE_TICK_PAGES as u64,
-        ticks_per_page: u64::from(
-            state
-                .transfer_limits
-                .lock()
-                .expect("transfer limits mutex poisoned")
-                .max_ticks_per_page,
-        ),
-    };
-    // A zero page size is unaffordable (as in `exceeds`): report it as an
-    // unbounded page count so the figures reach the same verdict.
+    let ticks_per_page = u64::from(
+        state
+            .transfer_limits
+            .lock()
+            .expect("transfer limits mutex poisoned")
+            .max_ticks_per_page,
+    );
+    // A zero page size is unaffordable: report it as an unbounded page count
+    // so the figures reach the same verdict.
     let pages = estimate
         .ticks
-        .checked_div(budget.ticks_per_page)
-        .map_or(u64::MAX, |_| estimate.ticks.div_ceil(budget.ticks_per_page));
+        .checked_div(ticks_per_page)
+        .map_or(u64::MAX, |_| estimate.ticks.div_ceil(ticks_per_page));
     SourceDecision::from_load(LoadFigures {
         ticks: estimate.ticks,
-        max_ticks: budget.max_ticks,
+        max_ticks: max_estimated_profile_ticks(),
         prices: estimate.distinct_prices,
-        max_prices: budget.max_distinct_prices,
+        max_prices: MAX_PROFILE_PRICES as u64,
         pages,
-        max_pages: budget.max_pages,
+        max_pages: MAX_ACTIVE_TICK_PAGES as u64,
     })
     .with_estimate(timeframe, bars.len())
 }

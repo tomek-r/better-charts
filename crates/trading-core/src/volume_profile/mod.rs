@@ -6,8 +6,7 @@ mod fixed_range;
 mod range_planning;
 pub use bar_profile::{
     bar_close_ms, bar_timeframe_for_range, bar_timeframes_coarser_than, bars_overlapping_range,
-    calculate_bar_profile, estimate_profile_load, partial_coverage_start, ProfileBudget,
-    ProfileLoadEstimate,
+    calculate_bar_profile, estimate_profile_load, partial_coverage_start, ProfileLoadEstimate,
 };
 pub use bar_series::{BarCoverage, BarSeries, BarSeriesError};
 pub use fixed_range::{

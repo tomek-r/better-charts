@@ -21,31 +21,6 @@ pub struct ProfileLoadEstimate {
     pub distinct_prices: u64,
 }
 
-/// What the exact tick profile can afford; the caller owns the numbers (the
-/// desktop budget, the accumulator and page limits) so this crate stays free
-/// of transport constants.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ProfileBudget {
-    pub max_ticks: u64,
-    pub max_distinct_prices: u64,
-    pub max_pages: u64,
-    /// Ticks one wire page carries (the negotiated maximum).
-    pub ticks_per_page: u64,
-}
-
-impl ProfileLoadEstimate {
-    /// True when any limit of the tick path would be hit: too many ticks,
-    /// too many distinct prices, or more pages than the load may span.
-    /// Bounds are inclusive (`==` still fits). A zero `ticks_per_page` is
-    /// treated as unaffordable.
-    pub fn exceeds(&self, budget: &ProfileBudget) -> bool {
-        self.ticks > budget.max_ticks
-            || self.distinct_prices > budget.max_distinct_prices
-            || budget.ticks_per_page == 0
-            || self.ticks.div_ceil(budget.ticks_per_page) > budget.max_pages
-    }
-}
-
 /// A bar with parsed, validated prices.
 struct ParsedBar {
     open: Decimal,
