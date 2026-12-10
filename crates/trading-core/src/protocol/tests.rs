@@ -379,6 +379,7 @@ fn footprint_request() -> TickFootprintHistoryRequest {
         },
         footprint_counts: true,
         real_volume: true,
+        price_basis: PriceBasis::Bid,
         carry: Some(FootprintCarry {
             price: "100.5".into(),
             side: FootprintSide::Buy,
@@ -450,6 +451,30 @@ fn footprint_request_flattens_the_history_and_keeps_the_carry_optional() {
     // A side outside buy/sell is not a value this protocol has.
     let unknown_side = r#"{"price": "100.5", "side": "flat"}"#;
     assert!(serde_json::from_str::<FootprintCarry>(unknown_side).is_err());
+}
+
+#[test]
+fn footprint_price_basis_is_additive_and_names_the_price_of_the_bars() {
+    // An older peer omits the field: its bars are built from the bid.
+    let mut absent = serde_json::to_value(footprint_request()).unwrap();
+    absent
+        .as_object_mut()
+        .expect("a request payload")
+        .remove("price_basis");
+    let parsed: TickFootprintHistoryRequest = serde_json::from_value(absent).unwrap();
+    assert_eq!(parsed.price_basis, PriceBasis::Bid);
+    parsed.validate().unwrap();
+
+    // A last-built symbol's page names the last price, and says so on the wire.
+    let last = TickFootprintHistoryRequest {
+        price_basis: PriceBasis::Last,
+        ..footprint_request()
+    };
+    last.validate().unwrap();
+    let encoded = serde_json::to_value(&last).unwrap();
+    assert_eq!(encoded["price_basis"], "last");
+    let parsed: TickFootprintHistoryRequest = serde_json::from_value(encoded).unwrap();
+    assert_eq!(parsed.price_basis, PriceBasis::Last);
 }
 
 #[test]

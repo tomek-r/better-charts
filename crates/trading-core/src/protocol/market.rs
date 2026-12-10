@@ -285,7 +285,8 @@ fn is_known_chart_mode(chart_mode: u32) -> bool {
 /// The price MT5 builds a symbol's bars from. It differs per broker and per
 /// symbol — a US index CFD is built from the last price on one venue and from
 /// the bid on another — so it is read per symbol, never assumed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum PriceBasis {
     /// The bid: MT5's default chart mode, and the basis of every symbol an EA
     /// older than 1.020 reports none for.
@@ -679,6 +680,10 @@ pub struct TickFootprintHistoryRequest {
     /// True weights each counted trade by its real volume, false counts one per
     /// traded tick.
     pub real_volume: bool,
+    /// The price the symbol's bars are built from, which decides the records
+    /// that count and the price they trade at; absent reads as the bid.
+    #[serde(default)]
+    pub price_basis: PriceBasis,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub carry: Option<FootprintCarry>,
     /// Strictly ascending opens of the bars inside the range after its first
@@ -734,8 +739,9 @@ impl TickFootprintHistoryRequest {
 /// Volume traded at one price, kept as the wire's text so no precision is lost.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FootprintLevel {
-    /// Traded price exactly as counted; a mid can carry one digit more than the
-    /// symbol's digits, so levels are keyed by the text's value.
+    /// Traded price exactly as counted; a feed that quotes no bid trades at its
+    /// last price, whose digits can be finer than the symbol's, so levels are
+    /// keyed by the text's value.
     pub price: String,
     pub buy: String,
     pub sell: String,

@@ -118,7 +118,10 @@ struct FootprintBarTotal { long open_ms; int trades; };
 #define BRIDGE_FOOTPRINT_MAX_BARS        4096
 #define BRIDGE_FOOTPRINT_LEVEL_BAR_SHIFT 40
 #define BRIDGE_FOOTPRINT_LEVEL_STRIDE    ((long)1<<BRIDGE_FOOTPRINT_LEVEL_BAR_SHIFT)
+// Half a point in level keys, which are tenths of a digit: five units.
+#define BRIDGE_FOOTPRINT_HALF_POINT      5
 bool g_footprint_counts_enabled=false,g_tick_footprint=false,g_footprint_real_volume=false;
+bool g_footprint_last_basis=false;
 // Tick-rule state: the price and side of the last counted trade of the bar
 // being counted, kept apart from the carry the answer returns.
 bool g_footprint_has_carry=false;
@@ -2066,6 +2069,7 @@ void ResetFootprintState()
   {
    g_tick_footprint=false;
    g_footprint_real_volume=false;
+   g_footprint_last_basis=false;
    RestartFootprintTickRule();
    g_footprint_answer_has_carry=false;
    g_footprint_answer_price=0.0;
@@ -2421,6 +2425,7 @@ bool QueueFootprintHistory(const string request_id,const string symbol,const lon
    if(!QueueTickHistory(request_id,symbol,from_ms,to_ms,max_ticks,false)) return false;
    g_tick_footprint=true;
    g_footprint_real_volume=JsonBooleanIsTrue(json,"real_volume");
+   g_footprint_last_basis=(JsonStringField(json,"price_basis")=="last");
    g_footprint_has_carry=has_carry;
    g_footprint_carry_price=carry_price;
    g_footprint_carry_side=carry_side;
@@ -2574,30 +2579,31 @@ void PollPriceTickPayload()
 double FootprintPositivePrice(const double value)
   { return (MathIsValidNumber(value) && value>0.0 ? value : 0.0); }
 
-// The weight of a counted trade, or zero when the tick is not a trade. Real
-// volume weighs the volume the tick reports; without it MT5's tick volume
-// counts one per trade, and a quote that moved the bid counts there.
+// Whether a record reports a last trade; a last-built feed counts only these.
+bool ReportsLastTrade(const MqlTick &tick)
+  { return ((tick.flags&(TICK_FLAG_LAST|TICK_FLAG_BUY|TICK_FLAG_SELL))!=0 || tick.volume!=0); }
+
+// The weight of a counted trade, or zero when the tick is no trade of the basis.
 double FootprintTradeWeight(const MqlTick &tick)
   {
+   if(g_footprint_last_basis && !ReportsLastTrade(tick)) return 0.0;
    if(g_footprint_real_volume)
      {
       if(tick.volume_real>0.0) return tick.volume_real;
       return (tick.volume!=0 ? (double)tick.volume : 0.0);
      }
-   return ((tick.volume!=0 || (tick.flags&TICK_FLAG_BID)!=0) ? 1.0 : 0.0);
+   return ((g_footprint_last_basis || tick.volume!=0 || (tick.flags&TICK_FLAG_BID)!=0) ? 1.0 : 0.0);
   }
 
-// Where a counted trade trades: its last, else the bid/ask mid, else its bid.
-// A tick without a positive price is no trade.
+// Where a counted trade trades: a last-built symbol's last, else the bid of a
+// bid-built one, which stands in the last when the feed quotes no bid.
 double FootprintTradePrice(const MqlTick &tick,bool &priced)
   {
    const double last=FootprintPositivePrice(tick.last);
+   if(g_footprint_last_basis) { priced=(last>0.0); return last; }
    const double bid=FootprintPositivePrice(tick.bid);
-   const double ask=FootprintPositivePrice(tick.ask);
-   if(last>0.0) { priced=true; return last; }
-   if(bid>0.0 && ask>0.0) { priced=true; return (bid+ask)/2.0; }
-   priced=(bid>0.0);
-   return (priced ? bid : 0.0);
+   priced=(bid>0.0 || last>0.0);
+   return (bid>0.0 ? bid : last);
   }
 
 // A bar open restarts the tick rule with no carry; the answer keeps the carry
@@ -2639,10 +2645,9 @@ string FootprintTickRuleSide(const long key)
    return g_footprint_carry_side;
   }
 
-// The side of a counted trade: exactly one of its own flags, else the quote
-// rule against its own mid, else the tick rule against the carry. Last and mid
-// compare on the level grid (`scale`), as doubles a last at the mid can read
-// a hair below or above it.
+// The side of a counted trade: exactly one of its own flags, else the quote rule
+// against its own mid, else the tick rule against the carry. A last within half a
+// point of the mid — a mid rounded to the price's digits — names no side.
 string FootprintTradeSide(const MqlTick &tick,const long key,const double scale)
   {
    const bool buy_flag=((tick.flags&TICK_FLAG_BUY)!=0);
@@ -2656,8 +2661,8 @@ string FootprintTradeSide(const MqlTick &tick,const long key,const double scale)
      {
       const long last_key=(long)MathRound(last*scale);
       const long mid_key=(long)MathRound((bid+ask)/2.0*scale);
-      if(last_key>mid_key) return "buy";
-      if(last_key<mid_key) return "sell";
+      if(last_key-mid_key>BRIDGE_FOOTPRINT_HALF_POINT) return "buy";
+      if(mid_key-last_key>BRIDGE_FOOTPRINT_HALF_POINT) return "sell";
      }
    return FootprintTickRuleSide(key);
   }

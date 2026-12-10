@@ -99,10 +99,12 @@ fn start_ticks_read(state: &BridgeState, symbol: &str, bars: Vec<BarSpan>) {
     queue_footprint_page(state, CHART_FOOTPRINT_KEY, symbol, page, page_bound);
 }
 
-/// Queues the first page of the counted window read.
+/// Queues the first page of the counted window read, its trades trading at the price MT5 builds the
+/// chart symbol's bars from.
 fn start_counts_read(state: &BridgeState, symbol: &str, bars: Vec<BarSpan>) {
     let page_bound = page_bound(state);
-    let Some(page) = footprint_feed(state).start_counts(bars, page_bound) else {
+    let basis = cached_price_basis(state, symbol);
+    let Some(page) = footprint_feed(state).start_counts(bars, basis, page_bound) else {
         return;
     };
     queue_counts_page(state, CHART_FOOTPRINT_KEY, symbol, page);
