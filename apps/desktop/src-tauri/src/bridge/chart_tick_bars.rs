@@ -5,9 +5,11 @@
 //! A tick chart groups hundreds of ticks into a bar, so a pane of its bars is up to a million raw
 //! ticks — more than the frontend can take without freezing. The host reads those ticks itself,
 //! builds the interval's bars with `trading_core::tick_bars` and publishes only the bars, one draw at
-//! a time: the pane the read opens with, then the bars of each older page a scroll asks for. The read
-//! sizes its windows from the rate the page before it showed, so a thousand-tick bar chart fills a
-//! pane in about four pages instead of ten with half of them thrown away.
+//! a time: the bars the chart shows at once, then the bars of each older page a scroll asks for. An
+//! opening draws after at most a few small pages with the bars it holds, and the rest of its pane
+//! loads one screen per scroll. The read sizes its windows from the rate the page before it showed, so
+//! a thousand-tick bar chart fills its pane in about four pages instead of ten with half of them
+//! thrown away, and no page of it asks for more ticks than MT5 reads quickly.
 //!
 //! A pane that drew then follows the feed: every accepted quote of the chart symbol asks the read for
 //! the ticks after the ones it took, and the bars those ticks change publish as a live draw on the
@@ -28,7 +30,8 @@ use crate::chart_footprint::events::{
 };
 use crate::chart_footprint::tick_bars::{TickBarFootprintEvents, TickBarFootprints};
 use crate::chart_tick_read::{
-    frame_page_bound, ChartTickRead, ReadStep, TickBarsDraw, TickWindow, MILLISECONDS_PER_SECOND,
+    chart_read_page_bound, frame_page_bound, ChartTickRead, ReadStep, TickBarsDraw, TickWindow,
+    MAX_PANE_BARS, MILLISECONDS_PER_SECOND,
 };
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -60,6 +63,10 @@ const MAX_RANGE_TICKS: u32 = 10_000;
 
 const INVALID_INTERVAL: &str = "invalid tick chart interval";
 const INVALID_INSTANT: &str = "invalid tick chart instant";
+
+/// The refusal of a pane of bars no chart shows: a chart draws one bar at least, and no more than a
+/// pane holds.
+const INVALID_PANE_BARS: &str = "invalid tick chart pane bars";
 
 /// The refusal of a range grouping the host cannot measure: a range bar is as wide as a count of the
 /// symbol's tick sizes, and the host knows none for its symbol.
@@ -107,6 +114,19 @@ impl ChartTickGroupingInput {
 /// The refusal a range grouping gets when the host cannot measure its symbol's tick size.
 fn range_tick_size_unknown() -> String {
     RANGE_TICK_SIZE_UNKNOWN.to_owned()
+}
+
+/// The bars the chart shows at once, or the refusal of a count no chart shows: absent reads a pane's
+/// worth.
+fn pane_bars_of(pane_bars: Option<u32>) -> Result<usize, String> {
+    let Some(pane_bars) = pane_bars else {
+        return Ok(MAX_PANE_BARS);
+    };
+    let pane_bars = usize::try_from(pane_bars).map_err(|_| INVALID_PANE_BARS.to_owned())?;
+    if (1..=MAX_PANE_BARS).contains(&pane_bars) {
+        return Ok(pane_bars);
+    }
+    Err(INVALID_PANE_BARS.to_owned())
 }
 
 /// The chart's tick read, bound to the symbol and interval it draws: a read of the symbol the chart
@@ -256,41 +276,47 @@ impl From<TickBar> for ChartTickBarView {
 /// before is kept until this read's opening lands, because the chart keeps drawing that one's bars
 /// until then. `price_basis` is the chart's own choice of the price those bars and their footprint
 /// trades are built from; `None` follows the price MT5 builds the mirrored symbol's bars from.
+/// `pane_bars` is the bars the chart shows at once, which its opening reads and draws; `None` reads a
+/// pane's worth.
+///
+/// Nothing is published here: an opening read draws no bar until its first page answers, so it only
+/// queues that window and returns, and every draw of its bars comes from a page's own answer.
 ///
 /// Async, like the other commands that take the session gate, so the gate is never taken on the
 /// thread that draws the window.
 #[tauri::command]
 pub(crate) async fn show_chart_tick_bars(
-    app: tauri::AppHandle,
     state: State<'_, BridgeState>,
     symbol: String,
     interval: String,
     grouping: ChartTickGroupingInput,
     price_basis: Option<PriceBasis>,
+    pane_bars: Option<u32>,
     newest_ms: i64,
 ) -> Result<(), String> {
     show_chart_tick_bars_inner(
         &state,
-        &tauri_events(&app),
         symbol,
         interval,
         grouping,
         price_basis,
+        pane_bars,
         newest_ms,
     )
 }
 
-/// The body of [`show_chart_tick_bars`]: refuses a grouping, an instant or a symbol the chart does
-/// not show, then queues the read's first window.
+/// The body of [`show_chart_tick_bars`]: refuses a grouping, an instant, a pane of bars or a symbol the
+/// chart does not show, then queues the read's first window.
 pub(crate) fn show_chart_tick_bars_inner(
     state: &BridgeState,
-    events: &Arc<dyn BridgeEvents>,
     symbol: String,
     interval: String,
     grouping: ChartTickGroupingInput,
     price_basis: Option<PriceBasis>,
+    pane_bars: Option<u32>,
     newest_ms: i64,
 ) -> Result<(), String> {
+    let pane_bars = pane_bars_of(pane_bars)?;
     let grouping = grouping.grouping(cached_tick_size(state, &symbol))?;
     if newest_ms <= 0 {
         return Err(INVALID_INSTANT.to_owned());
@@ -319,7 +345,7 @@ pub(crate) fn show_chart_tick_bars_inner(
         return Err("symbol is not the chart's symbol".into());
     }
     let basis = chart_price_basis(state, price_basis, &symbol);
-    let (read, step) = ChartTickRead::start(grouping, newest_ms, page_bound);
+    let (read, step) = ChartTickRead::start(grouping, newest_ms, page_bound, pane_bars);
     let step = {
         let mut held = HeldChartTickRead {
             symbol,
@@ -337,7 +363,7 @@ pub(crate) fn show_chart_tick_bars_inner(
         });
         step
     };
-    publish_step(state, events, CHART_TICK_BARS_KEY, step, page_bound);
+    queue_step_page(state, CHART_TICK_BARS_KEY, step.next, page_bound);
     Ok(())
 }
 
@@ -590,7 +616,12 @@ fn publish_step(
         bridge_emit(events, CHART_TICK_BARS_EVENT, view);
     }
     publish_footprint_events(events, step.footprints);
-    if let Some(page) = step.next {
+    queue_step_page(state, key, step.next, page_bound);
+}
+
+/// Queues the page a step asks next, if it asks for one.
+fn queue_step_page(state: &BridgeState, key: &str, next: Option<ChartTickPage>, page_bound: u32) {
+    if let Some(page) = next {
         queue_page(state, key, page, page_bound);
     }
 }
@@ -741,12 +772,16 @@ fn chart_tick_reads(state: &BridgeState) -> MutexGuard<'_, Option<ChartTickReads
         .expect("chart tick read mutex poisoned")
 }
 
-/// The largest raw tick page the read asks for: what the connected EA accepts, and no more than one
-/// frame carries, so no page is cut and read again.
+/// The largest page a chart read asks for: what the connected EA accepts, no more than one frame
+/// carries, and no more ticks than one page of a chart read costs MT5 to serve, so no page of a read
+/// stalls it on weeks-old history.
 fn page_bound(state: &BridgeState) -> u32 {
     let limits = state
         .transfer_limits
         .lock()
         .expect("transfer limits mutex poisoned");
-    frame_page_bound(limits.max_ticks_per_page, limits.max_frame_bytes)
+    chart_read_page_bound(frame_page_bound(
+        limits.max_ticks_per_page,
+        limits.max_frame_bytes,
+    ))
 }

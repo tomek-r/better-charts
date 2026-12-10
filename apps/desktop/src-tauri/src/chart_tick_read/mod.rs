@@ -5,10 +5,11 @@
 //! A read walks back from the newest instant the bridge is known to have reached, one half-open tick
 //! window at a time, and sizes every window from the rate the page before it showed: a window a page
 //! covered whole is as wide as the ticks the read still wants, so a thousand-tick bar chart fills a
-//! pane in about four pages instead of ten with half of them thrown away. It holds the ticks of its
-//! opening pages until it draws them, then keeps only the ticks of the oldest bar it left short,
-//! which the page before them completes — or, for a range series, every tick it took: a range bar is
-//! path-dependent from the oldest tick, so an older page restarts its series.
+//! pane in about four pages instead of ten with half of them thrown away. An opening draws after at
+//! most a few such pages with the bars it holds — the rest of the pane loads one screen per scroll. It
+//! holds the ticks of its opening pages until it draws them, then keeps only the ticks of the oldest
+//! bar it left short, which the page before them completes — or, for a range series, every tick it
+//! took: a range bar is path-dependent from the oldest tick, so an older page restarts its series.
 //!
 //! Once it has drawn, the read also follows the feed: a quote that says the feed moved on asks for
 //! the ticks newer than the ones it took, page by page, which fold into the newest bar it drew and
@@ -28,12 +29,18 @@ use trading_core::tick_bars::{
     PricedTick, TickBar, TickGrouping,
 };
 
-/// The bars a tick chart opens with: a pane's worth, so the read never pages a whole day of ticks.
-pub(crate) const INITIAL_TICK_BARS: usize = 500;
+/// The most bars one read's pane may ask for: a chart shows at most this many at once, so a read
+/// never pages a whole day of ticks for bars no chart draws.
+pub(crate) const MAX_PANE_BARS: usize = 500;
 
-/// The pages an opening read may take before it draws: a pane of bars fills in a few pages, and a
-/// grouping whose bars sit far apart still draws instead of paging on.
-pub(crate) const MAX_OPENING_PAGES: usize = 25;
+/// The pages with bars an opening read may take before it draws: an opening draws after at most this
+/// many small pages with the bars it holds, and the rest of its pane loads as the user scrolls. An
+/// empty window is no such page, so a feed quiet for a market's closure still walks past it.
+pub(crate) const MAX_OPENING_PAGES: usize = 4;
+
+/// The ticks one page of a chart read asks for: a page stays a quick read for MT5 even on a dense
+/// feed, whatever frame the connected peer could carry.
+pub(crate) const CHART_READ_PAGE_TICKS: u32 = 50_000;
 
 /// Empty windows a read walks through before it stops: a quiet minute is normal, but every older
 /// window costs the bridge a history scan, so a symbol with no ticks at all cannot walk back through
@@ -172,6 +179,9 @@ impl PageRate {
 /// filling or the older page it is taking. It names no symbol: its caller binds it to one.
 pub(crate) struct ChartTickRead {
     grouping: TickGrouping,
+    /// The bars the chart shows at once, which its panes are filled with: at least one and no more
+    /// than [`MAX_PANE_BARS`].
+    pane_bars: usize,
     /// Which walk the read is on. It never holds `Live`: that phase belongs to the live tail's own
     /// draws, which the read publishes without leaving the walk it is on.
     phase: DrawPhase,
@@ -182,6 +192,9 @@ pub(crate) struct ChartTickRead {
     pending: Option<TickWindow>,
     /// The opening pages' priced ticks, newest page first, joined oldest first when the read draws.
     opening_pages: Vec<Vec<PricedTick>>,
+    /// How many opening pages carried a tick: only those count towards the pages an opening may take,
+    /// because a page of empty windows adds no bar to draw.
+    opening_ticked_pages: usize,
     /// How many ticks the opening pages hold that carry a price: an N-tick bar needs `n` of them.
     opening_priced_ticks: usize,
     /// The blocks the opening pages' seconds bars cover, each page folded on its own ticks alone.
@@ -218,20 +231,24 @@ pub(crate) struct ChartTickRead {
 
 impl ChartTickRead {
     /// Starts a read of `grouping`'s bars backwards from `newest_ms`, and the window it asks for
-    /// first; `page_bound` is the largest page the connected peer accepts.
+    /// first: `pane_bars` is the bars the chart shows at once, and `page_bound` is the largest page
+    /// the connected peer accepts.
     pub(crate) fn start(
         grouping: TickGrouping,
         newest_ms: i64,
         page_bound: u32,
+        pane_bars: usize,
     ) -> (Self, ReadStep) {
         let newest_end_ms = newest_ms.saturating_add(HALF_OPEN_END_OFFSET_MS);
         let mut read = Self {
             grouping,
+            pane_bars: pane_bars.clamp(1, MAX_PANE_BARS),
             phase: DrawPhase::Opening,
             anchor_ms: newest_end_ms,
             window_ms: FIRST_WINDOW_MS,
             pending: None,
             opening_pages: Vec::new(),
+            opening_ticked_pages: 0,
             opening_priced_ticks: 0,
             opening_blocks: HashSet::new(),
             empty_windows: 0,
@@ -469,7 +486,7 @@ impl ChartTickRead {
 
     /// Folds one whole page of the opening read in: counts the bars it fills, sizes the window the
     /// next page asks for from the rate it showed, and draws the pane once that many bars are held,
-    /// or once the read has taken as many pages as an opening read may.
+    /// or once the read has taken as many pages with bars as an opening read may.
     fn take_opening_page(
         &mut self,
         window: TickWindow,
@@ -477,9 +494,12 @@ impl ChartTickRead {
         page_bound: u32,
     ) -> ReadStep {
         self.count_opening_bars(priced);
+        if !priced.is_empty() {
+            self.opening_ticked_pages = self.opening_ticked_pages.saturating_add(1);
+        }
         self.opening_pages.push(priced.to_vec());
         self.size_window(window, priced.len(), page_bound);
-        if !self.pane_is_filled() && self.opening_pages.len() < MAX_OPENING_PAGES {
+        if !self.pane_is_filled() && self.opening_ticked_pages < MAX_OPENING_PAGES {
             return self.ask(page_bound);
         }
         self.drawn = true;
@@ -558,18 +578,18 @@ impl ChartTickRead {
         }
     }
 
-    /// Whether the opening read holds a pane's worth of bars.
+    /// Whether the opening read holds the bars the chart shows at once.
     fn pane_is_filled(&self) -> bool {
         match self.grouping {
             TickGrouping::Ticks(ticks_per_bar) => {
                 let ticks_per_bar = usize::try_from(ticks_per_bar).unwrap_or(usize::MAX);
-                bars_of_ticks(self.opening_priced_ticks, ticks_per_bar) >= INITIAL_TICK_BARS
+                bars_of_ticks(self.opening_priced_ticks, ticks_per_bar) >= self.pane_bars
             }
-            TickGrouping::Seconds(_) => self.opening_blocks.len() >= INITIAL_TICK_BARS,
+            TickGrouping::Seconds(_) => self.opening_blocks.len() >= self.pane_bars,
             // A range bar groups no fixed count of ticks, so only the whole series says how many
             // bars the opening pages hold.
             TickGrouping::Range(_) => {
-                whole_tick_bars(&self.opening_ticks(), self.grouping).len() >= INITIAL_TICK_BARS
+                whole_tick_bars(&self.opening_ticks(), self.grouping).len() >= self.pane_bars
             }
         }
     }
@@ -587,7 +607,7 @@ impl ChartTickRead {
     fn opening_draw(&mut self) -> TickBarsDraw {
         let ticks = self.opening_ticks();
         let mut hold = held_tick_bars(&ticks, self.grouping);
-        // Only an ended read draws with no whole bar, so its ticks are the interval's forming bar.
+        // A read that holds no whole bar draws the ticks it found as the interval's forming bar.
         if hold.bars.is_empty() {
             let forming = whole_tick_bar_fold(&hold.oldest_ticks, self.grouping);
             hold.bars = forming.bars;
@@ -598,6 +618,7 @@ impl ChartTickRead {
         self.oldest_tick_ms = ticks.first().map_or(0, |tick| tick.time_ms);
         self.oldest_drawn_time_s = hold.bars.first().map_or(0, |bar| bar.time_s);
         self.opening_pages = Vec::new();
+        self.opening_ticked_pages = 0;
         self.opening_priced_ticks = 0;
         self.opening_blocks.clear();
         self.opened = true;
@@ -669,15 +690,15 @@ impl ChartTickRead {
         clamped_window(sized_ms, self.window_ms)
     }
 
-    /// The ticks the read still wants from the page after this one: the ticks a pane of bars groups,
-    /// less the ones the opening read holds. A seconds bar's blocks carry no tick count of their
-    /// own, so the rate the page showed stands in for one: the ticks of the blocks still short of a
-    /// pane.
+    /// The ticks the read still wants from the page after this one: the ticks the chart's bars group,
+    /// less the ones the opening read holds. A seconds bar's blocks carry no tick count of their own,
+    /// so the rate the page showed stands in for one: the ticks of the blocks still short of the
+    /// chart's bars.
     fn wanted_ticks(&self, rate: PageRate) -> usize {
         match self.grouping {
             TickGrouping::Ticks(ticks_per_bar) => {
                 let ticks_per_bar = usize::try_from(ticks_per_bar).unwrap_or(usize::MAX);
-                let pane_ticks = INITIAL_TICK_BARS.saturating_mul(ticks_per_bar);
+                let pane_ticks = self.pane_bars.saturating_mul(ticks_per_bar);
                 match self.phase {
                     DrawPhase::Opening => pane_ticks.saturating_sub(self.opening_priced_ticks),
                     DrawPhase::Older | DrawPhase::Rebuilt | DrawPhase::Live => pane_ticks,
@@ -685,10 +706,8 @@ impl ChartTickRead {
             }
             TickGrouping::Seconds(seconds_per_bar) => {
                 let blocks_wanted = match self.phase {
-                    DrawPhase::Opening => {
-                        INITIAL_TICK_BARS.saturating_sub(self.opening_blocks.len())
-                    }
-                    DrawPhase::Older | DrawPhase::Rebuilt | DrawPhase::Live => INITIAL_TICK_BARS,
+                    DrawPhase::Opening => self.pane_bars.saturating_sub(self.opening_blocks.len()),
+                    DrawPhase::Older | DrawPhase::Rebuilt | DrawPhase::Live => self.pane_bars,
                 };
                 ticks_for_blocks(blocks_wanted, seconds_per_bar, rate)
             }
@@ -755,6 +774,12 @@ pub(crate) fn frame_page_bound(max_ticks_per_page: u32, max_frame_bytes: u32) ->
         .unwrap_or(u32::MAX)
         .min(max_ticks_per_page)
         .max(1)
+}
+
+/// The ticks one page of a chart read may ask for: the frame-sized bound, or fewer when one page of a
+/// read costs MT5 more than a chart waits for.
+pub(crate) fn chart_read_page_bound(frame_page_bound: u32) -> u32 {
+    frame_page_bound.min(CHART_READ_PAGE_TICKS)
 }
 
 /// The ticks a page may carry while staying near a full one: the page bound less the share left for

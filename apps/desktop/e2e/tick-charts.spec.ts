@@ -11,9 +11,11 @@ import {
   secondsPerBarOf,
 } from '../src/shared/bridge/chartIntervals';
 import { lastChartSelectionKey } from '../src/features/bridge/lastChartSelection/lastChartSelection';
-import { INITIAL_TICK_BARS } from '../src/features/bridge/market/chartTickBars';
+import { MAX_PANE_BARS } from '../src/features/bridge/market/chartTickBars';
+import { initialHistoryWindow } from '../src/features/chart/engine/bars/initialHistoryWindow';
 import { indicatorSettingsSchema } from '../src/features/chart/engine/indicators/indicatorDisplaySettings';
 import { resolveSettingValues } from '../src/features/chart/engine/settings/settingsSchema';
+import { DEFAULT_BAR_SPACING } from '../src/features/chart/engine/timeScale/futureTimePoints';
 import { DEFAULT_CHART_TIME_LABELS, createChartTimeFormat } from '../src/features/chart/timeZone/chartTimeFormat';
 import { EXCHANGE_TIME_ZONE } from '../src/features/chart/timeZone/chartTimeZones';
 import { isHigherTimeframe } from '../src/features/indicators/calculation/calculationChoice';
@@ -44,6 +46,7 @@ import {
   countdownTexts,
   intervalButton,
   invocationsOf,
+  openingPaneBars,
   quote,
   tickAt,
   tickReads,
@@ -476,6 +479,19 @@ const OLDER_TICKS_GAP_MS = 3_000 * MS_PER_SECOND;
 const OLDER_TICKS = ticksFrom(OLDEST_READ_TICK_MS - OLDER_TICKS_GAP_MS, 20, 1.2);
 const OLDER_FEED: RecordedTicks[] = [{ symbol: 'EURUSD', ticks: [...OLDER_TICKS, ...READ_TICKS] }];
 
+/** The pane the chart draws in, in host CSS px: the chart's host less the price axis it keeps on the right. */
+async function paneWidth(page: Page): Promise<number> {
+  return page.evaluate(
+    () =>
+      document.querySelector('.chart-host')!.getBoundingClientRect().width - window.__chartTest!.priceScale().axisWidth,
+  );
+}
+
+/** Whether the pane shows empty space before its oldest bar, which is the gap its paging fills. */
+async function paneShowsEmptySpace(page: Page): Promise<boolean> {
+  return page.evaluate(() => (window.__chartTest!.visibleRange()?.from ?? 0) < 0);
+}
+
 /** The texts the time axis painted, oldest first: the wide, short canvas under the pane. */
 function timeAxisTexts(paints: readonly CanvasPaint[]): string[] {
   return paints
@@ -521,9 +537,8 @@ test('a tick interval labels its axis and crosshair to the second, and 5 minutes
 
   await clearCanvasPaints(page);
   await chooseInterval(page, '1 tick');
-  await expect
-    .poll(async () => (await chartBars(page)).length, { timeout: 15_000 })
-    .toBeGreaterThanOrEqual(INITIAL_TICK_BARS);
+  const paneBars = await openingPaneBars(page);
+  await expect.poll(async () => (await chartBars(page)).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(paneBars);
   // The switch repaints the axis, whose marks then read the seconds the bars opened in.
   await expect.poll(async () => axisReadsSeconds(page), { timeout: 5_000 }).toBe(true);
   expect(await hoverBarLabel(page, 2)).toMatch(/:\d{2}:\d{2}$/);
@@ -547,7 +562,8 @@ test('scrolling past the oldest tick bar asks for the bars before it and prepend
   await gotoWithStub(page, { recordedTicks: OLDER_FEED });
   await openChart(page);
   await chooseInterval(page, '10 ticks');
-  await expect.poll(async () => (await chartBars(page)).length, { timeout: 20_000 }).toBe(INITIAL_TICK_BARS);
+  const paneBars = await openingPaneBars(page);
+  await expect.poll(async () => (await chartBars(page)).length, { timeout: 20_000 }).toBe(paneBars);
   const drawnBefore = await chartBars(page);
   const readsBefore = await tickReads(page);
 
@@ -555,12 +571,54 @@ test('scrolling past the oldest tick bar asks for the bars before it and prepend
 
   await expect.poll(async () => tickReads(page), { timeout: 15_000 }).toBeGreaterThan(readsBefore);
 
-  await expect.poll(async () => (await chartBars(page)).length, { timeout: 15_000 }).toBe(INITIAL_TICK_BARS + 2);
+  await expect
+    .poll(async () => (await chartBars(page)).length, { timeout: 15_000 })
+    .toBeGreaterThan(drawnBefore.length);
   const drawnAfter = await chartBars(page);
-  // The two bars the older page brought are the bars its ticks group...
-  expect(drawnAfter.slice(0, 2)).toEqual(tickBarTimeline(OLDER_TICKS, ticksGrouping(TICKS_PER_BAR)).bars);
-  // ...and the bars that were on screen are untouched.
-  expect(drawnAfter.slice(2)).toEqual(drawnBefore);
+  // The page's bars are the ones its ticks group, read out of the whole feed...
+  const feedBars = tickBarTimeline(OLDER_FEED[0].ticks, ticksGrouping(TICKS_PER_BAR)).bars;
+  expect(drawnAfter).toEqual(feedBars.slice(-drawnAfter.length));
+  // ...and the bars that were on screen are untouched behind them.
+  expect(drawnAfter.slice(-drawnBefore.length)).toEqual(drawnBefore);
+});
+
+test('the opening read asks the host for just the bars its pane shows', async ({ page }) => {
+  await gotoWithStub(page, { recordedTicks: READ_FEED });
+  await openChart(page);
+  const rightMarginBars = (await page.evaluate(() => window.__chartTest!.appearance())).rightMarginBars;
+  // The window the chart's own pane needs, which the host is asked for instead of a whole page of bars.
+  const expectedPaneBars = Math.min(
+    MAX_PANE_BARS,
+    initialHistoryWindow(await paneWidth(page), DEFAULT_BAR_SPACING, rightMarginBars),
+  );
+
+  await chooseInterval(page, '10 ticks');
+
+  const paneBars = await openingPaneBars(page);
+  expect(paneBars).toBeGreaterThanOrEqual(1);
+  expect(paneBars).toBeLessThanOrEqual(MAX_PANE_BARS);
+  expect(paneBars).toBe(expectedPaneBars);
+  // The bars it asked for fill that pane: the opening leaves no empty space before its oldest bar.
+  await expect.poll(async () => (await chartBars(page)).length).toBe(paneBars);
+  expect(await paneShowsEmptySpace(page)).toBe(false);
+});
+
+/** The bars the stub cuts a tick read's opening to, leaving the chart to fill the rest of the pane itself. */
+const SHORT_OPENING_BARS = 5;
+
+test('an opening shorter than the pane reads the pages that fill it, without any scroll', async ({ page }) => {
+  await gotoWithStub(page, { recordedTicks: READ_FEED, chartTickOpeningBars: SHORT_OPENING_BARS });
+  await openChart(page);
+  await chooseInterval(page, '10 ticks');
+  const paneBars = await openingPaneBars(page);
+
+  // The few bars the opening drew leave the pane short, so the chart reads the page before them by itself.
+  await expect
+    .poll(async () => (await chartBars(page)).length, { timeout: 20_000 })
+    .toBe(SHORT_OPENING_BARS + paneBars);
+  // One page fills the pane, and the chart asks for no other: nothing was ever scrolled.
+  expect(await paneShowsEmptySpace(page)).toBe(false);
+  expect(await tickReads(page)).toBe(1);
 });
 
 /** Saves the seeded moving average on the chart before it loads. */

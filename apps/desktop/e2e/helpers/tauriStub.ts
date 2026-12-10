@@ -44,7 +44,8 @@ import { STUB_NOW } from './stubClock';
  *  - `request_indicator_ticks`  → `indicator-ticks` event with the recorded ticks inside the
  *                              requested range, or `indicator-ticks-unavailable` after
  *                              `setIndicatorTicksUnavailable`
- *  - `show_chart_tick_bars`  → `chart-tick-bars` event with the newest bars the recorded ticks build at the
+ *  - `show_chart_tick_bars`  → `chart-tick-bars` event with the newest pane of bars the recorded ticks build —
+ *                              the `paneBars` bars the request names, a whole pane when it names none — at the
  *                              price basis the request names (`last` prices only the ticks that report a trade,
  *                              `bid` / null the bid, else the last), `request_older_chart_tick_bars` the bars of
  *                              the page before them, and `stop_chart_tick_bars` answers null after forgetting
@@ -130,6 +131,11 @@ export interface TauriStubOptions {
    * grouped from the same recording, as the host groups them.
    */
   recordedTicks?: RecordedTicks[];
+  /**
+   * Bars the chart's tick read opens with, cutting its opening pane short of the pane the chart asked
+   * for so a spec can watch the chart fill the rest with pages of its own. Unset, the opening fills the pane.
+   */
+  chartTickOpeningBars?: number;
   /** Advertise the negotiated `partialClose` capability in the default bridge status. */
   partialClose?: boolean;
   /** Operating system reported in the default app settings (default `linux`). */
@@ -746,10 +752,8 @@ export async function installTauriStub(
     const MILLISECONDS_PER_SECOND = 1000;
     /** The seconds of a broker day: a seconds bar's block grid counts from each day's own start. */
     const SECONDS_PER_DAY = 86_400;
-    /** The bars one read opens with: one pane, as the host's own read fills it. */
-    const TICK_CHART_PANE_BARS = 500;
-    /** How many older ticks an older page of a range read adds, which the series it rebuilds lands with. */
-    const TICK_CHART_PAGE_TICKS = 500;
+    /** The most bars one read draws at once: the host's own bound on the pane the chart asks for. */
+    const MAX_PANE_BARS = 500;
     /** What the host refuses a range read with while it knows no tick size of the symbol. */
     const RANGE_TICK_SIZE_UNKNOWN = 'range tick size unknown';
 
@@ -785,6 +789,8 @@ export async function installTauriStub(
       /** The price basis the read started on, which every page it reads is priced on. */
       priceBasis: StubPriceBasis;
       grouping: StubTickGrouping;
+      /** The bars the chart shows at once, which its opening and every older page hold at most. */
+      paneBars: number;
       /** The oldest instant the read covers: an older page reads the ticks before it. */
       cursor: number;
       /** The ticks short of a group the read holds back, which its next older page completes. */
@@ -907,6 +913,15 @@ export async function installTauriStub(
       return null;
     }
 
+    /** The bars the chart asked its read to show at once, which the host bounds: absent, a whole pane of them. */
+    function paneBarsOf(rawPaneBars: unknown): number {
+      const asked = Math.floor(Number(rawPaneBars));
+      if (!Number.isFinite(asked) || asked < 1) {
+        return MAX_PANE_BARS;
+      }
+      return Math.min(MAX_PANE_BARS, asked);
+    }
+
     /** The start of the `secondsPerBar` block holding `second`, counted from its own broker day. */
     function blockStartOf(second: number, secondsPerBar: number): number {
       const dayStart = Math.floor(second / SECONDS_PER_DAY) * SECONDS_PER_DAY;
@@ -960,7 +975,7 @@ export async function installTauriStub(
     }
 
     /** The seconds bars `ticks` build, one per block, holding back the block a mid-block start left short. */
-    function secondWindowOf(ticks: PricedChartTick[], secondsPerBar: number): ChartTickWindow {
+    function secondWindowOf(ticks: PricedChartTick[], secondsPerBar: number, paneBars: number): ChartTickWindow {
       const blocks: Array<{ start: number; ticks: PricedChartTick[] }> = [];
       for (const tick of ticks) {
         const start = blockStartOf(Math.floor(tick.timeMs / MILLISECONDS_PER_SECOND), secondsPerBar);
@@ -973,7 +988,7 @@ export async function installTauriStub(
       }
       // A read starts mid-stream, so the oldest block it reaches is short of ticks: the page before completes it.
       const shortBlock = blocks[0];
-      const drawn = blocks.slice(1).slice(-TICK_CHART_PANE_BARS);
+      const drawn = blocks.slice(1).slice(-paneBars);
       return {
         bars: drawn.map((block) => chartBarOf(block.ticks, block.start)),
         newestTicks: blocks[blocks.length - 1]?.ticks ?? [],
@@ -983,27 +998,39 @@ export async function installTauriStub(
     }
 
     /** The newest ticks one draw of `grouping` may read: a pane of N-tick bars' worth, or every seconds tick. */
-    function newestTicksOf(pricedTicks: PricedChartTick[], grouping: StubTickGrouping): PricedChartTick[] {
+    function newestTicksOf(
+      pricedTicks: PricedChartTick[],
+      grouping: StubTickGrouping,
+      paneBars: number,
+    ): PricedChartTick[] {
       if (grouping.kind === 'seconds') {
         return pricedTicks;
       }
-      return pricedTicks.slice(-TICK_CHART_PANE_BARS * grouping.count);
+      return pricedTicks.slice(-paneBars * grouping.count);
     }
 
     /** The bars `pricedTicks` build for `grouping`, and the ticks short of a group the draw holds back. */
-    function chartWindowOf(pricedTicks: PricedChartTick[], grouping: StubTickGrouping): ChartTickWindow {
+    function chartWindowOf(
+      pricedTicks: PricedChartTick[],
+      grouping: StubTickGrouping,
+      paneBars: number,
+    ): ChartTickWindow {
       if (pricedTicks.length === 0) {
         return { bars: [], newestTicks: [], heldTicks: [], oldestMs: 0 };
       }
       if (grouping.kind === 'seconds') {
-        return secondWindowOf(pricedTicks, grouping.count);
+        return secondWindowOf(pricedTicks, grouping.count, paneBars);
       }
       return tickWindowOf(pricedTicks, grouping.count);
     }
 
-    /** The window a read opens with: the newest pane of `pricedTicks`' bars. */
-    function openingWindowOf(pricedTicks: PricedChartTick[], grouping: StubTickGrouping): ChartTickWindow {
-      return chartWindowOf(newestTicksOf(pricedTicks, grouping), grouping);
+    /** The window a read opens with: the newest `paneBars` of `pricedTicks`' bars. */
+    function openingWindowOf(
+      pricedTicks: PricedChartTick[],
+      grouping: StubTickGrouping,
+      paneBars: number,
+    ): ChartTickWindow {
+      return chartWindowOf(newestTicksOf(pricedTicks, grouping, paneBars), grouping, paneBars);
     }
 
     /** Whether `symbol` holds ticks priced under `basis` older than `cursorMs`, which an older page would read. */
@@ -1172,9 +1199,9 @@ export async function installTauriStub(
       };
     }
 
-    /** The instant the oldest tick of the newest pane of `series` sits at, which the pages before it read before. */
-    function rangePaneStartMs(series: RangeSeries, ticks: PricedChartTick[]): number {
-      const startIndex = Math.max(0, series.bars.length - TICK_CHART_PANE_BARS);
+    /** The instant the oldest tick of the newest `paneBars` bars sits at, which older pages read before. */
+    function rangePaneStartMs(series: RangeSeries, ticks: PricedChartTick[], paneBars: number): number {
+      const startIndex = Math.max(0, series.bars.length - paneBars);
       return ticks[series.firstTickIndex[startIndex]]?.timeMs ?? ticks[ticks.length - 1]?.timeMs ?? 0;
     }
 
@@ -1183,13 +1210,18 @@ export async function installTauriStub(
       return ticks.filter((tick) => tick.timeMs >= fromMs && tick.timeMs <= toMs);
     }
 
-    /** The read a range chart opens with, and the newest pane of its series, which its older pages page back from. */
+    /**
+     * The read a range chart opens with, and the newest pane of its series, which its older pages page back from:
+     * `paneBars` is what the chart asked to show at once, and `openingBars` the bars this opening draws of it.
+     */
     function openingRangeReadOf(
       request: Record<string, unknown>,
       grouping: StubTickGrouping,
       ticks: PricedChartTick[],
       range: StubRange,
       basis: StubPriceBasis,
+      paneBars: number,
+      openingBars: number,
     ): { read: HeldChartTickRead; bars: StubChartTickBar[] } {
       const series = rangeSeriesOf(ticks, range);
       const newestMs = Number(request.newestMs ?? 0);
@@ -1198,7 +1230,8 @@ export async function installTauriStub(
         interval: request.interval,
         priceBasis: basis,
         grouping,
-        cursor: rangePaneStartMs(series, ticks),
+        paneBars,
+        cursor: rangePaneStartMs(series, ticks, openingBars),
         heldTicks: [],
         oldestSecond: 0,
         newestMs,
@@ -1209,7 +1242,7 @@ export async function installTauriStub(
         openingEmitted: false,
       };
       showChartTickRead(read);
-      return { read, bars: series.bars.slice(-TICK_CHART_PANE_BARS).map(wireBarOfRange) };
+      return { read, bars: series.bars.slice(-openingBars).map(wireBarOfRange) };
     }
 
     /**
@@ -1219,7 +1252,7 @@ export async function installTauriStub(
      */
     function rebuiltRangeDrawOf(read: HeldChartTickRead, range: StubRange): Record<string, unknown> {
       const priced = pricedTicksOf(read.symbol, read.priceBasis);
-      const page = priced.filter((tick) => tick.timeMs < read.cursor).slice(-TICK_CHART_PAGE_TICKS);
+      const page = priced.filter((tick) => tick.timeMs < read.cursor).slice(-read.paneBars);
       const cursor = page[0]?.timeMs ?? read.cursor;
       const covered = ticksCoveredOf(priced, cursor, read.newestMs);
       const series = rangeSeriesOf(covered, range);
@@ -1598,6 +1631,9 @@ export async function installTauriStub(
         const grouping = chartGroupingOf(args.grouping);
         const newestMs = Number(args.newestMs ?? 0);
         const basis = priceBasisOf(args.priceBasis);
+        const paneBars = paneBarsOf(args.paneBars);
+        // A short opening draws only the bars a spec cut it to, leaving the chart to fill the rest of the pane itself.
+        const openingBars = Math.min(paneBars, opts.chartTickOpeningBars ?? paneBars);
         const priced = pricedTicksOf(args.symbol, basis).filter((tick) => tick.timeMs <= newestMs);
         if (grouping.kind === 'range') {
           const tickSize = symbolTickSizeOf(args.symbol);
@@ -1606,11 +1642,11 @@ export async function installTauriStub(
             throw new Error(RANGE_TICK_SIZE_UNKNOWN);
           }
           const range = { rangeTicks: grouping.count, tickSize };
-          const { read, bars } = openingRangeReadOf(args, grouping, priced, range, basis);
+          const { read, bars } = openingRangeReadOf(args, grouping, priced, range, basis, paneBars, openingBars);
           publishOpeningDraw(read, bars);
           return null;
         }
-        const window = openingWindowOf(priced, grouping);
+        const window = openingWindowOf(priced, grouping, openingBars);
         const heldTicks = window.heldTicks;
         // A read that ends short of a whole bar draws the ticks it holds as that forming bar, and holds none.
         const drawsHeldTicks = window.bars.length === 0 && heldTicks.length > 0;
@@ -1624,6 +1660,7 @@ export async function installTauriStub(
           interval: args.interval,
           priceBasis: basis,
           grouping,
+          paneBars,
           cursor: window.oldestMs,
           heldTicks: drawsHeldTicks ? [] : heldTicks,
           oldestSecond: bars[0] === undefined ? 0 : bars[0].timeMs / MILLISECONDS_PER_SECOND,
@@ -1655,8 +1692,8 @@ export async function installTauriStub(
         }
         // The page before the cursor completes the ticks the read holds short of a group.
         const older = pricedTicksOf(read.symbol, read.priceBasis).filter((tick) => tick.timeMs < read.cursor);
-        const joined = [...newestTicksOf(older, read.grouping), ...read.heldTicks];
-        const window = chartWindowOf(joined, read.grouping);
+        const joined = [...newestTicksOf(older, read.grouping, read.paneBars), ...read.heldTicks];
+        const window = chartWindowOf(joined, read.grouping, read.paneBars);
         const bars = barsBefore(window.bars, read.oldestSecond);
         const cursor = joined[0]?.timeMs ?? read.cursor;
         const oldestSecond = bars[0] === undefined ? read.oldestSecond : bars[0].timeMs / MILLISECONDS_PER_SECOND;

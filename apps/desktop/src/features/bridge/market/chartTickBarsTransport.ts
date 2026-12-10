@@ -28,6 +28,8 @@ export interface ChartTickBarsRequest {
   grouping: TickGrouping;
   /** The chart's choice of the price the bars are built from; `null` follows the symbol's MT5 chart mode. */
   priceBasis: ChartTickPriceBasis;
+  /** The bars the chart shows at once, which its opening draw and every older page hold: one to five hundred. */
+  paneBars: number;
   /** The newest instant the chart is known to have reached; the host reads the half-open second past it. */
   newestMs: number;
 }
@@ -75,6 +77,7 @@ export function createChartTickBarsPort(): ChartTickBarsPort {
         interval: request.interval,
         grouping: groupingPayloadOf(request.grouping),
         priceBasis: request.priceBasis,
+        paneBars: request.paneBars,
         newestMs: request.newestMs,
       });
     },

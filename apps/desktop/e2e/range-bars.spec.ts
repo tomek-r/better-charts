@@ -1,5 +1,4 @@
 import { expect, test, type Page } from '@playwright/test';
-import { INITIAL_TICK_BARS } from '../src/features/bridge/market/chartTickBars';
 import type { IndicatorTick } from '../src/shared/bridge/types';
 import { clearPriceAxisPaints, priceAxisPaints, recordPriceAxisText } from './helpers/canvasText';
 import { openChart } from './helpers/openChart';
@@ -12,6 +11,7 @@ import {
   intervalButton,
   invocationsOf,
   openIntervalMenu,
+  openingPaneBars,
   quote,
   tickAt,
   tickReads,
@@ -29,7 +29,7 @@ import { MS_PER_SECOND } from '../src/shared/time/units';
 /**
  * The chart's range intervals: bars of N ticks of price, which the host groups from the chart symbol's raw ticks.
  * The host reads MT5's ticks again after each quote and publishes the bars they changed, so a quote's ticks
- * extend the bars on screen while a quote of its own changes none; a scroll reads the older pages back to.
+ * extend the bars on screen while a quote of its own changes none; a scroll reads one screen of older ticks back.
  */
 
 /** The ticks of price one R10 bar spans, and the tick size the stub's EURUSD trades in. */
@@ -99,9 +99,9 @@ function rangeFeed(olderCount: number, readCount: number): RecordedTicks[] {
   ];
 }
 
-/** A feed whose older ticks still fit one page, so the first scroll rebuilds the whole series. */
+/** A feed the rebuild tests page back through to its first tick, one screen of older ticks at a time. */
 const REBUILT_FEED = rangeFeed(200, 500);
-/** The whole series that feed builds, which the chart opens on one pane of and a rebuilt draw replaces. */
+/** The whole series that feed builds, which the chart opens on a pane of and a rebuild to its first tick replaces. */
 const REBUILT_SERIES = tickBarTimeline(REBUILT_FEED[0].ticks, RANGE_GROUPING).bars;
 /** A feed whose older ticks need more than one page, so a scroll that rebuilt once can ask for another. */
 const PAGED_FEED = rangeFeed(200, 1400);
@@ -128,7 +128,6 @@ function tickPriceAt(barSeconds: number): number {
   return Number(tick.bid);
 }
 
-/** Opens EURUSD on R10 over `recordedTicks` and waits for the `bars` the host's first draw holds. */
 /** Scrolls past the oldest bar and waits for the older tick read the scroll asks for. */
 async function scrollUntilOlderRead(page: Page): Promise<void> {
   const readsBefore = await tickReads(page);
@@ -136,15 +135,42 @@ async function scrollUntilOlderRead(page: Page): Promise<void> {
   await expect.poll(() => tickReads(page), { timeout: 15_000 }).toBeGreaterThan(readsBefore);
 }
 
-async function openRangeChart(page: Page, recordedTicks: RecordedTicks[], bars: number): Promise<void> {
+/**
+ * Pages back one screen of older ticks at a time until the chart holds the whole record's series, and returns
+ * once it does. A scroll reads one screen of older ticks, and a range series is folded from its oldest tick, so
+ * only a read that reaches the record's first tick draws the series the whole record builds.
+ */
+async function scrollUntilWholeRecordRead(page: Page, expectedBars: number): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        await scrollUntilOlderRead(page);
+        return (await chartBars(page)).length;
+      },
+      // The whole record can need many pages, so retry quickly enough for all of them to fit the timeout.
+      { intervals: [100], timeout: 15_000 },
+    )
+    .toBe(expectedBars);
+}
+
+/**
+ * Opens EURUSD on R10 over `recordedTicks`, and answers the bars its opening draw holds: the pane the chart
+ * asked the host for, or every bar the feed's ticks before its clock build.
+ */
+async function openRangeChart(page: Page, recordedTicks: RecordedTicks[]): Promise<number> {
   await gotoWithStub(page, { recordedTicks, symbolInfo: eurusd });
   await openChart(page);
   await chooseTypedInterval(page, RANGE_LABEL);
-  await expect.poll(async () => (await chartBars(page)).length, { timeout: 20_000 }).toBe(bars);
+  const paneBars = await openingPaneBars(page);
+  const [show] = await invocationsOf(page, 'show_chart_tick_bars');
+  const drawnTicks = recordedTicks[0].ticks.filter((tick) => tick.timeMs <= Number(show.args.newestMs));
+  const openingBars = Math.min(paneBars, tickBarTimeline(drawnTicks, RANGE_GROUPING).bars.length);
+  await expect.poll(async () => (await chartBars(page)).length, { timeout: 20_000 }).toBe(openingBars);
+  return openingBars;
 }
 
 test('picking R10 asks the host for its range bars, which draw two bars of ten ticks of price', async ({ page }) => {
-  await openRangeChart(page, SMALL_FEED, 2);
+  await openRangeChart(page, SMALL_FEED);
   const shows = await invocationsOf(page, 'show_chart_tick_bars');
   expect(shows).toHaveLength(1);
   expect(shows[0].args).toMatchObject({
@@ -167,7 +193,7 @@ test('picking R10 asks the host for its range bars, which draw two bars of ten t
 });
 
 test('a quote that breaks the range closes the bar on its bound and opens the next on it', async ({ page }) => {
-  await openRangeChart(page, BREAKING_FEED, 2);
+  await openRangeChart(page, BREAKING_FEED);
 
   // The quote's own instant carries the tick MT5 recorded for it, which the host reads after accepting it.
   await pushEvent(page, 'quote-update', quote(BREAKING_TICKS[0].timeMs, '1.0853'));
@@ -181,7 +207,7 @@ test('a quote that breaks the range closes the bar on its bound and opens the ne
 test('a quote after a jump draws every range bar the recorded ticks build, each with ticks of its own', async ({
   page,
 }) => {
-  await openRangeChart(page, JUMP_FEED, 2);
+  await openRangeChart(page, JUMP_FEED);
 
   // One quote at the last of the ticks MT5 recorded after the read opened: the host reads the whole jump at once.
   const newestTick = JUMP_TICKS[JUMP_TICKS.length - 1];
@@ -216,27 +242,28 @@ test('an R10 chart draws no bar countdown', async ({ page }) => {
 });
 
 test('scrolling past the oldest range bar rebuilds the series from the older ticks', async ({ page }) => {
-  await openRangeChart(page, REBUILT_FEED, INITIAL_TICK_BARS);
+  const openingBars = await openRangeChart(page, REBUILT_FEED);
   // The host's own grouping of the recorded ticks reaches the chart whole, a pane of it at a time.
-  expect(await chartBars(page)).toEqual(REBUILT_SERIES.slice(-INITIAL_TICK_BARS));
+  expect(await chartBars(page)).toEqual(REBUILT_SERIES.slice(-openingBars));
   const drawnBefore = await chartBars(page);
 
-  await scrollUntilOlderRead(page);
-  await expect.poll(async () => (await chartBars(page)).length, { timeout: 15_000 }).toBe(REBUILT_SERIES.length);
+  // A scroll reads one screen of older ticks, and a range series is folded from its oldest tick, so the test
+  // pages back to the record's first tick before comparing: only then does the chart hold the whole series.
+  await scrollUntilWholeRecordRead(page, REBUILT_SERIES.length);
   const drawnAfter = await chartBars(page);
-  // The rebuilt series replaces the pane instead of standing in front of it, from the oldest tick of the feed...
+  // The rebuilt series replaces the pane instead of standing in front of it, covering every tick of the record.
   expect(drawnAfter).toEqual(REBUILT_SERIES);
-  // ...whose price is what its first bar opens on.
-  expect(drawnAfter[0].open).toBe(OLDER_TICK_PRICE);
   expect(drawnAfter[0].time).toBeLessThan(drawnBefore[0].time);
+  // ...and ending on the newest bars, which the rebuild drew again exactly as they stood.
+  expect(drawnAfter.slice(-drawnBefore.length)).toEqual(drawnBefore);
 });
 
 test('a rebuilt range draw settles the older ask, so the next scroll asks for the page before it', async ({ page }) => {
-  await openRangeChart(page, PAGED_FEED, INITIAL_TICK_BARS);
+  const openingBars = await openRangeChart(page, PAGED_FEED);
   const paneBefore = await chartBars(page);
 
   await scrollUntilOlderRead(page);
-  await expect.poll(async () => (await chartBars(page)).length, { timeout: 15_000 }).toBeGreaterThan(INITIAL_TICK_BARS);
+  await expect.poll(async () => (await chartBars(page)).length, { timeout: 15_000 }).toBeGreaterThan(openingBars);
   const rebuilt = await chartBars(page);
   const readsAfterRebuild = await tickReads(page);
   // The rebuilt series reaches further back, and its first bar opens on the price of the tick it covers.
@@ -250,24 +277,23 @@ test('a rebuilt range draw settles the older ask, so the next scroll asks for th
 });
 
 test('scrolling left after live bars keeps them', async ({ page }) => {
-  await openRangeChart(page, REBUILT_LIVE_FEED, INITIAL_TICK_BARS);
+  const openingBars = await openRangeChart(page, REBUILT_LIVE_FEED);
   const newestTick = LATER_TICKS[LATER_TICKS.length - 1];
   await pushEvent(page, 'quote-update', quote(newestTick.timeMs, newestTick.bid));
 
   // A break can step over a whole range, so the oracle decides how many bars the live read adds.
   const recordedBars = tickBarTimeline(REBUILT_LIVE_FEED[0].ticks, RANGE_GROUPING).bars;
   const addedBars = recordedBars.length - REBUILT_SERIES.length;
-  await expect
-    .poll(async () => (await chartBars(page)).length, { timeout: 15_000 })
-    .toBe(INITIAL_TICK_BARS + addedBars);
+  await expect.poll(async () => (await chartBars(page)).length, { timeout: 15_000 }).toBe(openingBars + addedBars);
   // The live read replaced the newest bar and added the rest, which reach the chart as the oracle groups them.
   const liveBars = (await chartBars(page)).slice(-(addedBars + 1));
   expect(liveBars).toEqual(recordedBars.slice(-(addedBars + 1)));
 
-  await scrollUntilOlderRead(page);
-  await expect.poll(async () => (await chartBars(page)).length, { timeout: 15_000 }).toBe(recordedBars.length);
+  // A scroll reads one screen of older ticks, and a range series is folded from its oldest tick, so the test
+  // pages back to the record's first tick before comparing: only then does the chart hold the whole series.
+  await scrollUntilWholeRecordRead(page, recordedBars.length);
   const rebuilt = await chartBars(page);
-  // The rebuilt series covers every recorded tick, the live ones included, and still ends on the live bars.
+  // The rebuilt series covers every tick of the record, the live ones included, and still ends on the live bars.
   expect(rebuilt).toEqual(recordedBars);
   expect(rebuilt.slice(-(addedBars + 1))).toEqual(liveBars);
 });
