@@ -22,9 +22,10 @@
 
 use std::collections::HashSet;
 
+use trading_core::footprint::FootprintTick;
 use trading_core::tick_bars::{
-    extend_tick_bars, held_tick_bars, joined_tick_bars, whole_tick_bars, PricedTick, TickBar,
-    TickGrouping,
+    extend_tick_bar_fold, held_tick_bars, joined_tick_bars, whole_tick_bar_fold, whole_tick_bars,
+    PricedTick, TickBar, TickGrouping,
 };
 
 /// The bars a tick chart opens with: a pane's worth, so the read never pages a whole day of ticks.
@@ -127,6 +128,10 @@ impl DrawPhase {
 pub(crate) struct TickBarsDraw {
     pub(crate) phase: DrawPhase,
     pub(crate) bars: Vec<TickBar>,
+    /// One entry per bar, the trades of the ticks each bar groups, oldest first. For a `Live` draw
+    /// the first entry holds only the trades the live ticks added to the chart's former newest bar,
+    /// whose earlier trades earlier draws carried.
+    pub(crate) bar_trades: Vec<Vec<FootprintTick>>,
     pub(crate) more: bool,
 }
 
@@ -396,11 +401,12 @@ impl ChartTickRead {
         if matches!(self.grouping, TickGrouping::Range(_)) {
             self.held_oldest.extend_from_slice(taken);
         }
-        let bars = extend_tick_bars(self.forming, taken, self.grouping);
-        self.forming = bars.last().copied();
+        let fold = extend_tick_bar_fold(self.forming, taken, self.grouping);
+        self.forming = fold.bars.last().copied();
         Some(TickBarsDraw {
             phase: DrawPhase::Live,
-            bars,
+            bars: fold.bars,
+            bar_trades: fold.bar_trades,
             more: self.more(),
         })
     }
@@ -444,6 +450,7 @@ impl ChartTickRead {
             DrawPhase::Older | DrawPhase::Rebuilt | DrawPhase::Live => TickBarsDraw {
                 phase: DrawPhase::Older,
                 bars: Vec::new(),
+                bar_trades: Vec::new(),
                 more: self.more(),
             },
         };
@@ -522,6 +529,7 @@ impl ChartTickRead {
             draw: Some(TickBarsDraw {
                 phase,
                 bars: joined.bars,
+                bar_trades: joined.bar_trades,
                 more: self.more(),
             }),
             next: None,
@@ -581,7 +589,9 @@ impl ChartTickRead {
         let mut hold = held_tick_bars(&ticks, self.grouping);
         // Only an ended read draws with no whole bar, so its ticks are the interval's forming bar.
         if hold.bars.is_empty() {
-            hold.bars = whole_tick_bars(&hold.oldest_ticks, self.grouping);
+            let forming = whole_tick_bar_fold(&hold.oldest_ticks, self.grouping);
+            hold.bars = forming.bars;
+            hold.bar_trades = forming.bar_trades;
             hold.oldest_ticks.clear();
         }
         self.held_oldest = hold.oldest_ticks;
@@ -596,6 +606,7 @@ impl ChartTickRead {
             phase: DrawPhase::Opening,
             more: self.more(),
             bars: hold.bars,
+            bar_trades: hold.bar_trades,
         }
     }
 

@@ -773,7 +773,7 @@ pub(crate) struct ReadTiming {
 /// a footprint is computed with, and [`FootprintCache::forget`] drops a bar's footprint the moment its
 /// ticks change.
 #[derive(Default)]
-struct FootprintCache {
+pub(crate) struct FootprintCache {
     /// The tick size and row settings every cached footprint was computed with; `None` while the cache
     /// holds nothing.
     key: Option<(Decimal, FootprintSettings)>,
@@ -785,7 +785,7 @@ struct FootprintCache {
 impl FootprintCache {
     /// Keys the cache on the tick size and the row settings a footprint is computed with, dropping every
     /// cached footprint when either changed: both decide the rows and the summary.
-    fn rekey(&mut self, mintick: Decimal, settings: FootprintSettings) {
+    pub(crate) fn rekey(&mut self, mintick: Decimal, settings: FootprintSettings) {
         let key = Some((mintick, settings));
         if self.key == key {
             return;
@@ -796,13 +796,13 @@ impl FootprintCache {
 
     /// Forgets the footprint cached for the bar that opened at `open_ms`, because its ticks changed:
     /// every insert, extension and removal of a complete bar's ticks forgets it.
-    fn forget(&mut self, open_ms: i64) {
+    pub(crate) fn forget(&mut self, open_ms: i64) {
         self.bars.remove(&open_ms);
     }
 
     /// The footprints of `bars`, oldest first: the cached one of every bar the cache holds, and the one
     /// [`bar_footprint`] computes for every other, which is cached for the next publish.
-    fn footprints<'a>(
+    pub(crate) fn footprints<'a>(
         &mut self,
         bars: impl Iterator<Item = (i64, &'a [FootprintTick])>,
         mintick: Decimal,

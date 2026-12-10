@@ -423,7 +423,12 @@ reserved keys `chart-footprint` and `chart-footprint-live`, so a connected EA ne
 change. Nothing is published while the footprint is off, and a chart that has not asked for
 one reads no tick. When the EA negotiates `tick_footprint_counts`, both reads ask for MT5's
 counted pages (per-price totals) instead of the raw ticks; an EA that does not keeps the
-raw tick path unchanged.
+raw tick path unchanged. On a tick-built interval (ticks, seconds or range) the host
+computes each drawn bar's footprint from the very ticks that built it and publishes
+`chart-footprint` (closed bars, nothing incomplete) and `chart-footprint-forming`
+named with the interval code as timeframe after every draw and when the footprint is
+turned on. It resolves the automatic row size from the bars of the opening (or
+rebuilt) draw without changing the MT5 window's row size.
 
 The `Volume footprint` bar style draws these rows. Its Symbol settings choose the row size
 (Auto with an ATR length, or Manual ticks per row), the display (Cluster, or Profile with

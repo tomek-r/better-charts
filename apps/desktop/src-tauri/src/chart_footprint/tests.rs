@@ -4,7 +4,7 @@
 use super::events::{ChartFootprintEvent, CHART_FOOTPRINT_EVENT};
 use super::{
     auto_row_size, average_true_range, footprint_settings, is_on, resolve_row_size, set_request,
-    ChartFootprintRequest, ChartFootprintRowSize,
+    tick_bar_settings, BarRange, ChartFootprintRequest, ChartFootprintRowSize,
 };
 use crate::bridge::state::BridgeState;
 use rust_decimal::Decimal;
@@ -130,6 +130,59 @@ fn an_automatic_request_waits_for_the_window_to_name_its_row() {
     // A fifth of the smoothed three-point range over a tenth-point tick: 0.2 * 3 / 0.1.
     resolve_row_size(&state, &four_bars(), Some(point_tenth()));
     assert_eq!(row_width(&state), Some(6));
+}
+
+/// The bars of `four_bars()` as the `BarRange` values a tick read's automatic width is measured
+/// over.
+fn four_ranges() -> Vec<BarRange> {
+    four_bars()
+        .iter()
+        .map(|candle| BarRange {
+            high: dec(&candle.high),
+            low: dec(&candle.low),
+            close: dec(&candle.close),
+        })
+        .collect()
+}
+
+#[test]
+fn a_tick_read_names_no_settings_while_the_chart_footprint_is_off() {
+    let state = off_state();
+
+    assert!(tick_bar_settings(&state, &four_ranges(), point_tenth()).is_none());
+}
+
+#[test]
+fn a_tick_read_carries_a_manual_width_whatever_the_ranges() {
+    let state = off_state();
+    set_request(&state, Some(manual(3))).expect("a manual width is valid");
+
+    let settings = tick_bar_settings(&state, &four_ranges(), point_tenth())
+        .expect("the chart footprint is on");
+
+    assert_eq!(settings.ticks_per_row, 3);
+    assert_eq!(
+        (settings.va_percent, settings.imbalance_percent),
+        (dec("70"), dec("300"))
+    );
+}
+
+#[test]
+fn a_tick_read_resolves_its_automatic_width_without_writing_the_windows() {
+    let state = off_state();
+    set_request(&state, Some(automatic(2))).expect("an automatic width is valid");
+
+    let settings = tick_bar_settings(&state, &four_ranges(), point_tenth())
+        .expect("the chart footprint is on");
+
+    assert_eq!(
+        settings.ticks_per_row,
+        auto_row_size(&four_bars(), Some(point_tenth()), 2)
+    );
+    assert_eq!(settings.ticks_per_row, 6);
+    // The width the MT5 window resolved still stands at the narrowest row: resolving the tick
+    // read's width wrote nothing.
+    assert_eq!(row_width(&state), Some(1));
 }
 
 #[test]

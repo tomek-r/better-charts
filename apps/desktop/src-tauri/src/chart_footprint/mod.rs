@@ -11,6 +11,7 @@
 
 mod commands;
 pub(crate) mod events;
+pub(crate) mod tick_bars;
 
 #[cfg(test)]
 mod tests;
@@ -19,13 +20,14 @@ pub(crate) use commands::set_chart_footprint;
 pub(crate) use events::{footprint_chart, mintick_of, publish_forming, publish_window};
 
 use crate::bridge::accept::read_footprint_ticks;
-use crate::bridge::state::BridgeState;
+use crate::bridge::state::{BridgeEvents, BridgeState};
 use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::{Decimal, RoundingStrategy};
 use serde::Deserialize;
-use std::sync::MutexGuard;
+use std::sync::{Arc, MutexGuard};
 use trading_core::footprint::FootprintSettings;
 use trading_core::protocol::MarketCandle;
+use trading_core::tick_bars::TickBar;
 
 /// The share of the window's average true range one automatic row spans, in percent: a charting
 /// platform documents its automatic row size as `0.2 * NormalizedATR` and leaves the normalization
@@ -36,6 +38,24 @@ const MIN_TICKS_PER_ROW: u32 = 1;
 /// The ATR lengths a request may ask an automatic row size to average over, in bars.
 const MIN_ATR_LENGTH: u32 = 1;
 const MAX_ATR_LENGTH: u32 = 500;
+
+/// One bar's prices an average true range reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BarRange {
+    pub(crate) high: Decimal,
+    pub(crate) low: Decimal,
+    pub(crate) close: Decimal,
+}
+
+impl From<&TickBar> for BarRange {
+    fn from(bar: &TickBar) -> Self {
+        Self {
+            high: bar.high,
+            low: bar.low,
+            close: bar.close,
+        }
+    }
+}
 
 /// What the chart asked the host to publish: how wide a row is, and the two percentages the engine
 /// reads for the value area and the imbalances.
@@ -179,6 +199,25 @@ impl ChartFootprintState {
         })
     }
 
+    /// The settings a chart tick read's footprints are computed with, measured over `ranges`;
+    /// `None` while the chart footprint is off. A manual width stands as the chart named it; an
+    /// automatic one is resolved from `ranges` alone, so the row width the MT5 window resolved
+    /// keeps standing beside it, untouched.
+    fn settings_over(&self, ranges: &[BarRange], mintick: Decimal) -> Option<FootprintSettings> {
+        let request = self.request?;
+        let ticks_per_row = match request.row_size {
+            ChartFootprintRowSize::Manual { ticks_per_row } => ticks_per_row,
+            ChartFootprintRowSize::Auto { atr_length } => {
+                ticks_per_row_of(average_range_of(ranges, atr_length), Some(mintick))
+            }
+        };
+        Some(FootprintSettings {
+            ticks_per_row,
+            va_percent: request.va_percent,
+            imbalance_percent: request.imbalance_percent,
+        })
+    }
+
     /// Takes the chart's request. A manual width stands at once; an automatic one waits for the window
     /// read that resolves it, so no width of an earlier window leaks into this one.
     fn take(&mut self, request: ChartFootprintRequest) {
@@ -225,6 +264,17 @@ pub(crate) fn footprint_settings(state: &BridgeState) -> Option<FootprintSetting
     footprint(state).settings()
 }
 
+/// The settings a chart tick read's footprints are computed with, measured over `ranges`;
+/// `None` while the chart footprint is off. Resolving the automatic width here never writes the
+/// width the MT5 window resolved: the two windows keep their own rows side by side.
+pub(crate) fn tick_bar_settings(
+    state: &BridgeState,
+    ranges: &[BarRange],
+    mintick: Decimal,
+) -> Option<FootprintSettings> {
+    footprint(state).settings_over(ranges, mintick)
+}
+
 /// Stores the chart's request, validating it first: `Some` asks for a footprint, `None` turns it off.
 /// Answers whether the chart footprint is on, so the caller knows whether to start the tick read.
 pub(crate) fn set_request(
@@ -243,14 +293,17 @@ pub(crate) fn set_request(
 }
 
 /// Turns the chart footprint on with `request`, or off with `None`, and reads the window's ticks when
-/// it turned on.
+/// it turned on. Turning it on also publishes the footprints of the bars a drawn tick interval
+/// holds, which the window's ticks alone could never name.
 pub(crate) fn apply(
     state: &BridgeState,
+    events: &Arc<dyn BridgeEvents>,
     request: Option<ChartFootprintRequest>,
 ) -> Result<(), String> {
     let enabled = set_request(state, request).map_err(str::to_owned)?;
     if enabled {
         read_footprint_ticks(state);
+        crate::bridge::chart_tick_bars::publish_tick_bar_footprints(state, events);
     }
     Ok(())
 }
@@ -270,10 +323,16 @@ pub(crate) fn resolve_row_size(
 /// unknown tick size (the mirror has no entry for the symbol yet) names one tick, the narrowest row
 /// the engine rows: an approximation that draws every trade instead of failing to draw the bar.
 fn auto_row_size(candles: &[MarketCandle], mintick: Option<Decimal>, atr_length: u32) -> u32 {
+    ticks_per_row_of(average_true_range(candles, atr_length), mintick)
+}
+
+/// `0.2 * average_range` in the symbol's ticks, at least one tick; one tick while the range or the
+/// tick size is unknown.
+fn ticks_per_row_of(average_range: Option<Decimal>, mintick: Option<Decimal>) -> u32 {
     let Some(mintick) = mintick.filter(|mintick| *mintick > Decimal::ZERO) else {
         return MIN_TICKS_PER_ROW;
     };
-    let Some(average_range) = average_true_range(candles, atr_length) else {
+    let Some(average_range) = average_range else {
         return MIN_TICKS_PER_ROW;
     };
     let share = Decimal::from(AUTO_ROW_ATR_SHARE_PERCENT) / Decimal::from(100);
@@ -292,31 +351,42 @@ fn auto_row_size(candles: &[MarketCandle], mintick: Option<Decimal>, atr_length:
 /// than `length` averages the ranges it has. `None` when the window holds fewer than two bars, no
 /// length, or a price it cannot read.
 fn average_true_range(candles: &[MarketCandle], length: u32) -> Option<Decimal> {
-    if length == 0 {
-        return None;
-    }
-    let mut previous_close: Option<Decimal> = None;
-    let mut ranges = Vec::with_capacity(candles.len().saturating_sub(1));
+    let mut ranges = Vec::with_capacity(candles.len());
     for candle in candles {
         // Every price of every bar is read, the first bar's own included: a bar the host cannot read
         // answers nothing, so no zero stands in for a range it could not measure.
         let high = price(&candle.high)?;
         let low = price(&candle.low)?;
         let close = price(&candle.close)?;
-        if let Some(previous_close) = previous_close {
-            ranges.push(true_range(high, low, previous_close));
-        }
-        previous_close = Some(close);
+        ranges.push(BarRange { high, low, close });
     }
-    let seed_bars = length.min(u32::try_from(ranges.len()).ok()?);
-    let seed = ranges.get(..usize::try_from(seed_bars).ok()?)?;
+    average_range_of(&ranges, length)
+}
+
+/// Wilder's average of the true ranges of `ranges` over `length` bars: the true range of each bar but
+/// the first, measured against the bar before it, then the same seed and smoothing as
+/// [`average_true_range`]. `None` when there is no length or fewer than two bars.
+fn average_range_of(ranges: &[BarRange], length: u32) -> Option<Decimal> {
+    if length == 0 {
+        return None;
+    }
+    let mut previous_close: Option<Decimal> = None;
+    let mut true_ranges = Vec::with_capacity(ranges.len().saturating_sub(1));
+    for range in ranges {
+        if let Some(previous_close) = previous_close {
+            true_ranges.push(true_range(range.high, range.low, previous_close));
+        }
+        previous_close = Some(range.close);
+    }
+    let seed_bars = length.min(u32::try_from(true_ranges.len()).ok()?);
+    let seed = true_ranges.get(..usize::try_from(seed_bars).ok()?)?;
     if seed.is_empty() {
         return None;
     }
     let mut average = seed.iter().copied().sum::<Decimal>() / Decimal::from(seed_bars);
     // The seed is the first `length` ranges or every range the window has; the bars after it are
     // smoothed with the requested length, never with a shorter window's.
-    for range in &ranges[seed.len()..] {
+    for range in &true_ranges[seed.len()..] {
         average = (average * Decimal::from(length - 1) + *range) / Decimal::from(length);
     }
     Some(average)
