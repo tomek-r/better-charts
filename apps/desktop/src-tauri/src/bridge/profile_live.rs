@@ -409,9 +409,8 @@ fn push_counts(
     Ok(())
 }
 
-/// The accumulator view of a wire tick, `None` when a quote side is not a
-/// number.
-fn profile_tick(tick: &MarketTick) -> Option<Tick> {
+/// The accumulator's view of a wire tick, `None` when its bid or ask is not a number.
+pub(crate) fn profile_tick(tick: &MarketTick) -> Option<Tick> {
     Some(Tick {
         time_millis: tick.time_ms,
         bid: tick.bid.parse().ok()?,

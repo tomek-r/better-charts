@@ -1,10 +1,10 @@
-use super::super::profile_live::{start_live_from_seed, wants_live_profile, LiveSeed};
+use super::super::profile_live::{start_live_from_seed, wants_live_profile};
 use super::super::{
-    bridge_emit, build_streamed_tick_profile_with_tick_size, build_tick_profile_with_tick_size,
-    cached_tick_size, claim_for_session, collect_timeframe, completion_line, emit_profile_error,
-    log_info, log_warn, request_history_inner, safety_net_line, start_bar_collect, ChartSelection,
-    CompactTickProfile, HistoryUnavailableView, ProfileSource, TickPageResult, TickProfileLimit,
-    TickProfileProgress, TickProfileRequest, INDICATOR_SERIES_ID_PREFIX, INDICATOR_TICKS_ID_PREFIX,
+    bridge_emit, cached_tick_size, claim_for_session, collect_timeframe, completion_line,
+    emit_profile_error, log_info, log_warn, request_history_inner, safety_net_line,
+    start_bar_collect, ChartSelection, FinishedTicks, HistoryUnavailableView, ProfileSource,
+    TickPageResult, TickProfileLimit, TickProfileProgress, TickProfileRequest,
+    INDICATOR_SERIES_ID_PREFIX, INDICATOR_TICKS_ID_PREFIX,
 };
 use super::{Inbound, InboundOutcome};
 use rust_decimal::Decimal;
@@ -138,7 +138,7 @@ enum PreparedTickPage {
     BuildStreamed {
         generation: u64,
         cached: Option<Decimal>,
-        compact: CompactTickProfile,
+        ticks: FinishedTicks,
         request: TickProfileRequest,
         elapsed_ms: u64,
         pages: usize,
@@ -146,7 +146,7 @@ enum PreparedTickPage {
     BuildFinal {
         generation: u64,
         cached: Option<Decimal>,
-        snapshot: TickHistorySnapshot,
+        ticks: FinishedTicks,
         request: TickProfileRequest,
     },
 }
@@ -226,7 +226,7 @@ fn prepare_tick_page(
             PreparedTickPage::BuildStreamed {
                 generation,
                 cached,
-                compact,
+                ticks: FinishedTicks::Streamed(compact),
                 request,
                 elapsed_ms,
                 pages,
@@ -240,7 +240,7 @@ fn prepare_tick_page(
             PreparedTickPage::BuildFinal {
                 generation,
                 cached,
-                snapshot,
+                ticks: FinishedTicks::Raw(snapshot),
                 request,
             }
         }
@@ -280,22 +280,16 @@ async fn complete_prepared_tick_page(
         PreparedTickPage::BuildStreamed {
             generation,
             cached,
-            compact,
+            ticks,
             request,
             elapsed_ms,
             pages,
         } => {
-            // The seed is taken before the build consumes the counts, and only
-            // while the frontend still wants this window kept live.
+            // Only while the frontend still wants this window kept live.
             let wanted = wants_live_profile(inbound.state, &request);
-            let complete = compact.complete;
             let Ok((result, request, seed)) = tokio::task::spawn_blocking(move || {
-                let seed = wanted.then(|| LiveSeed::from_counts(compact.counts.clone(), complete));
-                (
-                    build_streamed_tick_profile_with_tick_size(cached, compact, &request),
-                    request,
-                    seed,
-                )
+                let (result, seed) = ticks.build(cached, &request, wanted);
+                (result, request, seed)
             })
             .await
             else {
@@ -334,20 +328,14 @@ async fn complete_prepared_tick_page(
         PreparedTickPage::BuildFinal {
             generation,
             cached,
-            snapshot,
+            ticks,
             request,
         } => {
-            // The seed is folded from the same snapshot the build consumes.
+            // Only while the frontend still wants this window kept live.
             let wanted = wants_live_profile(inbound.state, &request);
             let Ok((result, final_request, seed)) = tokio::task::spawn_blocking(move || {
-                let seed = wanted
-                    .then_some(&snapshot)
-                    .and_then(LiveSeed::from_snapshot);
-                (
-                    build_tick_profile_with_tick_size(cached, snapshot, &request),
-                    request,
-                    seed,
-                )
+                let (result, seed) = ticks.build(cached, &request, wanted);
+                (result, request, seed)
             })
             .await
             else {
@@ -595,7 +583,9 @@ pub(crate) async fn tick_history_error(inbound: &Inbound<'_>, message: Envelope)
 mod tests {
     use super::*;
     use crate::bridge::commands::{request_tick_profile_inner, ProfileStart};
-    use crate::bridge::{BridgeEvents, BridgeState, ProfileSettings, TickProfileRequest};
+    use crate::bridge::{
+        BridgeEvents, BridgeState, CompactTickProfile, ProfileSettings, TickProfileRequest,
+    };
     use crate::execution_adapter::ExecutionAdapterState;
     use crate::execution_journal::ExecutionSafetyState;
     use std::sync::{Arc, Mutex};
@@ -652,7 +642,7 @@ mod tests {
         let prepared = PreparedTickPage::BuildFinal {
             generation: gen_a,
             cached: Some(Decimal::new(1, 5)),
-            snapshot: TickHistorySnapshot {
+            ticks: FinishedTicks::Raw(TickHistorySnapshot {
                 request_id: "rust-ticks-1".into(),
                 symbol: "EURUSD".into(),
                 from_ms: 1_000,
@@ -668,7 +658,7 @@ mod tests {
                     volume_real: "1".into(),
                     flags: 0,
                 }],
-            },
+            }),
             request: req_a,
         };
 
@@ -714,11 +704,11 @@ mod tests {
         let prepared = PreparedTickPage::BuildStreamed {
             generation: gen_a,
             cached: Some(Decimal::new(1, 5)),
-            compact: CompactTickProfile {
+            ticks: FinishedTicks::Streamed(CompactTickProfile {
                 tick_size: "0.00001".into(),
                 complete: true,
                 counts: FixedRangeProfileAccumulator::new(16),
-            },
+            }),
             request: req_a,
             elapsed_ms: 5,
             pages: 1,

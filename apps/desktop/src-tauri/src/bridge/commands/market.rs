@@ -2,16 +2,15 @@
 //! history and tick-profile requests, symbol search and the reconciliation
 //! status reader.
 
-use super::super::profile_live::{start_live_from_seed, wants_live_profile, LiveSeed};
+use super::super::profile_live::{start_live_from_seed, wants_live_profile};
 use super::super::{
-    build_streamed_tick_profile, build_tick_profile, cache_line, can_estimate,
-    clear_profile_request_slots, drop_live_profile, invalidate_validated_order_check,
-    is_unavailable_other_symbol, log_decision, log_info, now_ms, series_slots,
-    supported_timeframes, target_live_profile, ticks_slots, AccountView, BridgeState, BridgeStatus,
-    HistoryRequest, IndicatorSeriesRequest, IndicatorTicksRequest, LiveTarget, MarketSnapshot,
-    Mt5BackendState, Mt5BackendStatus, PortfolioView, ProfileSettings, ProfileSource, QuoteView,
-    ReconciliationStatus, SourceDecision, SourceReason, State, SymbolInfoRequest,
-    SymbolSearchRequest, SymbolSearchResultView, TickHistoryRequest, TickPageResult,
+    cache_line, cached_tick_size, can_estimate, clear_profile_request_slots, drop_live_profile,
+    invalidate_validated_order_check, is_unavailable_other_symbol, log_decision, log_info, now_ms,
+    series_slots, supported_timeframes, target_live_profile, ticks_slots, AccountView, BridgeState,
+    BridgeStatus, FinishedTicks, HistoryRequest, IndicatorSeriesRequest, IndicatorTicksRequest,
+    LiveTarget, MarketSnapshot, Mt5BackendState, Mt5BackendStatus, PortfolioView, ProfileSettings,
+    ProfileSource, QuoteView, ReconciliationStatus, SourceDecision, SourceReason, State,
+    SymbolInfoRequest, SymbolSearchRequest, SymbolSearchResultView, TickHistoryRequest,
     TickProfileCancelledView, TickProfileProgress, TickProfileRequest, TickProfileResult,
 };
 use tauri::Emitter;
@@ -477,11 +476,11 @@ pub(crate) fn start_tick_profile(
         if gaps.is_empty() {
             let final_page =
                 if let Some((compact, request)) = controller.final_streamed_from_cache() {
-                    Ok(TickPageResult::Streamed(compact, request))
+                    Ok((FinishedTicks::Streamed(compact), request))
                 } else {
                     controller
                         .final_from_cache()
-                        .map(|(snapshot, request)| TickPageResult::Final(snapshot, request))
+                        .map(|(snapshot, request)| (FinishedTicks::Raw(snapshot), request))
                 };
             controller.finish();
             (Some(final_page), None)
@@ -489,26 +488,14 @@ pub(crate) fn start_tick_profile(
             (None, controller.progress())
         }
     };
-    if let Some(snapshot) = cached {
+    if let Some(cached_page) = cached {
         drop(session_work);
-        let (built, request, seed) = match snapshot.map_err(str::to_owned)? {
-            TickPageResult::Final(snapshot, request) => {
-                let seed = wants_live_profile(state, &request)
-                    .then_some(&snapshot)
-                    .and_then(LiveSeed::from_snapshot);
-                (build_tick_profile(state, snapshot, &request), request, seed)
-            }
-            TickPageResult::Streamed(compact, request) => {
-                let seed = wants_live_profile(state, &request)
-                    .then(|| LiveSeed::from_counts(compact.counts.clone(), compact.complete));
-                (
-                    build_streamed_tick_profile(state, compact, &request),
-                    request,
-                    seed,
-                )
-            }
-            _ => return Err("invalid cached profile result".into()),
-        };
+        let (ticks, request) = cached_page.map_err(str::to_owned)?;
+        let (built, seed) = ticks.build(
+            cached_tick_size(state, &request.wire.symbol),
+            &request,
+            wants_live_profile(state, &request),
+        );
         let result = built.map_err(str::to_owned)?;
         // A cached profile keeps the window the frontend asked for live too.
         start_live_from_seed(state, &request, seed);

@@ -1,6 +1,7 @@
 mod calculation;
 pub(crate) use calculation::*;
 
+use super::profile_live::profile_tick;
 use super::TickProfileLimit;
 use super::{
     ActiveTickProfile, CachedTickRange, CompactTickProfile, TickHistorySnapshot, TickPageResult,
@@ -9,9 +10,7 @@ use super::{
 };
 use std::collections::VecDeque;
 use trading_core::protocol::TickPriceHistorySnapshot;
-use trading_core::volume_profile::{
-    plan_tick_ranges, FixedRangeProfileAccumulator, Tick as ProfileTick, TickRange,
-};
+use trading_core::volume_profile::{plan_tick_ranges, FixedRangeProfileAccumulator, TickRange};
 
 #[derive(Debug, Default)]
 pub(crate) struct TickCacheController {
@@ -556,20 +555,10 @@ impl TickCacheController {
             return Err(TickProfileLimit::TickSizeChanged);
         }
         for tick in &snapshot.ticks {
+            let tick = profile_tick(tick).ok_or(TickProfileLimit::InvalidTick)?;
             compact
                 .counts
-                .push(&ProfileTick {
-                    time_millis: tick.time_ms,
-                    bid: tick
-                        .bid
-                        .parse()
-                        .map_err(|_| TickProfileLimit::InvalidTick)?,
-                    ask: tick
-                        .ask
-                        .parse()
-                        .map_err(|_| TickProfileLimit::InvalidTick)?,
-                    flags: tick.flags,
-                })
+                .push(&tick)
                 .map_err(TickProfileLimit::from_accumulator_error)?;
         }
         Ok(())
