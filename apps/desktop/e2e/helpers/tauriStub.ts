@@ -44,11 +44,13 @@ import { STUB_NOW } from './stubClock';
  *  - `request_indicator_ticks`  → `indicator-ticks` event with the recorded ticks inside the
  *                              requested range, or `indicator-ticks-unavailable` after
  *                              `setIndicatorTicksUnavailable`
- *  - `show_chart_tick_bars`  → `chart-tick-bars` event with the newest bars the recorded ticks build,
- *                              `request_older_chart_tick_bars` the bars of the page before them, and
- *                              `stop_chart_tick_bars` answers null after forgetting the read. After the
- *                              opening draw, every `quote-update` reads the recorded ticks the host has not
- *                              taken yet and publishes the bars they changed, as the host does per quote
+ *  - `show_chart_tick_bars`  → `chart-tick-bars` event with the newest bars the recorded ticks build at the
+ *                              price basis the request names (`last` prices only the ticks that report a trade,
+ *                              `bid` / null the bid, else the last), `request_older_chart_tick_bars` the bars of
+ *                              the page before them, and `stop_chart_tick_bars` answers null after forgetting
+ *                              the read. After the opening draw, every `quote-update` reads the recorded ticks
+ *                              the host has not taken yet and publishes the bars they changed, as the host does
+ *                              per quote
  *  - `set_chart_footprint`   → answers null, records the call, and after an enable publishes the
  *                              `chartFootprintEvent` / `chartFootprintFormingEvent` a spec recorded
  *  - `search_symbols`        → `symbol-search-result` event, answered from `brokerSymbols`
@@ -780,6 +782,8 @@ export async function installTauriStub(
     type HeldChartTickRead = {
       symbol: unknown;
       interval: unknown;
+      /** The price basis the read started on, which every page it reads is priced on. */
+      priceBasis: StubPriceBasis;
       grouping: StubTickGrouping;
       /** The oldest instant the read covers: an older page reads the ticks before it. */
       cursor: number;
@@ -833,22 +837,43 @@ export async function installTauriStub(
       outgoingChartTickRead = null;
     }
 
-    /** The price the host reads a tick at: its bid while positive, else its last; null when neither is. */
-    function pricedTickOf(tick: IndicatorTick): PricedChartTick | null {
-      const bid = Number(tick.bid);
-      if (bid > 0) {
-        return { timeMs: tick.timeMs, price: bid, priceText: tick.bid };
-      }
-      const last = Number(tick.last);
-      return last > 0 ? { timeMs: tick.timeMs, price: last, priceText: tick.last } : null;
+    /** The price basis a read may be asked for: `null` follows the symbol's MT5 chart mode. */
+    type StubPriceBasis = 'bid' | 'last' | null;
+
+    /** MT5's `TICK_FLAG_LAST`: the tick carries a last trade. */
+    const TICK_FLAG_LAST = 8;
+    /** MT5's `TICK_FLAG_BUY` and `TICK_FLAG_SELL`: a deal's tick, which carries the last price it traded at. */
+    const DEAL_TICK_FLAGS = 32 | 64;
+
+    /** Whether `tick` reports a last trade, which a last-priced read builds its bars from. */
+    function reportsLastTrade(tick: IndicatorTick): boolean {
+      const flags = tick.flags ?? 0;
+      return (flags & TICK_FLAG_LAST) !== 0 || tick.volume > 0 || (flags & DEAL_TICK_FLAGS) !== 0;
     }
 
-    /** The recorded ticks of `symbol` the host prices, oldest first. */
-    function pricedTicksOf(symbol: unknown): PricedChartTick[] {
+    /** The tick priced at `priceText`, or null while that price is not positive. */
+    function pricedAt(tick: IndicatorTick, priceText: string): PricedChartTick | null {
+      const price = Number(priceText);
+      return price > 0 ? { timeMs: tick.timeMs, price, priceText } : null;
+    }
+
+    /**
+     * The price the host reads a tick at under `basis`: a last-priced read takes only the ticks that report a trade,
+     * at their last; every other basis reads the bid while positive, else the last.
+     */
+    function pricedTickOf(tick: IndicatorTick, basis: StubPriceBasis): PricedChartTick | null {
+      if (basis === 'last') {
+        return reportsLastTrade(tick) ? pricedAt(tick, tick.last) : null;
+      }
+      return Number(tick.bid) > 0 ? pricedAt(tick, tick.bid) : pricedAt(tick, tick.last);
+    }
+
+    /** The recorded ticks of `symbol` the host prices under `basis`, oldest first. */
+    function pricedTicksOf(symbol: unknown, basis: StubPriceBasis): PricedChartTick[] {
       const recordedTicks = opts.recordedTicks?.find((record) => record.symbol === symbol)?.ticks ?? [];
       const priced: PricedChartTick[] = [];
       for (const tick of recordedTicks) {
-        const pricedTick = pricedTickOf(tick);
+        const pricedTick = pricedTickOf(tick, basis);
         if (pricedTick !== null) {
           priced.push(pricedTick);
         }
@@ -872,6 +897,14 @@ export async function installTauriStub(
         return { kind: 'seconds', count };
       }
       return { kind: asked.kind === 'range' ? 'range' : 'ticks', count };
+    }
+
+    /** The price basis a read is asked for: `last` or `bid` when the chart chose one, else the symbol's chart mode. */
+    function priceBasisOf(rawPriceBasis: unknown): StubPriceBasis {
+      if (rawPriceBasis === 'last' || rawPriceBasis === 'bid') {
+        return rawPriceBasis;
+      }
+      return null;
     }
 
     /** The start of the `secondsPerBar` block holding `second`, counted from its own broker day. */
@@ -973,9 +1006,9 @@ export async function installTauriStub(
       return chartWindowOf(newestTicksOf(pricedTicks, grouping), grouping);
     }
 
-    /** Whether `symbol` holds priced ticks older than `cursorMs`, which an older page would read. */
-    function hasOlderTicks(symbol: unknown, cursorMs: number): boolean {
-      return pricedTicksOf(symbol).some((tick) => tick.timeMs < cursorMs);
+    /** Whether `symbol` holds ticks priced under `basis` older than `cursorMs`, which an older page would read. */
+    function hasOlderTicks(symbol: unknown, cursorMs: number, basis: StubPriceBasis): boolean {
+      return pricedTicksOf(symbol, basis).some((tick) => tick.timeMs < cursorMs);
     }
 
     /** `bars` moved back so the newest of them lands before the bar the chart already draws at `nextSecond`. */
@@ -1156,12 +1189,14 @@ export async function installTauriStub(
       grouping: StubTickGrouping,
       ticks: PricedChartTick[],
       range: StubRange,
+      basis: StubPriceBasis,
     ): { read: HeldChartTickRead; bars: StubChartTickBar[] } {
       const series = rangeSeriesOf(ticks, range);
       const newestMs = Number(request.newestMs ?? 0);
       const read: HeldChartTickRead = {
         symbol: request.symbol,
         interval: request.interval,
+        priceBasis: basis,
         grouping,
         cursor: rangePaneStartMs(series, ticks),
         heldTicks: [],
@@ -1183,7 +1218,7 @@ export async function installTauriStub(
      * older ticks, and the read ends once none is left.
      */
     function rebuiltRangeDrawOf(read: HeldChartTickRead, range: StubRange): Record<string, unknown> {
-      const priced = pricedTicksOf(read.symbol);
+      const priced = pricedTicksOf(read.symbol, read.priceBasis);
       const page = priced.filter((tick) => tick.timeMs < read.cursor).slice(-TICK_CHART_PAGE_TICKS);
       const cursor = page[0]?.timeMs ?? read.cursor;
       const covered = ticksCoveredOf(priced, cursor, read.newestMs);
@@ -1191,7 +1226,7 @@ export async function installTauriStub(
       const newestBarMs = series.bars[series.bars.length - 1]?.timeMs ?? read.newestBarMs;
       chartTickRead = { ...read, cursor, heldTicks: [], coveredTicks: covered, newestBarMs };
       const bars = series.bars.map(wireBarOfRange);
-      return chartTickBarsEventOf(read, 'rebuilt', bars, hasOlderTicks(read.symbol, cursor));
+      return chartTickBarsEventOf(read, 'rebuilt', bars, hasOlderTicks(read.symbol, cursor, read.priceBasis));
     }
 
     // ---- a read's live bars: the ticks MT5 recorded after a quote, as the host groups them ----
@@ -1204,7 +1239,9 @@ export async function installTauriStub(
 
     /** The ticks a live read takes: the recorded ones after the read's end, through the quote's own instant. */
     function liveTicksOf(read: HeldChartTickRead, quoteMs: number): PricedChartTick[] {
-      return pricedTicksOf(read.symbol).filter((tick) => tick.timeMs >= read.liveEndMs && tick.timeMs <= quoteMs);
+      return pricedTicksOf(read.symbol, read.priceBasis).filter(
+        (tick) => tick.timeMs >= read.liveEndMs && tick.timeMs <= quoteMs,
+      );
     }
 
     /** The groups a live N-tick draw builds: its newest drawn bar filled to a whole group, then one per group. */
@@ -1291,7 +1328,7 @@ export async function installTauriStub(
 
     /** Publishes a read's opening draw, from which on the read takes the ticks each later quote brings. */
     function publishOpeningDraw(read: HeldChartTickRead, bars: StubChartTickBar[]): void {
-      const more = hasOlderTicks(read.symbol, read.cursor);
+      const more = hasOlderTicks(read.symbol, read.cursor, read.priceBasis);
       const draw = chartTickBarsEventOf(read, 'opening', bars, more);
       // Async emit, like the host's own read: the command resolves before its bars land.
       setTimeout(() => {
@@ -1330,7 +1367,7 @@ export async function installTauriStub(
       } else {
         chartTickRead = draw.read;
       }
-      const more = hasOlderTicks(draw.read.symbol, draw.read.cursor);
+      const more = hasOlderTicks(draw.read.symbol, draw.read.cursor, draw.read.priceBasis);
       const live = chartTickBarsEventOf(draw.read, 'live', draw.bars, more);
       // The host's live tail reads the few ticks after a quote without the history delay, and lands
       // asynchronously on the next zero-delay turn.
@@ -1560,7 +1597,8 @@ export async function installTauriStub(
       if (cmd === 'show_chart_tick_bars') {
         const grouping = chartGroupingOf(args.grouping);
         const newestMs = Number(args.newestMs ?? 0);
-        const priced = pricedTicksOf(args.symbol).filter((tick) => tick.timeMs <= newestMs);
+        const basis = priceBasisOf(args.priceBasis);
+        const priced = pricedTicksOf(args.symbol, basis).filter((tick) => tick.timeMs <= newestMs);
         if (grouping.kind === 'range') {
           const tickSize = symbolTickSizeOf(args.symbol);
           if (tickSize === undefined) {
@@ -1568,7 +1606,7 @@ export async function installTauriStub(
             throw new Error(RANGE_TICK_SIZE_UNKNOWN);
           }
           const range = { rangeTicks: grouping.count, tickSize };
-          const { read, bars } = openingRangeReadOf(args, grouping, priced, range);
+          const { read, bars } = openingRangeReadOf(args, grouping, priced, range, basis);
           publishOpeningDraw(read, bars);
           return null;
         }
@@ -1584,6 +1622,7 @@ export async function installTauriStub(
         const read: HeldChartTickRead = {
           symbol: args.symbol,
           interval: args.interval,
+          priceBasis: basis,
           grouping,
           cursor: window.oldestMs,
           heldTicks: drawsHeldTicks ? [] : heldTicks,
@@ -1615,7 +1654,7 @@ export async function installTauriStub(
           return null;
         }
         // The page before the cursor completes the ticks the read holds short of a group.
-        const older = pricedTicksOf(read.symbol).filter((tick) => tick.timeMs < read.cursor);
+        const older = pricedTicksOf(read.symbol, read.priceBasis).filter((tick) => tick.timeMs < read.cursor);
         const joined = [...newestTicksOf(older, read.grouping), ...read.heldTicks];
         const window = chartWindowOf(joined, read.grouping);
         const bars = barsBefore(window.bars, read.oldestSecond);
@@ -1623,7 +1662,7 @@ export async function installTauriStub(
         const oldestSecond = bars[0] === undefined ? read.oldestSecond : bars[0].timeMs / MILLISECONDS_PER_SECOND;
         chartTickRead = { ...read, cursor, heldTicks: window.heldTicks, oldestSecond };
         // An empty draw ends the chart's paging: it has nothing older left to read.
-        const more = bars.length > 0 && hasOlderTicks(read.symbol, cursor);
+        const more = bars.length > 0 && hasOlderTicks(read.symbol, cursor, read.priceBasis);
         const draw = chartTickBarsEventOf(read, 'older', bars, more);
         setTimeout(() => emit('chart-tick-bars', draw), opts.historyDelayMs ?? 0);
         return null;

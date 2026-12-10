@@ -14,10 +14,12 @@ import {
   readChartSettingsLayer,
   resolveChartSettings,
   withCanvasValue,
+  withChartPrice,
   withScalesValue,
   withSettingValue,
   withTimeZone,
 } from '../src/features/chart/chartSettings/chartSettings';
+import { priceBasisOf } from '../src/features/chart/chartSettings/chartPrice';
 import { SCALES_SETTINGS, scalesFields } from '../src/features/chart/chartSettings/scalesSettings';
 import type { QuoteLinesValue, SizedLineValue } from '../src/features/chart/chartSettings/settingFields';
 import { EXCHANGE_TIME_ZONE } from '../src/features/chart/timeZone/chartTimeZones';
@@ -115,6 +117,38 @@ test('an edit and a time zone change round-trip through one sparse layer', () =>
     barStyles: { candles: { wick: { visible: false, up: '#26a69a', down: '#f7525f' } } },
   });
   expect(resolveChartSettings([overrides])).toEqual(edited);
+});
+
+test('a chart follows MT5 chart mode for its tick-built intervals until told otherwise', () => {
+  expect(DEFAULT_CHART_SETTINGS.chartPrice).toBe('mt5');
+});
+
+test('a stored chart price resolves to the price the chart builds its tick intervals from', () => {
+  const layer = readChartSettingsLayer({ chartPrice: 'last' });
+
+  expect(layer).toEqual({ chartPrice: 'last' });
+  expect(resolveChartSettings([layer]).chartPrice).toBe('last');
+});
+
+test('a stored chart price this build cannot build from reads as nothing', () => {
+  for (const chartPrice of ['mid', 'LAST', 1, null]) {
+    expect(readChartSettingsLayer({ chartPrice })).toEqual({});
+  }
+});
+
+test('a chart price edit stores that price and nothing else', () => {
+  const edited = withChartPrice(DEFAULT_CHART_SETTINGS, 'bid');
+
+  const overrides = chartSettingsOverrides(DEFAULT_CHART_SETTINGS, edited);
+
+  expect(overrides).toEqual({ chartPrice: 'bid' });
+  expect(resolveChartSettings([overrides])).toEqual(edited);
+});
+
+test("following MT5 names no price basis, so the host reads the symbol's chart mode", () => {
+  expect(priceBasisOf('mt5')).toBeNull();
+  expect(priceBasisOf('bid')).toBe('bid');
+  expect(priceBasisOf('last')).toBe('last');
 });
 
 test('every bar style declares at least one field with unique keys', () => {

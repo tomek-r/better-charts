@@ -3,11 +3,13 @@ import { useRequiredContext } from '../../../shared/context/useRequiredContext';
 import { errorText } from '../../../shared/errorText';
 import { useNotifyError } from '../../../shared/ui/notification/ErrorNotifications';
 import { useBridgeChartState, useBridgeConnectionSelector } from '../../bridge/bridgeSelectors';
+import { useChartTickPriceBasis } from '../../bridge/market/useChartTickPriceBasis';
 import { useChartFootprint } from '../../footprint/useChartFootprint';
 import { useChartResources } from '../ChartWorkspaceProvider';
 import { chartScopeKey, useChartScope } from '../useChartScope';
 import { barStyleAppearanceOf, volumeFootprintAppearance } from './barStyleAppearanceSetting';
 import { chartAppearanceOf } from './canvasAppearanceSetting';
+import { priceBasisOf } from './chartPrice';
 import {
   chartSettingsOverrides,
   DEFAULT_CHART_SETTINGS,
@@ -189,6 +191,9 @@ function useChartSettingsChoice(store: ChartSettingsStore): ChartSettingsChoice 
   // The L toggle on the chart asks for the other price scale mode; the mode is one of the scales
   // settings, so the request is kept like an edit of the Scales and lines tab's own rows.
   usePriceScaleModeRequests(settings, keep);
+
+  // The Symbol tab's chart price rebuilds the shown tick interval's bars from the price it names.
+  useChartTickPriceBasis(priceBasisOf(settings.chartPrice));
 
   const choice = useMemo<ChartSettingsChoice>(
     () => ({ settings, preview, keep, revert, selectTimeZone }),

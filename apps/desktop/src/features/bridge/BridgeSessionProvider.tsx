@@ -31,6 +31,7 @@ export type BridgeRuntimeInjection = Pick<
   | 'requestedTickIntervalRef'
   | 'mt5TimeframeRef'
   | 'tickBarsRef'
+  | 'chartPriceBasisRef'
   | 'historyWaitSetters'
 > & { actions: BridgeActions };
 const RuntimeContext = createContext<BridgeRuntimeInjection | null>(null);
@@ -69,6 +70,7 @@ export function BridgeSessionProvider({ children }: { children: ReactNode }) {
       requestedTickIntervalRef: session.requestedTickIntervalRef,
       mt5TimeframeRef: session.mt5TimeframeRef,
       tickBarsRef: session.tickBarsRef,
+      chartPriceBasisRef: session.chartPriceBasisRef,
       historyWaitSetters: session.historyWaitSetters,
       actions,
     }),
@@ -86,6 +88,7 @@ export function BridgeSessionProvider({ children }: { children: ReactNode }) {
       session.requestedTickIntervalRef,
       session.mt5TimeframeRef,
       session.tickBarsRef,
+      session.chartPriceBasisRef,
       session.historyWaitSetters,
       stores,
       marketData,

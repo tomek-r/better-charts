@@ -1381,14 +1381,18 @@ as before.
 A tick-built interval (`T<n>`, `S<n>`) draws bars the host builds from the chart
 symbol's raw ticks, so the frontend never receives the ticks themselves. The
 read-only desktop command `show_chart_tick_bars(state, symbol, interval,
-grouping, newestMs)` starts a read, where `grouping` is
+grouping, priceBasis, newestMs)` starts a read, where `grouping` is
 `{"kind": "ticks", "count": n}` (`n` in `1..=100000`),
 `{"kind": "seconds", "count": n}` (`n` in `1..=86400`) or
 `{"kind": "range", "count": n}` (`n` in `1..=10000`, a bar spanning at most `n` of
-the symbol's own tick sizes, read from the host's symbol cache), and `newestMs` is
-the newest instant the chart knows the feed reached. It is refused, changing
-nothing, with `invalid tick chart interval`, `range tick size unknown` (a range
-grouping whose symbol the host's cache holds no tick size for), `invalid tick chart
+the symbol's own tick sizes, read from the host's symbol cache), `priceBasis` is
+the optional `"bid"`, `"last"` or `null` — the chart's own choice of the price the
+interval's bars and footprint trades are built from, `null` following the symbol's
+`chart_mode` — and `newestMs` is the newest instant the chart knows the feed
+reached. The read keeps the basis it started with, so a mirror that changes
+mid-read never reprices the bars on screen. It is refused, changing nothing,
+with `invalid tick chart interval`, `range tick size unknown` (a range grouping
+whose symbol the host's cache holds no tick size for), `invalid tick chart
 instant` (`newestMs <= 0`), `bridge is not connected` or `symbol is not the
 chart's symbol`. A new `show_chart_tick_bars` replaces the read in flight (latest
 wins); `request_older_chart_tick_bars(state)` reads the page before the oldest bar

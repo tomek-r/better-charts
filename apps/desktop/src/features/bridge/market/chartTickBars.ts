@@ -10,7 +10,7 @@ import { toRenderBar, type RenderBar } from '../../chart/engine/bars/renderBar';
 import type { ChartController } from '../../chart/engine/surface/chartController';
 import type { BridgeSessionState } from '../useBridgeSession';
 import { applyAcceptedSnapshot, snapshotViewportMode } from './applyAcceptedSnapshot';
-import type { ChartTickBarsPort } from './chartTickBarsTransport';
+import type { ChartTickBarsPort, ChartTickPriceBasis } from './chartTickBarsTransport';
 import { MS_PER_SECOND } from '../../../shared/time/units';
 
 /**
@@ -41,6 +41,11 @@ interface TickBarsWindowTarget {
 export interface ChartTickBarsDeps extends TickBarsWindowTarget {
   /** The host's tick read: the bars of the interval on screen, one draw at a time. */
   readonly bars: ChartTickBarsPort;
+  /**
+   * The price the read builds its bars from, as the chart chose it. Asked at each show, so a choice made before this
+   * source existed still reaches the read it starts.
+   */
+  readonly priceBasis: () => ChartTickPriceBasis;
   /** The newest instant the bridge has reported for the feed; the desktop clock until it reports one. */
   readonly brokerNowMs: () => number;
   /**
@@ -180,10 +185,30 @@ export class ChartTickBars {
     this.drawing = { symbol, interval };
     this.openingPending = true;
     this.unsubscribe ??= this.deps.bars.subscribe((draw) => this.takeDraw(draw));
-    void this.deps.bars.show({ symbol, interval, grouping, newestMs: this.newestKnownMs() }).catch(() => {
-      this.settleOpening();
-      this.deps.session.setChartError('Tick bars could not be read.');
-    });
+    void this.deps.bars
+      .show({
+        symbol,
+        interval,
+        grouping,
+        priceBasis: this.deps.priceBasis(),
+        newestMs: this.newestKnownMs(),
+      })
+      .catch(() => {
+        this.settleOpening();
+        this.deps.session.setChartError('Tick bars could not be read.');
+      });
+  }
+
+  /**
+   * Reads the interval on screen afresh, so the host rebuilds its bars from the price the chart builds them from now:
+   * the chart chose another price while that interval is shown. A chart with no read on screen has nothing to rebuild.
+   */
+  restart(): void {
+    const drawing = this.drawing;
+    if (drawing === null) {
+      return;
+    }
+    this.show(drawing.symbol, drawing.interval);
   }
 
   /** Reads the bars before the oldest one on screen, which is what a scroll past it asks for. */
