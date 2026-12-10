@@ -679,6 +679,7 @@ mod tests {
             currency_base: None,
             calc_mode: None,
             sector: None,
+            chart_mode: None,
             volume_min: "0.01".into(),
             volume_max: "100".into(),
             volume_step: "0.01".into(),
@@ -716,6 +717,7 @@ mod tests {
             currency_base: Some("USD".into()),
             calc_mode: Some(2),
             sector: Some(5),
+            chart_mode: Some(1),
             ..broker_symbol(Some("USD"))
         });
         let value = serde_json::to_value(&reported).unwrap();

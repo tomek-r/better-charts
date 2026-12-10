@@ -794,7 +794,7 @@ def symbol_info(symbol: str, description: str) -> dict:
         "calc_mode": 2, "sector": None,
         "volume_min": "0.01", "volume_max": "100.00", "volume_step": "0.01", "trade_mode": 0,
         "stops_level": 0, "freeze_level": 0, "filling_mode": 1, "order_mode": 127,
-        "expiration_mode": 15, "trade_execution": 2,
+        "expiration_mode": 15, "trade_execution": 2, "chart_mode": 0,
     }
 
 

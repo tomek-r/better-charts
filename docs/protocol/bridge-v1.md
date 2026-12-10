@@ -88,7 +88,7 @@ the server's permission; the app's local Settings permission is an additional
 startup restriction, optionally overridden with `MT5_BRIDGE_TRADING_ENABLED`.
 Neither flag submits a command or bypasses execution gates.
 
-The app requires an exact EA `expert_version` match (`1.019` for this build)
+The app requires an exact EA `expert_version` match (`1.020` for this build)
 and an exact `tick_reader_version` match (`1.002`), the version of the
 `BetterChartsTickHistoryReader` indicator. EA `1.017` reads bar history through
 that indicator: the initial window and every older-history page are copied in
@@ -466,7 +466,8 @@ for a different feed.
     {
       "symbol": "NAS100", "description": "Nasdaq 100 CFD", "digits": 1, "tick_size": "0.1",
       "point_size": "0.1", "contract_size": "1", "currency_profit": "USD",
-      "currency_base": "USD", "exchange": null, "isin": null, "calc_mode": 2, "sector": null,
+      "currency_base": "USD", "exchange": null, "isin": null, "calc_mode": 2,
+      "sector": null, "chart_mode": 0,
       "volume_min": "0.01", "volume_max": "100",
       "volume_step": "0.01", "trade_mode": 4, "stops_level": 0, "freeze_level": 0,
       "filling_mode": 1, "order_mode": 127, "expiration_mode": 15, "trade_execution": 2
@@ -496,6 +497,11 @@ nonempty strings, and the raw `SYMBOL_TRADE_CALC_MODE` and `SYMBOL_SECTOR` as
 unsigned integers. Older EAs omit them, and the EA sends an empty MT5 string as
 `null`; both read as unknown, while a present but blank `exchange`, `isin` or
 `currency_base` rejects the record.
+`chart_mode` (EA 1.020+, additive) is the raw `SYMBOL_CHART_MODE`, 0 when MT5
+builds the symbol's bars from the bid and 1 from the last price; older EAs omit
+it, which Rust reads as the bid; any other value rejects the record. The host
+builds tick, seconds and range bars and the footprint's trades from the same
+price.
 Restriction levels and mode masks are unsigned integers passed directly from
 MT5. Selecting a symbol uses the same history feed; it does not create another
 connection. Rust publishes active metadata as the camelCase `symbol-info`

@@ -985,6 +985,7 @@ fn validates_symbol_search_and_serializes_snake_case() {
         currency_base: None,
         calc_mode: None,
         sector: None,
+        chart_mode: None,
         volume_min: "0.01".into(),
         volume_max: "100".into(),
         volume_step: "0.01".into(),
@@ -1114,6 +1115,7 @@ fn rejects_invalid_broker_symbol_parameters() {
         currency_base: None,
         calc_mode: None,
         sector: None,
+        chart_mode: None,
         volume_min: "0".into(),
         volume_max: "1".into(),
         volume_step: "0.01".into(),
@@ -1235,6 +1237,50 @@ fn broker_symbol_classification_fields_are_optional_and_never_blank() {
             );
         }
     }
+}
+
+#[test]
+fn broker_symbol_chart_mode_is_optional_and_selects_the_price_of_its_bars() {
+    let with_chart_mode = |chart_mode: Option<serde_json::Value>| -> BrokerSymbol {
+        let mut payload = broker_symbol_payload();
+        if let Some(chart_mode) = chart_mode {
+            payload["chart_mode"] = chart_mode;
+        }
+        serde_json::from_value(payload).unwrap()
+    };
+
+    // An EA older than 1.020 omits the field: MT5's default chart mode is the
+    // bid, which is what its bars are built from.
+    let legacy = with_chart_mode(None);
+    assert_eq!(legacy.chart_mode, None);
+    assert_eq!(legacy.price_basis(), PriceBasis::Bid);
+    legacy.validate().unwrap();
+
+    // A last-price symbol builds its bars from the last trade, not the bid.
+    let last = with_chart_mode(Some(1.into()));
+    assert_eq!(last.chart_mode, Some(1));
+    assert_eq!(last.price_basis(), PriceBasis::Last);
+    last.validate().unwrap();
+    assert_eq!(serde_json::to_value(&last).unwrap()["chart_mode"], 1);
+
+    // The bid spelling round-trips and reads as the bid, like an absent field.
+    let bid = with_chart_mode(Some(0.into()));
+    assert_eq!(bid.chart_mode, Some(0));
+    assert_eq!(bid.price_basis(), PriceBasis::Bid);
+    bid.validate().unwrap();
+    assert_eq!(serde_json::to_value(&bid).unwrap()["chart_mode"], 0);
+
+    // An explicit null is "not reported", the same as an absent field.
+    assert_eq!(
+        with_chart_mode(Some(serde_json::Value::Null)).chart_mode,
+        None
+    );
+
+    // Any other value names no price, so it never reaches the app.
+    assert_eq!(
+        with_chart_mode(Some(2.into())).validate(),
+        Err("invalid chart mode")
+    );
 }
 
 #[test]
