@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { SLOW_INTERVAL_MS } from '../src/features/chart/timeframes/useSlowIntervalRequest';
 import type { BrokerSymbol, Candle, IndicatorTick } from '../src/shared/bridge/types';
 import { STUB_ACCOUNT_KEY, seedSavedSelection } from './helpers/savedSelection';
@@ -203,6 +203,74 @@ test('a picked timeframe the chart has not drawn after three seconds spins until
   await expect(hourly).toHaveAttribute('aria-pressed', 'true');
   await expect(hourly).toHaveAttribute('aria-busy', 'false');
   await expect(hourly.locator('.timeframe-spinner')).toHaveCount(0);
+  expectNoErrors(errors);
+});
+
+/**
+ * How long, in real time, the spinner is left to turn between the two samples below: CSS animations do not follow
+ * the page's paused clock, so only the passing wall clock can show that its rotation never stops.
+ */
+const SPIN_SAMPLE_MS = 300;
+
+/** One CSS animation of the spinner: whether it plays, and how far into its cycle it has played in milliseconds. */
+type SpinAnimation = { playState: string; currentTime: number };
+
+/** How far into its cycle the spinner has played in `sample`, which must hold its one running animation. */
+function spinProgressOf(sample: SpinAnimation[]): number {
+  expect(sample).toHaveLength(1);
+  expect(sample.at(0)?.playState).toBe('running');
+  // The length above leaves that one animation there, so this never falls back to a still spinner.
+  return sample.at(0)?.currentTime ?? 0;
+}
+
+/** How a loading button looks: the label's paint, and the keyframes and play state of the ring in its place. */
+type LoadingLook = { labelColor: string; animationName: string; animationPlayState: string };
+
+/** Reads that look off `loadingButton`, whose ring must be the spinner inside it. */
+function loadingLookOf(loadingButton: Locator): Promise<LoadingLook> {
+  return loadingButton.evaluate((button) => {
+    const spinner = button.querySelector('.timeframe-spinner');
+    const ringStyle = spinner === null ? null : getComputedStyle(spinner);
+    return {
+      labelColor: getComputedStyle(button).color,
+      animationName: ringStyle?.animationName ?? '',
+      animationPlayState: ringStyle?.animationPlayState ?? '',
+    };
+  });
+}
+
+test('a hovered loading timeframe keeps its label hidden and its ring spinning', async ({ page }) => {
+  const errors = await openSlowChart(page);
+  const hourly = intervalButton(page, '1H');
+
+  await hourly.click();
+  await page.clock.runFor(SLOW_INTERVAL_MS + 100);
+  await expect(hourly).toHaveAttribute('aria-busy', 'true');
+
+  // The pointer must not paint the label back over the ring, which keeps turning underneath it.
+  await hourly.hover();
+  const hoveredLook = await loadingLookOf(hourly);
+  expect(hoveredLook.labelColor).toBe('rgba(0, 0, 0, 0)');
+  expect(hoveredLook.animationName).toBe('timeframe-spin');
+  expect(hoveredLook.animationPlayState).toBe('running');
+
+  const spinner = hourly.locator('.timeframe-spinner');
+  const spinnerNode = await spinner.elementHandle();
+
+  // The spinner turns with a CSS animation, whose state the paused page clock never advances.
+  const sampleSpin = () =>
+    spinner.evaluate((element) =>
+      element.getAnimations().map((animation) => ({
+        playState: animation.playState,
+        currentTime: Number(animation.currentTime),
+      })),
+    );
+
+  const spinning = spinProgressOf(await sampleSpin());
+  await page.waitForTimeout(SPIN_SAMPLE_MS);
+  const stillSpinning = spinProgressOf(await sampleSpin());
+  expect(stillSpinning).toBeGreaterThan(spinning);
+  expect(await spinnerNode.evaluate((element) => element.isConnected)).toBe(true);
   expectNoErrors(errors);
 });
 
