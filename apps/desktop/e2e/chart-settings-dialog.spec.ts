@@ -277,6 +277,23 @@ test('the Timezone select shows the default value in full, not cut off by its co
   expectNoErrors(collected);
 });
 
+test('the Symbol tab builds the chart from the last price once chosen, and OK keeps it', async ({ page }) => {
+  const collected = await gotoWithStub(page);
+  const dialog = await openSettingsDialog(page);
+
+  const chartPrice = dialog.getByRole('button', { name: 'Chart price', exact: true });
+  await expect(chartPrice).toHaveText('Follow MT5');
+  await chartPrice.click();
+  await page.getByRole('option', { name: 'Last', exact: true }).click();
+
+  await expectKeptOverrides(page, dialog, { chartPrice: 'last' });
+
+  await openSettingsFromMenu(page);
+  const reopened = chartSettingsDialog(page);
+  await expect(reopened.getByRole('button', { name: 'Chart price', exact: true })).toHaveText('Last');
+  expectNoErrors(collected);
+});
+
 test('the chart Settings dialog is framed like App settings, its title and its open tab included', async ({ page }) => {
   const collected = await gotoWithStub(page);
   const chartDialog = await openSettingsDialog(page);

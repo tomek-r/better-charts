@@ -35,6 +35,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::{Arc, MutexGuard};
 use tauri::State;
 use trading_core::footprint::{footprint_trade, FootprintSettings, TradeRule, TradeWeighting};
+use trading_core::protocol::PriceBasis;
 use trading_core::tick_bars::{priced_ticks, PricedTick, RangeSize, TickBar, TickGrouping};
 
 /// The key the chart's tick read is routed under. The frontend never asks for it, and an answer under
@@ -113,6 +114,9 @@ fn range_tick_size_unknown() -> String {
 pub(crate) struct HeldChartTickRead {
     symbol: String,
     interval: String,
+    /// The price this read's bars and footprint trades are built from, held from the moment the read
+    /// started: a mirror that changes mid-read never reprices the bars already on screen.
+    basis: PriceBasis,
     read: ChartTickRead,
     footprints: TickBarFootprints,
 }
@@ -250,7 +254,8 @@ impl From<TickBar> for ChartTickBarView {
 /// Reads `interval`'s ticks of the chart symbol and draws the bars they build, replacing the read in
 /// flight: the chart shows one tick interval at a time, so the latest read wins. The interval it drew
 /// before is kept until this read's opening lands, because the chart keeps drawing that one's bars
-/// until then.
+/// until then. `price_basis` is the chart's own choice of the price those bars and their footprint
+/// trades are built from; `None` follows the price MT5 builds the mirrored symbol's bars from.
 ///
 /// Async, like the other commands that take the session gate, so the gate is never taken on the
 /// thread that draws the window.
@@ -261,6 +266,7 @@ pub(crate) async fn show_chart_tick_bars(
     symbol: String,
     interval: String,
     grouping: ChartTickGroupingInput,
+    price_basis: Option<PriceBasis>,
     newest_ms: i64,
 ) -> Result<(), String> {
     show_chart_tick_bars_inner(
@@ -269,6 +275,7 @@ pub(crate) async fn show_chart_tick_bars(
         symbol,
         interval,
         grouping,
+        price_basis,
         newest_ms,
     )
 }
@@ -281,6 +288,7 @@ pub(crate) fn show_chart_tick_bars_inner(
     symbol: String,
     interval: String,
     grouping: ChartTickGroupingInput,
+    price_basis: Option<PriceBasis>,
     newest_ms: i64,
 ) -> Result<(), String> {
     let grouping = grouping.grouping(cached_tick_size(state, &symbol))?;
@@ -310,11 +318,13 @@ pub(crate) fn show_chart_tick_bars_inner(
     {
         return Err("symbol is not the chart's symbol".into());
     }
+    let basis = chart_price_basis(state, price_basis, &symbol);
     let (read, step) = ChartTickRead::start(grouping, newest_ms, page_bound);
     let step = {
         let mut held = HeldChartTickRead {
             symbol,
             interval,
+            basis,
             read,
             footprints: TickBarFootprints::default(),
         };
@@ -443,8 +453,9 @@ fn accept_walk_page(
     events: &Arc<dyn BridgeEvents>,
     snapshot: &TickHistorySnapshot,
 ) {
-    let priced = chart_priced_ticks(state, snapshot);
+    let weighting = tick_trade_weighting(state);
     let folded = fold_chart_tick_page(state, snapshot, walk_read, |held, page_bound| {
+        let priced = chart_priced_ticks(snapshot, weighting, held.basis);
         let step = held.read.accept_page(
             snapshot.from_ms,
             snapshot.to_ms,
@@ -469,9 +480,10 @@ fn accept_live_tail_page(
     events: &Arc<dyn BridgeEvents>,
     snapshot: &TickHistorySnapshot,
 ) {
-    let priced = chart_priced_ticks(state, snapshot);
+    let weighting = tick_trade_weighting(state);
     let newest_answered_ms = snapshot.ticks.last().map(|tick| tick.time_ms);
     let folded = fold_chart_tick_page(state, snapshot, live_read, |held, page_bound| {
+        let priced = chart_priced_ticks(snapshot, weighting, held.basis);
         let live = held.read.accept_live_page(
             snapshot.from_ms,
             snapshot.to_ms,
@@ -650,20 +662,23 @@ fn chart_symbol(state: &BridgeState) -> Option<String> {
         .clone()
 }
 
-/// The chart's ticks of one answered page, each priced on the basis MT5 builds the symbol's bars from
-/// and carrying the trade the tick reports, if it is one.
-fn chart_priced_ticks(state: &BridgeState, snapshot: &TickHistorySnapshot) -> Vec<PricedTick> {
-    let rule = tick_chart_trade_rule(state, &snapshot.symbol);
+/// The chart's ticks of one answered page, each priced on `basis` — the price the read builds its
+/// bars from — and carrying the trade the tick reports, if it is one.
+fn chart_priced_ticks(
+    snapshot: &TickHistorySnapshot,
+    weighting: TradeWeighting,
+    basis: PriceBasis,
+) -> Vec<PricedTick> {
+    let rule = TradeRule { weighting, basis };
     priced_ticks(&snapshot.ticks, rule.basis, |tick| {
         footprint_trade(tick, rule)
     })
 }
 
-/// The rule the chart's ticks are read by: its trades weigh the volume each moved while the chart's
-/// MT5 window reports real volumes, and count one trade each while it reports none — as a window
-/// holding no candle does, which leaves only the ticks' own count to weigh them by; and they trade at
-/// the price MT5 builds the symbol's bars from.
-fn tick_chart_trade_rule(state: &BridgeState, symbol: &str) -> TradeRule {
+/// The weight the chart's trades take: the volume each moved while the chart's MT5 window reports
+/// real volumes, and one trade each while it reports none — as a window holding no candle does, which
+/// leaves only the ticks' own count to weigh them by.
+fn tick_trade_weighting(state: &BridgeState) -> TradeWeighting {
     let reports_real_volume = state
         .market
         .lock()
@@ -671,10 +686,13 @@ fn tick_chart_trade_rule(state: &BridgeState, symbol: &str) -> TradeRule {
         .candles
         .last()
         .is_some_and(|candle| candle.real_volume > 0);
-    TradeRule {
-        weighting: TradeWeighting::of_real_volume(reports_real_volume),
-        basis: cached_price_basis(state, symbol),
-    }
+    TradeWeighting::of_real_volume(reports_real_volume)
+}
+
+/// The price a read builds its bars from, resolved once when the read starts: the price the chart
+/// chose, else the price MT5 builds the mirrored symbol's bars from.
+fn chart_price_basis(state: &BridgeState, choice: Option<PriceBasis>, symbol: &str) -> PriceBasis {
+    choice.unwrap_or_else(|| cached_price_basis(state, symbol))
 }
 
 /// The read the chart's own walk takes: the interval whose bars it shows now. Its older pages are its

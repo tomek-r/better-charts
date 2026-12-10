@@ -2,6 +2,7 @@ import { BAR_STYLES, DEFAULT_BAR_STYLE, isBarStyle, type BarStyle } from '../eng
 import { EXCHANGE_TIME_ZONE, isKnownChartTimeZone } from '../timeZone/chartTimeZones';
 import { BAR_STYLE_SETTINGS } from './barStyleSettings';
 import { canvasFields } from './canvasSettings';
+import { DEFAULT_CHART_PRICE, isChartPrice, type ChartPrice } from './chartPrice';
 import { readSavedIndicators, sameSavedIndicators, type SavedIndicator } from './savedIndicators';
 import { scalesFields } from './scalesSettings';
 import { statusLineFields } from './statusLineSettings';
@@ -31,6 +32,8 @@ export interface ChartSettings {
   readonly timeZone: string;
   /** Whether the object tree's bars row hides the price bars, which leaves the drawings and indicators drawn. */
   readonly priceBarsHidden: boolean;
+  /** Which price this symbol's tick-built intervals are built from, one chart per symbol. */
+  readonly chartPrice: ChartPrice;
   readonly barStyles: Readonly<Record<BarStyle, BarStyleSettingValues>>;
   readonly canvas: CanvasSettingValues;
   readonly scales: ScalesSettingValues;
@@ -43,6 +46,7 @@ export interface ChartSettingsLayer {
   readonly barStyle?: BarStyle;
   readonly timeZone?: string;
   readonly priceBarsHidden?: boolean;
+  readonly chartPrice?: ChartPrice;
   readonly barStyles?: Readonly<Partial<Record<BarStyle, BarStyleSettingValues>>>;
   readonly canvas?: CanvasSettingValues;
   readonly scales?: ScalesSettingValues;
@@ -153,6 +157,14 @@ function readPriceBarsHidden(raw: unknown): boolean | undefined {
   return raw;
 }
 
+/** The price the tick-built intervals come from; a value stored as anything but a chart price says nothing. */
+function readChartPrice(raw: unknown): ChartPrice | undefined {
+  if (!isChartPrice(raw)) {
+    return undefined;
+  }
+  return raw;
+}
+
 /** What read nothing is left out of its layer, so an empty entry never travels. */
 function undefinedWhenEmpty<Fields extends object>(fields: Fields): Fields | undefined {
   return Object.keys(fields).length === 0 ? undefined : fields;
@@ -227,6 +239,9 @@ function chartSettingsLayer(parts: ChartSettingsLayer, groups: SparseGroupValues
   if (parts.priceBarsHidden !== undefined) {
     layer.priceBarsHidden = parts.priceBarsHidden;
   }
+  if (parts.chartPrice !== undefined) {
+    layer.chartPrice = parts.chartPrice;
+  }
   if (parts.barStyles !== undefined) {
     layer.barStyles = parts.barStyles;
   }
@@ -250,6 +265,7 @@ function withLayer(settings: ChartSettings, layer: ChartSettingsLayer): ChartSet
     barStyle: layer.barStyle ?? settings.barStyle,
     timeZone: layer.timeZone ?? settings.timeZone,
     priceBarsHidden: layer.priceBarsHidden ?? settings.priceBarsHidden,
+    chartPrice: layer.chartPrice ?? settings.chartPrice,
     barStyles: everyBarStyle((style) => mergedValues(settings.barStyles[style], layer.barStyles?.[style])),
     ...mergedGroups(settings, layer),
     indicators: layer.indicators ?? settings.indicators,
@@ -289,6 +305,7 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   barStyle: DEFAULT_BAR_STYLE,
   timeZone: EXCHANGE_TIME_ZONE,
   priceBarsHidden: false,
+  chartPrice: DEFAULT_CHART_PRICE,
   barStyles: everyBarStyle((style) => defaultValues(BAR_STYLE_SETTINGS[style].fields)),
   ...GROUP_DEFAULTS,
   indicators: [],
@@ -304,6 +321,7 @@ export function readChartSettingsLayer(raw: unknown): ChartSettingsLayer {
       barStyle: readBarStyleName(raw.barStyle),
       timeZone: readTimeZoneName(raw.timeZone),
       priceBarsHidden: readPriceBarsHidden(raw.priceBarsHidden),
+      chartPrice: readChartPrice(raw.chartPrice),
       barStyles: readSparseBarStyles(raw.barStyles),
       indicators: readSavedIndicators(raw.indicators),
     },
@@ -323,6 +341,7 @@ export function chartSettingsOverrides(base: ChartSettings, edited: ChartSetting
       barStyle: base.barStyle === edited.barStyle ? undefined : edited.barStyle,
       timeZone: base.timeZone === edited.timeZone ? undefined : edited.timeZone,
       priceBarsHidden: base.priceBarsHidden === edited.priceBarsHidden ? undefined : edited.priceBarsHidden,
+      chartPrice: base.chartPrice === edited.chartPrice ? undefined : edited.chartPrice,
       barStyles: changedBarStyles(base.barStyles, edited.barStyles),
       indicators: sameSavedIndicators(base.indicators, edited.indicators) ? undefined : edited.indicators,
     },
@@ -361,6 +380,11 @@ export function withBarStyle(settings: ChartSettings, barStyle: BarStyle): Chart
 
 export function withTimeZone(settings: ChartSettings, timeZone: string): ChartSettings {
   return { ...settings, timeZone };
+}
+
+/** The settings with the price this symbol's tick-built intervals are built from. */
+export function withChartPrice(settings: ChartSettings, chartPrice: ChartPrice): ChartSettings {
+  return { ...settings, chartPrice };
 }
 
 /** The settings with the price bars hidden or shown, which the object tree's bars row chooses. */

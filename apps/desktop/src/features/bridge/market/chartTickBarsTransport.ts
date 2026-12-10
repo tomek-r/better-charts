@@ -14,12 +14,20 @@ import type { ChartTickBarsEvent } from '../../../shared/bridge/types';
 
 export const CHART_TICK_BARS_EVENT = 'chart-tick-bars';
 
+/**
+ * The price a tick-built interval's bars are built from, as the host reads it: the bid, the last trade, or `null`
+ * to follow the symbol's MT5 chart mode.
+ */
+export type ChartTickPriceBasis = 'bid' | 'last' | null;
+
 /** What the chart asks the host to draw an interval's bars for. */
 export interface ChartTickBarsRequest {
   symbol: string;
   interval: string;
   /** How the interval groups the symbol's ticks, which the host builds its bars with. */
   grouping: TickGrouping;
+  /** The chart's choice of the price the bars are built from; `null` follows the symbol's MT5 chart mode. */
+  priceBasis: ChartTickPriceBasis;
   /** The newest instant the chart is known to have reached; the host reads the half-open second past it. */
   newestMs: number;
 }
@@ -66,6 +74,7 @@ export function createChartTickBarsPort(): ChartTickBarsPort {
         symbol: request.symbol,
         interval: request.interval,
         grouping: groupingPayloadOf(request.grouping),
+        priceBasis: request.priceBasis,
         newestMs: request.newestMs,
       });
     },

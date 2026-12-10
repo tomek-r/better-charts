@@ -119,12 +119,25 @@ fn show(state: &BridgeState, events: &Arc<dyn BridgeEvents>) -> Result<(), Strin
     show_interval(state, events, INTERVAL, TICKS_PER_BAR)
 }
 
-/// Shows `interval` of the chart symbol, its bars grouping `ticks_per_bar` ticks.
+/// Shows `interval` of the chart symbol, its bars grouping `ticks_per_bar` ticks, built from the
+/// price the symbol's mirror names.
 fn show_interval(
     state: &BridgeState,
     events: &Arc<dyn BridgeEvents>,
     interval: &str,
     ticks_per_bar: u32,
+) -> Result<(), String> {
+    show_interval_with_basis(state, events, interval, ticks_per_bar, None)
+}
+
+/// Shows `interval` of the chart symbol, its bars grouping `ticks_per_bar` ticks, built from
+/// `price_basis` when the chart chose one and else from the price the symbol's mirror names.
+fn show_interval_with_basis(
+    state: &BridgeState,
+    events: &Arc<dyn BridgeEvents>,
+    interval: &str,
+    ticks_per_bar: u32,
+    price_basis: Option<PriceBasis>,
 ) -> Result<(), String> {
     show_chart_tick_bars_inner(
         state,
@@ -132,6 +145,7 @@ fn show_interval(
         SYMBOL.into(),
         interval.into(),
         grouping_ticks(ticks_per_bar),
+        price_basis,
         NOW_MS,
     )
 }
@@ -153,6 +167,7 @@ fn show_switched_symbol(
         symbol.into(),
         INTERVAL.into(),
         grouping_ticks(TICKS_PER_BAR),
+        None,
         NOW_MS,
     )
 }
@@ -363,6 +378,7 @@ fn the_chart_s_tick_read_refuses_a_disconnected_bridge_another_symbol_and_no_bar
         "OTHER".into(),
         INTERVAL.into(),
         grouping_ticks(TICKS_PER_BAR),
+        None,
         NOW_MS,
     );
     assert_eq!(
@@ -376,6 +392,7 @@ fn the_chart_s_tick_read_refuses_a_disconnected_bridge_another_symbol_and_no_bar
         SYMBOL.into(),
         INTERVAL.into(),
         grouping_ticks(0),
+        None,
         NOW_MS,
     );
     assert_eq!(
@@ -389,6 +406,7 @@ fn the_chart_s_tick_read_refuses_a_disconnected_bridge_another_symbol_and_no_bar
         SYMBOL.into(),
         INTERVAL.into(),
         grouping_ticks(TICKS_PER_BAR),
+        None,
         0,
     );
     assert_eq!(
@@ -434,6 +452,7 @@ fn a_range_chart_is_refused_while_its_symbol_has_no_tick_size() {
         SYMBOL.into(),
         INTERVAL.into(),
         grouping_range(RANGE_TICKS),
+        None,
         NOW_MS,
     );
 
@@ -452,6 +471,7 @@ fn a_range_chart_of_a_symbol_with_a_tick_size_queues_its_newest_minute() {
         SYMBOL.into(),
         INTERVAL.into(),
         grouping_range(RANGE_TICKS),
+        None,
         NOW_MS,
     )
     .expect("the host measures the range in the symbol's tick size");
@@ -479,6 +499,7 @@ fn a_range_chart_of_no_range_or_one_past_the_widest_is_refused() {
             SYMBOL.into(),
             INTERVAL.into(),
             grouping_range(count),
+            None,
             NOW_MS,
         );
 
@@ -1281,6 +1302,7 @@ fn drawn_live_chart_of(
         SYMBOL.into(),
         interval.into(),
         grouping,
+        None,
         NOW_MS,
     )
     .expect("the host draws the chart's interval");
@@ -1539,6 +1561,29 @@ fn last_price_feed(newest_ms: i64, spacing_ms: i64, count: i64) -> Vec<MarketTic
         .collect()
 }
 
+/// Asserts that every bar of the chart's opening draw groups `TICKS_PER_BAR` of the records the read's
+/// basis counts and that the newest of them closes on `newest_price`: the price of the newest record the
+/// read's basis counts. `context` names the symbol and basis the bars were read on.
+fn assert_ten_record_bars(recorded: &RecordedEvents, newest_price: &str, context: &str) {
+    let published = recorded.named(CHART_TICK_BARS_EVENT);
+    let bars = published[0]["bars"]
+        .as_array()
+        .expect("the bars are a list");
+    for bar in bars {
+        assert_eq!(
+            bar["tickVolume"].as_u64(),
+            Some(u64::from(TICKS_PER_BAR)),
+            "{context}: a bar groups the ten records of its ten updates that the read counts"
+        );
+    }
+    let newest = bars.last().expect("the opening drew its bars");
+    assert_eq!(
+        newest["close"].as_str(),
+        Some(newest_price),
+        "{context}: the newest bar closes on the price of the newest record the read counts"
+    );
+}
+
 #[test]
 fn a_last_built_symbol_draws_its_tick_bars_from_its_last_records() {
     let (state, recorded) = tick_chart_state();
@@ -1551,22 +1596,108 @@ fn a_last_built_symbol_draws_its_tick_bars_from_its_last_records() {
     answer_first_page(&state, &events, &feed);
     answer_remaining_pages(&state, &events, &feed);
 
+    assert_ten_record_bars(&recorded, &feed[1].last, "a last-built symbol");
+    assert_forming_matches_newest_bar(&recorded, "a last-built symbol");
+}
+
+#[test]
+fn a_chart_s_last_price_choice_builds_bars_from_last_records_of_a_bid_built_symbol() {
+    let (state, recorded) = tick_chart_state();
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    footprint_on(&state, &events);
+    // The mirror names no chart mode, so it builds the symbol's bars from the bid: only the chart's
+    // own choice of the last price counts the feed's last records.
+    remember_tick_size(&state);
+    let feed = last_price_feed(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+
+    show_interval_with_basis(
+        &state,
+        &events,
+        INTERVAL,
+        TICKS_PER_BAR,
+        Some(PriceBasis::Last),
+    )
+    .expect("a live chart symbol");
+    answer_first_page(&state, &events, &feed);
+    answer_remaining_pages(&state, &events, &feed);
+
+    assert_ten_record_bars(
+        &recorded,
+        &feed[1].last,
+        "a bid-built symbol whose chart chose the last price",
+    );
+    assert_forming_matches_newest_bar(&recorded, "a chart's last price choice");
+}
+
+#[test]
+fn a_chart_s_bid_choice_builds_bars_from_the_bid_of_a_last_built_symbol() {
+    let (state, recorded) = tick_chart_state();
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    footprint_on(&state, &events);
+    remember_last_built_symbol(&state);
+    let feed = last_price_feed(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+
+    show_interval_with_basis(
+        &state,
+        &events,
+        INTERVAL,
+        TICKS_PER_BAR,
+        Some(PriceBasis::Bid),
+    )
+    .expect("a live chart symbol");
+    answer_first_page(&state, &events, &feed);
+    answer_remaining_pages(&state, &events, &feed);
+
+    // The bid basis counts the quote record of each price update and skips the last record that carries
+    // the unchanged bid, so each bar groups ten whole updates and closes on a quote record's bid.
+    assert_ten_record_bars(
+        &recorded,
+        &feed[0].bid,
+        "a last-built symbol whose chart chose the bid",
+    );
+    assert_forming_matches_newest_bar(&recorded, "a chart's bid choice");
+}
+
+#[test]
+fn the_basis_a_read_started_with_outlives_a_change_of_the_mirror() {
+    let opening = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+    let (state, recorded) = drawn_tick_chart(&opening);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    let drawing = recorded.named(CHART_TICK_BARS_EVENT).len();
+
+    // The mirror learns MT5 builds this symbol's bars from the last price while the read is drawn: the
+    // read keeps the bid it started with.
+    remember_last_built_symbol(&state);
+
+    let quote_time_ms = NOW_MS + QUOTE_MOVE_MS;
+    assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, quote_time_ms)).is_some());
+    let (request_id, _, _) = claim_live_tail_page(&state);
+    let live = last_price_feed(quote_time_ms, LIVE_TICK_SPACING_MS, LIVE_TICKS);
+    answer_live_page(&state, &events, &request_id, &live);
+
     let published = recorded.named(CHART_TICK_BARS_EVENT);
-    let bars = published[0]["bars"]
-        .as_array()
-        .expect("the bars are a list");
+    assert_eq!(
+        published.len(),
+        drawing + 1,
+        "the quote adds one draw to the opening's"
+    );
+    let live_draw = published.last().expect("the quote drew its bars");
+    assert_eq!(live_draw["phase"], "live");
+    let bars = live_draw["bars"].as_array().expect("the bars are a list");
+    assert!(
+        !bars.is_empty(),
+        "the quote records of the live page's updates draw bars on the held bid basis"
+    );
     for bar in bars {
         assert_eq!(
             bar["tickVolume"].as_u64(),
             Some(u64::from(TICKS_PER_BAR)),
-            "a bar groups the ten last records of its ten updates, not their quote records"
+            "a live bar groups the ten records the held bid basis counts"
+        );
+        assert_eq!(
+            bar["close"].as_str(),
+            Some(live[0].bid.as_str()),
+            "the held bid basis prices every live bar, though the mirror now names the last price"
         );
     }
-    let newest_last_record = &feed[1];
-    assert_eq!(
-        bars.last().expect("the pane drew bars")["close"].as_str(),
-        Some(newest_last_record.last.as_str()),
-        "the newest bar closes on the price of the newest last record"
-    );
-    assert_forming_matches_newest_bar(&recorded, "a last-built symbol");
 }

@@ -22,6 +22,7 @@ use rust_decimal::Decimal;
 
 use crate::footprint::{reports_last_trade, FootprintTick};
 use crate::protocol::{MarketTick, PriceBasis};
+use crate::volume_profile::TICK_FLAG_BID;
 
 /// The milliseconds in a second: ticks arrive timed in epoch milliseconds and a
 /// bar is timed in epoch seconds.
@@ -111,12 +112,31 @@ impl TickBarHold {
 /// of a bid-built symbol, or its last price when the feed quotes no bid, and the last price of a
 /// last-built one — of the record that reports a last trade, since the quote record a feed pairs with it
 /// carries the previous, stale last and prices no bar.
+///
+/// A bid-built symbol reads only the records that moved its price ([`prices_a_bid_bar`]), so the
+/// last record a last-reporting feed pairs with its quote record prices no bar of that basis either.
 pub fn tick_price(tick: &MarketTick, basis: PriceBasis) -> Option<Decimal> {
     match basis {
-        PriceBasis::Bid => bid_or_last(tick),
+        PriceBasis::Bid if prices_a_bid_bar(tick) => bid_or_last(tick),
+        PriceBasis::Bid => None,
         PriceBasis::Last if reports_last_trade(tick) => price_above_zero(&tick.last),
         PriceBasis::Last => None,
     }
+}
+
+/// Whether a tick prices a bar of a bid-built symbol: MT5 builds such a symbol's bars from the
+/// records that moved the bid, so a record that names what it changed (its flags are set) yet moved
+/// neither the bid ([`TICK_FLAG_BID`]) nor a volume prices no bar.
+///
+/// The last record a last-reporting feed pairs with its quote record is such a one: it carries the
+/// unchanged bid, and pricing it would group the update's two records into one bar where the
+/// footprint counts its quote record alone as the update's trade. A record whose flags name no change
+/// (a synthetic tick, or an older feed's) names nothing to judge, so it prices a bar as it always has.
+fn prices_a_bid_bar(tick: &MarketTick) -> bool {
+    if tick.flags == 0 {
+        return true;
+    }
+    tick.volume != 0 || tick.flags & TICK_FLAG_BID != 0
 }
 
 /// The bid a tick quotes, or its last price when the feed quotes no bid: an exchange feed quotes none

@@ -67,6 +67,7 @@ export function useBridgeBootstrapEffects(
     | 'requestedTickIntervalRef'
     | 'mt5TimeframeRef'
     | 'tickBarsRef'
+    | 'chartPriceBasisRef'
     | 'latestCandleRef'
     | 'dataKeyRef'
     | 'marketData'
@@ -93,6 +94,7 @@ export function useBridgeBootstrapEffects(
     requestedTickIntervalRef,
     mt5TimeframeRef,
     tickBarsRef,
+    chartPriceBasisRef,
     latestCandleRef,
     dataKeyRef,
     marketData,
@@ -112,6 +114,7 @@ export function useBridgeBootstrapEffects(
       currentTimeframe,
       requestedTickIntervalRef,
       mt5TimeframeRef,
+      chartPriceBasisRef,
       latestCandleRef,
       dataKeyRef,
       marketData,
@@ -221,6 +224,7 @@ export function useBridgeBootstrapEffects(
     requestedTickIntervalRef,
     mt5TimeframeRef,
     tickBarsRef,
+    chartPriceBasisRef,
     latestCandleRef,
     dataKeyRef,
     marketData,

@@ -9,6 +9,7 @@ import { useFieldSetterSelector } from '../../shared/store/fieldStore';
 import type { BridgeSessionStores } from './bridgeSessionStores';
 import type { BridgeMarketResources } from './market/bridgeMarketRuntime';
 import type { ChartTickBars } from './market/chartTickBars';
+import type { ChartTickPriceBasis } from './market/chartTickBarsTransport';
 import { beginHistoryWait, endHistoryWait } from './market/historyWait';
 import type { MarketDataConnection } from './marketDataPort';
 
@@ -32,6 +33,12 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
   const mt5TimeframeRef = useRef<string>(DEFAULT_TIMEFRAME);
   /** The bridge run's tick bar source, installed while its listeners are alive. */
   const tickBarsRef = useRef<ChartTickBars | null>(null);
+  /**
+   * The price the chart builds a tick read's bars from; `null` follows the symbol's MT5 chart mode. It lives in the
+   * session rather than in a run's source, because the chart may choose before that source exists, and every read
+   * the source starts afterwards reads the choice here.
+   */
+  const chartPriceBasisRef = useRef<ChartTickPriceBasis>(null);
   const { setStatus, setTauriAvailable } = useFieldSetterSelector(stores.connection, (setters) => setters);
   const {
     setSnapshot,
@@ -217,6 +224,7 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
     requestedTickIntervalRef,
     mt5TimeframeRef,
     tickBarsRef,
+    chartPriceBasisRef,
     requestInterval,
     chooseSymbol,
     chooseSymbolByName,

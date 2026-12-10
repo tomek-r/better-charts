@@ -59,7 +59,11 @@
   position: relative;
 }
 
-.timeframe-favorites button[aria-busy='true'] {
+/* Hover and active recolour the label through selectors of their own, so this rule spells them out and wins on
+   specificity alone: the loading label stays transparent, and nothing paints it back over the ring. */
+.timeframe-favorites button[aria-busy='true'],
+.timeframe-favorites button[aria-busy='true']:hover:not(:disabled),
+.timeframe-favorites button[aria-busy='true'].active {
   color: transparent;
 }
 

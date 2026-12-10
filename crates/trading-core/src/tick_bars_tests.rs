@@ -205,6 +205,53 @@ fn tick_price_of_a_last_built_symbol_reads_only_the_record_that_reports_the_last
 }
 
 #[test]
+fn tick_price_of_a_bid_built_symbol_reads_no_last_only_record() {
+    let last_record = flagged_tick(FIRST_TICK_MS, "1.0850", "1.0852", TICK_FLAG_LAST);
+
+    assert_eq!(
+        tick_price(&last_record, PriceBasis::Bid),
+        None,
+        "the last record a last-reporting feed pairs with its quote record carries the unchanged bid"
+    );
+}
+
+#[test]
+fn tick_price_of_a_bid_built_symbol_reads_a_record_that_names_no_change() {
+    let unnamed = flagged_tick(FIRST_TICK_MS, "1.0850", "1.0852", 0);
+
+    assert_eq!(
+        tick_price(&unnamed, PriceBasis::Bid),
+        Some(dec("1.0850")),
+        "a record whose flags name no change prices a bar at its bid as it always has"
+    );
+}
+
+#[test]
+fn tick_price_of_a_bid_built_symbol_reads_no_ask_only_quote() {
+    let ask_only = flagged_tick(FIRST_TICK_MS, "1.0850", "1.0852", TICK_FLAG_ASK);
+
+    assert_eq!(
+        tick_price(&ask_only, PriceBasis::Bid),
+        None,
+        "a quote that moved only the ask moved no bid, so it prices no bar"
+    );
+}
+
+#[test]
+fn tick_price_of_a_bid_built_symbol_reads_a_last_record_that_moved_a_volume() {
+    let traded_last = MarketTick {
+        flags: TICK_FLAG_LAST,
+        ..quoted_tick(FIRST_TICK_MS, "1.0850", "1.0852")
+    };
+
+    assert_eq!(
+        tick_price(&traded_last, PriceBasis::Bid),
+        Some(dec("1.0850")),
+        "a record that moved a volume is one of the bid-built feed's ticks"
+    );
+}
+
+#[test]
 fn priced_ticks_of_a_last_built_symbol_keep_only_the_last_records() {
     let ticks = [
         flagged_tick(second_ms(0), "1.0850", "1.0852", QUOTE_RECORD_FLAGS),

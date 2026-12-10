@@ -32,6 +32,7 @@ import {
   recordPriceAxisText,
   type CanvasPaint,
 } from './helpers/canvasText';
+import { openChartSettingsTab } from './helpers/chartSettingsDialog';
 import { openSmaSettingsFromRow } from './helpers/indicatorObjectTree';
 import { openChart } from './helpers/openChart';
 import { readStoredJson } from './helpers/pageStorage';
@@ -248,6 +249,8 @@ test('choosing 10 ticks asks the host for the bars of the chart symbol’s ticks
     symbol: 'EURUSD',
     interval: 'T10',
     grouping: { kind: 'ticks', count: TICKS_PER_BAR },
+    // The chart follows the symbol's MT5 chart mode until another price is chosen for it.
+    priceBasis: null,
   });
   expect(typeof shows[0].args.newestMs).toBe('number');
   // The host reads the ticks itself: the chart never asks for them under its own key.
@@ -266,6 +269,27 @@ async function openTenTickChart(page: Page, recordedTicks: RecordedTicks[]): Pro
   await chooseInterval(page, '10 ticks');
   await expect.poll(async () => (await chartBars(page)).length).toBe(2);
 }
+
+test('choosing Last for the chart price rebuilds the shown tick interval from the last price', async ({ page }) => {
+  await openTenTickChart(page, FEED);
+  const showsBefore = (await invocationsOf(page, 'show_chart_tick_bars')).length;
+
+  const dialog = await openChartSettingsTab(page, 'Symbol');
+  await dialog.getByRole('button', { name: 'Chart price', exact: true }).click();
+  await page.getByRole('option', { name: 'Last', exact: true }).click();
+  await dialog.getByRole('button', { name: 'OK' }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await expect
+    .poll(async () => (await invocationsOf(page, 'show_chart_tick_bars')).length)
+    .toBeGreaterThan(showsBefore);
+  // The same interval is read again, this time from the price the tab chose.
+  expect((await invocationsOf(page, 'show_chart_tick_bars')).at(-1)?.args).toMatchObject({
+    symbol: 'EURUSD',
+    interval: 'T10',
+    priceBasis: 'last',
+  });
+});
 
 test('each quote adds a tick to the forming bar and the eleventh opens a new bar', async ({ page }) => {
   await openTenTickChart(page, QUOTED_FEED);

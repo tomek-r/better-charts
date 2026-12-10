@@ -67,6 +67,7 @@ type BridgeMarketSession = Pick<
   | 'mt5TimeframeRef'
   | 'requestedTickIntervalRef'
   | 'latestCandleRef'
+  | 'chartPriceBasisRef'
   | 'dataKeyRef'
   | 'marketData'
   | 'stores'
@@ -121,6 +122,7 @@ export function createBridgeMarketRuntime(
     mt5TimeframeRef,
     requestedTickIntervalRef,
     latestCandleRef,
+    chartPriceBasisRef,
     dataKeyRef,
     marketData: { publisher },
     stores,
@@ -155,6 +157,8 @@ export function createBridgeMarketRuntime(
     chart: chartRef,
     session,
     bars: createChartTickBarsPort(),
+    // The price the chart chose for its tick-built bars, which every read of this run is built from.
+    priceBasis: () => chartPriceBasisRef.current,
     brokerNowMs,
     // A restored tick interval of the symbol on screen has no window of its own to settle its pick: the
     // read's opening draw is what ends the loading screen, once its bars stand in place of the stale ones.
