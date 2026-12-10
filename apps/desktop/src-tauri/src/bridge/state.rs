@@ -279,6 +279,14 @@ pub(crate) fn bridge_emit<T: serde::Serialize + Clone>(
     }
 }
 
+/// The tick reads of the chart's tick-built intervals: the read of the interval it shows now, and the
+/// read of the interval it showed before, whose bars it still draws until the current read's opening
+/// lands. The read whose bars are the ones on screen owns the live tail.
+pub(crate) struct ChartTickReads {
+    pub(crate) current: HeldChartTickRead,
+    pub(crate) outgoing: Option<HeldChartTickRead>,
+}
+
 #[derive(Clone)]
 pub(crate) struct BridgeState {
     pub(crate) status: Arc<Mutex<BridgeStatus>>,
@@ -300,9 +308,10 @@ pub(crate) struct BridgeState {
     /// What the chart asked the host to publish a footprint for, with the row width resolved for it.
     /// Off unless the chart turned it on.
     pub(crate) chart_footprint: Arc<Mutex<crate::chart_footprint::ChartFootprintState>>,
-    /// The chart's tick bars read: the chart symbol's raw ticks, read over the indicator ticks route
-    /// under its own reserved key and built into the bars of the tick interval the chart shows.
-    pub(crate) chart_tick_read: Arc<Mutex<Option<HeldChartTickRead>>>,
+    /// The chart's tick bars reads: the chart symbol's raw ticks, read over the indicator ticks route
+    /// under its own reserved keys and built into the bars of the tick interval the chart shows, plus
+    /// the read of the interval it showed before while its bars still stay on screen.
+    pub(crate) chart_tick_read: Arc<Mutex<Option<ChartTickReads>>>,
     /// Another build's consumer of the same ticks; unset here while the chart footprint publishes
     /// them. See [`FootprintObserver`].
     pub(crate) footprint_observer: Arc<OnceLock<Arc<dyn FootprintObserver>>>,

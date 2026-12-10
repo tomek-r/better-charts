@@ -88,18 +88,6 @@ interface PageState {
 const emptyPageState = (): PageState => ({ key: '', symbol: '', timeframe: '', inFlight: false, anchorMs: undefined });
 
 /**
- * The tick size the bridge reported for `symbol`, which a range interval's bars are measured in: unset while
- * the bridge has reported no spec of that symbol, or reported no usable tick size for it.
- */
-function knownTickSize(instrument: BrokerSymbol | undefined, symbol: string): number | undefined {
-  if (instrument === undefined || instrument.symbol !== symbol) {
-    return undefined;
-  }
-  const tickSize = Number(instrument.tickSize);
-  return Number.isFinite(tickSize) && tickSize > 0 ? tickSize : undefined;
-}
-
-/**
  * Market history, paging, profiles and live updates share one effect-run lifetime.
  * `tickBarsRef` is the slot the run publishes its tick bar source into, so the session's own
  * tick-interval commands show and stop the read this run owns. The slot belongs to the run, not to
@@ -168,8 +156,6 @@ export function createBridgeMarketRuntime(
     session,
     bars: createChartTickBarsPort(),
     brokerNowMs,
-    // A range interval's bars are measured in the symbol's own tick size, which its spec carries.
-    tickSizeOf: (symbol) => knownTickSize(stores.market.getState().instrument, symbol),
     // A restored tick interval of the symbol on screen has no window of its own to settle its pick: the
     // read's opening draw is what ends the loading screen, once its bars stand in place of the stale ones.
     onOpeningSettled: () => {
@@ -598,9 +584,9 @@ export function createBridgeMarketRuntime(
     if (!run.disposed) {
       const nextQuote = normalizeQuote(event.payload);
       if (currentSymbolRef.current && nextQuote.symbol === currentSymbolRef.current) {
-        // The tick read stays synchronous so no tick is lost; React consumers take
-        // the newest quote once per frame instead of once per bridge tick.
-        tickBars.addTick(nextQuote);
+        // The newest tick instant is noted before the frame gate, so a read started this frame does not
+        // look past a tick that already arrived; React consumers take the newest quote once per frame.
+        tickBars.noteNewestTick(nextQuote);
         if (quoteFrame === undefined) {
           // The first distinct quote of a frame lands now, so a fresh window paints its price tags at once;
           // an identical duplicate skips both the store write and the rAF gate.

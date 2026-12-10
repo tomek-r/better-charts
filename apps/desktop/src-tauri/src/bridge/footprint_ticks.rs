@@ -547,11 +547,9 @@ fn queue_counts_page(state: &BridgeState, key: &str, symbol: &str, page: CountsP
 }
 
 /// The chart's forming bar, the bar before it and the symbol they belong to, as the stored window
-/// holds them, read as far as the quote at `quote_time_ms`: its end covers that quote's own millisecond
-/// even while the heartbeat's clock still lags behind it, so a bar that just opened reads the trades
-/// that opened it instead of its opening millisecond alone.
+/// holds them, read as far as [`quote_read_end_ms`] reaches.
 fn chart_forming_bars(state: &BridgeState, quote_time_ms: i64) -> Option<(String, FormingBars)> {
-    let read_end_ms = read_end_ms(state).max(quote_time_ms.saturating_add(1));
+    let read_end_ms = quote_read_end_ms(state, quote_time_ms);
     let market = state.market.lock().expect("market mutex poisoned");
     let symbol = market.symbol.clone()?;
     let forming = forming_bars(&market.candles, read_end_ms)?;
@@ -567,6 +565,14 @@ fn read_end_ms(state: &BridgeState) -> i64 {
         .market_session
         .as_ref()
         .map_or(0, |session| session.server_time_ms)
+}
+
+/// The instant a read of the feed's tick history ends for the quote at `quote_time_ms`: the broker's
+/// own clock, or past the quote's own millisecond when that is later, so a read covers the quote that
+/// just arrived even while the heartbeat's clock still lags behind it. A bar that opened on such a
+/// quote reads the trades that opened it instead of its opening millisecond alone.
+pub(crate) fn quote_read_end_ms(state: &BridgeState, quote_time_ms: i64) -> i64 {
+    read_end_ms(state).max(quote_time_ms.saturating_add(1))
 }
 
 /// The largest tick page the connected EA accepts.

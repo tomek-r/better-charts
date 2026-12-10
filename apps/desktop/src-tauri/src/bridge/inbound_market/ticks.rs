@@ -6,15 +6,16 @@
 //!
 //! The host's own footprint reads travel the same route under their reserved keys: their answers
 //! fill the chart's feed and never reach the frontend. The chart's tick bars read travels it the same
-//! way, under a key of its own, and so does the open price profile's live read.
+//! way, under keys of its own: one for the walk it opens and scrolls, one for the live tail its
+//! quotes read. The open price profile's live read travels it under a key of its own too.
 
 use super::super::{
     abandon_chart_tick_read, abandon_footprint_read, abandon_profile_live_read,
     accept_chart_tick_page, accept_footprint_counts_page, accept_footprint_page,
     accept_profile_live_page, bridge_emit, claim_for_session, drop_live_profile, log_warn,
     ticks_slots, BridgeEvents, BridgeState, Inbound, InboundOutcome, IndicatorTickView,
-    IndicatorTicksRequest, IndicatorTicksUnavailableView, IndicatorTicksView, PROFILE_LIVE_KEY,
-    TICK_ANSWER_TIMEOUT,
+    IndicatorTicksRequest, IndicatorTicksUnavailableView, IndicatorTicksView,
+    CHART_TICK_BARS_LIVE_KEY, PROFILE_LIVE_KEY, TICK_ANSWER_TIMEOUT,
 };
 use std::{sync::Arc, time::Instant};
 use trading_core::protocol::{
@@ -34,6 +35,11 @@ pub(super) fn ticks_snapshot(
 ) -> Option<InboundOutcome> {
     let request = ticks_slots(inbound.state).take_awaited(&snapshot.request_id)?;
     if snapshot.validate(&request.page).is_err() {
+        if request.key == CHART_TICK_BARS_LIVE_KEY {
+            // The live page will never be answered, so the tail is told to ask its window again
+            // instead of waiting for it in flight on every later quote.
+            abandon_chart_tick_read(inbound.state, inbound.events, &request.key);
+        }
         if request.key == PROFILE_LIVE_KEY {
             // The page the profile waited for is gone: keeping the read in flight would freeze it.
             drop_live_profile(inbound.state);
@@ -169,8 +175,8 @@ fn fail_awaited_tick(
         request.key, request.page.symbol, request.page.from_ms, request.page.to_ms
     ));
     if abandon_chart_tick_read(state, events, &request.key) {
-        // No frontend waits for the chart's own key: the bars its pages built stay drawn, and the
-        // chart learns from them that nothing older is coming.
+        // No frontend waits for either of the chart's keys: a walk page ends with the bars its pages
+        // built still drawn, and a lost live page is asked for again by the next quote.
         return;
     }
     if abandon_footprint_read(state, events, &request.key) {

@@ -9,9 +9,16 @@
 //! sizes its windows from the rate the page before it showed, so a thousand-tick bar chart fills a
 //! pane in about four pages instead of ten with half of them thrown away.
 //!
+//! A pane that drew then follows the feed: every accepted quote of the chart symbol asks the read for
+//! the ticks after the ones it took, and the bars those ticks change publish as a live draw on the
+//! same event. The interval the chart showed before keeps that live tail while its bars stay on
+//! screen, until the read that replaced it draws its own opening.
+//!
 //! Everything here expects the caller to hold `session_work`, which every caller already does: both
 //! commands and the ticks answer all run inside that gate.
 
+use super::footprint_ticks::quote_read_end_ms;
+use super::state::ChartTickReads;
 use super::{
     bridge_emit, cached_tick_size, log_warn, queue_indicator_ticks, tauri_events, BridgeEvents,
     BridgeState, IndicatorTicksRequest, TickHistorySnapshot,
@@ -28,6 +35,10 @@ use trading_core::tick_bars::{priced_ticks, RangeSize, TickBar, TickGrouping};
 /// The key the chart's tick read is routed under. The frontend never asks for it, and an answer under
 /// it fills the chart's own read instead of being published as `indicator-ticks`.
 pub(crate) const CHART_TICK_BARS_KEY: &str = "chart-tick-bars";
+
+/// The key the live tail's pages are routed under: apart from the read's own walk, so neither
+/// replaces the other's answer.
+pub(crate) const CHART_TICK_BARS_LIVE_KEY: &str = "chart-tick-bars-live";
 
 /// The event the bars of the chart's tick read are published on.
 pub(crate) const CHART_TICK_BARS_EVENT: &str = "chart-tick-bars";
@@ -47,6 +58,11 @@ const INVALID_INSTANT: &str = "invalid tick chart instant";
 /// The refusal of a range grouping the host cannot measure: a range bar is as wide as a count of the
 /// symbol's tick sizes, and the host knows none for its symbol.
 const RANGE_TICK_SIZE_UNKNOWN: &str = "range tick size unknown";
+
+/// What a stalled live tail tells the log once: a hole it cannot read across keeps its bars where
+/// they are until the chart shows the interval again.
+const LIVE_STALLED_MESSAGE: &str =
+    "the live bars stop following the feed until the interval is shown again";
 
 /// How the chart turned an interval into bars, as the frontend names it.
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -140,7 +156,8 @@ pub(crate) struct ChartTickBarsView {
     pub(crate) symbol: String,
     pub(crate) interval: String,
     /// `opening` for the pane the read filled, `older` for the page a scroll asked for, `rebuilt`
-    /// for a range read's whole series after an older page.
+    /// for a range read's whole series after an older page, `live` for the bars a quote's ticks
+    /// changed.
     pub(crate) phase: &'static str,
     pub(crate) bars: Vec<ChartTickBarView>,
     /// Whether the chart may ask for older bars after these.
@@ -173,7 +190,9 @@ impl From<TickBar> for ChartTickBarView {
 }
 
 /// Reads `interval`'s ticks of the chart symbol and draws the bars they build, replacing the read in
-/// flight: the chart shows one tick interval at a time, so the latest read wins.
+/// flight: the chart shows one tick interval at a time, so the latest read wins. The interval it drew
+/// before is kept until this read's opening lands, because the chart keeps drawing that one's bars
+/// until then.
 ///
 /// Async, like the other commands that take the session gate, so the gate is never taken on the
 /// thread that draws the window.
@@ -241,10 +260,15 @@ pub(crate) fn show_chart_tick_bars_inner(
             read,
         };
         let step = held.take_step(step);
-        *chart_tick_read(state) = Some(held);
+        let mut slot = chart_tick_reads(state);
+        let outgoing = outgoing_read(slot.take(), &held);
+        *slot = Some(ChartTickReads {
+            current: held,
+            outgoing,
+        });
         step
     };
-    publish_step(state, events, step, page_bound);
+    publish_step(state, events, CHART_TICK_BARS_KEY, step, page_bound);
     Ok(())
 }
 
@@ -270,14 +294,14 @@ pub(crate) fn request_older_chart_tick_bars_inner(
         .lock()
         .map_err(|_| "bridge session unavailable".to_string())?;
     let step = {
-        let mut read = chart_tick_read(state);
-        let Some(held) = read.as_mut() else {
+        let mut slot = chart_tick_reads(state);
+        let Some(reads) = slot.as_mut() else {
             return Ok(());
         };
-        let step = held.read.request_older(page_bound);
-        held.take_step(step)
+        let step = reads.current.read.request_older(page_bound);
+        reads.current.take_step(step)
     };
-    publish_step(state, events, step, page_bound);
+    publish_step(state, events, CHART_TICK_BARS_KEY, step, page_bound);
     Ok(())
 }
 
@@ -297,28 +321,71 @@ pub(crate) fn stop_chart_tick_bars_inner(state: &BridgeState) -> Result<(), Stri
     Ok(())
 }
 
-/// Folds one answered page of the chart's tick read in and answers whether `key` is its reserved key;
-/// a key that is not feeds the frontend's `indicator-ticks` event instead.
+/// Asks the read whose bars the chart draws for the ticks after the ones it took, because a quote of
+/// the chart symbol says the feed reached `quote_time_ms`: the window is queued under the live tail's
+/// key, with no read locked. Nothing publishes here — the live draw comes with the page's answer — and
+/// `events` only keeps the shape the accept path shares.
+pub(crate) fn follow_chart_tick_quote(
+    state: &BridgeState,
+    _events: &Arc<dyn BridgeEvents>,
+    quote_time_ms: i64,
+) {
+    let Some(symbol) = chart_symbol(state) else {
+        return;
+    };
+    let page_bound = page_bound(state);
+    let read_end_ms = quote_read_end_ms(state, quote_time_ms);
+    let window = {
+        let mut slot = chart_tick_reads(state);
+        let Some(reads) = slot.as_mut() else {
+            return;
+        };
+        let held = live_read(reads);
+        if held.symbol != symbol {
+            return;
+        }
+        held.read.follow_quote(read_end_ms, page_bound)
+    };
+    let Some(window) = window else {
+        return;
+    };
+    queue_page(
+        state,
+        CHART_TICK_BARS_LIVE_KEY,
+        ChartTickPage { symbol, window },
+        page_bound,
+    );
+}
+
+/// Folds one answered page of the chart's tick read in and answers whether `key` is one of its
+/// reserved keys; a key that is neither feeds the frontend's `indicator-ticks` event instead.
 pub(crate) fn accept_chart_tick_page(
     state: &BridgeState,
     events: &Arc<dyn BridgeEvents>,
     key: &str,
     snapshot: &TickHistorySnapshot,
 ) -> bool {
-    if key != CHART_TICK_BARS_KEY {
-        return false;
+    if key == CHART_TICK_BARS_KEY {
+        accept_walk_page(state, events, snapshot);
+        return true;
     }
-    let page_bound = page_bound(state);
+    if key == CHART_TICK_BARS_LIVE_KEY {
+        accept_live_tail_page(state, events, snapshot);
+        return true;
+    }
+    false
+}
+
+/// Folds one answered page of the read's own walk in: the bars it builds publish, and the page it
+/// asks next is queued under the same key. An opening draw hands the chart over to this read, so the
+/// read it replaced is dropped.
+fn accept_walk_page(
+    state: &BridgeState,
+    events: &Arc<dyn BridgeEvents>,
+    snapshot: &TickHistorySnapshot,
+) {
     let priced = priced_ticks(&snapshot.ticks);
-    let step = {
-        let mut read = chart_tick_read(state);
-        let Some(held) = read.as_mut() else {
-            return true;
-        };
-        if held.symbol != snapshot.symbol {
-            // A page of the symbol the chart stopped showing: its read is gone with it.
-            return true;
-        }
+    let folded = fold_chart_tick_page(state, snapshot, walk_read, |held, page_bound| {
         let step = held.read.accept_page(
             snapshot.from_ms,
             snapshot.to_ms,
@@ -328,38 +395,111 @@ pub(crate) fn accept_chart_tick_page(
             page_bound,
         );
         held.take_step(step)
+    });
+    let Some((step, page_bound)) = folded else {
+        return;
     };
-    publish_step(state, events, step, page_bound);
-    true
+    forget_outgoing_once_drawn(state);
+    publish_step(state, events, CHART_TICK_BARS_KEY, step, page_bound);
 }
 
-/// Ends the chart's tick read where it stands, because the peer could not answer one of its pages,
-/// and answers whether `key` is its reserved key. The read publishes the bars it holds, so the chart
-/// keeps them.
+/// Folds one answered page of the live tail in: the bars its ticks changed publish as a live draw, and
+/// the window it asks next is queued under the live key.
+fn accept_live_tail_page(
+    state: &BridgeState,
+    events: &Arc<dyn BridgeEvents>,
+    snapshot: &TickHistorySnapshot,
+) {
+    let priced = priced_ticks(&snapshot.ticks);
+    let newest_answered_ms = snapshot.ticks.last().map(|tick| tick.time_ms);
+    let folded = fold_chart_tick_page(state, snapshot, live_read, |held, page_bound| {
+        let live = held.read.accept_live_page(
+            snapshot.from_ms,
+            snapshot.to_ms,
+            snapshot.complete,
+            newest_answered_ms,
+            &priced,
+            page_bound,
+        );
+        let step = held.take_step(ReadStep {
+            draw: live.draw,
+            next: live.next,
+        });
+        (step, live.stalled)
+    });
+    let Some(((step, stalled), page_bound)) = folded else {
+        return;
+    };
+    if stalled {
+        log_warn(&format!(
+            "chart tick bars {} live tail stalled at {}..{}: {LIVE_STALLED_MESSAGE}",
+            snapshot.symbol, snapshot.from_ms, snapshot.to_ms
+        ));
+    }
+    publish_step(state, events, CHART_TICK_BARS_LIVE_KEY, step, page_bound);
+}
+
+/// Folds a page of `snapshot`'s symbol into the read `pick` names with `fold`, and names the page
+/// bound the fold used; `None` when no chart holds a read or the page is of another symbol.
+fn fold_chart_tick_page<T>(
+    state: &BridgeState,
+    snapshot: &TickHistorySnapshot,
+    pick: fn(&mut ChartTickReads) -> &mut HeldChartTickRead,
+    fold: impl FnOnce(&mut HeldChartTickRead, u32) -> T,
+) -> Option<(T, u32)> {
+    let page_bound = page_bound(state);
+    let mut slot = chart_tick_reads(state);
+    let held = pick(slot.as_mut()?);
+    if held.symbol != snapshot.symbol {
+        // A page of the symbol the chart stopped showing: its read is gone with it.
+        return None;
+    }
+    Some((fold(held, page_bound), page_bound))
+}
+
+/// Ends the read whose pages the peer cannot answer where it stands, and answers whether `key` is one
+/// of the chart's reserved keys. A page of the walk ends the read the chart shows with the bars it
+/// holds, so the chart keeps them; a live page is only forgotten, so the tick tail asks its window
+/// again on the next quote.
 pub(crate) fn abandon_chart_tick_read(
     state: &BridgeState,
     events: &Arc<dyn BridgeEvents>,
     key: &str,
 ) -> bool {
+    if key == CHART_TICK_BARS_LIVE_KEY {
+        forget_live_page(state);
+        return true;
+    }
     if key != CHART_TICK_BARS_KEY {
         return false;
     }
     let page_bound = page_bound(state);
     let step = {
-        let mut read = chart_tick_read(state);
-        let Some(held) = read.as_mut() else {
+        let mut slot = chart_tick_reads(state);
+        let Some(reads) = slot.as_mut() else {
             return true;
         };
-        let step = held.read.abandon();
-        held.take_step(step)
+        let step = reads.current.read.abandon();
+        reads.current.take_step(step)
     };
-    publish_step(state, events, step, page_bound);
+    forget_outgoing_once_drawn(state);
+    publish_step(state, events, CHART_TICK_BARS_KEY, step, page_bound);
     true
 }
 
-/// Forgets the chart's tick read: another session or chart symbol computes from here.
+/// Forgets the live page in flight: no tick is taken from it, so the next quote asks its window
+/// again.
+fn forget_live_page(state: &BridgeState) {
+    let mut slot = chart_tick_reads(state);
+    let Some(reads) = slot.as_mut() else {
+        return;
+    };
+    live_read(reads).read.abandon_live();
+}
+
+/// Forgets the chart's tick reads: another session or chart symbol computes from here.
 pub(crate) fn drop_chart_tick_read(state: &BridgeState) {
-    *chart_tick_read(state) = None;
+    *chart_tick_reads(state) = None;
 }
 
 /// Publishes the bars one step draws and queues the page it asks next, with no read locked: the
@@ -367,6 +507,7 @@ pub(crate) fn drop_chart_tick_read(state: &BridgeState) {
 fn publish_step(
     state: &BridgeState,
     events: &Arc<dyn BridgeEvents>,
+    key: &str,
     step: ChartTickStep,
     page_bound: u32,
 ) {
@@ -374,15 +515,16 @@ fn publish_step(
         bridge_emit(events, CHART_TICK_BARS_EVENT, view);
     }
     if let Some(page) = step.next {
-        queue_page(state, page, page_bound);
+        queue_page(state, key, page, page_bound);
     }
 }
 
-/// Queues one page of the chart's tick read on the indicator ticks route.
-fn queue_page(state: &BridgeState, page: ChartTickPage, page_bound: u32) {
+/// Queues one page of the chart's tick read on the indicator ticks route, under the key its pages are
+/// routed by.
+fn queue_page(state: &BridgeState, key: &str, page: ChartTickPage, page_bound: u32) {
     let window = page.window;
     let request = IndicatorTicksRequest::build(
-        CHART_TICK_BARS_KEY.to_owned(),
+        key.to_owned(),
         page.symbol,
         window.from_ms,
         window.to_ms,
@@ -398,8 +540,56 @@ fn queue_page(state: &BridgeState, page: ChartTickPage, page_bound: u32) {
     }
 }
 
-/// The chart's tick read slot: the single place naming the poisoned-mutex expectation.
-fn chart_tick_read(state: &BridgeState) -> MutexGuard<'_, Option<HeldChartTickRead>> {
+/// The symbol the chart shows: the tick read follows no other.
+fn chart_symbol(state: &BridgeState) -> Option<String> {
+    state
+        .market
+        .lock()
+        .expect("market mutex poisoned")
+        .symbol
+        .clone()
+}
+
+/// The read the chart's own walk takes: the interval whose bars it shows now. Its older pages are its
+/// own alone.
+fn walk_read(reads: &mut ChartTickReads) -> &mut HeldChartTickRead {
+    &mut reads.current
+}
+
+/// The read the live tail follows: the outgoing one while the chart still draws that one's bars, else
+/// the read it shows now. Only one read at a time asks live pages, so one live key carries them.
+fn live_read(reads: &mut ChartTickReads) -> &mut HeldChartTickRead {
+    reads.outgoing.as_mut().unwrap_or(&mut reads.current)
+}
+
+/// The read the chart still draws while `next` opens: the one it shows now, once that one has drawn
+/// its opening and reads the same symbol. Another symbol's bars are dropped at once, so its read is
+/// not kept.
+fn outgoing_read(
+    previous: Option<ChartTickReads>,
+    next: &HeldChartTickRead,
+) -> Option<HeldChartTickRead> {
+    let previous = previous?;
+    if previous.current.symbol != next.symbol || !previous.current.read.has_drawn() {
+        return None;
+    }
+    Some(previous.current)
+}
+
+/// Forgets the outgoing read once the read the chart shows has published its opening, whichever way:
+/// from then on the bars on screen, and the live tail behind them, are that read's.
+fn forget_outgoing_once_drawn(state: &BridgeState) {
+    let mut slot = chart_tick_reads(state);
+    let Some(reads) = slot.as_mut() else {
+        return;
+    };
+    if reads.current.read.has_drawn() {
+        reads.outgoing = None;
+    }
+}
+
+/// The chart's tick reads slot: the single place naming the poisoned-mutex expectation.
+fn chart_tick_reads(state: &BridgeState) -> MutexGuard<'_, Option<ChartTickReads>> {
     state
         .chart_tick_read
         .lock()

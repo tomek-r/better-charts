@@ -1,6 +1,6 @@
 use super::super::{
     bridge_emit, clear_indicator_series, clear_indicator_ticks, clear_profile_bar_slots,
-    follow_footprint_quote, follow_profile_quote, footprint_needed,
+    follow_chart_tick_quote, follow_footprint_quote, follow_profile_quote, footprint_needed,
     invalidate_validated_order_check, start_footprint_read, AccountSnapshot, AccountView,
     BarUpdate, BridgeEvents, BridgeState, MarketSnapshot, QuoteUpdate, QuoteView,
 };
@@ -220,6 +220,9 @@ pub(crate) fn accept_quote(
     // The quote only says the chart symbol traded: the forming bar's footprint comes from MT5's tick
     // history, which the quote makes the host read again, as far as the quote's own millisecond.
     follow_footprint_quote(state, events, quote.time_ms);
+    // The tick chart's live bars come from MT5's tick history too, as far as the quote's own
+    // millisecond.
+    follow_chart_tick_quote(state, events, quote.time_ms);
     // The open price profile's ticks come from MT5's tick history too, so the quote asks for them.
     follow_profile_quote(state, quote.time_ms);
     let view = QuoteView::from(quote);
