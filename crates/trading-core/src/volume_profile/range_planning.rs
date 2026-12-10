@@ -9,11 +9,6 @@ impl TickRange {
     pub fn is_valid(self) -> bool {
         self.start_ms < self.end_ms
     }
-
-    /// Kept as a compatibility alias; new code should use [`Self::is_valid`].
-    pub fn valid(self) -> bool {
-        self.is_valid()
-    }
 }
 
 /// Plans disjoint requests for a half-open range. Cached complete ranges are

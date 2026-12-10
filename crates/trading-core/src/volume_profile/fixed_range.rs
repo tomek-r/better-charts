@@ -289,8 +289,7 @@ fn level_strings(
 /// tick adds 2 to Bid+Ask but 1 to Total; an ask-only tick adds Total weight
 /// at its bid price while its Ask weight lands at the ask price). This is
 /// intended product behavior. Flags are read with the module constants
-/// [`TICK_FLAG_BID`] and [`TICK_FLAG_ASK`] (MT5/MQL5 values `2` and `4`),
-/// the same constants [`calculate_volume_profile`] uses.
+/// [`TICK_FLAG_BID`] and [`TICK_FLAG_ASK`] (MT5/MQL5 values `2` and `4`).
 ///
 /// # Bins
 ///
