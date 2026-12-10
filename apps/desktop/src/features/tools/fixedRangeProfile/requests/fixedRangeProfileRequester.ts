@@ -12,6 +12,8 @@ export const DEFAULT_PROFILE_REQUEST_PARAMS: ProfileRequestParams = {
   valueAreaPercent: DEFAULT_VALUE_AREA_PERCENT,
 };
 const LIVE_PROFILE_REFRESH_MS = 2000;
+/** Two refresh periods: the host's live results replace the reload while they keep coming. */
+const LIVE_RESULT_FRESH_MS = 4000;
 /** How long the awaited request may stay unanswered before the chart shows a loading spinner. */
 export const SLOW_PROFILE_SPINNER_DELAY_MS = 6000;
 /** Repaint period of the visible spinner (about 30 fps); no repaints are scheduled while it is hidden. */
@@ -47,6 +49,8 @@ export class FixedRangeProfileRequester {
   private lastSentAt = 0;
   private refreshTimer: ReturnType<typeof setTimeout> | undefined;
   private refreshRange: FixedRangeProfileRange | undefined;
+  /** When the newest live result arrived; while they keep coming the throttled reload stays away. */
+  private lastLiveResultAtMs: number | undefined;
   /** Counts down the slow-load delay of the awaited request, then drives the spinner's repaints. */
   private spinnerTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly unsubscribe: Array<() => void>;
@@ -60,6 +64,7 @@ export class FixedRangeProfileRequester {
   ) {
     this.unsubscribe = [
       port.onTickProfile((profile) => this.acceptProfileResult(profile)),
+      port.onTickProfileLive((profile) => this.acceptLiveResult(profile)),
       port.onTickProfileCancelled((event) => {
         if (this.isAwaitedRequest(event)) {
           this.abandonPendingRequest();
@@ -126,7 +131,15 @@ export class FixedRangeProfileRequester {
     }
     this.host.requestRepaint();
     if (!nothingToRequest) {
-      this.port.requestTickProfile({ symbol, fromMs, endMs: requestEnd, ...this.requestParams() });
+      // A range the live edge cut short is still open, so the host keeps that window live up to the range's end.
+      const stillOpen = requestEnd < range.endMs;
+      this.port.requestTickProfile({
+        symbol,
+        fromMs,
+        endMs: requestEnd,
+        ...(stillOpen ? { liveUntilMs: range.endMs } : {}),
+        ...this.requestParams(),
+      });
     }
   }
 
@@ -159,6 +172,10 @@ export class FixedRangeProfileRequester {
         }
         const expected = this.expected;
         if (expected && !expected.settled && Date.now() - expected.sentAt < IN_FLIGHT_SAFETY_MS) {
+          scheduleRefresh(LIVE_PROFILE_REFRESH_MS);
+          return;
+        }
+        if (this.liveResultsArriving()) {
           scheduleRefresh(LIVE_PROFILE_REFRESH_MS);
           return;
         }
@@ -235,5 +252,39 @@ export class FixedRangeProfileRequester {
       this.hideSpinner();
       this.host.requestRepaint();
     }
+  }
+
+  /**
+   * A live result continues the window the host holds open: it names the newest tick instant the host folded, so it
+   * replaces the painted profile at once. Only the settled request it extends may paint, and only inside the
+   * committed range that requested the live window.
+   */
+  private acceptLiveResult(profile: ProfileResult): void {
+    const expected = this.expected;
+    const range = this.committedRange();
+    if (expected === undefined || !expected.settled || range === null) {
+      return;
+    }
+    if (profile.symbol !== expected.symbol || profile.symbol !== this.host.currentMarket.symbol()) {
+      return;
+    }
+    if (profile.fromMs !== expected.fromMs || profile.endMs <= expected.endMs || profile.endMs > range.endMs) {
+      return;
+    }
+    this.paintLiveResult(profile);
+    // The awaited end moves with the paint, so the full result of the older window is stale from here on.
+    this.expected = { ...expected, endMs: profile.endMs };
+    this.lastLiveResultAtMs = Date.now();
+  }
+
+  private paintLiveResult(profile: ProfileResult): void {
+    this.state.profile = profile;
+    this.state.range = { fromMs: profile.fromMs, toMs: profile.endMs };
+    this.host.requestRepaint();
+  }
+
+  /** Whether the host is still folding quotes: while it is, the throttled reload waits another period. */
+  private liveResultsArriving(): boolean {
+    return this.lastLiveResultAtMs !== undefined && Date.now() - this.lastLiveResultAtMs < LIVE_RESULT_FRESH_MS;
   }
 }

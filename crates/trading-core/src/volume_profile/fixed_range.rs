@@ -499,7 +499,7 @@ pub(super) fn finish_profile(
 
 /// Exact streaming price counts: memory scales with distinct contributing
 /// prices rather than the number of historical ticks. No sampling or rebinning.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct FixedRangeProfileAccumulator {
     prices: HashMap<Decimal, [u64; 3]>,
     bids: HashSet<Decimal>,

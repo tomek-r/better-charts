@@ -2,15 +2,17 @@
 //! history and tick-profile requests, symbol search and the reconciliation
 //! status reader.
 
+use super::super::profile_live::{start_live_from_seed, wants_live_profile, LiveSeed};
 use super::super::{
     build_streamed_tick_profile, build_tick_profile, cache_line, can_estimate,
-    clear_profile_bar_slots, invalidate_validated_order_check, is_unavailable_other_symbol,
-    log_decision, log_info, now_ms, series_slots, ticks_slots, AccountView, BridgeState,
-    BridgeStatus, HistoryRequest, IndicatorSeriesRequest, IndicatorTicksRequest, MarketSnapshot,
-    Mt5BackendState, Mt5BackendStatus, PortfolioView, ProfileSettings, ProfileSource, QuoteView,
-    ReconciliationStatus, SourceDecision, SourceReason, State, SymbolInfoRequest,
-    SymbolSearchRequest, SymbolSearchResultView, TickHistoryRequest, TickPageResult,
-    TickProfileCancelledView, TickProfileProgress, TickProfileRequest, TickProfileResult,
+    clear_profile_bar_slots, drop_live_profile, invalidate_validated_order_check,
+    is_unavailable_other_symbol, log_decision, log_info, now_ms, series_slots, target_live_profile,
+    ticks_slots, AccountView, BridgeState, BridgeStatus, HistoryRequest, IndicatorSeriesRequest,
+    IndicatorTicksRequest, LiveTarget, MarketSnapshot, Mt5BackendState, Mt5BackendStatus,
+    PortfolioView, ProfileSettings, ProfileSource, QuoteView, ReconciliationStatus, SourceDecision,
+    SourceReason, State, SymbolInfoRequest, SymbolSearchRequest, SymbolSearchResultView,
+    TickHistoryRequest, TickPageResult, TickProfileCancelledView, TickProfileProgress,
+    TickProfileRequest, TickProfileResult,
 };
 use tauri::Emitter;
 use trading_core::volume_profile::{value_area_fraction, RowLayout};
@@ -361,7 +363,11 @@ pub(crate) fn request_indicator_ticks_inner(
     Ok(())
 }
 
+/// Loads the tick profile of a chart-symbol range. `live_until_ms` names the
+/// range's own end when the frontend wants that window kept live after this
+/// load; a missing or null value asks for a one-off profile.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn request_tick_profile(
     app: tauri::AppHandle,
     state: State<'_, BridgeState>,
@@ -370,14 +376,16 @@ pub(crate) fn request_tick_profile(
     end_ms: i64,
     rows_layout: RowLayout,
     value_area_percent: u8,
+    live_until_ms: Option<i64>,
 ) -> Result<(), String> {
-    match request_tick_profile_inner(
+    match start_tick_profile(
         &state,
         symbol,
         from_ms,
         end_ms,
         rows_layout,
         value_area_percent,
+        live_until_ms,
     )? {
         ProfileStart::Ready(result) => {
             let _ = app.emit("tick-profile", *result);
@@ -399,13 +407,18 @@ pub(crate) enum ProfileStart {
     Loading(Option<TickProfileProgress>),
 }
 
-pub(crate) fn request_tick_profile_inner(
+/// Starts a tick-profile load of a chart-symbol range and records the window
+/// the frontend wants kept live: only a live end after the request's own end
+/// keeps anything live, every accepted request supersedes the previous window,
+/// and a refused one leaves that window alone.
+pub(crate) fn start_tick_profile(
     state: &BridgeState,
     symbol: String,
     from_ms: i64,
     end_ms: i64,
     layout: RowLayout,
     value_area_percent: u8,
+    live_until_ms: Option<i64>,
 ) -> Result<ProfileStart, String> {
     layout
         .validate_request()
@@ -444,6 +457,9 @@ pub(crate) fn request_tick_profile_inner(
     {
         return Err("profile symbol does not match the active chart".into());
     }
+    // Every accepted request supersedes the previous live window, including
+    // one that keeps nothing live.
+    target_live_profile(state, live_target(&symbol, from_ms, end_ms, live_until_ms));
     let profile = TickProfileRequest {
         wire: wire.clone(),
         settings: ProfileSettings { layout, value_area },
@@ -488,17 +504,28 @@ pub(crate) fn request_tick_profile_inner(
     };
     if let Some(snapshot) = cached {
         drop(session_work);
-        let result = match snapshot.map_err(str::to_owned)? {
+        let (built, request, seed) = match snapshot.map_err(str::to_owned)? {
             TickPageResult::Final(snapshot, request) => {
-                build_tick_profile(state, snapshot, &request)
+                let seed = wants_live_profile(state, &request)
+                    .then_some(&snapshot)
+                    .and_then(LiveSeed::from_snapshot);
+                (build_tick_profile(state, snapshot, &request), request, seed)
             }
             TickPageResult::Streamed(compact, request) => {
-                build_streamed_tick_profile(state, compact, &request)
+                let seed = wants_live_profile(state, &request)
+                    .then(|| LiveSeed::from_counts(compact.counts.clone(), compact.complete));
+                (
+                    build_streamed_tick_profile(state, compact, &request),
+                    request,
+                    seed,
+                )
             }
             _ => return Err("invalid cached profile result".into()),
-        }
-        .map_err(str::to_owned)?;
-        log_info(&cache_line(&profile, ProfileSource::Ticks));
+        };
+        let result = built.map_err(str::to_owned)?;
+        // A cached profile keeps the window the frontend asked for live too.
+        start_live_from_seed(state, &request, seed);
+        log_info(&cache_line(&request, ProfileSource::Ticks));
         return Ok(ProfileStart::Ready(Box::new(result)));
     }
     // The load is not cached: ask the bars what it would cost before choosing
@@ -542,6 +569,44 @@ pub(crate) fn request_tick_profile_inner(
     Ok(ProfileStart::Loading(progress))
 }
 
+/// The live window an accepted request asks for, `None` when the range ends
+/// with the request: a live end at or before `end_ms` keeps nothing live.
+fn live_target(
+    symbol: &str,
+    from_ms: i64,
+    end_ms: i64,
+    live_until_ms: Option<i64>,
+) -> Option<LiveTarget> {
+    let live_until_ms = live_until_ms.filter(|until_ms| *until_ms > end_ms)?;
+    Some(LiveTarget {
+        symbol: symbol.to_owned(),
+        from_ms,
+        to_ms: end_ms,
+        live_until_ms,
+    })
+}
+
+/// The tests' entry point for a profile that keeps nothing live.
+#[cfg(test)]
+pub(crate) fn request_tick_profile_inner(
+    state: &BridgeState,
+    symbol: String,
+    from_ms: i64,
+    end_ms: i64,
+    layout: RowLayout,
+    value_area_percent: u8,
+) -> Result<ProfileStart, String> {
+    start_tick_profile(
+        state,
+        symbol,
+        from_ms,
+        end_ms,
+        layout,
+        value_area_percent,
+        None,
+    )
+}
+
 #[tauri::command]
 pub(crate) fn cancel_tick_profile(
     app: tauri::AppHandle,
@@ -562,8 +627,11 @@ pub(crate) fn cancel_active_tick_profile(state: &BridgeState) -> Option<TickProf
 }
 
 /// Cancels the active profile load; the caller already holds `session_work`.
-/// Returns the view the frontend needs to stop waiting for it.
+/// The live window it seeded goes with the load, so nothing keeps following
+/// the chart symbol. Returns the view the frontend needs to stop waiting for
+/// it.
 fn cancel_tick_profile_locked(state: &BridgeState) -> Option<TickProfileCancelledView> {
+    drop_live_profile(state);
     *state
         .pending_tick_profile
         .lock()

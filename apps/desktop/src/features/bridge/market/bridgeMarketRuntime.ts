@@ -568,6 +568,7 @@ export function createBridgeMarketRuntime(
    */
   const forwardMarketDataEvents = () => [
     forward<ProfileResult>('tick-profile', (payload) => publisher.publishTickProfile(payload)),
+    forward<ProfileResult>('tick-profile-live', (payload) => publisher.publishTickProfileLive(payload)),
     forward<ProfileCancelled>('tick-profile-cancelled', (payload) => publisher.publishTickProfileCancelled(payload)),
     forward<ProfileError>('tick-profile-error', (payload) => publisher.publishTickProfileError(payload)),
   ];
