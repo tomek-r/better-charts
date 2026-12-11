@@ -182,9 +182,7 @@ pub(crate) fn live_counts_from_snapshot(
     snapshot: &TickHistorySnapshot,
 ) -> Option<FixedRangeProfileAccumulator> {
     let mut counts = FixedRangeProfileAccumulator::new(MAX_PROFILE_PRICES);
-    for tick in &snapshot.ticks {
-        counts.push(&profile_tick(tick)?).ok()?;
-    }
+    push_counts(&mut counts, &snapshot.ticks).ok()?;
     Some(counts)
 }
 
@@ -236,13 +234,16 @@ pub(crate) fn wants_live_profile(state: &BridgeState, request: &TickProfileReque
 
 /// Starts the live profile of a finished profile of an open range: only for
 /// the window the frontend asked for, and only while the histogram is small
-/// enough to be recomputed under the session gate.
+/// enough to be recomputed under the session gate. A missing seed leaves
+/// nothing live.
 pub(crate) fn start_live_profile(
     state: &BridgeState,
     request: &TickProfileRequest,
-    counts: FixedRangeProfileAccumulator,
-    complete: bool,
+    seed: Option<LiveSeed>,
 ) {
+    let Some(seed) = seed else {
+        return;
+    };
     let mut slot = live_slot(state);
     let Some(target) = slot.target.as_ref() else {
         return;
@@ -251,28 +252,15 @@ pub(crate) fn start_live_profile(
         return;
     }
     let live_until_ms = target.live_until_ms;
-    if counts.price_count() > MAX_LIVE_PROFILE_PRICES {
+    if seed.counts.price_count() > MAX_LIVE_PROFILE_PRICES {
         return;
     }
     slot.live = Some(LiveProfile::new(
         request.clone(),
         live_until_ms,
-        counts,
-        complete,
+        seed.counts,
+        seed.complete,
     ));
-}
-
-/// Starts the live profile of a finished profile from the seed taken before
-/// its build; `None` leaves nothing live.
-pub(crate) fn start_live_from_seed(
-    state: &BridgeState,
-    request: &TickProfileRequest,
-    seed: Option<LiveSeed>,
-) {
-    let Some(seed) = seed else {
-        return;
-    };
-    start_live_profile(state, request, seed.counts, seed.complete);
 }
 
 /// Asks for the ticks a new quote brought when the live profile is due for
@@ -326,7 +314,10 @@ pub(crate) fn accept_profile_live_page(
             LiveFold::Folded | LiveFold::Closed => Some(live.result(cached)),
         };
         if fold == LiveFold::Ended {
-            log_warn(&unfolded_page_line(snapshot));
+            log_warn(&format!(
+                "live profile cannot fold {} page {}..{}",
+                snapshot.symbol, snapshot.from_ms, snapshot.to_ms
+            ));
         }
         if matches!(fold, LiveFold::Closed | LiveFold::Ended) {
             slot.live = None;
@@ -369,14 +360,6 @@ fn live_read_bound(state: &BridgeState) -> u32 {
         .lock()
         .expect("transfer limits mutex poisoned");
     transfer_limits.max_ticks_per_page
-}
-
-/// The warning a page the live profile cannot fold produces.
-fn unfolded_page_line(snapshot: &TickHistorySnapshot) -> String {
-    let symbol = &snapshot.symbol;
-    let from_ms = snapshot.from_ms;
-    let to_ms = snapshot.to_ms;
-    format!("live profile cannot fold {symbol} page {from_ms}..{to_ms}")
 }
 
 /// The ticks a page contributes and the edge it moves the profile to. An
@@ -719,29 +702,49 @@ mod tests {
             to_ms: RANGE_TO_MS,
             live_until_ms: LIVE_UNTIL_MS,
         };
-        start_live_profile(&state, &request, seed_counts(), false);
+        start_live_profile(
+            &state,
+            &request,
+            Some(LiveSeed::from_counts(seed_counts(), false)),
+        );
         assert!(live_slot(&state).live.is_none(), "no target asked");
 
         target_live_profile(&state, Some(target.clone()));
         assert!(wants_live_profile(&state, &request));
-        start_live_profile(&state, &request, seed_counts(), false);
+        start_live_profile(
+            &state,
+            &request,
+            Some(LiveSeed::from_counts(seed_counts(), false)),
+        );
         assert!(live_slot(&state).live.is_some());
 
         let mut closed_target = target.clone();
         closed_target.live_until_ms = RANGE_TO_MS;
         target_live_profile(&state, Some(closed_target));
-        start_live_profile(&state, &request, seed_counts(), false);
+        start_live_profile(
+            &state,
+            &request,
+            Some(LiveSeed::from_counts(seed_counts(), false)),
+        );
         assert!(live_slot(&state).live.is_none(), "the range already ended");
 
         let mut foreign_target = target.clone();
         foreign_target.symbol = "GER40".to_owned();
         target_live_profile(&state, Some(foreign_target));
-        start_live_profile(&state, &request, seed_counts(), false);
+        start_live_profile(
+            &state,
+            &request,
+            Some(LiveSeed::from_counts(seed_counts(), false)),
+        );
         assert!(!wants_live_profile(&state, &request));
         assert!(live_slot(&state).live.is_none(), "another symbol");
 
         target_live_profile(&state, Some(target));
-        start_live_profile(&state, &request, seed_counts(), false);
+        start_live_profile(
+            &state,
+            &request,
+            Some(LiveSeed::from_counts(seed_counts(), false)),
+        );
         target_live_profile(&state, None);
         assert!(!wants_live_profile(&state, &request));
         assert!(live_slot(&state).live.is_none(), "target cleared");

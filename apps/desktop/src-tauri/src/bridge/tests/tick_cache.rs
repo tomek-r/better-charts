@@ -513,7 +513,9 @@ fn complete_empty_cache_hit_builds_a_final_profile_without_an_active_page() {
     controller.finish();
 
     assert!(controller.begin(request).is_empty());
-    let (snapshot, request) = controller.final_from_cache().unwrap();
+    let (FinishedTicks::Raw(snapshot), request) = controller.finished_from_cache().unwrap() else {
+        panic!("a cached raw profile finishes as its snapshot");
+    };
     assert!(snapshot.complete);
     assert_eq!(snapshot.tick_size, "0.1");
     let state = BridgeState::with_symbol_cache_path(None);
@@ -565,7 +567,9 @@ fn cache_coverage_reuses_only_non_overlapping_pages_without_duplicate_ticks() {
 
     assert_eq!(controller.entries.len(), 2);
     assert!(controller.begin(tick_request(0, 10)).is_empty());
-    let (snapshot, _) = controller.final_from_cache().unwrap();
+    let (FinishedTicks::Raw(snapshot), _) = controller.finished_from_cache().unwrap() else {
+        panic!("a cached raw profile finishes as its snapshot");
+    };
     assert_eq!(
         snapshot
             .ticks
@@ -691,7 +695,9 @@ fn large_cached_pages_keep_the_recent_tick_budget_after_eviction() {
         assert!(controller
             .begin(tick_request(cached_start, 131_070 / divisor))
             .is_empty());
-        let (snapshot, _) = controller.final_from_cache().unwrap();
+        let (FinishedTicks::Raw(snapshot), _) = controller.finished_from_cache().unwrap() else {
+            panic!("a cached raw profile finishes as its snapshot");
+        };
         assert!(snapshot.complete);
         assert_eq!(snapshot.ticks.first().unwrap().time_ms, cached_start);
         assert_eq!(snapshot.ticks.last().unwrap().time_ms, 131_069 / divisor);
@@ -907,7 +913,10 @@ fn remote_price_pages_preserve_all_ticks_reuse_cache_and_never_clip_counts() {
         controller.begin(request).is_empty(),
         "repeating the entire range needs no wire pages"
     );
-    let (cached, request) = controller.final_streamed_from_cache().unwrap();
+    let (FinishedTicks::Streamed(cached), request) = controller.finished_from_cache().unwrap()
+    else {
+        panic!("the cached pages of the profile finish as their counts");
+    };
     let cached = build_streamed_tick_profile(&state, cached, &request).unwrap();
     assert_eq!(
         serde_json::to_value(cached).unwrap(),

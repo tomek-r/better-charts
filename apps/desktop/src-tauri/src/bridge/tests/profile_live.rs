@@ -256,7 +256,11 @@ fn live_profile_state() -> (BridgeState, Arc<RecordedEvents>) {
     target_live_profile(&state, Some(live_target()));
     let seed = page(PROFILE_LIVE_KEY, SEED_FROM_MS, SEED_TO_MS, &seed_ticks());
     let counts = live_counts_from_snapshot(&seed).expect("the seed profile's counts");
-    start_live_profile(&state, &seed_request(), counts, false);
+    start_live_profile(
+        &state,
+        &seed_request(),
+        Some(LiveSeed::from_counts(counts, false)),
+    );
     (state, recorded)
 }
 

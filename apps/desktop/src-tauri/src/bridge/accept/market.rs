@@ -201,7 +201,7 @@ pub(crate) fn accept_quote(
     follow_footprint_quote(state, events, quote.time_ms);
     // The tick chart's live bars come from MT5's tick history too, as far as the quote's own
     // millisecond.
-    follow_chart_tick_quote(state, events, quote.time_ms);
+    follow_chart_tick_quote(state, quote.time_ms);
     // The open price profile's ticks come from MT5's tick history too, so the quote asks for them.
     follow_profile_quote(state, quote.time_ms);
     let view = QuoteView::from(quote);

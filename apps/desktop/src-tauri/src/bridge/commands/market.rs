@@ -2,12 +2,12 @@
 //! history and tick-profile requests, symbol search and the reconciliation
 //! status reader.
 
-use super::super::profile_live::{start_live_from_seed, wants_live_profile};
+use super::super::profile_live::{start_live_profile, wants_live_profile};
 use super::super::{
     cache_line, cached_tick_size, can_estimate, clear_profile_request_slots, drop_live_profile,
     invalidate_validated_order_check, is_unavailable_other_symbol, log_decision, log_info, now_ms,
     series_slots, session_gate, supported_timeframes, target_live_profile, ticks_slots,
-    AccountView, BridgeState, BridgeStatus, FinishedTicks, HistoryRequest, IndicatorSeriesRequest,
+    AccountView, BridgeState, BridgeStatus, HistoryRequest, IndicatorSeriesRequest,
     IndicatorTicksRequest, LiveTarget, MarketSnapshot, Mt5BackendState, Mt5BackendStatus,
     PortfolioView, ProfileSettings, ProfileSource, QuoteView, ReconciliationStatus, SourceDecision,
     SourceReason, State, SymbolInfoRequest, SymbolSearchRequest, SymbolSearchResultView,
@@ -385,14 +385,7 @@ pub(crate) fn start_tick_profile(
             .expect("tick controller mutex poisoned");
         let gaps = controller.begin(profile.clone());
         if gaps.is_empty() {
-            let final_page =
-                if let Some((compact, request)) = controller.final_streamed_from_cache() {
-                    Ok((FinishedTicks::Streamed(compact), request))
-                } else {
-                    controller
-                        .final_from_cache()
-                        .map(|(snapshot, request)| (FinishedTicks::Raw(snapshot), request))
-                };
+            let final_page = controller.finished_from_cache();
             controller.finish();
             (Some(final_page), None)
         } else {
@@ -409,7 +402,7 @@ pub(crate) fn start_tick_profile(
         );
         let result = built.map_err(str::to_owned)?;
         // A cached profile keeps the window the frontend asked for live too.
-        start_live_from_seed(state, &request, seed);
+        start_live_profile(state, &request, seed);
         log_info(&cache_line(&request, ProfileSource::Ticks));
         return Ok(ProfileStart::Ready(Box::new(result)));
     }

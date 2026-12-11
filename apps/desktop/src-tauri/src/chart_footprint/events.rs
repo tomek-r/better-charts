@@ -16,7 +16,7 @@ use crate::footprint_feed::FootprintFeed;
 use rust_decimal::Decimal;
 use serde::Serialize;
 use std::sync::Arc;
-use trading_core::footprint::{bar_footprint, BarFootprint};
+use trading_core::footprint::{bar_footprint, BarFootprint, FootprintSettings};
 
 /// The event the loaded window's footprint is published on.
 pub(crate) const CHART_FOOTPRINT_EVENT: &str = "chart-footprint";
@@ -64,6 +64,42 @@ pub(crate) struct ChartFootprintFormingEvent {
     pub(crate) bar: Option<BarFootprint>,
 }
 
+impl ChartFootprintEvent {
+    /// The loaded window's event for `bars`, and for the open times of the bars a read stopped
+    /// inside, ascending.
+    pub(crate) fn new(
+        chart: &FootprintChart,
+        settings: &FootprintSettings,
+        bars: Vec<BarFootprint>,
+        incomplete: Vec<i64>,
+    ) -> Self {
+        Self {
+            symbol: chart.symbol.clone(),
+            timeframe: chart.timeframe.clone(),
+            ticks_per_row: settings.ticks_per_row,
+            bars,
+            incomplete_before: incomplete.last().copied(),
+            incomplete,
+        }
+    }
+}
+
+impl ChartFootprintFormingEvent {
+    /// The forming bar's event for `bar`, the footprint of the newest bar a draw published.
+    pub(crate) fn new(
+        chart: &FootprintChart,
+        settings: &FootprintSettings,
+        bar: Option<BarFootprint>,
+    ) -> Self {
+        Self {
+            symbol: chart.symbol.clone(),
+            timeframe: chart.timeframe.clone(),
+            ticks_per_row: settings.ticks_per_row,
+            bar,
+        }
+    }
+}
+
 /// The chart the host shows, read out of the stored window and the symbol mirror, both locks released
 /// before the caller takes another. `None` while the chart shows no symbol or timeframe, or while the
 /// mirror holds no tick size for the symbol: without one a row has no width, so no footprint is
@@ -96,14 +132,7 @@ pub(crate) fn window_event(
     let bars: Vec<BarFootprint> = feed.complete_bar_footprints(chart.mintick, &settings);
     let mut incomplete: Vec<i64> = feed.incomplete_bars().to_vec();
     incomplete.sort_unstable();
-    Some(ChartFootprintEvent {
-        symbol: chart.symbol.clone(),
-        timeframe: chart.timeframe.clone(),
-        ticks_per_row: settings.ticks_per_row,
-        bars,
-        incomplete_before: incomplete.last().copied(),
-        incomplete,
-    })
+    Some(ChartFootprintEvent::new(chart, &settings, bars, incomplete))
 }
 
 /// The forming bar's event for what the feed's live reads hold, or `None` while the chart footprint is
@@ -119,12 +148,7 @@ pub(crate) fn forming_event(
         Some((open_ms, ticks)) => bar_footprint(open_ms, ticks, chart.mintick, &settings),
         None => None,
     };
-    Some(ChartFootprintFormingEvent {
-        symbol: chart.symbol.clone(),
-        timeframe: chart.timeframe.clone(),
-        ticks_per_row: settings.ticks_per_row,
-        bar,
-    })
+    Some(ChartFootprintFormingEvent::new(chart, &settings, bar))
 }
 
 /// Publishes the loaded window's footprint, when the chart footprint is on.

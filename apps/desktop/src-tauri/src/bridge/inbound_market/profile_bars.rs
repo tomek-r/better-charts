@@ -7,8 +7,9 @@ use super::super::{
     bridge_emit, choose_source, completion_line, emit_bar_profile, emit_profile_error,
     log_decision, log_info, log_partial_history, resume_tick_load, retry_line, start_bar_collect,
     BarPageOutcome, BarPhase, Inbound, InboundOutcome, ProfileSource, SourceDecision, SourceReason,
+    TickProfileProgress,
 };
-use trading_core::protocol::{ErrorCode, HistorySnapshot};
+use trading_core::protocol::{ErrorCode, HistoryRequest, HistorySnapshot};
 
 /// Handles `snapshot` when it answers the awaited profile bar request;
 /// `None` when it is not one, so the caller keeps routing it. The caller
@@ -46,12 +47,10 @@ pub(super) fn profile_bar_error(
         if !controller.bar_request_is_current(generation) {
             return Some(InboundOutcome::Continue);
         }
-        let request = controller.bar_job_request()?;
-        let phase = controller.bar_job_phase()?;
-        controller.finish_bars();
+        let job = controller.bar_job.take()?;
         BarPageOutcome::Failed {
-            request,
-            phase,
+            request: job.request,
+            phase: job.phase,
             message,
             error_code: Some(code),
         }
@@ -73,16 +72,27 @@ fn take_expected(inbound: &Inbound<'_>, matches: impl Fn(&str) -> bool) -> Optio
     slot.take().map(|(generation, _, _)| generation)
 }
 
+/// Emits the progress of the page asked for next and queues it for the wire.
+fn queue_bar_page(
+    inbound: &Inbound<'_>,
+    generation: u64,
+    request: HistoryRequest,
+    progress: TickProfileProgress,
+) {
+    bridge_emit(inbound.events, "tick-profile-progress", progress);
+    *inbound
+        .state
+        .pending_profile_bars
+        .lock()
+        .expect("profile bars mutex poisoned") = Some((generation, request));
+}
+
 fn apply(inbound: &Inbound<'_>, generation: u64, outcome: BarPageOutcome) {
     let state = inbound.state;
     match outcome {
         BarPageOutcome::Stale => {}
         BarPageOutcome::Next(generation, request, progress) => {
-            bridge_emit(inbound.events, "tick-profile-progress", progress);
-            *state
-                .pending_profile_bars
-                .lock()
-                .expect("profile bars mutex poisoned") = Some((generation, request));
+            queue_bar_page(inbound, generation, request, progress);
         }
         BarPageOutcome::Retry {
             profile,
@@ -97,11 +107,7 @@ fn apply(inbound: &Inbound<'_>, generation: u64, outcome: BarPageOutcome) {
                 oldest_ms,
                 &request.timeframe,
             ));
-            bridge_emit(inbound.events, "tick-profile-progress", progress);
-            *state
-                .pending_profile_bars
-                .lock()
-                .expect("profile bars mutex poisoned") = Some((generation, request));
+            queue_bar_page(inbound, generation, request, progress);
         }
         BarPageOutcome::Estimated {
             request,

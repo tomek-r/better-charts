@@ -16,11 +16,13 @@
 
 use super::{
     drop_chart_tick_read, drop_footprint_feed, drop_live_profile,
-    indicator_series::is_valid_series_key, BridgeState, KeyedRoute, LatestPerKeySlots,
+    indicator_series::is_valid_series_key, log_warn, BridgeState, KeyedRoute, LatestPerKeySlots,
     OutboundSlot,
 };
 use serde::Serialize;
 use std::{
+    fmt::Display,
+    ops::Range,
     sync::{atomic::AtomicU64, MutexGuard},
     time::{Duration, Instant},
 };
@@ -182,6 +184,34 @@ fn tick_profile_awaits(state: &BridgeState) -> bool {
 pub(crate) fn queue_indicator_ticks(state: &BridgeState, request: IndicatorTicksRequest) {
     ticks_slots(state).queue(request);
     state.wake_outbound();
+}
+
+/// Queues one page of a reserved read on the indicator ticks route, or logs why the peer was never
+/// asked for it, the page named with `label`. `window_ms` is the page's half-open tick window.
+pub(crate) fn queue_tick_page(
+    state: &BridgeState,
+    key: &str,
+    symbol: String,
+    window_ms: Range<i64>,
+    max_ticks: u32,
+    page_bound: u32,
+    label: impl Display,
+) {
+    let request = IndicatorTicksRequest::build(
+        key.to_owned(),
+        symbol,
+        window_ms.start,
+        window_ms.end,
+        max_ticks,
+        page_bound,
+    );
+    match request {
+        Ok(request) => queue_indicator_ticks(state, request),
+        Err(error) => log_warn(&format!(
+            "{label} {}..{} were not asked for: {error}",
+            window_ms.start, window_ms.end
+        )),
+    }
 }
 
 /// Forgets every queued and awaited tick request of `state`: a new session or

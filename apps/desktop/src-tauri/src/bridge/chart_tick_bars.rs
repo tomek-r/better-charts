@@ -22,17 +22,16 @@
 use super::footprint_ticks::quote_read_end_ms;
 use super::state::ChartTickReads;
 use super::{
-    bridge_emit, cached_price_basis, cached_tick_size, log_warn, queue_indicator_ticks,
-    session_gate, tauri_events, BridgeEvents, BridgeState, IndicatorTicksRequest,
-    TickHistorySnapshot,
+    bridge_emit, cached_price_basis, cached_tick_size, log_warn, queue_tick_page, session_gate,
+    tauri_events, BridgeEvents, BridgeState, TickHistorySnapshot,
 };
 use crate::chart_footprint::events::{
     FootprintChart, CHART_FOOTPRINT_EVENT, CHART_FOOTPRINT_FORMING_EVENT,
 };
 use crate::chart_footprint::tick_bars::{TickBarFootprintEvents, TickBarFootprints};
 use crate::chart_tick_read::{
-    chart_read_page_bound, frame_page_bound, ChartTickRead, ReadStep, TickBarsDraw, TickWindow,
-    MAX_PANE_BARS, MILLISECONDS_PER_SECOND,
+    chart_read_page_bound, frame_page_bound, open_ms_of, ChartTickRead, ReadStep, TickBarsDraw,
+    TickWindow, MAX_PANE_BARS,
 };
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -262,7 +261,7 @@ pub(crate) struct ChartTickBarView {
 impl From<TickBar> for ChartTickBarView {
     fn from(bar: TickBar) -> Self {
         Self {
-            time_ms: bar.time_s.saturating_mul(MILLISECONDS_PER_SECOND),
+            time_ms: open_ms_of(&bar),
             open: bar.open.to_string(),
             high: bar.high.to_string(),
             low: bar.low.to_string(),
@@ -342,7 +341,7 @@ pub(crate) fn show_chart_tick_bars_inner(
     {
         return Err("symbol is not the chart's symbol".into());
     }
-    let basis = chart_price_basis(state, price_basis, &symbol);
+    let basis = price_basis.unwrap_or_else(|| cached_price_basis(state, &symbol));
     let (read, step) = ChartTickRead::start(grouping, newest_ms, page_bound, pane_bars);
     let step = {
         let mut held = HeldChartTickRead {
@@ -410,13 +409,8 @@ pub(crate) fn stop_chart_tick_bars_inner(state: &BridgeState) -> Result<(), Stri
 
 /// Asks the read whose bars the chart draws for the ticks after the ones it took, because a quote of
 /// the chart symbol says the feed reached `quote_time_ms`: the window is queued under the live tail's
-/// key, with no read locked. Nothing publishes here — the live draw comes with the page's answer — and
-/// `events` only keeps the shape the accept path shares.
-pub(crate) fn follow_chart_tick_quote(
-    state: &BridgeState,
-    _events: &Arc<dyn BridgeEvents>,
-    quote_time_ms: i64,
-) {
+/// key, with no read locked. Nothing publishes here — the live draw comes with the page's answer.
+pub(crate) fn follow_chart_tick_quote(state: &BridgeState, quote_time_ms: i64) {
     let Some(symbol) = chart_symbol(state) else {
         return;
     };
@@ -658,21 +652,15 @@ pub(crate) fn publish_tick_bar_footprints(state: &BridgeState, events: &Arc<dyn 
 /// routed by.
 fn queue_page(state: &BridgeState, key: &str, page: ChartTickPage, page_bound: u32) {
     let window = page.window;
-    let request = IndicatorTicksRequest::build(
-        key.to_owned(),
+    queue_tick_page(
+        state,
+        key,
         page.symbol,
-        window.from_ms,
-        window.to_ms,
+        window.from_ms..window.to_ms,
         window.max_ticks,
         page_bound,
+        "chart tick bars",
     );
-    match request {
-        Ok(request) => queue_indicator_ticks(state, request),
-        Err(error) => log_warn(&format!(
-            "chart tick bars {}..{} were not asked for: {error}",
-            window.from_ms, window.to_ms
-        )),
-    }
 }
 
 /// The symbol the chart shows: the tick read follows no other.
@@ -710,12 +698,6 @@ fn tick_trade_weighting(state: &BridgeState) -> TradeWeighting {
         .last()
         .is_some_and(|candle| candle.real_volume > 0);
     TradeWeighting::of_real_volume(reports_real_volume)
-}
-
-/// The price a read builds its bars from, resolved once when the read starts: the price the chart
-/// chose, else the price MT5 builds the mirrored symbol's bars from.
-fn chart_price_basis(state: &BridgeState, choice: Option<PriceBasis>, symbol: &str) -> PriceBasis {
-    choice.unwrap_or_else(|| cached_price_basis(state, symbol))
 }
 
 /// The read the chart's own walk takes: the interval whose bars it shows now. Its older pages are its

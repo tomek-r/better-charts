@@ -36,14 +36,14 @@
 //! chart load, the quote and the ticks answer all run inside that gate.
 
 use super::{
-    cached_price_basis, log_info, log_warn, queue_indicator_ticks, BridgeEvents, BridgeState,
-    IndicatorTicksRequest, TickHistorySnapshot,
+    cached_price_basis, log_info, log_warn, queue_indicator_ticks, queue_tick_page, BridgeEvents,
+    BridgeState, IndicatorTicksRequest, TickHistorySnapshot,
 };
 use crate::chart_footprint;
 use crate::chart_footprint::events::FootprintChart;
 use crate::footprint_feed::{
     footprint_window, forming_bars, BarSpan, CountsOutcome, CountsPage, FootprintFeed, FormingBars,
-    PageAnswer, PageOutcome, ReadTiming, TickPage,
+    FormingStep, PageAnswer, PageOutcome, ReadTiming, TickPage,
 };
 use std::sync::{Arc, MutexGuard};
 use std::time::Instant;
@@ -130,55 +130,39 @@ pub(crate) fn follow_footprint_quote(
     // Read out before the feed's lock, so the two are never held together.
     let chart = chart_footprint::footprint_chart(state);
     if counts {
-        follow_counts_quote(state, events, &symbol, forming, chart.as_ref());
-    } else {
-        follow_ticks_quote(state, events, &symbol, forming, chart.as_ref());
+        let page = follow_with(state, events, chart.as_ref(), |feed| {
+            feed.follow_forming_bar_counts(forming, Instant::now())
+        });
+        if let Some(page) = page {
+            queue_counts_page(state, CHART_FOOTPRINT_LIVE_KEY, &symbol, page);
+        }
+        return;
+    }
+    let page_bound = page_bound(state);
+    let page = follow_with(state, events, chart.as_ref(), |feed| {
+        feed.follow_forming_bar(forming, Instant::now(), page_bound)
+    });
+    if let Some(page) = page {
+        queue_footprint_page(state, CHART_FOOTPRINT_LIVE_KEY, &symbol, page, page_bound);
     }
 }
 
-/// Queues the page a raw re-read of the forming bar asks for.
-fn follow_ticks_quote(
+/// Takes the feed's lock for one followed quote and hands the forming bar's ticks on when they left
+/// the readable set: the observer recomputes now, and the chart hears the window again when the bars
+/// it publishes changed with them. Answers the page the read asks for, whichever kind of page fills
+/// it.
+fn follow_with<Page>(
     state: &BridgeState,
     events: &Arc<dyn BridgeEvents>,
-    symbol: &str,
-    forming: FormingBars,
     chart: Option<&FootprintChart>,
-) {
-    let page_bound = page_bound(state);
-    let step = {
-        let mut feed = footprint_feed(state);
-        let step = feed.follow_forming_bar(forming, Instant::now(), page_bound);
-        if step.ticks_dropped {
-            publish_forming_ticks(state, events, &mut feed, chart, false);
-        }
-        step
-    };
-    let Some(page) = step.page else {
-        return;
-    };
-    queue_footprint_page(state, CHART_FOOTPRINT_LIVE_KEY, symbol, page, page_bound);
-}
-
-/// Queues the page a counted re-read of the forming bar asks for.
-fn follow_counts_quote(
-    state: &BridgeState,
-    events: &Arc<dyn BridgeEvents>,
-    symbol: &str,
-    forming: FormingBars,
-    chart: Option<&FootprintChart>,
-) {
-    let step = {
-        let mut feed = footprint_feed(state);
-        let step = feed.follow_forming_bar_counts(forming, Instant::now());
-        if step.ticks_dropped {
-            publish_forming_ticks(state, events, &mut feed, chart, step.window_changed);
-        }
-        step
-    };
-    let Some(page) = step.page else {
-        return;
-    };
-    queue_counts_page(state, CHART_FOOTPRINT_LIVE_KEY, symbol, page);
+    follow: impl FnOnce(&mut FootprintFeed) -> FormingStep<Page>,
+) -> Option<Page> {
+    let mut feed = footprint_feed(state);
+    let step = follow(&mut feed);
+    if step.ticks_dropped {
+        publish_forming_ticks(state, events, &mut feed, chart, step.window_changed);
+    }
+    step.page
 }
 
 /// Folds one answered page of the host's own reads in and answers whether `key` is one of them; a key
@@ -514,21 +498,15 @@ fn queue_footprint_page(
     page: TickPage,
     page_bound: u32,
 ) {
-    let request = IndicatorTicksRequest::build(
-        key.to_owned(),
+    queue_tick_page(
+        state,
+        key,
         symbol.to_owned(),
-        page.from_ms,
-        page.to_ms,
+        page.from_ms..page.to_ms,
         page.max_ticks,
         page_bound,
+        format!("footprint ticks {symbol}"),
     );
-    match request {
-        Ok(request) => queue_indicator_ticks(state, request),
-        Err(error) => log_warn(&format!(
-            "footprint ticks {symbol} {}..{} were not asked for: {error}",
-            page.from_ms, page.to_ms
-        )),
-    }
 }
 
 /// Queues one counted page of a reserved read on the indicator ticks route.

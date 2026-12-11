@@ -390,26 +390,9 @@ impl FootprintTicks {
     /// The oldest bar of the run of unread bars ending at `newest` whose estimated ticks fit
     /// `sizing_bound`; `None` when the candle of `newest` reported no tick count to size a page from.
     fn estimated_first_bar(&self, newest: usize, sizing_bound: u32) -> Option<usize> {
-        let mut counted = counted_ticks(self.bars.get(newest)?)?;
         let bound = u64::from(sizing_bound);
-        let mut first = newest;
-        while let Some(older) = first.checked_sub(1) {
-            let Some(bar) = self.bars.get(older) else {
-                break;
-            };
-            let Some(bar_counted) = counted_ticks(bar) else {
-                // The run stops before a bar no candle counted, which the page after this one sizes
-                // from bars instead.
-                break;
-            };
-            let widened = counted.saturating_add(bar_counted);
-            if self.estimated_page_ticks(widened) > bound {
-                break;
-            }
-            counted = widened;
-            first = older;
-        }
-        Some(first)
+        let fits = |counted: u64| self.estimated_page_ticks(counted) <= bound;
+        counted_run_start(&self.bars, newest, |_, _| true, fits)
     }
 
     /// The ticks a page is expected to read for bars whose candles counted `counted` ticks: MT5's
@@ -501,6 +484,39 @@ fn counted_ticks(bar: &BarSpan) -> Option<u64> {
     (bar.tick_volume != 0).then_some(bar.tick_volume)
 }
 
+/// The oldest bar of the run of bars ending at `newest` whose counted ticks fit one page: the walk
+/// back from `newest` stops at the first bar `joins` refuses or whose running count no longer `fits`.
+/// `None` when `newest` names no bar, or its candle reported no tick count to size a page from.
+fn counted_run_start(
+    bars: &[BarSpan],
+    newest: usize,
+    joins: impl Fn(usize, &BarSpan) -> bool,
+    fits: impl Fn(u64) -> bool,
+) -> Option<usize> {
+    let mut counted = counted_ticks(bars.get(newest)?)?;
+    let mut first = newest;
+    while let Some(older) = first.checked_sub(1) {
+        let Some(bar) = bars.get(older) else {
+            break;
+        };
+        if !joins(older, bar) {
+            break;
+        }
+        let Some(bar_counted) = counted_ticks(bar) else {
+            // The run stops before a bar no candle counted, which the page after this one sizes from
+            // bars instead.
+            break;
+        };
+        let widened = counted.saturating_add(bar_counted);
+        if !fits(widened) {
+            break;
+        }
+        counted = widened;
+        first = older;
+    }
+    Some(first)
+}
+
 /// The ticks a page is expected to read for bars whose candles counted `counted` ticks in all: MT5's
 /// count widened by the estimate margin, as the fraction `TICK_ESTIMATE_MARGIN_NUMERATOR /
 /// TICK_ESTIMATE_MARGIN_DENOMINATOR` names.
@@ -529,14 +545,24 @@ fn ticks_before_last_millisecond(ticks: &[MarketTick]) -> &[MarketTick] {
 
 /// What one answered page left to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PageOutcome {
+pub(crate) enum ReadOutcome<Page> {
     /// The page to ask the EA for next.
-    Next(TickPage),
+    Next(Page),
     /// The read is covered, spent or stopped: the observer hears the ticks.
     Finished,
     /// The read was dropped before this page arrived, because the chart changed.
     Idle,
 }
+
+impl<Page> From<Option<Page>> for ReadOutcome<Page> {
+    /// A read that named a page asks for it, and one that named none has finished.
+    fn from(page: Option<Page>) -> Self {
+        page.map_or(Self::Finished, Self::Next)
+    }
+}
+
+/// What one answered page of the window read left to do.
+pub(crate) type PageOutcome = ReadOutcome<TickPage>;
 
 /// What one accepted quote changed in the feed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -603,34 +629,10 @@ struct LiveKept {
 }
 
 impl LiveRead {
-    /// A read of `span` alone from its open, its ticks trading at `basis`'s price; `None` when a
-    /// one-bar read is not a window to read.
-    fn new(span: BarSpan, basis: PriceBasis, closing: bool) -> Option<Self> {
-        Self::build(span, basis, closing, None)
-    }
-
-    /// A read of `span` from `from_ms`, the millisecond a whole read of the bar reached, added to the
-    /// ticks that read kept before it.
-    fn resumed(
-        span: BarSpan,
-        basis: PriceBasis,
-        closing: bool,
-        from_ms: i64,
-        kept_before: Vec<FootprintTick>,
-    ) -> Option<Self> {
-        Self::build(
-            span,
-            basis,
-            closing,
-            Some(ResumePoint {
-                from_ms,
-                kept_before,
-            }),
-        )
-    }
-
-    /// A read of `span` whose pages ask for the range `resume` names, or for the bar's whole span.
-    fn build(
+    /// A read of `span` whose pages ask for the range `resume` names, or for the bar's whole span, its
+    /// ticks trading at `basis`'s price; `None` when a one-bar read is not a window to read. `closing`
+    /// names the read that finishes the bar the chart left.
+    fn new(
         span: BarSpan,
         basis: PriceBasis,
         closing: bool,
@@ -688,7 +690,7 @@ fn last_tick_ms(ticks: &[FootprintTick]) -> Option<i64> {
 
 /// What the timing lines report of the window read: when it started and when the page it waits for
 /// went out, the bars that page covers, and what the pages before it read. Nothing else reads them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct ReadTiming {
     /// When the read started; `None` while no window read is in flight.
     pub(crate) started: Option<Instant>,
@@ -722,7 +724,7 @@ pub(crate) struct FootprintCache {
 impl FootprintCache {
     /// Keys the cache on the tick size and the row settings a footprint is computed with, dropping every
     /// cached footprint when either changed: both decide the rows and the summary.
-    pub(crate) fn rekey(&mut self, mintick: Decimal, settings: FootprintSettings) {
+    fn rekey(&mut self, mintick: Decimal, settings: FootprintSettings) {
         let key = Some((mintick, settings));
         if self.key == key {
             return;
@@ -737,14 +739,16 @@ impl FootprintCache {
         self.bars.remove(&open_ms);
     }
 
-    /// The footprints of `bars`, oldest first: the cached one of every bar the cache holds, and the one
-    /// [`bar_footprint`] computes for every other, which is cached for the next publish.
+    /// The footprints of `bars`, oldest first: the cached one of every bar the cache holds once it is
+    /// keyed on `mintick` and `settings`, and the one [`bar_footprint`] computes for every other, which
+    /// is cached for the next publish.
     pub(crate) fn footprints<'a>(
         &mut self,
         bars: impl Iterator<Item = (i64, &'a [FootprintTick])>,
         mintick: Decimal,
         settings: &FootprintSettings,
     ) -> Vec<BarFootprint> {
+        self.rekey(mintick, *settings);
         let mut footprints = Vec::new();
         for (open_ms, ticks) in bars {
             let footprint = match self.bars.get(&open_ms) {
@@ -800,11 +804,7 @@ pub(crate) struct FootprintFeed {
     next_forming_read_at: Option<Instant>,
     /// When the window read started and when the page it waits for went out, with the bars that page
     /// covers and the pages and ticks read before it: the timing lines report them.
-    read_started: Option<Instant>,
-    page_queued: Option<Instant>,
-    page_bars: usize,
-    read_pages: usize,
-    read_page_ticks: usize,
+    timing: ReadTiming,
 }
 
 impl FootprintFeed {
@@ -816,13 +816,20 @@ impl FootprintFeed {
         basis: PriceBasis,
         page_bound: u32,
     ) -> Option<TickPage> {
-        *self = Self::default();
-        self.bars = bars.clone();
-        self.basis = basis;
+        self.reset_for(&bars, basis);
         self.read = FootprintTicks::new(bars, basis, FOOTPRINT_TICK_BUDGET);
-        self.read_started = Some(Instant::now());
         let page = self.read.as_mut()?.next_page(page_bound);
-        self.note_page(page)
+        self.note_page(page.map(|page| page.bars));
+        page
+    }
+
+    /// Drops everything the feed read before and takes up `bars`, whose trades trade at `basis`'s
+    /// price, with the timing of a read that starts now.
+    fn reset_for(&mut self, bars: &[BarSpan], basis: PriceBasis) {
+        *self = Self::default();
+        self.bars = bars.to_vec();
+        self.basis = basis;
+        self.timing.started = Some(Instant::now());
     }
 
     /// Folds one answered page of the window read in, handing the bars it took whole to the feed as it
@@ -837,39 +844,28 @@ impl FootprintFeed {
             let next_page = read.next_page(page_bound);
             (next_page, read.take_whole_bars())
         };
-        self.read_pages += 1;
-        self.read_page_ticks += answer.ticks.len();
+        self.timing.pages += 1;
+        self.timing.ticks += answer.ticks.len();
         self.keep_read_bars(whole);
-        match next_page {
-            Some(page) => {
-                self.note_page(Some(page));
-                PageOutcome::Next(page)
-            }
-            None => {
-                self.finish_read();
-                PageOutcome::Finished
-            }
-        }
+        let Some(page) = next_page else {
+            self.finish_read();
+            return PageOutcome::Finished;
+        };
+        self.note_page(Some(page.bars));
+        PageOutcome::Next(page)
     }
 
     /// What the window read's timing lines report: when it started, when the page it waits for went
     /// out and the bars that page covers, and what the pages before it read.
     pub(crate) fn read_timing(&self) -> ReadTiming {
-        ReadTiming {
-            started: self.read_started,
-            page_queued: self.page_queued,
-            page_bars: self.page_bars,
-            pages: self.read_pages,
-            ticks: self.read_page_ticks,
-        }
+        self.timing
     }
 
     /// Notes the page the read just asked for, so the timing lines cover it and the time it takes the
     /// EA to answer it.
-    fn note_page(&mut self, page: Option<TickPage>) -> Option<TickPage> {
-        self.page_bars = page.map_or(0, |page| page.bars);
-        self.page_queued = page.map(|_| Instant::now());
-        page
+    fn note_page(&mut self, bars: Option<usize>) {
+        self.timing.page_bars = bars.unwrap_or(0);
+        self.timing.page_queued = bars.map(|_| Instant::now());
     }
 
     /// Follows the chart's forming bar after an accepted quote at `now`: the bar's first re-read, then
@@ -888,23 +884,16 @@ impl FootprintFeed {
         let closed_page = change
             .left
             .and_then(|left| self.leave_forming_bar(left, forming.closed, page_bound));
-        if let Some(page) = closed_page {
-            return FormingStep {
-                page: Some(page),
-                ticks_dropped: change.ticks_dropped,
-                window_changed: false,
-            };
-        }
-        if self.live.is_some() || !self.reread_due(now) {
-            return FormingStep {
-                page: None,
-                ticks_dropped: change.ticks_dropped,
-                window_changed: false,
-            };
-        }
-        self.next_forming_read_at = Some(now + FORMING_REREAD_INTERVAL);
+        let page = match closed_page {
+            Some(page) => Some(page),
+            None if self.live.is_some() || !self.reread_due(now) => None,
+            None => {
+                self.next_forming_read_at = Some(now + FORMING_REREAD_INTERVAL);
+                self.start_live_read(forming.forming, false, page_bound)
+            }
+        };
         FormingStep {
-            page: self.start_live_read(forming.forming, false, page_bound),
+            page,
             ticks_dropped: change.ticks_dropped,
             window_changed: false,
         }
@@ -953,13 +942,10 @@ impl FootprintFeed {
             live.read.accept(answer);
             live.read.next_page(page_bound)
         };
-        match next_page {
-            Some(page) => PageOutcome::Next(page),
-            None => {
-                self.finish_live_read();
-                PageOutcome::Finished
-            }
+        if next_page.is_none() {
+            self.finish_live_read();
         }
+        next_page.into()
     }
 
     /// Whether the answer ends an incremental read instead of feeding it: a page asked from the last
@@ -982,10 +968,8 @@ impl FootprintFeed {
             self.forming_ticks = None;
             return PageOutcome::Finished;
         }
-        match self.start_live_read_from_open(live.span, live.closing, page_bound) {
-            Some(page) => PageOutcome::Next(page),
-            None => PageOutcome::Finished,
-        }
+        self.start_live_read_from_open(live.span, live.closing, page_bound)
+            .into()
     }
 
     /// Ends the live read where it stands, because the EA could not answer it: an incremental read
@@ -1055,7 +1039,6 @@ impl FootprintFeed {
         // The cache is taken out so it can be borrowed mutably while the bars it answers for are
         // borrowed immutably, and goes back with the footprints this call computed.
         let mut cache = std::mem::take(&mut self.footprint_cache);
-        cache.rekey(mintick, *settings);
         let footprints = cache.footprints(self.complete_bars(), mintick, settings);
         self.footprint_cache = cache;
         footprints
@@ -1147,13 +1130,11 @@ impl FootprintFeed {
         closing: bool,
         page_bound: u32,
     ) -> Option<TickPage> {
-        let live = match self.resume_from(span) {
-            Some(from_ms) => {
-                let kept_before = self.forming_ticks_before(from_ms);
-                LiveRead::resumed(span, self.basis, closing, from_ms, kept_before)?
-            }
-            None => LiveRead::new(span, self.basis, closing)?,
-        };
+        let resume = self.resume_from(span).map(|from_ms| ResumePoint {
+            from_ms,
+            kept_before: self.forming_ticks_before(from_ms),
+        });
+        let live = LiveRead::new(span, self.basis, closing, resume)?;
         self.begin_live_read(live, page_bound)
     }
 
@@ -1165,7 +1146,7 @@ impl FootprintFeed {
         closing: bool,
         page_bound: u32,
     ) -> Option<TickPage> {
-        let live = LiveRead::new(span, self.basis, closing)?;
+        let live = LiveRead::new(span, self.basis, closing, None)?;
         self.begin_live_read(live, page_bound)
     }
 

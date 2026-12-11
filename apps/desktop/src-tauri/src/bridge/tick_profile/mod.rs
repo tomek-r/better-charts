@@ -181,6 +181,21 @@ impl TickCacheController {
         page
     }
 
+    /// The active profile `range` names, when `generation` and `symbol` own it
+    /// and it is the gap awaited next.
+    fn current_page(
+        &self,
+        generation: u64,
+        symbol: &str,
+        range: TickRange,
+    ) -> Option<&ActiveTickProfile> {
+        let active = self.active.as_ref()?;
+        (active.generation == generation
+            && active.request.wire.symbol == symbol
+            && active.gaps.first().copied() == Some(range))
+        .then_some(active)
+    }
+
     pub(crate) fn progress(&self) -> Option<TickProfileProgress> {
         let active = self.active.as_ref()?;
         Some(TickProfileProgress {
@@ -236,21 +251,46 @@ impl TickCacheController {
     /// the page limit, or the next gap to read.
     fn settle_page(active: &mut ActiveTickProfile) -> TickPageResult {
         if active.gaps.is_empty() {
-            let request = active.request.clone();
-            if let Some(mut compact) = active.compact.take() {
-                compact.complete = !active.incomplete;
-                return TickPageResult::Streamed(compact, request);
-            }
-            return match Self::aggregate(&request, &active.parts, !active.incomplete) {
-                Ok(snapshot) => TickPageResult::Final(snapshot, request),
+            return match Self::finished(active) {
+                Ok((FinishedTicks::Streamed(compact), request)) => {
+                    TickPageResult::Streamed(compact, request)
+                }
+                Ok((FinishedTicks::Raw(snapshot), request)) => {
+                    TickPageResult::Final(snapshot, request)
+                }
                 Err(error) => TickPageResult::Error(error),
             };
         }
-        if active.completed_pages >= MAX_ACTIVE_TICK_PAGES {
-            return TickPageResult::Limit(active.request.clone(), TickProfileLimit::Pages);
+        if let Some(limit) = Self::page_limit(active) {
+            return limit;
         }
         let next = active.gaps.first().copied().expect("non-empty gaps");
         TickPageResult::Next(Self::page_request(active, next))
+    }
+
+    /// The finished profile of the pages held: the folded counts when the
+    /// profile compacted them, otherwise the snapshot they aggregate to.
+    fn finished(
+        active: &mut ActiveTickProfile,
+    ) -> Result<(FinishedTicks, TickProfileRequest), &'static str> {
+        let request = active.request.clone();
+        if let Some(mut compact) = active.compact.take() {
+            compact.complete = !active.incomplete;
+            return Ok((FinishedTicks::Streamed(compact), request));
+        }
+        Self::aggregate(&request, &active.parts, !active.incomplete)
+            .map(|snapshot| (FinishedTicks::Raw(snapshot), request))
+    }
+
+    /// The page the profile cannot fetch: it reached the active page bound.
+    fn page_limit(active: &ActiveTickProfile) -> Option<TickPageResult> {
+        if active.completed_pages < MAX_ACTIVE_TICK_PAGES {
+            return None;
+        }
+        Some(TickPageResult::Limit(
+            active.request.clone(),
+            TickProfileLimit::Pages,
+        ))
     }
 
     pub(crate) fn ingest(
@@ -258,20 +298,15 @@ impl TickCacheController {
         generation: u64,
         mut snapshot: TickHistorySnapshot,
     ) -> TickPageResult {
-        let Some(active) = self.active.as_ref() else {
-            return TickPageResult::Stale;
-        };
-        if active.generation != generation {
-            return TickPageResult::Stale;
-        }
         let range = TickRange {
             start_ms: snapshot.from_ms,
             end_ms: snapshot.to_ms,
         };
-        if snapshot.symbol != active.request.wire.symbol
-            || range.start_ms < active.request.wire.from_ms
-            || range.end_ms > active.request.wire.to_ms
-            || active.gaps.first().copied() != Some(range)
+        let Some(active) = self.current_page(generation, &snapshot.symbol, range) else {
+            return TickPageResult::Stale;
+        };
+        // Redundant with the gap match above; kept as the request's own bound.
+        if range.start_ms < active.request.wire.from_ms || range.end_ms > active.request.wire.to_ms
         {
             return TickPageResult::Stale;
         }
@@ -279,8 +314,8 @@ impl TickCacheController {
         if snapshot.validate(&page_request).is_err() {
             return TickPageResult::Error("invalid tick history snapshot");
         }
-        if active.completed_pages >= MAX_ACTIVE_TICK_PAGES {
-            return TickPageResult::Limit(active.request.clone(), TickProfileLimit::Pages);
+        if let Some(limit) = Self::page_limit(active) {
+            return limit;
         }
         let accepted_range = if snapshot.complete {
             Some(range)
@@ -364,28 +399,23 @@ impl TickCacheController {
         generation: u64,
         snapshot: TickPriceHistorySnapshot,
     ) -> TickPageResult {
-        let Some(active) = self.active.as_mut() else {
-            return TickPageResult::Stale;
-        };
         let range = TickRange {
             start_ms: snapshot.from_ms,
             end_ms: snapshot.to_ms,
         };
-        if active.generation != generation
-            || active.request.wire.symbol != snapshot.symbol
-            || active.gaps.first().copied() != Some(range)
-        {
+        let Some(active) = self.current_page(generation, &snapshot.symbol, range) else {
             return TickPageResult::Stale;
-        }
+        };
         if snapshot
             .validate(&Self::page_request(active, range).wire)
             .is_err()
         {
             return TickPageResult::Error("invalid tick price history snapshot");
         }
-        if active.completed_pages >= MAX_ACTIVE_TICK_PAGES {
-            return TickPageResult::Limit(active.request.clone(), TickProfileLimit::Pages);
+        if let Some(limit) = Self::page_limit(active) {
+            return limit;
         }
+        let active = self.active.as_mut().expect("active checked above");
         if active.compact.is_none() {
             let compact = match Self::compact_of(snapshot.tick_size.clone(), &active.parts) {
                 Ok(compact) => compact,
@@ -484,29 +514,19 @@ impl TickCacheController {
             .map_err(TickProfileLimit::from_accumulator_error)
     }
 
-    pub(crate) fn final_streamed_from_cache(
+    /// The finished profile of the whole cached range; an error when no profile
+    /// is active, gaps remain, or the pages do not aggregate. Called right after
+    /// `begin`, so `incomplete` is false here.
+    pub(crate) fn finished_from_cache(
         &mut self,
-    ) -> Option<(CompactTickProfile, TickProfileRequest)> {
-        let active = self.active.as_mut()?;
-        if !active.gaps.is_empty() {
-            return None;
-        }
-        let mut compact = active.compact.take()?;
-        compact.complete = !active.incomplete;
-        Some((compact, active.request.clone()))
-    }
-
-    pub(crate) fn final_from_cache(
-        &self,
-    ) -> Result<(TickHistorySnapshot, TickProfileRequest), &'static str> {
-        let Some(active) = self.active.as_ref() else {
+    ) -> Result<(FinishedTicks, TickProfileRequest), &'static str> {
+        let Some(active) = self.active.as_mut() else {
             return Err("tick profile is not active");
         };
         if !active.gaps.is_empty() {
             return Err("tick profile still has pending pages");
         }
-        Self::aggregate(&active.request, &active.parts, true)
-            .map(|snapshot| (snapshot, active.request.clone()))
+        Self::finished(active)
     }
 
     /// The compact profile of `parts` on `tick_size`: the pages folded so far,
