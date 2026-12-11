@@ -208,12 +208,14 @@ impl ExecutionRegistry {
             });
         }
         not_before(record.last_event().at_ms, at_ms)?;
-        let mut event = ExecutionEvent::new(at_ms, state).with_broker_ids(
-            evidence.broker_order_id,
-            evidence.broker_deal_id,
-            evidence.broker_position_id,
-        )?;
-        event = event.with_result(evidence.retcode, None)?;
+        let mut event = ExecutionEvent {
+            broker_order_id: evidence.broker_order_id,
+            broker_deal_id: evidence.broker_deal_id,
+            broker_position_id: evidence.broker_position_id,
+            retcode: evidence.retcode,
+            ..ExecutionEvent::new(at_ms, state)
+        };
+        event.validate()?;
         if !event.has_broker_evidence() {
             return Err(ExecutionError::MissingBrokerEvidence);
         }

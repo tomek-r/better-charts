@@ -402,40 +402,6 @@ impl ExecutionEvent {
         }
     }
 
-    pub fn with_broker_ids(
-        mut self,
-        order: Option<String>,
-        deal: Option<String>,
-        position: Option<String>,
-    ) -> Result<Self, ExecutionError> {
-        for (name, value) in [
-            ("broker_order_id", &order),
-            ("broker_deal_id", &deal),
-            ("broker_position_id", &position),
-        ] {
-            if let Some(value) = value {
-                bounded_identity(name, value, MAX_BROKER_ID)?;
-            }
-        }
-        self.broker_order_id = order;
-        self.broker_deal_id = deal;
-        self.broker_position_id = position;
-        Ok(self)
-    }
-
-    pub fn with_result(
-        mut self,
-        retcode: Option<i64>,
-        message: Option<String>,
-    ) -> Result<Self, ExecutionError> {
-        if let Some(message) = &message {
-            validate_message(message)?;
-        }
-        self.retcode = retcode;
-        self.message = message;
-        Ok(self)
-    }
-
     pub(super) fn has_broker_evidence(&self) -> bool {
         self.broker_order_id.is_some()
             || self.broker_deal_id.is_some()
