@@ -3,27 +3,42 @@ const path = require("node:path");
 const { createRequire } = require("node:module");
 const { settle } = require("./shared.cjs");
 
-function loadTools(repo) {
-  const req = createRequire(path.join(repo, "apps/desktop/package.json"));
-  const { chromium, expect } = req("@playwright/test");
-  const ts = req("typescript");
-  const source = fs.readFileSync(
-    path.join(repo, "apps/desktop/e2e/helpers/tauriStub.ts"),
-    "utf8",
-  );
-  const compiled = ts.transpileModule(source, {
+function loadTypeScriptModule(filePath, ts, req) {
+  const compiled = ts.transpileModule(fs.readFileSync(filePath, "utf8"), {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
       target: ts.ScriptTarget.ES2022,
     },
   }).outputText;
-  const stubModule = { exports: {} };
+  const loaded = { exports: {} };
+  const localRequire = (id) => {
+    if (id.startsWith(".")) {
+      const base = path.resolve(path.dirname(filePath), id);
+      for (const extension of [".ts", ".tsx", ".js"]) {
+        if (fs.existsSync(base + extension))
+          return loadTypeScriptModule(base + extension, ts, req);
+      }
+    }
+    return req(id);
+  };
   new Function("require", "module", "exports", compiled)(
-    req,
-    stubModule,
-    stubModule.exports,
+    localRequire,
+    loaded,
+    loaded.exports,
   );
-  return { req, chromium, expect, stub: stubModule.exports };
+  return loaded.exports;
+}
+
+function loadTools(repo) {
+  const req = createRequire(path.join(repo, "apps/desktop/package.json"));
+  const { chromium, expect } = req("@playwright/test");
+  const ts = req("typescript");
+  const stub = loadTypeScriptModule(
+    path.join(repo, "apps/desktop/e2e/helpers/tauriStub.ts"),
+    ts,
+    req,
+  );
+  return { req, chromium, expect, stub };
 }
 let expect;
 
@@ -167,11 +182,12 @@ async function runVersion(
     operations,
   );
   await ticket.getByRole("button", { name: "Extra settings" }).click();
-  const tif = ticket.getByRole("combobox", { name: "Time in force" });
+  const tif = ticket.getByRole("button", { name: "Time in force" });
   const settingsRun = await measure(
     page,
     async (i) => {
-      await tif.selectOption(i % 2 ? "gtc" : "day");
+      await tif.click();
+      await page.getByRole("option", { name: i % 2 ? "GTC" : "Day", exact: true }).click();
     },
     operations,
   );

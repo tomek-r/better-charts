@@ -86,10 +86,11 @@ function instrument(desktop, repo, tempRoot, mode = "development") {
   const config = `import { defineConfig } from 'vite';
 import react, { reactCompilerPreset } from '@vitejs/plugin-react';
 import babel from '@rolldown/plugin-babel';
+import { palettePlugin } from './vite/paletteCss';
 export default defineConfig({
   cacheDir: ${JSON.stringify(file(".profile-cache"))},
   build: { sourcemap: true, rolldownOptions: { output: { keepNames: true } } },
-  plugins: [react(), babel({ presets: [reactCompilerPreset()] })],
+  plugins: [palettePlugin(), react(), babel({ presets: [reactCompilerPreset()] })],
   envPrefix: ['VITE_', 'TAURI_'],
   define: { __APP_VERSION__: ${JSON.stringify(JSON.stringify(version))} },
   server: { host: '127.0.0.1', strictPort: true, fs: { allow: ${JSON.stringify([fs.realpathSync(tempRoot), repo])} } }${
@@ -134,14 +135,169 @@ export const recordProfile: ProfilerOnRenderCallback = (id, phase, actualDuratio
     action: "canCheckOrder",
   };
   const groups = { quotes: "quote", settings: "extra" };
-  const resolvedHooks = {};
-  if (!aggregate) {
-    for (const hook of Object.values(hooks)) {
-      resolvedHooks[hook] = exportedHookFile(file("src"), hook);
+  // A composition that reads a group's state inside a component exports no hook
+  // for it any more. The probe subscribes to the same stores the component reads
+  // and returns the same field, so the group is measured the same way.
+  const probes = {
+    quotes: {
+      imports: [
+        "import { useBridgeAccountSelector, useBridgeMarketSelector, useBridgeQuoteSelector } from './features/bridge/bridgeSelectors';",
+        "import { useBridgeQuotePresentation } from './features/bridge/useBridgeQuotePresentation';",
+        "import { useOrderTicketStores } from './features/order-ticket/draft/orderTicketContext';",
+      ],
+      hook: `function useQuotesProbe() {
+  const stores = useOrderTicketStores();
+  const pointSize = useBridgeMarketSelector((market) => market.instrument?.pointSize);
+  const side = useStore(stores.draft, (state) => state.riskSide);
+  useBridgeQuotePresentation(pointSize);
+  return { side };
+}`,
+    },
+    pricing: {
+      imports: [
+        "import { useBridgeAccountSelector, useBridgeMarketSelector, useBridgeQuoteSelector } from './features/bridge/bridgeSelectors';",
+        "import { useOrderTicketStores } from './features/order-ticket/draft/orderTicketContext';",
+      ],
+      hook: `function usePricingProbe() {
+  const stores = useOrderTicketStores();
+  useBridgeMarketSelector((market) => market.instrument);
+  useBridgeQuoteSelector((quote) => quote !== undefined);
+  const { entry } = useStore(
+    stores.draft,
+    useShallow((state) => ({
+      orderKind: state.orderKind,
+      entry: state.entry,
+      priceMode: state.priceMode,
+      priceOffset: state.priceOffset,
+      priceReference: state.priceReference,
+      limitPrice: state.limitPrice,
+      riskSide: state.riskSide,
+    })),
+  );
+  return { entry };
+}`,
+    },
+    sizing: {
+      imports: [
+        "import { useBridgeAccountSelector, useBridgeMarketSelector, useBridgeQuoteSelector } from './features/bridge/bridgeSelectors';",
+        "import { useOrderTicketStores } from './features/order-ticket/draft/orderTicketContext';",
+      ],
+      hook: `function useSizingProbe() {
+  const stores = useOrderTicketStores();
+  const unitsMode = useStore(stores.draft, (state) => state.unitsMode);
+  useBridgeAccountSelector(
+    useShallow((account) => ({
+      currency: account?.currency,
+      equity: unitsMode === 'equity' ? account?.equity : undefined,
+      currencyDigits: account?.currencyDigits,
+    })),
+  );
+  useBridgeMarketSelector((market) => market.instrument);
+  const { riskAmount } = useStore(
+    stores.draft,
+    useShallow((state) => ({
+      orderVolume: state.orderVolume,
+      equityAllocationPercent: state.equityAllocationPercent,
+      riskAmount: state.riskAmount,
+      stagedOnChart: state.stagedOnChart,
+      slOn: state.slOn,
+      stopLossBlank: state.stopLoss.trim() === '',
+    })),
+  );
+  return { riskAmount };
+}`,
+    },
+    exits: {
+      imports: [
+        "import { useBridgeAccountSelector, useBridgeMarketSelector, useBridgeQuoteSelector } from './features/bridge/bridgeSelectors';",
+        "import { useOrderTicketStores } from './features/order-ticket/draft/orderTicketContext';",
+      ],
+      hook: `function useExitsProbe() {
+  const stores = useOrderTicketStores();
+  useBridgeMarketSelector((market) => ({
+    instrument: market.instrument,
+    symbol: market.snapshot.symbol,
+  }));
+  useBridgeAccountSelector(
+    useShallow((account) => ({ currency: account?.currency, currencyDigits: account?.currencyDigits })),
+  );
+  const draft = useStore(
+    stores.draft,
+    useShallow((state) => ({
+      riskSide: state.riskSide,
+      entry: state.entry,
+      limitPrice: state.limitPrice,
+      orderKind: state.orderKind,
+      stopLoss: state.stopLoss,
+      takeProfit: state.takeProfit,
+      slOn: state.slOn,
+      tpOn: state.tpOn,
+      unitsMode: state.unitsMode,
+      orderVolume: state.orderVolume,
+      volumeManual: state.volumeManual,
+      draftVersion: state.slOn && state.tpOn ? state.draftVersion : 0,
+      stagedOnChart: state.stagedOnChart,
+      tpUnit: state.tpUnit,
+      slUnit: state.slUnit,
+    })),
+  );
+  useStore(
+    stores.broker,
+    useShallow((state) => ({
+      riskPreview: state.riskPreview,
+      riskProjection: state.riskProjection,
+      riskError: state.riskError,
+    })),
+  );
+  useStore(stores.editor, (state) => state.exitsOpen);
+  useBridgeQuoteSelector((value) => (draft.stagedOnChart && draft.orderKind === 'market' ? value : undefined));
+  return { stopLoss: draft.stopLoss };
+}`,
+    },
+    settings: {
+      imports: [
+        "import { useOrderTicketStores } from './features/order-ticket/draft/orderTicketContext';",
+      ],
+      hook: `function useSettingsProbe() {
+  const stores = useOrderTicketStores();
+  const open = useStore(stores.editor, (state) => state.extraSettingsOpen);
+  useStore(stores.draft, (state) => state.timeInForce);
+  return { open };
+}`,
+    },
+  };
+  const probeImports = new Set();
+  const probeHooks = [];
+  const consumerExpressions = {};
+  if (aggregate) {
+    for (const group of Object.keys(hooks)) {
+      consumerExpressions[group] = `useOrderTicketEditProps().${groups[group] ?? group}`;
+    }
+  } else {
+    for (const [group, hook] of Object.entries(hooks)) {
+      let module;
+      try {
+        module = exportedHookFile(file("src"), hook);
+      } catch (error) {
+        const probe = probes[group];
+        if (probe === undefined) throw error;
+        for (const line of probe.imports) probeImports.add(line);
+        probeHooks.push(probe.hook);
+        consumerExpressions[group] = `use${group[0].toUpperCase()}${group.slice(1)}Probe()`;
+        continue;
+      }
+      probeImports.add(`import { ${hook} } from '${module}';`);
+      consumerExpressions[group] = `${hook}()`;
+    }
+    if (probeHooks.length > 0) {
+      probeImports.add("import { useStore } from 'zustand';");
+      probeImports.add("import { useShallow } from 'zustand/react/shallow';");
     }
   }
   let consumers = `import { Profiler, useLayoutEffect } from 'react';
 import { recordProfile } from './reactProfile';
+${[...probeImports].join("\n")}
+${probeHooks.join("\n")}
 function recordCommittedConsumerExecution(group: string) {
   const profileWindow = window as Window & { __reactProfileConsumerCommits?: Record<string, number> };
   const counters = profileWindow.__reactProfileConsumerCommits ??= {};
@@ -150,17 +306,10 @@ function recordCommittedConsumerExecution(group: string) {
 `;
   if (aggregate) {
     consumers += `import { useOrderTicketEditProps } from './features/order-ticket/OrderTicketProvider';\n`;
-  } else {
-    for (const hook of Object.values(hooks)) {
-      consumers += `import { ${hook} } from '${resolvedHooks[hook]}';\n`;
-    }
   }
-  for (const [group, hook] of Object.entries(hooks)) {
+  for (const group of Object.keys(hooks)) {
     const name = group[0].toUpperCase() + group.slice(1);
-    const expression = aggregate
-      ? `useOrderTicketEditProps().${groups[group] ?? group}`
-      : `${hook}()`;
-    consumers += `function ${name}Consumer() { const state = ${expression}; useLayoutEffect(() => { recordCommittedConsumerExecution('${group}'); }); return <output>{String(state.${fields[group]})}</output>; }\n`;
+    consumers += `function ${name}Consumer() { const state = ${consumerExpressions[group]}; useLayoutEffect(() => { recordCommittedConsumerExecution('${group}'); }); return <output>{String(state.${fields[group]})}</output>; }\n`;
   }
   consumers += "export function ProfileConsumers() { return <div hidden>";
   for (const group of Object.keys(hooks)) {
@@ -174,9 +323,12 @@ function recordCommittedConsumerExecution(group: string) {
   const scopePath = legacyFeature
     ? featurePath
     : file("src/features/app-workspace/AppWorkspaceView.tsx");
+  const panelContentPath = file("src/features/order-ticket/OrderTicketPanelContent.tsx");
   const viewPath = legacyFeature
     ? featurePath
-    : file("src/features/order-ticket/OrderTicketPanelContent.tsx");
+    : fs.existsSync(panelContentPath)
+      ? panelContentPath
+      : scopePath;
   let scope = fs.readFileSync(scopePath, "utf8");
   let view = scopePath === viewPath ? scope : fs.readFileSync(viewPath, "utf8");
   if (
@@ -209,7 +361,10 @@ ${view}`;
   if (viewPath !== scopePath) fs.writeFileSync(viewPath, view);
   const mainPath = file("src/main.tsx");
   let main = fs.readFileSync(mainPath, "utf8");
-  if (!main.includes("import { StrictMode }") || !main.includes("<App />")) {
+  const appEntry = ["<AppWorkspaceView />", "<App />"].find((entry) =>
+    main.includes(entry),
+  );
+  if (!main.includes("import { StrictMode }") || appEntry === undefined) {
     throw new Error(
       "Unsupported app entry point; update profiler instrumentation.",
     );
@@ -220,8 +375,8 @@ ${view}`;
     "import { StrictMode, Profiler }",
   );
   main = main.replace(
-    "<App />",
-    '<Profiler id="app" onRender={recordProfile}><App /></Profiler>',
+    appEntry,
+    `<Profiler id="app" onRender={recordProfile}>${appEntry}</Profiler>`,
   );
   fs.writeFileSync(mainPath, main);
 }
@@ -252,6 +407,7 @@ function prepareSnapshots(repo, tempRoot, baselineRef, mode = "development") {
       for (const relative of [
         "apps/desktop/src",
         "apps/desktop/e2e",
+        "apps/desktop/vite",
         "config",
       ]) {
         const target = path.join(root, relative);
