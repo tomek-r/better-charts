@@ -26,10 +26,11 @@ const EDITED_LENGTH = 20;
 const EMPTY_LENGTH = '';
 const DEFAULT_WORDS = 'SMA 9 close';
 const EDITED_WORDS = 'SMA 20 close';
-/** The pause the settings form waits after an edit before it previews the draft (see useDebouncedPreview). */
-const PREVIEW_DELAY_MS = 250;
-/** Two pauses: long enough for a preview an untouched dialog should never send to have landed. */
-const SETTLE_MS = 2 * PREVIEW_DELAY_MS;
+/**
+ * The settings form (SettingsForm.tsx) previews every valid edit at once, so this is only a margin: clock time
+ * long enough for a preview an untouched dialog should never send to have landed.
+ */
+const SETTLE_MS = 500;
 
 /** The legend row the attached moving average writes, whose words a previewed Length changes. */
 function legendWords(page: Page): Locator {

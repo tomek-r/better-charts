@@ -3,12 +3,15 @@ import type { RenderBar } from '../bars/renderBar';
 import { PRICE_SCALE_ID } from '../priceScale/priceScaleId';
 import { ChartSeriesPrimitive } from '../surface/chartSeriesPrimitive';
 import { PERCENT } from '../../../../shared/percent';
-import { samePlainValue } from '../../../../shared/samePlainValue';
+import { samePlainFields } from '../../../../shared/samePlainValue';
 import type { BaselineAppearance } from './barStyleAppearance';
 import { priceAt } from './priceSource';
 
 /** What the level reads off the saved appearance: its share of the range and the price it falls back to. */
 type BaselineLevelSetting = Pick<BaselineAppearance, 'baseLevel' | 'priceSource'>;
+
+/** The fields that decide the level's price; the appearance passed in also carries colours and widths. */
+const LEVEL_FIELDS = ['baseLevel', 'priceSource'] as const satisfies readonly (keyof BaselineLevelSetting)[];
 
 /** The price a baseline fills around, as the library's own base value. */
 export function priceBaseValue(price: number) {
@@ -22,7 +25,7 @@ function basePriceIn(range: { from: number; to: number }, levelPercent: number):
 
 /** Whether two settings put the level at the same price. */
 function sameLevel(setting: BaselineLevelSetting, applied: BaselineLevelSetting): boolean {
-  return samePlainValue(setting, applied);
+  return samePlainFields(setting, applied, LEVEL_FIELDS);
 }
 
 /**

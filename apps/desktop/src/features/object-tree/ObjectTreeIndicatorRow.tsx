@@ -15,7 +15,7 @@ import { useOpenIndicatorActionsMenu } from '../indicators/indicatorActionsMenu/
 import type { RegisteredChartIndicatorPlugin } from '../indicators/registry';
 import { useIndicatorRowCommands } from '../indicators/useIndicatorCommands';
 import { CommandButton } from '../../shared/ui/button/CommandButton';
-import { SettingsIcon } from '../../shared/ui/icons/SettingsIcon';
+import { SettingsIcon } from '../../shared/ui/icons/sharedIcons';
 import {
   ObjectTreeRemoveButton,
   ObjectTreeVisibilityButton,

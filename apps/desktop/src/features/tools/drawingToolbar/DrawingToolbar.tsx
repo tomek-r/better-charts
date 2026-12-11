@@ -9,7 +9,7 @@ import {
   LockOpenIcon,
   TrashIcon,
 } from '../../../shared/ui/icons/drawingActionIcons';
-import { SettingsIcon } from '../../../shared/ui/icons/SettingsIcon';
+import { SettingsIcon } from '../../../shared/ui/icons/sharedIcons';
 import type { SettingValues } from '../../chart/engine/settings/settingInputs';
 import type { RegisteredChartToolPlugin } from '../registry';
 import type { DrawingVisualOrderDirection } from '../useDrawingCommands';

@@ -1,6 +1,6 @@
 import type { IChartApi } from 'lightweight-charts';
 import { samePlainValue } from '../../../../shared/samePlainValue';
-import { SETTINGS_ICON_PATH } from '../../../../shared/ui/icons/SettingsIcon';
+import { SETTINGS_ICON_PATH } from '../../../../shared/ui/icons/sharedIcons';
 import { PRICE_SCALE_ID } from './priceScaleId';
 
 /**

@@ -1,6 +1,5 @@
 import { Fragment, useEffect, useState, type PointerEvent, type RefObject } from 'react';
-import { SettingsIcon } from '../../../shared/ui/icons/SettingsIcon';
-import { ResetViewIcon } from '../../../shared/ui/icons/sharedIcons';
+import { ResetViewIcon, SettingsIcon } from '../../../shared/ui/icons/sharedIcons';
 import { altShortcutLabel } from '../../../shared/ui/keyboard/shortcutKeys';
 import { useAppPlatform } from '../../settings/AppSettingsProvider';
 import { useChartSettings } from '../chartSettings/ChartSettingsProvider';

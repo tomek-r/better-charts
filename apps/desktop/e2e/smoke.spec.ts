@@ -72,7 +72,7 @@ test('sidebar keeps the trading surfaces and drops the status/account/profile ca
 
 test('chart host element is mounted in the chart frame', async ({ page }) => {
   const { pageErrors } = await gotoCollectingErrors(page);
-  // Stable selector: App.tsx renders <div ref={chartHost} className="chart-host">.
+  // Stable selector: ChartCanvas.tsx renders <div ref={chartHost} className="chart-host">.
   const chartHost = page.locator('.chart-host');
   // Without candles the empty chart is hidden, but it stays mounted.
   await expect(chartHost).toBeAttached();

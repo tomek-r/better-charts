@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { SettingsIcon } from '../../../shared/ui/icons/SettingsIcon';
-import { ResetViewIcon } from '../../../shared/ui/icons/sharedIcons';
+import { ResetViewIcon, SettingsIcon } from '../../../shared/ui/icons/sharedIcons';
 import { useAppPlatform } from '../../settings/AppSettingsProvider';
 import { resetViewShortcutLabel } from './resetViewShortcutLabel';
 

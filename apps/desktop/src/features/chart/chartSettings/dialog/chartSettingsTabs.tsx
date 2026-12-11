@@ -1,4 +1,4 @@
-import { createElement, type ComponentType } from 'react';
+import type { ComponentType } from 'react';
 import { CanvasIcon, ScalesIcon, StatusLineIcon } from '../../../../shared/ui/icons/sharedIcons';
 import { CandlesIcon } from '../../../object-tree/CandlesIcon';
 import { CANVAS_SETTINGS } from '../canvasSettings';
@@ -11,31 +11,26 @@ import { SettingsSection } from './SettingsSection';
 import { SymbolSettingsPanel } from './SymbolSettingsPanel';
 import type { ChartSettingsPanelProps } from './chartSettingsPanelProps';
 
-interface GroupSettingsPanelProps {
-  readonly sections: readonly SettingsSectionFields[];
-  readonly values: Readonly<Record<string, ChartSettingValue>>;
-  readonly onChange: (key: string, value: ChartSettingValue) => void;
-}
-
-/** A tab that edits one group of settings: every section the group declares, in its own order. */
-function GroupSettingsPanel({ sections, values, onChange }: GroupSettingsPanelProps) {
-  return sections.map((section) => createElement(SettingsSection, { key: section.title, section, values, onChange }));
-}
-
 /**
- * The panel of one settings group tab: the group's sections over the group's values, each edit written
- * back through the group's own with-value setter. One factory because the three group tabs differ only
- * in their sections, their group and that setter.
+ * The panel of one settings group tab: the group's sections over the group's values, each edit written back
+ * through the group's own with-value setter. One factory because the three group tabs differ only in those.
  */
 function groupSettingsPanel(
   sections: readonly SettingsSectionFields[],
   group: SettingsGroupKey,
   withValue: (settings: ChartSettings, key: string, value: ChartSettingValue) => ChartSettings,
 ): ComponentType<ChartSettingsPanelProps> {
-  return function GroupSettingsPanelAdapter({ settings, onChange }: ChartSettingsPanelProps) {
+  function GroupSettingsPanel({ settings, onChange }: ChartSettingsPanelProps) {
     const setValue = (key: string, value: ChartSettingValue) => onChange(withValue(settings, key, value));
-    return createElement(GroupSettingsPanel, { sections, values: settings[group], onChange: setValue });
-  };
+    return (
+      <>
+        {sections.map((section) => (
+          <SettingsSection key={section.title} section={section} values={settings[group]} onChange={setValue} />
+        ))}
+      </>
+    );
+  }
+  return GroupSettingsPanel;
 }
 
 /** One tab of the dialog's left column: its title, the icon beside it, and the panel it opens. */

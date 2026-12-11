@@ -83,8 +83,8 @@ function fieldValue(style: BarStyle, key: string, values: BarStyleSettingValues)
 
 /**
  * The value a style's field holds under `key`, read through `guard`. fieldValue has already fallen back to
- * the field's own default when the stored value does not read, so the guard failing here means the field
- * itself holds no readable default; the field's default is then returned as-is rather than inventing another.
+ * the field's own default, so a failing guard means the style table itself is wrong: a missing key, or a
+ * default of the wrong type. It throws rather than handing back an unchecked value.
  */
 function readAs<T>(
   style: BarStyle,
@@ -93,7 +93,10 @@ function readAs<T>(
   guard: (value: unknown) => value is T,
 ): T {
   const value = fieldValue(style, key, values);
-  return guard(value) ? value : (fieldOf(style, key)?.defaultValue as unknown as T);
+  if (!guard(value)) {
+    throw new Error(`The ${style} bar style declares no readable ${key} setting`);
+  }
+  return value;
 }
 
 /** The stored percent as the fraction of the body width the appearance takes off the quietest visible bar. */

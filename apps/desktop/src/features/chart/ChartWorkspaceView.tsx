@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { SettingsIcon } from '../../shared/ui/icons/SettingsIcon';
+import { SettingsIcon } from '../../shared/ui/icons/sharedIcons';
 import { ChartTitle } from './header/ChartTitle';
 import { ChartQuotes } from './header/ChartQuotes';
 import { ChartTimeframes } from './timeframes/ChartTimeframes';

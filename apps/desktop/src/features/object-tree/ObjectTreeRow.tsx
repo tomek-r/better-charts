@@ -3,7 +3,7 @@ import type { ChartDrawingRecord } from '../chart/engine/drawings/drawingRecord'
 import { CommandButton } from '../../shared/ui/button/CommandButton';
 import { ToggleCommandButton } from '../../shared/ui/button/ToggleCommandButton';
 import { LockClosedIcon, LockOpenIcon } from '../../shared/ui/icons/drawingActionIcons';
-import { SettingsIcon } from '../../shared/ui/icons/SettingsIcon';
+import { SettingsIcon } from '../../shared/ui/icons/sharedIcons';
 import { useOpenDrawingSettings } from '../tools/drawingSettings/DrawingSettingsProvider';
 import { DrawingToolIcon } from '../tools/rail/DrawingToolIcon';
 import {
