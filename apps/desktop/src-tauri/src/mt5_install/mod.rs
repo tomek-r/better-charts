@@ -25,9 +25,9 @@
 
 pub(crate) mod chosen;
 pub(crate) mod commands;
-mod compile;
+pub(crate) mod compile;
 pub(crate) mod discover;
-mod install;
+pub(crate) mod install;
 pub(crate) mod locate;
 pub(crate) mod restart;
 

@@ -6,12 +6,13 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
 };
 
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+#[cfg(test)]
 use trading_core::execution::ExecutionState;
 use trading_core::execution::{
     CommandStatus, ExecutionEvent, ExecutionIntent, ExecutionRegistry, ExecutionUpdate,
@@ -86,7 +87,6 @@ enum JournalEntry {
     },
 }
 
-#[allow(dead_code)] // Append API is intentionally not exposed to UI in this step.
 struct JournalInner {
     file: File,
     registry: ExecutionRegistry,
@@ -111,7 +111,6 @@ pub struct ExecutionJournal {
     inner: Arc<Mutex<JournalInner>>,
 }
 
-#[allow(dead_code)] // State persistence is ready; execution commands remain out of scope.
 impl ExecutionJournal {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, JournalError> {
         let path = path.as_ref();
@@ -211,10 +210,7 @@ impl ExecutionJournal {
     /// treat that as a fatal bridge error. The per-command `at_update`
     /// watermark lives inside the registry record, so replay restores it.
     pub fn apply_command_update(&self, update: OrderCommandUpdate) -> Result<bool, JournalError> {
-        let mut inner = self.inner.lock().map_err(|_| JournalError::Poisoned)?;
-        if inner.failed {
-            return Err(JournalError::Unavailable);
-        }
+        let mut inner = self.lock_available()?;
         update.validate().map_err(JournalError::WireRejected)?;
         let (command_id, wire, at_update) = execution_update(&update)?;
         let mut candidate = inner.registry.clone();
@@ -235,10 +231,7 @@ impl ExecutionJournal {
     /// command lifecycle state and are idempotent only in the sense that each
     /// arrival is its own audit record.
     pub fn apply_command_error(&self, error: OrderCommandError) -> Result<(), JournalError> {
-        let mut inner = self.inner.lock().map_err(|_| JournalError::Poisoned)?;
-        if inner.failed {
-            return Err(JournalError::Unavailable);
-        }
+        let mut inner = self.lock_available()?;
         error.validate().map_err(JournalError::WireRejected)?;
         self.append(&mut inner, JournalEntry::ErrorApplied { error })
     }
@@ -252,10 +245,7 @@ impl ExecutionJournal {
         command_ids: Vec<String>,
         reason: String,
     ) -> Result<(), JournalError> {
-        let mut inner = self.inner.lock().map_err(|_| JournalError::Poisoned)?;
-        if inner.failed {
-            return Err(JournalError::Unavailable);
-        }
+        let mut inner = self.lock_available()?;
         if command_ids.is_empty() {
             return Ok(());
         }
@@ -286,10 +276,7 @@ impl ExecutionJournal {
 
     /// Idempotent identical registrations are accepted without adding bytes.
     pub fn register(&self, intent: ExecutionIntent, at_ms: u64) -> Result<(), JournalError> {
-        let mut inner = self.inner.lock().map_err(|_| JournalError::Poisoned)?;
-        if inner.failed {
-            return Err(JournalError::Unavailable);
-        }
+        let mut inner = self.lock_available()?;
         if let Some(existing) = inner.registry.get(intent.command_id()) {
             if existing.intent() == &intent {
                 return Ok(());
@@ -301,15 +288,15 @@ impl ExecutionJournal {
 
     /// Durably records preflight-validated intent. If a crash occurs after the
     /// Prepared append, an identical retry finishes the Validated transition.
+    /// Test fixture: production registers at `Prepared` and advances the
+    /// lifecycle only through EA command updates.
+    #[cfg(test)]
     pub fn register_validated(
         &self,
         intent: ExecutionIntent,
         at_ms: u64,
     ) -> Result<(), JournalError> {
-        let mut inner = self.inner.lock().map_err(|_| JournalError::Poisoned)?;
-        if inner.failed {
-            return Err(JournalError::Unavailable);
-        }
+        let mut inner = self.lock_available()?;
         if let Some(existing) = inner.registry.get(intent.command_id()) {
             if existing.intent() != &intent {
                 return Err(JournalError::Execution(
@@ -353,6 +340,9 @@ impl ExecutionJournal {
         )
     }
 
+    /// Test fixture: production transitions only through
+    /// [`Self::apply_command_update`].
+    #[cfg(test)]
     pub fn transition(&self, command_id: &str, event: ExecutionEvent) -> Result<(), JournalError> {
         let mut inner = self.inner.lock().map_err(|_| JournalError::Poisoned)?;
         let entry = JournalEntry::Transition {
@@ -363,21 +353,25 @@ impl ExecutionJournal {
     }
 
     pub fn command_count(&self) -> Result<usize, JournalError> {
-        let inner = self.inner.lock().map_err(|_| JournalError::Poisoned)?;
-        if inner.failed {
-            return Err(JournalError::Unavailable);
-        }
+        let inner = self.lock_available()?;
         Ok(inner.registry.len())
     }
 
     /// Returns a detached immutable projection of recovered entries. This
     /// method never applies journal entries or changes lifecycle state.
     pub fn recovery_snapshot(&self) -> Result<(usize, Vec<RecoveryEntry>), JournalError> {
+        let inner = self.lock_available()?;
+        Ok((inner.registry.len(), inner.registry.recovery_snapshot()))
+    }
+
+    /// Locks the journal and fails closed once a failed append has marked it
+    /// unavailable, so no later caller writes to a broken file.
+    fn lock_available(&self) -> Result<MutexGuard<'_, JournalInner>, JournalError> {
         let inner = self.inner.lock().map_err(|_| JournalError::Poisoned)?;
         if inner.failed {
             return Err(JournalError::Unavailable);
         }
-        Ok((inner.registry.len(), inner.registry.recovery_snapshot()))
+        Ok(inner)
     }
 
     fn append(&self, inner: &mut JournalInner, entry: JournalEntry) -> Result<(), JournalError> {

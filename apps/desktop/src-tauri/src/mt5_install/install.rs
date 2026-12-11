@@ -21,6 +21,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
 use thiserror::Error;
 
 use super::locate::{default_path, Mql5File};
@@ -54,7 +55,8 @@ impl BundledSources {
 }
 
 /// What writing one file did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum InstallOutcome {
     /// The destination did not exist and was written.
     Installed,
@@ -90,13 +92,10 @@ pub enum InstallError {
 /// Bytes of a bundled source. This reads the app's own resource file, never an MT5
 /// folder.
 fn read_source(file: Mql5File, source: &Path) -> Result<Vec<u8>, InstallError> {
-    match fs::read(source) {
-        Ok(bytes) => Ok(bytes),
-        Err(error) => Err(InstallError::SourceUnreadable {
-            file,
-            reason: error.to_string(),
-        }),
-    }
+    fs::read(source).map_err(|error| InstallError::SourceUnreadable {
+        file,
+        reason: error.to_string(),
+    })
 }
 
 fn destination_error(path: &Path, error: io::Error) -> InstallError {
@@ -125,22 +124,6 @@ fn temporary_path(destination: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn missing_folder_error() -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidInput, "the destination has no folder")
-}
-
-fn write_new_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = fs::File::create(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
-}
-
-/// Writes the temporary file first and only then renames it over the destination.
-fn write_then_replace(temporary: &Path, destination: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_new_file(temporary, bytes)?;
-    fs::rename(temporary, destination)
-}
-
 /// Writes `bytes` through a temporary file and renames it over the destination, so
 /// a failure leaves either the previous copy or nothing behind, never a truncated
 /// file. A folder that does not exist yet is created.
@@ -148,10 +131,14 @@ fn write_then_replace(temporary: &Path, destination: &Path, bytes: &[u8]) -> io:
 /// Shared with `restart`, whose startup ini and preset must never be read
 /// half-written by a terminal that is about to start.
 pub(super) fn write_atomically(destination: &Path, bytes: &[u8]) -> io::Result<()> {
-    let folder = destination.parent().ok_or_else(missing_folder_error)?;
+    let folder = destination.parent().ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "the destination has no folder")
+    })?;
     fs::create_dir_all(folder)?;
     let temporary = temporary_path(destination);
-    let written = write_then_replace(&temporary, destination, bytes);
+    let written = fs::File::create(&temporary)
+        .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()))
+        .and_then(|()| fs::rename(&temporary, destination));
     if written.is_err() {
         let _ = fs::remove_file(&temporary);
     }
@@ -160,10 +147,7 @@ pub(super) fn write_atomically(destination: &Path, bytes: &[u8]) -> io::Result<(
 
 /// Writes one copy, reporting the destination instead of the bare I/O error.
 fn write_destination(destination: &Path, bytes: &[u8]) -> Result<(), InstallError> {
-    match write_atomically(destination, bytes) {
-        Ok(()) => Ok(()),
-        Err(error) => Err(destination_error(destination, error)),
-    }
+    write_atomically(destination, bytes).map_err(|error| destination_error(destination, error))
 }
 
 /// Writes `bytes` to `destination` unless it already holds exactly them, and

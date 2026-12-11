@@ -24,6 +24,9 @@ use std::env;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde::Serialize;
 
 use super::discover::{host_platform, HostOs};
 use crate::download_resources::{EXPERT_ADVISOR_RESOURCE, INDICATOR_RESOURCE};
@@ -37,6 +40,10 @@ const WINE_DRIVE: char = 'c';
 pub(super) const WINDOWS_FOLDER_SEPARATOR: char = '\\';
 /// Folder a Wine prefix maps to drive `C:`.
 pub(super) const WINE_DRIVE_C: &str = "drive_c";
+/// Environment variable that points wine at the prefix holding `drive_c`.
+pub(super) const WINEPREFIX_VARIABLE: &str = "WINEPREFIX";
+/// File name of the terminal executable MT5 writes into every install folder.
+pub(super) const TERMINAL_EXE_FILE: &str = "terminal64.exe";
 /// Folder of a Wine prefix that holds the Windows user profiles.
 const WINE_USERS: &str = "users";
 /// Folder below a Windows user profile that holds the standard data folders; the
@@ -51,11 +58,11 @@ const MQL5_FOLDER: &str = "MQL5";
 /// File MT5 writes beside a standard data folder: the install folder it belongs
 /// to, which is how a data folder is attributed to an installation.
 const ORIGIN_FILE: &str = "origin.txt";
-/// `origin.txt` is UTF-16LE with a byte-order mark; the decoder tolerates UTF-8
-/// because the format is undocumented and an editor may rewrite it.
-const UTF16_LE_BOM: [u8; 2] = [0xff, 0xfe];
+/// Byte-order mark of the UTF-16LE files MT5 writes and reads; the decoder tolerates
+/// UTF-8 too, because the formats are undocumented and an editor may rewrite them.
+pub(super) const UTF16_LE_BOM: [u8; 2] = [0xff, 0xfe];
 const UTF8_BOM: [u8; 3] = [0xef, 0xbb, 0xbf];
-const UTF16_CODE_UNIT_BYTES: usize = 2;
+pub(super) const UTF16_CODE_UNIT_BYTES: usize = 2;
 /// Prefix of the bundled MQL5 resources; the remainder is the path inside the
 /// data folder's `MQL5` folder.
 const MQL5_RESOURCE_PREFIX: &str = "mql5/";
@@ -181,7 +188,8 @@ pub fn install_dir(installation: &impl InstallationLocation) -> Option<PathBuf> 
 }
 
 /// Portability of a data folder: where MT5 keeps its `MQL5` folder.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Layout {
     /// `MQL5` sits beside the terminal executable, so the install folder is the
     /// data folder.
@@ -288,14 +296,21 @@ fn decode_origin_file(origin_file: &Path) -> Option<String> {
         .map(|bytes| decode_origin_text(&bytes))
 }
 
-fn decode_origin_text(bytes: &[u8]) -> String {
+/// UTF-16LE text of `bytes`, decoded lossily so a truncated code unit cannot hide
+/// the lines around it.
+pub(super) fn decode_utf16_le(bytes: &[u8]) -> String {
+    let code_units: Vec<u16> = bytes
+        .chunks_exact(UTF16_CODE_UNIT_BYTES)
+        .filter_map(|unit| <[u8; UTF16_CODE_UNIT_BYTES]>::try_from(unit).ok())
+        .map(u16::from_le_bytes)
+        .collect();
+    String::from_utf16_lossy(&code_units)
+}
+
+/// Text of `origin.txt`: UTF-16LE behind a byte-order mark, UTF-8 otherwise.
+pub(super) fn decode_origin_text(bytes: &[u8]) -> String {
     if let Some(body) = bytes.strip_prefix(UTF16_LE_BOM.as_slice()) {
-        let code_units: Vec<u16> = body
-            .chunks_exact(UTF16_CODE_UNIT_BYTES)
-            .filter_map(|unit| <[u8; UTF16_CODE_UNIT_BYTES]>::try_from(unit).ok())
-            .map(u16::from_le_bytes)
-            .collect();
-        return String::from_utf16_lossy(&code_units);
+        return decode_utf16_le(body);
     }
     let body = bytes.strip_prefix(UTF8_BOM.as_slice()).unwrap_or(bytes);
     String::from_utf8_lossy(body).into_owned()
@@ -418,7 +433,8 @@ pub fn locate_data_folders(installation: &impl InstallationLocation) -> Vec<Data
 }
 
 /// The MQL5 files the app ships, told apart by the MT5 folder that runs them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Mql5File {
     /// Bridge expert advisor, loaded from `Experts/Advisors`.
     ExpertAdvisor,
@@ -472,4 +488,38 @@ pub fn default_path(mql5: &Path, file: Mql5File) -> Option<PathBuf> {
 pub fn is_installed(mql5: &Path, file: Mql5File) -> bool {
     default_path(mql5, file)
         .is_some_and(|path| fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file()))
+}
+
+/// One child process as plain data: program, arguments, working folder, and
+/// environment, so a test compares it without starting anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProcessCommand {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub working_directory: PathBuf,
+    pub env: Vec<(String, String)>,
+}
+
+impl ProcessCommand {
+    /// The process this describes, with no standard streams: MetaEditor reports
+    /// through its log, and wine is noisy on all three descriptors.
+    pub(crate) fn command(&self) -> Command {
+        let mut process = Command::new(&self.program);
+        process
+            .args(&self.args)
+            .current_dir(&self.working_directory)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        for (key, value) in &self.env {
+            process.env(key, value);
+        }
+        process
+    }
+}
+
+/// Text form of a host path in a command argument: the program argument wine takes,
+/// and the prefix it reads from the environment.
+pub(super) fn argument_text(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
 }

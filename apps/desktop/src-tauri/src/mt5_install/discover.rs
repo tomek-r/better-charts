@@ -22,7 +22,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use super::locate::{
-    sorted_folders, windows_path_on_host, HostPlatform, InstallationLocation,
+    sorted_folders, windows_path_on_host, HostPlatform, InstallationLocation, TERMINAL_EXE_FILE,
     WINDOWS_FOLDER_SEPARATOR,
 };
 use crate::mt5_backend::{
@@ -41,8 +41,6 @@ const DEFAULT_PROGRAM_FILES: &str = r"C:\Program Files";
 /// Folder MetaQuotes' installer creates below the program folder. Broker builds
 /// keep the same name behind their brand (`Acme MetaTrader 5`).
 const METAQUOTES_INSTALL_FOLDER: &str = "MetaTrader 5";
-/// Terminal executable MT5 writes into every install folder.
-pub(super) const TERMINAL_EXE_FILE: &str = "terminal64.exe";
 /// Windows path of a default installation: native on Windows, and inside
 /// `drive_c` of the Wine prefix on macOS and Linux.
 const TERMINAL_EXE_WINDOWS: &str = r"C:\Program Files\MetaTrader 5\terminal64.exe";
@@ -107,6 +105,20 @@ impl InstallationLocation for Mt5Installation {
     }
 }
 
+impl Mt5Installation {
+    /// A native Windows installation: the Windows path is the host path, so no Wine
+    /// settings apply.
+    pub(super) fn windows(terminal_exe_windows: String, source: InstallationSource) -> Self {
+        Self {
+            host: HostPlatform::Windows,
+            wine_prefix: None,
+            wine_binary: None,
+            terminal_exe_windows,
+            source,
+        }
+    }
+}
+
 /// The filesystem knowledge discovery needs, injected so the three operating
 /// systems are tested without touching this machine's disk. Deliberately minimal:
 /// existence checks and one level of folder names, never file contents.
@@ -135,14 +147,11 @@ impl InstallProbe for HostProbe {
     }
 
     fn folder_names(&self, folder: &Path) -> Vec<String> {
-        let mut names = Vec::new();
-        for child in sorted_folders(folder) {
-            let Some(name) = child.file_name() else {
-                continue;
-            };
-            names.push(name.to_string_lossy().into_owned());
-        }
-        names
+        sorted_folders(folder)
+            .into_iter()
+            .filter_map(|child| child.file_name().map(OsStr::to_owned))
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect()
     }
 }
 
@@ -157,10 +166,7 @@ pub(super) fn host_platform(host_os: HostOs) -> HostPlatform {
 /// The configured Wine prefix, or `None` when the variable was left unset: an
 /// empty prefix resolves no Windows path.
 fn configured_wine_prefix(wine_prefix: PathBuf) -> Option<PathBuf> {
-    if wine_prefix.as_os_str().is_empty() {
-        return None;
-    }
-    Some(wine_prefix)
+    Some(wine_prefix).filter(|wine_prefix| !wine_prefix.as_os_str().is_empty())
 }
 
 /// The installation the `MT5_*` variables describe, or `None` when
@@ -173,23 +179,18 @@ fn configured_installation(
     if config.terminal_exe_windows.is_empty() {
         return None;
     }
-    Some(match host_platform(host_os) {
-        // Wine settings are reported as given, because the user already chose
-        // them; nothing on Windows can use them, so they stay empty there.
-        HostPlatform::Windows => Mt5Installation {
-            host: HostPlatform::Windows,
-            wine_prefix: None,
-            wine_binary: None,
-            terminal_exe_windows: config.terminal_exe_windows,
-            source: InstallationSource::Configured,
-        },
-        HostPlatform::Wine => Mt5Installation {
-            host: HostPlatform::Wine,
-            wine_prefix: configured_wine_prefix(config.wine_prefix),
-            wine_binary: Some(config.wine_binary),
-            terminal_exe_windows: config.terminal_exe_windows,
-            source: InstallationSource::Configured,
-        },
+    let host = host_platform(host_os);
+    // Wine settings are reported as given, because the user already chose them;
+    // nothing on Windows can use them, so they stay empty there.
+    let wine = host == HostPlatform::Wine;
+    Some(Mt5Installation {
+        host,
+        wine_prefix: wine
+            .then_some(config.wine_prefix)
+            .and_then(configured_wine_prefix),
+        wine_binary: wine.then_some(config.wine_binary),
+        terminal_exe_windows: config.terminal_exe_windows,
+        source: InstallationSource::Configured,
     })
 }
 
@@ -308,13 +309,10 @@ fn windows_installation(
     if !probe.is_file(Path::new(&terminal_exe_windows)) {
         return None;
     }
-    Some(Mt5Installation {
-        host: HostPlatform::Windows,
-        wine_prefix: None,
-        wine_binary: None,
+    Some(Mt5Installation::windows(
         terminal_exe_windows,
-        source: InstallationSource::Discovered,
-    })
+        InstallationSource::Discovered,
+    ))
 }
 
 /// Native Windows installations, the default folder before the broker-branded
@@ -333,27 +331,19 @@ fn windows_installations(
         .collect()
 }
 
-/// Every usable MT5 installation on `host_os`, in a deterministic order.
-///
-/// A configured `MT5_TERMINAL_EXE` is reported alone: the environment is an
-/// override, so a default can never replace the user's choice. Otherwise only the
-/// defaults whose files exist are reported, so a machine without MT5 yields an
-/// empty list instead of a guessed path.
-pub fn discover_installations(
-    env: &dyn Fn(&str) -> Option<String>,
-    host_os: HostOs,
-) -> Vec<Mt5Installation> {
-    discover_installations_with(env, host_os, &HostProbe)
-}
-
 /// Every usable installation on the machine this process runs on, with the variables
 /// read through `env`. The one entry point for a fresh scan of this computer.
 pub fn discover_this_machine(env: &dyn Fn(&str) -> Option<String>) -> Vec<Mt5Installation> {
-    discover_installations(env, super::locate::current_host_os())
+    discover_installations_with(env, super::locate::current_host_os(), &HostProbe)
 }
 
-/// Core of [`discover_installations`] with an injected [`InstallProbe`], so every
+/// Core of [`discover_this_machine`] with an injected [`InstallProbe`], so every
 /// operating-system branch runs in the unit tests.
+///
+/// A configured `MT5_TERMINAL_EXE` is reported alone: the environment is an override,
+/// so a default can never replace the user's choice. Otherwise only the defaults whose
+/// files exist are reported, so a machine without MT5 yields an empty list instead of a
+/// guessed path.
 pub fn discover_installations_with(
     env: &dyn Fn(&str) -> Option<String>,
     host_os: HostOs,

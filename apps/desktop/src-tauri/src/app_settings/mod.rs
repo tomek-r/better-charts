@@ -22,7 +22,7 @@ use crate::{
     },
     execution_adapter::{ExecutionAdapterState, ExecutionQueueView},
     execution_journal::app_data_dir,
-    mt5_backend::{Mt5BackendConfig, Mt5BackendState},
+    mt5_backend::{parse_flag, Mt5BackendConfig, Mt5BackendState},
     mt5_install::discover::Mt5Installation,
 };
 use detected_paths::{chosen_installation_paths, discovered_installation, fill_detected_paths};
@@ -190,10 +190,7 @@ impl AppSettings {
 }
 
 fn enabled(value: &str) -> bool {
-    matches!(
-        value.trim().to_ascii_lowercase().as_str(),
-        "1" | "true" | "yes" | "on"
-    )
+    parse_flag(value) == Some(true)
 }
 
 #[derive(Clone, Serialize)]
@@ -349,13 +346,11 @@ impl AppSettingsState {
             runtime_error,
             discovered_installation(),
         );
-        let settings = state
-            .inner
-            .lock()
-            .expect("settings mutex poisoned")
-            .view
-            .mt5_bridge_settings
-            .clone();
+        // One guard covers both reads: nothing writes the settings before the app starts.
+        let stored = state.inner.lock().expect("settings mutex poisoned");
+        let settings = stored.view.mt5_bridge_settings.clone();
+        let configuration_invalid = stored.view.configuration_error.is_some();
+        drop(stored);
         // This happens before application threads start; save never mutates env.
         for (key, value) in settings.variables() {
             if env::var_os(key).is_none() {
@@ -363,14 +358,7 @@ impl AppSettingsState {
             }
         }
         // A corrupt persisted configuration must never enable execution or spawn.
-        if state
-            .inner
-            .lock()
-            .expect("settings mutex poisoned")
-            .view
-            .configuration_error
-            .is_some()
-        {
+        if configuration_invalid {
             env::set_var("MT5_BACKEND_ENABLED", "false");
         }
         state
@@ -423,12 +411,9 @@ impl AppSettingsState {
         let invalid_bool = ["MT5_BRIDGE_TRADING_ENABLED", "MT5_BACKEND_ENABLED"]
             .iter()
             .any(|key| {
-                overrides.get(*key).is_some_and(|value| {
-                    !matches!(
-                        value.trim().to_ascii_lowercase().as_str(),
-                        "1" | "true" | "yes" | "on" | "0" | "false" | "no" | "off"
-                    )
-                })
+                overrides
+                    .get(*key)
+                    .is_some_and(|value| parse_flag(value).is_none())
             });
         let runtime_error = dotenv_error.or_else(|| {
             (invalid_bool || validation_settings.validate().is_err())

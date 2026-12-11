@@ -6,18 +6,14 @@ use super::{
     error::ChartDrawingError,
     record::{ChartDrawingPoint, ChartDrawingRecord},
     store::{ChartDrawingStore, MAX_DRAWINGS_PER_SCOPE},
-    timeframe_visibility::TimeframeVisibility,
 };
 use crate::chart_database::ChartScope;
-use serde_json::Value;
+use serde::Serialize;
 use sqlite_store::{
     rusqlite::{params, Connection, Statement},
     Outcome, SqliteDatabase, StoreError,
 };
-use std::{
-    collections::{BTreeMap, HashMap},
-    sync::Arc,
-};
+use std::{collections::HashMap, sync::Arc};
 
 const SELECT_SCOPE_DRAWINGS: &str = "\
 SELECT drawing_id, tool_id, is_locked, is_visible, is_below_bars, settings, timeframe_visibility,
@@ -98,7 +94,7 @@ impl ChartDrawingStore for SqliteChartDrawingStore {
 fn read_scope(connection: &Connection, scope: &ChartScope) -> Outcome<Vec<ChartDrawingRecord>> {
     let mut stored_points = read_points(connection, scope)?;
     let mut statement = connection.prepare(SELECT_SCOPE_DRAWINGS)?;
-    let mut rows = statement.query(scope_params(scope))?;
+    let mut rows = statement.query(scope.params())?;
     let mut records = Vec::new();
     while let Some(row) = rows.next()? {
         let settings: String = row.get(5)?;
@@ -127,7 +123,7 @@ fn read_points(
     scope: &ChartScope,
 ) -> Outcome<HashMap<String, Vec<ChartDrawingPoint>>> {
     let mut statement = connection.prepare(SELECT_SCOPE_POINTS)?;
-    let mut rows = statement.query(scope_params(scope))?;
+    let mut rows = statement.query(scope.params())?;
     let mut grouped: HashMap<String, Vec<ChartDrawingPoint>> = HashMap::new();
     while let Some(row) = rows.next()? {
         let drawing_id: String = row.get(0)?;
@@ -140,20 +136,14 @@ fn read_points(
     Ok(grouped)
 }
 
-/// The three values every scope query filters by, in the order the SQL names them.
-fn scope_params(scope: &ChartScope) -> (&str, &str, &str) {
-    (scope.chart_id(), scope.account_key(), scope.symbol())
-}
-
 /// The points of one drawing. A drawing with none was not written by this build: it is corrupt.
 fn take_points(
     stored_points: &mut HashMap<String, Vec<ChartDrawingPoint>>,
     drawing_id: &str,
 ) -> Outcome<Vec<ChartDrawingPoint>> {
-    match stored_points.remove(drawing_id) {
-        Some(points) => Ok(points),
-        None => Err(StoreError::Corrupt.into()),
-    }
+    stored_points
+        .remove(drawing_id)
+        .ok_or_else(|| StoreError::Corrupt.into())
 }
 
 /// Replaces the drawings of one scope: the old ones (their points cascade), then the new ones in
@@ -163,7 +153,7 @@ fn replace_scope(
     scope: &ChartScope,
     records: &[ChartDrawingRecord],
 ) -> Outcome<()> {
-    connection.execute(DELETE_SCOPE_DRAWINGS, scope_params(scope))?;
+    connection.execute(DELETE_SCOPE_DRAWINGS, scope.params())?;
     let mut insert_drawing = connection.prepare(INSERT_DRAWING)?;
     let mut insert_point = connection.prepare(INSERT_POINT)?;
     for (position, record) in records.iter().enumerate() {
@@ -177,8 +167,8 @@ fn replace_scope(
             record.locked,
             record.visible,
             record.below_bars,
-            settings_text(&record.settings)?,
-            timeframe_visibility_text(&record.timeframe_visibility)?,
+            json_text(&record.settings)?,
+            json_text(&record.timeframe_visibility)?,
             record.z_order,
         ])?;
         insert_points(&mut insert_point, record)?;
@@ -198,14 +188,9 @@ fn insert_points(insert_point: &mut Statement<'_>, record: &ChartDrawingRecord) 
     Ok(())
 }
 
-/// The settings of one drawing as the JSON text the frontend sent.
-fn settings_text(settings: &BTreeMap<String, Value>) -> Outcome<String> {
-    serde_json::to_string(settings).map_err(|_| StoreError::WriteFailed.into())
-}
-
-/// The timeframe setting of one drawing as the JSON text the column keeps.
-fn timeframe_visibility_text(visibility: &TimeframeVisibility) -> Outcome<String> {
-    serde_json::to_string(visibility).map_err(|_| StoreError::WriteFailed.into())
+/// `value` as the JSON text the column keeps.
+fn json_text(value: &impl Serialize) -> Outcome<String> {
+    serde_json::to_string(value).map_err(|_| StoreError::WriteFailed.into())
 }
 
 /// A list index as the integer column that keeps the order.

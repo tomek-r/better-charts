@@ -70,6 +70,16 @@ where
         .map_err(|error| error.to_string())
 }
 
+/// Why a store call failed, in the words the user reads: `held` when another window holds the
+/// database, `other` for every other failure.
+pub(crate) fn store_failure<E>(error: StoreError, held: E, other: E) -> E {
+    if matches!(error, StoreError::Locked) {
+        held
+    } else {
+        other
+    }
+}
+
 /// The database at `path`, migrated to the latest schema.
 fn open(path: &Path) -> Result<Arc<SqliteDatabase>, StoreError> {
     SqliteDatabase::open(path, APPLICATION_ID, MIGRATIONS).map(Arc::new)

@@ -4,6 +4,7 @@
 //! refused command as it is, so paths, operating-system text and SQLite details stay behind
 //! in the store.
 
+use crate::chart_database::store_failure;
 use sqlite_store::StoreError;
 use thiserror::Error;
 
@@ -23,7 +24,7 @@ pub(crate) enum ChartSettingsError {
     /// written for it; the frontend has to lay its charts out again.
     #[error("This chart is no longer saved")]
     UnknownChart,
-    /// A scope or a settings document breached one of the limits the store enforces.
+    /// A settings document breached one of the limits the store enforces.
     #[error("{0}")]
     Invalid(String),
 }
@@ -31,19 +32,11 @@ pub(crate) enum ChartSettingsError {
 impl ChartSettingsError {
     /// Why a load failed, in the words the user reads.
     pub(super) fn while_reading(error: StoreError) -> Self {
-        if matches!(error, StoreError::Locked) {
-            Self::DatabaseHeldByAnotherWindow
-        } else {
-            Self::Unreadable
-        }
+        store_failure(error, Self::DatabaseHeldByAnotherWindow, Self::Unreadable)
     }
 
     /// Why a save failed, in the words the user reads.
     pub(super) fn while_writing(error: StoreError) -> Self {
-        if matches!(error, StoreError::Locked) {
-            Self::DatabaseHeldByAnotherWindow
-        } else {
-            Self::Unwritable
-        }
+        store_failure(error, Self::DatabaseHeldByAnotherWindow, Self::Unwritable)
     }
 }

@@ -27,6 +27,29 @@ fn dispatch_message_clause() -> &'static str {
     }
 }
 
+fn ready_status(command_count: usize) -> ExecutionSafetyStatus {
+    ExecutionSafetyStatus {
+        journal_state: "ready",
+        command_count,
+        dispatch_enabled: DISPATCH_ENABLED,
+        message: format!("Durable journal ready; {}.", dispatch_message_clause()),
+    }
+}
+
+/// Error shape for a journal that could not be opened, is poisoned, or failed
+/// a durable append.
+fn unavailable_status() -> ExecutionSafetyStatus {
+    ExecutionSafetyStatus {
+        journal_state: "error",
+        command_count: 0,
+        dispatch_enabled: DISPATCH_ENABLED,
+        message: format!(
+            "Execution journal unavailable; {}.",
+            dispatch_message_clause()
+        ),
+    }
+}
+
 /// Managed Tauri safety state. In an error state the app remains available for
 /// read-only features while every future execution path must remain disabled.
 #[derive(Clone)]
@@ -66,45 +89,21 @@ impl ExecutionSafetyState {
     }
 
     pub fn status(&self) -> ExecutionSafetyStatus {
-        match &self.journal {
-            Some(journal) => match journal.command_count() {
-                Ok(command_count) => ExecutionSafetyStatus {
-                    journal_state: "ready",
-                    command_count,
-                    dispatch_enabled: DISPATCH_ENABLED,
-                    message: format!("Durable journal ready; {}.", dispatch_message_clause()),
-                },
-                Err(_) => ExecutionSafetyStatus {
-                    journal_state: "error",
-                    command_count: 0,
-                    dispatch_enabled: DISPATCH_ENABLED,
-                    message: format!(
-                        "Execution journal unavailable; {}.",
-                        dispatch_message_clause()
-                    ),
-                },
-            },
-            None => ExecutionSafetyStatus {
-                journal_state: "error",
-                command_count: 0,
-                dispatch_enabled: DISPATCH_ENABLED,
-                message: format!(
-                    "Execution journal unavailable; {}.",
-                    dispatch_message_clause()
-                ),
-            },
+        match self.journal.as_ref().map(ExecutionJournal::command_count) {
+            Some(Ok(command_count)) => ready_status(command_count),
+            _ => unavailable_status(),
         }
     }
 
-    // Test seam: no production caller yet; exercised by unit tests only.
-    #[allow(dead_code)]
+    /// Test fixture: production registers at `Prepared` and lets EA command
+    /// updates advance the lifecycle.
+    #[cfg(test)]
     pub fn register_validated(
         &self,
         intent: ExecutionIntent,
         at_ms: u64,
     ) -> Result<ExecutionSafetyStatus, JournalError> {
-        let journal = self.journal.as_ref().ok_or(JournalError::Unavailable)?;
-        journal.register_validated(intent, at_ms)?;
+        self.journal()?.register_validated(intent, at_ms)?;
         Ok(self.status())
     }
 
@@ -112,28 +111,19 @@ impl ExecutionSafetyState {
     /// lifecycle advances only through EA command updates (the wire `accepted`
     /// status models local `Validated` in trading-core's `apply_update`).
     pub fn register(&self, intent: ExecutionIntent, at_ms: u64) -> Result<(), JournalError> {
-        self.journal
-            .as_ref()
-            .ok_or(JournalError::Unavailable)?
-            .register(intent, at_ms)
+        self.journal()?.register(intent, at_ms)
     }
 
     /// Durable delegate for one EA command update; see
     /// [`ExecutionJournal::apply_command_update`].
     pub fn apply_command_update(&self, update: OrderCommandUpdate) -> Result<bool, JournalError> {
-        self.journal
-            .as_ref()
-            .ok_or(JournalError::Unavailable)?
-            .apply_command_update(update)
+        self.journal()?.apply_command_update(update)
     }
 
     /// Durable delegate for one EA command error; see
     /// [`ExecutionJournal::apply_command_error`].
     pub fn apply_command_error(&self, error: OrderCommandError) -> Result<(), JournalError> {
-        self.journal
-            .as_ref()
-            .ok_or(JournalError::Unavailable)?
-            .apply_command_error(error)
+        self.journal()?.apply_command_error(error)
     }
 
     /// Durable delegate for one `QueueDropped` audit event; see
@@ -143,10 +133,7 @@ impl ExecutionSafetyState {
         command_ids: Vec<String>,
         reason: String,
     ) -> Result<(), JournalError> {
-        self.journal
-            .as_ref()
-            .ok_or(JournalError::Unavailable)?
-            .record_queue_dropped(command_ids, reason)
+        self.journal()?.record_queue_dropped(command_ids, reason)
     }
 
     /// Account binding of the registered intent behind `command_id`; see
@@ -158,16 +145,13 @@ impl ExecutionSafetyState {
     pub fn recovery_snapshot(
         &self,
     ) -> Result<(ExecutionSafetyStatus, Vec<RecoveryEntry>), JournalError> {
-        let journal = self.journal.as_ref().ok_or(JournalError::Unavailable)?;
-        let (command_count, entries) = journal.recovery_snapshot()?;
-        Ok((
-            ExecutionSafetyStatus {
-                journal_state: "ready",
-                command_count,
-                dispatch_enabled: DISPATCH_ENABLED,
-                message: format!("Durable journal ready; {}.", dispatch_message_clause()),
-            },
-            entries,
-        ))
+        let (command_count, entries) = self.journal()?.recovery_snapshot()?;
+        Ok((ready_status(command_count), entries))
+    }
+
+    /// Fails closed when durable execution state is unavailable, so every
+    /// durable delegate answers with the same error.
+    fn journal(&self) -> Result<&ExecutionJournal, JournalError> {
+        self.journal.as_ref().ok_or(JournalError::Unavailable)
     }
 }

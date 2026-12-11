@@ -41,7 +41,6 @@ use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
@@ -49,7 +48,10 @@ use thiserror::Error;
 use super::compile::{decode_log, relative_windows_path};
 use super::discover::Mt5Installation;
 use super::install::{ensure_no_order_pending, write_atomically};
-use super::locate::{default_path, install_dir, DataFolder, HostPlatform, Layout, Mql5File};
+use super::locate::{
+    argument_text, default_path, install_dir, sorted_folders, DataFolder, HostPlatform, Layout,
+    Mql5File, ProcessCommand, TERMINAL_EXE_FILE, UTF16_LE_BOM, WINEPREFIX_VARIABLE,
+};
 use crate::bridge::connection::validate_bind_address;
 use crate::execution_adapter::ExecutionQueueView;
 use crate::mt5_backend::{inspect_terminal, stop_terminal, ProcessCheck};
@@ -91,8 +93,6 @@ const TEMPLATES_FOLDER: &str = "Templates";
 /// Folder below `MQL5` from which MT5 loads expert advisors; `Expert=` is relative to
 /// it.
 const EXPERTS_FOLDER: &str = "Experts";
-/// Windows file name of the terminal executable.
-const TERMINAL_EXE_FILE: &str = "terminal64.exe";
 /// Option that makes the terminal use the `MQL5` folder beside its executable. Only
 /// the portable layout passes it.
 const PORTABLE_OPTION: &str = "/portable";
@@ -100,8 +100,6 @@ const PORTABLE_OPTION: &str = "/portable";
 const SOURCE_EXTENSION: &str = ".mq5";
 /// Extension MT5 compiles a source to, and loads beside it.
 const COMPILED_EXTENSION: &str = "ex5";
-/// Environment variable that points wine at the prefix holding `drive_c`.
-const WINEPREFIX_VARIABLE: &str = "WINEPREFIX";
 /// Windows helper wine runs inside the prefix; without `/F` it asks the terminal to
 /// close itself instead of killing it.
 const TASKKILL_EXE_FILE: &str = "taskkill";
@@ -114,8 +112,6 @@ const WINESERVER_POLL: Duration = Duration::from_millis(50);
 /// Longest the close request itself may take; it only posts `WM_CLOSE` and returns,
 /// and a stuck helper must not hold up the restart.
 const GRACEFUL_CLOSE_COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
-/// Byte-order mark of the UTF-16LE files MT5 writes and reads.
-const UTF16_LE_BOM: [u8; 2] = [0xff, 0xfe];
 /// Line break both startup files use.
 const LINE_BREAK: &str = "\r\n";
 
@@ -224,10 +220,7 @@ pub(crate) struct StartupFiles {
 
 /// Root of a data folder: the folder holding its `MQL5` tree.
 fn data_folder_root(data_folder: &DataFolder) -> &Path {
-    match data_folder.mql5.parent() {
-        Some(root) => root,
-        None => &data_folder.mql5,
-    }
+    data_folder.mql5.parent().unwrap_or(&data_folder.mql5)
 }
 
 /// `<folder>/config/BetterChartsStartup.ini`. The ini location and the startup cleanup
@@ -347,65 +340,47 @@ fn newest_hcc_modified(symbol_dir: &Path) -> Option<SystemTime> {
     newest
 }
 
+/// Sub-folders of `folder` in name order, each with its name: a folder whose name is
+/// not UTF-8 is skipped, because that name ends up in the startup file.
+fn folders_with_names(folder: &Path) -> Vec<(String, PathBuf)> {
+    sorted_folders(folder)
+        .into_iter()
+        .filter_map(|child| {
+            let name = child.file_name()?.to_str()?.to_string();
+            Some((name, child))
+        })
+        .collect()
+}
+
 /// Symbols the terminal synced for one broker server, each with the time it last wrote
 /// a history file for it: the symbol folders below one `bases/<Server>/history` tree
 /// that carry at least one `.hcc` file.
 ///
-/// A folder that cannot be read names no symbol, and a folder name that is neither one
-/// path component nor a safe ini value is skipped, because that name is written into
-/// the startup file.
+/// A folder name that is neither one path component nor a safe ini value is skipped,
+/// because that name is written into the startup file.
 fn synced_symbols_in(history: &Path) -> Vec<(String, SystemTime)> {
-    let mut symbols = Vec::new();
-    let Ok(entries) = fs::read_dir(history) else {
-        return symbols;
-    };
-    for entry in entries.flatten() {
-        if !entry.file_type().is_ok_and(|file_type| file_type.is_dir()) {
-            continue;
-        }
-        let file_name = entry.file_name();
-        let Some(name) = file_name.to_str() else {
-            continue;
-        };
-        if !is_safe_ini_value(name) || !is_single_path_component(name) {
-            continue;
-        }
-        let Some(modified) = newest_hcc_modified(&entry.path()) else {
-            continue;
-        };
-        symbols.push((name.to_string(), modified));
-    }
-    symbols
+    folders_with_names(history)
+        .into_iter()
+        .filter(|(name, _folder)| is_safe_ini_value(name) && is_single_path_component(name))
+        .filter_map(|(name, folder)| Some((name, newest_hcc_modified(&folder)?)))
+        .collect()
 }
 
 /// Symbols each broker below `bases` other than the active one synced, one set per
 /// broker, so a symbol can be checked against every account the terminal may log in
 /// to. A broker without synced history contributes no set.
 fn other_broker_symbol_sets(bases: &Path, active_server: &str) -> Vec<HashSet<String>> {
-    let mut sets = Vec::new();
-    let Ok(entries) = fs::read_dir(bases) else {
-        return sets;
-    };
-    for entry in entries.flatten() {
-        if !entry.file_type().is_ok_and(|file_type| file_type.is_dir()) {
-            continue;
-        }
-        let file_name = entry.file_name();
-        let Some(name) = file_name.to_str() else {
-            continue;
-        };
-        if name == active_server || !is_single_path_component(name) {
-            continue;
-        }
-        let symbols: HashSet<String> = synced_symbols_in(&entry.path().join(HISTORY_FOLDER))
-            .into_iter()
-            .map(|(symbol, _modified)| symbol)
-            .collect();
-        if !symbols.is_empty() {
-            sets.push(symbols);
-        }
-    }
-    sets
+    folders_with_names(bases)
+        .into_iter()
+        .filter(|(name, _broker)| name != active_server && is_single_path_component(name))
+        .map(|(_broker, folder)| {
+            synced_symbols_in(&folder.join(HISTORY_FOLDER))
+                .into_iter()
+                .map(|(symbol, _modified)| symbol)
+                .collect::<HashSet<String>>()
+        })
+        .filter(|symbols| !symbols.is_empty())
+        .collect()
 }
 
 /// Symbol the startup ini opens a chart for: a symbol the terminal synced for the
@@ -495,15 +470,6 @@ pub(super) fn startup_preset_bytes(session: &StartupSession) -> Vec<u8> {
     utf16_le_text_bytes(&startup_preset_text(session))
 }
 
-/// `path` without the extension of a bundled source, which is the form `Expert=`
-/// takes.
-fn without_source_extension(path: &str) -> &str {
-    match path.strip_suffix(SOURCE_EXTENSION) {
-        Some(stem) => stem,
-        None => path,
-    }
-}
-
 /// `Expert=` value: the path of the advisor the install wrote, below `MQL5\Experts`
 /// and without its extension, e.g. `Advisors\BetterChartsBridge`.
 ///
@@ -524,7 +490,10 @@ pub(super) fn expert_startup_path(mql5: &Path) -> Result<String, RestartError> {
             reason: error.to_string(),
         }
     })?;
-    Ok(without_source_extension(&relative).to_string())
+    Ok(relative
+        .strip_suffix(SOURCE_EXTENSION)
+        .unwrap_or(&relative)
+        .to_string())
 }
 
 fn write_startup_file(path: &Path, bytes: &[u8]) -> Result<(), RestartError> {
@@ -578,20 +547,8 @@ pub(crate) fn remove_startup_files_in(installation: &Mt5Installation, data_folde
     }
 }
 
-/// One terminal launch as plain data: program, arguments, working folder, and
-/// environment, so a test compares it without starting anything.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TerminalCommand {
-    pub(crate) program: PathBuf,
-    pub(crate) args: Vec<String>,
-    pub(crate) working_directory: PathBuf,
-    pub(crate) env: Vec<(String, String)>,
-}
-
-/// Text form of a host path in a command argument.
-fn argument_text(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
-}
+/// One terminal launch, described by [`ProcessCommand`].
+pub(crate) type TerminalCommand = ProcessCommand;
 
 /// The `/config:` argument naming `ini`: a relative Windows path under wine, which is
 /// the only form wine passes through unchanged, and the absolute path on native
@@ -636,7 +593,7 @@ pub(super) fn startup_command(
         args.push(PORTABLE_OPTION.to_string());
     }
     args.push(ini_argument(installation.host, ini));
-    Ok(TerminalCommand {
+    Ok(ProcessCommand {
         program,
         args,
         working_directory: install_folder.to_path_buf(),
@@ -667,23 +624,40 @@ pub(crate) trait ProcessControl {
     fn wait_for_teardown(&self, _command: &TerminalCommand, _timeout: Duration) {}
 }
 
+/// A command wine runs inside the installation's prefix, with `WINEPREFIX` set in its
+/// environment: `None` for a host that is not Wine, and for an installation without a
+/// Wine prefix.
+fn wine_command(
+    installation: &Mt5Installation,
+    install_folder: &Path,
+    program: PathBuf,
+    args: Vec<String>,
+) -> Option<TerminalCommand> {
+    if installation.host != HostPlatform::Wine {
+        return None;
+    }
+    let prefix = installation.wine_prefix.as_ref()?;
+    Some(ProcessCommand {
+        program,
+        args,
+        working_directory: install_folder.to_path_buf(),
+        env: vec![(WINEPREFIX_VARIABLE.to_string(), argument_text(prefix))],
+    })
+}
+
 /// The command that waits for a stopped Wine prefix's wineserver to exit, so the
 /// terminal is not started while the prefix is still tearing itself down.
 pub(super) fn wineserver_wait_command(
     installation: &Mt5Installation,
     install_folder: &Path,
 ) -> Option<TerminalCommand> {
-    if installation.host != HostPlatform::Wine {
-        return None;
-    }
-    let binary = installation.wine_binary.as_ref()?;
-    let prefix = installation.wine_prefix.as_ref()?;
-    Some(TerminalCommand {
-        program: binary.with_file_name(WINESERVER_FILE),
-        args: vec![WINESERVER_WAIT_ARG.to_string()],
-        working_directory: install_folder.to_path_buf(),
-        env: vec![(WINEPREFIX_VARIABLE.to_string(), argument_text(prefix))],
-    })
+    let wine_binary = installation.wine_binary.as_ref()?;
+    wine_command(
+        installation,
+        install_folder,
+        wine_binary.with_file_name(WINESERVER_FILE),
+        vec![WINESERVER_WAIT_ARG.to_string()],
+    )
 }
 
 /// The command that asks the running terminal to close itself: wine's `taskkill`
@@ -696,44 +670,27 @@ pub(super) fn wine_graceful_close_command(
     installation: &Mt5Installation,
     install_folder: &Path,
 ) -> Option<TerminalCommand> {
-    if installation.host != HostPlatform::Wine {
-        return None;
-    }
-    let binary = installation.wine_binary.as_ref()?;
-    let prefix = installation.wine_prefix.as_ref()?;
-    Some(TerminalCommand {
-        program: binary.clone(),
-        args: vec![
+    let wine_binary = installation.wine_binary.as_ref()?;
+    wine_command(
+        installation,
+        install_folder,
+        wine_binary.clone(),
+        vec![
             TASKKILL_EXE_FILE.to_string(),
             TASKKILL_IMAGE_OPTION.to_string(),
             TERMINAL_EXE_FILE.to_string(),
         ],
-        working_directory: install_folder.to_path_buf(),
-        env: vec![(WINEPREFIX_VARIABLE.to_string(), argument_text(prefix))],
-    })
-}
-
-fn build_command(command: &TerminalCommand) -> Command {
-    let mut process = Command::new(&command.program);
-    process
-        .args(&command.args)
-        .current_dir(&command.working_directory)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    for (key, value) in &command.env {
-        process.env(key, value);
-    }
-    process
+    )
 }
 
 /// Starts the terminal with no standard streams: wine is noisy on all three
 /// descriptors, and nothing is waited for, so MT5 outlives this call.
 fn spawn_terminal(command: &TerminalCommand) -> Result<(), String> {
-    match build_command(command).spawn() {
-        Ok(_child) => Ok(()),
-        Err(error) => Err(error.to_string()),
-    }
+    command
+        .command()
+        .spawn()
+        .map(drop)
+        .map_err(|error| error.to_string())
 }
 
 /// Waits for a spawned helper to exit, killing it once `timeout` passed.
@@ -753,7 +710,7 @@ fn wait_for_child_exit(mut child: std::process::Child, timeout: Duration) {
 
 /// Runs `command` and waits for it, giving up after `timeout`.
 fn wait_for_command(command: &TerminalCommand, timeout: Duration) {
-    let Ok(child) = build_command(command).spawn() else {
+    let Ok(child) = command.command().spawn() else {
         return;
     };
     wait_for_child_exit(child, timeout);
@@ -769,7 +726,7 @@ impl ProcessControl for SystemTerminal {
     }
 
     fn graceful_close(&self, command: &TerminalCommand, timeout: Duration) -> bool {
-        let Ok(child) = build_command(command).spawn() else {
+        let Ok(child) = command.command().spawn() else {
             return false;
         };
         wait_for_child_exit(child, timeout.min(GRACEFUL_CLOSE_COMMAND_TIMEOUT));
@@ -860,14 +817,6 @@ fn wait_until_gone_within(
     Err(RestartError::StopTimedOut)
 }
 
-/// Polls the terminal until it is gone, within the stop wait the policy sets.
-fn wait_until_gone(
-    control: &dyn ProcessControl,
-    policy: &RestartPolicy,
-) -> Result<(), RestartError> {
-    wait_until_gone_within(control, policy.stop_poll, policy.stop_timeout)
-}
-
 /// Closes the running terminal and waits for it to be gone.
 ///
 /// A terminal that accepts the close request is not force stopped: MT5 flushes
@@ -902,7 +851,7 @@ fn close_terminal(
     control
         .stop()
         .map_err(|reason| RestartError::StopFailed { reason })?;
-    wait_until_gone(control, policy)?;
+    wait_until_gone_within(control, policy.stop_poll, policy.stop_timeout)?;
     Ok(true)
 }
 
