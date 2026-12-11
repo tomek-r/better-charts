@@ -29,10 +29,14 @@ impl ExecutionRecord {
         &self.events
     }
     pub fn state(&self) -> ExecutionState {
+        self.last_event().state
+    }
+
+    /// The newest lifecycle fact; registration always writes the initial one.
+    pub(super) fn last_event(&self) -> &ExecutionEvent {
         self.events
             .last()
             .expect("registered records have an initial event")
-            .state
     }
 }
 
@@ -73,27 +77,21 @@ impl ExecutionRegistry {
         self.records.get(command_id)
     }
 
+    fn record_mut(&mut self, command_id: &str) -> Result<&mut ExecutionRecord, ExecutionError> {
+        self.records
+            .get_mut(command_id)
+            .ok_or_else(|| ExecutionError::NotFound(command_id.to_owned()))
+    }
+
     pub fn transition(
         &mut self,
         command_id: &str,
         event: ExecutionEvent,
     ) -> Result<&ExecutionRecord, ExecutionError> {
         event.validate()?;
-        let record = self
-            .records
-            .get_mut(command_id)
-            .ok_or_else(|| ExecutionError::NotFound(command_id.to_owned()))?;
+        let record = self.record_mut(command_id)?;
         let current = record.state();
-        let last = record
-            .events
-            .last()
-            .expect("registered records have an initial event");
-        if event.at_ms < last.at_ms {
-            return Err(ExecutionError::TimestampRegression {
-                previous: last.at_ms,
-                next: event.at_ms,
-            });
-        }
+        not_before(record.last_event().at_ms, event.at_ms)?;
         if !current.permits(event.state) {
             return Err(ExecutionError::InvalidTransition {
                 from: current,
@@ -134,10 +132,7 @@ impl ExecutionRegistry {
         update: ExecutionUpdate,
         at_update: u64,
     ) -> Result<Option<&ExecutionRecord>, ExecutionError> {
-        let record = self
-            .records
-            .get_mut(command_id)
-            .ok_or_else(|| ExecutionError::NotFound(command_id.to_owned()))?;
+        let record = self.record_mut(command_id)?;
         // Stale duplicates are ignored before anything else is inspected, so
         // only fresh updates ever reach payload validation.
         if record
@@ -205,26 +200,14 @@ impl ExecutionRegistry {
             positive_decimal("volume", volume)?;
         }
         let state = resolution.execution_state();
-        let record = self
-            .records
-            .get_mut(command_id)
-            .ok_or_else(|| ExecutionError::NotFound(command_id.to_owned()))?;
+        let record = self.record_mut(command_id)?;
         if record.state() != ExecutionState::Unknown {
             return Err(ExecutionError::InvalidTransition {
                 from: record.state(),
                 to: state,
             });
         }
-        let last = record
-            .events
-            .last()
-            .expect("registered records have an initial event");
-        if at_ms < last.at_ms {
-            return Err(ExecutionError::TimestampRegression {
-                previous: last.at_ms,
-                next: at_ms,
-            });
-        }
+        not_before(record.last_event().at_ms, at_ms)?;
         let mut event = ExecutionEvent::new(at_ms, state).with_broker_ids(
             evidence.broker_order_id,
             evidence.broker_deal_id,
@@ -256,4 +239,13 @@ impl ExecutionRegistry {
             .map(RecoveryEntry::from_record)
             .collect()
     }
+}
+
+/// Lifecycle timestamps never move backwards; the local clock of a later
+/// event may only equal or exceed the previous one.
+fn not_before(previous: u64, next: u64) -> Result<(), ExecutionError> {
+    if next < previous {
+        return Err(ExecutionError::TimestampRegression { previous, next });
+    }
+    Ok(())
 }

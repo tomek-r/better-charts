@@ -3,10 +3,8 @@
 
 use rust_decimal::Decimal;
 
-use super::{check_increasing_times, BoxSizing, ChartBar, ChartTypeError, PriceBar};
-
-/// Reported in [`ChartTypeError::NonPositiveParameter`] for a zero reversal.
-const PARAMETER_REVERSAL: &str = "reversal";
+use super::{bar_between, check_increasing_times, require_nonzero};
+use super::{BoxSizing, ChartBar, ChartTypeError, PriceBar};
 
 /// Which prices a Point & Figure chart reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,11 +34,7 @@ pub fn point_figure(
     sizing: BoxSizing,
     reversal: u32,
 ) -> Result<Vec<ChartBar>, ChartTypeError> {
-    if reversal == 0 {
-        return Err(ChartTypeError::NonPositiveParameter {
-            name: PARAMETER_REVERSAL,
-        });
-    }
+    require_nonzero(reversal, super::PARAMETER_REVERSAL)?;
     check_increasing_times(bars)?;
     let box_size = sizing.box_size(bars)?;
     let Some((first_bar, later_bars)) = bars.split_first() else {
@@ -78,12 +72,8 @@ struct Column {
 impl Column {
     fn chart_bar(self) -> ChartBar {
         ChartBar {
-            time_ms: self.time_ms,
-            open: self.open,
-            high: self.open.max(self.tip),
-            low: self.open.min(self.tip),
-            close: self.tip,
             volume: self.volume,
+            ..bar_between(self.time_ms, self.open, self.tip)
         }
     }
 }

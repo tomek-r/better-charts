@@ -155,7 +155,7 @@ impl BoxSizing {
 }
 
 /// Reported in [`ChartTypeError::NonPositiveParameter`] for a reversal distance
-/// that could never turn a line.
+/// that could never turn a line or open a box chart's column.
 const PARAMETER_REVERSAL: &str = "reversal";
 
 /// Reported in [`ChartTypeError::NonPositiveParameter`] for an ATR window and in
@@ -234,6 +234,24 @@ fn bar_between(time_ms: i64, open: Decimal, close: Decimal) -> ChartBar {
     }
 }
 
+/// The line a close-driven chart draws at `time_ms`: from `open` to the closing
+/// price of `bar`, carrying that bar's volume until later bars extend it.
+fn line_to(time_ms: i64, open: Decimal, bar: &PriceBar) -> ChartBar {
+    ChartBar {
+        volume: bar.volume,
+        ..bar_between(time_ms, open, bar.close)
+    }
+}
+
+/// The first line of a close-driven chart: it opens at the first bar's close, at
+/// `time_ms`, and waits for a close that differs from that close.
+fn opening_line(time_ms: i64, opening_close: Decimal, bar: &PriceBar) -> Option<ChartBar> {
+    if bar.close == opening_close {
+        return None;
+    }
+    Some(line_to(time_ms, opening_close, bar))
+}
+
 /// The distance a sizing asks for, or the error naming the setting that has to
 /// be positive.
 fn require_positive(value: Decimal, name: &'static str) -> Result<Decimal, ChartTypeError> {
@@ -241,6 +259,15 @@ fn require_positive(value: Decimal, name: &'static str) -> Result<Decimal, Chart
         return Err(ChartTypeError::NonPositiveParameter { name });
     }
     Ok(value)
+}
+
+/// The count a chart asks a whole number of, or the error naming the setting a
+/// zero leaves nothing to draw.
+fn require_nonzero(value: u32, name: &'static str) -> Result<(), ChartTypeError> {
+    if value == 0 {
+        return Err(ChartTypeError::NonPositiveParameter { name });
+    }
+    Ok(())
 }
 
 /// The newest close, which a [`BoxSizing::PercentageLtp`] is a share of. A

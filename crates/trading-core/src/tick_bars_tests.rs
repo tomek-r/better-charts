@@ -159,7 +159,7 @@ fn mid_block_ticks() -> [MarketTick; 4] {
 /// Every seconds bar `ticks` build on the grid, as a read that starts before
 /// their oldest block draws them.
 fn whole_read_second_bars(ticks: &[MarketTick], seconds_per_bar: u32) -> Vec<TickBar> {
-    second_group_bars(&bid_priced(ticks), i64::from(seconds_per_bar)).bars
+    fold_second_group_bars(None, &bid_priced(ticks), i64::from(seconds_per_bar)).bars
 }
 
 #[test]
@@ -688,7 +688,7 @@ fn assert_every_split_continues_the_whole_series(walk: &[PricedTick], grouping: 
     for split in 0..=walk.len() {
         let mut continued = whole_tick_bars(&walk[..split], grouping);
         let forming = continued.pop();
-        continued.extend(extend_tick_bars(forming, &walk[split..], grouping));
+        continued.extend(extend_tick_bar_fold(forming, &walk[split..], grouping).bars);
 
         assert_eq!(
             continued, whole,
@@ -746,7 +746,7 @@ fn extending_a_series_with_no_ticks_leaves_its_forming_bar_alone() {
 
     for grouping in groupings {
         assert_eq!(
-            extend_tick_bars(Some(forming), &[], grouping),
+            extend_tick_bar_fold(Some(forming), &[], grouping).bars,
             vec![forming]
         );
     }
@@ -763,7 +763,7 @@ fn extending_no_forming_bar_builds_the_series_the_whole_walk_builds() {
 
     for grouping in groupings {
         assert_eq!(
-            extend_tick_bars(None, &walk, grouping),
+            extend_tick_bar_fold(None, &walk, grouping).bars,
             whole_tick_bars(&walk, grouping)
         );
     }
@@ -781,7 +781,8 @@ fn an_n_tick_forming_bar_takes_three_ticks_and_the_fourth_opens_a_bar_a_second_l
         priced_tick(FIRST_TICK_MS, "1.0864"),
     ];
 
-    let bars = extend_tick_bars(Some(forming), &ticks, TickGrouping::Ticks(TICKS_PER_BAR));
+    let grouping = TickGrouping::Ticks(TICKS_PER_BAR);
+    let bars = extend_tick_bar_fold(Some(forming), &ticks, grouping).bars;
 
     let expected = vec![
         bar(FIRST_TICK_S, "1.0850,1.0870,1.0850,1.0863", 10),
@@ -797,11 +798,12 @@ fn a_seconds_tick_of_a_block_older_than_the_forming_bar_is_dropped() {
     let forming = bar(FIRST_TICK_S + 5, "1.0860,1.0862,1.0860,1.0861", 2);
     let older_tick = priced_tick(FIRST_TICK_MS, "1.0850");
 
-    let bars = extend_tick_bars(
+    let bars = extend_tick_bar_fold(
         Some(forming),
         &[older_tick],
         TickGrouping::Seconds(SECONDS_PER_BAR),
-    );
+    )
+    .bars;
 
     assert_eq!(bars, vec![forming]);
 }

@@ -159,6 +159,21 @@ pub(super) fn bounded_id(value: &str, max_bytes: usize) -> bool {
     !value.trim().is_empty() && value.trim() == value && value.len() <= max_bytes
 }
 
+/// A wire decimal parsed with the validator's own error text, so each
+/// validator keeps the message it reports.
+pub(super) fn decimal(value: &str, error: &'static str) -> Result<Decimal, &'static str> {
+    value.parse().map_err(|_| error)
+}
+
+/// A wire decimal that must sit above zero.
+pub(super) fn positive_decimal(value: &str, error: &'static str) -> Result<Decimal, &'static str> {
+    let parsed = decimal(value, error)?;
+    if parsed <= Decimal::ZERO {
+        return Err(error);
+    }
+    Ok(parsed)
+}
+
 pub(crate) fn order_decimal(value: &str, positive: bool) -> Result<Decimal, &'static str> {
     if value.is_empty() || value.len() > 64 || value.trim() != value {
         return Err("invalid order check decimal");

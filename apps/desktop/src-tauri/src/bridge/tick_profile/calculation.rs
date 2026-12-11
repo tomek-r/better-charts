@@ -1,11 +1,11 @@
-use super::super::profile_live::LiveSeed;
+use super::super::profile_live::{profile_tick, LiveSeed};
 use super::super::{
-    BridgeState, CompactTickProfile, ProfileSource, TickHistoryRequest, TickHistorySnapshot,
-    TickProfileBin, TickProfileLevels, TickProfileRequest, TickProfileResult,
+    BridgeState, CompactTickProfile, ProfileSource, TickHistorySnapshot, TickProfileBin,
+    TickProfileLevels, TickProfileRequest, TickProfileResult,
 };
 use trading_core::protocol::{BrokerSymbol, PriceBasis};
 use trading_core::volume_profile::{
-    calculate_fixed_range_profile, FixedRangeProfile, Tick as ProfileTick,
+    calculate_fixed_range_profile, infer_tick_size, FixedRangeProfile, Tick as ProfileTick,
 };
 
 /// Resolves the profile grid step for `symbol`: the broker tick size from
@@ -21,66 +21,45 @@ pub(crate) fn resolve_tick_size(
     cached_tick_size(state, symbol).unwrap_or_else(|| fallback_tick_size(ticks))
 }
 
-pub(crate) fn cached_tick_size(state: &BridgeState, symbol: &str) -> Option<rust_decimal::Decimal> {
+/// Runs `read` on the cached mirror entry of `symbol`, if it holds one.
+pub(crate) fn with_cached_symbol<T>(
+    state: &BridgeState,
+    symbol: &str,
+    read: impl FnOnce(&BrokerSymbol) -> Option<T>,
+) -> Option<T> {
     let guard = state
         .symbol_cache
         .lock()
         .expect("symbol cache mutex poisoned");
-    guard
-        .cache
-        .get(symbol)
-        .and_then(|entry| entry.tick_size.parse::<rust_decimal::Decimal>().ok())
+    guard.cache.get(symbol).and_then(read)
+}
+
+/// The positive broker tick size a mirror entry carries, when it parses.
+pub(crate) fn mirrored_tick_size(entry: &BrokerSymbol) -> Option<rust_decimal::Decimal> {
+    entry
+        .tick_size
+        .parse::<rust_decimal::Decimal>()
+        .ok()
         .filter(|tick_size| *tick_size > rust_decimal::Decimal::ZERO)
+}
+
+pub(crate) fn cached_tick_size(state: &BridgeState, symbol: &str) -> Option<rust_decimal::Decimal> {
+    with_cached_symbol(state, symbol, mirrored_tick_size)
 }
 
 /// The price MT5 builds `symbol`'s bars from, as the symbol mirror remembers it: the bid while the
 /// mirror holds no entry for the symbol, which is MT5's default chart mode.
 pub(crate) fn cached_price_basis(state: &BridgeState, symbol: &str) -> PriceBasis {
-    let guard = state
-        .symbol_cache
-        .lock()
-        .expect("symbol cache mutex poisoned");
-    guard
-        .cache
-        .get(symbol)
-        .map_or(PriceBasis::Bid, BrokerSymbol::price_basis)
+    let cached = with_cached_symbol(state, symbol, |entry| Some(entry.price_basis()));
+    cached.unwrap_or(PriceBasis::Bid)
 }
 
-/// Heuristic grid when symbol metadata is unavailable: the smallest positive
-/// difference between adjacent distinct bid prices in the input. With fewer
-/// than two distinct bids (or a degenerate gap) it uses the whole input's
-/// min/max price span across both quote sides; when even that is
-/// non-positive (all quotes equal, absent, or invalid) it falls back to `1`
-/// so the grid stays positive and rejected-tick accounting still flows
-/// through the profile.
+/// Heuristic grid when symbol metadata is unavailable, from the bids and the
+/// quotes of `ticks`; see [`infer_tick_size`] for the rule.
 pub(crate) fn fallback_tick_size(ticks: &[ProfileTick]) -> rust_decimal::Decimal {
-    // Deduplicate before sorting: repeated quotes should not increase sort work.
-    let mut bids = ticks
-        .iter()
-        .map(|tick| tick.bid)
-        .collect::<std::collections::HashSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
-    bids.sort_unstable();
-    if let Some(gap) = bids
-        .windows(2)
-        .map(|pair| pair[1] - pair[0])
-        .filter(|gap| *gap > rust_decimal::Decimal::ZERO)
-        .min()
-    {
-        return gap;
-    }
-    let min = ticks.iter().flat_map(|tick| [tick.bid, tick.ask]).min();
-    let max = ticks.iter().flat_map(|tick| [tick.bid, tick.ask]).max();
-    let span = match (min, max) {
-        (Some(min), Some(max)) => max - min,
-        _ => rust_decimal::Decimal::ZERO,
-    };
-    if span > rust_decimal::Decimal::ZERO {
-        span
-    } else {
-        rust_decimal::Decimal::ONE
-    }
+    let low = ticks.iter().flat_map(|tick| [tick.bid, tick.ask]).min();
+    let high = ticks.iter().flat_map(|tick| [tick.bid, tick.ask]).max();
+    infer_tick_size(ticks.iter().map(|tick| tick.bid), low.zip(high))
 }
 
 /// Bundles one histogram's levels; `None` when the mode carries no weight,
@@ -114,18 +93,11 @@ pub(crate) fn build_tick_profile_with_tick_size(
     snapshot: TickHistorySnapshot,
     request: &TickProfileRequest,
 ) -> Result<TickProfileResult, &'static str> {
-    validate_tick_profile_snapshot(&snapshot, &request.wire)?;
+    snapshot.validate_unbounded(&request.wire)?;
     let ticks = snapshot
         .ticks
         .iter()
-        .map(|tick| {
-            Ok(ProfileTick {
-                time_millis: tick.time_ms,
-                bid: tick.bid.parse().map_err(|_| "invalid tick bid")?,
-                ask: tick.ask.parse().map_err(|_| "invalid tick ask")?,
-                flags: tick.flags,
-            })
-        })
+        .map(|tick| profile_tick(tick).ok_or("invalid tick price"))
         .collect::<Result<Vec<_>, &'static str>>()?;
     // Same precedence as `resolve_tick_size`: metadata first, heuristic last.
     let config = request.config(cached.unwrap_or_else(|| fallback_tick_size(&ticks)));
@@ -248,40 +220,4 @@ pub(crate) fn profile_result(
             })
             .collect(),
     }
-}
-
-pub(crate) fn validate_tick_profile_snapshot(
-    snapshot: &TickHistorySnapshot,
-    request: &TickHistoryRequest,
-) -> Result<(), &'static str> {
-    request.validate()?;
-    if snapshot.request_id.is_empty()
-        || snapshot.symbol != request.symbol
-        || snapshot.from_ms != request.from_ms
-        || snapshot.to_ms != request.to_ms
-    {
-        return Err("tick history request mismatch");
-    }
-    if snapshot
-        .tick_size
-        .parse::<rust_decimal::Decimal>()
-        .map_err(|_| "invalid tick size")?
-        <= rust_decimal::Decimal::ZERO
-    {
-        return Err("invalid tick size");
-    }
-    if snapshot
-        .ticks
-        .windows(2)
-        .any(|pair| pair[0].time_ms > pair[1].time_ms)
-    {
-        return Err("ticks are not ordered");
-    }
-    for tick in &snapshot.ticks {
-        if tick.time_ms < request.from_ms || tick.time_ms >= request.to_ms {
-            return Err("tick is outside requested range");
-        }
-        tick.validate()?;
-    }
-    Ok(())
 }

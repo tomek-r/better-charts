@@ -44,24 +44,17 @@ struct SizingQuote {
     min: Decimal,
     max: Decimal,
     step: Decimal,
-    reward: Option<Decimal>,
 }
 
 impl SizingQuote {
     fn parse(quote: &RiskQuoteResult) -> Result<Self, RiskSizingError> {
-        let parse = |value: &str| {
-            value
-                .parse::<Decimal>()
-                .map_err(|_| RiskSizingError::InvalidQuote)
-        };
         let parsed = Self {
-            reference: parse(&quote.reference_volume)?,
-            loss: parse(&quote.loss_at_reference)?,
-            margin: parse(&quote.margin_at_reference)?,
-            min: parse(&quote.volume_min)?,
-            max: parse(&quote.volume_max)?,
-            step: parse(&quote.volume_step)?,
-            reward: None,
+            reference: quote_decimal(&quote.reference_volume)?,
+            loss: quote_decimal(&quote.loss_at_reference)?,
+            margin: quote_decimal(&quote.margin_at_reference)?,
+            min: quote_decimal(&quote.volume_min)?,
+            max: quote_decimal(&quote.volume_max)?,
+            step: quote_decimal(&quote.volume_step)?,
         };
         if parsed.reference <= Decimal::ZERO
             || parsed.loss <= Decimal::ZERO
@@ -94,13 +87,7 @@ pub fn equity_margin_budget(
     if free_margin < Decimal::ZERO {
         return Err(RiskSizingError::InsufficientMargin);
     }
-    let fraction = percent
-        .checked_div(Decimal::from(100))
-        .ok_or(RiskSizingError::ArithmeticOverflow)?;
-    if fraction == Decimal::ZERO {
-        return Err(RiskSizingError::ArithmeticPrecisionLoss);
-    }
-    Ok(checked_mul(equity, fraction)?.min(free_margin))
+    Ok(checked_mul(equity, percent_fraction(percent)?)?.min(free_margin))
 }
 
 /// Canonical risk budget; monetary display precision does not round sizing inputs.
@@ -113,13 +100,7 @@ pub fn equity_risk_budget(
         return Err(RiskSizingError::InvalidRiskPercent);
     }
     let allocated = equity_margin_budget(equity, equity, allocation)?;
-    let fraction = risk_percent
-        .checked_div(Decimal::from(100))
-        .ok_or(RiskSizingError::ArithmeticOverflow)?;
-    if fraction == Decimal::ZERO {
-        return Err(RiskSizingError::ArithmeticPrecisionLoss);
-    }
-    checked_mul(allocated, fraction)
+    checked_mul(allocated, percent_fraction(risk_percent)?)
 }
 
 /// Tentative display quote only; preserve broker conversion/margin estimates
@@ -128,14 +109,7 @@ pub fn project_risk_quote(
     previous: &RiskQuoteResult,
     request: &RiskQuoteRequest,
 ) -> Result<RiskQuoteResult, RiskSizingError> {
-    let previous_request = RiskQuoteRequest {
-        draft_id: previous.draft_id.clone(),
-        symbol: previous.symbol.clone(),
-        side: previous.side,
-        entry: previous.entry.clone(),
-        stop_loss: previous.stop_loss.clone(),
-        take_profit: previous.take_profit.clone(),
-    };
+    let previous_request = quote_request(previous, previous.stop_loss.clone());
     previous
         .validate(&previous_request)
         .map_err(|_| RiskSizingError::InvalidQuote)?;
@@ -145,22 +119,17 @@ pub fn project_risk_quote(
     if request.symbol != previous.symbol || request.side != previous.side {
         return Err(RiskSizingError::InvalidQuote);
     }
-    let parse = |value: &str| {
-        value
-            .parse::<Decimal>()
-            .map_err(|_| RiskSizingError::InvalidQuote)
-    };
-    let old_entry = parse(&previous.entry)?;
-    let entry = parse(&request.entry)?;
-    let old_stop_distance = (parse(&previous.stop_loss)? - old_entry).abs();
-    let stop_distance = (parse(&request.stop_loss)? - entry).abs();
+    let old_entry = quote_decimal(&previous.entry)?;
+    let entry = quote_decimal(&request.entry)?;
+    let old_stop_distance = (quote_decimal(&previous.stop_loss)? - old_entry).abs();
+    let stop_distance = (quote_decimal(&request.stop_loss)? - entry).abs();
     let mut projected = previous.clone();
     projected.draft_id = request.draft_id.clone();
     projected.entry = request.entry.clone();
     projected.stop_loss = request.stop_loss.clone();
     projected.take_profit = request.take_profit.clone();
     projected.loss_at_reference = checked_scale(
-        parse(&previous.loss_at_reference)?,
+        quote_decimal(&previous.loss_at_reference)?,
         stop_distance,
         old_stop_distance,
     )?
@@ -173,9 +142,9 @@ pub fn project_risk_quote(
     ) {
         (Some(reward), Some(old_target), Some(target)) => Some(
             checked_scale(
-                parse(reward)?,
-                (parse(target)? - entry).abs(),
-                (parse(old_target)? - old_entry).abs(),
+                quote_decimal(reward)?,
+                (quote_decimal(target)? - entry).abs(),
+                (quote_decimal(old_target)? - old_entry).abs(),
             )?
             .normalize()
             .to_string(),
@@ -201,28 +170,12 @@ pub fn fit_risk_stop_loss(
     // At the closest permitted stop, sizing gives the upper bound from both
     // risk and margin. Preserve the preferred volume wherever it fits.
     let allowed = calculate_risk_sizing(risk, margin_budget, quote)?;
-    let cap = preferred_volume.max(parameters.min).min(
-        allowed
-            .volume
-            .parse()
-            .map_err(|_| RiskSizingError::InvalidQuote)?,
-    );
-    let steps = cap
-        .checked_sub(parameters.min)
-        .and_then(|value| value.checked_div(parameters.step))
-        .ok_or(RiskSizingError::ArithmeticOverflow)?
-        .floor();
-    let volume = parameters
-        .min
-        .checked_add(checked_mul(steps, parameters.step)?)
-        .ok_or(RiskSizingError::ArithmeticOverflow)?;
-    let parse = |text: &str| {
-        text.parse::<Decimal>()
-            .map_err(|_| RiskSizingError::InvalidQuote)
-    };
-    let entry = parse(&quote.entry)?;
-    let seed = parse(&quote.stop_loss)?;
-    let tick = parse(&quote.tick_size)?;
+    let sized_volume = quote_decimal(&allowed.volume)?;
+    let cap = preferred_volume.max(parameters.min).min(sized_volume);
+    let volume = floor_to_step(cap, &parameters)?;
+    let entry = quote_decimal(&quote.entry)?;
+    let seed = quote_decimal(&quote.stop_loss)?;
+    let tick = quote_decimal(&quote.tick_size)?;
     if tick <= Decimal::ZERO {
         return Err(RiskSizingError::InvalidQuote);
     }
@@ -244,21 +197,14 @@ pub fn fit_risk_stop_loss(
         crate::protocol::OrderSide::Buy => checked_mul(grid.ceil(), tick)?.min(seed),
         crate::protocol::OrderSide::Sell => checked_mul(grid.floor(), tick)?.max(seed),
     };
-    let request = RiskQuoteRequest {
-        draft_id: quote.draft_id.clone(),
-        symbol: quote.symbol.clone(),
-        side: quote.side,
-        entry: quote.entry.clone(),
-        stop_loss: stop.normalize().to_string(),
-        take_profit: quote.take_profit.clone(),
-    };
+    let request = quote_request(quote, stop.normalize().to_string());
     let fitted = project_risk_quote(quote, &request)?;
     // Price rounding can leave spare risk; do not use it to grow the chosen size.
     let mut capped = fitted.clone();
     capped.volume_max = volume.normalize().to_string();
     capped.reference_volume = volume.normalize().to_string();
     capped.loss_at_reference = checked_scale(
-        parse(&fitted.loss_at_reference)?,
+        quote_decimal(&fitted.loss_at_reference)?,
         volume,
         parameters.reference,
     )?
@@ -271,7 +217,7 @@ pub fn fit_risk_stop_loss(
         .reward_at_reference
         .as_deref()
         .map(|reward| {
-            checked_scale(parse(reward)?, volume, parameters.reference)
+            checked_scale(quote_decimal(reward)?, volume, parameters.reference)
                 .map(|value| value.normalize().to_string())
         })
         .transpose()?;
@@ -290,7 +236,7 @@ pub fn calculate_risk_sizing(
     if free_margin < Decimal::ZERO {
         return Err(RiskSizingError::InsufficientMargin);
     }
-    let mut sizing_quote = SizingQuote::parse(quote)?;
+    let sizing_quote = SizingQuote::parse(quote)?;
     let numerator = checked_mul(risk_amount, sizing_quote.reference)?;
     // A positive quotient that does not fit Decimal is necessarily above the
     // broker's representable maximum, so cap it instead of rejecting a valid
@@ -301,14 +247,10 @@ pub fn calculate_risk_sizing(
     if raw < sizing_quote.min {
         return Err(RiskSizingError::BelowMinimum);
     }
-    sizing_quote.reward = quote
+    let reward = quote
         .reward_at_reference
         .as_deref()
-        .map(|value| {
-            value
-                .parse::<Decimal>()
-                .map_err(|_| RiskSizingError::InvalidQuote)
-        })
+        .map(quote_decimal)
         .transpose()?;
     let margin_cap = if sizing_quote.margin == Decimal::ZERO {
         sizing_quote.max
@@ -321,16 +263,7 @@ pub fn calculate_risk_sizing(
         return Err(RiskSizingError::InsufficientMargin);
     }
     let capped = raw.min(sizing_quote.max).min(margin_cap);
-    let steps = capped
-        .checked_sub(sizing_quote.min)
-        .and_then(|distance| distance.checked_div(sizing_quote.step))
-        .ok_or(RiskSizingError::ArithmeticOverflow)?
-        .floor();
-    let increment = checked_mul(steps, sizing_quote.step)?;
-    let mut volume = sizing_quote
-        .min
-        .checked_add(increment)
-        .ok_or(RiskSizingError::ArithmeticOverflow)?;
+    let mut volume = floor_to_step(capped, &sizing_quote)?;
     if volume < sizing_quote.min || !is_on_volume_grid(volume, &sizing_quote)? {
         return Err(RiskSizingError::BelowMinimum);
     }
@@ -368,8 +301,7 @@ pub fn calculate_risk_sizing(
             return Err(RiskSizingError::InsufficientMargin);
         }
     }
-    let estimated_reward = sizing_quote
-        .reward
+    let estimated_reward = reward
         .map(|reward| checked_scale(reward, volume, sizing_quote.reference))
         .transpose()?;
     let rr = estimated_reward
@@ -424,6 +356,47 @@ fn is_on_volume_grid(volume: Decimal, quote: &SizingQuote) -> Result<bool, RiskS
         .checked_rem(quote.step)
         .ok_or(RiskSizingError::ArithmeticOverflow)?;
     Ok(remainder == Decimal::ZERO)
+}
+
+fn quote_decimal(text: &str) -> Result<Decimal, RiskSizingError> {
+    text.parse::<Decimal>()
+        .map_err(|_| RiskSizingError::InvalidQuote)
+}
+
+fn percent_fraction(percent: Decimal) -> Result<Decimal, RiskSizingError> {
+    let fraction = percent
+        .checked_div(Decimal::from(100))
+        .ok_or(RiskSizingError::ArithmeticOverflow)?;
+    if fraction == Decimal::ZERO {
+        return Err(RiskSizingError::ArithmeticPrecisionLoss);
+    }
+    Ok(fraction)
+}
+
+/// Largest broker volume step at or below `value`, counted from the quote
+/// minimum.
+fn floor_to_step(value: Decimal, quote: &SizingQuote) -> Result<Decimal, RiskSizingError> {
+    let steps = value
+        .checked_sub(quote.min)
+        .and_then(|offset| offset.checked_div(quote.step))
+        .ok_or(RiskSizingError::ArithmeticOverflow)?
+        .floor();
+    let increment = checked_mul(steps, quote.step)?;
+    quote
+        .min
+        .checked_add(increment)
+        .ok_or(RiskSizingError::ArithmeticOverflow)
+}
+
+fn quote_request(quote: &RiskQuoteResult, stop_loss: String) -> RiskQuoteRequest {
+    RiskQuoteRequest {
+        draft_id: quote.draft_id.clone(),
+        symbol: quote.symbol.clone(),
+        side: quote.side,
+        entry: quote.entry.clone(),
+        stop_loss,
+        take_profit: quote.take_profit.clone(),
+    }
 }
 
 #[cfg(test)]

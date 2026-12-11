@@ -1,7 +1,8 @@
-use rust_decimal::Decimal;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::error::*;
+
+pub use crate::protocol::{OrderKind, OrderSide};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ValidationMode {
@@ -165,8 +166,8 @@ impl PlaceOrder {
         validation_mode: ValidationMode,
     ) -> Result<(), ExecutionError> {
         bounded_identity("symbol", &self.symbol, MAX_SYMBOL)?;
-        let volume = positive_decimal("volume", &self.volume)?;
-        positive_decimal("entry", &self.entry)?;
+        positive_decimal("volume", &self.volume)?;
+        let entry = positive_decimal("entry", &self.entry)?;
         let stop_loss = self
             .stop_loss
             .as_deref()
@@ -178,11 +179,6 @@ impl PlaceOrder {
             .map(|s| positive_decimal("take_profit", s))
             .transpose()?;
 
-        if volume <= Decimal::ZERO {
-            return Err(ExecutionError::InvalidField(
-                "volume must be greater than zero",
-            ));
-        }
         let reference =
             if self.kind == OrderKind::StopLimit && validation_mode == ValidationMode::Fresh {
                 let limit_price =
@@ -193,7 +189,7 @@ impl PlaceOrder {
                         ))?;
                 positive_decimal("limit_price", limit_price)?
             } else {
-                positive_decimal("entry", &self.entry)?
+                entry
             };
         // SL-specific direction rules apply only when a stop loss is present;
         // an absent stop loss means the order carries no SL level at all.
@@ -231,24 +227,14 @@ impl PlaceOrder {
         }
         // Market requests still carry an entry reference for validation/audit.
         // Limit/stop relative-to-market constraints require a live quote and are
-        // therefore left to a broker-side preflight check.
-        match self.kind {
-            OrderKind::StopLimit => {
-                let limit_price =
-                    self.limit_price
-                        .as_deref()
-                        .ok_or(ExecutionError::InvalidField(
-                            "stop_limit requires limit_price (resting limit price)",
-                        ))?;
-                positive_decimal("limit_price", limit_price)?;
-            }
-            _ => {
-                // Ignored for the other kinds, but a present value must still
-                // be a well-formed positive decimal.
-                if let Some(limit_price) = &self.limit_price {
-                    positive_decimal("limit_price", limit_price)?;
-                }
-            }
+        // therefore left to a broker-side preflight check. A present
+        // limit_price must be a well-formed positive decimal for every kind.
+        if let Some(limit_price) = &self.limit_price {
+            positive_decimal("limit_price", limit_price)?;
+        } else if self.kind == OrderKind::StopLimit {
+            return Err(ExecutionError::InvalidField(
+                "stop_limit requires limit_price (resting limit price)",
+            ));
         }
         Ok(())
     }
@@ -340,23 +326,6 @@ impl CancelOrder {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum OrderSide {
-    Buy,
-    Sell,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum OrderKind {
-    Market,
-    Limit,
-    Stop,
-    /// MT5 `ORDER_TYPE_STOP_LIMIT` pending order (wire `stop_limit`).
-    StopLimit,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum ExecutionState {
     Prepared,
     Validated,
@@ -369,10 +338,6 @@ pub enum ExecutionState {
 }
 
 impl ExecutionState {
-    pub fn is_terminal(self) -> bool {
-        matches!(self, Self::Filled | Self::Rejected)
-    }
-
     pub(super) fn permits(self, next: Self) -> bool {
         use ExecutionState::*;
         match self {

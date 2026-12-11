@@ -4,7 +4,8 @@
 
 use rust_decimal::Decimal;
 
-use super::{bar_between, check_increasing_times, BoxSizing, ChartBar, ChartTypeError, PriceBar};
+use super::{check_increasing_times, line_to, opening_line};
+use super::{BoxSizing, ChartBar, ChartTypeError, PriceBar};
 
 /// The Kagi chart for `bars`, turning the line once a close travels `reversal`
 /// back from the line's extreme.
@@ -32,7 +33,7 @@ pub fn kagi(bars: &[PriceBar], reversal: BoxSizing) -> Result<Vec<ChartBar>, Cha
     let mut current: Option<ChartBar> = None;
     for bar in later_bars {
         match current {
-            None => current = opening_line(first_bar, bar),
+            None => current = opening_line(first_bar.time_ms, first_bar.close, bar),
             Some(line) if extends(&line, bar.close) => current = Some(extended_line(line, bar)),
             Some(line) if reverses(&line, bar.close, amount) => {
                 lines.push(line);
@@ -45,15 +46,6 @@ pub fn kagi(bars: &[PriceBar], reversal: BoxSizing) -> Result<Vec<ChartBar>, Cha
         lines.push(line);
     }
     Ok(lines)
-}
-
-/// The first line opens at the first bar's close and keeps that bar's time, so
-/// it waits for a close that differs from that close.
-fn opening_line(first_bar: &PriceBar, bar: &PriceBar) -> Option<ChartBar> {
-    if bar.close == first_bar.close {
-        return None;
-    }
-    Some(line_drawn(first_bar.time_ms, first_bar.close, bar))
 }
 
 /// The line `bar` extends: it keeps its start and its time, and takes the bar's
@@ -69,7 +61,7 @@ fn extended_line(mut line: ChartBar, bar: &PriceBar) -> ChartBar {
 /// The line `bar` turns the last one with: it opens at the extreme `last`
 /// reached and is dated the bar that draws it.
 fn turning_line(last: &ChartBar, bar: &PriceBar) -> ChartBar {
-    line_drawn(bar.time_ms, extreme(last), bar)
+    line_to(bar.time_ms, extreme(last), bar)
 }
 
 /// A close extends a line while it makes a new extreme in the line's direction:
@@ -106,15 +98,6 @@ fn extreme(line: &ChartBar) -> Decimal {
 /// two never meet.
 fn runs_up(line: &ChartBar) -> bool {
     line.close > line.open
-}
-
-/// A line opening at `open` and ending at `bar`'s close, dated the bar that drew
-/// it and carrying that bar's volume until later bars extend it.
-fn line_drawn(time_ms: i64, open: Decimal, bar: &PriceBar) -> ChartBar {
-    ChartBar {
-        volume: bar.volume,
-        ..bar_between(time_ms, open, bar.close)
-    }
 }
 
 #[cfg(test)]

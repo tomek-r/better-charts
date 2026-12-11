@@ -43,10 +43,11 @@ pub(crate) use cache::ProfileBarCache;
 pub(crate) use decision::*;
 
 use super::{
-    cached_tick_size, profile_result, BridgeEvents, BridgeState, ProfileSource,
-    TickCacheController, TickProfileError, TickProfileProgress, TickProfileRequest,
-    TickProfileResult, COARSEST_RETRY_TIMEFRAME, MAX_ACTIVE_TICK_PAGES, MAX_CACHE_BRIDGE_PAGES,
-    MAX_HISTORY_RETRIES, MAX_PROFILE_BARS, MAX_PROFILE_BAR_PAGES, MAX_PROFILE_PRICES,
+    cached_tick_size, mirrored_tick_size, profile_result, with_cached_symbol, BridgeEvents,
+    BridgeState, ProfileSource, TickCacheController, TickProfileError, TickProfileProgress,
+    TickProfileRequest, TickProfileResult, COARSEST_RETRY_TIMEFRAME, MAX_ACTIVE_TICK_PAGES,
+    MAX_CACHE_BRIDGE_PAGES, MAX_HISTORY_RETRIES, MAX_PROFILE_BARS, MAX_PROFILE_BAR_PAGES,
+    MAX_PROFILE_PRICES,
 };
 use rust_decimal::Decimal;
 use std::collections::VecDeque;
@@ -775,19 +776,18 @@ fn sort_job_bars(job: &mut ProfileBarJob) {
     job.bars.dedup_by_key(|bar| bar.time_ms);
 }
 
-/// Tick size and point of `symbol` from the local symbol mirror; the estimate
-/// and the bar grid both need them, so without them ticks are used.
+/// Tick size and point of `symbol` from the local symbol mirror, read under
+/// one cache lock; the estimate and the bar grid both need them, so without
+/// them ticks are used.
 fn symbol_grid(state: &BridgeState, symbol: &str) -> Option<(Decimal, Decimal)> {
-    let tick_size = cached_tick_size(state, symbol)?;
-    let point = state
-        .symbol_cache
-        .lock()
-        .expect("symbol cache mutex poisoned")
-        .cache
-        .get(symbol)
-        .and_then(|entry| entry.point_size.parse::<Decimal>().ok())
-        .filter(|point| *point >= Decimal::ZERO)?;
-    Some((tick_size, point))
+    with_cached_symbol(state, symbol, |entry| {
+        let point = entry
+            .point_size
+            .parse::<Decimal>()
+            .ok()
+            .filter(|point| *point >= Decimal::ZERO)?;
+        Some((mirrored_tick_size(entry)?, point))
+    })
 }
 
 /// True when the symbol metadata the estimate needs is cached.
