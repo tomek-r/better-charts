@@ -6,14 +6,15 @@ mod fixed_range;
 mod range_planning;
 pub use bar_profile::{
     bar_close_ms, bar_timeframe_for_range, bar_timeframes_coarser_than, bars_overlapping_range,
-    calculate_bar_profile, estimate_profile_load, partial_coverage_start, ProfileLoadEstimate,
+    calculate_bar_profile, civil_from_days, estimate_profile_load, partial_coverage_start,
+    ProfileLoadEstimate,
 };
 pub use bar_series::{BarCoverage, BarSeries, BarSeriesError};
 pub use fixed_range::{
-    calculate_fixed_range_profile, value_area_fraction, FixedRangeBin, FixedRangeProfile,
-    FixedRangeProfileAccumulator, FixedRangeProfileConfig, ProfileSettingError, RowLayout,
-    DEFAULT_PROFILE_ROWS, DEFAULT_VALUE_AREA_PERCENT, MAX_PROFILE_BINS, MAX_REQUEST_ROWS,
-    MAX_TICKS_PER_ROW,
+    calculate_fixed_range_profile, infer_tick_size, value_area_fraction, FixedRangeBin,
+    FixedRangeProfile, FixedRangeProfileAccumulator, FixedRangeProfileConfig, ProfileSettingError,
+    RowLayout, DEFAULT_PROFILE_ROWS, DEFAULT_VALUE_AREA_PERCENT, MAX_PROFILE_BINS,
+    MAX_REQUEST_ROWS, MAX_TICKS_PER_ROW,
 };
 pub use range_planning::{plan_tick_ranges, TickRange};
 

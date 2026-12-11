@@ -82,21 +82,7 @@ pub(crate) struct DataFolderView {
 }
 
 /// Where MT5 keeps a data folder, as the form asks the user to choose.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum ReportedLayout {
-    Portable,
-    Standard,
-}
-
-impl From<Layout> for ReportedLayout {
-    fn from(layout: Layout) -> Self {
-        match layout {
-            Layout::Portable => Self::Portable,
-            Layout::Standard => Self::Standard,
-        }
-    }
-}
+pub(crate) type ReportedLayout = Layout;
 
 /// What installing and compiling the two bundled files produced.
 #[derive(Debug, Serialize)]
@@ -125,54 +111,14 @@ pub(crate) struct FileReport {
     pub outcome: ReportedOutcome,
     /// `None` when the file was not compiled: a broken indicator ends the run, so
     /// the expert advisor that loads it is never compiled.
-    pub compiled: Option<CompiledView>,
+    pub compiled: Option<CompileResult>,
 }
 
 /// The bundled file, named by the role it plays in MT5.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) enum ReportedFile {
-    ExpertAdvisor,
-    Indicator,
-}
-
-impl From<Mql5File> for ReportedFile {
-    fn from(file: Mql5File) -> Self {
-        match file {
-            Mql5File::ExpertAdvisor => Self::ExpertAdvisor,
-            Mql5File::Indicator => Self::Indicator,
-        }
-    }
-}
+pub(crate) type ReportedFile = Mql5File;
 
 /// What the install step did to one file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum ReportedOutcome {
-    Installed,
-    Updated,
-    Unchanged,
-}
-
-impl From<InstallOutcome> for ReportedOutcome {
-    fn from(outcome: InstallOutcome) -> Self {
-        match outcome {
-            InstallOutcome::Installed => Self::Installed,
-            InstallOutcome::Updated => Self::Updated,
-            InstallOutcome::Unchanged => Self::Unchanged,
-        }
-    }
-}
-
-/// MetaEditor's result for one file.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct CompiledView {
-    pub errors: u32,
-    pub warnings: u32,
-    /// The log's error and warning lines, already capped by the compiler.
-    pub messages: Vec<String>,
-}
+pub(crate) type ReportedOutcome = InstallOutcome;
 
 /// Host path as the guide shows it, and therefore also the exact string the install
 /// command compares against: the two commands agree because they share this form.
@@ -200,7 +146,7 @@ fn installation_label(terminal_exe_windows: &str) -> String {
 fn data_folder_view(folder: &DataFolder) -> DataFolderView {
     DataFolderView {
         mql5_path: host_path_text(&folder.mql5),
-        layout: folder.layout.into(),
+        layout: folder.layout,
         expert_advisor_installed: is_installed(&folder.mql5, Mql5File::ExpertAdvisor),
     }
 }
@@ -222,14 +168,6 @@ pub(super) fn installation_views(
         .collect()
 }
 
-fn compiled_view(result: &CompileResult) -> CompiledView {
-    CompiledView {
-        errors: result.errors,
-        warnings: result.warnings,
-        messages: result.messages.clone(),
-    }
-}
-
 /// The report the guide shows: every installed file with the compile result that
 /// belongs to it. A file the compile loop never reached has no result, so its
 /// `compiled` stays `None` instead of guessing.
@@ -241,13 +179,13 @@ pub(super) fn install_report(
         files: installed
             .iter()
             .map(|installed_file| FileReport {
-                file: installed_file.file.into(),
+                file: installed_file.file,
                 path: host_path_text(&installed_file.path),
-                outcome: installed_file.outcome.into(),
+                outcome: installed_file.outcome,
                 compiled: compiles
                     .iter()
                     .find(|result| result.file == installed_file.file)
-                    .map(compiled_view),
+                    .cloned(),
             })
             .collect(),
     }

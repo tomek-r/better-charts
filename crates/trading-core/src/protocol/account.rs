@@ -1,7 +1,7 @@
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
-use super::{bounded_id, bounded_text, order_decimal, OrderSide};
+use super::{bounded_id, bounded_text, decimal, order_decimal, OrderSide};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AccountSnapshot {
@@ -28,7 +28,7 @@ pub struct AccountSnapshot {
     /// `ENUM_ACCOUNT_TRADE_MODE` switch; `unknown` also covers payloads from
     /// older EAs and unrecognized raw values. Deliberately distinct from the
     /// instrument-level `trade_mode` of `symbol_info`.
-    #[serde(default = "unknown_account_trade_mode_name")]
+    #[serde(default = "unknown")]
     pub account_trade_mode_name: String,
     /// `ACCOUNT_MARGIN_SO_CALL`: margin-call level, a percentage in `percent`
     /// mode or an amount in the account currency in `money` mode. `null` or
@@ -43,7 +43,7 @@ pub struct AccountSnapshot {
     #[serde(default)]
     pub margin_levels_mode: Option<i64>,
     /// `percent` | `money` | `unknown`; `unknown` also covers older EAs.
-    #[serde(default = "unknown_margin_levels_unit")]
+    #[serde(default = "unknown")]
     pub margin_levels_unit: String,
     /// `ACCOUNT_COMPANY`, the broker's company name, for display; `null` or
     /// absent when not reported (older EAs, an empty name).
@@ -51,7 +51,7 @@ pub struct AccountSnapshot {
     pub account_company: Option<String>,
 }
 
-fn unknown_margin_levels_unit() -> String {
+fn unknown() -> String {
     "unknown".to_owned()
 }
 
@@ -61,10 +61,6 @@ fn unknown_account_trade_mode() -> i64 {
 
 fn default_currency_digits() -> u32 {
     2
-}
-
-fn unknown_account_trade_mode_name() -> String {
-    "unknown".to_owned()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -418,20 +414,26 @@ impl ReconcileError {
     }
 }
 
-fn validate_positive_order_decimal(value: &str) -> Result<(), &'static str> {
-    if unsigned_order_decimal(value)? > Decimal::ZERO {
-        Ok(())
-    } else {
-        Err("decimal must be positive")
+fn positive(amount: Decimal) -> Result<(), &'static str> {
+    if amount <= Decimal::ZERO {
+        return Err("decimal must be positive");
     }
+    Ok(())
+}
+
+fn nonnegative(amount: Decimal) -> Result<(), &'static str> {
+    if amount < Decimal::ZERO {
+        return Err("decimal must be nonnegative");
+    }
+    Ok(())
+}
+
+fn validate_positive_order_decimal(value: &str) -> Result<(), &'static str> {
+    positive(unsigned_order_decimal(value)?)
 }
 
 fn validate_nonnegative_order_decimal(value: &str) -> Result<(), &'static str> {
-    if unsigned_order_decimal(value)? >= Decimal::ZERO {
-        Ok(())
-    } else {
-        Err("decimal must be nonnegative")
-    }
+    nonnegative(unsigned_order_decimal(value)?)
 }
 
 fn validate_optional_positive_order_decimal(value: &Option<String>) -> Result<(), &'static str> {
@@ -480,26 +482,13 @@ impl PortfolioSnapshot {
 }
 
 fn validate_decimal(value: &str) -> Result<(), &'static str> {
-    value
-        .parse::<Decimal>()
-        .map(|_| ())
-        .map_err(|_| "invalid decimal")
+    decimal(value, "invalid decimal").map(|_| ())
 }
 fn validate_positive(value: &str) -> Result<(), &'static str> {
-    let value: Decimal = value.parse().map_err(|_| "invalid decimal")?;
-    if value > Decimal::ZERO {
-        Ok(())
-    } else {
-        Err("decimal must be positive")
-    }
+    positive(decimal(value, "invalid decimal")?)
 }
 fn validate_nonnegative(value: &str) -> Result<(), &'static str> {
-    let value: Decimal = value.parse().map_err(|_| "invalid decimal")?;
-    if value >= Decimal::ZERO {
-        Ok(())
-    } else {
-        Err("decimal must be nonnegative")
-    }
+    nonnegative(decimal(value, "invalid decimal")?)
 }
 fn validate_optional_positive(value: &Option<String>) -> Result<(), &'static str> {
     if let Some(value) = value {
@@ -518,20 +507,11 @@ impl AccountSnapshot {
         {
             return Err("invalid account identity");
         }
-        let _: Decimal = self
-            .balance
-            .parse()
-            .map_err(|_| "invalid account decimal")?;
-        let _: Decimal = self.equity.parse().map_err(|_| "invalid account decimal")?;
-        let margin: Decimal = self.margin.parse().map_err(|_| "invalid account decimal")?;
-        let _: Decimal = self
-            .free_margin
-            .parse()
-            .map_err(|_| "invalid account decimal")?;
-        let _: Decimal = self
-            .margin_level
-            .parse()
-            .map_err(|_| "invalid account decimal")?;
+        decimal(&self.balance, "invalid account decimal")?;
+        decimal(&self.equity, "invalid account decimal")?;
+        let margin = decimal(&self.margin, "invalid account decimal")?;
+        decimal(&self.free_margin, "invalid account decimal")?;
+        decimal(&self.margin_level, "invalid account decimal")?;
         // Observations can report exhausted funds: free margin can be negative,
         // and margin level inherits the sign of equity / used margin.
         if margin < Decimal::ZERO {

@@ -5,7 +5,7 @@ use super::{
 use crate::execution_adapter::{ExecutionAdapterError, ExecutionAdapterState};
 use std::{
     collections::VecDeque,
-    sync::atomic::Ordering,
+    sync::{Mutex, MutexGuard},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
@@ -14,8 +14,8 @@ use tokio::{
     time,
 };
 use trading_core::protocol::{
-    decode_json, encode_json, Envelope, ErrorCode, ErrorPayload, FrameDecoder, HistoryRequest,
-    MessageType, MAX_FRAME_SIZE, PROTOCOL_VERSION,
+    decode_json, encode_json, Envelope, ErrorCode, ErrorPayload, FrameDecoder, MessageType,
+    MAX_FRAME_SIZE, PROTOCOL_VERSION,
 };
 
 pub(crate) fn now_ms() -> i64 {
@@ -158,59 +158,30 @@ pub(crate) async fn flush_outbound(
             return Ok(());
         }
     }
-    let pending_request = claim_for_session(state, session_id, || {
-        state
-            .pending_history
-            .lock()
-            .expect("history mutex poisoned")
-            .take()
-    })?;
-    if let Some(request) = pending_request {
-        let request_id = format!(
-            "rust-history-{}",
-            state.next_request_id.fetch_add(1, Ordering::Relaxed)
-        );
-        send(
-            stream,
-            MessageType::HistoryRequest,
-            request_id.clone(),
-            Some(session_id.to_owned()),
-            request.clone(),
-        )
-        .await?;
-        store_expected_history(state, session_id, request_id, request)?;
-    }
+    flush_slot(
+        stream,
+        state,
+        session_id,
+        &state.pending_history,
+        &state.expected_history,
+        MessageType::HistoryRequest,
+        "rust-history",
+    )
+    .await?;
 
     // Sent after the window on purpose: a window request clears the page slots,
     // so claiming it first means a page queued for the previous symbol or
     // timeframe is never written to the wire.
-    let pending_page = claim_for_session(state, session_id, || {
-        state
-            .pending_history_page
-            .lock()
-            .expect("history page mutex poisoned")
-            .take()
-    })?;
-    if let Some(request) = pending_page {
-        let request_id = format!(
-            "rust-history-page-{}",
-            state.next_request_id.fetch_add(1, Ordering::Relaxed)
-        );
-        send(
-            stream,
-            MessageType::HistoryRequest,
-            request_id.clone(),
-            Some(session_id.to_owned()),
-            request.clone(),
-        )
-        .await?;
-        claim_for_session(state, session_id, || {
-            *state
-                .expected_history_page
-                .lock()
-                .expect("history page mutex poisoned") = Some((request_id, request));
-        })?;
-    }
+    flush_slot(
+        stream,
+        state,
+        session_id,
+        &state.pending_history_page,
+        &state.expected_history_page,
+        MessageType::HistoryRequest,
+        "rust-history-page",
+    )
+    .await?;
 
     // The desktop's indicator series, one page each. Ids are assigned before the
     // write so a request queued for the same key meanwhile supersedes the older
@@ -264,10 +235,7 @@ pub(crate) async fn flush_outbound(
         })
     })?;
     if let Some((generation, request)) = pending_profile_bars {
-        let request_id = format!(
-            "rust-profile-bars-{}",
-            state.next_request_id.fetch_add(1, Ordering::Relaxed)
-        );
+        let request_id = format!("rust-profile-bars-{}", state.next_id());
         send(
             stream,
             MessageType::HistoryRequest,
@@ -292,33 +260,16 @@ pub(crate) async fn flush_outbound(
         })?;
     }
 
-    let pending_symbol_info = claim_for_session(state, session_id, || {
-        state
-            .pending_symbol_info
-            .lock()
-            .expect("symbol info mutex poisoned")
-            .take()
-    })?;
-    if let Some(request) = pending_symbol_info {
-        let request_id = format!(
-            "rust-symbol-info-{}",
-            state.next_request_id.fetch_add(1, Ordering::Relaxed)
-        );
-        send(
-            stream,
-            MessageType::SymbolInfoRequest,
-            request_id.clone(),
-            Some(session_id.to_owned()),
-            request.clone(),
-        )
-        .await?;
-        claim_for_session(state, session_id, || {
-            *state
-                .expected_symbol_info
-                .lock()
-                .expect("symbol info mutex poisoned") = Some((request_id, request));
-        })?;
-    }
+    flush_slot(
+        stream,
+        state,
+        session_id,
+        &state.pending_symbol_info,
+        &state.expected_symbol_info,
+        MessageType::SymbolInfoRequest,
+        "rust-symbol-info",
+    )
+    .await?;
 
     let pending_profile = claim_for_session(state, session_id, || {
         // The profile's page shares the EA's one tick history slot with the
@@ -347,10 +298,7 @@ pub(crate) async fn flush_outbound(
             (next_page, price_counts)
         })?;
         if let Some((generation, request)) = next_page {
-            let request_id = format!(
-                "rust-ticks-{}",
-                state.next_request_id.fetch_add(1, Ordering::Relaxed)
-            );
+            let request_id = format!("rust-ticks-{}", state.next_id());
             send(
                 stream,
                 MessageType::TickHistoryRequest,
@@ -372,33 +320,16 @@ pub(crate) async fn flush_outbound(
         }
     }
 
-    let pending_search = claim_for_session(state, session_id, || {
-        state
-            .pending_symbol_search
-            .lock()
-            .expect("symbol search mutex poisoned")
-            .take()
-    })?;
-    if let Some(request) = pending_search {
-        let request_id = format!(
-            "rust-symbols-{}",
-            state.next_request_id.fetch_add(1, Ordering::Relaxed)
-        );
-        send(
-            stream,
-            MessageType::SymbolSearchRequest,
-            request_id.clone(),
-            Some(session_id.to_owned()),
-            request.clone(),
-        )
-        .await?;
-        claim_for_session(state, session_id, || {
-            *state
-                .expected_symbol_search
-                .lock()
-                .expect("symbol search mutex poisoned") = Some((request_id, request));
-        })?;
-    }
+    flush_slot(
+        stream,
+        state,
+        session_id,
+        &state.pending_symbol_search,
+        &state.expected_symbol_search,
+        MessageType::SymbolSearchRequest,
+        "rust-symbols",
+    )
+    .await?;
 
     let pending_risk = claim_for_session(state, session_id, || {
         state
@@ -492,6 +423,20 @@ pub(crate) async fn flush_outbound(
     Ok(())
 }
 
+/// Takes the session gate for `session_id`: the caller holds `session_work` for
+/// as long as it keeps the guard, and `None` means the gate is poisoned or
+/// another session took over.
+pub(crate) fn session_claim<'a>(
+    state: &'a BridgeState,
+    session_id: &str,
+) -> Option<MutexGuard<'a, ()>> {
+    let session_work = state.session_work.lock().ok()?;
+    if state.current_session.lock().ok()?.as_deref() != Some(session_id) {
+        return None;
+    }
+    Some(session_work)
+}
+
 /// Executes a synchronous state claim only while `session_id` is active.
 /// The gate is always released before the caller can await socket I/O.
 pub(crate) fn claim_for_session<T>(
@@ -499,30 +444,47 @@ pub(crate) fn claim_for_session<T>(
     session_id: &str,
     claim: impl FnOnce() -> T,
 ) -> Result<T, ()> {
-    let _session_work = state.session_work.lock().map_err(|_| ())?;
-    if state.current_session.lock().map_err(|_| ())?.as_deref() != Some(session_id) {
-        return Err(());
-    }
+    let _session_work = session_claim(state, session_id).ok_or(())?;
     Ok(claim())
 }
 
-fn store_expected_history(
+/// Writes one pending request slot and records the id it went out under in the
+/// matching expected slot, both under the same session claim.
+async fn flush_slot<R: serde::Serialize + Clone>(
+    stream: &mut TcpStream,
     state: &BridgeState,
     session_id: &str,
-    request_id: String,
-    request: HistoryRequest,
+    pending: &Mutex<Option<R>>,
+    expected: &Mutex<Option<(String, R)>>,
+    message_type: MessageType,
+    id_prefix: &str,
 ) -> Result<(), ()> {
+    let request = claim_for_session(state, session_id, || {
+        pending.lock().expect("request slot mutex poisoned").take()
+    })?;
+    let Some(request) = request else {
+        return Ok(());
+    };
+    let request_id = format!("{id_prefix}-{}", state.next_id());
+    send(
+        stream,
+        message_type,
+        request_id.clone(),
+        Some(session_id.to_owned()),
+        request.clone(),
+    )
+    .await?;
     claim_for_session(state, session_id, || {
-        *state
-            .expected_history
+        *expected
             .lock()
-            .expect("history mutex poisoned") = Some((request_id, request));
+            .expect("expected request slot mutex poisoned") = Some((request_id, request));
     })
 }
 
 #[cfg(test)]
 mod frame_tests {
     use super::*;
+    use trading_core::protocol::HistoryRequest;
 
     #[test]
     fn replacement_during_outbound_write_keeps_new_slots_and_expectation() {
@@ -539,7 +501,7 @@ mod frame_tests {
             state.pending_history.lock().unwrap().take()
         })
         .unwrap();
-        assert_eq!(claimed, Some(old_request));
+        assert_eq!(claimed, Some(old_request.clone()));
 
         // This is the interval while the old connection is suspended in its
         // socket write after claiming the request.
@@ -562,17 +524,10 @@ mod frame_tests {
         *state.expected_history.lock().unwrap() =
             Some(("new-request".to_owned(), new_request.clone()));
 
-        assert!(store_expected_history(
-            &state,
-            "session-old",
-            "old-request".to_owned(),
-            HistoryRequest {
-                symbol: "EURUSD".to_owned(),
-                timeframe: "M1".to_owned(),
-                bars: 100,
-                before_ms: None,
-            },
-        )
+        assert!(claim_for_session(&state, "session-old", || {
+            *state.expected_history.lock().unwrap() =
+                Some(("old-request".to_owned(), old_request.clone()));
+        })
         .is_err());
         assert_eq!(
             state

@@ -141,7 +141,7 @@ pub struct FixedRangeBin {
 /// When built by [`calculate_bar_profile`](super::calculate_bar_profile) the
 /// profile is approximate and the split series change meaning: for bar
 /// profiles bid = down volume and ask = up volume.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FixedRangeProfile {
     pub bins: Vec<FixedRangeBin>,
     pub actual_rows: usize,
@@ -163,19 +163,8 @@ impl FixedRangeProfile {
     /// empty histogram, zero counters, and every level `None`.
     pub(super) fn empty(rejected_ticks: u64) -> Self {
         Self {
-            bins: Vec::new(),
-            actual_rows: 0,
             rejected_ticks,
-            total_weight: 0,
-            poc: None,
-            vah: None,
-            val: None,
-            bid_poc: None,
-            bid_vah: None,
-            bid_val: None,
-            ask_poc: None,
-            ask_vah: None,
-            ask_val: None,
+            ..Self::default()
         }
     }
 }
@@ -318,9 +307,6 @@ pub fn calculate_fixed_range_profile(
     config: &FixedRangeProfileConfig,
     ticks: &[Tick],
 ) -> FixedRangeProfile {
-    if config.cannot_define_rows() {
-        return FixedRangeProfile::empty(0);
-    }
     let mut rejected_ticks = 0u64;
     let mut contributions: Vec<(Decimal, FixedRangeMode, u64)> = Vec::new();
     for tick in ticks {
@@ -481,6 +467,34 @@ pub(super) fn finish_profile(
     }
 }
 
+/// Grid step inferred from quotes when broker metadata is unavailable: the
+/// smallest positive difference between adjacent distinct `bids`; with fewer
+/// than two distinct bids (or a degenerate gap) the span of `quotes`; and `1`
+/// when even that is non-positive (all quotes equal, absent, or invalid), so
+/// the grid stays positive and rejected-tick accounting still flows through
+/// the profile.
+pub fn infer_tick_size(
+    bids: impl IntoIterator<Item = Decimal>,
+    quotes: Option<(Decimal, Decimal)>,
+) -> Decimal {
+    // Duplicate quotes add no gap, so collapse them before the pairwise scan.
+    let mut bids = bids.into_iter().collect::<Vec<_>>();
+    bids.sort_unstable();
+    bids.dedup();
+    if let Some(gap) = bids
+        .windows(2)
+        .map(|pair| pair[1] - pair[0])
+        .filter(|gap| *gap > Decimal::ZERO)
+        .min()
+    {
+        return gap;
+    }
+    match quotes {
+        Some((low, high)) if high > low => high - low,
+        _ => Decimal::ONE,
+    }
+}
+
 /// Adds two counters, mapping overflow to the accumulator's error message.
 fn add_count(count: u64, added: u64) -> Result<u64, &'static str> {
     count.checked_add(added).ok_or("profile count overflow")
@@ -598,25 +612,10 @@ impl FixedRangeProfileAccumulator {
 
     /// Matches the historical bid-gap fallback when broker metadata is absent.
     pub fn inferred_tick_size(&self) -> Decimal {
-        let mut bids = self.bids.iter().copied().collect::<Vec<_>>();
-        bids.sort_unstable();
-        if let Some(gap) = bids
-            .windows(2)
-            .map(|pair| pair[1] - pair[0])
-            .filter(|gap| *gap > Decimal::ZERO)
-            .min()
-        {
-            return gap;
-        }
-        let span = match (self.min_quote, self.max_quote) {
-            (Some(low), Some(high)) => high - low,
-            _ => Decimal::ZERO,
-        };
-        if span > Decimal::ZERO {
-            span
-        } else {
-            Decimal::ONE
-        }
+        infer_tick_size(
+            self.bids.iter().copied(),
+            self.min_quote.zip(self.max_quote),
+        )
     }
 
     pub fn calculate(&self, config: &FixedRangeProfileConfig) -> FixedRangeProfile {

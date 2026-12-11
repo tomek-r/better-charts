@@ -22,9 +22,9 @@ use thiserror::Error;
 
 use super::discover::{
     host_platform, wine_binary_on_path, HostOs, InstallProbe, InstallationSource, Mt5Installation,
-    MACOS_WINE_BINARY, TERMINAL_EXE_FILE,
+    MACOS_WINE_BINARY,
 };
-use super::locate::{wine_path_form, HostPlatform};
+use super::locate::{wine_path_form, HostPlatform, TERMINAL_EXE_FILE};
 
 /// Why the picked file is not an MT5 installation the app can use. Every message is
 /// shown to the user as it stands, so it says what to do instead of what went wrong.
@@ -72,13 +72,10 @@ pub(crate) fn installation_from_executable(
         return Err(ChooseError::NotTerminal);
     }
     match host_platform(host_os) {
-        HostPlatform::Windows => Ok(Mt5Installation {
-            host: HostPlatform::Windows,
-            wine_prefix: None,
-            wine_binary: None,
-            terminal_exe_windows: executable.to_string_lossy().into_owned(),
-            source: InstallationSource::Chosen,
-        }),
+        HostPlatform::Windows => Ok(Mt5Installation::windows(
+            executable.to_string_lossy().into_owned(),
+            InstallationSource::Chosen,
+        )),
         HostPlatform::Wine => wine_installation(executable, host_os, env, probe),
     }
 }

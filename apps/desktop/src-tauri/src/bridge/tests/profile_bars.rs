@@ -566,8 +566,11 @@ fn bar_estimate_carries_the_requested_settings() {
         .tick_controller
         .lock()
         .unwrap()
-        .bar_job_request()
-        .unwrap();
+        .bar_job
+        .as_ref()
+        .unwrap()
+        .request
+        .clone();
     assert_eq!(request.settings.layout, layout);
     assert_eq!(request.settings.value_area, Decimal::new(55, 2));
 }

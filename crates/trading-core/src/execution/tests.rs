@@ -135,9 +135,11 @@ fn unknown_can_only_be_resolved_from_broker_evidence() {
     registry
         .transition(
             "uncertain",
-            ExecutionEvent::new(5, ExecutionState::ServerAccepted)
-                .with_result(Some(10009), Some("accepted".into()))
-                .unwrap(),
+            ExecutionEvent {
+                retcode: Some(10009),
+                message: Some("accepted".into()),
+                ..ExecutionEvent::new(5, ExecutionState::ServerAccepted)
+            },
         )
         .unwrap();
 }
@@ -197,17 +199,21 @@ fn identity_and_result_text_reject_whitespace_and_control_characters() {
         ),
         Err(ExecutionError::InvalidText("account_login"))
     ));
+    let control_character_message = ExecutionEvent {
+        retcode: Some(1),
+        message: Some("bad\nmessage".into()),
+        ..ExecutionEvent::new(0, ExecutionState::Rejected)
+    };
     assert!(matches!(
-        ExecutionEvent::new(0, ExecutionState::Rejected)
-            .with_result(Some(1), Some("bad\nmessage".into())),
+        control_character_message.validate(),
         Err(ExecutionError::InvalidText("message"))
     ));
+    let leading_space_order_id = ExecutionEvent {
+        broker_order_id: Some(" order-1".into()),
+        ..ExecutionEvent::new(0, ExecutionState::ServerAccepted)
+    };
     assert!(matches!(
-        ExecutionEvent::new(0, ExecutionState::ServerAccepted).with_broker_ids(
-            Some(" order-1".into()),
-            None,
-            None
-        ),
+        leading_space_order_id.validate(),
         Err(ExecutionError::InvalidText("broker_order_id"))
     ));
 }
@@ -229,9 +235,10 @@ fn recovery_snapshot_is_sorted_camel_case_and_does_not_change_state() {
     registry
         .transition(
             "z-last",
-            ExecutionEvent::new(3, ExecutionState::Validated)
-                .with_result(Some(10009), None)
-                .unwrap(),
+            ExecutionEvent {
+                retcode: Some(10009),
+                ..ExecutionEvent::new(3, ExecutionState::Validated)
+            },
         )
         .unwrap();
     let before = registry.recovery_snapshot();
@@ -1038,11 +1045,19 @@ fn symbol_bound_is_128_bytes_and_messages_256_chars() {
         Err(ExecutionError::FieldTooLong("symbol", 128))
     ));
     // retcode messages are bounded at 256 characters.
-    assert!(ExecutionEvent::new(0, ExecutionState::Filled)
-        .with_result(Some(0), Some("m".repeat(256)))
-        .is_ok());
+    let max_length_message = ExecutionEvent {
+        retcode: Some(0),
+        message: Some("m".repeat(256)),
+        ..ExecutionEvent::new(0, ExecutionState::Filled)
+    };
+    assert!(max_length_message.validate().is_ok());
+    let overlong_message = ExecutionEvent {
+        retcode: Some(0),
+        message: Some("m".repeat(257)),
+        ..ExecutionEvent::new(0, ExecutionState::Filled)
+    };
     assert!(matches!(
-        ExecutionEvent::new(0, ExecutionState::Filled).with_result(Some(0), Some("m".repeat(257))),
+        overlong_message.validate(),
         Err(ExecutionError::FieldTooLong("message", 256))
     ));
 }

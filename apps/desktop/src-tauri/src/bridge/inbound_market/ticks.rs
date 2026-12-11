@@ -81,42 +81,28 @@ pub(crate) fn footprint_counts_snapshot(
     inbound: &Inbound<'_>,
     message: Envelope,
 ) -> InboundOutcome {
-    let snapshot: TickFootprintHistorySnapshot = match serde_json::from_value(message.payload) {
-        Ok(snapshot) => snapshot,
-        Err(_) => {
-            return InboundOutcome::ErrorFrame(
-                ErrorCode::InvalidMessage,
-                "invalid tick footprint history snapshot",
-            )
+    let Ok(snapshot) = serde_json::from_value::<TickFootprintHistorySnapshot>(message.payload)
+    else {
+        return InboundOutcome::ErrorFrame(
+            ErrorCode::InvalidMessage,
+            "invalid tick footprint history snapshot",
+        );
+    };
+    claim_for_session(inbound.state, inbound.session_id, || {
+        let Some(request) = ticks_slots(inbound.state).take_awaited(&snapshot.request_id) else {
+            return InboundOutcome::Continue;
+        };
+        let answers_its_request = request
+            .counts_request()
+            .is_some_and(|counts| snapshot.validate(&counts).is_ok());
+        if !answers_its_request {
+            abandon_footprint_read(inbound.state, inbound.events, &request.key);
+            return InboundOutcome::Continue;
         }
-    };
-    let _session_work = match inbound.state.session_work.lock() {
-        Ok(guard) => guard,
-        Err(_) => return InboundOutcome::Continue,
-    };
-    if inbound
-        .state
-        .current_session
-        .lock()
-        .ok()
-        .and_then(|session| session.clone())
-        .as_deref()
-        != Some(inbound.session_id)
-    {
-        return InboundOutcome::Continue;
-    }
-    let Some(request) = ticks_slots(inbound.state).take_awaited(&snapshot.request_id) else {
-        return InboundOutcome::Continue;
-    };
-    let answers_its_request = request
-        .counts_request()
-        .is_some_and(|counts| snapshot.validate(&counts).is_ok());
-    if !answers_its_request {
-        abandon_footprint_read(inbound.state, inbound.events, &request.key);
-        return InboundOutcome::Continue;
-    }
-    accept_footprint_counts_page(inbound.state, inbound.events, &request.key, &snapshot);
-    InboundOutcome::Continue
+        accept_footprint_counts_page(inbound.state, inbound.events, &request.key, &snapshot);
+        InboundOutcome::Continue
+    })
+    .unwrap_or(InboundOutcome::Continue)
 }
 
 /// A correlated ticks failure (the EA could not read that range in time). Only

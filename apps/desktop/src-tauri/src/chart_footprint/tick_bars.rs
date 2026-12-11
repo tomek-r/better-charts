@@ -3,17 +3,11 @@
 
 use super::events::{ChartFootprintEvent, ChartFootprintFormingEvent, FootprintChart};
 use super::BarRange;
-use crate::chart_tick_read::{DrawPhase, TickBarsDraw, MILLISECONDS_PER_SECOND};
+use crate::chart_tick_read::{open_ms_of, DrawPhase, TickBarsDraw};
 use crate::footprint_feed::FootprintCache;
 use rust_decimal::Decimal;
 use std::collections::BTreeMap;
 use trading_core::footprint::{bar_footprint, BarFootprint, FootprintSettings, FootprintTick};
-use trading_core::tick_bars::TickBar;
-
-/// The key the frontend matches a bar's footprint by: the bar's open time in milliseconds.
-fn open_ms_of(bar: &TickBar) -> i64 {
-    bar.time_s.saturating_mul(MILLISECONDS_PER_SECOND)
-}
 
 /// The trades of every bar a chart tick read draws, and the footprints computed from them.
 #[derive(Default)]
@@ -96,7 +90,6 @@ impl TickBarFootprints {
         mintick: Decimal,
         settings: &FootprintSettings,
     ) -> Vec<BarFootprint> {
-        self.cache.rekey(mintick, *settings);
         let mut cache = std::mem::take(&mut self.cache);
         let footprints = cache.footprints(self.closed_bars(), mintick, settings);
         self.cache = cache;
@@ -137,14 +130,8 @@ impl TickBarFootprints {
         chart: &FootprintChart,
         settings: &FootprintSettings,
     ) -> ChartFootprintEvent {
-        ChartFootprintEvent {
-            symbol: chart.symbol.clone(),
-            timeframe: chart.timeframe.clone(),
-            ticks_per_row: settings.ticks_per_row,
-            bars: self.closed_footprints(chart.mintick, settings),
-            incomplete_before: None,
-            incomplete: Vec::new(),
-        }
+        let bars = self.closed_footprints(chart.mintick, settings);
+        ChartFootprintEvent::new(chart, settings, bars, Vec::new())
     }
 
     /// The forming bar's event for the newest bar a draw published.
@@ -153,12 +140,8 @@ impl TickBarFootprints {
         chart: &FootprintChart,
         settings: &FootprintSettings,
     ) -> ChartFootprintFormingEvent {
-        ChartFootprintFormingEvent {
-            symbol: chart.symbol.clone(),
-            timeframe: chart.timeframe.clone(),
-            ticks_per_row: settings.ticks_per_row,
-            bar: self.forming_footprint(chart.mintick, settings),
-        }
+        let bar = self.forming_footprint(chart.mintick, settings);
+        ChartFootprintFormingEvent::new(chart, settings, bar)
     }
 
     /// Whether no draw has stored a bar yet.

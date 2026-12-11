@@ -22,15 +22,18 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
 use thiserror::Error;
 
 use super::discover::Mt5Installation;
 use super::install::InstalledFile;
 use super::locate::{
-    install_dir, HostPlatform, InstallationLocation, Mql5File, WINDOWS_FOLDER_SEPARATOR,
+    argument_text, decode_origin_text, decode_utf16_le, install_dir, HostPlatform, Mql5File,
+    ProcessCommand, UTF16_CODE_UNIT_BYTES, UTF16_LE_BOM, WINDOWS_FOLDER_SEPARATOR,
+    WINEPREFIX_VARIABLE,
 };
 
 /// Editor that ships beside `terminal64.exe` and compiles one source standalone.
@@ -47,8 +50,6 @@ const LOG_EXTENSION: &str = "log";
 /// Upper bound on the diagnostics one result carries: a broken compile logs
 /// hundreds of lines, and the first ones name the cause.
 pub(super) const MAX_MESSAGES: usize = 20;
-/// Environment variable that points wine at the prefix holding `drive_c`.
-const WINEPREFIX_VARIABLE: &str = "WINEPREFIX";
 /// Word a result line puts its error count before.
 const ERROR_WORD: &str = "error";
 /// Word a result line puts its warning count before.
@@ -64,15 +65,13 @@ const WARNING_MARKER: &str = " : warning ";
 const COMPILE_TIMEOUT: Duration = Duration::from_secs(120);
 /// How often the running editor is polled while it compiles.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
-/// Byte-order marks a log may carry. The decoder also accepts UTF-8, because the
-/// log format is undocumented and an editor may rewrite the file.
-const UTF16_LE_BOM: [u8; 2] = [0xff, 0xfe];
-const UTF8_BOM: [u8; 3] = [0xef, 0xbb, 0xbf];
-const UTF16_CODE_UNIT_BYTES: usize = 2;
 
 /// Outcome of one compile, read back from MetaEditor's log.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CompileResult {
+    /// Not serialized: the report names the file its result belongs to.
+    #[serde(skip)]
     pub file: Mql5File,
     pub errors: u32,
     pub warnings: u32,
@@ -123,26 +122,14 @@ fn looks_like_utf16_le(bytes: &[u8]) -> bool {
     ascii_units * 2 > bytes.len() / UTF16_CODE_UNIT_BYTES
 }
 
-fn decode_utf16_le(bytes: &[u8]) -> String {
-    let code_units: Vec<u16> = bytes
-        .chunks_exact(UTF16_CODE_UNIT_BYTES)
-        .filter_map(|unit| <[u8; UTF16_CODE_UNIT_BYTES]>::try_from(unit).ok())
-        .map(u16::from_le_bytes)
-        .collect();
-    String::from_utf16_lossy(&code_units)
-}
-
 /// Text of a compile log: UTF-16LE behind a byte-order mark, UTF-16LE without one
 /// when the bytes look like it, UTF-8 otherwise.
 pub fn decode_log(bytes: &[u8]) -> String {
-    if let Some(body) = bytes.strip_prefix(UTF16_LE_BOM.as_slice()) {
-        return decode_utf16_le(body);
+    if bytes.starts_with(&UTF16_LE_BOM) || !looks_like_utf16_le(bytes) {
+        decode_origin_text(bytes)
+    } else {
+        decode_utf16_le(bytes)
     }
-    if looks_like_utf16_le(bytes) {
-        return decode_utf16_le(bytes);
-    }
-    let body = bytes.strip_prefix(UTF8_BOM.as_slice()).unwrap_or(bytes);
-    String::from_utf8_lossy(body).into_owned()
 }
 
 /// Number `line` reports before `word`: the `0` of `Result: 0 errors, …`.
@@ -224,21 +211,8 @@ pub fn log_path_for(source: &Path) -> PathBuf {
     source.with_extension(LOG_EXTENSION)
 }
 
-/// One MetaEditor invocation as plain data: program, arguments, working folder,
-/// and environment, so a test compares it without starting anything.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CompileCommand {
-    pub program: PathBuf,
-    pub args: Vec<String>,
-    pub working_directory: PathBuf,
-    pub env: Vec<(String, String)>,
-}
-
-/// Text form of a host path in a command argument: the program argument wine
-/// takes, and the prefix it reads from the environment.
-fn argument_text(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
-}
+/// One MetaEditor invocation, described by [`ProcessCommand`].
+pub type CompileCommand = ProcessCommand;
 
 /// `MetaEditor64.exe` beside the terminal executable: the editor ships with the
 /// terminal, so the install folder holds both. Checked before anything runs, so a
@@ -282,15 +256,15 @@ pub fn compile_command(
         relative_windows_path(data_folder, source)?
     );
     match installation.host {
-        HostPlatform::Windows => Ok(CompileCommand {
+        HostPlatform::Windows => Ok(ProcessCommand {
             program: editor,
             args: vec![source_argument, LOG_OPTION.to_string()],
             working_directory: data_folder.to_path_buf(),
             env: Vec::new(),
         }),
         HostPlatform::Wine => {
-            let prefix = argument_text(installation.wine_prefix());
-            Ok(CompileCommand {
+            let prefix = argument_text(installation.wine_prefix_path());
+            Ok(ProcessCommand {
                 program: wine_program(installation)?,
                 // Wine takes the editor as its first argument, at a host path.
                 args: vec![
@@ -337,20 +311,6 @@ fn launch_failed(error: io::Error) -> CompileError {
     }
 }
 
-fn spawn_command(command: &CompileCommand) -> Result<Child, CompileError> {
-    let mut process = Command::new(&command.program);
-    process
-        .args(&command.args)
-        .current_dir(&command.working_directory)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    for (key, value) in &command.env {
-        process.env(key, value);
-    }
-    process.spawn().map_err(launch_failed)
-}
-
 /// Waits for the editor to exit, or terminates it once `timeout` has passed. The
 /// exit code is ignored: only the log says whether the compile worked.
 fn wait_until_finished(child: &mut Child, timeout: Duration) -> Result<(), CompileError> {
@@ -369,7 +329,7 @@ fn wait_until_finished(child: &mut Child, timeout: Duration) -> Result<(), Compi
 
 impl CommandRunner for ProcessRunner {
     fn run(&self, command: &CompileCommand, _log: &Path) -> Result<(), CompileError> {
-        let mut child = spawn_command(command)?;
+        let mut child = command.command().spawn().map_err(launch_failed)?;
         wait_until_finished(&mut child, self.timeout)
     }
 }

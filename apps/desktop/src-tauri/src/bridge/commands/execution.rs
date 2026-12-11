@@ -4,10 +4,10 @@
 //! safety, queue and recovery readers.
 
 use super::super::{
-    now_ms, BridgeConnectionState, BridgeState, ExecutionAdapterState, ExecutionQueueView,
-    ExecutionRecoverySnapshot, ExecutionSafetyState, ExecutionSafetyStatus, MessageType,
-    OrderCancelRequest, OrderCloseRequest, OrderModifyRequest, OrderSubmitRequest, PendingCommand,
-    State,
+    now_ms, session_gate, BridgeConnectionState, BridgeState, ExecutionAdapterState,
+    ExecutionQueueView, ExecutionRecoverySnapshot, ExecutionSafetyState, ExecutionSafetyStatus,
+    MessageType, OrderCancelRequest, OrderCloseRequest, OrderModifyRequest, OrderSubmitRequest,
+    PendingCommand, State,
 };
 use super::parse_time_in_force;
 use super::partial_close_gate::require_partial_close_allowed;
@@ -188,6 +188,38 @@ pub(crate) fn cancel_execution_intent(
     .map_err(|error| error.to_string())
 }
 
+/// The tail every queued execution command shares: serialise the wire payload,
+/// hand the command to the adapter as `session_id`'s next pending command, and
+/// wake the outbound flush. Validation and the intent are the caller's, which is
+/// why a refused command never reaches here.
+#[allow(clippy::too_many_arguments)]
+fn enqueue_command<R: serde::Serialize>(
+    bridge: &BridgeState,
+    adapter: &ExecutionAdapterState,
+    session_id: &str,
+    command_id: String,
+    message_type: MessageType,
+    request: &R,
+    intent: trading_core::execution::ExecutionIntent,
+    at_ms: u64,
+) -> Result<(), String> {
+    let payload = serde_json::to_value(request).map_err(|error| error.to_string())?;
+    adapter
+        .enqueue_for_session(
+            session_id,
+            PendingCommand {
+                command_id,
+                message_type,
+                payload,
+            },
+            Some(intent),
+            at_ms,
+        )
+        .map_err(|error| error.to_string())?;
+    bridge.wake_outbound();
+    Ok(())
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn submit_order(
@@ -279,10 +311,7 @@ pub(crate) fn queue_submit_order(
     time_in_force: Option<String>,
     limit_price: Option<String>,
 ) -> Result<(), String> {
-    let _session_work = bridge
-        .session_work
-        .lock()
-        .map_err(|_| "bridge session unavailable".to_string())?;
+    let _gate = session_gate(bridge)?;
     let session_id = require_active_session_account(bridge, &account_login, &broker_server)?;
     let active_symbol = bridge
         .market
@@ -319,21 +348,16 @@ pub(crate) fn queue_submit_order(
     };
     request.validate().map_err(str::to_owned)?;
     let intent = execution_intent(&command_id, &request)?;
-    let payload = serde_json::to_value(&request).map_err(|error| error.to_string())?;
-    adapter
-        .enqueue_for_session(
-            &session_id,
-            PendingCommand {
-                command_id,
-                message_type: MessageType::OrderSubmitRequest,
-                payload,
-            },
-            Some(intent),
-            at_ms,
-        )
-        .map_err(|error| error.to_string())?;
-    bridge.wake_outbound();
-    Ok(())
+    enqueue_command(
+        bridge,
+        adapter,
+        &session_id,
+        command_id,
+        MessageType::OrderSubmitRequest,
+        &request,
+        intent,
+        at_ms,
+    )
 }
 
 #[tauri::command]
@@ -400,10 +424,7 @@ pub(crate) fn queue_modify_order(
     take_profit: Option<String>,
     price: Option<String>,
 ) -> Result<(), String> {
-    let _session_work = bridge
-        .session_work
-        .lock()
-        .map_err(|_| "bridge session unavailable".to_string())?;
+    let _gate = session_gate(bridge)?;
     let session_id = require_active_session_account(bridge, &account_login, &broker_server)?;
     // F-7: one clock sample per enqueue (id and durable registration time).
     let now = now_ms();
@@ -420,21 +441,16 @@ pub(crate) fn queue_modify_order(
     };
     request.validate().map_err(str::to_owned)?;
     let intent = modify_execution_intent(&command_id, &request)?;
-    let payload = serde_json::to_value(&request).map_err(|error| error.to_string())?;
-    adapter
-        .enqueue_for_session(
-            &session_id,
-            PendingCommand {
-                command_id,
-                message_type: MessageType::OrderModifyRequest,
-                payload,
-            },
-            Some(intent),
-            now.max(0) as u64,
-        )
-        .map_err(|error| error.to_string())?;
-    bridge.wake_outbound();
-    Ok(())
+    enqueue_command(
+        bridge,
+        adapter,
+        &session_id,
+        command_id,
+        MessageType::OrderModifyRequest,
+        &request,
+        intent,
+        now.max(0) as u64,
+    )
 }
 
 #[tauri::command]
@@ -483,10 +499,7 @@ pub(crate) fn queue_close_position(
     position_id: String,
     volume: Option<String>,
 ) -> Result<(), String> {
-    let _session_work = bridge
-        .session_work
-        .lock()
-        .map_err(|_| "bridge session unavailable".to_string())?;
+    let _gate = session_gate(bridge)?;
     let session_id = require_active_session_account(bridge, &account_login, &broker_server)?;
     if let Some(volume) = volume.as_deref() {
         require_partial_close_allowed(bridge, &position_id, volume)?;
@@ -503,21 +516,16 @@ pub(crate) fn queue_close_position(
     };
     request.validate().map_err(str::to_owned)?;
     let intent = close_execution_intent(&command_id, &request)?;
-    let payload = serde_json::to_value(&request).map_err(|error| error.to_string())?;
-    adapter
-        .enqueue_for_session(
-            &session_id,
-            PendingCommand {
-                command_id,
-                message_type: MessageType::OrderCloseRequest,
-                payload,
-            },
-            Some(intent),
-            now.max(0) as u64,
-        )
-        .map_err(|error| error.to_string())?;
-    bridge.wake_outbound();
-    Ok(())
+    enqueue_command(
+        bridge,
+        adapter,
+        &session_id,
+        command_id,
+        MessageType::OrderCloseRequest,
+        &request,
+        intent,
+        now.max(0) as u64,
+    )
 }
 
 #[tauri::command]
@@ -549,10 +557,7 @@ pub(crate) fn queue_cancel_order(
     broker_server: String,
     order_id: String,
 ) -> Result<(), String> {
-    let _session_work = bridge
-        .session_work
-        .lock()
-        .map_err(|_| "bridge session unavailable".to_string())?;
+    let _gate = session_gate(bridge)?;
     let session_id = require_active_session_account(bridge, &account_login, &broker_server)?;
     // F-7: one clock sample per enqueue (id and durable registration time).
     let now = now_ms();
@@ -565,21 +570,16 @@ pub(crate) fn queue_cancel_order(
     };
     request.validate().map_err(str::to_owned)?;
     let intent = cancel_execution_intent(&command_id, &request)?;
-    let payload = serde_json::to_value(&request).map_err(|error| error.to_string())?;
-    adapter
-        .enqueue_for_session(
-            &session_id,
-            PendingCommand {
-                command_id,
-                message_type: MessageType::OrderCancelRequest,
-                payload,
-            },
-            Some(intent),
-            now.max(0) as u64,
-        )
-        .map_err(|error| error.to_string())?;
-    bridge.wake_outbound();
-    Ok(())
+    enqueue_command(
+        bridge,
+        adapter,
+        &session_id,
+        command_id,
+        MessageType::OrderCancelRequest,
+        &request,
+        intent,
+        now.max(0) as u64,
+    )
 }
 
 #[tauri::command]

@@ -14,7 +14,6 @@ mod store;
 mod tests;
 
 use crate::chart_database::{run_blocking, ChartScope};
-use error::ChartSettingsError;
 use serde_json::{Map, Value};
 use settings_document::SettingsDocument;
 use sqlite_settings_store::SqliteChartSettingsStore;
@@ -64,7 +63,7 @@ pub(crate) async fn load_chart_settings(
     symbol: String,
 ) -> Result<ChartSettings, String> {
     let store = state.store();
-    let scope = chart_scope(chart_id, account_key, symbol)?;
+    let scope = ChartScope::new(chart_id, account_key, symbol)?;
     run_blocking(UNAVAILABLE_MESSAGE, move || store.load_settings(&scope)).await
 }
 
@@ -79,20 +78,10 @@ pub(crate) async fn save_chart_setting_overrides(
     overrides: Map<String, Value>,
 ) -> Result<(), String> {
     let store = state.store();
-    let scope = chart_scope(chart_id, account_key, symbol)?;
+    let scope = ChartScope::new(chart_id, account_key, symbol)?;
     let overrides = SettingsDocument::new(overrides).map_err(|error| error.to_string())?;
     run_blocking(UNAVAILABLE_MESSAGE, move || {
         store.save_overrides(&scope, &overrides)
     })
     .await
-}
-
-/// The scope of one saved chart, or the sentence the frontend shows when it names no chart.
-fn chart_scope(
-    chart_id: String,
-    account_key: String,
-    symbol: String,
-) -> Result<ChartScope, String> {
-    ChartScope::new(chart_id, account_key, symbol)
-        .map_err(|message| ChartSettingsError::Invalid(message).to_string())
 }

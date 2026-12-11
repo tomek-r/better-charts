@@ -83,13 +83,7 @@ pub(crate) async fn handle_connection(
     let mut outbound_rx = state.outbound_signal.subscribe();
     let mut last_heartbeat = tokio::time::Instant::now();
     loop {
-        if state
-            .current_session
-            .lock()
-            .expect("session mutex poisoned")
-            .as_deref()
-            != Some(session_id.as_str())
-        {
+        if !state.is_current_session(&session_id) {
             break;
         }
         // A tick request the EA never answered must not hold the host's one tick
@@ -123,13 +117,7 @@ pub(crate) async fn handle_connection(
                 continue;
             }
         };
-        if state
-            .current_session
-            .lock()
-            .expect("session mutex poisoned")
-            .as_deref()
-            != Some(session_id.as_str())
-        {
+        if !state.is_current_session(&session_id) {
             break;
         }
         if message.v != PROTOCOL_VERSION {

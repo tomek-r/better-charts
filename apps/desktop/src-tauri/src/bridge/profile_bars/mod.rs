@@ -43,10 +43,11 @@ pub(crate) use cache::ProfileBarCache;
 pub(crate) use decision::*;
 
 use super::{
-    cached_tick_size, profile_result, BridgeEvents, BridgeState, ProfileSource,
-    TickCacheController, TickProfileError, TickProfileProgress, TickProfileRequest,
-    TickProfileResult, COARSEST_RETRY_TIMEFRAME, MAX_ACTIVE_TICK_PAGES, MAX_CACHE_BRIDGE_PAGES,
-    MAX_HISTORY_RETRIES, MAX_PROFILE_BARS, MAX_PROFILE_BAR_PAGES, MAX_PROFILE_PRICES,
+    cached_tick_size, mirrored_tick_size, profile_result, with_cached_symbol, BridgeEvents,
+    BridgeState, ProfileSource, TickCacheController, TickProfileError, TickProfileProgress,
+    TickProfileRequest, TickProfileResult, COARSEST_RETRY_TIMEFRAME, MAX_ACTIVE_TICK_PAGES,
+    MAX_CACHE_BRIDGE_PAGES, MAX_HISTORY_RETRIES, MAX_PROFILE_BARS, MAX_PROFILE_BAR_PAGES,
+    MAX_PROFILE_PRICES,
 };
 use rust_decimal::Decimal;
 use std::collections::VecDeque;
@@ -450,18 +451,6 @@ impl TickCacheController {
         stale
     }
 
-    pub(crate) fn finish_bars(&mut self) {
-        self.bar_job = None;
-    }
-
-    pub(crate) fn bar_job_phase(&self) -> Option<BarPhase> {
-        self.bar_job.as_ref().map(|job| job.phase)
-    }
-
-    pub(crate) fn bar_job_request(&self) -> Option<TickProfileRequest> {
-        self.bar_job.as_ref().map(|job| job.request.clone())
-    }
-
     /// Applies one history page to the bar job of `generation`.
     pub(crate) fn ingest_bar_page(
         &mut self,
@@ -510,15 +499,7 @@ impl TickCacheController {
                 covered: reached_start,
             };
         }
-        let step = self.collect_step(&job, oldest_ms, reached_start);
-        if matches!(
-            step,
-            CollectStep::Continue | CollectStep::DropCacheAndContinue
-        ) {
-            // Not reaching the start implies a non-empty page.
-            job.anchor_ms = oldest_ms.expect("a page that continues the walk has bars");
-        }
-        let outcome = self.apply_collect_step(&mut job, step, history_ended);
+        let outcome = self.collect_page(&mut job, oldest_ms, reached_start, history_ended);
         match outcome {
             CollectOutcome::Done(bars) => self.finish_attempt(job, bars),
             CollectOutcome::More => {
@@ -607,61 +588,49 @@ impl TickCacheController {
         outcome
     }
 
-    /// What the page just ingested means for a collecting job.
-    fn collect_step(
-        &self,
-        job: &ProfileBarJob,
-        oldest_ms: Option<i64>,
-        reached_start: bool,
-    ) -> CollectStep {
-        if !job.uses_cache {
-            return if reached_start {
-                CollectStep::FinishFresh
-            } else {
-                CollectStep::Continue
-            };
-        }
-        let Some(series) = self.bar_cache.get(&job.request.wire.symbol, &job.timeframe) else {
-            return CollectStep::Restart;
-        };
-        match job.stage {
-            CollectStage::Older if reached_start => CollectStep::Merge,
-            CollectStage::Older => CollectStep::Continue,
-            CollectStage::Newest
-                if oldest_ms.is_some_and(|oldest| oldest <= series.newest_ms()) =>
-            {
-                CollectStep::Merge
-            }
-            // The walk ended without touching the held series: disjoint.
-            CollectStage::Newest if reached_start => CollectStep::DropCacheAndFinish,
-            // Too long a pause to bridge cheaply: the pages held so far are a
-            // valid prefix of a fresh walk, so keep going without the cache.
-            CollectStage::Newest if job.stage_pages >= MAX_CACHE_BRIDGE_PAGES => {
-                CollectStep::DropCacheAndContinue
-            }
-            CollectStage::Newest => CollectStep::Continue,
-        }
-    }
-
-    fn apply_collect_step(
+    /// Applies the page just ingested to the collecting job: it finishes, joins
+    /// the cached series, restarts fresh or keeps walking.
+    fn collect_page(
         &mut self,
         job: &mut ProfileBarJob,
-        step: CollectStep,
+        oldest_ms: Option<i64>,
+        reached_start: bool,
         history_ended: bool,
     ) -> CollectOutcome {
-        match step {
-            CollectStep::Continue => CollectOutcome::More,
-            CollectStep::DropCacheAndContinue => {
-                self.drop_cached_series(job);
-                CollectOutcome::More
+        if !job.uses_cache {
+            return if reached_start {
+                self.finish_fresh(job, history_ended)
+            } else {
+                continue_walk(job, oldest_ms)
+            };
+        }
+        // Read up front: the borrow of the cache must end before the `&mut self`
+        // calls below.
+        let newest_ms = self
+            .bar_cache
+            .get(&job.request.wire.symbol, &job.timeframe)
+            .map(BarSeries::newest_ms);
+        let Some(newest_ms) = newest_ms else {
+            return self.restart_fresh(job);
+        };
+        match job.stage {
+            CollectStage::Older if reached_start => self.merge_into_cache(job, history_ended),
+            CollectStage::Older => continue_walk(job, oldest_ms),
+            CollectStage::Newest if oldest_ms.is_some_and(|oldest| oldest <= newest_ms) => {
+                self.merge_into_cache(job, history_ended)
             }
-            CollectStep::Restart => self.restart_fresh(job),
-            CollectStep::DropCacheAndFinish => {
+            // The walk ended without touching the held series: disjoint.
+            CollectStage::Newest if reached_start => {
                 self.drop_cached_series(job);
                 self.finish_fresh(job, history_ended)
             }
-            CollectStep::FinishFresh => self.finish_fresh(job, history_ended),
-            CollectStep::Merge => self.merge_into_cache(job, history_ended),
+            // Too long a pause to bridge cheaply: the pages held so far are a
+            // valid prefix of a fresh walk, so keep going without the cache.
+            CollectStage::Newest if job.stage_pages >= MAX_CACHE_BRIDGE_PAGES => {
+                self.drop_cached_series(job);
+                continue_walk(job, oldest_ms)
+            }
+            CollectStage::Newest => continue_walk(job, oldest_ms),
         }
     }
 
@@ -751,22 +720,17 @@ fn collected(job: ProfileBarJob, bars: Vec<MarketCandle>) -> BarPageOutcome {
     }
 }
 
-/// What a collected page asks of the job next.
-#[derive(Debug, Clone, Copy)]
-enum CollectStep {
-    Continue,
-    /// The stage's pages are complete: join them to the cached series.
-    Merge,
-    /// The cache is unusable: discard it and walk the whole range again.
-    Restart,
-    DropCacheAndContinue,
-    DropCacheAndFinish,
-    FinishFresh,
-}
-
+/// What a collecting job does after a page: walk on, or finish with these bars.
 enum CollectOutcome {
     More,
     Done(Vec<MarketCandle>),
+}
+
+/// Keeps the walk going from the page's oldest bar; a page that does not reach
+/// the range start always has bars.
+fn continue_walk(job: &mut ProfileBarJob, oldest_ms: Option<i64>) -> CollectOutcome {
+    job.anchor_ms = oldest_ms.expect("a page that continues the walk has bars");
+    CollectOutcome::More
 }
 
 /// Pages arrive newest first; order the stage's bars oldest first.
@@ -775,19 +739,18 @@ fn sort_job_bars(job: &mut ProfileBarJob) {
     job.bars.dedup_by_key(|bar| bar.time_ms);
 }
 
-/// Tick size and point of `symbol` from the local symbol mirror; the estimate
-/// and the bar grid both need them, so without them ticks are used.
+/// Tick size and point of `symbol` from the local symbol mirror, read under
+/// one cache lock; the estimate and the bar grid both need them, so without
+/// them ticks are used.
 fn symbol_grid(state: &BridgeState, symbol: &str) -> Option<(Decimal, Decimal)> {
-    let tick_size = cached_tick_size(state, symbol)?;
-    let point = state
-        .symbol_cache
-        .lock()
-        .expect("symbol cache mutex poisoned")
-        .cache
-        .get(symbol)
-        .and_then(|entry| entry.point_size.parse::<Decimal>().ok())
-        .filter(|point| *point >= Decimal::ZERO)?;
-    Some((tick_size, point))
+    with_cached_symbol(state, symbol, |entry| {
+        let point = entry
+            .point_size
+            .parse::<Decimal>()
+            .ok()
+            .filter(|point| *point >= Decimal::ZERO)?;
+        Some((mirrored_tick_size(entry)?, point))
+    })
 }
 
 /// True when the symbol metadata the estimate needs is cached.
@@ -980,7 +943,7 @@ pub(crate) fn start_bar_collect(
                 .tick_controller
                 .lock()
                 .expect("tick controller mutex poisoned")
-                .finish_bars();
+                .bar_job = None;
             emit_profile_error(events, &request, message);
         }
     }

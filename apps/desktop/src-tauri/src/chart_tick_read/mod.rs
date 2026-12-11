@@ -203,8 +203,6 @@ pub(crate) struct ChartTickRead {
     /// Set once nothing older will be asked for: the walk ran out, or the peer could not answer a
     /// page.
     ended: bool,
-    /// Set once the read has drawn bars, which is what an older scroll builds on.
-    drawn: bool,
     /// The rate the page answered last showed, which sizes an older walk's first window.
     last_rate: Option<PageRate>,
     /// The ticks the read keeps for the page before it: those of the oldest drawn bar it left short,
@@ -253,7 +251,6 @@ impl ChartTickRead {
             opening_blocks: HashSet::new(),
             empty_windows: 0,
             ended: false,
-            drawn: false,
             last_rate: None,
             held_oldest: Vec::new(),
             oldest_drawn_time_s: 0,
@@ -296,20 +293,19 @@ impl ChartTickRead {
         } else if self.spent_empty_window() {
             return self.end_read();
         }
-        match self.phase {
-            DrawPhase::Opening => self.take_opening_page(window, priced, page_bound),
-            // A read only walks opening or older pages: the rebuilt and live draws belong to the
-            // pages that published them.
-            DrawPhase::Older | DrawPhase::Rebuilt | DrawPhase::Live => {
-                self.take_older_page(window, priced, page_bound)
-            }
+        // A read only walks opening or older pages: the rebuilt and live draws belong to the pages
+        // that published them.
+        if self.phase == DrawPhase::Opening {
+            self.take_opening_page(window, priced, page_bound)
+        } else {
+            self.take_older_page(window, priced, page_bound)
         }
     }
 
     /// The step an older scroll asks for: the first window of a walk back from the oldest tick the
     /// read took, once it has drawn bars and asks for nothing else.
     pub(crate) fn request_older(&mut self, page_bound: u32) -> ReadStep {
-        if !self.drawn || self.pending.is_some() || self.ended {
+        if !self.opened || self.pending.is_some() || self.ended {
             return ReadStep::default();
         }
         self.phase = DrawPhase::Older;
@@ -460,16 +456,17 @@ impl ChartTickRead {
     fn end_read(&mut self) -> ReadStep {
         self.ended = true;
         self.pending = None;
-        let draw = match self.phase {
-            DrawPhase::Opening => self.opening_draw(),
+        let draw = if self.phase == DrawPhase::Opening {
+            self.opening_draw()
+        } else {
             // An older walk that found nothing publishes an empty `older` draw, which keeps the
             // bars the chart draws instead of rebuilding them away.
-            DrawPhase::Older | DrawPhase::Rebuilt | DrawPhase::Live => TickBarsDraw {
+            TickBarsDraw {
                 phase: DrawPhase::Older,
                 bars: Vec::new(),
                 bar_trades: Vec::new(),
                 more: self.more(),
-            },
+            }
         };
         ReadStep {
             draw: Some(draw),
@@ -502,7 +499,6 @@ impl ChartTickRead {
         if !self.pane_is_filled() && self.opening_ticked_pages < MAX_OPENING_PAGES {
             return self.ask(page_bound);
         }
-        self.drawn = true;
         ReadStep {
             draw: Some(self.opening_draw()),
             next: None,
@@ -537,7 +533,6 @@ impl ChartTickRead {
         let Some(oldest_bar) = joined.bars.first() else {
             return self.ask(page_bound);
         };
-        self.drawn = true;
         self.oldest_drawn_time_s = oldest_bar.time_s;
         let phase = self.older_draw_phase();
         if matches!(phase, DrawPhase::Rebuilt) {
@@ -650,9 +645,8 @@ impl ChartTickRead {
         page_bound: u32,
     ) -> ReadStep {
         let halved_ms = self.window_ms / WINDOW_GROWTH;
-        let narrowed_ms = match self.phase {
-            DrawPhase::Older | DrawPhase::Rebuilt | DrawPhase::Live => halved_ms,
-            DrawPhase::Opening => match priced.last() {
+        let narrowed_ms = if self.phase == DrawPhase::Opening {
+            match priced.last() {
                 None => halved_ms,
                 Some(newest) => {
                     // The prefix's span takes in both its ends, so the tick stamped at the window's
@@ -662,7 +656,9 @@ impl ChartTickRead {
                         page_ticks_span(page_fill_ticks(page_bound), priced.len(), prefix_span_ms);
                     halved_ms.min(page_ms)
                 }
-            },
+            }
+        } else {
+            halved_ms
         };
         if narrowed_ms < NARROWEST_WINDOW_MS {
             return self.end_read();
@@ -699,15 +695,17 @@ impl ChartTickRead {
             TickGrouping::Ticks(ticks_per_bar) => {
                 let ticks_per_bar = usize::try_from(ticks_per_bar).unwrap_or(usize::MAX);
                 let pane_ticks = self.pane_bars.saturating_mul(ticks_per_bar);
-                match self.phase {
-                    DrawPhase::Opening => pane_ticks.saturating_sub(self.opening_priced_ticks),
-                    DrawPhase::Older | DrawPhase::Rebuilt | DrawPhase::Live => pane_ticks,
+                if self.phase == DrawPhase::Opening {
+                    pane_ticks.saturating_sub(self.opening_priced_ticks)
+                } else {
+                    pane_ticks
                 }
             }
             TickGrouping::Seconds(seconds_per_bar) => {
-                let blocks_wanted = match self.phase {
-                    DrawPhase::Opening => self.pane_bars.saturating_sub(self.opening_blocks.len()),
-                    DrawPhase::Older | DrawPhase::Rebuilt | DrawPhase::Live => self.pane_bars,
+                let blocks_wanted = if self.phase == DrawPhase::Opening {
+                    self.pane_bars.saturating_sub(self.opening_blocks.len())
+                } else {
+                    self.pane_bars
                 };
                 ticks_for_blocks(blocks_wanted, seconds_per_bar, rate)
             }
@@ -763,6 +761,11 @@ fn ticks_for_blocks(blocks: usize, seconds_per_bar: u32, rate: PageRate) -> usiz
 fn bars_of_ticks(ticks: usize, ticks_per_bar: usize) -> usize {
     let ticks_per_bar = ticks_per_bar.max(1);
     ticks.saturating_add(ticks_per_bar - 1) / ticks_per_bar
+}
+
+/// The milliseconds a bar's open time names: the key the frontend matches the bar's footprint by.
+pub(crate) fn open_ms_of(bar: &TickBar) -> i64 {
+    bar.time_s.saturating_mul(MILLISECONDS_PER_SECOND)
 }
 
 /// The ticks one raw page may ask for: the peer's page limit, or fewer when that many ticks would

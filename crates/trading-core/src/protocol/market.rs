@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use super::limits::history_bars;
 use super::timeframes::is_supported_timeframe;
+use super::{decimal, positive_decimal};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct HistoryRequest {
@@ -53,7 +54,7 @@ pub struct MarketCandle {
 impl MarketCandle {
     pub fn validate(&self) -> Result<(), &'static str> {
         for value in [&self.open, &self.high, &self.low, &self.close] {
-            let _: Decimal = value.parse().map_err(|_| "invalid decimal price")?;
+            decimal(value, "invalid decimal price")?;
         }
         Ok(())
     }
@@ -222,7 +223,7 @@ impl BrokerSymbol {
             (None, None) => {}
             (Some(profit), Some(loss)) if self.tick_value_currency.is_some() => {
                 for value in [profit, loss] {
-                    let amount: Decimal = value.parse().map_err(|_| "invalid tick value")?;
+                    let amount = decimal(value, "invalid tick value")?;
                     if amount < Decimal::ZERO {
                         return Err("invalid tick value");
                     }
@@ -230,30 +231,12 @@ impl BrokerSymbol {
             }
             _ => return Err("incomplete tick value metadata"),
         }
-        let tick_size: Decimal = self
-            .tick_size
-            .parse()
-            .map_err(|_| "invalid symbol decimal")?;
-        let point_size: Decimal = self
-            .point_size
-            .parse()
-            .map_err(|_| "invalid symbol decimal")?;
-        let contract_size: Decimal = self
-            .contract_size
-            .parse()
-            .map_err(|_| "invalid symbol decimal")?;
-        let volume_min: Decimal = self
-            .volume_min
-            .parse()
-            .map_err(|_| "invalid symbol decimal")?;
-        let volume_max: Decimal = self
-            .volume_max
-            .parse()
-            .map_err(|_| "invalid symbol decimal")?;
-        let volume_step: Decimal = self
-            .volume_step
-            .parse()
-            .map_err(|_| "invalid symbol decimal")?;
+        let tick_size = decimal(&self.tick_size, "invalid symbol decimal")?;
+        let point_size = decimal(&self.point_size, "invalid symbol decimal")?;
+        let contract_size = decimal(&self.contract_size, "invalid symbol decimal")?;
+        let volume_min = decimal(&self.volume_min, "invalid symbol decimal")?;
+        let volume_max = decimal(&self.volume_max, "invalid symbol decimal")?;
+        let volume_step = decimal(&self.volume_step, "invalid symbol decimal")?;
         if tick_size <= Decimal::ZERO
             || point_size <= Decimal::ZERO
             || contract_size <= Decimal::ZERO
@@ -270,7 +253,12 @@ impl BrokerSymbol {
     /// The price MT5 builds this symbol's bars from, so the host can build tick,
     /// seconds and range bars and footprint trades from the same side.
     pub fn price_basis(&self) -> PriceBasis {
-        PriceBasis::of_chart_mode(self.chart_mode)
+        // MT5's default chart mode — and what an EA older than 1.020, which
+        // reports none, is treated as — is the bid.
+        match self.chart_mode {
+            Some(CHART_MODE_LAST) => PriceBasis::Last,
+            _ => PriceBasis::Bid,
+        }
     }
 }
 
@@ -293,17 +281,6 @@ pub enum PriceBasis {
     #[default]
     Bid,
     Last,
-}
-
-impl PriceBasis {
-    /// The bid for anything but the last price: MT5's default chart mode, and
-    /// what an EA older than 1.020 (which omits the field) reports as.
-    pub fn of_chart_mode(chart_mode: Option<u32>) -> Self {
-        match chart_mode {
-            Some(CHART_MODE_LAST) => Self::Last,
-            _ => Self::Bid,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -330,13 +307,10 @@ impl QuoteUpdate {
         if self.symbol != expected_symbol || self.time_ms < 0 {
             return Err("invalid quote identity");
         }
-        let bid: Decimal = self.bid.parse().map_err(|_| "invalid quote decimal")?;
-        let ask: Decimal = self.ask.parse().map_err(|_| "invalid quote decimal")?;
-        let last: Decimal = self.last.parse().map_err(|_| "invalid quote decimal")?;
-        let volume_real: Decimal = self
-            .volume_real
-            .parse()
-            .map_err(|_| "invalid quote decimal")?;
+        let bid = decimal(&self.bid, "invalid quote decimal")?;
+        let ask = decimal(&self.ask, "invalid quote decimal")?;
+        let last = decimal(&self.last, "invalid quote decimal")?;
+        let volume_real = decimal(&self.volume_real, "invalid quote decimal")?;
         if bid <= Decimal::ZERO
             || ask <= Decimal::ZERO
             || last < Decimal::ZERO
@@ -452,7 +426,7 @@ pub struct MarketTick {
 impl MarketTick {
     pub fn validate(&self) -> Result<(), &'static str> {
         for value in [&self.bid, &self.ask, &self.last, &self.volume_real] {
-            let _: Decimal = value.parse().map_err(|_| "invalid tick decimal")?;
+            decimal(value, "invalid tick decimal")?;
         }
         Ok(())
     }
@@ -472,20 +446,30 @@ pub struct TickHistorySnapshot {
 }
 
 impl TickHistorySnapshot {
+    /// A wire page: every rule, including the per-page tick bound.
     pub fn validate(&self, request: &TickHistoryRequest) -> Result<(), &'static str> {
+        self.check(request, true)
+    }
+
+    /// The same rules without the per-page tick bound, for an aggregate of
+    /// pages that legitimately holds more ticks than one page may.
+    pub fn validate_unbounded(&self, request: &TickHistoryRequest) -> Result<(), &'static str> {
+        self.check(request, false)
+    }
+
+    fn check(&self, request: &TickHistoryRequest, bound_count: bool) -> Result<(), &'static str> {
         request.validate()?;
+        let page_overflow =
+            u32::try_from(self.ticks.len()).map_or(true, |count| count > request.max_ticks);
         if self.request_id.is_empty()
             || self.symbol != request.symbol
             || self.from_ms != request.from_ms
             || self.to_ms != request.to_ms
-            || u32::try_from(self.ticks.len()).map_or(true, |count| count > request.max_ticks)
+            || (bound_count && page_overflow)
         {
             return Err("tick history request mismatch");
         }
-        let tick_size: Decimal = self.tick_size.parse().map_err(|_| "invalid tick size")?;
-        if tick_size <= Decimal::ZERO {
-            return Err("invalid tick size");
-        }
+        positive_decimal(&self.tick_size, TICK_SIZE_INVALID)?;
         if self
             .ticks
             .windows(2)
@@ -566,14 +550,6 @@ fn validate_tick_page_header(
     Ok(())
 }
 
-fn positive_tick_size(value: &str) -> Result<Decimal, &'static str> {
-    let tick_size: Decimal = value.parse().map_err(|_| TICK_SIZE_INVALID)?;
-    if tick_size <= Decimal::ZERO {
-        return Err(TICK_SIZE_INVALID);
-    }
-    Ok(tick_size)
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TickPriceHistorySnapshot {
     pub request_id: String,
@@ -612,12 +588,12 @@ impl TickPriceHistorySnapshot {
         {
             return Err(PRICE_PAGE_INVALID);
         }
-        positive_tick_size(&self.tick_size)?;
+        positive_decimal(&self.tick_size, TICK_SIZE_INVALID)?;
         let quotes = match (&self.min_quote, &self.max_quote) {
             (None, None) if self.loaded_ticks == 0 => None,
             (Some(low), Some(high)) if self.loaded_ticks > 0 => {
-                let low = low.parse::<Decimal>().map_err(|_| "invalid quote range")?;
-                let high = high.parse::<Decimal>().map_err(|_| "invalid quote range")?;
+                let low = decimal(low, "invalid quote range")?;
+                let high = decimal(high, "invalid quote range")?;
                 if low > high {
                     return Err("invalid quote range");
                 }
@@ -628,10 +604,7 @@ impl TickPriceHistorySnapshot {
         let mut seen = std::collections::HashSet::new();
         let mut totals = [0u64; 3];
         for item in &self.prices {
-            let price = item
-                .price
-                .parse::<Decimal>()
-                .map_err(|_| "invalid profile price")?;
+            let price = decimal(&item.price, "invalid profile price")?;
             if !seen.insert(price)
                 || !quotes.is_some_and(|(low, high)| low <= price && price <= high)
                 || item.bid > item.total
@@ -672,7 +645,7 @@ pub struct FootprintCarry {
 }
 
 /// Optional footprint-count request; older peers keep the raw tick path.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TickFootprintHistoryRequest {
     #[serde(flatten)]
     pub history: TickHistoryRequest,
@@ -706,7 +679,7 @@ impl TickFootprintHistoryRequest {
             return Err(FOOTPRINT_REQUEST_INVALID);
         }
         if let Some(carry) = self.carry.as_ref() {
-            positive_price(&carry.price, FOOTPRINT_CARRY_INVALID)?;
+            positive_decimal(&carry.price, FOOTPRINT_CARRY_INVALID)?;
         }
         self.validate_bar_opens()
     }
@@ -784,24 +757,12 @@ struct LevelValues {
     sell: Decimal,
 }
 
-fn footprint_decimal(value: &str, error: &'static str) -> Result<Decimal, &'static str> {
-    value.parse().map_err(|_| error)
-}
-
-fn positive_price(value: &str, error: &'static str) -> Result<Decimal, &'static str> {
-    let price = footprint_decimal(value, error)?;
-    if price <= Decimal::ZERO {
-        return Err(error);
-    }
-    Ok(price)
-}
-
 /// A level exists only where a trade landed: non-negative sides that sum above
 /// zero. An unweighted page counts whole trades, so both sides are whole too.
 fn level_values(level: &FootprintLevel, real_volume: bool) -> Result<LevelValues, &'static str> {
-    let price = positive_price(&level.price, FOOTPRINT_LEVEL_INVALID)?;
-    let buy = footprint_decimal(&level.buy, FOOTPRINT_LEVEL_INVALID)?;
-    let sell = footprint_decimal(&level.sell, FOOTPRINT_LEVEL_INVALID)?;
+    let price = positive_decimal(&level.price, FOOTPRINT_LEVEL_INVALID)?;
+    let buy = decimal(&level.buy, FOOTPRINT_LEVEL_INVALID)?;
+    let sell = decimal(&level.sell, FOOTPRINT_LEVEL_INVALID)?;
     if buy < Decimal::ZERO
         || sell < Decimal::ZERO
         || buy + sell <= Decimal::ZERO
@@ -857,9 +818,9 @@ impl TickFootprintHistorySnapshot {
         if self.trade_ticks > self.loaded_ticks {
             return Err(FOOTPRINT_PAGE_INVALID);
         }
-        positive_tick_size(&self.tick_size)?;
+        positive_decimal(&self.tick_size, TICK_SIZE_INVALID)?;
         if let Some(carry) = self.carry.as_ref() {
-            positive_price(&carry.price, FOOTPRINT_CARRY_INVALID)?;
+            positive_decimal(&carry.price, FOOTPRINT_CARRY_INVALID)?;
         }
         // A page that counted no trade is a pure continuation: no level, and the
         // carry it returns is the one it was given.

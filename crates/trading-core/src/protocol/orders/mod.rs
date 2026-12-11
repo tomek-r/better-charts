@@ -44,33 +44,21 @@ pub struct OrderCheckRequest {
 
 impl OrderCheckRequest {
     pub fn validate(&self) -> Result<(), &'static str> {
-        if self.draft_id.trim().is_empty()
-            || self.account_login.trim().is_empty()
-            || self.broker_server.trim().is_empty()
-            || self.symbol.trim().is_empty()
-            || self.draft_id.len() > 128
-            || self.account_login.len() > 128
-            || self.broker_server.len() > 128
-            || self.symbol.len() > 128
-            || self.draft_id.trim() != self.draft_id
-            || self.account_login.trim() != self.account_login
-            || self.broker_server.trim() != self.broker_server
-            || self.symbol.trim() != self.symbol
+        if !bounded_id(&self.draft_id, 128)
+            || !bounded_id(&self.account_login, 128)
+            || !bounded_id(&self.broker_server, 128)
+            || !bounded_id(&self.symbol, 128)
         {
             return Err("invalid order check identity");
         }
         order_decimal(&self.volume, true)?;
-        let entry = order_decimal(&self.entry, true)?;
-        validate_limit_price(self.order_kind, self.limit_price.as_deref())?;
-        let entry = if self.order_kind == OrderKind::StopLimit {
-            let limit_price = self
-                .limit_price
-                .as_deref()
-                .ok_or("stop_limit requires limit_price (resting limit price)")?;
-            order_decimal(limit_price, true)?
-        } else {
-            entry
-        };
+        order_decimal(&self.entry, true)?;
+        let stop_limit = self.order_kind == OrderKind::StopLimit;
+        validate_limit_price(self.limit_price.as_deref(), stop_limit)?;
+        let entry = order_decimal(
+            protective_price(self.order_kind, &self.entry, self.limit_price.as_deref())?,
+            true,
+        )?;
         let stop = self
             .stop_loss
             .as_deref()
@@ -114,20 +102,16 @@ pub fn protective_price<'a>(
 }
 
 /// Shared `limit_price` rule of the submit/check contracts: required (and a
-/// positive decimal) iff `order_kind` is `stop_limit`; a value present for
+/// positive decimal) iff the order is a `stop_limit`; a value present for
 /// another kind is ignored but must still be a well-formed positive decimal.
-fn validate_limit_price(
-    order_kind: OrderKind,
-    limit_price: Option<&str>,
-) -> Result<(), &'static str> {
-    if order_kind == OrderKind::StopLimit {
-        let limit_price =
-            limit_price.ok_or("stop_limit requires limit_price (resting limit price)")?;
-        order_decimal(limit_price, true).map_err(|_| "limit_price must be a positive decimal")?;
-    } else if let Some(limit_price) = limit_price {
-        order_decimal(limit_price, true).map_err(|_| "limit_price must be a positive decimal")?;
+fn validate_limit_price(limit_price: Option<&str>, stop_limit: bool) -> Result<(), &'static str> {
+    match (limit_price, stop_limit) {
+        (Some(limit_price), _) => order_decimal(limit_price, true)
+            .map(|_| ())
+            .map_err(|_| "limit_price must be a positive decimal"),
+        (None, true) => Err("stop_limit requires limit_price (resting limit price)"),
+        (None, false) => Ok(()),
     }
-    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -353,25 +337,10 @@ impl OrderSubmitRequest {
         }
         order_decimal(&self.volume, true)?;
         order_decimal(&self.entry, true)?;
-        if let Some(stop_loss) = &self.stop_loss {
-            order_decimal(stop_loss, true)?;
+        for level in [&self.stop_loss, &self.take_profit].into_iter().flatten() {
+            order_decimal(level, true)?;
         }
-        if let Some(take_profit) = &self.take_profit {
-            order_decimal(take_profit, true)?;
-        }
-        if self.order_kind == "stop_limit" {
-            let limit_price = self
-                .limit_price
-                .as_deref()
-                .ok_or("stop_limit requires limit_price (resting limit price)")?;
-            order_decimal(limit_price, true)
-                .map_err(|_| "limit_price must be a positive decimal")?;
-        } else if let Some(limit_price) = &self.limit_price {
-            // Ignored for the other kinds, but a present value must still be
-            // a well-formed positive decimal.
-            order_decimal(limit_price, true)
-                .map_err(|_| "limit_price must be a positive decimal")?;
-        }
+        validate_limit_price(self.limit_price.as_deref(), self.order_kind == "stop_limit")?;
         Ok(())
     }
 }
@@ -508,18 +477,10 @@ impl OrderCommandUpdate {
                     | "rejected"
                     | "unknown"
             )
-            || self
-                .broker_order_id
-                .as_ref()
-                .is_some_and(|value| !bounded_id(value, 128))
-            || self
-                .deal_id
-                .as_ref()
-                .is_some_and(|value| !bounded_id(value, 128))
-            || self
-                .position_id
-                .as_ref()
-                .is_some_and(|value| !bounded_id(value, 128))
+            || [&self.broker_order_id, &self.deal_id, &self.position_id]
+                .into_iter()
+                .flatten()
+                .any(|value| !bounded_id(value, 128))
             || self
                 .message
                 .as_ref()

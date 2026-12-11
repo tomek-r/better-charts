@@ -205,17 +205,13 @@ impl ChartFootprintState {
     /// keeps standing beside it, untouched.
     fn settings_over(&self, ranges: &[BarRange], mintick: Decimal) -> Option<FootprintSettings> {
         let request = self.request?;
-        let ticks_per_row = match request.row_size {
-            ChartFootprintRowSize::Manual { ticks_per_row } => ticks_per_row,
-            ChartFootprintRowSize::Auto { atr_length } => {
-                ticks_per_row_of(average_range_of(ranges, atr_length), Some(mintick))
-            }
+        let mut settings = self.settings()?;
+        let ChartFootprintRowSize::Auto { atr_length } = request.row_size else {
+            return Some(settings);
         };
-        Some(FootprintSettings {
-            ticks_per_row,
-            va_percent: request.va_percent,
-            imbalance_percent: request.imbalance_percent,
-        })
+        settings.ticks_per_row =
+            ticks_per_row_of(average_range_of(ranges, atr_length), Some(mintick));
+        Some(settings)
     }
 
     /// Takes the chart's request. A manual width stands at once; an automatic one waits for the window

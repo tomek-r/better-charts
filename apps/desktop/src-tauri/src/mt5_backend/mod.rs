@@ -50,6 +50,16 @@ pub(crate) fn non_empty_env(get: &dyn Fn(&str) -> Option<String>, key: &str) -> 
         .filter(|value| !value.is_empty())
 }
 
+/// Whether an environment flag reads as on or off: `1`, `true`, `yes` and `on` are on,
+/// `0`, `false`, `no` and `off` are off, and any other value is no flag at all.
+pub(crate) fn parse_flag(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
 impl Mt5BackendConfig {
     #[cfg(test)]
     pub fn from_env_with<F>(get: F) -> Self
@@ -71,12 +81,7 @@ impl Mt5BackendConfig {
         // Never discover an INI from CWD or the build machine's source tree.
         let config_ini_windows = non_empty("MT5_BACKEND_INI");
         let enabled = get("MT5_BACKEND_ENABLED")
-            .map(|value| {
-                !matches!(
-                    value.trim().to_ascii_lowercase().as_str(),
-                    "0" | "false" | "no" | "off"
-                )
-            })
+            .map(|value| parse_flag(&value) != Some(false))
             .unwrap_or(true);
         Self {
             wine_prefix,
@@ -100,25 +105,23 @@ pub struct Mt5BackendStatus {
     pub auto_start_enabled: bool,
 }
 
-/// What the process inspection found, as the frontend reads it. Unlike
-/// `running`, a failed inspection stays distinguishable from a stopped terminal.
+/// What the process inspection found, as the frontend reads it: unlike `running`, a
+/// failed inspection stays distinguishable from a stopped terminal.
+///
+/// Tri-state process inspection feeding the spawn gates: only
+/// [`ProcessCheck::NotRunning`] may lead to a spawn — a failed inspection
+/// (missing `pgrep`, permissions, unexpected exit status) is `Unknown` and
+/// biases the caller away from spawning.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum TerminalProcess {
+pub enum ProcessCheck {
     Running,
     NotRunning,
     Unknown,
 }
 
-impl From<ProcessCheck> for TerminalProcess {
-    fn from(check: ProcessCheck) -> Self {
-        match check {
-            ProcessCheck::Running => Self::Running,
-            ProcessCheck::NotRunning => Self::NotRunning,
-            ProcessCheck::Unknown => Self::Unknown,
-        }
-    }
-}
+/// The inspection outcome under the name the backend status reports it by.
+pub type TerminalProcess = ProcessCheck;
 
 /// Optional startup arguments, shared by native Windows and Wine launches.
 fn terminal_args(config: &Mt5BackendConfig) -> Vec<String> {
@@ -139,17 +142,6 @@ fn terminal_env(config: &Mt5BackendConfig) -> Vec<(String, String)> {
             config.wine_prefix.to_string_lossy().into_owned(),
         )]
     }
-}
-
-/// Tri-state process inspection feeding the spawn gates: only
-/// [`ProcessCheck::NotRunning`] may lead to a spawn — a failed inspection
-/// (missing `pgrep`, permissions, unexpected exit status) is `Unknown` and
-/// biases the caller away from spawning.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ProcessCheck {
-    Running,
-    NotRunning,
-    Unknown,
 }
 
 /// Detects a running `terminal64.exe` for the read-only status/stop paths
@@ -312,6 +304,16 @@ pub fn start_terminal(config: &Mt5BackendConfig) -> Result<u32, String> {
     start_terminal_with(config, inspect_terminal)
 }
 
+/// Refuses a spawn the inspection does not prove safe: a running terminal is never
+/// started twice, and a failed inspection is never read as a stopped terminal.
+fn ensure_not_running(check: ProcessCheck) -> Result<(), String> {
+    match check {
+        ProcessCheck::Running => Err("MT5 terminal is already running".to_string()),
+        ProcessCheck::Unknown => Err("cannot inspect processes; not spawning".to_string()),
+        ProcessCheck::NotRunning => Ok(()),
+    }
+}
+
 /// Spawn core of [`start_terminal`] with an injected running-check so the
 /// guard rails are testable without real processes. The check runs twice —
 /// before acquiring the [`SpawnLock`] and again while holding it — so a
@@ -320,11 +322,7 @@ fn start_terminal_with<F>(config: &Mt5BackendConfig, inspect: F) -> Result<u32, 
 where
     F: Fn() -> ProcessCheck,
 {
-    match inspect() {
-        ProcessCheck::Running => return Err("MT5 terminal is already running".to_string()),
-        ProcessCheck::Unknown => return Err("cannot inspect processes; not spawning".to_string()),
-        ProcessCheck::NotRunning => {}
-    }
+    ensure_not_running(inspect())?;
     if !is_configured(config) {
         return Err("MT5 installation is unconfigured: set MT5_TERMINAL_EXE and, on Unix, a valid wine binary and wine prefix".to_string());
     }
@@ -339,11 +337,7 @@ where
     #[cfg(not(windows))]
     let lock_directory = config.wine_prefix.clone();
     let _lock = SpawnLock::acquire(&lock_directory)?;
-    match inspect() {
-        ProcessCheck::Running => return Err("MT5 terminal is already running".to_string()),
-        ProcessCheck::Unknown => return Err("cannot inspect processes; not spawning".to_string()),
-        ProcessCheck::NotRunning => {}
-    }
+    ensure_not_running(inspect())?;
     #[cfg(windows)]
     let mut command = Command::new(&config.terminal_exe_windows);
     #[cfg(not(windows))]
@@ -375,7 +369,7 @@ pub fn status(config: &Mt5BackendConfig) -> Mt5BackendStatus {
 fn status_with(config: &Mt5BackendConfig, check: ProcessCheck) -> Mt5BackendStatus {
     Mt5BackendStatus {
         running: check == ProcessCheck::Running,
-        terminal_process: check.into(),
+        terminal_process: check,
         configured: is_configured(config),
         auto_start_enabled: config.enabled,
     }

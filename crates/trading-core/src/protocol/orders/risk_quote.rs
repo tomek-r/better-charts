@@ -1,7 +1,7 @@
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
-use super::super::OrderSide;
+use super::super::{decimal, OrderSide};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RiskQuoteRequest {
@@ -18,17 +18,16 @@ impl RiskQuoteRequest {
         if self.draft_id.is_empty() || self.symbol.trim().is_empty() {
             return Err("invalid risk request identity");
         }
-        let entry: Decimal = self.entry.parse().map_err(|_| "invalid risk price")?;
-        let stop: Decimal = self.stop_loss.parse().map_err(|_| "invalid risk price")?;
+        let entry = decimal(&self.entry, "invalid risk price")?;
+        let stop = decimal(&self.stop_loss, "invalid risk price")?;
         if entry <= Decimal::ZERO || stop <= Decimal::ZERO {
             return Err("invalid risk price");
         }
         let take = self
             .take_profit
             .as_ref()
-            .map(|v| v.parse::<Decimal>())
-            .transpose()
-            .map_err(|_| "invalid risk price")?;
+            .map(|value| decimal(value, "invalid risk price"))
+            .transpose()?;
         if take.is_some_and(|value| value <= Decimal::ZERO) {
             return Err("invalid risk price");
         }
@@ -83,41 +82,17 @@ impl RiskQuoteResult {
         {
             return Err("risk quote mismatch");
         }
-        let reference: Decimal = self
-            .reference_volume
-            .parse()
-            .map_err(|_| "invalid risk parameter")?;
-        let loss: Decimal = self
-            .loss_at_reference
-            .parse()
-            .map_err(|_| "invalid risk parameter")?;
-        let margin: Decimal = self
-            .margin_at_reference
-            .parse()
-            .map_err(|_| "invalid risk parameter")?;
-        let tick: Decimal = self
-            .tick_size
-            .parse()
-            .map_err(|_| "invalid risk parameter")?;
-        let min: Decimal = self
-            .volume_min
-            .parse()
-            .map_err(|_| "invalid risk parameter")?;
-        let max: Decimal = self
-            .volume_max
-            .parse()
-            .map_err(|_| "invalid risk parameter")?;
-        let step: Decimal = self
-            .volume_step
-            .parse()
-            .map_err(|_| "invalid risk parameter")?;
-        let request_entry: Decimal = request.entry.parse().map_err(|_| "invalid risk price")?;
-        let request_stop: Decimal = request
-            .stop_loss
-            .parse()
-            .map_err(|_| "invalid risk price")?;
-        let entry: Decimal = self.entry.parse().map_err(|_| "invalid risk price")?;
-        let stop: Decimal = self.stop_loss.parse().map_err(|_| "invalid risk price")?;
+        let reference = decimal(&self.reference_volume, "invalid risk parameter")?;
+        let loss = decimal(&self.loss_at_reference, "invalid risk parameter")?;
+        let margin = decimal(&self.margin_at_reference, "invalid risk parameter")?;
+        let tick = decimal(&self.tick_size, "invalid risk parameter")?;
+        let min = decimal(&self.volume_min, "invalid risk parameter")?;
+        let max = decimal(&self.volume_max, "invalid risk parameter")?;
+        let step = decimal(&self.volume_step, "invalid risk parameter")?;
+        let request_entry = decimal(&request.entry, "invalid risk price")?;
+        let request_stop = decimal(&request.stop_loss, "invalid risk price")?;
+        let entry = decimal(&self.entry, "invalid risk price")?;
+        let stop = decimal(&self.stop_loss, "invalid risk price")?;
         if reference <= Decimal::ZERO
             || loss <= Decimal::ZERO
             || margin < Decimal::ZERO
@@ -141,8 +116,8 @@ impl RiskQuoteResult {
         if let Some((result_tp, request_tp)) =
             self.take_profit.as_ref().zip(request.take_profit.as_ref())
         {
-            let tp: Decimal = result_tp.parse().map_err(|_| "invalid risk price")?;
-            let request_tp: Decimal = request_tp.parse().map_err(|_| "invalid risk price")?;
+            let tp = decimal(result_tp, "invalid risk price")?;
+            let request_tp = decimal(request_tp, "invalid risk price")?;
             if tp <= Decimal::ZERO || tp % tick != Decimal::ZERO || (tp - request_tp).abs() >= tick
             {
                 return Err("risk quote price mismatch");
@@ -162,11 +137,7 @@ impl RiskQuoteResult {
             return Err("invalid risk geometry");
         }
         if let Some(reward) = &self.reward_at_reference {
-            if reward
-                .parse::<Decimal>()
-                .map_err(|_| "invalid risk parameter")?
-                < Decimal::ZERO
-            {
+            if decimal(reward, "invalid risk parameter")? < Decimal::ZERO {
                 return Err("invalid risk parameter");
             }
         }

@@ -21,7 +21,7 @@ pub(crate) struct ChartScope {
 
 impl ChartScope {
     /// The scope `chart_id`, `account_key` and `symbol` name. A refused scope answers with the
-    /// sentence the frontend shows, and each store wraps it in the invalid error of its own.
+    /// sentence the frontend shows; the commands return it as it is.
     pub(crate) fn new(
         chart_id: String,
         account_key: String,
@@ -62,5 +62,11 @@ impl ChartScope {
     /// The symbol the chart shows.
     pub(crate) fn symbol(&self) -> &str {
         &self.symbol
+    }
+
+    /// The three values every query scoped to this chart filters by, in the order the SQL
+    /// names them.
+    pub(crate) fn params(&self) -> (&str, &str, &str) {
+        (self.chart_id(), self.account_key(), self.symbol())
     }
 }

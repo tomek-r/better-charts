@@ -36,14 +36,14 @@
 //! chart load, the quote and the ticks answer all run inside that gate.
 
 use super::{
-    cached_price_basis, log_info, log_warn, queue_indicator_ticks, BridgeEvents, BridgeState,
-    IndicatorTicksRequest, TickHistorySnapshot,
+    cached_price_basis, log_info, log_warn, queue_indicator_ticks, queue_tick_page, BridgeEvents,
+    BridgeState, IndicatorTicksRequest, TickHistorySnapshot,
 };
 use crate::chart_footprint;
 use crate::chart_footprint::events::FootprintChart;
 use crate::footprint_feed::{
     footprint_window, forming_bars, BarSpan, CountsOutcome, CountsPage, FootprintFeed, FormingBars,
-    PageAnswer, PageOutcome, ReadTiming, TickPage,
+    FormingStep, PageAnswer, PageOutcome, ReadTiming, TickPage,
 };
 use std::sync::{Arc, MutexGuard};
 use std::time::Instant;
@@ -56,6 +56,21 @@ pub(crate) const CHART_FOOTPRINT_KEY: &str = "chart-footprint";
 /// The key the forming bar's live re-reads are routed under, apart from the window read so that the
 /// two never replace each other's answer.
 pub(crate) const CHART_FOOTPRINT_LIVE_KEY: &str = "chart-footprint-live";
+
+/// The host's own reads, kept apart only by the key their pages are routed under.
+enum FootprintRead {
+    Window,
+    Live,
+}
+
+/// The host's own read `key` names, and `None` for a key that is not one of them.
+fn footprint_read(key: &str) -> Option<FootprintRead> {
+    match key {
+        CHART_FOOTPRINT_KEY => Some(FootprintRead::Window),
+        CHART_FOOTPRINT_LIVE_KEY => Some(FootprintRead::Live),
+        _ => None,
+    }
+}
 
 /// Whether the chart's ticks are read at all: the chart asked for a footprint of its own, or an
 /// observer of the same ticks needs them.
@@ -130,55 +145,39 @@ pub(crate) fn follow_footprint_quote(
     // Read out before the feed's lock, so the two are never held together.
     let chart = chart_footprint::footprint_chart(state);
     if counts {
-        follow_counts_quote(state, events, &symbol, forming, chart.as_ref());
-    } else {
-        follow_ticks_quote(state, events, &symbol, forming, chart.as_ref());
+        let page = follow_with(state, events, chart.as_ref(), |feed| {
+            feed.follow_forming_bar_counts(forming, Instant::now())
+        });
+        if let Some(page) = page {
+            queue_counts_page(state, CHART_FOOTPRINT_LIVE_KEY, &symbol, page);
+        }
+        return;
+    }
+    let page_bound = page_bound(state);
+    let page = follow_with(state, events, chart.as_ref(), |feed| {
+        feed.follow_forming_bar(forming, Instant::now(), page_bound)
+    });
+    if let Some(page) = page {
+        queue_footprint_page(state, CHART_FOOTPRINT_LIVE_KEY, &symbol, page, page_bound);
     }
 }
 
-/// Queues the page a raw re-read of the forming bar asks for.
-fn follow_ticks_quote(
+/// Takes the feed's lock for one followed quote and hands the forming bar's ticks on when they left
+/// the readable set: the observer recomputes now, and the chart hears the window again when the bars
+/// it publishes changed with them. Answers the page the read asks for, whichever kind of page fills
+/// it.
+fn follow_with<Page>(
     state: &BridgeState,
     events: &Arc<dyn BridgeEvents>,
-    symbol: &str,
-    forming: FormingBars,
     chart: Option<&FootprintChart>,
-) {
-    let page_bound = page_bound(state);
-    let step = {
-        let mut feed = footprint_feed(state);
-        let step = feed.follow_forming_bar(forming, Instant::now(), page_bound);
-        if step.ticks_dropped {
-            publish_forming_ticks(state, events, &mut feed, chart, false);
-        }
-        step
-    };
-    let Some(page) = step.page else {
-        return;
-    };
-    queue_footprint_page(state, CHART_FOOTPRINT_LIVE_KEY, symbol, page, page_bound);
-}
-
-/// Queues the page a counted re-read of the forming bar asks for.
-fn follow_counts_quote(
-    state: &BridgeState,
-    events: &Arc<dyn BridgeEvents>,
-    symbol: &str,
-    forming: FormingBars,
-    chart: Option<&FootprintChart>,
-) {
-    let step = {
-        let mut feed = footprint_feed(state);
-        let step = feed.follow_forming_bar_counts(forming, Instant::now());
-        if step.ticks_dropped {
-            publish_forming_ticks(state, events, &mut feed, chart, step.window_changed);
-        }
-        step
-    };
-    let Some(page) = step.page else {
-        return;
-    };
-    queue_counts_page(state, CHART_FOOTPRINT_LIVE_KEY, symbol, page);
+    follow: impl FnOnce(&mut FootprintFeed) -> FormingStep<Page>,
+) -> Option<Page> {
+    let mut feed = footprint_feed(state);
+    let step = follow(&mut feed);
+    if step.ticks_dropped {
+        publish_forming_ticks(state, events, &mut feed, chart, step.window_changed);
+    }
+    step.page
 }
 
 /// Folds one answered page of the host's own reads in and answers whether `key` is one of them; a key
@@ -189,15 +188,14 @@ pub(crate) fn accept_footprint_page(
     key: &str,
     snapshot: &TickHistorySnapshot,
 ) -> bool {
-    if key == CHART_FOOTPRINT_KEY {
-        accept_window_page(state, events, snapshot);
-        return true;
+    let Some(read) = footprint_read(key) else {
+        return false;
+    };
+    match read {
+        FootprintRead::Window => accept_window_page(state, events, snapshot),
+        FootprintRead::Live => accept_live_page(state, events, snapshot),
     }
-    if key == CHART_FOOTPRINT_LIVE_KEY {
-        accept_live_page(state, events, snapshot);
-        return true;
-    }
-    false
+    true
 }
 
 /// Folds one answered counted page of the host's own reads in and answers whether `key` is one of
@@ -208,15 +206,14 @@ pub(crate) fn accept_footprint_counts_page(
     key: &str,
     snapshot: &TickFootprintHistorySnapshot,
 ) -> bool {
-    if key == CHART_FOOTPRINT_KEY {
-        accept_counts_window_page(state, events, snapshot);
-        return true;
+    let Some(read) = footprint_read(key) else {
+        return false;
+    };
+    match read {
+        FootprintRead::Window => accept_counts_window_page(state, events, snapshot),
+        FootprintRead::Live => accept_counts_live_page(state, events, snapshot),
     }
-    if key == CHART_FOOTPRINT_LIVE_KEY {
-        accept_counts_live_page(state, events, snapshot);
-        return true;
-    }
-    false
+    true
 }
 
 /// Ends one of the host's own reads where it stands, because the EA could not answer it, and answers
@@ -227,34 +224,36 @@ pub(crate) fn abandon_footprint_read(
     events: &Arc<dyn BridgeEvents>,
     key: &str,
 ) -> bool {
-    let live = key == CHART_FOOTPRINT_LIVE_KEY;
-    if !live && key != CHART_FOOTPRINT_KEY {
+    let Some(read) = footprint_read(key) else {
         return false;
-    }
+    };
     let counts = reads_footprint_counts(state);
     let chart = chart_footprint::footprint_chart(state);
     let mut feed = footprint_feed(state);
-    if live {
-        // A live read that ends here can leave the forming bar without whole ticks, which whoever
-        // reads them hears at once; a closing read that ends here drops the footprint the window held
-        // provisionally for the bar the chart left, which it must hear too.
-        let closing = counts && feed.closing_counts_live_read();
-        let dropped = if counts {
-            feed.abandon_counts_live_read()
-        } else {
-            feed.abandon_live_read()
-        };
-        if dropped {
-            publish_forming_ticks(state, events, &mut feed, chart.as_ref(), closing);
+    match read {
+        FootprintRead::Live => {
+            // A live read that ends here can leave the forming bar without whole ticks, which whoever
+            // reads them hears at once; a closing read that ends here drops the footprint the window held
+            // provisionally for the bar the chart left, which it must hear too.
+            let closing = counts && feed.closing_counts_live_read();
+            let dropped = if counts {
+                feed.abandon_counts_live_read()
+            } else {
+                feed.abandon_live_read()
+            };
+            if dropped {
+                publish_forming_ticks(state, events, &mut feed, chart.as_ref(), closing);
+            }
         }
-        return true;
+        FootprintRead::Window => {
+            if counts {
+                feed.finish_counts_read();
+            } else {
+                feed.finish_read();
+            }
+            publish_window_read(state, events, &mut feed, chart.as_ref(), true);
+        }
     }
-    if counts {
-        feed.finish_counts_read();
-    } else {
-        feed.finish_read();
-    }
-    publish_window_read(state, events, &mut feed, chart.as_ref(), true);
     true
 }
 
@@ -514,21 +513,15 @@ fn queue_footprint_page(
     page: TickPage,
     page_bound: u32,
 ) {
-    let request = IndicatorTicksRequest::build(
-        key.to_owned(),
+    queue_tick_page(
+        state,
+        key,
         symbol.to_owned(),
-        page.from_ms,
-        page.to_ms,
+        page.from_ms..page.to_ms,
         page.max_ticks,
         page_bound,
+        format!("footprint ticks {symbol}"),
     );
-    match request {
-        Ok(request) => queue_indicator_ticks(state, request),
-        Err(error) => log_warn(&format!(
-            "footprint ticks {symbol} {}..{} were not asked for: {error}",
-            page.from_ms, page.to_ms
-        )),
-    }
 }
 
 /// Queues one counted page of a reserved read on the indicator ticks route.

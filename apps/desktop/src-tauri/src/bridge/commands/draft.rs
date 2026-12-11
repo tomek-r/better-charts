@@ -4,10 +4,10 @@
 //! share with the bridge loop.
 
 use super::super::{
-    BridgeConnectionState, BridgeState, OrderCheckRequest, OrderKind, OrderSide, RiskQuoteRequest,
-    TimeInForce,
+    session_gate, with_cached_symbol, BridgeConnectionState, BridgeState, OrderCheckRequest,
+    OrderKind, RiskQuoteRequest, TimeInForce,
 };
-use std::sync::atomic::Ordering;
+use super::{chart_symbol_is, parse_order_side, require_connected};
 use tauri::State;
 use trading_core::protocol::{protective_price, validate_stop_distances};
 
@@ -27,15 +27,8 @@ pub(crate) fn project_risk_preview(
     draft_version: u64,
     target_volume: Option<String>,
 ) -> Result<Option<super::super::RiskPreviewView>, String> {
-    let _session_work = state
-        .session_work
-        .lock()
-        .map_err(|_| "bridge session unavailable".to_string())?;
-    let side = match side.as_str() {
-        "buy" => OrderSide::Buy,
-        "sell" => OrderSide::Sell,
-        _ => return Err("invalid order side".into()),
-    };
+    let _gate = session_gate(&state)?;
+    let side = parse_order_side(&side)?;
     let request = RiskQuoteRequest {
         draft_id: format!("projection-{draft_version}"),
         symbol,
@@ -101,13 +94,7 @@ pub(crate) fn project_cached_risk_preview_with_volume(
     if quote_session != session
         || quote.symbol != request.symbol
         || quote.side != request.side
-        || state
-            .market
-            .lock()
-            .expect("market mutex poisoned")
-            .symbol
-            .as_deref()
-            != Some(request.symbol.as_str())
+        || !chart_symbol_is(state, &request.symbol)
     {
         return Ok(None);
     }
@@ -145,15 +132,8 @@ pub(crate) fn request_risk_preview(
     equity_allocation_percent: Option<String>,
     draft_version: u64,
 ) -> Result<(), String> {
-    let _session_work = state
-        .session_work
-        .lock()
-        .map_err(|_| "bridge session unavailable".to_string())?;
-    let side = match side.as_str() {
-        "buy" => OrderSide::Buy,
-        "sell" => OrderSide::Sell,
-        _ => return Err("invalid order side".into()),
-    };
+    let _gate = session_gate(&state)?;
+    let side = parse_order_side(&side)?;
     let allocation = equity_allocation_percent
         .as_deref()
         .unwrap_or("100")
@@ -168,10 +148,7 @@ pub(crate) fn request_risk_preview(
     let risk = resolve_risk_budget(&state, &risk_amount, allocation, risk_percent.as_deref())?;
     invalidate_validated_order_check(&state);
     let request = RiskQuoteRequest {
-        draft_id: format!(
-            "draft-{draft_version}-{}",
-            state.next_request_id.fetch_add(1, Ordering::Relaxed)
-        ),
+        draft_id: format!("draft-{draft_version}-{}", state.next_id()),
         symbol,
         side,
         entry,
@@ -179,22 +156,8 @@ pub(crate) fn request_risk_preview(
         take_profit,
     };
     request.validate().map_err(str::to_owned)?;
-    if state
-        .current_session
-        .lock()
-        .expect("session mutex poisoned")
-        .is_none()
-    {
-        return Err("bridge is not connected".into());
-    }
-    if state
-        .market
-        .lock()
-        .expect("market mutex poisoned")
-        .symbol
-        .as_deref()
-        != Some(request.symbol.as_str())
-    {
+    require_connected(&state)?;
+    if !chart_symbol_is(&state, &request.symbol) {
         return Err("risk symbol does not match active chart".into());
     }
     if state
@@ -258,15 +221,8 @@ pub(crate) fn request_order_check(
     limit_price: Option<String>,
     draft_version: u64,
 ) -> Result<(), String> {
-    let _session_work = state
-        .session_work
-        .lock()
-        .map_err(|_| "bridge session unavailable".to_string())?;
-    let side = match side.as_str() {
-        "buy" => OrderSide::Buy,
-        "sell" => OrderSide::Sell,
-        _ => return Err("invalid order side".into()),
-    };
+    let _gate = session_gate(&state)?;
+    let side = parse_order_side(&side)?;
     let order_kind = match order_kind.as_str() {
         "market" => OrderKind::Market,
         "limit" => OrderKind::Limit,
@@ -280,12 +236,7 @@ pub(crate) fn request_order_check(
         .lock()
         .expect("bridge status mutex poisoned")
         .clone();
-    let session = state
-        .current_session
-        .lock()
-        .expect("session mutex poisoned")
-        .clone();
-    if status.state != BridgeConnectionState::Connected || session.is_none() {
+    if !state.has_session() || status.state != BridgeConnectionState::Connected {
         return Err("bridge is not connected".into());
     }
     let account = state
@@ -302,21 +253,11 @@ pub(crate) fn request_order_check(
     if account_login != account.account_login || broker_server != account.broker_server {
         return Err("requested account does not match account snapshot".into());
     }
-    if state
-        .market
-        .lock()
-        .expect("market mutex poisoned")
-        .symbol
-        .as_deref()
-        != Some(symbol.as_str())
-    {
+    if !chart_symbol_is(&state, &symbol) {
         return Err("order check symbol does not match active chart".into());
     }
     let request = OrderCheckRequest {
-        draft_id: format!(
-            "draft-{draft_version}-{}",
-            state.next_request_id.fetch_add(1, Ordering::Relaxed)
-        ),
+        draft_id: format!("draft-{draft_version}-{}", state.next_id()),
         account_login: account.account_login,
         broker_server: account.broker_server,
         symbol,
@@ -362,13 +303,7 @@ pub(crate) fn preflight_stop_distance(
     state: &BridgeState,
     request: &OrderCheckRequest,
 ) -> Result<(), String> {
-    let metadata = state
-        .symbol_cache
-        .lock()
-        .expect("symbol cache mutex poisoned")
-        .cache
-        .get(&request.symbol)
-        .cloned();
+    let metadata = with_cached_symbol(state, &request.symbol, |entry| Some(entry.clone()));
     let quote = state.quote.lock().expect("quote mutex poisoned").clone();
     let (Some(metadata), Some(quote)) = (metadata, quote) else {
         return Ok(());

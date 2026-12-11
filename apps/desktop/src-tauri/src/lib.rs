@@ -243,12 +243,10 @@ pub fn run() {
                     reveal_window(&window);
                 });
             }
-            let safety = match app_data_dir() {
-                Some(directory) => {
+            let safety = app_data_dir()
+                .map_or_else(ExecutionSafetyState::unavailable, |directory| {
                     ExecutionSafetyState::open(directory.join("execution-journal-v1.bin"))
-                }
-                None => ExecutionSafetyState::unavailable(),
-            };
+                });
             app.manage(safety.clone());
             let adapter =
                 ExecutionAdapterState::new_with_trading_permission(safety, trading_enabled);

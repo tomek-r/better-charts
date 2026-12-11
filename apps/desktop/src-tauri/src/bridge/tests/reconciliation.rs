@@ -41,14 +41,10 @@ fn expected_reconciliation_for_test() -> Option<ExpectedReconciliation> {
 #[test]
 fn reconciliation_accepts_current_complete_snapshot_and_camel_case_status() {
     let mut expected = expected_reconciliation_for_test();
-    let status = accept_reconciliation_snapshot(
-        &mut expected,
-        "session-1",
-        "ea-reconcile-1",
-        reconciliation_snapshot_for_test(),
-    )
-    .unwrap()
-    .unwrap();
+    let snapshot = reconciliation_snapshot_for_test();
+    let status = accept_reconciliation_snapshot(&mut expected, "session-1", snapshot)
+        .unwrap()
+        .unwrap();
     assert_eq!(status.state, ReconciliationStateKind::Complete);
     assert_eq!(status.request_id.as_deref(), Some("reconcile-1"));
     assert!(expected.is_none());
@@ -66,43 +62,29 @@ fn reconciliation_accepts_current_complete_snapshot_and_camel_case_status() {
 #[test]
 fn reconciliation_ignores_stale_or_other_session_and_rejects_account_range_mismatch() {
     let mut expected = expected_reconciliation_for_test();
-    assert!(accept_reconciliation_snapshot(
-        &mut expected,
-        "session-old",
-        "reconcile-1",
-        reconciliation_snapshot_for_test(),
-    )
-    .unwrap()
-    .is_none());
-    assert!(accept_reconciliation_snapshot(
-        &mut expected,
-        "session-1",
-        "ea-reconcile-old",
-        ReconcileSnapshot {
-            request_id: "older-request".into(),
-            ..reconciliation_snapshot_for_test()
-        },
-    )
-    .unwrap()
-    .is_none());
+    let snapshot = reconciliation_snapshot_for_test();
+    assert!(
+        accept_reconciliation_snapshot(&mut expected, "session-old", snapshot)
+            .unwrap()
+            .is_none()
+    );
+    let older = ReconcileSnapshot {
+        request_id: "older-request".into(),
+        ..reconciliation_snapshot_for_test()
+    };
+    assert!(
+        accept_reconciliation_snapshot(&mut expected, "session-1", older)
+            .unwrap()
+            .is_none()
+    );
     let mut mismatched_account = reconciliation_snapshot_for_test();
     mismatched_account.account_login = "different-account".into();
-    assert!(accept_reconciliation_snapshot(
-        &mut expected,
-        "session-1",
-        "ea-reconcile-1",
-        mismatched_account,
-    )
-    .is_err());
+    assert!(
+        accept_reconciliation_snapshot(&mut expected, "session-1", mismatched_account).is_err()
+    );
     let mut mismatched_range = reconciliation_snapshot_for_test();
     mismatched_range.history_from_ms += 1;
-    assert!(accept_reconciliation_snapshot(
-        &mut expected,
-        "session-1",
-        "ea-reconcile-1",
-        mismatched_range,
-    )
-    .is_err());
+    assert!(accept_reconciliation_snapshot(&mut expected, "session-1", mismatched_range).is_err());
     assert!(expected.is_some());
 }
 
@@ -112,39 +94,32 @@ fn reconciliation_incomplete_sequence_is_explicit_and_errors_are_bound_to_reques
     let mut incomplete = reconciliation_snapshot_for_test();
     incomplete.complete = false;
     incomplete.sequence_after += 1;
-    let status =
-        accept_reconciliation_snapshot(&mut expected, "session-1", "ea-reconcile-1", incomplete)
-            .unwrap()
-            .unwrap();
+    let status = accept_reconciliation_snapshot(&mut expected, "session-1", incomplete)
+        .unwrap()
+        .unwrap();
     assert_eq!(status.state, ReconciliationStateKind::Incomplete);
     assert_eq!(status.sequence_before, Some(8));
     assert_eq!(status.sequence_after, Some(9));
 
     let mut expected = expected_reconciliation_for_test();
-    assert!(accept_reconciliation_error(
-        &mut expected,
-        "session-1",
-        "ea-reconcile-old",
-        ReconcileError {
-            request_id: "older-request".into(),
-            code: "history_unavailable".into(),
-            message: "history unavailable".into(),
-        },
-    )
-    .unwrap()
-    .is_none());
-    let status = accept_reconciliation_error(
-        &mut expected,
-        "session-1",
-        "ea-reconcile-1",
-        ReconcileError {
-            request_id: "reconcile-1".into(),
-            code: "history_unavailable".into(),
-            message: "history unavailable".into(),
-        },
-    )
-    .unwrap()
-    .unwrap();
+    let stale_error = ReconcileError {
+        request_id: "older-request".into(),
+        code: "history_unavailable".into(),
+        message: "history unavailable".into(),
+    };
+    assert!(
+        accept_reconciliation_error(&mut expected, "session-1", stale_error)
+            .unwrap()
+            .is_none()
+    );
+    let error = ReconcileError {
+        request_id: "reconcile-1".into(),
+        code: "history_unavailable".into(),
+        message: "history unavailable".into(),
+    };
+    let status = accept_reconciliation_error(&mut expected, "session-1", error)
+        .unwrap()
+        .unwrap();
     assert_eq!(status.state, ReconciliationStateKind::Error);
     assert_eq!(
         status.message.as_deref(),

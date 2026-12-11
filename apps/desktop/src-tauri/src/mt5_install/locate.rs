@@ -24,10 +24,12 @@ use std::env;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
-use super::discover::{host_platform, HostOs};
+use serde::Serialize;
+
+use super::discover::{HostOs, Mt5Installation};
 use crate::download_resources::{EXPERT_ADVISOR_RESOURCE, INDICATOR_RESOURCE};
-use crate::mt5_backend::Mt5BackendConfig;
 
 /// Drive a Wine prefix maps to `drive_c`. Only `C:` is guaranteed to exist inside
 /// a prefix, so any other drive is unresolvable under Wine; native Windows
@@ -37,6 +39,10 @@ const WINE_DRIVE: char = 'c';
 pub(super) const WINDOWS_FOLDER_SEPARATOR: char = '\\';
 /// Folder a Wine prefix maps to drive `C:`.
 pub(super) const WINE_DRIVE_C: &str = "drive_c";
+/// Environment variable that points wine at the prefix holding `drive_c`.
+pub(super) const WINEPREFIX_VARIABLE: &str = "WINEPREFIX";
+/// File name of the terminal executable MT5 writes into every install folder.
+pub(super) const TERMINAL_EXE_FILE: &str = "terminal64.exe";
 /// Folder of a Wine prefix that holds the Windows user profiles.
 const WINE_USERS: &str = "users";
 /// Folder below a Windows user profile that holds the standard data folders; the
@@ -51,11 +57,11 @@ const MQL5_FOLDER: &str = "MQL5";
 /// File MT5 writes beside a standard data folder: the install folder it belongs
 /// to, which is how a data folder is attributed to an installation.
 const ORIGIN_FILE: &str = "origin.txt";
-/// `origin.txt` is UTF-16LE with a byte-order mark; the decoder tolerates UTF-8
-/// because the format is undocumented and an editor may rewrite it.
-const UTF16_LE_BOM: [u8; 2] = [0xff, 0xfe];
+/// Byte-order mark of the UTF-16LE files MT5 writes and reads; the decoder tolerates
+/// UTF-8 too, because the formats are undocumented and an editor may rewrite them.
+pub(super) const UTF16_LE_BOM: [u8; 2] = [0xff, 0xfe];
 const UTF8_BOM: [u8; 3] = [0xef, 0xbb, 0xbf];
-const UTF16_CODE_UNIT_BYTES: usize = 2;
+pub(super) const UTF16_CODE_UNIT_BYTES: usize = 2;
 /// Prefix of the bundled MQL5 resources; the remainder is the path inside the
 /// data folder's `MQL5` folder.
 const MQL5_RESOURCE_PREFIX: &str = "mql5/";
@@ -82,37 +88,6 @@ pub(super) fn current_host_os() -> HostOs {
         HostOs::MacOs
     } else {
         HostOs::Linux
-    }
-}
-
-/// The host a Windows path is resolved on for this operating system.
-fn current_host() -> HostPlatform {
-    host_platform(current_host_os())
-}
-
-/// What the locator needs to know about an installation. Implemented by the
-/// explicit backend configuration and by an installation that
-/// [`super::discover`] found, so both reach the same path mapping.
-pub trait InstallationLocation {
-    /// Host the Windows paths of this installation are resolved on.
-    fn host(&self) -> HostPlatform;
-    /// Wine prefix holding `drive_c`; empty when the installation has none.
-    fn wine_prefix(&self) -> &Path;
-    /// Windows path of the terminal executable.
-    fn terminal_exe_windows(&self) -> &str;
-}
-
-impl InstallationLocation for Mt5BackendConfig {
-    fn host(&self) -> HostPlatform {
-        current_host()
-    }
-
-    fn wine_prefix(&self) -> &Path {
-        &self.wine_prefix
-    }
-
-    fn terminal_exe_windows(&self) -> &str {
-        &self.terminal_exe_windows
     }
 }
 
@@ -171,17 +146,18 @@ pub fn windows_path_on_host(
 /// folder and therefore the parent of a portable data folder. The path is
 /// resolved on the installation's host: unchanged on Windows, inside the Wine
 /// prefix elsewhere.
-pub fn install_dir(installation: &impl InstallationLocation) -> Option<PathBuf> {
+pub fn install_dir(installation: &Mt5Installation) -> Option<PathBuf> {
     let terminal_exe = windows_path_on_host(
-        installation.terminal_exe_windows(),
-        installation.host(),
-        installation.wine_prefix(),
+        &installation.terminal_exe_windows,
+        installation.host,
+        installation.wine_prefix_path(),
     )?;
     terminal_exe.parent().map(Path::to_path_buf)
 }
 
 /// Portability of a data folder: where MT5 keeps its `MQL5` folder.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Layout {
     /// `MQL5` sits beside the terminal executable, so the install folder is the
     /// data folder.
@@ -288,14 +264,21 @@ fn decode_origin_file(origin_file: &Path) -> Option<String> {
         .map(|bytes| decode_origin_text(&bytes))
 }
 
-fn decode_origin_text(bytes: &[u8]) -> String {
+/// UTF-16LE text of `bytes`, decoded lossily so a truncated code unit cannot hide
+/// the lines around it.
+pub(super) fn decode_utf16_le(bytes: &[u8]) -> String {
+    let code_units: Vec<u16> = bytes
+        .chunks_exact(UTF16_CODE_UNIT_BYTES)
+        .filter_map(|unit| <[u8; UTF16_CODE_UNIT_BYTES]>::try_from(unit).ok())
+        .map(u16::from_le_bytes)
+        .collect();
+    String::from_utf16_lossy(&code_units)
+}
+
+/// Text of `origin.txt`: UTF-16LE behind a byte-order mark, UTF-8 otherwise.
+pub(super) fn decode_origin_text(bytes: &[u8]) -> String {
     if let Some(body) = bytes.strip_prefix(UTF16_LE_BOM.as_slice()) {
-        let code_units: Vec<u16> = body
-            .chunks_exact(UTF16_CODE_UNIT_BYTES)
-            .filter_map(|unit| <[u8; UTF16_CODE_UNIT_BYTES]>::try_from(unit).ok())
-            .map(u16::from_le_bytes)
-            .collect();
-        return String::from_utf16_lossy(&code_units);
+        return decode_utf16_le(body);
     }
     let body = bytes.strip_prefix(UTF8_BOM.as_slice()).unwrap_or(bytes);
     String::from_utf8_lossy(body).into_owned()
@@ -398,18 +381,18 @@ fn wine_terminals_roots(wine_prefix: &Path) -> Vec<PathBuf> {
 /// Roots of the standard layout: `%APPDATA%\MetaQuotes\Terminal` on Windows and
 /// one root per Wine user profile on macOS/Linux. Empty when the installation has
 /// no prefix, which reports no standard data folder instead of a guessed one.
-pub fn terminals_roots(installation: &impl InstallationLocation) -> Vec<PathBuf> {
-    match installation.host() {
+pub fn terminals_roots(installation: &Mt5Installation) -> Vec<PathBuf> {
+    match installation.host {
         HostPlatform::Windows => {
             let app_data = env::var_os(APPDATA_VARIABLE).map(PathBuf::from);
             windows_terminals_root(app_data).into_iter().collect()
         }
-        HostPlatform::Wine => wine_terminals_roots(installation.wine_prefix()),
+        HostPlatform::Wine => wine_terminals_roots(installation.wine_prefix_path()),
     }
 }
 
 /// Every data folder of `installation`, for the host its paths are resolved on.
-pub fn locate_data_folders(installation: &impl InstallationLocation) -> Vec<DataFolder> {
+pub fn locate_data_folders(installation: &Mt5Installation) -> Vec<DataFolder> {
     let Some(install_folder) = install_dir(installation) else {
         return Vec::new();
     };
@@ -418,7 +401,8 @@ pub fn locate_data_folders(installation: &impl InstallationLocation) -> Vec<Data
 }
 
 /// The MQL5 files the app ships, told apart by the MT5 folder that runs them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Mql5File {
     /// Bridge expert advisor, loaded from `Experts/Advisors`.
     ExpertAdvisor,
@@ -472,4 +456,38 @@ pub fn default_path(mql5: &Path, file: Mql5File) -> Option<PathBuf> {
 pub fn is_installed(mql5: &Path, file: Mql5File) -> bool {
     default_path(mql5, file)
         .is_some_and(|path| fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file()))
+}
+
+/// One child process as plain data: program, arguments, working folder, and
+/// environment, so a test compares it without starting anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProcessCommand {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub working_directory: PathBuf,
+    pub env: Vec<(String, String)>,
+}
+
+impl ProcessCommand {
+    /// The process this describes, with no standard streams: MetaEditor reports
+    /// through its log, and wine is noisy on all three descriptors.
+    pub(crate) fn command(&self) -> Command {
+        let mut process = Command::new(&self.program);
+        process
+            .args(&self.args)
+            .current_dir(&self.working_directory)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        for (key, value) in &self.env {
+            process.env(key, value);
+        }
+        process
+    }
+}
+
+/// Text form of a host path in a command argument: the program argument wine takes,
+/// and the prefix it reads from the environment.
+pub(super) fn argument_text(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
 }

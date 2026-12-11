@@ -29,8 +29,8 @@
 // tick path stays for the EAs that did not.
 
 use super::{
-    counted_ticks, widened_estimate, BarSpan, FootprintFeed, FormingBars, FormingStep,
-    FORMING_REREAD_INTERVAL,
+    counted_run_start, counted_ticks, widened_estimate, BarSpan, FootprintFeed, FormingBars,
+    FormingStep, ReadOutcome, FORMING_REREAD_INTERVAL,
 };
 use rust_decimal::Decimal;
 use std::collections::BTreeMap;
@@ -317,32 +317,12 @@ impl CountsRead {
         let Some(newest_bar) = self.bars.get(newest) else {
             return newest;
         };
-        let Some(newest_ticks) = counted_ticks(newest_bar) else {
-            return newest;
+        let joins = |older: usize, bar: &BarSpan| {
+            !self.whole.get(older).copied().unwrap_or(true)
+                && bar.real_volume == newest_bar.real_volume
         };
-        let mut counted = newest_ticks;
-        let mut first = newest;
-        while let Some(older) = first.checked_sub(1) {
-            if self.whole.get(older).copied().unwrap_or(true) {
-                break;
-            }
-            let Some(bar) = self.bars.get(older) else {
-                break;
-            };
-            if bar.real_volume != newest_bar.real_volume {
-                break;
-            }
-            let Some(older_ticks) = counted_ticks(bar) else {
-                break;
-            };
-            let widened = counted.saturating_add(older_ticks);
-            if !estimate_fits(widened, max_ticks) {
-                break;
-            }
-            counted = widened;
-            first = older;
-        }
-        first
+        let fits = |counted: u64| estimate_fits(counted, max_ticks);
+        counted_run_start(&self.bars, newest, joins, fits).unwrap_or(newest)
     }
 
     /// Marks the first `count` bars of `page` whole and hands their ticks out. Each bar's levels are the
@@ -531,22 +511,6 @@ impl CountsLive {
         self.counts.ticks()
     }
 
-    /// The bar this read is of, with the end it reaches.
-    pub(crate) fn span(&self) -> BarSpan {
-        self.counts.span
-    }
-
-    /// Whether this read finishes the bar the chart left instead of following the forming one.
-    pub(crate) fn closing(&self) -> bool {
-        self.closing
-    }
-
-    /// Whether this read follows the bar that opened at `open_ms`, so the chart leaving that bar
-    /// finishes this read instead of starting another one.
-    pub(crate) fn holds(&self, open_ms: i64) -> bool {
-        !self.closing && self.counts.span.open_ms == open_ms
-    }
-
     /// Whether the read answered for the bar as the chart left it: a closing read whose last page
     /// reached the bar's end complete.
     pub(crate) fn is_whole(&self) -> bool {
@@ -700,18 +664,10 @@ fn counted_level(level: &FootprintLevel) -> Option<(Decimal, Decimal, Decimal)> 
     Some((price, buy, sell))
 }
 
-/// What one answered counts page left to do.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum CountsOutcome {
-    /// The page to ask the EA for next.
-    Next(CountsPage),
-    /// The read is covered, spent or stopped: the observer hears the ticks.
-    Finished,
-    /// The page left the read as it was: it was dropped before the page arrived, because the chart
-    /// changed, or it answered a range the forming read has already moved past, so the next quote asks
-    /// the page that read's fresh end names.
-    Idle,
-}
+/// What one answered counts page left to do. A counted page also leaves its read idle when it answered
+/// a range the forming read has already moved past, so the next quote asks the page that read's fresh
+/// end names.
+pub(crate) type CountsOutcome = ReadOutcome<CountsPage>;
 
 impl FootprintFeed {
     /// Replaces the feed with a counts read of `bars`, whose trades trade at `basis`'s price, and answers
@@ -722,13 +678,11 @@ impl FootprintFeed {
         basis: PriceBasis,
         page_bound: u32,
     ) -> Option<CountsPage> {
-        *self = Self::default();
-        self.bars = bars.clone();
-        self.basis = basis;
+        self.reset_for(&bars, basis);
         self.counts_read = CountsRead::new(bars, basis, MAX_COUNTS_PAGES);
-        self.read_started = Some(Instant::now());
         let page = self.counts_read.as_mut()?.next_page(page_bound);
-        self.note_counts_page(page)
+        self.note_page(page.as_ref().map(|page| page.bars.len()));
+        page
     }
 
     /// Folds one answered page of the counts window read in, handing the bars it took whole to the feed
@@ -745,21 +699,16 @@ impl FootprintFeed {
         read.accept(answer);
         let next_page = read.next_page(page_bound);
         let whole = read.take_whole_bars();
-        self.read_pages += 1;
-        self.read_page_ticks = self
-            .read_page_ticks
-            .saturating_add(usize::try_from(answer.loaded_ticks).unwrap_or(usize::MAX));
+        let loaded_ticks = usize::try_from(answer.loaded_ticks).unwrap_or(usize::MAX);
+        self.timing.pages += 1;
+        self.timing.ticks = self.timing.ticks.saturating_add(loaded_ticks);
         self.keep_read_bars(whole);
-        match next_page {
-            Some(page) => match self.note_counts_page(Some(page)) {
-                Some(page) => CountsOutcome::Next(page),
-                None => CountsOutcome::Finished,
-            },
-            None => {
-                self.finish_counts_read();
-                CountsOutcome::Finished
-            }
-        }
+        let Some(page) = next_page else {
+            self.finish_counts_read();
+            return CountsOutcome::Finished;
+        };
+        self.note_page(Some(page.bars.len()));
+        CountsOutcome::Next(page)
     }
 
     /// Ends the counts window read where it stands and drops the bar it stopped inside, which keeps no
@@ -798,16 +747,14 @@ impl FootprintFeed {
                 window_changed: left_bar.window_changed,
             };
         }
-        if self.counts_live_awaited || !self.reread_due(now) {
-            return FormingStep {
-                page: None,
-                ticks_dropped: change.ticks_dropped,
-                window_changed: false,
-            };
-        }
-        self.next_forming_read_at = Some(now + FORMING_REREAD_INTERVAL);
+        let page = if self.counts_live_awaited || !self.reread_due(now) {
+            None
+        } else {
+            self.next_forming_read_at = Some(now + FORMING_REREAD_INTERVAL);
+            self.start_counts_live_read(forming.forming, false)
+        };
         FormingStep {
-            page: self.start_counts_live_read(forming.forming, false),
+            page,
             ticks_dropped: change.ticks_dropped,
             window_changed: false,
         }
@@ -832,7 +779,7 @@ impl FootprintFeed {
             return CountsOutcome::Idle;
         };
         let next_page = live.next_page();
-        let closed_bar_landed = next_page.is_none() && live.closing();
+        let closed_bar_landed = next_page.is_none() && live.closing;
         self.counts_live_awaited = next_page.is_some();
         if let Some(page) = next_page {
             return CountsOutcome::Next(page);
@@ -841,10 +788,7 @@ impl FootprintFeed {
         if !closed_bar_landed {
             return CountsOutcome::Finished;
         }
-        match self.start_forming_bar_counts_read() {
-            Some(page) => CountsOutcome::Next(page),
-            None => CountsOutcome::Finished,
-        }
+        self.start_forming_bar_counts_read().into()
     }
 
     /// Recovers from an answer the forming bar's read could not count, which would otherwise leave the
@@ -858,7 +802,7 @@ impl FootprintFeed {
         let Some(live) = self.counts_live.as_mut() else {
             return CountsOutcome::Idle;
         };
-        if !live.closing() {
+        if !live.closing {
             self.counts_live_awaited = false;
             self.next_forming_read_at = None;
             return CountsOutcome::Idle;
@@ -866,19 +810,13 @@ impl FootprintFeed {
         if live.answered_without_ticks(answer) && live.unloaded_answers < MAX_UNLOADED_RETRIES {
             live.unloaded_answers += 1;
             self.counts_live_awaited = true;
-            return match live.next_page() {
-                Some(page) => CountsOutcome::Next(page),
-                None => CountsOutcome::Finished,
-            };
+            return live.next_page().into();
         }
-        let open_ms = live.span().open_ms;
+        let open_ms = live.counts.span.open_ms;
         self.counts_live = None;
         self.counts_live_awaited = false;
         self.drop_partial_bar(open_ms);
-        match self.start_forming_bar_counts_read() {
-            Some(page) => CountsOutcome::Next(page),
-            None => CountsOutcome::Finished,
-        }
+        self.start_forming_bar_counts_read().into()
     }
 
     /// Starts the following forming bar's first read, from its open as a bar's first read always does,
@@ -892,7 +830,7 @@ impl FootprintFeed {
     /// Whether the counts read in flight finishes the bar the chart left, whose footprint the window
     /// holds provisionally until that read lands.
     pub(crate) fn closing_counts_live_read(&self) -> bool {
-        self.counts_live.as_ref().is_some_and(CountsLive::closing)
+        self.counts_live.as_ref().is_some_and(|live| live.closing)
     }
 
     /// Ends the counts read of the forming bar where it stands, because the EA could not answer it: the
@@ -904,20 +842,12 @@ impl FootprintFeed {
         let Some(live) = self.counts_live.take() else {
             return false;
         };
-        let open_ms = live.span().open_ms;
-        if live.closing() {
+        let open_ms = live.counts.span.open_ms;
+        if live.closing {
             return self.drop_partial_bar(open_ms);
         }
         self.forming_ticks = None;
         true
-    }
-
-    /// Notes the counts page the read just asked for, so the timing lines cover the bars it counts and
-    /// the time it takes the EA to answer it.
-    fn note_counts_page(&mut self, page: Option<CountsPage>) -> Option<CountsPage> {
-        self.page_bars = page.as_ref().map_or(0, |page| page.bars.len());
-        self.page_queued = page.is_some().then(Instant::now);
-        page
     }
 
     /// Asks for the page a forming-bar counts re-read needs. The read keeps the levels it has counted
@@ -941,14 +871,14 @@ impl FootprintFeed {
         let Some(live) = self.counts_live.as_ref() else {
             return;
         };
-        let span = live.span();
+        let open_ms = live.counts.span.open_ms;
         let ticks = live.ticks();
         if live.is_whole() {
             self.counts_live = None;
-            self.keep_complete_bar(span.open_ms, ticks);
+            self.keep_complete_bar(open_ms, ticks);
             return;
         }
-        self.incomplete.retain(|bar| *bar != span.open_ms);
+        self.incomplete.retain(|bar| *bar != open_ms);
         self.forming_ticks = Some(ticks);
     }
 
@@ -963,7 +893,11 @@ impl FootprintFeed {
         self.next_forming_read_at = None;
         self.forming_ticks = None;
         let closed = closed.filter(|closed| closed.open_ms == left.open_ms);
-        if let (Some(closed), true) = (closed, self.counts_live_holds(left.open_ms)) {
+        let followed = self
+            .counts_live
+            .as_ref()
+            .is_some_and(|live| !live.closing && live.counts.span.open_ms == left.open_ms);
+        if let Some(closed) = closed.filter(|_| followed) {
             return self.close_counts_live_bar(closed);
         }
         let window_changed = self.discard_counts_live();
@@ -1012,14 +946,7 @@ impl FootprintFeed {
         let Some(live) = self.counts_live.take() else {
             return false;
         };
-        live.closing() && self.drop_partial_bar(live.span().open_ms)
-    }
-
-    /// Whether the counts read in flight follows the bar that opened at `open_ms`.
-    fn counts_live_holds(&self, open_ms: i64) -> bool {
-        self.counts_live
-            .as_ref()
-            .is_some_and(|live| live.holds(open_ms))
+        live.closing && self.drop_partial_bar(live.counts.span.open_ms)
     }
 }
 

@@ -100,11 +100,6 @@ pub fn write_new_file_atomically(target: &Path, contents: &[u8]) -> io::Result<(
     result
 }
 
-/// Lock file next to the database: `store.sqlite3` -> `store.sqlite3.lock`.
-pub(crate) fn lock_path(database: &Path) -> PathBuf {
-    appended_suffix(database, ".lock")
-}
-
 pub(crate) fn appended_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(suffix);
@@ -113,7 +108,8 @@ pub(crate) fn appended_suffix(path: &Path, suffix: &str) -> PathBuf {
 
 /// Fails with `Locked` when another holder has the lock; never waits.
 pub(crate) fn acquire_exclusive_lock(database: &Path) -> Result<ExclusiveLock, StoreError> {
-    let path = lock_path(database);
+    // Lock file next to the database: `store.sqlite3` -> `store.sqlite3.lock`.
+    let path = appended_suffix(database, ".lock");
     create_private_file_if_missing(&path).map_err(|_| StoreError::DirectoryUnavailable)?;
     let file = fs::OpenOptions::new()
         .read(true)

@@ -15,7 +15,6 @@ mod tests;
 mod timeframe_visibility;
 
 use crate::chart_database::{run_blocking, ChartScope};
-use error::ChartDrawingError;
 use record::ChartDrawingRecord;
 use sqlite_drawing_store::SqliteChartDrawingStore;
 use sqlite_store::{SqliteDatabase, StoreError};
@@ -55,7 +54,7 @@ pub(crate) async fn load_chart_drawings(
     symbol: String,
 ) -> Result<Vec<ChartDrawingRecord>, String> {
     let store = state.store();
-    let scope = chart_scope(chart_id, account_key, symbol)?;
+    let scope = ChartScope::new(chart_id, account_key, symbol)?;
     run_blocking(UNAVAILABLE_MESSAGE, move || store.load(&scope)).await
 }
 
@@ -69,16 +68,6 @@ pub(crate) async fn save_chart_drawings(
     records: Vec<ChartDrawingRecord>,
 ) -> Result<(), String> {
     let store = state.store();
-    let scope = chart_scope(chart_id, account_key, symbol)?;
+    let scope = ChartScope::new(chart_id, account_key, symbol)?;
     run_blocking(UNAVAILABLE_MESSAGE, move || store.save(&scope, &records)).await
-}
-
-/// The scope of one saved chart, or the sentence the frontend shows when it names no chart.
-fn chart_scope(
-    chart_id: String,
-    account_key: String,
-    symbol: String,
-) -> Result<ChartScope, String> {
-    ChartScope::new(chart_id, account_key, symbol)
-        .map_err(|message| ChartDrawingError::Invalid(message).to_string())
 }

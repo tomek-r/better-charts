@@ -8,6 +8,7 @@
 //! alters execution.
 
 use rust_decimal::Decimal;
+use serde::Serialize;
 
 /// `ENUM_ACCOUNT_STOPOUT_MODE`: the unit of `ACCOUNT_MARGIN_SO_CALL` and
 /// `ACCOUNT_MARGIN_SO_SO`.
@@ -19,7 +20,8 @@ pub enum MarginLevelsUnit {
     Money,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MarginRisk {
     Ok,
     BelowMarginCall,

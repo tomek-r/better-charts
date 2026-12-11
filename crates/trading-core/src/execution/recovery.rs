@@ -67,10 +67,7 @@ impl RecoveryEntry {
     pub(super) fn from_record(record: &ExecutionRecord) -> Self {
         let intent = &record.intent;
         let state = record.state();
-        let latest = record
-            .events
-            .last()
-            .expect("registered records have an event");
+        let latest = record.last_event();
         let latest_value = |select: fn(&ExecutionEvent) -> Option<&String>| {
             record.events.iter().rev().find_map(select).cloned()
         };
@@ -119,9 +116,10 @@ impl RecoveryEntry {
 
 fn recovery_status(state: ExecutionState) -> &'static str {
     match state {
-        ExecutionState::Prepared => "recovery_required",
+        ExecutionState::Prepared | ExecutionState::Dispatching | ExecutionState::Unknown => {
+            "recovery_required"
+        }
         ExecutionState::Validated => "validated_local",
-        ExecutionState::Dispatching | ExecutionState::Unknown => "recovery_required",
         ExecutionState::ServerAccepted => "broker_accepted",
         ExecutionState::PartiallyFilled => "partially_filled",
         ExecutionState::Filled => "filled",

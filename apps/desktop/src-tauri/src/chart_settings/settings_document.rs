@@ -3,7 +3,7 @@
 //! later needs no change here.
 
 use super::error::ChartSettingsError;
-use serde::{Serialize, Serializer};
+use serde::Serialize;
 use serde_json::{Map, Value};
 
 /// The most text one chart's settings may occupy in the database.
@@ -12,8 +12,10 @@ pub(super) const MAX_SETTINGS_BYTES: usize = 32 * 1024;
 /// The JSON text of a document that holds no setting.
 const EMPTY_SETTINGS_TEXT: &str = "{}";
 
-/// A chart settings document: the JSON object the frontend sends and reads back.
-#[derive(Debug, Clone, PartialEq)]
+/// A chart settings document: the JSON object the frontend sends and reads back, kept and
+/// handed on as that plain object rather than wrapped in a struct of its own.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(transparent)]
 pub(crate) struct SettingsDocument(Map<String, Value>);
 
 impl SettingsDocument {
@@ -49,19 +51,5 @@ impl SettingsDocument {
         // Every kept value came from serde_json and every key is a string, so this always
         // serializes; an empty document stands in rather than failing the row it belongs to.
         serde_json::to_string(&self.0).unwrap_or_else(|_| EMPTY_SETTINGS_TEXT.to_owned())
-    }
-}
-
-impl Default for SettingsDocument {
-    /// The empty document: a chart with no overrides of its own.
-    fn default() -> Self {
-        Self(Map::new())
-    }
-}
-
-impl Serialize for SettingsDocument {
-    /// The plain object, so the frontend reads the same fields it sent and nothing wraps them.
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.0.serialize(serializer)
     }
 }

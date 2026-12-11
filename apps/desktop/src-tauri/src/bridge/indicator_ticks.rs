@@ -16,17 +16,17 @@
 
 use super::{
     drop_chart_tick_read, drop_footprint_feed, drop_live_profile,
-    indicator_series::is_valid_series_key, BridgeState, KeyedRoute, LatestPerKeySlots,
+    indicator_series::is_valid_series_key, log_warn, BridgeState, KeyedRoute, LatestPerKeySlots,
     OutboundSlot,
 };
 use serde::Serialize;
 use std::{
+    fmt::Display,
+    ops::Range,
     sync::{atomic::AtomicU64, MutexGuard},
     time::{Duration, Instant},
 };
-use trading_core::protocol::{
-    FootprintCarry, PriceBasis, TickFootprintHistoryRequest, TickHistoryRequest,
-};
+use trading_core::protocol::{TickFootprintHistoryRequest, TickHistoryRequest};
 
 /// Caller keys this route keeps at once, queued or awaited; a request for a new
 /// key beyond the bound drops the oldest one.
@@ -39,53 +39,13 @@ pub(crate) const INDICATOR_TICKS_ID_PREFIX: &str = "rust-indicator-ticks-";
 /// longer be served and must not hold the host's one wire slot.
 pub(crate) const TICK_ANSWER_TIMEOUT: Duration = Duration::from_secs(150);
 
-/// What a counted footprint page asks the peer for: each counted trade weighted by the volume it moved
-/// — or counted as one when it moved none — the price MT5 builds the symbol's bars from, the tick-rule
-/// state the page's range starts from, and the bars it covers, so the peer answers one entry per bar
-/// instead of the page's levels top-level.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FootprintCountsOptions {
-    pub(crate) real_volume: bool,
-    pub(crate) price_basis: PriceBasis,
-    pub(crate) carry: Option<FootprintCarry>,
-    /// Strictly ascending opens of the page's bars after its first one.
-    pub(crate) bar_opens: Vec<i64>,
-    /// The open the page's range starts in, named with the listed opens.
-    pub(crate) first_open_ms: Option<i64>,
-}
-
-impl FootprintCountsOptions {
-    /// `page` asked for the trades counted per price instead of the raw ticks.
-    fn request(&self, page: TickHistoryRequest) -> TickFootprintHistoryRequest {
-        TickFootprintHistoryRequest {
-            history: page,
-            // A page without the flag is a raw tick page on the wire, and the request's own validation
-            // refuses one.
-            footprint_counts: true,
-            real_volume: self.real_volume,
-            price_basis: self.price_basis,
-            carry: self.carry.clone(),
-            bar_opens: self.bar_opens.clone(),
-            first_open_ms: self.first_open_ms,
-        }
-    }
-}
-
 /// The payload one ticks request writes: the raw tick page, or the counted page of a footprint read.
 /// Both are `tick_history_request` frames, so the wire's message type never changes.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
+#[serde(untagged)]
 pub(crate) enum TicksWireRequest {
     Raw(TickHistoryRequest),
     Counts(TickFootprintHistoryRequest),
-}
-
-impl Serialize for TicksWireRequest {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::Raw(page) => page.serialize(serializer),
-            Self::Counts(counts) => counts.serialize(serializer),
-        }
-    }
 }
 
 /// One caller's request for a range of raw ticks.
@@ -95,8 +55,9 @@ pub(crate) struct IndicatorTicksRequest {
     pub(crate) key: String,
     /// The tick page that fetches the range.
     pub(crate) page: TickHistoryRequest,
-    /// Set when the read asks for the trades counted per price instead of the raw ticks.
-    pub(crate) footprint_counts: Option<FootprintCountsOptions>,
+    /// Set when the read asks for the trades counted per price instead of the raw ticks; the stored
+    /// request carries `footprint_counts` set, which its own validation enforces.
+    pub(crate) footprint_counts: Option<TickFootprintHistoryRequest>,
 }
 
 impl IndicatorTicksRequest {
@@ -136,25 +97,16 @@ impl IndicatorTicksRequest {
     ) -> Result<Self, String> {
         check_order(&key, request.history.max_ticks, page_ticks_limit)?;
         request.validate().map_err(str::to_owned)?;
-        let counts = FootprintCountsOptions {
-            real_volume: request.real_volume,
-            price_basis: request.price_basis,
-            carry: request.carry,
-            bar_opens: request.bar_opens,
-            first_open_ms: request.first_open_ms,
-        };
         Ok(Self {
             key,
-            page: request.history,
-            footprint_counts: Some(counts),
+            page: request.history.clone(),
+            footprint_counts: Some(request),
         })
     }
 
     /// The counted request this slot answers, when it is a footprint read's.
     pub(crate) fn counts_request(&self) -> Option<TickFootprintHistoryRequest> {
-        self.footprint_counts
-            .as_ref()
-            .map(|counts| counts.request(self.page.clone()))
+        self.footprint_counts.clone()
     }
 
     /// The payload this request writes.
@@ -234,6 +186,34 @@ pub(crate) fn queue_indicator_ticks(state: &BridgeState, request: IndicatorTicks
     state.wake_outbound();
 }
 
+/// Queues one page of a reserved read on the indicator ticks route, or logs why the peer was never
+/// asked for it, the page named with `label`. `window_ms` is the page's half-open tick window.
+pub(crate) fn queue_tick_page(
+    state: &BridgeState,
+    key: &str,
+    symbol: String,
+    window_ms: Range<i64>,
+    max_ticks: u32,
+    page_bound: u32,
+    label: impl Display,
+) {
+    let request = IndicatorTicksRequest::build(
+        key.to_owned(),
+        symbol,
+        window_ms.start,
+        window_ms.end,
+        max_ticks,
+        page_bound,
+    );
+    match request {
+        Ok(request) => queue_indicator_ticks(state, request),
+        Err(error) => log_warn(&format!(
+            "{label} {}..{} were not asked for: {error}",
+            window_ms.start, window_ms.end
+        )),
+    }
+}
+
 /// Forgets every queued and awaited tick request of `state`: a new session or
 /// another chart symbol makes all of them stale. The chart's footprint reads travel through these
 /// requests, so their feed goes with them, and so does the chart's tick bars read and the live
@@ -248,7 +228,7 @@ pub(crate) fn clear_indicator_ticks(state: &BridgeState) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use trading_core::protocol::{FootprintSide, PriceBasis};
+    use trading_core::protocol::{FootprintCarry, FootprintSide, PriceBasis};
 
     /// The counted page a footprint read asks for: a one-second range of `NAS100`, over the bar opening
     /// at `1_000` and the one opening at `1_500`.
@@ -303,13 +283,7 @@ mod tests {
         assert_eq!(wire["bar_opens"], serde_json::json!([1_500]));
         assert_eq!(
             request.footprint_counts,
-            Some(FootprintCountsOptions {
-                real_volume: true,
-                price_basis: PriceBasis::Last,
-                carry,
-                bar_opens: vec![1_500],
-                first_open_ms: Some(1_000),
-            }),
+            Some(counts_request(true, PriceBasis::Last, carry)),
             "the slot keeps what it asks the peer for"
         );
     }

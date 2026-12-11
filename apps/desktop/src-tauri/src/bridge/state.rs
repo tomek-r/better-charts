@@ -7,7 +7,10 @@ use crate::footprint_feed::FootprintFeed;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
-    sync::{atomic::AtomicU64, Arc, Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, MutexGuard, OnceLock,
+    },
     time::Duration,
 };
 use tauri::Emitter;
@@ -71,9 +74,11 @@ pub(crate) struct ReconciliationStatus {
 }
 
 impl ReconciliationStatus {
-    pub(crate) fn unavailable(message: impl Into<String>) -> Self {
+    /// The status of a state that carries no broker request: only the state
+    /// kind and its message are set.
+    pub(crate) fn empty(state: ReconciliationStateKind, message: impl Into<String>) -> Self {
         Self {
-            state: ReconciliationStateKind::Unavailable,
+            state,
             request_id: None,
             snapshot_id: None,
             account_login: None,
@@ -89,6 +94,10 @@ impl ReconciliationStatus {
             history_deal_count: 0,
             message: Some(message.into()),
         }
+    }
+
+    pub(crate) fn unavailable(message: impl Into<String>) -> Self {
+        Self::empty(ReconciliationStateKind::Unavailable, message)
     }
 }
 
@@ -180,6 +189,17 @@ impl BridgeStatus {
         self.component_outdated = false;
         self.token_mismatch = false;
     }
+
+    /// Clears everything that is only true while a session is live: the
+    /// market-session observation, the broker offset, and the three negotiated
+    /// permissions.
+    pub(crate) fn clear_session_fields(&mut self) {
+        self.market_session = None;
+        self.broker_utc_offset_minutes = None;
+        self.partial_close = false;
+        self.other_symbol_series = false;
+        self.trading_enabled = false;
+    }
 }
 
 impl Default for BridgeStatus {
@@ -210,33 +230,15 @@ impl Default for BridgeStatus {
 /// emit failures are ignored, exactly like the raw `AppHandle::emit` calls
 /// this replaces.
 pub(crate) trait BridgeEvents: Send + Sync {
-    /// Object-safe core: payloads are lowered to `serde_json::Value` by
-    /// [`bridge_emit`] before they reach this method.
-    fn emit_value(&self, event: &str, payload: &serde_json::Value);
-
-    /// Whether this sink prefers a pre-serialized JSON string over a
-    /// `serde_json::Value` tree, avoiding double serialization on hot events.
-    fn prefers_raw_json(&self) -> bool {
-        false
-    }
-
-    /// Emits a pre-serialized JSON payload directly when [`Self::prefers_raw_json`]
-    /// returns `true`.
-    fn emit_raw_json(&self, _event: &str, _json: String) {}
+    /// Emits `json`, the payload [`bridge_emit`] already serialised: a sink never
+    /// re-serialises a payload tree, which keeps hot events cheap to publish.
+    fn emit_json(&self, event: &str, json: String);
 }
 
 pub(crate) struct TauriBridgeEvents(pub tauri::AppHandle);
 
 impl BridgeEvents for TauriBridgeEvents {
-    fn emit_value(&self, event: &str, payload: &serde_json::Value) {
-        let _ = self.0.emit(event, payload);
-    }
-
-    fn prefers_raw_json(&self) -> bool {
-        true
-    }
-
-    fn emit_raw_json(&self, event: &str, json: String) {
+    fn emit_json(&self, event: &str, json: String) {
         let _ = self.0.emit_str(event, json);
     }
 }
@@ -268,14 +270,8 @@ pub(crate) fn bridge_emit<T: serde::Serialize + Clone>(
     event: &str,
     payload: T,
 ) {
-    if events.prefers_raw_json() {
-        if let Ok(json) = serde_json::to_string(&payload) {
-            events.emit_raw_json(event, json);
-        }
-        return;
-    }
-    if let Ok(value) = serde_json::to_value(&payload) {
-        events.emit_value(event, &value);
+    if let Ok(json) = serde_json::to_string(&payload) {
+        events.emit_json(event, json);
     }
 }
 
@@ -376,17 +372,52 @@ pub(crate) struct BridgeState {
     pub(crate) outbound_signal: watch::Sender<u64>,
 }
 
+impl BridgeState {
+    /// Whether `session_id` is the live session. Every writer of the session
+    /// slot holds `session_work`, so a caller inside a session critical
+    /// section can act on the answer.
+    pub(crate) fn is_current_session(&self, session_id: &str) -> bool {
+        self.current_session
+            .lock()
+            .expect("session mutex poisoned")
+            .as_deref()
+            == Some(session_id)
+    }
+
+    /// Whether any session is live.
+    pub(crate) fn has_session(&self) -> bool {
+        self.current_session
+            .lock()
+            .expect("session mutex poisoned")
+            .is_some()
+    }
+
+    /// The next request id number. Callers keep their own `rust-<kind>-` prefix,
+    /// so the wire ids stay the same and keep their order.
+    pub(crate) fn next_id(&self) -> u64 {
+        self.next_request_id.fetch_add(1, Ordering::Relaxed)
+    }
+}
+
+/// Takes the session gate for a command that reads or writes session-bound state:
+/// the caller holds `session_work` for the rest of its critical section, so the
+/// lock order (session_work → bridge state / adapter → journal) is unchanged.
+pub(crate) fn session_gate(state: &BridgeState) -> Result<MutexGuard<'_, ()>, String> {
+    state
+        .session_work
+        .lock()
+        .map_err(|_| "bridge session unavailable".to_string())
+}
+
+/// A reconciliation request the session queued or awaits: the same shape in
+/// both slots, kept apart only by which one holds it.
 #[derive(Debug, Clone)]
 pub(crate) struct PendingReconciliation {
     pub(crate) session_id: String,
     pub(crate) request: trading_core::protocol::ReconcileRequest,
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct ExpectedReconciliation {
-    pub(crate) session_id: String,
-    pub(crate) request: trading_core::protocol::ReconcileRequest,
-}
+pub(crate) type ExpectedReconciliation = PendingReconciliation;
 
 // The fields are written on acceptance and read by unit tests only; production
 // code treats the slot as a presence marker. Kept for the pending UI readout.

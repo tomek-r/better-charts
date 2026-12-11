@@ -138,7 +138,7 @@ fn margin_after_fill(result: &OrderCheckResult, account: Option<&AccountView>) -
                 .round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero)
                 .to_string()
         }),
-        risk: risk.into(),
+        risk,
     }
 }
 
@@ -330,12 +330,7 @@ fn report_protocol_error(
     message: impl Into<String>,
     cause: ProtocolErrorCause,
 ) {
-    if state
-        .current_session
-        .lock()
-        .expect("session mutex poisoned")
-        .is_some()
-    {
+    if state.has_session() {
         return;
     }
     invalidate_validated_order_check(state);
@@ -350,11 +345,7 @@ fn report_protocol_error(
         status.message = Some(message.into());
         status.component_outdated = cause == ProtocolErrorCause::ComponentOutdated;
         status.token_mismatch = cause == ProtocolErrorCause::TokenMismatch;
-        status.market_session = None;
-        status.broker_utc_offset_minutes = None;
-        status.partial_close = false;
-        status.other_symbol_series = false;
-        status.trading_enabled = false;
+        status.clear_session_fields();
     });
     reset_reconciliation(
         events,
@@ -451,95 +442,62 @@ pub(crate) fn end_current_session(
     }
 }
 
+/// Forgets every request in flight that belongs to the session: the history
+/// window, the profile requests, the symbol lookups, and the account,
+/// portfolio and risk snapshots. The caller holds `session_work`.
+pub(crate) fn clear_request_slots(state: &BridgeState) {
+    *state
+        .pending_history
+        .lock()
+        .expect("history mutex poisoned") = None;
+    *state
+        .expected_history
+        .lock()
+        .expect("history mutex poisoned") = None;
+    clear_profile_request_slots(state);
+    *state
+        .pending_symbol_search
+        .lock()
+        .expect("symbol search mutex poisoned") = None;
+    *state
+        .expected_symbol_search
+        .lock()
+        .expect("symbol search mutex poisoned") = None;
+    *state
+        .pending_symbol_info
+        .lock()
+        .expect("symbol info mutex poisoned") = None;
+    *state
+        .expected_symbol_info
+        .lock()
+        .expect("symbol info mutex poisoned") = None;
+    *state.account.lock().expect("account mutex poisoned") = None;
+    *state.portfolio.lock().expect("portfolio mutex poisoned") = None;
+    *state.pending_risk.lock().expect("risk mutex poisoned") = None;
+    *state.expected_risk.lock().expect("risk mutex poisoned") = None;
+}
+
+/// How a session ended: the peer went away, or it broke the protocol and the
+/// status keeps the message saying how.
+#[derive(Debug, Clone, Copy)]
+enum SessionEnding<'a> {
+    Disconnected,
+    ProtocolError(&'a str),
+}
+
 pub(crate) fn disconnect(
     events: &Arc<dyn BridgeEvents>,
     state: &BridgeState,
     adapter: &ExecutionAdapterState,
     session_id: &str,
 ) {
-    let _session_work = state
-        .session_work
-        .lock()
-        .expect("session work mutex poisoned");
-    let current = state
-        .current_session
-        .lock()
-        .expect("session mutex poisoned")
-        .clone();
-    if current.as_deref() == Some(session_id) {
-        publish(events, state, |status| {
-            status.state = BridgeConnectionState::Disconnected;
-            status.message = None;
-            status.clear_refusal_flags();
-            status.market_session = None;
-            status.broker_utc_offset_minutes = None;
-            status.partial_close = false;
-            status.other_symbol_series = false;
-            status.trading_enabled = false;
-        });
-        *state
-            .current_session
-            .lock()
-            .expect("session mutex poisoned") = None;
-        state
-            .chart_selection
-            .lock()
-            .expect("chart selection mutex poisoned")
-            .session_ended(false);
-        reset_reconciliation(
-            events,
-            state,
-            ReconciliationStatus::unavailable("bridge disconnected"),
-        );
-        invalidate_validated_order_check(state);
-        *state
-            .pending_history
-            .lock()
-            .expect("history mutex poisoned") = None;
-        *state
-            .expected_history
-            .lock()
-            .expect("history mutex poisoned") = None;
-        clear_profile_request_slots(state);
-        state
-            .tick_controller
-            .lock()
-            .expect("tick controller mutex poisoned")
-            .end_session();
-        *state
-            .pending_symbol_search
-            .lock()
-            .expect("symbol search mutex poisoned") = None;
-        *state
-            .expected_symbol_search
-            .lock()
-            .expect("symbol search mutex poisoned") = None;
-        *state
-            .pending_symbol_info
-            .lock()
-            .expect("symbol info mutex poisoned") = None;
-        *state
-            .expected_symbol_info
-            .lock()
-            .expect("symbol info mutex poisoned") = None;
-        *state.quote.lock().expect("quote mutex poisoned") = None;
-        *state.account.lock().expect("account mutex poisoned") = None;
-        *state.portfolio.lock().expect("portfolio mutex poisoned") = None;
-        *state.pending_risk.lock().expect("risk mutex poisoned") = None;
-        *state.expected_risk.lock().expect("risk mutex poisoned") = None;
-        *state
-            .pending_order_check
-            .lock()
-            .expect("order check mutex poisoned") = None;
-        *state
-            .expected_order_check
-            .lock()
-            .expect("order check mutex poisoned") = None;
-        // Session close (F-1): the in-flight command is journaled `unknown`
-        // (never retried automatically) and every queued command is dropped
-        // with a `QueueDropped` journal event.
-        adapter.session_closed();
-    }
+    end_session(
+        events,
+        state,
+        adapter,
+        session_id,
+        SessionEnding::Disconnected,
+    );
 }
 
 pub(crate) fn protocol_error_session(
@@ -549,91 +507,84 @@ pub(crate) fn protocol_error_session(
     session_id: &str,
     message: &str,
 ) {
+    end_session(
+        events,
+        state,
+        adapter,
+        session_id,
+        SessionEnding::ProtocolError(message),
+    );
+}
+
+/// Ends `session_id` if it is still the live session: publishes the status,
+/// drops the session token and every slot bound to it, and journals the
+/// execution queue's teardown. A stale `session_id` ends nothing.
+fn end_session(
+    events: &Arc<dyn BridgeEvents>,
+    state: &BridgeState,
+    adapter: &ExecutionAdapterState,
+    session_id: &str,
+    ending: SessionEnding<'_>,
+) {
     let _session_work = state
         .session_work
         .lock()
         .expect("session work mutex poisoned");
-    if state
+    if !state.is_current_session(session_id) {
+        return;
+    }
+    let (connection_state, message) = match ending {
+        SessionEnding::Disconnected => (BridgeConnectionState::Disconnected, None),
+        SessionEnding::ProtocolError(message) => (
+            BridgeConnectionState::ProtocolError,
+            Some(message.to_owned()),
+        ),
+    };
+    publish(events, state, |status| {
+        status.state = connection_state;
+        status.message = message;
+        // Ending a session clears any refusal flags: version and token
+        // mismatches are checked before a session exists.
+        status.clear_refusal_flags();
+        status.clear_session_fields();
+    });
+    *state
         .current_session
         .lock()
-        .expect("session mutex poisoned")
-        .as_deref()
-        == Some(session_id)
-    {
-        publish(events, state, |status| {
-            status.state = BridgeConnectionState::ProtocolError;
-            status.message = Some(message.to_string());
-            // A session-level error is never a version or token mismatch: both are
-            // checked before a session exists.
-            status.clear_refusal_flags();
-            status.market_session = None;
-            status.broker_utc_offset_minutes = None;
-            status.partial_close = false;
-            status.other_symbol_series = false;
-            status.trading_enabled = false;
-        });
-        *state
-            .current_session
-            .lock()
-            .expect("session mutex poisoned") = None;
-        state
-            .chart_selection
-            .lock()
-            .expect("chart selection mutex poisoned")
-            .session_ended(true);
-        // A protocol error ends this session exactly like a disconnect (F-1):
-        // in-flight goes `unknown` through the journaled update path and
-        // queued commands are dropped with a `QueueDropped` event — never
+        .expect("session mutex poisoned") = None;
+    state
+        .chart_selection
+        .lock()
+        .expect("chart selection mutex poisoned")
+        .session_ended(matches!(ending, SessionEnding::ProtocolError(_)));
+    if matches!(ending, SessionEnding::ProtocolError(_)) {
+        // Session close (F-1) on a protocol refusal: the in-flight command is
+        // journaled `unknown` (never retried automatically) and every queued
+        // command is dropped with a `QueueDropped` journal event — never
         // replayed into a future session.
         adapter.session_closed();
-        reset_reconciliation(
-            events,
-            state,
-            ReconciliationStatus::unavailable("bridge protocol error"),
-        );
-        invalidate_validated_order_check(state);
-        *state
-            .pending_history
-            .lock()
-            .expect("history mutex poisoned") = None;
-        *state
-            .expected_history
-            .lock()
-            .expect("history mutex poisoned") = None;
-        clear_profile_request_slots(state);
-        state
-            .tick_controller
-            .lock()
-            .expect("tick controller mutex poisoned")
-            .end_session();
-        *state
-            .pending_symbol_search
-            .lock()
-            .expect("symbol search mutex poisoned") = None;
-        *state
-            .expected_symbol_search
-            .lock()
-            .expect("symbol search mutex poisoned") = None;
-        *state
-            .pending_symbol_info
-            .lock()
-            .expect("symbol info mutex poisoned") = None;
-        *state
-            .expected_symbol_info
-            .lock()
-            .expect("symbol info mutex poisoned") = None;
-        *state.quote.lock().expect("quote mutex poisoned") = None;
-        *state.account.lock().expect("account mutex poisoned") = None;
-        *state.portfolio.lock().expect("portfolio mutex poisoned") = None;
-        *state.pending_risk.lock().expect("risk mutex poisoned") = None;
-        *state.expected_risk.lock().expect("risk mutex poisoned") = None;
-        *state
-            .pending_order_check
-            .lock()
-            .expect("order check mutex poisoned") = None;
-        *state
-            .expected_order_check
-            .lock()
-            .expect("order check mutex poisoned") = None;
+    }
+    reset_reconciliation(
+        events,
+        state,
+        ReconciliationStatus::unavailable(match ending {
+            SessionEnding::Disconnected => "bridge disconnected",
+            SessionEnding::ProtocolError(_) => "bridge protocol error",
+        }),
+    );
+    invalidate_validated_order_check(state);
+    clear_request_slots(state);
+    state
+        .tick_controller
+        .lock()
+        .expect("tick controller mutex poisoned")
+        .end_session();
+    *state.quote.lock().expect("quote mutex poisoned") = None;
+    if matches!(ending, SessionEnding::Disconnected) {
+        // Session close (F-1) for a lost connection: the in-flight command is
+        // journaled `unknown` (never retried automatically) and every queued
+        // command is dropped with a `QueueDropped` journal event — never
+        // replayed into a future session.
+        adapter.session_closed();
     }
 }

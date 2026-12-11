@@ -54,56 +54,72 @@ fn is_storable(detected: &str, field: &str, overridden: &[String]) -> bool {
     !is_blank(detected) && !overridden.iter().any(|key| key == field)
 }
 
-/// Whether `field` may be filled with `detected`: the field is unset and the value is
-/// one the settings may take.
-fn is_fillable(unset: bool, detected: &str, field: &str, overridden: &[String]) -> bool {
-    unset && is_storable(detected, field, overridden)
-}
-
 /// Host path of a Wine setting an installation reports; empty when the installation
 /// has none, which is every installation on a Windows host.
 fn wine_path_text(path: Option<&Path>) -> String {
     path.map_or_else(String::new, |path| path.to_string_lossy().into_owned())
 }
 
+/// `settings` with the installation paths the installation reports, and the names of
+/// the fields that changed: `replace` makes it rewrite the three paths, otherwise only
+/// the unset ones are filled.
+///
+/// `overridden` holds the field names the settings view reports as supplied by the
+/// environment, so an override always wins over an installation value. Every other field
+/// — the token, the auto-start flag, the startup configuration — is copied through
+/// untouched.
+fn apply_installation_paths(
+    settings: &AppSettings,
+    installation: &Mt5Installation,
+    overridden: &[String],
+    replace: bool,
+) -> (AppSettings, Vec<&'static str>) {
+    let mut updated = settings.clone();
+    let mut fields = Vec::new();
+    {
+        // `field` is written into `slot` when the slot may be written — `replace` or the
+        // field's own unset rule — and no `MT5_*` override supplies it.
+        let mut store =
+            |field: &'static str, slot: &mut String, detected: String, unset: fn(&str) -> bool| {
+                if (replace || unset(slot.as_str())) && is_storable(&detected, field, overridden) {
+                    *slot = detected;
+                    fields.push(field);
+                }
+            };
+        store(
+            TERMINAL_PATH_FIELD,
+            &mut updated.terminal_path,
+            installation.terminal_exe_windows.trim().to_string(),
+            is_blank,
+        );
+        store(
+            WINE_PREFIX_FIELD,
+            &mut updated.wine_prefix,
+            wine_path_text(installation.wine_prefix.as_deref()),
+            is_blank,
+        );
+        store(
+            WINE_BINARY_FIELD,
+            &mut updated.wine_binary,
+            wine_path_text(installation.wine_binary.as_deref()),
+            wine_binary_is_unset,
+        );
+    }
+    (updated, fields)
+}
+
 /// `settings` with every unset, non-overridden installation path filled from
 /// `installation`, and the names of the fields that changed.
 ///
-/// `overridden` holds the field names the settings view reports as supplied by the
-/// environment, so an override always wins over a detected value. Every other field
-/// — the token, the auto-start flag, the startup configuration — is copied through
-/// untouched.
+/// A detected installation only ever supplies what the user left unset; an override still
+/// wins over it. Every other field — the token, the auto-start flag, the startup
+/// configuration — is copied through untouched.
 pub(crate) fn fill_detected_paths(
     settings: &AppSettings,
     installation: &Mt5Installation,
     overridden: &[String],
 ) -> (AppSettings, Vec<&'static str>) {
-    let mut filled = settings.clone();
-    let mut fields = Vec::new();
-    let terminal_unset = is_blank(&settings.terminal_path);
-    let prefix_unset = is_blank(&settings.wine_prefix);
-    let binary_unset = wine_binary_is_unset(&settings.wine_binary);
-    let terminal_path = installation.terminal_exe_windows.trim().to_string();
-    if is_fillable(
-        terminal_unset,
-        &terminal_path,
-        TERMINAL_PATH_FIELD,
-        overridden,
-    ) {
-        filled.terminal_path = terminal_path;
-        fields.push(TERMINAL_PATH_FIELD);
-    }
-    let wine_prefix = wine_path_text(installation.wine_prefix.as_deref());
-    if is_fillable(prefix_unset, &wine_prefix, WINE_PREFIX_FIELD, overridden) {
-        filled.wine_prefix = wine_prefix;
-        fields.push(WINE_PREFIX_FIELD);
-    }
-    let wine_binary = wine_path_text(installation.wine_binary.as_deref());
-    if is_fillable(binary_unset, &wine_binary, WINE_BINARY_FIELD, overridden) {
-        filled.wine_binary = wine_binary;
-        fields.push(WINE_BINARY_FIELD);
-    }
-    (filled, fields)
+    apply_installation_paths(settings, installation, overridden, false)
 }
 
 /// `settings` with the installation paths replaced by what an installation the user
@@ -119,22 +135,5 @@ pub(crate) fn chosen_installation_paths(
     installation: &Mt5Installation,
     overridden: &[String],
 ) -> (AppSettings, Vec<&'static str>) {
-    let mut chosen = settings.clone();
-    let mut fields = Vec::new();
-    let terminal_path = installation.terminal_exe_windows.trim().to_string();
-    if is_storable(&terminal_path, TERMINAL_PATH_FIELD, overridden) {
-        chosen.terminal_path = terminal_path;
-        fields.push(TERMINAL_PATH_FIELD);
-    }
-    let wine_prefix = wine_path_text(installation.wine_prefix.as_deref());
-    if is_storable(&wine_prefix, WINE_PREFIX_FIELD, overridden) {
-        chosen.wine_prefix = wine_prefix;
-        fields.push(WINE_PREFIX_FIELD);
-    }
-    let wine_binary = wine_path_text(installation.wine_binary.as_deref());
-    if is_storable(&wine_binary, WINE_BINARY_FIELD, overridden) {
-        chosen.wine_binary = wine_binary;
-        fields.push(WINE_BINARY_FIELD);
-    }
-    (chosen, fields)
+    apply_installation_paths(settings, installation, overridden, true)
 }

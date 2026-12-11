@@ -1,58 +1,28 @@
-use super::super::profile_live::{start_live_from_seed, wants_live_profile};
+use super::super::profile_live::{start_live_profile, wants_live_profile, LiveSeed};
 use super::super::{
     bridge_emit, cached_tick_size, claim_for_session, collect_timeframe, completion_line,
-    emit_profile_error, log_info, log_warn, request_history_inner, safety_net_line,
+    emit_profile_error, log_info, log_warn, request_history_inner, safety_net_line, session_claim,
     start_bar_collect, ChartSelection, FinishedTicks, HistoryUnavailableView, ProfileSource,
-    TickPageResult, TickProfileLimit, TickProfileProgress, TickProfileRequest,
-    INDICATOR_SERIES_ID_PREFIX, INDICATOR_TICKS_ID_PREFIX,
+    TickCacheController, TickPageResult, TickProfileLimit, TickProfileProgress, TickProfileRequest,
+    TickProfileResult, INDICATOR_SERIES_ID_PREFIX, INDICATOR_TICKS_ID_PREFIX,
 };
 use super::{Inbound, InboundOutcome};
 use rust_decimal::Decimal;
 use trading_core::protocol::{
     initial_history_bars, Envelope, ErrorCode, ErrorPayload, TickHistorySnapshot,
+    TickPriceHistorySnapshot,
 };
 
 /// `tick_history_snapshot`: ingest one page of the active tick-profile
 /// request and drive the progress/finalization state machine.
 pub(crate) async fn tick_history(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
-    let snapshot: TickHistorySnapshot = match serde_json::from_value(message.payload) {
-        Ok(value) => value,
-        Err(_) => {
-            return InboundOutcome::ErrorFrame(
-                ErrorCode::InvalidMessage,
-                "invalid tick history snapshot",
-            );
-        }
+    let Ok(snapshot) = serde_json::from_value::<TickHistorySnapshot>(message.payload) else {
+        return InboundOutcome::ErrorFrame(
+            ErrorCode::InvalidMessage,
+            "invalid tick history snapshot",
+        );
     };
-    let prepared = {
-        let _session_work = match inbound.state.session_work.lock() {
-            Ok(guard) => guard,
-            Err(_) => return InboundOutcome::Continue,
-        };
-        if !is_current_session(inbound) {
-            return InboundOutcome::Continue;
-        }
-        // The desktop's indicator ticks answer under ids of their own, so they never
-        // reach the profile's page stream, its cache or its events.
-        if let Some(outcome) = super::ticks::ticks_snapshot(inbound, &snapshot) {
-            return outcome;
-        }
-        let Some((generation, _, _)) = take_expected_tick_page(inbound, &snapshot.request_id)
-        else {
-            return InboundOutcome::Continue;
-        };
-        let (page_result, progress) = {
-            let mut controller = inbound
-                .state
-                .tick_controller
-                .lock()
-                .expect("tick controller mutex poisoned");
-            let page_result = controller.ingest(generation, snapshot);
-            let progress = controller.progress();
-            (page_result, progress)
-        };
-        prepare_tick_page(inbound, generation, page_result, progress)
-    };
+    let prepared = ingest_tick_page(inbound, AwaitedTickPage::Ticks(snapshot));
     complete_prepared_tick_page(inbound, prepared).await
 }
 
@@ -68,51 +38,66 @@ pub(crate) async fn tick_price_history(inbound: &Inbound<'_>, message: Envelope)
             "price counts not negotiated",
         );
     }
-    let snapshot: trading_core::protocol::TickPriceHistorySnapshot =
-        match serde_json::from_value(message.payload) {
-            Ok(snapshot) => snapshot,
-            Err(_) => {
-                return InboundOutcome::ErrorFrame(
-                    ErrorCode::InvalidMessage,
-                    "invalid tick price history snapshot",
-                )
-            }
-        };
-    let prepared = {
-        let _session_work = match inbound.state.session_work.lock() {
-            Ok(guard) => guard,
-            Err(_) => return InboundOutcome::Continue,
-        };
-        if !is_current_session(inbound) {
-            return InboundOutcome::Continue;
-        }
-        let Some((generation, _, _)) = take_expected_tick_page(inbound, &snapshot.request_id)
-        else {
-            return InboundOutcome::Continue;
-        };
-        let (page_result, progress) = {
-            let mut controller = inbound
-                .state
-                .tick_controller
-                .lock()
-                .expect("tick controller mutex poisoned");
-            let result = controller.ingest_price_counts(generation, snapshot);
-            (result, controller.progress())
-        };
-        prepare_tick_page(inbound, generation, page_result, progress)
+    let Ok(snapshot) = serde_json::from_value::<TickPriceHistorySnapshot>(message.payload) else {
+        return InboundOutcome::ErrorFrame(
+            ErrorCode::InvalidMessage,
+            "invalid tick price history snapshot",
+        );
     };
+    let prepared = ingest_tick_page(inbound, AwaitedTickPage::PriceCounts(snapshot));
     complete_prepared_tick_page(inbound, prepared).await
 }
 
-fn is_current_session(inbound: &Inbound<'_>) -> bool {
-    inbound
-        .state
-        .current_session
-        .lock()
-        .ok()
-        .and_then(|session| session.clone())
-        .as_deref()
-        == Some(inbound.session_id)
+/// A page of the active tick-profile request as the wire delivered it: the raw
+/// ticks of the profile's own stream, or the counts of the price-counts route.
+enum AwaitedTickPage {
+    Ticks(TickHistorySnapshot),
+    PriceCounts(TickPriceHistorySnapshot),
+}
+
+impl AwaitedTickPage {
+    fn request_id(&self) -> &str {
+        match self {
+            Self::Ticks(snapshot) => &snapshot.request_id,
+            Self::PriceCounts(snapshot) => &snapshot.request_id,
+        }
+    }
+
+    /// Folds the page into `controller`, exactly as the frame's own route does.
+    fn ingest(self, controller: &mut TickCacheController, generation: u64) -> TickPageResult {
+        match self {
+            Self::Ticks(snapshot) => controller.ingest(generation, snapshot),
+            Self::PriceCounts(snapshot) => controller.ingest_price_counts(generation, snapshot),
+        }
+    }
+}
+
+/// Ingests one page of the active tick-profile request under the session gate
+/// and returns the work that finishes once that gate is released.
+fn ingest_tick_page(inbound: &Inbound<'_>, page: AwaitedTickPage) -> PreparedTickPage {
+    let Some(_session_work) = session_claim(inbound.state, inbound.session_id) else {
+        return PreparedTickPage::Done(InboundOutcome::Continue);
+    };
+    if let AwaitedTickPage::Ticks(snapshot) = &page {
+        // The desktop's indicator ticks answer under ids of their own, so they never
+        // reach the profile's page stream, its cache or its events.
+        if let Some(outcome) = super::ticks::ticks_snapshot(inbound, snapshot) {
+            return PreparedTickPage::Done(outcome);
+        }
+    }
+    let Some((generation, _, _)) = take_expected_tick_page(inbound, page.request_id()) else {
+        return PreparedTickPage::Done(InboundOutcome::Continue);
+    };
+    let (page_result, progress) = {
+        let mut controller = inbound
+            .state
+            .tick_controller
+            .lock()
+            .expect("tick controller mutex poisoned");
+        let page_result = page.ingest(&mut controller, generation);
+        (page_result, controller.progress())
+    };
+    prepare_tick_page(inbound, generation, page_result, progress)
 }
 
 /// Takes the awaited tick-profile page when `request_id` names it.
@@ -285,26 +270,17 @@ async fn complete_prepared_tick_page(
             elapsed_ms,
             pages,
         } => {
-            // Only while the frontend still wants this window kept live.
-            let wanted = wants_live_profile(inbound.state, &request);
-            let Ok((result, request, seed)) = tokio::task::spawn_blocking(move || {
-                let (result, seed) = ticks.build(cached, &request, wanted);
-                (result, request, seed)
-            })
-            .await
+            let Some((profile, request, seed)) =
+                build_off_gate(inbound, cached, ticks, request).await
             else {
                 return InboundOutcome::Continue;
             };
             // Re-take the gate before publishing: the session may have ended, or a
             // newer request / cancel may have advanced `generation` while the counts
             // were folded on the blocking pool.
-            let _session_work = match inbound.state.session_work.lock() {
-                Ok(guard) => guard,
-                Err(_) => return InboundOutcome::Continue,
-            };
-            if !is_current_session(inbound) {
+            let Some(_session_work) = session_claim(inbound.state, inbound.session_id) else {
                 return InboundOutcome::Continue;
-            }
+            };
             if inbound
                 .state
                 .tick_controller
@@ -315,11 +291,9 @@ async fn complete_prepared_tick_page(
             {
                 return InboundOutcome::Continue;
             }
-            match result {
-                Ok(result) => {
-                    bridge_emit(inbound.events, "tick-profile", result);
-                    log_tick_completion(&request, elapsed_ms, pages);
-                    start_live_from_seed(inbound.state, &request, seed);
+            match profile {
+                Ok(profile) => {
+                    publish_tick_profile(inbound, profile, &request, elapsed_ms, pages, seed);
                 }
                 Err(error) => emit_profile_error(inbound.events, &request, error.to_owned()),
             }
@@ -331,26 +305,17 @@ async fn complete_prepared_tick_page(
             ticks,
             request,
         } => {
-            // Only while the frontend still wants this window kept live.
-            let wanted = wants_live_profile(inbound.state, &request);
-            let Ok((result, final_request, seed)) = tokio::task::spawn_blocking(move || {
-                let (result, seed) = ticks.build(cached, &request, wanted);
-                (result, request, seed)
-            })
-            .await
+            let Some((profile, request, seed)) =
+                build_off_gate(inbound, cached, ticks, request).await
             else {
                 return InboundOutcome::Continue;
             };
             // Re-take the gate before touching controller state or emitting: the
             // session may have ended, or a cancel / newer request may have superseded
             // this generation while the profile was built.
-            let _session_work = match inbound.state.session_work.lock() {
-                Ok(guard) => guard,
-                Err(_) => return InboundOutcome::Continue,
-            };
-            if !is_current_session(inbound) {
+            let Some(_session_work) = session_claim(inbound.state, inbound.session_id) else {
                 return InboundOutcome::Continue;
-            }
+            };
             let (elapsed_ms, pages) = {
                 let mut controller = inbound
                     .state
@@ -366,23 +331,60 @@ async fn complete_prepared_tick_page(
                     return InboundOutcome::Continue;
                 }
                 let stats = controller.profile_stats();
-                if result.is_ok() {
+                if profile.is_ok() {
                     controller.finish();
                 }
                 stats
             };
-            let result = match result {
-                Ok(result) => result,
+            let profile = match profile {
+                Ok(profile) => profile,
                 Err(error) => {
                     return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, error);
                 }
             };
-            bridge_emit(inbound.events, "tick-profile", result);
-            log_tick_completion(&final_request, elapsed_ms, pages);
-            start_live_from_seed(inbound.state, &final_request, seed);
+            publish_tick_profile(inbound, profile, &request, elapsed_ms, pages, seed);
             InboundOutcome::Continue
         }
     }
+}
+
+/// Builds one finished tick profile on a blocking thread with `session_work`
+/// released, so a multi-day tick range never stalls the TCP loop or Tauri
+/// commands. `None` when the build was interrupted.
+async fn build_off_gate(
+    inbound: &Inbound<'_>,
+    cached: Option<Decimal>,
+    ticks: FinishedTicks,
+    request: TickProfileRequest,
+) -> Option<(
+    Result<TickProfileResult, &'static str>,
+    TickProfileRequest,
+    Option<LiveSeed>,
+)> {
+    // Only while the frontend still wants this window kept live.
+    let wanted = wants_live_profile(inbound.state, &request);
+    let (profile, request, seed) = tokio::task::spawn_blocking(move || {
+        let (profile, seed) = ticks.build(cached, &request, wanted);
+        (profile, request, seed)
+    })
+    .await
+    .ok()?;
+    Some((profile, request, seed))
+}
+
+/// Publishes one built profile: its event, its completion log line and the live
+/// tail it seeds.
+fn publish_tick_profile(
+    inbound: &Inbound<'_>,
+    profile: TickProfileResult,
+    request: &TickProfileRequest,
+    elapsed_ms: u64,
+    pages: usize,
+    seed: Option<LiveSeed>,
+) {
+    bridge_emit(inbound.events, "tick-profile", profile);
+    log_tick_completion(request, elapsed_ms, pages);
+    start_live_profile(inbound.state, request, seed);
 }
 
 fn log_tick_completion(request: &TickProfileRequest, elapsed_ms: u64, pages: usize) {
@@ -403,13 +405,9 @@ fn profile_bars_error(
     code: ErrorCode,
     message: String,
 ) -> InboundOutcome {
-    let _session_work = match inbound.state.session_work.lock() {
-        Ok(guard) => guard,
-        Err(_) => return InboundOutcome::Continue,
-    };
-    if !is_current_session(inbound) {
+    let Some(_session_work) = session_claim(inbound.state, inbound.session_id) else {
         return InboundOutcome::Continue;
-    }
+    };
     super::profile_bars::profile_bar_error(inbound, &request_id, code, message)
         .unwrap_or(InboundOutcome::Continue)
 }
@@ -421,13 +419,9 @@ fn profile_bars_error(
 /// request without surfacing a chart error. A stale id (the page was already
 /// answered or replaced) is ignored.
 fn history_page_error(inbound: &Inbound<'_>, request_id: &str, code: ErrorCode) -> InboundOutcome {
-    let _session_work = match inbound.state.session_work.lock() {
-        Ok(guard) => guard,
-        Err(_) => return InboundOutcome::Continue,
-    };
-    if !is_current_session(inbound) {
+    let Some(_session_work) = session_claim(inbound.state, inbound.session_id) else {
         return InboundOutcome::Continue;
-    }
+    };
     let mut slot = inbound
         .state
         .expected_history_page
@@ -549,13 +543,9 @@ pub(crate) async fn tick_history_error(inbound: &Inbound<'_>, message: Envelope)
             "unsupported control message",
         );
     }
-    let _session_work = match inbound.state.session_work.lock() {
-        Ok(guard) => guard,
-        Err(_) => return InboundOutcome::Continue,
-    };
-    if !is_current_session(inbound) {
+    let Some(_session_work) = session_claim(inbound.state, inbound.session_id) else {
         return InboundOutcome::Continue;
-    }
+    };
     let Some((generation, _, request)) = take_expected_tick_page(inbound, &message.id) else {
         return InboundOutcome::Continue;
     };
@@ -598,11 +588,9 @@ mod tests {
     struct CapturingEvents(Mutex<Vec<(String, serde_json::Value)>>);
 
     impl BridgeEvents for CapturingEvents {
-        fn emit_value(&self, event: &str, payload: &serde_json::Value) {
-            self.0
-                .lock()
-                .unwrap()
-                .push((event.to_owned(), payload.clone()));
+        fn emit_json(&self, event: &str, json: String) {
+            let payload = serde_json::from_str(&json).expect("event payload is valid JSON");
+            self.0.lock().unwrap().push((event.to_owned(), payload));
         }
     }
 

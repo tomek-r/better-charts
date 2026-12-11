@@ -4,8 +4,7 @@
 //! that traded upward (`buy`, into the ask) and downward (`sell`, into the bid) in each one.
 //! [`bar_footprint`] turns one bar's ticks into the rows a chart draws, [`footprint_rows`] gives the
 //! rows alone, and [`summarize_footprint`] gives the point of control, the value area and the
-//! imbalance flags of a list of rows. [`stacked_imbalance_zones`] groups the flagged rows into the
-//! price zones a chart shades.
+//! imbalance flags of a list of rows.
 //!
 //! # Which ticks count, and on which side
 //!
@@ -38,19 +37,16 @@
 
 mod chart;
 mod rows;
-mod stacked;
 mod summary;
 mod trade;
 
 pub use chart::{bar_footprint, BarFootprint, ChartFootprintRow};
 pub use chart::{FootprintSettings, FootprintVolume};
 pub use rows::footprint_rows;
-pub use stacked::{stacked_imbalance_zones, ImbalanceZone};
 pub use summary::{summarize_footprint, FootprintSummary};
 pub use trade::{footprint_trade, reports_last_trade, TradeRule, TradeWeighting};
 
 use rust_decimal::Decimal;
-use serde::Serialize;
 
 /// MT5's `TICK_FLAG_LAST`: the tick moved the last price, which is the price MT5 builds a last-built
 /// symbol's bars from.
@@ -82,11 +78,9 @@ impl TickSide {
     }
 }
 
-/// A side that has been decided: the side a trade took, or the side a stacked imbalance sits on. A
-/// tick may also report no side of its own — see [`TickSide`] — but a decided side is always one of
-/// the two.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+/// A side that has been decided: the side a trade took. A tick may also report no side of its own —
+/// see [`TickSide`] — but a decided side is always one of the two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
     Buy,
     Sell,

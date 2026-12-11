@@ -13,7 +13,7 @@ use std::{
     collections::VecDeque,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, MutexGuard,
     },
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -141,13 +141,14 @@ fn boot_nonce() -> u32 {
     nanos ^ std::process::id()
 }
 
-/// Wall-clock milliseconds for the session-end `unknown` transition: at or
-/// after any EA-supplied `updated_at_ms` taken from the same host clock.
+/// Wall-clock milliseconds since the Unix epoch, for the journal timestamps
+/// this module writes: a session teardown records real time, not a monotonic
+/// reading.
 fn wall_now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as i64)
-        .unwrap_or(0)
+        .unwrap_or_default()
 }
 
 /// Synchronized queue + in-flight view. Clone shares the same state, matching
@@ -258,6 +259,23 @@ impl ExecutionAdapterState {
         }
     }
 
+    /// Locks the adapter and rejects a caller whose `requested` session is no
+    /// longer the active one; session identity and the state change it guards
+    /// share this one critical section.
+    fn lock_session(
+        &self,
+        requested: Option<&str>,
+    ) -> Result<MutexGuard<'_, AdapterInner>, ExecutionAdapterError> {
+        let inner = self
+            .inner
+            .lock()
+            .map_err(|_| ExecutionAdapterError::Poisoned)?;
+        if requested.is_some_and(|session_id| inner.session_id.as_deref() != Some(session_id)) {
+            return Err(ExecutionAdapterError::StaleSession);
+        }
+        Ok(inner)
+    }
+
     /// Durable, unique command id: `cmd-<nonce8-hex>-<unix-ms>-<seq>`. The
     /// per-process boot nonce keeps ids from two same-millisecond process
     /// starts disjoint even when clock and sequence collide, and the format
@@ -316,13 +334,7 @@ impl ExecutionAdapterState {
         intent: Option<ExecutionIntent>,
         at_ms: u64,
     ) -> Result<(), ExecutionAdapterError> {
-        let mut inner = self
-            .inner
-            .lock()
-            .map_err(|_| ExecutionAdapterError::Poisoned)?;
-        if inner.session_id.as_deref() != Some(session_id) {
-            return Err(ExecutionAdapterError::StaleSession);
-        }
+        let mut inner = self.lock_session(Some(session_id))?;
         self.enqueue_locked(
             &mut inner,
             command.command_id,
@@ -435,15 +447,7 @@ impl ExecutionAdapterState {
         requested_session: Option<&str>,
         update: OrderCommandUpdate,
     ) -> Result<Option<()>, ExecutionAdapterError> {
-        let mut inner = self
-            .inner
-            .lock()
-            .map_err(|_| ExecutionAdapterError::Poisoned)?;
-        if requested_session
-            .is_some_and(|session_id| inner.session_id.as_deref() != Some(session_id))
-        {
-            return Err(ExecutionAdapterError::StaleSession);
-        }
+        let mut inner = self.lock_session(requested_session)?;
         self.verify_account_binding(&inner, &update.command_id)?;
         let settled = is_settled_status(&update.status);
         let journaled = self.safety.apply_command_update(update.clone());
@@ -465,11 +469,9 @@ impl ExecutionAdapterState {
             inner.in_flight_at_update = update.at_update;
         }
         drop(inner);
-        let applied = journaled.map_err(ExecutionAdapterError::Journal)?;
-        if !applied {
-            return Ok(None);
-        }
-        Ok(Some(()))
+        Ok(journaled
+            .map_err(ExecutionAdapterError::Journal)?
+            .then_some(()))
     }
 
     /// Applies one EA `order_command_error`: the error is journaled as an
@@ -502,15 +504,7 @@ impl ExecutionAdapterState {
         requested_session: Option<&str>,
         error: OrderCommandError,
     ) -> Result<(), ExecutionAdapterError> {
-        let mut inner = self
-            .inner
-            .lock()
-            .map_err(|_| ExecutionAdapterError::Poisoned)?;
-        if requested_session
-            .is_some_and(|session_id| inner.session_id.as_deref() != Some(session_id))
-        {
-            return Err(ExecutionAdapterError::StaleSession);
-        }
+        let mut inner = self.lock_session(requested_session)?;
         self.verify_account_binding(&inner, &error.command_id)?;
         let journaled = self.safety.apply_command_error(error.clone());
         if inner.in_flight.as_deref() == Some(error.command_id.as_str()) {

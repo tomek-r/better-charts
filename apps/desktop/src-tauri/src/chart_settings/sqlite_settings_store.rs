@@ -157,11 +157,7 @@ fn read_settings(
     scope: &ChartScope,
 ) -> Outcome<Option<StoredChartSettings>> {
     let mut statement = connection.prepare(SELECT_SETTINGS)?;
-    let mut rows = statement.query(params![
-        scope.chart_id(),
-        scope.account_key(),
-        scope.symbol()
-    ])?;
+    let mut rows = statement.query(scope.params())?;
     let Some(row) = rows.next()? else {
         return Ok(None);
     };
@@ -196,20 +192,13 @@ fn write_overrides(
     overrides: &SettingsDocument,
 ) -> Outcome<()> {
     if overrides.is_empty() {
-        connection.execute(
-            DELETE_OVERRIDES,
-            params![scope.chart_id(), scope.account_key(), scope.symbol()],
-        )?;
+        connection.execute(DELETE_OVERRIDES, scope.params())?;
         return Ok(());
     }
+    let (chart_id, account_key, symbol) = scope.params();
     connection.execute(
         UPSERT_OVERRIDES,
-        params![
-            scope.chart_id(),
-            scope.account_key(),
-            scope.symbol(),
-            overrides.to_text()
-        ],
+        params![chart_id, account_key, symbol, overrides.to_text()],
     )?;
     Ok(())
 }

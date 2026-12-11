@@ -2,17 +2,19 @@
 //! history and tick-profile requests, symbol search and the reconciliation
 //! status reader.
 
-use super::super::profile_live::{start_live_from_seed, wants_live_profile};
+use super::super::profile_live::{start_live_profile, wants_live_profile};
 use super::super::{
     cache_line, cached_tick_size, can_estimate, clear_profile_request_slots, drop_live_profile,
     invalidate_validated_order_check, is_unavailable_other_symbol, log_decision, log_info, now_ms,
-    series_slots, supported_timeframes, target_live_profile, ticks_slots, AccountView, BridgeState,
-    BridgeStatus, FinishedTicks, HistoryRequest, IndicatorSeriesRequest, IndicatorTicksRequest,
-    LiveTarget, MarketSnapshot, Mt5BackendState, Mt5BackendStatus, PortfolioView, ProfileSettings,
-    ProfileSource, QuoteView, ReconciliationStatus, SourceDecision, SourceReason, State,
-    SymbolInfoRequest, SymbolSearchRequest, SymbolSearchResultView, TickHistoryRequest,
-    TickProfileCancelledView, TickProfileProgress, TickProfileRequest, TickProfileResult,
+    series_slots, session_gate, supported_timeframes, target_live_profile, ticks_slots,
+    AccountView, BridgeState, BridgeStatus, HistoryRequest, IndicatorSeriesRequest,
+    IndicatorTicksRequest, LiveTarget, MarketSnapshot, Mt5BackendState, Mt5BackendStatus,
+    PortfolioView, ProfileSettings, ProfileSource, QuoteView, ReconciliationStatus, SourceDecision,
+    SourceReason, State, SymbolInfoRequest, SymbolSearchRequest, SymbolSearchResultView,
+    TickHistoryRequest, TickProfileCancelledView, TickProfileProgress, TickProfileRequest,
+    TickProfileResult,
 };
+use super::{chart_symbol_is, require_connected, require_supported_timeframe};
 use tauri::Emitter;
 use trading_core::volume_profile::{value_area_fraction, RowLayout};
 
@@ -110,27 +112,9 @@ pub(crate) fn request_history_inner(
         before_ms: None,
     };
     request.validate().map_err(str::to_owned)?;
-    let _session_work = state
-        .session_work
-        .lock()
-        .map_err(|_| "bridge session unavailable".to_string())?;
-    if state
-        .current_session
-        .lock()
-        .expect("session mutex poisoned")
-        .is_none()
-    {
-        return Err("bridge is not connected".into());
-    }
-    if !state
-        .status
-        .lock()
-        .expect("bridge status mutex poisoned")
-        .supported_timeframes
-        .contains(&request.timeframe)
-    {
-        return Err("timeframe is not supported by the connected EA".into());
-    }
+    let _gate = session_gate(state)?;
+    require_connected(state)?;
+    require_supported_timeframe(state, &request.timeframe)?;
     invalidate_validated_order_check(state);
     *state
         .pending_history
@@ -193,27 +177,9 @@ pub(crate) fn request_history_page(
         before_ms: Some(before_ms),
     };
     request.validate().map_err(str::to_owned)?;
-    let _session_work = state
-        .session_work
-        .lock()
-        .map_err(|_| "bridge session unavailable".to_string())?;
-    if state
-        .current_session
-        .lock()
-        .expect("session mutex poisoned")
-        .is_none()
-    {
-        return Err("bridge is not connected".into());
-    }
-    if !state
-        .status
-        .lock()
-        .expect("bridge status mutex poisoned")
-        .supported_timeframes
-        .contains(&request.timeframe)
-    {
-        return Err("timeframe is not supported by the connected EA".into());
-    }
+    let _gate = session_gate(&state)?;
+    require_connected(&state)?;
+    require_supported_timeframe(&state, &request.timeframe)?;
     // Latest page wins: replacing the expected slot also drops a page whose
     // response is still on the wire, so nothing stale can be prepended.
     *state
@@ -256,22 +222,9 @@ pub(crate) fn request_indicator_series_inner(
     before_ms: Option<i64>,
 ) -> Result<(), String> {
     let request = IndicatorSeriesRequest::build(key, symbol, timeframe, bars, before_ms, now_ms())?;
-    let _session_work = state
-        .session_work
-        .lock()
-        .map_err(|_| "bridge session unavailable".to_string())?;
-    if state
-        .current_session
-        .lock()
-        .expect("session mutex poisoned")
-        .is_none()
-    {
-        return Err("bridge is not connected".into());
-    }
-    let chart_symbol_is_requested = {
-        let market = state.market.lock().expect("market mutex poisoned");
-        market.symbol.as_deref() == Some(request.page.symbol.as_str())
-    };
+    let _gate = session_gate(state)?;
+    require_connected(state)?;
+    let chart_symbol_is_requested = chart_symbol_is(state, &request.page.symbol);
     // Another symbol is read only when the EA negotiated `other_symbol_series`
     // for this session; without it the chart symbol is the only one served.
     let other_symbol_negotiated = state
@@ -288,15 +241,7 @@ pub(crate) fn request_indicator_series_inner(
     if !chart_symbol_is_requested && is_unavailable_other_symbol(state, &request.page.symbol) {
         return Err("symbol is not available on this broker".into());
     }
-    if !state
-        .status
-        .lock()
-        .expect("bridge status mutex poisoned")
-        .supported_timeframes
-        .contains(&request.page.timeframe)
-    {
-        return Err("timeframe is not supported by the connected EA".into());
-    }
+    require_supported_timeframe(state, &request.page.timeframe)?;
     series_slots(state).queue(request);
     state.wake_outbound();
     Ok(())
@@ -335,26 +280,9 @@ pub(crate) fn request_indicator_ticks_inner(
         .max_ticks_per_page;
     let request =
         IndicatorTicksRequest::build(key, symbol, from_ms, to_ms, max_ticks, page_ticks_limit)?;
-    let _session_work = state
-        .session_work
-        .lock()
-        .map_err(|_| "bridge session unavailable".to_string())?;
-    if state
-        .current_session
-        .lock()
-        .expect("session mutex poisoned")
-        .is_none()
-    {
-        return Err("bridge is not connected".into());
-    }
-    if state
-        .market
-        .lock()
-        .expect("market mutex poisoned")
-        .symbol
-        .as_deref()
-        != Some(request.page.symbol.as_str())
-    {
+    let _gate = session_gate(state)?;
+    require_connected(state)?;
+    if !chart_symbol_is(state, &request.page.symbol) {
         return Err("symbol is not the chart's symbol".into());
     }
     ticks_slots(state).queue(request);
@@ -423,10 +351,7 @@ pub(crate) fn start_tick_profile(
         .validate_request()
         .map_err(|error| error.to_string())?;
     let value_area = value_area_fraction(value_area_percent).map_err(|error| error.to_string())?;
-    let session_work = state
-        .session_work
-        .lock()
-        .map_err(|_| "bridge session unavailable".to_string())?;
+    let session_work = session_gate(state)?;
     let wire = TickHistoryRequest {
         symbol: symbol.clone(),
         from_ms,
@@ -438,22 +363,8 @@ pub(crate) fn start_tick_profile(
             .max_ticks_per_page,
     };
     wire.validate().map_err(str::to_owned)?;
-    if state
-        .current_session
-        .lock()
-        .expect("session mutex poisoned")
-        .is_none()
-    {
-        return Err("bridge is not connected".into());
-    }
-    if state
-        .market
-        .lock()
-        .expect("market mutex poisoned")
-        .symbol
-        .as_deref()
-        != Some(symbol.as_str())
-    {
+    require_connected(state)?;
+    if !chart_symbol_is(state, &symbol) {
         return Err("profile symbol does not match the active chart".into());
     }
     // Every accepted request supersedes the previous live window, including
@@ -474,14 +385,7 @@ pub(crate) fn start_tick_profile(
             .expect("tick controller mutex poisoned");
         let gaps = controller.begin(profile.clone());
         if gaps.is_empty() {
-            let final_page =
-                if let Some((compact, request)) = controller.final_streamed_from_cache() {
-                    Ok((FinishedTicks::Streamed(compact), request))
-                } else {
-                    controller
-                        .final_from_cache()
-                        .map(|(snapshot, request)| (FinishedTicks::Raw(snapshot), request))
-                };
+            let final_page = controller.finished_from_cache();
             controller.finish();
             (Some(final_page), None)
         } else {
@@ -498,7 +402,7 @@ pub(crate) fn start_tick_profile(
         );
         let result = built.map_err(str::to_owned)?;
         // A cached profile keeps the window the frontend asked for live too.
-        start_live_from_seed(state, &request, seed);
+        start_live_profile(state, &request, seed);
         log_info(&cache_line(&request, ProfileSource::Ticks));
         return Ok(ProfileStart::Ready(Box::new(result)));
     }
@@ -648,16 +552,8 @@ pub(crate) fn search_symbols_inner(
         limit,
     };
     request.validate().map_err(str::to_owned)?;
-    let _session_work = state
-        .session_work
-        .lock()
-        .map_err(|_| "bridge session unavailable".to_string())?;
-    if state
-        .current_session
-        .lock()
-        .expect("session mutex poisoned")
-        .is_none()
-    {
+    let _gate = session_gate(state)?;
+    if !state.has_session() {
         let symbols = state
             .symbol_cache
             .lock()

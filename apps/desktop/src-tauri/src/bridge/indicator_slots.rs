@@ -50,6 +50,27 @@ pub(crate) struct OutboundSlot<Request> {
     pub(crate) request: Request,
 }
 
+/// Stamps `entry` with a fresh id of the route and records when it was claimed
+/// for the wire — `None` for a route the EA serves several requests of at once —
+/// and returns the request to write under that id.
+fn stamp<Request: KeyedRoute>(
+    entry: &mut Slot<Request>,
+    next_request_id: &AtomicU64,
+    claimed_at: Option<Instant>,
+) -> OutboundSlot<Request> {
+    let request_id = format!(
+        "{}{}",
+        Request::ID_PREFIX,
+        next_request_id.fetch_add(1, Ordering::Relaxed)
+    );
+    entry.request_id = Some(request_id.clone());
+    entry.claimed_at = claimed_at;
+    OutboundSlot {
+        request_id,
+        request: entry.request.clone(),
+    }
+}
+
 /// Queued and awaited requests of one route, one entry per caller key and
 /// ordered oldest first, so a request beyond the route's bound drops the oldest
 /// key.
@@ -93,18 +114,7 @@ impl<Request: KeyedRoute> LatestPerKeySlots<Request> {
         self.entries
             .iter_mut()
             .filter(|entry| entry.request_id.is_none())
-            .map(|entry| {
-                let request_id = format!(
-                    "{}{}",
-                    Request::ID_PREFIX,
-                    next_request_id.fetch_add(1, Ordering::Relaxed)
-                );
-                entry.request_id = Some(request_id.clone());
-                OutboundSlot {
-                    request_id,
-                    request: entry.request.clone(),
-                }
-            })
+            .map(|entry| stamp(entry, next_request_id, None))
             .collect()
     }
 
@@ -124,17 +134,7 @@ impl<Request: KeyedRoute> LatestPerKeySlots<Request> {
             .entries
             .iter_mut()
             .find(|entry| entry.request_id.is_none())?;
-        let request_id = format!(
-            "{}{}",
-            Request::ID_PREFIX,
-            next_request_id.fetch_add(1, Ordering::Relaxed)
-        );
-        entry.request_id = Some(request_id.clone());
-        entry.claimed_at = Some(now);
-        Some(OutboundSlot {
-            request_id,
-            request: entry.request.clone(),
-        })
+        Some(stamp(entry, next_request_id, Some(now)))
     }
 
     /// Whether one of the route's requests is written and still awaits its

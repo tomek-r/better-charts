@@ -3,7 +3,8 @@
 
 use rust_decimal::Decimal;
 
-use super::{bar_between, check_increasing_times, ChartBar, ChartTypeError, PriceBar};
+use super::{check_increasing_times, line_to, opening_line, require_nonzero};
+use super::{ChartBar, ChartTypeError, PriceBar};
 
 /// Reported in [`ChartTypeError::NonPositiveParameter`] for a zero window.
 const PARAMETER_NUMBER_OF_LINES: &str = "number_of_lines";
@@ -21,11 +22,7 @@ pub fn line_break(
     bars: &[PriceBar],
     number_of_lines: u32,
 ) -> Result<Vec<ChartBar>, ChartTypeError> {
-    if number_of_lines == 0 {
-        return Err(ChartTypeError::NonPositiveParameter {
-            name: PARAMETER_NUMBER_OF_LINES,
-        });
-    }
+    require_nonzero(number_of_lines, PARAMETER_NUMBER_OF_LINES)?;
     check_increasing_times(bars)?;
     let window = usize::try_from(number_of_lines).unwrap_or(usize::MAX);
     let mut lines = Vec::new();
@@ -34,7 +31,7 @@ pub fn line_break(
     };
     for bar in later_bars {
         let line = if lines.is_empty() {
-            opening_line(first_bar.close, bar)
+            opening_line(bar.time_ms, first_bar.close, bar)
         } else {
             next_line(&lines, bar, window)
         };
@@ -43,15 +40,6 @@ pub fn line_break(
         }
     }
     Ok(lines)
-}
-
-/// The first line opens at the first bar's close, so it never prints on that
-/// bar and waits for a close that differs from it.
-fn opening_line(opening_close: Decimal, bar: &PriceBar) -> Option<ChartBar> {
-    if bar.close == opening_close {
-        return None;
-    }
-    Some(line_from(opening_close, bar))
 }
 
 fn next_line(lines: &[ChartBar], bar: &PriceBar, window: usize) -> Option<ChartBar> {
@@ -63,13 +51,13 @@ fn next_line(lines: &[ChartBar], bar: &PriceBar, window: usize) -> Option<ChartB
         bar.close < last.close
     };
     if continues {
-        return Some(line_from(last.close, bar));
+        return Some(line_to(bar.time_ms, last.close, bar));
     }
     let recent = &lines[lines.len().saturating_sub(window)..];
     if !reverses(last, recent, bar.close) {
         return None;
     }
-    Some(line_from(last.open, bar))
+    Some(line_to(bar.time_ms, last.open, bar))
 }
 
 /// A reversal needs the close past every open and close of the recent lines, in
@@ -83,13 +71,6 @@ fn reverses(last: &ChartBar, recent: &[ChartBar], close: Decimal) -> bool {
             close > line.open.max(line.close)
         }
     })
-}
-
-fn line_from(open: Decimal, bar: &PriceBar) -> ChartBar {
-    ChartBar {
-        volume: bar.volume,
-        ..bar_between(bar.time_ms, open, bar.close)
-    }
 }
 
 #[cfg(test)]
