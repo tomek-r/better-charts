@@ -4,8 +4,8 @@
 //! share with the bridge loop.
 
 use super::super::{
-    session_gate, BridgeConnectionState, BridgeState, OrderCheckRequest, OrderKind,
-    RiskQuoteRequest, TimeInForce,
+    session_gate, with_cached_symbol, BridgeConnectionState, BridgeState, OrderCheckRequest,
+    OrderKind, RiskQuoteRequest, TimeInForce,
 };
 use super::{chart_symbol_is, parse_order_side, require_connected};
 use tauri::State;
@@ -236,12 +236,7 @@ pub(crate) fn request_order_check(
         .lock()
         .expect("bridge status mutex poisoned")
         .clone();
-    let session = state
-        .current_session
-        .lock()
-        .expect("session mutex poisoned")
-        .clone();
-    if status.state != BridgeConnectionState::Connected || session.is_none() {
+    if !state.has_session() || status.state != BridgeConnectionState::Connected {
         return Err("bridge is not connected".into());
     }
     let account = state
@@ -308,13 +303,7 @@ pub(crate) fn preflight_stop_distance(
     state: &BridgeState,
     request: &OrderCheckRequest,
 ) -> Result<(), String> {
-    let metadata = state
-        .symbol_cache
-        .lock()
-        .expect("symbol cache mutex poisoned")
-        .cache
-        .get(&request.symbol)
-        .cloned();
+    let metadata = with_cached_symbol(state, &request.symbol, |entry| Some(entry.clone()));
     let quote = state.quote.lock().expect("quote mutex poisoned").clone();
     let (Some(metadata), Some(quote)) = (metadata, quote) else {
         return Ok(());

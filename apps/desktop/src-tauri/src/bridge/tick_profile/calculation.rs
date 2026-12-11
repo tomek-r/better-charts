@@ -34,13 +34,17 @@ pub(crate) fn with_cached_symbol<T>(
     guard.cache.get(symbol).and_then(read)
 }
 
+/// `text` as a decimal when it parses to a positive size, so a zero or negative
+/// tick size never becomes a profile grid step.
+fn positive_decimal(text: &str) -> Option<rust_decimal::Decimal> {
+    text.parse::<rust_decimal::Decimal>()
+        .ok()
+        .filter(|value| *value > rust_decimal::Decimal::ZERO)
+}
+
 /// The positive broker tick size a mirror entry carries, when it parses.
 pub(crate) fn mirrored_tick_size(entry: &BrokerSymbol) -> Option<rust_decimal::Decimal> {
-    entry
-        .tick_size
-        .parse::<rust_decimal::Decimal>()
-        .ok()
-        .filter(|tick_size| *tick_size > rust_decimal::Decimal::ZERO)
+    positive_decimal(&entry.tick_size)
 }
 
 pub(crate) fn cached_tick_size(state: &BridgeState, symbol: &str) -> Option<rust_decimal::Decimal> {
@@ -129,13 +133,7 @@ pub(crate) fn build_streamed_tick_profile_with_tick_size(
     compact: CompactTickProfile,
     request: &TickProfileRequest,
 ) -> Result<TickProfileResult, &'static str> {
-    let wire_size = compact
-        .tick_size
-        .parse::<rust_decimal::Decimal>()
-        .map_err(|_| "invalid tick size")?;
-    if wire_size <= rust_decimal::Decimal::ZERO {
-        return Err("invalid tick size");
-    }
+    positive_decimal(&compact.tick_size).ok_or("invalid tick size")?;
     let config = request.config(cached.unwrap_or_else(|| compact.counts.inferred_tick_size()));
     let calculated = compact.counts.calculate(&config);
     Ok(profile_result(

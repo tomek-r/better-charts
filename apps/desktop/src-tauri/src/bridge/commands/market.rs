@@ -553,12 +553,7 @@ pub(crate) fn search_symbols_inner(
     };
     request.validate().map_err(str::to_owned)?;
     let _gate = session_gate(state)?;
-    if state
-        .current_session
-        .lock()
-        .expect("session mutex poisoned")
-        .is_none()
-    {
+    if !state.has_session() {
         let symbols = state
             .symbol_cache
             .lock()

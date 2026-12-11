@@ -1,14 +1,13 @@
 use super::super::profile_live::{start_live_profile, wants_live_profile, LiveSeed};
 use super::super::{
     bridge_emit, cached_tick_size, claim_for_session, collect_timeframe, completion_line,
-    emit_profile_error, log_info, log_warn, request_history_inner, safety_net_line,
+    emit_profile_error, log_info, log_warn, request_history_inner, safety_net_line, session_claim,
     start_bar_collect, ChartSelection, FinishedTicks, HistoryUnavailableView, ProfileSource,
     TickCacheController, TickPageResult, TickProfileLimit, TickProfileProgress, TickProfileRequest,
     TickProfileResult, INDICATOR_SERIES_ID_PREFIX, INDICATOR_TICKS_ID_PREFIX,
 };
 use super::{Inbound, InboundOutcome};
 use rust_decimal::Decimal;
-use std::sync::MutexGuard;
 use trading_core::protocol::{
     initial_history_bars, Envelope, ErrorCode, ErrorPayload, TickHistorySnapshot,
     TickPriceHistorySnapshot,
@@ -76,7 +75,7 @@ impl AwaitedTickPage {
 /// Ingests one page of the active tick-profile request under the session gate
 /// and returns the work that finishes once that gate is released.
 fn ingest_tick_page(inbound: &Inbound<'_>, page: AwaitedTickPage) -> PreparedTickPage {
-    let Some(_session_work) = session_gate(inbound) else {
+    let Some(_session_work) = session_claim(inbound.state, inbound.session_id) else {
         return PreparedTickPage::Done(InboundOutcome::Continue);
     };
     if let AwaitedTickPage::Ticks(snapshot) = &page {
@@ -99,19 +98,6 @@ fn ingest_tick_page(inbound: &Inbound<'_>, page: AwaitedTickPage) -> PreparedTic
         (page_result, controller.progress())
     };
     prepare_tick_page(inbound, generation, page_result, progress)
-}
-
-/// Takes the session gate for `inbound`'s session: `None` while session work is
-/// poisoned, or another session has taken over.
-fn session_gate<'a>(inbound: &Inbound<'a>) -> Option<MutexGuard<'a, ()>> {
-    let guard = inbound.state.session_work.lock().ok()?;
-    let current_session = inbound
-        .state
-        .current_session
-        .lock()
-        .ok()
-        .and_then(|session| session.clone());
-    (current_session.as_deref() == Some(inbound.session_id)).then_some(guard)
 }
 
 /// Takes the awaited tick-profile page when `request_id` names it.
@@ -292,7 +278,7 @@ async fn complete_prepared_tick_page(
             // Re-take the gate before publishing: the session may have ended, or a
             // newer request / cancel may have advanced `generation` while the counts
             // were folded on the blocking pool.
-            let Some(_session_work) = session_gate(inbound) else {
+            let Some(_session_work) = session_claim(inbound.state, inbound.session_id) else {
                 return InboundOutcome::Continue;
             };
             if inbound
@@ -327,7 +313,7 @@ async fn complete_prepared_tick_page(
             // Re-take the gate before touching controller state or emitting: the
             // session may have ended, or a cancel / newer request may have superseded
             // this generation while the profile was built.
-            let Some(_session_work) = session_gate(inbound) else {
+            let Some(_session_work) = session_claim(inbound.state, inbound.session_id) else {
                 return InboundOutcome::Continue;
             };
             let (elapsed_ms, pages) = {
@@ -419,7 +405,7 @@ fn profile_bars_error(
     code: ErrorCode,
     message: String,
 ) -> InboundOutcome {
-    let Some(_session_work) = session_gate(inbound) else {
+    let Some(_session_work) = session_claim(inbound.state, inbound.session_id) else {
         return InboundOutcome::Continue;
     };
     super::profile_bars::profile_bar_error(inbound, &request_id, code, message)
@@ -433,7 +419,7 @@ fn profile_bars_error(
 /// request without surfacing a chart error. A stale id (the page was already
 /// answered or replaced) is ignored.
 fn history_page_error(inbound: &Inbound<'_>, request_id: &str, code: ErrorCode) -> InboundOutcome {
-    let Some(_session_work) = session_gate(inbound) else {
+    let Some(_session_work) = session_claim(inbound.state, inbound.session_id) else {
         return InboundOutcome::Continue;
     };
     let mut slot = inbound
@@ -557,7 +543,7 @@ pub(crate) async fn tick_history_error(inbound: &Inbound<'_>, message: Envelope)
             "unsupported control message",
         );
     }
-    let Some(_session_work) = session_gate(inbound) else {
+    let Some(_session_work) = session_claim(inbound.state, inbound.session_id) else {
         return InboundOutcome::Continue;
     };
     let Some((generation, _, request)) = take_expected_tick_page(inbound, &message.id) else {

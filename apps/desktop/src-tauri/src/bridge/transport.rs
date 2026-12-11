@@ -5,7 +5,7 @@ use super::{
 use crate::execution_adapter::{ExecutionAdapterError, ExecutionAdapterState};
 use std::{
     collections::VecDeque,
-    sync::Mutex,
+    sync::{Mutex, MutexGuard},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
@@ -423,6 +423,20 @@ pub(crate) async fn flush_outbound(
     Ok(())
 }
 
+/// Takes the session gate for `session_id`: the caller holds `session_work` for
+/// as long as it keeps the guard, and `None` means the gate is poisoned or
+/// another session took over.
+pub(crate) fn session_claim<'a>(
+    state: &'a BridgeState,
+    session_id: &str,
+) -> Option<MutexGuard<'a, ()>> {
+    let session_work = state.session_work.lock().ok()?;
+    if state.current_session.lock().ok()?.as_deref() != Some(session_id) {
+        return None;
+    }
+    Some(session_work)
+}
+
 /// Executes a synchronous state claim only while `session_id` is active.
 /// The gate is always released before the caller can await socket I/O.
 pub(crate) fn claim_for_session<T>(
@@ -430,10 +444,7 @@ pub(crate) fn claim_for_session<T>(
     session_id: &str,
     claim: impl FnOnce() -> T,
 ) -> Result<T, ()> {
-    let _session_work = state.session_work.lock().map_err(|_| ())?;
-    if state.current_session.lock().map_err(|_| ())?.as_deref() != Some(session_id) {
-        return Err(());
-    }
+    let _session_work = session_claim(state, session_id).ok_or(())?;
     Ok(claim())
 }
 

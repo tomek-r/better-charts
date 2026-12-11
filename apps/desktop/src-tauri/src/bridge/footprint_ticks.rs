@@ -57,6 +57,21 @@ pub(crate) const CHART_FOOTPRINT_KEY: &str = "chart-footprint";
 /// two never replace each other's answer.
 pub(crate) const CHART_FOOTPRINT_LIVE_KEY: &str = "chart-footprint-live";
 
+/// The host's own reads, kept apart only by the key their pages are routed under.
+enum FootprintRead {
+    Window,
+    Live,
+}
+
+/// The host's own read `key` names, and `None` for a key that is not one of them.
+fn footprint_read(key: &str) -> Option<FootprintRead> {
+    match key {
+        CHART_FOOTPRINT_KEY => Some(FootprintRead::Window),
+        CHART_FOOTPRINT_LIVE_KEY => Some(FootprintRead::Live),
+        _ => None,
+    }
+}
+
 /// Whether the chart's ticks are read at all: the chart asked for a footprint of its own, or an
 /// observer of the same ticks needs them.
 pub(crate) fn footprint_needed(state: &BridgeState) -> bool {
@@ -173,15 +188,14 @@ pub(crate) fn accept_footprint_page(
     key: &str,
     snapshot: &TickHistorySnapshot,
 ) -> bool {
-    if key == CHART_FOOTPRINT_KEY {
-        accept_window_page(state, events, snapshot);
-        return true;
+    let Some(read) = footprint_read(key) else {
+        return false;
+    };
+    match read {
+        FootprintRead::Window => accept_window_page(state, events, snapshot),
+        FootprintRead::Live => accept_live_page(state, events, snapshot),
     }
-    if key == CHART_FOOTPRINT_LIVE_KEY {
-        accept_live_page(state, events, snapshot);
-        return true;
-    }
-    false
+    true
 }
 
 /// Folds one answered counted page of the host's own reads in and answers whether `key` is one of
@@ -192,15 +206,14 @@ pub(crate) fn accept_footprint_counts_page(
     key: &str,
     snapshot: &TickFootprintHistorySnapshot,
 ) -> bool {
-    if key == CHART_FOOTPRINT_KEY {
-        accept_counts_window_page(state, events, snapshot);
-        return true;
+    let Some(read) = footprint_read(key) else {
+        return false;
+    };
+    match read {
+        FootprintRead::Window => accept_counts_window_page(state, events, snapshot),
+        FootprintRead::Live => accept_counts_live_page(state, events, snapshot),
     }
-    if key == CHART_FOOTPRINT_LIVE_KEY {
-        accept_counts_live_page(state, events, snapshot);
-        return true;
-    }
-    false
+    true
 }
 
 /// Ends one of the host's own reads where it stands, because the EA could not answer it, and answers
@@ -211,34 +224,36 @@ pub(crate) fn abandon_footprint_read(
     events: &Arc<dyn BridgeEvents>,
     key: &str,
 ) -> bool {
-    let live = key == CHART_FOOTPRINT_LIVE_KEY;
-    if !live && key != CHART_FOOTPRINT_KEY {
+    let Some(read) = footprint_read(key) else {
         return false;
-    }
+    };
     let counts = reads_footprint_counts(state);
     let chart = chart_footprint::footprint_chart(state);
     let mut feed = footprint_feed(state);
-    if live {
-        // A live read that ends here can leave the forming bar without whole ticks, which whoever
-        // reads them hears at once; a closing read that ends here drops the footprint the window held
-        // provisionally for the bar the chart left, which it must hear too.
-        let closing = counts && feed.closing_counts_live_read();
-        let dropped = if counts {
-            feed.abandon_counts_live_read()
-        } else {
-            feed.abandon_live_read()
-        };
-        if dropped {
-            publish_forming_ticks(state, events, &mut feed, chart.as_ref(), closing);
+    match read {
+        FootprintRead::Live => {
+            // A live read that ends here can leave the forming bar without whole ticks, which whoever
+            // reads them hears at once; a closing read that ends here drops the footprint the window held
+            // provisionally for the bar the chart left, which it must hear too.
+            let closing = counts && feed.closing_counts_live_read();
+            let dropped = if counts {
+                feed.abandon_counts_live_read()
+            } else {
+                feed.abandon_live_read()
+            };
+            if dropped {
+                publish_forming_ticks(state, events, &mut feed, chart.as_ref(), closing);
+            }
         }
-        return true;
+        FootprintRead::Window => {
+            if counts {
+                feed.finish_counts_read();
+            } else {
+                feed.finish_read();
+            }
+            publish_window_read(state, events, &mut feed, chart.as_ref(), true);
+        }
     }
-    if counts {
-        feed.finish_counts_read();
-    } else {
-        feed.finish_read();
-    }
-    publish_window_read(state, events, &mut feed, chart.as_ref(), true);
     true
 }
 

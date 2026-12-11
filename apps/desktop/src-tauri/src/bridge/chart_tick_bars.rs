@@ -323,12 +323,7 @@ pub(crate) fn show_chart_tick_bars_inner(
     }
     let page_bound = page_bound(state);
     let _gate = session_gate(state)?;
-    if state
-        .current_session
-        .lock()
-        .expect("session mutex poisoned")
-        .is_none()
-    {
+    if !state.has_session() {
         return Err("bridge is not connected".into());
     }
     if state
