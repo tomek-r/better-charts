@@ -22,8 +22,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use super::locate::{
-    sorted_folders, windows_path_on_host, HostPlatform, InstallationLocation, TERMINAL_EXE_FILE,
-    WINDOWS_FOLDER_SEPARATOR,
+    sorted_folders, windows_path_on_host, HostPlatform, TERMINAL_EXE_FILE, WINDOWS_FOLDER_SEPARATOR,
 };
 use crate::mt5_backend::{
     non_empty_env, resolve_executable_with_path, Mt5BackendConfig, DEFAULT_WINE_BINARY,
@@ -91,21 +90,12 @@ pub struct Mt5Installation {
     pub source: InstallationSource,
 }
 
-impl InstallationLocation for Mt5Installation {
-    fn host(&self) -> HostPlatform {
-        self.host
-    }
-
-    fn wine_prefix(&self) -> &Path {
+impl Mt5Installation {
+    /// Wine prefix holding `drive_c`; empty when the installation has none.
+    pub fn wine_prefix_path(&self) -> &Path {
         self.wine_prefix.as_deref().unwrap_or(Path::new(""))
     }
 
-    fn terminal_exe_windows(&self) -> &str {
-        &self.terminal_exe_windows
-    }
-}
-
-impl Mt5Installation {
     /// A native Windows installation: the Windows path is the host path, so no Wine
     /// settings apply.
     pub(super) fn windows(terminal_exe_windows: String, source: InstallationSource) -> Self {

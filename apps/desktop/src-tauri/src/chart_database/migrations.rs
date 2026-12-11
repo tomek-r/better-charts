@@ -169,19 +169,19 @@ ALTER TABLE chart_drawings
 pub(super) const MIGRATIONS: &[Migration] = &[
     Migration {
         target_version: SCHEMA_VERSION,
-        apply: create_schema,
+        apply: |transaction| transaction.execute_batch(CREATE_SCHEMA),
     },
     Migration {
         target_version: BELOW_BARS_VERSION,
-        apply: add_below_bars_column,
+        apply: |transaction| transaction.execute_batch(ADD_BELOW_BARS_COLUMN),
     },
     Migration {
         target_version: TIMEFRAME_VISIBILITY_VERSION,
-        apply: add_timeframe_visibility_column,
+        apply: |transaction| transaction.execute_batch(ADD_TIMEFRAME_VISIBILITY_COLUMN),
     },
     Migration {
         target_version: CHART_TIME_ZONE_VERSION,
-        apply: create_chart_time_zone_table,
+        apply: |transaction| transaction.execute_batch(CREATE_CHART_TIME_ZONE_TABLE),
     },
     Migration {
         target_version: CHART_SETTINGS_VERSION,
@@ -189,29 +189,13 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         target_version: DRAWING_SETTINGS_VERSION,
-        apply: rename_drawing_inputs_to_settings,
+        apply: |transaction| transaction.execute_batch(RENAME_DRAWING_INPUTS_TO_SETTINGS),
     },
     Migration {
         target_version: DRAWING_Z_ORDER_VERSION,
-        apply: add_z_order_column,
+        apply: |transaction| transaction.execute_batch(ADD_Z_ORDER_COLUMN),
     },
 ];
-
-fn create_schema(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
-    transaction.execute_batch(CREATE_SCHEMA)
-}
-
-fn add_below_bars_column(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
-    transaction.execute_batch(ADD_BELOW_BARS_COLUMN)
-}
-
-fn add_timeframe_visibility_column(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
-    transaction.execute_batch(ADD_TIMEFRAME_VISIBILITY_COLUMN)
-}
-
-fn create_chart_time_zone_table(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
-    transaction.execute_batch(CREATE_CHART_TIME_ZONE_TABLE)
-}
 
 /// The charts, the templates and the overrides first, then the drawings that point at them: the
 /// order the seeded chart must exist in before a drawing can name it.
@@ -219,12 +203,4 @@ fn create_chart_settings_schema(transaction: &Transaction<'_>) -> rusqlite::Resu
     transaction.execute_batch(CREATE_CHART_SETTINGS_TABLES)?;
     transaction.execute_batch(REBUILD_DRAWINGS_WITH_CHART)?;
     transaction.execute_batch(DROP_CHART_TIME_ZONE_TABLE)
-}
-
-fn rename_drawing_inputs_to_settings(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
-    transaction.execute_batch(RENAME_DRAWING_INPUTS_TO_SETTINGS)
-}
-
-fn add_z_order_column(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
-    transaction.execute_batch(ADD_Z_ORDER_COLUMN)
 }

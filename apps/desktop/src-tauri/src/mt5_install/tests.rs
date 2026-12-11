@@ -76,24 +76,26 @@ impl Drop for TempFolder {
     }
 }
 
-fn config_with_terminal(wine_prefix: &Path) -> Mt5BackendConfig {
-    Mt5BackendConfig {
-        wine_prefix: wine_prefix.to_path_buf(),
-        wine_binary: PathBuf::from("wine"),
-        terminal_exe_windows: TERMINAL_EXE.to_string(),
-        config_ini_windows: None,
-        enabled: false,
+/// The installation a terminal from the configuration describes, on this host.
+fn installation_with_terminal(
+    wine_prefix: PathBuf,
+    terminal_exe_windows: String,
+) -> Mt5Installation {
+    Mt5Installation {
+        host: host_platform(current_host_os()),
+        wine_prefix: Some(wine_prefix),
+        wine_binary: Some(PathBuf::from("wine")),
+        terminal_exe_windows,
+        source: InstallationSource::Configured,
     }
 }
 
-fn unconfigured() -> Mt5BackendConfig {
-    Mt5BackendConfig {
-        wine_prefix: PathBuf::new(),
-        wine_binary: PathBuf::from("wine"),
-        terminal_exe_windows: String::new(),
-        config_ini_windows: None,
-        enabled: false,
-    }
+fn config_with_terminal(wine_prefix: &Path) -> Mt5Installation {
+    installation_with_terminal(wine_prefix.to_path_buf(), TERMINAL_EXE.to_string())
+}
+
+fn unconfigured() -> Mt5Installation {
+    installation_with_terminal(PathBuf::new(), String::new())
 }
 
 /// `origin.txt` as MT5 writes it: UTF-16LE behind a byte-order mark.
@@ -189,25 +191,25 @@ fn unsupported_paths_have_no_host_folder() {
 fn install_dir_is_the_wine_folder_of_the_configured_terminal() {
     let fixture = TempFolder::new("install-dir");
     let expected = join_relative(fixture.path(), INSTALL_FOLDER_IN_PREFIX);
-    let config = config_with_terminal(fixture.path());
-    assert_eq!(install_dir(&config), Some(expected));
+    let installation = config_with_terminal(fixture.path());
+    assert_eq!(install_dir(&installation), Some(expected));
 }
 
 #[cfg(windows)]
 #[test]
 fn install_dir_is_the_native_folder_of_the_configured_terminal() {
-    let config = config_with_terminal(Path::new(""));
+    let installation = config_with_terminal(Path::new(""));
     assert_eq!(
-        install_dir(&config),
+        install_dir(&installation),
         Some(PathBuf::from(INSTALL_FOLDER_WINDOWS))
     );
 }
 
 #[test]
 fn unconfigured_installations_have_no_data_folder() {
-    let config = unconfigured();
-    assert_eq!(install_dir(&config), None);
-    assert!(locate_data_folders(&config).is_empty());
+    let installation = unconfigured();
+    assert_eq!(install_dir(&installation), None);
+    assert!(locate_data_folders(&installation).is_empty());
 }
 
 #[test]
@@ -382,15 +384,15 @@ fn locate_data_folders_follows_the_configured_installation() {
     let terminals_root = fixture.folder(profile_terminals);
     let origin = utf16_le_with_bom(INSTALL_FOLDER_WINDOWS);
     let data_folder = create_standard_data_folder(&terminals_root, &origin);
-    let config = config_with_terminal(fixture.path());
+    let installation = config_with_terminal(fixture.path());
 
-    let standard = locate_data_folders(&config);
+    let standard = locate_data_folders(&installation);
     assert_eq!(standard, vec![expected_standard_folder(&data_folder)]);
 
     // Creating `MQL5` beside the terminal makes the installation portable, and
     // the standard folder is then no longer the one the terminal loads.
     let portable_mql5 = fixture.folder(&format!("{INSTALL_FOLDER_IN_PREFIX}/MQL5"));
-    let portable = locate_data_folders(&config);
+    let portable = locate_data_folders(&installation);
     assert_eq!(portable, vec![expected_portable_folder(&portable_mql5)]);
 }
 
@@ -623,8 +625,8 @@ fn a_blank_override_falls_back_to_discovery() {
 
 #[test]
 fn a_discovered_installation_drives_the_locator() {
-    // The locator reads both sources through one accessor; only the Wine mapping
-    // is host independent, so the native case stays covered by its own test.
+    // Only the Wine mapping is host independent, so the native case stays covered by
+    // its own test.
     let installation = discovered_wine_installation(LINUX_MT5_PREFIX, WINE_ON_PATH);
 
     assert_eq!(

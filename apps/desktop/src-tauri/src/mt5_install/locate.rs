@@ -28,9 +28,8 @@ use std::process::{Command, Stdio};
 
 use serde::Serialize;
 
-use super::discover::{host_platform, HostOs};
+use super::discover::{HostOs, Mt5Installation};
 use crate::download_resources::{EXPERT_ADVISOR_RESOURCE, INDICATOR_RESOURCE};
-use crate::mt5_backend::Mt5BackendConfig;
 
 /// Drive a Wine prefix maps to `drive_c`. Only `C:` is guaranteed to exist inside
 /// a prefix, so any other drive is unresolvable under Wine; native Windows
@@ -92,37 +91,6 @@ pub(super) fn current_host_os() -> HostOs {
     }
 }
 
-/// The host a Windows path is resolved on for this operating system.
-fn current_host() -> HostPlatform {
-    host_platform(current_host_os())
-}
-
-/// What the locator needs to know about an installation. Implemented by the
-/// explicit backend configuration and by an installation that
-/// [`super::discover`] found, so both reach the same path mapping.
-pub trait InstallationLocation {
-    /// Host the Windows paths of this installation are resolved on.
-    fn host(&self) -> HostPlatform;
-    /// Wine prefix holding `drive_c`; empty when the installation has none.
-    fn wine_prefix(&self) -> &Path;
-    /// Windows path of the terminal executable.
-    fn terminal_exe_windows(&self) -> &str;
-}
-
-impl InstallationLocation for Mt5BackendConfig {
-    fn host(&self) -> HostPlatform {
-        current_host()
-    }
-
-    fn wine_prefix(&self) -> &Path {
-        &self.wine_prefix
-    }
-
-    fn terminal_exe_windows(&self) -> &str {
-        &self.terminal_exe_windows
-    }
-}
-
 /// Splits `C:\folder\file.exe` into its drive letter and the path after `C:`,
 /// or `None` for a path without a drive letter (relative paths and UNC shares).
 fn split_drive(windows_path: &str) -> Option<(char, &str)> {
@@ -178,11 +146,11 @@ pub fn windows_path_on_host(
 /// folder and therefore the parent of a portable data folder. The path is
 /// resolved on the installation's host: unchanged on Windows, inside the Wine
 /// prefix elsewhere.
-pub fn install_dir(installation: &impl InstallationLocation) -> Option<PathBuf> {
+pub fn install_dir(installation: &Mt5Installation) -> Option<PathBuf> {
     let terminal_exe = windows_path_on_host(
-        installation.terminal_exe_windows(),
-        installation.host(),
-        installation.wine_prefix(),
+        &installation.terminal_exe_windows,
+        installation.host,
+        installation.wine_prefix_path(),
     )?;
     terminal_exe.parent().map(Path::to_path_buf)
 }
@@ -413,18 +381,18 @@ fn wine_terminals_roots(wine_prefix: &Path) -> Vec<PathBuf> {
 /// Roots of the standard layout: `%APPDATA%\MetaQuotes\Terminal` on Windows and
 /// one root per Wine user profile on macOS/Linux. Empty when the installation has
 /// no prefix, which reports no standard data folder instead of a guessed one.
-pub fn terminals_roots(installation: &impl InstallationLocation) -> Vec<PathBuf> {
-    match installation.host() {
+pub fn terminals_roots(installation: &Mt5Installation) -> Vec<PathBuf> {
+    match installation.host {
         HostPlatform::Windows => {
             let app_data = env::var_os(APPDATA_VARIABLE).map(PathBuf::from);
             windows_terminals_root(app_data).into_iter().collect()
         }
-        HostPlatform::Wine => wine_terminals_roots(installation.wine_prefix()),
+        HostPlatform::Wine => wine_terminals_roots(installation.wine_prefix_path()),
     }
 }
 
 /// Every data folder of `installation`, for the host its paths are resolved on.
-pub fn locate_data_folders(installation: &impl InstallationLocation) -> Vec<DataFolder> {
+pub fn locate_data_folders(installation: &Mt5Installation) -> Vec<DataFolder> {
     let Some(install_folder) = install_dir(installation) else {
         return Vec::new();
     };

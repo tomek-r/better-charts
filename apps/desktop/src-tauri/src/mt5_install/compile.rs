@@ -31,9 +31,9 @@ use thiserror::Error;
 use super::discover::Mt5Installation;
 use super::install::InstalledFile;
 use super::locate::{
-    argument_text, decode_origin_text, decode_utf16_le, install_dir, HostPlatform,
-    InstallationLocation, Mql5File, ProcessCommand, UTF16_CODE_UNIT_BYTES, UTF16_LE_BOM,
-    WINDOWS_FOLDER_SEPARATOR, WINEPREFIX_VARIABLE,
+    argument_text, decode_origin_text, decode_utf16_le, install_dir, HostPlatform, Mql5File,
+    ProcessCommand, UTF16_CODE_UNIT_BYTES, UTF16_LE_BOM, WINDOWS_FOLDER_SEPARATOR,
+    WINEPREFIX_VARIABLE,
 };
 
 /// Editor that ships beside `terminal64.exe` and compiles one source standalone.
@@ -263,7 +263,7 @@ pub fn compile_command(
             env: Vec::new(),
         }),
         HostPlatform::Wine => {
-            let prefix = argument_text(installation.wine_prefix());
+            let prefix = argument_text(installation.wine_prefix_path());
             Ok(ProcessCommand {
                 program: wine_program(installation)?,
                 // Wine takes the editor as its first argument, at a host path.
