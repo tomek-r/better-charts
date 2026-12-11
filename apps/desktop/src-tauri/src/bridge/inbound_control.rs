@@ -1,6 +1,6 @@
 //! Inbound connection-control messages, such as the terminal heartbeat.
 
-use super::{now_ms, publish, send, Inbound, InboundOutcome, MarketSessionView};
+use super::{claim_for_session, now_ms, publish, send, Inbound, InboundOutcome, MarketSessionView};
 use tokio::net::TcpStream;
 use trading_core::protocol::{
     Envelope, ErrorCode, HeartbeatAckPayload, HeartbeatPayload, MessageType,
@@ -14,11 +14,8 @@ pub(crate) async fn heartbeat(
     message: Envelope,
     last_heartbeat: &mut tokio::time::Instant,
 ) -> InboundOutcome {
-    let heartbeat: HeartbeatPayload = match serde_json::from_value(message.payload) {
-        Ok(v) => v,
-        Err(_) => {
-            return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, "invalid heartbeat");
-        }
+    let Ok(heartbeat) = serde_json::from_value::<HeartbeatPayload>(message.payload) else {
+        return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, "invalid heartbeat");
     };
     // A present-but-malformed observation (market session, broker offset) is
     // rejected with the same error as a malformed heartbeat: the app must never
@@ -26,21 +23,7 @@ pub(crate) async fn heartbeat(
     if heartbeat.validate().is_err() {
         return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, "invalid heartbeat");
     }
-    {
-        let _session_work = match inbound.state.session_work.lock() {
-            Ok(guard) => guard,
-            Err(_) => return InboundOutcome::Continue,
-        };
-        if inbound
-            .state
-            .current_session
-            .lock()
-            .expect("session mutex poisoned")
-            .as_deref()
-            != Some(inbound.session_id)
-        {
-            return InboundOutcome::Continue;
-        }
+    let refusal = claim_for_session(inbound.state, inbound.session_id, || {
         let active_server = inbound
             .state
             .status
@@ -49,7 +32,7 @@ pub(crate) async fn heartbeat(
             .server
             .clone();
         if active_server.as_deref() != Some(heartbeat.broker_server.as_str()) {
-            return InboundOutcome::Teardown("broker server changed in session");
+            return Some(InboundOutcome::Teardown("broker server changed in session"));
         }
         *last_heartbeat = tokio::time::Instant::now();
         publish(inbound.events, inbound.state, |status| {
@@ -57,6 +40,11 @@ pub(crate) async fn heartbeat(
             status.broker_utc_offset_minutes = heartbeat.broker_utc_offset_minutes;
             status.market_session = heartbeat.market_session.map(MarketSessionView::from);
         });
+        None
+    })
+    .unwrap_or(Some(InboundOutcome::Continue));
+    if let Some(outcome) = refusal {
+        return outcome;
     }
     if send(
         stream,

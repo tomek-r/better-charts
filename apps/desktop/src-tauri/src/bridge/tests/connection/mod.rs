@@ -89,11 +89,12 @@ impl RecordingEvents {
 }
 
 impl BridgeEvents for RecordingEvents {
-    fn emit_value(&self, event: &str, payload: &serde_json::Value) {
+    fn emit_json(&self, event: &str, json: String) {
+        let payload = serde_json::from_str(&json).expect("event payload is valid JSON");
         self.emitted
             .lock()
             .expect("events mutex poisoned")
-            .push((event.to_owned(), payload.clone()));
+            .push((event.to_owned(), payload));
         self.emitted_signal.notify_waiters();
     }
 }

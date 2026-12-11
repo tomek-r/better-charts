@@ -645,7 +645,7 @@ pub struct FootprintCarry {
 }
 
 /// Optional footprint-count request; older peers keep the raw tick path.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TickFootprintHistoryRequest {
     #[serde(flatten)]
     pub history: TickHistoryRequest,

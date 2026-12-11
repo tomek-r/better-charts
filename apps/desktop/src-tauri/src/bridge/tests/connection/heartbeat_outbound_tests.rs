@@ -419,3 +419,44 @@ async fn heartbeat_with_malformed_market_session_is_rejected() {
         .market_session
         .is_none());
 }
+
+#[tokio::test]
+async fn heartbeat_from_a_stale_session_is_ignored_without_ack() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().unwrap();
+    let mut client = BridgeClient::connect(addr).await.unwrap();
+    let (mut stream, _) = listener.accept().await.unwrap();
+
+    let state = BridgeState::default();
+    *state.current_session.lock().unwrap() = Some("session-current".to_owned());
+    let events: Arc<dyn BridgeEvents> = RecordingEvents::new();
+    let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
+    let inbound = Inbound {
+        events: &events,
+        state: &state,
+        adapter: &adapter,
+        session_id: "session-stale",
+    };
+    let mut last_heartbeat = tokio::time::Instant::now();
+    let liveness_before = last_heartbeat;
+    let message = BridgeClient::envelope(
+        MessageType::Heartbeat,
+        "hb-stale",
+        Some("session-stale"),
+        serde_json::json!({
+            "sequence": 41,
+            "terminal_connected": true,
+            "account_connected": true,
+            "broker_server": "Broker-Demo"
+        }),
+    );
+
+    let outcome = heartbeat(&mut stream, &inbound, message, &mut last_heartbeat).await;
+
+    // A superseded session neither answers the heartbeat nor refreshes
+    // liveness: the frame is silently dropped.
+    assert!(matches!(outcome, InboundOutcome::Continue));
+    assert_eq!(last_heartbeat, liveness_before);
+    assert!(state.status.lock().unwrap().last_heartbeat.is_none());
+    assert!(client.recv(Duration::from_millis(50)).await.is_none());
+}

@@ -62,9 +62,9 @@ use trading_core::position_sizing::calculate_risk_sizing;
 use trading_core::protocol::{
     AccountSnapshot, BarUpdate, HistoryRequest, MarketCandle, MessageType, OrderCancelRequest,
     OrderCheckError, OrderCheckRequest, OrderCheckResult, OrderCloseRequest, OrderKind,
-    OrderModifyRequest, OrderSide, OrderSubmitRequest, QuoteUpdate, RiskQuoteRequest,
-    SymbolInfoRequest, SymbolInfoResult, SymbolSearchRequest, SymbolSearchResult,
-    TickHistoryRequest, TickHistorySnapshot, TimeInForce,
+    OrderModifyRequest, OrderSubmitRequest, QuoteUpdate, RiskQuoteRequest, SymbolInfoRequest,
+    SymbolInfoResult, SymbolSearchRequest, SymbolSearchResult, TickHistoryRequest,
+    TickHistorySnapshot, TimeInForce,
 };
 
 // The test modules share their fixture imports through `use super::*`; keep
@@ -86,6 +86,10 @@ use tokio::{
     io::AsyncWriteExt,
     net::{TcpListener, TcpStream},
 };
+// Production code only carries the side through inferred field types; the test
+// suite names it. Keep the name in the test prelude like `validate_bind_address`.
+#[cfg(test)]
+use trading_core::protocol::OrderSide;
 #[cfg(test)]
 use trading_core::protocol::{
     encode_json, BrokerSymbol, Envelope, ErrorCode, ErrorPayload, HelloAckPayload, ReconcileError,

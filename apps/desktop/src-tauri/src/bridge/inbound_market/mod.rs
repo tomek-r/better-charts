@@ -32,16 +32,10 @@ use trading_core::protocol::{
 /// `history_snapshot`: publish the market snapshot for the chart the terminal
 /// answered.
 pub(crate) async fn history_snapshot(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
-    let snapshot: HistorySnapshot = match serde_json::from_value(message.payload) {
-        Ok(v) => v,
-        Err(_) => {
-            return InboundOutcome::ErrorFrame(
-                ErrorCode::InvalidMessage,
-                "invalid history snapshot",
-            );
-        }
+    let Ok(snapshot) = serde_json::from_value::<HistorySnapshot>(message.payload) else {
+        return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, "invalid history snapshot");
     };
-    match claim_for_session(inbound.state, inbound.session_id, || {
+    claim_for_session(inbound.state, inbound.session_id, || {
         // The tick profile's own bar requests are claimed first; they carry
         // their own ids and never touch the chart's slots.
         if let Some(outcome) = profile_bars::profile_bar_snapshot(inbound, &snapshot) {
@@ -68,19 +62,14 @@ pub(crate) async fn history_snapshot(inbound: &Inbound<'_>, message: Envelope) -
                 // always carries an anchor, and an older peer omits the echo, so
                 // the request is the authority here. A request without one cannot
                 // be answered as a page: drop it rather than invent an anchor.
-                let Some(before_ms) = expected_request.before_ms else {
-                    *inbound
-                        .state
-                        .expected_history_page
-                        .lock()
-                        .expect("history page mutex poisoned") = None;
-                    return InboundOutcome::Continue;
-                };
                 *inbound
                     .state
                     .expected_history_page
                     .lock()
                     .expect("history page mutex poisoned") = None;
+                let Some(before_ms) = expected_request.before_ms else {
+                    return InboundOutcome::Continue;
+                };
                 bridge_emit(
                     inbound.events,
                     "history-page",
@@ -132,19 +121,14 @@ pub(crate) async fn history_snapshot(inbound: &Inbound<'_>, message: Envelope) -
             .lock()
             .expect("history mutex poisoned") = None;
         InboundOutcome::Continue
-    }) {
-        Ok(outcome) => outcome,
-        Err(()) => InboundOutcome::Continue,
-    }
+    })
+    .unwrap_or(InboundOutcome::Continue)
 }
 
 /// `bar_update`: fold accepted live bars into the market snapshot.
 pub(crate) async fn bar_update(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
-    let update: BarUpdate = match serde_json::from_value(message.payload) {
-        Ok(v) => v,
-        Err(_) => {
-            return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, "invalid bar update");
-        }
+    let Ok(update) = serde_json::from_value::<BarUpdate>(message.payload) else {
+        return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, "invalid bar update");
     };
     match accept_bar_update(inbound.state, inbound.session_id, &update) {
         BarUpdateAcceptance::Applied => {
@@ -162,11 +146,10 @@ pub(crate) async fn bar_update(inbound: &Inbound<'_>, message: Envelope) -> Inbo
 
 /// `portfolio_snapshot`: accept only snapshots bound to the current account.
 pub(crate) async fn portfolio_snapshot(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
-    let snapshot: PortfolioSnapshot = match serde_json::from_value(message.payload) {
-        Ok(value) => value,
-        Err(_) => return InboundOutcome::Teardown("invalid portfolio snapshot"),
+    let Ok(snapshot) = serde_json::from_value::<PortfolioSnapshot>(message.payload) else {
+        return InboundOutcome::Teardown("invalid portfolio snapshot");
     };
-    match claim_for_session(inbound.state, inbound.session_id, || {
+    claim_for_session(inbound.state, inbound.session_id, || {
         let account = inbound
             .state
             .account
@@ -192,17 +175,14 @@ pub(crate) async fn portfolio_snapshot(inbound: &Inbound<'_>, message: Envelope)
             .expect("portfolio mutex poisoned") = Some(view.clone());
         bridge_emit(inbound.events, "portfolio-snapshot", view);
         InboundOutcome::Continue
-    }) {
-        Ok(outcome) => outcome,
-        Err(()) => InboundOutcome::Continue,
-    }
+    })
+    .unwrap_or(InboundOutcome::Continue)
 }
 
 /// `account_snapshot`: store the account the bridge is currently bound to.
 pub(crate) async fn account_snapshot(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
-    let account: AccountSnapshot = match serde_json::from_value(message.payload) {
-        Ok(value) => value,
-        Err(_) => return InboundOutcome::Teardown("invalid account snapshot"),
+    let Ok(account) = serde_json::from_value::<AccountSnapshot>(message.payload) else {
+        return InboundOutcome::Teardown("invalid account snapshot");
     };
     match accept_account(inbound.state, inbound.session_id, account) {
         Ok(Some(view)) => {
@@ -219,9 +199,8 @@ pub(crate) async fn account_snapshot(inbound: &Inbound<'_>, message: Envelope) -
 /// `quote_update`: accept a fresh quote for the active chart; malformed
 /// quotes are dropped silently, exactly as before.
 pub(crate) async fn quote_update(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
-    let quote: QuoteUpdate = match serde_json::from_value(message.payload) {
-        Ok(value) => value,
-        Err(_) => return InboundOutcome::Continue,
+    let Ok(quote) = serde_json::from_value::<QuoteUpdate>(message.payload) else {
+        return InboundOutcome::Continue;
     };
     if let Some(view) = accept_quote(inbound.events, inbound.state, inbound.session_id, quote) {
         let _ = claim_for_session(inbound.state, inbound.session_id, || {
@@ -233,35 +212,29 @@ pub(crate) async fn quote_update(inbound: &Inbound<'_>, message: Envelope) -> In
 
 /// `symbol_info_result`: accept the symbol metadata for the chart symbol.
 pub(crate) async fn symbol_info(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
-    let result: SymbolInfoResult = match serde_json::from_value(message.payload) {
-        Ok(value) => value,
-        Err(_) => return InboundOutcome::Teardown("invalid symbol info result"),
+    let Ok(result) = serde_json::from_value::<SymbolInfoResult>(message.payload) else {
+        return InboundOutcome::Teardown("invalid symbol info result");
     };
-    match claim_for_session(inbound.state, inbound.session_id, || {
+    claim_for_session(inbound.state, inbound.session_id, || {
         match accept_symbol_info(inbound.state, result) {
             Ok(Some(view)) => bridge_emit(inbound.events, "symbol-info", view),
             Ok(None) => {}
             Err(error) => return InboundOutcome::Teardown(error),
         }
         InboundOutcome::Continue
-    }) {
-        Ok(outcome) => outcome,
-        Err(()) => InboundOutcome::Continue,
-    }
+    })
+    .unwrap_or(InboundOutcome::Continue)
 }
 
 /// `symbol_search_result`: last-wins handling of a live search response.
 pub(crate) async fn symbol_search(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
-    let result: SymbolSearchResult = match serde_json::from_value(message.payload) {
-        Ok(value) => value,
-        Err(_) => {
-            return InboundOutcome::ErrorFrame(
-                ErrorCode::InvalidMessage,
-                "invalid symbol search result",
-            );
-        }
+    let Ok(result) = serde_json::from_value::<SymbolSearchResult>(message.payload) else {
+        return InboundOutcome::ErrorFrame(
+            ErrorCode::InvalidMessage,
+            "invalid symbol search result",
+        );
     };
-    match claim_for_session(inbound.state, inbound.session_id, || {
+    claim_for_session(inbound.state, inbound.session_id, || {
         match accept_symbol_search_result(inbound.state, result) {
             SymbolSearchOutcome::Stale => {}
             SymbolSearchOutcome::Invalid => {
@@ -275,8 +248,6 @@ pub(crate) async fn symbol_search(inbound: &Inbound<'_>, message: Envelope) -> I
             }
         }
         InboundOutcome::Continue
-    }) {
-        Ok(outcome) => outcome,
-        Err(()) => InboundOutcome::Continue,
-    }
+    })
+    .unwrap_or(InboundOutcome::Continue)
 }

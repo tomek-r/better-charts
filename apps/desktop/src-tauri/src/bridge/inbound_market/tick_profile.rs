@@ -598,11 +598,9 @@ mod tests {
     struct CapturingEvents(Mutex<Vec<(String, serde_json::Value)>>);
 
     impl BridgeEvents for CapturingEvents {
-        fn emit_value(&self, event: &str, payload: &serde_json::Value) {
-            self.0
-                .lock()
-                .unwrap()
-                .push((event.to_owned(), payload.clone()));
+        fn emit_json(&self, event: &str, json: String) {
+            let payload = serde_json::from_str(&json).expect("event payload is valid JSON");
+            self.0.lock().unwrap().push((event.to_owned(), payload));
         }
     }
 

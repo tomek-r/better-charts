@@ -1,25 +1,16 @@
-use super::super::{
-    BridgeState, ExpectedReconciliation, ReconciliationStateKind, ReconciliationStatus,
-};
+use super::super::{ExpectedReconciliation, ReconciliationStateKind, ReconciliationStatus};
 use trading_core::protocol::{ReconcileError, ReconcileRequest, ReconcileSnapshot};
 
 pub(crate) fn reconciliation_request_status(request: &ReconcileRequest) -> ReconciliationStatus {
     ReconciliationStatus {
-        state: ReconciliationStateKind::Pending,
         request_id: Some(request.request_id.clone()),
-        snapshot_id: None,
         account_login: Some(request.account_login.clone()),
         broker_server: Some(request.broker_server.clone()),
-        captured_at_ms: None,
         history_from_ms: Some(request.history_from_ms),
-        history_to_ms: None,
-        sequence_before: None,
-        sequence_after: None,
-        position_count: 0,
-        active_order_count: 0,
-        history_order_count: 0,
-        history_deal_count: 0,
-        message: Some("waiting for terminal reconciliation snapshot".into()),
+        ..ReconciliationStatus::empty(
+            ReconciliationStateKind::Pending,
+            "waiting for terminal reconciliation snapshot",
+        )
     }
 }
 
@@ -58,27 +49,14 @@ pub(crate) fn reconciliation_error_status(
 ) -> ReconciliationStatus {
     ReconciliationStatus {
         state: ReconciliationStateKind::Error,
-        request_id: Some(request.request_id.clone()),
-        snapshot_id: None,
-        account_login: Some(request.account_login.clone()),
-        broker_server: Some(request.broker_server.clone()),
-        captured_at_ms: None,
-        history_from_ms: Some(request.history_from_ms),
-        history_to_ms: None,
-        sequence_before: None,
-        sequence_after: None,
-        position_count: 0,
-        active_order_count: 0,
-        history_order_count: 0,
-        history_deal_count: 0,
         message: Some(format!("{}: {}", error.code, error.message)),
+        ..reconciliation_request_status(request)
     }
 }
 
 pub(crate) fn accept_reconciliation_snapshot(
     expected: &mut Option<ExpectedReconciliation>,
     session_id: &str,
-    _envelope_id: &str,
     snapshot: ReconcileSnapshot,
 ) -> Result<Option<ReconciliationStatus>, &'static str> {
     let Some(current) = expected.as_ref() else {
@@ -96,7 +74,6 @@ pub(crate) fn accept_reconciliation_snapshot(
 pub(crate) fn accept_reconciliation_error(
     expected: &mut Option<ExpectedReconciliation>,
     session_id: &str,
-    _envelope_id: &str,
     error: ReconcileError,
 ) -> Result<Option<ReconciliationStatus>, &'static str> {
     let Some(current) = expected.as_ref() else {
@@ -109,48 +86,4 @@ pub(crate) fn accept_reconciliation_error(
     let status = reconciliation_error_status(&current.request, &error);
     *expected = None;
     Ok(Some(status))
-}
-
-pub(crate) fn accept_and_store_reconciliation_snapshot(
-    state: &BridgeState,
-    session_id: &str,
-    envelope_id: &str,
-    snapshot: ReconcileSnapshot,
-) -> Result<Option<ReconciliationStatus>, &'static str> {
-    if state
-        .current_session
-        .lock()
-        .expect("session mutex poisoned")
-        .as_deref()
-        != Some(session_id)
-    {
-        return Ok(None);
-    }
-    let mut expected = state
-        .expected_reconciliation
-        .lock()
-        .expect("expected reconciliation mutex poisoned");
-    accept_reconciliation_snapshot(&mut expected, session_id, envelope_id, snapshot)
-}
-
-pub(crate) fn accept_and_store_reconciliation_error(
-    state: &BridgeState,
-    session_id: &str,
-    envelope_id: &str,
-    error: ReconcileError,
-) -> Result<Option<ReconciliationStatus>, &'static str> {
-    if state
-        .current_session
-        .lock()
-        .expect("session mutex poisoned")
-        .as_deref()
-        != Some(session_id)
-    {
-        return Ok(None);
-    }
-    let mut expected = state
-        .expected_reconciliation
-        .lock()
-        .expect("expected reconciliation mutex poisoned");
-    accept_reconciliation_error(&mut expected, session_id, envelope_id, error)
 }

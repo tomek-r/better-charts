@@ -28,11 +28,7 @@ pub(crate) fn publish_market_inner(
     session_id: &str,
     snapshot: MarketSnapshot,
 ) {
-    let current = state
-        .current_session
-        .lock()
-        .expect("session mutex poisoned");
-    if current.as_deref() != Some(session_id) {
+    if !state.is_current_session(session_id) {
         return;
     }
     let symbol_changed = {
@@ -69,16 +65,7 @@ pub(crate) fn publish_market_inner(
             clear_profile_bar_slots(state);
         }
         *state.quote.lock().expect("quote mutex poisoned") = None;
-        *state
-            .pending_order_check
-            .lock()
-            .expect("order check mutex poisoned") = None;
-        *state
-            .expected_order_check
-            .lock()
-            .expect("order check mutex poisoned") = None;
     }
-    drop(current);
     // The chart footprint computes over the window the bridge just accepted for this session. A
     // snapshot without a symbol or timeframe (the handshake's empty reset) has no chart to compute
     // over, so it reads nothing.
@@ -105,11 +92,7 @@ pub(crate) fn accept_bar_update(
         .session_work
         .lock()
         .expect("session work mutex poisoned");
-    let current = state
-        .current_session
-        .lock()
-        .expect("session mutex poisoned");
-    if current.as_deref() != Some(session_id) {
+    if !state.is_current_session(session_id) {
         return BarUpdateAcceptance::Stale;
     }
     let mut market = state.market.lock().expect("market mutex poisoned");
@@ -204,11 +187,7 @@ pub(crate) fn accept_quote(
         .session_work
         .lock()
         .expect("session work mutex poisoned");
-    let current = state
-        .current_session
-        .lock()
-        .expect("session mutex poisoned");
-    if current.as_deref() != Some(session_id) {
+    if !state.is_current_session(session_id) {
         return None;
     }
     let market = state.market.lock().expect("market mutex poisoned");
@@ -242,11 +221,7 @@ pub(crate) fn accept_account(
     if account.validate().is_err() {
         return Err("invalid account snapshot");
     }
-    let current = state
-        .current_session
-        .lock()
-        .expect("session mutex poisoned");
-    if current.as_deref() != Some(session_id) {
+    if !state.is_current_session(session_id) {
         return Ok(None);
     }
     let status = state.status.lock().expect("bridge status mutex poisoned");

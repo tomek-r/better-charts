@@ -527,25 +527,7 @@ pub(crate) struct OrderCheckResultView {
 
 /// Position of the projected state relative to the broker's thresholds.
 /// Display-only: never feeds a dispatch gate.
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum MarginRiskView {
-    Ok,
-    BelowMarginCall,
-    BelowStopOut,
-    Unknown,
-}
-
-impl From<MarginRisk> for MarginRiskView {
-    fn from(value: MarginRisk) -> Self {
-        match value {
-            MarginRisk::Ok => Self::Ok,
-            MarginRisk::BelowMarginCall => Self::BelowMarginCall,
-            MarginRisk::BelowStopOut => Self::BelowStopOut,
-            MarginRisk::Unknown => Self::Unknown,
-        }
-    }
-}
+pub(crate) type MarginRiskView = MarginRisk;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

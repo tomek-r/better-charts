@@ -23,7 +23,8 @@ use super::footprint_ticks::quote_read_end_ms;
 use super::state::ChartTickReads;
 use super::{
     bridge_emit, cached_price_basis, cached_tick_size, log_warn, queue_indicator_ticks,
-    tauri_events, BridgeEvents, BridgeState, IndicatorTicksRequest, TickHistorySnapshot,
+    session_gate, tauri_events, BridgeEvents, BridgeState, IndicatorTicksRequest,
+    TickHistorySnapshot,
 };
 use crate::chart_footprint::events::{
     FootprintChart, CHART_FOOTPRINT_EVENT, CHART_FOOTPRINT_FORMING_EVENT,
@@ -322,10 +323,7 @@ pub(crate) fn show_chart_tick_bars_inner(
         return Err(INVALID_INSTANT.to_owned());
     }
     let page_bound = page_bound(state);
-    let _session_work = state
-        .session_work
-        .lock()
-        .map_err(|_| "bridge session unavailable".to_string())?;
+    let _gate = session_gate(state)?;
     if state
         .current_session
         .lock()
@@ -384,10 +382,7 @@ pub(crate) fn request_older_chart_tick_bars_inner(
     events: &Arc<dyn BridgeEvents>,
 ) -> Result<(), String> {
     let page_bound = page_bound(state);
-    let _session_work = state
-        .session_work
-        .lock()
-        .map_err(|_| "bridge session unavailable".to_string())?;
+    let _gate = session_gate(state)?;
     let step = {
         let mut slot = chart_tick_reads(state);
         let Some(reads) = slot.as_mut() else {
@@ -408,10 +403,7 @@ pub(crate) async fn stop_chart_tick_bars(state: State<'_, BridgeState>) -> Resul
 
 /// The body of [`stop_chart_tick_bars`].
 pub(crate) fn stop_chart_tick_bars_inner(state: &BridgeState) -> Result<(), String> {
-    let _session_work = state
-        .session_work
-        .lock()
-        .map_err(|_| "bridge session unavailable".to_string())?;
+    let _gate = session_gate(state)?;
     drop_chart_tick_read(state);
     Ok(())
 }

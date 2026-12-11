@@ -1,5 +1,5 @@
 use super::{
-    bridge_emit, clear_indicator_series, clear_indicator_ticks, clear_profile_request_slots,
+    bridge_emit, clear_indicator_series, clear_indicator_ticks, clear_request_slots,
     clear_unavailable_other_symbols, disconnect, invalidate_validated_order_check, now_ms,
     protocol_error, protocol_error_component_outdated, protocol_error_session,
     protocol_error_token_mismatch, publish, publish_market, publish_reconciliation_status,
@@ -9,7 +9,7 @@ use super::{
     HANDSHAKE_TIMEOUT,
 };
 use crate::bridge::endpoint::BridgeEndpoint;
-use std::{sync::atomic::Ordering, sync::Arc};
+use std::sync::Arc;
 use tokio::net::TcpStream;
 use trading_core::protocol::{
     initial_history_bars, ErrorCode, HelloAckPayload, HelloPayload, HistoryRequest, MessageType,
@@ -41,6 +41,12 @@ pub(crate) fn configured_transfer_limits(
     Ok(limits)
 }
 
+/// Refuses the connection with the same id-less `rust-error` frame every
+/// handshake refusal sends; the caller then publishes the matching status.
+async fn refuse_hello(stream: &mut TcpStream, code: ErrorCode, message: &str) {
+    send_error(stream, "rust-error".into(), None, code, message).await;
+}
+
 /// Post-accept protocol for one connection. On success returns the new
 /// `session_id` with every post-handshake side effect already in place: the
 /// slots are reset, the F-2/F-5 gates are set, the bridge status and the
@@ -66,10 +72,8 @@ pub(crate) async fn run_handshake(
         }
     };
     if hello.v != PROTOCOL_VERSION {
-        send_error(
+        refuse_hello(
             stream,
-            "rust-error".into(),
-            None,
             ErrorCode::UnsupportedVersion,
             "unsupported protocol version",
         )
@@ -78,14 +82,7 @@ pub(crate) async fn run_handshake(
         return None;
     }
     if hello.message_type != MessageType::Hello || hello.session_id.is_some() {
-        send_error(
-            stream,
-            "rust-error".into(),
-            None,
-            ErrorCode::HandshakeRequired,
-            "hello required",
-        )
-        .await;
+        refuse_hello(stream, ErrorCode::HandshakeRequired, "hello required").await;
         protocol_error(events, state, "hello required");
         return None;
     }
@@ -96,14 +93,7 @@ pub(crate) async fn run_handshake(
             Some(version) => format!("App requires MT5 bridge version {expected_version}, but installed bridge version is {version}. Update and reattach BetterChartsBridge in MT5."),
             None => format!("App requires MT5 bridge version {expected_version}, but the bridge did not report a valid version. Update and reattach BetterChartsBridge in MT5."),
         };
-        send_error(
-            stream,
-            "rust-error".into(),
-            None,
-            ErrorCode::UnsupportedVersion,
-            &message,
-        )
-        .await;
+        refuse_hello(stream, ErrorCode::UnsupportedVersion, &message).await;
         protocol_error_component_outdated(events, state, message);
         return None;
     }
@@ -117,14 +107,7 @@ pub(crate) async fn run_handshake(
             Some(version) => format!("App requires MT5 tick reader version {expected_reader}, but installed tick reader version is {version}. Update BetterChartsTickHistoryReader in MQL5/Indicators, then reattach BetterChartsBridge in MT5."),
             None => format!("App requires MT5 tick reader version {expected_reader}, but the tick reader did not report a valid version. Install or update BetterChartsTickHistoryReader in MQL5/Indicators, then reattach BetterChartsBridge in MT5."),
         };
-        send_error(
-            stream,
-            "rust-error".into(),
-            None,
-            ErrorCode::UnsupportedVersion,
-            &message,
-        )
-        .await;
+        refuse_hello(stream, ErrorCode::UnsupportedVersion, &message).await;
         protocol_error_component_outdated(events, state, message);
         return None;
     }
@@ -132,14 +115,7 @@ pub(crate) async fn run_handshake(
     let hello_payload: HelloPayload = match serde_json::from_value(hello.payload) {
         Ok(v) => v,
         Err(_) => {
-            send_error(
-                stream,
-                "rust-error".into(),
-                None,
-                ErrorCode::InvalidMessage,
-                invalid_hello_message,
-            )
-            .await;
+            refuse_hello(stream, ErrorCode::InvalidMessage, invalid_hello_message).await;
             protocol_error(events, state, invalid_hello_message);
             return None;
         }
@@ -147,14 +123,7 @@ pub(crate) async fn run_handshake(
     if (endpoint.token.is_empty() && !cfg!(debug_assertions))
         || hello_payload.token != endpoint.token
     {
-        send_error(
-            stream,
-            "rust-error".into(),
-            None,
-            ErrorCode::AuthFailed,
-            "authentication failed",
-        )
-        .await;
+        refuse_hello(stream, ErrorCode::AuthFailed, "authentication failed").await;
         protocol_error_token_mismatch(events, state, "authentication failed");
         return None;
     }
@@ -162,14 +131,7 @@ pub(crate) async fn run_handshake(
         match trading_core::protocol::supported_timeframes(&hello_payload.supported_timeframes) {
             Ok(codes) => codes,
             Err(message) => {
-                send_error(
-                    stream,
-                    "rust-error".into(),
-                    None,
-                    ErrorCode::InvalidMessage,
-                    message,
-                )
-                .await;
+                refuse_hello(stream, ErrorCode::InvalidMessage, message).await;
                 protocol_error(events, state, message);
                 return None;
             }
@@ -180,14 +142,7 @@ pub(crate) async fn run_handshake(
         {
             Ok(limits) => limits,
             Err(message) => {
-                send_error(
-                    stream,
-                    "rust-error".into(),
-                    None,
-                    ErrorCode::InvalidMessage,
-                    message,
-                )
-                .await;
+                refuse_hello(stream, ErrorCode::InvalidMessage, message).await;
                 protocol_error(events, state, message);
                 return None;
             }
@@ -213,14 +168,7 @@ pub(crate) async fn run_handshake(
         before_ms: None,
     };
     if requested_history.validate().is_err() {
-        send_error(
-            stream,
-            "rust-error".into(),
-            None,
-            ErrorCode::InvalidMessage,
-            "invalid chart symbol",
-        )
-        .await;
+        refuse_hello(stream, ErrorCode::InvalidMessage, "invalid chart symbol").await;
         protocol_error(events, state, "invalid chart symbol");
         return None;
     }
@@ -260,14 +208,6 @@ pub(crate) async fn run_handshake(
         &hello_payload.account_login,
         &hello_payload.broker_server,
     );
-    *state
-        .pending_history
-        .lock()
-        .expect("history mutex poisoned") = None;
-    *state
-        .expected_history
-        .lock()
-        .expect("history mutex poisoned") = None;
     // Pages belong to the session that asked for them.
     *state
         .pending_history_page
@@ -286,42 +226,18 @@ pub(crate) async fn run_handshake(
     // mirror so another account or broker never sees them.
     state.bind_symbol_cache_account(&hello_payload.account_login, &hello_payload.broker_server);
     clear_indicator_ticks(state);
-    clear_profile_request_slots(state);
+    clear_request_slots(state);
     state
         .tick_controller
         .lock()
         .expect("tick controller mutex poisoned")
         .clear();
     *state
-        .pending_symbol_search
-        .lock()
-        .expect("symbol search mutex poisoned") = None;
-    *state
-        .expected_symbol_search
-        .lock()
-        .expect("symbol search mutex poisoned") = None;
-    *state
         .pending_symbol_info
         .lock()
         .expect("symbol info mutex poisoned") = Some(SymbolInfoRequest {
         symbol: requested_history.symbol.clone(),
     });
-    *state
-        .expected_symbol_info
-        .lock()
-        .expect("symbol info mutex poisoned") = None;
-    *state.account.lock().expect("account mutex poisoned") = None;
-    *state.portfolio.lock().expect("portfolio mutex poisoned") = None;
-    *state.pending_risk.lock().expect("risk mutex poisoned") = None;
-    *state.expected_risk.lock().expect("risk mutex poisoned") = None;
-    *state
-        .pending_order_check
-        .lock()
-        .expect("order check mutex poisoned") = None;
-    *state
-        .expected_order_check
-        .lock()
-        .expect("order check mutex poisoned") = None;
     publish(events, state, |status| {
         status.state = BridgeConnectionState::Connected;
         status.supported_timeframes = supported_timeframes;
@@ -370,20 +286,11 @@ pub(crate) async fn run_handshake(
         .session_work
         .lock()
         .expect("session work mutex poisoned");
-    if state
-        .current_session
-        .lock()
-        .expect("session mutex poisoned")
-        .as_deref()
-        != Some(session_id.as_str())
-    {
+    if !state.is_current_session(&session_id) {
         return None;
     }
     let reconcile_request = ReconcileRequest {
-        request_id: format!(
-            "rust-reconcile-{}",
-            state.next_request_id.fetch_add(1, Ordering::Relaxed)
-        ),
+        request_id: format!("rust-reconcile-{}", state.next_id()),
         account_login: hello_payload.account_login.clone(),
         broker_server: hello_payload.broker_server.clone(),
         history_from_ms: now_ms().saturating_sub(7 * 24 * 60 * 60 * 1000).max(0),
@@ -417,10 +324,7 @@ pub(crate) async fn run_handshake(
     // the response below reaches `Complete`.
     adapter.set_reconciliation_complete(false);
     drop(session_work);
-    let history_request_id = format!(
-        "rust-history-{}",
-        state.next_request_id.fetch_add(1, Ordering::Relaxed)
-    );
+    let history_request_id = format!("rust-history-{}", state.next_id());
     if send(
         stream,
         MessageType::HistoryRequest,
@@ -438,13 +342,7 @@ pub(crate) async fn run_handshake(
         .session_work
         .lock()
         .expect("session work mutex poisoned");
-    if state
-        .current_session
-        .lock()
-        .expect("session mutex poisoned")
-        .as_deref()
-        == Some(session_id.as_str())
-    {
+    if state.is_current_session(&session_id) {
         *state
             .expected_history
             .lock()
