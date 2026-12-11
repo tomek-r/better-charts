@@ -1,4 +1,5 @@
 import { STYLED_DASHED_LINE_PATTERN, STYLED_DOTTED_LINE_PATTERN } from '../../../shared/canvas/dashPatterns';
+import { samePlainValue } from '../../../shared/samePlainValue';
 import type { ProfileRequestParams, ProfileRowsLayout } from '../../bridge/marketDataPort';
 import type { SettingValues } from '../../chart/engine/settings/settingInputs';
 import { resolveSettingValues } from '../../chart/engine/settings/settingsSchema';
@@ -145,14 +146,7 @@ export const DEFAULT_FIXED_RANGE_PROFILE_SETTINGS: FixedRangeProfileSettings = r
 export const DEFAULT_FIXED_RANGE_PROFILE_APPEARANCE: FixedRangeProfileAppearance =
   DEFAULT_FIXED_RANGE_PROFILE_SETTINGS.appearance;
 
-function sameRowsLayout(a: ProfileRowsLayout, b: ProfileRowsLayout): boolean {
-  if (a.kind === 'rows') {
-    return b.kind === 'rows' && a.count === b.count;
-  }
-  return b.kind === 'ticksPerRow' && a.ticks === b.ticks;
-}
-
 /** Whether two requests ask the backend for the same histogram. */
 export function sameProfileRequestParams(a: ProfileRequestParams, b: ProfileRequestParams): boolean {
-  return sameRowsLayout(a.rowsLayout, b.rowsLayout) && a.valueAreaPercent === b.valueAreaPercent;
+  return samePlainValue(a, b);
 }

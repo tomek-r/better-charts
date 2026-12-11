@@ -4,9 +4,7 @@ import type { OrderTicketStores } from './orderTicketStores';
 import { useOrderTicketResets } from './useOrderTicketResets';
 
 /** Stable chart refs plus the bridge stores: everything else is read lazily from those stores. */
-type DraftInputs = StagingInputs;
-
-export function useOrderTicketDraft(inputs: DraftInputs, stores: OrderTicketStores) {
+export function useOrderTicketDraft(inputs: StagingInputs, stores: OrderTicketStores) {
   const { bridgeStores } = inputs;
   const { resetOrderDraft, resetTicketToDefaults } = useOrderTicketResets(bridgeStores, stores);
   const { enableRiskStopLoss, quoteEntryFor, stageOrderDraft, clearStagedWidget, unstageOrderDraft } =

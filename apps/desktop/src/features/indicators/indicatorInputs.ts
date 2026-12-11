@@ -3,7 +3,11 @@ import type {
   SettingInputSource,
   SettingInputSourceChoice,
 } from '../chart/engine/settings/settingInputs';
-import type { SettingStyleLine, SettingStyleLineStyle } from '../chart/engine/settings/settingStyles';
+import type {
+  SettingStyleColor,
+  SettingStyleLine,
+  SettingStyleLineStyle,
+} from '../chart/engine/settings/settingStyles';
 
 /** The stored id of the input naming how many source values a window spans. */
 export const LENGTH_INPUT = 'length';
@@ -49,4 +53,14 @@ export function lineStyle(
   dash: SettingStyleLineStyle = LINE_DASH,
 ): SettingStyleLine {
   return { kind: 'line', id, title, defaults: { visible: true, color, width: LINE_WIDTH, style: dash } };
+}
+
+/** A background colour a style draws behind its plots: switched on, with its colour. */
+export function backgroundStyle(id: string, color: string): SettingStyleColor {
+  return { kind: 'color', id, title: 'Background', defaults: { visible: true, color } };
+}
+
+/** One colour rendered under its parent style's toggle, with no switch of its own. */
+export function childColorStyle(id: string, title: string, color: string, parentId: string): SettingStyleColor {
+  return { kind: 'color', id, title, parentId, defaults: { color } };
 }

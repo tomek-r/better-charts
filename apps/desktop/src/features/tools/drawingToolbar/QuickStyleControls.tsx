@@ -52,31 +52,6 @@ function colorAt(settings: SettingValues, key: string): string {
   return typeof color === 'string' ? color : palette.text;
 }
 
-/** What a quick-style button that reads the settings needs: them, how to edit them and its tab stop. */
-interface StyleButtonProps extends ToolbarTabStop {
-  readonly settings: SettingValues;
-  readonly onChange: (updates: SettingValues) => void;
-}
-
-/** A quick-style colour button writes the picked colour and is handed the colour in use, so it reads none. */
-interface QuickColorButtonProps extends ToolbarTabStop {
-  readonly label: string;
-  /** The colour in use, read out of the settings by the button's own kind. */
-  readonly color: string;
-  /** Writes a picked colour into the settings, under the keys that kind of colour edits. */
-  readonly onPick: (color: string) => void;
-  readonly children: ReactNode;
-}
-
-/** One quick-style colour: the glyph its kind draws over the colour bar, on the shared colour picker. */
-function QuickColorButton({ label, color, onPick, children, ...tabStop }: QuickColorButtonProps) {
-  return (
-    <DrawingToolbarColorButton label={label} color={color} onColorChange={onPick} {...tabStop}>
-      {children}
-    </DrawingToolbarColorButton>
-  );
-}
-
 interface ChoiceMenuProps<Value extends string | number> {
   readonly options: readonly Value[];
   /** The value the drawing holds now, marked in the menu. */
@@ -144,12 +119,6 @@ function QuickChoiceButton<Value extends string | number>({
   );
 }
 
-interface LineColorButtonProps extends StyleButtonProps {
-  readonly lineStyleId: string;
-  /** The one-colour row of a tool whose lines all share a colour; such a tool leaves it out. */
-  readonly oneColorStyleId?: string;
-}
-
 /**
  * What the line colour button shows and writes. A tool with a one-colour row paints every line from that
  * row, so the button reads its colour while the row is on and a pick turns the row on and sets it, which
@@ -177,120 +146,6 @@ function lineColorControl(
   };
 }
 
-/** The colour of the drawing's line, under the one-colour row while the tool has one. */
-function LineColorButton({ lineStyleId, oneColorStyleId, settings, onChange, ...tabStop }: LineColorButtonProps) {
-  const { activeColor, updatesOf } = lineColorControl(settings, lineStyleId, oneColorStyleId);
-  return (
-    <QuickColorButton
-      label={LINE_COLOR_LABEL}
-      color={activeColor}
-      onPick={(picked) => onChange(updatesOf(picked))}
-      {...tabStop}
-    >
-      <LineColorIcon />
-    </QuickColorButton>
-  );
-}
-
-interface FillColorButtonProps extends StyleButtonProps {
-  readonly fillColorId: string;
-}
-
-/** The colour behind the drawing's shape. */
-function FillColorButton({ fillColorId, settings, onChange, ...tabStop }: FillColorButtonProps) {
-  const key = settingStyleKey(fillColorId, 'color');
-  return (
-    <QuickColorButton
-      label={FILL_COLOR_LABEL}
-      color={colorAt(settings, key)}
-      onPick={(picked) => onChange({ [key]: picked })}
-      {...tabStop}
-    >
-      <FillColorIcon />
-    </QuickColorButton>
-  );
-}
-
-interface TextColorButtonProps extends StyleButtonProps {
-  readonly textColorId: string;
-}
-
-/** The colour of the drawing's text, stored under the input's own id. */
-function TextColorButton({ textColorId, settings, onChange, ...tabStop }: TextColorButtonProps) {
-  return (
-    <QuickColorButton
-      label={TEXT_COLOR_LABEL}
-      color={colorAt(settings, textColorId)}
-      onPick={(picked) => onChange({ [textColorId]: picked })}
-      {...tabStop}
-    >
-      <TextColorIcon />
-    </QuickColorButton>
-  );
-}
-
-/** The size of the drawing's text in pane CSS px, stored under the font-size input's own id. */
-function TextSizeButton({ settings, onChange, ...tabStop }: StyleButtonProps) {
-  const raw = settings[TEXT_SIZE_INPUT_ID];
-  const size = typeof raw === 'number' ? raw : DEFAULT_TEXT_FONT_SIZE;
-  return (
-    <QuickChoiceButton
-      label={TEXT_SIZE_LABEL}
-      face={<span className="drawing-toolbar-line-width">{`${size}px`}</span>}
-      options={TEXT_FONT_SIZE_OPTIONS}
-      current={size}
-      labelOf={(option) => `${option}px`}
-      previewOf={() => null}
-      onPick={(picked) => onChange({ [TEXT_SIZE_INPUT_ID]: picked })}
-      {...tabStop}
-    />
-  );
-}
-
-interface LineWidthButtonProps extends StyleButtonProps {
-  readonly lineStyleId: string;
-}
-
-/** The line's thickness in CSS px, chosen from the widths a `line` style offers. */
-function LineWidthButton({ lineStyleId, settings, onChange, ...tabStop }: LineWidthButtonProps) {
-  const { width } = readLineStyle(settings, lineStyleId);
-  const key = settingStyleKey(lineStyleId, 'width');
-  return (
-    <QuickChoiceButton
-      label={LINE_WIDTH_LABEL}
-      face={<span className="drawing-toolbar-line-width">{`— ${width}px`}</span>}
-      options={LINE_WIDTH_OPTIONS}
-      current={width}
-      labelOf={(option) => `${option}px`}
-      previewOf={(option) => <LinePreview color="currentColor" width={option} dash="solid" pixelWidth={24} />}
-      onPick={(picked) => onChange({ [key]: picked })}
-      {...tabStop}
-    />
-  );
-}
-
-interface LineStyleButtonProps extends StyleButtonProps {
-  readonly lineStyleId: string;
-}
-
-/** The line's dash pattern, chosen from the patterns a `line` style offers. */
-function LineStyleButton({ lineStyleId, settings, onChange, ...tabStop }: LineStyleButtonProps) {
-  const { style } = readLineStyle(settings, lineStyleId);
-  const key = settingStyleKey(lineStyleId, 'style');
-  return (
-    <QuickChoiceButton
-      label={LINE_STYLE_LABEL}
-      face={<LinePreview color="currentColor" width={2} dash={style} pixelWidth={20} />}
-      options={LINE_STYLE_OPTIONS}
-      current={style}
-      labelOf={(option) => LINE_STYLE_LABELS[option]}
-      previewOf={(option) => <LinePreview color="currentColor" width={2} dash={option} pixelWidth={24} />}
-      onPick={(picked) => onChange({ [key]: picked })}
-      {...tabStop}
-    />
-  );
-}
-
 export interface QuickStyleControlsProps {
   /** The quick styles the drawing's tool declares; only the ids it names get a button. */
   readonly ids: QuickStyleIds;
@@ -309,43 +164,75 @@ export interface QuickStyleControlsProps {
  */
 export function QuickStyleControls({ ids, settings, onChange, tabStop }: QuickStyleControlsProps) {
   const { lineStyleId, fillColorId, textColorId } = ids;
+  const lineColor = lineStyleId === undefined ? null : lineColorControl(settings, lineStyleId, ids.oneColorStyleId);
+  const fillColorKey = fillColorId === undefined ? null : settingStyleKey(fillColorId, 'color');
+  const lineStyle = lineStyleId === undefined ? null : readLineStyle(settings, lineStyleId);
+  const rawTextSize = settings[TEXT_SIZE_INPUT_ID];
+  const textSize = typeof rawTextSize === 'number' ? rawTextSize : DEFAULT_TEXT_FONT_SIZE;
   return (
     <>
-      {lineStyleId === undefined ? null : (
-        <LineColorButton
-          lineStyleId={lineStyleId}
-          oneColorStyleId={ids.oneColorStyleId}
-          settings={settings}
-          onChange={onChange}
+      {lineColor === null ? null : (
+        <DrawingToolbarColorButton
+          label={LINE_COLOR_LABEL}
+          color={lineColor.activeColor}
+          onColorChange={(picked) => onChange(lineColor.updatesOf(picked))}
           {...tabStop('lineColor')}
-        />
+        >
+          <LineColorIcon />
+        </DrawingToolbarColorButton>
       )}
-      {fillColorId === undefined ? null : (
-        <FillColorButton fillColorId={fillColorId} settings={settings} onChange={onChange} {...tabStop('fillColor')} />
+      {fillColorKey === null ? null : (
+        <DrawingToolbarColorButton
+          label={FILL_COLOR_LABEL}
+          color={colorAt(settings, fillColorKey)}
+          onColorChange={(picked) => onChange({ [fillColorKey]: picked })}
+          {...tabStop('fillColor')}
+        >
+          <FillColorIcon />
+        </DrawingToolbarColorButton>
       )}
       {textColorId === undefined ? null : (
         <>
-          <TextColorButton
-            textColorId={textColorId}
-            settings={settings}
-            onChange={onChange}
+          <DrawingToolbarColorButton
+            label={TEXT_COLOR_LABEL}
+            color={colorAt(settings, textColorId)}
+            onColorChange={(picked) => onChange({ [textColorId]: picked })}
             {...tabStop('textColor')}
+          >
+            <TextColorIcon />
+          </DrawingToolbarColorButton>
+          <QuickChoiceButton
+            label={TEXT_SIZE_LABEL}
+            face={<span className="drawing-toolbar-line-width">{textSize + 'px'}</span>}
+            options={TEXT_FONT_SIZE_OPTIONS}
+            current={textSize}
+            labelOf={(option) => option + 'px'}
+            previewOf={() => null}
+            onPick={(picked) => onChange({ [TEXT_SIZE_INPUT_ID]: picked })}
+            {...tabStop('textSize')}
           />
-          <TextSizeButton settings={settings} onChange={onChange} {...tabStop('textSize')} />
         </>
       )}
-      {lineStyleId === undefined ? null : (
+      {lineStyle === null || lineStyleId === undefined ? null : (
         <>
-          <LineWidthButton
-            lineStyleId={lineStyleId}
-            settings={settings}
-            onChange={onChange}
+          <QuickChoiceButton
+            label={LINE_WIDTH_LABEL}
+            face={<span className="drawing-toolbar-line-width">{'— ' + lineStyle.width + 'px'}</span>}
+            options={LINE_WIDTH_OPTIONS}
+            current={lineStyle.width}
+            labelOf={(option) => option + 'px'}
+            previewOf={(option) => <LinePreview color="currentColor" width={option} dash="solid" pixelWidth={24} />}
+            onPick={(picked) => onChange({ [settingStyleKey(lineStyleId, 'width')]: picked })}
             {...tabStop('lineWidth')}
           />
-          <LineStyleButton
-            lineStyleId={lineStyleId}
-            settings={settings}
-            onChange={onChange}
+          <QuickChoiceButton
+            label={LINE_STYLE_LABEL}
+            face={<LinePreview color="currentColor" width={2} dash={lineStyle.style} pixelWidth={20} />}
+            options={LINE_STYLE_OPTIONS}
+            current={lineStyle.style}
+            labelOf={(option) => LINE_STYLE_LABELS[option]}
+            previewOf={(option) => <LinePreview color="currentColor" width={2} dash={option} pixelWidth={24} />}
+            onPick={(picked) => onChange({ [settingStyleKey(lineStyleId, 'style')]: picked })}
             {...tabStop('lineStyle')}
           />
         </>

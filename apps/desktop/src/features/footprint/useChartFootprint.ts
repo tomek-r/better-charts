@@ -1,6 +1,15 @@
+/*
+ * The frontend's only door to the host's chart footprint: the rows, POC and value area of the bars
+ * the host read whole, computed from the same precise tick feed the Pine scripts read.
+ *
+ * The chart footprint is off until `setChartFootprint` turns it on, and the host publishes nothing
+ * while it is off. Listen before enabling: the window's read can finish before the command resolves.
+ */
 import { useEffect, type RefObject } from 'react';
-import type { UnlistenFn } from '@tauri-apps/api/event';
-import type { ChartFootprintEvent, ChartFootprintFormingEvent } from '../../shared/bridge/types';
+import { invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { SubscriptionScope } from '../../shared/bridge/subscriptionScope';
+import type { ChartFootprintEvent, ChartFootprintFormingEvent, ChartFootprintRequest } from '../../shared/bridge/types';
 import { errorText } from '../../shared/errorText';
 import { useNotifyError } from '../../shared/ui/notification/ErrorNotifications';
 import type { VolumeFootprintAppearance } from '../chart/engine/barStyle/barStyleAppearance';
@@ -9,9 +18,36 @@ import { NO_FOOTPRINT_NOTICES } from '../chart/engine/legend/footprintNotice';
 import type { ChartController } from '../chart/engine/surface/chartController';
 import type { ChartFootprintView } from '../chart/engine/surface/chartFootprintView';
 import { chartFootprintRequest } from './chartFootprintRequest';
-import { listenChartFootprint, listenChartFootprintForming, setChartFootprint } from './footprintBridge';
-import { footprintNoticesOf } from './footprintNotices';
 import { readBarFootprint } from './footprintRead';
+
+const CHART_FOOTPRINT_EVENT = 'chart-footprint';
+const CHART_FOOTPRINT_FORMING_EVENT = 'chart-footprint-forming';
+
+/**
+ * Turns the chart footprint on with `request`, or off with `null`. A request the host cannot publish
+ * rejects with its reason, so the chart never draws rows the host would not compute.
+ */
+async function setChartFootprint(request: ChartFootprintRequest | null): Promise<void> {
+  await invoke('set_chart_footprint', { settings: request });
+}
+
+/** Listens for one footprint event kind, handing the handler its payload. */
+function listenFootprintPayload<Payload>(
+  eventName: string,
+  onPayload: (payload: Payload) => void,
+): Promise<UnlistenFn> {
+  return listen<Payload>(eventName, (event) => onPayload(event.payload));
+}
+
+/** Listens for the loaded window's footprints: one payload per finished read, complete bars only. */
+function listenChartFootprint(onFootprint: (footprint: ChartFootprintEvent) => void): Promise<UnlistenFn> {
+  return listenFootprintPayload(CHART_FOOTPRINT_EVENT, onFootprint);
+}
+
+/** Listens for the forming bar's footprint, after each whole re-read of its ticks. */
+function listenChartFootprintForming(onForming: (forming: ChartFootprintFormingEvent) => void): Promise<UnlistenFn> {
+  return listenFootprintPayload(CHART_FOOTPRINT_FORMING_EVENT, onForming);
+}
 
 /** The chart the footprint bars are drawn on, how it draws them and which symbol it shows them for. */
 export interface ChartFootprintSource {
@@ -73,7 +109,7 @@ export function useChartFootprint({ chart, appearance, symbol, timeframe }: Char
     const publish = () => {
       withFootprintView((view) => {
         view.setFootprints([...byBar.values()]);
-        view.setNotices(footprintNoticesOf(incompleteBeforeMs));
+        view.setNotices({ incompleteBeforeMs });
       });
     };
     // The forming bar alone: it says nothing about the ticks that were read only part way in, so the legend is
@@ -107,29 +143,20 @@ export function useChartFootprint({ chart, appearance, symbol, timeframe }: Char
       byBar.set(footprint.openMs, footprint);
       publishForming(footprint);
     };
+    const subscriptions = new SubscriptionScope();
     let live = true;
-    const unlisteners: UnlistenFn[] = [];
-    const keep = (unlisten: UnlistenFn) => {
-      if (live) {
-        unlisteners.push(unlisten);
-        return;
-      }
-      unlisten();
-    };
     const report = (error: unknown) => {
       if (live) {
         notifyError(errorText(error));
       }
     };
     // Subscribe first: the host's own read can finish before the command that starts it answers.
-    void listenChartFootprint(acceptFootprint).then(keep, report);
-    void listenChartFootprintForming(acceptForming).then(keep, report);
+    void listenChartFootprint(acceptFootprint).then((unlisten) => subscriptions.add(unlisten), report);
+    void listenChartFootprintForming(acceptForming).then((unlisten) => subscriptions.add(unlisten), report);
     void setChartFootprint(request).catch(report);
     return () => {
       live = false;
-      for (const unlisten of unlisteners) {
-        unlisten();
-      }
+      subscriptions.dispose();
       // The host publishes nothing while the footprint is off, so the style cannot keep costing it reads.
       void setChartFootprint(null).catch(() => undefined);
     };

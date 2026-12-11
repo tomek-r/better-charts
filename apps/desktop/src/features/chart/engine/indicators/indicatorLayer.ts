@@ -3,6 +3,7 @@ import {
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
+  type PriceFormat,
   type SeriesType,
 } from 'lightweight-charts';
 import type { ChartIndicatorPane } from './indicatorContract';
@@ -445,10 +446,10 @@ export class IndicatorLayer {
   private applyStoredLayerOrder(): void {
     const { topFirst, aboveBars } = this.layerOrder;
     for (const layer of topFirst.slice(aboveBars)) {
-      this.lowerUnderPriceBars(layer);
+      this.placeLayer(layer, BOTTOM_PAINT_ORDER, this.priceBars.options().priceFormat);
     }
     for (const layer of topFirst.slice(0, aboveBars).reverse()) {
-      this.raiseOverPriceBars(layer);
+      this.placeLayer(layer, TOP_PAINT_ORDER);
     }
   }
 
@@ -461,22 +462,16 @@ export class IndicatorLayer {
   }
 
   /**
-   * Puts the series of `layer` under the price bars, at the pane's foot. The library writes the pane's price axis
-   * with the format of the series the pane lists first, so a series that goes under the candles carries their format
-   * and the axis keeps labelling prices for the candles.
+   * Places every series of `layer` at `order`, at the pane's foot or at its top, and a series told a price format takes
+   * it first. The library writes the pane's price axis with the format of the series the pane lists first, so a series
+   * that goes under the candles carries their format and the axis keeps labelling prices for the candles.
    */
-  private lowerUnderPriceBars(layer: PricePaneLayer): void {
-    const priceFormat = this.priceBars.options().priceFormat;
+  private placeLayer(layer: PricePaneLayer, order: number, priceFormat?: PriceFormat): void {
     for (const series of this.seriesOf(layer)) {
-      series.applyOptions({ priceFormat });
-      series.setSeriesOrder(BOTTOM_PAINT_ORDER);
-    }
-  }
-
-  /** Gives every series of `layer` the pane's top place, which paints it over the candles. */
-  private raiseOverPriceBars(layer: PricePaneLayer): void {
-    for (const series of this.seriesOf(layer)) {
-      series.setSeriesOrder(TOP_PAINT_ORDER);
+      if (priceFormat !== undefined) {
+        series.applyOptions({ priceFormat });
+      }
+      series.setSeriesOrder(order);
     }
   }
 

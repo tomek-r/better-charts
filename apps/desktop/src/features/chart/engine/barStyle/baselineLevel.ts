@@ -1,15 +1,9 @@
-import {
-  type IChartApi,
-  type IPrimitivePaneView,
-  type ISeriesApi,
-  type ISeriesPrimitive,
-  type SeriesAttachedParameter,
-  type SeriesType,
-  type Time,
-} from 'lightweight-charts';
+import { type IPrimitivePaneView } from 'lightweight-charts';
 import type { RenderBar } from '../bars/renderBar';
 import { PRICE_SCALE_ID } from '../priceScale/priceScaleId';
+import { ChartSeriesPrimitive } from '../surface/chartSeriesPrimitive';
 import { PERCENT } from '../../../../shared/percent';
+import { samePlainValue } from '../../../../shared/samePlainValue';
 import type { BaselineAppearance } from './barStyleAppearance';
 import { priceAt } from './priceSource';
 
@@ -28,7 +22,7 @@ function basePriceIn(range: { from: number; to: number }, levelPercent: number):
 
 /** Whether two settings put the level at the same price. */
 function sameLevel(setting: BaselineLevelSetting, applied: BaselineLevelSetting): boolean {
-  return setting.baseLevel === applied.baseLevel && setting.priceSource === applied.priceSource;
+  return samePlainValue(setting, applied);
 }
 
 /**
@@ -37,16 +31,15 @@ function sameLevel(setting: BaselineLevelSetting, applied: BaselineLevelSetting)
  * So the level rides on the baseline series as a primitive, because `updateAllViews()` is the one hook the
  * library calls once the range for that paint is set.
  */
-export class BaselineLevel implements ISeriesPrimitive<Time> {
-  private chart: IChartApi | null = null;
-  private series: ISeriesApi<SeriesType> | null = null;
-  private requestUpdate: (() => void) | null = null;
+export class BaselineLevel extends ChartSeriesPrimitive {
   /** The bar the level falls back to while the price scale knows no range, as the series plots them. */
   private lastBar: RenderBar | undefined;
   /** The price last written to the series, which the guard against an endless repaint compares with. */
   private appliedPrice: number | null = null;
 
-  constructor(private setting: BaselineLevelSetting) {}
+  constructor(private setting: BaselineLevelSetting) {
+    super();
+  }
 
   /** The price the series' fill is at, or none before the first paint applies one. */
   basePrice(): number | null {
@@ -80,18 +73,10 @@ export class BaselineLevel implements ISeriesPrimitive<Time> {
     return [];
   }
 
-  attached({ chart, series, requestUpdate }: SeriesAttachedParameter<Time>): void {
-    this.chart = chart;
-    this.series = series;
-    this.requestUpdate = requestUpdate;
-  }
-
-  detached(): void {
-    this.chart = null;
-    this.series = null;
-    this.requestUpdate = null;
+  override detached(): void {
     // A series added later starts on the library's default base value, so the level is applied afresh.
     this.appliedPrice = null;
+    super.detached();
   }
 
   /** The price the level is at now: the range's share, or the last bar's while the range is unknown. */

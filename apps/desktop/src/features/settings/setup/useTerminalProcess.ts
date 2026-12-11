@@ -1,9 +1,19 @@
+import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
-import type { TerminalProcess } from '../../../shared/bridge/types';
-import { loadTerminalProcess } from './terminalProcessCommand';
+import type { Mt5BackendStatus, TerminalProcess } from '../../../shared/bridge/types';
 
 /** While the notice is up the user may start MT5 or attach the EA, so its wording follows what they do. */
 const TERMINAL_PROCESS_RECHECK_MS = 5_000;
+
+/** Whether the MetaTrader 5 terminal process runs; a rejected inspection is `unknown`, not a stopped terminal. */
+async function loadTerminalProcess(): Promise<TerminalProcess> {
+  try {
+    const status = await invoke<Mt5BackendStatus>('get_mt5_backend_status');
+    return status.terminalProcess;
+  } catch {
+    return 'unknown';
+  }
+}
 
 /**
  * The terminal process state while `active`: asked once at once, then every 5 s. An answer that arrives

@@ -309,15 +309,33 @@ export function createBridgeMarketRuntime(
     );
   };
 
-  /** Forgets the pick in flight for `symbol`, once its window — or its failure — has settled that pick. */
-  const clearPickedSymbol = (symbol: string | undefined) => {
+  /**
+   * Finishes the pick in flight for symbol once its window — or its failure — has settled it. A settled
+   * or accepted pick first remembers the metadata it brought; a failed one does not. The loading pair clears
+   * for every outcome but accepted, whose tick read settles loading on its opening draw. Callers reach this
+   * only for the symbol the pick names (or, for accepted, behind that same guard), so a mismatched symbol
+   * changes nothing.
+   */
+  const finishPickedSymbol = (symbol: string | undefined, outcome: 'failed' | 'settled' | 'accepted') => {
     if (targetSymbol.current !== symbol) {
       return;
     }
+    const metadata = pendingMetadata.current;
+    if (outcome !== 'failed' && metadata?.symbol === symbol) {
+      setLastSymbolSelection(metadata);
+    }
     pendingMetadata.current = undefined;
     targetSymbol.current = undefined;
-    setSymbolLoading(false);
-    setTickPickPending(false);
+    if (outcome !== 'accepted') {
+      setSymbolLoading(false);
+      setTickPickPending(false);
+    }
+  };
+
+  /** Clears the loading timeframe: the ref the next request reads, and the store the header reads. */
+  const clearLoadingTimeframe = () => {
+    loadingTimeframeRef.current = undefined;
+    setLoadingTimeframe(undefined);
   };
 
   const onAdapterHistoryError = (failure: Mt5HistoryError) => {
@@ -335,11 +353,10 @@ export function createBridgeMarketRuntime(
       return;
     }
     if (isExpectedSelection(failure.symbol, failure.timeframe)) {
-      loadingTimeframeRef.current = undefined;
-      setLoadingTimeframe(undefined);
+      clearLoadingTimeframe();
       endHistoryWait(historyWaitSetters);
       setChartError(failure.kind === 'timeout' ? 'History request timed out.' : 'History request could not be sent.');
-      clearPickedSymbol(failure.symbol);
+      finishPickedSymbol(failure.symbol, 'failed');
     }
   };
 
@@ -359,9 +376,8 @@ export function createBridgeMarketRuntime(
     marketAdapterRef.current?.acceptHistoryUnavailable(symbol, timeframe);
     // The notice names the interval the user picked, not the base series an aggregated one asks for.
     const shownTimeframe = loadingTimeframeRef.current ?? timeframe;
-    loadingTimeframeRef.current = undefined;
-    setLoadingTimeframe(undefined);
-    clearPickedSymbol(symbol);
+    clearLoadingTimeframe();
+    finishPickedSymbol(symbol, 'failed');
     setHistoryWaitStartedAtMs(undefined);
     setHistoryUnavailable({ symbol, timeframe: shownTimeframe });
   };
@@ -390,28 +406,6 @@ export function createBridgeMarketRuntime(
   const viewportModeFor = (symbol: string | undefined) =>
     snapshotViewportMode(currentSymbolRef.current, (chartRef.current?.getData().length ?? 0) > 0, symbol);
 
-  /** Remembers the metadata a window of `symbol` brought, once it answers the symbol the user picked. */
-  const acceptPickedSymbolMetadata = (symbol: string | undefined) => {
-    const metadata = pendingMetadata.current;
-    if (metadata && metadata.symbol === symbol) {
-      setLastSymbolSelection(metadata);
-    }
-    if (targetSymbol.current === symbol) {
-      pendingMetadata.current = undefined;
-      targetSymbol.current = undefined;
-    }
-  };
-
-  /** A window that answers the symbol the user picked settles that pick, remembering the metadata it brought. */
-  const settlePickedSymbol = (symbol: string | undefined) => {
-    if (targetSymbol.current !== symbol) {
-      return;
-    }
-    acceptPickedSymbolMetadata(symbol);
-    setSymbolLoading(false);
-    setTickPickPending(false);
-  };
-
   /**
    * Empties the chart for a tick read of `symbol`, so the bars of the symbol left behind never stand in for
    * the ones it is about to draw — nor take its quotes. The empty window leaves the chart looking exactly
@@ -439,8 +433,7 @@ export function createBridgeMarketRuntime(
   const readTicksInsteadOfWindow = (snapshot: MarketSnapshot, tickInterval: string) => {
     marketAdapterRef.current?.acceptSnapshot(snapshot);
     endHistoryWait(historyWaitSetters);
-    loadingTimeframeRef.current = undefined;
-    setLoadingTimeframe(undefined);
+    clearLoadingTimeframe();
     if (!snapshot.symbol || targetSymbol.current !== snapshot.symbol) {
       return;
     }
@@ -448,10 +441,10 @@ export function createBridgeMarketRuntime(
     cancelCandles();
     // An interval no tick read draws settles its pick here, rather than leave it waiting for a draw.
     if (!isTickBuiltInterval(tickInterval)) {
-      settlePickedSymbol(snapshot.symbol);
+      finishPickedSymbol(snapshot.symbol, 'settled');
       return;
     }
-    acceptPickedSymbolMetadata(snapshot.symbol);
+    finishPickedSymbol(snapshot.symbol, 'accepted');
     clearChartForTickRead(snapshot.symbol, tickInterval);
     tickBars.show(snapshot.symbol, tickInterval);
   };
@@ -485,7 +478,7 @@ export function createBridgeMarketRuntime(
       return;
     }
     endHistoryWait(historyWaitSetters);
-    settlePickedSymbol(next.symbol);
+    finishPickedSymbol(next.symbol, 'settled');
     // An aggregated selection is shown as its own code, over the candles its base series brought.
     // An unset selection matches anything, so it keeps the snapshot's own timeframe, as before.
     const shownTimeframe = expectedSelection().timeframe || next.timeframe;
@@ -523,8 +516,7 @@ export function createBridgeMarketRuntime(
     }
     setSnapshot(accepted);
     if (loadingTimeframeRef.current === accepted.timeframe) {
-      loadingTimeframeRef.current = undefined;
-      setLoadingTimeframe(undefined);
+      clearLoadingTimeframe();
     }
   };
 

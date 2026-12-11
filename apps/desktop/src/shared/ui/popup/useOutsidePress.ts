@@ -1,4 +1,5 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useEffect, type RefObject } from 'react';
+import { useEventCallback } from '../../identity/useEventCallback';
 
 /**
  * Calls `onOutsidePress` for a pointer press outside both elements: a popup and the control that opens it.
@@ -9,11 +10,8 @@ export function useOutsidePress(
   anchorRef: RefObject<HTMLElement | null>,
   onOutsidePress: () => void,
 ): void {
-  // Latest callback without re-subscribing the document listener on every render.
-  const latestCallback = useRef(onOutsidePress);
-  useEffect(() => {
-    latestCallback.current = onOutsidePress;
-  });
+  // Reads the latest callback without re-subscribing the document listener on every render.
+  const onOutsidePressEvent = useEventCallback(onOutsidePress);
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
       const { target } = event;
@@ -21,10 +19,10 @@ export function useOutsidePress(
         (element) => target instanceof Node && element?.contains(target),
       );
       if (!inside) {
-        latestCallback.current();
+        onOutsidePressEvent();
       }
     };
     document.addEventListener('pointerdown', onPointerDown, true);
     return () => document.removeEventListener('pointerdown', onPointerDown, true);
-  }, [popupRef, anchorRef]);
+  }, [popupRef, anchorRef, onOutsidePressEvent]);
 }

@@ -1,20 +1,19 @@
-import { useRef, type KeyboardEvent, type MouseEvent } from 'react';
+import { useRef, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from 'react';
 import type { SavedIndicator } from '../chart/chartSettings/savedIndicators';
+import { useChartResources } from '../chart/ChartWorkspaceProvider';
 import { resolveSettingValues } from '../chart/engine/settings/settingsSchema';
 import {
   INDICATOR_SETTINGS_LABEL,
   INDICATOR_VISIBILITY_LABELS,
   REMOVE_INDICATOR_LABEL,
 } from '../chart/engine/legend/indicatorLegendLabels';
-import { IndicatorLineIcon } from '../indicators/IndicatorLineIcon';
+import { IndicatorLineIcon } from '../indicators/indicatorIcons';
 import { indicatorLegendTitle } from '../indicators/indicatorLegendTitle';
 import { useOpenIndicatorSettings } from '../indicators/IndicatorSettingsProvider';
 import { actionsMenuAtPointer } from '../indicators/indicatorActionsMenu/indicatorActionsMenuRequest';
 import { useOpenIndicatorActionsMenu } from '../indicators/indicatorActionsMenu/IndicatorActionsMenuProvider';
 import type { RegisteredChartIndicatorPlugin } from '../indicators/registry';
 import { useIndicatorRowCommands } from '../indicators/useIndicatorCommands';
-import { useIndicatorSelection } from '../indicators/useIndicatorSelection';
-import { useSelectIndicator } from '../indicators/useSelectIndicator';
 import { CommandButton } from '../../shared/ui/button/CommandButton';
 import { SettingsIcon } from '../../shared/ui/icons/SettingsIcon';
 import {
@@ -35,6 +34,9 @@ export interface ObjectTreeIndicatorRowProps {
   readonly reorder?: RowReorder;
 }
 
+/** The unsubscribe of a chart that is not there yet; React calls the answer, so it is a function. */
+const stopListening = (): void => undefined;
+
 /**
  * One indicator of the object tree, named as the chart's legend names it. A click on its name selects it,
  * which frames its legend row and draws its handles; a double click opens its settings and Delete or
@@ -46,8 +48,14 @@ export function ObjectTreeIndicatorRow({ saved, plugin, reorder }: ObjectTreeInd
   const openIndicatorSettings = useOpenIndicatorSettings();
   const openIndicatorActionsMenu = useOpenIndicatorActionsMenu();
   const commands = useIndicatorRowCommands();
-  const selectIndicator = useSelectIndicator();
-  const selectedInstanceId = useIndicatorSelection();
+  const { chart } = useChartResources();
+  // Selecting a row drops the drawing selection, as a click on it in the chart would.
+  const selectIndicator = (instanceId: string) => chart.current?.indicatorSelection.select(instanceId);
+  // The chart's own selection stays the one owner and this only reads it; a chart that is not there yet
+  // selects nothing.
+  const subscribe = (onChange: () => void) => chart.current?.indicatorSelection.subscribe(onChange) ?? stopListening;
+  const read = () => chart.current?.indicatorSelection.selected() ?? null;
+  const selectedInstanceId = useSyncExternalStore(subscribe, read);
   const nameRef = useRef<HTMLButtonElement>(null);
   const name = indicatorLegendTitle(saved.definitionId, resolveSettingValues(plugin, saved.settings));
   const hidden = saved.hidden === true;

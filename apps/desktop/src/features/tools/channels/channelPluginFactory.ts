@@ -1,6 +1,10 @@
 import type { TimeModel } from '../../chart/engine/bars/timeModel';
 import type { ChartDrawingPointRule, ChartDrawingRules } from '../../chart/engine/drawings/toolDrawings';
-import type { SettingInputDefinition, SettingValues } from '../../chart/engine/settings/settingInputs';
+import {
+  settingInput,
+  type SettingInputDefinition,
+  type SettingValues,
+} from '../../chart/engine/settings/settingInputs';
 import {
   settingStyleKey,
   type SettingStyleDefinition,
@@ -13,32 +17,32 @@ import {
   EXTEND_RIGHT_INPUT_ID,
   readLineText,
   readSwitch,
-  readTextBold,
-  readTextColor,
-  readTextFontSize,
-  readTextHAlign,
-  readTextItalic,
   readTextVAlign,
   TEXT_COLOR_INPUT_ID,
   TEXT_INPUT_ID,
 } from '../lines/lineSettings';
-import { fractionalSlotOf, timePriceOf, type GeometricAnchor, type TimePriceAnchor } from '../geometry/anchorPoint';
+import {
+  fractionalSlotOf,
+  screenPointOf,
+  timePriceOf,
+  type GeometricAnchor,
+  type TimePriceAnchor,
+} from '../geometry/anchorPoint';
 import {
   drawAnchorPriceLabels,
-  drawAngledLineText,
+  drawClippedStyledSegment,
   drawFillPolygon,
-  drawStyledSegment,
   type AnchorPriceLabel,
 } from '../geometry/canvasDraw';
+import { paintDrawingText } from '../geometry/drawingText';
 import {
-  clipLineToRect,
-  distanceToLine,
-  HIT_TOLERANCE_PX,
+  nearLine,
   paneSidesReach,
   pointInPolygon,
   polygonBetweenLines,
   type PanePoint,
   type PaneSegment,
+  type PaneSize,
 } from '../geometry/lineGeometry';
 import {
   extendInputs,
@@ -92,21 +96,16 @@ const PRICES_FONT_SIZE_INPUT_ID = 'pricesFontSize';
 const DEFAULT_PRICES_FONT_SIZE = 12;
 
 /** TradingView's Prices switch: whether every anchor's price is written beside that anchor. */
-const PRICES_INPUT: SettingInputDefinition = {
-  kind: 'bool',
-  id: SHOW_PRICES_INPUT_ID,
-  title: 'Prices',
-  defaultValue: false,
-};
+const PRICES_INPUT: SettingInputDefinition = settingInput('bool', SHOW_PRICES_INPUT_ID, 'Prices', false);
 
 /** The size a channel writes its anchor prices in, among the sizes every text of a drawing offers. */
-const PRICES_FONT_SIZE_INPUT: SettingInputDefinition = {
-  kind: 'int',
-  id: PRICES_FONT_SIZE_INPUT_ID,
-  title: 'Prices font size',
-  defaultValue: DEFAULT_PRICES_FONT_SIZE,
-  options: TEXT_FONT_SIZE_OPTIONS.map((size) => ({ value: size, title: `${size}px` })),
-};
+const PRICES_FONT_SIZE_INPUT: SettingInputDefinition = settingInput(
+  'int',
+  PRICES_FONT_SIZE_INPUT_ID,
+  'Prices font size',
+  DEFAULT_PRICES_FONT_SIZE,
+  { options: TEXT_FONT_SIZE_OPTIONS.map((size) => ({ value: size, title: `${size}px` })) },
+);
 
 /** The Style rows of TradingView's Prices switch, which a channel that writes no prices leaves out. */
 const ANCHOR_PRICE_INPUTS: readonly SettingInputDefinition[] = [PRICES_INPUT, PRICES_FONT_SIZE_INPUT];
@@ -134,12 +133,6 @@ interface ChannelEnds {
   readonly first: TimePriceAnchor;
   readonly second: TimePriceAnchor;
   readonly third: TimePriceAnchor;
-}
-
-/** The pane's extent in CSS px. */
-interface PaneSize {
-  readonly width: number;
-  readonly height: number;
 }
 
 /** A channel in pane CSS px: both edges, the band the fill covers and how far its ends reach. */
@@ -375,7 +368,7 @@ function bandOf(
   if (ends === null) {
     return null;
   }
-  const first = edgeOf(ends.first, ends.second);
+  const first = { start: ends.first, end: ends.second };
   return { first, second: secondEdge(first, ends) };
 }
 
@@ -387,11 +380,6 @@ function channelEndsOf(anchors: readonly GeometricAnchor[]): ChannelEnds | null 
   return first === undefined || second === undefined || third === undefined ? null : { first, second, third };
 }
 
-/** One edge of a channel, from the first anchor's time and price to the second's. */
-function edgeOf(start: ChannelEnd, end: ChannelEnd): ChannelEdge {
-  return { start, end };
-}
-
 /** The edge shifted by a price difference: the parallel edge of a channel, and a level of its band. */
 function shiftedEdge(edge: ChannelEdge, shift: number): ChannelEdge {
   return { start: shiftedEnd(edge.start, shift), end: shiftedEnd(edge.end, shift) };
@@ -400,14 +388,6 @@ function shiftedEdge(edge: ChannelEdge, shift: number): ChannelEdge {
 /** One end of an edge moved by a price difference, keeping its instant. */
 function shiftedEnd(end: ChannelEnd, shift: number): ChannelEnd {
   return { timeMs: end.timeMs, price: end.price + shift };
-}
-
-/**
- * The edge a level draws: the first edge shifted by its coefficient times the band's own shift, so 0 is the
- * first edge, 1 the second one and a quarter a quarter of the way between them.
- */
-function levelEdgeOf({ first, second }: ChannelBand, coefficient: number): ChannelEdge {
-  return shiftedEdge(first, coefficient * (second.start.price - first.start.price));
 }
 
 /** A horizontal edge over the two anchor instants, at one price. */
@@ -451,7 +431,8 @@ function levelLinesOf(settings: SettingValues, band: ChannelBand, levels: readon
     if (!style.visible || typeof coefficient !== 'number' || !Number.isFinite(coefficient)) {
       return [];
     }
-    return [{ edge: levelEdgeOf(band, coefficient), style }];
+    // A level's coefficient counts the band's edge-to-edge shift: 0 draws the first edge, 1 the second one.
+    return [{ edge: shiftedEdge(band.first, coefficient * (band.second.start.price - band.first.start.price)), style }];
   });
 }
 
@@ -496,16 +477,9 @@ function paneEdgesOf(
 
 /** One channel edge in pane CSS px, or null while an end names no point. */
 function paneSegmentOf(geometry: ChartToolGeometry, edge: ChannelEdge): PaneSegment | null {
-  const start = panePointOf(geometry, edge.start);
-  const end = panePointOf(geometry, edge.end);
+  const start = screenPointOf(geometry, edge.start, 'timePrice');
+  const end = screenPointOf(geometry, edge.end, 'timePrice');
   return start === null || end === null ? null : { x1: start.x, y1: start.y, x2: end.x, y2: end.y };
-}
-
-/** One end of an edge in pane CSS px, or null while the scale cannot place it. */
-function panePointOf(geometry: ChartToolGeometry, end: ChannelEnd): PanePoint | null {
-  const x = geometry.timeToX(end.timeMs);
-  const y = geometry.priceToY(end.price);
-  return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
 }
 
 /** The first point of a segment. */
@@ -538,8 +512,8 @@ function paintChannel(
   if (fill.visible) {
     drawFillPolygon(target.context, channel.band, fill.color);
   }
-  for (const line of paneLinesOf(context, lines.linesOf(context.settings, band))) {
-    paintChannelLine(target, channel, line);
+  for (const { segment, style } of paneLinesOf(context, lines.linesOf(context.settings, band))) {
+    drawClippedStyledSegment(target.context, channel.pane, segment, style, channel.extendLeft, channel.extendRight);
   }
   const lineColor = readLineStyle(context.settings, lines.leading.id).color;
   paintAnchorPrices(context, target, channel, lineColor);
@@ -570,7 +544,7 @@ function anchorPriceLabelsOf(context: GeometricDrawingContext, channel: PaneChan
     return [];
   }
   return [ends.first, ends.second, ends.third].flatMap((end): AnchorPriceLabel[] => {
-    const point = panePointOf(context.host.geometry, end);
+    const point = screenPointOf(context.host.geometry, end, 'timePrice');
     return point === null ? [] : [anchorPriceLabelOf(point, end.price, channel)];
   });
 }
@@ -605,18 +579,9 @@ function paneLinesOf(context: GeometricDrawingContext, lines: readonly ChannelLi
   });
 }
 
-/** One channel line, cut to the plot area and reached past its ends by the channel's own switches. */
-function paintChannelLine(target: ChartDrawingPaintTarget, channel: PaneChannel, line: PaneLine): void {
-  const { x1, y1, x2, y2 } = line.segment;
-  const clipped = clipLineToRect(x1, y1, x2, y2, channel.pane, channel.extendLeft, channel.extendRight);
-  if (clipped !== null) {
-    drawStyledSegment(target.context, clipped.x1, clipped.y1, clipped.x2, clipped.y2, line.style);
-  }
-}
-
 /**
- * The label a channel carries, drawn along the segment `channelTextSegment` names for its vertical alignment.
- * A selected channel with no text offers the `+ Add text` cue along that segment instead, and reports the box
+ * The label a channel carries, drawn along the segment channelTextSegment names for its vertical alignment.
+ * A selected channel with no text offers the + Add text cue along that segment instead, and reports the box
  * a press on the cue is matched against.
  */
 function paintChannelText(
@@ -624,25 +589,9 @@ function paintChannelText(
   target: ChartDrawingPaintTarget,
   channel: PaneChannel,
 ): void {
-  // While the app's editor is open on this drawing it draws the text itself, so the channel paints none and
-  // reports no cue: the press that ends the edit belongs to the pointerdown listener, not to the chart.
-  if (context.editingText === true) {
-    context.setTextHitBox?.(undefined);
-    return;
-  }
   const text = readLineText(context.settings);
   const vAlign = readTextVAlign(context.settings);
-  const seg = channelTextSegment(channel, text, vAlign);
-  const { hitBox } = drawAngledLineText(target.context, seg.x1, seg.y1, seg.x2, seg.y2, text, {
-    color: readTextColor(context.settings),
-    fontSize: readTextFontSize(context.settings),
-    selected: context.selected,
-    bold: readTextBold(context.settings),
-    italic: readTextItalic(context.settings),
-    vAlign,
-    hAlign: readTextHAlign(context.settings),
-  });
-  context.setTextHitBox?.(hitBox);
+  paintDrawingText(context, target, channelTextSegment(channel, text, vAlign));
 }
 
 function channelTextSegment(channel: PaneChannel, text: string, vAlign: TextVerticalAlign): PaneSegment {
@@ -674,15 +623,9 @@ function nearChannel(
     return false;
   }
   const onLine = paneLinesOf(context, lines.linesOf(context.settings, band)).some(({ segment }) =>
-    nearStrokedLine(x, y, segment, channel),
+    nearLine(x, y, segment, channel.extendLeft, channel.extendRight),
   );
   return onLine || pointInPolygon(x, y, channel.band);
-}
-
-/** Whether the point lies within the hit tolerance of a stroked line, along the reach the channel's ends have. */
-function nearStrokedLine(x: number, y: number, segment: PaneSegment, channel: PaneChannel): boolean {
-  const { x1, y1, x2, y2 } = segment;
-  return distanceToLine(x, y, x1, y1, x2, y2, channel.extendLeft, channel.extendRight) <= HIT_TOLERANCE_PX;
 }
 
 /** The handles of a selected channel: two corners on its first edge, then the ones its shape adds. */

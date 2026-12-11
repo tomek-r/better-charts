@@ -2,7 +2,11 @@ import { useEffect, useEffectEvent, useRef, useState, type SubmitEvent } from 'r
 import type { ChartDrawingPoint } from '../engine/drawings/drawingRecord';
 import type { TimeModel } from '../engine/bars/timeModel';
 import type { SettingValue, SettingValues } from '../engine/settings/settingInputs';
-import { DEFAULT_TIMEFRAME_VISIBILITY, type DrawingTimeframeVisibility } from '../engine/drawings/timeframeVisibility';
+import {
+  DEFAULT_TIMEFRAME_VISIBILITY,
+  sameTimeframeVisibility,
+  type DrawingTimeframeVisibility,
+} from '../engine/drawings/timeframeVisibility';
 import {
   areSettingValuesValid,
   defaultSettingValues,
@@ -13,8 +17,6 @@ import { SettingsDefaultsMenu } from './SettingsDefaultsMenu';
 import { SettingsTabs } from './SettingsTabs';
 import { buildSettingsTabs, COORDINATES_TAB_ID, type SettingsFormSchema } from './settingsTabModel';
 import { useCoordinateDraft } from './coordinates/useCoordinateDraft';
-import { useDebouncedPreview } from './useDebouncedPreview';
-import { useTimeframeVisibilityDraft } from './visibility/useTimeframeVisibilityDraft';
 
 /** The no-anchor default, one list so a form without anchors keeps a stable prop. */
 const NO_POINTS: readonly ChartDrawingPoint[] = [];
@@ -78,8 +80,36 @@ export function SettingsForm({
   const [values, setValues] = useState(initialValues);
   const [selectedTabId, setSelectedTabId] = useState<string | undefined>(initialTabId);
   const coordinates = useCoordinateDraft(initialPoints, settings.points, timeModel);
-  const timeframeVisibility = useTimeframeVisibilityDraft(initialTimeframeVisibility);
-  useDebouncedPreview(values, initialValues, settings, onPreview);
+  // The draft of the drawing's timeframe setting; only a value that differs from the stored one is saved.
+  const [timeframeVisibilityDraft, setTimeframeVisibilityDraft] = useState(initialTimeframeVisibility);
+  const timeframeVisibility = {
+    value: timeframeVisibilityDraft,
+    onChange: setTimeframeVisibilityDraft,
+    changedValue: () =>
+      sameTimeframeVisibility(timeframeVisibilityDraft, initialTimeframeVisibility)
+        ? undefined
+        : timeframeVisibilityDraft,
+  };
+
+  // The draft previews as it is edited, as OK would save it: every edit previews at once, an invalid one shows
+  // nothing, and a form without `onPreview` has nothing to say.
+  const previewsDraft = onPreview !== undefined;
+  // An owner may hand a new `initialValues` object on every render, so that prop's identity says nothing
+  // about an untouched draft; the draft the form opened with, taken once, does.
+  const openedWith = useRef(values);
+  const previewSettledDraft = useEffectEvent(() => {
+    if (values === openedWith.current || !areSettingValuesValid(settings, values)) {
+      return;
+    }
+    onPreview?.(withStoredValuesForInvalidInactiveInputs(settings, values, initialValues));
+  });
+  // Keyed on the draft alone: a preview rewrites the settings read here, which must not preview again.
+  useEffect(() => {
+    if (!previewsDraft) {
+      return;
+    }
+    previewSettledDraft();
+  }, [values, previewsDraft]);
   // The rows the form opened with, taken once: the draft object's identity says nothing about an edit, the
   // row list's does, so an untouched Coordinates tab previews nothing. A caller may hand a new
   // `onPreviewPoints` on every render, so the effect follows the rows alone.

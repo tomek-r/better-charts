@@ -1,4 +1,5 @@
 import { timeframeOptions, timeframeSection } from '../../../../shared/bridge/timeframes';
+import { samePlainValue } from '../../../../shared/samePlainValue';
 import { SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from '../../../../shared/time/units';
 import { isPlainRecord } from '../settings/settingInputs';
 
@@ -66,17 +67,7 @@ export function snapTimeframeCount(family: TimeframeCountFamily, value: number):
 
 /** Whether two settings hold the same values. */
 export function sameTimeframeVisibility(left: DrawingTimeframeVisibility, right: DrawingTimeframeVisibility): boolean {
-  return (
-    left.days === right.days &&
-    left.weeks === right.weeks &&
-    left.months === right.months &&
-    sameRange(left.minutes, right.minutes) &&
-    sameRange(left.hours, right.hours)
-  );
-}
-
-function sameRange(left: TimeframeCountRange, right: TimeframeCountRange): boolean {
-  return left.shown === right.shown && left.from === right.from && left.to === right.to;
+  return samePlainValue(left, right);
 }
 
 function isShownInRange(range: TimeframeCountRange, count: number): boolean {

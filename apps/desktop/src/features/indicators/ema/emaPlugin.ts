@@ -1,13 +1,10 @@
-import type { ChartIndicatorPlugin } from '../chartIndicatorPlugin';
-import { lengthInput, lineStyle, sourceInput } from '../indicatorInputs';
-import { DEFAULT_COLOR, DEFAULT_LENGTH, DEFAULT_SOURCE, EmaIndicator, PLOT_STYLE } from './emaIndicator';
+import { movingAveragePlugin } from '../closedAverageIndicator';
+import { EmaIndicator } from './emaIndicator';
 
-export const emaPlugin = {
+export const emaPlugin = movingAveragePlugin({
   id: 'ema',
   title: 'Moving Average Exponential',
   shortTitle: 'EMA',
-  pane: 'overlay',
-  inputs: [lengthInput(DEFAULT_LENGTH), sourceInput(DEFAULT_SOURCE)],
-  styles: [lineStyle(PLOT_STYLE, 'EMA', DEFAULT_COLOR)],
+  styleTitle: 'EMA',
   indicatorClass: EmaIndicator,
-} as const satisfies ChartIndicatorPlugin;
+});

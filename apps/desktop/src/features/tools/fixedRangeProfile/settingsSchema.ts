@@ -1,7 +1,8 @@
 import { withOpacityPercent } from '../../../shared/theme/hexColor';
 import { palette } from '../../../shared/theme/palette';
-import type { SettingInputDefinition } from '../../chart/engine/settings/settingInputs';
-import type { SettingStyleDefinition } from '../../chart/engine/settings/settingStyles';
+import { settingInput, type SettingInputDefinition } from '../../chart/engine/settings/settingInputs';
+import { settingStyle, type SettingStyleDefinition } from '../../chart/engine/settings/settingStyles';
+import { lineStyleDef } from '../geometry/lineSettingsSchemas';
 import {
   DEFAULT_ROW_COUNT,
   DEFAULT_TICKS_PER_ROW,
@@ -32,49 +33,25 @@ export const VALUES_RIGHT_OF_LINE = 'Right';
  * ask for the profile again; volume and Extend Right only repaint.
  */
 export const FIXED_RANGE_PROFILE_INPUTS: readonly SettingInputDefinition[] = [
-  {
-    kind: 'string',
-    id: 'rowsLayout',
-    title: 'Rows Layout',
-    defaultValue: ROWS_BY_TICKS,
-    options: [ROWS_BY_TICKS, ROWS_BY_COUNT],
-  },
-  {
-    kind: 'int',
-    id: 'rowCount',
-    title: 'Row Size',
-    defaultValue: DEFAULT_ROW_COUNT,
+  settingInput('string', 'rowsLayout', 'Rows Layout', ROWS_BY_TICKS, { options: [ROWS_BY_TICKS, ROWS_BY_COUNT] }),
+  settingInput('int', 'rowCount', 'Row Size', DEFAULT_ROW_COUNT, {
     minValue: 1,
     maxValue: 128,
     step: 1,
     activeWhen: { inputId: 'rowsLayout', equals: ROWS_BY_COUNT },
-  },
-  {
-    kind: 'int',
-    id: 'ticksPerRow',
-    title: 'Ticks Per Row',
-    defaultValue: DEFAULT_TICKS_PER_ROW,
+  }),
+  settingInput('int', 'ticksPerRow', 'Ticks Per Row', DEFAULT_TICKS_PER_ROW, {
     minValue: 1,
     maxValue: MAX_TICKS_PER_ROW,
     step: 1,
     activeWhen: { inputId: 'rowsLayout', equals: ROWS_BY_TICKS },
-  },
-  {
-    kind: 'string',
-    id: 'volume',
-    title: 'Volume',
-    defaultValue: VOLUME_UP_DOWN,
-    options: [VOLUME_UP_DOWN, VOLUME_TOTAL, VOLUME_DELTA],
-  },
-  {
-    kind: 'int',
-    id: 'valueAreaPercent',
-    title: 'Value Area Volume %',
-    defaultValue: DEFAULT_VALUE_AREA_PERCENT,
+  }),
+  settingInput('string', 'volume', 'Volume', VOLUME_UP_DOWN, { options: [VOLUME_UP_DOWN, VOLUME_TOTAL, VOLUME_DELTA] }),
+  settingInput('int', 'valueAreaPercent', 'Value Area Volume %', DEFAULT_VALUE_AREA_PERCENT, {
     minValue: 1,
     maxValue: 100,
     step: 1,
-  },
+  }),
   { kind: 'bool', id: 'extendRight', title: 'Extend Right', defaultValue: true },
 ];
 
@@ -87,10 +64,7 @@ export const FIXED_RANGE_PROFILE_STYLES: readonly SettingStyleDefinition[] = [
   { kind: 'color', id: 'downVolume', title: 'Down Volume', defaults: { color: palette.sell } },
   // Off by default so drawings saved before the labels existed look unchanged.
   { kind: 'color', id: 'values', title: 'Values', defaults: { visible: false, color: palette.text } },
-  {
-    kind: 'choice',
-    id: 'valuesPosition',
-    title: 'Values Position',
+  settingStyle('choice', 'valuesPosition', 'Values Position', {
     defaultValue: VALUES_CENTERED_ON_LINE,
     options: [
       { value: VALUES_LEFT_OF_LINE, title: VALUES_LEFT_OF_LINE },
@@ -98,51 +72,27 @@ export const FIXED_RANGE_PROFILE_STYLES: readonly SettingStyleDefinition[] = [
       { value: VALUES_RIGHT_OF_LINE, title: VALUES_RIGHT_OF_LINE },
     ],
     parentId: 'values',
-  },
-  {
-    kind: 'color',
-    id: 'valuesBackground',
-    title: 'Values Background',
+  }),
+  settingStyle('color', 'valuesBackground', 'Values Background', {
     defaults: { color: TRANSPARENT_BOX_DEFAULT_COLOR },
     parentId: 'values',
-  },
-  {
-    kind: 'line',
-    id: 'poc',
-    title: 'POC',
-    defaults: { visible: true, color: palette.profilePoc, width: 1, style: 'solid' },
-  },
-  {
-    kind: 'line',
-    id: 'vah',
-    title: 'VAH',
-    defaults: { visible: true, color: palette.textBright, width: 1, style: 'dashed' },
-  },
-  {
-    kind: 'line',
-    id: 'val',
-    title: 'VAL',
-    defaults: { visible: true, color: palette.textBright, width: 1, style: 'dashed' },
-  },
-  {
-    kind: 'number',
-    id: 'widthPercent',
-    title: 'Width (% of range)',
+  }),
+  lineStyleDef('poc', 'POC', { visible: true, color: palette.profilePoc, width: 1, style: 'solid' }),
+  lineStyleDef('vah', 'VAH', { visible: true, color: palette.textBright, width: 1, style: 'dashed' }),
+  lineStyleDef('val', 'VAL', { visible: true, color: palette.textBright, width: 1, style: 'dashed' }),
+  settingStyle('number', 'widthPercent', 'Width (% of range)', {
     defaultValue: 20,
     minValue: 1,
     maxValue: 100,
     step: 1,
-  },
-  {
-    kind: 'choice',
-    id: 'placement',
-    title: 'Placement',
+  }),
+  settingStyle('choice', 'placement', 'Placement', {
     defaultValue: PLACEMENT_LEFT,
     options: [
       { value: PLACEMENT_LEFT, title: PLACEMENT_LEFT },
       { value: PLACEMENT_RIGHT, title: PLACEMENT_RIGHT },
     ],
-  },
+  }),
   // Listed last but painted first, under the bars and level lines. Transparent until the user picks an opacity,
   // so drawings saved before the box existed look unchanged.
   { kind: 'color', id: 'histogramBox', title: 'Histogram Box', defaults: { color: TRANSPARENT_BOX_DEFAULT_COLOR } },

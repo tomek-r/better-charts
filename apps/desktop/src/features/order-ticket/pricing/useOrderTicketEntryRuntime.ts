@@ -24,9 +24,7 @@ export function useOrderTicketEntryRuntime(
   const setters = stores.setters.draft;
 
   return {
-    ...selectDraftOrderGeometry(draft),
-    priceMode: draft.priceMode,
-    stagedDragging: draft.stagedDragging,
+    ...draft,
     quote: inputs.quote,
     getCurrentQuote: inputs.getCurrentQuote,
     setEntry: setters.setEntry,

@@ -36,7 +36,6 @@ import { ChartIndicators } from '../indicators/chartIndicators';
 import { IndicatorSelection } from '../indicators/indicatorSelection';
 import type { IndicatorLegendCommands } from '../legend/indicatorLegend';
 import { ChartLiveBars } from './chartLiveBars';
-import { resetPaneToEnd, sizeChartToHost } from './chartPaneView';
 import type { ChartTypeBarSource } from '../bars/chartTypeBars';
 import { createChartTypeBars } from './chartTypeWiring';
 
@@ -96,9 +95,7 @@ export class ChartController {
   onToolRelease?: () => void;
 
   /** The app's commands for the legend's row buttons; null while none is mounted. */
-  setIndicatorCommands(commands: IndicatorLegendCommands | null): void {
-    this.chartIndicators.setCommands(commands);
-  }
+  setIndicatorCommands = (commands: IndicatorLegendCommands | null): void => this.chartIndicators.setCommands(commands);
 
   constructor(
     private readonly host: HTMLDivElement,
@@ -258,19 +255,15 @@ export class ChartController {
     return this.history.replace(candles, options);
   }
 
-  updateCandle(candle: Candle): void {
-    this.liveBars.update(candle);
-  }
+  updateCandle = (candle: Candle): void => this.liveBars.update(candle);
 
-  candleUpdateCount(): number {
-    return this.liveBars.updateCount();
-  }
+  candleUpdateCount = (): number => this.liveBars.updateCount();
 
   resetView(): void {
     if (!this.bars.length || this.removed) {
       return;
     }
-    resetPaneToEnd(this.view, this.scaleControls);
+    this.resetPaneToEnd();
     // A reset returns the default zoom, which leaves the footprint style's columns too narrow to read.
     this.readouts.ensureFootprintRoom();
   }
@@ -285,23 +278,17 @@ export class ChartController {
   }
 
   /** Asks for one older page now; the idle prefetch calls it, the scroll path gates it on a revealed gap. */
-  prefetchOlderHistory(): void {
-    this.history.prefetchOlder();
-  }
+  prefetchOlderHistory = (): void => this.history.prefetchOlder();
 
   /**
    * Asks for one older page while the pane still shows empty space before its oldest bar, which a draw that
    * filled only part of the screen leaves. The pane answers the range its queued write will produce, so the gap
    * is read exactly as the bars just handed over lay it out.
    */
-  requestOlderIfGapRevealed(): void {
-    this.history.requestIfGapRevealed();
-  }
+  requestOlderIfGapRevealed = (): void => this.history.requestIfGapRevealed();
 
   /** Bars the first history request should ask for, given the pane as measured now. */
-  initialHistoryBars(): number {
-    return this.history.initialBars();
-  }
+  initialHistoryBars = (): number => this.history.initialBars();
 
   /**
    * Prepends a page of older bars and re-anchors the pane so the visible bars do
@@ -332,9 +319,8 @@ export class ChartController {
     this.readouts.refresh();
   }
   /** Shows every bar in `zone`'s wall clock; broker time until the broker offset is known. */
-  setTimeZone(zone: string, brokerUtcOffsetMinutes: number | null): void {
+  setTimeZone = (zone: string, brokerUtcOffsetMinutes: number | null): void =>
     this.readouts.setTimeZone(zone, brokerUtcOffsetMinutes);
-  }
   /**
    * Draws the chart's bar style: the candles on the anchor, or a series of its own for every other style. A
    * chart type also asks for the bars it draws from the candles the chart holds, or brings them back when a
@@ -378,38 +364,22 @@ export class ChartController {
    * and its symbol tag, whether the countdown tag is drawn, what the Bid/Ask quote draws of itself, and
    * how the axis, the pointer and the footer write time.
    */
-  setScalesAppearance(appearance: ChartScalesAppearance): void {
-    this.scales.applyAppearance(appearance);
-  }
+  setScalesAppearance = (appearance: ChartScalesAppearance): void => this.scales.applyAppearance(appearance);
   /** What the chart draws of its scales and lines, read back from the collaborators that own each part. */
-  scalesState(): ChartScalesState {
-    return this.scales.drawnState();
-  }
+  scalesState = (): ChartScalesState => this.scales.drawnState();
   /** The real Bid and Ask and where the chart draws them, which the dev test hook reads back. */
   readonly quotePrices = () => this.priceLines.quotePrices();
   /** The OHLC line and the indicator rows that the settings dialog's Status line tab controls. */
-  statusLine(): ChartStatusLine {
-    return this.readouts.statusLine();
-  }
+  statusLine = (): ChartStatusLine => this.readouts.statusLine();
   /** The price scale as it is drawn now: whether it fits the data itself, its spacing and its direction. */
-  priceScaleState(): PriceScaleState {
-    return this.scales.priceScaleState();
-  }
+  priceScaleState = (): PriceScaleState => this.scales.priceScaleState();
   /** Fits the price scale to the data it shows, or stops it doing so. */
-  setAutoScale(on: boolean): void {
-    this.scales.setAutoScale(on);
-  }
+  setAutoScale = (on: boolean): void => this.scales.setAutoScale(on);
   /** The colour, dash and thickness of the pointer's crosshair lines, which every tool draws the pointer with. */
-  crosshairStyle(): ChartSizedLineAppearance {
-    return this.appearance.crosshairStyle();
-  }
+  crosshairStyle = (): ChartSizedLineAppearance => this.appearance.crosshairStyle();
   /** UTC now as the broker's ticks tell it; the desktop clock until a live tick and the broker's offset are known. */
-  clockNowMs(): number {
-    return this.readouts.clockNowMs();
-  }
-  getData(): readonly RenderBar[] {
-    return this.bars;
-  }
+  clockNowMs = (): number => this.readouts.clockNowMs();
+  getData = (): readonly RenderBar[] => this.bars;
   /** The bar facts a time scale, a slot or a preview date is read against: the bars, their timeframe and the last one. */
   get timeModel(): TimeModel {
     return this.data;
@@ -431,44 +401,27 @@ export class ChartController {
     this.readouts.setQuoteClock(quote);
     this.scales.syncCountdown();
   }
-  setCountdownPending(pending: boolean): void {
-    this.readouts.setCountdownPending(pending);
-  }
-  visibleRange(): { from: number; to: number } | null {
-    return this.view.visibleRange();
-  }
-  diagnosticViewport(): DiagnosticViewport {
-    return this.view.diagnosticViewport();
-  }
+  setCountdownPending = (pending: boolean): void => this.readouts.setCountdownPending(pending);
+  visibleRange = (): { from: number; to: number } | null => this.view.visibleRange();
+  diagnosticViewport = (): DiagnosticViewport => this.view.diagnosticViewport();
+
   resize(): void {
     if (this.removed) {
       return;
     }
-    sizeChartToHost(this.chart, this.host, this.view);
+    this.sizeChartToHost();
     this.refreshOverlays();
   }
 
-  viewport(): RenderViewport {
-    return this.view.viewport();
-  }
+  viewport = (): RenderViewport => this.view.viewport();
 
-  timeToX(timeMs: number): number {
-    return this.view.timeToX(timeMs);
-  }
+  timeToX = (timeMs: number): number => this.view.timeToX(timeMs);
   /** Every pointer shows axis labels (host CSS px), and the active tool hears the move. */
-  movePointerReadout(x: number, y: number): void {
-    this.pointer.move(x, y);
-  }
-  hidePointerReadout(): void {
-    this.pointer.hide();
-  }
-  drawTools(target: ChartDrawTarget): void {
-    this.tools.draw(target);
-  }
+  movePointerReadout = (x: number, y: number): void => this.pointer.move(x, y);
+  hidePointerReadout = (): void => this.pointer.hide();
+  drawTools = (target: ChartDrawTarget): void => this.tools.draw(target);
   /** The drawings each host series paints, bottom first, and the place the pane gives that series. */
-  drawingHostOrders(): readonly DrawingHostOrder[] {
-    return this.stacking.drawingHostOrders();
-  }
+  drawingHostOrders = (): readonly DrawingHostOrder[] => this.stacking.drawingHostOrders();
   resetTools(reason: ChartToolResetReason): void {
     this.tools.resetTools(reason);
     // The reset removes every drawing from the chart without a save, so only the list readers hear it.
@@ -476,9 +429,7 @@ export class ChartController {
   }
 
   /** Whether the shown symbol's market is open, as the legend's dot reports it. */
-  setMarketStatus(status: MarketStatus, label: string): void {
-    this.readouts.setMarketStatus(status, label);
-  }
+  setMarketStatus = (status: MarketStatus, label: string): void => this.readouts.setMarketStatus(status, label);
 
   setConnectionStatus(state: BridgeState, identity = ''): void {
     this.readouts.setConnection(state, identity);
@@ -518,5 +469,31 @@ export class ChartController {
   /** Read-only seam onto the bar cache, which BarSeriesController owns and writes. */
   private get bars(): readonly RenderBar[] {
     return this.data.bars;
+  }
+
+  /**
+   * Puts the pane back to the end anchor. The reset fits the scale to the data it now shows (see resetToEnd)
+   * but leaves the auto scale option where the user put it: it also runs on every selection change, and a scale
+   * that started following each tick there would rescale the pane under the pointer. resetChartView is the
+   * reset the user asks for.
+   */
+  private resetPaneToEnd(): void {
+    this.view.resetToEnd();
+    this.view.clearRetainedPrices();
+    this.scaleControls.sync();
+  }
+
+  /**
+   * Sizes the chart to its host and re-measures the pane the tools hit-test against. The native resize retains
+   * bar spacing and right offset, and forcing a paint updates pane dimensions before the helper time series is
+   * extended; the crosshair tool rejects pointer positions outside the pane, so the bounds are measured here
+   * rather than waiting for the next overlay paint.
+   */
+  private sizeChartToHost(): void {
+    const spacing = this.chart.timeScale().options().barSpacing;
+    const { width, height } = this.host.getBoundingClientRect();
+    this.chart.resize(Math.max(1, Math.floor(width)), Math.max(1, Math.floor(height)), true);
+    this.view.measurePane();
+    this.view.ensureFuture(spacing);
   }
 }

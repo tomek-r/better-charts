@@ -1,5 +1,6 @@
 import type { CustomBarItemData, Time } from 'lightweight-charts';
 import type { SeriesRenderingTarget } from '../customBarRenderer';
+import { sameOriginalData } from '../customBarVisibleRange';
 import { footprintStackedZones, type FootprintStackedZone } from './footprintStackedZones';
 import type { FootprintTextMark } from './footprintSummary';
 import { paintValueAreaMarkers, type FootprintValueAreaMark } from './footprintValueArea';
@@ -33,28 +34,6 @@ interface StackedZonesMemo {
 }
 
 /**
- * Whether `memo` holds the zones of exactly these bars and this stack. Every point is compared by its reference and
- * not by its contents: a middle bar's footprint page arriving, or a bar at `length - 2` being finalized, replaces
- * that one bar's point under a series whose length, first bar and last bar never move, so only the whole list of
- * points tells the zones computed before the change from the zones it asks for.
- */
-function sameStackedZonesPoints(
-  memo: StackedZonesMemo,
-  bars: readonly CustomBarItemData<Time, VolumeFootprintPoint>[],
-  count: number,
-): boolean {
-  if (memo.count !== count || memo.points.length !== bars.length) {
-    return false;
-  }
-  for (let i = 0; i < bars.length; i += 1) {
-    if (memo.points[i] !== bars[i]?.originalData) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/**
  * What one footprint renderer remembers between its paints: the stacked zones of the whole series and the widths of
  * the texts it measured. A repaint of the same bars — a pan, a zoom, a hover — costs neither a scan of every bar nor a
  * canvas measure of a number it already knows, which are the two costliest parts of a paint.
@@ -71,7 +50,7 @@ export class FootprintRenderCache {
     count: number,
   ): readonly FootprintStackedZone[] {
     const memo = this.zoneMemo;
-    if (memo !== null && sameStackedZonesPoints(memo, bars, count)) {
+    if (memo !== null && memo.count === count && sameOriginalData(memo.points, bars)) {
       return memo.zones;
     }
     const points = bars.map((bar) => bar.originalData);

@@ -1,5 +1,5 @@
 import type { ChartIndicatorPlugin } from '../chartIndicatorPlugin';
-import { lengthInput, lineStyle, sourceInput } from '../indicatorInputs';
+import { backgroundStyle, lengthInput, lineStyle, sourceInput } from '../indicatorInputs';
 import {
   BACKGROUND_STYLE,
   DEFAULT_BACKGROUND_COLOR,
@@ -26,12 +26,7 @@ export const rsiPlugin = {
     lineStyle(UPPER_BAND_STYLE, 'Upper Band', DEFAULT_BAND_COLOR, 'dashed'),
     lineStyle(MIDDLE_BAND_STYLE, 'Middle Band', DEFAULT_MIDDLE_BAND_COLOR, 'dotted'),
     lineStyle(LOWER_BAND_STYLE, 'Lower Band', DEFAULT_BAND_COLOR, 'dashed'),
-    {
-      kind: 'color',
-      id: BACKGROUND_STYLE,
-      title: 'Background',
-      defaults: { visible: true, color: DEFAULT_BACKGROUND_COLOR },
-    },
+    backgroundStyle(BACKGROUND_STYLE, DEFAULT_BACKGROUND_COLOR),
   ],
   indicatorClass: RsiIndicator,
 } as const satisfies ChartIndicatorPlugin;

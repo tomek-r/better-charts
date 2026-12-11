@@ -2,6 +2,7 @@ import { palette } from '../../../shared/theme/palette';
 import type { ChartDrawingPointRule } from '../../chart/engine/drawings/toolDrawings';
 import {
   isColorText,
+  settingInput,
   type SettingInputDefinition,
   type SettingInputEnumOption,
   type SettingValues,
@@ -49,20 +50,10 @@ export const SHOW_PRICE_INPUT_ID = 'showPrice';
 export const SHOW_TIME_INPUT_ID = 'showTime';
 
 /** TradingView's Price label switch: whether the drawing's price is tagged on the price axis. */
-export const PRICE_LABEL_INPUT: SettingInputDefinition = {
-  kind: 'bool',
-  id: SHOW_PRICE_INPUT_ID,
-  title: 'Price label',
-  defaultValue: true,
-};
+export const PRICE_LABEL_INPUT = settingInput('bool', SHOW_PRICE_INPUT_ID, 'Price label', true);
 
 /** TradingView's Time label switch: whether the drawing's time is tagged on the time axis. */
-export const TIME_LABEL_INPUT: SettingInputDefinition = {
-  kind: 'bool',
-  id: SHOW_TIME_INPUT_ID,
-  title: 'Time label',
-  defaultValue: true,
-};
+export const TIME_LABEL_INPUT = settingInput('bool', SHOW_TIME_INPUT_ID, 'Time label', true);
 
 /** The input ids TradingView's two-point Style options are stored under. */
 export const SHOW_MIDDLE_POINT_INPUT_ID = 'showMiddlePoint';
@@ -80,38 +71,20 @@ const LINE_END_CHOICES: readonly SettingInputEnumOption[] = [
 ];
 
 /** TradingView's Middle point switch: whether the line's midpoint shows, to drag the whole line by. */
-export const MIDDLE_POINT_INPUT: SettingInputDefinition = {
-  kind: 'bool',
-  id: SHOW_MIDDLE_POINT_INPUT_ID,
-  title: 'Middle point',
-  defaultValue: false,
-};
+export const MIDDLE_POINT_INPUT = settingInput('bool', SHOW_MIDDLE_POINT_INPUT_ID, 'Middle point', false);
 
 /** TradingView's Price labels switch: whether each anchor's price is written beside that anchor. */
-export const PRICE_LABELS_INPUT: SettingInputDefinition = {
-  kind: 'bool',
-  id: SHOW_PRICE_LABELS_INPUT_ID,
-  title: 'Price labels',
-  defaultValue: false,
-};
+export const PRICE_LABELS_INPUT = settingInput('bool', SHOW_PRICE_LABELS_INPUT_ID, 'Price labels', false);
 
 /** TradingView's Left end choice: how the line's anchor with the smaller x ends. */
-export const LEFT_END_INPUT: SettingInputDefinition = {
-  kind: 'enum',
-  id: LEFT_END_INPUT_ID,
-  title: 'Left end',
-  defaultValue: 'normal',
+export const LEFT_END_INPUT = settingInput('enum', LEFT_END_INPUT_ID, 'Left end', 'normal', {
   options: LINE_END_CHOICES,
-};
+});
 
 /** TradingView's Right end choice: how the line's anchor with the larger x ends. */
-export const RIGHT_END_INPUT: SettingInputDefinition = {
-  kind: 'enum',
-  id: RIGHT_END_INPUT_ID,
-  title: 'Right end',
-  defaultValue: 'normal',
+export const RIGHT_END_INPUT = settingInput('enum', RIGHT_END_INPUT_ID, 'Right end', 'normal', {
   options: LINE_END_CHOICES,
-};
+});
 
 /**
  * The Style options of a line's own anchors, in the order TradingView's Style tab lists them: the middle
@@ -203,30 +176,20 @@ export interface StatsInputDefaults {
 
 /** One of TradingView's Stats switches: a measure the drawing's card shows. */
 function statsSwitchInput({ id, title }: StatsMeasure, defaultValue: boolean): SettingInputDefinition {
-  return { kind: 'bool', id, title, defaultValue, group: STATS_GROUP };
+  return settingInput('bool', id, title, defaultValue, { group: STATS_GROUP });
 }
 
 /** TradingView's Stats position: which anchor the card stands beside. */
 function statsPositionInput(defaultValue: StatsPosition): SettingInputDefinition {
-  return {
-    kind: 'enum',
-    id: STATS_POSITION_INPUT_ID,
-    title: 'Stats position',
-    defaultValue,
+  return settingInput('enum', STATS_POSITION_INPUT_ID, 'Stats position', defaultValue, {
     options: STATS_POSITION_CHOICES,
     group: STATS_GROUP,
-  };
+  });
 }
 
 /** TradingView's Always show stats switch: whether the card shows whether or not the drawing is selected. */
 function alwaysShowStatsInput(defaultValue: boolean): SettingInputDefinition {
-  return {
-    kind: 'bool',
-    id: ALWAYS_SHOW_STATS_INPUT_ID,
-    title: 'Always show stats',
-    defaultValue,
-    group: STATS_GROUP,
-  };
+  return settingInput('bool', ALWAYS_SHOW_STATS_INPUT_ID, 'Always show stats', defaultValue, { group: STATS_GROUP });
 }
 
 /**
@@ -245,28 +208,19 @@ export function statsInputs(defaults: StatsInputDefaults = {}): readonly Setting
 }
 
 /** TradingView's Extend switch: whether the line is drawn across every pane of the chart, not the price pane alone. */
-export const EXTEND_INPUT: SettingInputDefinition = {
-  kind: 'bool',
-  id: EXTEND_INPUT_ID,
-  title: 'Extend',
-  defaultValue: true,
-};
+export const EXTEND_INPUT = settingInput('bool', EXTEND_INPUT_ID, 'Extend', true);
 
 /** The ways a line's label reads: turned along a vertical line, or written upright across it. */
 export const TEXT_ORIENTATIONS = ['vertical', 'horizontal'] as const;
 export type TextOrientation = (typeof TEXT_ORIENTATIONS)[number];
 
 /** TradingView's Text orientation choice: the way a vertical line's label is written. */
-export const TEXT_ORIENTATION_INPUT: SettingInputDefinition = {
-  kind: 'enum',
-  id: TEXT_ORIENTATION_INPUT_ID,
-  title: 'Text orientation',
-  defaultValue: 'vertical',
+export const TEXT_ORIENTATION_INPUT = settingInput('enum', TEXT_ORIENTATION_INPUT_ID, 'Text orientation', 'vertical', {
   options: [
     { value: 'vertical', title: 'Vertical' },
     { value: 'horizontal', title: 'Horizontal' },
   ],
-};
+});
 
 /** The colour every line tool starts with: TradingView's blue, which is the app's selection colour too. */
 export const DEFAULT_LINE_COLOR = palette.selection;

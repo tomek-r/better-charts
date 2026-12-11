@@ -1,6 +1,6 @@
+import { useMemo } from 'react';
 import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
-import { useStableByContent } from '../../../shared/identity/useStableByContent';
 import type { ChartTicketOverlayState } from '../../chart/workspace/useChartWorkspaceMirrorEffects';
 import { deriveOrderRiskBasis } from '../sizing/riskBasis';
 import { deriveStagedOrderDisplay } from './stagedOrderDisplay';
@@ -67,28 +67,31 @@ export function useOrderTicketChartRuntime(
     draftVersion,
   } = draft;
   // Stable between equal bands so the chart mirror effect does not re-run.
-  const slBand = useStableByContent<StopLossBand>(
-    stagedOnChart
-      ? deriveStopLossBand({
-          instrument,
-          account,
+  const slBandValue = stagedOnChart
+    ? deriveStopLossBand({
+        instrument,
+        account,
+        unitsMode,
+        riskBudget: deriveOrderRiskBasis({
           unitsMode,
-          riskBudget: deriveOrderRiskBasis({
-            unitsMode,
-            riskAmount,
-            equity: account?.equity,
-            equityAllocationPercent,
-            currency: account?.currency,
-            currencyDigits: account?.currencyDigits,
-            stagedOnChart,
-          }).sizingRiskAmount,
-          side: riskSide,
-          orderKind,
-          entry,
-          limitPrice,
-          quote,
-        })
-      : undefined,
+          riskAmount,
+          equity: account?.equity,
+          equityAllocationPercent,
+          currency: account?.currency,
+          currencyDigits: account?.currencyDigits,
+          stagedOnChart,
+        }).sizingRiskAmount,
+        side: riskSide,
+        orderKind,
+        entry,
+        limitPrice,
+        quote,
+      })
+    : undefined;
+  const slBandJson = JSON.stringify(slBandValue);
+  const slBand = useMemo(
+    () => (slBandJson === undefined ? undefined : (JSON.parse(slBandJson) as StopLossBand)),
+    [slBandJson],
   );
   const effectiveVolume = orderVolume.trim();
   // Nothing renders off-chart, so skip the derivation entirely until staged.

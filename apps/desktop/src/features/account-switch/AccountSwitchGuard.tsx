@@ -1,12 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import type { AccountSnapshot } from '../../shared/bridge/types';
 import { useEventCallback } from '../../shared/identity/useEventCallback';
+import { accountEnvironment, environmentLabel } from '../account-badge/accountEnvironment';
 import { useBridgeSessionStores } from '../bridge/BridgeSessionProvider';
-import { useBridgeAccount, useBridgeAccountSelector } from '../bridge/bridgeSelectors';
+import { useBridgeAccount, useBridgeAccountSelector, useBridgeConnectionSelector } from '../bridge/bridgeSelectors';
 import { useResetOrderTicket } from '../order-ticket/lifecycle/useResetOrderTicket';
 import { AccountSwitchDialog } from './AccountSwitchDialog';
-import { accountSwitchMessage, isAccountSwitch, type AccountIdentity } from './accountSwitch';
-import { useTradingEnabled } from './useTradingEnabled';
+
+type AccountIdentity = Pick<AccountSnapshot, 'accountLogin' | 'brokerServer'>;
+
+/**
+ * A switch is a different login or server than the last account this app run
+ * saw. The first account and a reconnect to the same account are not switches.
+ */
+function isAccountSwitch(previous: AccountIdentity | undefined, next: AccountIdentity): boolean {
+  return (
+    previous !== undefined &&
+    (previous.accountLogin !== next.accountLogin || previous.brokerServer !== next.brokerServer)
+  );
+}
+
+/** "Account was switched to Demo 19219321" — the environment is part of the safety message. */
+function accountSwitchMessage(account: AccountSnapshot): string {
+  const { kind } = accountEnvironment(account);
+  const environment = kind === 'unknown' ? '' : `${environmentLabel(kind)} `;
+  return `Account was switched to ${environment}${account.accountLogin}`;
+}
 
 /**
  * Renders the switch notice with a live account, so the balance shown inside the
@@ -15,7 +35,8 @@ import { useTradingEnabled } from './useTradingEnabled';
  */
 function LiveAccountSwitchDialog({ message, onDismiss }: { message: string; onDismiss: () => void }) {
   const account = useBridgeAccount();
-  const tradingEnabled = useTradingEnabled();
+  // Algo-trading permission the connected EA advertised; display only, never a dispatch gate.
+  const tradingEnabled = useBridgeConnectionSelector(({ status }) => status.tradingEnabled === true);
   return (
     <AccountSwitchDialog message={message} account={account} tradingEnabled={tradingEnabled} onDismiss={onDismiss} />
   );

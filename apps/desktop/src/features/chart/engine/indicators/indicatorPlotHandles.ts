@@ -2,7 +2,6 @@ import {
   type Background,
   type IPrimitivePaneRenderer,
   type IPrimitivePaneView,
-  type Logical,
   type LogicalRange,
   type PrimitivePaneViewZOrder,
   type Time,
@@ -12,7 +11,7 @@ import { ChartSeriesPrimitive } from '../surface/chartSeriesPrimitive';
 import type { RenderTarget } from '../surface/drawTarget';
 import { handleBarIndices } from './indicatorHandleIndices';
 import { handleRing } from './indicatorHandles';
-import { numericPointAt } from './indicatorSeriesValue';
+import { chartPointAt } from './indicatorSeriesValue';
 
 /** Handles paint over the line they mark, so a ring stays readable where the line crosses it. */
 const HANDLE_VIEW_Z_ORDER: PrimitivePaneViewZOrder = 'top';
@@ -129,11 +128,7 @@ export class IndicatorPlotHandles extends ChartSeriesPrimitive {
 
   /** The handle of one bar: the point it plots, at the coordinate both axes give it; null where it has none. */
   private handleAt(index: number): HandlePosition | null {
-    const series = this.series;
-    const x = this.chart?.timeScale().logicalToCoordinate(index as Logical) ?? null;
-    const point = series === null ? null : numericPointAt(series, index);
-    const y = point === null || series === null ? null : series.priceToCoordinate(point.value);
-    return x === null || y === null ? null : { x, y };
+    return chartPointAt(this.chart, this.series, index);
   }
 }
 

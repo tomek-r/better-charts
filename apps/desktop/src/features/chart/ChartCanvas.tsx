@@ -2,16 +2,17 @@ import { useBridgeConnectionSelector, useBridgeChartState } from '../bridge/brid
 import type { BridgeConnection } from '../bridge/bridgeSelectors';
 import { useChartLoadingMarketData } from '../bridge/useChartCannotBeDrawn';
 import { useChartResources } from './ChartWorkspaceProvider';
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { BridgeRefusal, bridgeRefusal } from '../../shared/bridge/bridgeRefusal';
 import type { BridgeStatus } from '../../shared/bridge/types';
 import type { WaitCopy } from '../settings/setup/BridgeAwaitingScreen';
 import { useErrorNotification } from '../../shared/ui/notification/ErrorNotifications';
+import { offersTextEditing } from '../../shared/ui/textEditing/textEditingTarget';
 import { LoadingMessage } from '../../shared/ui/loading/LoadingMessage';
 import { HistoryWaitNotice } from './historyWait/HistoryWaitNotice';
+import { useAppPlatform } from '../settings/AppSettingsProvider';
 import { useBridgeReconnectWait } from '../settings/setup/useBridgeReconnectWait';
 import { useChartContextMenu } from './contextMenu/useChartContextMenu';
-import { useResetChartViewShortcut } from './contextMenu/useResetChartViewShortcut';
 import { useScalesAndLinesMenu } from './scalesAndLinesMenu/useScalesAndLinesMenu';
 import { useScalesAndLinesShortcuts } from './scalesAndLinesMenu/useScalesAndLinesShortcuts';
 
@@ -34,6 +35,16 @@ const RECONNECTING: WaitCopy = {
   title: 'Reconnecting to MetaTrader 5…',
   hint: 'The chart updates as soon as the EA reconnects.',
 };
+
+const RESET_KEY_CODE = 'KeyR';
+
+/** Option+R on macOS, Ctrl+R elsewhere (and while the platform is unknown); no other modifier may be held. */
+function isResetViewShortcut(event: KeyboardEvent, macos: boolean): boolean {
+  if (event.code !== RESET_KEY_CODE || event.shiftKey || event.metaKey) {
+    return false;
+  }
+  return macos ? event.altKey && !event.ctrlKey : event.ctrlKey && !event.altKey;
+}
 
 /** The frame the chart draws in. It renders inside the settings host because its menu offers the settings dialog. */
 function ChartFrame({
@@ -77,7 +88,20 @@ export function ChartCanvas({ children }: { children?: ReactNode }) {
   const reconnectingCopy = reconnecting && !loadingMarketData ? RECONNECTING : undefined;
   useErrorNotification(chartError);
   useErrorNotification(protocolError);
-  useResetChartViewShortcut();
+  const { chart } = useChartResources();
+  const macos = useAppPlatform() === 'macos';
+  // Ctrl+R is the WebView's reload key, so a match is always consumed rather than reaching the WebView.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isResetViewShortcut(event, macos) || offersTextEditing(event.target)) {
+        return;
+      }
+      event.preventDefault();
+      chart.current?.resetChartView();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [chart, macos]);
   useScalesAndLinesShortcuts();
 
   return (

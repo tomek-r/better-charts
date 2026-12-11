@@ -1,6 +1,6 @@
-import { Fragment, useLayoutEffect, useRef, type RefObject } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { CaretIcon } from '../../../shared/ui/icons/CaretIcon';
-import { CheckIcon } from '../../../shared/ui/icons/CheckIcon';
+import { CheckIcon } from '../../../shared/ui/icons/sharedIcons';
 import { focusCheckedRow, handleMenuKey } from '../../../shared/ui/popup/popupMenuKeys';
 import { useOutsidePress } from '../../../shared/ui/popup/useOutsidePress';
 import { usePopupPlacement } from '../../../shared/ui/popup/usePopupPlacement';
@@ -8,7 +8,6 @@ import { useChartSettings } from '../chartSettings/ChartSettingsProvider';
 import { withBarStyle } from '../chartSettings/chartSettings';
 import { BAR_STYLE_GROUPS, barStyleLabel, type BarStyle, type BarStyleOption } from '../engine/barStyle/barStyles';
 import { BarStyleIcon } from './BarStyleIcon';
-import { useBarStyleMenu } from './useBarStyleMenu';
 import './bar-style-menu.css';
 
 /** One row of the menu: the bar type's icon and name, with a tick on the one the chart draws. */
@@ -105,7 +104,15 @@ function BarStyleMenuPanel({
  */
 export function ChartBarStyleMenu() {
   const { settings, keep } = useChartSettings();
-  const { open, triggerRef, toggle, close, dismiss } = useBarStyleMenu();
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const close = () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
+  const toggle = () => setOpen((current) => !current);
+  // A press elsewhere on the page leaves the focus where the press put it, so only Escape and a choice refocus.
+  const dismiss = () => setOpen(false);
   const current = settings.barStyle;
   const choose = (style: BarStyle) => {
     close();

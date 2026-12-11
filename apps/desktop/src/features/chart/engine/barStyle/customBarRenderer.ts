@@ -5,6 +5,7 @@ import type {
   PriceToCoordinateConverter,
   Time,
 } from 'lightweight-charts';
+import type { DevicePixelRatios } from './barBodyWidth';
 
 /** The canvas a custom series paints on, as the library's renderer signature hands it over. */
 export type SeriesRenderingTarget = Parameters<ICustomSeriesPaneRenderer['draw']>[0];
@@ -41,6 +42,26 @@ export abstract class CustomBarRenderer<Point extends CustomData<Time>, Options>
       return;
     }
     this.drawVisibleBars(target, priceConverter, data, visibleBars);
+  }
+
+  /**
+   * One bitmap-space paint: the callback runs inside the saved context the library hands over, with the
+   * device-pixel ratios it paints in and the bitmap size. The save and restore stay paired here so a
+   * renderer only writes the paint itself.
+   */
+  protected paintBitmap(
+    target: SeriesRenderingTarget,
+    paint: (
+      context: CanvasRenderingContext2D,
+      ratios: DevicePixelRatios,
+      bitmapSize: { readonly width: number; readonly height: number },
+    ) => void,
+  ): void {
+    target.useBitmapCoordinateSpace(({ context, horizontalPixelRatio, verticalPixelRatio, bitmapSize }) => {
+      context.save();
+      paint(context, { horizontalPixelRatio, verticalPixelRatio }, bitmapSize);
+      context.restore();
+    });
   }
 
   /** Paints the bars of the visible window, in the bars' own order. */

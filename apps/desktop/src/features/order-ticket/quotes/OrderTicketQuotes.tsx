@@ -1,7 +1,15 @@
-import { useOrderTicketQuotes } from './useOrderTicketQuotes';
+import { useStore } from 'zustand';
+import { useBridgeMarketSelector } from '../../bridge/bridgeSelectors';
+import { useBridgeQuotePresentation } from '../../bridge/useBridgeQuotePresentation';
+import { useOrderTicketActions, useOrderTicketStores } from '../draft/orderTicketContext';
 
 export function OrderTicketQuotes() {
-  const { bidText, askText, spreadText, spreadPoints, side: riskSide, stageFromQuote } = useOrderTicketQuotes();
+  const stores = useOrderTicketStores();
+  const actions = useOrderTicketActions();
+  const pointSize = useBridgeMarketSelector((market) => market.instrument?.pointSize);
+  const riskSide = useStore(stores.draft, (state) => state.riskSide);
+  const { bidText, askText, spreadText, spreadPoints } = useBridgeQuotePresentation(pointSize);
+  const stageFromQuote = actions.stageFromQuote;
   return (
     <>
       <div className="ticket-quote" role="group" aria-label="Order side">

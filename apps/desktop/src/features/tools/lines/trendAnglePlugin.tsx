@@ -4,7 +4,7 @@ import { extendInputs } from '../geometry/lineSettingsSchemas';
 import { formatAngleDegrees } from '../geometry/lineGeometry';
 import type { GeometricDrawingContext } from '../geometry/pointDrawingTool';
 import { createTwoPointLinePlugin, type TwoPointLineGeometry } from './linePluginFactory';
-import { LINE_ICON_FRAME, lineStyles, TREND_ANGLE_STATS_MEASURES, twoPointAnchorStyleInputs } from './lineSettings';
+import { LINE_ICON_FRAME, TREND_ANGLE_STATS_MEASURES, twoPointAnchorStyleInputs } from './lineSettings';
 
 /** The share of the line's length the angle's horizontal reference reaches, held in a readable band. */
 const REFERENCE_RADIUS_SHARE = 0.45;
@@ -42,7 +42,6 @@ export const trendAnglePlugin: ChartToolPlugin<'trendAngle'> = createTwoPointLin
   },
   withText: false,
   inputs: extendInputs(),
-  styles: lineStyles(),
   ends: { left: 'input', right: 'input' },
   styleInputs: twoPointAnchorStyleInputs(),
   stats: { measures: TREND_ANGLE_STATS_MEASURES },

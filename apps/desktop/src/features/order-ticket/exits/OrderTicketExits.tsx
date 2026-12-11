@@ -1,7 +1,15 @@
 import { useStore } from 'zustand';
-import { useOrderTicketStores } from '../draft/orderTicketContext';
+import { useShallow } from 'zustand/react/shallow';
+import {
+  useBridgeAccountSelector,
+  useBridgeMarketSelector,
+  useBridgeQuoteSelector,
+} from '../../bridge/bridgeSelectors';
+import { useOrderTicketActions, useOrderTicketStores } from '../draft/orderTicketContext';
+import { priceToTicks, tickSizeOf } from '../pricing/priceTicks';
+import { deriveStagedOrderDisplay } from '../stagedOrder/stagedOrderDisplay';
+import { stopDistanceGuard } from './stopDistance';
 import { TicketExitRow } from './TicketExitRow';
-import { useOrderTicketExits } from './useOrderTicketExits';
 
 export function OrderTicketExits() {
   const stores = useOrderTicketStores();
@@ -19,26 +27,110 @@ export function OrderTicketExits() {
 
 /** Mounted only while the section is open: collapsed tickets pay nothing for exit rows, quotes or previews. */
 function OrderTicketExitsBody() {
+  const stores = useOrderTicketStores();
+  const actions = useOrderTicketActions();
+  const { instrument, symbol } = useBridgeMarketSelector((market) => ({
+    instrument: market.instrument,
+    symbol: market.snapshot.symbol,
+  }));
+  const { currency, currencyDigits } = useBridgeAccountSelector(
+    useShallow((account) => ({ currency: account?.currency, currencyDigits: account?.currencyDigits })),
+  );
   const {
-    riskRewardLabel,
-    slTooClose,
-    tpTooClose,
-    tickKnown,
-    tpOn,
+    riskSide,
+    entry,
+    limitPrice,
+    orderKind,
+    stopLoss,
+    takeProfit,
     slOn,
+    tpOn,
+    unitsMode,
+    orderVolume,
+    volumeManual,
+    draftVersion,
+    stagedOnChart,
     tpUnit,
     slUnit,
-    tpTicksView,
-    slTicksView,
-    takeProfit,
-    setTakeProfit,
-    stopLoss,
-    setStopLoss,
-    setStopLossEditing,
-    toggleExit,
-    applyExitTicks,
-    swapExitUnit,
-  } = useOrderTicketExits();
+  } = useStore(
+    stores.draft,
+    useShallow((state) => ({
+      riskSide: state.riskSide,
+      entry: state.entry,
+      limitPrice: state.limitPrice,
+      orderKind: state.orderKind,
+      stopLoss: state.stopLoss,
+      takeProfit: state.takeProfit,
+      slOn: state.slOn,
+      tpOn: state.tpOn,
+      unitsMode: state.unitsMode,
+      orderVolume: state.orderVolume,
+      volumeManual: state.volumeManual,
+      draftVersion: state.slOn && state.tpOn ? state.draftVersion : 0,
+      stagedOnChart: state.stagedOnChart,
+      tpUnit: state.tpUnit,
+      slUnit: state.slUnit,
+    })),
+  );
+  const { riskPreview, riskProjection, riskError } = useStore(
+    stores.broker,
+    useShallow((state) => ({
+      riskPreview: slOn && tpOn ? state.riskPreview : undefined,
+      riskProjection: slOn && tpOn ? state.riskProjection : undefined,
+      riskError: state.riskError,
+    })),
+  );
+  const quote = useBridgeQuoteSelector((value) => (stagedOnChart && orderKind === 'market' ? value : undefined));
+  const effectiveVolume = orderVolume.trim();
+  const account = currency === undefined ? undefined : { currency, currencyDigits };
+  const display =
+    slOn && tpOn
+      ? deriveStagedOrderDisplay({
+          instrument,
+          account,
+          snapshot: { symbol },
+          riskSide,
+          entry,
+          limitPrice,
+          orderKind,
+          stopLoss,
+          takeProfit,
+          slOn,
+          tpOn,
+          effectiveVolume,
+          unitsMode,
+          volumeManual,
+          sizingFailed: riskError !== undefined,
+          riskPreview,
+          draftVersion,
+          lastPreview:
+            riskProjection?.draftVersion === draftVersion
+              ? riskProjection
+              : stores.coordination.riskPreviewDisplayRef.current,
+        })
+      : undefined;
+  const { tickSize, tickKnown } = tickSizeOf(instrument);
+  const stopGuard = stopDistanceGuard(
+    instrument,
+    riskSide,
+    entry,
+    slOn ? stopLoss : '',
+    tpOn ? takeProfit : '',
+    quote,
+    orderKind,
+    limitPrice,
+  );
+  const riskRewardLabel = display?.riskRewardLabel;
+  const slTooClose = stagedOnChart && Boolean(stopGuard?.slTooClose);
+  const tpTooClose = stagedOnChart && Boolean(stopGuard?.tpTooClose);
+  const tpTicksView = priceToTicks(takeProfit, tickKnown, orderKind, entry, limitPrice, tickSize);
+  const slTicksView = priceToTicks(stopLoss, tickKnown, orderKind, entry, limitPrice, tickSize);
+  const setTakeProfit = stores.setters.draft.setTakeProfit;
+  const setStopLoss = stores.setters.draft.setStopLoss;
+  const setStopLossEditing = stores.setters.draft.setStopLossEditing;
+  const toggleExit = actions.toggleExit;
+  const applyExitTicks = actions.applyExitTicks;
+  const swapExitUnit = actions.swapExitUnit;
   return (
     <div className="ticket-collapse-body">
       <TicketExitRow

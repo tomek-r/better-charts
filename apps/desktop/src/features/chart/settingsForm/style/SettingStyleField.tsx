@@ -9,6 +9,7 @@ import {
 import { ColorPickerButton } from '../../../../shared/ui/colorPicker/ColorPickerButton';
 import type { LineOptions } from '../../../../shared/ui/colorPicker/LineOptionsSection';
 import { Select } from '../../../../shared/ui/select/Select';
+import { LabelledCheckbox } from '../LabelledCheckbox';
 import {
   numberFromInput,
   numberText,
@@ -18,7 +19,27 @@ import {
 } from '../inputs/settingInputFields';
 import { PlotTypeStyleField } from './PlotTypeStyleField';
 import type { SettingStyleFieldProps } from './settingStyleFieldProps';
-import { VisibleCheckbox } from './styleControls';
+
+interface VisibleCheckboxProps {
+  readonly title: string;
+  readonly checked: boolean;
+  readonly disabled: boolean;
+  readonly onChange: (checked: boolean) => void;
+}
+
+/** The visible checkbox of a style row, labelled by the style's title. */
+function VisibleCheckbox({ title, checked, disabled, onChange }: VisibleCheckboxProps) {
+  return (
+    <LabelledCheckbox
+      className="drawing-settings-style-title"
+      checked={checked}
+      disabled={disabled}
+      onChange={onChange}
+    >
+      <span>{title}</span>
+    </LabelledCheckbox>
+  );
+}
 
 /** The thickness and dash pattern a line's picker edits; an invalid draft reads as a plain thin solid line. */
 function lineOptionsOf(

@@ -130,6 +130,19 @@ export type SettingStyleDefinition =
   | SettingStyleChoice
   | SettingStylePlotType;
 
+/**
+ * A style declared by its kind, id, title and its kind's own payload (its defaults, or its default
+ * value with options and bounds). The declaration sites read the same as the style they build.
+ */
+export function settingStyle<K extends SettingStyleDefinition['kind']>(
+  kind: K,
+  id: string,
+  title: string,
+  payload: Omit<Extract<SettingStyleDefinition, { kind: K }>, 'kind' | 'id' | 'title'>,
+): Extract<SettingStyleDefinition, { kind: K }> {
+  return { kind, id, title, ...payload } as Extract<SettingStyleDefinition, { kind: K }>;
+}
+
 /** The part of a style one stored key holds; a number or choice style is the key `id` itself. */
 export type SettingStyleField = 'visible' | 'color' | 'width' | 'style' | 'value' | 'opacity';
 

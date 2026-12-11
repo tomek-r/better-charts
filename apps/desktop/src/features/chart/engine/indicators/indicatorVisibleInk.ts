@@ -1,9 +1,9 @@
-import type { IChartApi, Logical, LogicalRange } from 'lightweight-charts';
+import type { IChartApi, LogicalRange } from 'lightweight-charts';
 import type { PlotChartPoint, PlotInk } from './indicatorPlotHits';
 import { runInk, type PlotDrawing } from './indicatorPlotInk';
 import { plotStyleRuleOf } from './indicatorPlotSeries';
 import { PLOT_BASE_PRICE, plotDrawingOf, type IndicatorPlotSeries } from './indicatorPlotStyles';
-import { numericPointAt } from './indicatorSeriesValue';
+import { chartPointAt } from './indicatorSeriesValue';
 
 /** One bar either side of the visible range, so a run leaving the pane can still be clicked near its edge. */
 const HIT_RANGE_MARGIN_BARS = 1;
@@ -57,14 +57,6 @@ function drawingOf(series: IndicatorPlotSeries): PlotDrawing {
   return plotDrawingOf(rule, rule.drawsFromZero ? series.priceToCoordinate(PLOT_BASE_PRICE) : null);
 }
 
-/** The point `series` draws at bar `index`, in its pane's CSS pixels; null where it draws none. */
-function plotPointAt(chart: IChartApi, series: IndicatorPlotSeries, index: number): PlotChartPoint | null {
-  const x = chart.timeScale().logicalToCoordinate(index as Logical);
-  const point = numericPointAt(series, index);
-  const y = point === null ? null : series.priceToCoordinate(point.value);
-  return x === null || y === null ? null : { x, y };
-}
-
 /**
  * The ink `series` draws inside `chart`'s visible range, in its pane's CSS pixels: its points run together
  * while they sit on neighbouring bars, and a bar without a point breaks the run as it breaks the line.
@@ -87,7 +79,7 @@ export function visibleInkOf(
   const { from, to } = scanRangeOf(chart, range, targetX, marginPx);
   let run: PlotChartPoint[] = [];
   for (let index = from; index <= to; index += 1) {
-    const point = plotPointAt(chart, series, index);
+    const point = chartPointAt(chart, series, index);
     if (point === null) {
       ink.push(...runInk(run, drawing));
       run = [];

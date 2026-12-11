@@ -9,32 +9,28 @@ import type { SettingStyleDefinition } from '../../chart/engine/settings/setting
 import type { ChartDrawingPaintTarget, ChartDrawTarget, ChartToolHost } from '../../chart/engine/tools/toolContract';
 import type { ChartToolIconSpec, ChartToolPlugin } from '../chartToolPlugin';
 import {
-  fractionalSlotOf,
   screenPointOf,
+  slotOrZeroOf,
+  timePriceOf,
   translateAnchors,
   type GeometricAnchor,
   type TimePriceAnchor,
 } from '../geometry/anchorPoint';
 import {
-  drawAngledLineText,
+  drawClippedStyledSegment,
   drawCrispOrthogonalLine,
   drawPriceAxisAnchorTags,
-  drawStyledSegment,
   drawTimeAxisAnchorTags,
   type LineTextOrientation,
   type TimeAxisTag,
 } from '../geometry/canvasDraw';
-import {
-  clipLineToRect,
-  distanceToLine,
-  distanceToSegment,
-  HIT_TOLERANCE_PX,
-  paneSidesReach,
-} from '../geometry/lineGeometry';
-import type { PanePoint, PaneSegment } from '../geometry/lineGeometry';
+import { paintDrawingText } from '../geometry/drawingText';
+import { nearLine, nearSegment, paneSidesReach } from '../geometry/lineGeometry';
+import type { PanePoint, PaneSegment, PaneSize } from '../geometry/lineGeometry';
 import { textSettingsInputs, type LineDrawStyle, type TextInputDefaults } from '../geometry/lineSettingsSchemas';
 import {
   anchorDragHandle,
+  handleOf,
   PointDrawingTool,
   type GeometricDrawingContext,
   type GeometricHandle,
@@ -58,15 +54,8 @@ import {
   linePoints,
   lineStyles,
   readLine,
-  readLineText,
   readSwitch,
-  readTextBold,
-  readTextColor,
-  readTextFontSize,
-  readTextHAlign,
-  readTextItalic,
   readTextOrientation,
-  readTextVAlign,
   statsInputs,
   TEXT_COLOR_INPUT_ID,
   TEXT_INPUT_ID,
@@ -506,22 +495,20 @@ function twoPointLineSpec(options: TwoPointLinePluginOptions<string>): Geometric
       if (line === null || !line.style.visible) {
         return;
       }
-      const clipped = clipLineToRect(
-        line.p1.x,
-        line.p1.y,
-        line.p2.x,
-        line.p2.y,
+      const clipped = drawClippedStyledSegment(
+        target.context,
         target.viewport.chartRect,
+        { x1: line.p1.x, y1: line.p1.y, x2: line.p2.x, y2: line.p2.y },
+        line.style,
         line.extendLeft,
         line.extendRight,
       );
       if (clipped === null) {
         return;
       }
-      drawStyledSegment(target.context, clipped.x1, clipped.y1, clipped.x2, clipped.y2, line.style);
       paintLineStyleOptions(target.context, context, line);
       if (labelled(options)) {
-        paintLineText(context, target, clipped);
+        paintDrawingText(context, target, clipped);
       }
       if (offersStats(options)) {
         drawLineStatsCard(target.context, context, line);
@@ -589,11 +576,10 @@ function nearTwoPointLine(
   options: TwoPointLinePluginOptions<string>,
 ): boolean {
   const line = twoPointGeometryOf(context, options);
-  if (line === null) {
-    return false;
-  }
-  const distance = distanceToLine(x, y, line.p1.x, line.p1.y, line.p2.x, line.p2.y, line.extendLeft, line.extendRight);
-  return distance <= HIT_TOLERANCE_PX;
+  return (
+    line !== null &&
+    nearLine(x, y, { x1: line.p1.x, y1: line.p1.y, x2: line.p2.x, y2: line.p2.y }, line.extendLeft, line.extendRight)
+  );
 }
 
 /** The handles of a two-point line: its two anchors, and the middle point while its switch shows it. */
@@ -605,31 +591,16 @@ function twoPointHandles(
   if (line === null) {
     return [];
   }
-  const handles = [anchorHandle(0, line.p1), anchorHandle(1, line.p2)];
+  const handles = [anchorDragHandle('start', 0, line.p1), anchorDragHandle('end', 1, line.p2)];
   if (readSwitch(context.settings, SHOW_MIDDLE_POINT_INPUT_ID)) {
     handles.push(middleHandle(line));
   }
   return handles;
 }
 
-/** The handle ids of the two anchors, in the order the gesture places them. */
-const ANCHOR_HANDLE_IDS = ['start', 'end'] as const;
-
-/** The handle that drags one of the two anchors, leaving the other where it is. */
-function anchorHandle(index: 0 | 1, at: PanePoint): GeometricHandle {
-  return anchorDragHandle(ANCHOR_HANDLE_IDS[index], index, at);
-}
-
 /** The middle point of TradingView's trend line: dragging it moves the whole line, both anchors together. */
 function middleHandle(line: TwoPointLineGeometry): GeometricHandle {
-  const middle = middlePointOf(line);
-  return {
-    id: SHOW_MIDDLE_POINT_INPUT_ID,
-    x: middle.x,
-    y: middle.y,
-    shape: 'circle',
-    onDrag: moveEveryAnchor,
-  };
+  return handleOf(SHOW_MIDDLE_POINT_INPUT_ID, middlePointOf(line), 'circle', moveEveryAnchor);
 }
 
 /** Every anchor moved by the pointer's travel since the line's middle: the line follows its middle point. */
@@ -645,7 +616,7 @@ function moveEveryAnchor(
   return translateAnchors(
     startAnchors,
     'timePrice',
-    slotOf(barSeries, target.timeMs) - slotOf(barSeries, middle.timeMs),
+    slotOrZeroOf(barSeries, target.timeMs) - slotOrZeroOf(barSeries, middle.timeMs),
     target.price - middle.price,
     barSeries,
   );
@@ -653,20 +624,12 @@ function moveEveryAnchor(
 
 /** The point halfway between two time-and-price anchors, or null when they are not both one. */
 function middleAnchorOf(anchors: readonly GeometricAnchor[]): TimePriceAnchor | null {
-  const [first, second] = anchors;
+  const first = timePriceOf(anchors[0]);
+  const second = timePriceOf(anchors[1]);
   if (first === undefined || second === undefined) {
     return null;
   }
-  if (!('timeMs' in first) || !('price' in first) || !('timeMs' in second) || !('price' in second)) {
-    return null;
-  }
   return { timeMs: (first.timeMs + second.timeMs) / 2, price: (first.price + second.price) / 2 };
-}
-
-/** The fractional bar slot of an instant, 0 while the loaded bars cannot place it. */
-function slotOf(barSeries: TimeModel, timeMs: number): number {
-  const slot = fractionalSlotOf(barSeries, timeMs);
-  return Number.isFinite(slot) ? slot : 0;
 }
 
 /** Whether one end of a line reaches past its anchor: its own switch, or the answer its tool fixed. */
@@ -691,7 +654,7 @@ function orthogonalLineSpec(options: OrthogonalLinePluginOptions<string>): Geome
         drawCrispOrthogonalLine(target, line.orientation, line.pos, line.from, line.to, geometry.style);
       }
       if (geometry.label !== null) {
-        paintLineText(context, target, geometry.label, canvasOrientationOf(context.settings));
+        paintDrawingText(context, target, geometry.label, canvasOrientationOf(context.settings));
       }
     },
     hitTest: (x, y, context) => nearOrthogonalLine(x, y, context, options),
@@ -724,12 +687,6 @@ interface PaneLine {
   readonly pos: number;
   readonly from: number;
   readonly to: number;
-}
-
-/** The pane extent an orthogonal line spans. */
-interface PaneSize {
-  readonly width: number;
-  readonly height: number;
 }
 
 /** An anchor in pane px, where the axis its kind does not carry is NaN. */
@@ -797,7 +754,7 @@ function paneLinesOf(shape: OrthogonalShapeSpec, anchor: OrthogonalAnchor, pane:
     return {
       orientation,
       pos: horizontal ? anchor.y : anchor.x,
-      from: shape.fromAnchor ? insidePane(start, extent) : 0,
+      from: shape.fromAnchor ? Math.max(0, Math.min(start, extent)) : 0,
       to: extent,
     };
   });
@@ -828,13 +785,7 @@ function nearOrthogonalLine(
   options: OrthogonalLinePluginOptions<string>,
 ): boolean {
   const geometry = orthogonalGeometryOf(context, options);
-  return geometry !== null && geometry.lines.some((line) => nearPaneLine(x, y, line));
-}
-
-/** Whether the pane point lies on one crisp line: inside its span and within the hit tolerance of it. */
-function nearPaneLine(x: number, y: number, line: PaneLine): boolean {
-  const { x1, y1, x2, y2 } = segmentOf(line);
-  return distanceToSegment(x, y, x1, y1, x2, y2) <= HIT_TOLERANCE_PX;
+  return geometry !== null && geometry.lines.some((line) => nearSegment(x, y, segmentOf(line)));
 }
 
 /** The handles of an orthogonal line: its one anchor, which the whole drawing hangs from. */
@@ -851,54 +802,13 @@ function orthogonalHandles(
  * small square on the one axis a price-only or time-only anchor moves along.
  */
 function singleAnchorHandle(at: PanePoint, kind: ChartDrawingAnchor): GeometricHandle {
-  return {
-    id: 'anchor',
-    x: at.x,
-    y: at.y,
-    shape: kind === 'timePrice' ? 'circle' : 'square',
-    onDrag: singleAnchorDrag,
-  };
+  return handleOf('anchor', at, kind === 'timePrice' ? 'circle' : 'square', singleAnchorDrag);
 }
 
 /** A drag of the drawing's only anchor puts it wherever the pointer is, on the parts its kind carries. */
 const singleAnchorDrag: GeometricHandle['onDrag'] = (_startAnchors, target) => [target];
 
-/** A pane coordinate held between the pane's near edge and its far one. */
-function insidePane(value: number, extent: number): number {
-  return Math.max(0, Math.min(value, extent));
-}
-
 /** The two ends of a pane line, as a segment the shared distance and text painters take. */
 function segmentOf({ orientation, pos, from, to }: PaneLine): PaneSegment {
   return orientation === 'horizontal' ? { x1: from, y1: pos, x2: to, y2: pos } : { x1: pos, y1: from, x2: pos, y2: to };
-}
-
-/**
- * The inline text a line carries, drawn along the segment it was painted on, and the `+ Add text` cue while
- * it has none and is selected, which is also the box a press on the cue is matched against. A label written
- * along its line is the default every drawing without a Text orientation choice keeps.
- */
-function paintLineText(
-  context: GeometricDrawingContext,
-  target: ChartDrawingPaintTarget,
-  { x1, y1, x2, y2 }: PaneSegment,
-  orientation: LineTextOrientation = 'alongLine',
-): void {
-  // While the app's editor is open on this drawing it draws the text itself, so the line paints none and
-  // reports no cue: the press that ends the edit belongs to the pointerdown listener, not to the chart.
-  if (context.editingText === true) {
-    context.setTextHitBox?.(undefined);
-    return;
-  }
-  const { hitBox } = drawAngledLineText(target.context, x1, y1, x2, y2, readLineText(context.settings), {
-    color: readTextColor(context.settings),
-    fontSize: readTextFontSize(context.settings),
-    bold: readTextBold(context.settings),
-    italic: readTextItalic(context.settings),
-    vAlign: readTextVAlign(context.settings),
-    hAlign: readTextHAlign(context.settings),
-    orientation,
-    selected: context.selected,
-  });
-  context.setTextHitBox?.(hitBox);
 }

@@ -1,5 +1,6 @@
 import { BID_ASK_DRAWING_MODES, type BidAskDrawingMode } from '../engine/surface/chartScalesAppearance';
 import { parseHexColor } from '../../../shared/theme/hexColor';
+import { samePlainValue } from '../../../shared/samePlainValue';
 import type { LineDashStyle } from '../../../shared/ui/colorPicker/LinePreview';
 
 /** The body and border colours of rising and falling price. */
@@ -255,6 +256,20 @@ export type ChartSettingField =
   | WholeNumberSettingField
   | ColorListSettingField;
 
+/**
+ * A field declared by its kind, key, label and default value, plus its kind's own extras (options, range or
+ * unit) where it has any. The declaration sites read the same as the field they build.
+ */
+export function settingField<K extends ChartSettingField['kind']>(
+  kind: K,
+  key: string,
+  label: string,
+  defaultValue: Extract<ChartSettingField, { kind: K }>['defaultValue'],
+  extras?: Omit<Extract<ChartSettingField, { kind: K }>, 'kind' | 'key' | 'label' | 'defaultValue'>,
+): Extract<ChartSettingField, { kind: K }> {
+  return { kind, key, label, defaultValue, ...extras } as Extract<ChartSettingField, { kind: K }>;
+}
+
 /** A titled group of fields, which a settings panel draws as one caption above their rows. */
 export interface SettingsSectionFields {
   readonly title: string;
@@ -294,12 +309,9 @@ function readIntegerInRange(raw: unknown, range: NumberRange): number | undefine
   return raw;
 }
 
-function readLineWidth(raw: unknown): number | undefined {
-  return LINE_WIDTHS.find((width) => width === raw);
-}
-
-function readPercent(raw: unknown): number | undefined {
-  return readIntegerInRange(raw, PERCENT_RANGE);
+/** The option a stored value names, undefined when it names none of them. */
+function findOption<Option>(raw: unknown, options: readonly Option[]): Option | undefined {
+  return options.find((option) => option === raw);
 }
 
 function readDecimal(raw: unknown, range: DecimalRange): number | undefined {
@@ -324,31 +336,11 @@ function readColorList(raw: unknown, length: number): readonly string[] | undefi
   return colors;
 }
 
-function readBarCount(raw: unknown): number | undefined {
-  return readIntegerInRange(raw, BAR_COUNT_RANGE);
-}
-
 function readChoice(raw: unknown, options: readonly ChoiceOption[]): string | undefined {
   if (typeof raw !== 'string') {
     return undefined;
   }
   return options.some((option) => option.value === raw) ? raw : undefined;
-}
-
-function readDashStyle(raw: unknown): LineDashStyle | undefined {
-  return LINE_DASH_STYLES.find((style) => style === raw);
-}
-
-function readFillMode(raw: unknown): BackgroundFillMode | undefined {
-  return BACKGROUND_FILL_MODES.find((mode) => mode === raw);
-}
-
-function readQuoteLineMode(raw: unknown): QuoteLineMode | undefined {
-  return QUOTE_LINE_MODES.find((mode) => mode === raw);
-}
-
-function readFontSize(raw: unknown): number | undefined {
-  return TEXT_FONT_SIZES.find((size) => size === raw);
 }
 
 function hasExactKeys(raw: unknown, expectedKeys: readonly string[]): raw is Readonly<Record<string, unknown>> {
@@ -362,50 +354,52 @@ function hasExactKeys(raw: unknown, expectedKeys: readonly string[]): raw is Rea
   return expectedKeys.every((key) => actualKeys.includes(key));
 }
 
-function readColors(record: Readonly<Record<string, unknown>>): ColorPairValue | undefined {
-  const up = readColor(record.up);
-  const down = readColor(record.down);
-  if (up === undefined || down === undefined) {
-    return undefined;
+/**
+ * The fields of a record read through their readers, built in the readers' order; undefined when any field
+ * does not read. Callers that know the stored shape check its keys themselves (readSizedLine does).
+ */
+function readFields<T>(
+  record: Readonly<Record<string, unknown>>,
+  readers: Readonly<Record<string, (value: unknown) => unknown>>,
+): T | undefined {
+  const value: Record<string, unknown> = {};
+  for (const [field, read] of Object.entries(readers)) {
+    const entry = read(record[field]);
+    if (entry === undefined) {
+      return undefined;
+    }
+    value[field] = entry;
   }
-  return { up, down };
+  return value as T;
+}
+
+/** A stored object read field by field, kept only when it holds exactly the keys its readers name. */
+function readObject<T>(
+  raw: unknown,
+  keys: readonly string[],
+  readers: Readonly<Record<string, (value: unknown) => unknown>>,
+): T | undefined {
+  return hasExactKeys(raw, keys) ? readFields(raw, readers) : undefined;
 }
 
 function readColorPair(raw: unknown): ColorPairValue | undefined {
-  return hasExactKeys(raw, COLOR_PAIR_KEYS) ? readColors(raw) : undefined;
+  return readObject<ColorPairValue>(raw, COLOR_PAIR_KEYS, { up: readColor, down: readColor });
 }
 
 function readToggledColorPair(raw: unknown): ToggledColorPairValue | undefined {
-  if (!hasExactKeys(raw, TOGGLED_COLOR_PAIR_KEYS)) {
-    return undefined;
-  }
-  const visible = readBoolean(raw.visible);
-  const colors = readColors(raw);
-  if (visible === undefined || colors === undefined) {
-    return undefined;
-  }
-  return { visible, ...colors };
+  return readObject<ToggledColorPairValue>(raw, TOGGLED_COLOR_PAIR_KEYS, {
+    visible: readBoolean,
+    up: readColor,
+    down: readColor,
+  });
 }
 
 function readToggledColor(raw: unknown): ToggledColorValue | undefined {
-  if (!hasExactKeys(raw, TOGGLED_COLOR_KEYS)) {
-    return undefined;
-  }
-  const visible = readBoolean(raw.visible);
-  const color = readColor(raw.color);
-  if (visible === undefined || color === undefined) {
-    return undefined;
-  }
-  return { visible, color };
+  return readObject<ToggledColorValue>(raw, TOGGLED_COLOR_KEYS, { visible: readBoolean, color: readColor });
 }
 
 function readLineParts(record: Readonly<Record<string, unknown>>): LineValue | undefined {
-  const color = readColor(record.color);
-  const style = readDashStyle(record.style);
-  if (color === undefined || style === undefined) {
-    return undefined;
-  }
-  return { color, style };
+  return readFields<LineValue>(record, { color: readColor, style: (value) => findOption(value, LINE_DASH_STYLES) });
 }
 
 /** The colour and dash a record holds at `width`, undefined when any of the three does not read. */
@@ -425,57 +419,38 @@ function readSizedLine(raw: unknown): SizedLineValue | undefined {
   if (hasExactKeys(raw, LINE_KEYS)) {
     return sizedLineOf(raw, DEFAULT_LINE_WIDTH);
   }
-  return hasExactKeys(raw, SIZED_LINE_KEYS) ? sizedLineOf(raw, readLineWidth(raw.width)) : undefined;
+  return hasExactKeys(raw, SIZED_LINE_KEYS) ? sizedLineOf(raw, findOption(raw.width, LINE_WIDTHS)) : undefined;
 }
 
 function readToggledLine(raw: unknown): ToggledLineValue | undefined {
-  if (!hasExactKeys(raw, TOGGLED_LINE_KEYS)) {
-    return undefined;
-  }
-  const visible = readBoolean(raw.visible);
-  const line = readLineParts(raw);
-  if (visible === undefined || line === undefined) {
-    return undefined;
-  }
-  return { visible, ...line };
+  return readObject<ToggledLineValue>(raw, TOGGLED_LINE_KEYS, {
+    visible: readBoolean,
+    color: readColor,
+    style: (value) => findOption(value, LINE_DASH_STYLES),
+  });
 }
 
 function readBackgroundFill(raw: unknown): BackgroundFillValue | undefined {
-  if (!hasExactKeys(raw, BACKGROUND_FILL_KEYS)) {
-    return undefined;
-  }
-  const mode = readFillMode(raw.mode);
-  const color = readColor(raw.color);
-  const bottomColor = readColor(raw.bottomColor);
-  if (mode === undefined || color === undefined || bottomColor === undefined) {
-    return undefined;
-  }
-  return { mode, color, bottomColor };
+  return readObject<BackgroundFillValue>(raw, BACKGROUND_FILL_KEYS, {
+    mode: (value) => findOption(value, BACKGROUND_FILL_MODES),
+    color: readColor,
+    bottomColor: readColor,
+  });
 }
 
 function readQuoteLines(raw: unknown): QuoteLinesValue | undefined {
-  if (!hasExactKeys(raw, QUOTE_LINES_KEYS)) {
-    return undefined;
-  }
-  const mode = readQuoteLineMode(raw.mode);
-  const bid = readColor(raw.bid);
-  const ask = readColor(raw.ask);
-  if (mode === undefined || bid === undefined || ask === undefined) {
-    return undefined;
-  }
-  return { mode, bid, ask };
+  return readObject<QuoteLinesValue>(raw, QUOTE_LINES_KEYS, {
+    mode: (value) => findOption(value, QUOTE_LINE_MODES),
+    bid: readColor,
+    ask: readColor,
+  });
 }
 
 function readTextStyle(raw: unknown): TextStyleValue | undefined {
-  if (!hasExactKeys(raw, TEXT_STYLE_KEYS)) {
-    return undefined;
-  }
-  const color = readColor(raw.color);
-  const fontSize = readFontSize(raw.fontSize);
-  if (color === undefined || fontSize === undefined) {
-    return undefined;
-  }
-  return { color, fontSize };
+  return readObject<TextStyleValue>(raw, TEXT_STYLE_KEYS, {
+    color: readColor,
+    fontSize: (value) => findOption(value, TEXT_FONT_SIZES),
+  });
 }
 
 type SettingValueReader = (raw: unknown) => ChartSettingValue | undefined;
@@ -488,7 +463,7 @@ export function isBackgroundFillValue(value: unknown): value is BackgroundFillVa
   if (!('mode' in value) || !('color' in value) || !('bottomColor' in value)) {
     return false;
   }
-  return readFillMode(value.mode) !== undefined;
+  return findOption(value.mode, BACKGROUND_FILL_MODES) !== undefined;
 }
 
 /** One reader per kind; the kinds whose bounds live in the field's own declaration read it there. */
@@ -500,14 +475,14 @@ const SETTING_VALUE_READERS: Readonly<
   toggledColor: readToggledColor,
   colorPair: readColorPair,
   color: readColor,
-  lineWidth: readLineWidth,
+  lineWidth: (raw) => findOption(raw, LINE_WIDTHS),
   toggledLine: readToggledLine,
   sizedLine: readSizedLine,
   backgroundFill: readBackgroundFill,
   quoteLines: readQuoteLines,
   textStyle: readTextStyle,
-  percent: readPercent,
-  barCount: readBarCount,
+  percent: (raw) => readIntegerInRange(raw, PERCENT_RANGE),
+  barCount: (raw) => readIntegerInRange(raw, BAR_COUNT_RANGE),
 };
 
 /** The value `raw` holds if it fits the field's kind, undefined when it does not. */
@@ -527,18 +502,6 @@ export function readSettingValue(field: ChartSettingField, raw: unknown): ChartS
   return SETTING_VALUE_READERS[field.kind](raw);
 }
 
-/**
- * Equality of two object values, field by field: the keys they name, and the value each key holds. A colour list
- * is compared entry by entry before this, so the pair here need only be read by key.
- */
-function sameObjectValue(first: object, second: object): boolean {
-  const keys = Object.keys(first);
-  if (keys.length !== Object.keys(second).length) {
-    return false;
-  }
-  return keys.every((key) => Reflect.get(first, key) === Reflect.get(second, key));
-}
-
 /** Whether a stored value is a colour list, which no object comparison reaches. */
 export function isColorList(value: ChartSettingValue): value is readonly string[] {
   if (!Array.isArray(value)) {
@@ -548,20 +511,7 @@ export function isColorList(value: ChartSettingValue): value is readonly string[
   return entries.every((entry) => typeof entry === 'string');
 }
 
-/** Whether two colour lists hold the same colours in the same order. */
-function sameColorList(first: readonly string[], second: readonly string[]): boolean {
-  return first.length === second.length && first.every((color, index) => color === second[index]);
-}
-
 /** Equality that looks inside the object kinds, so a reloaded copy matches the value it came from. */
 export function sameSettingValue(first: ChartSettingValue, second: ChartSettingValue): boolean {
-  const firstList = isColorList(first) ? first : null;
-  const secondList = isColorList(second) ? second : null;
-  if (firstList !== null || secondList !== null) {
-    return firstList !== null && secondList !== null && sameColorList(firstList, secondList);
-  }
-  if (typeof first !== 'object' || typeof second !== 'object') {
-    return first === second;
-  }
-  return sameObjectValue(first, second);
+  return samePlainValue(first, second);
 }

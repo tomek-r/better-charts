@@ -169,16 +169,15 @@ export class MacdIndicator extends BarByBarIndicator {
    * difference and the signal smooths that difference, so three times their sum covers both seeds.
    */
   warmupBars(settings: SettingValues): number {
-    const fast = numberSetting(settings, FAST_LENGTH_INPUT, DEFAULT_FAST_LENGTH);
-    const slow = numberSetting(settings, SLOW_LENGTH_INPUT, DEFAULT_SLOW_LENGTH);
-    const signal = numberSetting(settings, SIGNAL_LENGTH_INPUT, DEFAULT_SIGNAL_LENGTH);
+    const { fast, slow, signal } = this.resolveLengths(settings);
     return (Math.max(fast, slow) + signal) * 3;
   }
 
   protected reset(settings: SettingValues): void {
-    this.fastLength = numberSetting(settings, FAST_LENGTH_INPUT, DEFAULT_FAST_LENGTH);
-    this.slowLength = numberSetting(settings, SLOW_LENGTH_INPUT, DEFAULT_SLOW_LENGTH);
-    this.signalLength = numberSetting(settings, SIGNAL_LENGTH_INPUT, DEFAULT_SIGNAL_LENGTH);
+    const { fast, slow, signal } = this.resolveLengths(settings);
+    this.fastLength = fast;
+    this.slowLength = slow;
+    this.signalLength = signal;
     this.source = sourceSetting(settings, SOURCE_INPUT, DEFAULT_SOURCE);
     this.colors = resolveColors(settings);
     this.state = INITIAL_STATE;
@@ -206,6 +205,19 @@ export class MacdIndicator extends BarByBarIndicator {
   /** The way the MACD is drawn, which no bar changes: three plots and the zero line they sit on. */
   protected frameStyle(settings: SettingValues): Omit<IndicatorFrame, 'bars'> {
     return { plots: resolvePlots(settings, this.colors), levels: resolveLevels(settings) };
+  }
+
+  /** The three lengths `warmupBars` and `reset` both read. */
+  private resolveLengths(settings: SettingValues): {
+    readonly fast: number;
+    readonly slow: number;
+    readonly signal: number;
+  } {
+    return {
+      fast: numberSetting(settings, FAST_LENGTH_INPUT, DEFAULT_FAST_LENGTH),
+      slow: numberSetting(settings, SLOW_LENGTH_INPUT, DEFAULT_SLOW_LENGTH),
+      signal: numberSetting(settings, SIGNAL_LENGTH_INPUT, DEFAULT_SIGNAL_LENGTH),
+    };
   }
 
   /** The state once a bar closed: its source joins the two lines and its MACD joins the signal. */

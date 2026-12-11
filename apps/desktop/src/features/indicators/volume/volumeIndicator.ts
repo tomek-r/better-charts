@@ -70,20 +70,19 @@ export class VolumeIndicator extends BarByBarIndicator {
    * switched off the line draws nothing, so it warms up nothing.
    */
   warmupBars(settings: SettingValues): number {
-    if (!booleanSetting(settings, settingStyleKey(MA_STYLE, 'visible'), DEFAULT_MA_VISIBLE)) {
+    const { visible, length, type } = this.resolveAverage(settings);
+    if (!visible) {
       return 0;
     }
-    const length = numberSetting(settings, MA_LENGTH_INPUT, DEFAULT_MA_LENGTH);
-    const maType = stringSetting(settings, MA_TYPE_INPUT, DEFAULT_MA_TYPE);
-    return maType === EMA_TYPE ? length * 3 : length;
+    return type === EMA_TYPE ? length * 3 : length;
   }
 
   protected reset(settings: SettingValues): void {
     this.growingColor = colorSetting(settings, GROWING_STYLE, DEFAULT_GROWING_COLOR);
     this.fallingColor = colorSetting(settings, FALLING_STYLE, DEFAULT_FALLING_COLOR);
-    const length = numberSetting(settings, MA_LENGTH_INPUT, DEFAULT_MA_LENGTH);
-    this.average = volumeAverageOf(stringSetting(settings, MA_TYPE_INPUT, DEFAULT_MA_TYPE), length);
-    this.averageVisible = booleanSetting(settings, settingStyleKey(MA_STYLE, 'visible'), DEFAULT_MA_VISIBLE);
+    const average = this.resolveAverage(settings);
+    this.average = volumeAverageOf(average.type, average.length);
+    this.averageVisible = average.visible;
   }
 
   /** A bar's own volume: a bar that traded nothing plots 0 rather than a gap, plus the MA while it is on. */
@@ -114,5 +113,18 @@ export class VolumeIndicator extends BarByBarIndicator {
       return { plots: [volume], precision: VOLUME_PRECISION };
     }
     return { plots: [volume, averagePlot(settings)], precision: VOLUME_PRECISION };
+  }
+
+  /** The MA settings the warmup and the reset both read. */
+  private resolveAverage(settings: SettingValues): {
+    readonly visible: boolean;
+    readonly length: number;
+    readonly type: string;
+  } {
+    return {
+      visible: booleanSetting(settings, settingStyleKey(MA_STYLE, 'visible'), DEFAULT_MA_VISIBLE),
+      length: numberSetting(settings, MA_LENGTH_INPUT, DEFAULT_MA_LENGTH),
+      type: stringSetting(settings, MA_TYPE_INPUT, DEFAULT_MA_TYPE),
+    };
   }
 }

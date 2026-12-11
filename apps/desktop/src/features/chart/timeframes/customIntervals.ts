@@ -1,6 +1,7 @@
 import { RANGE_INTERVALS, TICK_INTERVALS } from '../../../shared/bridge/chartIntervals';
 import { isDrawableInterval } from '../../../shared/bridge/chartIntervalModel';
 import { timeframeOptions } from '../../../shared/bridge/timeframes';
+import { readStoredStringList, writeStoredJson } from '../../../shared/storedValue';
 
 export const customIntervalsKey = 'better-charts.custom-intervals.v1';
 
@@ -19,28 +20,11 @@ function isCustomCode(code: string): boolean {
 /** Wire codes the user typed: a drawable interval the menu does not list, de-duplicated and in stored
  * order. Missing or malformed storage yields none. `storage` is injectable for tests. */
 export function loadCustomIntervals(storage?: Pick<Storage, 'getItem'>): string[] {
-  try {
-    const raw = (storage ?? localStorage).getItem(customIntervalsKey);
-    if (raw === null) {
-      return [];
-    }
-    const value: unknown = JSON.parse(raw);
-    if (!Array.isArray(value)) {
-      return [];
-    }
-    const known = value.filter((code): code is string => typeof code === 'string' && isCustomCode(code));
-    return [...new Set(known)];
-  } catch {
-    return [];
-  }
+  return readStoredStringList(customIntervalsKey, [], isCustomCode, storage);
 }
 
 export function saveCustomIntervals(codes: readonly string[], storage?: Pick<Storage, 'setItem'>) {
-  try {
-    (storage ?? localStorage).setItem(customIntervalsKey, JSON.stringify(codes));
-  } catch {
-    /* storage is optional */
-  }
+  writeStoredJson(customIntervalsKey, codes, storage);
 }
 
 /** `codes` with `code` appended, unless it is already listed or is no interval of the user's own. */

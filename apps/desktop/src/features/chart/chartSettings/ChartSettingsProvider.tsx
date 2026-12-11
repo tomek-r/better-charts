@@ -3,7 +3,7 @@ import { useRequiredContext } from '../../../shared/context/useRequiredContext';
 import { errorText } from '../../../shared/errorText';
 import { useNotifyError } from '../../../shared/ui/notification/ErrorNotifications';
 import { useBridgeChartState, useBridgeConnectionSelector } from '../../bridge/bridgeSelectors';
-import { useChartTickPriceBasis } from '../../bridge/market/useChartTickPriceBasis';
+import { useBridgeSessionHandles } from '../../bridge/BridgeSessionProvider';
 import { useChartFootprint } from '../../footprint/useChartFootprint';
 import { useChartResources } from '../ChartWorkspaceProvider';
 import { chartScopeKey, useChartScope } from '../useChartScope';
@@ -192,8 +192,19 @@ function useChartSettingsChoice(store: ChartSettingsStore): ChartSettingsChoice 
   // settings, so the request is kept like an edit of the Scales and lines tab's own rows.
   usePriceScaleModeRequests(settings, keep);
 
-  // The Symbol tab's chart price rebuilds the shown tick interval's bars from the price it names.
-  useChartTickPriceBasis(priceBasisOf(settings.chartPrice));
+  // The Symbol tab's chart price rebuilds the shown tick interval's bars from the price it names. The choice
+  // lives in the session's ref rather than in a run's `ChartTickBars`, because a run may not have published its
+  // source yet; every read that source starts afterwards asks the ref.
+  const chartTickPriceBasis = priceBasisOf(settings.chartPrice);
+  const { chartPriceBasisRef, tickBarsRef } = useBridgeSessionHandles();
+  useEffect(() => {
+    if (chartPriceBasisRef.current === chartTickPriceBasis) {
+      return;
+    }
+    chartPriceBasisRef.current = chartTickPriceBasis;
+    // The bars on screen were built from the price before this one: the host reads that interval again.
+    tickBarsRef.current?.restart();
+  }, [chartTickPriceBasis, chartPriceBasisRef, tickBarsRef]);
 
   const choice = useMemo<ChartSettingsChoice>(
     () => ({ settings, preview, keep, revert, selectTimeZone }),

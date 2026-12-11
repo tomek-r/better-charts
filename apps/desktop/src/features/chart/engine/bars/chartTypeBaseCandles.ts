@@ -1,4 +1,5 @@
 import type { Candle } from '../../../../shared/bridge/types';
+import { samePlainFields } from '../../../../shared/samePlainValue';
 import { sameChartTypeParameters, type ChartTypeAppearance } from '../barStyle/chartTypeAppearance';
 
 /** Whether two candles hold the same bar, which decides if an answer moved anything at all. */
@@ -6,14 +7,7 @@ export function sameCandle(first: Candle | undefined, second: Candle | undefined
   if (first === undefined || second === undefined) {
     return first === second;
   }
-  return (
-    first.timeMs === second.timeMs &&
-    first.open === second.open &&
-    first.high === second.high &&
-    first.low === second.low &&
-    first.close === second.close &&
-    first.tickVolume === second.tickVolume
-  );
+  return samePlainFields(first, second, ['timeMs', 'open', 'high', 'low', 'close', 'tickVolume']);
 }
 
 /** Whether two windows hold the same bars, so an answer that moved nothing costs no write. */

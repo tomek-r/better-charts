@@ -1,3 +1,4 @@
+import { samePlainValue } from '../../../../shared/samePlainValue';
 import type { ChartDrawingCommands, ShownDrawingSettings } from './chartDrawings';
 import type {
   ChartDrawingPoint,
@@ -5,7 +6,6 @@ import type {
   ChartDrawingSelection,
   ChartToolDrawingRecord,
 } from './drawingRecord';
-import { DrawingSelectionState } from './drawingSelection';
 import { DrawingStack, drawingRefs, type DrawingRef, type DrawingStackEntry, type DrawingZOrder } from './drawingStack';
 import type { DrawingTimeframeVisibility } from './timeframeVisibility';
 import { TimeframeVisibilityStore } from './timeframeVisibilityStore';
@@ -41,6 +41,41 @@ export type DrawingCoverage = (x: number, y: number, zOrder: number) => boolean;
 interface DrawingHighlight {
   readonly source: DrawingSource;
   readonly drawingId: string;
+}
+
+/**
+ * The drawing the user has selected, if any. It notifies its listener only once the
+ * selection really changed, so a press on the already selected drawing repaints nothing.
+ */
+class DrawingSelectionState {
+  private selection: ChartDrawingSelection | null = null;
+
+  constructor(private readonly onChanged: (selection: ChartDrawingSelection | null) => void) {}
+
+  current(): ChartDrawingSelection | null {
+    return this.selection;
+  }
+
+  set(selection: ChartDrawingSelection | null): void {
+    if (isSameSelection(this.selection, selection)) {
+      return;
+    }
+    this.selection = selection;
+    this.onChanged(selection);
+  }
+
+  /** Drops the selection when it is this drawing: a deleted or replaced drawing leaves nothing selected. */
+  clearIfDrawing(toolId: string, drawingId: string): void {
+    const selection = this.selection;
+    if (selection?.toolId === toolId && selection.drawingId === drawingId) {
+      this.set(null);
+    }
+  }
+}
+
+/** Same drawing of the same tool with the same lock and visibility: nothing a toolbar or a paint would show changed. */
+function isSameSelection(current: ChartDrawingSelection | null, next: ChartDrawingSelection | null): boolean {
+  return samePlainValue(current, next);
 }
 
 /**

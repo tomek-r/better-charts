@@ -1,4 +1,5 @@
 import type { RenderViewport } from '../../chart/engine/surface/overlayRenderer';
+import { MONTH_ABBREVIATIONS } from '../../chart/timeZone/chartTimeFormat';
 import type { ProfileResult } from '../../../shared/bridge/types';
 import { drawSeparatedText } from '../../../shared/canvas/separatedText';
 import { palette } from '../../../shared/theme/palette';
@@ -19,7 +20,6 @@ const HALF_BAR = 0.5;
 const BAR_LABEL_COLOR = palette.muted;
 /** A profile whose history starts inside the range must not look complete. */
 const BAR_LABEL_PARTIAL_COLOR = palette.warnText;
-const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const BAR_LABEL_FONT = valueFont(MAX_VALUE_FONT_PX);
 const BAR_LABEL_INSET = 6;
 
@@ -120,7 +120,7 @@ function reportRect(hit: FixedRangeProfileState['hit'], prefix: ReportedRectPref
 /** `20 Mar`: UTC day and short English month, independent of the browser locale. */
 function formatUtcDayMonth(ms: number): string {
   const date = new Date(ms);
-  return `${date.getUTCDate()} ${SHORT_MONTHS[date.getUTCMonth()]}`;
+  return `${date.getUTCDate()} ${MONTH_ABBREVIATIONS[date.getUTCMonth()]}`;
 }
 
 /**

@@ -8,6 +8,7 @@ import {
   type RefObject,
   type SubmitEvent,
 } from 'react';
+import { useEventCallback } from '../../identity/useEventCallback';
 import { useBackdropDismiss } from './useBackdropDismiss';
 import { useDraggablePanel } from './useDraggablePanel';
 
@@ -124,16 +125,10 @@ export function ModalDialog({
   const titleId = useId();
   const panel = useRef<HTMLDivElement>(null);
   const { panelStyle, onHandlePointerDown } = useDraggablePanel(panel);
-  // Latest callback without re-running the focus effect (which would steal and restore focus).
-  const dismissRef = useRef(onDismiss);
-  useEffect(() => {
-    dismissRef.current = onDismiss;
-  });
+  // The latest callback, read without re-running the focus effect (which would steal and restore focus).
+  const dismiss = useEventCallback(onDismiss);
   // The same dismissal Escape runs, under the same guard: nothing over the panel owns the keyboard.
-  const backdropDismiss = useBackdropDismiss(
-    () => dismissRef.current(),
-    () => panelOwnsKeyboard(panel.current),
-  );
+  const backdropDismiss = useBackdropDismiss(dismiss, () => panelOwnsKeyboard(panel.current));
 
   useEffect(() => {
     const previous = document.activeElement;
@@ -151,7 +146,7 @@ export function ModalDialog({
       }
       if (event.key === 'Escape') {
         event.preventDefault();
-        dismissRef.current();
+        dismiss();
         return;
       }
       if (event.key !== 'Tab' || !panelElement) {
@@ -175,7 +170,7 @@ export function ModalDialog({
         previous.focus();
       }
     };
-  }, [initialFocusRef]);
+  }, [dismiss, initialFocusRef]);
 
   const scrollable = layout === 'scrollable';
   const footer =

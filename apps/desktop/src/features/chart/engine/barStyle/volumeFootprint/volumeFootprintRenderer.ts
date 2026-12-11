@@ -478,18 +478,16 @@ export class VolumeFootprintRenderer extends CustomBarRenderer<VolumeFootprintPo
   /** Paints the stack zones, then the bars' cells and candles over them, collecting what the media pass writes. */
   private paintBars(target: SeriesRenderingTarget, source: FootprintPaintSource): FootprintMarks {
     const marks: FootprintMarks = { texts: [], valueAreas: [] };
-    target.useBitmapCoordinateSpace(({ context, horizontalPixelRatio, verticalPixelRatio, bitmapSize }) => {
+    this.paintBitmap(target, (context, ratios, bitmapSize) => {
       const paint: FootprintPaint = {
         context,
         options: this.options,
         priceConverter: source.priceConverter,
-        fullWidth: barBodyWidth(source.barSpacing, horizontalPixelRatio),
+        fullWidth: barBodyWidth(source.barSpacing, ratios.horizontalPixelRatio),
         barSpacing: source.barSpacing,
         textWidth: (text, weight) => this.renderCache.textWidth(context, footprintMeasureFont(weight), text),
-        horizontalPixelRatio,
-        verticalPixelRatio,
+        ...ratios,
       };
-      context.save();
       // The bitmap context draws in device pixels, so its font measures the text in the css px the media pass writes:
       // every text is measured at the maximum size and in its own weight, which the fit rules scale their widths
       // from. The cache sets that font on each text it has not measured yet, so a bold value is measured in the bold
@@ -503,7 +501,6 @@ export class VolumeFootprintRenderer extends CustomBarRenderer<VolumeFootprintPo
       for (const bar of source.bars) {
         paintFootprintBar(paint, bar, marks);
       }
-      context.restore();
     });
     return marks;
   }

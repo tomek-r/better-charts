@@ -5,7 +5,6 @@ import { drawInfoLineCard } from './infoLineCard';
 import { createTwoPointLinePlugin } from './linePluginFactory';
 import {
   LINE_ICON_FRAME,
-  lineStyles,
   STATS_DATE_TIME_RANGE_INPUT_ID,
   STATS_PERCENT_RANGE_INPUT_ID,
   STATS_PIPS_RANGE_INPUT_ID,
@@ -57,10 +56,8 @@ export const infoLinePlugin: ChartToolPlugin<'infoLine'> = createTwoPointLinePlu
     ),
     ...LINE_ICON_FRAME,
   },
-  withText: true,
   textDefaults: INFO_LINE_TEXT_DEFAULTS,
   inputs: [...extendInputs(), ...statsInputs(INFO_LINE_STATS_DEFAULTS)],
-  styles: lineStyles(),
   ends: { left: 'input', right: 'input' },
   upgradeSettings: upgradeInfoLineSettings,
   decorate: drawInfoLineCard,

@@ -1,10 +1,4 @@
-import type {
-  IChartApiBase,
-  IPrimitivePaneRenderer,
-  IPrimitivePaneView,
-  SeriesAttachedParameter,
-  Time,
-} from 'lightweight-charts';
+import type { IPrimitivePaneRenderer, IPrimitivePaneView } from 'lightweight-charts';
 import { OtherPaneToolPasses } from './otherPaneToolPrimitive';
 import { buildChartPlugins, type ChartOverlayState } from './buildChartPlugins';
 import {
@@ -15,7 +9,7 @@ import {
 } from './drawTarget';
 import type { ChartDrawTarget } from '../tools/toolContract';
 import type { RenderViewport } from './overlayRenderer';
-import { RepaintablePrimitive } from './repaintablePrimitive';
+import { ChartSeriesPrimitive } from './chartSeriesPrimitive';
 
 /**
  * The render-facing surface the workspace primitive needs from the chart host:
@@ -46,12 +40,11 @@ export interface WorkspaceRenderHost {
  * Every pane below the price pane gets a tools' pass of its own on each refresh, so a tool that
  * spans the chart paints there too; no overlay paints on those panes.
  */
-export class WorkspacePrimitive extends RepaintablePrimitive {
+export class WorkspacePrimitive extends ChartSeriesPrimitive {
   private readonly pane: readonly IPrimitivePaneView[];
   private readonly priceAxis: readonly IPrimitivePaneView[];
   private readonly timeAxis: readonly IPrimitivePaneView[];
   private readonly otherPanes: OtherPaneToolPasses;
-  private chart: IChartApiBase<Time> | undefined;
   constructor(host: WorkspaceRenderHost, state: ChartOverlayState) {
     super();
     const overlays = buildChartPlugins(state);
@@ -87,14 +80,6 @@ export class WorkspacePrimitive extends RepaintablePrimitive {
     this.priceAxis = [{ zOrder: () => 'top', renderer: () => withOverlays(true) }];
     this.timeAxis = [{ zOrder: () => 'top', renderer: () => timeAxisPass }];
   }
-  override attached(param: SeriesAttachedParameter<Time>): void {
-    super.attached(param);
-    this.chart = param.chart;
-  }
-  override detached(): void {
-    super.detached();
-    this.chart = undefined;
-  }
   /** Repaints the price pane's passes and gives every pane below it its tools' pass, new panes included. */
   refresh(): void {
     this.requestUpdate?.();
@@ -102,7 +87,7 @@ export class WorkspacePrimitive extends RepaintablePrimitive {
   }
   /** Attaches a tools' pass to any new pane below the price pane and repaints every such pass. */
   refreshOtherPanes(): void {
-    if (this.chart !== undefined) {
+    if (this.chart !== null) {
       this.otherPanes.sync(this.chart.panes());
     }
   }

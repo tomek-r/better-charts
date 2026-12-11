@@ -217,17 +217,6 @@ export function chartIntervalLongLabel(code: string): string {
 /** A unit letter a typed input can name: a time unit, or the ticks, seconds and ranges the app builds itself. */
 type CodeUnit = TimeUnit | 'T' | 'S' | 'R';
 
-/** The units a typed suffix names; case is read before this lookup, so `M` here is months. */
-const SUFFIX_UNITS = new Map<string, CodeUnit>([
-  ['T', 'T'],
-  ['S', 'S'],
-  ['R', 'R'],
-  ['H', 'H'],
-  ['D', 'D'],
-  ['W', 'W'],
-  ['M', 'MN'],
-]);
-
 /** The units a typed prefix names, so a canonical code typed as such is read back: `H4`, `MN1`, `T37`, `R10`. */
 const PREFIX_UNITS = new Map<string, CodeUnit>([
   ['T', 'T'],
@@ -239,6 +228,11 @@ const PREFIX_UNITS = new Map<string, CodeUnit>([
   ['W', 'W'],
   ['MN', 'MN'],
 ]);
+
+/** The units a typed suffix names; case is read before this lookup, so `M` here is months. */
+const SUFFIX_UNITS = new Map(PREFIX_UNITS);
+SUFFIX_UNITS.set('M', 'MN');
+SUFFIX_UNITS.delete('MN');
 
 /** `m` after a count means minutes; every other suffix means its uppercase unit. */
 function unitOfSuffix(suffix: string): CodeUnit | undefined {

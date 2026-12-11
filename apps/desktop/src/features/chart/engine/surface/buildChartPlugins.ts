@@ -1,5 +1,5 @@
+import { layoutLabelCenters } from '../trading/labels/layoutLabelCenters';
 import type { TradingLabelLayoutState } from '../trading/labels/tradingLabelTypes';
-import { createTradingLabelsOverlay } from '../trading/labels/tradingLabelsOverlay';
 import type { OverlayRenderer } from './overlayRenderer';
 import { createPositionOverlay } from '../trading/positionOverlay';
 import type { PositionOverlayState } from '../trading/positionOverlayTypes';
@@ -11,6 +11,32 @@ export interface ChartOverlayState {
   positions: PositionOverlayState;
   staged: StagedOrderState;
   priceLines: PriceLinesState;
+}
+
+/** Final labels pass: both trading overlays queue rows, then this plugin
+ * spaces and paints them together. Price lines and risk zones stay put. */
+function createTradingLabelsOverlay(state: TradingLabelLayoutState): OverlayRenderer {
+  return {
+    id: 'trading-labels',
+    render(_ctx, { viewport }) {
+      const rows = state.pending;
+      state.pending = [];
+      rows.sort(
+        (a, b) =>
+          a.y - b.y ||
+          `${a.target.source}:${a.target.id}:${a.target.level}`.localeCompare(
+            `${b.target.source}:${b.target.id}:${b.target.level}`,
+          ),
+      );
+      const { y, height } = viewport.chartRect;
+      const centres = layoutLabelCenters(
+        rows.map((row) => row.y),
+        y,
+        y + height,
+      );
+      rows.forEach((row, i) => row.draw(centres[i]));
+    },
+  };
 }
 
 /**

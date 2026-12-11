@@ -32,7 +32,7 @@ import {
   useChartWorkspaceMirrorLayoutEffect,
 } from '../features/chart/workspace/useChartWorkspaceMirrorEffects';
 import { useOrderTicketEntryEffects } from '../features/order-ticket/pricing/useOrderTicketEntryEffects';
-import { useOrderTicketDefaultVolume } from '../features/order-ticket/sizing/useOrderTicketDefaultVolume';
+import { defaultOrderVolume } from '../features/order-ticket/sizing/defaultVolume';
 import { useOrderTicketStopLossSnap } from '../features/order-ticket/stagedOrder/useOrderTicketStopLossSnap';
 import { useOrderTicketOrderCheckEffects } from '../features/order-ticket/orderCheck/useOrderTicketOrderCheckEffects';
 import { useOrderTicketRiskPreviewEffects } from '../features/order-ticket/riskPreview/useOrderTicketRiskPreviewEffects';
@@ -246,7 +246,25 @@ export function LifecycleTicketPreviewAndMirror({
   const ticketInputs = { ...session, instrument, account, quote, snapshot, status };
   const preview = useOrderTicketPreviewRuntime(ticketInputs);
   const ticketChart = useOrderTicketChartRuntime(ticketInputs);
-  useOrderTicketDefaultVolume(instrument);
+  // Keeps the untouched Units-mode volume at the current symbol's minimum: it replaces the fallback once
+  // metadata arrives and follows a symbol change. A volume the user typed (volumeManual) is never replaced,
+  // and risk modes size their own volume.
+  const setOrderVolume = stores.setters.draft.setOrderVolume;
+  const { unitsMode, volumeManual, orderVolume } = useStore(
+    stores.draft,
+    useShallow((state) => ({
+      unitsMode: state.unitsMode,
+      volumeManual: state.volumeManual,
+      orderVolume: state.orderVolume,
+    })),
+  );
+  const defaultVolume = defaultOrderVolume(instrument);
+  useEffect(() => {
+    // A cleared field means the user is about to type a fresh volume: do not refill it underneath them.
+    if (unitsMode === 'units' && !volumeManual && orderVolume.trim() !== '' && orderVolume !== defaultVolume) {
+      setOrderVolume(defaultVolume);
+    }
+  }, [unitsMode, volumeManual, orderVolume, defaultVolume, setOrderVolume]);
   useOrderTicketStopLossSnap(ticketChart.slBand, instrument?.digits);
   useOrderTicketRiskPreviewEffects(preview.input, preview.riskBasis);
   useChartWorkspaceMirrorRefEffect(

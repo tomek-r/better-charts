@@ -22,15 +22,7 @@ import {
   FOOTPRINT_TYPES,
   FOOTPRINT_VALUES,
 } from '../engine/barStyle/volumeFootprint/footprintModes';
-import type {
-  ChartSettingField,
-  CheckboxSettingField,
-  ChoiceSettingField,
-  ColorListSettingField,
-  ToggledColorPairSettingField,
-  ToggledColorSettingField,
-  WholeNumberSettingField,
-} from './settingFields';
+import { settingField, type ChartSettingField } from './settingFields';
 
 /** How many bars the automatic row size averages over, and how many ticks one manual row spans. */
 const ATR_LENGTH_RANGE = { min: 1, max: 500 };
@@ -91,147 +83,115 @@ function choiceOptions<Value extends string>(
   return values.map((value) => ({ value, label: labels[value] }));
 }
 
-const ROW_SIZE_FIELD: ChoiceSettingField = {
-  kind: 'choice',
-  key: ROW_SIZE_MODE_KEY,
-  label: 'Row size',
-  defaultValue: FOOTPRINT_DEFAULT_ROW_SIZE_MODE,
+const ROW_SIZE_FIELD = settingField('choice', ROW_SIZE_MODE_KEY, 'Row size', FOOTPRINT_DEFAULT_ROW_SIZE_MODE, {
   options: choiceOptions(FOOTPRINT_ROW_SIZE_MODES, ROW_SIZE_LABELS),
-};
+});
 
-export const ATR_LENGTH_FIELD: WholeNumberSettingField = {
-  kind: 'wholeNumber',
-  key: ATR_LENGTH_KEY,
-  label: 'ATR length',
-  defaultValue: FOOTPRINT_DEFAULT_ATR_LENGTH,
-  range: ATR_LENGTH_RANGE,
-  visibleWhen: { key: ROW_SIZE_MODE_KEY, values: ['auto'] },
-};
+export const ATR_LENGTH_FIELD = settingField(
+  'wholeNumber',
+  ATR_LENGTH_KEY,
+  'ATR length',
+  FOOTPRINT_DEFAULT_ATR_LENGTH,
+  { range: ATR_LENGTH_RANGE, visibleWhen: { key: ROW_SIZE_MODE_KEY, values: ['auto'] } },
+);
 
-export const TICKS_PER_ROW_FIELD: WholeNumberSettingField = {
-  kind: 'wholeNumber',
-  key: TICKS_PER_ROW_KEY,
-  label: 'Ticks per row',
-  defaultValue: FOOTPRINT_DEFAULT_TICKS_PER_ROW,
-  range: TICKS_PER_ROW_RANGE,
-  visibleWhen: { key: ROW_SIZE_MODE_KEY, values: ['manual'] },
-};
+export const TICKS_PER_ROW_FIELD = settingField(
+  'wholeNumber',
+  TICKS_PER_ROW_KEY,
+  'Ticks per row',
+  FOOTPRINT_DEFAULT_TICKS_PER_ROW,
+  { range: TICKS_PER_ROW_RANGE, visibleWhen: { key: ROW_SIZE_MODE_KEY, values: ['manual'] } },
+);
 
-const DISPLAY_FIELD: ChoiceSettingField = {
-  kind: 'choice',
-  key: DISPLAY_KEY,
-  label: 'Display',
-  defaultValue: FOOTPRINT_DEFAULT_DISPLAY,
+const DISPLAY_FIELD = settingField('choice', DISPLAY_KEY, 'Display', FOOTPRINT_DEFAULT_DISPLAY, {
   options: choiceOptions(FOOTPRINT_DISPLAYS, DISPLAY_LABELS),
-};
+});
 
-const TYPE_FIELD: ChoiceSettingField = {
-  kind: 'choice',
-  key: TYPE_KEY,
-  label: 'Type',
-  defaultValue: FOOTPRINT_DEFAULT_TYPE,
+const TYPE_FIELD = settingField('choice', TYPE_KEY, 'Type', FOOTPRINT_DEFAULT_TYPE, {
   options: choiceOptions(FOOTPRINT_TYPES, TYPE_LABELS),
-};
+});
 
-const VALUES_FIELD: ChoiceSettingField = {
-  kind: 'choice',
-  key: VALUES_KEY,
-  label: 'Values',
-  defaultValue: FOOTPRINT_DEFAULT_VALUES,
+const VALUES_FIELD = settingField('choice', VALUES_KEY, 'Values', FOOTPRINT_DEFAULT_VALUES, {
   options: choiceOptions(FOOTPRINT_VALUES, VALUES_LABELS),
-};
+});
 
-const GRADIENT_FIELD: CheckboxSettingField = {
-  kind: 'checkbox',
-  key: GRADIENT_KEY,
-  label: 'Apply gradient to background',
-  defaultValue: FOOTPRINT_DEFAULT_GRADIENT,
-};
+const GRADIENT_FIELD = settingField(
+  'checkbox',
+  GRADIENT_KEY,
+  'Apply gradient to background',
+  FOOTPRINT_DEFAULT_GRADIENT,
+);
 
-const SELL_SHADES_FIELD: ColorListSettingField = {
-  kind: 'colorList',
-  key: SELL_SHADES_KEY,
-  label: 'Sell background',
-  defaultValue: FOOTPRINT_DEFAULT_SELL_SHADES,
+const SELL_SHADES_FIELD = settingField('colorList', SELL_SHADES_KEY, 'Sell background', FOOTPRINT_DEFAULT_SELL_SHADES, {
   length: SHADE_COUNT,
-};
+});
 
-const BUY_SHADES_FIELD: ColorListSettingField = {
-  kind: 'colorList',
-  key: BUY_SHADES_KEY,
-  label: 'Buy background',
-  defaultValue: FOOTPRINT_DEFAULT_BUY_SHADES,
+const BUY_SHADES_FIELD = settingField('colorList', BUY_SHADES_KEY, 'Buy background', FOOTPRINT_DEFAULT_BUY_SHADES, {
   length: SHADE_COUNT,
-};
+});
 
-const SHOW_VALUE_AREA_FIELD: CheckboxSettingField = {
-  kind: 'checkbox',
-  key: SHOW_VALUE_AREA_KEY,
-  label: 'Value area',
-  defaultValue: FOOTPRINT_DEFAULT_SHOW_VALUE_AREA,
-};
+const SHOW_VALUE_AREA_FIELD = settingField(
+  'checkbox',
+  SHOW_VALUE_AREA_KEY,
+  'Value area',
+  FOOTPRINT_DEFAULT_SHOW_VALUE_AREA,
+);
 
-export const VALUE_AREA_PERCENT_FIELD: WholeNumberSettingField = {
-  kind: 'wholeNumber',
-  key: VALUE_AREA_PERCENT_KEY,
-  label: 'Value area size',
-  defaultValue: FOOTPRINT_DEFAULT_VALUE_AREA_PERCENT,
-  range: VALUE_AREA_PERCENT_RANGE,
-  unit: '%',
-  visibleWhen: { key: SHOW_VALUE_AREA_KEY, values: [true] },
-};
+export const VALUE_AREA_PERCENT_FIELD = settingField(
+  'wholeNumber',
+  VALUE_AREA_PERCENT_KEY,
+  'Value area size',
+  FOOTPRINT_DEFAULT_VALUE_AREA_PERCENT,
+  { range: VALUE_AREA_PERCENT_RANGE, unit: '%', visibleWhen: { key: SHOW_VALUE_AREA_KEY, values: [true] } },
+);
 
-export const IMBALANCE_PERCENT_FIELD: WholeNumberSettingField = {
-  kind: 'wholeNumber',
-  key: IMBALANCE_PERCENT_KEY,
-  label: 'Imbalance',
-  defaultValue: FOOTPRINT_DEFAULT_IMBALANCE_PERCENT,
-  range: IMBALANCE_PERCENT_RANGE,
-  unit: '%',
-};
+export const IMBALANCE_PERCENT_FIELD = settingField(
+  'wholeNumber',
+  IMBALANCE_PERCENT_KEY,
+  'Imbalance',
+  FOOTPRINT_DEFAULT_IMBALANCE_PERCENT,
+  { range: IMBALANCE_PERCENT_RANGE, unit: '%' },
+);
 
 /** The pair a highlight row stores: its up side is the buy colour, its down side the sell colour. */
-const IMBALANCE_HIGHLIGHT_FIELD: ToggledColorPairSettingField = {
-  kind: 'toggledColorPair',
-  key: IMBALANCE_HIGHLIGHT_KEY,
-  label: 'Highlighting',
-  defaultValue: {
+const IMBALANCE_HIGHLIGHT_FIELD = settingField(
+  'toggledColorPair',
+  IMBALANCE_HIGHLIGHT_KEY,
+  'Highlighting',
+  {
     visible: FOOTPRINT_DEFAULT_IMBALANCE_HIGHLIGHT.visible,
     up: FOOTPRINT_DEFAULT_IMBALANCE_HIGHLIGHT.buyColor,
     down: FOOTPRINT_DEFAULT_IMBALANCE_HIGHLIGHT.sellColor,
   },
-  colorNames: { up: 'buy', down: 'sell' },
-};
+  { colorNames: { up: 'buy', down: 'sell' } },
+);
 
-const STACKED_LEVELS_FIELD: CheckboxSettingField = {
-  kind: 'checkbox',
-  key: STACKED_LEVELS_KEY,
-  label: 'Stacked levels',
-  defaultValue: FOOTPRINT_DEFAULT_STACKED_IMBALANCE.visible,
-};
+const STACKED_LEVELS_FIELD = settingField(
+  'checkbox',
+  STACKED_LEVELS_KEY,
+  'Stacked levels',
+  FOOTPRINT_DEFAULT_STACKED_IMBALANCE.visible,
+);
 
-const STACKED_LEVEL_COUNT_FIELD: WholeNumberSettingField = {
-  kind: 'wholeNumber',
-  key: STACKED_LEVEL_COUNT_KEY,
-  label: 'Levels in a stack',
-  defaultValue: FOOTPRINT_DEFAULT_STACKED_IMBALANCE.count,
-  range: STACKED_LEVELS_RANGE,
-  visibleWhen: { key: STACKED_LEVELS_KEY, values: [true] },
-};
+const STACKED_LEVEL_COUNT_FIELD = settingField(
+  'wholeNumber',
+  STACKED_LEVEL_COUNT_KEY,
+  'Levels in a stack',
+  FOOTPRINT_DEFAULT_STACKED_IMBALANCE.count,
+  { range: STACKED_LEVELS_RANGE, visibleWhen: { key: STACKED_LEVELS_KEY, values: [true] } },
+);
 
-const POC_FIELD: ToggledColorSettingField = {
-  kind: 'toggledColor',
-  key: POC_KEY,
-  label: 'POC',
-  defaultValue: { visible: FOOTPRINT_DEFAULT_POC.visible, color: FOOTPRINT_DEFAULT_POC.color },
-};
+const POC_FIELD = settingField('toggledColor', POC_KEY, 'POC', {
+  visible: FOOTPRINT_DEFAULT_POC.visible,
+  color: FOOTPRINT_DEFAULT_POC.color,
+});
 
-const SHOW_SUMMARY_FIELD: CheckboxSettingField = {
-  kind: 'checkbox',
-  key: SHOW_SUMMARY_KEY,
-  label: 'Show summary info',
-  defaultValue: FOOTPRINT_DEFAULT_SHOW_SUMMARY,
-};
+const SHOW_SUMMARY_FIELD = settingField(
+  'checkbox',
+  SHOW_SUMMARY_KEY,
+  'Show summary info',
+  FOOTPRINT_DEFAULT_SHOW_SUMMARY,
+);
 
 /** The footprint's own rows, from the width of its rows down to the value area it marks. */
 export const FOOTPRINT_VOLUME_FIELDS: readonly ChartSettingField[] = [

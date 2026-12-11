@@ -24,6 +24,12 @@ export interface PaneSegment {
   readonly y2: number;
 }
 
+/** The pane's extent in CSS px. */
+export interface PaneSize {
+  readonly width: number;
+  readonly height: number;
+}
+
 const DEGREES_PER_RADIAN = 180 / Math.PI;
 
 /**
@@ -131,6 +137,24 @@ export function distanceToLine(
 ): number {
   const range = parameterRange(x1, x2, extendLeft, extendRight);
   return distanceWithin(px, py, x1, y1, x2, y2, range.from, range.to);
+}
+
+/** Whether the point lies within the hit tolerance of a segment. */
+export function nearSegment(x: number, y: number, segment: PaneSegment): boolean {
+  return distanceToSegment(x, y, segment.x1, segment.y1, segment.x2, segment.y2) <= HIT_TOLERANCE_PX;
+}
+
+/** Whether the point lies within the hit tolerance of a line, along the reach its ends have. */
+export function nearLine(
+  x: number,
+  y: number,
+  segment: PaneSegment,
+  extendLeft: boolean,
+  extendRight: boolean,
+): boolean {
+  return (
+    distanceToLine(x, y, segment.x1, segment.y1, segment.x2, segment.y2, extendLeft, extendRight) <= HIT_TOLERANCE_PX
+  );
 }
 
 /**

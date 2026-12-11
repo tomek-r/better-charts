@@ -4,6 +4,7 @@ import { palette } from '../../../shared/theme/palette';
 import {
   isColorText,
   isFiniteInteger,
+  settingInput,
   type SettingInputBool,
   type SettingInputDefinition,
   type SettingValues,
@@ -115,37 +116,25 @@ export function textSettingsInputs(
   return [
     { kind: 'textArea', id: 'text', title: 'Text', defaultValue: '' },
     { kind: 'color', id: 'textColor', title: 'Text Color', defaultValue: options?.color ?? palette.text },
-    {
-      kind: 'int',
-      id: 'fontSize',
-      title: 'Font Size',
-      defaultValue: options?.fontSize ?? DEFAULT_TEXT_FONT_SIZE,
+    settingInput('int', 'fontSize', 'Font Size', options?.fontSize ?? DEFAULT_TEXT_FONT_SIZE, {
       options: TEXT_FONT_SIZE_OPTIONS.map((size) => ({ value: size, title: `${size}px` })),
-    },
+    }),
     { kind: 'bool', id: 'textBold', title: 'Bold', defaultValue: false },
     { kind: 'bool', id: 'textItalic', title: 'Italic', defaultValue: false },
-    {
-      kind: 'enum',
-      id: 'textVAlign',
-      title: 'Vertical Alignment',
-      defaultValue: options?.vAlign ?? 'middle',
+    settingInput('enum', 'textVAlign', 'Vertical Alignment', options?.vAlign ?? 'middle', {
       options: [
         { value: 'top', title: 'Top' },
         { value: 'middle', title: options?.middleLabel ?? 'Middle' },
         { value: 'bottom', title: 'Bottom' },
       ],
-    },
-    {
-      kind: 'enum',
-      id: 'textHAlign',
-      title: 'Horizontal Alignment',
-      defaultValue: options?.hAlign ?? 'center',
+    }),
+    settingInput('enum', 'textHAlign', 'Horizontal Alignment', options?.hAlign ?? 'center', {
       options: [
         { value: 'left', title: 'Left' },
         { value: 'center', title: 'Center' },
         { value: 'right', title: 'Right' },
       ],
-    },
+    }),
   ];
 }
 

@@ -12,7 +12,7 @@ import { PRICE_PANE_INDEX } from '../indicators/indicatorPanes';
 import type { ChartDrawingPaintTarget } from '../tools/toolContract';
 import type { ChartToolSet } from '../tools/toolSet';
 import { createDrawingPaintTarget } from './drawTarget';
-import { RepaintablePrimitive } from './repaintablePrimitive';
+import { ChartSeriesPrimitive } from './chartSeriesPrimitive';
 import type { RenderViewport } from './overlayRenderer';
 import { mergePricePane, type PricePaneItem } from './pricePaneOrder';
 
@@ -86,7 +86,7 @@ interface DrawingHost {
  * 'top' view is. The run keeps its refs bottom first so that within the run the taller drawing paints
  * last and stays on top.
  */
-class DrawingRunPrimitive extends RepaintablePrimitive {
+class DrawingRunPrimitive extends ChartSeriesPrimitive {
   private readonly deps: PricePaneStackingDeps;
   private readonly renderer: IPrimitivePaneRenderer;
   private readonly views: readonly IPrimitivePaneView[];

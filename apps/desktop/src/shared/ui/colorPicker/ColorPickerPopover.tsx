@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { withAlphaOf } from '../../theme/hexColor';
+import { solidHexColor, withAlphaOf } from '../../theme/hexColor';
 import { useOutsidePress } from '../popup/useOutsidePress';
 import { usePopupPlacement } from '../popup/usePopupPlacement';
-import { ColorGrid } from './ColorGrid';
-import { CustomColors } from './CustomColors';
+import { CustomColorEditor } from './CustomColorEditor';
+import { GREYSCALE_ROW, HUE_ROW, PALETTE_COLUMNS, TINT_AND_SHADE_ROWS } from './colorPalette';
 import { addCustomColor, loadCustomColors, saveCustomColors } from './savedCustomColors';
 import { LineOptionsSection, type LineOptions } from './LineOptionsSection';
 import { OpacityControl } from './OpacityControl';
@@ -40,6 +40,27 @@ function trapTab(event: KeyboardEvent<HTMLElement>): void {
   }
 }
 
+interface ColorSwatchButtonProps {
+  readonly color: string;
+  /** Whether this swatch is the colour in use: it is outlined and reported as pressed. */
+  readonly selected: boolean;
+  readonly onPick: (color: string) => void;
+}
+
+/** One colour of the picker's grid or custom row, named by its hex code. */
+function ColorSwatchButton({ color, selected, onPick }: ColorSwatchButtonProps) {
+  return (
+    <button
+      type="button"
+      className="color-swatch"
+      style={{ backgroundColor: color }}
+      aria-label={color}
+      aria-pressed={selected}
+      onClick={() => onPick(color)}
+    />
+  );
+}
+
 /**
  * The picker's panel: preset colours, the user's own colours, opacity and, for a line, thickness and line
  * style. Every change goes straight to `onColorChange` and the line callbacks; nothing here is saved
@@ -55,7 +76,9 @@ export function ColorPickerPopover({
   onClose,
 }: ColorPickerPopoverProps) {
   const popoverRef = useRef<HTMLDivElement>(null);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
   const [customColors, setCustomColors] = useState(loadCustomColors);
+  const [editingCustomColor, setEditingCustomColor] = useState(false);
   usePopupPlacement(anchorRef, popoverRef);
   useOutsidePress(popoverRef, anchorRef, () => onClose(false));
 
@@ -65,8 +88,18 @@ export function ColorPickerPopover({
     (pressed ?? popover?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR))?.focus();
   }, []);
 
+  const solidCurrent = solidHexColor(color).toLowerCase();
+
   // A picked colour keeps the opacity chosen so far; opacity is its own control.
   const pick = (picked: string) => onColorChange(withAlphaOf(picked, color));
+  const renderPresetRow = (row: readonly string[]) =>
+    row.map((preset) => (
+      <ColorSwatchButton key={preset} color={preset} selected={preset === solidCurrent} onPick={pick} />
+    ));
+  const closeCustomEditor = () => {
+    setEditingCustomColor(false);
+    addButtonRef.current?.focus();
+  };
   const addCustom = useCallback(
     (added: string) => {
       const next = addCustomColor(customColors, added);
@@ -76,6 +109,10 @@ export function ColorPickerPopover({
     },
     [customColors, color, onColorChange],
   );
+  const finishCustomColor = (added: string) => {
+    addCustom(added);
+    closeCustomEditor();
+  };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Escape') {
@@ -95,10 +132,42 @@ export function ColorPickerPopover({
       aria-label={`${label} options`}
       onKeyDown={handleKeyDown}
     >
-      <ColorGrid current={color} onPick={pick} />
+      <div
+        className="color-grid"
+        role="group"
+        aria-label="Preset colours"
+        style={{ gridTemplateColumns: `repeat(${PALETTE_COLUMNS}, 1fr)` }}
+      >
+        {renderPresetRow(GREYSCALE_ROW)}
+        {renderPresetRow(HUE_ROW)}
+        <div className="color-grid-gap" aria-hidden="true" />
+        {TINT_AND_SHADE_ROWS.map(renderPresetRow)}
+      </div>
       <hr className="color-divider" />
       <span className="color-section-title">Custom colours</span>
-      <CustomColors colors={customColors} current={color} onPick={pick} onAdd={addCustom} />
+      <div className="color-custom" role="group" aria-label="Custom colours">
+        {customColors.map((customColor) => (
+          <ColorSwatchButton
+            key={customColor}
+            color={customColor}
+            selected={customColor === solidCurrent}
+            onPick={pick}
+          />
+        ))}
+        <button
+          ref={addButtonRef}
+          type="button"
+          className="color-swatch color-add"
+          aria-label="Add custom colour"
+          aria-expanded={editingCustomColor}
+          onClick={() => setEditingCustomColor((open) => !open)}
+        >
+          +
+        </button>
+      </div>
+      {editingCustomColor ? (
+        <CustomColorEditor initialColor={solidCurrent} onAdd={finishCustomColor} onClose={closeCustomEditor} />
+      ) : null}
       <hr className="color-divider" />
       <OpacityControl color={color} onChange={onColorChange} />
       {line ? <LineOptionsSection {...line} /> : null}

@@ -34,36 +34,31 @@ const FONT_SIZE_OPTIONS: readonly SelectOption[] = TEXT_FONT_SIZE_OPTIONS.map((s
   label: `${size}px`,
 }));
 
-/** The vertical choices when the tool declares none: the shared three, named as the schema names them. */
-const V_ALIGN_OPTIONS: readonly SelectOption[] = TEXT_VERTICAL_ALIGNMENTS.map((value) => ({
-  value,
-  label: V_ALIGN_LABELS[value],
-}));
+/** One drop-down option per value, named with the label the table gives it, in the order the values come. */
+function labelledOptions<Value extends string>(
+  values: readonly Value[],
+  labels: Readonly<Record<Value, string>>,
+): readonly SelectOption[] {
+  return values.map((value) => ({ value, label: labels[value] }));
+}
 
-const H_ALIGN_OPTIONS: readonly SelectOption[] = TEXT_HORIZONTAL_ALIGNMENTS.map((value) => ({
-  value,
-  label: H_ALIGN_LABELS[value],
-}));
+/** The vertical choices when the tool declares none: the shared three, named as the schema names them. */
+const V_ALIGN_OPTIONS: readonly SelectOption[] = labelledOptions(TEXT_VERTICAL_ALIGNMENTS, V_ALIGN_LABELS);
+
+const H_ALIGN_OPTIONS: readonly SelectOption[] = labelledOptions(TEXT_HORIZONTAL_ALIGNMENTS, H_ALIGN_LABELS);
 
 /** Visible lines of the text area: enough for a short label without making the dialog tall. */
 const TEXT_AREA_ROWS = 4;
 
-/**
- * The vertical choices the drop-down offers: the tool's own `textVAlign` enum when it declares one, so a
- * drawing that renames its middle is listed as it names it, and the shared three otherwise.
- */
-function buildVAlignOptions(definitions: readonly SettingInputDefinition[] | undefined): readonly SelectOption[] {
-  const definition = definitions?.find((input) => input.id === 'textVAlign' && input.kind === 'enum');
-  if (definition?.kind !== 'enum') {
-    return V_ALIGN_OPTIONS;
-  }
-  return definition.options.map(({ value, title }) => ({ value, label: title }));
-}
-
-/** The tool's own text orientation choices, or none when its text has only one way to sit. */
-function buildOrientationOptions(definitions: readonly SettingInputDefinition[] | undefined): readonly SelectOption[] {
-  const definition = definitions?.find((input) => input.id === 'textOrientation' && input.kind === 'enum');
-  return definition?.kind === 'enum' ? definition.options.map(({ value, title }) => ({ value, label: title })) : [];
+/** The tool's own enum choices for one input id, or undefined when its text declares none. */
+function enumOptionsOf(
+  definitions: readonly SettingInputDefinition[] | undefined,
+  id: string,
+): readonly SelectOption[] | undefined {
+  const definition = definitions?.find((input) => input.id === id && input.kind === 'enum');
+  return definition?.kind === 'enum'
+    ? definition.options.map(({ value, title }) => ({ value, label: title }))
+    : undefined;
 }
 
 interface TextTabProps {
@@ -85,12 +80,15 @@ export function TextTab({ definitions, values, onChange }: TextTabProps) {
   const vAlignId = `${idPrefix}-textVAlign`;
   const hAlignId = `${idPrefix}-textHAlign`;
   const orientationId = `${idPrefix}-textOrientation`;
-  const orientationOptions = buildOrientationOptions(definitions);
+  // The tool's own text orientation choices, or none when its text has only one way to sit.
+  const orientationOptions = enumOptionsOf(definitions, 'textOrientation') ?? [];
   const text = typeof values.text === 'string' ? values.text : '';
   const fontSize = typeof values.fontSize === 'number' ? values.fontSize : DEFAULT_TEXT_FONT_SIZE;
   const bold = readTextBold(values);
   const italic = readTextItalic(values);
-  const vAlignOptions = buildVAlignOptions(definitions);
+  // The tool's own vertical choices when it declares them, so a drawing that renames its middle is listed
+  // as it names it, and the shared three otherwise.
+  const vAlignOptions = enumOptionsOf(definitions, 'textVAlign') ?? V_ALIGN_OPTIONS;
   return (
     <div className="drawing-settings-text-tab">
       <div className="drawing-settings-text-toolbar">

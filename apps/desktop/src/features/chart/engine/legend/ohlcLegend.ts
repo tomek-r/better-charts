@@ -1,4 +1,5 @@
 import type { RenderBar } from '../bars/renderBar';
+import { createLegendValueNode, writeLegendValue, type LegendValueNode } from './legendValueNode';
 
 /** Everything the OHLC line draws, already resolved and formatted; the legend does no calculation. */
 export interface OhlcLegendView {
@@ -27,12 +28,6 @@ interface LegendValue {
 }
 
 type LegendSegment = LegendLabel | LegendValue;
-
-/** A value span as the line holds it, with the value it was last written with. */
-interface ShownValue {
-  readonly element: HTMLSpanElement;
-  value: LegendValue;
-}
 
 const SEGMENT_SEPARATOR = '  ';
 const PRICE_VALUE_CLASS = 'chart-legend-value';
@@ -125,25 +120,6 @@ function segmentsOf(view: OhlcLegendView): LegendSegment[] {
   return joined(groups);
 }
 
-function createValueSpan(value: LegendValue): HTMLSpanElement {
-  const element = document.createElement('span');
-  element.className = value.className;
-  element.textContent = value.text;
-  element.style.color = value.color ?? '';
-  return element;
-}
-
-/** Writes a value onto the span that holds it, leaving the span untouched when it already shows it. */
-function writeValue(shown: ShownValue, value: LegendValue): void {
-  if (shown.value.text !== value.text) {
-    shown.element.textContent = value.text;
-  }
-  if (shown.value.color !== value.color) {
-    shown.element.style.color = value.color ?? '';
-  }
-  shown.value = value;
-}
-
 /**
  * The OHLC readout in the chart's top-left corner. It owns the `.chart-legend`
  * container as well as the text, so the other chart chrome can mount inside it
@@ -156,7 +132,7 @@ export class OhlcLegend {
   private readonly element: HTMLDivElement;
   private readonly text: HTMLSpanElement;
   private segments: readonly LegendSegment[] = [];
-  private values: readonly ShownValue[] = [];
+  private values: readonly LegendValueNode[] = [];
 
   constructor(host: HTMLElement) {
     this.element = document.createElement('div');
@@ -191,15 +167,15 @@ export class OhlcLegend {
 
   private rebuild(segments: readonly LegendSegment[]): void {
     const nodes: (string | HTMLSpanElement)[] = [];
-    const values: ShownValue[] = [];
+    const values: LegendValueNode[] = [];
     for (const segment of segments) {
       if (segment.kind === 'label') {
         nodes.push(segment.text);
         continue;
       }
-      const element = createValueSpan(segment);
-      values.push({ element, value: segment });
-      nodes.push(element);
+      const node = createLegendValueNode(segment.className, segment.text, segment.color);
+      values.push(node);
+      nodes.push(node.element);
     }
     this.segments = segments;
     this.values = values;
@@ -211,7 +187,7 @@ export class OhlcLegend {
     for (const [index, value] of valuesOf(segments).entries()) {
       const shown = this.values[index];
       if (shown !== undefined) {
-        writeValue(shown, value);
+        writeLegendValue(shown, value.text, value.color);
       }
     }
     this.segments = segments;

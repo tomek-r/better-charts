@@ -14,16 +14,22 @@ import {
 } from '../../chart/engine/settings/settingStyles';
 import type { ChartDrawingPaintTarget } from '../../chart/engine/tools/toolContract';
 import type { ChartToolIconSpec, ChartToolPlugin } from '../chartToolPlugin';
-import { fractionalSlotOf, slotToTimeMs, timePriceOf, type TimePriceAnchor } from '../geometry/anchorPoint';
-import { drawFillPolygon, drawStyledSegment } from '../geometry/canvasDraw';
 import {
-  distanceToSegment,
-  HIT_TOLERANCE_PX,
-  pointInPolygon,
-  type PanePoint,
-  type PaneSegment,
-} from '../geometry/lineGeometry';
-import { levelStyleDef, readLineStyle, type LineDrawStyle } from '../geometry/lineSettingsSchemas';
+  fractionalSlotOf,
+  screenPointOf,
+  slotToTimeMs,
+  timePriceOf,
+  type TimePriceAnchor,
+} from '../geometry/anchorPoint';
+import { drawFillPolygon, drawStyledSegment } from '../geometry/canvasDraw';
+import { nearSegment, pointInPolygon, type PanePoint, type PaneSegment, type PaneSize } from '../geometry/lineGeometry';
+import {
+  fillColorDef,
+  levelStyleDef,
+  lineStyleDef,
+  readLineStyle,
+  type LineDrawStyle,
+} from '../geometry/lineSettingsSchemas';
 import {
   anchorDragHandle,
   paintTwoAnchorPreview,
@@ -83,6 +89,29 @@ const RAY_REACH_DIAGONALS = 2;
 /** The two sides of the median a level draws a tine on: above it and below it. */
 const TINE_SIDES = [1, -1] as const;
 
+/**
+ * The nine levels, in the order the Style tab lists them: the shown pair inside the hidden ones around it.
+ * Each row names its id, title, value, visibility and colour; the width and dash every level starts with
+ * are added where the rows become level definitions below.
+ */
+const PITCHFORK_LEVEL_ROWS: readonly (readonly [
+  id: string,
+  title: string,
+  value: number,
+  visible: boolean,
+  color: string,
+])[] = [
+  ['level025', 'Level 0.25', 0.25, false, '#ffb74d'],
+  ['level0382', 'Level 0.382', 0.382, false, '#81c784'],
+  ['level05', 'Level 0.5', 0.5, true, INNER_LEVEL_COLOR],
+  ['level0618', 'Level 0.618', 0.618, false, INNER_LEVEL_COLOR],
+  ['level075', 'Level 0.75', 0.75, false, '#00bcd4'],
+  ['level10', 'Level 1', 1, true, OUTER_LEVEL_COLOR],
+  ['level15', 'Level 1.5', 1.5, false, '#9c27b0'],
+  ['level175', 'Level 1.75', 1.75, false, '#e91e63'],
+  ['level20', 'Level 2', 2, false, '#f77c80'],
+];
+
 /** One row of the Style tab's levels: the id it is stored under, its title and the tines it starts with. */
 interface PitchforkLevelDefinition {
   readonly id: string;
@@ -90,54 +119,13 @@ interface PitchforkLevelDefinition {
   readonly defaults: SettingStyleLevel['defaults'];
 }
 
-/** The nine levels, in the order the Style tab lists them: the shown pair inside the hidden ones around it. */
-const PITCHFORK_LEVELS: readonly PitchforkLevelDefinition[] = [
-  {
-    id: 'level025',
-    title: 'Level 0.25',
-    defaults: { visible: false, value: 0.25, color: '#ffb74d', width: LEVEL_WIDTH, style: 'solid' },
-  },
-  {
-    id: 'level0382',
-    title: 'Level 0.382',
-    defaults: { visible: false, value: 0.382, color: '#81c784', width: LEVEL_WIDTH, style: 'solid' },
-  },
-  {
-    id: 'level05',
-    title: 'Level 0.5',
-    defaults: { visible: true, value: 0.5, color: INNER_LEVEL_COLOR, width: LEVEL_WIDTH, style: 'solid' },
-  },
-  {
-    id: 'level0618',
-    title: 'Level 0.618',
-    defaults: { visible: false, value: 0.618, color: INNER_LEVEL_COLOR, width: LEVEL_WIDTH, style: 'solid' },
-  },
-  {
-    id: 'level075',
-    title: 'Level 0.75',
-    defaults: { visible: false, value: 0.75, color: '#00bcd4', width: LEVEL_WIDTH, style: 'solid' },
-  },
-  {
-    id: 'level10',
-    title: 'Level 1',
-    defaults: { visible: true, value: 1, color: OUTER_LEVEL_COLOR, width: LEVEL_WIDTH, style: 'solid' },
-  },
-  {
-    id: 'level15',
-    title: 'Level 1.5',
-    defaults: { visible: false, value: 1.5, color: '#9c27b0', width: LEVEL_WIDTH, style: 'solid' },
-  },
-  {
-    id: 'level175',
-    title: 'Level 1.75',
-    defaults: { visible: false, value: 1.75, color: '#e91e63', width: LEVEL_WIDTH, style: 'solid' },
-  },
-  {
-    id: 'level20',
-    title: 'Level 2',
-    defaults: { visible: false, value: 2, color: '#f77c80', width: LEVEL_WIDTH, style: 'solid' },
-  },
-];
+const PITCHFORK_LEVELS: readonly PitchforkLevelDefinition[] = PITCHFORK_LEVEL_ROWS.map(
+  ([id, title, value, visible, color]) => ({
+    id,
+    title,
+    defaults: { visible, value, color, width: LEVEL_WIDTH, style: 'solid' },
+  }),
+);
 
 /** The four layouts, and the titles the Style tab offers them under, in the order it lists them. */
 const PITCHFORK_VARIANTS: readonly { readonly value: PitchforkVariant; readonly title: string }[] = [
@@ -152,11 +140,13 @@ const PITCHFORK_VARIANTS: readonly { readonly value: PitchforkVariant; readonly 
  * checkbox. The row still stores its `visible` slot, so a drawing saved with that slot hidden resolves.
  */
 const MEDIAN_STYLE: SettingStyleLine = {
-  kind: 'line',
-  id: MEDIAN_STYLE_ID,
-  title: 'Median',
+  ...lineStyleDef(MEDIAN_STYLE_ID, 'Median', {
+    visible: true,
+    color: MEDIAN_COLOR,
+    width: MEDIAN_WIDTH,
+    style: 'solid',
+  }),
   alwaysVisible: true,
-  defaults: { visible: true, color: MEDIAN_COLOR, width: MEDIAN_WIDTH, style: 'solid' },
 };
 
 /**
@@ -170,12 +160,7 @@ function pitchforkStyles(defaultVariant: PitchforkVariant): readonly SettingStyl
     ...PITCHFORK_LEVELS.map(({ id, title, defaults }) =>
       levelStyleDef(id, title, defaults, { minValue: LEVEL_VALUE_FLOOR, step: LEVEL_VALUE_STEP }),
     ),
-    {
-      kind: 'color',
-      id: USE_ONE_COLOR_STYLE_ID,
-      title: 'Use one color',
-      defaults: { visible: false, color: OUTER_LEVEL_COLOR },
-    },
+    fillColorDef(USE_ONE_COLOR_STYLE_ID, 'Use one color', OUTER_LEVEL_COLOR, false),
     {
       kind: 'opacity',
       id: BACKGROUND_STYLE_ID,
@@ -251,12 +236,6 @@ interface PitchforkPoints {
 interface PaneDirection {
   readonly dx: number;
   readonly dy: number;
-}
-
-/** The pane's extent in CSS px, which is what a ray's reach and a band's far edge are measured on. */
-interface PaneSize {
-  readonly width: number;
-  readonly height: number;
 }
 
 /** One shown level: the multiple of the B–C distance its tines sit at and the line they are drawn in. */
@@ -407,9 +386,7 @@ function slotPriceOf(context: GeometricDrawingContext, anchor: TimePriceAnchor):
 /** One point of the geometry in pane CSS px, or null while the pane cannot place it. */
 function panePointOf(context: GeometricDrawingContext, point: SlotPricePoint): PanePoint | null {
   const instant = slotToTimeMs(context.host.barSeries, point.slot);
-  const x = context.host.geometry.timeToX(instant);
-  const y = context.host.geometry.priceToY(point.price);
-  return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
+  return screenPointOf(context.host.geometry, { timeMs: instant, price: point.price }, 'timePrice');
 }
 
 /** The ray's heading as a pane unit vector, or null while the pane cannot place the step it takes. */
@@ -532,18 +509,13 @@ function paneBandPolygon(
   lowerLevel: number,
   upperLevel: number,
 ): readonly PanePoint[] | null {
-  const lower = tineStartAt(tines, lowerLevel);
-  const upper = tineStartAt(tines, upperLevel);
+  const lower = tines.find((tine) => tine.level === lowerLevel)?.start ?? null;
+  const upper = tines.find((tine) => tine.level === upperLevel)?.start ?? null;
   if (lower === null || upper === null) {
     return null;
   }
   const reach = Math.max(rayReach(pane, lower), rayReach(pane, upper));
   return [lower, aheadOf(lower, direction, reach), aheadOf(upper, direction, reach), upper];
-}
-
-/** Where the tine at a level starts, or null while the fork draws none there. */
-function tineStartAt(tines: readonly PaneTine[], level: number): PanePoint | null {
-  return tines.find((tine) => tine.level === level)?.start ?? null;
 }
 
 /** The point `reach` along the median from this one. */
@@ -582,22 +554,12 @@ function nearPitchfork(x: number, y: number, context: GeometricDrawingContext, v
   if (pitchfork === null) {
     return false;
   }
-  const lines: ReadonlyArray<readonly [PaneSegment, LineDrawStyle]> = [
-    [pitchfork.median, pitchfork.medianStyle],
-    ...pitchfork.auxiliaries.map((segment): readonly [PaneSegment, LineDrawStyle] => [segment, pitchfork.medianStyle]),
-    ...pitchfork.tines.map((tine): readonly [PaneSegment, LineDrawStyle] => [tine.segment, tine.style]),
-  ];
-  const onLine = lines.some(([segment, style]) => nearSegment(x, y, segment, style));
+  const onLine =
+    nearSegment(x, y, pitchfork.median) ||
+    pitchfork.auxiliaries.some((segment) => nearSegment(x, y, segment)) ||
+    pitchfork.tines.some((tine) => tine.style.visible && nearSegment(x, y, tine.segment));
   const inBand = pitchfork.bands.some((band) => pointInPolygon(x, y, band.polygon));
   return onLine || inBand;
-}
-
-/** Whether the point lies within the hit tolerance of a segment, while the row it is drawn from is shown. */
-function nearSegment(x: number, y: number, segment: PaneSegment, style: LineDrawStyle): boolean {
-  if (!style.visible) {
-    return false;
-  }
-  return distanceToSegment(x, y, segment.x1, segment.y1, segment.x2, segment.y2) <= HIT_TOLERANCE_PX;
 }
 
 /** The three handles of a selected fork, one on each picked point, which a drag moves that point alone. */

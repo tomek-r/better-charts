@@ -1,12 +1,19 @@
 import { useMemo } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
+import type { RiskSide } from '../../../shared/bridge/types';
 import { useBridgeSessionStores } from '../../bridge/BridgeSessionProvider';
 import type { BridgeSessionStores } from '../../bridge/bridgeSessionStores';
-import { deriveTicketGateProjection } from './useTicketGateProjection';
 import { useOrderTicketActions, useOrderTicketStores } from '../draft/orderTicketContext';
 import type { OrderTicketStores } from '../draft/orderTicketStores';
-import type { OrderTicketActionProps } from '../orderTicketEditorProps';
+import { deriveTicketGateProjection } from './useTicketGateProjection';
+
+interface OrderTicketActionProps {
+  canCheckOrder: boolean;
+  orderCheckLoading: boolean;
+  startOrderReview: () => void;
+  side: RiskSide;
+}
 
 type TicketActionSnapshot = Pick<OrderTicketActionProps, 'canCheckOrder' | 'orderCheckLoading' | 'side'>;
 type TicketActionSourceStates = {

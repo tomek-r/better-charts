@@ -7,6 +7,7 @@ import { readSavedIndicators, sameSavedIndicators, type SavedIndicator } from '.
 import { scalesFields } from './scalesSettings';
 import { statusLineFields } from './statusLineSettings';
 import { readSettingValue, sameSettingValue, type ChartSettingField, type ChartSettingValue } from './settingFields';
+import { isBooleanValue } from './valueTypeCheckers';
 
 /** The values one group of fields holds, keyed by field key. */
 type SettingValues = Readonly<Record<string, ChartSettingValue>>;
@@ -23,8 +24,8 @@ export type ScalesSettingValues = SettingValues;
 /** The status line fields a chart sets, keyed by field key. */
 export type StatusLineSettingValues = SettingValues;
 
-/** The groups of settings a chart keeps as layers of their own, beside its bar style and time zone. */
-type SettingsGroupKey = 'canvas' | 'scales' | 'statusLine';
+/** The groups of settings a chart keeps as layers of its own, beside its bar style and time zone. */
+export type SettingsGroupKey = 'canvas' | 'scales' | 'statusLine';
 
 /** A chart's settings with every bar type's fields, the canvas's and the scales' filled in. */
 export interface ChartSettings {
@@ -123,46 +124,23 @@ const STATUS_LINE_GROUP: SettingsGroup = { key: 'statusLine', fields: statusLine
 /** Every group the chart resolves and stores, in one table so each is read, merged and diffed the same way. */
 const SETTINGS_GROUPS: readonly SettingsGroup[] = [CANVAS_GROUP, SCALES_GROUP, STATUS_LINE_GROUP];
 
-const CANVAS_DEFAULTS = defaultValues(CANVAS_GROUP.fields);
-const SCALES_DEFAULTS = defaultValues(SCALES_GROUP.fields);
-const STATUS_LINE_DEFAULTS = defaultValues(STATUS_LINE_GROUP.fields);
-
 /** Every group's defaults, keyed by the group that names them. */
-const GROUP_DEFAULTS: GroupValues = {
-  canvas: CANVAS_DEFAULTS,
-  scales: SCALES_DEFAULTS,
-  statusLine: STATUS_LINE_DEFAULTS,
-};
+const GROUP_DEFAULTS = Object.fromEntries(
+  SETTINGS_GROUPS.map((group) => [group.key, defaultValues(group.fields)]),
+) as GroupValues;
 
 function isSettingsRecord(raw: unknown): raw is Readonly<Record<string, unknown>> {
   return typeof raw === 'object' && raw !== null && !Array.isArray(raw);
 }
 
-function readBarStyleName(raw: unknown): BarStyle | undefined {
-  return isBarStyle(raw) ? raw : undefined;
+/** The stored value when it passes `guard`, undefined when it does not: a part that does not read says nothing. */
+function readIf<T>(raw: unknown, guard: (value: unknown) => value is T): T | undefined {
+  return guard(raw) ? raw : undefined;
 }
 
-function readTimeZoneName(raw: unknown): string | undefined {
-  if (typeof raw !== 'string' || !isKnownChartTimeZone(raw)) {
-    return undefined;
-  }
-  return raw;
-}
-
-/** Whether the price bars are hidden; a value stored as anything but a boolean says nothing. */
-function readPriceBarsHidden(raw: unknown): boolean | undefined {
-  if (typeof raw !== 'boolean') {
-    return undefined;
-  }
-  return raw;
-}
-
-/** The price the tick-built intervals come from; a value stored as anything but a chart price says nothing. */
-function readChartPrice(raw: unknown): ChartPrice | undefined {
-  if (!isChartPrice(raw)) {
-    return undefined;
-  }
-  return raw;
+/** Whether a stored value names a time zone the chart knows. */
+function isKnownTimeZoneName(value: unknown): value is string {
+  return typeof value === 'string' && isKnownChartTimeZone(value);
 }
 
 /** What read nothing is left out of its layer, so an empty entry never travels. */
@@ -230,34 +208,18 @@ function readGroups(raw: Readonly<Record<string, unknown>>): SparseGroupValues {
 /** A layer made of the parts that read; the parts that did not read stay out of it. */
 function chartSettingsLayer(parts: ChartSettingsLayer, groups: SparseGroupValues): ChartSettingsLayer {
   const layer: MutableLayerFields = { ...groups };
-  if (parts.barStyle !== undefined) {
-    layer.barStyle = parts.barStyle;
-  }
-  if (parts.timeZone !== undefined) {
-    layer.timeZone = parts.timeZone;
-  }
-  if (parts.priceBarsHidden !== undefined) {
-    layer.priceBarsHidden = parts.priceBarsHidden;
-  }
-  if (parts.chartPrice !== undefined) {
-    layer.chartPrice = parts.chartPrice;
-  }
-  if (parts.barStyles !== undefined) {
-    layer.barStyles = parts.barStyles;
-  }
-  if (parts.indicators !== undefined) {
-    layer.indicators = parts.indicators;
+  const fields: Record<string, unknown> = layer;
+  for (const [key, value] of Object.entries(parts)) {
+    if (value !== undefined) {
+      fields[key] = value;
+    }
   }
   return layer;
 }
 
 /** Each group's values with a layer's over them, every group merged by the same rule. */
 function mergedGroups(settings: ChartSettings, layer: ChartSettingsLayer): GroupValues {
-  return {
-    canvas: mergedValues(settings.canvas, layer.canvas),
-    scales: mergedValues(settings.scales, layer.scales),
-    statusLine: mergedValues(settings.statusLine, layer.statusLine),
-  };
+  return groupsOf((group) => mergedValues(settings[group.key], layer[group.key])) as GroupValues;
 }
 
 function withLayer(settings: ChartSettings, layer: ChartSettingsLayer): ChartSettings {
@@ -318,10 +280,10 @@ export function readChartSettingsLayer(raw: unknown): ChartSettingsLayer {
   }
   return chartSettingsLayer(
     {
-      barStyle: readBarStyleName(raw.barStyle),
-      timeZone: readTimeZoneName(raw.timeZone),
-      priceBarsHidden: readPriceBarsHidden(raw.priceBarsHidden),
-      chartPrice: readChartPrice(raw.chartPrice),
+      barStyle: readIf(raw.barStyle, isBarStyle),
+      timeZone: readIf(raw.timeZone, isKnownTimeZoneName),
+      priceBarsHidden: readIf(raw.priceBarsHidden, isBooleanValue),
+      chartPrice: readIf(raw.chartPrice, isChartPrice),
       barStyles: readSparseBarStyles(raw.barStyles),
       indicators: readSavedIndicators(raw.indicators),
     },

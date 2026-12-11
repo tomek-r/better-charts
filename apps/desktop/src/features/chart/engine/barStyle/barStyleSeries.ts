@@ -17,7 +17,8 @@ import { barBodyColor, barDirectionColors } from './barBodyColor';
 import { canRepaintBarStyleSeries, drawBarStyleSeries } from './barStyleSeriesFactory';
 import { BaselineLevel, priceBaseValue } from './baselineLevel';
 import { HeikinAshiChain } from './heikinAshi';
-import type { BarFootprint, ChartFootprintRow } from './volumeFootprint/footprintData';
+import type { BarFootprint } from './volumeFootprint/footprintData';
+import { samePlainValue } from '../../../../shared/samePlainValue';
 import { MS_PER_SECOND } from '../../../../shared/time/units';
 
 /** How often the series wrote its points: a whole rewrite, or one bar's point at a time. */
@@ -57,41 +58,6 @@ function footprintsByBar(footprints: readonly BarFootprint[]): BarFootprints {
   return byBar;
 }
 
-/** Whether two drawn rows carry the same numbers, so drawing the second again changes no cell. */
-function sameRow(first: ChartFootprintRow, second: ChartFootprintRow): boolean {
-  return (
-    first.row === second.row &&
-    first.downPrice === second.downPrice &&
-    first.upPrice === second.upPrice &&
-    first.buyVolume === second.buyVolume &&
-    first.sellVolume === second.sellVolume &&
-    first.buyTrades === second.buyTrades &&
-    first.sellTrades === second.sellTrades &&
-    first.buyImbalance === second.buyImbalance &&
-    first.sellImbalance === second.sellImbalance
-  );
-}
-
-function sameRows(first: readonly ChartFootprintRow[], second: readonly ChartFootprintRow[]): boolean {
-  return first.length === second.length && first.every((row, index) => sameRow(row, second[index]));
-}
-
-/** Whether two footprints carry the same numbers, so a republish of one of them paints the same bar. */
-function sameFootprint(first: BarFootprint, second: BarFootprint): boolean {
-  return (
-    first.openMs === second.openMs &&
-    first.buyVolume === second.buyVolume &&
-    first.sellVolume === second.sellVolume &&
-    first.buyTrades === second.buyTrades &&
-    first.sellTrades === second.sellTrades &&
-    first.poc === second.poc &&
-    first.vah === second.vah &&
-    first.val === second.val &&
-    first.volume === second.volume &&
-    sameRows(first.rows, second.rows)
-  );
-}
-
 /** Whether two published sets hold the same footprints, so republishing one of them needs no write at all. */
 function sameFootprints(first: BarFootprints, second: BarFootprints): boolean {
   if (first.size !== second.size) {
@@ -99,7 +65,7 @@ function sameFootprints(first: BarFootprints, second: BarFootprints): boolean {
   }
   for (const [seconds, footprint] of first) {
     const drawn = second.get(seconds);
-    if (drawn === undefined || !sameFootprint(footprint, drawn)) {
+    if (drawn === undefined || !samePlainValue(footprint, drawn)) {
       return false;
     }
   }

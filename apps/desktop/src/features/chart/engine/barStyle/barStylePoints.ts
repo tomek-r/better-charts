@@ -77,6 +77,11 @@ function valuePoint(bar: RenderBar, source: PriceSource): LineData<Time> {
   return { time: bar.time as UTCTimestamp, value: priceAt(bar, source) };
 }
 
+/** A bar's prices at the second the library plots it, which every candle-shaped point starts from. */
+function ohlcPoint(bar: RenderBar) {
+  return { time: bar.time as UTCTimestamp, open: bar.open, high: bar.high, low: bar.low, close: bar.close };
+}
+
 /**
  * One hollow candle. Its body is hollow when the bar closed at or above its own open and filled
  * otherwise, while its colour comes from the direction the bar took against the previous close.
@@ -90,11 +95,7 @@ function hollowCandlePoint(
   const rising = roseAgainstPreviousClose(bar, previous);
   const filled = !roseTo(bar, bar.open);
   return {
-    time: bar.time as UTCTimestamp,
-    open: bar.open,
-    high: bar.high,
-    low: bar.low,
-    close: bar.close,
+    ...ohlcPoint(bar),
     color: filled ? paintedColor(body, rising) : TRANSPARENT,
     // A hidden border leaves the body colour to outline the hole, so a hollow candle stays visible.
     borderColor: borders.visible ? directionColor(borders, rising) : directionColor(body, rising),
@@ -109,11 +110,7 @@ function candlePoint(
   previous: RenderBar | undefined,
 ): CandlestickData<UTCTimestamp> {
   return {
-    time: bar.time as UTCTimestamp,
-    open: bar.open,
-    high: bar.high,
-    low: bar.low,
-    close: bar.close,
+    ...ohlcPoint(bar),
     ...candlePointColors(candles, bar, previous),
   };
 }
@@ -146,11 +143,7 @@ function chartTypeCandlePoint(
 
 function barsPoint(appearance: BarsAppearance, bar: RenderBar, previous: RenderBar | undefined): BarData<Time> {
   return {
-    time: bar.time as UTCTimestamp,
-    open: bar.open,
-    high: bar.high,
-    low: bar.low,
-    close: bar.close,
+    ...ohlcPoint(bar),
     color: barColor(bar, previous, appearance),
   };
 }
@@ -162,11 +155,7 @@ function volumeCandlePoint(
   previous: RenderBar | undefined,
 ): VolumeCandlePoint {
   return {
-    time: bar.time as UTCTimestamp,
-    open: bar.open,
-    high: bar.high,
-    low: bar.low,
-    close: bar.close,
+    ...ohlcPoint(bar),
     volume: bar.volume,
     ...candlePointColors(appearance.candles, bar, previous),
   };
@@ -192,12 +181,12 @@ function volumeFootprintPoint(
 
 /** One Kagi bar: the prices the line runs between, which the custom series draws as its stroke at that slot. */
 function kagiPoint(bar: RenderBar): KagiPoint {
-  return { time: bar.time as UTCTimestamp, open: bar.open, high: bar.high, low: bar.low, close: bar.close };
+  return ohlcPoint(bar);
 }
 
 /** One Point & figure column: the boxes it runs between, which the custom series prints as its marks there. */
 function pointFigurePoint(bar: RenderBar): PointFigurePoint {
-  return { time: bar.time as UTCTimestamp, open: bar.open, high: bar.high, low: bar.low, close: bar.close };
+  return ohlcPoint(bar);
 }
 
 /** A column stands for the bar's close, coloured by the direction its style was saved with. */

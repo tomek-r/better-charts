@@ -20,7 +20,7 @@ import type {
   RiskPreviewError,
   SelectionFallback,
 } from '../../shared/bridge/types';
-import type { BridgeSessionState } from './useBridgeSession';
+import type { BridgeSessionHandles } from './BridgeSessionProvider';
 import type { AccountRefs } from './bridgeEventTypes';
 import type { BridgeTicketResponsePort } from './bridgeTicketResponseHandlers';
 import { applyInitialBridgeState } from './applyInitialBridgeState';
@@ -56,23 +56,7 @@ function installOlderHistoryRequest(
 }
 
 export function useBridgeBootstrapEffects(
-  session: Pick<
-    BridgeSessionState,
-    | 'stores'
-    | 'loadingTimeframeRef'
-    | 'targetSymbol'
-    | 'pendingMetadata'
-    | 'currentSymbol'
-    | 'currentTimeframe'
-    | 'requestedTickIntervalRef'
-    | 'mt5TimeframeRef'
-    | 'tickBarsRef'
-    | 'chartPriceBasisRef'
-    | 'latestCandleRef'
-    | 'dataKeyRef'
-    | 'marketData'
-    | 'historyWaitSetters'
-  >,
+  session: BridgeSessionHandles,
   {
     chart,
     adapterRef,
@@ -84,57 +68,21 @@ export function useBridgeBootstrapEffects(
       ticket: BridgeTicketResponsePort;
     },
 ): void {
-  const {
-    stores,
-    loadingTimeframeRef,
-    targetSymbol,
-    pendingMetadata,
-    currentSymbol,
-    currentTimeframe,
-    requestedTickIntervalRef,
-    mt5TimeframeRef,
-    tickBarsRef,
-    chartPriceBasisRef,
-    latestCandleRef,
-    dataKeyRef,
-    marketData,
-    historyWaitSetters,
-  } = session;
   useEffect(() => {
-    const bootstrapSession = {
-      ...stores.connection.setters,
-      ...stores.market.setters,
-      ...stores.quote.setters,
-      ...stores.account.setters,
-      ...stores.portfolio.setters,
-      loadingTimeframeRef,
-      targetSymbol,
-      pendingMetadata,
-      currentSymbol,
-      currentTimeframe,
-      requestedTickIntervalRef,
-      mt5TimeframeRef,
-      chartPriceBasisRef,
-      latestCandleRef,
-      dataKeyRef,
-      marketData,
-      stores,
-      historyWaitSetters,
-    };
     const resources = { chart, adapterRef };
     const run: BridgeEffectRun = { disposed: false, bridgeState: 'disconnected' };
     const subscriptions = new SubscriptionScope();
     let runtimeAvailable = false;
     const restoreState = createSavedWindowRestoreState();
-    const marketRuntime = createBridgeMarketRuntime(run, bootstrapSession, resources, tickBarsRef);
-    const ticketHandlers = createBridgeTicketResponseHandlers(run, currentSymbol, ticket, {
+    const marketRuntime = createBridgeMarketRuntime(run, session, resources, session.tickBarsRef);
+    const ticketHandlers = createBridgeTicketResponseHandlers(run, session.currentSymbol, ticket, {
       accountLoginRef,
       brokerServerRef,
     });
-    const restore = createSavedWindowRestore(run, bootstrapSession, resources, restoreState);
+    const restore = createSavedWindowRestore(run, session, resources, restoreState);
     const sessionHandlers = createBridgeSessionHandlers({
       run,
-      session: bootstrapSession,
+      session,
       resources,
       accountRefs: { accountLoginRef, brokerServerRef },
       marketRuntime,
@@ -154,7 +102,7 @@ export function useBridgeBootstrapEffects(
         const { shownWindow, account } = applyInitialBridgeState(
           {
             run,
-            session: bootstrapSession,
+            session,
             resources,
             restoreState,
             rememberBridgeIdentity: sessionHandlers.rememberBridgeIdentity,
@@ -195,8 +143,8 @@ export function useBridgeBootstrapEffects(
         }
       } catch {
         if (!run.disposed) {
-          bootstrapSession.setTauriAvailable(runtimeAvailable);
-          bootstrapSession.setStatus({
+          session.setTauriAvailable(runtimeAvailable);
+          session.setStatus({
             state: 'disconnected',
             message: runtimeAvailable
               ? 'Bridge event listeners could not be initialized.'
@@ -214,25 +162,5 @@ export function useBridgeBootstrapEffects(
       subscriptions.dispose();
     };
     // The app-level listeners are the sole source for history and realtime chart updates.
-  }, [
-    stores,
-    loadingTimeframeRef,
-    targetSymbol,
-    pendingMetadata,
-    currentSymbol,
-    currentTimeframe,
-    requestedTickIntervalRef,
-    mt5TimeframeRef,
-    tickBarsRef,
-    chartPriceBasisRef,
-    latestCandleRef,
-    dataKeyRef,
-    marketData,
-    historyWaitSetters,
-    ticket,
-    accountLoginRef,
-    brokerServerRef,
-    chart,
-    adapterRef,
-  ]);
+  }, [session, ticket, accountLoginRef, brokerServerRef, chart, adapterRef]);
 }

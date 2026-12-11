@@ -1,6 +1,7 @@
 import { TickMarkType } from 'lightweight-charts';
 import { EXCHANGE_TIME_ZONE, UTC_TIME_ZONE, formatUtcOffset, utcOffsetMinutes } from './chartTimeZones';
 import { MS_PER_MINUTE, MS_PER_SECOND } from '../../../shared/time/units';
+import { samePlainValue } from '../../../shared/samePlainValue';
 
 export interface ChartTimeFormat {
   pointerLabel(barSeconds: number): string;
@@ -37,11 +38,7 @@ export const DEFAULT_CHART_TIME_LABELS: ChartTimeLabels = {
 
 /** Whether two label choices would write every label the same way. */
 export function sameChartTimeLabels(first: ChartTimeLabels, second: ChartTimeLabels): boolean {
-  return (
-    first.dayOfWeek === second.dayOfWeek &&
-    first.dateFormat === second.dateFormat &&
-    first.hourFormat === second.hourFormat
-  );
+  return samePlainValue(first, second);
 }
 
 /** A wall clock reading at midnight: the one tick time at which a date is the truth about the bar. */

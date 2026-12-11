@@ -11,13 +11,7 @@ import {
   type ChartDateFormat,
   type ChartHourFormat,
 } from '../timeZone/chartTimeFormat';
-import type {
-  ChartSettingField,
-  CheckboxSettingField,
-  ChoiceSettingField,
-  QuoteLinesSettingField,
-  SettingsSectionFields,
-} from './settingFields';
+import { settingField, type ChartSettingField, type SettingsSectionFields } from './settingFields';
 
 type ScalesSettingsSection = SettingsSectionFields;
 
@@ -27,36 +21,21 @@ const SCALE_MODE_LABELS: Readonly<Record<ScaleButtonsMode, string>> = {
   hidden: 'Hidden',
 };
 
-const SCALE_MODE_BUTTONS_FIELD: ChoiceSettingField = {
-  kind: 'choice',
-  key: 'scaleModeButtons',
-  label: 'Scale modes (A and L)',
-  defaultValue: 'mouseOver',
+const SCALE_MODE_BUTTONS_FIELD = settingField('choice', 'scaleModeButtons', 'Scale modes (A and L)', 'mouseOver', {
   options: SCALE_BUTTON_MODES.map((mode) => ({ value: mode, label: SCALE_MODE_LABELS[mode] })),
-};
+});
 
-const COUNTDOWN_FIELD: CheckboxSettingField = {
-  kind: 'checkbox',
-  key: 'countdown',
-  label: 'Countdown to bar close',
-  defaultValue: true,
-};
+const COUNTDOWN_FIELD = settingField('checkbox', 'countdown', 'Countdown to bar close', true);
 
 // The bid line is the red the trading rows draw a sell in, and the ask line the teal they draw a buy in.
-const BID_ASK_FIELD: QuoteLinesSettingField = {
-  kind: 'quoteLines',
-  key: 'bidAsk',
-  label: 'Bid and ask',
-  defaultValue: { mode: 'lineAndLabel', bid: palette.sell, ask: palette.buy },
-};
+const BID_ASK_FIELD = settingField('quoteLines', 'bidAsk', 'Bid and ask', {
+  mode: 'lineAndLabel',
+  bid: palette.sell,
+  ask: palette.buy,
+});
 
 // The pointer label writes the weekday today, so the labels the app writes start with it on.
-const DAY_OF_WEEK_FIELD: CheckboxSettingField = {
-  kind: 'checkbox',
-  key: 'dayOfWeek',
-  label: 'Day of week on labels',
-  defaultValue: true,
-};
+const DAY_OF_WEEK_FIELD = settingField('checkbox', 'dayOfWeek', 'Day of week on labels', true);
 
 const DATE_FORMAT_LABELS: Readonly<Record<ChartDateFormat, string>> = {
   dayMonthYear: "29 Sep '97",
@@ -65,23 +44,15 @@ const DATE_FORMAT_LABELS: Readonly<Record<ChartDateFormat, string>> = {
   iso: '1997-09-29',
 };
 
-const DATE_FORMAT_FIELD: ChoiceSettingField = {
-  kind: 'choice',
-  key: 'dateFormat',
-  label: 'Date format',
-  defaultValue: 'dayMonthYear',
+const DATE_FORMAT_FIELD = settingField('choice', 'dateFormat', 'Date format', 'dayMonthYear', {
   options: CHART_DATE_FORMATS.map((format) => ({ value: format, label: DATE_FORMAT_LABELS[format] })),
-};
+});
 
 const HOUR_FORMAT_LABELS: Readonly<Record<ChartHourFormat, string>> = { h24: '24-hours', h12: '12-hours' };
 
-const HOUR_FORMAT_FIELD: ChoiceSettingField = {
-  kind: 'choice',
-  key: 'hourFormat',
-  label: 'Time hours format',
-  defaultValue: 'h24',
+const HOUR_FORMAT_FIELD = settingField('choice', 'hourFormat', 'Time hours format', 'h24', {
   options: CHART_HOUR_FORMATS.map((format) => ({ value: format, label: HOUR_FORMAT_LABELS[format] })),
-};
+});
 
 const PRICE_SCALE_FIELDS: readonly ChartSettingField[] = [SCALE_MODE_BUTTONS_FIELD];
 
@@ -101,27 +72,13 @@ const PRICE_SCALE_MODE_LABELS: Readonly<Record<ChartPriceScaleMode, string>> = {
   logarithmic: 'Logarithmic',
 };
 
-const PRICE_SCALE_MODE_FIELD: ChoiceSettingField = {
-  kind: 'choice',
-  key: 'priceScaleMode',
-  label: 'Scale type',
-  defaultValue: 'regular',
+const PRICE_SCALE_MODE_FIELD = settingField('choice', 'priceScaleMode', 'Scale type', 'regular', {
   options: PRICE_SCALE_MODES.map((mode) => ({ value: mode, label: PRICE_SCALE_MODE_LABELS[mode] })),
-};
+});
 
-const INVERT_SCALE_FIELD: CheckboxSettingField = {
-  kind: 'checkbox',
-  key: 'invertScale',
-  label: 'Invert scale',
-  defaultValue: false,
-};
+const INVERT_SCALE_FIELD = settingField('checkbox', 'invertScale', 'Invert scale', false);
 
-const SYMBOL_NAME_LABEL_FIELD: CheckboxSettingField = {
-  kind: 'checkbox',
-  key: 'symbolNameLabel',
-  label: 'Symbol name label',
-  defaultValue: false,
-};
+const SYMBOL_NAME_LABEL_FIELD = settingField('checkbox', 'symbolNameLabel', 'Symbol name label', false);
 
 /**
  * The price scale's shape and the symbol tag: saved with the scales settings, like the rows above, but

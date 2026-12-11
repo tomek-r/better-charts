@@ -22,6 +22,7 @@ import {
   footprintRowTotal,
   footprintSideRange,
   footprintSideValue,
+  footprintSideValues,
 } from './footprintValues';
 import { footprintSignedText, footprintVolumeText } from './footprintVolumeText';
 
@@ -177,8 +178,7 @@ function bothSidesOf(row: ChartFootprintRow, settings: FootprintCellSettings, si
  * bid (sell) cell writes the sell number with the sell mark, the ask (buy) cell the buy number with the buy mark.
  */
 function bidAskCells(row: ChartFootprintRow, settings: FootprintCellSettings, sizes: FootprintBarSizes): CellDraft[] {
-  const sell = footprintSideValue(row, 'sell', settings.values);
-  const buy = footprintSideValue(row, 'buy', settings.values);
+  const { sell, buy } = footprintSideValues(row, settings.values);
   const larger = Math.max(sell, buy);
   const shade: CellShade = sell >= buy ? 'sell' : 'buy';
   const band = footprintCellBand(larger, sizes.level, settings.gradient);
@@ -245,8 +245,7 @@ function ladderShades(sell: number, buy: number): Readonly<Record<FootprintSide,
  * keeps both of its cells neutral.
  */
 function ladderOf(row: ChartFootprintRow, settings: FootprintCellSettings, sizes: FootprintBarSizes): CellDraft[] {
-  const sell = footprintSideValue(row, 'sell', settings.values);
-  const buy = footprintSideValue(row, 'buy', settings.values);
+  const { sell, buy } = footprintSideValues(row, settings.values);
   const shades = ladderShades(sell, buy);
   return FOOTPRINT_SIDES.map((side) => {
     const value = side === 'sell' ? sell : buy;

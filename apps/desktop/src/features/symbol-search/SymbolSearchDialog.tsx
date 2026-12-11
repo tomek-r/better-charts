@@ -36,6 +36,38 @@ function SymbolResultRow({
   );
 }
 
+/** One labelled list of ready-made symbols; the label shows even while the list is empty. */
+function SymbolSection({
+  label,
+  items,
+  isFavorite,
+  keyPrefix,
+  chooseSymbol,
+  toggleFavorite,
+}: {
+  label: string;
+  items: BrokerSymbol[];
+  isFavorite: (item: BrokerSymbol) => boolean;
+  keyPrefix: string;
+  chooseSymbol: (item: BrokerSymbol) => Promise<void>;
+  toggleFavorite: (item: BrokerSymbol) => void;
+}) {
+  return (
+    <>
+      <div className="search-section-label">{label}</div>
+      {items.map((symbol) => (
+        <SymbolResultRow
+          item={symbol}
+          isFavorite={isFavorite(symbol)}
+          chooseSymbol={chooseSymbol}
+          toggleFavorite={toggleFavorite}
+          key={`${keyPrefix}${symbol.symbol}`}
+        />
+      ))}
+    </>
+  );
+}
+
 export function SymbolSearchDialog({
   closing,
   onClose,
@@ -137,26 +169,22 @@ export function SymbolSearchDialog({
         <div className="search-results">
           {!searchQuery.trim() ? (
             <>
-              <div className="search-section-label">Favorites</div>
-              {favorites.map((item) => (
-                <SymbolResultRow
-                  item={item}
-                  isFavorite
-                  chooseSymbol={chooseSymbol}
-                  toggleFavorite={toggleFavorite}
-                  key={`favorite-${item.symbol}`}
-                />
-              ))}
-              <div className="search-section-label">Recent</div>
-              {recentOnly.map((item) => (
-                <SymbolResultRow
-                  item={item}
-                  isFavorite={false}
-                  chooseSymbol={chooseSymbol}
-                  toggleFavorite={toggleFavorite}
-                  key={`recent-${item.symbol}`}
-                />
-              ))}
+              <SymbolSection
+                label="Favorites"
+                items={favorites}
+                isFavorite={() => true}
+                keyPrefix="favorite-"
+                chooseSymbol={chooseSymbol}
+                toggleFavorite={toggleFavorite}
+              />
+              <SymbolSection
+                label="Recent"
+                items={recentOnly}
+                isFavorite={() => false}
+                keyPrefix="recent-"
+                chooseSymbol={chooseSymbol}
+                toggleFavorite={toggleFavorite}
+              />
             </>
           ) : (
             searchResults.map((item) => (

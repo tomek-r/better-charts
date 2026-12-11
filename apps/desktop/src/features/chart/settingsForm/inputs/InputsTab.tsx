@@ -11,7 +11,6 @@ import {
   SettingInlineControl,
   SettingInputField,
   SettingInputTitle,
-  SettingQuietTitle,
   type SettingFieldProps,
 } from './SettingInputField';
 
@@ -104,7 +103,7 @@ function SettingsRow({ row, values, onChange, idPrefix }: SettingsRowProps) {
         {firstIsCheckbox ? null : <SettingInlineControl {...first} />}
         {siblings.map((field) => (
           <Fragment key={field.definition.id}>
-            <SettingQuietTitle {...field} />
+            <SettingInputTitle {...field} className="visually-hidden" />
             <SettingInlineControl {...field} />
           </Fragment>
         ))}

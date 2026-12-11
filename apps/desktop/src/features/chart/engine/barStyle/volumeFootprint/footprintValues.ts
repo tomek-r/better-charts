@@ -10,6 +10,14 @@ export function footprintSideValue(row: ChartFootprintRow, side: FootprintSide, 
   return side === 'sell' ? row.sellVolume : row.buyVolume;
 }
 
+/** Both sides' values of one row, keyed by the side each belongs to. */
+export function footprintSideValues(
+  row: ChartFootprintRow,
+  values: FootprintValues,
+): Readonly<Record<FootprintSide, number>> {
+  return { sell: footprintSideValue(row, 'sell', values), buy: footprintSideValue(row, 'buy', values) };
+}
+
 /** The value a row traded in all, both sides together. */
 export function footprintRowTotal(row: ChartFootprintRow, values: FootprintValues): number {
   return footprintSideValue(row, 'buy', values) + footprintSideValue(row, 'sell', values);

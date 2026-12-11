@@ -6,11 +6,13 @@ import {
   HistogramSeries,
   LineSeries,
   LineType,
+  type CustomSeriesWhitespaceData,
   type IChartApi,
   type ISeriesApi,
   type SeriesDefinition,
   type SeriesPartialOptionsMap,
   type SeriesType,
+  type Time,
 } from 'lightweight-charts';
 import { candleSeriesColors } from '../bars/candleAppearance';
 import { PRICE_SCALE_ID } from '../priceScale/priceScaleId';
@@ -25,19 +27,25 @@ import {
   type VolumeFootprintAppearance,
 } from './barStyleAppearance';
 import { chartTypeDrawsWicks } from './chartTypeAppearance';
+import { CustomBarPaneView } from './customBarPaneView';
 import { HIGH_LOW_DEFAULT_OPTIONS, type HighLowOptions } from './highLow/highLowOptions';
-import { HighLowPaneView } from './highLow/highLowPaneView';
+import { HighLowRenderer } from './highLow/highLowRenderer';
+import type { HighLowPoint } from './highLow/highLowPoint';
 import { KAGI_DEFAULT_OPTIONS, type KagiOptions } from './kagi/kagiOptions';
-import { KagiPaneView } from './kagi/kagiPaneView';
+import { KagiRenderer } from './kagi/kagiRenderer';
+import type { KagiPoint } from './kagi/kagiPoint';
 import { POINT_FIGURE_DEFAULT_OPTIONS, type PointFigureOptions } from './pointFigure/pointFigureOptions';
-import { PointFigurePaneView } from './pointFigure/pointFigurePaneView';
+import { PointFigureRenderer } from './pointFigure/pointFigureRenderer';
+import type { PointFigurePoint } from './pointFigure/pointFigurePoint';
 import { VOLUME_CANDLES_DEFAULT_OPTIONS, type VolumeCandlesOptions } from './volumeCandles/volumeCandlesOptions';
-import { VolumeCandlesPaneView } from './volumeCandles/volumeCandlesPaneView';
+import { VolumeCandlesRenderer } from './volumeCandles/volumeCandlesRenderer';
+import type { VolumeCandlePoint } from './volumeCandles/volumeCandlePoint';
 import {
   VOLUME_FOOTPRINT_DEFAULT_OPTIONS,
   type VolumeFootprintOptions,
 } from './volumeFootprint/volumeFootprintOptions';
-import { VolumeFootprintPaneView } from './volumeFootprint/volumeFootprintPaneView';
+import { VolumeFootprintRenderer } from './volumeFootprint/volumeFootprintRenderer';
+import type { VolumeFootprintPoint } from './volumeFootprint/volumeFootprintPoint';
 
 /** What a bar style series is created and updated with, as the library types it for a series type. */
 type BarStyleSeriesOptions = SeriesPartialOptionsMap[SeriesType];
@@ -211,6 +219,77 @@ function pointFigureOptionsOf(appearance: PointFigureAppearance, digits: number)
     upColor: appearance.upColor,
     downColor: appearance.downColor,
   };
+}
+
+/** One chart's high-low bars as the library's custom series: its data, its options and its renderer. */
+class HighLowPaneView extends CustomBarPaneView<HighLowPoint, HighLowOptions, HighLowRenderer> {
+  constructor() {
+    super(new HighLowRenderer(), HIGH_LOW_DEFAULT_OPTIONS);
+  }
+
+  /** The prices the price scale fits to each bar: its range, and its high as the bar's current value. */
+  priceValueBuilder(point: HighLowPoint): number[] {
+    return [point.low, point.high, point.high];
+  }
+
+  /** A bar whose range never arrived draws nothing, so the chart must not fit the scale to it. */
+  override isWhitespace(
+    point: HighLowPoint | CustomSeriesWhitespaceData<Time>,
+  ): point is CustomSeriesWhitespaceData<Time> {
+    return !('high' in point);
+  }
+}
+
+/** One chart's volume candles as the library's custom series: its data, its options and its renderer. */
+class VolumeCandlesPaneView extends CustomBarPaneView<VolumeCandlePoint, VolumeCandlesOptions, VolumeCandlesRenderer> {
+  constructor() {
+    super(new VolumeCandlesRenderer(), VOLUME_CANDLES_DEFAULT_OPTIONS);
+  }
+
+  /** The prices the price scale fits to each bar: its range, and its close as the bar's current value. */
+  priceValueBuilder(point: VolumeCandlePoint): number[] {
+    return [point.low, point.high, point.close];
+  }
+}
+
+/** One chart's volume footprint bars as the library's custom series: its data, its options and its renderer. */
+class VolumeFootprintPaneView extends CustomBarPaneView<
+  VolumeFootprintPoint,
+  VolumeFootprintOptions,
+  VolumeFootprintRenderer
+> {
+  constructor() {
+    super(new VolumeFootprintRenderer(), VOLUME_FOOTPRINT_DEFAULT_OPTIONS);
+  }
+
+  /** The prices the price scale fits to each bar: the candle's own low and high, which the columns never widen. */
+  priceValueBuilder(point: VolumeFootprintPoint): number[] {
+    return [point.low, point.high];
+  }
+}
+
+/** One chart's Kagi line as the library's custom series: its data, its options and its renderer. */
+class KagiPaneView extends CustomBarPaneView<KagiPoint, KagiOptions, KagiRenderer> {
+  constructor() {
+    super(new KagiRenderer(), KAGI_DEFAULT_OPTIONS);
+  }
+
+  /** The prices the price scale fits to each stroke: its low, its high, and its close as the line's value. */
+  priceValueBuilder(point: KagiPoint): number[] {
+    return [point.low, point.high, point.close];
+  }
+}
+
+/** One chart's Point & figure columns as the library's custom series: its data, its options and its renderer. */
+class PointFigurePaneView extends CustomBarPaneView<PointFigurePoint, PointFigureOptions, PointFigureRenderer> {
+  constructor() {
+    super(new PointFigureRenderer(), POINT_FIGURE_DEFAULT_OPTIONS);
+  }
+
+  /** The prices the price scale fits to each column: its low end, its high end, and its close as the value. */
+  priceValueBuilder(point: PointFigurePoint): number[] {
+    return [point.low, point.high, point.close];
+  }
 }
 
 /**

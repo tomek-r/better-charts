@@ -1,3 +1,4 @@
+import { samePlainFields, samePlainValue } from '../../../shared/samePlainValue';
 import {
   DEFAULT_TIMEFRAME_VISIBILITY,
   readTimeframeVisibility,
@@ -177,25 +178,11 @@ function isPaneHeight(value: unknown): value is number {
 
 function sameSavedIndicator(left: SavedIndicator, right: SavedIndicator): boolean {
   return (
-    left.instanceId === right.instanceId &&
-    left.definitionId === right.definitionId &&
-    left.hidden === right.hidden &&
-    left.paneHeight === right.paneHeight &&
-    left.zOrder === right.zOrder &&
-    left.belowBars === right.belowBars &&
+    samePlainFields(left, right, ['instanceId', 'definitionId', 'hidden', 'paneHeight', 'zOrder', 'belowBars']) &&
     sameTimeframeVisibility(
       left.timeframeVisibility ?? DEFAULT_TIMEFRAME_VISIBILITY,
       right.timeframeVisibility ?? DEFAULT_TIMEFRAME_VISIBILITY,
     ) &&
-    sameSettingValues(left.settings, right.settings)
+    samePlainValue(left.settings, right.settings)
   );
-}
-
-function sameSettingValues(left: SettingValues, right: SettingValues): boolean {
-  const leftKeys = Object.keys(left);
-  if (leftKeys.length !== Object.keys(right).length) {
-    return false;
-  }
-
-  return leftKeys.every((key) => left[key] === right[key]);
 }

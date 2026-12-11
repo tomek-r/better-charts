@@ -1,7 +1,7 @@
 import { createContext, useCallback, useMemo, useState, type ReactNode } from 'react';
 import type { TimeModel } from '../../chart/engine/bars/timeModel';
 import type { ChartDrawings } from '../../chart/engine/drawings/chartDrawings';
-import type { ChartDrawingPoint, ChartDrawingSelection } from '../../chart/engine/drawings/drawingRecord';
+import type { ChartDrawingPoint } from '../../chart/engine/drawings/drawingRecord';
 import {
   DEFAULT_TIMEFRAME_VISIBILITY,
   type DrawingTimeframeVisibility,
@@ -67,54 +67,6 @@ export function useOpenDrawingSettings(): (toolId: string, drawingId: string) =>
   return openDrawingSettings;
 }
 
-interface OpenDrawingSettingsDialogProps {
-  readonly target: OpenDrawingSettings | null;
-  readonly selection: ChartDrawingSelection | null;
-  readonly onPreview: DrawingSettingsDialogProps['onPreview'];
-  readonly onPreviewPoints: DrawingSettingsDialogProps['onPreviewPoints'];
-  readonly onRevert: DrawingSettingsDialogProps['onRevert'];
-  readonly onSave: DrawingSettingsDialogProps['onSave'];
-  readonly onClose: () => void;
-}
-
-/** The dialog of the open target, for as long as its drawing stays the selected one. */
-function OpenDrawingSettingsDialog({
-  target,
-  selection,
-  onPreview,
-  onPreviewPoints,
-  onRevert,
-  onSave,
-  onClose,
-}: OpenDrawingSettingsDialogProps) {
-  if (target === null) {
-    return null;
-  }
-  const plugin = findChartToolPlugin(target.toolId);
-  if (plugin === undefined) {
-    return null;
-  }
-  // A selection that moved on while the dialog was open leaves nothing that dialog could edit.
-  if (target.drawingId !== selection?.drawingId) {
-    return null;
-  }
-  return (
-    <DrawingSettingsDialog
-      label={plugin.label}
-      settings={plugin}
-      initialValues={target.values}
-      initialPoints={target.points}
-      initialTimeframeVisibility={target.timeframeVisibility}
-      timeModel={target.timeModel}
-      onPreview={onPreview}
-      onPreviewPoints={onPreviewPoints}
-      onRevert={onRevert}
-      onSave={onSave}
-      onClose={onClose}
-    />
-  );
-}
-
 export interface DrawingSettingsProviderProps {
   readonly children: ReactNode;
 }
@@ -161,44 +113,55 @@ export function DrawingSettingsProvider({ children }: DrawingSettingsProviderPro
     return true;
   };
 
+  /** Runs one preview operation on the open drawing's chart, doing nothing while no drawing is open. */
+  const withOpenDrawing = (operate: (drawings: ChartDrawings, open: OpenDrawingSettings) => void): void => {
+    const drawings = chart.current?.drawings;
+    if (target !== null && drawings !== undefined) {
+      operate(drawings, target);
+    }
+  };
+
   /** Shows values on the open drawing without saving them: what a resting draft does. */
   const previewSettings: DrawingSettingsDialogProps['onPreview'] = (values) => {
-    if (target !== null) {
-      chart.current?.drawings.previewSettings(target.toolId, target.drawingId, values);
-    }
+    withOpenDrawing((drawings, open) => drawings.previewSettings(open.toolId, open.drawingId, values));
   };
 
   /** Shows the edited anchors on the open drawing without saving them: what a resting Coordinates tab does. */
   const previewPoints: DrawingSettingsDialogProps['onPreviewPoints'] = (points) => {
-    if (target !== null) {
-      chart.current?.drawings.previewPoints(target.toolId, target.drawingId, points);
-    }
+    withOpenDrawing((drawings, open) => drawings.previewPoints(open.toolId, open.drawingId, points));
   };
 
   // Closing without OK puts the stored settings back, undoing any preview; repeating it changes nothing.
   const revertPreview: DrawingSettingsDialogProps['onRevert'] = () => {
-    if (target !== null) {
-      chart.current?.drawings.endSettingsPreview(target.toolId, target.drawingId);
-      chart.current?.drawings.endPointsPreview(target.toolId, target.drawingId);
-    }
+    withOpenDrawing((drawings, open) => {
+      drawings.endSettingsPreview(open.toolId, open.drawingId);
+      drawings.endPointsPreview(open.toolId, open.drawingId);
+    });
   };
 
   const closeSettings = () => {
     setTarget(null);
   };
 
+  const plugin = target === null ? undefined : findChartToolPlugin(target.toolId);
   return (
     <DrawingSettingsContext value={contextValue}>
       {children}
-      <OpenDrawingSettingsDialog
-        target={target}
-        selection={selection}
-        onPreview={previewSettings}
-        onPreviewPoints={previewPoints}
-        onRevert={revertPreview}
-        onSave={saveSettings}
-        onClose={closeSettings}
-      />
+      {target !== null && plugin !== undefined && target.drawingId === selection?.drawingId ? (
+        <DrawingSettingsDialog
+          label={plugin.label}
+          settings={plugin}
+          initialValues={target.values}
+          initialPoints={target.points}
+          initialTimeframeVisibility={target.timeframeVisibility}
+          timeModel={target.timeModel}
+          onPreview={previewSettings}
+          onPreviewPoints={previewPoints}
+          onRevert={revertPreview}
+          onSave={saveSettings}
+          onClose={closeSettings}
+        />
+      ) : null}
     </DrawingSettingsContext>
   );
 }

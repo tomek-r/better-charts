@@ -1,5 +1,6 @@
 import { dashPatternOf } from '../../../shared/canvas/dashPatterns';
 import type { ChartDrawTarget, ChartTool, ChartToolHost } from '../../chart/engine/tools/toolContract';
+import { dashRuns } from '../geometry/canvasDraw';
 
 /** What the e2e suite reads through `window.__chartTest.tool('crosshair')` (dev builds only). */
 export interface CrosshairTestApi {
@@ -14,31 +15,6 @@ export interface CrosshairTestApi {
 function snappedLine(pointCss: number, pixelRatio: number, width: number): { start: number; thickness: number } {
   const thickness = Math.max(1, Math.round(width * pixelRatio));
   return { start: Math.round(pointCss * pixelRatio - thickness / 2), thickness };
-}
-
-/**
- * Fills the run a crosshair line covers along its own axis, in device pixels: one bar while the
- * line is solid, otherwise the dashes of its style, each run rounded to a whole device pixel so
- * the line stays crisp at every pixel ratio.
- */
-function paintRun(
-  length: number,
-  pattern: readonly number[] | undefined,
-  pixelRatio: number,
-  paint: (offset: number, run: number) => void,
-): void {
-  if (pattern === undefined) {
-    paint(0, length);
-    return;
-  }
-  let offset = 0;
-  for (let index = 0; offset < length; index += 1) {
-    const run = Math.max(1, Math.round(pattern[index % pattern.length] * pixelRatio));
-    if (index % 2 === 0) {
-      paint(offset, Math.min(run, length - offset));
-    }
-    offset += run;
-  }
 }
 
 /**
@@ -86,15 +62,15 @@ export class CrosshairTool implements ChartTool {
       context.fillStyle = color;
       if (surface !== 'priceAxis') {
         const { start, thickness } = snappedLine(point.x, horizontalPixelRatio, lineWidth);
-        paintRun(height, pattern, verticalPixelRatio, (offset, run) => {
-          context.fillRect(start, offset, thickness, run);
-        });
+        for (const dash of dashRuns(height, pattern, verticalPixelRatio)) {
+          context.fillRect(start, dash.start, thickness, dash.run);
+        }
       }
       if (surface !== 'timeAxis' && surface !== 'otherPane') {
         const { start, thickness } = snappedLine(point.y, verticalPixelRatio, lineWidth);
-        paintRun(width, pattern, horizontalPixelRatio, (offset, run) => {
-          context.fillRect(offset, start, run, thickness);
-        });
+        for (const dash of dashRuns(width, pattern, horizontalPixelRatio)) {
+          context.fillRect(dash.start, start, dash.run, thickness);
+        }
       }
     });
   }

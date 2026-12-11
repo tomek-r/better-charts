@@ -3,6 +3,7 @@ import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { useRequiredContext } from '../../../shared/context/useRequiredContext';
+import { readStoredJson, readStoredStringList, toggledString, writeStoredJson } from '../../../shared/storedValue';
 import type { DrawingToolbarPosition } from '../drawingToolbar/useDrawingToolbarPosition';
 
 /** The starred tool ids, kept across sessions; the rail's flyout stars them and the favorites bar lists them. */
@@ -14,24 +15,11 @@ export const FAVORITE_BAR_POSITION_KEY = 'better-charts.favorite-toolbar-pos';
 /** The starred ids; missing, malformed or unreadable storage yields none, and a repeated id is kept once.
  * `storage` is injectable for tests. */
 export function loadFavoriteDrawingTools(storage?: Pick<Storage, 'getItem'>): string[] {
-  try {
-    const raw = (storage ?? localStorage).getItem(FAVORITE_DRAWING_TOOLS_KEY);
-    const value: unknown = raw === null ? [] : JSON.parse(raw);
-    if (!Array.isArray(value)) {
-      return [];
-    }
-    return [...new Set(value.filter((item): item is string => typeof item === 'string'))];
-  } catch {
-    return [];
-  }
+  return readStoredStringList(FAVORITE_DRAWING_TOOLS_KEY, [], () => true, storage);
 }
 
 export function saveFavoriteDrawingTools(ids: readonly string[], storage?: Pick<Storage, 'setItem'>): void {
-  try {
-    (storage ?? localStorage).setItem(FAVORITE_DRAWING_TOOLS_KEY, JSON.stringify(ids));
-  } catch {
-    /* storage is optional: the favorites then last until the window closes */
-  }
+  writeStoredJson(FAVORITE_DRAWING_TOOLS_KEY, ids, storage);
 }
 
 /** What the favorites store holds: the starred ids and the one command that changes them. */
@@ -57,7 +45,7 @@ export function createFavoriteDrawingToolsStore(
     favorites: loadFavoriteDrawingTools(storage),
     toggleFavorite: (id) => {
       const current = get().favorites;
-      const next = current.includes(id) ? current.filter((existing) => existing !== id) : [...current, id];
+      const next = toggledString(current, id);
       saveFavoriteDrawingTools(next, storage);
       set({ favorites: next });
     },
@@ -101,13 +89,8 @@ function storedOffsets(value: unknown): { left: number; top: number } | undefine
 
 /** The place the favorites bar was left at; nothing usable stored reads as the default place. */
 export function loadFavoriteBarPosition(storage?: Pick<Storage, 'getItem'>): DrawingToolbarPosition {
-  try {
-    const raw = (storage ?? localStorage).getItem(FAVORITE_BAR_POSITION_KEY);
-    const offsets = raw === null ? undefined : storedOffsets(JSON.parse(raw));
-    return offsets === undefined ? { anchor: 'topCentre' } : { anchor: 'dragged', ...offsets };
-  } catch {
-    return { anchor: 'topCentre' };
-  }
+  const offsets = storedOffsets(readStoredJson(FAVORITE_BAR_POSITION_KEY, storage));
+  return offsets === undefined ? { anchor: 'topCentre' } : { anchor: 'dragged', ...offsets };
 }
 
 export function saveFavoriteBarPosition(position: DrawingToolbarPosition, storage?: Pick<Storage, 'setItem'>): void {
@@ -115,10 +98,5 @@ export function saveFavoriteBarPosition(position: DrawingToolbarPosition, storag
     // The default place is not a choice to remember: the bar centres itself again next run.
     return;
   }
-  try {
-    const offsets = { left: position.left, top: position.top };
-    (storage ?? localStorage).setItem(FAVORITE_BAR_POSITION_KEY, JSON.stringify(offsets));
-  } catch {
-    /* storage is optional: the bar then keeps its place for the session only */
-  }
+  writeStoredJson(FAVORITE_BAR_POSITION_KEY, { left: position.left, top: position.top }, storage);
 }

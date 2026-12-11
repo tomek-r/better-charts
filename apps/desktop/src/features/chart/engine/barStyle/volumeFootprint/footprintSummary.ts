@@ -474,19 +474,8 @@ function insetSummaryBox(box: FootprintSummaryBox): FootprintSummaryBox {
 /** Paths `box`'s rounded corners, ready to fill. */
 function summaryBoxPath(context: CanvasRenderingContext2D, box: FootprintSummaryBox): void {
   const radius = Math.min(box.radius, box.width / 2, box.height / 2);
-  const right = box.left + box.width;
-  const bottom = box.top + box.height;
   context.beginPath();
-  context.moveTo(box.left + radius, box.top);
-  context.lineTo(right - radius, box.top);
-  context.arcTo(right, box.top, right, box.top + radius, radius);
-  context.lineTo(right, bottom - radius);
-  context.arcTo(right, bottom, right - radius, bottom, radius);
-  context.lineTo(box.left + radius, bottom);
-  context.arcTo(box.left, bottom, box.left, bottom - radius, radius);
-  context.lineTo(box.left, box.top + radius);
-  context.arcTo(box.left, box.top, box.left + radius, box.top, radius);
-  context.closePath();
+  context.roundRect(box.left, box.top, box.width, box.height, radius);
 }
 
 /** Paints the box's outline and the fill inside it, both in device pixels. */

@@ -2,6 +2,7 @@ import { formatVolume, normalizedPrice } from '../../../../shared/format';
 import type { AccountMoneyBasis } from '../../../../shared/money';
 import type { OpenPosition, PendingOrder, PortfolioSnapshot } from '../../../../shared/bridge/types';
 import { partialCloseLimits } from '../../../../shared/trading/partialCloseVolume';
+import { samePlainValue } from '../../../../shared/samePlainValue';
 import { levelMoneyText, pnlMoneyText } from './moneyLabels';
 import { orderOverlayId } from './overlayIds';
 import type { OrderLine, PositionLine, PositionOverlayState } from './positionOverlayTypes';
@@ -16,6 +17,30 @@ function chartPrice(value?: string | null) {
   }
   const price = Number(normalized);
   return Number.isFinite(price) && price > 0 ? price : undefined;
+}
+
+/**
+ * The money label of one exit level of a position or an order: the broker profit text when the level
+ * carries one, otherwise the level money at the entry price and quantity the line was built with.
+ */
+function levelMoneyFor(
+  entryPrice: number,
+  quantity: number,
+  side: PositionLine['side'],
+  money: AccountMoneyBasis | undefined,
+  accountCurrency: string | undefined,
+  currencyDigits: number | undefined,
+): (raw?: string | null, profit?: string | null) => string | undefined {
+  return (raw?: string | null, profit?: string | null) => {
+    const price = chartPrice(raw);
+    if (price !== undefined && profit != null) {
+      const amount = pnlMoneyText(profit, accountCurrency, currencyDigits);
+      if (amount !== undefined) {
+        return amount;
+      }
+    }
+    return price !== undefined && money ? levelMoneyText(entryPrice, price, quantity, side, money) : undefined;
+  };
 }
 
 export function toPositionLine(
@@ -33,16 +58,7 @@ export function toPositionLine(
   if (!Number.isFinite(entry) || entry <= 0 || !Number.isFinite(quantity) || quantity <= 0) {
     return null;
   }
-  const level = (raw?: string | null, profit?: string | null) => {
-    const price = chartPrice(raw);
-    if (price !== undefined && profit != null) {
-      const amount = pnlMoneyText(profit, accountCurrency, currencyDigits);
-      if (amount !== undefined) {
-        return amount;
-      }
-    }
-    return price !== undefined && money ? levelMoneyText(entry, price, quantity, side, money) : undefined;
-  };
+  const level = levelMoneyFor(entry, quantity, side, money, accountCurrency, currencyDigits);
   return {
     id: item.positionId || item.ticket,
     side,
@@ -80,16 +96,7 @@ export function toOrderLine(
   } else {
     type = 'STOP LIMIT';
   }
-  const level = (raw?: string | null, profit?: string | null) => {
-    const levelPrice = chartPrice(raw);
-    if (levelPrice !== undefined && profit != null) {
-      const amount = pnlMoneyText(profit, accountCurrency, currencyDigits);
-      if (amount !== undefined) {
-        return amount;
-      }
-    }
-    return levelPrice !== undefined && money ? levelMoneyText(price, levelPrice, volume, side, money) : undefined;
-  };
+  const level = levelMoneyFor(price, volume, side, money, accountCurrency, currencyDigits);
   return {
     id: item.orderId,
     side,
@@ -107,42 +114,9 @@ function withPartialClose(item: OpenPosition, line: PositionLine | null, availab
   return line && partialCloseLimits(item, available) ? { ...line, partialClose: true } : line;
 }
 
-/** The painted content of a position line: two lines are the same when every one of these matches. */
-const POSITION_LINE_FIELD_MAP: Record<keyof PositionLine, true> = {
-  id: true,
-  side: true,
-  volume: true,
-  entry: true,
-  stopLoss: true,
-  takeProfit: true,
-  pnl: true,
-  kindLabel: true,
-  slMoney: true,
-  tpMoney: true,
-  partialClose: true,
-};
-const POSITION_LINE_FIELDS = Object.keys(POSITION_LINE_FIELD_MAP) as (keyof PositionLine)[];
-
-/** The painted content of an order line: two lines are the same when every one of these matches. */
-const ORDER_LINE_FIELD_MAP: Record<keyof OrderLine, true> = {
-  id: true,
-  side: true,
-  price: true,
-  quantity: true,
-  label: true,
-  stopLoss: true,
-  takeProfit: true,
-  slMoney: true,
-  tpMoney: true,
-};
-const ORDER_LINE_FIELDS = Object.keys(ORDER_LINE_FIELD_MAP) as (keyof OrderLine)[];
-
 /** Whether two replace-style line lists paint the same content, row by row and field by field. */
-function sameLines<T>(current: readonly T[], next: readonly T[], fields: readonly (keyof T)[]): boolean {
-  return (
-    current.length === next.length &&
-    current.every((row, index) => fields.every((field) => row[field] === next[index][field]))
-  );
+function sameLines(current: readonly unknown[], next: readonly unknown[]): boolean {
+  return samePlainValue(current, next);
 }
 // Source of truth: replace-style re-sync into OUR overlay (features/chart/engine/trading/positionOverlay.ts). The library's built-in trading overlay is deliberately NEVER fed — chart.setPositions()/setOrders() stay empty, so it paints nothing and its drag hit-testing falls through to pan. Returns true when the painted content changed (or a drag preview was dropped) so the caller can repaint.
 export function syncPositionOverlay(
@@ -174,8 +148,8 @@ export function syncPositionOverlay(
   const changed =
     state.digits !== digits ||
     state.drag !== null ||
-    !sameLines(state.positions, positions, POSITION_LINE_FIELDS) ||
-    !sameLines(state.orders, orders, ORDER_LINE_FIELDS);
+    !sameLines(state.positions, positions) ||
+    !sameLines(state.orders, orders);
   state.positions = positions;
   state.orders = orders;
   state.digits = digits;
