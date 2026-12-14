@@ -9,6 +9,7 @@ import { palette } from '../../../../shared/theme/palette';
 import { DEFAULT_TRADING_DISPLAY_OPTIONS, type TradingDisplayOptions } from './tradingDisplayOptions';
 import {
   bindViewportHit,
+  drawBracketConnector,
   drawCancelChip,
   drawHandle,
   drawShortPriceLine,
@@ -237,6 +238,14 @@ function bracketHandleLabel(
   return exitHandleLabel(kind, formatted);
 }
 
+/** Right edge of the widest painted row: the vertical bracket connector hugs it. */
+function widestRowRight(rowRights: readonly number[]): number | undefined {
+  if (rowRights.length === 0) {
+    return undefined;
+  }
+  return Math.max(...rowRights);
+}
+
 export function createStagedOrderOverlay(
   state: StagedOrderState,
   pass: OverlayPass,
@@ -281,6 +290,8 @@ export function createStagedOrderOverlay(
       const pointSize = state.pointSize ?? 10 ** -state.digits;
       const sideColor = order.side === 'buy' ? TRADING_COLORS.buy : TRADING_COLORS.sell;
       const entryY = toY(order.entry);
+      // Right edge of every row this pass paints: the bracket connector groups them.
+      const rowRights: number[] = [];
 
       ctx.save();
       ctx.beginPath();
@@ -327,6 +338,7 @@ export function createStagedOrderOverlay(
           drawShortPriceLine(ctx, rowLeft + rowWidth, x + width, entryY, sideColor);
         }
         if (drawLabels) {
+          rowRights.push(rowLeft + rowWidth);
           row('entry', entryY, (labelY) => {
             cancelChip(ctx, rowLeft + ROW_HALF_HEIGHT, labelY, sideColor, hit, 'entryCancel');
 
@@ -378,6 +390,7 @@ export function createStagedOrderOverlay(
         const label = kind === 'sl' ? 'SL' : 'TP';
         const rowWidth = handleRowWidth(ctx, label);
         const rowLeft = rowLeftFor(x, width, rowWidth, displayOptions.alignment);
+        rowRights.push(rowLeft + rowWidth);
         row(kind, floatY, (labelY) => {
           const box = drawHandle(ctx, rowLeft + HANDLE_ROW_OFFSET, labelY, label, color, floatAbove);
           recordHandle(kind, box);
@@ -398,6 +411,7 @@ export function createStagedOrderOverlay(
           drawShortPriceLine(ctx, rowLeft + rowWidth, x + width, levelY, color);
         }
         if (drawLabels) {
+          rowRights.push(rowLeft + rowWidth);
           const cancelKey = kind === 'sl' ? 'slCancel' : 'tpCancel';
           row(kind, levelY, (labelY) => {
             cancelChip(ctx, rowLeft + ROW_HALF_HEIGHT, labelY, color, hit, cancelKey);
@@ -425,6 +439,23 @@ export function createStagedOrderOverlay(
       };
       paintExit('sl', order.stopLoss, TRADING_COLORS.sl);
       paintExit('tp', order.takeProfit, TRADING_COLORS.tp);
+
+      // Staged rows always show their controls, so the connector groups them on every labels pass where an exit
+      // level is set — it is not gated on hover or drag.
+      const slY = isPositiveFinite(order.stopLoss) ? toY(order.stopLoss) : undefined;
+      const tpY = isPositiveFinite(order.takeProfit) ? toY(order.takeProfit) : undefined;
+      if (drawLabels && (slY !== undefined || tpY !== undefined)) {
+        drawBracketConnector(ctx, {
+          chartX: x,
+          chartWidth: width,
+          alignment: displayOptions.alignment,
+          entryY,
+          entryColor: sideColor,
+          slY,
+          tpY,
+          rowRight: widestRowRight(rowRights),
+        });
+      }
 
       // Band texts are painted straight at their own line, never through the shared handle label queue, so
       // they cannot displace any handle. They sit on opposite sides of the band (never over each other).

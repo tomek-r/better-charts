@@ -8,7 +8,12 @@ import {
   viewport,
   type RenderedOverlay,
 } from './helpers/positionOverlayScenarios';
-import type { PaintOp } from './helpers/overlayHarness';
+import { createRecordingCtx, renderArgsFor, type PaintOp } from './helpers/overlayHarness';
+import {
+  createStagedOrderOverlay,
+  type StagedOrderLevels,
+  type StagedOrderState,
+} from '../src/features/chart/engine/trading/stagedOrderOverlay';
 import {
   DEFAULT_TRADING_DISPLAY_OPTIONS,
   type TradingDisplayOptions,
@@ -104,4 +109,79 @@ test('the P&L column keeps its widest amount until the position disappears', () 
   expect(kept).toBe(widest);
   expect(forgotten).toBe(fresh);
   expect(fresh).toBeLessThan(widest ?? 0);
+});
+
+const STAGED_DIGITS = 2;
+
+/** One staged buy unit at 150 bracketed by SL 145 and TP 160, all inside the fixture pane. */
+const STAGED_BUY_WITH_EXITS: StagedOrderLevels = {
+  side: 'buy',
+  entry: 150,
+  stopLoss: 145,
+  takeProfit: 160,
+  volume: '1',
+  orderKindLabel: 'Limit',
+};
+
+const STAGED_BUY_WITHOUT_EXITS: StagedOrderLevels = {
+  ...STAGED_BUY_WITH_EXITS,
+  stopLoss: null,
+  takeProfit: null,
+};
+
+/** Connector x per edge alignment: a 12px inset from the pane edge, on the half-pixel stroke grid. */
+const BRACKET_CONNECTOR_X = { left: 53.5, right: 629.5 } as const;
+
+/** Paints one pass of the staged-order overlay over the fixture pane and returns its paint ops. */
+const renderStagedOverlay = (
+  pass: 'lines' | 'labels',
+  order: StagedOrderLevels,
+  displayOptions?: TradingDisplayOptions,
+): PaintOp[] => {
+  const state: StagedOrderState = {
+    order,
+    digits: STAGED_DIGITS,
+    displayOptions: displayOptions ?? DEFAULT_TRADING_DISPLAY_OPTIONS,
+    hit: {},
+  };
+  const ops: PaintOp[] = [];
+  const ctx = createRecordingCtx((op) => ops.push(op));
+
+  createStagedOrderOverlay(state, pass).render(ctx, renderArgsFor(viewport));
+  return ops;
+};
+
+test('a staged order brackets its rows on the labels pass only, even with hover-only controls', () => {
+  const hoverOnly: TradingDisplayOptions = { ...DEFAULT_TRADING_DISPLAY_OPTIONS, tradingControls: 'hover' };
+
+  expect(bracketConnector(renderStagedOverlay('lines', STAGED_BUY_WITH_EXITS))).toEqual([]);
+
+  const connectors = bracketConnector(renderStagedOverlay('labels', STAGED_BUY_WITH_EXITS, hoverOnly));
+
+  expect(connectors).toHaveLength(1);
+  expect(connectors[0].minY).toBe(viewport.priceToY(160));
+  expect(connectors[0].maxY).toBe(viewport.priceToY(145));
+});
+
+test('the staged bracket connector keeps the axis inset of the alignment it brackets', () => {
+  const connectorsAt = (alignment: TradingDisplayOptions['alignment']) =>
+    bracketConnector(
+      renderStagedOverlay('labels', STAGED_BUY_WITH_EXITS, { ...DEFAULT_TRADING_DISPLAY_OPTIONS, alignment }),
+    );
+
+  const left = connectorsAt('left');
+  const center = connectorsAt('center');
+  const right = connectorsAt('right');
+
+  expect(left).toHaveLength(1);
+  expect(center).toHaveLength(1);
+  expect(right).toHaveLength(1);
+  expect(left[0].minX).toBe(BRACKET_CONNECTOR_X.left);
+  expect(right[0].minX).toBe(BRACKET_CONNECTOR_X.right);
+  expect(left[0].minX).toBeLessThan(center[0].minX);
+  expect(center[0].minX).toBeLessThan(right[0].minX);
+});
+
+test('a staged order without exit levels paints no bracket connector', () => {
+  expect(bracketConnector(renderStagedOverlay('labels', STAGED_BUY_WITHOUT_EXITS))).toEqual([]);
 });
