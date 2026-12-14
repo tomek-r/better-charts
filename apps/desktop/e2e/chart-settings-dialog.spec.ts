@@ -283,6 +283,10 @@ test('the Symbol tab builds the chart from the last price once chosen, and OK ke
 
   const chartPrice = dialog.getByRole('button', { name: 'Chart price', exact: true });
   await expect(chartPrice).toHaveText('Follow MT5');
+  const chartPriceHint =
+    "Applies to tick, seconds, and range intervals. Regular timeframes use MT5's symbol chart mode.";
+  await expect(dialog.getByText(chartPriceHint, { exact: true })).toBeVisible();
+  await expect(chartPrice).toHaveAccessibleDescription(chartPriceHint);
   await chartPrice.click();
   await page.getByRole('option', { name: 'Last', exact: true }).click();
 

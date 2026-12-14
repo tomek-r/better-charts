@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { useBridgeConnectionSelector } from '../../../bridge/bridgeSelectors';
 import { EXCHANGE_TIME_ZONE, chartTimeZoneOptions } from '../../timeZone/chartTimeZones';
 import { Select, type SelectOption } from '../../../../shared/ui/select/Select';
@@ -48,6 +48,10 @@ function TimeZoneSettingRow({ zone, onChange }: { zone: string; onChange: (zone:
 /** The row's visible label, which is also the select's accessible name. */
 const CHART_PRICE_LABEL = 'Chart price';
 
+/** Explains which intervals the chart price applies to, so the choice is not mistaken for every timeframe. */
+const CHART_PRICE_HINT =
+  "Applies to tick, seconds, and range intervals. Regular timeframes use MT5's symbol chart mode.";
+
 /** The price the chart builds its tick-made intervals from, and what choosing another does. */
 interface ChartPriceSettingRowProps {
   readonly price: ChartPrice;
@@ -56,6 +60,8 @@ interface ChartPriceSettingRowProps {
 
 /** One row of the Symbol tab: which price the chart's tick-built intervals are built from. */
 function ChartPriceSettingRow({ price, onChange }: ChartPriceSettingRowProps) {
+  // The hint under the row explains which intervals the price applies to, so the select points at it.
+  const hintId = useId();
   // The select answers with a plain string, so anything but a price this build offers is not an edit.
   const choosePrice = (answer: string) => {
     if (isChartPrice(answer)) {
@@ -63,10 +69,21 @@ function ChartPriceSettingRow({ price, onChange }: ChartPriceSettingRowProps) {
     }
   };
   return (
-    <div className="chart-settings-row">
-      <span>{CHART_PRICE_LABEL}</span>
-      <Select ariaLabel={CHART_PRICE_LABEL} options={CHART_PRICE_OPTIONS} value={price} onChange={choosePrice} />
-    </div>
+    <>
+      <div className="chart-settings-row">
+        <span>{CHART_PRICE_LABEL}</span>
+        <Select
+          ariaLabel={CHART_PRICE_LABEL}
+          options={CHART_PRICE_OPTIONS}
+          value={price}
+          onChange={choosePrice}
+          describedBy={hintId}
+        />
+      </div>
+      <p id={hintId} className="chart-settings-hint">
+        {CHART_PRICE_HINT}
+      </p>
+    </>
   );
 }
 

@@ -373,6 +373,7 @@ export class ChartController {
   /**
    * Sets what the chart shows of the account's trading: the position and order groups, the controls they
    * reveal, the P&L they label and the price lines' width, which the Trading tab of the settings chooses.
+   * The staged draft's rows follow the same settings, so the draft reads like the positions beside it.
    */
   setTradingDisplayOptions(options: TradingDisplayOptions): void {
     const current = this.overlayState.positions.displayOptions ?? DEFAULT_TRADING_DISPLAY_OPTIONS;
@@ -380,6 +381,7 @@ export class ChartController {
       return;
     }
     this.overlayState.positions.displayOptions = options;
+    this.overlayState.staged.displayOptions = options;
     this.priceLines.sync();
     this.refreshOverlays();
   }

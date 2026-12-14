@@ -4,6 +4,7 @@ import { MINUS_SIGN } from '../src/shared/format';
 import { canvasPaints, clearCanvasPaints, recordCanvasText } from './helpers/canvasText';
 import { openChartSettingsTab } from './helpers/chartSettingsDialog';
 import { openChart } from './helpers/openChart';
+import { openTradePanel } from './helpers/panel';
 import { chooseOption } from './helpers/select';
 import { brokerSymbolFixture, gotoWithStub } from './helpers/tauriStub';
 import { tradingPortfolio } from './helpers/tradingPortfolio';
@@ -39,6 +40,12 @@ const VOLUME_TEXT = /0\.10? units/;
 /** The id the chart groups the stubbed position's marks under. */
 const POSITION_GROUP_ID = '885001';
 
+/** The exits the staged draft test types: one whole point-size step either side of the stub's 1.0850 ask. */
+const DRAFT_STOP_LOSS = '1.0840';
+const DRAFT_TAKE_PROFIT = '1.0860';
+/** The rows a staged draft paints: its entry and both exits. */
+const DRAFT_ROWS = 3;
+
 /** One trading mark the chart paints, in chart CSS pixels. */
 type MarkPoint = { x: number; y: number };
 
@@ -59,7 +66,18 @@ type ChartTrading = {
 };
 
 /** The hook the stubbed widget mounts for a test, which reports what the chart paints. */
-type StagedWindow = { __stagedWidgetTest: { realTrading: () => ChartTrading } };
+type StagedWindow = {
+  __stagedWidgetTest: { realTrading: () => ChartTrading; geometry: () => DraftGeometry };
+};
+
+/** A painted box in chart CSS pixels. */
+type Box = { x: number; y: number; w: number; h: number };
+
+/** One row the staged draft paints: the line it belongs to, and the box the row occupies. */
+type DraftRow = { id: string; level: 'entry' | 'sl' | 'tp'; lineY: number; box: Box };
+
+/** What the chart paints of a staged draft. */
+type DraftGeometry = { staged: boolean; labels: DraftRow[] };
 
 /** The x of the position's label and of the close button resting on it. */
 type LabelXs = { label: number; close: number };
@@ -101,6 +119,47 @@ async function openTradingTab(page: Page): Promise<void> {
 /** What the chart paints for the positions and orders right now. */
 function readTrading(page: Page): Promise<ChartTrading> {
   return page.evaluate(() => (window as unknown as StagedWindow).__stagedWidgetTest.realTrading());
+}
+
+/** What the chart paints of the staged draft right now. */
+function readDraft(page: Page): Promise<DraftGeometry> {
+  return page.evaluate(() => (window as unknown as StagedWindow).__stagedWidgetTest.geometry());
+}
+
+/** The x of the topmost draft row's box, which the alignment setting moves. */
+async function topRowX(page: Page): Promise<number> {
+  const [top] = (await readDraft(page)).labels;
+
+  if (!top) {
+    throw new Error('the chart paints no draft row');
+  }
+
+  return top.box.x;
+}
+
+/**
+ * Opens the chart on a stubbed EURUSD whose portfolio is empty, so the only trading rows
+ * on the pane are the staged draft's.
+ */
+async function openDraftChart(page: Page): Promise<void> {
+  await gotoWithStub(page, { responses: { get_instrument_snapshot: EURUSD } });
+  await openChart(page);
+}
+
+/** Stages a market buy with both exits typed, and waits until the chart paints its entry and exits. */
+async function stageDraft(page: Page): Promise<void> {
+  await openTradePanel(page);
+  await page.locator('section.order-ticket .ticket-quote-side.buy').click();
+  await page.getByLabel('Take profit enabled').check();
+  await page.getByLabel('Take profit price').fill(DRAFT_TAKE_PROFIT);
+  await page.getByLabel('Stop loss enabled').check();
+  await page.getByLabel('Stop loss price').fill(DRAFT_STOP_LOSS);
+  await expect
+    .poll(async () => {
+      const geometry = await readDraft(page);
+      return geometry.staged && geometry.labels.length === DRAFT_ROWS;
+    })
+    .toBe(true);
 }
 
 /** How many marks the chart paints for its positions and orders. */
@@ -321,4 +380,20 @@ test('OK keeps the alignment and the extended price lines the Trading tab set', 
   const reopened = settingsDialog(page);
   await expect(appearanceChoice(reopened, ALIGNMENT)).toHaveText('Right');
   await expect(appearanceSwitch(reopened, EXTENDED_PRICE_LINES)).not.toBeChecked();
+});
+
+test('the Trading tab moves the staged draft rows right and paints their brackets in points', async ({ page }) => {
+  await recordCanvasText(page);
+  await openDraftChart(page);
+  await stageDraft(page);
+  const left = await topRowX(page);
+
+  // The draft's rows obey the same Appearance settings as the live position and order rows.
+  const dialog = await openChartSettingsTab(page, 'Trading');
+  await chooseOption(appearanceChoice(dialog, ALIGNMENT), 'Right');
+  await expect.poll(async () => topRowX(page)).toBeGreaterThan(left);
+
+  await clearCanvasPaints(page);
+  await chooseOption(appearanceChoice(dialog, BRACKETS), 'Points');
+  await expectPaintedFrame(page, [`${MINUS_SIGN}10 pts`, '+10 pts']);
 });

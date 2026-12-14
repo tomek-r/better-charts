@@ -126,11 +126,12 @@ export class PriceLineController {
 
     const draft = staged.order;
     if (draft) {
+      const draftColor = draft.side === 'buy' ? TRADING_COLORS.buy : TRADING_COLORS.sell;
       if (Number.isFinite(draft.entry)) {
-        add('staged:entry', draft.entry, draft.side === 'buy' ? TRADING_COLORS.buy : TRADING_COLORS.sell);
+        add('staged:entry', draft.entry, draftColor, true, trading.extendedPriceLines);
       }
-      add('staged:sl', draft.stopLoss, TRADING_COLORS.sl);
-      add('staged:tp', draft.takeProfit, TRADING_COLORS.tp);
+      add('staged:sl', draft.stopLoss, TRADING_COLORS.sl, true, trading.extendedPriceLines);
+      add('staged:tp', draft.takeProfit, TRADING_COLORS.tp, true, trading.extendedPriceLines);
     }
     const drag = positions.drag;
     if (trading.positionsAndOrders) {
