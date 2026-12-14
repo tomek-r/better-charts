@@ -3,7 +3,7 @@ import { createTradingOverlayGestures } from './tradingOverlayGestures';
 import type { StagedGestureWorkspace, TradingGestureWorkspace } from './gestureWorkspace';
 import type { TradingLabelHit } from './labels/tradingLabelTypes';
 import { orderOverlayId } from './overlayIds';
-import { TRADING_GRAB, type PositionLineHit } from './positionOverlayTypes';
+import { TRADING_GRAB, type PositionLineHit, type PositionOverlayState } from './positionOverlayTypes';
 import { DEFAULT_TRADING_DISPLAY_OPTIONS } from './tradingDisplayOptions';
 
 /** Whether a pane point falls inside a painted label's rectangle. */
@@ -100,6 +100,30 @@ export function createChartPointerRouter(host: HTMLElement, deps: ChartPointerRo
     labelDragOffset = row && Math.abs(row.y + row.h / 2 - row.lineY) > 1 ? y - row.lineY : 0;
   };
   /**
+   * Whether a pane point lies in the gap between a group's entry row and one of its
+   * floating SL/TP handles: the handles drift away from the row, so the union box of
+   * the two keeps the group hovered while the pointer crosses between them.
+   */
+  const inFloatingHandleBridge = (hit: PositionOverlayState['hit'], groupId: string, x: number, y: number): boolean => {
+    const entry = hit.labels?.find((row) => row.id === groupId && row.level === 'entry');
+    if (!entry) {
+      return false;
+    }
+    for (const h of [...(hit.slHandles ?? []), ...(hit.tpHandles ?? [])]) {
+      if (h.id !== groupId) {
+        continue;
+      }
+      const left = Math.min(entry.x, h.x);
+      const right = Math.max(entry.x + entry.w, h.x + h.w);
+      const top = Math.min(entry.y, h.y);
+      const bottom = Math.max(entry.y + entry.h, h.y + h.h);
+      if (x >= left && x <= right && y >= top && y <= bottom) {
+        return true;
+      }
+    }
+    return false;
+  };
+  /**
    * The group whose row or line sits under the pointer: `tradingControls: 'hover'`
    * keeps its controls drawn only while the pointer stays on it.
    */
@@ -122,7 +146,16 @@ export function createChartPointerRouter(host: HTMLElement, deps: ChartPointerRo
       return priceLine.id;
     }
     const orderLine = lineAt(state.hit.orderLines, y);
-    return orderLine ? orderOverlayId(orderLine.id) : null;
+    if (orderLine) {
+      return orderOverlayId(orderLine.id);
+    }
+    // Nothing painted under the pointer: stay on the group while it bridges its
+    // entry row and a floating SL/TP handle, so the revealed controls do not flicker
+    // as the pointer crosses the empty gap between them.
+    if (state.hoveredGroupId && inFloatingHandleBridge(state.hit, state.hoveredGroupId, x, y)) {
+      return state.hoveredGroupId;
+    }
+    return null;
   };
   /**
    * Hit-tests the label under the pointer and what it grabs: a staged-order

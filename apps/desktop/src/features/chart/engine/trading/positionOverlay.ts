@@ -2,8 +2,15 @@ import type { TradingLabelHit, TradingLabelLayoutState, TradingLabelTarget } fro
 import { paintTradingLabel } from './labels/paintTradingLabel';
 import { orderOverlayId } from './overlayIds';
 import { dragPrice, orderExitPrices } from './positionDragPreview';
-import { paintExitRow, paintOrderEntryRow, paintPositionEntryRow, type PositionRowEnvironment } from './positionRows';
+import {
+  controlsVisible,
+  paintExitRow,
+  paintOrderEntryRow,
+  paintPositionEntryRow,
+  type PositionRowEnvironment,
+} from './positionRows';
 import type { PositionHitLists, PositionOverlayState } from './positionOverlayTypes';
+import type { RiskSide } from '../../../../shared/bridge/types';
 import { DEFAULT_TRADING_DISPLAY_OPTIONS } from './tradingDisplayOptions';
 import {
   bindViewportHit,
@@ -29,6 +36,42 @@ function emptyHitLists(): PositionHitLists {
     slClears: [],
     tpClears: [],
   };
+}
+
+/** The geometry and colours of one group's bracket connector (a position or a pending order). */
+interface GroupConnectorInput {
+  /** Environment of the frame being painted: the canvas, the pane geometry and the labels pass flag. */
+  readonly env: PositionRowEnvironment;
+  /** Group whose controls must be visible for the connector to paint. */
+  readonly groupId: string;
+  readonly side: RiskSide;
+  readonly entryY: number;
+  readonly sl: number | undefined;
+  readonly tp: number | undefined;
+  /** Right edges of the group's entry, SL and TP rows, where those rows were painted. */
+  readonly rowRights: readonly (number | undefined)[];
+}
+
+/**
+ * The connector that sits beside a group's widest row, linking its entry price line to the SL/TP levels it
+ * has set. It paints only on the labels pass, and only while the group shows its controls.
+ */
+function paintGroupConnector(input: GroupConnectorInput): void {
+  const { env, groupId, side, entryY, sl, tp, rowRights } = input;
+  if (!env.drawLabels || !controlsVisible(env, groupId) || (sl === undefined && tp === undefined)) {
+    return;
+  }
+  const paintedRights = rowRights.filter((right): right is number => right !== undefined);
+  drawBracketConnector(env.ctx, {
+    chartX: env.chartX,
+    chartWidth: env.chartWidth,
+    alignment: env.displayOptions.alignment,
+    entryY,
+    entryColor: side === 'buy' ? TRADING_COLORS.buy : TRADING_COLORS.sell,
+    slY: sl !== undefined ? env.toY(sl) : undefined,
+    tpY: tp !== undefined ? env.toY(tp) : undefined,
+    rowRight: paintedRights.length > 0 ? Math.max(...paintedRights) : undefined,
+  });
 }
 
 export function createPositionOverlay(
@@ -98,21 +141,12 @@ export function createPositionOverlay(
         const entryY = toY(pos.entry);
         const sl = dragPrice(drag, 'sl', pos.id, pos.stopLoss);
         const tp = dragPrice(drag, 'tp', pos.id, pos.takeProfit);
-        if (drawLabels && (sl !== undefined || tp !== undefined)) {
-          drawBracketConnector(ctx, {
-            chartX: x,
-            chartWidth: width,
-            entryY,
-            entryColor: pos.side === 'buy' ? TRADING_COLORS.buy : TRADING_COLORS.sell,
-            slY: sl !== undefined ? toY(sl) : undefined,
-            tpY: tp !== undefined ? toY(tp) : undefined,
-          });
-        }
+        let entryRight: number | undefined;
         if (inBand(entryY)) {
-          paintPositionEntryRow(env, pos, entryY, sl, tp);
+          entryRight = paintPositionEntryRow(env, pos, entryY, sl, tp);
           hitLists.positionLines.push({ id: pos.id, y: entryY });
         }
-        paintExitRow(env, {
+        const slRight = paintExitRow(env, {
           kind: 'sl',
           id: pos.id,
           side: pos.side,
@@ -122,7 +156,7 @@ export function createPositionOverlay(
           entryY,
           entryPrice: pos.entry,
         });
-        paintExitRow(env, {
+        const tpRight = paintExitRow(env, {
           kind: 'tp',
           id: pos.id,
           side: pos.side,
@@ -131,6 +165,15 @@ export function createPositionOverlay(
           money: pos.tpMoney,
           entryY,
           entryPrice: pos.entry,
+        });
+        paintGroupConnector({
+          env,
+          groupId: pos.id,
+          side: pos.side,
+          entryY,
+          sl,
+          tp,
+          rowRights: [entryRight, slRight, tpRight],
         });
       }
       // Forget widths of positions that are gone (ids may be recycled later).
@@ -149,21 +192,12 @@ export function createPositionOverlay(
         const orderId = orderOverlayId(order.id);
         const { stopLoss: sl, takeProfit: tp } = orderExitPrices(drag, order);
         const lineY = toY(price);
-        if (drawLabels && (sl !== undefined || tp !== undefined)) {
-          drawBracketConnector(ctx, {
-            chartX: x,
-            chartWidth: width,
-            entryY: lineY,
-            entryColor: order.side === 'buy' ? TRADING_COLORS.buy : TRADING_COLORS.sell,
-            slY: sl !== undefined ? toY(sl) : undefined,
-            tpY: tp !== undefined ? toY(tp) : undefined,
-          });
-        }
+        let entryRight: number | undefined;
         if (inBand(lineY)) {
-          paintOrderEntryRow(env, order, orderId, price, lineY, sl, tp);
+          entryRight = paintOrderEntryRow(env, order, orderId, price, lineY, sl, tp);
           hitLists.orderLines.push({ id: order.id, y: lineY });
         }
-        paintExitRow(env, {
+        const slRight = paintExitRow(env, {
           kind: 'sl',
           id: orderId,
           side: order.side,
@@ -173,7 +207,7 @@ export function createPositionOverlay(
           entryY: lineY,
           entryPrice: price,
         });
-        paintExitRow(env, {
+        const tpRight = paintExitRow(env, {
           kind: 'tp',
           id: orderId,
           side: order.side,
@@ -182,6 +216,15 @@ export function createPositionOverlay(
           money: order.tpMoney,
           entryY: lineY,
           entryPrice: price,
+        });
+        paintGroupConnector({
+          env,
+          groupId: orderId,
+          side: order.side,
+          entryY: lineY,
+          sl,
+          tp,
+          rowRights: [entryRight, slRight, tpRight],
         });
       }
 

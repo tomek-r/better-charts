@@ -50,7 +50,7 @@ const DRAFT_ROWS = 3;
 type MarkPoint = { x: number; y: number };
 
 /** One painted label row: the group and level it belongs to, and the box it fills. */
-type LabelMark = MarkPoint & { id: string; level: string; w: number };
+type LabelMark = MarkPoint & { id: string; level: string; w: number; h: number };
 
 /** What the chart paints for the positions and orders of the stubbed portfolio. */
 type ChartTrading = {
@@ -271,6 +271,22 @@ async function expectPaintedFrame(
     .toBe(true);
 }
 
+/** Turns the trading controls into mouse over ones from the Trading tab, and closes the dialog on them. */
+async function enableHoverControls(page: Page): Promise<void> {
+  await openChartSettingsTab(page, 'Trading');
+  const dialog = settingsDialog(page);
+  await chooseOption(appearanceChoice(dialog, TRADING_CONTROLS), MOUSE_OVER);
+  await dialog.getByRole('button', { name: 'OK' }).click();
+  await expect(dialog).toHaveCount(0);
+}
+
+/** Switches the brackets to points and waits for the chart to paint both exits in points. */
+async function expectBracketPoints(page: Page, dialog: Locator): Promise<void> {
+  await clearCanvasPaints(page);
+  await chooseOption(appearanceChoice(dialog, BRACKETS), 'Points');
+  await expectPaintedFrame(page, [`${MINUS_SIGN}10 pts`, '+10 pts']);
+}
+
 test('the Trading tab lists the appearance controls it holds', async ({ page }) => {
   await openTradingTab(page);
   const dialog = settingsDialog(page);
@@ -327,12 +343,8 @@ test('unchecking Positions and orders clears every position and order mark', asy
 });
 
 test('Visible on mouse over keeps the trading controls under the pointer only', async ({ page }) => {
-  await openTradingTab(page);
-  const dialog = settingsDialog(page);
-
-  await chooseOption(appearanceChoice(dialog, TRADING_CONTROLS), MOUSE_OVER);
-  await dialog.getByRole('button', { name: 'OK' }).click();
-  await expect(dialog).toHaveCount(0);
+  await openStubbedChart(page);
+  await enableHoverControls(page);
   await expect.poll(async () => controlCounts(await readTrading(page))).toEqual(NO_CONTROLS);
 
   const resting = positionEntryLabel(await readTrading(page));
@@ -390,9 +402,7 @@ test('the Positions and Brackets choices paint the amount in points and in perce
   await chooseOption(appearanceChoice(dialog, POSITIONS), 'Percent');
   await expectPaintedFrame(page, ['+0.02%']);
 
-  await clearCanvasPaints(page);
-  await chooseOption(appearanceChoice(dialog, BRACKETS), 'Points');
-  await expectPaintedFrame(page, [`${MINUS_SIGN}10 pts`, '+10 pts']);
+  await expectBracketPoints(page, dialog);
 });
 
 test('the alignment moves the position label and its close button rightward', async ({ page }) => {
@@ -431,7 +441,39 @@ test('the Trading tab moves the staged draft rows right and paints their bracket
   await chooseOption(appearanceChoice(dialog, ALIGNMENT), 'Right');
   await expect.poll(async () => topRowX(page)).toBeGreaterThan(left);
 
-  await clearCanvasPaints(page);
-  await chooseOption(appearanceChoice(dialog, BRACKETS), 'Points');
-  await expectPaintedFrame(page, [`${MINUS_SIGN}10 pts`, '+10 pts']);
+  await expectBracketPoints(page, dialog);
+});
+
+test('Visible on mouse over keeps hover active across the gap to a floating SL handle', async ({ page }) => {
+  await gotoWithStub(page, {
+    responses: {
+      get_instrument_snapshot: EURUSD,
+      get_portfolio_snapshot: {
+        ...tradingPortfolio,
+        positions: [{ ...tradingPortfolio.positions[0], stopLoss: undefined }],
+        orders: [],
+      },
+    },
+  });
+  await openChart(page);
+  await enableHoverControls(page);
+
+  await hoverPosition(page);
+  await expect.poll(async () => (await readTrading(page)).hoveredGroupId).toBe(POSITION_GROUP_ID);
+
+  const revealed = await readTrading(page);
+  const entry = positionEntryLabel(revealed);
+  const sl = revealed.labels.find((mark) => mark.id === POSITION_GROUP_ID && mark.level === 'sl');
+  expect(sl).toBeDefined();
+
+  // The labels report page coordinates, so the gap midpoint needs no canvas offset.
+  await page.mouse.move(sl!.x + sl!.w / 2, (entry.y + entry.h + sl!.y) / 2);
+  await expect.poll(async () => (await readTrading(page)).hoveredGroupId).toBe(POSITION_GROUP_ID);
+  expect((await readTrading(page)).labels.some((m) => m.id === POSITION_GROUP_ID && m.level === 'sl')).toBe(true);
+
+  await page.mouse.move(sl!.x + sl!.w / 2, sl!.y + sl!.h / 2);
+  await expect.poll(async () => (await readTrading(page)).hoveredGroupId).toBe(POSITION_GROUP_ID);
+
+  await page.mouse.move(0, 0);
+  await expect.poll(async () => (await readTrading(page)).hoveredGroupId).toBeNull();
 });

@@ -34,27 +34,20 @@ export const GOLDEN: Record<string, { ops: string; hit: string }> = {
   },
   'buy position with SL and TP / labels': {
     ops: `clip a1 [41,45,641,445]
-stroke #26a69a a1 [629.5,205,629.5,265]
-fill #121923 a1 [625.5,241,633.5,249]
-stroke #26a69a a1 [625.5,241,633.5,249]
-fill #121923 a1 [626,261.5,633,268.5]
-stroke #ff9800 a1 [626,261.5,633,268.5]
-fill #121923 a1 [626,201.5,633,208.5]
-stroke #3aaeff a1 [626,201.5,633,208.5]
 clip a1 [41,45,641,445]
 fill #121923 a1 [65,235,85,255]
-stroke #26a69a a1 [65,235,85,255]
-stroke #26a69a a1 [72.6,242.6,77.4,247.4]
+stroke #2962ff a1 [65,235,85,255]
+stroke #2962ff a1 [72.6,242.6,77.4,247.4]
 fill #121923 a1 [91,235,364.4,255]
-stroke #26a69a a1 [91,235,364.4,255]
-fill #26a69a a1 [99,230,107,235]
-fillText #26a69a a1 [98,245.5,98,245.5] "⋮⋮  P&L "@98,245.5 400 12px system-ui, sans-serif
+stroke #2962ff a1 [91,235,364.4,255]
+fill #2962ff a1 [99,230,107,235]
+fillText #2962ff a1 [98,245.5,98,245.5] "⋮⋮  P&L "@98,245.5 400 12px system-ui, sans-serif
 fillText #26a69a a1 [217,245.5,217,245.5] "+1.04 USD"@217,245.5 400 12px system-ui, sans-serif
-fillText #26a69a a1 [217,245.5,217,245.5] ""@217,245.5 400 12px system-ui, sans-serif
-fill #26a69a a1 [224,241.9,231.2,249.1]
-fillText #26a69a a1 [238.2,245.5,238.2,245.5] "1 units"@238.2,245.5 400 12px system-ui, sans-serif
-fill #26a69a a1 [294.2,241.9,301.40000000000003,249.1]
-fillText #26a69a a1 [308.4,245.5,308.4,245.5] "RR 2.00"@308.4,245.5 400 12px system-ui, sans-serif
+fillText #2962ff a1 [217,245.5,217,245.5] ""@217,245.5 400 12px system-ui, sans-serif
+fill #2962ff a1 [224,241.9,231.2,249.1]
+fillText #2962ff a1 [238.2,245.5,238.2,245.5] "1 units"@238.2,245.5 400 12px system-ui, sans-serif
+fill #2962ff a1 [294.2,241.9,301.40000000000003,249.1]
+fillText #2962ff a1 [308.4,245.5,308.4,245.5] "RR 2.00"@308.4,245.5 400 12px system-ui, sans-serif
 clip a1 [41,45,641,445]
 fill #121923 a1 [65,255,85,275]
 stroke #ff9800 a1 [65,255,85,275]
@@ -65,12 +58,19 @@ fill #ff9800 a1 [99,250,107,255]
 fillText #ff9800 a1 [98,265.5,98,265.5] "⋮⋮  SL −20.00 USD"@98,265.5 400 12px system-ui, sans-serif
 clip a1 [41,45,641,445]
 fill #121923 a1 [65,195,85,215]
-stroke #3aaeff a1 [65,195,85,215]
-stroke #3aaeff a1 [72.6,202.6,77.4,207.4]
+stroke #26a69a a1 [65,195,85,215]
+stroke #26a69a a1 [72.6,202.6,77.4,207.4]
 fill #121923 a1 [91,195,224,215]
-stroke #3aaeff a1 [91,195,224,215]
-fill #3aaeff a1 [99,215,107,220]
-fillText #3aaeff a1 [98,205.5,98,205.5] "⋮⋮  TP +40.00 USD"@98,205.5 400 12px system-ui, sans-serif`,
+stroke #26a69a a1 [91,195,224,215]
+fill #26a69a a1 [99,215,107,220]
+fillText #26a69a a1 [98,205.5,98,205.5] "⋮⋮  TP +40.00 USD"@98,205.5 400 12px system-ui, sans-serif
+stroke #2962ff a1 [53.5,205,53.5,265]
+fill #121923 a1 [49.5,241,57.5,249]
+stroke #2962ff a1 [49.5,241,57.5,249]
+fill #121923 a1 [50,261.5,57,268.5]
+stroke #ff9800 a1 [50,261.5,57,268.5]
+fill #121923 a1 [50,201.5,57,208.5]
+stroke #26a69a a1 [50,201.5,57,208.5]`,
     hit: `{
  "labels": [
   {
@@ -182,11 +182,6 @@ fillText #3aaeff a1 [98,205.5,98,205.5] "⋮⋮  TP +40.00 USD"@98,205.5 400 12p
   },
   'sell position with only SL / labels': {
     ops: `clip a1 [41,45,641,445]
-stroke #f7525f a1 [629.5,225,629.5,245]
-fill #121923 a1 [625.5,241,633.5,249]
-stroke #f7525f a1 [625.5,241,633.5,249]
-fill #121923 a1 [626,221.5,633,228.5]
-stroke #ff9800 a1 [626,221.5,633,228.5]
 clip a1 [41,45,641,445]
 fill #121923 a1 [65,235,85,255]
 stroke #f7525f a1 [65,235,85,255]
@@ -209,9 +204,14 @@ fill #ff9800 a1 [99,235,107,240]
 fillText #ff9800 a1 [98,225.5,98,225.5] "⋮⋮  SL −15.00 USD"@98,225.5 400 12px system-ui, sans-serif
 clip a1 [41,45,641,445]
 fill #121923 a1 [91,267,147,287]
-stroke #3aaeff a1 [91,267,147,287]
-fill #3aaeff a1 [99,262,107,267]
-fillText #3aaeff a1 [98,277.5,98,277.5] "⋮⋮  TP"@98,277.5 400 12px system-ui, sans-serif`,
+stroke #26a69a a1 [91,267,147,287]
+fill #26a69a a1 [99,262,107,267]
+fillText #26a69a a1 [98,277.5,98,277.5] "⋮⋮  TP"@98,277.5 400 12px system-ui, sans-serif
+stroke #f7525f a1 [53.5,225,53.5,245]
+fill #121923 a1 [49.5,241,57.5,249]
+stroke #f7525f a1 [49.5,241,57.5,249]
+fill #121923 a1 [50,221.5,57,228.5]
+stroke #ff9800 a1 [50,221.5,57,228.5]`,
     hit: `{
  "labels": [
   {
@@ -316,19 +316,19 @@ fillText #3aaeff a1 [98,277.5,98,277.5] "⋮⋮  TP"@98,277.5 400 12px system-ui
     ops: `clip a1 [41,45,641,445]
 clip a1 [41,45,641,445]
 fill #121923 a1 [65,235,85,255]
-stroke #26a69a a1 [65,235,85,255]
-stroke #26a69a a1 [72.6,242.6,77.4,247.4]
+stroke #2962ff a1 [65,235,85,255]
+stroke #2962ff a1 [72.6,242.6,77.4,247.4]
 fill #121923 a1 [87,235,107,255]
-stroke #26a69a a1 [87,235,107,255]
-stroke #26a69a a1 [93.8,243.6,100.2,247]
+stroke #2962ff a1 [87,235,107,255]
+stroke #2962ff a1 [93.8,243.6,100.2,247]
 fill #121923 a1 [113,235,316.2,255]
-stroke #26a69a a1 [113,235,316.2,255]
-fill #26a69a a1 [121,230,129,235]
-fillText #26a69a a1 [120,245.5,120,245.5] "⋮⋮  P&L "@120,245.5 400 12px system-ui, sans-serif
+stroke #2962ff a1 [113,235,316.2,255]
+fill #2962ff a1 [121,230,129,235]
+fillText #2962ff a1 [120,245.5,120,245.5] "⋮⋮  P&L "@120,245.5 400 12px system-ui, sans-serif
 fillText #26a69a a1 [239,245.5,239,245.5] "+2.00 USD"@239,245.5 400 12px system-ui, sans-serif
-fillText #26a69a a1 [239,245.5,239,245.5] ""@239,245.5 400 12px system-ui, sans-serif
-fill #26a69a a1 [246,241.9,253.2,249.1]
-fillText #26a69a a1 [260.2,245.5,260.2,245.5] "1 units"@260.2,245.5 400 12px system-ui, sans-serif
+fillText #2962ff a1 [239,245.5,239,245.5] ""@239,245.5 400 12px system-ui, sans-serif
+fill #2962ff a1 [246,241.9,253.2,249.1]
+fillText #2962ff a1 [260.2,245.5,260.2,245.5] "1 units"@260.2,245.5 400 12px system-ui, sans-serif
 clip a1 [41,45,641,445]
 fill #121923 a1 [91,267,147,287]
 stroke #ff9800 a1 [91,267,147,287]
@@ -336,9 +336,9 @@ fill #ff9800 a1 [99,262,107,267]
 fillText #ff9800 a1 [98,277.5,98,277.5] "⋮⋮  SL"@98,277.5 400 12px system-ui, sans-serif
 clip a1 [41,45,641,445]
 fill #121923 a1 [91,203,147,223]
-stroke #3aaeff a1 [91,203,147,223]
-fill #3aaeff a1 [99,223,107,228]
-fillText #3aaeff a1 [98,213.5,98,213.5] "⋮⋮  TP"@98,213.5 400 12px system-ui, sans-serif
+stroke #26a69a a1 [91,203,147,223]
+fill #26a69a a1 [99,223,107,228]
+fillText #26a69a a1 [98,213.5,98,213.5] "⋮⋮  TP"@98,213.5 400 12px system-ui, sans-serif
 clip a1 [41,45,641,445]
 fill #121923 a1 [65,315,85,335]
 stroke #f7525f a1 [65,315,85,335]
@@ -350,9 +350,9 @@ fill #ff9800 a1 [99,303,107,308]
 fillText #ff9800 a1 [98,293.5,98,293.5] "⋮⋮  SL"@98,293.5 400 12px system-ui, sans-serif
 clip a1 [41,45,641,445]
 fill #121923 a1 [91,347,147,367]
-stroke #3aaeff a1 [91,347,147,367]
-fill #3aaeff a1 [99,342,107,347]
-fillText #3aaeff a1 [98,357.5,98,357.5] "⋮⋮  TP"@98,357.5 400 12px system-ui, sans-serif`,
+stroke #26a69a a1 [91,347,147,367]
+fill #26a69a a1 [99,342,107,347]
+fillText #26a69a a1 [98,357.5,98,357.5] "⋮⋮  TP"@98,357.5 400 12px system-ui, sans-serif`,
     hit: `{
  "labels": [
   {
@@ -523,23 +523,16 @@ fillText #3aaeff a1 [98,357.5,98,357.5] "⋮⋮  TP"@98,357.5 400 12px system-ui
   },
   'pending limit order with SL and TP / labels': {
     ops: `clip a1 [41,45,641,445]
-stroke #26a69a a1 [629.5,245,629.5,305]
-fill #121923 a1 [625.5,281,633.5,289]
-stroke #26a69a a1 [625.5,281,633.5,289]
-fill #121923 a1 [626,301.5,633,308.5]
-stroke #ff9800 a1 [626,301.5,633,308.5]
-fill #121923 a1 [626,241.5,633,248.5]
-stroke #3aaeff a1 [626,241.5,633,248.5]
 clip a1 [41,45,641,445]
 fill #121923 a1 [65,275,85,295]
-stroke #26a69a a1 [65,275,85,295]
-stroke #26a69a a1 [72.6,282.6,77.4,287.4]
+stroke #2962ff a1 [65,275,85,295]
+stroke #2962ff a1 [72.6,282.6,77.4,287.4]
 fill #121923 a1 [91,275,154,295]
-stroke #26a69a a1 [91,275,154,295]
-fill #26a69a a1 [99,270,107,275]
-fillText #26a69a a1 [98,285.5,98,285.5] "⋮⋮  Buy"@98,285.5 400 12px system-ui, sans-serif
+stroke #2962ff a1 [91,275,154,295]
+fill #2962ff a1 [99,270,107,275]
+fillText #2962ff a1 [98,285.5,98,285.5] "⋮⋮  Buy"@98,285.5 400 12px system-ui, sans-serif
 fill #121923 a1 [160,275,394,295]
-stroke #26a69a a1 [160,275,394,295]
+stroke #2962ff a1 [160,275,394,295]
 fillText #dce4ef a1 [168,285.5,168,285.5] "⋮⋮  |  2  |  Limit  |  RR 2.00"@168,285.5 600 12px system-ui, sans-serif
 clip a1 [41,45,641,445]
 fill #121923 a1 [65,295,85,315]
@@ -551,12 +544,19 @@ fill #ff9800 a1 [99,290,107,295]
 fillText #ff9800 a1 [98,305.5,98,305.5] "⋮⋮  SL −10.00 USD"@98,305.5 400 12px system-ui, sans-serif
 clip a1 [41,45,641,445]
 fill #121923 a1 [65,235,85,255]
-stroke #3aaeff a1 [65,235,85,255]
-stroke #3aaeff a1 [72.6,242.6,77.4,247.4]
+stroke #26a69a a1 [65,235,85,255]
+stroke #26a69a a1 [72.6,242.6,77.4,247.4]
 fill #121923 a1 [91,235,224,255]
-stroke #3aaeff a1 [91,235,224,255]
-fill #3aaeff a1 [99,255,107,260]
-fillText #3aaeff a1 [98,245.5,98,245.5] "⋮⋮  TP +20.00 USD"@98,245.5 400 12px system-ui, sans-serif`,
+stroke #26a69a a1 [91,235,224,255]
+fill #26a69a a1 [99,255,107,260]
+fillText #26a69a a1 [98,245.5,98,245.5] "⋮⋮  TP +20.00 USD"@98,245.5 400 12px system-ui, sans-serif
+stroke #2962ff a1 [53.5,245,53.5,305]
+fill #121923 a1 [49.5,281,57.5,289]
+stroke #2962ff a1 [49.5,281,57.5,289]
+fill #121923 a1 [50,301.5,57,308.5]
+stroke #ff9800 a1 [50,301.5,57,308.5]
+fill #121923 a1 [50,241.5,57,248.5]
+stroke #26a69a a1 [50,241.5,57,248.5]`,
     hit: `{
  "labels": [
   {
@@ -691,9 +691,9 @@ fill #ff9800 a1 [99,183,107,188]
 fillText #ff9800 a1 [98,173.5,98,173.5] "⋮⋮  SL"@98,173.5 400 12px system-ui, sans-serif
 clip a1 [41,45,641,445]
 fill #121923 a1 [91,227,147,247]
-stroke #3aaeff a1 [91,227,147,247]
-fill #3aaeff a1 [99,222,107,227]
-fillText #3aaeff a1 [98,237.5,98,237.5] "⋮⋮  TP"@98,237.5 400 12px system-ui, sans-serif`,
+stroke #26a69a a1 [91,227,147,247]
+fill #26a69a a1 [99,222,107,227]
+fillText #26a69a a1 [98,237.5,98,237.5] "⋮⋮  TP"@98,237.5 400 12px system-ui, sans-serif`,
     hit: `{
  "labels": [
   {
@@ -807,27 +807,20 @@ fillText #3aaeff a1 [98,237.5,98,237.5] "⋮⋮  TP"@98,237.5 400 12px system-ui
   },
   'SL drag preview with money on a position / labels': {
     ops: `clip a1 [41,45,641,445]
-stroke #26a69a a1 [629.5,205,629.5,273]
-fill #121923 a1 [625.5,241,633.5,249]
-stroke #26a69a a1 [625.5,241,633.5,249]
-fill #121923 a1 [626,269.5,633,276.5]
-stroke #ff9800 a1 [626,269.5,633,276.5]
-fill #121923 a1 [626,201.5,633,208.5]
-stroke #3aaeff a1 [626,201.5,633,208.5]
 clip a1 [41,45,641,445]
 fill #121923 a1 [65,235,85,255]
-stroke #26a69a a1 [65,235,85,255]
-stroke #26a69a a1 [72.6,242.6,77.4,247.4]
+stroke #2962ff a1 [65,235,85,255]
+stroke #2962ff a1 [72.6,242.6,77.4,247.4]
 fill #121923 a1 [91,235,364.4,255]
-stroke #26a69a a1 [91,235,364.4,255]
-fill #26a69a a1 [99,230,107,235]
-fillText #26a69a a1 [98,245.5,98,245.5] "⋮⋮  P&L "@98,245.5 400 12px system-ui, sans-serif
+stroke #2962ff a1 [91,235,364.4,255]
+fill #2962ff a1 [99,230,107,235]
+fillText #2962ff a1 [98,245.5,98,245.5] "⋮⋮  P&L "@98,245.5 400 12px system-ui, sans-serif
 fillText #26a69a a1 [217,245.5,217,245.5] "+1.04 USD"@217,245.5 400 12px system-ui, sans-serif
-fillText #26a69a a1 [217,245.5,217,245.5] ""@217,245.5 400 12px system-ui, sans-serif
-fill #26a69a a1 [224,241.9,231.2,249.1]
-fillText #26a69a a1 [238.2,245.5,238.2,245.5] "1 units"@238.2,245.5 400 12px system-ui, sans-serif
-fill #26a69a a1 [294.2,241.9,301.40000000000003,249.1]
-fillText #26a69a a1 [308.4,245.5,308.4,245.5] "RR 1.43"@308.4,245.5 400 12px system-ui, sans-serif
+fillText #2962ff a1 [217,245.5,217,245.5] ""@217,245.5 400 12px system-ui, sans-serif
+fill #2962ff a1 [224,241.9,231.2,249.1]
+fillText #2962ff a1 [238.2,245.5,238.2,245.5] "1 units"@238.2,245.5 400 12px system-ui, sans-serif
+fill #2962ff a1 [294.2,241.9,301.40000000000003,249.1]
+fillText #2962ff a1 [308.4,245.5,308.4,245.5] "RR 1.43"@308.4,245.5 400 12px system-ui, sans-serif
 clip a1 [41,45,641,445]
 fill #121923 a1 [65,263,85,283]
 stroke #ff9800 a1 [65,263,85,283]
@@ -838,12 +831,19 @@ fill #ff9800 a1 [99,258,107,263]
 fillText #ff9800 a1 [98,273.5,98,273.5] "⋮⋮  SL −28.00 USD"@98,273.5 400 12px system-ui, sans-serif
 clip a1 [41,45,641,445]
 fill #121923 a1 [65,195,85,215]
-stroke #3aaeff a1 [65,195,85,215]
-stroke #3aaeff a1 [72.6,202.6,77.4,207.4]
+stroke #26a69a a1 [65,195,85,215]
+stroke #26a69a a1 [72.6,202.6,77.4,207.4]
 fill #121923 a1 [91,195,224,215]
-stroke #3aaeff a1 [91,195,224,215]
-fill #3aaeff a1 [99,215,107,220]
-fillText #3aaeff a1 [98,205.5,98,205.5] "⋮⋮  TP +40.00 USD"@98,205.5 400 12px system-ui, sans-serif`,
+stroke #26a69a a1 [91,195,224,215]
+fill #26a69a a1 [99,215,107,220]
+fillText #26a69a a1 [98,205.5,98,205.5] "⋮⋮  TP +40.00 USD"@98,205.5 400 12px system-ui, sans-serif
+stroke #2962ff a1 [53.5,205,53.5,273]
+fill #121923 a1 [49.5,241,57.5,249]
+stroke #2962ff a1 [49.5,241,57.5,249]
+fill #121923 a1 [50,269.5,57,276.5]
+stroke #ff9800 a1 [50,269.5,57,276.5]
+fill #121923 a1 [50,201.5,57,208.5]
+stroke #26a69a a1 [50,201.5,57,208.5]`,
     hit: `{
  "labels": [
   {
@@ -965,23 +965,16 @@ fillText #3aaeff a1 [98,205.5,98,205.5] "⋮⋮  TP +40.00 USD"@98,205.5 400 12p
   },
   'TP drag with money on an order / labels': {
     ops: `clip a1 [41,45,641,445]
-stroke #26a69a a1 [629.5,237,629.5,305]
-fill #121923 a1 [625.5,281,633.5,289]
-stroke #26a69a a1 [625.5,281,633.5,289]
-fill #121923 a1 [626,301.5,633,308.5]
-stroke #ff9800 a1 [626,301.5,633,308.5]
-fill #121923 a1 [626,233.5,633,240.5]
-stroke #3aaeff a1 [626,233.5,633,240.5]
 clip a1 [41,45,641,445]
 fill #121923 a1 [65,275,85,295]
-stroke #26a69a a1 [65,275,85,295]
-stroke #26a69a a1 [72.6,282.6,77.4,287.4]
+stroke #2962ff a1 [65,275,85,295]
+stroke #2962ff a1 [72.6,282.6,77.4,287.4]
 fill #121923 a1 [91,275,154,295]
-stroke #26a69a a1 [91,275,154,295]
-fill #26a69a a1 [99,270,107,275]
-fillText #26a69a a1 [98,285.5,98,285.5] "⋮⋮  Buy"@98,285.5 400 12px system-ui, sans-serif
+stroke #2962ff a1 [91,275,154,295]
+fill #2962ff a1 [99,270,107,275]
+fillText #2962ff a1 [98,285.5,98,285.5] "⋮⋮  Buy"@98,285.5 400 12px system-ui, sans-serif
 fill #121923 a1 [160,275,394,295]
-stroke #26a69a a1 [160,275,394,295]
+stroke #2962ff a1 [160,275,394,295]
 fillText #dce4ef a1 [168,285.5,168,285.5] "⋮⋮  |  2  |  Limit  |  RR 2.40"@168,285.5 600 12px system-ui, sans-serif
 clip a1 [41,45,641,445]
 fill #121923 a1 [65,295,85,315]
@@ -993,12 +986,19 @@ fill #ff9800 a1 [99,290,107,295]
 fillText #ff9800 a1 [98,305.5,98,305.5] "⋮⋮  SL −10.00 USD"@98,305.5 400 12px system-ui, sans-serif
 clip a1 [41,45,641,445]
 fill #121923 a1 [65,227,85,247]
-stroke #3aaeff a1 [65,227,85,247]
-stroke #3aaeff a1 [72.6,234.6,77.4,239.4]
+stroke #26a69a a1 [65,227,85,247]
+stroke #26a69a a1 [72.6,234.6,77.4,239.4]
 fill #121923 a1 [91,227,224,247]
-stroke #3aaeff a1 [91,227,224,247]
-fill #3aaeff a1 [99,247,107,252]
-fillText #3aaeff a1 [98,237.5,98,237.5] "⋮⋮  TP +24.00 USD"@98,237.5 400 12px system-ui, sans-serif`,
+stroke #26a69a a1 [91,227,224,247]
+fill #26a69a a1 [99,247,107,252]
+fillText #26a69a a1 [98,237.5,98,237.5] "⋮⋮  TP +24.00 USD"@98,237.5 400 12px system-ui, sans-serif
+stroke #2962ff a1 [53.5,237,53.5,305]
+fill #121923 a1 [49.5,281,57.5,289]
+stroke #2962ff a1 [49.5,281,57.5,289]
+fill #121923 a1 [50,301.5,57,308.5]
+stroke #ff9800 a1 [50,301.5,57,308.5]
+fill #121923 a1 [50,233.5,57,240.5]
+stroke #26a69a a1 [50,233.5,57,240.5]`,
     hit: `{
  "labels": [
   {
@@ -1125,23 +1125,16 @@ fillText #3aaeff a1 [98,237.5,98,237.5] "⋮⋮  TP +24.00 USD"@98,237.5 400 12p
   },
   'order line drag with exit preview / labels': {
     ops: `clip a1 [41,45,641,445]
-stroke #26a69a a1 [629.5,241,629.5,301]
-fill #121923 a1 [625.5,277,633.5,285]
-stroke #26a69a a1 [625.5,277,633.5,285]
-fill #121923 a1 [626,297.5,633,304.5]
-stroke #ff9800 a1 [626,297.5,633,304.5]
-fill #121923 a1 [626,237.5,633,244.5]
-stroke #3aaeff a1 [626,237.5,633,244.5]
 clip a1 [41,45,641,445]
 fill #121923 a1 [65,271,85,291]
-stroke #26a69a a1 [65,271,85,291]
-stroke #26a69a a1 [72.6,278.6,77.4,283.4]
+stroke #2962ff a1 [65,271,85,291]
+stroke #2962ff a1 [72.6,278.6,77.4,283.4]
 fill #121923 a1 [91,271,154,291]
-stroke #26a69a a1 [91,271,154,291]
-fill #26a69a a1 [99,266,107,271]
-fillText #26a69a a1 [98,281.5,98,281.5] "⋮⋮  Buy"@98,281.5 400 12px system-ui, sans-serif
+stroke #2962ff a1 [91,271,154,291]
+fill #2962ff a1 [99,266,107,271]
+fillText #2962ff a1 [98,281.5,98,281.5] "⋮⋮  Buy"@98,281.5 400 12px system-ui, sans-serif
 fill #121923 a1 [160,271,394,291]
-stroke #26a69a a1 [160,271,394,291]
+stroke #2962ff a1 [160,271,394,291]
 fillText #dce4ef a1 [168,281.5,168,281.5] "⋮⋮  |  2  |  Limit  |  RR 2.00"@168,281.5 600 12px system-ui, sans-serif
 clip a1 [41,45,641,445]
 fill #121923 a1 [65,291,85,311]
@@ -1153,12 +1146,19 @@ fill #ff9800 a1 [99,286,107,291]
 fillText #ff9800 a1 [98,301.5,98,301.5] "⋮⋮  SL −10.00 USD"@98,301.5 400 12px system-ui, sans-serif
 clip a1 [41,45,641,445]
 fill #121923 a1 [65,231,85,251]
-stroke #3aaeff a1 [65,231,85,251]
-stroke #3aaeff a1 [72.6,238.6,77.4,243.4]
+stroke #26a69a a1 [65,231,85,251]
+stroke #26a69a a1 [72.6,238.6,77.4,243.4]
 fill #121923 a1 [91,231,224,251]
-stroke #3aaeff a1 [91,231,224,251]
-fill #3aaeff a1 [99,251,107,256]
-fillText #3aaeff a1 [98,241.5,98,241.5] "⋮⋮  TP +20.00 USD"@98,241.5 400 12px system-ui, sans-serif`,
+stroke #26a69a a1 [91,231,224,251]
+fill #26a69a a1 [99,251,107,256]
+fillText #26a69a a1 [98,241.5,98,241.5] "⋮⋮  TP +20.00 USD"@98,241.5 400 12px system-ui, sans-serif
+stroke #2962ff a1 [53.5,241,53.5,301]
+fill #121923 a1 [49.5,277,57.5,285]
+stroke #2962ff a1 [49.5,277,57.5,285]
+fill #121923 a1 [50,297.5,57,304.5]
+stroke #ff9800 a1 [50,297.5,57,304.5]
+fill #121923 a1 [50,237.5,57,244.5]
+stroke #26a69a a1 [50,237.5,57,244.5]`,
     hit: `{
  "labels": [
   {
@@ -1275,19 +1275,19 @@ fillText #3aaeff a1 [98,241.5,98,241.5] "⋮⋮  TP +20.00 USD"@98,241.5 400 12p
   },
   'entry outside the pane while exits are inside / labels': {
     ops: `clip a1 [41,45,641,445]
-stroke #26a69a a1 [629.5,245,629.5,485.00000000000006]
-fill #121923 a1 [625.5,481.00000000000006,633.5,489.00000000000006]
-stroke #26a69a a1 [625.5,481.00000000000006,633.5,489.00000000000006]
-fill #121923 a1 [626,241.5,633,248.5]
-stroke #3aaeff a1 [626,241.5,633,248.5]
 clip a1 [41,45,641,445]
 fill #121923 a1 [65,235,85,255]
-stroke #3aaeff a1 [65,235,85,255]
-stroke #3aaeff a1 [72.6,242.6,77.4,247.4]
+stroke #26a69a a1 [65,235,85,255]
+stroke #26a69a a1 [72.6,242.6,77.4,247.4]
 fill #121923 a1 [91,235,147,255]
-stroke #3aaeff a1 [91,235,147,255]
-fill #3aaeff a1 [99,255,107,260]
-fillText #3aaeff a1 [98,245.5,98,245.5] "⋮⋮  TP"@98,245.5 400 12px system-ui, sans-serif`,
+stroke #26a69a a1 [91,235,147,255]
+fill #26a69a a1 [99,255,107,260]
+fillText #26a69a a1 [98,245.5,98,245.5] "⋮⋮  TP"@98,245.5 400 12px system-ui, sans-serif
+stroke #2962ff a1 [53.5,245,53.5,485.00000000000006]
+fill #121923 a1 [49.5,481.00000000000006,57.5,489.00000000000006]
+stroke #2962ff a1 [49.5,481.00000000000006,57.5,489.00000000000006]
+fill #121923 a1 [50,241.5,57,248.5]
+stroke #26a69a a1 [50,241.5,57,248.5]`,
     hit: `{
  "labels": [
   {

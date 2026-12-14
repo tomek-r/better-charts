@@ -17,11 +17,13 @@ export interface TradingHitCircle {
   r: number;
 }
 
+/** The trading overlay's colours: the entry side reads blue for a buy (the palette's own buy blue) and red
+ *  for a sell, the exits keep amber for the stop loss and teal for the take profit (palette.up). */
 export const TRADING_COLORS = {
   buy: palette.buy,
   sell: palette.sell,
   sl: palette.warn,
-  tp: palette.tp,
+  tp: palette.up,
   text: palette.textSecondary,
   surface: palette.panel,
 } as const;
@@ -123,11 +125,12 @@ export function drawPartialChip(
 
 /**
  * What follows the handle label: the right-aligned live amount (its column reserved up front so the box
- * never jitters) and the parts that ride after it, separated by the diamond.
+ * never jitters) and the parts that ride after it, separated by the diamond. `amount.color` paints the
+ * amount alone; the box, its label and the trailing parts stay in the handle's own colour.
  */
 export interface HandleTrailing {
   parts: string[];
-  amount: { text: string; width: number };
+  amount: { text: string; width: number; color?: string };
 }
 
 /** Text metrics of a handle tag: its painted width and where the trailing segments start. */
@@ -191,7 +194,9 @@ export function drawHandle(
   ctx.fillText(`⋮⋮  ${label}`, x + HANDLE_TEXT_INSET, centerY + 0.5);
   if (trailing) {
     ctx.textAlign = 'right';
+    ctx.fillStyle = trailing.amount.color ?? color;
     ctx.fillText(trailing.amount.text, x + HANDLE_TEXT_INSET + trailingOffset, centerY + 0.5);
+    ctx.fillStyle = color;
     ctx.textAlign = 'left';
     drawSeparatedText(ctx, trailingParts, x + HANDLE_TEXT_INSET + trailingOffset, centerY + 0.5);
   }
@@ -257,10 +262,29 @@ const CONNECTOR_NODE_STROKE_WIDTH = 1.5;
 export interface BracketConnectorInput {
   readonly chartX: number;
   readonly chartWidth: number;
+  /** How the group's rows align: the connector sits beside them the same way. */
+  readonly alignment: TradingAlignment;
   readonly entryY: number;
   readonly entryColor: string;
   readonly slY?: number;
   readonly tpY?: number;
+  /** Right edge of the widest painted row of the group; undefined while none was painted. */
+  readonly rowRight?: number;
+}
+
+/**
+ * Where the connector line wants to sit: on its alignment's anchor, with centered rows
+ * carrying it to the right of the widest one so it never crosses them.
+ */
+function connectorAxisX(input: BracketConnectorInput): number {
+  const { chartX, chartWidth, alignment, rowRight } = input;
+  if (alignment === 'left') {
+    return chartX + CONNECTOR_AXIS_INSET;
+  }
+  if (alignment === 'right') {
+    return chartX + chartWidth - CONNECTOR_AXIS_INSET;
+  }
+  return rowRight !== undefined ? rowRight + CONNECTOR_AXIS_INSET : chartX + chartWidth / 2;
 }
 
 function drawConnectorNode(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number, color: string): void {
@@ -279,7 +303,11 @@ export function drawBracketConnector(ctx: CanvasRenderingContext2D, input: Brack
   if (slY === undefined && tpY === undefined) {
     return;
   }
-  const x = Math.round(chartX + chartWidth - CONNECTOR_AXIS_INSET) + 0.5;
+  const clampedX = Math.min(
+    Math.max(connectorAxisX(input), chartX + CONNECTOR_AXIS_INSET),
+    chartX + chartWidth - CONNECTOR_AXIS_INSET,
+  );
+  const x = Math.round(clampedX) + 0.5;
   const ys = [entryY, ...(slY !== undefined ? [slY] : []), ...(tpY !== undefined ? [tpY] : [])];
   const topY = Math.min(...ys);
   const bottomY = Math.max(...ys);

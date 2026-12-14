@@ -8,6 +8,11 @@ import {
   viewport,
   type RenderedOverlay,
 } from './helpers/positionOverlayScenarios';
+import type { PaintOp } from './helpers/overlayHarness';
+import {
+  DEFAULT_TRADING_DISPLAY_OPTIONS,
+  type TradingDisplayOptions,
+} from '../src/features/chart/engine/trading/tradingDisplayOptions';
 
 /**
  * Characterization of the live position overlay: for each fixture, the exact paint
@@ -43,6 +48,46 @@ test('a pane without size records only an empty label list and paints nothing', 
 
   expect(ops).toEqual([]);
   expect(hit).toEqual({ labels: [] });
+});
+
+/** The vertical bracket connector: the grouped rows' one purely vertical stroke, wherever it sits. */
+const bracketConnector = (ops: PaintOp[]) =>
+  ops.filter((op) => op.kind === 'stroke' && op.minX === op.maxX && op.minY !== op.maxY);
+
+test('hover-only controls draw the bracket connector for the hovered or dragged group alone', () => {
+  const displayOptions: TradingDisplayOptions = { ...DEFAULT_TRADING_DISPLAY_OPTIONS, tradingControls: 'hover' };
+  const frame = { ...scenarios['buy position with SL and TP'], displayOptions };
+
+  const idle = renderFrames('labels', [{ ...frame, hoveredGroupId: null }]);
+  const hovered = renderFrames('labels', [{ ...frame, hoveredGroupId: 'pos-buy' }]);
+  const dragged = renderFrames('labels', [
+    { ...frame, hoveredGroupId: null, drag: { kind: 'sl', id: 'pos-buy', price: 143 } },
+  ]);
+
+  expect(bracketConnector(idle.ops)).toEqual([]);
+  expect(bracketConnector(hovered.ops)).toHaveLength(1);
+  expect(bracketConnector(dragged.ops)).toHaveLength(1);
+});
+
+test('the vertical bracket connector follows the alignment of the rows it brackets', () => {
+  const frame = scenarios['buy position with SL and TP'];
+  const connectorX = (alignment: TradingDisplayOptions['alignment']) => {
+    const displayOptions: TradingDisplayOptions = { ...DEFAULT_TRADING_DISPLAY_OPTIONS, alignment };
+    const connectors = bracketConnector(renderFrames('labels', [{ ...frame, displayOptions }]).ops);
+
+    expect(connectors).toHaveLength(1);
+    return connectors[0].minX;
+  };
+
+  const leftX = connectorX('left');
+  const centerX = connectorX('center');
+  const rightX = connectorX('right');
+
+  expect(leftX).toBeLessThan(centerX);
+  expect(centerX).toBeLessThan(rightX);
+  // Each aligned connector keeps the 12px axis inset from its own pane edge.
+  expect(leftX).toBe(53.5);
+  expect(rightX).toBe(629.5);
 });
 
 test('the P&L column keeps its widest amount until the position disappears', () => {

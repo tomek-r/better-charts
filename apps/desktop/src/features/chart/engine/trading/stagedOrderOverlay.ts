@@ -306,7 +306,7 @@ export function createStagedOrderOverlay(
       }
       if (drawLines) {
         zone(order.stopLoss, TRADING_COLORS.sl);
-        zone(order.takeProfit, palette.accent);
+        zone(order.takeProfit, TRADING_COLORS.tp);
         if (band && hit.slBandY) {
           paintBandEdgeLines(ctx, viewport.chartRect, hit.slBandY);
         }
