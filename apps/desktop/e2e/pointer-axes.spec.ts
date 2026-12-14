@@ -7,7 +7,7 @@ import type { PointerReadout } from '../src/features/chart/engine/legend/pointer
  * pointer y on the price-axis canvas, the time pill at the pointer x on the
  * time-axis canvas, both over every other tag. Nothing readout-like is painted in
  * the pane. These tests read the canvases' pixels (palette: accent #6de0ac,
- * Ask #2962ff, Bid #f7525f), so they see what is actually drawn where.
+ * Ask #4c8dff, Bid #f7525f), so they see what is actually drawn where.
  */
 
 type Rgb = readonly [number, number, number];
@@ -20,7 +20,7 @@ interface Box {
 }
 
 const ACCENT: Rgb = [0x6d, 0xe0, 0xac];
-const ASK: Rgb = [0x29, 0x62, 0xff];
+const ASK: Rgb = [0x4c, 0x8d, 0xff];
 const BID: Rgb = [0xf7, 0x52, 0x5f];
 /** `palette.border`, the pill background. */
 const PILL_BACKGROUND: Rgb = [0x2b, 0x38, 0x4b];

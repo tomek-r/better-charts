@@ -51,11 +51,11 @@ export const palette = {
   accentRingSoft: '#6de0ac1f',
 
   // Buy / long: blue
-  buy: '#2962ff',
-  buySoft: '#7ea6ff',
-  buyBorder: '#3558b8',
-  buyFill: '#182852',
-  buyWash: '#121d3b',
+  buy: '#4c8dff',
+  buySoft: '#9ec0ff',
+  buyBorder: '#345d9e',
+  buyFill: '#192c4d',
+  buyWash: '#111e36',
 
   // Take profit and info / brand: blue
   tp: '#3aaeff',

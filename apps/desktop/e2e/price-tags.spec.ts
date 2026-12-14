@@ -44,7 +44,7 @@ function readTagBands(page: Page): Promise<Bands> {
         for (let x = 0; x < canvas.width; x += 1) {
           const i = (y * canvas.width + x) * 4;
           const isAsk =
-            Math.abs(data[i] - 41) < 20 && Math.abs(data[i + 1] - 98) < 20 && Math.abs(data[i + 2] - 255) < 20;
+            Math.abs(data[i] - 76) < 20 && Math.abs(data[i + 1] - 141) < 20 && Math.abs(data[i + 2] - 255) < 20;
           const isBid =
             Math.abs(data[i] - 247) < 20 && Math.abs(data[i + 1] - 82) < 20 && Math.abs(data[i + 2] - 95) < 20;
           let colour = '';
