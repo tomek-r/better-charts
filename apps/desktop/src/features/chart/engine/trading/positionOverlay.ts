@@ -4,9 +4,27 @@ import { orderOverlayId } from './overlayIds';
 import { dragPrice, orderExitPrices } from './positionDragPreview';
 import { paintExitRow, paintOrderEntryRow, paintPositionEntryRow, type PositionRowEnvironment } from './positionRows';
 import type { PositionHitLists, PositionOverlayState } from './positionOverlayTypes';
+import { DEFAULT_TRADING_DISPLAY_OPTIONS } from './tradingDisplayOptions';
 import { bindViewportHit, fillRiskZone, type OverlayPass, type TradingHitRect } from './tradingOverlayDrawing';
 import type { OverlayRenderer } from '../surface/overlayRenderer';
 import { palette } from '../../../../shared/theme/palette';
+
+/** Every hit list the painter fills, empty: a frame either paints them or reports nothing to hit. */
+function emptyHitLists(): PositionHitLists {
+  return {
+    orderLines: [],
+    positionLines: [],
+    slLines: [],
+    tpLines: [],
+    slHandles: [],
+    tpHandles: [],
+    posCloses: [],
+    posPartials: [],
+    orderCancels: [],
+    slClears: [],
+    tpClears: [],
+  };
+}
 
 export function createPositionOverlay(
   state: PositionOverlayState,
@@ -15,7 +33,7 @@ export function createPositionOverlay(
 ): OverlayRenderer {
   // Size the P&L column from actual amounts only. Wider values expand it;
   // shorter values never move the units and RR back to the left.
-  // (The `lines` pass never writes it; the two renderers are independent.)
+  // (Each pass owns its own map, so the two renderers never share widths.)
   const pnlColumnWidths = new Map<string, number>();
   return {
     // `ui` layer: row widgets render over the chart. Two-pass z-order (`lines`
@@ -26,6 +44,7 @@ export function createPositionOverlay(
       const { x, y, width, height } = viewport.chartRect;
       const drawLines = pass === 'lines';
       const drawLabels = pass === 'labels';
+      const displayOptions = state.displayOptions ?? DEFAULT_TRADING_DISPLAY_OPTIONS;
       const labelHits: TradingLabelHit[] = [];
       const hit: PositionOverlayState['hit'] = { labels: labelHits };
 
@@ -33,26 +52,23 @@ export function createPositionOverlay(
         state.hit = hit;
         return;
       }
-      const toY = viewport.priceToY;
-      const hitLists: PositionHitLists = {
-        orderLines: [],
-        slLines: [],
-        tpLines: [],
-        slHandles: [],
-        tpHandles: [],
-        posCloses: [],
-        posPartials: [],
-        orderCancels: [],
-        slClears: [],
-        tpClears: [],
-      };
+      const hitLists = emptyHitLists();
       Object.assign(hit, hitLists);
+      if (!displayOptions.positionsAndOrders) {
+        state.hit = hit;
+        return;
+      }
+      const toY = viewport.priceToY;
 
       const inBand = (lineY: number) => lineY >= y && lineY <= y + height;
       const drag = state.drag;
       const env: PositionRowEnvironment = {
         ctx,
         chartX: x,
+        chartWidth: width,
+        displayOptions,
+        pointSize: state.pointSize ?? 10 ** -state.digits,
+        hoveredGroupId: state.hoveredGroupId ?? null,
         drawLabels,
         toY,
         inBand,
@@ -91,6 +107,7 @@ export function createPositionOverlay(
         }
         if (inBand(entryY)) {
           paintPositionEntryRow(env, pos, entryY, sl, tp);
+          hitLists.positionLines.push({ id: pos.id, y: entryY });
         }
         paintExitRow(env, {
           kind: 'sl',
@@ -100,6 +117,7 @@ export function createPositionOverlay(
           setLevel: pos.stopLoss,
           money: pos.slMoney,
           entryY,
+          entryPrice: pos.entry,
         });
         paintExitRow(env, {
           kind: 'tp',
@@ -109,6 +127,7 @@ export function createPositionOverlay(
           setLevel: pos.takeProfit,
           money: pos.tpMoney,
           entryY,
+          entryPrice: pos.entry,
         });
       }
       // Forget widths of positions that are gone (ids may be recycled later).
@@ -139,6 +158,7 @@ export function createPositionOverlay(
           setLevel: order.stopLoss,
           money: order.slMoney,
           entryY: lineY,
+          entryPrice: price,
         });
         paintExitRow(env, {
           kind: 'tp',
@@ -148,6 +168,7 @@ export function createPositionOverlay(
           setLevel: order.takeProfit,
           money: order.tpMoney,
           entryY: lineY,
+          entryPrice: price,
         });
       }
 

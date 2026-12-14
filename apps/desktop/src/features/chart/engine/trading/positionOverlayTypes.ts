@@ -1,4 +1,5 @@
 import type { TradingLabelHit } from './labels/tradingLabelTypes';
+import type { TradingDisplayOptions } from './tradingDisplayOptions';
 import type { RiskSide } from '../../../../shared/bridge/types';
 import type { AccountMoneyBasis } from '../../../../shared/money';
 import type { TradingHitRect } from './tradingOverlayDrawing';
@@ -9,6 +10,8 @@ export interface PositionLine {
   /** Display string for the label, e.g. "1" (Number-normalized like the library). */
   volume: string;
   entry: number;
+  /** Current price of the position (P&L unit conversions: points, percent). */
+  currentPrice?: number;
   stopLoss?: number;
   takeProfit?: number;
   /** Signed money P&L in the ACCOUNT currency (SL/TP money format),
@@ -77,8 +80,14 @@ export interface PositionOverlayState {
   /** Replace-style sync from the portfolio snapshot (active symbol only). */
   positions: PositionLine[];
   orders: OrderLine[];
+  /** What the chart shows of the positions and their orders, which the Trading tab of the settings sets. */
+  displayOptions?: TradingDisplayOptions;
+  /** The group a pointer is over, so the controls it reveals while `tradingControls` is `hover` stay drawn. */
+  hoveredGroupId?: string | null;
   /** Instrument precision mirrored from the active symbol. */
   digits: number;
+  /** Instrument point size (points/percent P&L units) mirrored from the active symbol. */
+  pointSize?: number;
   /** Money-label basis (account currency) — lets App recompute the dragged
    *  level's money label live; the painter only formats. */
   money?: AccountMoneyBasis;
@@ -94,6 +103,8 @@ export interface PositionOverlayState {
     /** Grabbable lines in chart-frame y: order price first, then SL, then TP
      *  — the exact order TradingDragHandler hit-tested. */
     orderLines?: PositionLineHit[];
+    /** Position entry lines (hover tracking of the entry row). */
+    positionLines?: PositionLineHit[];
     slLines?: PositionLineHit[];
     tpLines?: PositionLineHit[];
     /** Floating SL/TP handles for live positions and orders without a level. */
@@ -118,6 +129,7 @@ export type PositionHitLists = Required<
   Pick<
     PositionOverlayState['hit'],
     | 'orderLines'
+    | 'positionLines'
     | 'slLines'
     | 'tpLines'
     | 'slHandles'

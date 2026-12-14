@@ -18,6 +18,11 @@ import { BarSeriesController } from '../bars/barSeriesController';
 import type { BarStyleAppearance } from '../barStyle/barStyleAppearance';
 import { HistoryViewportMode } from '../bars/historyViewportMode';
 import { PriceLineController } from '../quotes/priceLineController';
+import {
+  DEFAULT_TRADING_DISPLAY_OPTIONS,
+  sameTradingDisplayOptions,
+  type TradingDisplayOptions,
+} from '../trading/tradingDisplayOptions';
 import { ViewportController, type DiagnosticViewport } from '../viewport/viewportController';
 import type { ChartDrawTarget, ChartToolHostBase, ChartToolResetReason } from '../tools/toolContract';
 import { ChartToolSet, type ChartToolInput } from '../tools/toolSet';
@@ -99,7 +104,7 @@ export class ChartController {
 
   constructor(
     private readonly host: HTMLDivElement,
-    state: ChartOverlayState,
+    private readonly overlayState: ChartOverlayState,
     options: ChartControllerOptions,
   ) {
     const { chart, candles, future } = createChartSurface(host);
@@ -130,7 +135,7 @@ export class ChartController {
     this.chartIndicators = indicatorWiring.indicators;
     this.indicatorLayer = this.chartIndicators.layer;
     this.indicators = this.chartIndicators.runtime;
-    this.priceLines = new PriceLineController(this.candles, state, this.priceTags);
+    this.priceLines = new PriceLineController(this.candles, this.overlayState, this.priceTags);
     this.view = new ViewportController(this.chart, this.candles, future, this.data, () => this.removed);
     this.history = new ChartHistory({
       chart: this.chart,
@@ -170,7 +175,7 @@ export class ChartController {
     });
     this.toolInput = this.tools;
     this.drawings = new ChartDrawings(this.tools, () => this.refreshOverlays());
-    this.primitive = new WorkspacePrimitive(this, state);
+    this.primitive = new WorkspacePrimitive(this, this.overlayState);
     this.candles.attachPrimitive(this.primitive);
     this.stacking = createPricePaneStacking(this.chart, this.indicatorLayer, this.tools, () => this.view.viewport());
     // The legend's lines, the footprint notice and the countdown tag, which is the chart's second primitive:
@@ -365,6 +370,19 @@ export class ChartController {
    * how the axis, the pointer and the footer write time.
    */
   setScalesAppearance = (appearance: ChartScalesAppearance): void => this.scales.applyAppearance(appearance);
+  /**
+   * Sets what the chart shows of the account's trading: the position and order groups, the controls they
+   * reveal, the P&L they label and the price lines' width, which the Trading tab of the settings chooses.
+   */
+  setTradingDisplayOptions(options: TradingDisplayOptions): void {
+    const current = this.overlayState.positions.displayOptions ?? DEFAULT_TRADING_DISPLAY_OPTIONS;
+    if (this.removed || sameTradingDisplayOptions(current, options)) {
+      return;
+    }
+    this.overlayState.positions.displayOptions = options;
+    this.priceLines.sync();
+    this.refreshOverlays();
+  }
   /** What the chart draws of its scales and lines, read back from the collaborators that own each part. */
   scalesState = (): ChartScalesState => this.scales.drawnState();
   /** The real Bid and Ask and where the chart draws them, which the dev test hook reads back. */

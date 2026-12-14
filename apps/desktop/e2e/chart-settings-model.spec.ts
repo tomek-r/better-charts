@@ -18,11 +18,17 @@ import {
   withScalesValue,
   withSettingValue,
   withTimeZone,
+  withTradingValue,
 } from '../src/features/chart/chartSettings/chartSettings';
 import { priceBasisOf } from '../src/features/chart/chartSettings/chartPrice';
 import { SCALES_SETTINGS, scalesFields } from '../src/features/chart/chartSettings/scalesSettings';
 import type { QuoteLinesValue, SizedLineValue } from '../src/features/chart/chartSettings/settingFields';
 import { EXCHANGE_TIME_ZONE } from '../src/features/chart/timeZone/chartTimeZones';
+import { formatPnlByUnit } from '../src/features/chart/engine/trading/moneyLabels';
+import { DEFAULT_TRADING_DISPLAY_OPTIONS } from '../src/features/chart/engine/trading/tradingDisplayOptions';
+import { tradingDisplayOptionsOf } from '../src/features/chart/chartSettings/tradingAppearanceSetting';
+import { TRADING_SETTINGS, tradingFields } from '../src/features/chart/chartSettings/tradingSettings';
+import { MINUS_SIGN } from '../src/shared/format';
 import { palette } from '../src/shared/theme/palette';
 
 test('resolving no layers gives the built-in default settings', () => {
@@ -375,4 +381,89 @@ test('a bid and ask edit round-trips through one sparse layer', () => {
 
   expect(overrides).toEqual({ scales: { bidAsk: HIDDEN_QUOTES } });
   expect(resolveChartSettings([overrides])).toEqual(edited);
+});
+
+/** The parts of a settings field these tests read, which the dialog renders generically. */
+type TradingFieldLike = { key: string; kind: string; defaultValue: unknown };
+
+/** The trading fields the Trading tab edits, in the order it draws them. */
+const TRADING_FIELDS: ReadonlyArray<TradingFieldLike> = tradingFields();
+
+/** The trading fields that pair a switch with a P&L unit, Positions and Brackets. */
+const UNIT_CHOICE_KEYS = TRADING_FIELDS.filter((field) => field.kind === 'toggledChoice').map((field) => field.key);
+
+/** A Positions or Brackets choice with its switch off and Points chosen. */
+const HIDDEN_POINTS_CHOICE = { visible: false, value: 'points' };
+
+/** The trading layer a chart stores while every field still holds its default. */
+function defaultTradingLayer(): Record<string, unknown> {
+  return Object.fromEntries(TRADING_FIELDS.map((field) => [field.key, field.defaultValue] as const));
+}
+
+/** Every unit choice field stored with the same value, as one layer holds them. */
+function unitChoiceLayer(value: unknown): Record<string, unknown> {
+  return Object.fromEntries(UNIT_CHOICE_KEYS.map((key) => [key, value] as const));
+}
+
+/** The trading values by the key the settings layer stores them under. */
+function tradingValues(settings: typeof DEFAULT_CHART_SETTINGS.trading): Record<string, unknown> {
+  return settings as unknown as Record<string, unknown>;
+}
+
+test('the Trading tab draws every trading field of the settings model', () => {
+  const drawn = TRADING_SETTINGS.flatMap((section) => section.fields.map((field) => field.key));
+
+  expect(drawn).toEqual(TRADING_FIELDS.map((field) => field.key));
+});
+
+test('every trading field defaults to the value the chart starts with', () => {
+  const stored = tradingValues(DEFAULT_CHART_SETTINGS.trading);
+
+  for (const field of TRADING_FIELDS) {
+    expect(field.defaultValue).toEqual(stored[field.key]);
+  }
+});
+
+test('the trading settings default to the display options the chart engine starts with', () => {
+  expect(tradingDisplayOptionsOf(DEFAULT_CHART_SETTINGS.trading)).toEqual(DEFAULT_TRADING_DISPLAY_OPTIONS);
+});
+
+test('a stored trading layer keeps the fields it can read and drops the rest', () => {
+  // Positions and Brackets are the two fields that pair a switch with a P&L unit.
+  expect(UNIT_CHOICE_KEYS).toHaveLength(2);
+
+  const kept = { ...defaultTradingLayer(), ...unitChoiceLayer(HIDDEN_POINTS_CHOICE) };
+
+  expect(readChartSettingsLayer({ trading: { ...kept, unknownField: 3 } })).toEqual({ trading: kept });
+});
+
+test('a stored alignment this build cannot show reads as nothing', () => {
+  expect(readChartSettingsLayer({ trading: { alignment: 'justified' } })).toEqual({});
+});
+
+test('a stored unit choice the chart cannot read is dropped with its switch', () => {
+  const malformed = [{ value: 'points' }, { visible: true, value: 'dollars' }, { visible: 'no', value: 'money' }, null];
+
+  for (const choice of malformed) {
+    expect(readChartSettingsLayer({ trading: unitChoiceLayer(choice) })).toEqual({});
+  }
+});
+
+test('a trading edit stores that field and nothing else', () => {
+  const alignment = DEFAULT_CHART_SETTINGS.trading.alignment === 'right' ? 'center' : 'right';
+  const edited = withTradingValue(DEFAULT_CHART_SETTINGS, 'alignment', alignment);
+
+  const overrides = chartSettingsOverrides(DEFAULT_CHART_SETTINGS, edited);
+
+  expect(overrides).toEqual({ trading: { alignment } });
+  expect(resolveChartSettings([overrides])).toEqual(edited);
+});
+
+test('profit and loss keeps the unit it is shown in and its sign', () => {
+  expect(formatPnlByUnit('money', '+1.20 USD', 1.085, 1.0852, 'buy', 0.0001)).toBe('+1.20 USD');
+  expect(formatPnlByUnit('points', '+1.20 USD', 1.085, 1.0852, 'buy', 0.0001)).toBe('+2 pts');
+  expect(formatPnlByUnit('points', undefined, 1.085, 1.084, 'buy', 0.0001)).toBe(`${MINUS_SIGN}10 pts`);
+  expect(formatPnlByUnit('points', undefined, 1.085, 1.086, 'sell', 0.0001)).toBe(`${MINUS_SIGN}10 pts`);
+  expect(formatPnlByUnit('percent', '+1.20 USD', 1.085, 1.0852, 'buy', 0.0001)).toBe('+0.02%');
+  expect(formatPnlByUnit('percent', undefined, 1.085, 1.084, 'buy', 0.0001)).toBe(`${MINUS_SIGN}0.09%`);
 });

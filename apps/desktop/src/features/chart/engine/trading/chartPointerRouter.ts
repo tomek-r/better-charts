@@ -2,10 +2,30 @@ import { createStagedOrderGestures, type StagedOrderGestureTicket } from './stag
 import { createTradingOverlayGestures } from './tradingOverlayGestures';
 import type { StagedGestureWorkspace, TradingGestureWorkspace } from './gestureWorkspace';
 import type { TradingLabelHit } from './labels/tradingLabelTypes';
+import { orderOverlayId } from './overlayIds';
+import { TRADING_GRAB, type PositionLineHit } from './positionOverlayTypes';
+import { DEFAULT_TRADING_DISPLAY_OPTIONS } from './tradingDisplayOptions';
 
 /** Whether a pane point falls inside a painted label's rectangle. */
 function containsLabel(row: TradingLabelHit, x: number, y: number): boolean {
   return x >= row.x && x <= row.x + row.w && y >= row.y && y <= row.y + row.h;
+}
+
+/** Whether a pane point is close enough to a painted line to count as hovering it. */
+function lineAt(lines: readonly PositionLineHit[] | undefined, y: number): PositionLineHit | undefined {
+  return lines?.find((line) => Math.abs(y - line.y) <= TRADING_GRAB);
+}
+
+/** Whether a pane point falls inside the painted frame; an unpainted frame imposes no bounds. */
+function inChartRect(
+  rect: { x: number; y: number; width: number; height: number } | undefined,
+  x: number,
+  y: number,
+): boolean {
+  if (!rect) {
+    return true;
+  }
+  return x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height;
 }
 
 /** React-side collaborators of the router; the engine never imports the tool registry or the stores. */
@@ -78,6 +98,31 @@ export function createChartPointerRouter(host: HTMLElement, deps: ChartPointerRo
     );
   const setLabelDragOffset = (row: ReturnType<typeof labelAt>, y: number) => {
     labelDragOffset = row && Math.abs(row.y + row.h / 2 - row.lineY) > 1 ? y - row.lineY : 0;
+  };
+  /**
+   * The group whose row or line sits under the pointer: `tradingControls: 'hover'`
+   * keeps its controls drawn only while the pointer stays on it.
+   */
+  const resolveHoveredGroupId = (x: number, y: number): string | null => {
+    const state = positionOverlayState.current;
+    const display = state.displayOptions ?? DEFAULT_TRADING_DISPLAY_OPTIONS;
+    if (!display.positionsAndOrders || display.tradingControls !== 'hover') {
+      return null;
+    }
+    if (!inChartRect(state.hit.chartRect, x, y)) {
+      return null;
+    }
+    const label = state.hit.labels?.find((row) => containsLabel(row, x, y));
+    if (label) {
+      return label.id;
+    }
+    const priceLine =
+      lineAt(state.hit.positionLines, y) ?? lineAt(state.hit.slLines, y) ?? lineAt(state.hit.tpLines, y);
+    if (priceLine) {
+      return priceLine.id;
+    }
+    const orderLine = lineAt(state.hit.orderLines, y);
+    return orderLine ? orderOverlayId(orderLine.id) : null;
   };
   /**
    * Hit-tests the label under the pointer and what it grabs: a staged-order
@@ -163,6 +208,11 @@ export function createChartPointerRouter(host: HTMLElement, deps: ChartPointerRo
       return;
     }
     if (!staged.active && !trading.lineActive && !trading.chipActive) {
+      const nextHovered = resolveHoveredGroupId(x, y);
+      if ((positionOverlayState.current.hoveredGroupId ?? null) !== nextHovered) {
+        positionOverlayState.current.hoveredGroupId = nextHovered;
+        chart.current?.refreshOverlays();
+      }
       return;
     }
     // Self-heal: button released outside our tracking (missed pointerup /
@@ -186,6 +236,10 @@ export function createChartPointerRouter(host: HTMLElement, deps: ChartPointerRo
   // have no meaning once there is no pointer over the pane to point at.
   const onPointerLeave = () => {
     chart.current?.hidePointerReadout();
+    if (positionOverlayState.current.hoveredGroupId != null) {
+      positionOverlayState.current.hoveredGroupId = null;
+      chart.current?.refreshOverlays();
+    }
   };
   const onPointerUp = (event: PointerEvent) => {
     chart.current?.toolInput.pointerUp('released');

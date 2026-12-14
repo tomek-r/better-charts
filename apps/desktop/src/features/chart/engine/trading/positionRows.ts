@@ -1,9 +1,9 @@
 import type { TradingLabelTarget } from './labels/tradingLabelTypes';
+import { formatPnlByUnit } from './moneyLabels';
 import { dragMoney } from './positionDragPreview';
 import type { OrderLine, PositionDrag, PositionHitLists, PositionLine } from './positionOverlayTypes';
 import {
-  CANCEL_CHIP_X,
-  HANDLE_X,
+  HANDLE_ROW_OFFSET,
   PARTIAL_CHIP_OFFSET,
   ROW_FONT_REGULAR,
   ROW_HALF_HEIGHT,
@@ -11,25 +11,43 @@ import {
   drawCancelChip,
   drawHandle,
   drawPartialChip,
+  drawShortPriceLine,
   exitHandle,
+  exitHandleLabel,
   exitRowRect,
   floatingExitY,
+  measureHandleWidth,
+  measureQtyTagSpan,
   qtyTag,
+  rowLeftFor,
   rowRectTo,
   titleCase,
+  type HandleTrailing,
   type TradingHitRect,
 } from './tradingOverlayDrawing';
+import type { TradingDisplayOptions } from './tradingDisplayOptions';
 import type { RiskSide } from '../../../../shared/bridge/types';
 import { MINUS_SIGN } from '../../../../shared/format';
 import { palette } from '../../../../shared/theme/palette';
 import { riskRewardRatio } from '../../../../shared/trading/riskReward';
 
+/** Gap between an order's side handle and its quantity tag. */
+const TAG_GAP = 6;
+
 /** What the row painters read from the frame being rendered. */
 export interface PositionRowEnvironment {
   ctx: CanvasRenderingContext2D;
-  /** Left edge of the pane: every row offset is measured from it. */
+  /** Left edge of the pane. */
   chartX: number;
-  /** Rows paint only in the labels pass; the lines pass skips them. */
+  /** Pane width: the rows align left, centred or right inside it. */
+  chartWidth: number;
+  /** What the Trading tab of the settings shows of a row, and how the rows align. */
+  displayOptions: TradingDisplayOptions;
+  /** Points and percent P&L need the instrument's point size. */
+  pointSize: number;
+  /** The group whose controls stay drawn while `tradingControls` is `hover`. */
+  hoveredGroupId: string | null;
+  /** Rows paint in the labels pass; the lines pass paints the short price stubs instead. */
   drawLabels: boolean;
   toY: (price: number) => number;
   inBand: (lineY: number) => boolean;
@@ -45,6 +63,12 @@ export interface PositionRowEnvironment {
   pnlColumnWidths: Map<string, number>;
 }
 
+/** The text of a handle row: its label and the segments that ride after it. */
+interface RowTag {
+  label: string;
+  trailing?: HandleTrailing;
+}
+
 /** The ✕ echoes the P&L state, red losing and green profiting, rather than the side: a red sell ✕
  *  beside a green P&L read as a contradiction. Before the first P&L it falls back to the side colour. */
 function pnlColorFor(pnl: string | undefined, sideColor: string): string {
@@ -54,7 +78,87 @@ function pnlColorFor(pnl: string | undefined, sideColor: string): string {
   return pnl.startsWith(MINUS_SIGN) ? TRADING_COLORS.sell : palette.up;
 }
 
-/** A live position row keeps only the ✕ (plus ▾ when partial close is available) and the P&L box. */
+/** Whether a row's chips and floating handles are drawn: always, or once the group is hovered or dragged. */
+function controlsVisible(env: PositionRowEnvironment, groupId: string): boolean {
+  return (
+    env.displayOptions.tradingControls === 'always' ||
+    env.hoveredGroupId === groupId ||
+    (env.drag !== null && env.drag.id === groupId)
+  );
+}
+
+/** The RR of two correctly sided exits; undefined while either level is missing. */
+function riskRewardLabel(
+  side: RiskSide,
+  entry: number,
+  stopLoss: number | undefined,
+  takeProfit: number | undefined,
+): string | undefined {
+  return stopLoss !== undefined && takeProfit !== undefined
+    ? riskRewardRatio(side, entry, stopLoss, takeProfit)
+    : undefined;
+}
+
+/** Remembers the widest P&L amount of a position, so the units and RR never slide back to the left. */
+function reservePnlColumn(env: PositionRowEnvironment, id: string, text: string): number {
+  env.ctx.font = ROW_FONT_REGULAR;
+  const width = Math.max(env.pnlColumnWidths.get(id) ?? 0, env.ctx.measureText(text).width);
+  env.pnlColumnWidths.set(id, width);
+  return width;
+}
+
+/** The lines pass stubs a hidden extended price line: from the row's right edge to the axis. */
+function paintShortLine(
+  env: PositionRowEnvironment,
+  rowLeft: number,
+  rowWidth: number,
+  lineY: number,
+  color: string,
+): void {
+  if (env.drawLabels || env.displayOptions.extendedPriceLines) {
+    return;
+  }
+  drawShortPriceLine(env.ctx, rowLeft + rowWidth, env.chartX + env.chartWidth, lineY, color);
+}
+
+/** The position's P&L in the unit the display options ask for; hidden turns the amount off. */
+function positionPnlText(env: PositionRowEnvironment, position: PositionLine): string | undefined {
+  const { displayOptions } = env;
+  if (!displayOptions.profitAndLossValue || !displayOptions.positionPnl.visible) {
+    return undefined;
+  }
+  return formatPnlByUnit(
+    displayOptions.positionPnl.unit,
+    position.pnl,
+    position.entry,
+    position.currentPrice,
+    position.side,
+    env.pointSize,
+  );
+}
+
+/** The handle of a position row: the P&L amount when it is shown, always the volume and the RR.
+ *  Undefined (no handle at all) while the P&L is shown but unknown — the ✕ stands alone then. */
+function positionTag(
+  env: PositionRowEnvironment,
+  position: PositionLine,
+  pnlText: string | undefined,
+  rrLabel: string | undefined,
+): RowTag | undefined {
+  const units = `${position.volume} units`;
+  const rr = rrLabel === undefined ? [] : [`RR ${rrLabel}`];
+  if (pnlText === undefined) {
+    const pnlShown = env.displayOptions.profitAndLossValue && env.displayOptions.positionPnl.visible;
+    if (pnlShown) {
+      return undefined;
+    }
+    return { label: units, trailing: rr.length > 0 ? { amount: { text: '', width: 0 }, parts: rr } : undefined };
+  }
+  const amount = { text: pnlText, width: reservePnlColumn(env, position.id, pnlText) };
+  return { label: 'P&L ', trailing: { amount, parts: [units, ...rr] } };
+}
+
+/** A live position row: ✕ (plus ▾ when partial close is available) and the P&L handle. */
 export function paintPositionEntryRow(
   env: PositionRowEnvironment,
   position: PositionLine,
@@ -62,37 +166,46 @@ export function paintPositionEntryRow(
   stopLoss: number | undefined,
   takeProfit: number | undefined,
 ): void {
-  if (!env.drawLabels) {
-    return;
-  }
   const { ctx, chartX, hits } = env;
   const sideColor = position.side === 'buy' ? TRADING_COLORS.buy : TRADING_COLORS.sell;
+  const pnlText = positionPnlText(env, position);
+  const rrLabel = riskRewardLabel(position.side, position.entry, stopLoss, takeProfit);
+  const tag = positionTag(env, position, pnlText, rrLabel);
+  const chips = controlsVisible(env, position.id);
+  if (!chips && tag === undefined) {
+    return;
+  }
+  // The ▾ joins the ✕ and pushes the handle right by its width.
+  const chipsShift = chips && position.partialClose ? PARTIAL_CHIP_OFFSET : 0;
+  const handleOffset = chips ? HANDLE_ROW_OFFSET + chipsShift : 0;
+  const rowWidth =
+    tag === undefined
+      ? ROW_HALF_HEIGHT * 2 + chipsShift
+      : handleOffset + measureHandleWidth(ctx, tag.label, tag.trailing);
+  const rowLeft = rowLeftFor(chartX, env.chartWidth, rowWidth, env.displayOptions.alignment);
+
+  if (!env.drawLabels) {
+    paintShortLine(env, rowLeft, rowWidth, entryY, sideColor);
+    return;
+  }
+
+  const pnlColor = pnlColorFor(pnlText, sideColor);
   env.paintRow(position.id, 'entry', entryY, (labelY) => {
-    const pnlColor = pnlColorFor(position.pnl, sideColor);
-    hits.posCloses.push({ id: position.id, ...drawCancelChip(ctx, chartX + CANCEL_CHIP_X, labelY, pnlColor) });
-    // The ▾ joins the ✕ and pushes the P&L box right by its width.
-    const chipsShift = position.partialClose ? PARTIAL_CHIP_OFFSET : 0;
-    if (position.partialClose) {
-      const partialX = chartX + CANCEL_CHIP_X + PARTIAL_CHIP_OFFSET;
-      hits.posPartials.push({ id: position.id, ...drawPartialChip(ctx, partialX, labelY, pnlColor) });
+    if (chips) {
+      const chipCenter = rowLeft + ROW_HALF_HEIGHT;
+      hits.posCloses.push({ id: position.id, ...drawCancelChip(ctx, chipCenter, labelY, pnlColor) });
+      if (position.partialClose) {
+        const partialX = chipCenter + PARTIAL_CHIP_OFFSET;
+        hits.posPartials.push({ id: position.id, ...drawPartialChip(ctx, partialX, labelY, pnlColor) });
+      }
     }
-    let right = chartX + CANCEL_CHIP_X + ROW_HALF_HEIGHT + chipsShift;
-    if (position.pnl !== undefined) {
-      // Tip: UP for long, DOWN for short. RR follows the previewed exits, so dragging SL/TP updates it live.
-      const rrLabel =
-        stopLoss !== undefined && takeProfit !== undefined
-          ? riskRewardRatio(position.side, position.entry, stopLoss, takeProfit)
-          : undefined;
-      ctx.font = ROW_FONT_REGULAR;
-      const columnWidth = Math.max(env.pnlColumnWidths.get(position.id) ?? 0, ctx.measureText(position.pnl).width);
-      env.pnlColumnWidths.set(position.id, columnWidth);
-      const box = drawHandle(ctx, chartX + HANDLE_X + chipsShift, labelY, 'P&L ', pnlColor, position.side !== 'buy', {
-        parts: [`${position.volume} units`, ...(rrLabel ? [`RR ${rrLabel}`] : [])],
-        amount: { text: position.pnl, width: columnWidth },
-      });
-      right = box.x + box.w;
+    if (tag === undefined) {
+      return rowRectTo(rowLeft, labelY, rowLeft + rowWidth);
     }
-    return rowRectTo(chartX, labelY, right);
+    // Tip: UP for long, DOWN for short. RR follows the previewed exits, so dragging SL/TP updates it live.
+    const tipDown = position.side !== 'buy';
+    const box = drawHandle(ctx, rowLeft + handleOffset, labelY, tag.label, pnlColor, tipDown, tag.trailing);
+    return rowRectTo(rowLeft, labelY, box.x + box.w);
   });
 }
 
@@ -106,34 +219,30 @@ export function paintOrderEntryRow(
   stopLoss: number | undefined,
   takeProfit: number | undefined,
 ): void {
+  const { ctx, chartX, hits } = env;
+  const sideColor = order.side === 'buy' ? TRADING_COLORS.buy : TRADING_COLORS.sell;
+  const sideLabel = order.side === 'buy' ? 'Buy' : 'Sell';
+  const rrLabel = riskRewardLabel(order.side, price, stopLoss, takeProfit);
+  const tagText = `⋮⋮  |  ${order.quantity}  |  ${titleCase(order.label)}${rrLabel ? `  |  RR ${rrLabel}` : ''}`;
+  const chips = controlsVisible(env, orderId);
+  const handleOffset = chips ? HANDLE_ROW_OFFSET : 0;
+  const rowWidth = handleOffset + measureHandleWidth(ctx, sideLabel) + TAG_GAP + measureQtyTagSpan(ctx, tagText);
+  const rowLeft = rowLeftFor(chartX, env.chartWidth, rowWidth, env.displayOptions.alignment);
+
   if (!env.drawLabels) {
+    paintShortLine(env, rowLeft, rowWidth, lineY, sideColor);
     return;
   }
-  const { ctx, chartX } = env;
-  const sideColor = order.side === 'buy' ? TRADING_COLORS.buy : TRADING_COLORS.sell;
+
   env.paintRow(orderId, 'entry', lineY, (labelY) => {
-    env.hits.orderCancels.push({ id: order.id, ...drawCancelChip(ctx, chartX + CANCEL_CHIP_X, labelY, sideColor) });
+    if (chips) {
+      const chipCenter = rowLeft + ROW_HALF_HEIGHT;
+      hits.orderCancels.push({ id: order.id, ...drawCancelChip(ctx, chipCenter, labelY, sideColor) });
+    }
     // Same handle box as the order preview: tip up for buy, down for sell.
-    const sideBox = drawHandle(
-      ctx,
-      chartX + HANDLE_X,
-      labelY,
-      order.side === 'buy' ? 'Buy' : 'Sell',
-      sideColor,
-      order.side !== 'buy',
-    );
-    const rrLabel =
-      stopLoss !== undefined && takeProfit !== undefined
-        ? riskRewardRatio(order.side, price, stopLoss, takeProfit)
-        : undefined;
-    const right = qtyTag(
-      ctx,
-      sideBox.x + sideBox.w + 6,
-      labelY,
-      `⋮⋮  |  ${order.quantity}  |  ${titleCase(order.label)}${rrLabel ? `  |  RR ${rrLabel}` : ''}`,
-      sideColor,
-    );
-    return rowRectTo(chartX, labelY, right);
+    const sideBox = drawHandle(ctx, rowLeft + handleOffset, labelY, sideLabel, sideColor, order.side !== 'buy');
+    qtyTag(ctx, sideBox.x + sideBox.w + TAG_GAP, labelY, tagText, sideColor);
+    return rowRectTo(rowLeft, labelY, rowLeft + rowWidth);
   });
 }
 
@@ -150,6 +259,28 @@ export interface ExitRowInput {
   money: string | undefined;
   /** Y of the entry row or order line the handle tip points toward. */
   entryY: number;
+  /** Price the level is measured from for a points or percent P&L (the position entry or the order price). */
+  entryPrice: number;
+}
+
+/** The SL/TP amount in the unit the display options ask for; hidden leaves the plain SL/TP handle. */
+function bracketMoneyText(
+  env: PositionRowEnvironment,
+  input: ExitRowInput,
+  rawMoney: string | undefined,
+): string | undefined {
+  const { displayOptions } = env;
+  if (!displayOptions.profitAndLossValue || !displayOptions.bracketPnl.visible || input.level === undefined) {
+    return undefined;
+  }
+  return formatPnlByUnit(
+    displayOptions.bracketPnl.unit,
+    rawMoney,
+    input.entryPrice,
+    input.level,
+    input.side,
+    env.pointSize,
+  );
 }
 
 /** One SL/TP row: a set level paints its ✕ + money handle and a grab line, a missing one floats a plain handle. */
@@ -160,12 +291,24 @@ export function paintExitRow(env: PositionRowEnvironment, input: ExitRowInput): 
   const lines = kind === 'sl' ? hits.slLines : hits.tpLines;
   const handles = kind === 'sl' ? hits.slHandles : hits.tpHandles;
   const color = kind === 'sl' ? TRADING_COLORS.sl : TRADING_COLORS.tp;
+  const money = bracketMoneyText(env, input, dragMoney(env.drag, kind, id, input.money));
+  const chips = controlsVisible(env, id);
+  const handleOffset = chips ? HANDLE_ROW_OFFSET : 0;
+  const rowWidth = handleOffset + measureHandleWidth(ctx, exitHandleLabel(kind, money));
+  const rowLeft = rowLeftFor(chartX, env.chartWidth, rowWidth, env.displayOptions.alignment);
 
   if (input.level === undefined) {
+    // A floating handle is part of the revealed controls: nothing floats while they are hidden.
+    if (!chips) {
+      return;
+    }
     const floatingY = floatingExitY(entryY, kind, input.side);
-    if (env.drawLabels && env.inBand(floatingY)) {
+    if (!env.inBand(floatingY)) {
+      return;
+    }
+    if (env.drawLabels) {
       env.paintRow(id, kind, floatingY, (labelY) => {
-        const box = exitHandle(ctx, chartX, labelY, kind, undefined, entryY);
+        const box = exitHandle(ctx, rowLeft + handleOffset, labelY, kind, money, entryY);
         handles.push({ id, ...box });
         return box;
       });
@@ -179,13 +322,14 @@ export function paintExitRow(env: PositionRowEnvironment, input: ExitRowInput): 
   }
   if (env.drawLabels) {
     env.paintRow(id, kind, levelY, (labelY) => {
-      if (input.setLevel !== undefined) {
-        clears.push({ id, ...drawCancelChip(ctx, chartX + CANCEL_CHIP_X, labelY, color) });
+      if (chips && input.setLevel !== undefined) {
+        clears.push({ id, ...drawCancelChip(ctx, rowLeft + ROW_HALF_HEIGHT, labelY, color) });
       }
-      const box = exitHandle(ctx, chartX, labelY, kind, dragMoney(env.drag, kind, id, input.money), entryY);
-      return exitRowRect(chartX, labelY, box);
+      const box = exitHandle(ctx, rowLeft + handleOffset, labelY, kind, money, entryY);
+      return exitRowRect(rowLeft, labelY, box);
     });
   }
+  paintShortLine(env, rowLeft, rowWidth, levelY, color);
   if (input.setLevel !== undefined) {
     lines.push({ id, y: levelY });
   }

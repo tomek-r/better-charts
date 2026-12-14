@@ -64,6 +64,7 @@ export function toPositionLine(
     side,
     volume: formatVolume(item.volume),
     entry,
+    currentPrice: chartPrice(item.priceCurrent),
     stopLoss: chartPrice(item.stopLoss),
     takeProfit: chartPrice(item.takeProfit),
     pnl: pnlMoneyText(item.profit, accountCurrency, currencyDigits),
@@ -128,7 +129,9 @@ export function syncPositionOverlay(
   accountCurrency = money?.currency,
   currencyDigits = money?.currencyDigits,
   partialCloseAvailable = false,
+  pointSize?: number,
 ): boolean {
+  const nextPointSize = pointSize !== undefined && Number.isFinite(pointSize) && pointSize > 0 ? pointSize : undefined;
   const positions =
     !portfolio || !symbol
       ? []
@@ -147,12 +150,14 @@ export function syncPositionOverlay(
           .filter((item): item is OrderLine => item !== null);
   const changed =
     state.digits !== digits ||
+    state.pointSize !== nextPointSize ||
     state.drag !== null ||
     !sameLines(state.positions, positions) ||
     !sameLines(state.orders, orders);
   state.positions = positions;
   state.orders = orders;
   state.digits = digits;
+  state.pointSize = nextPointSize;
   state.money = money;
   // Drag preview policy: it SURVIVES syncs (the old snap-back to the snapshot
   // mid-drag was the SL/TP flicker) and settles INVISIBLY the moment the

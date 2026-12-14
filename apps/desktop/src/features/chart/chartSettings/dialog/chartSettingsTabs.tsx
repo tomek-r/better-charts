@@ -1,19 +1,20 @@
 import type { ComponentType } from 'react';
-import { CanvasIcon, ScalesIcon, StatusLineIcon } from '../../../../shared/ui/icons/sharedIcons';
+import { CanvasIcon, ScalesIcon, StatusLineIcon, TradingIcon } from '../../../../shared/ui/icons/sharedIcons';
 import { CandlesIcon } from '../../../object-tree/CandlesIcon';
 import { CANVAS_SETTINGS } from '../canvasSettings';
 import type { ChartSettings, SettingsGroupKey } from '../chartSettings';
-import { withCanvasValue, withScalesValue, withStatusLineValue } from '../chartSettings';
+import { withCanvasValue, withScalesValue, withStatusLineValue, withTradingValue } from '../chartSettings';
 import { SCALES_SETTINGS } from '../scalesSettings';
 import { STATUS_LINE_SETTINGS } from '../statusLineSettings';
 import type { ChartSettingValue, SettingsSectionFields } from '../settingFields';
+import { TRADING_SETTINGS } from '../tradingSettings';
 import { SettingsSection } from './SettingsSection';
 import { SymbolSettingsPanel } from './SymbolSettingsPanel';
 import type { ChartSettingsPanelProps } from './chartSettingsPanelProps';
 
 /**
  * The panel of one settings group tab: the group's sections over the group's values, each edit written back
- * through the group's own with-value setter. One factory because the three group tabs differ only in those.
+ * through the group's own with-value setter. One factory because the group tabs differ only in those.
  */
 function groupSettingsPanel(
   sections: readonly SettingsSectionFields[],
@@ -61,5 +62,11 @@ export const CHART_SETTINGS_TABS: readonly ChartSettingsTab[] = [
     title: 'Canvas',
     Icon: CanvasIcon,
     Panel: groupSettingsPanel(CANVAS_SETTINGS, 'canvas', withCanvasValue),
+  },
+  {
+    id: 'trading',
+    title: 'Trading',
+    Icon: TradingIcon,
+    Panel: groupSettingsPanel(TRADING_SETTINGS, 'trading', withTradingValue),
   },
 ];

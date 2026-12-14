@@ -20,6 +20,7 @@ import {
 import { createTauriChartSettingsStore, type ChartSettingsStore, type StoredChartSettings } from './chartSettingsStore';
 import { scalesAppearanceOf } from './scalesAppearanceSetting';
 import { statusLineAppearanceOf } from './statusLineAppearanceSetting';
+import { tradingDisplayOptionsOf } from './tradingAppearanceSetting';
 import { usePriceScaleModeRequests } from './usePriceScaleModeRequests';
 
 /** What the settings of the chart on screen offer: what it shows, and the ways to change it. */
@@ -263,6 +264,14 @@ function useChartSettingsChoice(store: ChartSettingsStore): ChartSettingsChoice 
   useEffect(() => {
     chart.current?.statusLine().setAppearance(statusLineAppearanceOf(statusLineSettings));
   }, [chart, statusLineSettings]);
+
+  // The engine draws the trading overlays with the Trading tab's settings: the positions and orders,
+  // the controls they reveal, the P&L they label and the width of their price lines. The trading values
+  // object is the dependency, so every preview and every keep reaches the chart.
+  const tradingSettings = settings.trading;
+  useEffect(() => {
+    chart.current?.setTradingDisplayOptions(tradingDisplayOptionsOf(tradingSettings));
+  }, [chart, tradingSettings]);
 
   return choice;
 }

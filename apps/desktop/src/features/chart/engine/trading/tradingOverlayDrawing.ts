@@ -2,6 +2,7 @@ import { palette } from '../../../../shared/theme/palette';
 import { drawSeparatedText, separatedTextWidth } from '../../../../shared/canvas/separatedText';
 import type { RenderViewport } from '../surface/overlayRenderer';
 import type { RiskSide } from '../../../../shared/bridge/types';
+import type { TradingAlignment } from './tradingDisplayOptions';
 
 export interface TradingHitRect {
   x: number;
@@ -31,6 +32,11 @@ export const ROW_INSET = 24;
 /** Cancel chip center and handle/tag column offsets from chartRect.x. */
 export const CANCEL_CHIP_X = ROW_INSET + 10;
 export const HANDLE_X = ROW_INSET + 26;
+/** Handle column offset from a row's LEFT edge: past the ✕ (and ▾) chips. */
+export const HANDLE_ROW_OFFSET = HANDLE_X - ROW_INSET;
+/** Handle tag padding and the inset of the text drawn inside it. */
+const HANDLE_SIDE_PADDING = 14;
+const HANDLE_TEXT_INSET = 7;
 
 /** The canvas fonts of the row text in staged and live trading overlays. */
 export const ROW_FONT_REGULAR = '400 12px system-ui, sans-serif';
@@ -119,9 +125,32 @@ export function drawPartialChip(
  * What follows the handle label: the right-aligned live amount (its column reserved up front so the box
  * never jitters) and the parts that ride after it, separated by the diamond.
  */
-interface HandleTrailing {
+export interface HandleTrailing {
   parts: string[];
   amount: { text: string; width: number };
+}
+
+/** Text metrics of a handle tag: its painted width and where the trailing segments start. */
+interface HandleLayout {
+  width: number;
+  trailingOffset: number;
+  trailingParts: string[];
+}
+
+function measureHandleLayout(ctx: CanvasRenderingContext2D, label: string, trailing?: HandleTrailing): HandleLayout {
+  ctx.font = ROW_FONT_REGULAR;
+  const leadingWidth = ctx.measureText(`⋮⋮  ${label}`).width;
+  const trailingOffset =
+    leadingWidth + (trailing ? Math.max(trailing.amount.width, ctx.measureText(trailing.amount.text).width) : 0);
+  // The empty first part makes the diamond sit between the amount and the first trailing part.
+  const trailingParts = trailing ? ['', ...trailing.parts] : [];
+  const contentWidth = trailing ? trailingOffset + separatedTextWidth(ctx, trailingParts) : leadingWidth;
+  return { width: contentWidth + HANDLE_SIDE_PADDING, trailingOffset, trailingParts };
+}
+
+/** Painted width of a handle tag, so a row can be placed before it is drawn. */
+export function measureHandleWidth(ctx: CanvasRenderingContext2D, label: string, trailing?: HandleTrailing): number {
+  return measureHandleLayout(ctx, label, trailing).width;
 }
 
 /** Draggable outline handle tag; its tip points toward the controlled line. */
@@ -137,13 +166,7 @@ export function drawHandle(
   ctx.font = ROW_FONT_REGULAR;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  const leadingWidth = ctx.measureText(`⋮⋮  ${label}`).width;
-  const trailingOffset =
-    leadingWidth + (trailing ? Math.max(trailing.amount.width, ctx.measureText(trailing.amount.text).width) : 0);
-  // The empty first part makes the diamond sit between the amount and the first trailing part.
-  const trailingParts = trailing ? ['', ...trailing.parts] : [];
-  const contentWidth = trailing ? trailingOffset + separatedTextWidth(ctx, trailingParts) : leadingWidth;
-  const w = contentWidth + 14;
+  const { width: w, trailingOffset, trailingParts } = measureHandleLayout(ctx, label, trailing);
   const h = 20;
   const top = centerY - h / 2;
   roundedRect(ctx, x, top, w, h, WIDGET_RADIUS);
@@ -165,12 +188,12 @@ export function drawHandle(
   ctx.closePath();
   ctx.fillStyle = color;
   ctx.fill();
-  ctx.fillText(`⋮⋮  ${label}`, x + 7, centerY + 0.5);
+  ctx.fillText(`⋮⋮  ${label}`, x + HANDLE_TEXT_INSET, centerY + 0.5);
   if (trailing) {
     ctx.textAlign = 'right';
-    ctx.fillText(trailing.amount.text, x + 7 + trailingOffset, centerY + 0.5);
+    ctx.fillText(trailing.amount.text, x + HANDLE_TEXT_INSET + trailingOffset, centerY + 0.5);
     ctx.textAlign = 'left';
-    drawSeparatedText(ctx, trailingParts, x + 7 + trailingOffset, centerY + 0.5);
+    drawSeparatedText(ctx, trailingParts, x + HANDLE_TEXT_INSET + trailingOffset, centerY + 0.5);
   }
   return { x, y: top, w, h };
 }
@@ -183,23 +206,67 @@ const FLOATING_EXIT_OFFSET = 32;
 
 export const titleCase = (label: string) => label.toLowerCase().replace(/(^|\s)\S/g, (char) => char.toUpperCase());
 
-/** Left edge shared by every row: the ✕ chip's left side. */
-const rowLeftEdge = (chartX: number) => chartX + CANCEL_CHIP_X - ROW_HALF_HEIGHT;
+/** Left edge of a row inside the pane, for the alignment the display options ask for. */
+export function rowLeftFor(chartX: number, chartWidth: number, rowWidth: number, alignment: TradingAlignment): number {
+  const left = chartX + ROW_INSET;
+  if (alignment === 'center') {
+    return Math.max(left, Math.round(chartX + (chartWidth - rowWidth) / 2));
+  }
+  if (alignment === 'right') {
+    return Math.max(left, Math.round(chartX + chartWidth - ROW_INSET - rowWidth));
+  }
+  return left;
+}
 
-/** Hit rectangle of a row that starts at the ✕ chip and ends at `right`. */
-export function rowRectTo(chartX: number, labelY: number, right: number): TradingHitRect {
-  const left = rowLeftEdge(chartX);
-  return { x: left, y: labelY - ROW_HALF_HEIGHT, w: right - left, h: ROW_HEIGHT };
+/** Hit rectangle of a row that starts at `rowLeft` (the ✕ chip's left side) and ends at `right`. */
+export function rowRectTo(rowLeft: number, labelY: number, right: number): TradingHitRect {
+  return { x: rowLeft, y: labelY - ROW_HALF_HEIGHT, w: right - rowLeft, h: ROW_HEIGHT };
 }
 
 /** Hit rectangle of an SL/TP row: the ✕ chip through the end of its handle box. */
-export const exitRowRect = (chartX: number, labelY: number, box: TradingHitRect): TradingHitRect =>
-  rowRectTo(chartX, labelY, box.x + box.w);
+export const exitRowRect = (rowLeft: number, labelY: number, box: TradingHitRect): TradingHitRect =>
+  rowRectTo(rowLeft, labelY, box.x + box.w);
+
+/** Dashed stub from the end of a row to the price axis, standing in for a hidden extended price line. */
+export function drawShortPriceLine(
+  ctx: CanvasRenderingContext2D,
+  fromX: number,
+  toX: number,
+  lineY: number,
+  color: string,
+): void {
+  if (toX <= fromX) {
+    return;
+  }
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(fromX, Math.round(lineY) + 0.5);
+  ctx.lineTo(toX, Math.round(lineY) + 0.5);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** Quantity tag padding around its text, and the gap its tip leaves before the next element. */
+const QTY_TAG_PADDING = 16;
+const QTY_TAG_TIP_GAP = 6;
+
+/** Painted width of the pointed quantity tag, so a row can be placed before it is drawn. */
+export function measureQtyTagWidth(ctx: CanvasRenderingContext2D, text: string): number {
+  ctx.font = ROW_FONT_SEMIBOLD;
+  return ctx.measureText(text).width + QTY_TAG_PADDING;
+}
+
+/** Painted width of the pointed quantity tag plus the gap after its tip: the span from its start x. */
+export function measureQtyTagSpan(ctx: CanvasRenderingContext2D, text: string): number {
+  return measureQtyTagWidth(ctx, text) + QTY_TAG_TIP_GAP;
+}
 
 /** Outlined text tag ("⋮⋮  |  1  |  Limit") returning where the next element starts. */
 export function qtyTag(ctx: CanvasRenderingContext2D, cx: number, lineY: number, text: string, color: string): number {
-  ctx.font = ROW_FONT_SEMIBOLD;
-  const tagW = ctx.measureText(text).width + 16;
+  const tagW = measureQtyTagWidth(ctx, text);
   tagPath(ctx, cx, lineY - ROW_HALF_HEIGHT, tagW + 8, ROW_HEIGHT, 7);
   ctx.fillStyle = TRADING_COLORS.surface;
   ctx.fill();
@@ -208,13 +275,17 @@ export function qtyTag(ctx: CanvasRenderingContext2D, cx: number, lineY: number,
   ctx.stroke();
   ctx.fillStyle = TRADING_COLORS.text;
   ctx.fillText(text, cx + 8, lineY + 0.5);
-  return cx + tagW + 6;
+  return cx + measureQtyTagSpan(ctx, text);
 }
+
+/** The text of an SL/TP handle, e.g. "SL -$50" / plain "TP". */
+export const exitHandleLabel = (kind: 'sl' | 'tp', money: string | undefined): string =>
+  `${kind === 'sl' ? 'SL' : 'TP'}${money ? ` ${money}` : ''}`;
 
 /** SL/TP handle ("⋮⋮  SL -$50", plain "⋮⋮  SL" without money); its tip points toward the entry line. */
 export function exitHandle(
   ctx: CanvasRenderingContext2D,
-  chartX: number,
+  handleX: number,
   lineY: number,
   kind: 'sl' | 'tp',
   money: string | undefined,
@@ -222,9 +293,9 @@ export function exitHandle(
 ): TradingHitRect {
   return drawHandle(
     ctx,
-    chartX + HANDLE_X,
+    handleX,
     lineY,
-    `${kind === 'sl' ? 'SL' : 'TP'}${money ? ` ${money}` : ''}`,
+    exitHandleLabel(kind, money),
     kind === 'sl' ? TRADING_COLORS.sl : TRADING_COLORS.tp,
     lineY < entryY,
   );

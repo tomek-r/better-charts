@@ -61,6 +61,29 @@ function CheckboxSettingRow({ field, value, onChange }: SettingRowProps<'checkbo
   );
 }
 
+/** A checkbox that switches the choice beside it on and off, such as a P&L and the unit it is shown in. */
+function ToggledChoiceSettingRow({ field, value, onChange }: SettingRowProps<'toggledChoice'>) {
+  const toggled =
+    typeof value === 'object' && value !== null && 'visible' in value && 'value' in value ? value : field.defaultValue;
+  return (
+    <>
+      <LabelledCheckbox
+        className="chart-settings-checkbox-row"
+        checked={toggled.visible}
+        onChange={(visible) => onChange({ ...toggled, visible })}
+      >
+        {field.label}
+      </LabelledCheckbox>
+      <Select
+        ariaLabel={field.label}
+        options={field.options}
+        value={toggled.value}
+        onChange={(chosen) => onChange({ ...toggled, value: chosen })}
+      />
+    </>
+  );
+}
+
 /** What each kind's row draws: a new kind is one entry here, and TypeScript refuses a table that misses one. */
 const SETTING_ROWS: {
   readonly [Kind in ChartSettingField['kind']]: (props: SettingRowProps<Kind>) => ReactNode;
@@ -68,6 +91,7 @@ const SETTING_ROWS: {
   checkbox: CheckboxSettingRow,
   toggledColorPair: ToggledColorPairSettingRow,
   toggledColor: ToggledColorSettingRow,
+  toggledChoice: ToggledChoiceSettingRow,
   colorPair: ColorPairSettingRow,
   color: ColorSettingRow,
   colorList: ColorListSettingRow,

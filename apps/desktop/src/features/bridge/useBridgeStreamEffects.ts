@@ -69,6 +69,7 @@ export function useBridgeStreamEffects(
         pnlCurrency,
         account?.currencyDigits,
         partialCloseAvailable,
+        matchingInstrument ? Number(matchingInstrument.pointSize) : undefined,
       );
       const swapPending = submitSwapPendingRef.current;
       if (swapPending) {

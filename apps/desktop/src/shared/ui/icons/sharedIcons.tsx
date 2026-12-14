@@ -51,6 +51,18 @@ export function ScalesIcon() {
   return <OutlineIcon className="scales-icon">{SCALES_GLYPH}</OutlineIcon>;
 }
 
+const TRADING_GLYPH: ReactNode = (
+  <>
+    <path d="M4 17.5 9.5 12l4 3.5L20 7.5" />
+    <path d="M15.5 7.5H20V12" />
+  </>
+);
+
+/** A rising zigzag with an arrow head: the glyph the Trading tab of the chart settings draws. */
+export function TradingIcon() {
+  return <OutlineIcon className="scales-icon">{TRADING_GLYPH}</OutlineIcon>;
+}
+
 const STATUS_LINE_GLYPH: ReactNode = (
   <>
     <path d="M3 5h18" />
