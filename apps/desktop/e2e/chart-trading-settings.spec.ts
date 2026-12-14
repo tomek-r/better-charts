@@ -49,9 +49,12 @@ const DRAFT_ROWS = 3;
 /** One trading mark the chart paints, in chart CSS pixels. */
 type MarkPoint = { x: number; y: number };
 
+/** One painted label row: the group and level it belongs to, and the box it fills. */
+type LabelMark = MarkPoint & { id: string; level: string; w: number };
+
 /** What the chart paints for the positions and orders of the stubbed portfolio. */
 type ChartTrading = {
-  labels: MarkPoint[];
+  labels: LabelMark[];
   positionLines: MarkPoint[];
   orderLines: MarkPoint[];
   slLines: MarkPoint[];
@@ -208,6 +211,17 @@ function firstPoint(points: MarkPoint[]): MarkPoint {
   return first;
 }
 
+/** The position's entry label mark, beside which the mouse over setting reveals the ✕ chip. */
+function positionEntryLabel(trading: ChartTrading): LabelMark {
+  const row = trading.labels.find((mark) => mark.id === POSITION_GROUP_ID && mark.level === 'entry');
+
+  if (!row) {
+    throw new Error('the chart paints no entry label for the position');
+  }
+
+  return row;
+}
+
 /** Where the position's label and its close button stand right now. */
 async function labelXs(page: Page): Promise<LabelXs> {
   const trading = await readTrading(page);
@@ -321,9 +335,15 @@ test('Visible on mouse over keeps the trading controls under the pointer only', 
   await expect(dialog).toHaveCount(0);
   await expect.poll(async () => controlCounts(await readTrading(page))).toEqual(NO_CONTROLS);
 
+  const resting = positionEntryLabel(await readTrading(page));
   await hoverPosition(page);
   await expect.poll(async () => (await readTrading(page)).hoveredGroupId).toBe(POSITION_GROUP_ID);
   await expect.poll(async () => controlCounts(await readTrading(page)).posCloses).toBeGreaterThan(0);
+
+  // The revealed ✕ chip grows leftward: the handle keeps its place at the row's right edge.
+  const revealed = positionEntryLabel(await readTrading(page));
+  expect(revealed.x + revealed.w).toBe(resting.x + resting.w);
+  expect(revealed.x).toBeLessThan(resting.x);
 
   await page.mouse.move(0, 0);
   await expect.poll(async () => (await readTrading(page)).hoveredGroupId).toBeNull();

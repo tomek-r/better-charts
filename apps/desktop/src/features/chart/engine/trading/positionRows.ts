@@ -121,6 +121,24 @@ function paintShortLine(
   drawShortPriceLine(env.ctx, rowLeft + rowWidth, env.chartX + env.chartWidth, lineY, color);
 }
 
+/** Row x-coordinates: the handle stays anchored to its full-row position so revealed chips expand leftward. */
+function rowLayout(
+  env: PositionRowEnvironment,
+  chipsOffset: number,
+  contentWidth: number,
+  chipsShown: boolean,
+): { chipLeft: number; handleX: number; hitLeft: number; rowRight: number } {
+  const fullWidth = chipsOffset + contentWidth;
+  const chipLeft = rowLeftFor(env.chartX, env.chartWidth, fullWidth, env.displayOptions.alignment);
+  const handleX = chipLeft + chipsOffset;
+  return {
+    chipLeft,
+    handleX,
+    hitLeft: chipsShown ? chipLeft : handleX,
+    rowRight: handleX + contentWidth,
+  };
+}
+
 /** The position's P&L in the unit the display options ask for; hidden turns the amount off. */
 function positionPnlText(env: PositionRowEnvironment, position: PositionLine): string | undefined {
   const { displayOptions } = env;
@@ -166,7 +184,7 @@ export function paintPositionEntryRow(
   stopLoss: number | undefined,
   takeProfit: number | undefined,
 ): void {
-  const { ctx, chartX, hits } = env;
+  const { ctx, hits } = env;
   const sideColor = position.side === 'buy' ? TRADING_COLORS.buy : TRADING_COLORS.sell;
   const pnlText = positionPnlText(env, position);
   const rrLabel = riskRewardLabel(position.side, position.entry, stopLoss, takeProfit);
@@ -175,24 +193,22 @@ export function paintPositionEntryRow(
   if (!chips && tag === undefined) {
     return;
   }
-  // The ▾ joins the ✕ and pushes the handle right by its width.
-  const chipsShift = chips && position.partialClose ? PARTIAL_CHIP_OFFSET : 0;
-  const handleOffset = chips ? HANDLE_ROW_OFFSET + chipsShift : 0;
-  const rowWidth =
-    tag === undefined
-      ? ROW_HALF_HEIGHT * 2 + chipsShift
-      : handleOffset + measureHandleWidth(ctx, tag.label, tag.trailing);
-  const rowLeft = rowLeftFor(chartX, env.chartWidth, rowWidth, env.displayOptions.alignment);
+  // The ▾ sits beside the ✕; without a handle the chips are the whole row.
+  const partialShift = position.partialClose ? PARTIAL_CHIP_OFFSET : 0;
+  const chipsOffset = tag === undefined ? 0 : HANDLE_ROW_OFFSET + partialShift;
+  const contentWidth =
+    tag === undefined ? ROW_HALF_HEIGHT * 2 + partialShift : measureHandleWidth(ctx, tag.label, tag.trailing);
+  const { chipLeft, handleX, hitLeft, rowRight } = rowLayout(env, chipsOffset, contentWidth, chips);
 
   if (!env.drawLabels) {
-    paintShortLine(env, rowLeft, rowWidth, entryY, sideColor);
+    paintShortLine(env, hitLeft, rowRight - hitLeft, entryY, sideColor);
     return;
   }
 
   const pnlColor = pnlColorFor(pnlText, sideColor);
   env.paintRow(position.id, 'entry', entryY, (labelY) => {
     if (chips) {
-      const chipCenter = rowLeft + ROW_HALF_HEIGHT;
+      const chipCenter = chipLeft + ROW_HALF_HEIGHT;
       hits.posCloses.push({ id: position.id, ...drawCancelChip(ctx, chipCenter, labelY, pnlColor) });
       if (position.partialClose) {
         const partialX = chipCenter + PARTIAL_CHIP_OFFSET;
@@ -200,12 +216,12 @@ export function paintPositionEntryRow(
       }
     }
     if (tag === undefined) {
-      return rowRectTo(rowLeft, labelY, rowLeft + rowWidth);
+      return rowRectTo(hitLeft, labelY, rowRight);
     }
     // Tip: UP for long, DOWN for short. RR follows the previewed exits, so dragging SL/TP updates it live.
     const tipDown = position.side !== 'buy';
-    const box = drawHandle(ctx, rowLeft + handleOffset, labelY, tag.label, pnlColor, tipDown, tag.trailing);
-    return rowRectTo(rowLeft, labelY, box.x + box.w);
+    const box = drawHandle(ctx, handleX, labelY, tag.label, pnlColor, tipDown, tag.trailing);
+    return rowRectTo(hitLeft, labelY, box.x + box.w);
   });
 }
 
@@ -219,30 +235,29 @@ export function paintOrderEntryRow(
   stopLoss: number | undefined,
   takeProfit: number | undefined,
 ): void {
-  const { ctx, chartX, hits } = env;
+  const { ctx, hits } = env;
   const sideColor = order.side === 'buy' ? TRADING_COLORS.buy : TRADING_COLORS.sell;
   const sideLabel = order.side === 'buy' ? 'Buy' : 'Sell';
   const rrLabel = riskRewardLabel(order.side, price, stopLoss, takeProfit);
   const tagText = `⋮⋮  |  ${order.quantity}  |  ${titleCase(order.label)}${rrLabel ? `  |  RR ${rrLabel}` : ''}`;
   const chips = controlsVisible(env, orderId);
-  const handleOffset = chips ? HANDLE_ROW_OFFSET : 0;
-  const rowWidth = handleOffset + measureHandleWidth(ctx, sideLabel) + TAG_GAP + measureQtyTagSpan(ctx, tagText);
-  const rowLeft = rowLeftFor(chartX, env.chartWidth, rowWidth, env.displayOptions.alignment);
+  const contentWidth = measureHandleWidth(ctx, sideLabel) + TAG_GAP + measureQtyTagSpan(ctx, tagText);
+  const { chipLeft, handleX, hitLeft, rowRight } = rowLayout(env, HANDLE_ROW_OFFSET, contentWidth, chips);
 
   if (!env.drawLabels) {
-    paintShortLine(env, rowLeft, rowWidth, lineY, sideColor);
+    paintShortLine(env, hitLeft, rowRight - hitLeft, lineY, sideColor);
     return;
   }
 
   env.paintRow(orderId, 'entry', lineY, (labelY) => {
     if (chips) {
-      const chipCenter = rowLeft + ROW_HALF_HEIGHT;
+      const chipCenter = chipLeft + ROW_HALF_HEIGHT;
       hits.orderCancels.push({ id: order.id, ...drawCancelChip(ctx, chipCenter, labelY, sideColor) });
     }
     // Same handle box as the order preview: tip up for buy, down for sell.
-    const sideBox = drawHandle(ctx, rowLeft + handleOffset, labelY, sideLabel, sideColor, order.side !== 'buy');
+    const sideBox = drawHandle(ctx, handleX, labelY, sideLabel, sideColor, order.side !== 'buy');
     qtyTag(ctx, sideBox.x + sideBox.w + TAG_GAP, labelY, tagText, sideColor);
-    return rowRectTo(rowLeft, labelY, rowLeft + rowWidth);
+    return rowRectTo(hitLeft, labelY, rowRight);
   });
 }
 
@@ -285,7 +300,7 @@ function bracketMoneyText(
 
 /** One SL/TP row: a set level paints its ✕ + money handle and a grab line, a missing one floats a plain handle. */
 export function paintExitRow(env: PositionRowEnvironment, input: ExitRowInput): void {
-  const { ctx, chartX, hits } = env;
+  const { ctx, hits } = env;
   const { kind, id, entryY } = input;
   const clears = kind === 'sl' ? hits.slClears : hits.tpClears;
   const lines = kind === 'sl' ? hits.slLines : hits.tpLines;
@@ -293,9 +308,9 @@ export function paintExitRow(env: PositionRowEnvironment, input: ExitRowInput): 
   const color = kind === 'sl' ? TRADING_COLORS.sl : TRADING_COLORS.tp;
   const money = bracketMoneyText(env, input, dragMoney(env.drag, kind, id, input.money));
   const chips = controlsVisible(env, id);
-  const handleOffset = chips ? HANDLE_ROW_OFFSET : 0;
-  const rowWidth = handleOffset + measureHandleWidth(ctx, exitHandleLabel(kind, money));
-  const rowLeft = rowLeftFor(chartX, env.chartWidth, rowWidth, env.displayOptions.alignment);
+  const chipsShown = chips && input.setLevel !== undefined;
+  const contentWidth = measureHandleWidth(ctx, exitHandleLabel(kind, money));
+  const { chipLeft, handleX, hitLeft, rowRight } = rowLayout(env, HANDLE_ROW_OFFSET, contentWidth, chipsShown);
 
   if (input.level === undefined) {
     // A floating handle is part of the revealed controls: nothing floats while they are hidden.
@@ -308,7 +323,7 @@ export function paintExitRow(env: PositionRowEnvironment, input: ExitRowInput): 
     }
     if (env.drawLabels) {
       env.paintRow(id, kind, floatingY, (labelY) => {
-        const box = exitHandle(ctx, rowLeft + handleOffset, labelY, kind, money, entryY);
+        const box = exitHandle(ctx, handleX, labelY, kind, money, entryY);
         handles.push({ id, ...box });
         return box;
       });
@@ -322,14 +337,14 @@ export function paintExitRow(env: PositionRowEnvironment, input: ExitRowInput): 
   }
   if (env.drawLabels) {
     env.paintRow(id, kind, levelY, (labelY) => {
-      if (chips && input.setLevel !== undefined) {
-        clears.push({ id, ...drawCancelChip(ctx, rowLeft + ROW_HALF_HEIGHT, labelY, color) });
+      if (chipsShown) {
+        clears.push({ id, ...drawCancelChip(ctx, chipLeft + ROW_HALF_HEIGHT, labelY, color) });
       }
-      const box = exitHandle(ctx, rowLeft + handleOffset, labelY, kind, money, entryY);
-      return exitRowRect(rowLeft, labelY, box);
+      const box = exitHandle(ctx, handleX, labelY, kind, money, entryY);
+      return exitRowRect(hitLeft, labelY, box);
     });
   }
-  paintShortLine(env, rowLeft, rowWidth, levelY, color);
+  paintShortLine(env, hitLeft, rowRight - hitLeft, levelY, color);
   if (input.setLevel !== undefined) {
     lines.push({ id, y: levelY });
   }
