@@ -542,8 +542,8 @@ span.ticket-mode {
   border: 1px solid var(--color-border-strong);
   border-radius: var(--border-radius);
   padding: 10px;
-  color: var(--color-text-label);
-  background: var(--color-raised);
+  color: var(--color-text-secondary);
+  background: var(--color-border);
   cursor: pointer;
   font-size: 12px;
   font-weight: 750;
