@@ -249,6 +249,59 @@ export function drawShortPriceLine(
   ctx.restore();
 }
 
+const CONNECTOR_AXIS_INSET = 12;
+const CONNECTOR_ENTRY_RADIUS = 4;
+const CONNECTOR_EXIT_RADIUS = 3.5;
+const CONNECTOR_NODE_STROKE_WIDTH = 1.5;
+
+export interface BracketConnectorInput {
+  readonly chartX: number;
+  readonly chartWidth: number;
+  readonly entryY: number;
+  readonly entryColor: string;
+  readonly slY?: number;
+  readonly tpY?: number;
+}
+
+function drawConnectorNode(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number, color: string): void {
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fillStyle = TRADING_COLORS.surface;
+  ctx.fill();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = CONNECTOR_NODE_STROKE_WIDTH;
+  ctx.stroke();
+}
+
+/** Vertical connector line with hollow circle nodes linking an entry price line to its set SL/TP levels. */
+export function drawBracketConnector(ctx: CanvasRenderingContext2D, input: BracketConnectorInput): void {
+  const { chartX, chartWidth, entryY, entryColor, slY, tpY } = input;
+  if (slY === undefined && tpY === undefined) {
+    return;
+  }
+  const x = Math.round(chartX + chartWidth - CONNECTOR_AXIS_INSET) + 0.5;
+  const ys = [entryY, ...(slY !== undefined ? [slY] : []), ...(tpY !== undefined ? [tpY] : [])];
+  const topY = Math.min(...ys);
+  const bottomY = Math.max(...ys);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(x, topY);
+  ctx.lineTo(x, bottomY);
+  ctx.strokeStyle = entryColor;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  drawConnectorNode(ctx, x, entryY, CONNECTOR_ENTRY_RADIUS, entryColor);
+  if (slY !== undefined) {
+    drawConnectorNode(ctx, x, slY, CONNECTOR_EXIT_RADIUS, TRADING_COLORS.sl);
+  }
+  if (tpY !== undefined) {
+    drawConnectorNode(ctx, x, tpY, CONNECTOR_EXIT_RADIUS, TRADING_COLORS.tp);
+  }
+  ctx.restore();
+}
+
 /** Quantity tag padding around its text, and the gap its tip leaves before the next element. */
 const QTY_TAG_PADDING = 16;
 const QTY_TAG_TIP_GAP = 6;

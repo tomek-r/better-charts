@@ -5,7 +5,13 @@ import { dragPrice, orderExitPrices } from './positionDragPreview';
 import { paintExitRow, paintOrderEntryRow, paintPositionEntryRow, type PositionRowEnvironment } from './positionRows';
 import type { PositionHitLists, PositionOverlayState } from './positionOverlayTypes';
 import { DEFAULT_TRADING_DISPLAY_OPTIONS } from './tradingDisplayOptions';
-import { bindViewportHit, type OverlayPass, type TradingHitRect } from './tradingOverlayDrawing';
+import {
+  bindViewportHit,
+  type OverlayPass,
+  type TradingHitRect,
+  drawBracketConnector,
+  TRADING_COLORS,
+} from './tradingOverlayDrawing';
 import type { OverlayRenderer } from '../surface/overlayRenderer';
 
 /** Every hit list the painter fills, empty: a frame either paints them or reports nothing to hit. */
@@ -92,6 +98,16 @@ export function createPositionOverlay(
         const entryY = toY(pos.entry);
         const sl = dragPrice(drag, 'sl', pos.id, pos.stopLoss);
         const tp = dragPrice(drag, 'tp', pos.id, pos.takeProfit);
+        if (drawLabels && (sl !== undefined || tp !== undefined)) {
+          drawBracketConnector(ctx, {
+            chartX: x,
+            chartWidth: width,
+            entryY,
+            entryColor: pos.side === 'buy' ? TRADING_COLORS.buy : TRADING_COLORS.sell,
+            slY: sl !== undefined ? toY(sl) : undefined,
+            tpY: tp !== undefined ? toY(tp) : undefined,
+          });
+        }
         if (inBand(entryY)) {
           paintPositionEntryRow(env, pos, entryY, sl, tp);
           hitLists.positionLines.push({ id: pos.id, y: entryY });
@@ -133,6 +149,16 @@ export function createPositionOverlay(
         const orderId = orderOverlayId(order.id);
         const { stopLoss: sl, takeProfit: tp } = orderExitPrices(drag, order);
         const lineY = toY(price);
+        if (drawLabels && (sl !== undefined || tp !== undefined)) {
+          drawBracketConnector(ctx, {
+            chartX: x,
+            chartWidth: width,
+            entryY: lineY,
+            entryColor: order.side === 'buy' ? TRADING_COLORS.buy : TRADING_COLORS.sell,
+            slY: sl !== undefined ? toY(sl) : undefined,
+            tpY: tp !== undefined ? toY(tp) : undefined,
+          });
+        }
         if (inBand(lineY)) {
           paintOrderEntryRow(env, order, orderId, price, lineY, sl, tp);
           hitLists.orderLines.push({ id: order.id, y: lineY });
