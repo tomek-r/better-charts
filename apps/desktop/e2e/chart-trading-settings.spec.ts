@@ -340,14 +340,32 @@ test('Visible on mouse over keeps the trading controls under the pointer only', 
   await expect.poll(async () => (await readTrading(page)).hoveredGroupId).toBe(POSITION_GROUP_ID);
   await expect.poll(async () => controlCounts(await readTrading(page)).posCloses).toBeGreaterThan(0);
 
-  // The revealed ✕ chip grows leftward: the handle keeps its place at the row's right edge.
+  // Left-aligned hover chips expand rightward so the handle stays anchored at the left inset.
   const revealed = positionEntryLabel(await readTrading(page));
-  expect(revealed.x + revealed.w).toBe(resting.x + resting.w);
-  expect(revealed.x).toBeLessThan(resting.x);
+  expect(revealed.x).toBe(resting.x);
+  expect(revealed.x + revealed.w).toBeGreaterThan(resting.x + resting.w);
 
   await page.mouse.move(0, 0);
   await expect.poll(async () => (await readTrading(page)).hoveredGroupId).toBeNull();
   await expect.poll(async () => controlCounts(await readTrading(page))).toEqual(NO_CONTROLS);
+
+  await openChartSettingsTab(page, 'Trading');
+  const rightDialog = settingsDialog(page);
+  await chooseOption(appearanceChoice(rightDialog, ALIGNMENT), 'Right');
+  await rightDialog.getByRole('button', { name: 'OK' }).click();
+  await expect(rightDialog).toHaveCount(0);
+
+  const restingRight = positionEntryLabel(await readTrading(page));
+  const canvasBox = (await chartCanvas(page).boundingBox())!;
+  const leftInset = resting.x - canvasBox.x;
+  const rightInset = canvasBox.x + canvasBox.width - (restingRight.x + restingRight.w);
+  expect(Math.abs(rightInset - leftInset)).toBeLessThanOrEqual(1);
+
+  await hoverPosition(page);
+  await expect.poll(async () => controlCounts(await readTrading(page)).posCloses).toBeGreaterThan(0);
+  const revealedRight = positionEntryLabel(await readTrading(page));
+  expect(revealedRight.x + revealedRight.w).toBe(restingRight.x + restingRight.w);
+  expect(revealedRight.x).toBeLessThan(restingRight.x);
 });
 
 test('switching Profit and loss value off drops the amount but keeps the position text', async ({ page }) => {

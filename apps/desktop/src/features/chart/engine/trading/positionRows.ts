@@ -14,7 +14,6 @@ import {
   drawShortPriceLine,
   exitHandle,
   exitHandleLabel,
-  exitRowRect,
   floatingExitY,
   measureHandleWidth,
   measureQtyTagSpan,
@@ -121,13 +120,27 @@ function paintShortLine(
   drawShortPriceLine(env.ctx, rowLeft + rowWidth, env.chartX + env.chartWidth, lineY, color);
 }
 
-/** Row x-coordinates: the handle stays anchored to its full-row position so revealed chips expand leftward. */
+/**
+ * Row x-coordinates: the handle stays anchored at the edge inset so revealed chips never shift it.
+ * Left-aligned hover rows expand their chips rightward; right/center-aligned rows expand leftward.
+ */
 function rowLayout(
   env: PositionRowEnvironment,
   chipsOffset: number,
   contentWidth: number,
   chipsShown: boolean,
 ): { chipLeft: number; handleX: number; hitLeft: number; rowRight: number } {
+  if (env.displayOptions.alignment === 'left' && env.displayOptions.tradingControls === 'hover' && chipsOffset > 0) {
+    const handleX = rowLeftFor(env.chartX, env.chartWidth, contentWidth, 'left');
+    const chipGap = HANDLE_ROW_OFFSET - ROW_HALF_HEIGHT * 2;
+    const chipLeft = handleX + contentWidth + chipGap;
+    return {
+      chipLeft,
+      handleX,
+      hitLeft: handleX,
+      rowRight: handleX + contentWidth + (chipsShown ? chipsOffset : 0),
+    };
+  }
   const fullWidth = chipsOffset + contentWidth;
   const chipLeft = rowLeftFor(env.chartX, env.chartWidth, fullWidth, env.displayOptions.alignment);
   const handleX = chipLeft + chipsOffset;
@@ -220,8 +233,8 @@ export function paintPositionEntryRow(
     }
     // Tip: UP for long, DOWN for short. RR follows the previewed exits, so dragging SL/TP updates it live.
     const tipDown = position.side !== 'buy';
-    const box = drawHandle(ctx, handleX, labelY, tag.label, pnlColor, tipDown, tag.trailing);
-    return rowRectTo(hitLeft, labelY, box.x + box.w);
+    drawHandle(ctx, handleX, labelY, tag.label, pnlColor, tipDown, tag.trailing);
+    return rowRectTo(hitLeft, labelY, rowRight);
   });
 }
 
@@ -340,8 +353,8 @@ export function paintExitRow(env: PositionRowEnvironment, input: ExitRowInput): 
       if (chipsShown) {
         clears.push({ id, ...drawCancelChip(ctx, chipLeft + ROW_HALF_HEIGHT, labelY, color) });
       }
-      const box = exitHandle(ctx, handleX, labelY, kind, money, entryY);
-      return exitRowRect(hitLeft, labelY, box);
+      exitHandle(ctx, handleX, labelY, kind, money, entryY);
+      return rowRectTo(hitLeft, labelY, rowRight);
     });
   }
   paintShortLine(env, hitLeft, rowRight - hitLeft, levelY, color);
