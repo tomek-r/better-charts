@@ -1,6 +1,6 @@
 import type { ChartToolPlugin } from '../chartToolPlugin';
 import { createOrthogonalLinePlugin } from './linePluginFactory';
-import { LINE_ICON_FRAME, lineStyles } from './lineSettings';
+import { LINE_ICON_FRAME } from './lineSettings';
 
 /**
  * The crossline: one time-and-price anchor, a crisp full-width line and a crisp full-height line crossing
@@ -21,8 +21,6 @@ export const crosslinePlugin: ChartToolPlugin<'crossline'> = createOrthogonalLin
     ...LINE_ICON_FRAME,
   },
   withText: false,
-  inputs: [],
-  styles: lineStyles(),
   shape: 'cross',
   anchorKind: 'timePrice',
   priceAxisTag: true,

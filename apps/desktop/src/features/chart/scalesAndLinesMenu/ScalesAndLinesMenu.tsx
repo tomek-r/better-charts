@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState, type PointerEvent, type RefObject } from 'react';
-import { ResetViewIcon } from '../../../shared/ui/icons/ResetViewIcon';
-import { SettingsIcon } from '../../../shared/ui/icons/SettingsIcon';
+import { ResetViewIcon, SettingsIcon } from '../../../shared/ui/icons/sharedIcons';
+import { altShortcutLabel } from '../../../shared/ui/keyboard/shortcutKeys';
 import { useAppPlatform } from '../../settings/AppSettingsProvider';
 import { useChartSettings } from '../chartSettings/ChartSettingsProvider';
 import { withScalesValue } from '../chartSettings/chartSettings';
@@ -27,11 +27,6 @@ const SUBMENUS: readonly { readonly name: SubmenuName; readonly label: string }[
 ];
 
 const SEPARATOR = <div role="separator" className="chart-context-menu-separator" />;
-
-/** The shortcut as the platform writes it, which `useScalesAndLinesShortcuts` listens for on every platform. */
-function altShortcut(key: string, macos: boolean): string {
-  return macos ? `⌥${key}` : `Alt+${key}`;
-}
 
 /** A row that opened a submenu, with the submenu it opened and how it was opened. */
 interface OpenSubmenu {
@@ -151,7 +146,7 @@ export function ScalesAndLinesMenu({
         kind="checkbox"
         checked={scales.invertScale}
         label="Invert scale"
-        shortcut={altShortcut('I', macos)}
+        shortcut={altShortcutLabel('I', macos)}
         onActivate={() => saveAndClose('invertScale', !scales.invertScale)}
       />
       {SEPARATOR}
@@ -165,7 +160,7 @@ export function ScalesAndLinesMenu({
         kind="radio"
         checked={scales.priceScaleMode === 'logarithmic'}
         label="Logarithmic"
-        shortcut={altShortcut('L', macos)}
+        shortcut={altShortcutLabel('L', macos)}
         onActivate={() => saveAndClose('priceScaleMode', 'logarithmic')}
       />
       {SEPARATOR}

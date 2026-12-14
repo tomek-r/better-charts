@@ -2,6 +2,7 @@ import { dashPatternOf } from '../../../shared/canvas/dashPatterns';
 import { palette } from '../../../shared/theme/palette';
 import { formatPointPrice } from '../../chart/engine/drawings/drawingRecord';
 import type { ChartDrawingPaintTarget, ChartDrawTarget } from '../../chart/engine/tools/toolContract';
+import { clipLineToRect, type PaneSegment } from './lineGeometry';
 import type { LineDrawStyle, TextHorizontalAlign, TextVerticalAlign } from './lineSettingsSchemas';
 
 /**
@@ -121,6 +122,27 @@ export function drawStyledSegment(
 }
 
 /**
+ * One segment in its stored style, cut to a rect and reached past its ends by its own switches. Returns the
+ * clipped segment it painted, or null while the rect cannot place any of it, so a caller that paints nothing
+ * more along the line can stop there.
+ */
+export function drawClippedStyledSegment(
+  ctx: CanvasRenderingContext2D,
+  rect: { readonly width: number; readonly height: number },
+  segment: PaneSegment,
+  style: LineDrawStyle,
+  extendLeft: boolean,
+  extendRight: boolean,
+): PaneSegment | null {
+  const clipped = clipLineToRect(segment.x1, segment.y1, segment.x2, segment.y2, rect, extendLeft, extendRight);
+  if (clipped === null) {
+    return null;
+  }
+  drawStyledSegment(ctx, clipped.x1, clipped.y1, clipped.x2, clipped.y2, style);
+  return clipped;
+}
+
+/**
  * A horizontal or vertical line on the canvas' device pixels, so a one-pixel line is one pixel and
  * not two at half alpha. `pos` is the y of a horizontal line and the x of a vertical one; `from` and
  * `to` are the two ends along the other axis, both in pane CSS px. The dashes are rounded to whole
@@ -163,9 +185,9 @@ export function drawCrispOrthogonalLine(
 /**
  * The runs a dashed straight line is painted in, along the line, in device pixels. A solid line is
  * one run of the whole length; every run is rounded to a whole device pixel, so a one-pixel dot stays
- * one pixel wide at any pixel ratio.
+ * one pixel wide at any pixel ratio. The crosshair's axes paint their dashes from the same runs.
  */
-function dashRuns(
+export function dashRuns(
   length: number,
   pattern: readonly number[] | undefined,
   ratio: number,

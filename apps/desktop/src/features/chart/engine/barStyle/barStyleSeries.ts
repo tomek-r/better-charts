@@ -57,7 +57,10 @@ function footprintsByBar(footprints: readonly BarFootprint[]): BarFootprints {
   return byBar;
 }
 
-/** Whether two drawn rows carry the same numbers, so drawing the second again changes no cell. */
+/**
+ * Whether two drawn rows carry the same numbers, so drawing the second again changes no cell. Flat on purpose:
+ * a republish compares every row of every bar, where a generic deep compare measured ~45x slower.
+ */
 function sameRow(first: ChartFootprintRow, second: ChartFootprintRow): boolean {
   return (
     first.row === second.row &&

@@ -217,29 +217,6 @@ function readCandleSeriesState(candles: ISeriesApi<'Candlestick'>): CandleSeries
   return { colors: candleColorsOf(candles), points: candles.data().filter(isCandlestickPoint).map(candlePointState) };
 }
 
-/** The live chart state the test hook reads; the controller supplies accessors, never chart-library objects. */
-interface DevTestApiSources {
-  chart: IChartApi;
-  bars(): readonly RenderBar[];
-  candles(): CandleSeriesState;
-  barStyle(): BarStyleSeriesState;
-  visibleRange(): { from: number; to: number } | null;
-  timeToX(timeMs: number): number;
-  priceToY(price: number): number;
-  toolTestApi(id: string): unknown;
-  drawingHosts(): readonly DrawingHostOrder[];
-  drawings: ChartDrawings;
-  indicatorLayer: IndicatorLayer;
-  indicatorRuntime: IndicatorRuntime;
-  indicatorSelection: IndicatorSelection;
-  pointerReadout(): PointerReadout | null;
-  rightMarginBars(): number;
-  crosshairStyle(): ChartSizedLineAppearance;
-  scalesState(): ChartScalesState;
-  quotePrices(): { real: QuotePrices; drawn: QuotePrices };
-  candleUpdateCount(): number;
-}
-
 /**
  * The live readings the surface already publishes; the hook reads them through these.
  */
@@ -291,7 +268,11 @@ function gridLineState({ visible, color, style }: GridLineOptions): ChartGridLin
   return { visible, color, style };
 }
 
-type AppearanceSources = Pick<DevTestApiSources, 'chart' | 'rightMarginBars' | 'crosshairStyle'>;
+interface AppearanceSources {
+  readonly chart: IChartApi;
+  readonly rightMarginBars: () => number;
+  readonly crosshairStyle: () => ChartSizedLineAppearance;
+}
 
 /** The chart's own paint and margins, read back from the options and the controllers that own them. */
 function appearanceState({ chart, rightMarginBars, crosshairStyle }: AppearanceSources): ChartAppearanceState {
@@ -316,82 +297,9 @@ function appearanceState({ chart, rightMarginBars, crosshairStyle }: AppearanceS
   };
 }
 
-function buildDevTestApi({
-  chart,
-  bars,
-  candles,
-  barStyle,
-  visibleRange,
-  timeToX,
-  priceToY,
-  toolTestApi,
-  drawingHosts,
-  drawings,
-  indicatorLayer,
-  indicatorRuntime,
-  indicatorSelection,
-  pointerReadout,
-  rightMarginBars,
-  crosshairStyle,
-  scalesState,
-  quotePrices,
-  candleUpdateCount,
-}: DevTestApiSources): DevTestApi {
-  return {
-    data: () => bars().map((bar) => ({ ...bar })),
-    candles,
-    barStyle,
-    visibleRange,
-    scrollToRange: (range) => chart.timeScale().setVisibleLogicalRange(range),
-    viewportChanges: viewportChangeLog,
-    clearViewportChanges: clearViewportChangeLog,
-    timeToX,
-    priceToY,
-    tool: toolTestApi,
-    drawings: () => drawings.exportRecords(),
-    shownDrawingSettings: () => drawings.shownDrawingSettings(),
-    selectedDrawing: () => drawings.selected(),
-    selectedIndicator: () => indicatorSelection.selected(),
-    pointerReadout,
-    appearance: () => appearanceState({ chart, rightMarginBars, crosshairStyle }),
-    chartOption: (name) => chart.options()[name],
-    scales: scalesState,
-    quotePrices,
-    indicators: () => indicatorLayer.state(),
-    paneCount: () => chart.panes().length,
-    priceSeriesTypes: () =>
-      chart
-        .panes()[0]
-        ?.getSeries()
-        .map((series) => series.seriesType()) ?? [],
-    drawingHosts,
-    showIndicatorFrame: (id, frame, pane) => indicatorLayer.show(id, frame, pane),
-    updateIndicatorFrame: (id, frame) => indicatorLayer.update(id, frame),
-    removeIndicator: (id) => indicatorLayer.remove(id),
-    setIndicatorFrameHidden: (id, hidden) => indicatorLayer.setHidden(id, hidden),
-    attachIndicator: (instanceId, definitionId, settings) =>
-      indicatorRuntime.attach(instanceId, definitionId, settings),
-    detachIndicator: (instanceId) => indicatorRuntime.detach(instanceId),
-    setIndicatorHidden: (instanceId, hidden) => indicatorRuntime.setHidden(instanceId, hidden),
-    setIndicatorSettings: (instanceId, settings) => indicatorRuntime.setSettings(instanceId, settings),
-    attachedIndicators: () => indicatorRuntime.attachedState(),
-    priceScale: () => readPriceScale(chart),
-    paneScale: (index) => readPaneScale(chart, index),
-    candleUpdateCount,
-  };
-}
-
-function installDevTestApi(sources: DevTestApiSources): void {
-  const api = buildDevTestApi(sources);
-  const devWindow = window as unknown as DevWindow;
-  devWindow.__chartTest = api;
-  // Console helper for diagnosing a view that moved on its own: `__viewportLog()`.
-  devWindow.__viewportLog = () => console.table(api.viewportChanges().map(describeChange));
-}
-
 /**
  * Installs the dev hook from the surface's own handles, so the controller's constructor keeps one
- * call instead of the source wiring. DEV-gated at that call site, like `installDevTestApi` itself.
+ * call instead of the source wiring. DEV-gated at that call site.
  */
 export function installChartDevTestApi(
   chart: IChartApi,
@@ -402,27 +310,57 @@ export function installChartDevTestApi(
   readings: DevTestReadings,
   barStyle: DevTestBarStyle,
 ): void {
-  installDevTestApi({
-    chart,
-    bars: () => readings.getData(),
+  const api: DevTestApi = {
+    data: () => readings.getData().map((bar) => ({ ...bar })),
     candles: () => readCandleSeriesState(candles),
     barStyle: () => barStyle.barStyleState(),
     visibleRange: () => readings.visibleRange(),
+    scrollToRange: (range) => chart.timeScale().setVisibleLogicalRange(range),
+    viewportChanges: viewportChangeLog,
+    clearViewportChanges: clearViewportChangeLog,
     timeToX: (timeMs) => readings.timeToX(timeMs),
     priceToY: (price) => readings.viewport().priceToY(price),
-    toolTestApi: (id) => tools.toolTestApi(id),
-    drawingHosts: () => readings.drawingHostOrders(),
-    drawings: readings.drawings,
-    indicatorLayer: readings.indicatorLayer,
-    indicatorRuntime: readings.indicators,
-    indicatorSelection: readings.indicatorSelection,
+    tool: (id) => tools.toolTestApi(id),
+    drawings: () => readings.drawings.exportRecords(),
+    shownDrawingSettings: () => readings.drawings.shownDrawingSettings(),
+    selectedDrawing: () => readings.drawings.selected(),
+    selectedIndicator: () => readings.indicatorSelection.selected(),
     pointerReadout: () => pointerReadout.readout(),
-    rightMarginBars: () => pane.rightMarginBars(),
-    crosshairStyle: () => readings.crosshairStyle(),
-    scalesState: () => readings.scalesState(),
+    appearance: () =>
+      appearanceState({
+        chart,
+        rightMarginBars: () => pane.rightMarginBars(),
+        crosshairStyle: () => readings.crosshairStyle(),
+      }),
+    chartOption: (name) => chart.options()[name],
+    scales: () => readings.scalesState(),
     quotePrices: () => readings.quotePrices(),
+    indicators: () => readings.indicatorLayer.state(),
+    paneCount: () => chart.panes().length,
+    paneScale: (index) => readPaneScale(chart, index),
+    priceSeriesTypes: () =>
+      chart
+        .panes()[0]
+        ?.getSeries()
+        .map((series) => series.seriesType()) ?? [],
+    drawingHosts: () => readings.drawingHostOrders(),
+    showIndicatorFrame: (id, frame, pane) => readings.indicatorLayer.show(id, frame, pane),
+    updateIndicatorFrame: (id, frame) => readings.indicatorLayer.update(id, frame),
+    removeIndicator: (id) => readings.indicatorLayer.remove(id),
+    setIndicatorFrameHidden: (id, hidden) => readings.indicatorLayer.setHidden(id, hidden),
+    attachIndicator: (instanceId, definitionId, settings) =>
+      readings.indicators.attach(instanceId, definitionId, settings),
+    detachIndicator: (instanceId) => readings.indicators.detach(instanceId),
+    setIndicatorHidden: (instanceId, hidden) => readings.indicators.setHidden(instanceId, hidden),
+    setIndicatorSettings: (instanceId, settings) => readings.indicators.setSettings(instanceId, settings),
+    attachedIndicators: () => readings.indicators.attachedState(),
+    priceScale: () => readPriceScale(chart),
     candleUpdateCount: () => readings.candleUpdateCount(),
-  });
+  };
+  const devWindow = window as unknown as DevWindow;
+  devWindow.__chartTest = api;
+  // Console helper for diagnosing a view that moved on its own: __viewportLog().
+  devWindow.__viewportLog = () => console.table(api.viewportChanges().map(describeChange));
 }
 
 export function removeDevTestApi(): void {

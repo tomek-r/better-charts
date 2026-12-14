@@ -166,6 +166,10 @@ export function useOrderTicketRiskPreviewEffects(
       equityAllocationPercent,
       draftVersion: version,
     };
+    const isCurrentProjection = (forVersion: number) =>
+      forVersion === riskVersionRef.current &&
+      currentStage.current === 'edit' &&
+      riskBrokerVersion.current !== forVersion;
     if (unitsMode !== 'units' && !volumeManual && riskPreviewDisplayRef.current) {
       // Native Decimal sizing projects the cached broker quote immediately.
       // Keep it separate from riskPreview: only MT5 can satisfy freshness.
@@ -174,12 +178,7 @@ export function useOrderTicketRiskPreviewEffects(
         projectFrameRef.current = undefined;
         void invoke<RiskPreview | null>('project_risk_preview', data)
           .then((projected) => {
-            if (
-              projected &&
-              version === riskVersionRef.current &&
-              currentStage.current === 'edit' &&
-              riskBrokerVersion.current !== version
-            ) {
+            if (projected && isCurrentProjection(version)) {
               setRiskProjection(projected);
               setOrderVolume(projected.volume);
             }
@@ -187,12 +186,7 @@ export function useOrderTicketRiskPreviewEffects(
           .catch((error: unknown) => {
             // Native sizing rejections (e.g. risk below the minimum volume) are
             // user-facing sizing messages; surface them without waiting for MT5.
-            if (
-              typeof error === 'string' &&
-              version === riskVersionRef.current &&
-              currentStage.current === 'edit' &&
-              riskBrokerVersion.current !== version
-            ) {
+            if (typeof error === 'string' && isCurrentProjection(version)) {
               setRiskError(error);
             }
           });

@@ -2,6 +2,7 @@ import { withMinusSign } from '../../../shared/format';
 import { palette } from '../../../shared/theme/palette';
 import type { ChartDrawingPointRule } from '../../chart/engine/drawings/toolDrawings';
 import {
+  settingInput,
   SETTING_INPUT_SOURCES,
   type SettingInputDefinition,
   type SettingInputSource,
@@ -12,11 +13,9 @@ import type { ChartDrawingPaintTarget, ChartToolGeometry } from '../../chart/eng
 import type { ChartToolPlugin } from '../chartToolPlugin';
 import { LINE_ICON_FRAME } from '../lines/lineSettings';
 import type { GeometricAnchor } from '../geometry/anchorPoint';
-import { drawFillPolygon, drawStyledSegment } from '../geometry/canvasDraw';
+import { drawClippedStyledSegment, drawFillPolygon } from '../geometry/canvasDraw';
 import {
-  clipLineToRect,
-  distanceToLine,
-  HIT_TOLERANCE_PX,
+  nearLine,
   pointAtX,
   pointInPolygon,
   polygonBetweenLines,
@@ -88,22 +87,14 @@ const PEARSON_FONT = '400 11px system-ui, sans-serif';
 const REGRESSION_POINTS: ChartDrawingPointRule = { min: 2, max: 2, anchor: 'time', timeCoordinate: 'bar' };
 
 const REGRESSION_INPUTS: readonly SettingInputDefinition[] = [
-  {
-    kind: 'float',
-    id: UPPER_DEVIATION_INPUT_ID,
-    title: 'Upper Deviation',
-    defaultValue: DEFAULT_UPPER_DEVIATION,
+  settingInput('float', UPPER_DEVIATION_INPUT_ID, 'Upper Deviation', DEFAULT_UPPER_DEVIATION, {
     step: 0.1,
     activeWhen: { inputId: USE_UPPER_DEVIATION_INPUT_ID, equals: true },
-  },
-  {
-    kind: 'float',
-    id: LOWER_DEVIATION_INPUT_ID,
-    title: 'Lower Deviation',
-    defaultValue: DEFAULT_LOWER_DEVIATION,
+  }),
+  settingInput('float', LOWER_DEVIATION_INPUT_ID, 'Lower Deviation', DEFAULT_LOWER_DEVIATION, {
     step: 0.1,
     activeWhen: { inputId: USE_LOWER_DEVIATION_INPUT_ID, equals: true },
-  },
+  }),
   { kind: 'bool', id: USE_UPPER_DEVIATION_INPUT_ID, title: 'Use Upper Deviation', defaultValue: true },
   { kind: 'bool', id: USE_LOWER_DEVIATION_INPUT_ID, title: 'Use Lower Deviation', defaultValue: true },
   { kind: 'source', id: SOURCE_INPUT_ID, title: 'Source', defaultValue: DEFAULT_SOURCE },
@@ -208,18 +199,7 @@ function paintFitLine(
   style: LineDrawStyle,
   extendLines: boolean,
 ): void {
-  const clipped = clipLineToRect(
-    line.x1,
-    line.y1,
-    line.x2,
-    line.y2,
-    target.viewport.chartRect,
-    extendLines,
-    extendLines,
-  );
-  if (clipped !== null) {
-    drawStyledSegment(target.context, clipped.x1, clipped.y1, clipped.x2, clipped.y2, style);
-  }
+  drawClippedStyledSegment(target.context, target.viewport.chartRect, line, style, extendLines, extendLines);
 }
 
 /**
@@ -255,7 +235,7 @@ function nearRegression(x: number, y: number, context: GeometricDrawingContext, 
   ];
   const onLine = lines.some(
     ([line, styleId, shown]) =>
-      shown && readLineStyle(settings, styleId).visible && isNearLine(x, y, line, extendLines),
+      shown && readLineStyle(settings, styleId).visible && nearLine(x, y, line, extendLines, extendLines),
   );
   const upperFill = readFillStyle(settings, UPPER_FILL_STYLE_ID);
   const lowerFill = readFillStyle(settings, LOWER_FILL_STYLE_ID);
@@ -264,11 +244,6 @@ function nearRegression(x: number, y: number, context: GeometricDrawingContext, 
     (useUpper && upperFill.visible && pointInPolygon(x, y, regression.upperBand)) ||
     (useLower && lowerFill.visible && pointInPolygon(x, y, regression.lowerBand))
   );
-}
-
-/** Whether the point lies within the hit tolerance of a fit line, along the reach its ends have. */
-function isNearLine(x: number, y: number, line: PaneSegment, extendLines: boolean): boolean {
-  return distanceToLine(x, y, line.x1, line.y1, line.x2, line.y2, extendLines, extendLines) <= HIT_TOLERANCE_PX;
 }
 
 /** The two handles that move the fitted window's ends, sitting on the fit at each anchor. */

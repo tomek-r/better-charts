@@ -8,7 +8,7 @@ import { LazySetupGuideModal } from './setup/setup-guide-modal/LazySetupGuideMod
 import type { AppSettingsData, DetectedSettingsField } from './appSettingsData';
 import { saveAppSettings } from './appSettingsCommands';
 import { bridgeSettingsIssue } from './bridgeSettingsValidation';
-import { SettingsTextField } from './SettingsTextField';
+import { SettingsCheckboxField, SettingsTextField } from './SettingsTextField';
 import { AboutSettingsPanel } from './about/AboutSettingsPanel';
 import { FRAME_BYTES } from '../../shared/bridge/config';
 import type { MT5BridgeSettings } from '../../shared/bridge/types';
@@ -40,6 +40,19 @@ function DetectedHint({ detected, field }: { detected: DetectedSettingsField[]; 
   }
   return <span className="settings-detected-hint">Detected on this computer</span>;
 }
+
+/** One path row of MT5 setup: the settings field it edits, its label and the detection hint it may carry. */
+interface SettingsPathField {
+  label: string;
+  field: 'terminalPath' | 'wineBinary' | 'winePrefix' | 'configPath';
+  detected: DetectedSettingsField | null;
+}
+
+/** The two paths MT5 needs where it runs under Wine; on Windows neither row exists. */
+const WINE_PATH_FIELDS: readonly SettingsPathField[] = [
+  { label: 'Wine binary path', field: 'wineBinary', detected: 'wineBinary' },
+  { label: 'Wine prefix path', field: 'winePrefix', detected: 'winePrefix' },
+];
 
 /** The backend rejects a save with a readable reason (e.g. an order is in flight); anything else is generic. */
 function saveFailureMessage(failure: unknown): string {
@@ -138,6 +151,11 @@ export function AppSettingsDialog({
       setSaving(false);
     }
   }
+  const startupPathFields: SettingsPathField[] = [
+    { label: 'MT5 executable path', field: 'terminalPath', detected: 'terminalPath' },
+    ...(settings?.platform === 'windows' ? [] : WINE_PATH_FIELDS),
+    { label: 'Startup configuration path (optional)', field: 'configPath', detected: null },
+  ];
   return (
     <ModalDialog
       title="App settings"
@@ -225,10 +243,7 @@ export function AppSettingsDialog({
                   autoComplete="off"
                   onChange={(value) => change('token', value)}
                 />
-                <label className="settings-checkbox">
-                  <input type="checkbox" checked={showToken} onChange={(event) => setShowToken(event.target.checked)} />
-                  Show token
-                </label>
+                <SettingsCheckboxField label="Show token" checked={showToken} onChange={setShowToken} />
                 <p className="settings-hint">
                   Use the identical token in the EA's InpBridgeToken. Saved locally on this device.
                 </p>
@@ -253,14 +268,11 @@ export function AppSettingsDialog({
             {draft && category === 'trading' && (
               <>
                 <h3>Trading permissions</h3>
-                <label className="settings-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={draft.tradingEnabled}
-                    onChange={(event) => change('tradingEnabled', event.target.checked)}
-                  />
-                  Allow order execution
-                </label>
+                <SettingsCheckboxField
+                  label="Allow order execution"
+                  checked={draft.tradingEnabled}
+                  onChange={(checked) => change('tradingEnabled', checked)}
+                />
                 <p className="settings-hint">
                   Enable to allow Better Charts to submit, modify, and close trades. MT5, the EA, and the account must
                   also permit trading, and reconciliation must be complete.
@@ -272,45 +284,22 @@ export function AppSettingsDialog({
             {draft && category === 'mt5Setup' && (
               <>
                 <h3>Terminal startup</h3>
-                <label className="settings-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={draft.autoStartMt5}
-                    onChange={(event) => change('autoStartMt5', event.target.checked)}
-                  />
-                  Start MT5 when Better Charts launches
-                </label>
-                <p className="settings-hint">Saving settings does not start MT5. Startup runs on the next launch.</p>
-                <SettingsTextField
-                  label="MT5 executable path"
-                  value={draft.terminalPath}
-                  onChange={(value) => change('terminalPath', value)}
-                >
-                  <DetectedHint detected={detectedFields} field="terminalPath" />
-                </SettingsTextField>
-                {settings?.platform !== 'windows' && (
-                  <>
-                    <SettingsTextField
-                      label="Wine binary path"
-                      value={draft.wineBinary}
-                      onChange={(value) => change('wineBinary', value)}
-                    >
-                      <DetectedHint detected={detectedFields} field="wineBinary" />
-                    </SettingsTextField>
-                    <SettingsTextField
-                      label="Wine prefix path"
-                      value={draft.winePrefix}
-                      onChange={(value) => change('winePrefix', value)}
-                    >
-                      <DetectedHint detected={detectedFields} field="winePrefix" />
-                    </SettingsTextField>
-                  </>
-                )}
-                <SettingsTextField
-                  label="Startup configuration path (optional)"
-                  value={draft.configPath}
-                  onChange={(value) => change('configPath', value)}
+                <SettingsCheckboxField
+                  label="Start MT5 when Better Charts launches"
+                  checked={draft.autoStartMt5}
+                  onChange={(checked) => change('autoStartMt5', checked)}
                 />
+                <p className="settings-hint">Saving settings does not start MT5. Startup runs on the next launch.</p>
+                {startupPathFields.map(({ label, field, detected }) => (
+                  <SettingsTextField
+                    key={field}
+                    label={label}
+                    value={draft[field]}
+                    onChange={(value) => change(field, value)}
+                  >
+                    {detected !== null && <DetectedHint detected={detectedFields} field={detected} />}
+                  </SettingsTextField>
+                ))}
               </>
             )}
             {settings && settings.overriddenKeys.length > 0 && (

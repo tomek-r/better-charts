@@ -12,7 +12,7 @@ import {
   fillRiskZone,
   drawHandle,
   HANDLE_X,
-  tagPath,
+  qtyTag,
   ROW_FONT_SEMIBOLD,
   TRADING_COLORS,
   type TradingHitCircle,
@@ -302,20 +302,12 @@ export function createStagedOrderOverlay(
             ctx.font = ROW_FONT_SEMIBOLD;
             const qty = order.volume.trim() || '—';
             const tagText = `⋮⋮  |  ${qty}  |  ${order.orderKindLabel}${order.riskRewardLabel ? `  |  RR ${order.riskRewardLabel}` : ''}`;
-            const tagW = ctx.measureText(tagText).width + 16;
-            tagPath(ctx, cx, labelY - 10, tagW + 8, 20, 7);
-            ctx.fillStyle = TRADING_COLORS.surface;
-            ctx.fill();
-            ctx.strokeStyle = sideColor;
-            ctx.lineWidth = 1;
-            ctx.stroke();
-            ctx.fillStyle = TRADING_COLORS.text;
-            ctx.fillText(tagText, cx + 8, labelY + 0.5);
+            const tagRight = qtyTag(ctx, cx, labelY, tagText, sideColor) + 2;
 
             entryTag = {
               x: x + CANCEL_CHIP_X - 10,
               y: labelY - 10,
-              w: cx + tagW + 8 - (x + CANCEL_CHIP_X - 10),
+              w: tagRight - (x + CANCEL_CHIP_X - 10),
               h: 20,
             };
             return entryTag;
@@ -327,66 +319,59 @@ export function createStagedOrderOverlay(
 
       ctx.font = ROW_FONT_SEMIBOLD;
 
-      // ── SL: dotted line when set (✕ chip to unset), handle always present.
-      // Unset handle floats on the SL side of the entry line FOR THE ORDER SIDE
-      // (SELL: SL is above entry → handle above, tip points down at the line;
-      //  BUY: SL is below entry → handle below, tip points up).
-      if (isPositiveFinite(order.stopLoss)) {
-        const slY = toY(order.stopLoss);
-        if (slY >= y - 20 && slY <= y + height + 20) {
-          if (drawLabels) {
-            row('sl', slY, (labelY) => {
-              cancelChip(ctx, x + CANCEL_CHIP_X, labelY, TRADING_COLORS.sl, hit, 'slCancel');
-              hit.slHandle = drawHandle(ctx, x + HANDLE_X, labelY, slLabel, TRADING_COLORS.sl, labelY < entryY);
-
-              const box = hit.slHandle!;
-              if (state.slClampHint) {
-                paintClampHint(ctx, box, state.slClampHint);
+      // ── SL/TP exits: dotted line and cancel chip when set, handle always present.
+      // An unset handle floats on its own side of the entry line FOR THE ORDER SIDE
+      // (SELL: SL is above entry, handle above with tip pointing down at the line;
+      //  BUY: SL is below entry, handle below with tip pointing up; TP mirrors it).
+      // The tip always points AT the entry line: down when above, up when below.
+      const paintExit = (kind: 'sl' | 'tp', level: number | null, label: string, color: string) => {
+        if (isPositiveFinite(level)) {
+          const levelY = toY(level);
+          if (levelY >= y - 20 && levelY <= y + height + 20) {
+            if (drawLabels) {
+              row(kind, levelY, (labelY) => {
+                cancelChip(ctx, x + CANCEL_CHIP_X, labelY, color, hit, kind === 'sl' ? 'slCancel' : 'tpCancel');
+                const box = drawHandle(ctx, x + HANDLE_X, labelY, label, color, labelY < entryY);
+                if (kind === 'sl') {
+                  hit.slHandle = box;
+                  if (state.slClampHint) {
+                    paintClampHint(ctx, box, state.slClampHint);
+                  }
+                } else {
+                  hit.tpHandle = box;
+                }
+                return {
+                  x: x + CANCEL_CHIP_X - 10,
+                  y: labelY - 10,
+                  w: box.x + box.w - (x + CANCEL_CHIP_X - 10),
+                  h: 20,
+                };
+              });
+            }
+            if (kind === 'sl') {
+              hit.slLineY = levelY;
+            } else {
+              hit.tpLineY = levelY;
+            }
+          }
+        } else {
+          const floatAbove = kind === 'sl' ? order.side === 'sell' : order.side === 'buy';
+          const floatY = floatAbove ? entryY - 30 : entryY + 30;
+          if (drawLabels && floatY >= y - 4 && floatY <= y + height + 4) {
+            row(kind, floatY, (labelY) => {
+              const box = drawHandle(ctx, x + HANDLE_X, labelY, kind === 'sl' ? 'SL' : 'TP', color, floatAbove);
+              if (kind === 'sl') {
+                hit.slHandle = box;
+              } else {
+                hit.tpHandle = box;
               }
-              return { x: x + CANCEL_CHIP_X - 10, y: labelY - 10, w: box.x + box.w - (x + CANCEL_CHIP_X - 10), h: 20 };
+              return box;
             });
           }
-          hit.slLineY = slY;
         }
-      } else {
-        const floatAbove = order.side === 'sell';
-        const floatY = floatAbove ? entryY - 30 : entryY + 30;
-        if (drawLabels && floatY >= y - 4 && floatY <= y + height + 4) {
-          row('sl', floatY, (labelY) => {
-            const box = drawHandle(ctx, x + HANDLE_X, labelY, 'SL', TRADING_COLORS.sl, floatAbove);
-            hit.slHandle = box;
-            return box;
-          });
-        }
-      }
-
-      // ── TP: mirrored below the entry line when unset.
-      if (isPositiveFinite(order.takeProfit)) {
-        const tpY = toY(order.takeProfit);
-        if (tpY >= y - 20 && tpY <= y + height + 20) {
-          if (drawLabels) {
-            row('tp', tpY, (labelY) => {
-              cancelChip(ctx, x + CANCEL_CHIP_X, labelY, TRADING_COLORS.tp, hit, 'tpCancel');
-              hit.tpHandle = drawHandle(ctx, x + HANDLE_X, labelY, tpLabel, TRADING_COLORS.tp, labelY < entryY);
-
-              const box = hit.tpHandle!;
-              return { x: x + CANCEL_CHIP_X - 10, y: labelY - 10, w: box.x + box.w - (x + CANCEL_CHIP_X - 10), h: 20 };
-            });
-          }
-          hit.tpLineY = tpY;
-        }
-      } else {
-        const floatAbove = order.side === 'buy';
-        const floatY = floatAbove ? entryY - 30 : entryY + 30;
-        if (drawLabels && floatY >= y - 4 && floatY <= y + height + 4) {
-          // tip always points AT the entry line: down when above, up when below.
-          row('tp', floatY, (labelY) => {
-            const box = drawHandle(ctx, x + HANDLE_X, labelY, 'TP', TRADING_COLORS.tp, floatAbove);
-            hit.tpHandle = box;
-            return box;
-          });
-        }
-      }
+      };
+      paintExit('sl', order.stopLoss, slLabel, TRADING_COLORS.sl);
+      paintExit('tp', order.takeProfit, tpLabel, TRADING_COLORS.tp);
 
       // Band texts are painted straight at their own line, never through the shared handle label queue, so
       // they cannot displace any handle. They sit on opposite sides of the band (never over each other).

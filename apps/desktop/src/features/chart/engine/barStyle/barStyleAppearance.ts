@@ -1,5 +1,6 @@
 import type { ChartFootprintRequest } from '../../../../shared/bridge/types';
-import { DEFAULT_CANDLE_APPEARANCE, sameCandleAppearance, type CandleAppearance } from '../bars/candleAppearance';
+import { samePlainFields, samePlainValue } from '../../../../shared/samePlainValue';
+import { DEFAULT_CANDLE_APPEARANCE, type CandleAppearance } from '../bars/candleAppearance';
 import type { BoxMethod } from './boxMethod';
 import type { PointFigureSource } from './pointFigureSource';
 import type { PriceSource } from './priceSource';
@@ -286,130 +287,12 @@ export const DEFAULT_BAR_STYLE_APPEARANCE: BarStyleAppearance = {
   candles: DEFAULT_CANDLE_APPEARANCE,
 };
 
-function sameColors(first: BarDirectionColors, second: BarDirectionColors): boolean {
-  return first.up === second.up && first.down === second.down;
-}
-
-function sameBarsAppearance(first: BarsAppearance, second: BarsAppearance): boolean {
-  return (
-    first.colorByPreviousClose === second.colorByPreviousClose &&
-    first.thinBars === second.thinBars &&
-    first.hlcBars === second.hlcBars &&
-    sameColors(first.colors, second.colors)
-  );
-}
-
-function sameLineStyleAppearance(first: LineStyleAppearance, second: LineStyleAppearance): boolean {
-  return (
-    first.priceSource === second.priceSource && first.color === second.color && first.lineWidth === second.lineWidth
-  );
-}
-
-function sameAreaAppearance(first: AreaAppearance, second: AreaAppearance): boolean {
-  return (
-    first.priceSource === second.priceSource &&
-    first.lineColor === second.lineColor &&
-    first.lineWidth === second.lineWidth &&
-    first.fillTop === second.fillTop &&
-    first.fillBottom === second.fillBottom
-  );
-}
-
-function sameColumnsAppearance(first: ColumnsAppearance, second: ColumnsAppearance): boolean {
-  return first.colorByPreviousClose === second.colorByPreviousClose && sameColors(first.colors, second.colors);
-}
-
-function sameToggledColor(first: ToggledColor, second: ToggledColor): boolean {
-  return first.visible === second.visible && first.color === second.color;
-}
-
-function sameVolumeCandlesAppearance(first: VolumeCandlesAppearance, second: VolumeCandlesAppearance): boolean {
-  return sameCandleAppearance(first.candles, second.candles) && first.widthSensitivity === second.widthSensitivity;
-}
-
-/** Whether two row widths name the same rows: the same ATR length, or the same count of ticks. */
-function sameRowSize(
-  first: VolumeFootprintAppearance['rowSize'],
-  second: VolumeFootprintAppearance['rowSize'],
-): boolean {
-  if (first.kind === 'auto' && second.kind === 'auto') {
-    return first.atrLength === second.atrLength;
-  }
-  return first.kind === 'manual' && second.kind === 'manual' && first.ticksPerRow === second.ticksPerRow;
-}
-
-function sameImbalanceHighlight(first: FootprintImbalanceHighlight, second: FootprintImbalanceHighlight): boolean {
-  return first.visible === second.visible && first.buyColor === second.buyColor && first.sellColor === second.sellColor;
-}
-
-function sameStackedImbalance(first: FootprintStackedImbalance, second: FootprintStackedImbalance): boolean {
-  return first.visible === second.visible && first.count === second.count;
-}
-
-function sameShades(first: readonly string[], second: readonly string[]): boolean {
-  return first.length === second.length && first.every((shade, index) => shade === second[index]);
-}
-
-function sameVolumeFootprintAppearance(first: VolumeFootprintAppearance, second: VolumeFootprintAppearance): boolean {
-  return (
-    sameCandleAppearance(first.candles, second.candles) &&
-    sameRowSize(first.rowSize, second.rowSize) &&
-    first.valueAreaPercent === second.valueAreaPercent &&
-    first.showValueArea === second.showValueArea &&
-    first.imbalancePercent === second.imbalancePercent &&
-    first.gradient === second.gradient &&
-    first.display === second.display &&
-    first.type === second.type &&
-    first.values === second.values &&
-    sameShades(first.sellShades, second.sellShades) &&
-    sameShades(first.buyShades, second.buyShades) &&
-    first.showSummary === second.showSummary &&
-    sameImbalanceHighlight(first.imbalanceHighlight, second.imbalanceHighlight) &&
-    sameStackedImbalance(first.stackedImbalance, second.stackedImbalance) &&
-    sameToggledColor(first.poc, second.poc)
-  );
-}
-
-function sameHighLowAppearance(first: HighLowAppearance, second: HighLowAppearance): boolean {
-  return (
-    sameToggledColor(first.body, second.body) &&
-    sameToggledColor(first.borders, second.borders) &&
-    sameToggledColor(first.labels, second.labels)
-  );
-}
-
-function sameBaselineAppearance(first: BaselineAppearance, second: BaselineAppearance): boolean {
-  return (
-    first.priceSource === second.priceSource &&
-    first.baseLevel === second.baseLevel &&
-    first.topLine === second.topLine &&
-    first.topFill === second.topFill &&
-    first.bottomLine === second.bottomLine &&
-    first.bottomFill === second.bottomFill &&
-    first.lineWidth === second.lineWidth
-  );
-}
-
 /**
  * Whether two Renko settings ask the backend for the same bricks, whatever colours the chart paints them with:
  * the box method and the length, distance or percentage it sizes a brick with.
  */
 export function sameRenkoParameters(first: RenkoAppearance, second: RenkoAppearance): boolean {
-  return (
-    first.boxMethod === second.boxMethod &&
-    first.atrLength === second.atrLength &&
-    first.boxSize === second.boxSize &&
-    first.percentage === second.percentage &&
-    first.wicks === second.wicks
-  );
-}
-
-function sameRenkoAppearance(first: RenkoAppearance, second: RenkoAppearance): boolean {
-  return sameCandleAppearance(first.candles, second.candles) && sameRenkoParameters(first, second);
-}
-
-function sameLineBreakAppearance(first: LineBreakAppearance, second: LineBreakAppearance): boolean {
-  return sameCandleAppearance(first.candles, second.candles) && first.lines === second.lines;
+  return samePlainFields(first, second, ['boxMethod', 'atrLength', 'boxSize', 'percentage', 'wicks']);
 }
 
 /**
@@ -417,22 +300,7 @@ function sameLineBreakAppearance(first: LineBreakAppearance, second: LineBreakAp
  * reversal method and the length, distance or percentage it sizes a stroke with.
  */
 export function sameKagiParameters(first: KagiAppearance, second: KagiAppearance): boolean {
-  return (
-    first.reversalMethod === second.reversalMethod &&
-    first.atrLength === second.atrLength &&
-    first.reversal === second.reversal &&
-    first.percentage === second.percentage
-  );
-}
-
-function sameKagiAppearance(first: KagiAppearance, second: KagiAppearance): boolean {
-  return (
-    sameKagiParameters(first, second) &&
-    first.yangColor === second.yangColor &&
-    first.yangLineWidth === second.yangLineWidth &&
-    first.yinColor === second.yinColor &&
-    first.yinLineWidth === second.yinLineWidth
-  );
+  return samePlainFields(first, second, ['reversalMethod', 'atrLength', 'reversal', 'percentage']);
 }
 
 /**
@@ -440,60 +308,10 @@ function sameKagiAppearance(first: KagiAppearance, second: KagiAppearance): bool
  * them in: the prices a column reads, the method that sizes its boxes and how far a reversal runs.
  */
 export function samePointFigureParameters(first: PointFigureAppearance, second: PointFigureAppearance): boolean {
-  return (
-    first.source === second.source &&
-    first.boxMethod === second.boxMethod &&
-    first.atrLength === second.atrLength &&
-    first.boxSize === second.boxSize &&
-    first.percentage === second.percentage &&
-    first.reversal === second.reversal
-  );
-}
-
-function samePointFigureAppearance(first: PointFigureAppearance, second: PointFigureAppearance): boolean {
-  const colors = first.upColor === second.upColor && first.downColor === second.downColor;
-  return samePointFigureParameters(first, second) && colors;
-}
-
-function sameHeikinAshiAppearance(first: HeikinAshiAppearance, second: HeikinAshiAppearance): boolean {
-  return first.realPrices === second.realPrices && sameCandleAppearance(first.candles, second.candles);
+  return samePlainFields(first, second, ['source', 'boxMethod', 'atrLength', 'boxSize', 'percentage', 'reversal']);
 }
 
 /** Whether two appearances draw the same bars, so a setting that did not change costs no repaint. */
 export function sameBarStyleAppearance(first: BarStyleAppearance, second: BarStyleAppearance): boolean {
-  switch (first.style) {
-    case 'candles':
-    case 'hollowCandles':
-      return second.style === first.style && sameCandleAppearance(first.candles, second.candles);
-    case 'heikinAshi':
-      return second.style === 'heikinAshi' && sameHeikinAshiAppearance(first, second);
-    case 'renko':
-      return second.style === 'renko' && sameRenkoAppearance(first, second);
-    case 'lineBreak':
-      return second.style === 'lineBreak' && sameLineBreakAppearance(first, second);
-    case 'kagi':
-      return second.style === 'kagi' && sameKagiAppearance(first, second);
-    case 'pointFigure':
-      return second.style === 'pointFigure' && samePointFigureAppearance(first, second);
-    case 'volumeCandles':
-      return second.style === 'volumeCandles' && sameVolumeCandlesAppearance(first, second);
-    case 'volumeFootprint':
-      return second.style === 'volumeFootprint' && sameVolumeFootprintAppearance(first, second);
-    case 'bars':
-      return second.style === 'bars' && sameBarsAppearance(first, second);
-    case 'line':
-      return second.style === 'line' && sameLineStyleAppearance(first, second);
-    case 'lineWithMarkers':
-      return second.style === 'lineWithMarkers' && sameLineStyleAppearance(first, second);
-    case 'stepLine':
-      return second.style === 'stepLine' && sameLineStyleAppearance(first, second);
-    case 'area':
-      return second.style === 'area' && sameAreaAppearance(first, second);
-    case 'baseline':
-      return second.style === 'baseline' && sameBaselineAppearance(first, second);
-    case 'columns':
-      return second.style === 'columns' && sameColumnsAppearance(first, second);
-    case 'highLow':
-      return second.style === 'highLow' && sameHighLowAppearance(first, second);
-  }
+  return samePlainValue(first, second);
 }

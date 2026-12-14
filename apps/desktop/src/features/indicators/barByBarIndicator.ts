@@ -2,7 +2,6 @@ import type { RenderBar } from '../chart/engine/bars/renderBar';
 import type { ChartIndicator } from '../chart/engine/indicators/indicatorContract';
 import type { IndicatorBar, IndicatorFrame } from '../chart/engine/indicators/indicatorFrame';
 import type { SettingValues } from '../chart/engine/settings/settingInputs';
-import { FormingBar } from './formingBar';
 import { indicatorFrameBar } from './indicatorFrameBars';
 
 /** The parts of a frame the settings alone decide, which one tick never changes. */
@@ -10,6 +9,35 @@ type FrameStyle = Omit<IndicatorFrame, 'bars'>;
 
 /** What a tick draws before any load has read the settings: the frame has no plot, and so draws no bar. */
 const NO_STYLE: FrameStyle = { plots: [] };
+
+/**
+ * Remembers which bar the chart is still drawing.
+ *
+ * A chart re-sends the newest bar on every tick and only moves on to the next bar once the current
+ * one closes. An indicator therefore cannot treat every incoming bar as new: a repeated time is a
+ * tick of the forming bar (recompute it, replace what was drawn), while a newer time means the
+ * previously forming bar is final and must be committed before the new one starts forming.
+ */
+class FormingBar {
+  private bar: RenderBar | null = null;
+
+  reset(): void {
+    this.bar = null;
+  }
+
+  isBehind(bar: RenderBar): boolean {
+    return this.bar !== null && bar.time < this.bar.time;
+  }
+
+  adopt(bar: RenderBar): RenderBar | null {
+    const closedBar = this.bar;
+    this.bar = bar;
+    if (closedBar === null || closedBar.time === bar.time) {
+      return null;
+    }
+    return closedBar;
+  }
+}
 
 /**
  * An indicator whose value per bar comes from the state the closed bars left behind.

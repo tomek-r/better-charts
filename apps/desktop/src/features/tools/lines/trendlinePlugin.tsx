@@ -1,7 +1,7 @@
 import type { ChartToolPlugin } from '../chartToolPlugin';
 import { extendInputs } from '../geometry/lineSettingsSchemas';
 import { createTwoPointLinePlugin } from './linePluginFactory';
-import { LINE_ICON_FRAME, lineStyles } from './lineSettings';
+import { LINE_ICON_FRAME } from './lineSettings';
 
 /**
  * The trend line: the shared blue two-pixel line between two time-and-price anchors, reaching past either
@@ -23,9 +23,7 @@ export const trendlinePlugin: ChartToolPlugin<'trendline'> = createTwoPointLineP
     ),
     ...LINE_ICON_FRAME,
   },
-  withText: true,
   inputs: extendInputs(),
-  styles: lineStyles(),
   ends: { left: 'input', right: 'input' },
   stats: {},
 });

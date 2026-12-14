@@ -1,6 +1,6 @@
 import type { TradingLabelHit } from './labels/tradingLabelTypes';
 import { hitCircle, hitRect, STAGED_GRAB } from './stagedOrderOverlay';
-import { TRADING_GRAB, LINE_DRAG_THRESHOLD } from './positionOverlayTypes';
+import { TRADING_GRAB, LINE_DRAG_THRESHOLD, type CancelChipHit, type PositionHandleHit } from './positionOverlayTypes';
 import { levelMoneyText } from './moneyLabels';
 import type { TradingGestureWorkspace } from './gestureWorkspace';
 import { orderOverlayId, parseOverlayId } from './overlayIds';
@@ -80,45 +80,49 @@ export function createTradingOverlayGestures(host: HTMLElement, workspace: Tradi
         return grab;
       }
     }
-    for (const chip of hit.orderCancels ?? []) {
-      if (hitCircle(chip, x, y)) {
-        return { kind: 'orderCancel', id: chip.id };
-      }
-    }
-    for (const chip of hit.slClears ?? []) {
-      if (hitCircle(chip, x, y)) {
-        return { kind: 'slClear', id: chip.id };
-      }
-    }
-    for (const chip of hit.tpClears ?? []) {
-      if (hitCircle(chip, x, y)) {
-        return { kind: 'tpClear', id: chip.id };
+    const chipGrabs: readonly {
+      readonly hits: readonly CancelChipHit[] | undefined;
+      readonly kind: 'orderCancel' | 'slClear' | 'tpClear';
+    }[] = [
+      { hits: hit.orderCancels, kind: 'orderCancel' },
+      { hits: hit.slClears, kind: 'slClear' },
+      { hits: hit.tpClears, kind: 'tpClear' },
+    ];
+    for (const { hits, kind } of chipGrabs) {
+      for (const chip of hits ?? []) {
+        if (hitCircle(chip, x, y)) {
+          return { kind, id: chip.id };
+        }
       }
     }
     const near = (lineY: number | undefined) => lineY !== undefined && Math.abs(y - lineY) <= TRADING_GRAB;
-    for (const line of hit.orderLines ?? []) {
-      if (near(line.y)) {
-        return { kind: 'line', line: 'order', id: line.id };
+    const lineGrabs: readonly {
+      readonly lines: readonly { readonly id: string; readonly y?: number }[] | undefined;
+      readonly line: 'order' | 'sl' | 'tp';
+    }[] = [
+      { lines: hit.orderLines, line: 'order' },
+      { lines: hit.slLines, line: 'sl' },
+      { lines: hit.tpLines, line: 'tp' },
+    ];
+    for (const { lines, line } of lineGrabs) {
+      for (const entry of lines ?? []) {
+        if (near(entry.y)) {
+          return { kind: 'line', line, id: entry.id };
+        }
       }
     }
-    for (const line of hit.slLines ?? []) {
-      if (near(line.y)) {
-        return { kind: 'line', line: 'sl', id: line.id };
-      }
-    }
-    for (const line of hit.tpLines ?? []) {
-      if (near(line.y)) {
-        return { kind: 'line', line: 'tp', id: line.id };
-      }
-    }
-    for (const handle of hit.slHandles ?? []) {
-      if (hitRect(handle, x, y)) {
-        return { kind: 'line', line: 'sl', id: handle.id };
-      }
-    }
-    for (const handle of hit.tpHandles ?? []) {
-      if (hitRect(handle, x, y)) {
-        return { kind: 'line', line: 'tp', id: handle.id };
+    const handleGrabs: readonly {
+      readonly handles: readonly PositionHandleHit[] | undefined;
+      readonly line: 'sl' | 'tp';
+    }[] = [
+      { handles: hit.slHandles, line: 'sl' },
+      { handles: hit.tpHandles, line: 'tp' },
+    ];
+    for (const { handles, line } of handleGrabs) {
+      for (const handle of handles ?? []) {
+        if (hitRect(handle, x, y)) {
+          return { kind: 'line', line, id: handle.id };
+        }
       }
     }
     return null;

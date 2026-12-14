@@ -1,10 +1,11 @@
 import { timeframeOptions } from '../../../shared/bridge/timeframes';
 import { intervalLongLabel, ticksPerBarOf } from '../../../shared/bridge/chartIntervals';
-import type {
-  SettingInputBool,
-  SettingInputDefinition,
-  SettingInputEnum,
-  SettingInputEnumOption,
+import {
+  settingInput,
+  type SettingInputBool,
+  type SettingInputDefinition,
+  type SettingInputEnum,
+  type SettingInputEnumOption,
 } from '../../chart/engine/settings/settingInputs';
 
 /** The fieldset the settings dialog draws the calculation inputs in, as TradingView's Calculation section. */
@@ -92,26 +93,16 @@ export function calculationTimeframeChoices(chartTimeframe?: string): readonly S
 
 /** The timeframe input every chart registers; its dialog narrows the tick choices to the chart it opens on. */
 function calculationTimeframeInput(): SettingInputEnum {
-  return {
-    kind: 'enum',
-    id: CALCULATION_TIMEFRAME_INPUT,
-    title: 'Timeframe',
+  return settingInput('enum', CALCULATION_TIMEFRAME_INPUT, 'Timeframe', CHART_TIMEFRAME_CHOICE, {
     group: CALCULATION_GROUP,
     tooltip: CALCULATION_TIMEFRAME_TOOLTIP,
-    defaultValue: CHART_TIMEFRAME_CHOICE,
     options: calculationTimeframeChoices(),
-  };
+  });
 }
 
 /** Whether a chart bar keeps the last closed bar's value of the calculation timeframe, on until switched off. */
 function waitForClosesInput(): SettingInputBool {
-  return {
-    kind: 'bool',
-    id: WAIT_FOR_CLOSES_INPUT,
-    title: 'Wait for timeframe closes',
-    group: CALCULATION_GROUP,
-    defaultValue: true,
-  };
+  return settingInput('bool', WAIT_FOR_CLOSES_INPUT, 'Wait for timeframe closes', true, { group: CALCULATION_GROUP });
 }
 
 /** The Calculation section's two inputs, which every built-in indicator carries after its own. */

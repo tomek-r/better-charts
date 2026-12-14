@@ -1,5 +1,6 @@
 import { Profiler, useRef, type ProfilerOnRenderCallback } from 'react';
 import { createRoot } from 'react-dom/client';
+import { useStore } from 'zustand';
 import { ErrorNotificationsProvider } from '../../src/shared/ui/notification/ErrorNotifications';
 import type { ReactNode } from 'react';
 import { AppHeaderView } from '../../src/features/app-header/AppHeaderView';
@@ -18,6 +19,7 @@ import {
   useBridgeAccount,
   useBridgeConnectionSelector,
   useBridgeMarket,
+  useBridgeMarketSelector,
   useBridgeQuote,
   useBridgePortfolio,
   useTauriAvailable,
@@ -37,8 +39,7 @@ import type { AccountSnapshot, BrokerSymbol, QuoteSnapshot, RiskPreview } from '
 import { OrderTicketProvider } from '../../src/features/order-ticket/OrderTicketProvider';
 import { useOrderTicketActions, useOrderTicketStores } from '../../src/features/order-ticket/draft/orderTicketContext';
 import { useOrderTicketAction } from '../../src/features/order-ticket/submit/useOrderTicketAction';
-import { useOrderTicketHeader } from '../../src/features/order-ticket/useOrderTicketHeader';
-import { useOrderTicketPricingProps } from '../../src/features/order-ticket/pricing/useOrderTicketPricingProps';
+import { OrderTicketPricing } from '../../src/features/order-ticket/pricing/OrderTicketPricing';
 import { OrderTicketTickValue } from '../../src/features/order-ticket/sizing/OrderTicketTickValue';
 import { OrderTicketSizing } from '../../src/features/order-ticket/sizing/OrderTicketSizing';
 import { OrderTicketExits } from '../../src/features/order-ticket/exits/OrderTicketExits';
@@ -197,9 +198,16 @@ function ChartResourcesProbe() {
   return <output data-testid="probe-chart-resources">resources</output>;
 }
 
+/** The pricing consumer and the draft entry it shows: quote presence and price edits both rerender it. */
 function TicketEditProbe() {
-  const pricing = useOrderTicketPricingProps();
-  return <output data-testid="probe-ticket-edit">{pricing.entry}</output>;
+  const stores = useOrderTicketStores();
+  const entry = useStore(stores.draft, (state) => state.entry);
+  return (
+    <>
+      <OrderTicketPricing />
+      <output data-testid="probe-ticket-edit">{entry}</output>
+    </>
+  );
 }
 
 function PanelProbe() {
@@ -209,7 +217,7 @@ function PanelProbe() {
 
 /** The account-environment badge consumer: its testid keeps the spec's existing probe key. */
 function EnvironmentBadgeProbe() {
-  const symbol = useOrderTicketHeader();
+  const symbol = useBridgeMarketSelector((market) => market.snapshot.symbol);
   return (
     <output data-testid="probe-ticket-header">
       {symbol ?? '—'}|<AccountBadge />

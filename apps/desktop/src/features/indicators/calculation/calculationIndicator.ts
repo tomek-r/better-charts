@@ -22,7 +22,6 @@ import type { LowerTimeframeSource } from './lowerTimeframeFrame';
 import { seriesReadPlan } from './seriesPages';
 import { acquireSeriesRead, dropSeriesRead, dropSeriesReads, type SharedSeriesRead } from './seriesReadCache';
 import { buildTickBars, type TickBarSeries } from './tickBars';
-import type { TickBarSource } from './tickFrame';
 import { tickReadRange } from './tickPages';
 import {
   groupedCalculation,
@@ -40,13 +39,8 @@ function higherSourceOf(settings: SettingValues): HigherTimeframeSource {
   return waitsForTimeframeCloses(settings) ? 'last-closed-bucket' : 'its-bucket';
 }
 
-/** Where a chart bar takes its lower-timeframe value from under the wait switch. */
-function lowerSourceOf(settings: SettingValues): LowerTimeframeSource {
-  return waitsForTimeframeCloses(settings) ? 'last-closed-in-chart-bar' : 'last-in-chart-bar';
-}
-
-/** Where a chart bar takes its N-tick bars' values from under the wait switch. */
-function tickBarSourceOf(settings: SettingValues): TickBarSource {
+/** Where a chart bar takes its lower-timeframe or tick-bar value from under the wait switch. */
+function chartBarSourceOf(settings: SettingValues): LowerTimeframeSource {
   return waitsForTimeframeCloses(settings) ? 'last-closed-in-chart-bar' : 'last-in-chart-bar';
 }
 
@@ -189,7 +183,7 @@ export class CalculationIndicator implements ChartIndicator {
       chartTimeframe: this.chartTimeframe,
     };
     if (mode.kind === 'ticks') {
-      return tickSeriesCalculation(inputs, this.tickBarsOf(mode), mode, tickBarSourceOf(settings));
+      return tickSeriesCalculation(inputs, this.tickBarsOf(mode), mode, chartBarSourceOf(settings));
     }
     const read = this.seriesRead?.timeframe === mode.timeframe ? this.seriesRead : null;
     if (isHigherTimeframe(mode.timeframe, this.chartTimeframe)) {
@@ -206,7 +200,7 @@ export class CalculationIndicator implements ChartIndicator {
         ? groupedCalculation(inputs, mode.timeframe, source)
         : higherSeriesCalculation(inputs, mode.timeframe, bars, source);
     }
-    return lowerSeriesCalculation(inputs, mode.timeframe, read?.bars ?? [], lowerSourceOf(settings));
+    return lowerSeriesCalculation(inputs, mode.timeframe, read?.bars ?? [], chartBarSourceOf(settings));
   }
 
   /**

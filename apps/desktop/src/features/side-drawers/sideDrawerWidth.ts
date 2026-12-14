@@ -3,6 +3,8 @@
  * drawer, its clamp against the window, and its persisted preference.
  */
 
+import { readStoredJson, writeStoredJson } from '../../shared/storedValue';
+
 /** Storage key holding the preferred drawer width. */
 export const sideDrawerWidthKey = 'better-charts.side-drawer-width.v1';
 
@@ -79,26 +81,11 @@ export function closesSideDrawer(draggedWidth: number): boolean {
  * back to the default.
  */
 export function loadSideDrawerWidth(storage?: Pick<Storage, 'getItem'>): number {
-  try {
-    const storedValue = (storage ?? localStorage).getItem(sideDrawerWidthKey);
-    if (storedValue === null) {
-      return SIDE_DRAWER_DEFAULT_WIDTH_PX;
-    }
-    const parsedValue: unknown = JSON.parse(storedValue);
-    if (typeof parsedValue !== 'number' || !Number.isFinite(parsedValue)) {
-      return SIDE_DRAWER_DEFAULT_WIDTH_PX;
-    }
-    return parsedValue;
-  } catch {
-    return SIDE_DRAWER_DEFAULT_WIDTH_PX;
-  }
+  const value = readStoredJson(sideDrawerWidthKey, storage);
+  return typeof value === 'number' && Number.isFinite(value) ? value : SIDE_DRAWER_DEFAULT_WIDTH_PX;
 }
 
 /** Persists the preferred width, tolerating unavailable storage. */
 export function saveSideDrawerWidth(width: number, storage?: Pick<Storage, 'setItem'>): void {
-  try {
-    (storage ?? localStorage).setItem(sideDrawerWidthKey, JSON.stringify(width));
-  } catch {
-    /* storage is optional */
-  }
+  writeStoredJson(sideDrawerWidthKey, width, storage);
 }

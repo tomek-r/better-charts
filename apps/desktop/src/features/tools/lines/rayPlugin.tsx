@@ -1,7 +1,7 @@
 import type { ChartToolPlugin } from '../chartToolPlugin';
 import { extendInputs } from '../geometry/lineSettingsSchemas';
 import { createTwoPointLinePlugin } from './linePluginFactory';
-import { LINE_ICON_FRAME, lineStyles } from './lineSettings';
+import { LINE_ICON_FRAME } from './lineSettings';
 
 /**
  * The ray: TradingView's trend line with Extend Right on, reaching from its first anchor through its second
@@ -21,9 +21,7 @@ export const rayPlugin: ChartToolPlugin<'ray'> = createTwoPointLinePlugin({
     ),
     ...LINE_ICON_FRAME,
   },
-  withText: true,
   inputs: extendInputs(false, true),
-  styles: lineStyles(),
   ends: { left: 'input', right: 'input' },
   stats: {},
 });

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { CaretIcon } from '../../../shared/ui/icons/CaretIcon';
-import { CheckIcon } from '../../../shared/ui/icons/CheckIcon';
+import { CheckIcon } from '../../../shared/ui/icons/sharedIcons';
 import { MENU_ROW_CLASS, type SubmenuName } from './scalesAndLinesMenuRows';
 
 /** What a row does when it is picked: run a command, hold a value, pick one of a pair, or open a submenu. */

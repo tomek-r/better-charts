@@ -1,4 +1,5 @@
 import { palette } from '../../../../shared/theme/palette';
+import { samePlainValue } from '../../../../shared/samePlainValue';
 import { DEFAULT_CHART_TIME_LABELS, type ChartTimeLabels } from '../../timeZone/chartTimeFormat';
 
 /** What the Scale modes setting does with the A/L row: reveal it on hover, keep it on screen, or hide it. */
@@ -63,7 +64,7 @@ export function drawsBidAskLabels(mode: BidAskDrawingMode): boolean {
 
 /** Whether two Bid/Ask drawings would paint the same lines and tags. */
 export function sameBidAskAppearance(first: ChartBidAskAppearance, second: ChartBidAskAppearance): boolean {
-  return first.mode === second.mode && first.bid === second.bid && first.ask === second.ask;
+  return samePlainValue(first, second);
 }
 
 /** Whether the price axis spaces its prices by their logarithm. */

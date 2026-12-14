@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
+import { Select, type SelectOption } from '../../../../shared/ui/select/Select';
+import { LabelledCheckbox } from '../../settingsForm/LabelledCheckbox';
 import type { ChartSettingField, ChartSettingValue } from '../settingFields';
 import { BackgroundFillSettingRow, TextStyleSettingRow } from './settingRows/appearanceRows';
-import { CheckboxSettingRow } from './settingRows/checkboxRows';
 import {
   ColorListSettingRow,
   ColorPairSettingRow,
@@ -17,8 +18,48 @@ import {
   WholeNumberSettingRow,
 } from './settingRows/numberRows';
 import { QuoteLinesSettingRow } from './settingRows/quoteRows';
-import { ChoiceSettingRow, LineWidthSettingRow } from './settingRows/selectRows';
 import type { SettingRowProps } from './settingRows/settingRowProps';
+
+/** The widths a line is drawn with, as the drop-down writes them. */
+const LINE_WIDTH_OPTIONS: readonly SelectOption[] = [1, 2, 3, 4].map((width) => ({
+  value: String(width),
+  label: `${width}px`,
+}));
+
+function LineWidthSettingRow({ field, value, onChange }: SettingRowProps<'lineWidth'>) {
+  const width = typeof value === 'number' ? value : field.defaultValue;
+  return (
+    <>
+      <span>{field.label}</span>
+      <Select
+        ariaLabel={field.label}
+        options={LINE_WIDTH_OPTIONS}
+        value={String(width)}
+        onChange={(chosen) => onChange(Number(chosen))}
+      />
+    </>
+  );
+}
+
+function ChoiceSettingRow({ field, value, onChange }: SettingRowProps<'choice'>) {
+  const choice = typeof value === 'string' ? value : field.defaultValue;
+  return (
+    <>
+      <span>{field.label}</span>
+      <Select ariaLabel={field.label} options={field.options} value={choice} onChange={onChange} />
+    </>
+  );
+}
+
+/** A checkbox whose label is the row's only text, so the row spans the panel. */
+function CheckboxSettingRow({ field, value, onChange }: SettingRowProps<'checkbox'>) {
+  const checked = typeof value === 'boolean' ? value : field.defaultValue;
+  return (
+    <LabelledCheckbox className="chart-settings-checkbox-row" checked={checked} onChange={onChange}>
+      {field.label}
+    </LabelledCheckbox>
+  );
+}
 
 /** What each kind's row draws: a new kind is one entry here, and TypeScript refuses a table that misses one. */
 const SETTING_ROWS: {

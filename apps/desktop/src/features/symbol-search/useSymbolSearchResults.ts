@@ -1,6 +1,7 @@
 import { useEffect, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { SubscriptionScope } from '../../shared/bridge/subscriptionScope';
 import type { BrokerSymbol, SymbolSearchResult } from '../../shared/bridge/types';
 
 const SEARCH_RESULT_LIMIT = 20;
@@ -39,7 +40,7 @@ export function useSymbolSearchResults({
       return;
     }
     let disposed = false;
-    let unlisten: (() => void) | undefined;
+    const subscriptions = new SubscriptionScope();
     void listen<SymbolSearchResult>('symbol-search-result', (event) => {
       if (!disposed && event.payload.query === searchQueryRef.current.trim()) {
         setSearchResults(event.payload.symbols);
@@ -48,13 +49,7 @@ export function useSymbolSearchResults({
         setSearchError(undefined);
       }
     })
-      .then((stopListening) => {
-        if (disposed) {
-          stopListening();
-        } else {
-          unlisten = stopListening;
-        }
-      })
+      .then((stopListening) => subscriptions.add(stopListening))
       .catch(() => {
         if (!disposed) {
           setSearchLoading(false);
@@ -63,7 +58,7 @@ export function useSymbolSearchResults({
       });
     return () => {
       disposed = true;
-      unlisten?.();
+      subscriptions.dispose();
     };
   }, [searchOpen, searchQueryRef, setSearchError, setSearchLoading, setSearchResults, setSearchSource]);
 

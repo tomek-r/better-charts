@@ -1,6 +1,7 @@
 import { ColorType, LineStyle, type Background, type GridLineOptions } from 'lightweight-charts';
 import type { LineDashKind } from '../../../../shared/canvas/dashPatterns';
 import { PERCENT } from '../../../../shared/percent';
+import { samePlainValue } from '../../../../shared/samePlainValue';
 import { palette } from '../../../../shared/theme/palette';
 import { CHART_FONT_SIZE } from './chartFont';
 
@@ -124,32 +125,7 @@ export function priceScaleMargins(appearance: ChartAppearance): { readonly top: 
   return { top: appearance.topMarginPercent / PERCENT, bottom: appearance.bottomMarginPercent / PERCENT };
 }
 
-function sameLine(first: ChartLineAppearance, second: ChartLineAppearance): boolean {
-  return first.color === second.color && first.style === second.style;
-}
-
-function sameToggledLine(first: ChartToggledLineAppearance, second: ChartToggledLineAppearance): boolean {
-  return first.visible === second.visible && sameLine(first, second);
-}
-
-function sameSizedLine(first: ChartSizedLineAppearance, second: ChartSizedLineAppearance): boolean {
-  return first.width === second.width && sameLine(first, second);
-}
-
 /** Whether two appearances paint the same chart, so one that did not change costs no re-layout. */
 export function sameChartAppearance(first: ChartAppearance, second: ChartAppearance): boolean {
-  return (
-    first.background.mode === second.background.mode &&
-    first.background.color === second.background.color &&
-    first.background.bottomColor === second.background.bottomColor &&
-    sameToggledLine(first.verticalGrid, second.verticalGrid) &&
-    sameToggledLine(first.horizontalGrid, second.horizontalGrid) &&
-    sameSizedLine(first.crosshair, second.crosshair) &&
-    first.scaleText.color === second.scaleText.color &&
-    first.scaleText.fontSize === second.scaleText.fontSize &&
-    first.scaleLines === second.scaleLines &&
-    first.topMarginPercent === second.topMarginPercent &&
-    first.bottomMarginPercent === second.bottomMarginPercent &&
-    first.rightMarginBars === second.rightMarginBars
-  );
+  return samePlainValue(first, second);
 }

@@ -1,7 +1,7 @@
 import type { TradingLabelHit, TradingLabelLayoutState, TradingLabelTarget } from './labels/tradingLabelTypes';
 import { paintTradingLabel } from './labels/paintTradingLabel';
 import { orderOverlayId } from './overlayIds';
-import { dragPrice } from './positionDragPreview';
+import { dragPrice, orderExitPrices } from './positionDragPreview';
 import { paintExitRow, paintOrderEntryRow, paintPositionEntryRow, type PositionRowEnvironment } from './positionRows';
 import type { PositionHitLists, PositionOverlayState } from './positionOverlayTypes';
 import { bindViewportHit, fillRiskZone, type OverlayPass, type TradingHitRect } from './tradingOverlayDrawing';
@@ -124,12 +124,8 @@ export function createPositionOverlay(
       // right flow; the modify wire carries stop_loss/take_profit for orders too.
       for (const order of state.orders) {
         const price = dragPrice(drag, 'order', order.id, order.price) ?? order.price;
-        const orderDrag = drag?.kind === 'order' && drag.id === order.id ? drag : undefined;
-        const previewedStopLoss = orderDrag?.exitPreview ? orderDrag.stopLoss : order.stopLoss;
-        const previewedTakeProfit = orderDrag?.exitPreview ? orderDrag.takeProfit : order.takeProfit;
         const orderId = orderOverlayId(order.id);
-        const sl = dragPrice(drag, 'sl', orderId, previewedStopLoss);
-        const tp = dragPrice(drag, 'tp', orderId, previewedTakeProfit);
+        const { stopLoss: sl, takeProfit: tp } = orderExitPrices(drag, order);
         const lineY = toY(price);
         if (inBand(lineY)) {
           paintOrderEntryRow(env, order, orderId, price, lineY, sl, tp);

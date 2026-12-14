@@ -1,23 +1,140 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppLifecycle } from '../../lifecycle/AppLifecycle';
+import { isAltOnly } from '../../shared/ui/keyboard/shortcutKeys';
+import { offersTextEditing } from '../../shared/ui/textEditing/textEditingTarget';
 import { AccountSwitchGuard } from '../account-switch/AccountSwitchGuard';
-import { AppHeaderFeature } from '../app-header/AppHeaderFeature';
+import { AppHeaderView } from '../app-header/AppHeaderView';
+import { AppNotificationsView } from '../app-header/AppNotificationsView';
 import { BridgeSessionProvider } from '../bridge/BridgeSessionProvider';
+import { useBridgeMarketSelector, useTauriAvailable } from '../bridge/bridgeSelectors';
 import { ChartWorkspaceProvider } from '../chart/ChartWorkspaceProvider';
 import { ChartWorkspaceView } from '../chart/ChartWorkspaceView';
 import { ChartSettingsProvider } from '../chart/chartSettings/ChartSettingsProvider';
 import { DrawingSettingsProvider } from '../tools/drawingSettings/DrawingSettingsProvider';
-import { DrawingToolsView } from '../tools/DrawingToolsView';
+import { DrawingToolRail } from '../tools/rail/DrawingToolRail';
+import { useActivateChartTool } from '../tools/rail/useActivateChartTool';
+import { useChartDrawing } from '../tools/DrawingContextProvider';
+import { CHART_TOOL_PLUGINS } from '../tools/registry';
 import { ExecutionProvider } from '../execution/ExecutionProvider';
 import { IndicatorSettingsProvider } from '../indicators/IndicatorSettingsProvider';
 import { IndicatorActionsMenuProvider } from '../indicators/indicatorActionsMenu/IndicatorActionsMenuProvider';
-import { ObjectTreeDrawer } from '../object-tree/ObjectTreeDrawer';
-import { OrderTicketPanel } from '../order-ticket/OrderTicketPanel';
+import { ObjectTreePanel } from '../object-tree/ObjectTreePanel';
+import { OrderTicketView } from '../order-ticket/OrderTicketView';
 import { OrderTicketProvider } from '../order-ticket/OrderTicketProvider';
-import { SymbolChangeTicketReset } from '../order-ticket/lifecycle/SymbolChangeTicketReset';
+import { useResetOrderTicket } from '../order-ticket/lifecycle/useResetOrderTicket';
+import { AccountSummary } from '../portfolio/AccountSummary';
+import { PortfolioView } from '../portfolio/PortfolioView';
+import { SideDrawer } from '../side-drawers/SideDrawer';
+import { useSideDrawerOpen } from '../side-drawers/SideDrawerProvider';
 import { SideDrawerStrip } from '../side-drawers/SideDrawerStrip';
-import { AppSettingsScope } from '../settings/AppSettingsScope';
+import { AppSettingsProvider } from '../settings/AppSettingsProvider';
+import { AppSettingsView } from '../settings/AppSettingsView';
+import { BridgeScreen } from '../settings/setup/BridgeScreen';
+import { SetupCompleteScreen } from '../settings/setup/SetupCompleteScreen';
 import { SymbolSearchProvider } from '../symbol-search/SymbolSearchProvider';
 import { SymbolSearchView } from '../symbol-search/SymbolSearchView';
+
+/** The header, its notifications and the settings and setup surfaces, all inside the app's settings scope. */
+function AppHeaderFeature() {
+  return (
+    <>
+      <AppHeaderView />
+      <AppNotificationsView />
+      <BridgeScreen />
+      <SetupCompleteScreen />
+      <AppSettingsView />
+    </>
+  );
+}
+
+/**
+ * Resets the ticket when the chart switches to a different symbol. A timeframe
+ * change or a reconnect to the same symbol keeps the symbol, so it keeps the draft.
+ * The first symbol the app shows is not a change.
+ */
+function SymbolChangeTicketReset() {
+  const symbol = useBridgeMarketSelector((market) => market.snapshot.symbol);
+  const resetTradingTicket = useResetOrderTicket();
+  const previousSymbol = useRef(symbol);
+  useEffect(() => {
+    const changed = previousSymbol.current !== '' && previousSymbol.current !== symbol;
+    previousSymbol.current = symbol;
+    if (changed) {
+      resetTradingTicket();
+    }
+  }, [symbol, resetTradingTicket]);
+  return null;
+}
+
+/**
+ * The drawing tools as a whole: the rail of every registered tool, and the Alt bindings the plugins
+ * declare, both activating a tool the one way the chart and the app agree on.
+ */
+function DrawingToolsView() {
+  const { activeChartToolId } = useChartDrawing();
+  const activateTool = useActivateChartTool();
+
+  // The plugin that declares an Alt binding for the pressed key becomes the active tool, the same way picking
+  // it from the rail does. Nothing is claimed while a field is being typed in, so the chart's keys never eat a
+  // letter meant for an input.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isAltOnly(event) || offersTextEditing(event.target)) {
+        return;
+      }
+      const plugin = CHART_TOOL_PLUGINS.find((candidate) => candidate.shortcut?.code === event.code);
+      if (plugin === undefined) {
+        return;
+      }
+      event.preventDefault();
+      activateTool(plugin.id);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activateTool]);
+
+  return <DrawingToolRail activeChartToolId={activeChartToolId} onPick={activateTool} />;
+}
+
+/**
+ * Settings state for everything that reads it: the header, its dialog, the notifications and the chart's
+ * reconnect loader. Its selectors are primitives, so a settings change reaches only the components asking.
+ */
+function AppSettingsScope({ children }: { children: ReactNode }) {
+  const tauriAvailable = useTauriAvailable();
+  return <AppSettingsProvider tauriAvailable={tauriAvailable}>{children}</AppSettingsProvider>;
+}
+
+/** The object tree drawer; the panel mounts only while it is open. */
+function ObjectTreeDrawer() {
+  const open = useSideDrawerOpen('objectTree');
+  return (
+    <SideDrawer drawer="objectTree" className="object-tree-drawer" label="Object tree">
+      {open && <ObjectTreePanel />}
+    </SideDrawer>
+  );
+}
+
+function OrderTicketPanel() {
+  const panelOpen = useSideDrawerOpen('tradePanel');
+  const [hasOpened, setHasOpened] = useState(panelOpen);
+
+  if (panelOpen && !hasOpened) {
+    setHasOpened(true);
+  }
+
+  return (
+    <SideDrawer drawer="tradePanel" className="trade-panel">
+      {hasOpened && (
+        <>
+          <OrderTicketView />
+          <AccountSummary />
+          <PortfolioView />
+        </>
+      )}
+    </SideDrawer>
+  );
+}
 
 export function AppWorkspaceView() {
   return (

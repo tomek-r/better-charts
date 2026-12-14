@@ -108,6 +108,20 @@ export type SettingInputDefinition =
   | SettingInputTime
   | SettingInputEnum;
 
+/**
+ * An input declared by its kind, id, title and default value, plus its kind's own extras (bounds,
+ * options or activeWhen) where it has any. The declaration sites read the same as the input they build.
+ */
+export function settingInput<K extends SettingInputDefinition['kind']>(
+  kind: K,
+  id: string,
+  title: string,
+  defaultValue: Extract<SettingInputDefinition, { kind: K }>['defaultValue'],
+  extras?: Omit<Extract<SettingInputDefinition, { kind: K }>, 'kind' | 'id' | 'title' | 'defaultValue'>,
+): Extract<SettingInputDefinition, { kind: K }> {
+  return { kind, id, title, defaultValue, ...extras } as Extract<SettingInputDefinition, { kind: K }>;
+}
+
 /** One stored value; a value never nests. */
 export type SettingValue = number | boolean | string;
 

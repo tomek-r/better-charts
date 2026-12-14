@@ -45,6 +45,24 @@ function projectedCalculation(
   };
 }
 
+/**
+ * The plugin's indicator calculated on `timeframe`'s own `bars`, the newest bucket taken from the chart's bars,
+ * and written back onto them.
+ */
+function higherCalculation(
+  { indicator, settings, chartBars }: Pick<CalculationInputs, 'indicator' | 'settings' | 'chartBars'>,
+  timeframe: string,
+  bars: readonly RenderBar[],
+  bucketOf: readonly number[],
+  source: HigherTimeframeSource,
+): TimeframeCalculation {
+  const frame = indicator.load(bars, settings, timeframe);
+  return {
+    frame: { ...frame, bars: projectHigherTimeframeFrame(frame, { chartBars, bucketOf }, source) },
+    liveFrom: newestBucketIndex(chartBars, timeframe),
+  };
+}
+
 /** The chart's bars grouped into `timeframe`, calculated, and written back onto the chart's bars. */
 export function groupedCalculation(
   { indicator, settings, chartBars }: CalculationInputs,
@@ -52,11 +70,7 @@ export function groupedCalculation(
   source: HigherTimeframeSource,
 ): TimeframeCalculation {
   const buckets = bucketBars(chartBars, timeframe);
-  const frame = indicator.load(buckets.bars, settings, timeframe);
-  return {
-    frame: { ...frame, bars: projectHigherTimeframeFrame(frame, { chartBars, bucketOf: buckets.bucketOf }, source) },
-    liveFrom: newestBucketIndex(chartBars, timeframe),
-  };
+  return higherCalculation({ indicator, settings, chartBars }, timeframe, buckets.bars, buckets.bucketOf, source);
 }
 
 /**
@@ -70,16 +84,12 @@ export function higherSeriesCalculation(
   bars: readonly RenderBar[],
   source: HigherTimeframeSource,
 ): TimeframeCalculation {
-  const { indicator, settings, chartBars } = inputs;
+  const { chartBars } = inputs;
   const calculationBars = canGroupIntoHigherTimeframe(inputs.chartTimeframe, timeframe)
     ? withFormingBucket(bars, chartBars, timeframe)
     : bars;
   const bucketOf = bucketIndexesOf(calculationBars, timeframe, chartBars);
-  const frame = indicator.load(calculationBars, settings, timeframe);
-  return {
-    frame: { ...frame, bars: projectHigherTimeframeFrame(frame, { chartBars, bucketOf }, source) },
-    liveFrom: newestBucketIndex(chartBars, timeframe),
-  };
+  return higherCalculation(inputs, timeframe, calculationBars, bucketOf, source);
 }
 
 /** The plugin's indicator calculated on `timeframe`'s own `bars`: every chart bar shows the bar it names. */

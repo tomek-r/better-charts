@@ -25,7 +25,7 @@ The [protocol specification](../protocol/bridge-v1.md) defines the wire contract
 
 ## Frontend ownership
 
-`App.tsx` composes the workspace. Feature folders own their providers, views,
+`main.tsx` composes the workspace. Feature folders own their providers, views,
 hooks, rules and styles. `shared/ui` contains generic primitives and does not
 import features. Chart controllers, primitives and overlays belong in
 `features/chart/engine/`; bridge normalization belongs in the bridge adapter.

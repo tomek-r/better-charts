@@ -1,6 +1,7 @@
 import type { CustomBarItemData, PaneRendererCustomData, PriceToCoordinateConverter, Time } from 'lightweight-charts';
 import { barBodyWidth, type DevicePixelRatios } from '../barBodyWidth';
 import { CustomBarRenderer, type SeriesRenderingTarget, type VisibleBarIndices } from '../customBarRenderer';
+import { plottedVisibleBars, sameOriginalData } from '../customBarVisibleRange';
 import { pointFigureBoxSize, type PointFigureBar } from './pointFigureBox';
 import { pointFigureColumn } from './pointFigureColumn';
 import { POINT_FIGURE_DEFAULT_OPTIONS, type PointFigureOptions } from './pointFigureOptions';
@@ -79,18 +80,9 @@ function columnGeometries(
   boxSize: number,
   priceConverter: PriceToCoordinateConverter,
 ): ColumnGeometry[] {
-  const columns: ColumnGeometry[] = [];
-  for (let index = visibleBars.from; index < visibleBars.to; index += 1) {
-    const bar = data.bars[index];
-    if (bar === undefined) {
-      continue;
-    }
-    const geometry = columnGeometry(bar.x, bar.originalData, data.barSpacing, boxSize, priceConverter);
-    if (geometry !== null) {
-      columns.push(geometry);
-    }
-  }
-  return columns;
+  return plottedVisibleBars(data.bars, visibleBars, (point, x) =>
+    columnGeometry(x, point, data.barSpacing, boxSize, priceConverter),
+  );
 }
 
 /** Traces one X into the current path: two diagonals across the cell, inset by half a stroke to stay inside it. */
@@ -191,13 +183,10 @@ export class PointFigureRenderer extends CustomBarRenderer<PointFigurePoint, Poi
     if (columns.length === 0) {
       return;
     }
-    target.useBitmapCoordinateSpace(({ context, horizontalPixelRatio, verticalPixelRatio }) => {
-      context.save();
+    this.paintBitmap(target, (context, ratios) => {
       context.lineWidth = MARK_STROKE;
-      const ratios: DevicePixelRatios = { horizontalPixelRatio, verticalPixelRatio };
-      const slotWidth = barBodyWidth(data.barSpacing, horizontalPixelRatio);
+      const slotWidth = barBodyWidth(data.barSpacing, ratios.horizontalPixelRatio);
       paintColumns(context, this.options, columns, slotWidth, ratios);
-      context.restore();
     });
   }
 
@@ -207,7 +196,7 @@ export class PointFigureRenderer extends CustomBarRenderer<PointFigurePoint, Poi
    */
   private boxSizeOf(bars: readonly CustomBarItemData<Time, PointFigurePoint>[]): number {
     const memo = this.boxMemo;
-    if (memo.points.length === bars.length && bars.every((bar, index) => memo.points[index] === bar.originalData)) {
+    if (sameOriginalData(memo.points, bars)) {
       return memo.boxSize;
     }
     const points = bars.map((bar) => bar.originalData);

@@ -11,7 +11,7 @@ import { ChartTimeZoneDisplay } from '../brokerTime/chartTimeZoneDisplay';
 import type { ChartIndicators } from '../indicators/chartIndicators';
 import { chartStatusLine, type ChartStatusLine } from '../legend/chartStatusLine';
 import type { MarketStatus } from '../legend/marketStatus';
-import { MarketStatusIndicator } from '../legend/marketStatusIndicator';
+import { NO_MARKET_SESSION_LABEL } from '../legend/marketStatus';
 import { OhlcReadout } from '../legend/ohlcReadout';
 import type { QuotePrices } from '../quotes/drawnQuote';
 import { ChartFootprintView } from './chartFootprintView';
@@ -43,6 +43,39 @@ export interface ChartReadoutSeams {
   readonly pane: FootprintZoomPane;
   /** Whether the controller is already torn down, which keeps every footprint write off it. */
   readonly isRemoved: () => boolean;
+}
+
+/** The dot's own class, plus the market-status class that colours it. */
+const CLASS_BY_STATUS: Record<MarketStatus, string> = {
+  open: 'chart-market-dot chart-market-open',
+  closed: 'chart-market-dot chart-market-closed',
+  unknown: 'chart-market-dot chart-market-unknown',
+};
+
+/**
+ * The market-session dot beside the legend's OHLC text: green while the shown symbol's market is
+ * open, red while it is closed, grey while that is unknown. The verdict travels as the dot's
+ * tooltip and screen-reader label, so the caller words it.
+ */
+class MarketStatusIndicator {
+  private readonly element: HTMLSpanElement;
+
+  constructor(container: HTMLElement) {
+    this.element = document.createElement('span');
+    this.element.setAttribute('role', 'status');
+    container.appendChild(this.element);
+    this.set('unknown', NO_MARKET_SESSION_LABEL);
+  }
+
+  set(status: MarketStatus, label: string): void {
+    this.element.className = CLASS_BY_STATUS[status];
+    this.element.setAttribute('aria-label', label);
+    this.element.title = label;
+  }
+
+  destroy(): void {
+    this.element.remove();
+  }
 }
 
 /**

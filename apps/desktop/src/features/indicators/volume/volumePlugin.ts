@@ -1,8 +1,8 @@
-import type { SettingValues } from '../../chart/engine/settings/settingInputs';
-import { settingStyleKey, type SettingStyleColor } from '../../chart/engine/settings/settingStyles';
+import { settingInput, type SettingValues } from '../../chart/engine/settings/settingInputs';
+import { settingStyleKey } from '../../chart/engine/settings/settingStyles';
 import type { ChartIndicatorPlugin } from '../chartIndicatorPlugin';
 import { booleanSetting } from '../indicatorSettingValues';
-import { lengthInput, lineStyle } from '../indicatorInputs';
+import { childColorStyle, lengthInput, lineStyle } from '../indicatorInputs';
 import { plotTypeStyle } from '../plotTypes';
 import {
   DEFAULT_FALLING_COLOR,
@@ -28,11 +28,6 @@ const MA_LINE_VISIBLE = false;
 /** The MA's two inputs, in the order the legend names them. */
 const MA_INPUT_IDS = [MA_TYPE_INPUT, MA_LENGTH_INPUT];
 
-/** One column colour, rendered under the Volume toggle. */
-function volumeColorStyle(id: string, title: string, color: string): SettingStyleColor {
-  return { kind: 'color', id, title, parentId: VOLUME_STYLE, defaults: { color } };
-}
-
 /** The MA line's style entry, off until the user switches it on in the Style tab. */
 function volumeAverageStyle(): ReturnType<typeof lineStyle> {
   const line = lineStyle(MA_STYLE, 'Volume MA', DEFAULT_MA_COLOR);
@@ -55,16 +50,12 @@ export const volumePlugin = {
   pane: 'own',
   legendInputIds: averageInputIds,
   inputs: [
-    {
-      kind: 'enum',
-      id: MA_TYPE_INPUT,
-      title: 'MA Type',
-      defaultValue: DEFAULT_MA_TYPE,
+    settingInput('enum', MA_TYPE_INPUT, 'MA Type', DEFAULT_MA_TYPE, {
       options: [
         { value: SMA_TYPE, title: SMA_TYPE },
         { value: EMA_TYPE, title: EMA_TYPE },
       ],
-    },
+    }),
     lengthInput(DEFAULT_MA_LENGTH, { id: MA_LENGTH_INPUT, title: 'MA Length' }),
   ],
   styles: [
@@ -75,8 +66,8 @@ export const volumePlugin = {
       priceLineId: PRICE_LINE_STYLE,
       inlineWithId: GROWING_STYLE,
     }),
-    volumeColorStyle(GROWING_STYLE, 'Growing', DEFAULT_GROWING_COLOR),
-    volumeColorStyle(FALLING_STYLE, 'Falling', DEFAULT_FALLING_COLOR),
+    childColorStyle(GROWING_STYLE, 'Growing', DEFAULT_GROWING_COLOR, VOLUME_STYLE),
+    childColorStyle(FALLING_STYLE, 'Falling', DEFAULT_FALLING_COLOR, VOLUME_STYLE),
     volumeAverageStyle(),
   ],
   indicatorClass: VolumeIndicator,

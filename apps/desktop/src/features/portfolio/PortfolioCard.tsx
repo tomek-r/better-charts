@@ -1,10 +1,14 @@
 import type { PortfolioSnapshot } from '../../shared/bridge/types';
 import { closeTargetKey, type ExecutionCommandState } from '../execution/useExecutionCommands';
 import type { PortfolioAccount } from './accountAmount';
-import { countLabel } from './countLabel';
 import { PortfolioRow } from './PortfolioRow';
 
 const MAX_VISIBLE_POSITIONS = 8;
+
+/** "1 position", "2 positions": the noun is plural for every count but one. */
+function countLabel(count: number, singularNoun: string): string {
+  return `${count} ${singularNoun}${count === 1 ? '' : 's'}`;
+}
 
 export function PortfolioCard({
   portfolio,

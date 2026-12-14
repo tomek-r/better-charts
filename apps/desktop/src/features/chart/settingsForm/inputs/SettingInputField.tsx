@@ -64,25 +64,20 @@ function SettingControlCell({ definition, controlId, value, onChange, disabled, 
   );
 }
 
-/** One input's title, the visible label of the row it opens. */
-export function SettingInputTitle({ definition, controlId }: SettingFieldProps) {
+/**
+ * One input's title: the visible label of its row, or the out-of-sight name of an inline row's later control
+ * under the visually-hidden class.
+ */
+export function SettingInputTitle({
+  definition,
+  controlId,
+  className = 'drawing-settings-label',
+}: SettingFieldProps & { readonly className?: string }) {
   if (definition.title === '') {
     return null;
   }
   return (
-    <label className="drawing-settings-label" htmlFor={controlId}>
-      {definition.title}
-    </label>
-  );
-}
-
-/** The name of an inline row's later control, which the row shows no title for. */
-export function SettingQuietTitle({ definition, controlId }: SettingFieldProps) {
-  if (definition.title === '') {
-    return null;
-  }
-  return (
-    <label className="visually-hidden" htmlFor={controlId}>
+    <label className={className} htmlFor={controlId}>
       {definition.title}
     </label>
   );

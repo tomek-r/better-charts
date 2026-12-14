@@ -113,6 +113,12 @@ export function screenPointOf(
   return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
 }
 
+/** The fractional bar slot of an instant, 0 while the loaded bars cannot place it. */
+export function slotOrZeroOf(barSeries: TimeModel, timeMs: number): number {
+  const slot = fractionalSlotOf(barSeries, timeMs);
+  return Number.isFinite(slot) ? slot : 0;
+}
+
 /**
  * The time and price an anchor holds, or undefined while it holds no pair: a price-only or a time-only
  * anchor. Every drawing whose anchors are placed as points reads them through this one check.

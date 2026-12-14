@@ -1,5 +1,6 @@
 import type { IChartApi } from 'lightweight-charts';
-import { SETTINGS_ICON_PATH } from '../../../../shared/ui/icons/SettingsIcon';
+import { samePlainValue } from '../../../../shared/samePlainValue';
+import { SETTINGS_ICON_PATH } from '../../../../shared/ui/icons/sharedIcons';
 import { PRICE_SCALE_ID } from './priceScaleId';
 
 /**
@@ -52,15 +53,7 @@ function setEdge(button: HTMLButtonElement, edge: 'left' | 'top' | 'width' | 'he
 
 /** Whether two placements draw the gear in the same cell, so the second one has nothing to write. */
 function samePlacement(first: CornerPlacement, second: CornerPlacement | null): boolean {
-  if (second === null) {
-    return false;
-  }
-  return (
-    first.left === second.left &&
-    first.top === second.top &&
-    first.width === second.width &&
-    first.height === second.height
-  );
+  return second !== null && samePlainValue(first, second);
 }
 
 /**

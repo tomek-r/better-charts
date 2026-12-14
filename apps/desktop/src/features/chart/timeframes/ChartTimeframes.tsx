@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useRef, useState } from 'react';
 import { timeframeOptions } from '../../../shared/bridge/timeframes';
 import {
   RANGE_INTERVALS,
@@ -10,12 +10,14 @@ import {
   seriesTimeframeOf,
 } from '../../../shared/bridge/chartIntervals';
 import { CaretIcon } from '../../../shared/ui/icons/CaretIcon';
+import { useEscapeDismissal, useOutsidePointerDismissal } from '../../../shared/ui/popup/useDismissal';
+import { toggledString } from '../../../shared/storedValue';
 import { useBridgeActions } from '../../bridge/BridgeSessionProvider';
 import { useBridgeChartState, useBridgeConnectionSelector } from '../../bridge/bridgeSelectors';
+import { loadCustomIntervals, saveCustomIntervals, withCustomInterval, withoutCustomInterval } from './customIntervals';
 import { TimeframeMenu } from './menu/TimeframeMenu';
-import { useCustomIntervals } from './useCustomIntervals';
+import { loadTimeframeFavorites, saveTimeframeFavorites } from './timeframeFavorites';
 import { useSlowIntervalRequest } from './useSlowIntervalRequest';
-import { useTimeframeFavorites } from './useTimeframeFavorites';
 
 /** One shared empty list, so a bridge that advertises no timeframes allocates nothing per render. */
 const NO_TIMEFRAMES: readonly string[] = [];
@@ -37,27 +39,18 @@ function wireBefore(entries: readonly { wire: string }[], index: number): string
 
 /** Closes on Escape (returning focus to the trigger) and on a pointer press outside `anchor`. */
 function useDismiss(open: boolean, anchor: React.RefObject<HTMLElement | null>, close: (refocus: boolean) => void) {
-  useEffect(() => {
-    if (!open) {
-      return;
+  const dismissOnEscape = useCallback(() => {
+    if (open) {
+      close(true);
     }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        close(true);
-      }
-    };
-    const onPointerDown = (event: PointerEvent) => {
-      if (!anchor.current?.contains(event.target as Node)) {
-        close(false);
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    document.addEventListener('pointerdown', onPointerDown);
-    return () => {
-      document.removeEventListener('keydown', onKeyDown);
-      document.removeEventListener('pointerdown', onPointerDown);
-    };
-  }, [open, anchor, close]);
+  }, [open, close]);
+  const dismissOnOutside = useCallback(() => {
+    if (open) {
+      close(false);
+    }
+  }, [open, close]);
+  useEscapeDismissal(dismissOnEscape);
+  useOutsidePointerDismissal(anchor, dismissOnOutside);
 }
 
 export function ChartTimeframes() {
@@ -69,8 +62,29 @@ export function ChartTimeframes() {
   }));
   const { requestInterval } = useBridgeActions();
   const { pendingInterval, slowInterval, trackRequest } = useSlowIntervalRequest({ timeframe, symbol, chartError });
-  const { favorites, toggleFavorite } = useTimeframeFavorites();
-  const { customIntervals, addCustomInterval, removeCustomInterval } = useCustomIntervals();
+  const [favorites, setFavorites] = useState(() => loadTimeframeFavorites());
+  const toggleFavorite = useCallback((wire: string) => {
+    setFavorites((current) => {
+      const next = toggledString(current, wire);
+      saveTimeframeFavorites(next);
+      return next;
+    });
+  }, []);
+  const [customIntervals, setCustomIntervals] = useState<readonly string[]>(() => loadCustomIntervals());
+  const addCustomInterval = useCallback((wire: string) => {
+    setCustomIntervals((current) => {
+      const next = withCustomInterval(current, wire);
+      saveCustomIntervals(next);
+      return next;
+    });
+  }, []);
+  const removeCustomInterval = useCallback((wire: string) => {
+    setCustomIntervals((current) => {
+      const next = withoutCustomInterval(current, wire);
+      saveCustomIntervals(next);
+      return next;
+    });
+  }, []);
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
   const chevronRef = useRef<HTMLButtonElement>(null);

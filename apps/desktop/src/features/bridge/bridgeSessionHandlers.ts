@@ -1,5 +1,6 @@
 import type { AccountSnapshot, BridgeStatus, PortfolioSnapshot } from '../../shared/bridge/types';
 import { bridgeIdentityKey } from '../../shared/bridge/bridgeIdentity';
+import { samePlainValue } from '../../shared/samePlainValue';
 import { normalizeAccount, normalizePortfolio } from './bridgePayloadNormalizers';
 import type { AccountRefs, PayloadEvent } from './bridgeEventTypes';
 import type { SavedWindowRestoreState } from './lastChartSelection/savedWindowRestore';
@@ -40,37 +41,12 @@ interface BridgeSessionHandlersDependencies {
   restoreState: SavedWindowRestoreState;
 }
 
-/** Every field of an `AccountSnapshot`, listed so a republished account is compared as a whole. */
-const ACCOUNT_SNAPSHOT_FIELD_MAP: Record<keyof AccountSnapshot, true> = {
-  accountLogin: true,
-  brokerServer: true,
-  currency: true,
-  currencyDigits: true,
-  balance: true,
-  equity: true,
-  margin: true,
-  freeMargin: true,
-  marginLevel: true,
-  leverage: true,
-  marginMode: true,
-  tradeAllowed: true,
-  expertAllowed: true,
-  accountTradeMode: true,
-  accountTradeModeName: true,
-  marginCallLevel: true,
-  stopOutLevel: true,
-  marginLevelsMode: true,
-  marginLevelsUnit: true,
-  accountCompany: true,
-};
-const ACCOUNT_SNAPSHOT_FIELDS = Object.keys(ACCOUNT_SNAPSHOT_FIELD_MAP) as (keyof AccountSnapshot)[];
-
 /** True when the bridge republished the account unchanged, so the store has nothing new to render. */
 export function sameAccountSnapshot(current: AccountSnapshot | undefined, next: AccountSnapshot): boolean {
   if (!current) {
     return false;
   }
-  return ACCOUNT_SNAPSHOT_FIELDS.every((field) => Object.is(current[field], next[field]));
+  return samePlainValue(current, next);
 }
 
 /** Status, account and portfolio events: they decide when a session starts over and which account owns the data. */

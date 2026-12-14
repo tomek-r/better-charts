@@ -1,0 +1,65 @@
+import type { ComponentType } from 'react';
+import { CanvasIcon, ScalesIcon, StatusLineIcon } from '../../../../shared/ui/icons/sharedIcons';
+import { CandlesIcon } from '../../../object-tree/CandlesIcon';
+import { CANVAS_SETTINGS } from '../canvasSettings';
+import type { ChartSettings, SettingsGroupKey } from '../chartSettings';
+import { withCanvasValue, withScalesValue, withStatusLineValue } from '../chartSettings';
+import { SCALES_SETTINGS } from '../scalesSettings';
+import { STATUS_LINE_SETTINGS } from '../statusLineSettings';
+import type { ChartSettingValue, SettingsSectionFields } from '../settingFields';
+import { SettingsSection } from './SettingsSection';
+import { SymbolSettingsPanel } from './SymbolSettingsPanel';
+import type { ChartSettingsPanelProps } from './chartSettingsPanelProps';
+
+/**
+ * The panel of one settings group tab: the group's sections over the group's values, each edit written back
+ * through the group's own with-value setter. One factory because the three group tabs differ only in those.
+ */
+function groupSettingsPanel(
+  sections: readonly SettingsSectionFields[],
+  group: SettingsGroupKey,
+  withValue: (settings: ChartSettings, key: string, value: ChartSettingValue) => ChartSettings,
+): ComponentType<ChartSettingsPanelProps> {
+  function GroupSettingsPanel({ settings, onChange }: ChartSettingsPanelProps) {
+    const setValue = (key: string, value: ChartSettingValue) => onChange(withValue(settings, key, value));
+    return (
+      <>
+        {sections.map((section) => (
+          <SettingsSection key={section.title} section={section} values={settings[group]} onChange={setValue} />
+        ))}
+      </>
+    );
+  }
+  return GroupSettingsPanel;
+}
+
+/** One tab of the dialog's left column: its title, the icon beside it, and the panel it opens. */
+interface ChartSettingsTab {
+  readonly id: string;
+  readonly title: string;
+  readonly Icon: ComponentType;
+  readonly Panel: ComponentType<ChartSettingsPanelProps>;
+}
+
+/** The dialog's tabs, in order; it opens on the first. A new tab is one entry here. */
+export const CHART_SETTINGS_TABS: readonly ChartSettingsTab[] = [
+  { id: 'symbol', title: 'Symbol', Icon: CandlesIcon, Panel: SymbolSettingsPanel },
+  {
+    id: 'statusLine',
+    title: 'Status line',
+    Icon: StatusLineIcon,
+    Panel: groupSettingsPanel(STATUS_LINE_SETTINGS, 'statusLine', withStatusLineValue),
+  },
+  {
+    id: 'scales',
+    title: 'Scales and lines',
+    Icon: ScalesIcon,
+    Panel: groupSettingsPanel(SCALES_SETTINGS, 'scales', withScalesValue),
+  },
+  {
+    id: 'canvas',
+    title: 'Canvas',
+    Icon: CanvasIcon,
+    Panel: groupSettingsPanel(CANVAS_SETTINGS, 'canvas', withCanvasValue),
+  },
+];

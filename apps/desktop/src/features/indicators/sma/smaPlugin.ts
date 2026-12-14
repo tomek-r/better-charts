@@ -1,13 +1,10 @@
-import type { ChartIndicatorPlugin } from '../chartIndicatorPlugin';
-import { lengthInput, lineStyle, sourceInput } from '../indicatorInputs';
-import { DEFAULT_COLOR, DEFAULT_LENGTH, DEFAULT_SOURCE, PLOT_STYLE, SmaIndicator } from './smaIndicator';
+import { movingAveragePlugin } from '../closedAverageIndicator';
+import { SmaIndicator } from './smaIndicator';
 
-export const smaPlugin = {
+export const smaPlugin = movingAveragePlugin({
   id: 'sma',
   title: 'Moving Average Simple',
   shortTitle: 'SMA',
-  pane: 'overlay',
-  inputs: [lengthInput(DEFAULT_LENGTH), sourceInput(DEFAULT_SOURCE)],
-  styles: [lineStyle(PLOT_STYLE, 'MA', DEFAULT_COLOR)],
+  styleTitle: 'MA',
   indicatorClass: SmaIndicator,
-} as const satisfies ChartIndicatorPlugin;
+});

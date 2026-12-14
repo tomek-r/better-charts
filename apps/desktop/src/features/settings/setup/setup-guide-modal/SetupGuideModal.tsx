@@ -2,12 +2,11 @@ import { useCallback, useEffect, useRef } from 'react';
 import { useExitAnimation } from '../../../../shared/ui/animation/useExitAnimation';
 import { useBackdropDismiss } from '../../../../shared/ui/dialog/useBackdropDismiss';
 import { useDraggablePanel } from '../../../../shared/ui/dialog/useDraggablePanel';
+import { LoadingMessage } from '../../../../shared/ui/loading/LoadingMessage';
 import { popupOwnsKeyboard } from '../../../../shared/ui/popup/popupKeyboardOwnership';
 import { useAppSettingsActions, useSetupGuideStep } from '../../AppSettingsProvider';
 import { SetupGuideStep } from '../../useAppSettings';
-import { GuideCloseIcon } from './GuideCloseIcon';
 import { useInstallToMt5 } from './installation/useInstallToMt5';
-import { ConnectStep } from './steps/ConnectStep';
 import { FindMt5Step } from './steps/FindMt5Step';
 import { InstallStep } from './steps/InstallStep';
 
@@ -26,6 +25,20 @@ const PREVIOUS_STEP: Partial<Record<SetupGuideStep, SetupGuideStep>> = {
   [SetupGuideStep.Connect]: SetupGuideStep.Install,
 };
 
+function GuideCloseIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" focusable="false">
+      <path
+        d="M5.2 5.2l7.6 7.6M12.8 5.2L5.2 12.8"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        fill="none"
+      />
+    </svg>
+  );
+}
+
 /** Where the guide stands: the current step carries `aria-current`, the others only their name. */
 function StepIndicator({ current }: { current: SetupGuideStep }) {
   return (
@@ -36,6 +49,35 @@ function StepIndicator({ current }: { current: SetupGuideStep }) {
         </li>
       ))}
     </ol>
+  );
+}
+
+const CONNECT_CHECKLIST = [
+  'BetterChartsBridge is attached to a chart',
+  'The Algo Trading button in the MetaTrader 5 toolbar is on',
+  '127.0.0.1 is listed in MetaTrader 5 Tools → Options → Expert Advisors → "Allow WebRequest for listed URL"',
+  "The EA uses this app's token (Install and restart MT5 sets it)",
+] as const;
+
+/**
+ * Step 3: waits for the EA, naming what has to be true in MetaTrader 5 for it to
+ * answer. The bridge's own connection finishes the setup while this step is open; a
+ * refusal the bridge reports is the bottom-right notices' job, so nothing here repeats
+ * or outlives what they say.
+ */
+function ConnectStep() {
+  return (
+    <section className="setup-guide-step" aria-labelledby="setup-guide-connect-title">
+      <h3 className="setup-guide-title visually-hidden" id="setup-guide-connect-title">
+        Connect
+      </h3>
+      <LoadingMessage title="Waiting for the EA to connect…" hint="The chart appears as soon as the EA answers." />
+      <ul className="setup-guide-checklist">
+        {CONNECT_CHECKLIST.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

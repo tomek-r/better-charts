@@ -9,7 +9,7 @@ import {
 } from 'react';
 import { CaretIcon } from '../../../shared/ui/icons/CaretIcon';
 import { EyeCrossedIcon, EyeIcon, TrashIcon } from '../../../shared/ui/icons/drawingActionIcons';
-import { SettingsIcon } from '../../../shared/ui/icons/SettingsIcon';
+import { SettingsIcon } from '../../../shared/ui/icons/sharedIcons';
 import { focusFirstRow, handleMenuKey } from '../../../shared/ui/popup/popupMenuKeys';
 import { usePopupPlacement } from '../../../shared/ui/popup/usePopupPlacement';
 import { LayersIcon } from '../../side-drawers/sideDrawerIcons';

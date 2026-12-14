@@ -6,6 +6,12 @@ import {
   INDICATOR_VISIBILITY_LABELS,
   REMOVE_INDICATOR_LABEL,
 } from './indicatorLegendLabels';
+import {
+  createElementWithClass,
+  createLegendValueNode,
+  writeLegendValue,
+  type LegendValueNode,
+} from './legendValueNode';
 
 /**
  * The words naming an attached indicator: the plugin's short title, then the inputs it names after it,
@@ -59,13 +65,6 @@ export interface IndicatorLegendSource {
   digits(): number;
 }
 
-/** One plot's value span, with the text and colour it shows, so a refresh writes only what moved. */
-interface ValueNode {
-  readonly element: HTMLSpanElement;
-  text: string;
-  color: string;
-}
-
 /** One row's elements; they outlive a refresh, so hover and focus survive a crosshair move. */
 interface RowView {
   readonly element: HTMLDivElement;
@@ -75,7 +74,7 @@ interface RowView {
   readonly visibility: HTMLButtonElement;
   readonly values: HTMLSpanElement;
   /** The span each plot's value is written in, kept so a refresh rewrites text instead of rebuilding the row. */
-  valueNodes: ValueNode[];
+  valueNodes: LegendValueNode[];
   hidden: boolean;
 }
 
@@ -121,15 +120,6 @@ const TRASH_PATHS = ['M2 3h8', 'M4.5 3V2h3v1', 'M3 3l.5 7.5h5L9 3', 'M5 5v4M7 5v
 const MORE_DOT_XS = [3, 6, 9];
 const MORE_DOT_Y = 6;
 const MORE_DOT_RADIUS = 1;
-
-function createElementWithClass<K extends keyof HTMLElementTagNameMap>(
-  tagName: K,
-  className: string,
-): HTMLElementTagNameMap[K] {
-  const element = document.createElement(tagName);
-  element.className = className;
-  return element;
-}
 
 function createIcon(className: string, viewBox: string, paths: readonly string[]): SVGSVGElement {
   const icon = document.createElementNS(SVG_NAMESPACE, 'svg');
@@ -183,29 +173,6 @@ function createActionButton(
 /** A plot's value written with `decimals` digits; a plot without a value shows the empty marker. */
 function formatValue(value: number | null, decimals: number): string {
   return value === null ? NO_VALUE_TEXT : value.toFixed(decimals);
-}
-
-/**
- * Writes a plot's value into the span the row keeps for it, touching the text and the colour only when they moved.
- * The colour is compared with the one last written because the browser rewrites `style.color` as `rgb(...)`, so
- * reading it back would never equal the hex colour a plot names.
- */
-function applyValueText(node: ValueNode, value: IndicatorLegendValue, decimals: number): void {
-  const text = formatValue(value.value, decimals);
-  if (node.text !== text) {
-    node.text = text;
-    node.element.textContent = text;
-  }
-  if (node.color !== value.color) {
-    node.color = value.color;
-    node.element.style.color = value.color;
-  }
-}
-
-function createValueNode(value: IndicatorLegendValue, decimals: number): ValueNode {
-  const node: ValueNode = { element: createElementWithClass('span', VALUE_CLASS), text: '', color: '' };
-  applyValueText(node, value, decimals);
-  return node;
 }
 
 /** The inputs as the row writes them after the title: the word between the two runs stays in the text. */
@@ -395,12 +362,16 @@ export class IndicatorLegend {
       this.rebuildValues(view, row.values, decimals);
       return;
     }
-    row.values.forEach((value, index) => applyValueText(view.valueNodes[index], value, decimals));
+    row.values.forEach((value, index) =>
+      writeLegendValue(view.valueNodes[index], formatValue(value.value, decimals), value.color),
+    );
   }
 
   /** Builds the value run again: one span per plot after the separator, or nothing for a row without values. */
   private rebuildValues(view: RowView, values: readonly IndicatorLegendValue[], decimals: number): void {
-    view.valueNodes = values.map((value) => createValueNode(value, decimals));
+    view.valueNodes = values.map((value) =>
+      createLegendValueNode(VALUE_CLASS, formatValue(value.value, decimals), value.color),
+    );
     if (view.valueNodes.length === 0) {
       // An indicator whose status line shows no values keeps only its words, with no separator left over.
       view.values.replaceChildren();

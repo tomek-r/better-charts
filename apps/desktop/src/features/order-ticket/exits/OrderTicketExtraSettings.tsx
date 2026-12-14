@@ -1,6 +1,7 @@
 import type { TimeInForce } from '../../../shared/bridge/types';
 import { Select, type SelectOption } from '../../../shared/ui/select/Select';
-import { useOrderTicketExtraSettings } from './useOrderTicketExtraSettings';
+import { useStore } from 'zustand';
+import { useOrderTicketStores } from '../draft/orderTicketContext';
 
 const TIME_IN_FORCE_OPTIONS: readonly SelectOption[] = [
   { value: 'gtc', label: 'GTC' },
@@ -10,12 +11,11 @@ const TIME_IN_FORCE_OPTIONS: readonly SelectOption[] = [
 ];
 
 export function OrderTicketExtraSettings() {
-  const {
-    open: extraSettingsOpen,
-    setOpen: setExtraSettingsOpen,
-    timeInForce,
-    setTimeInForce,
-  } = useOrderTicketExtraSettings();
+  const stores = useOrderTicketStores();
+  const extraSettingsOpen = useStore(stores.editor, (state) => state.extraSettingsOpen);
+  const setExtraSettingsOpen = stores.setters.editor.setExtraSettingsOpen;
+  const timeInForce = useStore(stores.draft, (state) => state.timeInForce);
+  const setTimeInForce = stores.setters.draft.setTimeInForce;
   return (
     <>
       <div className="ticket-collapse">

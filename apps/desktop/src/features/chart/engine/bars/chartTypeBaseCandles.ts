@@ -1,7 +1,10 @@
 import type { Candle } from '../../../../shared/bridge/types';
 import { sameChartTypeParameters, type ChartTypeAppearance } from '../barStyle/chartTypeAppearance';
 
-/** Whether two candles hold the same bar, which decides if an answer moved anything at all. */
+/**
+ * Whether two candles hold the same bar, which decides if an answer moved anything at all. Field by field,
+ * because whole windows compare per answer.
+ */
 export function sameCandle(first: Candle | undefined, second: Candle | undefined): boolean {
   if (first === undefined || second === undefined) {
     return first === second;

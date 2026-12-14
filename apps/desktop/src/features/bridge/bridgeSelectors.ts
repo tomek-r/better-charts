@@ -37,14 +37,6 @@ export interface BridgeChartState {
   chartError: string | undefined;
 }
 
-export function useBridgeConnection(): BridgeConnection {
-  const stores = useBridgeStoresOf('useBridgeConnection');
-  return useStore(
-    stores.connection,
-    useShallow(({ status, tauriAvailable }) => ({ status, tauriAvailable })),
-  );
-}
-
 export function useBridgeConnectionSelector<T>(selector: (connection: BridgeConnection) => T): T {
   const stores = useBridgeStoresOf('useBridgeConnectionSelector');
   return useStore(

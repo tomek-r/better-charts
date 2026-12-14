@@ -1,10 +1,21 @@
 import type { RenderBar } from '../chart/engine/bars/renderBar';
+import type { IndicatorFrame } from '../chart/engine/indicators/indicatorFrame';
 import { sourceValue } from '../chart/engine/indicators/indicatorSource';
 import type { SettingInputSource, SettingValues } from '../chart/engine/settings/settingInputs';
 import { BarByBarIndicator } from './barByBarIndicator';
+import type { ChartIndicatorPlugin } from './chartIndicatorPlugin';
 import type { ClosedAverage } from './closedAverage';
 import { resolveWindowSettings } from './closedValueWindow';
-import { DEFAULT_LENGTH, DEFAULT_SOURCE, WINDOW_DEFAULTS } from './movingAverageDefaults';
+import { lengthInput, lineStyle, sourceInput } from './indicatorInputs';
+import { linePlotSetting } from './indicatorSettingValues';
+import {
+  DEFAULT_COLOR,
+  DEFAULT_LENGTH,
+  DEFAULT_SOURCE,
+  DEFAULT_WIDTH,
+  PLOT_STYLE,
+  WINDOW_DEFAULTS,
+} from './movingAverageDefaults';
 
 /**
  * An indicator drawing one moving average of its source. SMA and EMA differ only in the average they
@@ -43,4 +54,52 @@ export abstract class ClosedAverageIndicator extends BarByBarIndicator {
   protected commit(bar: RenderBar): void {
     this.average.commit(sourceValue(bar, this.source));
   }
+}
+
+/**
+ * One moving-average indicator: the average it builds at a length, the title its plot carries and how
+ * many bars that average needs before its first value is right (its own length unless warmupOf says otherwise).
+ */
+export function movingAverageIndicator(
+  averageOf: (length: number) => ClosedAverage,
+  plotTitle: string,
+  warmupOf?: (length: number) => number,
+): new () => ClosedAverageIndicator {
+  return class MovingAverageIndicator extends ClosedAverageIndicator {
+    protected averageOf(length: number): ClosedAverage {
+      return averageOf(length);
+    }
+
+    protected warmupFor(length: number): number {
+      return warmupOf === undefined ? length : warmupOf(length);
+    }
+
+    protected frameStyle(settings: SettingValues): Omit<IndicatorFrame, 'bars'> {
+      return {
+        plots: [
+          linePlotSetting(settings, PLOT_STYLE, { title: plotTitle, color: DEFAULT_COLOR, width: DEFAULT_WIDTH }),
+        ],
+      };
+    }
+  };
+}
+
+/** One moving-average plugin: the shared overlay pane, length and source inputs and line style. */
+export function movingAveragePlugin<Id extends string>(options: {
+  readonly id: Id;
+  readonly title: string;
+  readonly shortTitle: string;
+  /** The style row's title, which the SMA words MA where its plot reads SMA. */
+  readonly styleTitle: string;
+  readonly indicatorClass: new () => ClosedAverageIndicator;
+}): ChartIndicatorPlugin<Id> {
+  return {
+    id: options.id,
+    title: options.title,
+    shortTitle: options.shortTitle,
+    pane: 'overlay',
+    inputs: [lengthInput(DEFAULT_LENGTH), sourceInput(DEFAULT_SOURCE)],
+    styles: [lineStyle(PLOT_STYLE, options.styleTitle, DEFAULT_COLOR)],
+    indicatorClass: options.indicatorClass,
+  };
 }

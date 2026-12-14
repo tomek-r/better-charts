@@ -74,24 +74,21 @@ export class VolumeCandlesRenderer extends CustomBarRenderer<VolumeCandlePoint, 
     data: PaneRendererCustomData<Time, VolumeCandlePoint>,
     visibleBars: VisibleBarIndices,
   ): void {
-    target.useBitmapCoordinateSpace(({ context, horizontalPixelRatio, verticalPixelRatio }) => {
+    this.paintBitmap(target, (context, ratios) => {
       const paint: VolumeCandlePaint = {
         context,
         options: this.options,
         priceConverter,
         visibleVolumes: visibleVolumesOf(data.bars, visibleBars),
-        fullWidth: barBodyWidth(data.barSpacing, horizontalPixelRatio),
-        horizontalPixelRatio,
-        verticalPixelRatio,
+        fullWidth: barBodyWidth(data.barSpacing, ratios.horizontalPixelRatio),
+        ...ratios,
       };
-      context.save();
       for (let index = visibleBars.from; index < visibleBars.to; index += 1) {
         const bar = data.bars[index];
         if (bar !== undefined) {
           paintVolumeCandle(paint, bar);
         }
       }
-      context.restore();
     });
   }
 }

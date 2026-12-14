@@ -20,8 +20,8 @@ import type {
 } from '../../chart/engine/tools/toolContract';
 import {
   anchorFromPointer,
-  fractionalSlotOf,
   fromDrawingPoint,
+  slotOrZeroOf,
   timePriceOf,
   toDrawingPoint,
   translateAnchors,
@@ -618,11 +618,7 @@ function bodyDragAnchors(
 
 /** The fractional bar slot an anchor's time sits on; 0 while it holds no time or no bars are loaded. */
 function slotOf(anchor: GeometricAnchor, barSeries: TimeModel): number {
-  if (!('timeMs' in anchor)) {
-    return 0;
-  }
-  const slot = fractionalSlotOf(barSeries, anchor.timeMs);
-  return Number.isFinite(slot) ? slot : 0;
+  return 'timeMs' in anchor ? slotOrZeroOf(barSeries, anchor.timeMs) : 0;
 }
 
 /** The price an anchor holds; 0 while it holds none, which leaves a time-only drawing's prices alone. */
@@ -715,4 +711,14 @@ export function anchorDragHandle(
     shape,
     onDrag: (startAnchors, target) => startAnchors.map((anchor, position) => (position === index ? target : anchor)),
   };
+}
+
+/** One handle at a pane point: its id, dot shape and the drag that moves what it stands for. */
+export function handleOf(
+  id: string,
+  at: { readonly x: number; readonly y: number },
+  shape: GeometricHandle['shape'],
+  onDrag: GeometricHandle['onDrag'],
+): GeometricHandle {
+  return { id, x: at.x, y: at.y, shape, onDrag };
 }

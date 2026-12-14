@@ -156,22 +156,22 @@ export function useOrderTicketOrderCheckEffects(ticket: OrderTicketOrderCheckEff
   // user type a fresh volume (clearing is what returns the field to auto mode).
   // The callback reads the latest draft, but only preview and drag changes trigger this effect.
   const syncPreviewToDraft = useEventCallback(() => {
+    const preview = riskPreview?.draftVersion === riskVersion.current ? riskPreview : undefined;
     if (
-      riskPreview &&
-      riskPreview.draftVersion === riskVersion.current &&
-      riskPreview.symbol === snapshot.symbol &&
-      riskPreview.side === riskSide &&
+      preview &&
+      preview.symbol === snapshot.symbol &&
+      preview.side === riskSide &&
       slOn &&
       !stagedDragging &&
-      riskPreview.stopLoss !== stopLoss
+      preview.stopLoss !== stopLoss
     ) {
       // MT5 normalizes SL to the instrument's tick grid. Make that broker
       // value canonical so the ticket and chart do not alternate between the
       // typed level and the returned level.
-      setStopLoss(riskPreview.stopLoss);
+      setStopLoss(preview.stopLoss);
     }
-    if (!volumeManual && riskPreview !== undefined && riskPreview.draftVersion === riskVersion.current) {
-      setOrderVolume(riskPreview.volume);
+    if (!volumeManual && preview !== undefined) {
+      setOrderVolume(preview.volume);
     }
   });
   useEffect(() => {

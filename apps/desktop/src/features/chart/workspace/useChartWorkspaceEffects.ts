@@ -12,13 +12,28 @@ import { popupOwnsKeyboard, toolFlyoutOpen } from '../../../shared/ui/popup/popu
 import { mt5HistoryTransport } from '../../bridge/market/mt5HistoryTransport';
 import { createIndicatorSeriesSource } from '../../bridge/market/indicatorSeriesTransport';
 import { createIndicatorTickSource } from '../../bridge/market/indicatorTicksTransport';
-import { createChartTypeBarsPort } from '../chartTypes/chartTypeBarPort';
+import type { ChartTypeBarsPort } from '../engine/bars/chartTypeBars';
+import { chartTypeCandles } from '../chartTypes/chartTypeCandles';
+import { computeChartTypeBars } from '../chartTypes/chartTypeCommands';
+import { chartTypeSpecOf } from '../chartTypes/chartTypeSpecs';
 import { useInlineTextEditStore } from '../../tools/drawingToolbar/inlineTextEditStore';
 import type { BridgeSessionState } from '../../bridge/useBridgeSession';
 import type { BridgeSessionLifecycleState } from '../../bridge/BridgeSessionProvider';
 import type { QuoteSnapshot } from '../../../shared/bridge/types';
 import type { OrderTicketStores } from '../../order-ticket/draft/orderTicketStores';
 import type { ChartWorkspaceState } from './useChartWorkspace';
+
+/**
+ * The engine's chart-type port, answered by the backend: the candles the chart holds go to
+ * `compute_chart_type_bars` with the spec the settings chose, and the bars it draws come back as candles the
+ * chart can hold. Read-only — the command reads nothing but the candles it is given.
+ */
+function createChartTypeBarsPort(): ChartTypeBarsPort {
+  return {
+    transform: (candles, appearance) =>
+      computeChartTypeBars(candles, chartTypeSpecOf(appearance)).then(chartTypeCandles),
+  };
+}
 
 export function useChartWorkspaceInitEffects(
   workspace: ChartWorkspaceState,

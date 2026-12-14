@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { isAltOnly } from '../../../shared/ui/keyboard/shortcutKeys';
 import { offersTextEditing } from '../../../shared/ui/textEditing/textEditingTarget';
 import { useChartSettings } from '../chartSettings/ChartSettingsProvider';
 import { withScalesValue } from '../chartSettings/chartSettings';
@@ -7,11 +8,6 @@ import { drawsLogarithmicPrices, priceScaleModeOf } from '../engine/surface/char
 
 const INVERT_KEY_CODE = 'KeyI';
 const LOGARITHMIC_KEY_CODE = 'KeyL';
-
-/** Option with nothing else held on macOS, Alt elsewhere: one binding serves every platform the app runs on. */
-function isAltOnly(event: KeyboardEvent, code: string): boolean {
-  return event.code === code && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
-}
 
 /**
  * The price scale's two shortcuts, the ones the Scales and lines menu names: Option+I (Alt+I) flips the scale
@@ -27,12 +23,12 @@ export function useScalesAndLinesShortcuts(): void {
         return;
       }
       const scales = scalesAppearanceOf(settings.scales);
-      if (isAltOnly(event, INVERT_KEY_CODE)) {
+      if (event.code === INVERT_KEY_CODE && isAltOnly(event)) {
         event.preventDefault();
         keep(withScalesValue(settings, 'invertScale', !scales.invertScale));
         return;
       }
-      if (isAltOnly(event, LOGARITHMIC_KEY_CODE)) {
+      if (event.code === LOGARITHMIC_KEY_CODE && isAltOnly(event)) {
         event.preventDefault();
         const mode = priceScaleModeOf(!drawsLogarithmicPrices(scales.priceScaleMode));
         keep(withScalesValue(settings, 'priceScaleMode', mode));

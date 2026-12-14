@@ -1,4 +1,4 @@
-import { MismatchDirection } from 'lightweight-charts';
+import { MismatchDirection, type IChartApi, type Logical } from 'lightweight-charts';
 
 /** The one series read a value lookup needs: the point a series holds at one logical index. */
 interface SeriesPointSource {
@@ -33,4 +33,31 @@ function colorOf(point: object): string | undefined {
     return point.color;
   }
   return undefined;
+}
+
+/** One plotted point in pane CSS px: where it sits, and the colour its frame gave the point, when it gave one. */
+export interface ChartPoint {
+  readonly x: number;
+  readonly y: number;
+  readonly color: string | undefined;
+}
+
+/** The series a chart point needs: one bar's point, and the price its pane draws that point at. */
+interface PricedSeriesSource extends SeriesPointSource {
+  priceToCoordinate(price: number): number | null;
+}
+
+/**
+ * The point series draws at bar index, in its pane CSS pixels; null where it draws none or the
+ * chart has no coordinate for it. One numericPointAt read serves both the value and its colour.
+ */
+export function chartPointAt(
+  chart: IChartApi | null,
+  series: PricedSeriesSource | null,
+  index: number,
+): ChartPoint | null {
+  const x = chart === null ? null : chart.timeScale().logicalToCoordinate(index as Logical);
+  const point = series === null ? null : numericPointAt(series, index);
+  const y = point === null || series === null ? null : series.priceToCoordinate(point.value);
+  return x === null || y === null ? null : { x, y, color: point?.color };
 }

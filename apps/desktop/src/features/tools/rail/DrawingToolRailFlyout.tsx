@@ -1,5 +1,6 @@
 import { Fragment } from 'react';
 import { StarIcon } from '../../../shared/ui/icons/StarIcon';
+import { altShortcutLabel } from '../../../shared/ui/keyboard/shortcutKeys';
 import { useAppPlatform } from '../../settings/AppSettingsProvider';
 import { DrawingToolIcon } from './DrawingToolIcon';
 import { useFavoriteDrawingTools } from '../favorites/favoriteDrawingTools';
@@ -26,11 +27,6 @@ function sectionRuns(members: readonly RegisteredChartToolPlugin[]): FlyoutSecti
     runs.push({ title, members: [member] });
   }
   return runs;
-}
-
-/** The shortcut as the row writes it: Option on macOS, Alt elsewhere (and while the platform is unknown). */
-function shortcutLabel(key: string, macos: boolean): string {
-  return macos ? `⌥${key}` : `Alt+${key}`;
 }
 
 const FAVORITE_LABELS = { add: 'Add to favorites', remove: 'Remove from favorites' } as const;
@@ -61,7 +57,7 @@ function FlyoutRow({ plugin, active, starred, macos, onPick, onToggleFavorite }:
       >
         <DrawingToolIcon name={id} size={FLYOUT_ROW_ICON_SIZE_PX} />
         <span className="tool-flyout-label">{label}</span>
-        {shortcut !== undefined && <kbd className="tool-flyout-shortcut">{shortcutLabel(shortcut.key, macos)}</kbd>}
+        {shortcut !== undefined && <kbd className="tool-flyout-shortcut">{altShortcutLabel(shortcut.key, macos)}</kbd>}
       </button>
       {placesDrawings && (
         <button

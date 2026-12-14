@@ -1,3 +1,4 @@
+import { Suspense, lazy } from 'react';
 import { BridgeAwaitingScreen, useAwaitingBridgeData } from './BridgeAwaitingScreen';
 import type { WaitCopy } from './BridgeAwaitingScreen';
 import { BridgeNotices } from './BridgeNotices';
@@ -9,7 +10,6 @@ import {
   useSetupCompleted,
   useStandaloneGuideOpen,
 } from '../AppSettingsProvider';
-import { LazyBridgeSetupScreen } from './LazyBridgeSetupScreen';
 
 /** The bridge's own wait: a completed setup that MetaTrader 5 has not sent its data to yet. */
 const AWAITING_MT5_COPY: WaitCopy = {
@@ -22,6 +22,23 @@ const LOADING_MARKET_DATA_COPY: WaitCopy = {
   title: 'Loading market data',
   hint: 'Loading the chart from MetaTrader 5.',
 };
+
+const BridgeSetupScreenChunk = lazy(() =>
+  import('./BridgeSetupScreen').then((module) => ({ default: module.BridgeSetupScreen })),
+);
+
+/**
+ * The first-run setup screen, loaded on first use: devices that finished the setup never mount it,
+ * so they never load its chunk. Until it arrives, the plain blurred backdrop of the screen itself
+ * stands in, so a first launch never flashes the bare workspace.
+ */
+function LazyBridgeSetupScreen() {
+  return (
+    <Suspense fallback={<div className="bridge-screen" aria-hidden="true" />}>
+      <BridgeSetupScreenChunk />
+    </Suspense>
+  );
+}
 
 /**
  * The chart's own wait, which only the full-window screen says: the chart frame draws no copy of it, so it has to

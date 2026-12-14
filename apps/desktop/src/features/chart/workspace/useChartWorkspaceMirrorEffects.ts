@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect } from 'react';
 import type { StagedSlBand } from '../engine/trading/stopLossClamp';
 import type { StagedOrderLevels } from '../engine/trading/stagedOrderOverlay';
 import { quoteDigits } from '../../../shared/format';
+import { samePlainValue } from '../../../shared/samePlainValue';
 import type { BridgeSessionState } from '../../bridge/useBridgeSession';
 import type { OrderTicketCoordination, OrderTicketDraftStore } from '../../order-ticket/draft/orderTicketStores';
 import type { TicketDerivation } from '../../order-ticket/derivation/deriveOrderTicket';
@@ -126,18 +127,7 @@ export function useChartWorkspaceMirrorLayoutEffect(
       slBand,
     };
     const previous = state.order;
-    const changed =
-      !previous ||
-      previous.side !== next.side ||
-      previous.entry !== next.entry ||
-      previous.stopLoss !== next.stopLoss ||
-      previous.takeProfit !== next.takeProfit ||
-      previous.volume !== next.volume ||
-      previous.orderKindLabel !== next.orderKindLabel ||
-      previous.slMoney !== next.slMoney ||
-      previous.tpMoney !== next.tpMoney ||
-      previous.riskRewardLabel !== next.riskRewardLabel ||
-      previous.slBand !== next.slBand;
+    const changed = !previous || !samePlainValue(previous, next);
     state.order = next;
     const priceMoved = stagedPrevPriceRef.current !== state.currentPrice;
     stagedPrevPriceRef.current = state.currentPrice;

@@ -733,7 +733,7 @@ test('a failed portfolio symbol request leaves the displayed selection intact', 
 // close") was removed by the owner, so there is no panel confirm UI to cover
 // here: `pendingModification` is only ever created by OUR chart interactions —
 // SL/TP/order-price drags on the custom position overlay (positionModify /
-// orderModify handlers in App.tsx) — not by any Tauri event or invoke the stub
+// orderModify handlers in useChartModificationDrafts.ts) — not by any Tauri event or invoke the stub
 // can push. (The old positionClose/orderCancel chart handlers were dead code —
 // the library never emitted those events — and were replaced by the overlay's
 // ✕ chips, which call requestClosePosition/requestCancelOrder directly.)

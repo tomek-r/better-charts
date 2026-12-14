@@ -1,3 +1,4 @@
+import { samePlainValue } from '../../shared/samePlainValue';
 import type { SavedIndicator } from '../chart/chartSettings/savedIndicators';
 import { indicatorSettingsSchema } from '../chart/engine/indicators/indicatorDisplaySettings';
 import type { IndicatorRuntime } from '../chart/engine/indicators/indicatorRuntime';
@@ -46,7 +47,7 @@ function syncSavedInstance(runtime: IndicatorSyncRuntime, saved: SavedIndicator)
     runtime.attach(saved.instanceId, saved.definitionId, saved.settings, saved.paneHeight);
     return;
   }
-  if (!sameResolvedSettings(attached.settings, resolvedSettings(saved, plugin))) {
+  if (!samePlainValue(attached.settings, resolvedSettings(saved, plugin))) {
     runtime.setSettings(saved.instanceId, saved.settings);
   }
 }
@@ -54,9 +55,4 @@ function syncSavedInstance(runtime: IndicatorSyncRuntime, saved: SavedIndicator)
 function resolvedSettings(saved: SavedIndicator, plugin: RegisteredChartIndicatorPlugin): SettingValues {
   // The runtime resolves with the display switches too, so this side resolves with the same schema.
   return resolveSettingValues(indicatorSettingsSchema(plugin), saved.settings);
-}
-
-function sameResolvedSettings(left: SettingValues, right: SettingValues): boolean {
-  const keys = Object.keys(left);
-  return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key]);
 }

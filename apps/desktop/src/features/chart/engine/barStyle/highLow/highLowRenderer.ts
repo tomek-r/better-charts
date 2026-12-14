@@ -74,11 +74,10 @@ export class HighLowRenderer extends CustomBarRenderer<HighLowPoint, HighLowOpti
 
   private drawBoxes(target: SeriesRenderingTarget, barSpacing: number, plotted: readonly HighLowGeometry[]): void {
     const { body, borders } = this.options;
-    target.useBitmapCoordinateSpace(({ context, horizontalPixelRatio, verticalPixelRatio }) => {
-      context.save();
-      const bodyWidth = barBodyWidth(barSpacing, horizontalPixelRatio);
+    this.paintBitmap(target, (context, ratios) => {
+      const bodyWidth = barBodyWidth(barSpacing, ratios.horizontalPixelRatio);
       for (const bar of plotted) {
-        const box = deviceBarBox(bar.x, bodyWidth, bar.highY, bar.lowY, { horizontalPixelRatio, verticalPixelRatio });
+        const box = deviceBarBox(bar.x, bodyWidth, bar.highY, bar.lowY, ratios);
         if (body.visible) {
           context.fillStyle = body.color;
           context.fillRect(box.left, box.top, box.width, box.height);
@@ -88,7 +87,6 @@ export class HighLowRenderer extends CustomBarRenderer<HighLowPoint, HighLowOpti
           strokeBodyOutline(context, box);
         }
       }
-      context.restore();
     });
   }
 

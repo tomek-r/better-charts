@@ -2,6 +2,7 @@ import { LineStyle, type IPriceLine, type ISeriesApi } from 'lightweight-charts'
 import type { ChartOverlayState } from '../surface/buildChartPlugins';
 import { orderOverlayId } from '../trading/overlayIds';
 import { TRADING_COLORS } from '../trading/tradingOverlayDrawing';
+import { orderExitPrices } from '../trading/positionDragPreview';
 import {
   DEFAULT_CHART_SCALES_APPEARANCE,
   drawsBidAskLabels,
@@ -149,27 +150,13 @@ export class PriceLineController {
     }
     for (const order of positions.orders) {
       const orderId = orderOverlayId(order.id);
-      const orderDrag = drag?.kind === 'order' && drag.id === order.id ? drag : undefined;
       add(
         `${orderId}:entry`,
         drag?.kind === 'order' && drag.id === order.id ? drag.price : order.price,
         order.side === 'buy' ? TRADING_COLORS.buy : TRADING_COLORS.sell,
       );
-      let stopLoss = order.stopLoss;
-      if (orderDrag?.exitPreview) {
-        stopLoss = orderDrag.stopLoss;
-      }
-      if (drag?.kind === 'sl' && drag.id === orderId) {
-        stopLoss = drag.price;
-      }
+      const { stopLoss, takeProfit } = orderExitPrices(drag, order);
       add(`${orderId}:sl`, stopLoss, TRADING_COLORS.sl);
-      let takeProfit = order.takeProfit;
-      if (orderDrag?.exitPreview) {
-        takeProfit = orderDrag.takeProfit;
-      }
-      if (drag?.kind === 'tp' && drag.id === orderId) {
-        takeProfit = drag.price;
-      }
       add(`${orderId}:tp`, takeProfit, TRADING_COLORS.tp);
     }
 

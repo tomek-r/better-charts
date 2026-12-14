@@ -177,44 +177,35 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
 
   /** A locked drawing ignores edit gestures; false when the collection does not hold that id. */
   setLocked(drawingId: string, locked: boolean): boolean {
-    const entry = this.find(drawingId);
-    if (entry === undefined) {
-      return false;
-    }
-    entry.locked = locked;
-    this.requestRepaint();
-    return true;
+    return this.mutateDrawing(drawingId, (entry) => {
+      entry.locked = locked;
+      return true;
+    });
   }
 
   /** Hides or shows one drawing; it hears about a real change only, and a hidden drawing loses the selection. */
   setVisible(drawingId: string, visible: boolean): boolean {
-    const entry = this.find(drawingId);
-    if (entry === undefined) {
-      return false;
-    }
-    if (entry.visible !== visible) {
-      entry.visible = visible;
-      entry.drawing.visibilityChanged(visible);
-      entry.previewDrawing?.visibilityChanged(visible);
-    }
-    if (!visible && this.selectedId === entry.id) {
-      this.selectedId = null;
-    }
-    this.requestRepaint();
-    return true;
+    return this.mutateDrawing(drawingId, (entry) => {
+      if (entry.visible !== visible) {
+        entry.visible = visible;
+        entry.drawing.visibilityChanged(visible);
+        entry.previewDrawing?.visibilityChanged(visible);
+      }
+      if (!visible && this.selectedId === entry.id) {
+        this.selectedId = null;
+      }
+      return true;
+    });
   }
 
   /** Replaces one drawing's stored settings with the values the tool's definitions accept, dropping any preview. */
   setSettings(drawingId: string, settings: SettingValues): boolean {
-    const entry = this.find(drawingId);
-    if (entry === undefined) {
-      return false;
-    }
-    entry.settings = resolveSettingValues(this.rules, settings);
-    entry.previewSettings = null;
-    this.notifyShownSettings(entry);
-    this.requestRepaint();
-    return true;
+    return this.mutateDrawing(drawingId, (entry) => {
+      entry.settings = resolveSettingValues(this.rules, settings);
+      entry.previewSettings = null;
+      this.notifyShownSettings(entry);
+      return true;
+    });
   }
 
   /**
@@ -222,14 +213,11 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
    * dialog shows while the user edits. False, with nothing changed, when the collection holds no such id.
    */
   previewSettings(drawingId: string, settings: SettingValues): boolean {
-    const entry = this.find(drawingId);
-    if (entry === undefined) {
-      return false;
-    }
-    entry.previewSettings = resolveSettingValues(this.rules, settings);
-    this.notifyShownSettings(entry);
-    this.requestRepaint();
-    return true;
+    return this.mutateDrawing(drawingId, (entry) => {
+      entry.previewSettings = resolveSettingValues(this.rules, settings);
+      this.notifyShownSettings(entry);
+      return true;
+    });
   }
 
   /**
@@ -237,14 +225,14 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
    * unknown or the drawing holds no preview, so a repeated revert changes nothing.
    */
   endSettingsPreview(drawingId: string): boolean {
-    const entry = this.find(drawingId);
-    if (entry === undefined || entry.previewSettings === null) {
-      return false;
-    }
-    entry.previewSettings = null;
-    this.notifyShownSettings(entry);
-    this.requestRepaint();
-    return true;
+    return this.mutateDrawing(drawingId, (entry) => {
+      if (entry.previewSettings === null) {
+        return false;
+      }
+      entry.previewSettings = null;
+      this.notifyShownSettings(entry);
+      return true;
+    });
   }
 
   /**
@@ -254,20 +242,17 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
    * no such id or the tool refuses the anchors.
    */
   previewPoints(drawingId: string, points: readonly ChartDrawingPoint[]): boolean {
-    const entry = this.find(drawingId);
-    if (entry === undefined || !pointsHeldByRule(points, this.rules.points)) {
-      return false;
-    }
-    const preview = this.factory.restore(points);
-    if (preview === undefined) {
-      return false;
-    }
-    entry.previewDrawing?.dispose();
-    entry.previewDrawing = preview;
-    preview.settingsChanged?.(shownSettings(entry));
-    preview.visibilityChanged(entry.visible);
-    this.requestRepaint();
-    return true;
+    return this.mutateDrawing(drawingId, (entry) => {
+      const preview = this.restoreHeld(points);
+      if (preview === undefined) {
+        return false;
+      }
+      entry.previewDrawing?.dispose();
+      entry.previewDrawing = preview;
+      preview.settingsChanged?.(shownSettings(entry));
+      preview.visibilityChanged(entry.visible);
+      return true;
+    });
   }
 
   /**
@@ -275,14 +260,14 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
    * it holds. False, with nothing changed, when the id is unknown or the drawing holds no preview.
    */
   endPointsPreview(drawingId: string): boolean {
-    const entry = this.find(drawingId);
-    if (entry === undefined || entry.previewDrawing === null) {
-      return false;
-    }
-    entry.previewDrawing.dispose();
-    entry.previewDrawing = null;
-    this.requestRepaint();
-    return true;
+    return this.mutateDrawing(drawingId, (entry) => {
+      if (entry.previewDrawing === null) {
+        return false;
+      }
+      entry.previewDrawing.dispose();
+      entry.previewDrawing = null;
+      return true;
+    });
   }
 
   /**
@@ -293,10 +278,10 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
    */
   setPoints(drawingId: string, points: readonly ChartDrawingPoint[]): boolean {
     const index = this.kept.findIndex((entry) => entry.id === drawingId);
-    if (index < 0 || !pointsHeldByRule(points, this.rules.points)) {
+    if (index < 0) {
       return false;
     }
-    const drawing = this.factory.restore(points);
+    const drawing = this.restoreHeld(points);
     if (drawing === undefined) {
       return false;
     }
@@ -326,10 +311,7 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
   importRecords(records: readonly ChartToolDrawingRecord[]): void {
     this.forgetEveryDrawing();
     for (const record of records) {
-      if (!pointsHeldByRule(record.points, this.rules.points)) {
-        continue;
-      }
-      const drawing = this.factory.restore(record.points);
+      const drawing = this.restoreHeld(record.points);
       if (drawing !== undefined) {
         this.keep(drawing, record);
       }
@@ -387,6 +369,24 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
     const settings = shownSettings(kept);
     kept.drawing.settingsChanged?.(settings);
     kept.previewDrawing?.settingsChanged?.(settings);
+  }
+
+  /**
+   * Applies one change to the drawing the collection holds under that id and repaints once it took. A change
+   * the collection refuses answers false and repaints nothing.
+   */
+  private mutateDrawing(drawingId: string, change: (entry: KeptDrawing<Drawing>) => boolean): boolean {
+    const entry = this.find(drawingId);
+    if (entry === undefined || !change(entry)) {
+      return false;
+    }
+    this.requestRepaint();
+    return true;
+  }
+
+  /** The drawing the tool restores from anchors that follow its rules; undefined when it holds none or refuses them. */
+  private restoreHeld(points: readonly ChartDrawingPoint[]): Drawing | undefined {
+    return pointsHeldByRule(points, this.rules.points) ? this.factory.restore(points) : undefined;
   }
 
   private find(drawingId: string): KeptDrawing<Drawing> | undefined {

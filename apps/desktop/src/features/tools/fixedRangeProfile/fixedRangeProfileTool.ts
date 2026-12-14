@@ -1,4 +1,6 @@
 import { ChartDrawingCollection, type ChartDrawingEntry } from '../../chart/engine/drawings/chartDrawingCollection';
+import type { ChartDrawingPoint } from '../../chart/engine/drawings/drawingRecord';
+import type { ChartDrawingFactory } from '../../chart/engine/drawings/toolDrawings';
 import { anchorAtX, type BarAnchor } from '../../chart/engine/tools/barAnchor';
 import {
   type ChartDrawingPaintTarget,
@@ -12,13 +14,38 @@ import {
 import { routePress } from '../geometry/paneBounds';
 import { finishBoundaryDrag, moveBoundary, startBoundaryDrag, type BoundaryDrag } from './boundaryDrag';
 import { FixedRangeProfileDrawing } from './drawing/fixedRangeProfileDrawing';
-import { FixedRangeProfileFactory } from './drawing/fixedRangeProfileFactory';
-import { FIXED_RANGE_PROFILE_POINTS } from './drawing/fixedRangeProfilePoints';
+import { FIXED_RANGE_PROFILE_POINTS, readFixedRangeProfilePoints } from './drawing/fixedRangeProfilePoints';
 import { drawHandles, handleXsFor } from './drawing/handles';
 import { TickProfileRequestQueue } from './requests/tickProfileRequestQueue';
-import { spanBetweenAnchors, type PlacedFixedRangeProfile } from './fixedRangeProfileRange';
+import { lastSlotOpenBefore, spanBetweenAnchors, type PlacedFixedRangeProfile } from './fixedRangeProfileRange';
 import { FIXED_RANGE_PROFILE_INPUTS, FIXED_RANGE_PROFILE_STYLES } from './settingsSchema';
 import { createFixedRangeProfileTestApi, type FixedRangeProfileTestApi } from './testApi';
+
+/**
+ * Turns the anchors the app stored back into fixed range volume profile drawings. A window the loaded bars cannot place
+ * yet stays a drawing without a slot: it exports unchanged, and gets its profile once the bars that
+ * hold it arrive. Only a window the loaded history will never reach is dropped.
+ */
+class FixedRangeProfileFactory implements ChartDrawingFactory<FixedRangeProfileDrawing> {
+  constructor(
+    private readonly host: ChartToolHost,
+    private readonly queue: TickProfileRequestQueue,
+  ) {}
+
+  restore(points: readonly ChartDrawingPoint[]): FixedRangeProfileDrawing | undefined {
+    const window = readFixedRangeProfilePoints(points);
+    if (window === undefined) {
+      return undefined;
+    }
+    const lastSlotOpenMs = lastSlotOpenBefore(this.host.barSeries, window.endMs);
+    const barsLoaded = this.host.barSeries.bars.length > 0;
+    if (lastSlotOpenMs === undefined && barsLoaded) {
+      // These bars start after the window: no slot of theirs can carry its handle.
+      return undefined;
+    }
+    return FixedRangeProfileDrawing.restored(this.host, this.queue, window, lastSlotOpenMs);
+  }
+}
 
 /**
  * The Fixed Range Volume Profile tool: the two-click gesture, the boundary drag and the drawings it

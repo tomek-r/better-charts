@@ -1,4 +1,5 @@
 import { palette } from '../../../../shared/theme/palette';
+import { samePlainValue } from '../../../../shared/samePlainValue';
 import type { RenderBar } from './renderBar';
 
 /** One drawn part of a candle — body, borders or wick — with the colour it takes in each direction. */
@@ -108,16 +109,7 @@ export function candlePointColors(
   };
 }
 
-function sameCandlePart(first: CandlePartAppearance, second: CandlePartAppearance): boolean {
-  return first.visible === second.visible && first.up === second.up && first.down === second.down;
-}
-
 /** Whether two appearances draw the same candles, so a setting that did not change costs no repaint. */
 export function sameCandleAppearance(first: CandleAppearance, second: CandleAppearance): boolean {
-  return (
-    first.colorByPreviousClose === second.colorByPreviousClose &&
-    sameCandlePart(first.body, second.body) &&
-    sameCandlePart(first.borders, second.borders) &&
-    sameCandlePart(first.wick, second.wick)
-  );
+  return samePlainValue(first, second);
 }

@@ -95,44 +95,6 @@ function isRowLabelled({ weights }: ProfileBarsLayout['rows'][number]): boolean 
   return weights.up + weights.down > 0;
 }
 
-interface LabelText {
-  readonly text: string;
-  readonly fontPx: number;
-}
-
-/** The widest of the texts, each measured in its own font; nothing to measure stays infinitely wide. */
-function widestTextWidth(ctx: CanvasRenderingContext2D, texts: readonly LabelText[]): number {
-  let widest = Number.NEGATIVE_INFINITY;
-  for (const { text, fontPx } of texts) {
-    ctx.font = valueFont(fontPx);
-    widest = Math.max(widest, ctx.measureText(text).width);
-  }
-  return widest;
-}
-
-/** The smallest font the rows are written in, which the Bid×Ask headers take. */
-function smallestRowFontPx(rows: ProfileBarsLayout['rows']): number {
-  let smallest = MAX_VALUE_FONT_PX;
-  for (const row of rows) {
-    const fontPx = rowFontPx(row);
-    if (fontPx < smallest) {
-      smallest = fontPx;
-    }
-  }
-  return smallest;
-}
-
-/** The top of the highest labelled row, which the column starts at. */
-function highestLabelledTopOf(labelledRows: ProfileBarsLayout['rows'], lowestRowBottom: number): number {
-  let highest = lowestRowBottom;
-  for (const { top } of labelledRows) {
-    if (top < highest) {
-      highest = top;
-    }
-  }
-  return highest;
-}
-
 /** The Bid×Ask header baselines, present only in Up/Down. */
 interface HeaderYs {
   readonly headerTopY: number;
@@ -146,7 +108,8 @@ interface ColumnExtent extends Partial<HeaderYs> {
 }
 
 interface ColumnShape {
-  readonly labelledRows: ProfileBarsLayout['rows'];
+  /** The top of the highest labelled row, which the column starts at. */
+  readonly highestTop: number;
   readonly lowestRowBottom: number;
   /** The font of the headers: the smallest row font. */
   readonly smallFontPx: number;
@@ -157,8 +120,7 @@ interface ColumnShape {
  * From the highest labelled row to the bottom of the lowest row. A header sits HEADER_GAP above the first and
  * under the second, and the column grows by the header's height at each end.
  */
-function columnExtentOf({ labelledRows, lowestRowBottom, smallFontPx, hasHeaders }: ColumnShape): ColumnExtent {
-  const highestTop = highestLabelledTopOf(labelledRows, lowestRowBottom);
+function columnExtentOf({ highestTop, lowestRowBottom, smallFontPx, hasHeaders }: ColumnShape): ColumnExtent {
   if (!hasHeaders) {
     return { top: highestTop, bottom: lowestRowBottom };
   }
@@ -190,28 +152,36 @@ export function drawProfileValueLabels(
   if (!appearance.valuesVisible || rows.length === 0) {
     return NOTHING_PAINTED;
   }
-  const labelledRows = rows.filter(isRowLabelled);
   const lowestRowBottom = layout.bottom;
-  const smallFontPx = smallestRowFontPx(rows);
   const { hasHeaders } = VALUE_LABELS_BY_MODE[appearance.volumeMode];
-  const extent = columnExtentOf({ labelledRows, lowestRowBottom, smallFontPx, hasHeaders });
-  // Each label is written once a frame, then measured and drawn from that one text.
-  const texts = labelledRows.map((row) => ({
-    text: rowValueText(appearance.volumeMode, row.weights),
-    fontPx: rowFontPx(row),
-    middleY: (row.top + row.bottom) / 2,
-  }));
-  const measuredTexts: readonly LabelText[] = hasHeaders
-    ? [...texts, { text: UP_DOWN_HEADER, fontPx: smallFontPx }]
-    : texts;
-
   ctx.save();
   ctx.globalAlpha = 1;
-  const {
-    centerX: textX,
-    boxLeft,
-    boxRight,
-  } = COLUMN_PLACEMENT_BY_SIDE[appearance.valuesSide](anchorX, widestTextWidth(ctx, measuredTexts));
+  let smallFontPx = MAX_VALUE_FONT_PX;
+  let highestTop = lowestRowBottom;
+  let widest = Number.NEGATIVE_INFINITY;
+  const texts: { text: string; fontPx: number; middleY: number }[] = [];
+  for (const row of rows) {
+    const fontPx = rowFontPx(row);
+    if (fontPx < smallFontPx) {
+      smallFontPx = fontPx;
+    }
+    if (!isRowLabelled(row)) {
+      continue;
+    }
+    if (row.top < highestTop) {
+      highestTop = row.top;
+    }
+    const text = rowValueText(appearance.volumeMode, row.weights);
+    ctx.font = valueFont(fontPx);
+    widest = Math.max(widest, ctx.measureText(text).width);
+    texts.push({ text, fontPx, middleY: (row.top + row.bottom) / 2 });
+  }
+  if (hasHeaders) {
+    ctx.font = valueFont(smallFontPx);
+    widest = Math.max(widest, ctx.measureText(UP_DOWN_HEADER).width);
+  }
+  const extent = columnExtentOf({ highestTop, lowestRowBottom, smallFontPx, hasHeaders });
+  const { centerX: textX, boxLeft, boxRight } = COLUMN_PLACEMENT_BY_SIDE[appearance.valuesSide](anchorX, widest);
   const column: PixelRect = { left: boxLeft, right: boxRight, top: extent.top, bottom: extent.bottom };
   const box = isFullyTransparent(appearance.valuesBackgroundColor) ? undefined : column;
   if (box !== undefined) {
@@ -239,7 +209,7 @@ export function drawProfileValueLabels(
   }
   ctx.restore();
   return {
-    rowLabels: labelledRows.length,
+    rowLabels: texts.length,
     headerTopY,
     headerBottomY,
     textX,

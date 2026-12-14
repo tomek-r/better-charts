@@ -1,16 +1,42 @@
+import type { ReactNode } from 'react';
 import type { ChartDrawingRecord, ChartDrawingSelection } from '../chart/engine/drawings/drawingRecord';
 import { useChartSettings } from '../chart/chartSettings/ChartSettingsProvider';
 import { findChartToolPlugin } from '../tools/registry';
 import { useDrawingSelection } from '../tools/drawingToolbar/useDrawingSelection';
 import { ObjectTreeBarsRow } from './ObjectTreeBarsRow';
 import { ObjectTreeIndicatorRow } from './ObjectTreeIndicatorRow';
-import { ObjectTreeOwnPaneIndicators } from './ObjectTreeIndicators';
-import { ObjectTreePaneGroup, PRICE_PANE_GROUP_LABEL, PRICE_PANE_LIST_LABEL } from './ObjectTreePaneGroup';
 import { ObjectTreeRow } from './ObjectTreeRow';
+import { objectTreeIndicatorPanes } from './objectTreeIndicatorEntries';
 import { pricePaneRows, type PricePaneRow } from './pricePaneRows';
 import { useLayerList } from './useLayerList';
 import { useLayerReorder, type RowReorder } from './useLayerReorder';
 import { useMovePricePaneRow } from './useMovePricePaneRow';
+
+/** The label of the group holding the price pane's rows: the drawings, the price bars and its indicators. */
+const PRICE_PANE_GROUP_LABEL = 'Price pane';
+
+/**
+ * The label of the price pane's list, one list holding the drawings, the price bars and the price-pane indicators:
+ * every row paints over the ones under it, and the bars row marks where the candles stand among them.
+ */
+const PRICE_PANE_LIST_LABEL = 'Drawings and indicators';
+
+/** The label of a group's pane, numbered from the price pane as pane 1: 'Pane 2', 'Pane 3' and so on. */
+function paneGroupLabel(paneNumber: number): string {
+  return `Pane ${paneNumber}`;
+}
+
+/**
+ * One group of object tree rows, as the chart stacks its panes. Like TradingView's object tree it shows no
+ * heading: only a divider sets it apart from the group above, and its label names it to a screen reader.
+ */
+function ObjectTreePaneGroup({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+  return (
+    <div className="object-tree-pane-group" role="group" aria-label={label}>
+      {children}
+    </div>
+  );
+}
 
 /** Whether the chart holds this row's drawing: ids repeat across tools, so both halves must match. */
 function isRecordSelected(selection: ChartDrawingSelection | null, record: ChartDrawingRecord): boolean {
@@ -52,6 +78,30 @@ function ObjectTreePricePaneRow({ row, selected, reorder }: ObjectTreePricePaneR
       selected={isRecordSelected(selected, layer.record)}
       reorder={reorder}
     />
+  );
+}
+
+/** The price pane counts as pane 1, and the chart stacks a new own pane under the ones already there. */
+const FIRST_OWN_PANE = 2;
+
+/**
+ * One group per indicator that has a pane of its own, in the order its pane stands under the price pane, each group
+ * holding that indicator's row. The row keeps its place: a pane of its own never crosses the price bars, so it takes
+ * no drag and no Alt+Arrow.
+ */
+function ObjectTreeOwnPaneIndicators() {
+  const { settings } = useChartSettings();
+  const { ownPanes } = objectTreeIndicatorPanes(settings.indicators);
+  return (
+    <>
+      {ownPanes.map(({ saved, plugin }, ownPaneIndex) => (
+        <ObjectTreePaneGroup key={saved.instanceId} label={paneGroupLabel(FIRST_OWN_PANE + ownPaneIndex)}>
+          <ul className="object-tree-list" aria-label="Indicators">
+            <ObjectTreeIndicatorRow saved={saved} plugin={plugin} />
+          </ul>
+        </ObjectTreePaneGroup>
+      ))}
+    </>
   );
 }
 

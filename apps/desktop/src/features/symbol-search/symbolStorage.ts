@@ -1,4 +1,5 @@
 import type { BrokerSymbol } from '../../shared/bridge/types';
+import { readStoredJson, writeStoredJson } from '../../shared/storedValue';
 
 export const favoritesKey = 'better-charts.symbol-favorites.v2';
 export const recentKey = 'better-charts.symbol-recent.v2';
@@ -52,12 +53,7 @@ export function sanitizeSymbols(value: unknown): BrokerSymbol[] {
 
 /** Every account's lists stored under `key`; an unreadable or foreign shape reads as none. */
 function readAccountMap(key: string): AccountSymbolMap {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(localStorage.getItem(key) ?? '{}');
-  } catch {
-    return {};
-  }
+  const parsed = readStoredJson(key) ?? {};
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return {};
   }
@@ -83,9 +79,5 @@ export function saveSymbolsForAccount(key: string, accountKey: string | undefine
   }
   const map = readAccountMap(key);
   map[accountKey] = symbols.slice(0, MAX_SAVED_SYMBOLS);
-  try {
-    localStorage.setItem(key, JSON.stringify(map));
-  } catch {
-    /* storage is optional */
-  }
+  writeStoredJson(key, map);
 }

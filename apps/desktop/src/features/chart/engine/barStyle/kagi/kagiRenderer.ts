@@ -1,6 +1,7 @@
 import type { CustomBarItemData, PaneRendererCustomData, PriceToCoordinateConverter, Time } from 'lightweight-charts';
 import type { DevicePixelRatios } from '../barBodyWidth';
 import { CustomBarRenderer, type SeriesRenderingTarget, type VisibleBarIndices } from '../customBarRenderer';
+import { plottedVisibleBars, sameOriginalData } from '../customBarVisibleRange';
 import { KAGI_DEFAULT_OPTIONS, kagiStylePaint, type KagiOptions } from './kagiOptions';
 import type { KagiPoint } from './kagiPoint';
 import { kagiStrokes, openingStyleOf, type KagiStroke, type KagiStrokeStyle } from './kagiStrokes';
@@ -32,7 +33,7 @@ const ONE_DEVICE_PIXEL = 1;
 /** The pieces one stroke draws: the horizontal that joins it to the stroke before it, then its own line. */
 function strokeSegments(
   index: number,
-  bar: CustomBarItemData<Time, KagiPoint>,
+  x: number,
   stroke: KagiStroke,
   barSpacing: number,
   priceConverter: PriceToCoordinateConverter,
@@ -46,15 +47,15 @@ function strokeSegments(
   const openStyle = openingStyleOf(stroke);
   if (index > 0) {
     // Two strokes turn at the price the later one opens at, which a horizontal one bar slot long runs along.
-    segments.push({ x1: bar.x - barSpacing, y1: openY, x2: bar.x, y2: openY, style: openStyle });
+    segments.push({ x1: x - barSpacing, y1: openY, x2: x, y2: openY, style: openStyle });
   }
   const brokenY = stroke.brokenLevel === null ? null : priceConverter(stroke.brokenLevel);
   if (brokenY === null) {
-    segments.push({ x1: bar.x, y1: openY, x2: bar.x, y2: closeY, style: stroke.style });
+    segments.push({ x1: x, y1: openY, x2: x, y2: closeY, style: stroke.style });
     return segments;
   }
-  segments.push({ x1: bar.x, y1: openY, x2: bar.x, y2: brokenY, style: openStyle });
-  segments.push({ x1: bar.x, y1: brokenY, x2: bar.x, y2: closeY, style: stroke.style });
+  segments.push({ x1: x, y1: openY, x2: x, y2: brokenY, style: openStyle });
+  segments.push({ x1: x, y1: brokenY, x2: x, y2: closeY, style: stroke.style });
   return segments;
 }
 
@@ -65,15 +66,10 @@ function kagiSegments(
   visibleBars: VisibleBarIndices,
   priceConverter: PriceToCoordinateConverter,
 ): KagiSegment[] {
-  const segments: KagiSegment[] = [];
-  for (let index = visibleBars.from; index < visibleBars.to; index += 1) {
-    const bar = data.bars[index];
+  return plottedVisibleBars(data.bars, visibleBars, (_point, x, index) => {
     const stroke = strokes[index];
-    if (bar !== undefined && stroke !== undefined) {
-      segments.push(...strokeSegments(index, bar, stroke, data.barSpacing, priceConverter));
-    }
-  }
-  return segments;
+    return stroke === undefined ? null : strokeSegments(index, x, stroke, data.barSpacing, priceConverter);
+  }).flat();
 }
 
 /** A stroke's centre on the device grid: an odd thickness sits on a half pixel, so both its edges land whole. */
@@ -159,11 +155,8 @@ export class KagiRenderer extends CustomBarRenderer<KagiPoint, KagiOptions> {
     if (segments.length === 0) {
       return;
     }
-    target.useBitmapCoordinateSpace(({ context, horizontalPixelRatio, verticalPixelRatio }) => {
-      context.save();
-      const ratios: DevicePixelRatios = { horizontalPixelRatio, verticalPixelRatio };
+    this.paintBitmap(target, (context, ratios) => {
       paintSegments(context, this.options, segments, ratios);
-      context.restore();
     });
   }
 
@@ -173,11 +166,7 @@ export class KagiRenderer extends CustomBarRenderer<KagiPoint, KagiOptions> {
    */
   private strokesOf(bars: readonly CustomBarItemData<Time, KagiPoint>[]): readonly KagiStroke[] {
     const memo = this.strokeMemo;
-    if (
-      memo !== null &&
-      memo.points.length === bars.length &&
-      memo.points.every((point, index) => point === bars[index]?.originalData)
-    ) {
+    if (memo !== null && sameOriginalData(memo.points, bars)) {
       return memo.strokes;
     }
     const points = bars.map((bar) => bar.originalData);

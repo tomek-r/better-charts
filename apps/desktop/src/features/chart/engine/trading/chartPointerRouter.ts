@@ -1,7 +1,12 @@
-import { containsLabel } from './labels/containsLabel';
 import { createStagedOrderGestures, type StagedOrderGestureTicket } from './stagedOrderGestures';
 import { createTradingOverlayGestures } from './tradingOverlayGestures';
 import type { StagedGestureWorkspace, TradingGestureWorkspace } from './gestureWorkspace';
+import type { TradingLabelHit } from './labels/tradingLabelTypes';
+
+/** Whether a pane point falls inside a painted label's rectangle. */
+function containsLabel(row: TradingLabelHit, x: number, y: number): boolean {
+  return x >= row.x && x <= row.x + row.w && y >= row.y && y <= row.y + row.h;
+}
 
 /** React-side collaborators of the router; the engine never imports the tool registry or the stores. */
 export type ChartPointerRouterDeps = StagedGestureWorkspace &

@@ -4,7 +4,7 @@
  */
 import type { SettingValues } from '../settings/settingInputs';
 import type { SettingsSchema } from '../settings/settingsSchema';
-import { settingStyleKey, type SettingStyleToggle } from '../settings/settingStyles';
+import { settingStyle, settingStyleKey, type SettingStyleToggle } from '../settings/settingStyles';
 import type { ChartIndicatorDefinition } from './indicatorContract';
 
 const LABELS_ON_PRICE_SCALE_ID = 'labelsOnPriceScale';
@@ -23,26 +23,15 @@ interface ToggleDefaults {
 }
 
 export const INDICATOR_DISPLAY_STYLES: readonly SettingStyleToggle[] = [
-  {
-    kind: 'toggle',
-    id: LABELS_ON_PRICE_SCALE_ID,
-    title: 'Labels on price scale',
+  settingStyle('toggle', LABELS_ON_PRICE_SCALE_ID, 'Labels on price scale', {
     section: OUTPUT_VALUES_SECTION,
     defaults: HIDDEN_BY_DEFAULT,
-  },
-  {
-    kind: 'toggle',
-    id: VALUES_IN_STATUS_LINE_ID,
-    title: 'Values in status line',
-    defaults: SHOWN_BY_DEFAULT,
-  },
-  {
-    kind: 'toggle',
-    id: INPUTS_IN_STATUS_LINE_ID,
-    title: 'Inputs in status line',
+  }),
+  settingStyle('toggle', VALUES_IN_STATUS_LINE_ID, 'Values in status line', { defaults: SHOWN_BY_DEFAULT }),
+  settingStyle('toggle', INPUTS_IN_STATUS_LINE_ID, 'Inputs in status line', {
     section: INPUT_VALUES_SECTION,
     defaults: SHOWN_BY_DEFAULT,
-  },
+  }),
 ];
 
 export interface IndicatorDisplay {

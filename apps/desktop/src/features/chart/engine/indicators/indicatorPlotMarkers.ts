@@ -1,14 +1,13 @@
 import {
   type IPrimitivePaneRenderer,
   type IPrimitivePaneView,
-  type Logical,
   type LogicalRange,
   type PrimitivePaneViewZOrder,
 } from 'lightweight-charts';
 import { ChartSeriesPrimitive } from '../surface/chartSeriesPrimitive';
 import type { RenderTarget } from '../surface/drawTarget';
 import { MARKER_HALF_SIZE_CSS_PX } from './indicatorMarkerSize';
-import { numericPointAt } from './indicatorSeriesValue';
+import { chartPointAt } from './indicatorSeriesValue';
 
 /** Markers paint over their line, so a diamond stays readable where the line crosses it. */
 const MARKER_VIEW_Z_ORDER: PrimitivePaneViewZOrder = 'top';
@@ -168,20 +167,7 @@ export class IndicatorPlotMarkers extends ChartSeriesPrimitive {
   }
 
   private markerAt(index: number): PaintedMarker | null {
-    const series = this.series;
-    const x = this.chart === null ? null : this.chart.timeScale().logicalToCoordinate(index as Logical);
-    if (series === null || x === null) {
-      return null;
-    }
-    const point = numericPointAt(series, index);
-    if (point === null) {
-      return null;
-    }
-    const y = series.priceToCoordinate(point.value);
-    if (y === null) {
-      return null;
-    }
-    return { x, y, color: point.color };
+    return chartPointAt(this.chart, this.series, index);
   }
 }
 
