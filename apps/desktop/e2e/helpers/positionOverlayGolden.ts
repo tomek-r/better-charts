@@ -1,9 +1,7 @@
 // Recorded from the position overlay; see position-overlay-geometry.spec.ts.
 export const GOLDEN: Record<string, { ops: string; hit: string }> = {
   'buy position with SL and TP / lines': {
-    ops: `clip a1 [41,45,641,445]
-fillRect #ff7185 a0.12 [41,245,641,265]
-fillRect #6de0ac a0.12 [41,205,641,245]`,
+    ops: `clip a1 [41,45,641,445]`,
     hit: `{
  "labels": [],
  "chartRect": {
@@ -149,8 +147,7 @@ fillText #3aaeff a1 [98,205.5,98,205.5] "⋮⋮  TP +40.00 USD"@98,205.5 400 12p
 }`,
   },
   'sell position with only SL / lines': {
-    ops: `clip a1 [41,45,641,445]
-fillRect #ff7185 a0.12 [41,225,641,245]`,
+    ops: `clip a1 [41,45,641,445]`,
     hit: `{
  "labels": [],
  "chartRect": {
@@ -758,9 +755,7 @@ fillText #3aaeff a1 [98,237.5,98,237.5] "⋮⋮  TP"@98,237.5 400 12px system-ui
 }`,
   },
   'SL drag preview with money on a position / lines': {
-    ops: `clip a1 [41,45,641,445]
-fillRect #ff7185 a0.12 [41,245,641,273]
-fillRect #6de0ac a0.12 [41,205,641,245]`,
+    ops: `clip a1 [41,45,641,445]`,
     hit: `{
  "labels": [],
  "chartRect": {
@@ -1212,8 +1207,7 @@ fillText #3aaeff a1 [98,241.5,98,241.5] "⋮⋮  TP +20.00 USD"@98,241.5 400 12p
 }`,
   },
   'entry outside the pane while exits are inside / lines': {
-    ops: `clip a1 [41,45,641,445]
-fillRect #6de0ac a0.12 [41,245,641,485.00000000000006]`,
+    ops: `clip a1 [41,45,641,445]`,
     hit: `{
  "labels": [],
  "chartRect": {

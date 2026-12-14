@@ -5,9 +5,8 @@ import { dragPrice, orderExitPrices } from './positionDragPreview';
 import { paintExitRow, paintOrderEntryRow, paintPositionEntryRow, type PositionRowEnvironment } from './positionRows';
 import type { PositionHitLists, PositionOverlayState } from './positionOverlayTypes';
 import { DEFAULT_TRADING_DISPLAY_OPTIONS } from './tradingDisplayOptions';
-import { bindViewportHit, fillRiskZone, type OverlayPass, type TradingHitRect } from './tradingOverlayDrawing';
+import { bindViewportHit, type OverlayPass, type TradingHitRect } from './tradingOverlayDrawing';
 import type { OverlayRenderer } from '../surface/overlayRenderer';
-import { palette } from '../../../../shared/theme/palette';
 
 /** Every hit list the painter fills, empty: a frame either paints them or reports nothing to hit. */
 function emptyHitLists(): PositionHitLists {
@@ -42,7 +41,6 @@ export function createPositionOverlay(
     id: `position-overlay-${pass}`,
     render(ctx, { viewport }) {
       const { x, y, width, height } = viewport.chartRect;
-      const drawLines = pass === 'lines';
       const drawLabels = pass === 'labels';
       const displayOptions = state.displayOptions ?? DEFAULT_TRADING_DISPLAY_OPTIONS;
       const labelHits: TradingLabelHit[] = [];
@@ -82,9 +80,6 @@ export function createPositionOverlay(
         drag,
         pnlColumnWidths,
       };
-      // 12% risk zone between the entry row and an exit.
-      const zone = (entryY: number, levelY: number, color: string) =>
-        fillRiskZone(ctx, viewport.chartRect, entryY, levelY, color);
 
       ctx.save();
       ctx.beginPath();
@@ -97,14 +92,6 @@ export function createPositionOverlay(
         const entryY = toY(pos.entry);
         const sl = dragPrice(drag, 'sl', pos.id, pos.stopLoss);
         const tp = dragPrice(drag, 'tp', pos.id, pos.takeProfit);
-        if (drawLines) {
-          if (sl !== undefined) {
-            zone(entryY, toY(sl), palette.sellSoft);
-          }
-          if (tp !== undefined) {
-            zone(entryY, toY(tp), palette.accent);
-          }
-        }
         if (inBand(entryY)) {
           paintPositionEntryRow(env, pos, entryY, sl, tp);
           hitLists.positionLines.push({ id: pos.id, y: entryY });
