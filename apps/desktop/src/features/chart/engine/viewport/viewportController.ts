@@ -443,9 +443,13 @@ export class ViewportController {
    * the same end margin, so the same offset is always available in the new one.
    * Clamping it to the end anchor pulled that view back to the newest candles.
    *
+   * `fitPrices` false keeps the price scale as it stands, for a replacement that redraws the same
+   * instrument and interval: the bars around the view are the same prices, so fitting again only
+   * moves the scale under the user.
+   *
    * Returns false only when there is no series to anchor against.
    */
-  restoreVisibleAnchor(anchor: ViewportAnchor, barSpacing: number): boolean {
+  restoreVisibleAnchor(anchor: ViewportAnchor, barSpacing: number, fitPrices = true): boolean {
     const bars = this.data.bars;
     if (!bars.length) {
       return false;
@@ -453,7 +457,9 @@ export class ViewportController {
     const end = timeScaleBaseIndex(bars.length, this.marginBars);
     const to = Math.max(end - anchor.barsFromEnd, 0);
     this.restoreViewport(to, barSpacing);
-    this.fitPrices(to, barSpacing);
+    if (fitPrices) {
+      this.fitPrices(to, barSpacing);
+    }
     return true;
   }
 
