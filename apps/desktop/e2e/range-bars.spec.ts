@@ -276,6 +276,17 @@ test('a rebuilt range draw settles the older ask, so the next scroll asks for th
   await expect.poll(() => tickReads(page), { timeout: 15_000 }).toBeGreaterThan(readsAfterRebuild);
 });
 
+test('rebuilding range bars on an older scroll keeps the price scale steady', async ({ page }) => {
+  const openingBars = await openRangeChart(page, REBUILT_FEED);
+  const priceScaleBefore = await page.evaluate(() => window.__chartTest!.priceScale());
+
+  await scrollUntilOlderRead(page);
+  await expect.poll(async () => (await chartBars(page)).length, { timeout: 15_000 }).toBeGreaterThan(openingBars);
+
+  const priceScaleAfter = await page.evaluate(() => window.__chartTest!.priceScale());
+  expect(priceScaleAfter).toEqual(priceScaleBefore);
+});
+
 test('scrolling left after live bars keeps them', async ({ page }) => {
   const openingBars = await openRangeChart(page, REBUILT_LIVE_FEED);
   const newestTick = LATER_TICKS[LATER_TICKS.length - 1];

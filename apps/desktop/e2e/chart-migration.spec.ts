@@ -541,7 +541,7 @@ test('a profile request pending for 6 seconds shows an animated profile loader t
     },
     {
       bidColor: palette.sell,
-      askColor: palette.buy,
+      askColor: palette.up,
       rowHeight: LOADER_ROW_HEIGHT,
       maxWidth: LOADER_MAX_WIDTH,
       washColor: palette.raised,

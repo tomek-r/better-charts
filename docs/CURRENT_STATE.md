@@ -452,6 +452,18 @@ Symbol tab whose section follows the current bar type, plus Timezone. Every edit
 the chart at once; OK saves the overrides; Cancel, × and Escape restore what the chart
 showed when the dialog opened.
 
+The dialog's Trading tab holds the chart's Phase 1 display options for positions and orders.
+Positions and orders shows or hides the trading marks of the whole chart: the position and order
+rows, their lines and zones, their labels and their hit targets all follow that one switch, so a
+chart with it off paints no trading mark at all. Trading controls keeps the close, partial close
+and cancel buttons always visible, or shows them only while the mouse rests on the position or
+order (Visible on mouse over). Profit and loss value switches the amount on the position and
+bracket labels, and the choice beside each of them (Money, Points or Percent) says how the amount
+is written: points come from the symbol's point size and percent from the entry price. Extended
+price lines across the entire chart width carries a position's or order's price lines over the
+whole chart instead of stopping at its label. Order and position alignment puts the labels on the
+left, in the center or on the right of the chart.
+
 ## Chart drawings
 
 Drawings belong to one chart (its chart id) and the account and symbol it shows, and are

@@ -21,7 +21,7 @@ interface Bands {
 
 /**
  * The price axis is painted by the library, so these read its pixels: where the
- * green Ask tag and the red Bid tag (with the countdown under it) sit.
+ * blue Ask tag and the red Bid tag (with the countdown under it) sit.
  *
  * The quote's last price alternates between the Bid and the Ask tick, and the
  * library's label alignment splits its labels around that price — which used to
@@ -44,7 +44,7 @@ function readTagBands(page: Page): Promise<Bands> {
         for (let x = 0; x < canvas.width; x += 1) {
           const i = (y * canvas.width + x) * 4;
           const isAsk =
-            Math.abs(data[i] - 38) < 20 && Math.abs(data[i + 1] - 166) < 20 && Math.abs(data[i + 2] - 154) < 20;
+            Math.abs(data[i] - 76) < 20 && Math.abs(data[i + 1] - 141) < 20 && Math.abs(data[i + 2] - 255) < 20;
           const isBid =
             Math.abs(data[i] - 247) < 20 && Math.abs(data[i + 1] - 82) < 20 && Math.abs(data[i + 2] - 95) < 20;
           let colour = '';

@@ -179,9 +179,13 @@ test('row panels keep their inset from the chart left edge in both overlays', ()
   const ops: Op[] = [];
   renderAll(ops, (id) => id.endsWith('-labels'));
   // Left-column row widgets only (chips/handles/tags at the rows), not the
-  // right-axis tags. Floor 20px: catches any return to the old x+12/x+28 hug
+  // right-axis tags, and not the left-aligned bracket connector that
+  // deliberately sits on the 12px axis inset (circle edge at x + 16.5).
+  // Floor 20px: catches any return to the old x+12/x+28 hug
   // (chip edge at 2px) while staying independent of the exact ROW_INSET tune.
-  const rowOps = ops.filter((op) => isLabelOp(op) && op.minX < viewport.chartRect.x + 200);
+  const rowOps = ops.filter(
+    (op) => isLabelOp(op) && op.minX < viewport.chartRect.x + 200 && op.maxX > viewport.chartRect.x + 17,
+  );
   expect(rowOps.length).toBeGreaterThan(0);
   for (const op of rowOps) {
     expect(op.minX).toBeGreaterThanOrEqual(viewport.chartRect.x + 20);
@@ -204,7 +208,11 @@ test('colliding trading and staged rows spread apart without moving their price 
   const close = state.positions.hit.posCloses!.find((chip) => chip.id === 'pos-1')!;
   const entry = rows.find((row) => row.id === 'pos-1' && row.level === 'entry')!;
   expect(close.y).toBe(entry.y + entry.h / 2);
-  const gutterStrokes = ops.filter((op) => op.kind === 'stroke' && !op.dashed && op.maxX <= viewport.chartRect.x + 24);
+  // Staged rows are the only ones forbidden from drawing a collision gutter bracket
+  // here: the trading connector at the 12px axis inset is intentional.
+  const gutterStrokes = ops.filter(
+    (op) => op.plugin === 'staged-labels' && op.kind === 'stroke' && !op.dashed && op.maxX <= viewport.chartRect.x + 24,
+  );
   expect(gutterStrokes).toHaveLength(0);
 });
 

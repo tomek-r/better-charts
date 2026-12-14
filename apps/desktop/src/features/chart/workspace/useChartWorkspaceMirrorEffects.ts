@@ -26,6 +26,12 @@ export type ChartTicketOverlayState = Pick<OrderTicketCoordination, 'submitSwapP
     slBand: StagedSlBand | undefined;
   };
 
+/** The instrument's point size while the broker reports a usable one; points P&L divides by it. */
+function reportedPointSize(reported: string | undefined): number | undefined {
+  const pointSize = Number(reported);
+  return Number.isFinite(pointSize) && pointSize > 0 ? pointSize : undefined;
+}
+
 export function useChartWorkspaceMirrorRefEffect(
   workspace: ChartWorkspaceState,
   session: Pick<BridgeSessionState, 'instrument'>,
@@ -88,6 +94,7 @@ export function useChartWorkspaceMirrorLayoutEffect(
     const state = stagedOrderRef.current;
     state.digits =
       instrument?.digits ?? (quote ? quoteDigits(quote.bid, quote.ask) : (instrumentDigitsRef.current ?? 2));
+    state.pointSize = reportedPointSize(instrument?.pointSize);
     if (!stagedOnChart) {
       if (state.order !== null || state.currentPrice !== undefined || state.barCloseAt !== undefined) {
         state.order = null;
@@ -151,6 +158,7 @@ export function useChartWorkspaceMirrorLayoutEffect(
     latestCandle,
     snapshot.candles,
     instrument?.digits,
+    instrument?.pointSize,
     slMoney,
     tpMoney,
     riskRewardLabel,

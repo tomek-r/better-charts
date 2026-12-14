@@ -99,9 +99,15 @@ export class ChartHistory {
     }
     const previousAnchor = viewportMode === HistoryViewportMode.BarsFromEnd ? view.visibleAnchor() : null;
     const previousSpacing = chart.timeScale().options().barSpacing;
+    const previousTimeframe = data.timeframe;
+    const hadBars = data.bars.length > 0;
     if (!data.replace(candles, timeframe)) {
       return false;
     }
+    // Rebuilding the same symbol on the same interval only redraws the bars the
+    // view already shows, so the price scale is left where the user has it:
+    // fitting it again jumped the chart on every older page and live redraw.
+    const sameInterval = hadBars && timeframe !== undefined && previousTimeframe === timeframe;
     // A replaced window is a new history: paging may resume where the last
     // series had already reached its end, and candles held for the old one are stale.
     this.pager.resumePaging();
@@ -111,7 +117,8 @@ export class ChartHistory {
     // Carried over in time, never in logical indices: the same index is another
     // moment once the interval or the bar count changes, which is what left the
     // pane empty when a paged series handed its index to a shorter one.
-    const preserved = previousAnchor !== null && view.restoreVisibleAnchor(previousAnchor, previousSpacing);
+    const preserved =
+      previousAnchor !== null && view.restoreVisibleAnchor(previousAnchor, previousSpacing, !sameInterval);
     barsChanged();
     // BarsFromEnd only carries the same symbol onto another timeframe, so the candles an indicator read of that
     // symbol still belong to what the chart shows and are kept instead of asked for again.

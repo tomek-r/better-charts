@@ -50,12 +50,12 @@ export const palette = {
   accentRing: '#6de0ac55',
   accentRingSoft: '#6de0ac1f',
 
-  // Buy / long: teal (== up)
-  buy: '#26a69a',
-  buySoft: '#79d8cf',
-  buyBorder: '#2a7d72',
-  buyFill: '#143330',
-  buyWash: '#0e2523',
+  // Buy / long: blue
+  buy: '#4c8dff',
+  buySoft: '#9ec0ff',
+  buyBorder: '#345d9e',
+  buyFill: '#192c4d',
+  buyWash: '#111e36',
 
   // Take profit and info / brand: blue
   tp: '#3aaeff',

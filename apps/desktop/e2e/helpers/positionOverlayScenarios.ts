@@ -116,5 +116,6 @@ export function describeOps(ops: PaintOp[]): string {
 export function hitData(hit: PositionOverlayState['hit']): Record<string, unknown> {
   const data: Record<string, unknown> = { ...hit };
   delete data.toPrice;
+  delete data.positionLines;
   return data;
 }

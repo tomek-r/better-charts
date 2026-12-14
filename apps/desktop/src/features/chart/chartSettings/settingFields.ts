@@ -22,6 +22,12 @@ export type ToggledColorValue = {
   readonly color: string;
 };
 
+/** One of a field's options that a checkbox turns on and off, such as a P&L shown in money or in points. */
+export type ToggledChoiceValue = {
+  readonly visible: boolean;
+  readonly value: string;
+};
+
 /** A line a setting draws: its colour and the pattern it is dashed in. */
 export type LineValue = {
   readonly color: string;
@@ -106,6 +112,7 @@ export type ChartSettingValue =
   | ColorPairValue
   | ToggledColorPairValue
   | ToggledColorValue
+  | ToggledChoiceValue
   | LineValue
   | SizedLineValue
   | ToggledLineValue
@@ -161,6 +168,13 @@ export interface ToggledColorSettingField extends SettingFieldIdentity {
 export interface ColorPairSettingField extends SettingFieldIdentity {
   readonly kind: 'colorPair';
   readonly defaultValue: ColorPairValue;
+}
+
+/** A checkbox and a drop-down in one row, such as the P&L a checkbox shows in the unit the drop-down names. */
+export interface ToggledChoiceSettingField extends SettingFieldIdentity {
+  readonly kind: 'toggledChoice';
+  readonly defaultValue: ToggledChoiceValue;
+  readonly options: readonly ChoiceOption[];
 }
 
 export interface ColorSettingField extends SettingFieldIdentity {
@@ -242,6 +256,7 @@ export type ChartSettingField =
   | ToggledColorPairSettingField
   | ToggledColorSettingField
   | ColorPairSettingField
+  | ToggledChoiceSettingField
   | ColorSettingField
   | LineWidthSettingField
   | ToggledLineSettingField
@@ -281,6 +296,7 @@ type SettingKind = ChartSettingField['kind'];
 const COLOR_PAIR_KEYS = ['up', 'down'];
 const TOGGLED_COLOR_PAIR_KEYS = ['visible', 'up', 'down'];
 const TOGGLED_COLOR_KEYS = ['visible', 'color'];
+const TOGGLED_CHOICE_KEYS = ['visible', 'value'];
 const LINE_KEYS = ['color', 'style'];
 const SIZED_LINE_KEYS = ['color', 'style', 'width'];
 const TOGGLED_LINE_KEYS = ['visible', 'color', 'style'];
@@ -398,6 +414,13 @@ function readToggledColor(raw: unknown): ToggledColorValue | undefined {
   return readObject<ToggledColorValue>(raw, TOGGLED_COLOR_KEYS, { visible: readBoolean, color: readColor });
 }
 
+function readToggledChoice(raw: unknown, options: readonly ChoiceOption[]): ToggledChoiceValue | undefined {
+  return readObject<ToggledChoiceValue>(raw, TOGGLED_CHOICE_KEYS, {
+    visible: readBoolean,
+    value: (entry) => readChoice(entry, options),
+  });
+}
+
 function readLineParts(record: Readonly<Record<string, unknown>>): LineValue | undefined {
   return readFields<LineValue>(record, { color: readColor, style: (value) => findOption(value, LINE_DASH_STYLES) });
 }
@@ -468,7 +491,7 @@ export function isBackgroundFillValue(value: unknown): value is BackgroundFillVa
 
 /** One reader per kind; the kinds whose bounds live in the field's own declaration read it there. */
 const SETTING_VALUE_READERS: Readonly<
-  Record<Exclude<SettingKind, 'choice' | 'decimal' | 'wholeNumber' | 'colorList'>, SettingValueReader>
+  Record<Exclude<SettingKind, 'choice' | 'toggledChoice' | 'decimal' | 'wholeNumber' | 'colorList'>, SettingValueReader>
 > = {
   checkbox: readBoolean,
   toggledColorPair: readToggledColorPair,
@@ -489,6 +512,9 @@ const SETTING_VALUE_READERS: Readonly<
 export function readSettingValue(field: ChartSettingField, raw: unknown): ChartSettingValue | undefined {
   if (field.kind === 'choice') {
     return readChoice(raw, field.options);
+  }
+  if (field.kind === 'toggledChoice') {
+    return readToggledChoice(raw, field.options);
   }
   if (field.kind === 'decimal') {
     return readDecimal(raw, field.range);

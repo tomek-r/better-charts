@@ -7,6 +7,7 @@ import { readSavedIndicators, sameSavedIndicators, type SavedIndicator } from '.
 import { scalesFields } from './scalesSettings';
 import { statusLineFields } from './statusLineSettings';
 import { readSettingValue, sameSettingValue, type ChartSettingField, type ChartSettingValue } from './settingFields';
+import { tradingFields } from './tradingSettings';
 import { isBooleanValue } from './valueTypeCheckers';
 
 /** The values one group of fields holds, keyed by field key. */
@@ -24,10 +25,13 @@ export type ScalesSettingValues = SettingValues;
 /** The status line fields a chart sets, keyed by field key. */
 export type StatusLineSettingValues = SettingValues;
 
-/** The groups of settings a chart keeps as layers of its own, beside its bar style and time zone. */
-export type SettingsGroupKey = 'canvas' | 'scales' | 'statusLine';
+/** The trading fields a chart sets, keyed by field key. */
+export type TradingSettingValues = SettingValues;
 
-/** A chart's settings with every bar type's fields, the canvas's and the scales' filled in. */
+/** The groups of settings a chart keeps as layers of its own, beside its bar style and time zone. */
+export type SettingsGroupKey = 'canvas' | 'scales' | 'statusLine' | 'trading';
+
+/** A chart's settings with every bar type's fields, the canvas's, the scales' and the trading's filled in. */
 export interface ChartSettings {
   readonly barStyle: BarStyle;
   readonly timeZone: string;
@@ -39,6 +43,7 @@ export interface ChartSettings {
   readonly canvas: CanvasSettingValues;
   readonly scales: ScalesSettingValues;
   readonly statusLine: StatusLineSettingValues;
+  readonly trading: TradingSettingValues;
   readonly indicators: readonly SavedIndicator[];
 }
 
@@ -52,6 +57,7 @@ export interface ChartSettingsLayer {
   readonly canvas?: CanvasSettingValues;
   readonly scales?: ScalesSettingValues;
   readonly statusLine?: StatusLineSettingValues;
+  readonly trading?: TradingSettingValues;
   readonly indicators?: readonly SavedIndicator[];
 }
 
@@ -121,8 +127,10 @@ const SCALES_GROUP: SettingsGroup = { key: 'scales', fields: scalesFields() };
 
 const STATUS_LINE_GROUP: SettingsGroup = { key: 'statusLine', fields: statusLineFields() };
 
+const TRADING_GROUP: SettingsGroup = { key: 'trading', fields: tradingFields() };
+
 /** Every group the chart resolves and stores, in one table so each is read, merged and diffed the same way. */
-const SETTINGS_GROUPS: readonly SettingsGroup[] = [CANVAS_GROUP, SCALES_GROUP, STATUS_LINE_GROUP];
+const SETTINGS_GROUPS: readonly SettingsGroup[] = [CANVAS_GROUP, SCALES_GROUP, STATUS_LINE_GROUP, TRADING_GROUP];
 
 /** Every group's defaults, keyed by the group that names them. */
 const GROUP_DEFAULTS = Object.fromEntries(
@@ -334,6 +342,10 @@ export function withScalesValue(settings: ChartSettings, key: string, value: Cha
 
 export function withStatusLineValue(settings: ChartSettings, key: string, value: ChartSettingValue): ChartSettings {
   return { ...settings, statusLine: { ...settings.statusLine, [key]: value } };
+}
+
+export function withTradingValue(settings: ChartSettings, key: string, value: ChartSettingValue): ChartSettings {
+  return { ...settings, trading: { ...settings.trading, [key]: value } };
 }
 
 export function withBarStyle(settings: ChartSettings, barStyle: BarStyle): ChartSettings {

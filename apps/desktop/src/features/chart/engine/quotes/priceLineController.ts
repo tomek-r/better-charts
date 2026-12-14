@@ -1,6 +1,7 @@
 import { LineStyle, type IPriceLine, type ISeriesApi } from 'lightweight-charts';
 import type { ChartOverlayState } from '../surface/buildChartPlugins';
 import { orderOverlayId } from '../trading/overlayIds';
+import { DEFAULT_TRADING_DISPLAY_OPTIONS } from '../trading/tradingDisplayOptions';
 import { TRADING_COLORS } from '../trading/tradingOverlayDrawing';
 import { orderExitPrices } from '../trading/positionDragPreview';
 import {
@@ -105,17 +106,18 @@ export class PriceLineController {
   }
 
   sync(): void {
-    const desired = new Map<string, { price: number; color: string; label: boolean }>();
-    const add = (id: string, price: number | undefined | null, color: string, label = true) => {
+    const { staged, positions } = this.state;
+    const trading = positions.displayOptions ?? DEFAULT_TRADING_DISPLAY_OPTIONS;
+    const desired = new Map<string, { price: number; color: string; label: boolean; lineVisible: boolean }>();
+    const add = (id: string, price: number | undefined | null, color: string, label = true, lineVisible = true) => {
       if (isPositiveFinite(price)) {
-        desired.set(id, { price, color, label });
+        desired.set(id, { price, color, label, lineVisible });
       }
     };
     /** A quote line carries no axis tag of its own: the tags primitive paints those. */
     const addQuoteLine = (id: string, price: number | undefined, color: string): void => {
-      add(id, price, color, false);
+      add(id, price, color, false, true);
     };
-    const { staged, positions } = this.state;
     if (drawsBidAskLines(this.bidAsk.mode)) {
       const quote = this.drawnQuote();
       addQuoteLine(ASK_QUOTE_LINE_ID, quote.ask, this.bidAsk.ask);
@@ -124,40 +126,51 @@ export class PriceLineController {
 
     const draft = staged.order;
     if (draft) {
+      const draftColor = draft.side === 'buy' ? TRADING_COLORS.buy : TRADING_COLORS.sell;
       if (Number.isFinite(draft.entry)) {
-        add('staged:entry', draft.entry, draft.side === 'buy' ? TRADING_COLORS.buy : TRADING_COLORS.sell);
+        add('staged:entry', draft.entry, draftColor, true, trading.extendedPriceLines);
       }
-      add('staged:sl', draft.stopLoss, TRADING_COLORS.sl);
-      add('staged:tp', draft.takeProfit, TRADING_COLORS.tp);
+      add('staged:sl', draft.stopLoss, TRADING_COLORS.sl, true, trading.extendedPriceLines);
+      add('staged:tp', draft.takeProfit, TRADING_COLORS.tp, true, trading.extendedPriceLines);
     }
     const drag = positions.drag;
-    for (const position of positions.positions) {
-      add(
-        `position:${position.id}:entry`,
-        position.entry,
-        position.side === 'buy' ? TRADING_COLORS.buy : TRADING_COLORS.sell,
-      );
-      add(
-        `position:${position.id}:sl`,
-        drag?.kind === 'sl' && drag.id === position.id ? drag.price : position.stopLoss,
-        TRADING_COLORS.sl,
-      );
-      add(
-        `position:${position.id}:tp`,
-        drag?.kind === 'tp' && drag.id === position.id ? drag.price : position.takeProfit,
-        TRADING_COLORS.tp,
-      );
-    }
-    for (const order of positions.orders) {
-      const orderId = orderOverlayId(order.id);
-      add(
-        `${orderId}:entry`,
-        drag?.kind === 'order' && drag.id === order.id ? drag.price : order.price,
-        order.side === 'buy' ? TRADING_COLORS.buy : TRADING_COLORS.sell,
-      );
-      const { stopLoss, takeProfit } = orderExitPrices(drag, order);
-      add(`${orderId}:sl`, stopLoss, TRADING_COLORS.sl);
-      add(`${orderId}:tp`, takeProfit, TRADING_COLORS.tp);
+    if (trading.positionsAndOrders) {
+      for (const position of positions.positions) {
+        add(
+          `position:${position.id}:entry`,
+          position.entry,
+          position.side === 'buy' ? TRADING_COLORS.buy : TRADING_COLORS.sell,
+          true,
+          trading.extendedPriceLines,
+        );
+        add(
+          `position:${position.id}:sl`,
+          drag?.kind === 'sl' && drag.id === position.id ? drag.price : position.stopLoss,
+          TRADING_COLORS.sl,
+          true,
+          trading.extendedPriceLines,
+        );
+        add(
+          `position:${position.id}:tp`,
+          drag?.kind === 'tp' && drag.id === position.id ? drag.price : position.takeProfit,
+          TRADING_COLORS.tp,
+          true,
+          trading.extendedPriceLines,
+        );
+      }
+      for (const order of positions.orders) {
+        const orderId = orderOverlayId(order.id);
+        add(
+          `${orderId}:entry`,
+          drag?.kind === 'order' && drag.id === order.id ? drag.price : order.price,
+          order.side === 'buy' ? TRADING_COLORS.buy : TRADING_COLORS.sell,
+          true,
+          trading.extendedPriceLines,
+        );
+        const { stopLoss, takeProfit } = orderExitPrices(drag, order);
+        add(`${orderId}:sl`, stopLoss, TRADING_COLORS.sl, true, trading.extendedPriceLines);
+        add(`${orderId}:tp`, takeProfit, TRADING_COLORS.tp, true, trading.extendedPriceLines);
+      }
     }
 
     for (const [id, line] of this.nativePriceLines) {
@@ -167,7 +180,7 @@ export class PriceLineController {
       this.candles.removePriceLine(line);
       this.nativePriceLines.delete(id);
     }
-    for (const [id, { price, color, label }] of desired) {
+    for (const [id, { price, color, label, lineVisible }] of desired) {
       const existing = this.nativePriceLines.get(id);
       if (existing) {
         const options = existing.options();
@@ -175,7 +188,8 @@ export class PriceLineController {
           options.price !== price ||
           options.color !== color ||
           options.axisLabelColor !== color ||
-          options.axisLabelVisible !== label
+          options.axisLabelVisible !== label ||
+          options.lineVisible !== lineVisible
         ) {
           existing.applyOptions({
             price,
@@ -183,6 +197,7 @@ export class PriceLineController {
             axisLabelColor: color,
             axisLabelTextColor: palette.text,
             axisLabelVisible: label,
+            lineVisible,
           });
         }
       } else {
@@ -194,7 +209,7 @@ export class PriceLineController {
             color,
             lineWidth: 1,
             lineStyle: LineStyle.Dashed,
-            lineVisible: true,
+            lineVisible,
             axisLabelVisible: label,
             axisLabelColor: color,
             axisLabelTextColor: palette.text,

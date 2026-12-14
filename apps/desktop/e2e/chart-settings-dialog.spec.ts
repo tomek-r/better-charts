@@ -283,6 +283,10 @@ test('the Symbol tab builds the chart from the last price once chosen, and OK ke
 
   const chartPrice = dialog.getByRole('button', { name: 'Chart price', exact: true });
   await expect(chartPrice).toHaveText('Follow MT5');
+  const chartPriceHint =
+    "Applies to tick, seconds, and range intervals. Regular timeframes use MT5's symbol chart mode.";
+  await expect(dialog.getByText(chartPriceHint, { exact: true })).toBeVisible();
+  await expect(chartPrice).toHaveAccessibleDescription(chartPriceHint);
   await chartPrice.click();
   await page.getByRole('option', { name: 'Last', exact: true }).click();
 
@@ -485,11 +489,11 @@ test('Cancel on the Canvas tab saves nothing', async ({ page }) => {
   expectNoErrors(collected);
 });
 
-test('the tabs read Symbol, Status line, Scales and lines, Canvas in that order', async ({ page }) => {
+test('the tabs read Symbol, Status line, Scales and lines, Canvas, Trading in that order', async ({ page }) => {
   const collected = await gotoWithStub(page);
   const dialog = await openSettingsDialog(page);
 
-  await expect(dialog.getByRole('tab')).toHaveText(['Symbol', 'Status line', 'Scales and lines', 'Canvas']);
+  await expect(dialog.getByRole('tab')).toHaveText(['Symbol', 'Status line', 'Scales and lines', 'Canvas', 'Trading']);
   expectNoErrors(collected);
 });
 
