@@ -188,6 +188,8 @@ test('ticket submit and portfolio close show the same dispatch-locked text', asy
   const alerts = page.locator('.notification-region [role=alert]').filter({ hasText: 'Dispatch locked' });
 
   await page.locator('.portfolio-row .portfolio-action').first().click();
+  // One-click trading is off by default, so the close waits for the trader's confirmation.
+  await page.getByRole('button', { name: 'Close position' }).click();
   await expect(alerts).toHaveText(DISPATCH_LOCKED_TEXT);
 
   const ticket = page.locator('section.order-ticket');

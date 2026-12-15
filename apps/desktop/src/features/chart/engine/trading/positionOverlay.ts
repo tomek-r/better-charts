@@ -32,6 +32,7 @@ function emptyHitLists(): PositionHitLists {
     tpHandles: [],
     posCloses: [],
     posPartials: [],
+    posReverses: [],
     orderCancels: [],
     slClears: [],
     tpClears: [],

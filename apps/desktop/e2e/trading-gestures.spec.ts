@@ -4,6 +4,7 @@ import type { PortfolioSnapshot } from '../src/shared/bridge/types';
 import { observeFillText } from './helpers/canvasText';
 import { fillExitPrice, openTradePanel } from './helpers/panel';
 import { tradingPortfolio } from './helpers/tradingPortfolio';
+import { seedOneClickTradingOn } from './helpers/oneClickTrading';
 
 interface TradingGeometry {
   labels: Array<{
@@ -389,6 +390,10 @@ for (const orderType of ['sell_limit', 'sell_stop_limit'] as const) {
 
 for (const action of ['close', 'cancel'] as const) {
   test(`painted ${action} chip dispatches once through the existing execution handler`, async ({ page }) => {
+    // One-click trading on: the close chip sends without asking, so the count measures dispatch only.
+    if (action === 'close') {
+      await seedOneClickTradingOn(page);
+    }
     await ready(page);
     const chip = (await geometry(page))[action === 'close' ? 'posCloses' : 'orderCancels'][0];
     await page.mouse.click(chip.x, chip.y);
@@ -421,6 +426,8 @@ async function readyWithCrowdedSl(page: Page) {
 }
 
 test('overlapping P&L and SL stay separated while crossing to the position close button', async ({ page }) => {
+  // One-click trading on: releasing on the close chip must dispatch, not open a confirmation.
+  await seedOneClickTradingOn(page);
   const { collected, before } = await readyWithCrowdedSl(page);
   const entry = before.labels.find((row) => row.id === '885001' && row.level === 'entry')!;
   const sl = before.labels.find((row) => row.id === '885001' && row.level === 'sl')!;

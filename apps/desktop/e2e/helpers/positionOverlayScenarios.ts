@@ -1,5 +1,6 @@
 import { createPositionOverlay } from '../../src/features/chart/engine/trading/positionOverlay';
 import type { PositionOverlayState } from '../../src/features/chart/engine/trading/positionOverlayTypes';
+import { DEFAULT_TRADING_DISPLAY_OPTIONS } from '../../src/features/chart/engine/trading/tradingDisplayOptions';
 import { createRecordingCtx, createTestViewport, renderArgsFor, type PaintOp } from './overlayHarness';
 
 /**
@@ -11,7 +12,15 @@ export const viewport = createTestViewport({ offset: 0, visibleRange: { from: 0,
 
 type Frame = Omit<PositionOverlayState, 'hit'>;
 
-const emptyFrame: Frame = { positions: [], orders: [], digits: 2, drag: null };
+/** Every scenario's defaults, without the ⇄ chip: the recorded goldens pin the rows it widens only
+ *  when the spec that owns the reverse chip asks for it. */
+const emptyFrame: Frame = {
+  positions: [],
+  orders: [],
+  digits: 2,
+  drag: null,
+  displayOptions: { ...DEFAULT_TRADING_DISPLAY_OPTIONS, reversePositionButton: false },
+};
 
 const buyPosition = {
   id: 'pos-buy',

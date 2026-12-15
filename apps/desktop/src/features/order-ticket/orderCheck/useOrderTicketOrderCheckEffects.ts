@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect } from 'react';
 import { useEventCallback } from '../../../shared/identity/useEventCallback';
+import type { OrderCheckResult, RiskSide } from '../../../shared/bridge/types';
 import type { OrderTicketInputs } from '../draft/orderTicketInputs';
 import type {
   OrderTicketBrokerStore,
@@ -33,8 +34,12 @@ export type OrderTicketOrderCheckEffectsInput = Pick<OrderTicketInputs, 'snapsho
     | 'volumeManual'
     | 'stagedDragging'
   > &
-  Pick<OrderTicketBrokerStore, 'orderCheckLoading' | 'riskPreview'> &
-  Pick<OrderTicketCoordination, 'orderCheckGeneration' | 'orderCheckPending' | 'riskVersion'> & {
+  Pick<OrderTicketBrokerStore, 'orderCheck' | 'orderCheckError' | 'orderCheckLoading' | 'riskPreview'> &
+  Pick<
+    OrderTicketCoordination,
+    'oneClickAutoSubmitRef' | 'orderCheckGeneration' | 'orderCheckPending' | 'riskVersion'
+  > & {
+    submitOneClickOrder: (side: RiskSide) => void;
     setOrderCheck: OrderTicketStores['setters']['broker']['setOrderCheck'];
     setOrderCheckError: OrderTicketStores['setters']['broker']['setOrderCheckError'];
     setOrderCheckLoading: OrderTicketStores['setters']['broker']['setOrderCheckLoading'];
@@ -44,13 +49,25 @@ export type OrderTicketOrderCheckEffectsInput = Pick<OrderTicketInputs, 'snapsho
     setStopLoss: OrderTicketStores['setters']['draft']['setStopLoss'];
   };
 
+/** The one-click rejection line: the broker's own comment when it gave one, else the bare retcode. */
+function oneClickCheckErrorText(orderCheck: OrderCheckResult): string {
+  const comment = orderCheck.comment.trim();
+  if (comment === '') {
+    return `OrderCheck failed (retcode ${orderCheck.retcode}).`;
+  }
+  return `${comment} (code ${orderCheck.retcode}).`;
+}
+
 export function useOrderTicketOrderCheckEffects(ticket: OrderTicketOrderCheckEffectsInput): void {
   const {
     snapshot,
     status,
     account,
+    orderCheck,
+    orderCheckError,
     orderCheckGeneration,
     orderCheckPending,
+    oneClickAutoSubmitRef,
     setOrderCheck,
     setOrderCheckError,
     setOrderCheckLoading,
@@ -76,6 +93,7 @@ export function useOrderTicketOrderCheckEffects(ticket: OrderTicketOrderCheckEff
     setOrderVolume,
     riskVersion,
     setStopLoss,
+    submitOneClickOrder,
   } = ticket;
   // Ref-named aliases for the layout effect below: react-hooks/immutability only accepts `.current` writes there
   // through a `*Ref` name.
@@ -85,7 +103,8 @@ export function useOrderTicketOrderCheckEffects(ticket: OrderTicketOrderCheckEff
     if (!orderCheckLoading) {
       return;
     }
-    if (ticketStage !== 'review') {
+    // A one-click send keeps the editor open: only its armed check is still waiting on the answer.
+    if (ticketStage !== 'review' && oneClickAutoSubmitRef.current === undefined) {
       orderCheckGeneration.current += 1;
       orderCheckPending.current = undefined;
       setOrderCheckLoading(false);
@@ -100,6 +119,7 @@ export function useOrderTicketOrderCheckEffects(ticket: OrderTicketOrderCheckEff
       // a new explicit review before submission can become available.
       orderCheckGeneration.current += 1;
       orderCheckPending.current = undefined;
+      oneClickAutoSubmitRef.current = undefined;
       setOrderCheck(undefined);
       setOrderCheckLoading(false);
       setOrderCheckError('OrderCheck timed out. Check the MT5 connection and start the review again.');
@@ -108,6 +128,7 @@ export function useOrderTicketOrderCheckEffects(ticket: OrderTicketOrderCheckEff
   }, [
     orderCheckLoading,
     ticketStage,
+    oneClickAutoSubmitRef,
     orderCheckGeneration,
     orderCheckPending,
     setOrderCheck,
@@ -117,6 +138,7 @@ export function useOrderTicketOrderCheckEffects(ticket: OrderTicketOrderCheckEff
   useLayoutEffect(() => {
     orderCheckGenerationRef.current += 1;
     orderCheckPendingRef.current = undefined;
+    oneClickAutoSubmitRef.current = undefined;
     setOrderCheck(undefined);
     setOrderCheckError(undefined);
     setOrderCheckLoading(false);
@@ -142,6 +164,7 @@ export function useOrderTicketOrderCheckEffects(ticket: OrderTicketOrderCheckEff
     limitPrice,
     timeInForce,
     unitsMode,
+    oneClickAutoSubmitRef,
     orderCheckGenerationRef,
     orderCheckPendingRef,
     setOrderCheck,
@@ -177,4 +200,23 @@ export function useOrderTicketOrderCheckEffects(ticket: OrderTicketOrderCheckEff
   useEffect(() => {
     syncPreviewToDraft();
   }, [riskPreview, stagedDragging, syncPreviewToDraft]);
+  // One-click waits only for the fresh check: an accepted one sends the armed side, a rejected one says why.
+  // The arming is consumed once, so a repeated or late answer can never send an order.
+  useEffect(() => {
+    const armed = oneClickAutoSubmitRef.current;
+    if (orderCheckLoading || armed === undefined) {
+      return;
+    }
+    oneClickAutoSubmitRef.current = undefined;
+    if (orderCheckError !== undefined) {
+      return;
+    }
+    if (orderCheck?.checkPassed === true) {
+      submitOneClickOrder(armed.side);
+      return;
+    }
+    if (orderCheck?.checkPassed === false) {
+      setOrderCheckError(oneClickCheckErrorText(orderCheck));
+    }
+  }, [oneClickAutoSubmitRef, orderCheck, orderCheckError, orderCheckLoading, setOrderCheckError, submitOneClickOrder]);
 }

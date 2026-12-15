@@ -1,4 +1,5 @@
 import type { PortfolioSnapshot } from '../../shared/bridge/types';
+import type { ConfirmPositionClose, ConfirmPositionReverse } from '../execution/ExecutionProvider';
 import { closeTargetKey, type ExecutionCommandState } from '../execution/useExecutionCommands';
 import type { PortfolioAccount } from './accountAmount';
 import { PortfolioRow } from './PortfolioRow';
@@ -13,17 +14,24 @@ function countLabel(count: number, singularNoun: string): string {
 export function PortfolioCard({
   portfolio,
   account,
+  activeSymbol,
   onOpenSymbol,
   partialCloseAvailable,
   closingTarget,
   requestClosePosition,
+  confirmPositionClose,
+  confirmPositionReverse,
 }: {
   portfolio: PortfolioSnapshot;
   account: PortfolioAccount;
+  /** The chart symbol a reversal opens its opposite side on. */
+  activeSymbol: string | undefined;
   onOpenSymbol: (symbol: string) => Promise<void>;
   partialCloseAvailable: boolean;
   closingTarget: string | undefined;
   requestClosePosition: ExecutionCommandState['requestClosePosition'];
+  confirmPositionClose: ConfirmPositionClose;
+  confirmPositionReverse: ConfirmPositionReverse;
 }) {
   if (portfolio.positions.length === 0) {
     return null;
@@ -41,11 +49,14 @@ export function PortfolioCard({
             key={item.positionId}
             position={item}
             account={account}
+            activeSymbol={activeSymbol}
             partialCloseAvailable={partialCloseAvailable}
             closing={closingTarget === closeTargetKey(item.positionId)}
             commandInFlight={closingTarget !== undefined}
             onOpenSymbol={onOpenSymbol}
             onClose={(volume) => requestClosePosition('portfolio', item.positionId, undefined, volume)}
+            onConfirmClose={(volume) => confirmPositionClose(item.positionId, volume)}
+            onReverse={() => confirmPositionReverse(item.positionId)}
           />
         ))}
       </div>

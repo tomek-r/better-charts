@@ -608,7 +608,7 @@ export async function installTauriStub(
       // refused restart through `failures` instead.
       restart_mt5_with_ea: { restarted: true },
       submit_order: null,
-      close_position: null,
+      close_position: 'reactive',
       cancel_order: null,
       // Not reachable from the UI yet (draft card is chart-event-only), but
       // scripted so the command inventory stays complete.
@@ -673,6 +673,8 @@ export async function installTauriStub(
     const listeners = new Map<string, number[]>();
     const invocations: Array<{ cmd: string; args: Record<string, unknown> }> = [];
     let nextCallbackId = 1;
+    /** Counts the command ids the reactive `close_position` answers, so each close is a command of its own. */
+    let closeSeq = 0;
     /** Switched by a test that wants the series route to answer `indicator-series-unavailable`. */
     let indicatorSeriesUnavailable = false;
     /** Switched by a test that wants the tick route to answer `indicator-ticks-unavailable`. */
@@ -1410,6 +1412,10 @@ export async function installTauriStub(
     // jscpd:ignore-end
 
     function runReactive(cmd: string, args: Record<string, unknown>): unknown {
+      if (cmd === 'close_position') {
+        // The host answers a close with the id of the command it registered; a fresh one per close keeps them apart.
+        return `cmd-close-${++closeSeq}`;
+      }
       if (cmd === 'project_risk_preview') {
         // Canned native projection for UI flow coverage; Rust tests cover math.
         return {

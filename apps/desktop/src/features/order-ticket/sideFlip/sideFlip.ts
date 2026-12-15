@@ -23,6 +23,7 @@ export function flipExits(
   draft: { entry: string; stopLoss: string; takeProfit: string; slOn: boolean; tpOn: boolean },
   newEntry: number,
   digits: number | undefined,
+  tickSize?: number,
 ): FlippedExits | undefined {
   const oldEntry = Number(draft.entry);
   if (!Number.isFinite(oldEntry) || oldEntry <= 0 || !Number.isFinite(newEntry) || newEntry <= 0) {
@@ -36,7 +37,7 @@ export function flipExits(
     if (!Number.isFinite(price) || price <= 0) {
       return undefined;
     }
-    const flipped = ticketPrice(newEntry - (price - oldEntry), digits);
+    const flipped = ticketPrice(newEntry - (price - oldEntry), digits, tickSize);
     return flipped === '' ? undefined : flipped;
   };
   const stopLoss = mirror(draft.slOn, draft.stopLoss);

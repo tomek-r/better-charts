@@ -7,6 +7,8 @@ import type { AccountSnapshot, RiskSide } from '../../../shared/bridge/types';
 import type { BridgeSessionStores } from '../../bridge/bridgeSessionStores';
 import type { OrderTicketStores } from '../draft/orderTicketStores';
 import { dispatchStatusFromError } from '../../execution/dispatchStatus';
+import { useExecutionStoreReader } from '../../execution/ExecutionProvider';
+import type { ExecutionStoreState } from '../../execution/useExecutionCommands';
 import {
   buildTicketDerivationInput,
   selectTicketDerivationBroker,
@@ -32,6 +34,21 @@ function withoutStopLossTooClose(message: string | undefined): string | undefine
     message?.startsWith(STOP_LOSS_TOO_CLOSE) ||
     message?.startsWith(`${ORDER_CHECK_REQUEST_FAILED}: ${STOP_LOSS_TOO_CLOSE}`);
   return isStopLossTooClose ? undefined : message;
+}
+
+/** One-click dispatch still obeys the queue's single-flight rule and its dispatch gate. */
+const COMMAND_IN_FLIGHT_TEXT = 'Order not sent — another command is already in flight.';
+const DISPATCH_DISABLED_TEXT = 'Order dispatch is disabled. Check trading permissions and reconciliation.';
+
+/**
+ * Whether an execution command already occupies the broker: a close/cancel target is held, the queue
+ * reports work, or the queue has not reported at all yet (an unknown queue is not an idle one).
+ */
+function isCommandInFlight({ closingTarget, executionQueue }: ExecutionStoreState): boolean {
+  if (closingTarget !== undefined || executionQueue === undefined) {
+    return true;
+  }
+  return executionQueue.inFlight !== null || executionQueue.pending > 0;
 }
 
 /** Everything one broker command needs, snapshotted from the stores at the moment the command runs. */
@@ -88,12 +105,14 @@ export function useOrderTicketBrokerActions(
   stores: OrderTicketStores,
   resetTicketToDefaults: () => void,
 ) {
+  const readExecutionState = useExecutionStoreReader();
   const setters = stores.setters;
   const {
     riskVersion: riskVersionRef,
     pendingRiskRequestRef,
     orderCheckGeneration: orderCheckGenerationRef,
     orderCheckPending: orderCheckPendingRef,
+    oneClickAutoSubmitRef,
     submitSwapPendingRef,
   } = stores.coordination;
 
@@ -181,7 +200,49 @@ export function useOrderTicketBrokerActions(
     void requestOrderCheck();
   });
 
-  return { requestOrderCheck, submitOrder, startOrderReview };
+  // One-click: run the fresh check without the review screen, and arm the accept so it submits itself.
+  const startOneClickOrder = useEventCallback(() => {
+    const command = readTicketCommand(stores, bridgeStores);
+    const { orderCheckLoading, submittingSide } = stores.broker.getState();
+    if (!command.derived.canCheckOrder || orderCheckLoading || submittingSide) {
+      return;
+    }
+    const executionState = readExecutionState();
+    if (isCommandInFlight(executionState)) {
+      setters.broker.setSubmitStatus({ kind: 'error', text: COMMAND_IN_FLIGHT_TEXT });
+      return;
+    }
+    if (executionState.executionQueue?.dispatchEnabled === false) {
+      setters.broker.setSubmitStatus({ kind: 'error', text: DISPATCH_DISABLED_TEXT });
+      return;
+    }
+    oneClickAutoSubmitRef.current = {
+      generation: orderCheckGenerationRef.current + 1,
+      side: command.draft.riskSide,
+    };
+    setters.broker.setSubmitStatus(undefined);
+    void requestOrderCheck();
+  });
+
+  // The accepted check submits from here, so this re-reads what that check cannot see: a command that
+  // started meanwhile, or a ticket that stopped being submittable while the check was in flight.
+  const submitOneClickOrder = useEventCallback((side: RiskSide) => {
+    if (isCommandInFlight(readExecutionState())) {
+      setters.broker.setSubmitStatus({ kind: 'error', text: COMMAND_IN_FLIGHT_TEXT });
+      return;
+    }
+    const { derived } = readTicketCommand(stores, bridgeStores);
+    if (!derived.canSubmitOrder) {
+      setters.broker.setSubmitStatus({
+        kind: 'error',
+        text: derived.ticketBlockedReason ?? 'Order cannot be submitted.',
+      });
+      return;
+    }
+    void submitOrder(side);
+  });
+
+  return { requestOrderCheck, submitOrder, startOrderReview, startOneClickOrder, submitOneClickOrder };
 }
 
 /**

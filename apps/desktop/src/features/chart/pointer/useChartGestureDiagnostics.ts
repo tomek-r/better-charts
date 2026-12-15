@@ -37,6 +37,7 @@ export function useChartGestureDiagnostics(workspace: ChartWorkspaceState): void
           positionLines: lines(hit.positionLines),
           posCloses: chips(hit.posCloses),
           posPartials: chips(hit.posPartials),
+          posReverses: chips(hit.posReverses),
           orderCancels: chips(hit.orderCancels),
           slClears: chips(hit.slClears),
           tpClears: chips(hit.tpClears),

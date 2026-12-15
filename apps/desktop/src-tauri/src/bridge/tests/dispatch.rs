@@ -149,7 +149,7 @@ fn dispatch_gate_passes_all_four_execution_commands_into_the_queue() {
         None,
     )
     .unwrap();
-    close_position_inner(
+    let close_id = close_position_inner(
         &bridge,
         &adapter,
         "123".into(),
@@ -158,6 +158,7 @@ fn dispatch_gate_passes_all_four_execution_commands_into_the_queue() {
         None,
     )
     .unwrap();
+    assert!(close_id.starts_with("cmd-"));
     cancel_order_inner(
         &bridge,
         &adapter,
@@ -355,7 +356,7 @@ fn submission_validation_precedes_registration_and_queueing() {
         None,
     )
     .unwrap();
-    queue_close_position(
+    let close_id = queue_close_position(
         &bridge,
         &adapter,
         "123".into(),
@@ -364,6 +365,7 @@ fn submission_validation_precedes_registration_and_queueing() {
         None,
     )
     .unwrap();
+    assert!(close_id.starts_with("cmd-"));
     queue_cancel_order(
         &bridge,
         &adapter,

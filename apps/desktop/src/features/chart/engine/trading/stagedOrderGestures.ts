@@ -161,8 +161,8 @@ export function createStagedOrderGestures(
     if (!Number.isFinite(price) || price <= 0) {
       return;
     }
-    const digits = stagedOrderState.current.digits;
-    const text = ticketPrice(price, digits);
+    const { digits, tickSize } = stagedOrderState.current;
+    const text = ticketPrice(price, digits, tickSize);
     if (drag === 'entry') {
       const snappedPrice = Number(text);
       let nextEntryText = text;
@@ -176,7 +176,7 @@ export function createStagedOrderGestures(
           if (nextKind === 'market' && state.quote) {
             // A market entry sits on the side's own quote, not on the raw drag price.
             const marketPrice = order.side === 'buy' ? state.quote.ask : state.quote.bid;
-            nextEntryText = ticketPrice(marketPrice, digits);
+            nextEntryText = ticketPrice(marketPrice, digits, tickSize);
             nextEntryPrice = Number(nextEntryText);
           }
         }
@@ -196,13 +196,14 @@ export function createStagedOrderGestures(
           return ticketPrice(
             Number.isFinite(shifted) && shifted > 0 ? shifted : level,
             stagedOrderState.current.digits,
+            tickSize,
           );
         };
         // A Limit entry carries its SL band along, so the shifted SL keeps its
         // distance. A Stop Limit sizes from its fixed limit price: keep the shifted SL inside that band.
         let stopLoss = shiftedText(current.stopLoss);
         if (stopLoss !== undefined && order?.orderKindLabel === 'Stop Limit') {
-          stopLoss = ticketPrice(clampStopLoss(Number(stopLoss), order.side, order.slBand).price, digits);
+          stopLoss = ticketPrice(clampStopLoss(Number(stopLoss), order.side, order.slBand).price, digits, tickSize);
         }
         const takeProfit = shiftedText(current.takeProfit);
         if (stopLoss !== undefined) {
@@ -230,7 +231,7 @@ export function createStagedOrderGestures(
           };
           const held = clampStopLoss(current.stopLoss, side, band);
           if (held.edge) {
-            const heldText = ticketPrice(held.price, digits);
+            const heldText = ticketPrice(held.price, digits, tickSize);
             current.stopLoss = Number(heldText);
             setStopLoss(heldText);
           }
@@ -242,7 +243,7 @@ export function createStagedOrderGestures(
       const held = order ? clampStopLoss(price, order.side, band) : { price, edge: null };
       setClampHint(band?.empty ? band.emptyHint : undefined, held.edge ?? undefined);
       setSlOn(true);
-      setStopLoss(held.edge ? ticketPrice(held.price, digits) : text);
+      setStopLoss(held.edge ? ticketPrice(held.price, digits, tickSize) : text);
     } // dragging a handle SETS the level (TV semantics)
     else {
       setTpOn(true);

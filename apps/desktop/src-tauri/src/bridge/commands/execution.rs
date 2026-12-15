@@ -461,7 +461,7 @@ pub(crate) fn close_position(
     broker_server: String,
     position_id: String,
     volume: Option<String>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     close_position_inner(
         &bridge,
         &adapter,
@@ -479,7 +479,7 @@ pub(crate) fn close_position_inner(
     broker_server: String,
     position_id: String,
     volume: Option<String>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     adapter.submission_gate()?;
     queue_close_position(
         bridge,
@@ -498,7 +498,7 @@ pub(crate) fn queue_close_position(
     broker_server: String,
     position_id: String,
     volume: Option<String>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let _gate = session_gate(bridge)?;
     let session_id = require_active_session_account(bridge, &account_login, &broker_server)?;
     if let Some(volume) = volume.as_deref() {
@@ -520,12 +520,13 @@ pub(crate) fn queue_close_position(
         bridge,
         adapter,
         &session_id,
-        command_id,
+        command_id.clone(),
         MessageType::OrderCloseRequest,
         &request,
         intent,
         now.max(0) as u64,
-    )
+    )?;
+    Ok(command_id)
 }
 
 #[tauri::command]

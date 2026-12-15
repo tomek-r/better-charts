@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect } from 'react';
+import { positiveTickSize } from '../../../shared/format';
 import type { StagedSlBand } from '../engine/trading/stopLossClamp';
 import type { StagedOrderLevels } from '../engine/trading/stagedOrderOverlay';
 import { quoteDigits } from '../../../shared/format';
@@ -7,14 +8,15 @@ import type { BridgeSessionState } from '../../bridge/useBridgeSession';
 import type { OrderTicketCoordination, OrderTicketDraftStore } from '../../order-ticket/draft/orderTicketStores';
 import type { TicketDerivation } from '../../order-ticket/derivation/deriveOrderTicket';
 import type { deriveStagedOrderDisplay } from '../../order-ticket/stagedOrder/stagedOrderDisplay';
+import type { ConfirmPositionClose, ConfirmPositionReverse } from '../../execution/ExecutionProvider';
 import type { useExecutionCommands } from '../../execution/useExecutionCommands';
 import type { ChartWorkspaceState } from './useChartWorkspace';
 
 /** The execution actions App passes to the dispatch-ref mirror slot. */
 export type ChartWorkspaceExecutionActions = Pick<
   ReturnType<typeof useExecutionCommands>,
-  'requestModifyDraft' | 'requestClosePosition' | 'requestCancelOrder'
->;
+  'requestModifyDraft' | 'requestCancelOrder'
+> & { confirmPositionClose: ConfirmPositionClose; confirmPositionReverse: ConfirmPositionReverse };
 
 export type ChartTicketOverlayState = Pick<OrderTicketCoordination, 'submitSwapPendingRef' | 'stagedPrevPriceRef'> &
   Pick<
@@ -42,15 +44,16 @@ export function useChartWorkspaceMirrorRefEffect(
   const { dragModifyRef, closeActionsRef, instrumentDigitsRef, stagedActiveRef } = workspace;
   const { instrument } = session;
   const { stagedOnChart } = ticket;
-  const { requestModifyDraft, requestClosePosition, requestCancelOrder } = execution;
+  const { requestModifyDraft, confirmPositionClose, confirmPositionReverse, requestCancelOrder } = execution;
   // Fresh view for the once-mounted chart drag handlers: the live dispatch gate
   // (position SL/TP and pending Limit/Stop Limit drags auto-dispatch when enabled) plus the
-  // ✕-chip close/cancel actions. Assigned in an effect (runs after every commit)
+  // ✕/⇄-chip close, reverse and cancel actions. Assigned in an effect (runs after every commit)
   // so render stays pure.
   useEffect(() => {
     dragModifyRef.current = { enabled: dispatchEnabledNow, dispatch: (draft) => requestModifyDraft(draft, true) };
     closeActionsRef.current = {
-      close: (positionId) => requestClosePosition('portfolio', positionId),
+      close: (positionId) => confirmPositionClose(positionId),
+      reverse: (positionId) => confirmPositionReverse(positionId),
       cancel: (orderId) => requestCancelOrder('portfolio', orderId),
     };
     instrumentDigitsRef.current = instrument?.digits;
@@ -94,6 +97,7 @@ export function useChartWorkspaceMirrorLayoutEffect(
     const state = stagedOrderRef.current;
     state.digits =
       instrument?.digits ?? (quote ? quoteDigits(quote.bid, quote.ask) : (instrumentDigitsRef.current ?? 2));
+    state.tickSize = positiveTickSize(instrument?.tickSize);
     state.pointSize = reportedPointSize(instrument?.pointSize);
     if (!stagedOnChart) {
       if (
@@ -168,6 +172,7 @@ export function useChartWorkspaceMirrorLayoutEffect(
     snapshot.candles,
     instrument?.digits,
     instrument?.pointSize,
+    instrument?.tickSize,
     slMoney,
     tpMoney,
     riskRewardLabel,

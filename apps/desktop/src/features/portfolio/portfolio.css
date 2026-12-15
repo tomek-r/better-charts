@@ -180,7 +180,10 @@
 .portfolio-actions {
   position: relative;
   z-index: 1;
+  display: flex;
   flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
 }
 
 /* The row is the popover's positioning context: the custom-volume popover is an overlay hung

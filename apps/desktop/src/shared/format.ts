@@ -94,9 +94,28 @@ export function draftLevel(value: number | undefined): string | undefined {
   return Number(text) > 0 ? text : undefined;
 }
 // Ticket prices render and submit at the instrument's digits — chart payloads and ticks⇄price math carry float noise (e.g. 29571.64700000001) otherwise.
-export function ticketPrice(value: number | string, digits: number | undefined): string {
+export function positiveTickSize(raw: string | undefined): number | undefined {
+  const tickSize = Number(raw);
+  if (!Number.isFinite(tickSize) || tickSize <= 0) {
+    return undefined;
+  }
+  return tickSize;
+}
+
+export function snapToTickSize(value: number, tickSize: number | undefined): number {
+  if (tickSize === undefined || !Number.isFinite(tickSize) || tickSize <= 0) {
+    return value;
+  }
+  return Math.round(value / tickSize) * tickSize;
+}
+
+export function ticketPrice(value: number | string, digits: number | undefined, tickSize?: number): string {
   const price = Number(value);
-  return Number.isFinite(price) && price > 0 ? String(Number(price.toFixed(digits ?? 2))) : '';
+  if (!Number.isFinite(price) || price <= 0) {
+    return '';
+  }
+  const snapped = snapToTickSize(price, tickSize);
+  return Number.isFinite(snapped) && snapped > 0 ? String(Number(snapped.toFixed(digits ?? 2))) : '';
 }
 
 export function normalizedPrice(value?: string | null) {

@@ -213,7 +213,8 @@ export function createChartPointerRouter(host: HTMLElement, deps: ChartPointerRo
       }
       return;
     }
-    if ((overlay.kind === 'posClose' || overlay.kind === 'posPartial') && event.button !== 0) {
+    const positionChip = overlay.kind === 'posClose' || overlay.kind === 'posPartial' || overlay.kind === 'posReverse';
+    if (positionChip && event.button !== 0) {
       return; // secondary buttons never act on a press; right-click is handled by `contextmenu`
     }
     event.stopPropagation();

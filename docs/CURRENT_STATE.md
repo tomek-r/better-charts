@@ -462,7 +462,27 @@ bracket labels, and the choice beside each of them (Money, Points or Percent) sa
 is written: points come from the symbol's point size and percent from the entry price. Extended
 price lines across the entire chart width carries a position's or order's price lines over the
 whole chart instead of stopping at its label. Order and position alignment puts the labels on the
-left, in the center or on the right of the chart.
+left, in the center or on the right of the chart. Reverse position draws a ⇄ chip after a position's
+✕ and ▾ chips, and the positions card offers the same reversal as a Reverse button beside Close,
+enabled only for the symbol the chart shows.
+
+One-click trading is one app-wide switch, off by default and fail-closed: only an explicitly stored
+true turns it on. It sits in App settings' Trading tab and in the Chart Settings Trading tab, and
+switching it on asks for confirmation first. While it is off, every way of closing a position — the
+chart's ✕ chip, the partial-close presets and the positions card's Close button — and every way of
+reversing one asks before sending: Close position?, Close part of position? or Reverse position?,
+each with a line saying one-click trading skips the question. While it is on, they send at once.
+
+A reverse runs in two sequential legs. The position closes first and the opposite side opens only
+once that close reports `filled`: a rejected or unknown close, a command error, a bridge disconnect
+or a close that reports nothing in thirty seconds ends the reverse with nothing else sent, and the
+position is left as it was. Only after the fill does the reverse re-read the live quote and account,
+ask for an OrderCheck of the opposite side at the same volume with a market order kind, and submit
+the order that check accepted. A check that fails, or a submit the bridge refuses, reports that the
+position is closed but the opposite side failed and that no retry was sent. Before anything is sent
+the reverse is refused while another command holds the closing slot, while the execution queue
+reports work or its dispatch gate is disabled, while the account, the connection, the chart's symbol
+or the position's market session does not match, or while no live bid and ask quote stands.
 
 ## Chart drawings
 

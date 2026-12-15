@@ -1,10 +1,11 @@
 import { useCallback, useEffect } from 'react';
+import { positiveTickSize } from '../shared/format';
 import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import type { AccountRefs } from '../features/bridge/bridgeEventTypes';
 import { useExecutionCommandEffects } from '../features/execution/useExecutionCommands';
 import type { ExecutionCommandActions } from '../features/execution/useExecutionCommands';
-import { useExecutionDispatchEnabled } from '../features/execution/ExecutionProvider';
+import { useExecutionDispatchEnabled, type ExecutionProviderActions } from '../features/execution/ExecutionProvider';
 import { useBridgeBootstrapEffects } from '../features/bridge/useBridgeBootstrapEffects';
 import { useBridgeStreamEffects } from '../features/bridge/useBridgeStreamEffects';
 import { useLastChartSelectionEffects } from '../features/bridge/lastChartSelection/useLastChartSelectionEffects';
@@ -179,7 +180,8 @@ export function LifecycleTicketEntry() {
   );
   const quote = useBridgeQuoteSelector((q) => (needsQuote ? q : undefined));
   const getCurrentQuote = useCallback(() => bridgeStores.quote.getState().quote, [bridgeStores]);
-  const entry = useOrderTicketEntryRuntime({ quote, getCurrentQuote });
+  const tickSize = useBridgeMarketSelector((m) => positiveTickSize(m.instrument?.tickSize));
+  const entry = useOrderTicketEntryRuntime({ quote, getCurrentQuote, tickSize });
   useOrderTicketEntryEffects(entry);
   return null;
 }
@@ -224,7 +226,8 @@ export function LifecycleTicketPreviewAndMirror({
 }: {
   workspace: ChartWorkspaceState;
   session: BridgeSessionHandles;
-  execution: ExecutionCommandActions;
+  /** The confirmed close and reverse let the chart's ✕ and ⇄ chips skip the dialog while one-click trading is on. */
+  execution: ExecutionProviderActions;
 }) {
   const stores = useOrderTicketStores();
   const { stagedOnChart, needsQuote } = useStore(
@@ -265,7 +268,7 @@ export function LifecycleTicketPreviewAndMirror({
       setOrderVolume(defaultVolume);
     }
   }, [unitsMode, volumeManual, orderVolume, defaultVolume, setOrderVolume]);
-  useOrderTicketStopLossSnap(ticketChart.slBand, instrument?.digits);
+  useOrderTicketStopLossSnap(ticketChart.slBand, instrument?.digits, positiveTickSize(instrument?.tickSize));
   useOrderTicketRiskPreviewEffects(preview.input, preview.riskBasis);
   useChartWorkspaceMirrorRefEffect(
     workspace,

@@ -36,7 +36,7 @@ export function defaultStopLossPrice(
       const inset = known ? tick : Math.min(10 ** -digits, (range.max - range.min) * 0.1);
       candidate = side === 'buy' ? Math.min(candidate, range.max - inset) : Math.max(candidate, range.min + inset);
     }
-    const stopLoss = ticketPrice(candidate, digits);
+    const stopLoss = ticketPrice(candidate, digits, known ? tick : undefined);
     const actual = direction * (Number(stopLoss) - reference);
     if (stopLoss !== '' && Number(stopLoss) > 0 && actual > minimum) {
       if (visible && (Number(stopLoss) <= range.min || Number(stopLoss) >= range.max)) {

@@ -123,6 +123,37 @@ export function drawPartialChip(
   return hit;
 }
 
+/** Distance from the ✕ chip centre to the ⇄ reverse chip centre: one chip width plus a 2px seam. */
+export const REVERSE_CHIP_OFFSET = 22;
+
+/** The ⇄ segment that reverses the position: the same frame with two opposing arrows. */
+export function drawReverseChip(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  color: string,
+): TradingHitCircle {
+  const hit = drawChipFrame(ctx, cx, cy, color);
+  const halfLength = 4.2;
+  const rowGap = 2.4;
+  const head = 2.2;
+  ctx.beginPath();
+  // The upper arrow runs right and the lower one left, the way the ⇄ glyph reads.
+  ctx.moveTo(cx - halfLength, cy - rowGap);
+  ctx.lineTo(cx + halfLength, cy - rowGap);
+  ctx.moveTo(cx + halfLength - head, cy - rowGap - head);
+  ctx.lineTo(cx + halfLength, cy - rowGap);
+  ctx.lineTo(cx + halfLength - head, cy - rowGap + head);
+  ctx.moveTo(cx + halfLength, cy + rowGap);
+  ctx.lineTo(cx - halfLength, cy + rowGap);
+  ctx.moveTo(cx - halfLength + head, cy + rowGap - head);
+  ctx.lineTo(cx - halfLength, cy + rowGap);
+  ctx.lineTo(cx - halfLength + head, cy + rowGap + head);
+  ctx.stroke();
+  ctx.lineCap = 'butt';
+  return hit;
+}
+
 /**
  * What follows the handle label: the right-aligned live amount (its column reserved up front so the box
  * never jitters) and the parts that ride after it, separated by the diamond. `amount.color` paints the

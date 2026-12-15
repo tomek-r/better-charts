@@ -15,6 +15,7 @@ export interface ToggledPnlDisplay {
 
 /** What the chart shows of the account's trading, which the Trading tab of the settings chooses. */
 export interface TradingDisplayOptions {
+  readonly reversePositionButton: boolean;
   readonly positionsAndOrders: boolean;
   readonly tradingControls: TradingControlsVisibility;
   readonly profitAndLossValue: boolean;
@@ -25,6 +26,7 @@ export interface TradingDisplayOptions {
 }
 
 export const DEFAULT_TRADING_DISPLAY_OPTIONS: TradingDisplayOptions = {
+  reversePositionButton: true,
   positionsAndOrders: true,
   tradingControls: 'always',
   profitAndLossValue: true,
@@ -40,6 +42,11 @@ function sameToggledPnlDisplay(a: ToggledPnlDisplay, b: ToggledPnlDisplay): bool
 
 /** Whether two displays draw the same thing, so a settings change that alters neither leaves the chart alone. */
 export function sameTradingDisplayOptions(a: TradingDisplayOptions, b: TradingDisplayOptions): boolean {
+  return a.reversePositionButton === b.reversePositionButton && sameTradingAppearance(a, b);
+}
+
+/** Compares every trading appearance field except the reverse-position toggle. */
+function sameTradingAppearance(a: TradingDisplayOptions, b: TradingDisplayOptions): boolean {
   return (
     a.positionsAndOrders === b.positionsAndOrders &&
     a.tradingControls === b.tradingControls &&

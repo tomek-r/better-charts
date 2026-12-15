@@ -16,6 +16,7 @@ export type OrderTicketEntryEffectsInput = Pick<
   | 'stopLoss'
   | 'takeProfit'
 > & {
+  tickSize?: number;
   quote: QuoteSnapshot | undefined;
   /** Lazy fallback read used when an unstaged ticket switches orderKind/riskSide without subscribing to every tick. */
   getCurrentQuote?: () => QuoteSnapshot | undefined;
@@ -41,6 +42,7 @@ export function useOrderTicketEntryEffects(ticket: OrderTicketEntryEffectsInput)
     ticketStage,
     stopLoss,
     takeProfit,
+    tickSize,
     setStopLoss,
     setTakeProfit,
   } = ticket;
@@ -93,7 +95,7 @@ export function useOrderTicketEntryEffects(ticket: OrderTicketEntryEffectsInput)
       }
       const level = Number(value);
       if (Number.isFinite(level) && level > 0) {
-        update(ticketPrice(level + delta, digits));
+        update(ticketPrice(level + delta, digits, tickSize));
       }
     };
     shiftLevel(stopLoss, setStopLoss);
@@ -110,6 +112,7 @@ export function useOrderTicketEntryEffects(ticket: OrderTicketEntryEffectsInput)
     entry,
     stopLoss,
     takeProfit,
+    tickSize,
     setEntry,
     setStopLoss,
     setTakeProfit,
