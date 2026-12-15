@@ -2,6 +2,16 @@ use serde::{Deserialize, Serialize};
 
 use super::{MessageType, TransferLimits};
 
+/// Identity fields are bounded in UTF-8 **bytes**, as the contract specifies.
+const IDENTITY_MAX_BYTES: usize = 128;
+
+const INVALID_HISTORY_HELLO: &str = "invalid history hello";
+
+/// A well-formed identity field: nonempty, trimmed, inside the byte bound.
+fn valid_identity(value: &str) -> bool {
+    super::bounded_id(value, IDENTITY_MAX_BYTES)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Envelope {
     pub v: u16,
@@ -71,6 +81,82 @@ pub struct HelloAckPayload {
     /// only when both peers advertise it.
     #[serde(default)]
     pub tick_stream: bool,
+}
+
+/// The history service's handshake on its own connection: it names the EA
+/// session it serves and the history traffic it can carry. It never trades, so
+/// it has no chart, permissions or execution capabilities.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HistoryHelloPayload {
+    /// Shared secret of this installation; must equal the EA's expected token.
+    pub token: String,
+    /// MT5 terminal installation the service runs in.
+    pub terminal_id: String,
+    /// Build number of that MT5 terminal.
+    pub terminal_build: u32,
+    /// Broker account login the service serves.
+    pub account_login: String,
+    /// Broker server of that account.
+    pub broker_server: String,
+    /// The history service's own module version, MT5's `X.YYY` format.
+    pub history_service_version: String,
+    /// Byte and tick limits the service offers; negotiated like the EA's.
+    #[serde(default)]
+    pub transfer_limits: TransferLimits,
+    /// The service serves exact price summaries for tick pages.
+    #[serde(default)]
+    pub tick_price_counts: bool,
+    /// The service sums footprint volumes per price and side; a footprint page
+    /// is requested only when both peers advertise this.
+    #[serde(default)]
+    pub tick_footprint_counts: bool,
+    /// The service serves older-history pages for a symbol other than the
+    /// chart's, which the desktop's indicator series route needs.
+    #[serde(default)]
+    pub other_symbol_series: bool,
+}
+
+impl HistoryHelloPayload {
+    /// True only when the service names the live EA session's terminal,
+    /// account and broker — the rule that keeps a service of another terminal
+    /// or account off that session.
+    pub fn binds_to(&self, terminal_id: &str, account_login: &str, broker_server: &str) -> bool {
+        self.terminal_id == terminal_id
+            && self.account_login == account_login
+            && self.broker_server == broker_server
+    }
+
+    /// Refuses a blank token, a malformed identity or transfer limits the
+    /// session cannot honour.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.token.trim().is_empty()
+            || !valid_identity(&self.terminal_id)
+            || !valid_identity(&self.account_login)
+            || !valid_identity(&self.broker_server)
+        {
+            return Err(INVALID_HISTORY_HELLO);
+        }
+        self.transfer_limits.validate()
+    }
+}
+
+/// The host's answer to `history_hello`: the negotiated limits, capabilities
+/// and heartbeat cadence of the history connection. Its envelope `session_id`
+/// is the live EA session the connection is bound to.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HistoryHelloAckPayload {
+    /// How often the service sends a `heartbeat` on this connection.
+    pub heartbeat_interval_ms: u64,
+    /// Silence on this connection after which the host drops it.
+    pub heartbeat_timeout_ms: u64,
+    /// Negotiated byte and tick limits of this connection.
+    pub transfer_limits: TransferLimits,
+    /// Both peers serve exact price summaries for tick pages.
+    pub tick_price_counts: bool,
+    /// Both peers serve footprint pages summed per price and side.
+    pub tick_footprint_counts: bool,
+    /// Both peers serve older-history pages for any symbol.
+    pub other_symbol_series: bool,
 }
 
 /// One EA observation of the **active symbol's** trading session, carried on

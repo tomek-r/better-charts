@@ -3248,3 +3248,182 @@ fn a_tick_stream_frame_certifies_its_half_open_span() {
     };
     assert_eq!(zero_tick_size.validate(3), Err("invalid tick size"));
 }
+
+#[test]
+fn history_hello_message_types_serialize_snake_case() {
+    for (message_type, expected) in [
+        (MessageType::HistoryHello, "history_hello"),
+        (MessageType::HistoryHelloAck, "history_hello_ack"),
+    ] {
+        assert_eq!(
+            serde_json::to_string(&message_type).unwrap(),
+            format!("\"{expected}\"")
+        );
+    }
+}
+
+/// The history service's handshake as the service puts it on the wire.
+fn history_hello() -> HistoryHelloPayload {
+    HistoryHelloPayload {
+        token: "example-token".into(),
+        terminal_id: "installation-instance-id".into(),
+        terminal_build: 5000,
+        account_login: "12345678".into(),
+        broker_server: "Broker-Demo".into(),
+        history_service_version: "1.000".into(),
+        transfer_limits: TransferLimits {
+            max_frame_bytes: 8 * 1024 * 1024,
+            max_ticks_per_page: 262_144,
+        },
+        tick_price_counts: true,
+        tick_footprint_counts: true,
+        other_symbol_series: true,
+    }
+}
+
+#[test]
+fn history_hello_and_its_ack_round_trip_their_wire_names() {
+    let hello = history_hello();
+    hello.validate().unwrap();
+    let encoded = serde_json::to_value(&hello).unwrap();
+    for field in [
+        "token",
+        "terminal_id",
+        "terminal_build",
+        "account_login",
+        "broker_server",
+        "history_service_version",
+        "transfer_limits",
+        "tick_price_counts",
+        "tick_footprint_counts",
+        "other_symbol_series",
+    ] {
+        assert!(encoded.get(field).is_some(), "{field} must stay snake_case");
+    }
+    assert_eq!(encoded["history_service_version"], "1.000");
+    assert!(encoded.get("historyServiceVersion").is_none());
+    // A service serves history only: it names no chart and no permissions.
+    for trading_field in ["chart_symbol", "trading_enabled", "supported_timeframes"] {
+        assert!(
+            encoded.get(trading_field).is_none(),
+            "{trading_field} is not history traffic"
+        );
+    }
+    let parsed: HistoryHelloPayload = serde_json::from_value(encoded).unwrap();
+    parsed.validate().unwrap();
+    assert_eq!(
+        parsed.history_service_version,
+        hello.history_service_version
+    );
+    assert_eq!(parsed.terminal_build, hello.terminal_build);
+    assert_eq!(parsed.transfer_limits, hello.transfer_limits);
+
+    let ack = HistoryHelloAckPayload {
+        heartbeat_interval_ms: 2000,
+        heartbeat_timeout_ms: 6000,
+        transfer_limits: hello.transfer_limits,
+        tick_price_counts: true,
+        tick_footprint_counts: true,
+        other_symbol_series: true,
+    };
+    let encoded = serde_json::to_value(&ack).unwrap();
+    assert_eq!(encoded["heartbeat_interval_ms"], 2000);
+    assert_eq!(encoded["heartbeat_timeout_ms"], 6000);
+    assert_eq!(encoded["transfer_limits"]["max_ticks_per_page"], 262_144);
+    assert_eq!(encoded["tick_price_counts"], true);
+    assert_eq!(encoded["tick_footprint_counts"], true);
+    assert_eq!(encoded["other_symbol_series"], true);
+    assert!(encoded.get("trading_enabled").is_none());
+    let parsed: HistoryHelloAckPayload = serde_json::from_value(encoded).unwrap();
+    assert_eq!(parsed.heartbeat_interval_ms, ack.heartbeat_interval_ms);
+    assert_eq!(parsed.heartbeat_timeout_ms, ack.heartbeat_timeout_ms);
+    assert_eq!(parsed.transfer_limits, ack.transfer_limits);
+    assert_eq!(parsed.tick_price_counts, ack.tick_price_counts);
+    assert_eq!(parsed.tick_footprint_counts, ack.tick_footprint_counts);
+    assert_eq!(parsed.other_symbol_series, ack.other_symbol_series);
+}
+
+#[test]
+fn history_hello_capabilities_and_limits_default_when_absent() {
+    let minimal = serde_json::json!({
+        "token": "t", "terminal_id": "x", "terminal_build": 1,
+        "account_login": "1", "broker_server": "s",
+        "history_service_version": "1.000",
+    });
+    let bare: HistoryHelloPayload = serde_json::from_value(minimal.clone()).unwrap();
+    assert!(!bare.tick_price_counts);
+    assert!(!bare.tick_footprint_counts);
+    assert!(!bare.other_symbol_series);
+    assert_eq!(bare.transfer_limits, TransferLimits::default());
+    bare.validate().unwrap();
+
+    let mut capable = minimal;
+    capable["tick_price_counts"] = true.into();
+    capable["tick_footprint_counts"] = true.into();
+    capable["other_symbol_series"] = true.into();
+    let capable: HistoryHelloPayload = serde_json::from_value(capable).unwrap();
+    assert!(capable.tick_price_counts);
+    assert!(capable.tick_footprint_counts);
+    assert!(capable.other_symbol_series);
+    capable.validate().unwrap();
+
+    // The host writes the whole ack, so a partial one is not a contract shape.
+    assert!(
+        serde_json::from_value::<HistoryHelloAckPayload>(serde_json::json!({
+            "heartbeat_interval_ms": 2000, "heartbeat_timeout_ms": 6000,
+        }))
+        .is_err()
+    );
+}
+
+#[test]
+fn a_history_hello_binds_only_to_the_identical_terminal_account_and_broker() {
+    let hello = history_hello();
+    assert!(hello.binds_to("installation-instance-id", "12345678", "Broker-Demo"));
+    assert!(!hello.binds_to("another-installation", "12345678", "Broker-Demo"));
+    assert!(!hello.binds_to("installation-instance-id", "87654321", "Broker-Demo"));
+    assert!(!hello.binds_to("installation-instance-id", "12345678", "Broker-Live"));
+}
+
+#[test]
+fn history_hello_refuses_a_blank_identity_or_impossible_limits() {
+    for blank in ["", "   "] {
+        for hello in [
+            HistoryHelloPayload {
+                token: blank.into(),
+                ..history_hello()
+            },
+            HistoryHelloPayload {
+                terminal_id: blank.into(),
+                ..history_hello()
+            },
+            HistoryHelloPayload {
+                account_login: blank.into(),
+                ..history_hello()
+            },
+            HistoryHelloPayload {
+                broker_server: blank.into(),
+                ..history_hello()
+            },
+        ] {
+            assert_eq!(
+                hello.validate(),
+                Err("invalid history hello"),
+                "{blank:?} must not pass as an identity"
+            );
+        }
+    }
+
+    // The limits are the session's own rule, reported as such.
+    assert_eq!(
+        HistoryHelloPayload {
+            transfer_limits: TransferLimits {
+                max_ticks_per_page: 0,
+                ..history_hello().transfer_limits
+            },
+            ..history_hello()
+        }
+        .validate(),
+        Err("invalid transfer limits")
+    );
+}

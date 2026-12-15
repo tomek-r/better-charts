@@ -163,6 +163,80 @@ waiting, then connecting once listening.
 Only an accepted EA handshake makes it connected. Invalid address configuration
 remains an error and requires correction.
 
+### History connection
+
+History is served by a separate MT5 program — the history service — which opens
+a connection of its own to the same port. Taking the history work off the EA's
+thread keeps long tick pages, older-history pages and profile bar pages out of
+the EA's timer queue, so heartbeats, quotes and commands keep flowing while the
+chart loads history. The service serves history and nothing else: it never
+trades and never receives an execution message.
+
+Its first frame is `history_hello`, sent with the envelope `session_id` `null`
+like the EA's `hello`.
+
+**`history_hello` payload:**
+
+```json
+{
+  "token": "example-token", "terminal_id": "installation-instance-id",
+  "terminal_build": 5000, "account_login": "12345678",
+  "broker_server": "Broker-Demo", "history_service_version": "1.000",
+  "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
+  "tick_price_counts": true, "tick_footprint_counts": true,
+  "other_symbol_series": true
+}
+```
+
+`history_service_version` is the service's own version in MT5's two-part numeric
+format (for example `1.000`). The service advertises no chart, no timeframe list
+and no trading permission, because it neither serves the chart feed nor trades.
+
+**`history_hello_ack` payload:**
+
+```json
+{
+  "heartbeat_interval_ms": 2000, "heartbeat_timeout_ms": 6000,
+  "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
+  "tick_price_counts": true, "tick_footprint_counts": true,
+  "other_symbol_series": true
+}
+```
+
+The ack's envelope `session_id` is the **live EA session** the connection is
+bound to — the service never gets a session of its own. A refusal is an `error`
+frame whose envelope `session_id` stays `null`.
+
+Rust accepts a `history_hello` only when a live EA session exists, when its
+`terminal_id`, `account_login` and `broker_server` all equal that session's
+(checked by `HistoryHelloPayload::binds_to`), when it carries the same token as
+the EA's handshake, and when `history_service_version` equals
+`historyServiceVersion` from `config/mq5-versions.json` exactly. A service of
+another terminal, account or broker therefore never attaches to the session, and
+an outdated service is refused instead of answering pages. Payload validation
+refuses a blank token, a malformed identity field and transfer limits outside
+the valid ranges. `transfer_limits`, `tick_price_counts`, `tick_footprint_counts`
+and `other_symbol_series` are negotiated exactly like the EA's capabilities:
+each limit is the minimum of both peers' values and each capability needs both
+peers to advertise it.
+
+The binding lasts as long as the bound EA session. The connection closes when
+that session ends or is replaced by a handshake of another terminal, account or
+broker, and a newer history connection replaces an older one, dropping the older
+connection's pending requests with it. While bound, the connection carries only
+the history traffic: `tick_history_request` pages (raw, exact price summaries and
+footprint summaries), `history_request` pages with `before_ms` for any symbol,
+the profile's bar pages, their snapshots and correlated errors, and heartbeats.
+No quote, account, portfolio, reconciliation, risk, order-check or order message
+is ever sent on it.
+
+Without a history connection the EA serves history as before, so a terminal that
+has no service installed behaves unchanged. The service exchanges `heartbeat` and
+`heartbeat_ack` at the same interval and timeout as the EA, and a silent
+connection is dropped like the EA's. While a request is awaited on this
+connection, the per-request answer timeout bounds it exactly as it bounds the
+same request on the EA.
+
 ### Market session
 
 The EA evaluates the active symbol's broker trade session on every heartbeat
