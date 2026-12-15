@@ -297,6 +297,10 @@ pub(crate) struct BridgeState {
     /// The history service connection bound to the live EA session; `None`
     /// while no service is attached.
     pub(crate) history_link: Arc<Mutex<Option<super::history_link::HistoryLink>>>,
+    /// The ids written on a history connection and still awaited: the EA's lane
+    /// uses it to tell its own tick reads from the history service's, so it never
+    /// writes a second tick read while the EA still serves one.
+    pub(crate) history_lane_requests: Arc<Mutex<HashSet<String>>>,
     /// Serializes synchronous session replacement/reset with session-bound
     /// command producers, outbound claims, and inbound state application.
     /// Lock order is session_work → bridge state / adapter → journal; adapter

@@ -9,6 +9,10 @@
 //! wins. The EA serves one `tick_history_request` at a time and silently cancels
 //! the one it was serving, so the host keeps one request in flight at once, across
 //! this route and the tick profile together (see [`claim_next_tick_request`]).
+//! While a history connection is bound, that one slot is really one per program:
+//! the EA socket keeps only the requests that follow the live feed in flight and
+//! the history socket the rest (see [`claim_next_feed_tick_request`] and
+//! [`claim_next_history_tick_request`]).
 //! Price counts are never asked for: the indicator nests its own bars from the raw
 //! ticks. The host's own footprint reads ask this route for MT5's counted pages
 //! once the handshake negotiated `tick_footprint_counts`, and keep the raw page for
@@ -182,6 +186,78 @@ pub(crate) fn claim_next_tick_request(
         return None;
     }
     ticks_slots(state).claim_next(next_request_id, now)
+}
+
+/// Claims the next queued tick request for the EA's lane while a history
+/// connection is bound: only the requests that follow the live feed, so the
+/// chart's live bars never queue behind a history read. The history connection
+/// serves the tick profile's own page, so that page never blocks this lane.
+///
+/// Nothing is claimed while the EA still serves a tick read it wrote itself:
+/// the EA cancels the one it was serving when a second request arrives, so a
+/// read the EA wrote under the single lane before the history connection bound
+/// would otherwise be cancelled and stranded.
+pub(crate) fn claim_next_feed_tick_request(
+    state: &BridgeState,
+    next_request_id: &AtomicU64,
+    now: Instant,
+) -> Option<OutboundSlot<IndicatorTicksRequest>> {
+    if ea_awaits_own_tick_read(state) {
+        return None;
+    }
+    ticks_slots(state).claim_next_where(next_request_id, now, |request| request.follows_feed())
+}
+
+/// Whether the EA still awaits a tick read it wrote itself: a request of the
+/// history lane or the tick profile's page awaited under an id the history
+/// connection never wrote. Each lock is taken briefly and none while another is
+/// held.
+fn ea_awaits_own_tick_read(state: &BridgeState) -> bool {
+    let awaited_ticks = ticks_slots(state).awaited_ids_where(|request| !request.follows_feed());
+    let awaited_profile = expected_tick_profile_id(state);
+    if awaited_ticks.is_empty() && awaited_profile.is_none() {
+        return false;
+    }
+    let history_lane = state
+        .history_lane_requests
+        .lock()
+        .expect("history lane mutex poisoned");
+    awaited_ticks
+        .iter()
+        .any(|request_id| !history_lane.contains(request_id))
+        || awaited_profile.is_some_and(|request_id| !history_lane.contains(&request_id))
+}
+
+/// The id the tick profile's own page is awaited under, while it is awaited.
+fn expected_tick_profile_id(state: &BridgeState) -> Option<String> {
+    state
+        .expected_tick_profile
+        .lock()
+        .expect("tick profile mutex poisoned")
+        .as_ref()
+        .map(|(_, request_id, _)| request_id.clone())
+}
+
+/// Claims the next queued tick request for the history connection's lane: the
+/// requests that do not follow the live feed, or `None` while one of them or the
+/// tick profile's page is awaited. The history service is a separate MT5 program,
+/// so it serves its own tick requests one at a time, apart from the EA's feed.
+pub(crate) fn claim_next_history_tick_request(
+    state: &BridgeState,
+    next_request_id: &AtomicU64,
+    now: Instant,
+) -> Option<OutboundSlot<IndicatorTicksRequest>> {
+    if tick_profile_awaits(state) {
+        return None;
+    }
+    ticks_slots(state).claim_next_where(next_request_id, now, |request| !request.follows_feed())
+}
+
+/// Whether a tick request of the history lane — one that does not follow the
+/// live feed — is awaited: the tick profile's own page waits for it, because the
+/// two share the one tick slot the history service serves at a time.
+pub(crate) fn history_tick_request_awaited(state: &BridgeState) -> bool {
+    ticks_slots(state).is_awaited_where(|request| !request.follows_feed())
 }
 
 /// Whether the tick profile's own page is awaited: the profile's page and this

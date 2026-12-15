@@ -220,22 +220,64 @@ and `other_symbol_series` are negotiated exactly like the EA's capabilities:
 each limit is the minimum of both peers' values and each capability needs both
 peers to advertise it.
 
+A service that does not cover the live session is refused with `INVALID_MESSAGE`
+(`history service does not cover the live session`): its negotiated
+`transfer_limits` must be at least the session's in both fields, and it must
+offer every capability the session negotiated (`tick_price_counts`,
+`tick_footprint_counts`, `other_symbol_series`). A service that fell short would
+answer the pages the session already allows too small or not at all, so the
+session keeps serving them itself rather than binding it.
+
 The binding lasts as long as the bound EA session. The connection closes when
 that session ends or is replaced by a handshake of another terminal, account or
-broker, and a newer history connection replaces an older one, dropping the older
-connection's pending requests with it. While bound, the connection carries only
-the history traffic: `tick_history_request` pages (raw, exact price summaries and
-footprint summaries), `history_request` pages with `before_ms` for any symbol,
-the profile's bar pages, their snapshots and correlated errors, and heartbeats.
-No quote, account, portfolio, reconciliation, risk, order-check or order message
-is ever sent on it.
+broker, and a newer history connection replaces an older one.
 
-Without a history connection the EA serves history as before, so a terminal that
-has no service installed behaves unchanged. The service exchanges `heartbeat` and
-`heartbeat_ack` at the same interval and timeout as the EA, and a silent
-connection is dropped like the EA's. While a request is awaited on this
-connection, the per-request answer timeout bounds it exactly as it bounds the
-same request on the EA.
+While a history connection is bound to the live session, the history reads are
+split across the two sockets so a history read never queues behind — or blocks —
+the EA's live work. The EA's socket writes the chart's window `history_request`,
+symbol info and search, risk, order-check, reconciliation and execution messages
+as before, and only the `tick_history_request` pages that follow the live feed
+(the chart's tick-bar tail, the chart footprint's forming bar and the open price
+profile); it writes no older-history page, indicator series page, profile bar
+page or tick profile page. The history connection's socket writes the rest:
+`history_request` pages with `before_ms` for any symbol (lazy loading and the
+desktop's indicator series), the `tick_history_request` pages that do not follow
+the live feed (raw, exact price summaries and footprint summaries), the
+profile's bar pages and the tick profile's own tick pages. Their snapshots and
+correlated errors travel back on the socket each request was written to; recall
+that answers are matched by request id, so a frame finds its request on either
+socket. No quote, account, portfolio, reconciliation, risk, order-check or order
+message is ever sent on the history socket.
+
+MT5 serves one tick history request per program at a time, and the EA and the
+history service are separate programs, so each socket keeps one tick request in
+flight: the EA's tick slot holds its feed-following request and is never blocked
+by the tick profile's page, while the history connection's slot holds its
+non-feed requests and the tick profile's page, which share that one slot with
+each other. A window request clears the page slots when it is queued, so a page
+for the previous symbol or timeframe is never written to either socket.
+
+Without a history connection the EA serves history as before — one socket writes
+the same requests in the same order under the same one-request rule for the
+indicator ticks and the tick profile together — so a terminal that has no service
+installed behaves unchanged.
+
+The service exchanges `heartbeat` and `heartbeat_ack` at the same interval and
+timeout as the EA. Any frame received resets the connection's silence clock.
+While the connection has a request of its own awaited, the silence limit is the
+tick answer timeout (150 s) instead of the six-second heartbeat timeout: MT5 can
+block the service for tens of seconds on a history read, during which it cannot
+heartbeat.
+
+When the history connection ends for any reason — the socket closes, the silence
+limit passes, a newer history connection replaces it, or the session ends —
+every request it wrote that is still awaited returns to waiting, so the next
+flush of whichever lane is then active writes it again under a fresh id: the
+older-history page, the profile's bar page and the tick profile's page go back to
+their pending slots unless a newer one already waits (and not when the tick
+profile's generation has moved on), and the indicator series and indicator tick
+requests simply wait for a new claim. A session end hands nothing back, because
+the session reset already cleared every slot.
 
 ### Market session
 

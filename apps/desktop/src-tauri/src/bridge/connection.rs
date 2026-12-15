@@ -97,6 +97,7 @@ pub(crate) async fn handle_connection(
             first,
             &events,
             &state,
+            &adapter,
             &endpoint,
         )
         .await;

@@ -51,6 +51,20 @@ pub(crate) fn history_link_is(state: &BridgeState, connection: u64, session_id: 
     }
 }
 
+/// Whether a history service connection is bound to `session_id`: while one is,
+/// its socket writes the history group of the outbound flush and the EA's socket
+/// keeps only the tick requests that follow the live feed.
+pub(crate) fn history_link_bound(state: &BridgeState, session_id: &str) -> bool {
+    let slot = state
+        .history_link
+        .lock()
+        .expect("history link mutex poisoned");
+    match slot.as_ref() {
+        Some(link) => link.session_id == session_id,
+        None => false,
+    }
+}
+
 /// Releases the link `connection` holds and reports the flag false. A
 /// connection that already lost the link to a newer one releases nothing and
 /// publishes nothing, so the newer binding and its flag stay as they are.
@@ -83,11 +97,18 @@ pub(crate) fn release_history_link(
 
 /// Drops the bound connection without reporting a status of its own: the
 /// session-end paths publish the status they want themselves. The connection
-/// learns it is gone through the outbound signal and closes its socket.
+/// learns it is gone through the outbound signal and closes its socket. The ids
+/// its lane wrote are cleared with it, because the session reset clears every
+/// slot they named.
 pub(crate) fn clear_history_link(state: &BridgeState) {
     *state
         .history_link
         .lock()
         .expect("history link mutex poisoned") = None;
+    state
+        .history_lane_requests
+        .lock()
+        .expect("history lane mutex poisoned")
+        .clear();
     state.wake_outbound();
 }

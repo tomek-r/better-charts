@@ -130,52 +130,117 @@ impl<Request: KeyedRoute> LatestPerKeySlots<Request> {
             .collect()
     }
 
-    /// Claims the next waiting request for the wire and stamps the claim with
-    /// `now`, or answers `None` while one of the route's requests still awaits
-    /// its answer: a route the EA serves one request at a time asks for nothing
-    /// more until that answer arrives, or the awaited request fails.
+    /// Claims the next waiting request `lane` accepts for the wire and stamps
+    /// the claim with `now`, or answers `None` while a request `lane` accepts
+    /// still awaits its answer: a route a peer serves one request at a time
+    /// asks for nothing more until that answer arrives, or the awaited request
+    /// fails.
     ///
-    /// A request that follows the live feed goes before the other waiting ones,
-    /// so the chart's forming tick bar is not held behind a queued history page,
-    /// but never twice in a row while another one waits, so a live tail that
-    /// re-queues after every answer starves no history page. Without a
-    /// feed-following request waiting, the oldest goes first.
-    pub(crate) fn claim_next(
+    /// The lane splits the route's one wire slot in two: the requests that
+    /// follow the live feed go over one connection and the rest over another,
+    /// and each keeps its own request in flight, so a history read never waits
+    /// behind the feed's request and the feed never waits behind a history read.
+    ///
+    /// A request that follows the live feed goes before the other waiting ones
+    /// of its lane, so the chart's forming tick bar is not held behind a queued
+    /// history page, but never twice in a row while another one of its lane
+    /// waits, so a live tail that re-queues after every answer starves no
+    /// history page. Without a feed-following request waiting, the oldest goes
+    /// first.
+    pub(crate) fn claim_next_where(
         &mut self,
         next_request_id: &AtomicU64,
         now: Instant,
+        lane: impl Fn(&Request) -> bool,
     ) -> Option<OutboundSlot<Request>> {
-        if self.is_awaited() {
+        if self.is_awaited_where(&lane) {
             return None;
         }
-        let index = self.next_waiting_index()?;
+        let index = self.next_waiting_index(&lane)?;
         self.last_claim_followed_feed = self.entries[index].request.follows_feed();
         let entry = &mut self.entries[index];
         Some(stamp(entry, next_request_id, Some(now)))
     }
 
-    /// The index of the entry the next claim takes: the oldest waiting one whose
-    /// feed-following is the opposite of the request claimed last, so a
-    /// feed-following request goes first and, once it went, the work waiting
-    /// behind it follows; or else the oldest waiting one.
-    fn next_waiting_index(&self) -> Option<usize> {
+    /// Claims the next waiting request under the single-lane rule: every entry
+    /// belongs to the lane, so the whole route shares one wire slot. See
+    /// [`Self::claim_next_where`].
+    pub(crate) fn claim_next(
+        &mut self,
+        next_request_id: &AtomicU64,
+        now: Instant,
+    ) -> Option<OutboundSlot<Request>> {
+        self.claim_next_where(next_request_id, now, |_| true)
+    }
+
+    /// The index of the entry the next claim takes among those `lane` accepts:
+    /// the oldest waiting one whose feed-following is the opposite of the
+    /// request claimed last, so a feed-following request goes first and, once
+    /// it went, the work waiting behind it follows; or else the oldest waiting
+    /// one of the lane.
+    fn next_waiting_index(&self, lane: &impl Fn(&Request) -> bool) -> Option<usize> {
         let wanted_follows_feed = !self.last_claim_followed_feed;
         self.entries
             .iter()
             .position(|entry| {
-                entry.request_id.is_none() && entry.request.follows_feed() == wanted_follows_feed
+                entry.request_id.is_none()
+                    && lane(&entry.request)
+                    && entry.request.follows_feed() == wanted_follows_feed
             })
             .or_else(|| {
                 self.entries
                     .iter()
-                    .position(|entry| entry.request_id.is_none())
+                    .position(|entry| entry.request_id.is_none() && lane(&entry.request))
             })
     }
 
+    /// Whether a request `lane` accepts is written and still awaits its answer.
+    pub(crate) fn is_awaited_where(&self, lane: impl Fn(&Request) -> bool) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| entry.request_id.is_some() && lane(&entry.request))
+    }
+
+    /// The ids of the requests `lane` accepts that are written and still await
+    /// their answer, so a caller can tell a read it wrote itself from one another
+    /// connection wrote.
+    pub(crate) fn awaited_ids_where(&self, lane: impl Fn(&Request) -> bool) -> Vec<String> {
+        self.entries
+            .iter()
+            .filter(|entry| lane(&entry.request))
+            .filter_map(|entry| entry.request_id.clone())
+            .collect()
+    }
+
     /// Whether one of the route's requests is written and still awaits its
-    /// answer.
+    /// answer: the single-lane form of [`Self::is_awaited_where`].
     pub(crate) fn is_awaited(&self) -> bool {
-        self.entries.iter().any(|entry| entry.request_id.is_some())
+        self.is_awaited_where(|_| true)
+    }
+
+    /// Whether `request_id` is the id of one of the route's awaited requests.
+    pub(crate) fn awaits(&self, request_id: &str) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| entry.request_id.as_deref() == Some(request_id))
+    }
+
+    /// Clears the claim of the request awaited under `request_id`, so it waits
+    /// for the wire again and the next claim writes it under a fresh id;
+    /// `false` for an id this route no longer awaits. A connection that ends
+    /// hands back the requests it wrote with this, so a read it was carrying
+    /// never strands.
+    pub(crate) fn release_awaited(&mut self, request_id: &str) -> bool {
+        let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|entry| entry.request_id.as_deref() == Some(request_id))
+        else {
+            return false;
+        };
+        entry.request_id = None;
+        entry.claimed_at = None;
+        true
     }
 
     /// Removes and returns the waiting requests — those not on the wire yet —
@@ -425,6 +490,143 @@ mod tests {
         assert_eq!(
             live_again.request.key, "tail-live",
             "a live tail with no other work waiting follows its own answer"
+        );
+    }
+
+    #[test]
+    fn a_lane_claims_only_its_own_requests_and_keeps_its_own_slot() {
+        let next_request_id = AtomicU64::new(1);
+        let now = Instant::now();
+        let mut slots = slots_with(&["walk", "tail-live"]);
+
+        let history = slots
+            .claim_next_where(&next_request_id, now, |request| !request.follows_feed())
+            .expect("the lane that does not follow the feed claims its own request");
+        assert_eq!(history.request.key, "walk");
+        assert!(slots.is_awaited_where(|request| !request.follows_feed()));
+        assert!(!slots.is_awaited_where(|request| request.follows_feed()));
+        assert!(
+            slots.is_awaited(),
+            "the single-lane form sees every awaited entry"
+        );
+
+        let live = slots
+            .claim_next_where(&next_request_id, now, |request| request.follows_feed())
+            .expect("the live lane claims its own request while the other one is in flight");
+        assert_eq!(live.request.key, "tail-live");
+        assert!(slots.is_awaited_where(|request| request.follows_feed()));
+        assert!(
+            slots.claim_next(&next_request_id, now).is_none(),
+            "the single-lane form waits for every entry"
+        );
+    }
+
+    #[test]
+    fn a_lane_waits_for_its_own_awaited_request_while_the_other_lane_moves() {
+        let next_request_id = AtomicU64::new(1);
+        let now = Instant::now();
+        let mut slots = slots_with(&["first", "second", "tail-live"]);
+
+        let first = slots
+            .claim_next_where(&next_request_id, now, |request| !request.follows_feed())
+            .expect("the oldest request of the lane goes out");
+        assert_eq!(first.request.key, "first");
+        assert!(
+            slots
+                .claim_next_where(&next_request_id, now, |request| !request.follows_feed())
+                .is_none(),
+            "a second request of the lane waits for the first answer"
+        );
+
+        let live = slots
+            .claim_next_where(&next_request_id, now, |request| request.follows_feed())
+            .expect("the other lane is not blocked by the first lane's request");
+        assert_eq!(live.request.key, "tail-live");
+
+        slots
+            .take_awaited(&first.request_id)
+            .expect("the lane's request was awaited");
+        let second = slots
+            .claim_next_where(&next_request_id, now, |request| !request.follows_feed())
+            .expect("the lane moves once its answer arrived");
+        assert_eq!(second.request.key, "second");
+    }
+
+    #[test]
+    fn the_awaited_ids_of_a_lane_are_the_ids_of_its_requests_on_the_wire() {
+        let next_request_id = AtomicU64::new(1);
+        let now = Instant::now();
+        let mut slots = slots_with(&["walk", "still-queued", "tail-live"]);
+
+        let history = slots
+            .claim_next_where(&next_request_id, now, |request| !request.follows_feed())
+            .expect("the history lane's request goes out");
+        assert_eq!(
+            slots.awaited_ids_where(|request| !request.follows_feed()),
+            vec![history.request_id.clone()],
+            "a request that still waits for the wire names no id"
+        );
+        assert!(slots
+            .awaited_ids_where(|request| request.follows_feed())
+            .is_empty());
+
+        let live = slots
+            .claim_next_where(&next_request_id, now, |request| request.follows_feed())
+            .expect("the live lane's request goes out");
+        assert_eq!(
+            slots.awaited_ids_where(|request| request.follows_feed()),
+            vec![live.request_id.clone()]
+        );
+
+        slots
+            .take_awaited(&history.request_id)
+            .expect("the history lane's request was awaited");
+        assert!(
+            slots
+                .awaited_ids_where(|request| !request.follows_feed())
+                .is_empty(),
+            "an answered request names no id"
+        );
+        assert_eq!(
+            slots.awaited_ids_where(|request| request.follows_feed()),
+            vec![live.request_id],
+            "the other lane keeps its own awaited id"
+        );
+    }
+
+    #[test]
+    fn releasing_an_awaited_request_lets_its_lane_write_it_again() {
+        let next_request_id = AtomicU64::new(1);
+        let now = Instant::now();
+        let mut slots = slots_with(&["walk"]);
+
+        let sent = slots
+            .claim_next_where(&next_request_id, now, |request| !request.follows_feed())
+            .expect("claimed for the wire");
+        assert!(slots.awaits(&sent.request_id));
+        assert!(!slots.awaits("rust-test-unknown"));
+
+        assert!(slots.release_awaited(&sent.request_id));
+        assert!(
+            !slots.is_awaited_where(|_| true),
+            "the handed-back request no longer holds the slot"
+        );
+        assert!(
+            !slots.release_awaited(&sent.request_id),
+            "a request is released once"
+        );
+
+        let again = slots
+            .claim_next_where(&next_request_id, now, |request| !request.follows_feed())
+            .expect("the handed-back request goes out again");
+        assert_eq!(again.request.key, "walk");
+        assert_eq!(
+            again.request, sent.request,
+            "the handed-back request keeps what it asked for"
+        );
+        assert_ne!(
+            again.request_id, sent.request_id,
+            "the second write stamps a fresh id"
         );
     }
 

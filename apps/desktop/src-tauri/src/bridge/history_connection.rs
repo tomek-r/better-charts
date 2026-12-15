@@ -1,23 +1,31 @@
 //! The history service's own connection: the handshake that binds it to the
-//! live EA session and the loop that keeps it alive while bound.
+//! live EA session and the loop that serves the history lane while bound.
 //!
 //! The service serves history and nothing else, so a refusal here answers an
 //! error frame and closes the socket without reporting anything on the bridge
 //! status and without touching the EA session: the status describes the EA
 //! connection the service only attaches to.
 
+use super::connection::{Inbound, InboundOutcome};
+use super::indicator_ticks::TICK_ANSWER_TIMEOUT;
+use super::transport::{
+    flush_history_requests, forget_history_lane_requests, hand_back_history_requests,
+    prune_written_history_ids, HistoryLane,
+};
 use super::{
-    bind_history_link, claim_for_session, configured_transfer_limits, history_link_is, log_warn,
-    read_one, refuse_hello, release_history_link, reported_component_version, send, send_error,
-    token_matches, BridgeEvents, BridgeState, FrameSource, HistoryLink, PeerConnection,
-    HEARTBEAT_TIMEOUT,
+    bind_history_link, claim_for_session, configured_transfer_limits, footprint_counts_snapshot,
+    history_link_is, history_snapshot, log_warn, read_one, refuse_hello, release_history_link,
+    reported_component_version, send, send_error, tick_history, tick_history_error,
+    tick_price_history, token_matches, BridgeEvents, BridgeState, ExecutionAdapterState,
+    FrameSource, HistoryLink, PeerConnection, HEARTBEAT_TIMEOUT,
 };
 use crate::bridge::endpoint::BridgeEndpoint;
+use std::collections::HashSet;
 use std::sync::Arc;
 use tokio::net::TcpStream;
 use trading_core::protocol::{
     Envelope, ErrorCode, HeartbeatAckPayload, HeartbeatPayload, HistoryHelloAckPayload,
-    HistoryHelloPayload, MessageType, PROTOCOL_VERSION,
+    HistoryHelloPayload, MessageType, TransferLimits, PROTOCOL_VERSION,
 };
 
 /// How often the history service is asked to send a `heartbeat`: the same two
@@ -28,13 +36,14 @@ const HEARTBEAT_INTERVAL_MS: u64 = 2000;
 const HEARTBEAT_TIMEOUT_MS: u64 = 6000;
 
 /// Serves one history service connection: the handshake that binds it to the
-/// live EA session, then the loop that keeps it until that session ends or a
-/// newer history connection replaces it.
+/// live EA session, then the loop that serves the history lane until that
+/// session ends or a newer history connection replaces it.
 pub(crate) async fn serve_history_connection(
     peer: PeerConnection<'_>,
     hello: Envelope,
     events: &Arc<dyn BridgeEvents>,
     state: &BridgeState,
+    adapter: &ExecutionAdapterState,
     endpoint: &BridgeEndpoint,
 ) {
     let PeerConnection {
@@ -47,10 +56,25 @@ pub(crate) async fn serve_history_connection(
     else {
         return;
     };
-    history_loop(stream, source, state, connection, &session_id).await;
+    let written_ids = history_loop(
+        stream,
+        source,
+        events,
+        state,
+        adapter,
+        connection,
+        &session_id,
+    )
+    .await;
     // Only a connection that still holds the link releases it, so a newer
     // service connection keeps its binding and its flag.
     release_history_link(events, state, connection);
+    // The link is gone before the hand-back wakes the outbound flush, so the
+    // lane that is active now writes the handed-back requests again.
+    hand_back_history_requests(state, &session_id, &written_ids);
+    // The ids are no longer the history service's: the lane that writes the
+    // handed-back requests again writes them under fresh ids of its own.
+    forget_history_lane_requests(state, &written_ids);
 }
 
 /// Refuses the connection the way every handshake refusal does: an id-less
@@ -110,6 +134,43 @@ fn history_service_version_refusal(payload: &serde_json::Value) -> Option<String
             "App requires MT5 history service version {required}, but the history service did not report a valid version. Update and reattach the history service in MT5."
         ),
     })
+}
+
+/// Whether the service covers the live session: its negotiated limits are at
+/// least the session's own and it offers every capability the session
+/// negotiated. A service that fell short would answer the pages the session
+/// already allows too small or not at all, so it is refused instead of starving
+/// the reads the EA would have served.
+fn history_service_covers_session(
+    state: &BridgeState,
+    service_limits: &TransferLimits,
+    service: &HistoryHelloPayload,
+) -> bool {
+    let session_limits = *state
+        .transfer_limits
+        .lock()
+        .expect("transfer limits mutex poisoned");
+    if service_limits.max_frame_bytes < session_limits.max_frame_bytes
+        || service_limits.max_ticks_per_page < session_limits.max_ticks_per_page
+    {
+        return false;
+    }
+    let price_counts = *state
+        .tick_price_counts
+        .lock()
+        .expect("tick capability mutex poisoned");
+    let footprint_counts = *state
+        .tick_footprint_counts
+        .lock()
+        .expect("tick footprint capability mutex poisoned");
+    let other_symbol_series = state
+        .status
+        .lock()
+        .expect("bridge status mutex poisoned")
+        .other_symbol_series;
+    (!price_counts || service.tick_price_counts)
+        && (!footprint_counts || service.tick_footprint_counts)
+        && (!other_symbol_series || service.other_symbol_series)
 }
 
 /// Accepts one history service connection and returns the EA session it was
@@ -192,6 +253,15 @@ async fn accept_history_service(
         .await;
         return None;
     }
+    if !history_service_covers_session(state, &transfer_limits, &payload) {
+        refuse_history_connection(
+            stream,
+            ErrorCode::InvalidMessage,
+            "history service does not cover the live session",
+        )
+        .await;
+        return None;
+    }
     let link = HistoryLink {
         connection,
         session_id: live.session_id.clone(),
@@ -237,26 +307,51 @@ async fn accept_history_service(
     Some(live.session_id)
 }
 
+/// What the history loop does after one frame of a bound connection.
+enum HistoryFrameOutcome {
+    /// Frame handled; the connection continues.
+    Continue,
+    /// The connection is finished: the transport failed, the frame was refused
+    /// or a handler asked for a close.
+    Close,
+}
+
 /// Serves an accepted history connection while the live EA session is the one
-/// it was bound to and the connection still holds the link. No history request
-/// is routed to it yet, so it carries only heartbeats, which it answers without
-/// touching the EA's status or the EA's own liveness clock.
+/// it was bound to and the connection still holds the link: every turn it
+/// writes the history lane's requests, then answers the snapshots, correlated
+/// errors and heartbeats of the service. Returns the ids it wrote so the caller
+/// can hand the still awaited ones back.
 async fn history_loop(
     stream: &mut TcpStream,
     source: &mut FrameSource,
+    events: &Arc<dyn BridgeEvents>,
     state: &BridgeState,
+    adapter: &ExecutionAdapterState,
     connection: u64,
     session_id: &str,
-) {
+) -> HashSet<String> {
     let mut outbound_rx = state.outbound_signal.subscribe();
-    let mut last_heartbeat = tokio::time::Instant::now();
+    let mut last_frame = tokio::time::Instant::now();
+    let mut written_ids = HashSet::new();
     let still_bound =
         || history_link_is(state, connection, session_id) && state.is_current_session(session_id);
-    loop {
-        if !still_bound() {
-            break;
+    while still_bound() {
+        // Every turn drains this connection's lane, so a request queued while
+        // the service was idle goes out without waiting for its next heartbeat.
+        match flush_history_requests(stream, state, session_id, HistoryLane::HistoryOnly).await {
+            Ok(ids) => written_ids.extend(ids),
+            Err(_) => break,
         }
-        let remaining = HEARTBEAT_TIMEOUT.saturating_sub(last_heartbeat.elapsed());
+        prune_written_history_ids(state, &mut written_ids);
+        // MT5 can block the service for tens of seconds on a history read, during
+        // which it cannot heartbeat: only a connection with nothing awaited is
+        // gone after the heartbeat timeout.
+        let silence_limit = if written_ids.is_empty() {
+            HEARTBEAT_TIMEOUT
+        } else {
+            TICK_ANSWER_TIMEOUT
+        };
+        let remaining = silence_limit.saturating_sub(last_frame.elapsed());
         let message = tokio::select! {
             // `read_one` may pop an already-decoded frame before returning
             // Ready. Prefer that branch so cancellation never discards it.
@@ -269,37 +364,113 @@ async fn history_loop(
                 if changed.is_err() {
                     break;
                 }
-                // Woken so a session end or a newer history connection is
-                // noticed without waiting out the heartbeat deadline.
+                // Woken so a queued request goes out, and so a session end or a
+                // newer history connection is noticed without waiting out the
+                // silence limit.
                 continue;
             }
         };
+        // Any frame, whatever it answers, proves the service is alive.
+        last_frame = tokio::time::Instant::now();
         if !still_bound() {
             break;
         }
-        if !answer_history_frame(stream, message, session_id).await {
-            break;
+        let inbound = Inbound {
+            events,
+            state,
+            adapter,
+            session_id,
+        };
+        match answer_history_frame(stream, &inbound, message).await {
+            HistoryFrameOutcome::Continue => {}
+            HistoryFrameOutcome::Close => break,
         }
-        last_heartbeat = tokio::time::Instant::now();
     }
+    written_ids
 }
 
-/// Answers one frame of a bound history connection; `false` means the
-/// connection is finished, either because the transport failed or because the
-/// frame was refused with an error frame.
-async fn answer_history_frame(stream: &mut TcpStream, message: Envelope, session_id: &str) -> bool {
-    if message.message_type != MessageType::Heartbeat
-        || message.session_id.as_deref() != Some(session_id)
-    {
+/// Answers one frame of a bound history connection. The history answers go to
+/// the same handlers the EA's loop uses, built with the bound session: a
+/// malformed answer closes only this connection, never the EA session or the
+/// status that describes it.
+async fn answer_history_frame(
+    stream: &mut TcpStream,
+    inbound: &Inbound<'_>,
+    message: Envelope,
+) -> HistoryFrameOutcome {
+    let session_id = inbound.session_id;
+    let message_id = message.id.clone();
+    if message.session_id.as_deref() != Some(session_id) {
         refuse_history_frame(
             stream,
-            message.id,
+            message_id,
             session_id,
             "unsupported history message",
         )
         .await;
-        return false;
+        return HistoryFrameOutcome::Close;
     }
+    let outcome = match message.message_type {
+        MessageType::HistorySnapshot => history_snapshot(inbound, message).await,
+        MessageType::TickHistorySnapshot => tick_history(inbound, message).await,
+        MessageType::TickPriceHistorySnapshot => tick_price_history(inbound, message).await,
+        MessageType::TickFootprintHistorySnapshot => footprint_counts_snapshot(inbound, message),
+        MessageType::Error => tick_history_error(inbound, message).await,
+        MessageType::HeartbeatAck => return HistoryFrameOutcome::Continue,
+        MessageType::Heartbeat => {
+            return if answer_history_heartbeat(stream, message, session_id).await {
+                HistoryFrameOutcome::Continue
+            } else {
+                HistoryFrameOutcome::Close
+            };
+        }
+        _ => {
+            refuse_history_frame(
+                stream,
+                message_id,
+                session_id,
+                "unsupported history message",
+            )
+            .await;
+            return HistoryFrameOutcome::Close;
+        }
+    };
+    match outcome {
+        InboundOutcome::Continue | InboundOutcome::HeartbeatAcked => HistoryFrameOutcome::Continue,
+        InboundOutcome::Close => HistoryFrameOutcome::Close,
+        InboundOutcome::Teardown(reason) => {
+            log_history_frame_refusal(reason);
+            HistoryFrameOutcome::Close
+        }
+        InboundOutcome::ErrorFrame(code, reason) => {
+            send_error(
+                stream,
+                message_id,
+                Some(session_id.to_owned()),
+                code,
+                reason,
+            )
+            .await;
+            log_history_frame_refusal(reason);
+            HistoryFrameOutcome::Close
+        }
+    }
+}
+
+/// One log line for a history connection closed by a frame its handlers
+/// refused: the EA session keeps running and reports nothing.
+fn log_history_frame_refusal(reason: &str) {
+    let line = format!("history connection closed: {reason}");
+    log_warn(line.as_str());
+}
+
+/// Answers one heartbeat of the service without touching the EA's status or its
+/// own liveness clock; `false` when the transport or the payload was bad.
+async fn answer_history_heartbeat(
+    stream: &mut TcpStream,
+    message: Envelope,
+    session_id: &str,
+) -> bool {
     let heartbeat = serde_json::from_value::<HeartbeatPayload>(message.payload)
         .ok()
         .filter(|heartbeat| heartbeat.validate().is_ok());
