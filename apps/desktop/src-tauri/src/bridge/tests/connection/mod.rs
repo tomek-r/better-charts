@@ -14,7 +14,7 @@ use trading_core::execution::{
     ExecutionIntent, ExecutionOperation, OrderKind as ExecOrderKind, OrderSide as ExecOrderSide,
     PlaceOrder,
 };
-use trading_core::protocol::{OrderKind, OrderSide};
+use trading_core::protocol::{HistoryHelloAckPayload, OrderKind, OrderSide, TransferLimits};
 
 mod account_switch_tests;
 mod connection_errors_tests;
@@ -222,11 +222,13 @@ fn valid_hello(session: Option<&str>) -> Envelope {
     )
 }
 
-/// Artifacts of a completed handshake: the negotiated session id plus the
-/// payloads of the proactive requests the server sent. Returning them keeps
-/// tests from racing the server for frames this helper already consumed.
+/// Artifacts of a completed handshake: the negotiated session id, the
+/// `hello_ack` payload the EA answered with, plus the payloads of the proactive
+/// requests the server sent. Returning them keeps tests from racing the server
+/// for frames this helper already consumed.
 struct Handshake {
     session: String,
+    ack: HelloAckPayload,
     history: HistoryRequest,
     history_id: String,
     reconcile: ReconcileRequest,
@@ -281,12 +283,14 @@ async fn complete_handshake_with_hello(client: &mut BridgeClient, hello: Envelop
         .session_id
         .clone()
         .expect("handshake should establish a session");
+    let transfer_limits = payload.transfer_limits;
     Handshake {
         session,
+        ack: payload,
         history,
         history_id,
         reconcile,
-        transfer_limits: payload.transfer_limits,
+        transfer_limits,
     }
 }
 
@@ -382,4 +386,300 @@ fn complete_reconcile_snapshot(request: &ReconcileRequest) -> ReconcileSnapshot 
         history_orders: Vec::new(),
         history_deals: Vec::new(),
     }
+}
+
+/// Deadline for one frame a test expects, and for one binding to be reported.
+const FRAME_DEADLINE: Duration = Duration::from_secs(2);
+
+/// How long a closed connection may take to say so.
+const CLOSED_DEADLINE: Duration = Duration::from_secs(1);
+
+/// How long a socket that must stay silent is watched. The server task runs on
+/// the test's own runtime and has already flushed by the time the other socket
+/// answered, so a frame meant for the silent socket would already be queued.
+const QUIET_DEADLINE: Duration = Duration::from_millis(200);
+
+/// The frame limits the history service offers in these tests: inside both
+/// defaults, so the negotiated limits are the service's own offering.
+const SERVICE_FRAME_BYTES: u32 = 4 * 1024 * 1024;
+const SERVICE_TICKS_PER_PAGE: u32 = 100_000;
+
+/// What one history service connection offers when it binds: the transfer
+/// limits it serves and the three history capabilities its `history_hello`
+/// reports. The host serves a history capability exactly when the bound service
+/// offers it, and refuses a service whose limits fall below the live session's.
+#[derive(Debug, Clone, Copy)]
+struct ServiceOffer {
+    tick_price_counts: bool,
+    tick_footprint_counts: bool,
+    other_symbol_series: bool,
+    limits: TransferLimits,
+}
+
+impl ServiceOffer {
+    /// Every history capability, with the service's own frame limits.
+    fn all() -> Self {
+        Self {
+            tick_price_counts: true,
+            tick_footprint_counts: true,
+            other_symbol_series: true,
+            limits: TransferLimits {
+                max_frame_bytes: SERVICE_FRAME_BYTES,
+                max_ticks_per_page: SERVICE_TICKS_PER_PAGE,
+            },
+        }
+    }
+
+    /// No history capability beyond the raw reads, with the service's own frame
+    /// limits: the host serves history exactly as it does for a service that
+    /// offers no counted read and no other symbol's series.
+    fn raw() -> Self {
+        Self {
+            tick_price_counts: false,
+            tick_footprint_counts: false,
+            other_symbol_series: false,
+            limits: Self::all().limits,
+        }
+    }
+}
+
+/// The `history_hello` of one history service connection: the terminal, account
+/// and broker `valid_hello` handshakes, the shared test token, the history
+/// service version this build requires, and the transfer limits and history
+/// capabilities `offer` names.
+fn history_hello(session: Option<&str>, offer: ServiceOffer) -> Envelope {
+    BridgeClient::envelope(
+        MessageType::HistoryHello,
+        "history-hello",
+        session,
+        serde_json::json!({
+            "token": TEST_TOKEN,
+            "terminal_id": "terminal-1",
+            "terminal_build": 20250101,
+            "account_login": "001234",
+            "broker_server": "Broker-Demo",
+            "history_service_version": trading_core::protocol::history_service_version(),
+            "transfer_limits": offer.limits,
+            "tick_price_counts": offer.tick_price_counts,
+            "tick_footprint_counts": offer.tick_footprint_counts,
+            "other_symbol_series": offer.other_symbol_series,
+        }),
+    )
+}
+
+/// A `heartbeat` of `sequence` on the connection that serves the session named.
+fn heartbeat_frame(id: &str, session: Option<&str>, sequence: u64) -> Envelope {
+    BridgeClient::envelope(
+        MessageType::Heartbeat,
+        id,
+        session,
+        serde_json::json!({
+            "sequence": sequence,
+            "terminal_connected": true,
+            "account_connected": true,
+            "broker_server": "Broker-Demo",
+        }),
+    )
+}
+
+/// A bridge that keeps accepting connections for the whole test: the EA and its
+/// history service are two connections to the same bridge port.
+async fn start_bridge_for_both_peers() -> BridgeHarness {
+    start_bridge_accepting(
+        BridgeState::default(),
+        ExecutionAdapterState::new(ExecutionSafetyState::unavailable()),
+    )
+    .await
+}
+
+/// The same port with `state` and `adapter`, for a test that drives the
+/// session's negotiated transfer limits or its journals itself.
+async fn start_bridge_accepting(
+    state: BridgeState,
+    adapter: ExecutionAdapterState,
+) -> BridgeHarness {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind loopback listener");
+    let addr = listener.local_addr().expect("listener address");
+    let events = RecordingEvents::new();
+    let endpoint = test_endpoint(addr);
+    let harness = BridgeHarness {
+        addr,
+        events: events.clone(),
+        state: state.clone(),
+        adapter: adapter.clone(),
+    };
+    let events_dyn: Arc<dyn BridgeEvents> = events;
+    tokio::spawn(async move {
+        let mut connection = 0u64;
+        loop {
+            let Ok((stream, _)) = listener.accept().await else {
+                return;
+            };
+            connection = connection.wrapping_add(1);
+            tokio::spawn(handle_connection(
+                stream,
+                Arc::clone(&events_dyn),
+                state.clone(),
+                adapter.clone(),
+                Arc::clone(&endpoint),
+                connection,
+            ));
+        }
+    });
+    harness
+}
+
+/// A bridge with a live EA session: the EA's socket and the handshake that
+/// established it. The client must stay alive for the session to stay live.
+async fn start_ea_session_with_hello(hello: Envelope) -> (BridgeHarness, BridgeClient, Handshake) {
+    let harness = start_bridge_for_both_peers().await;
+    let mut ea = BridgeClient::connect(harness.addr)
+        .await
+        .expect("connect the EA");
+    let handshake = complete_handshake_with_hello(&mut ea, hello).await;
+    (harness, ea, handshake)
+}
+
+/// A bridge with a live EA session handshaken with the default `valid_hello`.
+async fn start_ea_session() -> (BridgeHarness, BridgeClient, Handshake) {
+    start_ea_session_with_hello(valid_hello(None)).await
+}
+
+/// Sends `hello` on `ea` and returns the session the host established and the
+/// `hello_ack` payload it answered with. The frames that follow the ack stay on
+/// the socket, so only a test that reads no further EA frames uses this.
+async fn handshake_ea(ea: &mut BridgeClient, hello: Envelope) -> (String, HelloAckPayload) {
+    ea.send(hello).await.expect("send hello");
+    let ack = ea.recv(FRAME_DEADLINE).await.expect("hello ack");
+    assert_eq!(ack.message_type, MessageType::HelloAck);
+    let payload: HelloAckPayload = serde_json::from_value(ack.payload).expect("hello ack payload");
+    let session = ack.session_id.expect("a session is established");
+    (session, payload)
+}
+
+/// Binds one history service connection offering `offer` to the live EA session
+/// of `harness`, returning the bound socket and the ack frame that named that
+/// session.
+async fn bind_history_service(
+    harness: &BridgeHarness,
+    session: &str,
+    offer: ServiceOffer,
+) -> (BridgeClient, Envelope) {
+    let mut service = BridgeClient::connect(harness.addr)
+        .await
+        .expect("connect the history service");
+    service
+        .send(history_hello(None, offer))
+        .await
+        .expect("send the history hello");
+    let frame = service
+        .recv(FRAME_DEADLINE)
+        .await
+        .expect("history hello ack");
+    assert_eq!(frame.message_type, MessageType::HistoryHelloAck);
+    assert_eq!(
+        frame.session_id.as_deref(),
+        Some(session),
+        "the ack names the live EA session, which the service never owns"
+    );
+    (service, frame)
+}
+
+/// A bridge with a live EA session and one history service connection bound to
+/// it, together with the ack the host answered that binding with.
+struct Attached {
+    harness: BridgeHarness,
+    ea: BridgeClient,
+    service: BridgeClient,
+    handshake: Handshake,
+    ack: HistoryHelloAckPayload,
+}
+
+/// Completes an EA handshake with `ea_hello` on `harness` and attaches one
+/// history service offering `offer` to the session it established, asserting
+/// nothing about the ack beyond its being one.
+async fn attach_history_service_to(
+    harness: BridgeHarness,
+    ea_hello: Envelope,
+    offer: ServiceOffer,
+) -> Attached {
+    let mut ea = BridgeClient::connect(harness.addr)
+        .await
+        .expect("connect the EA");
+    let handshake = complete_handshake_with_hello(&mut ea, ea_hello).await;
+    let (service, frame) = bind_history_service(&harness, &handshake.session, offer).await;
+    let ack = serde_json::from_value(frame.payload).expect("history hello ack payload");
+    Attached {
+        harness,
+        ea,
+        service,
+        handshake,
+        ack,
+    }
+}
+
+/// A bridge with the default EA handshake and one history service bound to the
+/// session it established, offering no history capability beyond the raw reads
+/// and the service's own frame limits.
+async fn attach_history_service() -> Attached {
+    attach_history_service_with(ServiceOffer::raw()).await
+}
+
+/// The same with the history service offering `offer`: the capabilities and the
+/// transfer limits a test needs it to serve.
+async fn attach_history_service_with(offer: ServiceOffer) -> Attached {
+    attach_history_service_to(
+        start_bridge_for_both_peers().await,
+        valid_hello(None),
+        offer,
+    )
+    .await
+}
+
+/// One valid candle, offset by `time_ms` so pages are distinguishable.
+fn candle_json(time_ms: i64) -> serde_json::Value {
+    serde_json::json!({
+        "time_ms": time_ms,
+        "open": "1.1",
+        "high": "1.2",
+        "low": "1.09",
+        "close": "1.11",
+        "tick_volume": 5,
+        "spread": 2,
+        "real_volume": 0
+    })
+}
+
+/// Answers the chart's window request on the EA's socket, leaving the server
+/// with `EURUSD` candles in place — the state a page or a series read must not
+/// disturb.
+async fn answer_window_history(attached: &mut Attached) {
+    let snapshot = BridgeClient::envelope(
+        MessageType::HistorySnapshot,
+        "snap-window",
+        Some(&attached.handshake.session),
+        serde_json::json!({
+            "request_id": attached.handshake.history_id,
+            "symbol": attached.handshake.history.symbol,
+            "timeframe": attached.handshake.history.timeframe,
+            "complete": true,
+            "candles": [candle_json(1_000), candle_json(2_000)],
+        }),
+    );
+    attached.ea.send(snapshot).await.unwrap();
+    assert!(
+        wait_until(FRAME_DEADLINE, || attached
+            .harness
+            .state
+            .market
+            .lock()
+            .expect("market mutex poisoned")
+            .symbol
+            .as_deref()
+            == Some("EURUSD"))
+        .await,
+        "window history applied"
+    );
 }

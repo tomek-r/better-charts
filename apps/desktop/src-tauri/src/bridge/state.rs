@@ -150,9 +150,9 @@ pub(crate) struct BridgeStatus {
     /// the single source the close gate reads. False whenever no session is live.
     #[serde(rename = "partialClose", default)]
     pub partial_close: bool,
-    /// Whether the connected EA negotiated serving older-history pages for a
+    /// Whether the bound history service serves older-history pages for a
     /// symbol other than the chart's; the indicator series route reads another
-    /// symbol only when it is true. False whenever no session is live.
+    /// symbol only when it is true. False whenever no service is bound.
     #[serde(rename = "otherSymbolSeries", default)]
     pub other_symbol_series: bool,
     /// Whether the history service's own connection is bound to the live EA
@@ -297,19 +297,17 @@ pub(crate) struct BridgeState {
     /// The history service connection bound to the live EA session; `None`
     /// while no service is attached.
     pub(crate) history_link: Arc<Mutex<Option<super::history_link::HistoryLink>>>,
-    /// The ids written on a history connection and still awaited: the EA's lane
-    /// uses it to tell its own tick reads from the history service's, so it never
-    /// writes a second tick read while the EA still serves one.
-    pub(crate) history_lane_requests: Arc<Mutex<HashSet<String>>>,
     /// Serializes synchronous session replacement/reset with session-bound
     /// command producers, outbound claims, and inbound state application.
     /// Lock order is session_work → bridge state / adapter → journal; adapter
     /// code never acquires this lock. Never hold it across an `.await`.
     pub(crate) session_work: Arc<Mutex<()>>,
     pub(crate) transfer_limits: Arc<Mutex<trading_core::protocol::TransferLimits>>,
+    /// Whether the bound history service serves exact price summaries for tick pages; negotiated on
+    /// the history connection, so it is off until a service binds.
     pub(crate) tick_price_counts: Arc<Mutex<bool>>,
-    /// Whether the EA answers footprint reads with MT5's counted pages instead of the raw ticks. Both
-    /// peers negotiate it in the handshake, so it is off until the connected EA reports it.
+    /// Whether the bound history service answers footprint reads with MT5's counted pages instead of
+    /// the raw ticks; negotiated on the history connection, so it is off until a service binds.
     pub(crate) tick_footprint_counts: Arc<Mutex<bool>>,
     /// Whether the EA pushes the chart symbol's ticks as `tick_stream` frames. Both peers negotiate
     /// it in the handshake, so it is off until the connected EA reports it.

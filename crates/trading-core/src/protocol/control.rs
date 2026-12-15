@@ -39,17 +39,18 @@ pub struct HelloPayload {
     pub trading_enabled: bool,
     #[serde(default)]
     pub transfer_limits: TransferLimits,
+    /// Accepted for wire compatibility; ignored: the history capabilities are
+    /// negotiated on the history connection and acked `false`.
     #[serde(default)]
     pub tick_price_counts: bool,
-    /// The EA sums footprint volumes per price and side; a footprint page is
-    /// requested only when both peers advertise this.
+    /// Accepted for wire compatibility; ignored, see `tick_price_counts`.
     #[serde(default)]
     pub tick_footprint_counts: bool,
     /// The EA honors `order_close_request.volume` as a partial close.
     #[serde(default)]
     pub partial_close: bool,
-    /// The EA serves older-history pages for a symbol other than the chart's,
-    /// which the desktop's indicator series route needs to read another symbol.
+    /// Accepted for wire compatibility; ignored: the history capabilities are
+    /// negotiated on the history connection.
     #[serde(default)]
     pub other_symbol_series: bool,
     /// The EA pushes the chart symbol's ticks as `tick_stream` frames; used
@@ -67,14 +68,16 @@ pub struct HelloAckPayload {
     pub trading_enabled: bool,
     #[serde(default)]
     pub transfer_limits: TransferLimits,
+    /// Always `false`: the EA serves no history; the history capability is
+    /// negotiated on the history connection.
     #[serde(default)]
     pub tick_price_counts: bool,
-    /// The EA sums footprint volumes per price and side; used only when both
-    /// peers advertise this.
+    /// Always `false`, see `tick_price_counts`.
     #[serde(default)]
     pub tick_footprint_counts: bool,
     #[serde(default)]
     pub partial_close: bool,
+    /// Always `false`, see `tick_price_counts`.
     #[serde(default)]
     pub other_symbol_series: bool,
     /// The EA pushes the chart symbol's ticks as `tick_stream` frames; used

@@ -70,10 +70,16 @@ token is required outside development builds.
 {
   "heartbeat_interval_ms": 2000, "heartbeat_timeout_ms": 6000, "trading_enabled": false,
   "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
-  "tick_price_counts": true, "tick_footprint_counts": true, "partial_close": true,
-  "other_symbol_series": true, "tick_stream": true
+  "tick_price_counts": false, "tick_footprint_counts": false, "partial_close": true,
+  "other_symbol_series": false, "tick_stream": true
 }
 ```
+
+The EA still sends `tick_price_counts`, `tick_footprint_counts` and
+`other_symbol_series` in its `hello` for wire compatibility. The host ignores
+them and answers all three as `false` in `hello_ack`, because the EA serves no
+history: those capabilities are negotiated on the history connection (see
+"History connection").
 
 The EA's `hello.trading_enabled` is a permission snapshot: MT5 must be connected
 with a nonzero account login, and terminal Algo Trading, EA trading, account
@@ -133,10 +139,10 @@ also clears a refusal that belonged to the terminal it just stopped and reports
 | Missing `transfer_limits` | Use 1 MiB / 5,000 ticks per page. |
 | Current defaults | 8 MiB / 262,144 ticks per page. |
 | Valid limits | Rust frame bytes: `1024..=2147483643`; EA frame MiB: `1..=2047`; ticks: `1..=262144` (`u32`; a peer advertising more is rejected). Invalid limits reject the handshake. The frame bounds, the 8 MiB default and the `1..=1000` history page and the `initialHistoryBars` handshake window (`1..=historyBars`, currently 300) and the `ticksPerPage` default/max (262,144; the EA input keeps its own literal) live once in `config/bridge.json`, as does the desktop-only `tickProfile.maxEstimatedTicks` budget (30,000,000; the EA never reads it), embedded by `crates/trading-core/src/protocol/limits.rs` and imported by `apps/desktop/src/shared/bridge/config.ts`. |
-| `tick_price_counts` | Defaults to `false`; exact price summaries require support from both peers. Raw tick pages remain supported. |
-| `tick_footprint_counts` | Defaults to `false`; footprint pages require support from both peers. `hello_ack.tick_footprint_counts:true` means the EA sums footprint volumes per price and side, see "Footprint counts" below. Raw tick pages and exact price summaries are unaffected. |
+| `tick_price_counts` | Negotiated on the history connection, not the EA: the history service's `history_hello` advertises it, and the host serves exact price summaries exactly when the bound service does. The EA's `hello` field is ignored and acked `false`. Raw tick pages remain supported. |
+| `tick_footprint_counts` | Negotiated on the history connection, not the EA: the history service's `history_hello` advertises it, and the host asks for counted pages exactly when the bound service does. The service sums footprint volumes per price and side, see "Footprint counts" below. The EA's `hello` field is ignored and acked `false`. Raw tick pages and exact price summaries are unaffected. |
 | `partial_close` | Defaults to `false` when absent from `hello`. Rust echoes the negotiated value in `hello_ack`, publishes it as `partialClose` on the bridge status and resets it when the session ends. An EA without it ignores `order_close_request.volume` and would close the whole position, so Rust rejects every partial close unless it is `true`. |
-| `other_symbol_series` | Defaults to `false` when absent from `hello`. Rust echoes the negotiated value in `hello_ack`, publishes it as `otherSymbolSeries` on the bridge status and resets it when the session ends. An EA without it serves older-history pages for the chart symbol only, so the desktop's `request_indicator_series` rejects every other symbol unless it is `true`. |
+| `other_symbol_series` | Negotiated on the history connection, not the EA: the history service's `history_hello` advertises it, the host echoes the offered value in `history_hello_ack`, publishes it as `otherSymbolSeries` on the bridge status and clears it when the binding or the session ends. A service without it serves older-history pages for the chart symbol only, so the desktop's `request_indicator_series` rejects every other symbol unless it is `true`. The EA's `hello` field is ignored and acked `false`. |
 | `tick_stream` | Defaults to `false` when absent from `hello`. Rust echoes the negotiated value in `hello_ack` and resets it when the session ends. The capability is internal: it is not published on the bridge status and reaches no frontend type. When it is `true` the EA pushes the chart symbol's ticks as `tick_stream` frames (see "Live tick stream" under "Tick history"), and a frame a session did not negotiate is refused. |
 | `hello.supported_timeframes` | Required list of the EA's supported MT5 period codes. Must be a nonempty, unique subset of the standard periods and include `M1`. Missing, `null` or invalid advertisements reject the handshake. Published as `supportedTimeframes` on the Tauri bridge status; history commands reject periods the connected EA did not advertise. |
 
@@ -177,7 +183,10 @@ Service the user starts by hand under Navigator → Services. It has a thread of
 its own, so it reads ticks with `CopyTicksRange` and bars with `CopyRates`
 directly — never through the `BetterChartsTickHistoryReader` indicator it
 otherwise mirrors — and serialises every answer in exactly the formats the EA
-produces, so a request served on either socket looks the same to the host.
+produces. It is the only program that serves history (owner decision
+2026-12-15: no EA fallback); the EA still contains its old history code until
+the EA slice removes it, but the host never sends it a history request of the
+group below.
 
 Its first frame is `history_hello`, sent with the envelope `session_id` `null`
 like the EA's `hello`.
@@ -222,52 +231,48 @@ the EA's handshake, and when `history_service_version` equals
 another terminal, account or broker therefore never attaches to the session, and
 an outdated service is refused instead of answering pages. Payload validation
 refuses a blank token, a malformed identity field and transfer limits outside
-the valid ranges. `transfer_limits`, `tick_price_counts`, `tick_footprint_counts`
-and `other_symbol_series` are negotiated exactly like the EA's capabilities:
-each limit is the minimum of both peers' values and each capability needs both
-peers to advertise it.
+the valid ranges. `transfer_limits` combine the host's frame budget with the
+service's offer as the minimum of both values, and `tick_price_counts`,
+`tick_footprint_counts` and `other_symbol_series` are echoed as offered: the
+host serves a history capability exactly when the bound service reports it can,
+and clears all three when the binding ends.
 
-A service that does not cover the live session is refused with `INVALID_MESSAGE`
-(`history service does not cover the live session`): its negotiated
-`transfer_limits` must be at least the session's in both fields, and it must
-offer every capability the session negotiated (`tick_price_counts`,
-`tick_footprint_counts`, `other_symbol_series`). A service that fell short would
-answer the pages the session already allows too small or not at all, so the
-session keeps serving them itself rather than binding it.
+A service whose negotiated `transfer_limits` fall below the live session's in
+either field is refused with `INVALID_MESSAGE`
+(`history service does not cover the live session`): it would answer the pages
+the session already allows too small, so it is refused instead of binding it.
 
 The binding lasts as long as the bound EA session. The connection closes when
 that session ends or is replaced by a handshake of another terminal, account or
 broker, and a newer history connection replaces an older one.
 
-While a history connection is bound to the live session, the history reads are
-split across the two sockets so a history read never queues behind — or blocks —
-the EA's live work. The EA's socket writes the chart's window `history_request`,
-symbol info and search, risk, order-check, reconciliation and execution messages
-as before, and only the `tick_history_request` pages that follow the live feed
-(the chart's tick-bar tail, the chart footprint's forming bar and the open price
-profile); it writes no older-history page, indicator series page, profile bar
-page or tick profile page. The history connection's socket writes the rest:
-`history_request` pages with `before_ms` for any symbol (lazy loading and the
-desktop's indicator series), the `tick_history_request` pages that do not follow
-the live feed (raw, exact price summaries and footprint summaries), the
-profile's bar pages and the tick profile's own tick pages. Their snapshots and
-correlated errors travel back on the socket each request was written to; recall
-that answers are matched by request id, so a frame finds its request on either
-socket. No quote, account, portfolio, reconciliation, risk, order-check or order
-message is ever sent on the history socket.
+Only the history connection serves history. Its socket writes every history read
+apart from the chart's window: `history_request` pages with `before_ms` for any
+symbol (lazy loading and the desktop's indicator series), every
+`tick_history_request` page — those that follow the live feed included (the
+chart's tick-bar tail, the chart footprint's forming bar and the open price
+profile), whether raw, exact price summaries or footprint summaries — the
+profile's bar pages and the tick profile's own tick pages. The EA's socket never
+writes a request of that group: it keeps the chart's window `history_request`
+(which anchors the EA's live feed), symbol info and search, risk, order-check,
+reconciliation and execution messages. Snapshots and correlated errors travel
+back on the history connection; recall that answers are matched by request id,
+so a frame finds its request on either socket. No quote, account, portfolio,
+reconciliation, risk, order-check or order message is ever sent on the history
+socket.
 
-MT5 serves one tick history request per program at a time, and the EA and the
-history service are separate programs, so each socket keeps one tick request in
-flight: the EA's tick slot holds its feed-following request and is never blocked
-by the tick profile's page, while the history connection's slot holds its
-non-feed requests and the tick profile's page, which share that one slot with
-each other. A window request clears the page slots when it is queued, so a page
-for the previous symbol or timeframe is never written to either socket.
+MT5 serves one tick history request per program at a time, and the service
+serves its tick reads one at a time: the history connection's one tick slot
+holds both the indicator ticks pages and the tick profile's page, which share
+that slot with each other. A window request clears the page slots when it is
+queued, so a page for the previous symbol or timeframe is never written to the
+history socket.
 
-Without a history connection the EA serves history as before — one socket writes
-the same requests in the same order under the same one-request rule for the
-indicator ticks and the tick profile together — so a terminal that has no service
-installed behaves unchanged.
+While no history connection is bound, history requests stay queued: the latest
+request per key still wins and the slots still apply the same one-request rule,
+but nothing of the history group is written to any socket. The service that
+binds next receives them on its first flush, so a terminal without the running
+service waits rather than falling back to the EA.
 
 The service exchanges `heartbeat` and `heartbeat_ack` at the same interval and
 timeout as the EA. Any frame received resets the connection's silence clock.
@@ -279,7 +284,7 @@ heartbeat.
 When the history connection ends for any reason — the socket closes, the silence
 limit passes, a newer history connection replaces it, or the session ends —
 every request it wrote that is still awaited returns to waiting, so the next
-flush of whichever lane is then active writes it again under a fresh id: the
+service connection to bind writes it again under a fresh id: the
 older-history page, the profile's bar page and the tick profile's page go back to
 their pending slots unless a newer one already waits (and not when the tick
 profile's generation has moved on), and the indicator series and indicator tick
@@ -419,10 +424,11 @@ from the wire when absent, so old peers interoperate unchanged.
 {"symbol": "NAS100", "timeframe": "M1", "bars": 1000, "before_ms": 1769999940000}
 ```
 
-With `before_ms` present the EA answers the newest `bars` candles **strictly
-older** than that anchor, in the same oldest-first order, and echoes the anchor
-in `before_ms` on the snapshot. `bars` keeps its `1..=1000` bound. A page is
-deliberately unlike the window request: it must not reset the EA's active feed
+With `before_ms` present the history service answers the newest `bars` candles
+**strictly older** than that anchor, in the same oldest-first order, and echoes
+the anchor in `before_ms` on the snapshot; the request travels the history
+connection, never the EA's socket. `bars` keeps its `1..=1000` bound. A page is
+deliberately unlike the window request: it must not reset the active feed
 (the symbols, timeframes and last-bar anchors that drive `bar_update` and the
 bar countdown), and the bridge publishes it on the `history-page` event instead
 of `market-snapshot`, so a page of old candles never replaces the current market
@@ -432,17 +438,18 @@ A page may target **any supported timeframe of the active symbol**, not only
 the timeframe of the current window: the hybrid volume profile reads an
 estimate page and M1 pages while the chart shows another timeframe. A page for
 any other symbol is refused with an empty page, `complete=false`, unless the
-session negotiated `other_symbol_series` (EA 1.012+): then a page of any symbol
-the terminal has is served the same way (the EA selects it into Market Watch as
-it does the chart's symbol), and a pending page of another symbol does not
-depend on, and is not dropped by a change of, the active symbol.
+history connection negotiated `other_symbol_series` (see "History connection"):
+then a page of any symbol the terminal has is served the same way (the service
+selects it into Market Watch as it does the chart's symbol), and a pending page
+of another symbol does not depend on, and is not dropped by a change of, the
+active symbol.
 
 A timeframe no chart has open is built by MT5 on demand, so its series may still
-be synchronizing when the page arrives. The EA then keeps the page pending and
-retries it with the bar reader on its timer instead of answering empty, for at
-most 20 s (`BRIDGE_HISTORY_PAGE_DEADLINE_MS`, EA 1.017+; an unready series is
-re-read 250 ms later), with at most
-4 pages waiting (a further page is answered with the error below at once).
+be synchronizing when the page arrives. The history service then keeps the page
+pending on its own thread and retries it instead of answering empty, for at most
+20 s (`BRIDGE_HISTORY_PAGE_DEADLINE_MS`; an unready series is re-read 250 ms
+later), with at most 4 pages waiting (a further page is answered with the error
+below at once).
 When the deadline passes it sends an `error` frame (`INTERNAL_ERROR`,
 `retryable: false`, message `history page synchronization timed out`) whose
 **envelope `id` equals the page's request id**. That correlated id is what lets
@@ -500,11 +507,11 @@ The command is read-only and refused unless the bridge is connected (`bridge is
 not connected`), `symbol` equals the session's active chart symbol (`symbol is
 not the chart's symbol`), `timeframe` is one the connected EA advertised
 (`timeframe is not supported by the connected EA`, as for `request_history_page`)
-and `bars` is inside the history page bound. Once the connected EA negotiated
-`other_symbol_series`, any non-empty `symbol` the request validation accepts is
-read the same way — same slots, keys, timeouts and events — so an indicator can
-use a second symbol's candles; the EA side of that extension ships with EA
-1.012. Without the capability, the EA still answers a page for another symbol
+and `bars` is inside the history page bound. Once the history connection
+negotiated `other_symbol_series` (see "History connection"), any non-empty
+`symbol` the request validation accepts is read the same way — same slots, keys,
+timeouts and events — so an indicator can use a second symbol's candles. Without
+the capability, the history service still answers a page for another symbol
 empty (`complete=false`) and the command keeps refusing it with `symbol is not
 the chart's symbol`. `key` is the caller's routing id:
 1–64 characters of `[A-Za-z0-9_:-]`; anything else is `invalid indicator series
@@ -1163,9 +1170,10 @@ Tick history is read-only and must not block heartbeats or command handling.
 ```
 
 `max_ticks` is `1..=negotiated max_ticks_per_page`; missing `price_counts`
-means `false`. Request `price_counts:true` only when both peers negotiated
-`tick_price_counts:true`. Request `footprint_counts:true` only when both peers
-negotiated `tick_footprint_counts:true`, and expect the
+means `false`. Request `price_counts:true` only when the history connection
+negotiated `tick_price_counts:true` (see "History connection"). Request
+`footprint_counts:true` only when the history connection negotiated
+`tick_footprint_counts:true`, and expect the
 `tick_footprint_history_snapshot` answer described below instead.
 
 **`tick_history_snapshot` payload:**
@@ -1236,12 +1244,13 @@ frame **before** that `quote_update`, then moves the cursor to the frame's
 connected (`TERMINAL_CONNECTED`) and the chart symbol is synchronized
 (`SymbolIsSynchronized`), because an unsynchronized symbol is where the call can
 block its timer for up to 45 s; while either is missing it restarts the stream at
-a later quote, and the host reads the uncovered window from the EA as before. A
-frame is bounded by `max_ticks_per_page` and by `max_frame_bytes`; a
-read it truncated ends the frame at the first millisecond it could not include
-whole, and the next frame continues from there. A millisecond holding more ticks
-than one frame may is logged and restarts the stream at a later quote: the host
-sees the gap and reads that window from the EA.
+a later quote, and the host reads the uncovered window from the history
+service as before. A frame is bounded by `max_ticks_per_page` and by
+`max_frame_bytes`; a read it truncated ends the frame at the first millisecond it
+could not include whole, and the next frame continues from there. A millisecond
+holding more ticks than one frame may is logged and restarts the stream at a
+later quote: the host sees the gap and reads that window from the history
+service.
 
 **Host answering and retention.** The host keeps the streamed ticks in one
 buffer beside its live reads and, after every accepted quote, drops the ticks
@@ -1251,11 +1260,12 @@ bars' live tail (`chart-tick-bars-live`), the chart footprint's forming bar
 none while no reader is live. At every connection turn, before the outbound
 flush, a waiting raw live read whose whole window the buffer covers is answered
 locally with `complete=true` under the request id `host-tick-stream` and never
-sent to the EA; a window the buffer does not cover goes to the EA as before, as
-does every read that is not a raw live one. While the buffer covers the chart
-symbol past a quote, the live read end is the buffer's covered end instead of the
-later of the broker clock and the quote's own `time_ms + 1`. A new session or a
-change of the chart symbol resets the buffer.
+sent to the history service; a window the buffer does not cover goes to the
+history service as before, as does every read that is not a raw live one. While
+the buffer covers the chart symbol past a quote, the live read end is the
+buffer's covered end instead of the later of the broker clock and the quote's
+own `time_ms + 1`. A new session or a change of the chart symbol resets the
+buffer.
 
 ### Exact price summaries
 
@@ -1291,11 +1301,11 @@ page; accept either format without double counting.
 
 ### Footprint counts
 
-When both peers negotiated `tick_footprint_counts:true`, a
+When the history connection negotiated `tick_footprint_counts:true`, a
 `tick_history_request` carrying `footprint_counts:true` is answered by
 `tick_footprint_history_snapshot`: the volume the counted trades traded at each
-price, per side, instead of the raw ticks. Peers without the capability keep
-the raw tick page. The hand-computed cases in
+price, per side, instead of the raw ticks. A service without the capability
+keeps the raw tick page. The hand-computed cases in
 [`scripts/fixtures/footprint_counts_cases.json`](../../scripts/fixtures/footprint_counts_cases.json)
 are the shared cases the EA, the mock and the host must agree on.
 
@@ -1441,7 +1451,7 @@ volumes whose sum is above zero, and there are never more levels than counted
 trades. With `real_volume:false` every `buy` and `sell` is a whole number of
 trades and their sums equal `trade_ticks`. A page that counted no trade carries
 no level and returns the carry it was given. `complete=false` with trades is a
-normal truncated page; the EA never samples a range.
+normal truncated page; the history service never samples a range.
 
 ### Pagination and request errors
 
@@ -1504,8 +1514,8 @@ not the chart's symbol`), `key` is 1–64 characters of `[A-Za-z0-9_:-]` (the
 indicator series key rule; anything else is `invalid indicator ticks key`) and the
 half-open range and page pass the message's own bounds (`from_ms < to_ms`,
 `max_ticks` in `1..=negotiated max_ticks_per_page`; anything else is `invalid
-tick history request`). `price_counts` is never requested, so the EA always
-answers with the raw `tick_history_snapshot` format.
+tick history request`). `price_counts` is never requested, so the answer is
+always the raw `tick_history_snapshot` format.
 
 Requests are kept in slots of their own — apart from the tick profile's request,
 its tick and bar caches and its events — so an indicator read can neither
@@ -1519,10 +1529,10 @@ id is ignored like a stale page and the tick profile's own ids stay untouched. A
 new session or a change of the chart symbol drops every queued and awaited
 indicator ticks request.
 
-The EA serves one `tick_history_request` at a time: a newer one silently cancels
-the request it was serving, and a cancelled id is never answered. The host
-therefore keeps at most one tick history request in flight at once, across this
-route and the tick profile together. A flush writes at most one queued
+The history service serves one `tick_history_request` at a time: a newer one
+silently cancels the request it was serving, and a cancelled id is never
+answered. The host therefore keeps at most one tick history request in flight at
+once, across this route and the tick profile together. A flush writes at most one queued
 indicator ticks request, and only while neither route awaits an answer. It is the
 oldest queued request, except that a read following the live feed — the reserved
 keys `chart-tick-bars-live`, `chart-footprint-live` and `profile-live`, which ask
@@ -1535,11 +1545,11 @@ awaited, and no indicator ticks request is claimed while the tick profile's page
 is awaited. The rest wait in the ordered per-key queue, so a request queued
 behind the awaited one goes out only once that one is answered; a newer request
 for the awaited key replaces it and frees the wire slot at once, because its
-answer, if it still comes, is stale and ignored like any other. A request the EA
-has not answered after 150 s (the EA itself fails a read after 120 s) counts as
-failed for its id: it is handled exactly like a correlated `error` below, with
-the message `the terminal did not answer the tick history request`, which frees
-the slot for the next queued request.
+answer, if it still comes, is stale and ignored like any other. A request the
+history service has not answered after 150 s (the service itself fails a read
+after 120 s) counts as failed for its id: it is handled exactly like a
+correlated `error` below, with the message `the terminal did not answer the tick
+history request`, which frees the slot for the next queued request.
 
 `indicator-ticks` event payload (camelCase, as emitted to the frontend):
 
@@ -1665,8 +1675,8 @@ frontend folding quotes into bars. Its pages travel the same route under their o
 reserved key `chart-tick-bars-live`, one page in flight at a time: a quote that
 arrives while one is out is not lost, it widens the window the next one asks for. A
 live read whose whole window the EA's live tick stream covers is answered by the host
-instead of reaching the EA, and one it does not cover is asked of the EA as before
-(see "Live tick stream" under "Tick history"). A
+instead of reaching the history service, and one it does not cover is asked of
+the history service as before (see "Live tick stream" under "Tick history"). A
 complete page is taken whole; a truncated page is taken only up to the newest
 millisecond it answered — its oldest prefix, the ticks before the tick it was cut at
 — and the next window starts from there. The taken ticks extend the chart's newest
@@ -1728,21 +1738,21 @@ a page used to start at one bar and grow. A bar whose candle reports a count of
 page fits and halving when one holds too many ticks. A wrong estimate costs
 pages, never data: a page that held more ticks than its estimate planned is
 re-read with fewer bars, and a bar that still does not fit is paged through one
-millisecond at a time, exactly as before. A page the EA's own frame budget ends
-before its `max_ticks` brought fewer ticks than it was sized for, which says
-nothing about the candles' counts: it teaches the read how many ticks one frame
-carries, and the pages after it in that read are planned to fit that count
-while still asking their own `max_ticks`. The learned count only shrinks, so a
-page that comes up short again lowers it further and the plans narrow until one
-fits, and a page planned from bars keeps its own halving.
+millisecond at a time, exactly as before. A page the history service's frame
+budget ends before its `max_ticks` brought fewer ticks than it was sized for,
+which says nothing about the candles' counts: it teaches the read how many ticks
+one frame carries, and the pages after it in that read are planned to fit that
+count while still asking their own `max_ticks`. The learned count only shrinks,
+so a page that comes up short again lowers it further and the plans narrow until
+one fits, and a page planned from bars keeps its own halving.
 
-When both peers negotiated `tick_footprint_counts:true`, these same two reads ask
-for MT5's counted pages ("Footprint counts" above) instead: each request carries
-`footprint_counts:true`, the mirrored symbol's `price_basis`, the bar's
-`real_volume` rule and the `carry` its last page returned, one page covering one
-bar or the rest of it, and the answer's
+When the history connection negotiated `tick_footprint_counts:true`, these same
+two reads ask for MT5's counted pages ("Footprint counts" above) instead: each
+request carries `footprint_counts:true`, the mirrored symbol's `price_basis`, the
+bar's `real_volume` rule and the `carry` its last page returned, one page
+covering one bar or the rest of it, and the answer's
 per-price levels become the bar's ticks, so a bar costs one page per page of its
-trades rather than a page per slice of its raw ticks. A peer without the
+trades rather than a page per slice of its raw ticks. A service without the
 capability keeps the raw tick pages described here unchanged, and the keys, the
 events, the `incomplete` rules and the timing lines are otherwise the same, a
 counted page's line naming `trades=` instead of `bid_changes=`.
@@ -1791,8 +1801,8 @@ too — and then counts as complete. A new session or a change of the chart symb
 drops both reads and the ticks they collected. Under a negotiated `tick_stream`
 the forming bar's re-read stays a raw read, even when `tick_footprint_counts`
 was negotiated and the window read keeps the counted pages, and a re-read whose
-whole window the stream covers is answered by the host instead of the EA (see
-"Live tick stream" under "Tick history").
+whole window the stream covers is answered by the host instead of the history
+service (see "Live tick stream" under "Tick history").
 
 Turning it on starts a read of the loaded window and re-reads the forming bar
 after each accepted quote of the chart symbol. A chart that asked for no
@@ -1985,8 +1995,8 @@ answered, like the other reserved keys. After each accepted `quote_update` of th
 chart symbol the host reads only the ticks after the profile's edge, up to the
 quote's `time_ms` and never past the range end, at most once per 250 ms and one
 read at a time. A live read whose whole window the EA's live tick stream covers
-is answered by the host instead of the EA (see "Live tick stream" under "Tick
-history").
+is answered by the host instead of the history service (see "Live tick stream"
+under "Tick history").
 
 Each page it can fold advances the profile and is published as
 `tick-profile-live`, whose payload is a `tick-profile` result — the same fields,
@@ -2032,7 +2042,7 @@ source is `bars` when any of these holds, otherwise `ticks`:
 Any estimate failure (a correlated error frame, an invalid snapshot, a page
 that does not reach back to `fromMs` while history continues, no cached symbol
 metadata, no timeframe that fits) chooses `ticks`: the tick path never paints
-partial data. An EA error with a `rust-profile-bars-` id is correlated and handled
+partial data. An error with a `rust-profile-bars-` id is correlated and handled
 as above. Uncorrelated EA errors (`ea-<n>` ids, or any id Rust did not issue for
 these requests) stay fail-closed as before.
 
@@ -2086,9 +2096,9 @@ remembered history starts (at most 64) are cleared with the series.
 A new request, `cancel_tick_profile`, a session change or disconnect and a
 symbol change invalidate the estimate and the bar pages (generation); stale or
 mismatched responses are ignored. One profile is in flight at a time. Its
-`tick_history_request` page shares the EA's one tick history slot with the
-indicator ticks route above, so a profile page waits while an indicator ticks
-request is awaited, and the other way round; see "Indicator ticks".
+`tick_history_request` page shares the history service's one tick history slot
+with the indicator ticks route above, so a profile page waits while an indicator
+ticks request is awaited, and the other way round; see "Indicator ticks".
 
 **Decision log (desktop stderr, no wire change).** With `MT5_BRIDGE_PROFILE_LOG=1`
 each profile prints one `[bridge] INFO` line for the choice to the `pnpm dev`

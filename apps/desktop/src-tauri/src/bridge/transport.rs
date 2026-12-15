@@ -1,10 +1,6 @@
 use super::{
-    claim_next_tick_request,
-    history_link::history_link_bound,
-    indicator_ticks::{
-        claim_next_feed_tick_request, claim_next_history_tick_request, history_tick_request_awaited,
-    },
-    mark_order_check_sent, series_slots, ticks_slots, BridgeState, ExpectedReconciliation,
+    claim_next_tick_request, mark_order_check_sent, series_slots, ticks_slots, BridgeState,
+    ExpectedReconciliation,
 };
 use crate::execution_adapter::{ExecutionAdapterError, ExecutionAdapterState};
 use std::{
@@ -173,19 +169,9 @@ pub(crate) async fn flush_outbound(
     )
     .await?;
 
-    // The window goes before the history group on purpose: a window request
-    // clears the page slots at queue time, so claiming it first means a page
-    // queued for the previous symbol or timeframe is never written to the wire.
-    // While a history connection is bound to this session its socket writes the
-    // history group, and this socket keeps only the tick requests that follow the
-    // live feed; without one, this socket writes the whole group as before.
-    let lane = if history_link_bound(state, session_id) {
-        HistoryLane::FeedOnly
-    } else {
-        HistoryLane::All
-    };
-    let _written = flush_history_requests(stream, state, session_id, lane).await?;
-
+    // The rest of the history group — older pages, series, tick reads and the
+    // profile's bar and tick pages — travels only on the bound history
+    // connection's socket, never on the EA's.
     let _ = flush_slot(
         stream,
         state,
@@ -300,67 +286,22 @@ pub(crate) async fn flush_outbound(
     Ok(())
 }
 
-/// Which socket's share of the history requests a flush writes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HistoryLane {
-    /// No history connection is bound: this socket writes the whole history
-    /// group under the single-lane rules.
-    All,
-    /// The EA's socket while a history connection is bound: only the tick
-    /// requests that follow the live feed, which must never queue behind a
-    /// history read.
-    FeedOnly,
-    /// The history connection's socket: every history request the EA's lane does
-    /// not write.
-    HistoryOnly,
-}
-
-/// Writes the history requests `lane` owns and returns the ids it wrote, so a
-/// history connection can hand them back if it ends while they are still
-/// awaited. The order inside the group is the one the single socket always used:
-/// the older page, the series, the lane's tick request, the profile's bar page
-/// and the tick profile's page.
+/// Writes the history group on the bound history connection's socket and returns
+/// the ids it wrote, so the connection can hand them back if it ends while they
+/// are still awaited. The order inside the group is fixed: the older page, the
+/// series, the tick request, the profile's bar page and the tick profile's page.
 pub(crate) async fn flush_history_requests(
     stream: &mut TcpStream,
     state: &BridgeState,
     session_id: &str,
-    lane: HistoryLane,
 ) -> Result<Vec<String>, ()> {
     let mut written = Vec::new();
-    match lane {
-        HistoryLane::FeedOnly => {
-            flush_tick_request(stream, state, session_id, lane, &mut written).await?;
-        }
-        HistoryLane::All | HistoryLane::HistoryOnly => {
-            flush_history_page(stream, state, session_id, &mut written).await?;
-            flush_series_pages(stream, state, session_id, &mut written).await?;
-            flush_tick_request(stream, state, session_id, lane, &mut written).await?;
-            flush_profile_bar_page(stream, state, session_id, &mut written).await?;
-            flush_tick_profile_page(stream, state, session_id, lane, &mut written).await?;
-        }
-    }
-    if lane == HistoryLane::HistoryOnly {
-        record_history_lane_requests(state, &written);
-    }
+    flush_history_page(stream, state, session_id, &mut written).await?;
+    flush_series_pages(stream, state, session_id, &mut written).await?;
+    flush_tick_request(stream, state, session_id, &mut written).await?;
+    flush_profile_bar_page(stream, state, session_id, &mut written).await?;
+    flush_tick_profile_page(stream, state, session_id, &mut written).await?;
     Ok(written)
-}
-
-/// Names the ids a history connection just wrote in the shared set, so the EA's
-/// lane tells the tick reads it wrote itself from the history service's.
-fn record_history_lane_requests(state: &BridgeState, written: &[String]) {
-    if written.is_empty() {
-        return;
-    }
-    {
-        let mut lane_requests = state
-            .history_lane_requests
-            .lock()
-            .expect("history lane mutex poisoned");
-        lane_requests.extend(written.iter().cloned());
-    }
-    // A lane that flushed while an id was still unnamed held back for a read that
-    // is not its own: it wakes to claim what it owns now.
-    state.wake_outbound();
 }
 
 /// The desktop's older-history page, one at a time, kept apart from the window
@@ -414,26 +355,20 @@ async fn flush_series_pages(
     Ok(())
 }
 
-/// The lane's indicator ticks, one page each: the raw ticks, or the counted
-/// trades of a footprint read once the EA negotiated `tick_footprint_counts`.
-/// They never touch the tick profile's own request. Each socket serves one tick
-/// history request at a time — the EA and the history service are separate MT5
-/// programs — so only the oldest waiting one of the lane goes out, and only
-/// while nothing the lane shares its slot with awaits an answer.
+/// The indicator ticks, one page each: the raw ticks, or the counted trades of a
+/// footprint read once the bound history service negotiated
+/// `tick_footprint_counts`. They never touch the tick profile's own request. MT5
+/// serves one tick history request at a time, so only the oldest waiting one goes
+/// out, and only while nothing this route shares its slot with awaits an answer.
 async fn flush_tick_request(
     stream: &mut TcpStream,
     state: &BridgeState,
     session_id: &str,
-    lane: HistoryLane,
     written: &mut Vec<String>,
 ) -> Result<(), ()> {
     let now = Instant::now();
-    let waiting_ticks = claim_for_session(state, session_id, || match lane {
-        HistoryLane::All => claim_next_tick_request(state, &state.next_request_id, now),
-        HistoryLane::FeedOnly => claim_next_feed_tick_request(state, &state.next_request_id, now),
-        HistoryLane::HistoryOnly => {
-            claim_next_history_tick_request(state, &state.next_request_id, now)
-        }
+    let waiting_ticks = claim_for_session(state, session_id, || {
+        claim_next_tick_request(state, &state.next_request_id, now)
     })?;
     let Some(ticks) = waiting_ticks else {
         return Ok(());
@@ -502,18 +437,17 @@ async fn flush_profile_bar_page(
     Ok(())
 }
 
-/// The tick profile's own tick pages. The profile's page shares the lane's one
-/// tick history slot with the indicator ticks route: it stays pending while that
-/// slot is awaited, and a later flush writes it.
+/// The tick profile's own tick pages. The profile's page shares the one tick
+/// history slot with the indicator ticks route: it stays pending while that slot
+/// is awaited, and a later flush writes it.
 async fn flush_tick_profile_page(
     stream: &mut TcpStream,
     state: &BridgeState,
     session_id: &str,
-    lane: HistoryLane,
     written: &mut Vec<String>,
 ) -> Result<(), ()> {
     let pending_profile = claim_for_session(state, session_id, || {
-        if tick_profile_slot_busy(state, lane) {
+        if ticks_slots(state).is_awaited() {
             return None;
         }
         state
@@ -563,21 +497,10 @@ async fn flush_tick_profile_page(
     Ok(())
 }
 
-/// Whether the lane's tick history slot is awaited, so the tick profile's own
-/// page must stay queued.
-fn tick_profile_slot_busy(state: &BridgeState, lane: HistoryLane) -> bool {
-    match lane {
-        HistoryLane::All => ticks_slots(state).is_awaited(),
-        HistoryLane::HistoryOnly => history_tick_request_awaited(state),
-        // The feed lane writes no tick profile page, so it never asks.
-        HistoryLane::FeedOnly => false,
-    }
-}
-
 /// Hands every request the history connection wrote and still awaits back to
-/// waiting, so the next flush of whichever lane is then active writes it again.
-/// Nothing is handed back once `session_id` is no longer live: the session reset
-/// already cleared every slot.
+/// waiting, so the next service connection to bind writes it again. Nothing is
+/// handed back once `session_id` is no longer live: the session reset already
+/// cleared every slot.
 pub(crate) fn hand_back_history_requests(
     state: &BridgeState,
     session_id: &str,
@@ -701,50 +624,11 @@ fn hand_back_tick_profile_page(state: &BridgeState, request_id: &str) {
     }
 }
 
-/// Drops the ids a history connection wrote from the shared set once the
-/// connection is done with them: the requests it handed back are written again,
-/// by whichever lane is active then, under fresh ids of that lane.
-pub(crate) fn forget_history_lane_requests(state: &BridgeState, written: &HashSet<String>) {
-    if written.is_empty() {
-        return;
-    }
-    let mut lane_requests = state
-        .history_lane_requests
-        .lock()
-        .expect("history lane mutex poisoned");
-    for request_id in written {
-        lane_requests.remove(request_id);
-    }
-}
-
-/// Drops from `written` and from the shared set the ids no slot awaits any more
-/// — answered, superseded or expired — so both stay bounded by the requests a
-/// history connection still has in flight.
+/// Drops from `written` the ids no slot awaits any more — answered, superseded or
+/// expired — so it stays bounded by the requests a history connection still has
+/// in flight.
 pub(crate) fn prune_written_history_ids(state: &BridgeState, written: &mut HashSet<String>) {
     written.retain(|request_id| request_is_awaited(state, request_id));
-    // The shared set is read and released before any slot is queried, so no lock
-    // is held while another is taken.
-    let recorded: Vec<String> = {
-        let lane_requests = state
-            .history_lane_requests
-            .lock()
-            .expect("history lane mutex poisoned");
-        lane_requests.iter().cloned().collect()
-    };
-    let stale: Vec<String> = recorded
-        .into_iter()
-        .filter(|request_id| !request_is_awaited(state, request_id))
-        .collect();
-    if stale.is_empty() {
-        return;
-    }
-    let mut lane_requests = state
-        .history_lane_requests
-        .lock()
-        .expect("history lane mutex poisoned");
-    for request_id in stale {
-        lane_requests.remove(&request_id);
-    }
 }
 
 /// Whether any slot of the session still awaits `request_id`.

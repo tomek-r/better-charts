@@ -1,5 +1,5 @@
 //! The history service's own connection: the handshake that binds it to the
-//! live EA session and the loop that serves the history lane while bound.
+//! live EA session and the loop that serves history while bound.
 //!
 //! The service serves history and nothing else, so a refusal here answers an
 //! error frame and closes the socket without reporting anything on the bridge
@@ -7,10 +7,10 @@
 //! connection the service only attaches to.
 
 use super::connection::{Inbound, InboundOutcome};
+use super::history_link::HistoryCapabilities;
 use super::indicator_ticks::TICK_ANSWER_TIMEOUT;
 use super::transport::{
-    flush_history_requests, forget_history_lane_requests, hand_back_history_requests,
-    prune_written_history_ids, HistoryLane,
+    flush_history_requests, hand_back_history_requests, prune_written_history_ids,
 };
 use super::{
     bind_history_link, claim_for_session, configured_transfer_limits, footprint_counts_snapshot,
@@ -36,7 +36,7 @@ const HEARTBEAT_INTERVAL_MS: u64 = 2000;
 const HEARTBEAT_TIMEOUT_MS: u64 = 6000;
 
 /// Serves one history service connection: the handshake that binds it to the
-/// live EA session, then the loop that serves the history lane until that
+/// live EA session, then the loop that serves the history reads until that
 /// session ends or a newer history connection replaces it.
 pub(crate) async fn serve_history_connection(
     peer: PeerConnection<'_>,
@@ -67,14 +67,11 @@ pub(crate) async fn serve_history_connection(
     )
     .await;
     // Only a connection that still holds the link releases it, so a newer
-    // service connection keeps its binding and its flag.
+    // service connection keeps its binding and its capabilities.
     release_history_link(events, state, connection);
     // The link is gone before the hand-back wakes the outbound flush, so the
-    // lane that is active now writes the handed-back requests again.
+    // next service connection to bind writes the handed-back requests again.
     hand_back_history_requests(state, &session_id, &written_ids);
-    // The ids are no longer the history service's: the lane that writes the
-    // handed-back requests again writes them under fresh ids of its own.
-    forget_history_lane_requests(state, &written_ids);
 }
 
 /// Refuses the connection the way every handshake refusal does: an id-less
@@ -137,40 +134,18 @@ fn history_service_version_refusal(payload: &serde_json::Value) -> Option<String
 }
 
 /// Whether the service covers the live session: its negotiated limits are at
-/// least the session's own and it offers every capability the session
-/// negotiated. A service that fell short would answer the pages the session
-/// already allows too small or not at all, so it is refused instead of starving
-/// the reads the EA would have served.
-fn history_service_covers_session(
+/// least the session's own. A service that fell short would answer the pages the
+/// session already allows too small, so it is refused instead of binding it.
+fn history_service_limits_cover_session(
     state: &BridgeState,
     service_limits: &TransferLimits,
-    service: &HistoryHelloPayload,
 ) -> bool {
     let session_limits = *state
         .transfer_limits
         .lock()
         .expect("transfer limits mutex poisoned");
-    if service_limits.max_frame_bytes < session_limits.max_frame_bytes
-        || service_limits.max_ticks_per_page < session_limits.max_ticks_per_page
-    {
-        return false;
-    }
-    let price_counts = *state
-        .tick_price_counts
-        .lock()
-        .expect("tick capability mutex poisoned");
-    let footprint_counts = *state
-        .tick_footprint_counts
-        .lock()
-        .expect("tick footprint capability mutex poisoned");
-    let other_symbol_series = state
-        .status
-        .lock()
-        .expect("bridge status mutex poisoned")
-        .other_symbol_series;
-    (!price_counts || service.tick_price_counts)
-        && (!footprint_counts || service.tick_footprint_counts)
-        && (!other_symbol_series || service.other_symbol_series)
+    service_limits.max_frame_bytes >= session_limits.max_frame_bytes
+        && service_limits.max_ticks_per_page >= session_limits.max_ticks_per_page
 }
 
 /// Accepts one history service connection and returns the EA session it was
@@ -253,7 +228,7 @@ async fn accept_history_service(
         .await;
         return None;
     }
-    if !history_service_covers_session(state, &transfer_limits, &payload) {
+    if !history_service_limits_cover_session(state, &transfer_limits) {
         refuse_history_connection(
             stream,
             ErrorCode::InvalidMessage,
@@ -266,10 +241,17 @@ async fn accept_history_service(
         connection,
         session_id: live.session_id.clone(),
     };
+    // Echoed as offered: the service is the only peer serving history, so the
+    // host serves a capability exactly when the service reports it can.
+    let capabilities = HistoryCapabilities {
+        tick_price_counts: payload.tick_price_counts,
+        tick_footprint_counts: payload.tick_footprint_counts,
+        other_symbol_series: payload.other_symbol_series,
+    };
     // Bound under the session gate: a session that ends during the handshake
     // must not leave a link behind.
     if claim_for_session(state, &live.session_id, || {
-        bind_history_link(events, state, link);
+        bind_history_link(events, state, link, capabilities);
     })
     .is_err()
     {
@@ -290,11 +272,9 @@ async fn accept_history_service(
             heartbeat_interval_ms: HEARTBEAT_INTERVAL_MS,
             heartbeat_timeout_ms: HEARTBEAT_TIMEOUT_MS,
             transfer_limits,
-            // Echoed as offered, like the EA's capabilities: the host serves a
-            // capability exactly when the service reports it can.
-            tick_price_counts: payload.tick_price_counts,
-            tick_footprint_counts: payload.tick_footprint_counts,
-            other_symbol_series: payload.other_symbol_series,
+            tick_price_counts: capabilities.tick_price_counts,
+            tick_footprint_counts: capabilities.tick_footprint_counts,
+            other_symbol_series: capabilities.other_symbol_series,
         },
     )
     .await
@@ -318,9 +298,9 @@ enum HistoryFrameOutcome {
 
 /// Serves an accepted history connection while the live EA session is the one
 /// it was bound to and the connection still holds the link: every turn it
-/// writes the history lane's requests, then answers the snapshots, correlated
-/// errors and heartbeats of the service. Returns the ids it wrote so the caller
-/// can hand the still awaited ones back.
+/// writes the history requests, then answers the snapshots, correlated errors
+/// and heartbeats of the service. Returns the ids it wrote so the caller can
+/// hand the still awaited ones back.
 async fn history_loop(
     stream: &mut TcpStream,
     source: &mut FrameSource,
@@ -336,9 +316,9 @@ async fn history_loop(
     let still_bound =
         || history_link_is(state, connection, session_id) && state.is_current_session(session_id);
     while still_bound() {
-        // Every turn drains this connection's lane, so a request queued while
+        // Every turn drains this connection's reads, so a request queued while
         // the service was idle goes out without waiting for its next heartbeat.
-        match flush_history_requests(stream, state, session_id, HistoryLane::HistoryOnly).await {
+        match flush_history_requests(stream, state, session_id).await {
             Ok(ids) => written_ids.extend(ids),
             Err(_) => break,
         }

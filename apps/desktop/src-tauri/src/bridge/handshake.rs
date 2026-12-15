@@ -184,14 +184,6 @@ pub(crate) async fn run_handshake(
         .lock()
         .expect("session work mutex poisoned");
     *state
-        .tick_price_counts
-        .lock()
-        .expect("tick capability mutex poisoned") = hello_payload.tick_price_counts;
-    *state
-        .tick_footprint_counts
-        .lock()
-        .expect("footprint capability mutex poisoned") = hello_payload.tick_footprint_counts;
-    *state
         .tick_stream
         .lock()
         .expect("tick stream capability mutex poisoned") = hello_payload.tick_stream;
@@ -203,8 +195,9 @@ pub(crate) async fn run_handshake(
         .current_session
         .lock()
         .expect("session mutex poisoned") = Some(session_id.clone());
-    // A new session inherits no history connection: a service bound to the
-    // previous session ends with it.
+    // A new session inherits no history connection and no history capabilities:
+    // a service bound to the previous session ends with it, and the EA hello's
+    // history fields are ignored.
     clear_history_link(state);
     reset_reconciliation(
         events,
@@ -263,7 +256,7 @@ pub(crate) async fn run_handshake(
         status.market_session = None;
         status.broker_utc_offset_minutes = None;
         status.partial_close = hello_payload.partial_close;
-        status.other_symbol_series = hello_payload.other_symbol_series;
+        status.other_symbol_series = false;
         status.history_service_connected = false;
         status.trading_enabled = hello_payload.trading_enabled;
     });
@@ -282,12 +275,12 @@ pub(crate) async fn run_handshake(
             heartbeat_timeout_ms: 6000,
             trading_enabled: true,
             transfer_limits,
-            tick_price_counts: hello_payload.tick_price_counts,
+            // The EA serves no history: the history capabilities are negotiated on
+            // the history connection, and these fields are acked false.
+            tick_price_counts: false,
             partial_close: hello_payload.partial_close,
-            other_symbol_series: hello_payload.other_symbol_series,
-            // Acked as offered: the host reads footprints from counted pages exactly when the EA
-            // reports it can serve them.
-            tick_footprint_counts: hello_payload.tick_footprint_counts,
+            other_symbol_series: false,
+            tick_footprint_counts: false,
             tick_stream: hello_payload.tick_stream,
         },
     )

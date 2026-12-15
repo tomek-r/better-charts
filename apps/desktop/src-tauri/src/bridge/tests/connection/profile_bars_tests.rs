@@ -1,5 +1,5 @@
 //! Hybrid profile over the real connection loop: the bridge plays the Rust
-//! side, the test plays the EA.
+//! side, the test plays the EA and its history service.
 use super::*;
 use crate::bridge::inbound_market::finish_tick_page;
 use crate::bridge::tests::profile_bars::{
@@ -12,22 +12,24 @@ const MINUTE: i64 = 60_000;
 const WAIT: Duration = Duration::from_secs(2);
 const QUIET: Duration = Duration::from_millis(300);
 
+/// The profile's bar and tick pages travel on the history service's socket;
+/// `ea` is the session the profile belongs to and answers for it.
 struct ProfileConnection {
     harness: BridgeHarness,
-    client: BridgeClient,
+    ea: BridgeClient,
+    service: BridgeClient,
     session: String,
 }
 
 async fn profile_connection() -> ProfileConnection {
-    let harness = default_harness().await;
-    let mut client = BridgeClient::connect(harness.addr).await.unwrap();
-    let handshake = complete_handshake(&mut client, &harness).await;
-    seed_symbol(&harness.state, "EURUSD");
-    harness.state.market.lock().unwrap().symbol = Some("EURUSD".into());
+    let attached = attach_history_service().await;
+    seed_symbol(&attached.harness.state, "EURUSD");
+    attached.harness.state.market.lock().unwrap().symbol = Some("EURUSD".into());
     ProfileConnection {
-        harness,
-        client,
-        session: handshake.session,
+        harness: attached.harness,
+        ea: attached.ea,
+        service: attached.service,
+        session: attached.handshake.session,
     }
 }
 
@@ -45,9 +47,9 @@ impl ProfileConnection {
         .unwrap();
     }
 
-    /// Next profile bar request the bridge writes to the wire.
+    /// Next profile bar request the bridge writes to the history socket.
     async fn recv_bar_request(&mut self) -> (String, HistoryRequest) {
-        let frame = self.client.recv(WAIT).await.expect("bar request");
+        let frame = self.service.recv(WAIT).await.expect("bar request");
         assert_eq!(frame.message_type, MessageType::HistoryRequest);
         assert!(frame.id.starts_with("rust-profile-bars-"), "{}", frame.id);
         let request = serde_json::from_value(frame.payload).unwrap();
@@ -69,20 +71,20 @@ impl ProfileConnection {
             Some(&self.session),
             serde_json::to_value(snapshot).unwrap(),
         );
-        self.client.send(envelope).await.unwrap();
+        self.service.send(envelope).await.unwrap();
     }
 
     async fn expect_tick_request(&mut self) {
-        let frame = self.client.recv(WAIT).await.expect("tick request");
+        let frame = self.service.recv(WAIT).await.expect("tick request");
         assert_eq!(frame.message_type, MessageType::TickHistoryRequest);
     }
 
     async fn expect_silence(&mut self) {
-        assert!(self.client.recv(QUIET).await.is_none());
+        assert!(self.service.recv(QUIET).await.is_none());
     }
 
     async fn send_internal_error(&mut self, id: &str) {
-        self.client
+        self.service
             .send(BridgeClient::envelope(
                 MessageType::Error,
                 id,
@@ -112,7 +114,8 @@ impl ProfileConnection {
             .is_some()
     }
 
-    /// The session survived: it is still current and a new profile still queues.
+    /// The session survived: it is still current, its own socket still answers
+    /// and a new profile still queues.
     async fn assert_session_alive(&mut self) {
         assert_eq!(
             self.harness
@@ -122,6 +125,22 @@ impl ProfileConnection {
                 .unwrap()
                 .as_deref(),
             Some(self.session.as_str())
+        );
+        self.ea
+            .send(heartbeat_frame(
+                "hb-session-alive",
+                Some(self.session.as_str()),
+                1,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            self.ea
+                .recv(WAIT)
+                .await
+                .expect("session still open")
+                .message_type,
+            MessageType::HeartbeatAck
         );
         self.start_profile();
         self.recv_bar_request().await;
@@ -241,7 +260,7 @@ async fn estimate_error_frame_falls_back_to_ticks_and_keeps_the_session() {
     connection.start_profile();
     let (id, _) = connection.recv_bar_request().await;
     connection
-        .client
+        .service
         .send(BridgeClient::envelope(
             MessageType::Error,
             &id,
@@ -282,7 +301,7 @@ async fn bar_page_error_during_collection_reports_an_error_for_the_range() {
         .await;
     let (page_id, _) = connection.recv_bar_request().await;
     connection
-        .client
+        .service
         .send(BridgeClient::envelope(
             MessageType::Error,
             &page_id,
@@ -399,10 +418,10 @@ async fn tick_page_limit_switches_to_a_bar_profile_for_the_whole_range() {
         .lock()
         .unwrap() = Some(request);
     connection.harness.state.wake_outbound();
-    let page = connection.client.recv(WAIT).await.unwrap();
+    let page = connection.service.recv(WAIT).await.unwrap();
     assert_eq!(page.message_type, MessageType::TickHistoryRequest);
     connection
-        .client
+        .service
         .send(BridgeClient::envelope(
             MessageType::TickHistorySnapshot,
             "limit-page",
@@ -428,7 +447,7 @@ async fn tick_page_limit_switches_to_a_bar_profile_for_the_whole_range() {
             .send_bars(&id, &page.timeframe, RANGE_END, false, partial_bars.clone())
             .await;
         // A retry follows at once; the final profile is followed by silence.
-        let Some(frame) = connection.client.recv(QUIET).await else {
+        let Some(frame) = connection.service.recv(QUIET).await else {
             break;
         };
         assert_eq!(frame.message_type, MessageType::HistoryRequest);
@@ -551,7 +570,7 @@ async fn profile_bar_pages_and_chart_history_pages_do_not_consume_each_other() {
         .lock()
         .unwrap() = Some(chart_page);
     connection.start_profile();
-    let chart = connection.client.recv(WAIT).await.unwrap();
+    let chart = connection.service.recv(WAIT).await.unwrap();
     assert!(chart.id.starts_with("rust-history-page-"), "{}", chart.id);
     let (profile_id, _) = connection.recv_bar_request().await;
     // The profile response must leave the chart's expected page untouched.
@@ -569,7 +588,7 @@ async fn profile_bar_pages_and_chart_history_pages_do_not_consume_each_other() {
         .is_some());
     // And the chart's page response must not touch the profile.
     connection
-        .client
+        .service
         .send(BridgeClient::envelope(
             MessageType::HistorySnapshot,
             "chart-page",
@@ -703,8 +722,19 @@ async fn stale_correlated_error_for_a_profile_bar_page_is_ignored() {
 #[tokio::test]
 async fn uncorrelated_error_still_fails_closed() {
     let mut connection = profile_connection().await;
-    connection.send_internal_error("ea-1").await;
-    let reply = connection.client.recv(WAIT).await.expect("error reply");
+    // An uncorrelated error of the session's own socket is the EA's, and still
+    // ends it as before.
+    connection
+        .ea
+        .send(BridgeClient::envelope(
+            MessageType::Error,
+            "ea-1",
+            Some(&connection.session),
+            serde_json::json!({"code": "INTERNAL_ERROR", "message": "page not synchronized", "retryable": false}),
+        ))
+        .await
+        .unwrap();
+    let reply = connection.ea.recv(WAIT).await.expect("error reply");
     assert_eq!(reply.message_type, MessageType::Error);
     assert_eq!(reply.payload["code"], "INVALID_MESSAGE");
 }

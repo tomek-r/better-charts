@@ -1,34 +1,17 @@
 //! The history service's own connection on the bridge port: how it attaches to
-//! the live EA session, how it is refused, and that it never disturbs that
-//! session or the status describing it.
+//! the live EA session, how it is refused, that it is the only program serving
+//! history, and that it never disturbs that session or the status describing it.
 use super::*;
 use crate::bridge::chart_tick_bars::CHART_TICK_BARS_LIVE_KEY;
-use crate::bridge::indicator_ticks::{queue_indicator_ticks, ticks_slots, IndicatorTicksRequest};
-use crate::bridge::{KeyedRoute, ProfileSettings, TickProfileRequest};
-use trading_core::protocol::{HistoryHelloAckPayload, TickHistoryRequest};
-
-/// Deadline for one frame a test expects, and for one binding to be reported.
-const FRAME_DEADLINE: Duration = Duration::from_secs(2);
-
-/// How long a closed connection may take to say so.
-const CLOSED_DEADLINE: Duration = Duration::from_secs(1);
-
-/// How long a socket that must stay silent is watched. The server task runs on
-/// the test's own runtime and has already flushed by the time the other socket
-/// answered, so a frame meant for the silent socket would already be queued.
-const QUIET_DEADLINE: Duration = Duration::from_millis(200);
-
-/// The frame limits the history service offers in these tests: inside both
-/// defaults, so the negotiated limits are the service's own offering.
-const SERVICE_FRAME_BYTES: u32 = 4 * 1024 * 1024;
-const SERVICE_TICKS_PER_PAGE: u32 = 100_000;
+use crate::bridge::indicator_ticks::{queue_indicator_ticks, IndicatorTicksRequest};
+use trading_core::protocol::HistoryHelloAckPayload;
 
 /// The whole-minute anchor of the test's older-history page: one candle older
 /// than it answers a one-bar page completely.
 const PAGE_ANCHOR_MS: i64 = 1_760_000_040_000;
 const PAGE_CANDLE_MS: i64 = PAGE_ANCHOR_MS - 60_000;
 
-/// The tick window of the test's history-lane read, with one tick in the middle.
+/// The tick window of the test's tick read, with one tick in the middle.
 const TICK_FROM_MS: i64 = 1_000;
 const TICK_TO_MS: i64 = 2_000;
 const TICK_TIME_MS: i64 = 1_500;
@@ -71,9 +54,9 @@ fn page_answer(request: &Envelope, session: &str) -> Envelope {
     )
 }
 
-/// A one-tick indicator request under the history lane's key `key`, over the
-/// window the history-lane tests answer.
-fn history_tick_request(key: &str) -> IndicatorTicksRequest {
+/// A one-tick indicator request under the key `key`, over the window the tick
+/// tests answer.
+fn tick_read_request(key: &str) -> IndicatorTicksRequest {
     IndicatorTicksRequest::build(
         key.to_owned(),
         "EURUSD".to_owned(),
@@ -125,140 +108,9 @@ fn tick_answer(request: &Envelope, session: &str) -> Envelope {
     )
 }
 
-/// A bridge that keeps accepting connections for the whole test: the EA and its
-/// history service are two connections to the same bridge port.
-async fn start_bridge_for_both_peers() -> BridgeHarness {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind loopback listener");
-    let addr = listener.local_addr().expect("listener address");
-    let events = RecordingEvents::new();
-    let state = BridgeState::default();
-    let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
-    let endpoint = test_endpoint(addr);
-    let harness = BridgeHarness {
-        addr,
-        events: events.clone(),
-        state: state.clone(),
-        adapter: adapter.clone(),
-    };
-    let events_dyn: Arc<dyn BridgeEvents> = events;
-    tokio::spawn(async move {
-        let mut connection = 0u64;
-        loop {
-            let Ok((stream, _)) = listener.accept().await else {
-                return;
-            };
-            connection = connection.wrapping_add(1);
-            tokio::spawn(handle_connection(
-                stream,
-                Arc::clone(&events_dyn),
-                state.clone(),
-                adapter.clone(),
-                Arc::clone(&endpoint),
-                connection,
-            ));
-        }
-    });
-    harness
-}
-
-/// A `history_hello` the live EA session accepts: the terminal, account and
-/// broker `valid_hello` handshakes, the shared test token and the history
-/// service version this build requires.
-fn valid_history_hello(session: Option<&str>) -> Envelope {
-    BridgeClient::envelope(
-        MessageType::HistoryHello,
-        "history-hello",
-        session,
-        serde_json::json!({
-            "token": TEST_TOKEN,
-            "terminal_id": "terminal-1",
-            "terminal_build": 20250101,
-            "account_login": "001234",
-            "broker_server": "Broker-Demo",
-            "history_service_version": trading_core::protocol::history_service_version(),
-            "transfer_limits": {
-                "max_frame_bytes": SERVICE_FRAME_BYTES,
-                "max_ticks_per_page": SERVICE_TICKS_PER_PAGE,
-            },
-            "tick_price_counts": true,
-            "tick_footprint_counts": true,
-            "other_symbol_series": true,
-        }),
-    )
-}
-
-/// A `heartbeat` of `sequence` on the connection that serves the session named.
-fn heartbeat_frame(id: &str, session: Option<&str>, sequence: u64) -> Envelope {
-    BridgeClient::envelope(
-        MessageType::Heartbeat,
-        id,
-        session,
-        serde_json::json!({
-            "sequence": sequence,
-            "terminal_connected": true,
-            "account_connected": true,
-            "broker_server": "Broker-Demo",
-        }),
-    )
-}
-
-/// A bridge with a live EA session and one history service connection bound to
-/// it, together with the ack the host answered that binding with.
-struct Attached {
-    harness: BridgeHarness,
-    ea: BridgeClient,
-    service: BridgeClient,
-    handshake: Handshake,
-    ack: HistoryHelloAckPayload,
-}
-
-/// Completes an EA handshake and attaches one history service to the session it
-/// established, asserting nothing about the ack beyond its being one.
-async fn attach_history_service() -> Attached {
-    let harness = start_bridge_for_both_peers().await;
-    let mut ea = BridgeClient::connect(harness.addr)
-        .await
-        .expect("connect the EA");
-    let handshake = complete_handshake(&mut ea, &harness).await;
-    let (service, frame) = bind_history_service(&harness, &handshake.session).await;
-    let ack = serde_json::from_value(frame.payload).expect("history hello ack payload");
-    Attached {
-        harness,
-        ea,
-        service,
-        handshake,
-        ack,
-    }
-}
-
-/// Binds one history service connection to the live EA session of `harness`,
-/// returning the bound socket and the ack frame that named that session.
-async fn bind_history_service(harness: &BridgeHarness, session: &str) -> (BridgeClient, Envelope) {
-    let mut service = BridgeClient::connect(harness.addr)
-        .await
-        .expect("connect the history service");
-    service
-        .send(valid_history_hello(None))
-        .await
-        .expect("send the history hello");
-    let frame = service
-        .recv(FRAME_DEADLINE)
-        .await
-        .expect("history hello ack");
-    assert_eq!(frame.message_type, MessageType::HistoryHelloAck);
-    assert_eq!(
-        frame.session_id.as_deref(),
-        Some(session),
-        "the ack names the live EA session, which the service never owns"
-    );
-    (service, frame)
-}
-
 #[tokio::test]
 async fn history_service_attaches_to_the_live_ea_session() {
-    let attached = attach_history_service().await;
+    let attached = attach_history_service_with(ServiceOffer::all()).await;
     assert_eq!(attached.ack.heartbeat_interval_ms, 2000);
     assert_eq!(attached.ack.heartbeat_timeout_ms, 6000);
     assert_eq!(
@@ -296,7 +148,7 @@ async fn history_service_without_a_live_ea_session_is_refused() {
     let harness = start_bridge_for_both_peers().await;
     let mut service = BridgeClient::connect(harness.addr).await.unwrap();
     service
-        .send(valid_history_hello(None))
+        .send(history_hello(None, ServiceOffer::all()))
         .await
         .expect("send the history hello");
     let refusal = service.recv(FRAME_DEADLINE).await.expect("refusal frame");
@@ -361,10 +213,8 @@ async fn history_service_refusals_leave_the_live_ea_session_untouched() {
         HistoryRefusal::WrongToken,
         HistoryRefusal::WrongVersion,
     ] {
-        let harness = start_bridge_for_both_peers().await;
-        let mut ea = BridgeClient::connect(harness.addr).await.unwrap();
-        let handshake = complete_handshake(&mut ea, &harness).await;
-        let mut hello = valid_history_hello(None);
+        let (harness, _ea, handshake) = start_ea_session().await;
+        let mut hello = history_hello(None, ServiceOffer::all());
         case.apply(&mut hello);
         let mut service = BridgeClient::connect(harness.addr).await.unwrap();
         service.send(hello).await.unwrap();
@@ -512,7 +362,7 @@ async fn a_newer_history_connection_replaces_the_older_one() {
     let mut attached = attach_history_service().await;
     let mut replacement = BridgeClient::connect(attached.harness.addr).await.unwrap();
     replacement
-        .send(valid_history_hello(None))
+        .send(history_hello(None, ServiceOffer::all()))
         .await
         .expect("send the second history hello");
     let ack = replacement
@@ -661,61 +511,73 @@ async fn a_queued_older_page_is_written_on_the_history_socket_and_answered_there
 }
 
 #[tokio::test]
-async fn a_bound_session_splits_the_live_and_history_tick_requests_across_the_two_sockets() {
-    let mut attached = attach_history_service().await;
-    queue_indicator_ticks(
-        &attached.harness.state,
-        history_tick_request("macd-m1-history"),
-    );
-    queue_indicator_ticks(&attached.harness.state, live_tick_request());
+async fn history_requests_wait_while_no_service_is_bound_and_go_out_once_one_binds() {
+    let (harness, mut ea, handshake) = start_ea_session().await;
+    *harness.state.pending_history_page.lock().unwrap() = Some(page_request());
+    queue_indicator_ticks(&harness.state, tick_read_request("macd-m1-history"));
+    harness.state.wake_outbound();
 
-    let on_history = attached
-        .service
+    assert!(
+        ea.recv(QUIET_DEADLINE).await.is_none(),
+        "without a history service no page or tick request reaches the EA"
+    );
+
+    let (mut service, _ack) =
+        bind_history_service(&harness, &handshake.session, ServiceOffer::all()).await;
+
+    let page = service
         .recv(FRAME_DEADLINE)
         .await
-        .expect("the history lane's tick request");
-    let on_ea = attached
-        .ea
+        .expect("the queued page goes out once a service binds");
+    assert_eq!(page.message_type, MessageType::HistoryRequest);
+    assert!(
+        page.id.starts_with("rust-history-page-"),
+        "the page keeps its id family: {}",
+        page.id
+    );
+    assert_eq!(page.payload["before_ms"], PAGE_ANCHOR_MS);
+
+    let ticks = service
         .recv(FRAME_DEADLINE)
         .await
-        .expect("the live tick request on the EA's socket");
-    assert_eq!(on_history.message_type, MessageType::TickHistoryRequest);
-    assert_eq!(on_ea.message_type, MessageType::TickHistoryRequest);
-    assert_eq!(
-        on_history.payload["from_ms"], TICK_FROM_MS,
-        "the non-live request belongs to the history lane"
-    );
-    assert_eq!(
-        on_ea.payload["from_ms"], TICK_TO_MS,
-        "the live request stays on the EA's socket"
-    );
-    let (history_awaited, live_awaited) = {
-        let slots = ticks_slots(&attached.harness.state);
-        (
-            slots.is_awaited_where(|request| !request.follows_feed()),
-            slots.is_awaited_where(|request| request.follows_feed()),
-        )
-    };
+        .expect("the queued tick request goes out once a service binds");
+    assert_eq!(ticks.message_type, MessageType::TickHistoryRequest);
+    assert_eq!(ticks.payload["from_ms"], TICK_FROM_MS);
+
     assert!(
-        history_awaited,
-        "the history lane's request awaits its answer on the history socket"
-    );
-    assert!(
-        live_awaited,
-        "the live request awaits its answer on the EA's socket at the same time"
+        ea.recv(QUIET_DEADLINE).await.is_none(),
+        "the EA's socket stays free of the history group"
     );
 }
 
 #[tokio::test]
-async fn the_history_lane_keeps_one_tick_request_in_flight() {
+async fn a_live_tick_request_is_written_on_the_history_socket_never_the_eas() {
+    let mut attached = attach_history_service().await;
+    queue_indicator_ticks(&attached.harness.state, live_tick_request());
+
+    let live = attached
+        .service
+        .recv(FRAME_DEADLINE)
+        .await
+        .expect("the live tick request on the history socket");
+    assert_eq!(live.message_type, MessageType::TickHistoryRequest);
+    assert_eq!(live.payload["from_ms"], TICK_TO_MS);
+    assert!(
+        attached.ea.recv(QUIET_DEADLINE).await.is_none(),
+        "the EA's socket carries no tick read, feed-following or not"
+    );
+}
+
+#[tokio::test]
+async fn the_history_connection_keeps_one_tick_request_in_flight() {
     let mut attached = attach_history_service().await;
     queue_indicator_ticks(
         &attached.harness.state,
-        history_tick_request("first-history-read"),
+        tick_read_request("first-history-read"),
     );
     queue_indicator_ticks(
         &attached.harness.state,
-        history_tick_request("second-history-read"),
+        tick_read_request("second-history-read"),
     );
 
     let first = attached
@@ -748,111 +610,7 @@ async fn the_history_lane_keeps_one_tick_request_in_flight() {
 }
 
 #[tokio::test]
-async fn a_tick_read_the_ea_still_serves_holds_the_feed_lane_back_until_the_ea_answers_it() {
-    let harness = start_bridge_for_both_peers().await;
-    let mut ea = BridgeClient::connect(harness.addr)
-        .await
-        .expect("connect the EA");
-    let handshake = complete_handshake(&mut ea, &harness).await;
-    // No history connection is bound yet, so the EA writes the non-feed read
-    // itself under the single lane.
-    queue_indicator_ticks(&harness.state, history_tick_request("macd-m1-history"));
-    let awaited = ea
-        .recv(FRAME_DEADLINE)
-        .await
-        .expect("the non-feed tick read on the EA's socket");
-    assert_eq!(awaited.message_type, MessageType::TickHistoryRequest);
-    assert_eq!(awaited.payload["from_ms"], TICK_FROM_MS);
-
-    let (_service, _ack) = bind_history_service(&harness, &handshake.session).await;
-    queue_indicator_ticks(&harness.state, live_tick_request());
-    assert!(
-        ea.recv(QUIET_DEADLINE).await.is_none(),
-        "a second tick read would make the EA cancel the one it is still serving"
-    );
-
-    ea.send(tick_answer(&awaited, &handshake.session))
-        .await
-        .expect("answer the read the EA was serving");
-    harness.state.wake_outbound();
-    let live = ea
-        .recv(FRAME_DEADLINE)
-        .await
-        .expect("the live tick request once the EA answered the first read");
-    assert_eq!(live.message_type, MessageType::TickHistoryRequest);
-    assert_eq!(
-        live.payload["from_ms"], TICK_TO_MS,
-        "the live request follows the answer the EA was serving"
-    );
-}
-
-#[tokio::test]
-async fn a_tick_profile_page_the_ea_still_serves_holds_the_feed_lane_back_until_it_is_answered() {
-    let harness = start_bridge_for_both_peers().await;
-    let mut ea = BridgeClient::connect(harness.addr)
-        .await
-        .expect("connect the EA");
-    let handshake = complete_handshake(&mut ea, &harness).await;
-    // The tick profile's page, as the EA wrote it under the single lane before
-    // any history connection bound: awaited under an id of the EA's own.
-    *harness.state.expected_tick_profile.lock().unwrap() = Some((
-        1,
-        "rust-ticks-awaited-by-the-ea".to_owned(),
-        TickProfileRequest {
-            wire: TickHistoryRequest {
-                symbol: "EURUSD".to_owned(),
-                from_ms: TICK_FROM_MS,
-                to_ms: TICK_TO_MS,
-                max_ticks: 1_000,
-            },
-            settings: ProfileSettings::default(),
-        },
-    ));
-
-    let (_service, _ack) = bind_history_service(&harness, &handshake.session).await;
-    queue_indicator_ticks(&harness.state, live_tick_request());
-    assert!(
-        ea.recv(QUIET_DEADLINE).await.is_none(),
-        "a live request would make the EA cancel the tick profile page it is still serving"
-    );
-
-    // The page's answer frees the one tick history slot the EA serves at a time.
-    *harness.state.expected_tick_profile.lock().unwrap() = None;
-    harness.state.wake_outbound();
-    let live = ea
-        .recv(FRAME_DEADLINE)
-        .await
-        .expect("the live tick request once the tick profile page was answered");
-    assert_eq!(live.message_type, MessageType::TickHistoryRequest);
-    assert_eq!(
-        live.payload["from_ms"], TICK_TO_MS,
-        "the live request follows the page the EA was serving"
-    );
-}
-
-#[tokio::test]
-async fn without_a_history_service_the_older_page_stays_on_the_ea_socket() {
-    let harness = default_harness().await;
-    let mut ea = BridgeClient::connect(harness.addr).await.unwrap();
-    let _handshake = complete_handshake(&mut ea, &harness).await;
-    *harness.state.pending_history_page.lock().unwrap() = Some(page_request());
-    harness.state.wake_outbound();
-
-    let page = ea
-        .recv(FRAME_DEADLINE)
-        .await
-        .expect("the page on the EA's socket");
-    assert_eq!(page.message_type, MessageType::HistoryRequest);
-    assert!(
-        page.id.starts_with("rust-history-page-"),
-        "the page keeps its id family: {}",
-        page.id
-    );
-    assert_eq!(page.payload["before_ms"], PAGE_ANCHOR_MS);
-}
-
-#[tokio::test]
-async fn a_dropped_history_connection_hands_its_awaited_page_back_to_the_ea() {
+async fn a_dropped_history_connection_hands_its_awaited_page_back_to_the_next_service() {
     let mut attached = attach_history_service().await;
     *attached.harness.state.pending_history_page.lock().unwrap() = Some(page_request());
     attached.harness.state.wake_outbound();
@@ -864,12 +622,34 @@ async fn a_dropped_history_connection_hands_its_awaited_page_back_to_the_ea() {
         .expect("the page on the history socket");
     assert!(sent.id.starts_with("rust-history-page-"));
     drop(attached.service);
+    assert!(
+        wait_until(FRAME_DEADLINE, || {
+            attached
+                .harness
+                .state
+                .pending_history_page
+                .lock()
+                .unwrap()
+                .is_some()
+        })
+        .await,
+        "the dropped connection hands the awaited page back to waiting"
+    );
+    assert!(
+        attached.ea.recv(QUIET_DEADLINE).await.is_none(),
+        "the handed-back page never falls back to the EA's socket"
+    );
 
-    let handed_back = attached
-        .ea
+    let (mut next, _ack) = bind_history_service(
+        &attached.harness,
+        &attached.handshake.session,
+        ServiceOffer::all(),
+    )
+    .await;
+    let handed_back = next
         .recv(FRAME_DEADLINE)
         .await
-        .expect("the handed-back page on the EA's socket");
+        .expect("the handed-back page on the next service's socket");
     assert_eq!(handed_back.message_type, MessageType::HistoryRequest);
     assert!(
         handed_back.id.starts_with("rust-history-page-"),
@@ -971,18 +751,24 @@ async fn a_malformed_answer_on_the_history_socket_closes_only_that_connection() 
 }
 
 #[tokio::test]
-async fn a_history_service_that_does_not_cover_the_live_session_is_refused() {
+async fn a_history_service_below_the_live_session_limits_is_refused() {
     let harness = start_bridge_for_both_peers().await;
     let mut ea = BridgeClient::connect(harness.addr).await.unwrap();
     let mut hello = valid_hello(None);
-    hello.payload["other_symbol_series"] = true.into();
+    hello.payload["transfer_limits"] = serde_json::json!({
+        "max_frame_bytes": SERVICE_FRAME_BYTES,
+        "max_ticks_per_page": SERVICE_TICKS_PER_PAGE,
+    });
     let handshake = complete_handshake_with_hello(&mut ea, hello).await;
 
     let mut service = BridgeClient::connect(harness.addr).await.unwrap();
-    let mut history_hello = valid_history_hello(None);
-    history_hello.payload["other_symbol_series"] = false.into();
+    let mut service_hello = history_hello(None, ServiceOffer::all());
+    service_hello.payload["transfer_limits"] = serde_json::json!({
+        "max_frame_bytes": SERVICE_FRAME_BYTES,
+        "max_ticks_per_page": SERVICE_TICKS_PER_PAGE - 1,
+    });
     service
-        .send(history_hello)
+        .send(service_hello)
         .await
         .expect("send the history hello");
     let refusal = service.recv(FRAME_DEADLINE).await.expect("refusal frame");
@@ -1002,4 +788,89 @@ async fn a_history_service_that_does_not_cover_the_live_session_is_refused() {
         harness.state.current_session.lock().unwrap().as_deref(),
         Some(handshake.session.as_str())
     );
+}
+
+/// The EA hello advertising every history capability the old EA could: the host
+/// ignores all three now.
+fn hello_claiming_history() -> Envelope {
+    let mut hello = valid_hello(None);
+    hello.payload["tick_price_counts"] = true.into();
+    hello.payload["tick_footprint_counts"] = true.into();
+    hello.payload["other_symbol_series"] = true.into();
+    hello
+}
+
+#[tokio::test]
+async fn the_ea_hello_history_capabilities_are_ignored_and_acked_false() {
+    let harness = start_bridge_for_both_peers().await;
+    let mut ea = BridgeClient::connect(harness.addr)
+        .await
+        .expect("connect the EA");
+    let (_session, ack) = handshake_ea(&mut ea, hello_claiming_history()).await;
+    assert!(
+        !ack.tick_price_counts && !ack.tick_footprint_counts && !ack.other_symbol_series,
+        "the EA serves no history: its hello capabilities are acked false"
+    );
+    let status = harness.state.status.lock().unwrap().clone();
+    assert!(
+        !status.other_symbol_series,
+        "the EA's other_symbol_series never reaches the bridge status"
+    );
+    assert!(!*harness.state.tick_price_counts.lock().unwrap());
+    assert!(!*harness.state.tick_footprint_counts.lock().unwrap());
+}
+
+#[tokio::test]
+async fn a_bound_history_service_sets_the_history_capabilities_and_release_clears_them() {
+    let (harness, _ea, handshake) = start_ea_session().await;
+    let (service, frame) =
+        bind_history_service(&harness, &handshake.session, ServiceOffer::all()).await;
+    let ack: HistoryHelloAckPayload =
+        serde_json::from_value(frame.payload).expect("history hello ack payload");
+    assert!(ack.tick_price_counts);
+    assert!(ack.tick_footprint_counts);
+    assert!(ack.other_symbol_series);
+
+    let status = harness.state.status.lock().unwrap().clone();
+    assert!(status.history_service_connected);
+    assert!(
+        status.other_symbol_series,
+        "the status flag follows the bound service"
+    );
+    assert!(*harness.state.tick_price_counts.lock().unwrap());
+    assert!(*harness.state.tick_footprint_counts.lock().unwrap());
+
+    drop(service);
+    assert!(
+        wait_until(FRAME_DEADLINE, || {
+            let status = harness.state.status.lock().unwrap();
+            !status.history_service_connected && !status.other_symbol_series
+        })
+        .await,
+        "releasing the link clears the history capabilities and status flags"
+    );
+    assert!(!*harness.state.tick_price_counts.lock().unwrap());
+    assert!(!*harness.state.tick_footprint_counts.lock().unwrap());
+}
+
+#[tokio::test]
+async fn history_capabilities_follow_what_the_service_offers() {
+    let (harness, _ea, handshake) = start_ea_session().await;
+    let offer = ServiceOffer {
+        tick_price_counts: false,
+        other_symbol_series: false,
+        ..ServiceOffer::all()
+    };
+    let (_service, frame) = bind_history_service(&harness, &handshake.session, offer).await;
+    let ack: HistoryHelloAckPayload =
+        serde_json::from_value(frame.payload).expect("history hello ack payload");
+    assert!(!ack.tick_price_counts);
+    assert!(ack.tick_footprint_counts);
+    assert!(!ack.other_symbol_series);
+
+    let status = harness.state.status.lock().unwrap().clone();
+    assert!(status.history_service_connected);
+    assert!(!status.other_symbol_series);
+    assert!(!*harness.state.tick_price_counts.lock().unwrap());
+    assert!(*harness.state.tick_footprint_counts.lock().unwrap());
 }
