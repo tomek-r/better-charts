@@ -38,6 +38,15 @@ pub(crate) const INDICATOR_TICKS_ID_PREFIX: &str = "rust-indicator-ticks-";
 /// fails a read of its own after 120 s, so a request unanswered past this can no
 /// longer be served and must not hold the host's one wire slot.
 pub(crate) const TICK_ANSWER_TIMEOUT: Duration = Duration::from_secs(150);
+/// The reserved reads that follow the live feed, one page after every quote: the
+/// chart's tick bar tail, the chart footprint's forming bar and the open price
+/// profile. The single-flight claim lets them go before the other waiting reads,
+/// though never twice in a row while another read waits.
+const FEED_FOLLOWING_KEYS: [&str; 3] = [
+    super::chart_tick_bars::CHART_TICK_BARS_LIVE_KEY,
+    super::footprint_ticks::CHART_FOOTPRINT_LIVE_KEY,
+    super::profile_live::PROFILE_LIVE_KEY,
+];
 
 /// The payload one ticks request writes: the raw tick page, or the counted page of a footprint read.
 /// Both are `tick_history_request` frames, so the wire's message type never changes.
@@ -137,6 +146,10 @@ impl KeyedRoute for IndicatorTicksRequest {
     fn key(&self) -> &str {
         &self.key
     }
+
+    fn follows_feed(&self) -> bool {
+        FEED_FOLLOWING_KEYS.contains(&self.key.as_str())
+    }
 }
 
 /// Queued and awaited tick requests, one entry per caller key and bounded to
@@ -154,10 +167,12 @@ pub(crate) fn ticks_slots(state: &BridgeState) -> MutexGuard<'_, IndicatorTicksS
         .expect("indicator ticks mutex poisoned")
 }
 
-/// Claims the oldest queued tick request for the wire, or answers `None` while a
-/// tick history request is awaited at the EA — this route's or the tick profile's.
-/// The EA serves one at a time and silently cancels the one it was serving, so a
-/// second request must stay queued until the first is answered or failed.
+/// Claims the next queued tick request for the wire — a request that follows the live
+/// feed before the older ones, unless the claim before it followed the feed already —
+/// or answers `None` while a tick history request is awaited at the EA — this route's
+/// or the tick profile's. The EA serves one at a time and silently cancels the one it
+/// was serving, so a second request must stay queued until the first is answered or
+/// failed.
 pub(crate) fn claim_next_tick_request(
     state: &BridgeState,
     next_request_id: &AtomicU64,

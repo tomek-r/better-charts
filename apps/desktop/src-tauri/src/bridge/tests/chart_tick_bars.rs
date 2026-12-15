@@ -1725,3 +1725,32 @@ fn the_basis_a_read_started_with_outlives_a_change_of_the_mirror() {
         );
     }
 }
+
+#[test]
+fn a_scroll_s_walk_page_goes_out_although_the_live_tail_asks_again_after_every_answer() {
+    let opening = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+    let (state, recorded) = drawn_tick_chart(&opening);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    request_older_chart_tick_bars_inner(&state, &events).expect("the scroll queues its walk page");
+
+    let first_quote_ms = NOW_MS + QUOTE_MOVE_MS;
+    assert!(
+        accept_quote(&events, &state, SESSION, quote_at(SYMBOL, first_quote_ms)).is_some(),
+        "the chart's own quote is accepted and queues the live tail while the walk page waits"
+    );
+    // The live tail asks for the ticks after the opening and goes before the walk page queued
+    // earlier: the forming bar of the chart is the bar the trader is watching.
+    let (request_id, _, _) = claim_live_tail_page(&state);
+    answer_live_page(&state, &events, &request_id, &live_feed(first_quote_ms));
+
+    let second_quote_ms = first_quote_ms + QUOTE_MOVE_MS;
+    assert!(
+        accept_quote(&events, &state, SESSION, quote_at(SYMBOL, second_quote_ms)).is_some(),
+        "the next quote is accepted and asks the live tail again while the walk page still waits"
+    );
+    // The live tail answered last, so the walk page goes before a second live page in a row: a tail
+    // that re-queues after every answer starves no history page.
+    take_walk_page(&state);
+    // The live tail follows the walk page it let go before it.
+    claim_live_tail_page(&state);
+}

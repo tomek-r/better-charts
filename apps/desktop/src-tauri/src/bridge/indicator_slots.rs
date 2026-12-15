@@ -4,9 +4,11 @@
 //! replaces the older one together with the response it still awaited.
 //!
 //! A route whose requests the EA serves one at a time claims one entry and asks
-//! for the next only once that one was answered or failed
-//! ([`LatestPerKeySlots::claim_next`]); the series route, which the EA serves
-//! several pages of at once, claims every waiting entry ([`LatestPerKeySlots::claim_waiting`]).
+//! for the next only once that one was answered or failed, letting a
+//! feed-following request go before the other waiting ones but never twice in a
+//! row while another one waits ([`LatestPerKeySlots::claim_next`]); the series
+//! route, which the EA serves several pages of at once, claims every waiting
+//! entry ([`LatestPerKeySlots::claim_waiting`]).
 //!
 //! Each route keeps its slots apart from the chart's own slots and from the tick
 //! profile's request, so a read can neither displace those requests nor be
@@ -29,6 +31,12 @@ pub(crate) trait KeyedRoute: Clone {
     const ID_PREFIX: &'static str;
     /// The caller's routing key, echoed back unchanged on the answer.
     fn key(&self) -> &str;
+    /// Whether the request follows the live feed, asking for the newest ticks
+    /// after every quote: the single-flight claim lets it go before other
+    /// waiting work, though never twice in a row while other work waits.
+    fn follows_feed(&self) -> bool {
+        false
+    }
 }
 
 /// One queued request with the id it was written under, once sent.
@@ -77,12 +85,16 @@ fn stamp<Request: KeyedRoute>(
 #[derive(Debug)]
 pub(crate) struct LatestPerKeySlots<Request> {
     entries: Vec<Slot<Request>>,
+    /// Whether the request claimed last followed the live feed, so the next
+    /// claim lets other waiting work go first.
+    last_claim_followed_feed: bool,
 }
 
 impl<Request> Default for LatestPerKeySlots<Request> {
     fn default() -> Self {
         Self {
             entries: Vec::new(),
+            last_claim_followed_feed: false,
         }
     }
 }
@@ -118,10 +130,16 @@ impl<Request: KeyedRoute> LatestPerKeySlots<Request> {
             .collect()
     }
 
-    /// Claims the oldest waiting request for the wire and stamps the claim with
+    /// Claims the next waiting request for the wire and stamps the claim with
     /// `now`, or answers `None` while one of the route's requests still awaits
     /// its answer: a route the EA serves one request at a time asks for nothing
     /// more until that answer arrives, or the awaited request fails.
+    ///
+    /// A request that follows the live feed goes before the other waiting ones,
+    /// so the chart's forming tick bar is not held behind a queued history page,
+    /// but never twice in a row while another one waits, so a live tail that
+    /// re-queues after every answer starves no history page. Without a
+    /// feed-following request waiting, the oldest goes first.
     pub(crate) fn claim_next(
         &mut self,
         next_request_id: &AtomicU64,
@@ -130,11 +148,28 @@ impl<Request: KeyedRoute> LatestPerKeySlots<Request> {
         if self.is_awaited() {
             return None;
         }
-        let entry = self
-            .entries
-            .iter_mut()
-            .find(|entry| entry.request_id.is_none())?;
+        let index = self.next_waiting_index()?;
+        self.last_claim_followed_feed = self.entries[index].request.follows_feed();
+        let entry = &mut self.entries[index];
         Some(stamp(entry, next_request_id, Some(now)))
+    }
+
+    /// The index of the entry the next claim takes: the oldest waiting one whose
+    /// feed-following is the opposite of the request claimed last, so a
+    /// feed-following request goes first and, once it went, the work waiting
+    /// behind it follows; or else the oldest waiting one.
+    fn next_waiting_index(&self) -> Option<usize> {
+        let wanted_follows_feed = !self.last_claim_followed_feed;
+        self.entries
+            .iter()
+            .position(|entry| {
+                entry.request_id.is_none() && entry.request.follows_feed() == wanted_follows_feed
+            })
+            .or_else(|| {
+                self.entries
+                    .iter()
+                    .position(|entry| entry.request_id.is_none())
+            })
     }
 
     /// Whether one of the route's requests is written and still awaits its
@@ -175,6 +210,7 @@ impl<Request: KeyedRoute> LatestPerKeySlots<Request> {
 
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
+        self.last_claim_followed_feed = false;
     }
 }
 
@@ -183,6 +219,9 @@ mod tests {
     use super::*;
 
     const TIMEOUT: Duration = Duration::from_secs(150);
+
+    /// The suffix a test key names the live feed it follows with.
+    const LIVE_SUFFIX: &str = "-live";
 
     /// A route that only names its keys: enough to tell queued entries apart.
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,6 +235,10 @@ mod tests {
 
         fn key(&self) -> &str {
             self.key
+        }
+
+        fn follows_feed(&self) -> bool {
+            self.key.ends_with(LIVE_SUFFIX)
         }
     }
 
@@ -289,6 +332,79 @@ mod tests {
         assert!(
             !slots.is_awaited(),
             "the expired request frees the slot it held"
+        );
+    }
+
+    #[test]
+    fn a_waiting_live_request_goes_before_an_older_one() {
+        let next_request_id = AtomicU64::new(1);
+        let now = Instant::now();
+        let mut slots = slots_with(&["walk", "tail-live"]);
+
+        let claimed = slots
+            .claim_next(&next_request_id, now)
+            .expect("the live tail goes out");
+        assert_eq!(
+            claimed.request.key, "tail-live",
+            "a request that follows the live feed goes before an older waiting one"
+        );
+    }
+
+    #[test]
+    fn a_waiting_request_goes_before_a_second_live_claim_in_a_row() {
+        let next_request_id = AtomicU64::new(1);
+        let now = Instant::now();
+        let mut slots = slots_with(&["walk", "tail-live"]);
+
+        let live = slots
+            .claim_next(&next_request_id, now)
+            .expect("the live tail goes out");
+        assert_eq!(live.request.key, "tail-live");
+        slots
+            .take_awaited(&live.request_id)
+            .expect("the live tail was awaited");
+        slots.queue(request("tail-live"));
+
+        let walk = slots
+            .claim_next(&next_request_id, now)
+            .expect("the waiting work goes out");
+        assert_eq!(
+            walk.request.key, "walk",
+            "the live tail does not go twice in a row while other work waits"
+        );
+        slots
+            .take_awaited(&walk.request_id)
+            .expect("the waiting work was awaited");
+
+        let live_again = slots
+            .claim_next(&next_request_id, now)
+            .expect("the live tail goes out again");
+        assert_eq!(
+            live_again.request.key, "tail-live",
+            "the live tail follows the work it let go before it"
+        );
+    }
+
+    #[test]
+    fn a_live_request_alone_is_claimed_again_after_its_answer() {
+        let next_request_id = AtomicU64::new(1);
+        let now = Instant::now();
+        let mut slots = slots_with(&["tail-live"]);
+
+        let live = slots
+            .claim_next(&next_request_id, now)
+            .expect("the live tail goes out");
+        slots
+            .take_awaited(&live.request_id)
+            .expect("the live tail was awaited");
+        slots.queue(request("tail-live"));
+
+        let live_again = slots
+            .claim_next(&next_request_id, now)
+            .expect("the live tail goes out again");
+        assert_eq!(
+            live_again.request.key, "tail-live",
+            "a live tail with no other work waiting follows its own answer"
         );
     }
 }

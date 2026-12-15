@@ -1332,8 +1332,14 @@ indicator ticks request.
 The EA serves one `tick_history_request` at a time: a newer one silently cancels
 the request it was serving, and a cancelled id is never answered. The host
 therefore keeps at most one tick history request in flight at once, across this
-route and the tick profile together. A flush writes at most the oldest queued
-indicator ticks request, and only while neither route awaits an answer: the tick
+route and the tick profile together. A flush writes at most one queued
+indicator ticks request, and only while neither route awaits an answer. It is the
+oldest queued request, except that a read following the live feed — the reserved
+keys `chart-tick-bars-live`, `chart-footprint-live` and `profile-live`, which ask
+again after every quote — goes before the older ones, though never twice in a row
+while another request waits: the chart's forming bar then waits for at most one
+history page, and a live read that re-queues after every answer starves no
+history page. Beyond that order: the tick
 profile's own page stays pending (not taken) while an indicator ticks request is
 awaited, and no indicator ticks request is claimed while the tick profile's page
 is awaited. The rest wait in the ordered per-key queue, so a request queued

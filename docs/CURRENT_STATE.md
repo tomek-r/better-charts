@@ -59,7 +59,11 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   before the first of them and replaces the rest. The frontend no longer folds
   quotes into tick bars, so a quote with no tick behind it changes no bar, and a
   forming bar of a tick interval holds MT5's ticks, not the quotes that reached the
-  app. A tick bar has no fixed length, so the bar countdown shows the ticks the
+  app. Those live reads (and the chart footprint's and open profile's live reads)
+  share MT5's one tick history slot with the history walks: a waiting live read goes
+  before a queued walk page, but never twice in a row while one waits, so the
+  forming bar is not held behind the walk's queue and scrolling back is never
+  starved. A tick bar has no fixed length, so the bar countdown shows the ticks the
   newest N-tick bar still needs instead of a time, the legend's previous-day close is
   off on tick intervals, and windows, live bars and pages of
   MT5 timeframes never replace the tick bars while one is shown. A live page cut
