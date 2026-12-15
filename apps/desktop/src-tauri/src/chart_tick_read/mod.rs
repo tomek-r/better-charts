@@ -42,11 +42,6 @@ pub(crate) const MAX_OPENING_PAGES: usize = 4;
 /// feed, whatever frame the connected peer could carry.
 pub(crate) const CHART_READ_PAGE_TICKS: u32 = 50_000;
 
-/// The ticks one request of a walk window asks MT5 for: MT5 serves one tick request at a time and
-/// builds a page's JSON over many timer turns, so a chunk this size keeps the live tail's wait behind
-/// a walk short.
-pub(crate) const CHART_WALK_CHUNK_TICKS: u32 = 10_000;
-
 /// Empty windows a read walks through before it stops: a quiet minute is normal, but every older
 /// window costs the bridge a history scan, so a symbol with no ticks at all cannot walk back through
 /// the years one window at a time. Each empty window doubles the next, so this many of them cross
@@ -376,7 +371,7 @@ impl ChartTickRead {
             return LiveStep::default();
         }
         self.live_pending = None;
-        let Some(page_end_ms) = answered_prefix_end(window, complete, newest_answered_ms) else {
+        let Some(page_end_ms) = live_page_end(window, complete, newest_answered_ms) else {
             // The page was cut inside its first millisecond, so the ticks it hands over may hide
             // the one that cut it: no tick can be taken without leaving a hole.
             self.live_stalled = true;
@@ -385,7 +380,7 @@ impl ChartTickRead {
                 ..LiveStep::default()
             };
         };
-        let draw = self.fold_live_ticks(ticks_before(priced, page_end_ms), page_end_ms);
+        let draw = self.fold_live_ticks(live_ticks_before(priced, page_end_ms), page_end_ms);
         LiveStep {
             draw,
             next: self.ask_live(page_bound),
@@ -733,11 +728,10 @@ impl ChartTickRead {
     }
 }
 
-/// Where the ticks a page hands over end, or `None` when the read can take none of them: a complete
-/// page ends at its window's end, a truncated one is the oldest prefix of its window and so ends at
-/// the newest millisecond it answered — the instant of the tick it was cut before. A walk window's
-/// chunks hand their ticks over the same way.
-fn answered_prefix_end(
+/// Where the ticks a live page hands over end, or `None` when the read can take none of them: a
+/// complete page ends at its window's end, a truncated one is the oldest prefix of its window and so
+/// ends at the newest millisecond it answered — the instant of the tick it was cut before.
+fn live_page_end(
     window: TickWindow,
     complete: bool,
     newest_answered_ms: Option<i64>,
@@ -749,8 +743,8 @@ fn answered_prefix_end(
     (newest_answered_ms > window.from_ms).then_some(newest_answered_ms)
 }
 
-/// The oldest ticks of a page, those that end before the instant the page ends at.
-fn ticks_before(priced: &[PricedTick], page_end_ms: i64) -> &[PricedTick] {
+/// The oldest ticks of a live page, those that end before the instant its page ends at.
+fn live_ticks_before(priced: &[PricedTick], page_end_ms: i64) -> &[PricedTick] {
     let taken = priced
         .iter()
         .take_while(|tick| tick.time_ms < page_end_ms)
@@ -829,9 +823,6 @@ fn clamped_window(window_ms: i128, previous_ms: i64) -> i64 {
     let widest_ms = i128::from(previous_ms).saturating_mul(i128::from(MAX_WINDOW_GROWTH));
     i64::try_from(window_ms.max(narrowest_ms).min(widest_ms)).unwrap_or(previous_ms)
 }
-
-mod walk_chunks;
-pub(crate) use walk_chunks::{ChunkStep, WalkChunks, WalkPage};
 
 #[cfg(test)]
 mod tests;
