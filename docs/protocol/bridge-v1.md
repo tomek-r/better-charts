@@ -172,6 +172,13 @@ the EA's timer queue, so heartbeats, quotes and commands keep flowing while the
 chart loads history. The service serves history and nothing else: it never
 trades and never receives an execution message.
 
+The program is `BetterChartsHistoryService` (`mql5/bridge/Services`), an MQL5
+Service the user starts by hand under Navigator → Services. It has a thread of
+its own, so it reads ticks with `CopyTicksRange` and bars with `CopyRates`
+directly — never through the `BetterChartsTickHistoryReader` indicator it
+otherwise mirrors — and serialises every answer in exactly the formats the EA
+produces, so a request served on either socket looks the same to the host.
+
 Its first frame is `history_hello`, sent with the envelope `session_id` `null`
 like the EA's `hello`.
 

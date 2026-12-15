@@ -83,4 +83,15 @@ mod tests {
         )));
         assert!(reader.contains("#property version BRIDGE_TICK_READER_VERSION"));
     }
+
+    #[test]
+    fn history_service_advertises_the_version_required_by_the_app() {
+        let service =
+            include_str!("../../../../mql5/bridge/Services/BetterChartsHistoryService.mq5");
+        assert!(service.contains(&format!(
+            "#define BRIDGE_HISTORY_SERVICE_VERSION \"{}\"",
+            history_service_version()
+        )));
+        assert!(service.contains("#property version BRIDGE_HISTORY_SERVICE_VERSION"));
+    }
 }

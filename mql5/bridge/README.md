@@ -3,8 +3,8 @@
 [BetterChartsBridge.mq5](Experts/BetterChartsBridge.mq5) is the TCP client and
 only component that calls the MT5 trading API.
 [BetterChartsTickHistoryReader.mq5](Indicators/BetterChartsTickHistoryReader.mq5)
-is a hidden helper for tick-history synchronization. Both require compilation
-in MetaEditor with 0 errors and 0 warnings. Follow the
+is a hidden helper for tick-history synchronization. All of them require
+compilation in MetaEditor with 0 errors and 0 warnings. Follow the
 [connection instructions](../../README.md#connect-to-metatrader-5).
 
 ## EA inputs
@@ -76,6 +76,20 @@ starts one prefetch reader for the next page (`from = through_ms`, same count).
 A matching next request adopts it (logged as `prefetch=hit`); any other
 request, a disconnect, a failure or 30 s without a request discards it and
 deletes its files.
+
+## History service
+
+[BetterChartsHistoryService.mq5](Services/BetterChartsHistoryService.mq5) is an
+MQL5 Service (version `1.000`) that takes the history work off the EA's timer:
+the older-history pages for any symbol, the indicator series, the profile's bar
+pages and the tick pages that do not follow the live feed. Copy it into
+`MQL5/Services`, compile it in MetaEditor and start it from the terminal's
+Navigator under **Services**. It connects to the bridge port on a socket of its
+own and takes the same `InpBridge*` inputs as the EA. On its own thread it reads
+ticks with `CopyTicksRange` and bars with `CopyRates`, answering in the EA's own
+formats, so the app needs no change. It never trades: it imports no trading
+module, calls no trading function and reads no account balance. Without it
+running, the EA serves every history request itself as before.
 
 ## Optional MT5 startup
 

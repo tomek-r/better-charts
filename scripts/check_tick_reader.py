@@ -1,4 +1,4 @@
-"""Source guards for the MT5 bridge and dependent-indicator tick reader.
+"""Source guards for the MT5 bridge, its tick reader and the history service.
 
 These checks guard tick loading and trading permissions; they complement MetaEditor
 compilation and the native demo probe, and do not start MT5 or place orders.
@@ -10,6 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 READER = (ROOT / "mql5/bridge/Indicators/BetterChartsTickHistoryReader.mq5").read_text(encoding="utf-8")
 EA = (ROOT / "mql5/bridge/Experts/BetterChartsBridge.mq5").read_text(encoding="utf-8")
+HISTORY_SERVICE = (ROOT / "mql5/bridge/Services/BetterChartsHistoryService.mq5").read_text(encoding="utf-8")
 
 
 class TickReaderSourceGuards(unittest.TestCase):
@@ -188,6 +189,23 @@ class TickReaderSourceGuards(unittest.TestCase):
         cancel = EA.split("void CancelStaleHistoryPages(", 1)[1].split("void RemovePendingHistoryPage(", 1)[0]
         for token in ("follows_active", "rust-history-page-", "RemovePendingHistoryPage("):
             self.assertIn(token, cancel)
+
+
+class HistoryServiceSourceGuards(unittest.TestCase):
+    def test_history_service_is_a_read_only_service(self):
+        self.assertIn("#property service", HISTORY_SERVICE)
+        # The service never trades, so it pulls in no trading API and starts no
+        # indicator: it reads history with CopyRates and CopyTicksRange itself.
+        self.assertNotIn("Trade.mqh", HISTORY_SERVICE)
+        self.assertNotIn("iCustom(", HISTORY_SERVICE)
+        for name in ("OrderSend", "OrderCheck", "PositionClose", "OrderCalcMargin", "CTrade"):
+            self.assertNotRegex(HISTORY_SERVICE, r"\b" + name + r"\b")
+
+    def test_history_service_reads_history_directly(self):
+        self.assertRegex(HISTORY_SERVICE, r"\bCopyTicksRange\s*\(")
+        self.assertRegex(HISTORY_SERVICE, r"\bCopyRates\s*\(")
+        self.assertIn("history_service_version", HISTORY_SERVICE)
+        self.assertIn("history_hello", HISTORY_SERVICE)
 
 
 if __name__ == "__main__":

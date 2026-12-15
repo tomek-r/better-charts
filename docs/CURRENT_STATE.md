@@ -90,6 +90,18 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   `CopyTicks` only while the terminal is connected and the symbol is synchronized,
   restarting at a later quote otherwise: the one deliberate exception to the rule
   that the EA reads ticks only through the reader indicator.
+- History runs on a second MT5 program as well as on the EA: the read-only
+  `BetterChartsHistoryService` (an MQL5 Service, version 1.000) opens its own
+  connection to the bridge port and answers the history the host routes to it —
+  older-history pages for any symbol, indicator series, the profile's bar pages and
+  the tick pages that do not follow the live feed — reading with `CopyTicksRange`
+  and `CopyRates` on its own thread and serialising in the EA's exact formats, so a
+  request looks the same to the host whichever program serves it. It never trades:
+  it imports no trading module, calls no trading function and reads no account
+  balance. Without it the EA serves the same requests itself, so a terminal with no
+  service installed behaves unchanged. Open gaps: the in-app installer and the setup
+  guide do not ship or compile it yet (the next slice), and the source has not been
+  compiled in MetaEditor.
 - A tick interval reads time to the second: the time axis shows `HH:MM:SS` (the
   library is asked to show seconds only while a tick interval is drawn, and in
   broker time the axis writes its marks as the broker's own wall clock rather than
