@@ -11,6 +11,8 @@ pub(crate) mod connection;
 pub(crate) mod endpoint;
 pub(crate) mod footprint_ticks;
 pub(crate) mod handshake;
+pub(crate) mod history_connection;
+pub(crate) mod history_link;
 pub(crate) mod inbound_control;
 pub(crate) mod inbound_execution;
 pub(crate) mod inbound_market;
@@ -36,9 +38,11 @@ use commands::*;
 // Only the test suite references it through `use super::*`.
 #[cfg(test)]
 use connection::validate_bind_address;
-use connection::{Inbound, InboundOutcome};
+use connection::{Inbound, InboundOutcome, PeerConnection};
 use footprint_ticks::*;
 use handshake::*;
+use history_connection::*;
+use history_link::*;
 use inbound_control::*;
 use inbound_execution::*;
 use inbound_market::*;

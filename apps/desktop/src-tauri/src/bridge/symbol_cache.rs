@@ -171,6 +171,7 @@ impl BridgeState {
         Self {
             status: Arc::new(Mutex::new(BridgeStatus::default())),
             current_session: Arc::new(Mutex::new(None)),
+            history_link: Arc::new(Mutex::new(None)),
             session_work: Arc::new(Mutex::new(())),
             transfer_limits: Arc::new(Mutex::new(Default::default())),
             tick_price_counts: Arc::new(Mutex::new(false)),

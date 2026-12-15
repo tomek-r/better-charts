@@ -14,6 +14,7 @@ const CONFIG: &str = include_str!("../../../../config/mq5-versions.json");
 struct Mq5Versions {
     expert_adviser_version: String,
     tick_reader_version: String,
+    history_service_version: String,
 }
 
 /// A malformed file is a build-visible defect: the tests parse it, and every
@@ -35,6 +36,13 @@ pub fn tick_reader_version() -> &'static str {
     &config().tick_reader_version
 }
 
+/// Exact MT5 history service version required by this desktop build. A history
+/// service connection is refused unless it reports this version, so an outdated
+/// service is never asked for pages it cannot serve.
+pub fn history_service_version() -> &'static str {
+    &config().history_service_version
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -52,6 +60,7 @@ mod tests {
     fn versions_config_parses_with_mt5_formatted_versions() {
         assert!(is_mt5_version(expert_adviser_version()));
         assert!(is_mt5_version(tick_reader_version()));
+        assert!(is_mt5_version(history_service_version()));
     }
 
     #[test]

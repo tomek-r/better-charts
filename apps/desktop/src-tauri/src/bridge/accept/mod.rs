@@ -552,6 +552,8 @@ fn end_session(
         .current_session
         .lock()
         .expect("session mutex poisoned") = None;
+    // The history service is bound to the session that just ended.
+    super::clear_history_link(state);
     state
         .chart_selection
         .lock()

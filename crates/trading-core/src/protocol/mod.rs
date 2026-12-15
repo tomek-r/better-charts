@@ -46,7 +46,7 @@ pub use orders::{
 pub use timeframes::{
     default_timeframe, is_supported_timeframe, supported_timeframes, timeframe_seconds,
 };
-pub use versions::{expert_adviser_version, tick_reader_version};
+pub use versions::{expert_adviser_version, history_service_version, tick_reader_version};
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TransferLimits {
     pub max_frame_bytes: u32,

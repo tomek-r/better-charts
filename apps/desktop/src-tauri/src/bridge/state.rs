@@ -155,6 +155,11 @@ pub(crate) struct BridgeStatus {
     /// symbol only when it is true. False whenever no session is live.
     #[serde(rename = "otherSymbolSeries", default)]
     pub other_symbol_series: bool,
+    /// Whether the history service's own connection is bound to the live EA
+    /// session; a service attaches to a session, so it is false whenever no
+    /// session is live or no service is bound.
+    #[serde(rename = "historyServiceConnected", default)]
+    pub history_service_connected: bool,
     /// Algo-trading permission the EA advertised in this session's hello.
     /// Display only: the dispatch gate keeps its own copy. False whenever no
     /// session is live.
@@ -191,13 +196,14 @@ impl BridgeStatus {
     }
 
     /// Clears everything that is only true while a session is live: the
-    /// market-session observation, the broker offset, and the three negotiated
-    /// permissions.
+    /// market-session observation, the broker offset, the three negotiated
+    /// permissions and the attached history service connection.
     pub(crate) fn clear_session_fields(&mut self) {
         self.market_session = None;
         self.broker_utc_offset_minutes = None;
         self.partial_close = false;
         self.other_symbol_series = false;
+        self.history_service_connected = false;
         self.trading_enabled = false;
     }
 }
@@ -217,6 +223,7 @@ impl Default for BridgeStatus {
             supported_timeframes: Vec::new(),
             partial_close: false,
             other_symbol_series: false,
+            history_service_connected: false,
             trading_enabled: false,
             component_outdated: false,
             token_mismatch: false,
@@ -287,6 +294,9 @@ pub(crate) struct ChartTickReads {
 pub(crate) struct BridgeState {
     pub(crate) status: Arc<Mutex<BridgeStatus>>,
     pub(crate) current_session: Arc<Mutex<Option<String>>>,
+    /// The history service connection bound to the live EA session; `None`
+    /// while no service is attached.
+    pub(crate) history_link: Arc<Mutex<Option<super::history_link::HistoryLink>>>,
     /// Serializes synchronous session replacement/reset with session-bound
     /// command producers, outbound claims, and inbound state application.
     /// Lock order is session_work → bridge state / adapter → journal; adapter
