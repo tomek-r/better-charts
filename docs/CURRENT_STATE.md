@@ -46,7 +46,9 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   tick rate the page before showed (a 1000-tick chart fills its pane in about four
   pages), until 500 bars are built or the 1,000,000-tick budget is spent, and
   publishes only the bars on `chart-tick-bars`, which the chart draws exactly as an
-  accepted MT5 window. No raw tick of the read reaches the frontend.
+  accepted MT5 window. No raw tick of the read reaches the frontend. Each window
+  is asked of MT5 in chunks of at most 10,000 ticks and built only once its chunks
+  cover it, so a live page waits behind one short chunk rather than a whole page.
   Once the opening has drawn, the host keeps the bars following the feed itself:
   each accepted quote of the chart symbol asks the read for MT5's ticks after the
   ones it took (pages on the reserved indicator ticks key `chart-tick-bars-live`,

@@ -4,7 +4,7 @@ use super::common::{broker_symbol, RecordedEvents};
 use super::*;
 use crate::chart_footprint::events::{CHART_FOOTPRINT_EVENT, CHART_FOOTPRINT_FORMING_EVENT};
 use crate::chart_footprint::{self, ChartFootprintRequest, ChartFootprintRowSize};
-use crate::chart_tick_read::{CHART_READ_PAGE_TICKS, MAX_PANE_BARS, MILLISECONDS_PER_SECOND};
+use crate::chart_tick_read::{CHART_WALK_CHUNK_TICKS, MAX_PANE_BARS, MILLISECONDS_PER_SECOND};
 use rust_decimal::Decimal;
 use std::time::Instant;
 use trading_core::footprint::{footprint_trade, TradeRule, TradeWeighting, TICK_FLAG_LAST};
@@ -690,8 +690,84 @@ fn the_chart_s_tick_read_asks_no_more_ticks_than_it_reads_quickly() {
     let queued = claim_next_tick_request(&state, &state.next_request_id, Instant::now())
         .expect("the read queued its newest window");
     assert_eq!(
-        queued.request.page.max_ticks, CHART_READ_PAGE_TICKS,
-        "a page of a chart read asks no more ticks than MT5 reads quickly"
+        queued.request.page.max_ticks, CHART_WALK_CHUNK_TICKS,
+        "a walk asks MT5 one short chunk at a time"
+    );
+}
+
+/// The milliseconds between the ticks of the feed one walk window is read from in chunks: denser than
+/// the other feeds, so the newest minute of it holds more ticks than one chunk.
+const CHUNK_FEED_SPACING_MS: i64 = 2;
+
+/// The ticks that feed holds: three chunks' worth, all of them inside the read's first window.
+const CHUNK_FEED_TICKS: i64 = 30_000;
+
+#[test]
+fn a_walk_window_read_in_chunks_draws_the_same_bars_as_one_whole_page() {
+    let feed = ticks_back(NOW_MS, CHUNK_FEED_SPACING_MS, CHUNK_FEED_TICKS);
+    let chunk_ticks =
+        usize::try_from(CHART_WALK_CHUNK_TICKS).expect("a chunk of ticks fits a count");
+
+    let (chunked, chunked_recorded) = tick_chart_state();
+    chunked.transfer_limits.lock().unwrap().max_frame_bytes = WIDE_FRAME_BYTES;
+    let chunked_events: Arc<dyn BridgeEvents> = chunked_recorded.clone();
+    show(&chunked).expect("a live chart symbol");
+    let claimed = claim_next_tick_request(&chunked, &chunked.next_request_id, Instant::now())
+        .expect("the read queued its newest window");
+    assert_eq!(claimed.request.key, CHART_TICK_BARS_KEY);
+    assert_eq!(
+        claimed.request.page.max_ticks, CHART_WALK_CHUNK_TICKS,
+        "a walk asks MT5 one short chunk at a time"
+    );
+    let chunk = ticks_slots(&chunked)
+        .take_awaited(&claimed.request_id)
+        .expect("the claimed chunk is awaited");
+    let window_ticks = ticks_in(&feed, chunk.page.from_ms, chunk.page.to_ms);
+    let answered_chunk = &window_ticks[..chunk_ticks];
+    let cut_page = page(chunk.page.from_ms, chunk.page.to_ms, false, answered_chunk);
+    assert!(accept_chart_tick_page(
+        &chunked,
+        &chunked_events,
+        CHART_TICK_BARS_KEY,
+        &cut_page
+    ));
+    assert!(
+        chunked_recorded.named(CHART_TICK_BARS_EVENT).is_empty(),
+        "a chunk of a walk window draws nothing until the window is read whole"
+    );
+
+    let cut_ms = answered_chunk
+        .last()
+        .expect("the chunk answered its ticks")
+        .time_ms;
+    let rest = claim_next_tick_request(&chunked, &chunked.next_request_id, Instant::now())
+        .expect("the walk queued the rest of its window");
+    assert_eq!(rest.request.key, CHART_TICK_BARS_KEY);
+    assert_eq!(
+        (rest.request.page.from_ms, rest.request.page.to_ms),
+        (cut_ms, chunk.page.to_ms),
+        "the rest of the window, from the tick the chunk was cut at"
+    );
+    answer_awaited_page(&chunked, &chunked_events, &rest.request_id, &feed);
+
+    let (whole, whole_recorded) = tick_chart_state();
+    whole.transfer_limits.lock().unwrap().max_frame_bytes = WIDE_FRAME_BYTES;
+    let whole_events: Arc<dyn BridgeEvents> = whole_recorded.clone();
+    show(&whole).expect("a live chart symbol");
+    answer_first_page(&whole, &whole_events, &feed);
+
+    let chunked_draws = chunked_recorded.named(CHART_TICK_BARS_EVENT);
+    let whole_draws = whole_recorded.named(CHART_TICK_BARS_EVENT);
+    assert_eq!(chunked_draws.len(), 1, "the chunks draw the opening once");
+    assert_eq!(
+        whole_draws.len(),
+        1,
+        "the whole page draws the opening once"
+    );
+    assert_eq!(chunked_draws[0]["phase"], "opening");
+    assert_eq!(
+        chunked_draws[0]["bars"], whole_draws[0]["bars"],
+        "the chunks draw the bars one whole page draws"
     );
 }
 

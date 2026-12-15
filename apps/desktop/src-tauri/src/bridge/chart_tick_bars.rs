@@ -9,7 +9,9 @@
 //! opening draws after at most a few small pages with the bars it holds, and the rest of its pane
 //! loads one screen per scroll. The read sizes its windows from the rate the page before it showed, so
 //! a thousand-tick bar chart fills its pane in about four pages instead of ten with half of them
-//! thrown away, and no page of it asks for more ticks than MT5 reads quickly.
+//! thrown away, and no page of it asks for more ticks than MT5 reads quickly. Each of those pages is
+//! read from MT5 a short chunk of ticks at a time and handed to the read whole, so a live tail page
+//! waits behind at most one chunk of a walk.
 //!
 //! A pane that drew then follows the feed: every accepted quote of the chart symbol asks the read for
 //! the ticks after the ones it took, and the bars those ticks change publish as a live draw on the
@@ -30,8 +32,8 @@ use crate::chart_footprint::events::{
 };
 use crate::chart_footprint::tick_bars::{TickBarFootprintEvents, TickBarFootprints};
 use crate::chart_tick_read::{
-    chart_read_page_bound, frame_page_bound, open_ms_of, ChartTickRead, ReadStep, TickBarsDraw,
-    TickWindow, MAX_PANE_BARS,
+    chart_read_page_bound, frame_page_bound, open_ms_of, ChartTickRead, ChunkStep, ReadStep,
+    TickBarsDraw, TickWindow, WalkChunks, WalkPage, MAX_PANE_BARS,
 };
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -138,6 +140,9 @@ pub(crate) struct HeldChartTickRead {
     /// started: a mirror that changes mid-read never reprices the bars already on screen.
     basis: PriceBasis,
     read: ChartTickRead,
+    /// The chunks of the walk window in flight: MT5 reads a walk window a short chunk of ticks at a
+    /// time, and the read takes the whole window once they are gathered.
+    walk_chunks: Option<WalkChunks>,
     footprints: TickBarFootprints,
 }
 
@@ -161,6 +166,94 @@ impl HeldChartTickRead {
                 window,
             }),
         }
+    }
+
+    /// Reads the walk window `step`'s page asks for in chunks and names the page of its first chunk: a
+    /// walk window is one MT5 tick request per chunk, so the live tail's own pages wait behind at most
+    /// one of them. A step that draws the walk's bars and asks for no page leaves no chunk in flight; a
+    /// step that asks nothing and draws nothing — a scroll with a page still in flight, a page of a
+    /// walk this one replaced — keeps the chunk it waits on.
+    fn chunked(&mut self, step: ChartTickStep) -> ChartTickStep {
+        let ChartTickStep {
+            published,
+            footprints,
+            next,
+        } = step;
+        let next = next.map(|page| ChartTickPage {
+            symbol: page.symbol,
+            window: self.first_chunk(page.window),
+        });
+        if next.is_none() && published.is_some() {
+            self.walk_chunks = None;
+        }
+        ChartTickStep {
+            published,
+            footprints,
+            next,
+        }
+    }
+
+    /// The chunk `window` is asked of MT5 first, with the chunks that read the rest of it.
+    fn first_chunk(&mut self, window: TickWindow) -> TickWindow {
+        let (chunks, first) = WalkChunks::start(window);
+        self.walk_chunks = Some(chunks);
+        first
+    }
+
+    /// Folds one answered chunk of the walk window in flight into the read: the chunk the walk asks
+    /// next, or the whole page the chunks gathered, which the read takes as one page of its walk. A
+    /// page of no window in flight changes nothing.
+    fn accept_walk_chunk(
+        &mut self,
+        state: &BridgeState,
+        page_bound: u32,
+        snapshot: &TickHistorySnapshot,
+        priced: &[PricedTick],
+    ) -> ChartTickStep {
+        let newest_answered_ms = snapshot.ticks.last().map(|tick| tick.time_ms);
+        let chunk_step = self.walk_chunks.as_mut().and_then(|chunks| {
+            chunks.accept(
+                snapshot.from_ms,
+                snapshot.to_ms,
+                snapshot.complete,
+                newest_answered_ms,
+                snapshot.ticks.len(),
+                priced,
+            )
+        });
+        match chunk_step {
+            None => self.take_step(state, ReadStep::default()),
+            Some(ChunkStep::Ask(window)) => self.take_step(
+                state,
+                ReadStep {
+                    draw: None,
+                    next: Some(window),
+                },
+            ),
+            Some(ChunkStep::Whole(page)) => self.fold_walk_page(state, page_bound, page),
+        }
+    }
+
+    /// Folds the whole page the chunks of a walk window gathered into the read, as it takes any page
+    /// of its walk, and names what that page asks next.
+    fn fold_walk_page(
+        &mut self,
+        state: &BridgeState,
+        page_bound: u32,
+        page: WalkPage,
+    ) -> ChartTickStep {
+        // The chunks are handed over whole: the page's own ticks decide what the walk reads next.
+        self.walk_chunks = None;
+        let step = self.read.accept_page(
+            page.from_ms,
+            page.to_ms,
+            page.complete,
+            page.answered_ticks,
+            &page.priced,
+            page_bound,
+        );
+        let step = self.take_step(state, step);
+        self.chunked(step)
     }
 
     /// Folds `draw` into the footprints and names the events to publish for it: the closed bars'
@@ -344,9 +437,11 @@ pub(crate) fn show_chart_tick_bars_inner(
             interval,
             basis,
             read,
+            walk_chunks: None,
             footprints: TickBarFootprints::default(),
         };
         let step = held.take_step(state, step);
+        let step = held.chunked(step);
         let mut slot = chart_tick_reads(state);
         let outgoing = outgoing_read(slot.take(), &held);
         *slot = Some(ChartTickReads {
@@ -383,7 +478,8 @@ pub(crate) fn request_older_chart_tick_bars_inner(
             return Ok(());
         };
         let step = reads.current.read.request_older(page_bound);
-        reads.current.take_step(state, step)
+        let step = reads.current.take_step(state, step);
+        reads.current.chunked(step)
     };
     publish_step(state, events, CHART_TICK_BARS_KEY, step, page_bound);
     Ok(())
@@ -463,15 +559,7 @@ fn accept_walk_page(
     let weighting = tick_trade_weighting(state);
     let folded = fold_chart_tick_page(state, snapshot, walk_read, |held, page_bound| {
         let priced = chart_priced_ticks(snapshot, weighting, held.basis);
-        let step = held.read.accept_page(
-            snapshot.from_ms,
-            snapshot.to_ms,
-            snapshot.complete,
-            snapshot.ticks.len(),
-            &priced,
-            page_bound,
-        );
-        held.take_step(state, step)
+        held.accept_walk_chunk(state, page_bound, snapshot, &priced)
     });
     let Some((step, page_bound)) = folded else {
         return;
@@ -561,7 +649,8 @@ pub(crate) fn abandon_chart_tick_read(
             return true;
         };
         let step = reads.current.read.abandon();
-        reads.current.take_step(state, step)
+        let step = reads.current.take_step(state, step);
+        reads.current.chunked(step)
     };
     forget_outgoing_once_drawn(state);
     publish_step(state, events, CHART_TICK_BARS_KEY, step, page_bound);

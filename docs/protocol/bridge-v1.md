@@ -1421,7 +1421,14 @@ wants, at most four fifths of the page bound and at most 1024 times the
 window before — so a page rarely comes back truncated; a truncated page is not used
 and its window is asked again narrower, and below one second the walk ends. No page
 of a chart read asks for more than 50,000 ticks, however wide the negotiated page
-bound is, so one page stays a quick read for MT5 even on a dense feed. An opening
+bound is, so one page stays a quick read for MT5 even on a dense feed. Each window
+of the walk is itself asked in chunks of at most 10,000 ticks: a truncated chunk
+hands over the ticks before the newest millisecond it answered, and the next chunk
+asks the rest of the window from that millisecond. The read takes the window only
+once its chunks covered it — complete, or cut once the chunks answered as many ticks
+as the window asked for, or cut inside a chunk's first millisecond, which the read
+treats as a truncated page — so the bars it builds are those of one whole page, while
+a live page waits behind at most one chunk instead of a whole page. An opening
 read stops once it holds the chart's pane of bars, once it has read four pages that
 carried ticks, or after 8 empty windows — whichever comes first — and draws the
 bars it holds; the rest of its pane loads one screen per
