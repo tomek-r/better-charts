@@ -45,11 +45,13 @@ class TickReaderSourceGuards(unittest.TestCase):
         self.assertNotIn("0x54435031,INT_VALUE", READER)
         # magic + 16 version bytes + error + count
         self.assertEqual(4 + 16 + 4 + 4, 28)
-        # The EA rejects the unversioned layout instead of misparsing it.
-        self.assertIn("BRIDGE_READER_MAGIC_LEGACY", EA)
+        # The probe rejects any magic other than BRIDGE_READER_MAGIC (it parses
+        # the header through ParseReaderVersion), so the unversioned layout is
+        # still refused.
+        self.assertNotIn("BRIDGE_READER_MAGIC_LEGACY", EA)
 
     def test_version_probe_is_bounded_and_never_sleeps(self):
-        probe = EA.split("bool RunReaderProbe()", 1)[1].split("bool QueueTickHistory(", 1)[0]
+        probe = EA.split("bool RunReaderProbe()", 1)[1].split("int JsonNextValueStart(", 1)[0]
         self.assertIn("BRIDGE_READER_PROBE_TIMEOUT_MS", probe)
         self.assertNotIn("Sleep(", EA)
         self.assertIn("if(!RunReaderProbe()) return;", EA.split("void TryConnect()", 1)[1])
@@ -77,71 +79,9 @@ class TickReaderSourceGuards(unittest.TestCase):
         guarded = EA[stream_start:calls[0].start()]
         self.assertIn("TERMINAL_CONNECTED", guarded)
         self.assertIn("SymbolIsSynchronized(", guarded)
-        self.assertIn("StartTickReaderAttempt();", EA)
-        self.assertIn("g_tick_attempt_ms>=250", EA)
-
-    def test_tick_page_uses_a_byte_buffer(self):
-        page = EA.split("void PollTickHistory()", 1)[1].split("bool SameBar", 1)[0]
-        self.assertIn("SendPayloadBytes(g_tick_payload,g_tick_payload_size)", page)
-        self.assertIn("ArrayCopy(g_tick_payload,entry_bytes", page)
-        self.assertNotIn("g_tick_body", page)
-
-    def test_price_counts_are_exact_and_keep_timestamp_boundary(self):
-        prefix = EA.split("void AcceptTickPagePrefix()", 1)[1].split("bool PreparePriceTickPayload()", 1)[0]
-        self.assertIn("time_msc>=g_tick_through", prefix)
-        prepare = EA.split("bool PreparePriceTickPayload()", 1)[1].split("bool AddPriceCount", 1)[0]
-        self.assertIn("AcceptTickPagePrefix();", prepare)
-        aggregate = EA.split("void PollPriceTickPayload()", 1)[1].split("bool PrepareRawTickPayload", 1)[0]
-        self.assertIn("valid && (bid_changed || ask_changed)", aggregate)
-        self.assertIn("g_tick_rejected++", aggregate)
-        self.assertIn("GetTickCount64()-started>=BRIDGE_TICK_WORK_SLICE_MS", aggregate)
-        self.assertIn("PrepareRawTickPayload();", aggregate)
-        self.assertNotIn("TickJson(", aggregate)
-
-    def test_footprint_counts_share_the_prefix_and_work_in_slices(self):
-        prepare = EA.split("bool PrepareFootprintPayload()", 1)[1].split("bool CountFootprintTick", 1)[0]
-        self.assertIn("AcceptTickPagePrefix();", prepare)
-        self.assertNotIn("StartTickPrefetch", prepare)
-        poll = EA.split("void PollFootprintPayload()", 1)[1].split("bool PrepareRawTickPayload", 1)[0]
-        self.assertIn("GetTickCount64()-started>=BRIDGE_TICK_WORK_SLICE_MS", poll)
-        self.assertIn("SendPayloadBytes(g_tick_payload,g_tick_payload_size)", poll)
-        self.assertIn("footprint levels exceed frame limit", poll)
-        # A multi-bar answer keeps the top-level levels empty and lists its bars.
-        self.assertIn(r'\"levels\":[],\"bars\":[', poll)
-        self.assertNotIn("TickJson(", poll)
-
-    def test_prefetch_is_session_bound_and_released_on_every_exit(self):
-        matches = EA.split("bool PrefetchMatches", 1)[1].split("bool StartTickReaderAttempt", 1)[0]
-        for guard in ("g_prefetch_session==g_session_id", "g_prefetch_symbol==symbol", "g_prefetch_from==from_ms", "g_prefetch_max==max_ticks", "to_ms<=g_prefetch_source_to"):
-            self.assertIn(guard, matches)
-        cancel = EA.split("void CancelTickHistory()", 1)[1].split("void FailTickHistory", 1)[0]
-        self.assertIn("ReleaseTickPrefetch();", cancel)
-        prepare = EA.split("bool PreparePriceTickPayload()", 1)[1].split("bool AddPriceCount", 1)[0]
-        self.assertIn("!g_tick_complete && g_tick_through>g_tick_from", prepare)
-
-    def test_tick_buffer_growth_is_geometric_and_bounded(self):
-        grow = EA.split("bool GrowTickPayload", 1)[1].split("bool AppendTickPayload", 1)[0]
-        self.assertIn("(long)current*2", grow)
-        self.assertIn("g_max_frame_bytes", grow)
-        self.assertIn("required", grow)
-        price = EA.split("bool AppendTickPayload", 1)[1].split("void PollPriceTickPayload", 1)[0]
-        raw = EA.split("void PollTickHistory()", 1)[1].split("bool SameBar", 1)[0]
-        self.assertIn("GrowTickPayload(g_tick_payload_size+size)", price)
-        self.assertIn("GrowTickPayload(required)", raw)
-        # Doubling requires at most log2(max/first)+1 allocations and copies
-        # less than twice the final capacity even for one-byte appends.
-        maximum = 8 * 1024 * 1024
-        capacity = 0
-        copied = 0
-        allocations = 0
-        for required in range(1, maximum + 1):
-            if required <= capacity:
-                continue
-            copied += capacity
-            capacity = min(maximum, max(required, max(65536, capacity * 2)))
-            allocations += 1
-        self.assertEqual(allocations, 8)
-        self.assertLess(copied, maximum)
+        # The retry bookkeeping of the removed history page builder is gone with it.
+        self.assertNotIn("StartTickReaderAttempt", EA)
+        self.assertNotIn("g_tick_attempt_ms", EA)
 
     def test_reader_and_ea_agree_on_the_bar_page_header(self):
         magic = re.compile(r"#define\s+BRIDGE_BAR_READER_MAGIC\s+0x54434231\b")
@@ -183,12 +123,34 @@ class TickReaderSourceGuards(unittest.TestCase):
         self.assertIn("BRIDGE_READER_MODE_RANGE_BARS", on_init)
         self.assertIn("ReadBarRange();", on_init)
 
-    def test_new_window_cancels_stale_pending_history_pages(self):
-        send = EA.split("bool SendHistorySnapshot(", 1)[1].split("void ReleaseReaderHandle(", 1)[0]
-        self.assertIn("CancelStaleHistoryPages(symbol,timeframe);", send)
-        cancel = EA.split("void CancelStaleHistoryPages(", 1)[1].split("void RemovePendingHistoryPage(", 1)[0]
-        for token in ("follows_active", "rust-history-page-", "RemovePendingHistoryPage("):
-            self.assertIn(token, cancel)
+    def test_ea_serves_no_history(self):
+        # EA 1.022 serves only the chart's initial window: a page or tick request
+        # that reaches its socket fails closed with a correlated error that names
+        # the history service, and the session stays up.
+        self.assertIn('#define BRIDGE_EXPERT_VERSION "1.022"', EA)
+        self.assertEqual(EA.count('"history is served by the history service"'), 2)
+        self.assertIn('SendCorrelatedHistoryError(request_id,"history is served by the history service");', EA)
+        # The allowlist keeps the type, so a tick request is answered instead of
+        # being silently ignored.
+        self.assertIn('"tick_history_request",', EA)
+        for name in ("QueueTickHistory", "QueueFootprintHistory", "PollTickHistory",
+                     "HandleHistoryPageRequest", "SendHistoryPageFrame", "g_pending_pages",
+                     "TickPriceCounter", "g_prefetch_reader", "CancelTickHistory",
+                     "FailPendingHistoryPages", "BRIDGE_READER_MAGIC_LEGACY",
+                     "BRIDGE_FOOTPRINT_MAX_BARS"):
+            self.assertNotIn(name, EA)
+        # The hello advertises neither history capability any more, and the
+        # hello_ack parsing of them is gone; the EA's own capabilities stay.
+        self.assertNotIn(r'\"tick_price_counts\":true', EA)
+        self.assertNotIn(r'\"tick_footprint_counts\":true', EA)
+        self.assertNotIn("other_symbol_series", EA)
+        self.assertIn(r'\"partial_close\":true', EA)
+        self.assertIn(r'\"tick_stream\":true', EA)
+        self.assertNotIn("tick_price_counts", EA)
+        self.assertNotIn("tick_footprint_counts", EA)
+        # The chart's initial window is still read through the reader indicator.
+        self.assertIn("SendHistorySnapshot(request_id,symbol,timeframe,requested_timeframe,bars);", EA)
+        self.assertIn("BRIDGE_INITIAL_HISTORY_SYNC_TIMEOUT_MS", EA)
 
 
 class HistoryServiceSourceGuards(unittest.TestCase):

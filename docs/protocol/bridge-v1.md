@@ -55,10 +55,10 @@ token is required outside development builds.
 {
   "token": "example-token", "terminal_id": "installation-instance-id", "terminal_build": 5000,
   "account_login": "12345678", "broker_server": "Broker-Demo", "chart_symbol": "NAS100",
-  "expert_version": "1.012", "tick_reader_version": "1.001", "trading_enabled": false,
+  "expert_version": "1.022", "tick_reader_version": "1.002", "trading_enabled": false,
   "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
-  "tick_price_counts": true, "tick_footprint_counts": true, "partial_close": true,
-  "other_symbol_series": true, "tick_stream": true,
+  "partial_close": true,
+  "tick_stream": true,
   "supported_timeframes": ["M1", "M2", "M3", "M4", "M5", "M6", "M10", "M12", "M15", "M20", "M30",
     "H1", "H2", "H3", "H4", "H6", "H8", "H12", "D1", "W1", "MN1"]
 }
@@ -75,11 +75,12 @@ token is required outside development builds.
 }
 ```
 
-The EA still sends `tick_price_counts`, `tick_footprint_counts` and
-`other_symbol_series` in its `hello` for wire compatibility. The host ignores
-them and answers all three as `false` in `hello_ack`, because the EA serves no
-history: those capabilities are negotiated on the history connection (see
-"History connection").
+Since EA 1.022 the EA no longer sends `tick_price_counts`,
+`tick_footprint_counts` or `other_symbol_series` in its `hello`: it serves no
+history, and those capabilities are negotiated on the history connection (see
+"History connection"). An older EA that still advertises them is ignored and
+acked `false` in `hello_ack`; EA 1.022 ignores the three fields the host still
+sends there.
 
 The EA's `hello.trading_enabled` is a permission snapshot: MT5 must be connected
 with a nonzero account login, and terminal Algo Trading, EA trading, account
@@ -94,15 +95,19 @@ the server's permission; the app's local Settings permission is an additional
 startup restriction, optionally overridden with `MT5_BRIDGE_TRADING_ENABLED`.
 Neither flag submits a command or bypasses execution gates.
 
-The app requires an exact EA `expert_version` match (`1.021` for this build)
+The app requires an exact EA `expert_version` match (`1.022` for this build)
 and an exact `tick_reader_version` match (`1.002`), the version of the
-`BetterChartsTickHistoryReader` indicator. EA `1.017` reads bar history through
-that indicator: the initial window and every older-history page are copied in
-the reader's bar mode, so `CopyRates` and `iBarShift` never run on the EA's
-timer and a series MT5 is still building cannot delay heartbeats, quotes or
-commands. The EA polls the reader's result file on every 20 ms timer turn,
-relaunches an unready series every 250 ms and ends the request with its
-correlated error after 20 s. Both expected versions live in
+`BetterChartsTickHistoryReader` indicator. EA `1.017`+ reads the chart's
+**initial window** through that indicator in the reader's bar mode, so
+`CopyRates` and `iBarShift` never run on the EA's timer and a series MT5 is
+still building cannot delay heartbeats, quotes or commands. The EA polls the
+reader's result file on every 20 ms timer turn, relaunches an unready series
+every 250 ms and ends the waiting window with its correlated error at the
+`initialHistorySyncTimeoutMs` deadline. Since EA 1.022 the EA serves no
+older-history page and no tick page: a `history_request` carrying `before_ms`,
+and every `tick_history_request`, is answered with the correlated error
+`history is served by the history service` (see "History connection"). Both
+expected versions live in
 `config/mq5-versions.json`; regression guards check that the EA's
 `BRIDGE_EXPERT_VERSION` and the indicator's `BRIDGE_TICK_READER_VERSION` match
 it. The EA uses that same macro
@@ -139,10 +144,10 @@ also clears a refusal that belonged to the terminal it just stopped and reports
 | Missing `transfer_limits` | Use 1 MiB / 5,000 ticks per page. |
 | Current defaults | 8 MiB / 262,144 ticks per page. |
 | Valid limits | Rust frame bytes: `1024..=2147483643`; EA frame MiB: `1..=2047`; ticks: `1..=262144` (`u32`; a peer advertising more is rejected). Invalid limits reject the handshake. The frame bounds, the 8 MiB default and the `1..=1000` history page and the `initialHistoryBars` handshake window (`1..=historyBars`, currently 300) and the `ticksPerPage` default/max (262,144; the EA input keeps its own literal) live once in `config/bridge.json`, as does the desktop-only `tickProfile.maxEstimatedTicks` budget (30,000,000; the EA never reads it), embedded by `crates/trading-core/src/protocol/limits.rs` and imported by `apps/desktop/src/shared/bridge/config.ts`. |
-| `tick_price_counts` | Negotiated on the history connection, not the EA: the history service's `history_hello` advertises it, and the host serves exact price summaries exactly when the bound service does. The EA's `hello` field is ignored and acked `false`. Raw tick pages remain supported. |
-| `tick_footprint_counts` | Negotiated on the history connection, not the EA: the history service's `history_hello` advertises it, and the host asks for counted pages exactly when the bound service does. The service sums footprint volumes per price and side, see "Footprint counts" below. The EA's `hello` field is ignored and acked `false`. Raw tick pages and exact price summaries are unaffected. |
+| `tick_price_counts` | Negotiated on the history connection, not the EA: the history service's `history_hello` advertises it, and the host serves exact price summaries exactly when the bound service does. EA 1.022+ no longer sends the `hello` field; an older EA's field is ignored and acked `false`. Raw tick pages remain supported. |
+| `tick_footprint_counts` | Negotiated on the history connection, not the EA: the history service's `history_hello` advertises it, and the host asks for counted pages exactly when the bound service does. The service sums footprint volumes per price and side, see "Footprint counts" below. EA 1.022+ no longer sends the `hello` field; an older EA's field is ignored and acked `false`. Raw tick pages and exact price summaries are unaffected. |
 | `partial_close` | Defaults to `false` when absent from `hello`. Rust echoes the negotiated value in `hello_ack`, publishes it as `partialClose` on the bridge status and resets it when the session ends. An EA without it ignores `order_close_request.volume` and would close the whole position, so Rust rejects every partial close unless it is `true`. |
-| `other_symbol_series` | Negotiated on the history connection, not the EA: the history service's `history_hello` advertises it, the host echoes the offered value in `history_hello_ack`, publishes it as `otherSymbolSeries` on the bridge status and clears it when the binding or the session ends. A service without it serves older-history pages for the chart symbol only, so the desktop's `request_indicator_series` rejects every other symbol unless it is `true`. The EA's `hello` field is ignored and acked `false`. |
+| `other_symbol_series` | Negotiated on the history connection, not the EA: the history service's `history_hello` advertises it, the host echoes the offered value in `history_hello_ack`, publishes it as `otherSymbolSeries` on the bridge status and clears it when the binding or the session ends. A service without it serves older-history pages for the chart symbol only, so the desktop's `request_indicator_series` rejects every other symbol unless it is `true`. EA 1.022+ no longer sends the `hello` field; an older EA's field is ignored and acked `false`. A stray other-symbol `history_request` page reaching the EA is answered with the correlated error `history is served by the history service`. |
 | `tick_stream` | Defaults to `false` when absent from `hello`. Rust echoes the negotiated value in `hello_ack` and resets it when the session ends. The capability is internal: it is not published on the bridge status and reaches no frontend type. When it is `true` the EA pushes the chart symbol's ticks as `tick_stream` frames (see "Live tick stream" under "Tick history"), and a frame a session did not negotiate is refused. |
 | `hello.supported_timeframes` | Required list of the EA's supported MT5 period codes. Must be a nonempty, unique subset of the standard periods and include `M1`. Missing, `null` or invalid advertisements reject the handshake. Published as `supportedTimeframes` on the Tauri bridge status; history commands reject periods the connected EA did not advertise. |
 
@@ -184,8 +189,8 @@ its own, so it reads ticks with `CopyTicksRange` and bars with `CopyRates`
 directly — never through the `BetterChartsTickHistoryReader` indicator it
 otherwise mirrors — and serialises every answer in exactly the formats the EA
 produces. It is the only program that serves history (owner decision
-2026-12-15: no EA fallback); the EA still contains its old history code until
-the EA slice removes it, but the host never sends it a history request of the
+2026-12-15: no EA fallback); since EA 1.022 the EA contains no
+history-serving code, and the host never sends it a history request of the
 group below.
 
 Its first frame is `history_hello`, sent with the envelope `session_id` `null`
@@ -255,8 +260,11 @@ profile), whether raw, exact price summaries or footprint summaries — the
 profile's bar pages and the tick profile's own tick pages. The EA's socket never
 writes a request of that group: it keeps the chart's window `history_request`
 (which anchors the EA's live feed), symbol info and search, risk, order-check,
-reconciliation and execution messages. Snapshots and correlated errors travel
-back on the history connection; recall that answers are matched by request id,
+reconciliation and execution messages. A request of that group that does reach
+the EA's socket anyway (EA 1.022) is answered there with the correlated error
+`history is served by the history service` — envelope `id` = the request id —
+so that request fails and the session stays up. Snapshots and correlated errors
+travel back on the history connection; recall that answers are matched by request id,
 so a frame finds its request on either socket. No quote, account, portfolio,
 reconciliation, risk, order-check or order message is ever sent on the history
 socket.
@@ -439,32 +447,30 @@ the timeframe of the current window: the hybrid volume profile reads an
 estimate page and M1 pages while the chart shows another timeframe. A page for
 any other symbol is refused with an empty page, `complete=false`, unless the
 history connection negotiated `other_symbol_series` (see "History connection"):
-then a page of any symbol the terminal has is served the same way (the service
-selects it into Market Watch as it does the chart's symbol), and a pending page
-of another symbol does not depend on, and is not dropped by a change of, the
-active symbol.
+then a page of any symbol the terminal has is served the same way, since the
+service holds no chart symbol of its own and selects the requested symbol into
+Market Watch as it does the chart's.
 
 A timeframe no chart has open is built by MT5 on demand, so its series may still
-be synchronizing when the page arrives. The history service then keeps the page
-pending on its own thread and retries it instead of answering empty, for at most
-20 s (`BRIDGE_HISTORY_PAGE_DEADLINE_MS`; an unready series is re-read 250 ms
-later), with at most 4 pages waiting (a further page is answered with the error
-below at once).
+be synchronizing when the page arrives. The history service serves one request
+at a time on its own thread — a page is read and answered before the next frame
+is read — so it simply waits for the series: it places the anchor with
+`iBarShift`, reads the bars with `CopyRates` itself, re-reads an unready series
+100 ms later and gives up only at its 60 s read deadline
+(`BRIDGE_HISTORY_READ_DEADLINE_MS`; the host tolerates the silent connection
+that long while it awaits the answer, so the answer always arrives first). There
+is no pending-page list and no 4-page limit: a page is never kept across a
+disconnect, and a change of the active symbol has nothing to discard.
 When the deadline passes it sends an `error` frame (`INTERNAL_ERROR`,
 `retryable: false`, message `history page synchronization timed out`) whose
 **envelope `id` equals the page's request id**. That correlated id is what lets
 the bridge fail just that request; an error with any other id is a session-level
-error. Pending pages are discarded on disconnect and when the active symbol
-changes.
+error.
 
-While a window (initial) history for a symbol is still waiting for
-`SERIES_SYNCHRONIZED`, no active symbol is established yet. A page for that
-same symbol joins the same pending list instead of being answered empty: it is
-served once the initial history is delivered, and if the initial history times
-out every waiting page ends at once with its own correlated error (message
-`initial history synchronization timed out`, envelope `id` = the page's request
-id), right after the initial history's own error. Such a page counts against
-the 4-page limit.
+The chart's initial window is the one history read the EA still serves, and it
+holds no page back: pages travel the history connection, so a symbol whose
+window is still synchronizing on the EA's socket is paged by the service
+independently.
 
 The bridge handles a correlated page error per id family. A `rust-profile-bars-<n>`
 error ends that profile step (estimate page: the profile falls back to ticks;
@@ -478,7 +484,10 @@ than the anchor (history exhausted, series synchronized), which is how a client
 learns it reached the end of history; it is never a stand-in for "not ready
 yet". A peer that
 predates the extension ignores `before_ms` and answers the window request
-instead: the client sees nothing strictly older and stops paging.
+instead: the client sees nothing strictly older and stops paging. EA 1.022
+answers a `before_ms` page that reaches its socket with the correlated error
+`history is served by the history service` instead, so that request fails and
+the session stays up.
 
 `history-page` event payload (camelCase, as emitted to the frontend):
 

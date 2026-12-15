@@ -86,27 +86,36 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   arrive only on a changed quote, so a quiet feed streams nothing; a millisecond
   holding more ticks than one frame may restarts the stream, and that window is then
   read from the EA; and the stream needs EA 1.021, so older EAs keep the request path
-  unchanged. EA 1.021 compiles in MetaEditor. The EA reads the live stream with
+  unchanged. EA 1.021 compiled in MetaEditor; EA 1.022 has not been compiled there
+  yet (see the open gaps under history below). The EA reads the live stream with
   `CopyTicks` only while the terminal is connected and the symbol is synchronized,
   restarting at a later quote otherwise: the one deliberate exception to the rule
-  that the EA reads ticks only through the reader indicator.
+  that the EA reads no ticks itself, since every tick read is the history service's.
 - History needs the running history service: the read-only
   `BetterChartsHistoryService` (an MQL5 Service, version 1.000) opens its own
   connection to the bridge port and is the only program that serves history —
   older-history pages for any symbol, indicator series, every tick read (those
   following the live feed included) and the profile bar and tick pages — reading
   with `CopyTicksRange` and `CopyRates` on its own thread and serialising in the
-  EA's exact formats. There is no EA fallback (owner decision 2026-12-15): without
-  a bound service the history requests wait in their slots (latest per key wins)
+  EA's exact formats. EA 1.022 serves no history at all; the chart's initial window
+  is the only history it answers. A `history_request` carrying `before_ms`, and any
+  `tick_history_request` at all, that reaches the EA's socket is answered with the
+  correlated error `history is served by the history service`, so that request
+  fails and the session stays up. There is no EA fallback (owner decision
+  2026-12-15): without a bound service the history requests wait in their slots (latest per key wins)
   and go out once a service binds, and a service that drops hands its awaited
   requests back to the next one. The three history capabilities
   (`tick_price_counts`, `tick_footprint_counts`, `other_symbol_series`) are
-  negotiated on the history connection; the EA's hello fields are ignored and
-  acked `false`. The EA still contains its old history code until the EA slice
-  removes it. The service never trades: it imports no trading module, calls no
+  negotiated on the history connection; the EA 1.022 no longer advertises them in
+  its `hello`, and an older EA's fields are ignored and acked `false`. The service
+  never trades: it imports no trading module, calls no
   trading function and reads no account balance. Open gaps: the in-app installer
-  and the setup guide do not ship or compile it yet (the next slice), and the
-  source has not been compiled in MetaEditor.
+  and the setup guide do not ship or compile it yet (the next slice); the service
+  source has not been compiled in MetaEditor; EA 1.022 has not been compiled in
+  MetaEditor either (the owner compiles it); and the mock
+  (`scripts/mock_mt5_bridge.py`) still acts as an EA that serves history and has no
+  history-service mode yet, so `pnpm dev` against the mock loads no history beyond
+  the chart's initial window until that slice.
 - A tick interval reads time to the second: the time axis shows `HH:MM:SS` (the
   library is asked to show seconds only while a tick interval is drawn, and in
   broker time the axis writes its marks as the broker's own wall clock rather than

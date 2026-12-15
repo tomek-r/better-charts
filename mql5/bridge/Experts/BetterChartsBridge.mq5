@@ -3,7 +3,7 @@
 //| MT5 bridge: market data and guarded trading commands.   |
 //+------------------------------------------------------------------+
 #property strict
-#define BRIDGE_EXPERT_VERSION "1.021"
+#define BRIDGE_EXPERT_VERSION "1.022"
 #property version BRIDGE_EXPERT_VERSION
 #property description "Better Charts MT5 bridge: market data and trading commands."
 
@@ -25,7 +25,7 @@ input uint InpBridgeMaxTicksPerPage = 262144;
 // 20 ms avoids asking Wine for an unattainable cadence while cutting the old
 // worst-case polling delay from 100 ms to about 20 ms.
 #define BRIDGE_TIMER_MS         20
-// Tick-history work per timer turn. It must leave room in each turn for the
+// Symbol-search work per timer turn. It must leave room in each turn for the
 // heartbeat, quotes and order commands, which run every turn.
 #define BRIDGE_TICK_WORK_SLICE_MS 12
 #define BRIDGE_BAR_FALLBACK_MS  1000
@@ -35,10 +35,9 @@ input uint InpBridgeMaxTicksPerPage = 262144;
 #define BRIDGE_HEARTBEAT_MS     2000
 #define BRIDGE_HANDSHAKE_TIMEOUT_MS 3000
 // Tick reader result files: page magic, then a fixed 16-byte NUL-padded ASCII
-// version, then int error, int count and the ticks. Magic 0x54435031 was the
-// unversioned layout and is rejected as an outdated reader.
+// version, then int error, int count and the ticks. The version probe reads
+// this header; any other magic is rejected as an outdated reader.
 #define BRIDGE_READER_MAGIC         0x54435032
-#define BRIDGE_READER_MAGIC_LEGACY  0x54435031
 #define BRIDGE_READER_VERSION_BYTES 16
 #define BRIDGE_READER_HEADER_BYTES  28
 // Bar pages: int magic, the same 16-byte version, int flags, int error, int
@@ -47,12 +46,10 @@ input uint InpBridgeMaxTicksPerPage = 262144;
 #define BRIDGE_BAR_READER_MAGIC         0x54434231
 #define BRIDGE_BAR_READER_HEADER_BYTES  32
 #define BRIDGE_READER_MODE_INITIAL_BARS 1
-#define BRIDGE_READER_MODE_OLDER_BARS   2
 #define BRIDGE_READER_MODE_RANGE_BARS   3
 // 3 s tolerates a slow terminal without delaying the connect; on expiry the
 // hello carries a null version and the app reports the reader as missing.
 #define BRIDGE_READER_PROBE_TIMEOUT_MS 3000
-#define BRIDGE_PREFETCH_TTL_MS 30000
 #define BRIDGE_IDLE_TIMEOUT_MS  6000
 // MT5 never saves the chart a [StartUp] configuration opens, so an EA started
 // there moves to an ordinary chart; the app deletes the template (with the token).
@@ -84,78 +81,16 @@ ulong g_message_id=0;
 ulong g_heartbeat_sequence=0;
 uint g_max_frame_bytes=BRIDGE_MAX_FRAME;
 uint g_max_ticks_per_page=5000;
-// One asynchronous page; newer requests supersede the old worker.
-int g_tick_reader=INVALID_HANDLE;
-string g_tick_file="",g_tick_request="",g_tick_symbol="";
-long g_tick_from=0,g_tick_to=0,g_tick_max=0;
-ulong g_tick_started_ms=0,g_tick_attempt_ms=0,g_tick_job_sequence=0;
-MqlTick g_tick_page[];
-string g_tick_header="";
-uchar g_tick_payload[];
-int g_tick_payload_size=0;
-int g_tick_cursor=0,g_tick_emitted=0,g_tick_bytes=0,g_tick_budget=0;
-bool g_tick_complete=false;
-bool g_price_counts_enabled=false,g_tick_aggregate=false;
+// Names the result file of one bar-reader job, so no two attempts share one.
+ulong g_reader_job_sequence=0;
 // Negotiated per session in hello_ack; a partial close is refused unless true.
 bool g_partial_close_enabled=false;
-// Negotiated per session in hello_ack; a history page of another symbol is refused unless true.
-bool g_other_symbol_series_enabled=false;
 // Negotiated per session in hello_ack; no live tick stream is pushed unless true.
 bool g_tick_stream_enabled=false;
 // The live tick stream's symbol and the millisecond its next frame starts at
 // (0 = not anchored yet), which the host matches against its own live windows.
 string g_tick_stream_symbol="";
 long g_tick_stream_from_ms=0;
-struct TickPriceCounter { double price; uint total,bid,ask; bool bid_seen; };
-CHashMap<long,int> g_price_index;
-TickPriceCounter g_prices[];
-int g_price_count=0,g_price_cursor=0,g_tick_accepted=0;
-long g_tick_through=0;
-uint g_tick_rejected=0;
-double g_tick_min_quote=0,g_tick_max_quote=0;
-ulong g_tick_reader_ready_ms=0;
-// Footprint mode: the same read page counted into per-price buy/sell totals,
-// keyed by the traded price in tenths of a digit.
-struct FootprintLevel { double price; double buy; double sell; };
-// One bar a multi-bar request splits at: its open and the trades counted in it.
-struct FootprintBarTotal { long open_ms; int trades; };
-// A level key is (bar index << BRIDGE_FOOTPRINT_LEVEL_BAR_SHIFT) + the traded
-// price in tenths of a digit, so one ascending sort orders bars and prices.
-#define BRIDGE_FOOTPRINT_MAX_BARS        4096
-#define BRIDGE_FOOTPRINT_LEVEL_BAR_SHIFT 40
-#define BRIDGE_FOOTPRINT_LEVEL_STRIDE    ((long)1<<BRIDGE_FOOTPRINT_LEVEL_BAR_SHIFT)
-// Half a point in level keys, which are tenths of a digit: five units.
-#define BRIDGE_FOOTPRINT_HALF_POINT      5
-bool g_footprint_counts_enabled=false,g_tick_footprint=false,g_footprint_real_volume=false;
-bool g_footprint_last_basis=false;
-// Tick-rule state: the price and side of the last counted trade of the bar
-// being counted, kept apart from the carry the answer returns.
-bool g_footprint_has_carry=false;
-double g_footprint_carry_price=0.0;
-long g_footprint_carry_key=0;
-string g_footprint_carry_side="";
-// The carry the answer returns: the state after the last counted trade, which a
-// bar open does not clear.
-bool g_footprint_answer_has_carry=false;
-double g_footprint_answer_price=0.0;
-string g_footprint_answer_side="";
-CHashMap<long,int> g_footprint_index;
-FootprintLevel g_footprint_levels[];
-long g_footprint_keys[];
-int g_footprint_level_count=0,g_footprint_cursor=0,g_footprint_emitted=0,g_footprint_trades=0;
-// The request's bars, ascending by open; none means a single-bar request.
-FootprintBarTotal g_footprint_bars[];
-int g_footprint_bar_count=0,g_footprint_bar_index=0;
-// The bar whose level list the answer streams and how many of its levels went
-// out; -1 while no bar entry is open.
-int g_footprint_emit_bar=-1,g_footprint_bar_levels=0;
-// Prefetch of the next price-count page. Holds at most one reader; it is only
-// adopted by a request for the same session, symbol, from and count.
-int g_prefetch_reader=INVALID_HANDLE;
-string g_prefetch_file="",g_prefetch_symbol="",g_prefetch_session="";
-long g_prefetch_from=0,g_prefetch_max=0,g_prefetch_source_to=0;
-ulong g_prefetch_started_ms=0;
-bool g_tick_prefetch_hit=false;
 ulong g_trade_sequence=0;
 // One-shot reader version probe run before each connect. Empty = unknown.
 int g_probe_reader=INVALID_HANDLE;
@@ -261,9 +196,7 @@ void ScheduleReconnect()
 
 void CloseConnection()
   {
-   CancelTickHistory();
    ResetTickStream();
-   ClearPendingHistoryPages();
    ClearPendingInitialHistory();
    ClearPendingSymbolSearch();
    if(g_socket!=INVALID_HANDLE)
@@ -582,7 +515,7 @@ bool SendHello()
    g_identity_server=AccountInfoString(ACCOUNT_SERVER);
    // Rust reads this once per session; remembered so a later change reconnects.
    g_hello_trading_enabled=TradingEnabled();
-   string hello=StringFormat("{\"v\":%d,\"type\":\"hello\",\"id\":\"ea-%I64u\",\"session_id\":null,\"sent_at_ms\":%I64u,\"payload\":{\"token\":\"%s\",\"terminal_id\":\"%s\",\"terminal_build\":%s,\"account_login\":\"%s\",\"broker_server\":\"%s\",\"chart_symbol\":\"%s\",\"expert_version\":\"%s\",\"tick_reader_version\":%s,\"tick_price_counts\":true,\"tick_footprint_counts\":true,\"partial_close\":true,\"other_symbol_series\":true,\"tick_stream\":true,\"supported_timeframes\":%s,\"trading_enabled\":%s,\"transfer_limits\":{\"max_frame_bytes\":%u,\"max_ticks_per_page\":%u}}}",BRIDGE_PROTOCOL_VERSION,g_message_id,(ulong)TimeGMT()*1000,JsonEscape(InpBridgeToken),terminal_id,terminal_build,account_login,broker_server,JsonEscape(_Symbol),BRIDGE_EXPERT_VERSION,NullableJsonString(g_reader_version),SupportedTimeframesJson(),(g_hello_trading_enabled ? "true" : "false"),InpBridgeMaxFrameMiB*1048576,InpBridgeMaxTicksPerPage);
+   string hello=StringFormat("{\"v\":%d,\"type\":\"hello\",\"id\":\"ea-%I64u\",\"session_id\":null,\"sent_at_ms\":%I64u,\"payload\":{\"token\":\"%s\",\"terminal_id\":\"%s\",\"terminal_build\":%s,\"account_login\":\"%s\",\"broker_server\":\"%s\",\"chart_symbol\":\"%s\",\"expert_version\":\"%s\",\"tick_reader_version\":%s,\"partial_close\":true,\"tick_stream\":true,\"supported_timeframes\":%s,\"trading_enabled\":%s,\"transfer_limits\":{\"max_frame_bytes\":%u,\"max_ticks_per_page\":%u}}}",BRIDGE_PROTOCOL_VERSION,g_message_id,(ulong)TimeGMT()*1000,JsonEscape(InpBridgeToken),terminal_id,terminal_build,account_login,broker_server,JsonEscape(_Symbol),BRIDGE_EXPERT_VERSION,NullableJsonString(g_reader_version),SupportedTimeframesJson(),(g_hello_trading_enabled ? "true" : "false"),InpBridgeMaxFrameMiB*1048576,InpBridgeMaxTicksPerPage);
    return SendFrame(hello);
   }
 
@@ -1626,7 +1559,6 @@ bool SendHistorySnapshot(const string request_id,const string symbol,const strin
       SendCorrelatedHistoryError(request_id,"symbol not available");
       return false;
      }
-   CancelStaleHistoryPages(symbol,timeframe);
    ParkInitialHistory(request_id,symbol,timeframe_name,timeframe,bars);
    // The first attempt starts now; PollPendingInitialHistory retries on the
    // timer when the series needs longer, without ever blocking the timer turn.
@@ -1634,7 +1566,6 @@ bool SendHistorySnapshot(const string request_id,const string symbol,const strin
      {
       ClearPendingInitialHistory();
       SendCorrelatedHistoryError(request_id,"bar history reader unavailable");
-      FailPendingHistoryPages("initial history unavailable");
       return false;
      }
    return true;
@@ -1663,7 +1594,7 @@ bool LaunchBarReader(const string symbol,const ENUM_TIMEFRAMES timeframe,const i
   {
    ReleaseReaderHandle(reader,file);
    const ulong now=GetTickCount64();
-   file=StringFormat("TradeCanvasTicks\\bars-%I64d-%I64u-%I64u.bin",ChartID(),now,++g_tick_job_sequence);
+   file=StringFormat("TradeCanvasTicks\\bars-%I64d-%I64u-%I64u.bin",ChartID(),now,++g_reader_job_sequence);
    attempt_ms=now;
    reader=iCustom(symbol,timeframe,"BetterChartsTickHistoryReader",from_ms,(uint)bars,file,mode);
    return (reader!=INVALID_HANDLE);
@@ -1780,80 +1711,9 @@ bool DeliverInitialHistory(const string request_id,const string symbol,const str
    return true;
   }
 
-// Older-history pages that wait for MT5 to synchronize their series: at most 4
-// wait, each for at most 20 s, read by the reader on the timer.
-#define BRIDGE_HISTORY_PAGE_PENDING_MAX 4
-#define BRIDGE_HISTORY_PAGE_DEADLINE_MS 20000
+// A waiting reader job re-reads an unready series this often, so MT5 is not
+// asked to relaunch the reader on every timer turn.
 #define BRIDGE_HISTORY_PAGE_RETRY_MS    250
-
-struct PendingHistoryPage
-  {
-   string          request_id;
-   string          symbol;
-   string          timeframe_name;
-   ENUM_TIMEFRAMES timeframe;
-   long            bars;
-   long            before_ms;
-   BarReaderJob    job;
-   bool            follows_active;  // a page of the active symbol, dropped when that symbol changes
-  };
-
-PendingHistoryPage g_pending_pages[BRIDGE_HISTORY_PAGE_PENDING_MAX];
-int g_pending_page_count=0;
-
-// Forgets the page a slot described, so the slot keeps no text of it and no
-// later request reads its series or file.
-void ResetPendingHistoryPageFields(PendingHistoryPage &page)
-  {
-   page.request_id="";
-   page.symbol="";
-   page.timeframe_name="";
-   page.job.reader=INVALID_HANDLE;
-   page.job.file="";
-  }
-
-void ClearPendingHistoryPages()
-  {
-   for(int i=0;i<g_pending_page_count;i++)
-     {
-      ReleaseReaderHandle(g_pending_pages[i].job.reader,g_pending_pages[i].job.file);
-      // Every slot keeps no text of the page it described.
-      ResetPendingHistoryPageFields(g_pending_pages[i]);
-     }
-   g_pending_page_count=0;
-  }
-
-// Drops pending active-symbol pages superseded by a new chart selection:
-// every active-symbol page on a symbol change, and chart lazy-loading
-// pages (`rust-history-page-`) on a same-symbol timeframe change, leaving
-// other-symbol and timeframe-independent indicator/profile reads intact.
-void CancelStaleHistoryPages(const string symbol,const ENUM_TIMEFRAMES timeframe)
-  {
-   int index=0;
-   while(index<g_pending_page_count)
-     {
-      const PendingHistoryPage page=g_pending_pages[index];
-      const bool other_symbol=(page.follows_active && page.symbol!=symbol);
-      const bool stale_chart_page=(page.follows_active && page.timeframe!=timeframe && StringFind(page.request_id,"rust-history-page-")==0);
-      if(other_symbol || stale_chart_page)
-        {
-         PrintFormat("BetterChartsBridge history page dropped: id=%s selection changed",page.request_id);
-         RemovePendingHistoryPage(index);
-         continue;
-        }
-      index++;
-     }
-  }
-
-void RemovePendingHistoryPage(const int index)
-  {
-   ReleaseReaderHandle(g_pending_pages[index].job.reader,g_pending_pages[index].job.file);
-   for(int i=index;i<g_pending_page_count-1;i++)
-      g_pending_pages[i]=g_pending_pages[i+1];
-   if(g_pending_page_count>0) g_pending_page_count--;
-   // The slot the shift vacated keeps no text of the page it held.
-   ResetPendingHistoryPageFields(g_pending_pages[g_pending_page_count]);
-  }
 
 // Advances one job by at most one reader step: a first attempt (or a retry after
 // an unready page) on this turn, its result file on a later one. The slower retry
@@ -1880,60 +1740,6 @@ BarJobStep StepBarReaderJob(BarReaderJob &job,const string symbol,const ENUM_TIM
    return BAR_JOB_WAIT;
   }
 
-bool SendHistoryPageFrame(const string request_id,const string symbol,const string timeframe_name,const MqlRates &rates[],const int copied,const long bars,const long before_ms)
-  {
-   const bool complete=(copied==(int)bars);
-   const int digits=(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS);
-   string snapshot=SessionEnvelopePrefix("history_snapshot","ea-history-")+
-                   StringFormat("{\"request_id\":\"%s\",\"symbol\":\"%s\",\"timeframe\":\"%s\",\"complete\":%s,\"before_ms\":%I64d,\"candles\":[",JsonEscape(request_id),JsonEscape(symbol),JsonEscape(timeframe_name),(complete?"true":"false"),before_ms);
-   snapshot+=BuildCandlesJson(rates,copied,digits);
-   snapshot+="]}}";
-   const bool sent=SendFrame(snapshot);
-   if(sent)
-      PrintFormat("BetterChartsBridge history page delivered: source=bars id=%s symbol=%s tf=%s bars=%d before_ms=%I64d complete=%s",request_id,symbol,timeframe_name,copied,before_ms,(complete ? "yes" : "no"));
-   return sent;
-  }
-
-// One page of candles strictly older than `before_ms`, for any supported
-// timeframe of the active symbol (and, with `other_symbol_series`, of any symbol
-// the terminal has). It never writes the live-feed state SendHistorySnapshot
-// establishes, a series still synchronizing waits in the pending list instead,
-// and the only error frame allowed here carries the page's own request id.
-void HandleHistoryPageRequest(const string request_id,const string symbol,const string timeframe_name,const ENUM_TIMEFRAMES timeframe,const long bars,const long before_ms)
-  {
-   MqlRates rates[];
-   int copied=0;
-   // While the initial history waits for MT5 to synchronize its series, the
-   // active symbol is not established yet. A page of that same symbol waits
-   // with the others; answering now would report a false "no older candles".
-   const bool initial_history_waiting=(g_pending_initial.active && symbol==g_pending_initial.symbol);
-   if(EnsureSymbol(symbol) && timeframe!=PERIOD_CURRENT && bars>=1 && bars<=1000 && before_ms>0 &&
-      (initial_history_waiting || (g_history_ready && (symbol==g_active_symbol || g_other_symbol_series_enabled))))
-     {
-      if(g_pending_page_count>=BRIDGE_HISTORY_PAGE_PENDING_MAX)
-        {
-         SendCorrelatedHistoryError(request_id,"history page queue is full");
-         return;
-        }
-      PendingHistoryPage page;
-      page.request_id=request_id;
-      page.symbol=symbol;
-      page.timeframe_name=timeframe_name;
-      page.timeframe=timeframe;
-      page.bars=bars;
-      page.before_ms=before_ms;
-      page.job.reader=INVALID_HANDLE;
-      page.job.file="";
-      page.job.attempt_ms=0;
-      page.job.deadline_ms=GetTickCount64()+BRIDGE_HISTORY_PAGE_DEADLINE_MS;
-      page.follows_active=(initial_history_waiting || symbol==g_active_symbol);
-      g_pending_pages[g_pending_page_count]=page;
-      g_pending_page_count++;
-      return;
-     }
-   SendHistoryPageFrame(request_id,symbol,timeframe_name,rates,copied,bars,before_ms);
-  }
-
 // A correlated failure of one market-data request: the frame carries the
 // request's own id, so the app fails that request, not the session.
 void SendCorrelatedError(const string request_id,const string reason,const string disconnect_reason)
@@ -1947,64 +1753,6 @@ void SendCorrelatedHistoryError(const string request_id,const string reason)
   {
    PrintFormat("BetterChartsBridge history request failed: id=%s reason=%s",request_id,reason);
    SendCorrelatedError(request_id,reason,"history page error send failed");
-  }
-
-// Drives waiting pages on the timer, one reader step per page per turn. A page
-// whose symbol is no longer the active one is stale and dropped unanswered.
-void PollPendingHistoryPages()
-  {
-   if(g_pending_page_count==0 || g_state!=BRIDGE_READY) return;
-   const ulong now=GetTickCount64();
-   int index=0;
-   while(index<g_pending_page_count && g_state==BRIDGE_READY)
-     {
-      const PendingHistoryPage page=g_pending_pages[index];
-      if(page.follows_active && g_active_symbol!="" && page.symbol!=g_active_symbol)
-        {
-         PrintFormat("BetterChartsBridge history page dropped: id=%s symbol changed",page.request_id);
-         RemovePendingHistoryPage(index);
-         continue;
-        }
-      MqlRates rates[];
-      int copied=0;
-      // No page is read before the initial history has established the feed.
-      BarJobStep step=BAR_JOB_WAIT;
-      if(g_history_ready)
-         step=StepBarReaderJob(g_pending_pages[index].job,page.symbol,page.timeframe,BRIDGE_READER_MODE_OLDER_BARS,page.before_ms,page.bars,now,rates,copied);
-      if(step==BAR_JOB_READY)
-        {
-         RemovePendingHistoryPage(index);
-         SendHistoryPageFrame(page.request_id,page.symbol,page.timeframe_name,rates,copied,page.bars,page.before_ms);
-         continue;
-        }
-      if(step==BAR_JOB_UNAVAILABLE || step==BAR_JOB_FAILED)
-        {
-         RemovePendingHistoryPage(index);
-         SendCorrelatedHistoryError(page.request_id,(step==BAR_JOB_UNAVAILABLE ? "bar history reader unavailable" : "bar history reader failed"));
-         continue;
-        }
-      // A page waits for its series until its own deadline, whether or not the
-      // initial history is ready yet.
-      if(step==BAR_JOB_TIMEOUT || now>=page.job.deadline_ms)
-        {
-         RemovePendingHistoryPage(index);
-         SendCorrelatedHistoryError(page.request_id,"history page synchronization timed out");
-         continue;
-        }
-      index++;
-     }
-  }
-
-// Ends every waiting page with its own correlated error, so a page that waited
-// for an initial history that never arrived fails now, not at its deadline.
-void FailPendingHistoryPages(const string reason)
-  {
-   while(g_pending_page_count>0)
-     {
-      const string request_id=g_pending_pages[0].request_id;
-      RemovePendingHistoryPage(0);
-      SendCorrelatedHistoryError(request_id,reason);
-     }
   }
 
 // Drives the waiting initial history on the timer: one reader step at a time; a
@@ -2030,21 +1778,9 @@ void PollPendingInitialHistory()
    // A synchronized series without a usable bar is retried until the deadline.
    if(step==BAR_JOB_WAIT || (step==BAR_JOB_READY && now<g_pending_initial.job.deadline_ms)) return;
    ClearPendingInitialHistory();
-   if(step==BAR_JOB_UNAVAILABLE)
-     {
-      SendCorrelatedHistoryError(request_id,"bar history reader unavailable");
-      FailPendingHistoryPages("initial history unavailable");
-     }
-   else if(step==BAR_JOB_FAILED)
-     {
-      SendCorrelatedHistoryError(request_id,"bar history reader failed");
-      FailPendingHistoryPages("initial history unavailable");
-     }
-   else
-     {
-      SendCorrelatedHistoryError(request_id,"history synchronization timed out");
-      FailPendingHistoryPages("initial history synchronization timed out");
-     }
+   if(step==BAR_JOB_UNAVAILABLE) SendCorrelatedHistoryError(request_id,"bar history reader unavailable");
+   else if(step==BAR_JOB_FAILED) SendCorrelatedHistoryError(request_id,"bar history reader failed");
+   else SendCorrelatedHistoryError(request_id,"history synchronization timed out");
   }
 
 string TickJson(const MqlTick &tick,const int digits)
@@ -2056,113 +1792,6 @@ string TickJsonFields(const MqlTick &tick,const int digits)
   {
    return StringFormat("\"time_ms\":%I64d,\"bid\":\"%s\",\"ask\":\"%s\",\"last\":\"%s\",\"volume\":%I64u,\"volume_real\":\"%s\",\"flags\":%u",
                        tick.time_msc,DoubleToString(tick.bid,digits),DoubleToString(tick.ask,digits),DoubleToString(tick.last,digits),tick.volume,DoubleToString(tick.volume_real,8),(uint)tick.flags);
-  }
-
-void ReleaseTickReader()
-  {
-   ReleaseReaderHandle(g_tick_reader,g_tick_file);
-  }
-
-void ReleaseTickPrefetch()
-  {
-   ReleaseReaderHandle(g_prefetch_reader,g_prefetch_file);
-   g_prefetch_symbol="";
-   g_prefetch_session="";
-  }
-
-// Clears the footprint counter, its level index and the carry it was seeded
-// with, so no page inherits another request's trades.
-void ResetFootprintState()
-  {
-   g_tick_footprint=false;
-   g_footprint_real_volume=false;
-   g_footprint_last_basis=false;
-   RestartFootprintTickRule();
-   g_footprint_answer_has_carry=false;
-   g_footprint_answer_price=0.0;
-   g_footprint_answer_side="";
-   g_footprint_index.Clear();
-   ArrayFree(g_footprint_levels);
-   ArrayFree(g_footprint_keys);
-   g_footprint_level_count=0;
-   g_footprint_cursor=0;
-   g_footprint_emitted=0;
-   g_footprint_trades=0;
-   ArrayFree(g_footprint_bars);
-   g_footprint_bar_count=0;
-   g_footprint_bar_index=0;
-   g_footprint_emit_bar=-1;
-   g_footprint_bar_levels=0;
-  }
-
-// Clears the active request but keeps a pending prefetch: the next request in
-// the same profile is expected to adopt it. Every other exit uses
-// CancelTickHistory, which also discards the prefetch.
-void ResetActiveTickHistory()
-  {
-   ReleaseTickReader();
-   g_tick_request="";
-   g_tick_header="";
-   g_price_index.Clear();
-   ArrayFree(g_prices);
-   g_price_count=0;
-   g_price_cursor=0;
-   g_tick_aggregate=false;
-   ResetFootprintState();
-   ArrayFree(g_tick_payload);
-   g_tick_payload_size=0;
-   ArrayFree(g_tick_page);
-  }
-
-void CancelTickHistory()
-  {
-   ReleaseTickPrefetch();
-   ResetActiveTickHistory();
-  }
-
-void FailTickHistory(const string reason)
-  {
-   const string request_id=g_tick_request;
-   PrintFormat("BetterChartsBridge tick history failed: %s",reason);
-   CancelTickHistory();
-   // A correlated market-data failure ends this profile, not the session.
-   SendCorrelatedError(request_id,reason,"tick history error send failed");
-  }
-
-// Starts the reader for the page after the one just parsed. Best effort: a
-// failure only means the next request reads on demand.
-void StartTickPrefetch()
-  {
-   ReleaseTickPrefetch();
-   const ulong now=GetTickCount64();
-   g_prefetch_file=StringFormat("TradeCanvasTicks\\%I64d-%I64u-%I64u.bin",ChartID(),now,++g_tick_job_sequence);
-   g_prefetch_reader=iCustom(g_tick_symbol,PERIOD_M1,"BetterChartsTickHistoryReader",g_tick_through,(uint)g_tick_max+1,g_prefetch_file);
-   if(g_prefetch_reader==INVALID_HANDLE) { ReleaseTickPrefetch(); return; }
-   g_prefetch_symbol=g_tick_symbol;
-   g_prefetch_session=g_session_id;
-   g_prefetch_from=g_tick_through;
-   g_prefetch_max=g_tick_max;
-   g_prefetch_source_to=g_tick_to;
-   g_prefetch_started_ms=now;
-  }
-
-// The reader result depends only on (symbol, from, count). A short page was cut
-// by the end of the data known when it was read, so reuse is limited to
-// requests whose to_ms does not exceed the originating one.
-bool PrefetchMatches(const string symbol,const long from_ms,const long to_ms,const long max_ticks)
-  {
-   return g_prefetch_reader!=INVALID_HANDLE && g_prefetch_file!="" &&
-          g_prefetch_session==g_session_id && g_prefetch_symbol==symbol &&
-          g_prefetch_from==from_ms && g_prefetch_max==max_ticks && to_ms<=g_prefetch_source_to;
-  }
-
-bool StartTickReaderAttempt()
-  {
-   g_tick_attempt_ms=GetTickCount64();
-   g_tick_file=StringFormat("TradeCanvasTicks\\%I64d-%I64u-%I64u.bin",ChartID(),g_tick_attempt_ms,++g_tick_job_sequence);
-   g_tick_reader=iCustom(g_tick_symbol,PERIOD_M1,"BetterChartsTickHistoryReader",g_tick_from,(uint)g_tick_max+1,g_tick_file);
-   if(g_tick_reader==INVALID_HANDLE) { FailTickHistory("tick history reader unavailable"); return false; }
-   return true;
   }
 
 void ReleaseReaderProbe()
@@ -2249,40 +1878,6 @@ bool RunReaderProbe()
    return true;
   }
 
-bool QueueTickHistory(const string request_id,const string symbol,const long from_ms,const long to_ms,const long max_ticks,const bool price_counts=false)
-  {
-   if((price_counts && !g_price_counts_enabled) || !EnsureSymbol(symbol) || from_ms<0 || to_ms<=from_ms || max_ticks<1 || max_ticks>(long)g_max_ticks_per_page)
-     {
-      SendProtocolError("INVALID_MESSAGE","unsupported tick history request");
-      return false;
-     }
-   const bool adopt=(price_counts && PrefetchMatches(symbol,from_ms,to_ms,max_ticks));
-   if(adopt) ResetActiveTickHistory();
-   else CancelTickHistory();
-   g_tick_prefetch_hit=adopt;
-   g_tick_request=request_id;
-   g_tick_aggregate=price_counts;
-   g_tick_symbol=symbol;
-   g_tick_from=from_ms;
-   g_tick_to=to_ms;
-   g_tick_max=max_ticks;
-   g_tick_started_ms=GetTickCount64();
-   // CopyTicks is nonblocking in the indicator. Recreate a fresh one-shot
-   // instance for each synchronization attempt; it has no dependent timer.
-   Print("BetterChartsBridge tick history queued");
-   if(adopt)
-     {
-      g_tick_reader=g_prefetch_reader;
-      g_tick_file=g_prefetch_file;
-      g_tick_attempt_ms=g_prefetch_started_ms;
-      g_prefetch_reader=INVALID_HANDLE;
-      g_prefetch_file="";
-      ReleaseTickPrefetch();
-      return true;
-     }
-   return StartTickReaderAttempt();
-  }
-
 // Skips the JSON whitespace before the next token.
 int JsonNextValueStart(const string json,int index)
   {
@@ -2301,678 +1896,6 @@ bool JsonBooleanIsTrue(const string json,const string name)
    if(index>=StringLen(json) || StringGetCharacter(json,index)!=':') return false;
    index=JsonNextValueStart(json,index+1);
    return StringSubstr(json,index,4)=="true";
-  }
-
-// Parses the request's optional array of integer timestamps into `values`: at
-// most `capacity` entries, and only digits, commas, whitespace and the closing
-// bracket are accepted, so any other content rejects the whole request. Absent
-// is an empty array; a present but malformed one is never read as empty.
-bool ParseJsonIntegerArray(const string json,const string field,long &values[],const int capacity,int &count)
-  {
-   count=0;
-   ArrayResize(values,0);
-   const string marker="\""+field+"\"";
-   int index=StringFind(json,marker);
-   if(index<0) return true;
-   index=JsonNextValueStart(json,index+StringLen(marker));
-   if(index>=StringLen(json) || StringGetCharacter(json,index)!=':') return false;
-   index=JsonNextValueStart(json,index+1);
-   if(index>=StringLen(json) || StringGetCharacter(json,index)!='[') return false;
-   index++;
-   bool done=false;
-   while(!done)
-     {
-      index=JsonNextValueStart(json,index);
-      if(index>=StringLen(json)) return false;
-      // An empty array and the closing bracket after the last value end it.
-      if(StringGetCharacter(json,index)==']') { done=true; continue; }
-      const int first_digit=index;
-      while(index<StringLen(json) && StringGetCharacter(json,index)>='0' && StringGetCharacter(json,index)<='9') index++;
-      const int digits=index-first_digit;
-      // A millisecond timestamp holds far fewer than 18 digits; a longer run is
-      // no timestamp, and the count bound rejects a request that names too many.
-      if(digits<1 || digits>18 || count>=capacity) return false;
-      if(ArrayResize(values,count+1)!=count+1) return false;
-      values[count]=StringToInteger(StringSubstr(json,first_digit,digits));
-      count++;
-      index=JsonNextValueStart(json,index);
-      if(index>=StringLen(json)) return false;
-      const ushort separator=StringGetCharacter(json,index);
-      if(separator==',') index++;
-      else if(separator==']') done=true;
-      else return false;
-     }
-   return true;
-  }
-
-// The request's optional tick-rule carry: the price and side of the last
-// counted trade before this page. A carry whose price is not a positive number
-// or whose side is neither buy nor sell rejects the request rather than
-// guessing a side.
-bool ParseFootprintCarry(const string json,bool &has_carry,double &price,string &side)
-  {
-   has_carry=false;
-   price=0.0;
-   side="";
-   const string price_text=JsonStringField(json,"price");
-   const string side_text=JsonStringField(json,"side");
-   // The carry's price and side are the request's only fields of those names,
-   // and a request without a carry carries neither.
-   if(price_text=="" && side_text=="") return true;
-   if(!ParsePositiveDecimal(price_text,price)) return false;
-   if(side_text!="buy" && side_text!="sell") return false;
-   has_carry=true;
-   side=side_text;
-   return true;
-  }
-
-// The request's optional bar split: `bar_opens` names the strictly ascending
-// opens inside the range and `first_open_ms`, required with them, the open of
-// the bar the range starts in. A violation rejects the request instead of
-// guessing a bar boundary; without `bar_opens` the page counts one bar.
-bool ParseFootprintBars(const string json,const long from_ms,const long to_ms,long &opens[],int &count,long &first_open_ms)
-  {
-   count=0;
-   first_open_ms=from_ms;
-   if(!ParseJsonIntegerArray(json,"bar_opens",opens,BRIDGE_FOOTPRINT_MAX_BARS,count)) return false;
-   if(count==0) return true;
-   first_open_ms=JsonIntegerField(json,"first_open_ms",-1);
-   if(first_open_ms<0 || first_open_ms>from_ms) return false;
-   for(int i=0;i<count;i++)
-     {
-      if(opens[i]<=from_ms || opens[i]>=to_ms) return false;
-      if(i>0 && opens[i]<=opens[i-1]) return false;
-     }
-   return true;
-  }
-
-// Installs the request's bars after the queue reset cleared the page, so every
-// bar starts counting its own trades at zero.
-bool InstallFootprintBars(const long &opens[],const int count,const long first_open_ms)
-  {
-   if(count<=0) return true;
-   const int bars=count+1;
-   if(ArrayResize(g_footprint_bars,bars)!=bars) return false;
-   g_footprint_bars[0].open_ms=first_open_ms;
-   g_footprint_bars[0].trades=0;
-   for(int i=0;i<count;i++)
-     {
-      g_footprint_bars[i+1].open_ms=opens[i];
-      g_footprint_bars[i+1].trades=0;
-     }
-   g_footprint_bar_count=bars;
-   return true;
-  }
-
-// A footprint page counts the same read into per-price buy/sell totals. It
-// shares the one tick-history slot with the other modes, never adopts a price
-// prefetch and starts none, so no mode inherits another's state. A request may
-// name a run of bars, which the page counts and answers one level list each.
-bool QueueFootprintHistory(const string request_id,const string symbol,const long from_ms,const long to_ms,const long max_ticks,const string json)
-  {
-   if(!g_footprint_counts_enabled)
-     {
-      SendProtocolError("INVALID_MESSAGE","unsupported tick history request");
-      return false;
-     }
-   bool has_carry=false;
-   double carry_price=0.0;
-   string carry_side="";
-   long bar_opens[];
-   int bar_count=0;
-   long first_open_ms=0;
-   if(!ParseFootprintCarry(json,has_carry,carry_price,carry_side) ||
-      !ParseFootprintBars(json,from_ms,to_ms,bar_opens,bar_count,first_open_ms))
-     {
-      SendProtocolError("INVALID_MESSAGE","unsupported tick history request");
-      return false;
-     }
-   // Queueing clears the previous request (and the prefetch); this request's
-   // carry and bars are installed after that reset.
-   if(!QueueTickHistory(request_id,symbol,from_ms,to_ms,max_ticks,false)) return false;
-   g_tick_footprint=true;
-   g_footprint_real_volume=JsonBooleanIsTrue(json,"real_volume");
-   g_footprint_last_basis=(JsonStringField(json,"price_basis")=="last");
-   g_footprint_has_carry=has_carry;
-   g_footprint_carry_price=carry_price;
-   g_footprint_carry_side=carry_side;
-   // The answer reports the request's carry until a counted trade replaces it.
-   g_footprint_answer_has_carry=has_carry;
-   g_footprint_answer_price=carry_price;
-   g_footprint_answer_side=carry_side;
-   if(!InstallFootprintBars(bar_opens,bar_count,first_open_ms))
-     {
-      FailTickHistory("footprint bar allocation failed");
-      return false;
-     }
-   return true;
-  }
-
-// The accepted prefix of one read page, shared by both summary modes: at most
-// `max_ticks` records before `to_ms`, and an incomplete page drops its final
-// millisecond, which the next request reads again from `through_ms`.
-void AcceptTickPagePrefix()
-  {
-   const int copied=ArraySize(g_tick_page);
-   g_tick_accepted=(int)MathMin(copied,g_tick_max);
-   while(g_tick_accepted>0 && g_tick_page[g_tick_accepted-1].time_msc>=g_tick_to) g_tick_accepted--;
-   g_tick_through=g_tick_to;
-   if(g_tick_complete) return;
-   g_tick_through=(g_tick_accepted>0 ? g_tick_page[g_tick_accepted-1].time_msc : g_tick_from);
-   while(g_tick_accepted>0 && g_tick_page[g_tick_accepted-1].time_msc>=g_tick_through) g_tick_accepted--;
-   if(g_tick_accepted==0) g_tick_through=g_tick_from;
-  }
-
-bool PreparePriceTickPayload()
-  {
-   AcceptTickPagePrefix();
-   g_tick_cursor=0;
-   g_tick_rejected=0;
-   g_price_cursor=0;
-   g_price_count=0;
-   if(ArrayResize(g_prices,g_tick_accepted*2)!=g_tick_accepted*2)
-     { FailTickHistory("price counter allocation failed"); return false; }
-   g_tick_header="price-counts";
-   if(!g_tick_complete && g_tick_through>g_tick_from) StartTickPrefetch();
-   return true;
-  }
-
-// Buckets by the integer tick-of-precision (value*10^digits) instead of a
-// formatted string; the price is formatted once per distinct bucket on output.
-bool AddPriceCount(const double value,const double scale,const uint total,const uint bid,const uint ask,const bool bid_seen)
-  {
-   const long price=(long)MathRound(value*scale);
-   int index=0;
-   if(!g_price_index.TryGetValue(price,index))
-     {
-      index=g_price_count;
-      if(index>=ArraySize(g_prices) || !g_price_index.Add(price,index)) return false;
-      g_prices[index].price=value;
-      g_prices[index].total=0;
-      g_prices[index].bid=0;
-      g_prices[index].ask=0;
-      g_prices[index].bid_seen=false;
-      g_price_count++;
-     }
-   g_prices[index].total+=total;
-   g_prices[index].bid+=bid;
-   g_prices[index].ask+=ask;
-   g_prices[index].bid_seen=(g_prices[index].bid_seen || bid_seen);
-   return true;
-  }
-
-bool GrowTickPayload(const int required)
-  {
-   if(required<0 || required>(int)g_max_frame_bytes) return false;
-   const int current=ArraySize(g_tick_payload);
-   if(required<=current) return true;
-   // Geometric growth bounds total copied bytes, including high-cardinality
-   // summaries. Fixed-size growth repeatedly copies an ever larger prefix.
-   const long target=MathMax((long)required,MathMax((long)65536,(long)current*2));
-   const int capacity=(int)MathMin((long)g_max_frame_bytes,target);
-   return ArrayResize(g_tick_payload,capacity)==capacity;
-  }
-
-// Appends one already-serialized JSON fragment to the tick-history frame
-// buffer, shared by the summary modes.
-bool AppendTickPayload(const string entry)
-  {
-   uchar bytes[];
-   if(!Utf8Bytes(entry,bytes)) return false;
-   const int size=ArraySize(bytes);
-   if(size>(int)g_max_frame_bytes-g_tick_payload_size) return false;
-   if(!GrowTickPayload(g_tick_payload_size+size)) return false;
-   ArrayCopy(g_tick_payload,bytes,g_tick_payload_size,0,size);
-   g_tick_payload_size+=size;
-   return true;
-  }
-
-void PollPriceTickPayload()
-  {
-   const int digits=(int)SymbolInfoInteger(g_tick_symbol,SYMBOL_DIGITS);
-   const double scale=MathPow(10.0,digits);
-   const ulong started=GetTickCount64();
-   while(g_tick_cursor<g_tick_accepted)
-     {
-      const int index=g_tick_cursor++;
-      const double bid=g_tick_page[index].bid,ask=g_tick_page[index].ask;
-      const double low=MathMin(bid,ask),high=MathMax(bid,ask);
-      if(index==0) { g_tick_min_quote=low; g_tick_max_quote=high; }
-      else { g_tick_min_quote=MathMin(g_tick_min_quote,low); g_tick_max_quote=MathMax(g_tick_max_quote,high); }
-      const bool valid=(bid>0 && ask>0);
-      const bool bid_changed=((g_tick_page[index].flags&TICK_FLAG_BID)!=0);
-      const bool ask_changed=((g_tick_page[index].flags&TICK_FLAG_ASK)!=0);
-      if(!valid) g_tick_rejected++;
-      if(!AddPriceCount(bid,scale,(valid && (bid_changed || ask_changed) ? 1 : 0),(valid && bid_changed ? 1 : 0),0,true) ||
-         (valid && ask_changed && !AddPriceCount(ask,scale,0,0,1,false)))
-        { FailTickHistory("price counter allocation failed"); return; }
-      if(GetTickCount64()-started>=BRIDGE_TICK_WORK_SLICE_MS) return;
-     }
-   if(g_tick_payload_size==0)
-     {
-      const string tick_size=DoubleToString(SymbolInfoDouble(g_tick_symbol,SYMBOL_TRADE_TICK_SIZE),digits);
-      const string header=SessionEnvelopePrefix("tick_price_history_snapshot","ea-ticks-")+
-                          StringFormat("{\"request_id\":\"%s\",\"symbol\":\"%s\",\"from_ms\":%I64d,\"to_ms\":%I64d,\"tick_size\":\"%s\",\"prices\":[",JsonEscape(g_tick_request),JsonEscape(g_tick_symbol),g_tick_from,g_tick_to,tick_size);
-      if(!AppendTickPayload(header)) { FailTickHistory("price envelope exceeds frame limit"); return; }
-     }
-   while(g_price_cursor<g_price_count)
-     {
-      const int index=g_price_cursor++;
-      const string entry=StringFormat("%s{\"price\":\"%s\",\"total\":%u,\"bid\":%u,\"ask\":%u,\"bid_seen\":%s}",(index>0 ? "," : ""),DoubleToString(g_prices[index].price,digits),g_prices[index].total,g_prices[index].bid,g_prices[index].ask,(g_prices[index].bid_seen ? "true" : "false"));
-      // An unusually broad price set can exceed the frame budget. Reuse the
-      // already-read page through the raw path without sampling or another read.
-      if(StringLen(entry)+512>(int)g_max_frame_bytes-g_tick_payload_size || !AppendTickPayload(entry))
-        {
-         g_tick_aggregate=false;
-         ReleaseTickPrefetch();
-         g_price_index.Clear();
-         ArrayFree(g_prices);
-         PrepareRawTickPayload();
-         return;
-        }
-      if(GetTickCount64()-started>=BRIDGE_TICK_WORK_SLICE_MS) return;
-     }
-   const string low=(g_tick_accepted>0 ? "\""+DoubleToString(g_tick_min_quote,digits)+"\"" : "null");
-   const string high=(g_tick_accepted>0 ? "\""+DoubleToString(g_tick_max_quote,digits)+"\"" : "null");
-   const string suffix=StringFormat("],\"complete\":%s,\"through_ms\":%I64d,\"loaded_ticks\":%d,\"rejected_ticks\":%u,\"min_quote\":%s,\"max_quote\":%s}}",(g_tick_complete ? "true" : "false"),g_tick_through,g_tick_accepted,g_tick_rejected,low,high);
-   if(!AppendTickPayload(suffix)) { FailTickHistory("price envelope exceeds frame limit"); return; }
-   if(!SendPayloadBytes(g_tick_payload,g_tick_payload_size)) { DisconnectAndRetry("tick price snapshot send failed"); return; }
-   PrintFormat("BetterChartsBridge tick page delivered: source=ticks mode=prices records=%d prices=%d bytes=%d read_ms=%I64u work_ms=%I64u complete=%s prefetch=%s",g_tick_accepted,g_price_count,g_tick_payload_size,g_tick_reader_ready_ms-g_tick_started_ms,GetTickCount64()-g_tick_reader_ready_ms,(g_tick_complete ? "yes" : "no"),(g_tick_prefetch_hit ? "hit" : "miss"));
-   ResetActiveTickHistory();
-  }
-
-//--- footprint counts: per-price buy/sell totals of the counted trades -----
-
-double FootprintPositivePrice(const double value)
-  { return (MathIsValidNumber(value) && value>0.0 ? value : 0.0); }
-
-// Whether a record reports a last trade; a last-built feed counts only these.
-bool ReportsLastTrade(const MqlTick &tick)
-  { return ((tick.flags&(TICK_FLAG_LAST|TICK_FLAG_BUY|TICK_FLAG_SELL))!=0 || tick.volume!=0); }
-
-// The weight of a counted trade, or zero when the tick is no trade of the basis.
-double FootprintTradeWeight(const MqlTick &tick)
-  {
-   if(g_footprint_last_basis && !ReportsLastTrade(tick)) return 0.0;
-   if(g_footprint_real_volume)
-     {
-      if(tick.volume_real>0.0) return tick.volume_real;
-      return (tick.volume!=0 ? (double)tick.volume : 0.0);
-     }
-   return ((g_footprint_last_basis || tick.volume!=0 || (tick.flags&TICK_FLAG_BID)!=0) ? 1.0 : 0.0);
-  }
-
-// Where a counted trade trades: a last-built symbol's last, else the bid of a
-// bid-built one, which stands in the last when the feed quotes no bid.
-double FootprintTradePrice(const MqlTick &tick,bool &priced)
-  {
-   const double last=FootprintPositivePrice(tick.last);
-   if(g_footprint_last_basis) { priced=(last>0.0); return last; }
-   const double bid=FootprintPositivePrice(tick.bid);
-   priced=(bid>0.0 || last>0.0);
-   return (bid>0.0 ? bid : last);
-  }
-
-// A bar open restarts the tick rule with no carry; the answer keeps the carry
-// of the last counted trade, so the next page continues the rule from there.
-void RestartFootprintTickRule()
-  {
-   g_footprint_has_carry=false;
-   g_footprint_carry_price=0.0;
-   g_footprint_carry_key=0;
-   g_footprint_carry_side="";
-  }
-
-// The counted ticks arrive in time order, so the bar index only moves forward:
-// a tick at or after a named open belongs to that bar, and the tick rule starts
-// there with no carry.
-void AdvanceFootprintBar(const long time_msc)
-  {
-   while(g_footprint_bar_index+1<g_footprint_bar_count &&
-         g_footprint_bars[g_footprint_bar_index+1].open_ms<=time_msc)
-     {
-      g_footprint_bar_index++;
-      RestartFootprintTickRule();
-     }
-  }
-
-// The level key packs the bar index above the price key, so one hash index holds
-// every bar's levels and one sort orders them bar by bar.
-long FootprintLevelKey(const long price_key)
-  { return ((long)g_footprint_bar_index<<BRIDGE_FOOTPRINT_LEVEL_BAR_SHIFT)+price_key; }
-
-// The tick rule against the carry: up is a buy, down a sell, the carry's own
-// price keeps its side, and a page with no carry buys. Prices compare by their
-// decimal key, so equal spellings of one value stay equal.
-string FootprintTickRuleSide(const long key)
-  {
-   if(!g_footprint_has_carry) return "buy";
-   if(key>g_footprint_carry_key) return "buy";
-   if(key<g_footprint_carry_key) return "sell";
-   return g_footprint_carry_side;
-  }
-
-// The side of a counted trade: exactly one of its own flags, else the quote rule
-// against its own mid, else the tick rule against the carry. A last within half a
-// point of the mid — a mid rounded to the price's digits — names no side.
-string FootprintTradeSide(const MqlTick &tick,const long key,const double scale)
-  {
-   const bool buy_flag=((tick.flags&TICK_FLAG_BUY)!=0);
-   const bool sell_flag=((tick.flags&TICK_FLAG_SELL)!=0);
-   if(buy_flag && !sell_flag) return "buy";
-   if(sell_flag && !buy_flag) return "sell";
-   const double last=FootprintPositivePrice(tick.last);
-   const double bid=FootprintPositivePrice(tick.bid);
-   const double ask=FootprintPositivePrice(tick.ask);
-   if(last>0.0 && bid>0.0 && ask>0.0)
-     {
-      const long last_key=(long)MathRound(last*scale);
-      const long mid_key=(long)MathRound((bid+ask)/2.0*scale);
-      if(last_key-mid_key>BRIDGE_FOOTPRINT_HALF_POINT) return "buy";
-      if(mid_key-last_key>BRIDGE_FOOTPRINT_HALF_POINT) return "sell";
-     }
-   return FootprintTickRuleSide(key);
-  }
-
-// Adds one trade's weight to its price's level, creating the level when the
-// price is first seen; `key` is the traded price in tenths of a digit.
-bool AddFootprintWeight(const double price,const long key,const double weight,const bool is_buy)
-  {
-   int index=0;
-   if(!g_footprint_index.TryGetValue(key,index))
-     {
-      index=g_footprint_level_count;
-      if(index>=ArraySize(g_footprint_levels) || !g_footprint_index.Add(key,index)) return false;
-      g_footprint_levels[index].price=price;
-      g_footprint_levels[index].buy=0.0;
-      g_footprint_levels[index].sell=0.0;
-      g_footprint_keys[index]=key;
-      g_footprint_level_count++;
-     }
-   if(is_buy) g_footprint_levels[index].buy+=weight;
-   else g_footprint_levels[index].sell+=weight;
-   return true;
-  }
-
-// A level's volume: whole trades in tick-count mode, the reported lots with
-// real volume.
-string FootprintVolumeText(const double volume)
-  {
-   if(g_footprint_real_volume) return DoubleToString(volume,8);
-   return StringFormat("%.0f",volume);
-  }
-
-string FootprintCarryJson(const int price_digits)
-  {
-   if(!g_footprint_answer_has_carry) return "null";
-   return StringFormat("{\"price\":\"%s\",\"side\":\"%s\"}",DoubleToString(g_footprint_answer_price,price_digits),g_footprint_answer_side);
-  }
-
-// The answer orders its levels by bar and price, which the packed level key
-// makes one ascending sort. ArraySort needs a plain numeric array, so the keys
-// are sorted and the hash index maps each back to its level.
-void SortFootprintLevels()
-  {
-   ArrayResize(g_footprint_keys,g_footprint_level_count);
-   ArraySort(g_footprint_keys);
-  }
-
-bool PrepareFootprintPayload()
-  {
-   AcceptTickPagePrefix();
-   const int capacity=g_tick_accepted;
-   if(ArrayResize(g_footprint_levels,capacity)!=capacity || ArrayResize(g_footprint_keys,capacity)!=capacity)
-     { FailTickHistory("footprint level allocation failed"); return false; }
-   g_footprint_index.Clear();
-   g_footprint_cursor=0;
-   g_footprint_emitted=0;
-   g_footprint_level_count=0;
-   g_footprint_trades=0;
-   for(int bar=0;bar<g_footprint_bar_count;bar++) g_footprint_bars[bar].trades=0;
-   g_footprint_bar_index=0;
-   g_footprint_emit_bar=-1;
-   g_footprint_bar_levels=0;
-   // The request's carry arrives as decimal text; its key is where the tick
-   // rule compares it against this page's prices.
-   const int digits=(int)SymbolInfoInteger(g_tick_symbol,SYMBOL_DIGITS);
-   if(g_footprint_has_carry) g_footprint_carry_key=(long)MathRound(g_footprint_carry_price*MathPow(10.0,digits+1));
-   g_tick_header="footprint-counts";
-   return true;
-  }
-
-// Counts one accepted tick into the page: its traded price, its side and its
-// weight; a tick that is no trade, or trades nowhere, adds nothing. Every
-// counted trade becomes the carry the answer returns. `failure` names why a
-// trade could not be counted.
-bool CountFootprintTick(const int index,const double scale,string &failure)
-  {
-   failure="";
-   AdvanceFootprintBar(g_tick_page[index].time_msc);
-   const double weight=FootprintTradeWeight(g_tick_page[index]);
-   if(weight<=0.0) return true;
-   bool priced=false;
-   const double price=FootprintTradePrice(g_tick_page[index],priced);
-   if(!priced) return true;
-   const long price_key=(long)MathRound(price*scale);
-   // A price key that reached the bar stride would alias another bar's level.
-   if(price_key<=0 || price_key>=BRIDGE_FOOTPRINT_LEVEL_STRIDE)
-     {
-      failure="footprint price key out of range";
-      return false;
-     }
-   const string side=FootprintTradeSide(g_tick_page[index],price_key,scale);
-   if(!AddFootprintWeight(price,FootprintLevelKey(price_key),weight,side=="buy"))
-     {
-      failure="footprint level allocation failed";
-      return false;
-     }
-   g_footprint_trades++;
-   if(g_footprint_bar_count>0) g_footprint_bars[g_footprint_bar_index].trades++;
-   g_footprint_has_carry=true;
-   g_footprint_carry_price=price;
-   g_footprint_carry_key=price_key;
-   g_footprint_carry_side=side;
-   g_footprint_answer_has_carry=true;
-   g_footprint_answer_price=price;
-   g_footprint_answer_side=side;
-   return true;
-  }
-
-// Appends one JSON fragment of the footprint answer unless the frame budget
-// cannot hold it; an answer that does not fit fails rather than being sampled.
-bool AppendFootprintFragment(const string fragment)
-  {
-   if(StringLen(fragment)+512>(int)g_max_frame_bytes-g_tick_payload_size) return false;
-   return AppendTickPayload(fragment);
-  }
-
-// One level of the answer; `first` suppresses the separating comma.
-bool AppendFootprintLevel(const int index,const bool first,const int price_digits)
-  {
-   const string entry=StringFormat("%s{\"price\":\"%s\",\"buy\":\"%s\",\"sell\":\"%s\"}",(first ? "" : ","),DoubleToString(g_footprint_levels[index].price,price_digits),FootprintVolumeText(g_footprint_levels[index].buy),FootprintVolumeText(g_footprint_levels[index].sell));
-   return AppendFootprintFragment(entry);
-  }
-
-// One bar of a multi-bar answer: its own open, its counted trades and the level
-// list that follows, which the caller closes.
-bool AppendFootprintBar(const int bar)
-  {
-   const string entry=StringFormat("%s{\"open_ms\":%I64d,\"trade_ticks\":%d,\"levels\":[",(g_footprint_emit_bar>=0 ? "," : ""),g_footprint_bars[bar].open_ms,g_footprint_bars[bar].trades);
-   return AppendFootprintFragment(entry);
-  }
-
-// Counts the accepted ticks into per-price buy/sell totals, then streams the
-// levels out, in work slices so heartbeats and commands keep their turns. A
-// request that named bar opens keeps the top-level levels empty and answers one
-// level list per bar, ascending by open; a bar that counted no trade carries no
-// level and is left out.
-void PollFootprintPayload()
-  {
-   const int digits=(int)SymbolInfoInteger(g_tick_symbol,SYMBOL_DIGITS);
-   const double scale=MathPow(10.0,digits+1);
-   const ulong started=GetTickCount64();
-   while(g_footprint_cursor<g_tick_accepted)
-     {
-      const int index=g_footprint_cursor++;
-      string failure="";
-      if(!CountFootprintTick(index,scale,failure)) { FailTickHistory(failure); return; }
-      if(GetTickCount64()-started>=BRIDGE_TICK_WORK_SLICE_MS) return;
-     }
-   if(g_tick_payload_size==0)
-     {
-      SortFootprintLevels();
-      const string tick_size=DoubleToString(SymbolInfoDouble(g_tick_symbol,SYMBOL_TRADE_TICK_SIZE),digits);
-      const string prefix=SessionEnvelopePrefix("tick_footprint_history_snapshot","ea-ticks-")+
-                          StringFormat("{\"request_id\":\"%s\",\"symbol\":\"%s\",\"from_ms\":%I64d,\"to_ms\":%I64d,\"tick_size\":\"%s\",\"complete\":%s,\"through_ms\":%I64d,\"loaded_ticks\":%d,\"trade_ticks\":%d,\"carry\":%s",JsonEscape(g_tick_request),JsonEscape(g_tick_symbol),g_tick_from,g_tick_to,tick_size,(g_tick_complete ? "true" : "false"),g_tick_through,g_tick_accepted,g_footprint_trades,FootprintCarryJson(digits+1));
-      const string header=prefix+(g_footprint_bar_count>0 ? ",\"levels\":[],\"bars\":[" : ",\"levels\":[");
-      if(!AppendTickPayload(header)) { FailTickHistory("footprint envelope exceeds frame limit"); return; }
-     }
-   while(g_footprint_emitted<g_footprint_level_count)
-     {
-      const int slot=g_footprint_emitted++;
-      if(g_footprint_bar_count>0)
-        {
-         const int bar=(int)(g_footprint_keys[slot]>>BRIDGE_FOOTPRINT_LEVEL_BAR_SHIFT);
-         // The sorted keys are bar by bar, so a new bar closes the previous one.
-         if(bar!=g_footprint_emit_bar)
-           {
-            if(g_footprint_emit_bar>=0 && !AppendFootprintFragment("]}"))
-              { FailTickHistory("footprint bars exceed frame limit"); return; }
-            if(!AppendFootprintBar(bar)) { FailTickHistory("footprint bars exceed frame limit"); return; }
-            g_footprint_emit_bar=bar;
-            g_footprint_bar_levels=0;
-           }
-        }
-      int index=0;
-      if(!g_footprint_index.TryGetValue(g_footprint_keys[slot],index))
-        { FailTickHistory("footprint level index lost"); return; }
-      if(!AppendFootprintLevel(index,g_footprint_bar_levels==0,digits+1))
-        { FailTickHistory("footprint levels exceed frame limit"); return; }
-      g_footprint_bar_levels++;
-      if(GetTickCount64()-started>=BRIDGE_TICK_WORK_SLICE_MS) return;
-     }
-   if(g_footprint_emit_bar>=0 && !AppendFootprintFragment("]}"))
-     { FailTickHistory("footprint bars exceed frame limit"); return; }
-   if(!AppendTickPayload("]}}")) { FailTickHistory("footprint envelope exceeds frame limit"); return; }
-   if(!SendPayloadBytes(g_tick_payload,g_tick_payload_size)) { DisconnectAndRetry("tick footprint snapshot send failed"); return; }
-   PrintFormat("BetterChartsBridge tick page delivered: source=ticks mode=footprint records=%d trades=%d levels=%d bytes=%d read_ms=%I64u work_ms=%I64u complete=%s",g_tick_accepted,g_footprint_trades,g_footprint_level_count,g_tick_payload_size,g_tick_reader_ready_ms-g_tick_started_ms,GetTickCount64()-g_tick_reader_ready_ms,(g_tick_complete ? "yes" : "no"));
-   ResetActiveTickHistory();
-  }
-
-bool PrepareRawTickPayload()
-  {
-      const int digits=(int)SymbolInfoInteger(g_tick_symbol,SYMBOL_DIGITS);
-      const string tick_size=DoubleToString(SymbolInfoDouble(g_tick_symbol,SYMBOL_TRADE_TICK_SIZE),digits);
-      g_tick_header=SessionEnvelopePrefix("tick_history_snapshot","ea-ticks-")+
-                    StringFormat("{\"request_id\":\"%s\",\"symbol\":\"%s\",\"from_ms\":%I64d,\"to_ms\":%I64d,\"tick_size\":\"%s\",\"ticks\":[",JsonEscape(g_tick_request),JsonEscape(g_tick_symbol),g_tick_from,g_tick_to,tick_size);
-      uchar header_bytes[];
-      if(!Utf8Bytes(g_tick_header,header_bytes)) { FailTickHistory("invalid tick history envelope"); return false; }
-      // Reserve the larger false-complete suffix; true is one byte shorter.
-      g_tick_budget=(int)g_max_frame_bytes-ArraySize(header_bytes)-21;
-      if(g_tick_budget<0) { FailTickHistory("tick history envelope exceeds frame limit"); return false; }
-      g_tick_payload_size=ArraySize(header_bytes);
-      const int reserve=(int)MathMin((long)g_max_frame_bytes,g_tick_payload_size+g_tick_max*160+21);
-      if(ArrayResize(g_tick_payload,reserve)!=reserve) { FailTickHistory("tick buffer allocation failed"); return false; }
-      ArrayCopy(g_tick_payload,header_bytes,0,0,g_tick_payload_size);
-      g_tick_cursor=0;
-      g_tick_emitted=0;
-      g_tick_bytes=0;
-   return true;
-  }
-
-void PollTickHistory()
-  {
-   // An unclaimed prefetch (profile cancelled or abandoned) must not hold a reader.
-   if(g_prefetch_reader!=INVALID_HANDLE && g_tick_request=="" && GetTickCount64()-g_prefetch_started_ms>BRIDGE_PREFETCH_TTL_MS)
-      ReleaseTickPrefetch();
-   if(g_tick_request=="" || g_state!=BRIDGE_READY) return;
-   if(g_tick_header=="")
-     {
-      if(GetTickCount64()-g_tick_started_ms>120000) { FailTickHistory("tick history synchronization timed out"); return; }
-      if(g_tick_reader==INVALID_HANDLE)
-        {
-         if(GetTickCount64()-g_tick_attempt_ms>=250) StartTickReaderAttempt();
-         return;
-        }
-      if(!FileIsExist(g_tick_file)) return;
-      const int file=FileOpen(g_tick_file,FILE_READ|FILE_BIN);
-      if(file==INVALID_HANDLE) return;
-      const int magic=FileReadInteger(file,INT_VALUE);
-      uchar reader_version[BRIDGE_READER_VERSION_BYTES];
-      // The connect-time probe validated the version; the page parser only
-      // skips those bytes and fails closed on any other magic.
-      const bool versioned=(magic==BRIDGE_READER_MAGIC &&
-                            FileReadArray(file,reader_version,0,BRIDGE_READER_VERSION_BYTES)==(uint)BRIDGE_READER_VERSION_BYTES);
-      const int error=(versioned ? FileReadInteger(file,INT_VALUE) : -1);
-      const int copied=(versioned ? FileReadInteger(file,INT_VALUE) : -1);
-      bool valid=(versioned && error==0 && copied>=0 && copied<=g_tick_max+1 &&
-                  FileSize(file)==BRIDGE_READER_HEADER_BYTES+(ulong)copied*sizeof(MqlTick));
-      if(valid && copied>0)
-        {
-         ArrayResize(g_tick_page,copied);
-         valid=(FileReadArray(file,g_tick_page,0,copied)==(uint)copied);
-        }
-      FileClose(file);
-      ReleaseTickReader();
-      if(magic==BRIDGE_READER_MAGIC_LEGACY) { FailTickHistory("tick history reader is outdated; update BetterChartsTickHistoryReader"); return; }
-      if(versioned && copied==0 && (error==4401 || error==4403)) return;
-      if(!valid) { FailTickHistory("tick history reader failed"); return; }
-      for(int i=0;i<copied;i++)
-        {
-         if(g_tick_page[i].time_msc<g_tick_from || (i>0 && g_tick_page[i-1].time_msc>g_tick_page[i].time_msc))
-           { FailTickHistory("invalid tick history reader page"); return; }
-        }
-      g_tick_reader_ready_ms=GetTickCount64();
-      g_tick_complete=!(copied>(int)g_tick_max && g_tick_page[(int)g_tick_max].time_msc<g_tick_to);
-      if(g_tick_aggregate)
-        {
-         if(!PreparePriceTickPayload()) return;
-        }
-      else if(g_tick_footprint)
-        {
-         if(!PrepareFootprintPayload()) return;
-        }
-      else if(!PrepareRawTickPayload()) return;
-     }
-   if(g_tick_aggregate) { PollPriceTickPayload(); return; }
-   if(g_tick_footprint) { PollFootprintPayload(); return; }
-   const int digits=(int)SymbolInfoInteger(g_tick_symbol,SYMBOL_DIGITS);
-   const int copied=ArraySize(g_tick_page);
-   const ulong started=GetTickCount64();
-   // Bound JSON work per timer turn so heartbeat, quotes and execution keep
-   // their normal schedules even when a page contains tens of thousands of ticks.
-   while(g_tick_cursor<copied && g_tick_emitted<(int)g_tick_max)
-     {
-      const int i=g_tick_cursor++;
-      if(g_tick_page[i].time_msc>=g_tick_to) { g_tick_cursor=copied; break; }
-      const string entry=TickJson(g_tick_page[i],digits);
-      const int bytes=StringLen(entry)+(g_tick_emitted>0 ? 1 : 0);
-      if(bytes>g_tick_budget-g_tick_bytes)
-        {
-         if(g_tick_emitted==0) { FailTickHistory("tick record exceeds frame budget"); return; }
-         g_tick_complete=false;
-         g_tick_cursor=copied;
-         break;
-        }
-      uchar entry_bytes[];
-      if(!Utf8Bytes(entry,entry_bytes)) { FailTickHistory("invalid tick record encoding"); return; }
-      const int required=g_tick_payload_size+bytes+21;
-      if(!GrowTickPayload(required)) { FailTickHistory("tick buffer allocation failed"); return; }
-      if(g_tick_emitted>0) g_tick_payload[g_tick_payload_size++]=',';
-      ArrayCopy(g_tick_payload,entry_bytes,g_tick_payload_size,0,ArraySize(entry_bytes));
-      g_tick_payload_size+=ArraySize(entry_bytes);
-      g_tick_bytes+=bytes;
-      g_tick_emitted++;
-      if(GetTickCount64()-started>=BRIDGE_TICK_WORK_SLICE_MS) return;
-     }
-   const string suffix=(g_tick_complete ? "],\"complete\":true}}" : "],\"complete\":false}}");
-   uchar suffix_bytes[];
-   if(!Utf8Bytes(suffix,suffix_bytes)) { FailTickHistory("invalid tick envelope suffix"); return; }
-   ArrayCopy(g_tick_payload,suffix_bytes,g_tick_payload_size,0,ArraySize(suffix_bytes));
-   g_tick_payload_size+=ArraySize(suffix_bytes);
-   if(!SendPayloadBytes(g_tick_payload,g_tick_payload_size)) { DisconnectAndRetry("tick history snapshot send failed"); return; }
-   PrintFormat("BetterChartsBridge tick page delivered: source=ticks mode=raw records=%d bytes=%d read_ms=%I64u work_ms=%I64u complete=%s",g_tick_emitted,g_tick_payload_size,g_tick_reader_ready_ms-g_tick_started_ms,GetTickCount64()-g_tick_reader_ready_ms,(g_tick_complete ? "yes" : "no"));
-   CancelTickHistory();
   }
 
 bool SameBar(const MqlRates &a,const MqlRates &b)
@@ -3973,10 +2896,7 @@ void HandleFrame(const string json)
         }
       g_max_frame_bytes=(uint)frame_bytes;
       g_max_ticks_per_page=(uint)page_ticks;
-      g_price_counts_enabled=JsonBooleanIsTrue(json,"tick_price_counts");
-      g_footprint_counts_enabled=JsonBooleanIsTrue(json,"tick_footprint_counts");
       g_partial_close_enabled=JsonBooleanIsTrue(json,"partial_close");
-      g_other_symbol_series_enabled=JsonBooleanIsTrue(json,"other_symbol_series");
       g_tick_stream_enabled=JsonBooleanIsTrue(json,"tick_stream");
       g_session_id=session_id;
       g_state=BRIDGE_READY;
@@ -4002,16 +2922,13 @@ void HandleFrame(const string json)
       const long before_ms=JsonIntegerField(json,"before_ms",-1);
       if(before_ms>0)
         {
-         // Lazy loading: this reads older candles only, so the active feed the
-         // window established stays exactly as it was.
-         ENUM_TIMEFRAMES page_timeframe=PERIOD_CURRENT;
-         ParseTimeframe(timeframe,page_timeframe);
-         HandleHistoryPageRequest(request_id,symbol,timeframe,page_timeframe,bars,before_ms);
+         // Older pages are read by the history service: answer the correlated
+         // error so this request fails, never the session.
+         SendCorrelatedHistoryError(request_id,"history is served by the history service");
         }
       else
         {
          ENUM_TIMEFRAMES requested_timeframe;
-         CancelTickHistory();
          g_history_ready=false;
          g_have_last_bar=false;
          g_have_last_quote=false;
@@ -4023,15 +2940,9 @@ void HandleFrame(const string json)
      }
    else if(type=="tick_history_request")
      {
-      const string request_id=JsonStringField(json,"id");
-      const string symbol=JsonStringField(json,"symbol");
-      const long from_ms=JsonIntegerField(json,"from_ms",-1);
-      const long to_ms=JsonIntegerField(json,"to_ms",-1);
-      const long max_ticks=JsonIntegerField(json,"max_ticks",0);
-      // `footprint_counts` selects the per-price buy/sell answer; a request
-      // without it keeps the raw or the price-count page.
-      if(JsonBooleanIsTrue(json,"footprint_counts")) QueueFootprintHistory(request_id,symbol,from_ms,to_ms,max_ticks,json);
-      else QueueTickHistory(request_id,symbol,from_ms,to_ms,max_ticks,JsonBooleanIsTrue(json,"price_counts"));
+      // Tick pages are served by the history service only; nothing of the
+      // request is read here, so every page is refused the same way.
+      SendCorrelatedHistoryError(JsonStringField(json,"id"),"history is served by the history service");
      }
    else if(type=="symbol_search_request")
      {
@@ -4144,11 +3055,8 @@ void TryConnect()
    g_max_frame_bytes=BRIDGE_MAX_FRAME;
    g_max_ticks_per_page=5000;
    g_session_id="";
-   g_footprint_counts_enabled=false;
    g_partial_close_enabled=false;
-   g_other_symbol_series_enabled=false;
    g_tick_stream_enabled=false;
-   ClearPendingHistoryPages();
    ClearPendingInitialHistory();
    ClearPendingSymbolSearch();
    ResetTickStream();
@@ -4295,9 +3203,7 @@ void OnTimer()
         }
      }
    PollPendingInitialHistory();
-   PollPendingHistoryPages();
    PollPendingSymbolSearch();
-   PollTickHistory();
   }
 
 int OnInit()
@@ -4349,3 +3255,4 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,const MqlTradeRequest &
    HandleCommandTransaction(trans);
    if(g_state==BRIDGE_READY) RefreshAccountAndPortfolioSnapshots();
   }
+
