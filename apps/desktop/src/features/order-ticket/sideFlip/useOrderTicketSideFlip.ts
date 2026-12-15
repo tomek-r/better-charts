@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import type { RiskSide } from '../../../shared/bridge/types';
-import { quoteDigits, ticketPrice } from '../../../shared/format';
+import { quoteDigits, positiveTickSize, ticketPrice } from '../../../shared/format';
 import { resolveStagedDragOrderKind, type StagedOrderQuote } from '../../chart/engine/trading/stagedOrderKind';
 import type { BridgeSessionStores } from '../../bridge/bridgeSessionStores';
 import { flipExits, sideReference, type FlippedExits } from './sideFlip';
@@ -85,11 +85,12 @@ export function useOrderTicketSideFlip(
         }
         const targetEntry = nextKind === 'market' ? quoteEntryFor(side) : keptEntry;
         setters.setRiskSide(side);
+        const targetTickSize = positiveTickSize(bridgeStores.market.getState().instrument?.tickSize);
         if (nextKind === 'market') {
-          setters.setEntry(ticketPrice(targetEntry, ticketDigits()));
+          setters.setEntry(ticketPrice(targetEntry, ticketDigits(), targetTickSize));
         }
         if (draft.slOn || draft.tpOn) {
-          const carried = flipExits(draft, targetEntry, ticketDigits());
+          const carried = flipExits(draft, targetEntry, ticketDigits(), targetTickSize);
           if (carried) {
             applyFlippedExits(setters, carried);
           } else {
@@ -103,7 +104,8 @@ export function useOrderTicketSideFlip(
         return;
       }
       const newEntry = quoteEntryFor(side);
-      const flipped = draft.riskSide === '' ? undefined : flipExits(draft, newEntry, ticketDigits());
+      const newEntryTickSize = positiveTickSize(bridgeStores.market.getState().instrument?.tickSize);
+      const flipped = draft.riskSide === '' ? undefined : flipExits(draft, newEntry, ticketDigits(), newEntryTickSize);
       setters.setRiskSide(side);
       if (!flipped) {
         resetOrderDraft();
@@ -111,7 +113,7 @@ export function useOrderTicketSideFlip(
         return;
       }
       // The levels keep their distance on the other side; the entry is the new side's quote.
-      setters.setEntry(ticketPrice(newEntry, ticketDigits()));
+      setters.setEntry(ticketPrice(newEntry, ticketDigits(), newEntryTickSize));
       applyFlippedExits(setters, flipped);
       stageOrderDraft(side, false);
     },

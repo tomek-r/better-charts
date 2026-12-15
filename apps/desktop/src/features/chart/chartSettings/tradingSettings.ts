@@ -37,6 +37,13 @@ const POSITIONS_AND_ORDERS_FIELD = settingField(
   DEFAULT_TRADING_DISPLAY_OPTIONS.positionsAndOrders,
 );
 
+const REVERSE_POSITION_BUTTON_FIELD = settingField(
+  'checkbox',
+  'reversePositionButton',
+  'Reverse position',
+  DEFAULT_TRADING_DISPLAY_OPTIONS.reversePositionButton,
+  { visibleWhen: TRADING_CONTROLS_VISIBILITY },
+);
 const TRADING_CONTROLS_FIELD = settingField(
   'choice',
   'tradingControls',
@@ -92,6 +99,7 @@ const ALIGNMENT_FIELD = settingField(
 const TRADING_APPEARANCE_FIELDS: readonly ChartSettingField[] = [
   POSITIONS_AND_ORDERS_FIELD,
   TRADING_CONTROLS_FIELD,
+  REVERSE_POSITION_BUTTON_FIELD,
   PROFIT_AND_LOSS_VALUE_FIELD,
   POSITION_PNL_FIELD,
   BRACKET_PNL_FIELD,

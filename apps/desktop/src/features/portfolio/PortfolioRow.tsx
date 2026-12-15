@@ -9,6 +9,8 @@ import { formatAccountAmount, type PortfolioAccount } from './accountAmount';
 interface PortfolioRowProps {
   position: OpenPosition;
   account: PortfolioAccount;
+  /** The chart symbol a reversal opens its opposite side on. */
+  activeSymbol: string | undefined;
   /** Bridge capability: false/absent means partial close is never offered. */
   partialCloseAvailable: boolean;
   /** True while this row's close command is in flight. */
@@ -16,8 +18,12 @@ interface PortfolioRowProps {
   /** True while any command is in flight. */
   commandInFlight: boolean;
   onOpenSymbol: (symbol: string) => Promise<void>;
-  /** `null` closes the whole position. */
+  /** `null` closes the whole position. Sends it at once: the custom-volume form already confirmed it. */
   onClose: (volume: string | null) => Promise<void>;
+  /** `null` closes the whole position. Asks for confirmation while one-click trading is off. */
+  onConfirmClose: (volume: string | null) => void;
+  /** Closes the position and opens the opposite side; asks first while one-click trading is off. */
+  onReverse: () => void;
 }
 
 const FINISH_PARTIAL_FIRST = 'Finish or cancel the partial close first';
@@ -28,11 +34,14 @@ const POSITION_DIRECTION: Record<string, string> = { buy: 'long', sell: 'short' 
 export function PortfolioRow({
   position,
   account,
+  activeSymbol,
   partialCloseAvailable,
   closing,
   commandInFlight,
   onOpenSymbol,
   onClose,
+  onConfirmClose,
+  onReverse,
 }: PortfolioRowProps) {
   const [customVolumeOpen, setCustomVolumeOpen] = useState(false);
   const limits = partialCloseLimits(position, partialCloseAvailable);
@@ -64,7 +73,7 @@ export function PortfolioRow({
                 disabled={locked || customVolumeOpen}
                 title={customVolumeOpen ? FINISH_PARTIAL_FIRST : undefined}
                 aria-busy={closing}
-                onClick={() => void onClose(null)}
+                onClick={() => onConfirmClose(null)}
               >
                 {closing ? 'Closing…' : 'Close'}
               </button>
@@ -73,11 +82,19 @@ export function PortfolioRow({
                   limits={limits}
                   className="action-button partial-caret"
                   disabled={locked || customVolumeOpen}
-                  onClosePart={(volume) => void onClose(volume)}
+                  onClosePart={(volume) => onConfirmClose(volume)}
                   onCustomVolume={() => setCustomVolumeOpen(true)}
                 />
               )}
             </div>
+            <button
+              type="button"
+              className="action-button portfolio-reverse"
+              disabled={locked || customVolumeOpen || position.symbol !== activeSymbol}
+              onClick={onReverse}
+            >
+              Reverse
+            </button>
           </div>
         </div>
         <dl className="portfolio-figures">

@@ -116,6 +116,8 @@ export interface PositionOverlayState {
     posCloses?: CancelChipHit[];
     /** ▾ segments after a position's ✕ (only for positions with `partialClose`). */
     posPartials?: CancelChipHit[];
+    /** ⇄ segments after a position's ✕ and ▾ (only while the Trading settings offer reverse). */
+    posReverses?: CancelChipHit[];
     orderCancels?: CancelChipHit[];
     /** ✕ chips on the SL/TP rows — REMOVE that level (modify with the "0"
      *  sentinel). Ids follow the line convention (`order:` prefix for orders). */
@@ -136,6 +138,7 @@ export type PositionHitLists = Required<
     | 'tpHandles'
     | 'posCloses'
     | 'posPartials'
+    | 'posReverses'
     | 'orderCancels'
     | 'slClears'
     | 'tpClears'

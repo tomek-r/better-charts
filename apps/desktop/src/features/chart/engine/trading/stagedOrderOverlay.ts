@@ -73,6 +73,7 @@ export interface StagedOrderState {
   digits: number;
   /** Price units in one point, which the points P&L divides by; the digits' last place when unreported. */
   pointSize?: number;
+  tickSize?: number;
   /** What the Trading tab of the settings shows of the draft rows, and how they align. */
   displayOptions?: TradingDisplayOptions;
   /** Epoch ms when the current bar closes — drives the axis countdown tag. */

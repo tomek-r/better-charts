@@ -3,6 +3,7 @@ import { brokerSymbolFixture, gotoWithStub, stubInvocations } from './helpers/ta
 import { tradingPortfolio } from './helpers/tradingPortfolio';
 import { gotoRiskBandStub } from './helpers/riskBandStub';
 import { fillExitPrice, openTradePanel } from './helpers/panel';
+import { seedOneClickTradingOn } from './helpers/oneClickTrading';
 
 /**
  * Pins how the chart host routes pointer, touch and key events to the trading gestures: aborting events
@@ -159,6 +160,14 @@ for (const action of ['close', 'cancel'] as const) {
   const chipOf = async (page: Page) => (await geometry(page))[action === 'close' ? 'posCloses' : 'orderCancels'][0];
 
   test.describe(`${action} chip press`, () => {
+    // The close chip asks for confirmation while one-click trading is off, so this suite
+    // presses it with one-click trading on and measures the chip's own pointer routing.
+    if (action === 'close') {
+      test.beforeEach(async ({ page }) => {
+        await seedOneClickTradingOn(page);
+      });
+    }
+
     test('pointerup on a still press sends exactly one command', async ({ page }) => {
       await readyWithTradingLines(page);
       const chip = await chipOf(page);

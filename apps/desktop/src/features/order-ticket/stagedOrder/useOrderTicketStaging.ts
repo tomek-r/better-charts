@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
 import { useEventCallback } from '../../../shared/identity/useEventCallback';
 import type { RiskSide } from '../../../shared/bridge/types';
-import { ticketPrice } from '../../../shared/format';
+import { positiveTickSize, ticketPrice } from '../../../shared/format';
 import { useNotifyError } from '../../../shared/ui/notification/ErrorNotifications';
 import type { BridgeSessionStores } from '../../bridge/bridgeSessionStores';
 import { defaultStopLossPrice } from '../exits/defaultStopLoss';
@@ -78,6 +78,7 @@ export function useOrderTicketStaging(inputs: StagingInputs, stores: OrderTicket
 
       const draft = stores.draft.getState();
       const digits = instrumentDigitsRef.current;
+      const tickSize = positiveTickSize(instrument?.tickSize);
       let price = fresh ? NaN : Number(draft.entry);
       if (!Number.isFinite(price) || price <= 0) {
         const fallback = quoteEntryFor(side);
@@ -85,7 +86,7 @@ export function useOrderTicketStaging(inputs: StagingInputs, stores: OrderTicket
           return;
         }
         price = fallback;
-        setters.setEntry(ticketPrice(price, digits));
+        setters.setEntry(ticketPrice(price, digits, tickSize));
       }
       if (!draft.orderVolume.trim()) {
         setters.setOrderVolume(defaultOrderVolume(instrument));

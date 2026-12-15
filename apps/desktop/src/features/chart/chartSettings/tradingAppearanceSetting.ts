@@ -25,6 +25,7 @@ export function tradingDisplayOptionsOf(values: TradingSettingValues): TradingDi
   const defaults = DEFAULT_TRADING_DISPLAY_OPTIONS;
   return {
     positionsAndOrders: readBoolean(values.positionsAndOrders, defaults.positionsAndOrders),
+    reversePositionButton: readBoolean(values.reversePositionButton, defaults.reversePositionButton),
     tradingControls: readOption(values.tradingControls, TRADING_CONTROLS_VISIBILITIES, defaults.tradingControls),
     profitAndLossValue: readBoolean(values.profitAndLossValue, defaults.profitAndLossValue),
     positionPnl: toggledPnlOf(values.positionPnl, defaults.positionPnl),

@@ -12,10 +12,12 @@ interface OrderTicketActionProps {
   canCheckOrder: boolean;
   orderCheckLoading: boolean;
   startOrderReview: () => void;
+  startOneClickOrder: () => void;
   side: RiskSide;
+  submitting: boolean;
 }
 
-type TicketActionSnapshot = Pick<OrderTicketActionProps, 'canCheckOrder' | 'orderCheckLoading' | 'side'>;
+type TicketActionSnapshot = Pick<OrderTicketActionProps, 'canCheckOrder' | 'orderCheckLoading' | 'side' | 'submitting'>;
 type TicketActionSourceStates = {
   draft: ReturnType<OrderTicketStores['draft']['getState']>;
   broker: ReturnType<OrderTicketStores['broker']['getState']>;
@@ -79,7 +81,12 @@ function createTicketActionSelectorStore(ticket: OrderTicketStores, bridge: Brid
       broker,
       quote: sources.quote,
     });
-    return { canCheckOrder: gate.canCheckOrder, orderCheckLoading: broker.orderCheckLoading, side: draft.riskSide };
+    return {
+      canCheckOrder: gate.canCheckOrder,
+      orderCheckLoading: broker.orderCheckLoading,
+      side: draft.riskSide,
+      submitting: broker.submittingSide !== undefined,
+    };
   };
   const sameSources = (left: TicketActionSourceStates, right: TicketActionSourceStates) =>
     left.draft === right.draft &&
@@ -94,7 +101,8 @@ function createTicketActionSelectorStore(ticket: OrderTicketStores, bridge: Brid
   const sameSelection = (left: TicketActionSnapshot, right: TicketActionSnapshot) =>
     left.canCheckOrder === right.canCheckOrder &&
     left.orderCheckLoading === right.orderCheckLoading &&
-    left.side === right.side;
+    left.side === right.side &&
+    left.submitting === right.submitting;
 
   const initialSources = readInitialSources();
   const initialSelection = select(initialSources);
@@ -148,5 +156,6 @@ export function useOrderTicketAction(): OrderTicketActionProps {
   return {
     ...selection,
     startOrderReview: actions.startOrderReview,
+    startOneClickOrder: actions.startOneClickOrder,
   };
 }

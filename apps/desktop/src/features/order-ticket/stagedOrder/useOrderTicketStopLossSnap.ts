@@ -13,7 +13,11 @@ import { useOrderTicketStores } from '../draft/orderTicketContext';
  * stop is dragged or typed (snap happens on commit/blur) and does nothing for a stop already
  * inside the band, so quote ticks do not rewrite it.
  */
-export function useOrderTicketStopLossSnap(slBand: StopLossBand | undefined, digits: number | undefined): void {
+export function useOrderTicketStopLossSnap(
+  slBand: StopLossBand | undefined,
+  digits: number | undefined,
+  tickSize?: number,
+): void {
   const stores = useOrderTicketStores();
   const setters = stores.setters.draft;
   const { stopLoss, slOn, riskSide, ticketStage, stagedDragging, stopLossEditing } = useStore(
@@ -47,7 +51,7 @@ export function useOrderTicketStopLossSnap(slBand: StopLossBand | undefined, dig
     }
     const held = clampStopLoss(level, riskSide, slBand);
     if (held.edge !== null) {
-      setters.setStopLoss(ticketPrice(held.price, digits));
+      setters.setStopLoss(ticketPrice(held.price, digits, tickSize));
     }
-  }, [slBand, digits, slOn, stopLoss, riskSide, ticketStage, stagedDragging, stopLossEditing, setters]);
+  }, [slBand, digits, tickSize, slOn, stopLoss, riskSide, ticketStage, stagedDragging, stopLossEditing, setters]);
 }

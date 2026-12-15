@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { gotoWithStub, openPositionFixture, STUB_NOW, wasInvoked } from './helpers/tauriStub';
+import { seedOneClickTradingOn } from './helpers/oneClickTrading';
 
 interface Chip {
   id: string;
@@ -12,6 +13,9 @@ interface ChipGeometry {
 }
 
 async function openChart(page: Page, position: Record<string, unknown> = {}, partialClose = true) {
+  // One-click trading on: these specs measure the chips themselves, and the confirmation the
+  // default off setting adds is covered by one-click-close-confirm.spec.ts.
+  await seedOneClickTradingOn(page);
   await gotoWithStub(page, {
     partialClose,
     responses: {

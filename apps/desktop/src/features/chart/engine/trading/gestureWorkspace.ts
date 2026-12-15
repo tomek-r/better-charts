@@ -27,7 +27,12 @@ export type TradingGestureWorkspace = {
   readonly applyPositionModify: (payload: { positionId: string; stopLoss?: number; takeProfit?: number }) => void;
   readonly applyLevelClear: (level: 'sl' | 'tp', targetKey: string) => void;
   readonly closeActionsRef: SharedCell<
-    { close: (positionId: string) => void; cancel: (orderId: string) => void } | undefined
+    | {
+        close: (positionId: string) => void;
+        reverse: (positionId: string) => void;
+        cancel: (orderId: string) => void;
+      }
+    | undefined
   >;
   readonly partialCloseChipPortRef: SharedCell<PartialCloseChipPort | undefined>;
 };

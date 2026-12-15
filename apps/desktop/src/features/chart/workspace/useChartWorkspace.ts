@@ -36,11 +36,17 @@ export function useChartWorkspace() {
   const dragModifyRef = useRef<{ enabled: boolean; dispatch: (draft: PendingModification) => void } | undefined>(
     undefined,
   );
-  // Fresh ✕ dispatchers for the custom overlay's close/cancel chips: the
-  // capture handlers mount once, but requestClosePosition/requestCancelOrder
-  // close over account/closingTarget state — same ref pattern as dragModifyRef.
+  // Fresh ✕/⇄ dispatchers for the custom overlay's close, reverse and cancel
+  // chips: the capture handlers mount once, but requestClosePosition/
+  // requestCancelOrder close over account/closingTarget state — same ref
+  // pattern as dragModifyRef.
   const closeActionsRef = useRef<
-    { close: (positionId: string) => void; cancel: (orderId: string) => void } | undefined
+    | {
+        close: (positionId: string) => void;
+        reverse: (positionId: string) => void;
+        cancel: (orderId: string) => void;
+      }
+    | undefined
   >(undefined);
   // The DOM host of the partial-close menu registers itself here so the painted
   // ▾ chip (engine) can open it without importing React.

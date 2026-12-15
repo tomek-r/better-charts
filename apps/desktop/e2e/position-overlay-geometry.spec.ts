@@ -34,7 +34,8 @@ for (const [name, frame] of Object.entries(scenarios)) {
       const golden = GOLDEN[`${name} / ${pass}`];
 
       expect(describeOps(ops)).toBe(golden.ops);
-      expect(hitData(hit)).toEqual(JSON.parse(golden.hit));
+      // The fixtures paint no reverse chip, so its hit list is the one entry the recorded hits lack.
+      expect(hitData(hit)).toEqual({ ...JSON.parse(golden.hit), posReverses: [] });
       expect(hit.toPrice?.(viewport.priceToY(150))).toBeCloseTo(150, 9);
     });
   }
@@ -53,6 +54,29 @@ test('a pane without size records only an empty label list and paints nothing', 
 
   expect(ops).toEqual([]);
   expect(hit).toEqual({ labels: [] });
+});
+
+test('the ⇄ chip follows the ✕ and the ▾, widening the row it sits on by one chip', () => {
+  const displayOptions: TradingDisplayOptions = { ...DEFAULT_TRADING_DISPLAY_OPTIONS, reversePositionButton: true };
+  const frame = { ...scenarios['partial close available and no P&L yet'], displayOptions };
+  const { hit } = renderFrames('labels', [frame]);
+  const chipOf = (chips: { id: string; x: number; y: number }[] | undefined, id: string) =>
+    chips?.find((chip) => chip.id === id);
+
+  const close = chipOf(hit.posCloses, 'pos-partial');
+  const partial = chipOf(hit.posPartials, 'pos-partial');
+  const reverse = chipOf(hit.posReverses, 'pos-partial');
+  if (!close || !partial || !reverse) {
+    throw new Error('the overlay painted no chips for the reversing position');
+  }
+  expect(partial.x - close.x).toBe(22);
+  expect(reverse.x - partial.x).toBe(22);
+  expect(reverse.y).toBe(close.y);
+
+  const withoutReverse = entryLabelWidth(
+    renderFrames('labels', [{ ...frame, displayOptions: { ...displayOptions, reversePositionButton: false } }]),
+  );
+  expect(entryLabelWidth(renderFrames('labels', [frame]))).toBe((withoutReverse ?? 0) + 22);
 });
 
 /** The vertical bracket connector: the grouped rows' one purely vertical stroke, wherever it sits. */

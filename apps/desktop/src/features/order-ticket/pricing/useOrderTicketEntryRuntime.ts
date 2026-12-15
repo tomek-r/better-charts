@@ -9,6 +9,7 @@ import type { QuoteSnapshot } from '../../../shared/bridge/types';
 
 export function useOrderTicketEntryRuntime(
   inputs: Pick<OrderTicketInputs, 'quote'> & {
+    tickSize?: number;
     getCurrentQuote?: () => QuoteSnapshot | undefined;
   },
 ): OrderTicketEntryEffectsInput {
@@ -26,6 +27,7 @@ export function useOrderTicketEntryRuntime(
   return {
     ...draft,
     quote: inputs.quote,
+    tickSize: inputs.tickSize,
     getCurrentQuote: inputs.getCurrentQuote,
     setEntry: setters.setEntry,
     setStopLoss: setters.setStopLoss,

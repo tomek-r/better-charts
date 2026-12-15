@@ -20,6 +20,8 @@ export type OrderTicketCoordination = {
   pendingRiskRequestRef: RefObject<(() => Promise<unknown>) | undefined>;
   orderCheckGeneration: RefObject<number>;
   orderCheckPending: RefObject<OrderCheckPending | undefined>;
+  /** One-click arming: the check generation and side that submit as soon as the fresh check lands. */
+  oneClickAutoSubmitRef: RefObject<{ generation: number; side: RiskSide } | undefined>;
   unitsAutoMode: RefObject<RiskUnitsMode>;
   riskBrokerVersion: RefObject<number | undefined>;
   riskPreviewDisplayRef: RefObject<RiskPreview | undefined>;
@@ -140,6 +142,7 @@ export function createOrderTicketStores() {
     pendingRiskRequestRef: { current: undefined },
     orderCheckGeneration: { current: 0 },
     orderCheckPending: { current: undefined },
+    oneClickAutoSubmitRef: { current: undefined },
     unitsAutoMode: { current: 'money' },
     riskBrokerVersion: { current: undefined },
     riskPreviewDisplayRef: { current: undefined },

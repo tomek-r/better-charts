@@ -5,12 +5,14 @@ import type { OrderLine, PositionDrag, PositionHitLists, PositionLine } from './
 import {
   HANDLE_ROW_OFFSET,
   PARTIAL_CHIP_OFFSET,
+  REVERSE_CHIP_OFFSET,
   ROW_FONT_REGULAR,
   ROW_HALF_HEIGHT,
   TRADING_COLORS,
   drawCancelChip,
   drawHandle,
   drawPartialChip,
+  drawReverseChip,
   drawShortPriceLine,
   exitHandle,
   exitHandleLabel,
@@ -194,8 +196,9 @@ function positionTag(
   return { label: 'P&L ', trailing: { amount, parts: [units, ...rr] } };
 }
 
-/** A live position row: ✕ (plus ▾ when partial close is available) and the P&L handle.
- *  Returns the row's right edge once painted in the labels pass, so the bracket connector can sit beside it. */
+/** A live position row: ✕ (plus ▾ when partial close is available, plus ⇄ while reverse is offered)
+ *  and the P&L handle. Returns the row's right edge once painted in the labels pass, so the bracket
+ *  connector can sit beside it. */
 export function paintPositionEntryRow(
   env: PositionRowEnvironment,
   position: PositionLine,
@@ -212,11 +215,13 @@ export function paintPositionEntryRow(
   if (!chips && tag === undefined) {
     return;
   }
-  // The ▾ sits beside the ✕; without a handle the chips are the whole row.
+  // The ▾ and ⇄ sit beside the ✕; without a handle the chips are the whole row.
   const partialShift = position.partialClose ? PARTIAL_CHIP_OFFSET : 0;
-  const chipsOffset = tag === undefined ? 0 : HANDLE_ROW_OFFSET + partialShift;
+  const reverseShift = env.displayOptions.reversePositionButton ? REVERSE_CHIP_OFFSET : 0;
+  const extraChipShift = partialShift + reverseShift;
+  const chipsOffset = tag === undefined ? 0 : HANDLE_ROW_OFFSET + extraChipShift;
   const contentWidth =
-    tag === undefined ? ROW_HALF_HEIGHT * 2 + partialShift : measureHandleWidth(ctx, tag.label, tag.trailing);
+    tag === undefined ? ROW_HALF_HEIGHT * 2 + extraChipShift : measureHandleWidth(ctx, tag.label, tag.trailing);
   const { chipLeft, handleX, hitLeft, rowRight } = rowLayout(env, chipsOffset, contentWidth, chips);
 
   if (!env.drawLabels) {
@@ -232,6 +237,10 @@ export function paintPositionEntryRow(
       if (position.partialClose) {
         const partialX = chipCenter + PARTIAL_CHIP_OFFSET;
         hits.posPartials.push({ id: position.id, ...drawPartialChip(ctx, partialX, labelY, sideColor) });
+      }
+      if (env.displayOptions.reversePositionButton) {
+        const reverseX = chipCenter + partialShift + REVERSE_CHIP_OFFSET;
+        hits.posReverses.push({ id: position.id, ...drawReverseChip(ctx, reverseX, labelY, sideColor) });
       }
     }
     if (tag === undefined) {

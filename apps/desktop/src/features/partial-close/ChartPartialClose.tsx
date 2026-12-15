@@ -44,7 +44,7 @@ function ActiveChartPartialClose({ stage, onStageChange }: { stage: PartialClose
   const { symbol } = useBridgeChartState();
   const portfolio = useBridgePortfolio();
   const available = usePartialCloseAvailable();
-  const { requestClosePosition } = useExecutionActions();
+  const { requestClosePosition, confirmPositionClose } = useExecutionActions();
 
   const position = portfolio?.positions.find((item) => (item.positionId || item.ticket) === stage.positionId);
   const limits = position && position.symbol === symbol ? partialCloseLimits(position, available) : undefined;
@@ -61,7 +61,13 @@ function ActiveChartPartialClose({ stage, onStageChange }: { stage: PartialClose
   if (!active || !position || !limits) {
     return null;
   }
-  const close = (volume: string | null) => {
+  // A preset asks first while one-click trading is off. The custom-volume form has already shown
+  // the volume it will close, so its own Close button is the confirmation.
+  const closePreset = (volume: string | null) => {
+    onStageChange(undefined);
+    confirmPositionClose(active.positionId, volume);
+  };
+  const closeCustomVolume = (volume: string | null) => {
     onStageChange(undefined);
     void requestClosePosition('portfolio', active.positionId, undefined, volume);
   };
@@ -70,14 +76,14 @@ function ActiveChartPartialClose({ stage, onStageChange }: { stage: PartialClose
       {active.view === 'menu' ? (
         <PartialCloseMenu
           limits={limits}
-          onClosePart={close}
+          onClosePart={closePreset}
           onCustomVolume={() => onStageChange({ ...active, view: 'custom-volume' })}
         />
       ) : (
         <PartialCloseVolumePopover
           title={partialCloseTitle(position)}
           limits={limits}
-          onConfirm={close}
+          onConfirm={closeCustomVolume}
           onDismiss={() => onStageChange(undefined)}
         />
       )}

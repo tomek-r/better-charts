@@ -75,6 +75,8 @@ test('a click on the grid opens the symbol chart and Close stays clickable', asy
   await page.mouse.click(grid.x + 5, grid.y + 5);
   await expect(page.locator('.chart-heading h1')).toHaveText('GBPUSD');
   await mainClose.click();
+  // One-click trading is off by default, so the close waits for the trader's confirmation.
+  await page.getByRole('button', { name: 'Close position' }).click();
   await expect.poll(async () => (await wasInvoked(page, 'close_position')) !== undefined).toBe(true);
 });
 

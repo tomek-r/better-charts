@@ -3,12 +3,12 @@ import { CanvasIcon, ScalesIcon, StatusLineIcon, TradingIcon } from '../../../..
 import { CandlesIcon } from '../../../object-tree/CandlesIcon';
 import { CANVAS_SETTINGS } from '../canvasSettings';
 import type { ChartSettings, SettingsGroupKey } from '../chartSettings';
-import { withCanvasValue, withScalesValue, withStatusLineValue, withTradingValue } from '../chartSettings';
+import { withCanvasValue, withScalesValue, withStatusLineValue } from '../chartSettings';
 import { SCALES_SETTINGS } from '../scalesSettings';
 import { STATUS_LINE_SETTINGS } from '../statusLineSettings';
 import type { ChartSettingValue, SettingsSectionFields } from '../settingFields';
-import { TRADING_SETTINGS } from '../tradingSettings';
 import { SettingsSection } from './SettingsSection';
+import { TradingSettingsPanel } from './TradingSettingsPanel';
 import { SymbolSettingsPanel } from './SymbolSettingsPanel';
 import type { ChartSettingsPanelProps } from './chartSettingsPanelProps';
 
@@ -67,6 +67,6 @@ export const CHART_SETTINGS_TABS: readonly ChartSettingsTab[] = [
     id: 'trading',
     title: 'Trading',
     Icon: TradingIcon,
-    Panel: groupSettingsPanel(TRADING_SETTINGS, 'trading', withTradingValue),
+    Panel: TradingSettingsPanel,
   },
 ];

@@ -1,6 +1,14 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { openPortfolio } from './helpers/portfolioPage';
 import { wasInvoked } from './helpers/tauriStub';
+import { seedOneClickTradingOn } from './helpers/oneClickTrading';
+
+// One-click trading on for the whole file: plain Close and the presets are what these specs
+// measure, and the confirmation the default off setting adds is covered by
+// one-click-close-confirm.spec.ts.
+test.beforeEach(async ({ page }) => {
+  await seedOneClickTradingOn(page);
+});
 
 async function lastCloseVolume(page: Page) {
   await expect.poll(async () => (await wasInvoked(page, 'close_position')) !== undefined).toBe(true);

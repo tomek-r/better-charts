@@ -2,13 +2,14 @@ import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import type { OrderTicketOrderCheckEffectsInput } from './useOrderTicketOrderCheckEffects';
 import type { OrderTicketInputs } from '../draft/orderTicketInputs';
-import { useOrderTicketStores } from '../draft/orderTicketContext';
+import { useOrderTicketActions, useOrderTicketStores } from '../draft/orderTicketContext';
 import { selectDraftOrderGeometry } from '../draft/orderTicketStores';
 
 export function useOrderTicketCheckRuntime(
   inputs: Pick<OrderTicketInputs, 'snapshot' | 'status' | 'account'>,
 ): OrderTicketOrderCheckEffectsInput {
   const stores = useOrderTicketStores();
+  const { submitOneClickOrder } = useOrderTicketActions();
   const draft = useStore(
     stores.draft,
     useShallow((state) => ({
@@ -27,6 +28,8 @@ export function useOrderTicketCheckRuntime(
   const broker = useStore(
     stores.broker,
     useShallow((state) => ({
+      orderCheck: state.orderCheck,
+      orderCheckError: state.orderCheckError,
       orderCheckLoading: state.orderCheckLoading,
       riskPreview: state.riskPreview,
     })),
@@ -39,10 +42,13 @@ export function useOrderTicketCheckRuntime(
     status: inputs.status,
     account: inputs.account,
     ...draft,
+    orderCheck: broker.orderCheck,
+    orderCheckError: broker.orderCheckError,
     orderCheckLoading: broker.orderCheckLoading,
     riskPreview: broker.riskPreview,
     orderCheckGeneration: stores.coordination.orderCheckGeneration,
     orderCheckPending: stores.coordination.orderCheckPending,
+    oneClickAutoSubmitRef: stores.coordination.oneClickAutoSubmitRef,
     riskVersion: stores.coordination.riskVersion,
     setOrderCheck: brokerSetters.setOrderCheck,
     setOrderCheckError: brokerSetters.setOrderCheckError,
@@ -51,5 +57,6 @@ export function useOrderTicketCheckRuntime(
     setTicketStage: draftSetters.setTicketStage,
     setOrderVolume: draftSetters.setOrderVolume,
     setStopLoss: draftSetters.setStopLoss,
+    submitOneClickOrder,
   };
 }

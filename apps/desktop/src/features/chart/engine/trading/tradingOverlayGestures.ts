@@ -6,10 +6,14 @@ import type { TradingGestureWorkspace } from './gestureWorkspace';
 import { orderOverlayId, parseOverlayId } from './overlayIds';
 import { releaseCapture } from './pointerCapture';
 
+/** The chips one position's entry row paints, in the order it paints them. */
+type PositionChipKind = 'posClose' | 'posPartial' | 'posReverse';
+
 /** Grab targets of OUR position/order overlay (capture-phase handlers here). */
 type OverlayGrab =
   | { kind: 'posClose'; id: string }
   | { kind: 'posPartial'; id: string }
+  | { kind: 'posReverse'; id: string }
   | { kind: 'orderCancel'; id: string }
   | { kind: 'slClear'; id: string }
   | { kind: 'tpClear'; id: string }
@@ -41,7 +45,7 @@ export function createTradingOverlayGestures(host: HTMLElement, workspace: Tradi
     preserveExits?: boolean;
   } | null = null;
   let chipPress: {
-    kind: 'posClose' | 'posPartial' | 'orderCancel' | 'slClear' | 'tpClear';
+    kind: PositionChipKind | 'orderCancel' | 'slClear' | 'tpClear';
     id: string;
     startX: number;
     startY: number;
@@ -49,19 +53,30 @@ export function createTradingOverlayGestures(host: HTMLElement, workspace: Tradi
   } | null = null;
   /** Slop before a ✕ press counts as a drag (abandons the click) — staged grab slop. */
   const CHIP_CLICK_SLOP = STAGED_GRAB;
-  // The ✕ and ▾ hit circles overlap (22px apart, grab slop on top): the nearer centre wins.
+  // The ✕, ▾ and ⇄ hit circles overlap (22px apart, grab slop on top): the nearer centre wins,
+  // and a tie keeps the earlier chip of the row.
   const resolvePositionChip = (id: string, x: number, y: number): OverlayGrab | null => {
     const { hit } = positionOverlayState.current;
-    const close = hit.posCloses?.find((item) => item.id === id);
-    const partial = hit.posPartials?.find((item) => item.id === id);
-    const closeHit = hitCircle(close, x, y);
-    if (
-      hitCircle(partial, x, y) &&
-      (!closeHit || Math.hypot(x - partial!.x, y - partial!.y) < Math.hypot(x - close!.x, y - close!.y))
-    ) {
-      return { kind: 'posPartial', id };
+    const chipGroups: readonly {
+      readonly kind: PositionChipKind;
+      readonly chips: readonly CancelChipHit[] | undefined;
+    }[] = [
+      { kind: 'posClose', chips: hit.posCloses },
+      { kind: 'posPartial', chips: hit.posPartials },
+      { kind: 'posReverse', chips: hit.posReverses },
+    ];
+    let nearest: { kind: PositionChipKind; distance: number } | undefined;
+    for (const group of chipGroups) {
+      const chip = group.chips?.find((item) => item.id === id);
+      if (!chip || !hitCircle(chip, x, y)) {
+        continue;
+      }
+      const distance = Math.hypot(x - chip.x, y - chip.y);
+      if (!nearest || distance < nearest.distance) {
+        nearest = { kind: group.kind, distance };
+      }
     }
-    return closeHit ? { kind: 'posClose', id } : null;
+    return nearest ? { kind: nearest.kind, id } : null;
   };
   // ✕ chips first (small precise targets), then lines in the order: order price,
   // position SL, position TP, with a ±TRADING_GRAB y tolerance.
@@ -363,18 +378,27 @@ export function createTradingOverlayGestures(host: HTMLElement, workspace: Tradi
     }
     if (current.kind === 'posPartial') {
       openPartialMenu(current.id);
-    } else if (current.kind === 'posClose') {
+      return;
+    }
+    if (current.kind === 'posClose' || current.kind === 'posReverse') {
+      // Both close the position, so an open custom-volume form holds them back the way it holds the ✕.
       const port = partialCloseChipPortRef.current;
       if (port?.isFullCloseBlocked(current.id)) {
         return;
       }
       port?.dismiss();
-      closeActionsRef.current?.close(current.id);
-    } else if (current.kind === 'orderCancel') {
-      closeActionsRef.current?.cancel(current.id);
-    } else {
-      applyLevelClear(current.kind === 'slClear' ? 'sl' : 'tp', current.id);
+      if (current.kind === 'posClose') {
+        closeActionsRef.current?.close(current.id);
+      } else {
+        closeActionsRef.current?.reverse(current.id);
+      }
+      return;
     }
+    if (current.kind === 'orderCancel') {
+      closeActionsRef.current?.cancel(current.id);
+      return;
+    }
+    applyLevelClear(current.kind === 'slClear' ? 'sl' : 'tp', current.id);
   };
   const trackChip = (x: number, y: number) => {
     const current = chipPress;

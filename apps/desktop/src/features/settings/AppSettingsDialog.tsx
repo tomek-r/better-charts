@@ -8,6 +8,7 @@ import { LazySetupGuideModal } from './setup/setup-guide-modal/LazySetupGuideMod
 import type { AppSettingsData, DetectedSettingsField } from './appSettingsData';
 import { saveAppSettings } from './appSettingsCommands';
 import { bridgeSettingsIssue } from './bridgeSettingsValidation';
+import { OneClickTradingSection } from './OneClickTradingSection';
 import { SettingsCheckboxField, SettingsTextField } from './SettingsTextField';
 import { AboutSettingsPanel } from './about/AboutSettingsPanel';
 import { FRAME_BYTES } from '../../shared/bridge/config';
@@ -280,6 +281,7 @@ export function AppSettingsDialog({
                 <p className="settings-hint">Keep disabled for charting without order execution.</p>
               </>
             )}
+            {category === 'trading' && <OneClickTradingSection />}
             {category === 'about' && <AboutSettingsPanel />}
             {draft && category === 'mt5Setup' && (
               <>

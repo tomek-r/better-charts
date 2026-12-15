@@ -46,7 +46,7 @@ fn close(
     bridge: &BridgeState,
     adapter: &ExecutionAdapterState,
     volume: Option<&str>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     queue_close_position(
         bridge,
         adapter,

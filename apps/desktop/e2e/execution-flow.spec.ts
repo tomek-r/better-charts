@@ -625,6 +625,8 @@ test('portfolio shows positions only and dispatches close through the stubbed br
   const closeButton = rows.nth(0).locator('.portfolio-action');
   await expect(closeButton).toHaveText('Close');
   await closeButton.click();
+  // One-click trading is off by default, so the close waits for the trader's confirmation.
+  await page.getByRole('button', { name: 'Close position' }).click();
   // Owner: success is SILENT — sync on the recorded invoke, then assert that no
   // confirmation status line ever appears.
   await expect.poll(async () => (await wasInvoked(page, 'close_position')) !== undefined).toBe(true);
