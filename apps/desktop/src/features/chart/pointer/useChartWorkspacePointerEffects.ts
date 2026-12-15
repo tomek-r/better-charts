@@ -35,6 +35,7 @@ export function useChartWorkspacePointerEffects(
     setTakeProfit,
     setStagedDragging,
     setDragSlMoney,
+    setOrderKind,
   } = ticket;
   const applyOrderModify = useEventCallback(workspace.applyOrderModify);
   const applyOrderLevelModify = useEventCallback(workspace.applyOrderLevelModify);
@@ -60,6 +61,7 @@ export function useChartWorkspacePointerEffects(
         setTakeProfit,
         setStagedDragging,
         setDragSlMoney,
+        setOrderKind,
       },
       applyOrderModify,
       applyOrderLevelModify,
@@ -88,6 +90,7 @@ export function useChartWorkspacePointerEffects(
     setTakeProfit,
     setStagedDragging,
     setDragSlMoney,
+    setOrderKind,
     applyOrderModify,
     applyOrderLevelModify,
     applyPositionModify,

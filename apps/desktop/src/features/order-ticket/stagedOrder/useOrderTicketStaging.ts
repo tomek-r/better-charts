@@ -108,9 +108,14 @@ export function useOrderTicketStaging(inputs: StagingInputs, stores: OrderTicket
 
   const clearStagedWidget = useCallback(() => {
     const staged = stagedOrderStateRef.current;
-    const had = staged.order !== null || staged.currentPrice !== undefined || staged.barCloseAt !== undefined;
+    const had =
+      staged.order !== null ||
+      staged.currentPrice !== undefined ||
+      staged.quote !== undefined ||
+      staged.barCloseAt !== undefined;
     staged.order = null;
     staged.currentPrice = undefined;
+    staged.quote = undefined;
     staged.barCloseAt = undefined;
     stagedPrevPriceRef.current = undefined;
     if (had) {

@@ -76,6 +76,7 @@ export function useChartGestureDiagnostics(workspace: ChartWorkspaceState): void
           slHandle: box(hit.slHandle),
           tpHandle: box(hit.tpHandle),
           volume: state.order?.volume ?? null,
+          orderKindLabel: state.order?.orderKindLabel ?? null,
           slMoney: state.order?.slMoney ?? null,
           tpMoney: state.order?.tpMoney ?? null,
           riskRewardLabel: state.order?.riskRewardLabel ?? null,

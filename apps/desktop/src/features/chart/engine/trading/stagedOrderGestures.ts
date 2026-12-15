@@ -4,6 +4,8 @@ import { clampStopLoss, entryCarriedBand, type StagedSlBand } from './stopLossCl
 import { releaseCapture } from './pointerCapture';
 import { ticketPrice } from '../../../../shared/format';
 import type { StagedGestureWorkspace } from './gestureWorkspace';
+import type { OrderKind } from '../../../../shared/bridge/types';
+import { resolveStagedDragOrderKind } from './stagedOrderKind';
 
 type StagedGrabTarget = 'entryCancel' | 'slCancel' | 'tpCancel' | 'entry' | 'sl' | 'tp';
 type StagedDragLevel = 'entry' | 'sl' | 'tp';
@@ -22,6 +24,7 @@ export type StagedOrderGestureTicket = {
   setTakeProfit: (price: string) => void;
   setStagedDragging: (dragging: boolean) => void;
   setDragSlMoney: (money: string | undefined) => void;
+  setOrderKind: (kind: OrderKind) => void;
   unstageOrderDraft: () => void;
   toggleExit: (kind: 'sl' | 'tp', on: boolean) => void;
 };
@@ -43,6 +46,7 @@ export function createStagedOrderGestures(
     setTakeProfit,
     setStagedDragging,
     setDragSlMoney,
+    setOrderKind,
   } = ticket;
   let drag: StagedDragLevel | null = null;
   let stagedEntryDrag: {
@@ -55,8 +59,7 @@ export function createStagedOrderGestures(
     bandDistances: { near: number; far: number } | null;
   } | null = null;
   // Shared grab resolver: cancel chips first (small targets), then handles,
-  // then the entry line — never for market orders (the ticket price row is
-  // disabled then and entry follows the quote, so the line must pan instead).
+  // then the entry line — draggable for every order kind, market included.
   const resolveGrab = (x: number, y: number): StagedGrabTarget | null => {
     const state = stagedOrderState.current;
     const bounds = state.hit.chartRect;
@@ -80,9 +83,8 @@ export function createStagedOrderGestures(
     if (hitRect(hit.tpHandle, x, y)) {
       return 'tp';
     }
-    // Owner: SL/TP (and, for non-market drafts, the entry) are draggable
-    // across the WHOLE line width — the same rule as an order price line,
-    // not just the small handle box.
+    // Owner: SL/TP and the entry are draggable across the WHOLE line width —
+    // the same rule as an order price line, not just the small handle box.
     const inLine = (lineY: number | undefined) =>
       lineY !== undefined && x >= bounds.x && x <= bounds.x + bounds.width && Math.abs(y - lineY) <= STAGED_GRAB + 2;
     if (inLine(hit.slLineY)) {
@@ -91,18 +93,18 @@ export function createStagedOrderGestures(
     if (inLine(hit.tpLineY)) {
       return 'tp';
     }
-    if (order.orderKindLabel !== 'Market' && inLine(hit.entryLineY)) {
+    if (inLine(hit.entryLineY)) {
       return 'entry';
     }
     return null;
   };
   const resolveLabelGrab = (level: TradingLabelTarget['level'], x: number, y: number) => {
-    const { hit, order } = stagedOrderState.current;
+    const { hit } = stagedOrderState.current;
     const chip = { entry: hit.entryCancel, sl: hit.slCancel, tp: hit.tpCancel }[level];
     if (hitCircle(chip, x, y)) {
       return ({ entry: 'entryCancel', sl: 'slCancel', tp: 'tpCancel' } as const)[level];
     }
-    return level !== 'entry' || order?.orderKindLabel !== 'Market' ? level : null;
+    return level;
   };
   const cancelActions = {
     entryCancel: () => unstageOrderDraft(),
@@ -125,8 +127,7 @@ export function createStagedOrderGestures(
     const stagedOrder = stagedOrderState.current.order;
     setDragSlMoney(stagedOrder?.slMoney);
     setStagedDragging(true);
-    const canMoveExits =
-      stagedOrder !== null && (stagedOrder.orderKindLabel === 'Limit' || stagedOrder.orderKindLabel === 'Stop Limit');
+    const canMoveExits = stagedOrder !== null;
     stagedEntryDrag =
       target === 'entry' && stagedOrder
         ? {
@@ -163,13 +164,30 @@ export function createStagedOrderGestures(
     const digits = stagedOrderState.current.digits;
     const text = ticketPrice(price, digits);
     if (drag === 'entry') {
-      setEntry(text);
+      const snappedPrice = Number(text);
+      let nextEntryText = text;
+      let nextEntryPrice = snappedPrice;
+      const state = stagedOrderState.current;
+      const order = state.order;
+      if (order && order.orderKindLabel !== 'Stop Limit') {
+        const nextKind = resolveStagedDragOrderKind(snappedPrice, order.side, state.quote, state.currentPrice);
+        if (nextKind !== undefined) {
+          setOrderKind(nextKind);
+          if (nextKind === 'market' && state.quote) {
+            // A market entry sits on the side's own quote, not on the raw drag price.
+            const marketPrice = order.side === 'buy' ? state.quote.ask : state.quote.bid;
+            nextEntryText = ticketPrice(marketPrice, digits);
+            nextEntryPrice = Number(nextEntryText);
+          }
+        }
+      }
+      setEntry(nextEntryText);
       const current = stagedEntryDrag;
       if (current?.canMoveExits && shiftKey) {
         current.moveExits = true;
       }
       if (current?.moveExits && Number.isFinite(current.entry) && current.entry > 0) {
-        const delta = price - current.entry;
+        const delta = nextEntryPrice - current.entry;
         const shiftedText = (level: number | null) => {
           if (level === null) {
             return undefined;
@@ -182,7 +200,6 @@ export function createStagedOrderGestures(
         };
         // A Limit entry carries its SL band along, so the shifted SL keeps its
         // distance. A Stop Limit sizes from its fixed limit price: keep the shifted SL inside that band.
-        const order = stagedOrderState.current.order;
         let stopLoss = shiftedText(current.stopLoss);
         if (stopLoss !== undefined && order?.orderKindLabel === 'Stop Limit') {
           stopLoss = ticketPrice(clampStopLoss(Number(stopLoss), order.side, order.slBand).price, digits);
@@ -194,17 +211,20 @@ export function createStagedOrderGestures(
         if (takeProfit !== undefined) {
           setTakeProfit(takeProfit);
         }
-      } else if (current?.bandDistances && current.stopLoss !== null) {
+      } else if (current && current.stopLoss !== null) {
         // The band moves with the entry: an SL it leaves behind is pushed along its edge, an SL still inside stays.
         // TP never follows. The held level is remembered so dragging back does not pull the SL back.
-        const { near, far } = current.bandDistances;
-        const side = stagedOrderState.current.order?.side;
-        const entry = Number(text);
-        if (side && Number.isFinite(entry)) {
+        // A market entry carries no band until this drag turns it into a limit or stop order.
+        if (current.bandDistances === null && order && order.orderKindLabel !== 'Market') {
+          current.bandDistances = entryCarriedBand(order);
+        }
+        const carriedBand = current.bandDistances;
+        const side = order?.side;
+        if (carriedBand && side && Number.isFinite(nextEntryPrice)) {
           const sign = side === 'buy' ? -1 : 1;
           const band: StagedSlBand = {
-            nearPrice: entry + sign * near,
-            farPrice: entry + sign * far,
+            nearPrice: nextEntryPrice + sign * carriedBand.near,
+            farPrice: nextEntryPrice + sign * carriedBand.far,
             empty: false,
             emptyHint: '',
           };
