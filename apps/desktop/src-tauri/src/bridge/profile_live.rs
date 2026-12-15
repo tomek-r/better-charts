@@ -141,6 +141,12 @@ impl LiveProfile {
         self.in_flight = None;
     }
 
+    /// The oldest instant the profile's next read may ask for: the edge the
+    /// counts it kept reached.
+    pub(crate) fn live_edge_ms(&self) -> Option<i64> {
+        Some(self.edge_ms)
+    }
+
     /// The histogram the frontend receives, on the grid step a full reload of
     /// the range would use.
     pub(crate) fn result(&self, cached_tick_size: Option<Decimal>) -> TickProfileResult {
@@ -341,6 +347,12 @@ pub(crate) fn abandon_profile_live_read(state: &BridgeState, key: &str) -> bool 
         live.abandon_read();
     }
     true
+}
+
+/// The oldest instant the open profile's live read may still ask for, while a
+/// profile is live.
+pub(crate) fn profile_live_edge(state: &BridgeState) -> Option<i64> {
+    live_slot(state).live.as_ref()?.live_edge_ms()
 }
 
 /// The ticks of `quote_time_ms` the live profile waits for, with the symbol

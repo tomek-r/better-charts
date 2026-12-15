@@ -338,6 +338,12 @@ impl ChartTickRead {
         self.opened
     }
 
+    /// The oldest instant the live tail may still ask for: the end of the ticks it took, once the
+    /// opening drew and the tail is still following the feed; `None` while it asks for nothing.
+    pub(crate) fn live_edge_ms(&self) -> Option<i64> {
+        (self.opened && !self.live_stalled).then_some(self.live_end_ms)
+    }
+
     /// Follows a quote that says the feed moved on to `read_end_ms`: the live window the tick tail
     /// asks for next, once the opening has drawn and no live page is in flight.
     pub(crate) fn follow_quote(&mut self, read_end_ms: i64, page_bound: u32) -> Option<TickWindow> {

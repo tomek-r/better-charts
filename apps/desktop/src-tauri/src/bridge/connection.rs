@@ -8,14 +8,14 @@
 //! error frame and publishing the protocol-error status.
 
 use super::{
-    account_snapshot, bar_update, disconnect, end_current_session, expire_awaited_ticks,
-    flush_outbound, footprint_counts_snapshot, heartbeat, history_snapshot, order_check_error,
-    order_check_result, order_command_error, order_command_update, portfolio_snapshot,
-    protocol_error, protocol_error_session, publish, quote_update, read_one, reconcile_error,
-    reconcile_snapshot, risk_quote_error, risk_quote_result, run_handshake, send_error,
-    symbol_info, symbol_search, tauri_events, tick_history, tick_history_error, tick_price_history,
-    BridgeConnectionState, BridgeEvents, BridgeState, ExecutionAdapterState, FrameSource,
-    HEARTBEAT_TIMEOUT,
+    account_snapshot, answer_streamed_reads, bar_update, disconnect, end_current_session,
+    expire_awaited_ticks, flush_outbound, footprint_counts_snapshot, heartbeat, history_snapshot,
+    order_check_error, order_check_result, order_command_error, order_command_update,
+    portfolio_snapshot, protocol_error, protocol_error_session, publish, quote_update, read_one,
+    reconcile_error, reconcile_snapshot, risk_quote_error, risk_quote_result, run_handshake,
+    send_error, symbol_info, symbol_search, tauri_events, tick_history, tick_history_error,
+    tick_price_history, tick_stream, BridgeConnectionState, BridgeEvents, BridgeState,
+    ExecutionAdapterState, FrameSource, HEARTBEAT_TIMEOUT,
 };
 use crate::bridge::endpoint::BridgeEndpoint;
 use std::{net::SocketAddr, sync::Arc};
@@ -90,6 +90,9 @@ pub(crate) async fn handle_connection(
         // slot: every loop turn checks the timeout before the flush, so the EA's
         // heartbeat (every 2 s) keeps the check running.
         expire_awaited_ticks(&state, &events, &session_id);
+        // A live read the streamed ticks already cover never reaches the EA, so the flush below
+        // writes no page for it.
+        answer_streamed_reads(&state, &events, &session_id);
         if flush_outbound(&mut stream, &state, &adapter, &session_id)
             .await
             .is_err()
@@ -178,6 +181,7 @@ pub(crate) async fn handle_connection(
             MessageType::TickFootprintHistorySnapshot => {
                 footprint_counts_snapshot(&inbound, message)
             }
+            MessageType::TickStream => tick_stream(&inbound, message).await,
             MessageType::Error => tick_history_error(&inbound, message).await,
             // `heartbeat_ack` has no side effect beyond its parse, and the
             // original arm continued on both outcomes.

@@ -297,6 +297,11 @@ pub(crate) struct BridgeState {
     /// Whether the EA answers footprint reads with MT5's counted pages instead of the raw ticks. Both
     /// peers negotiate it in the handshake, so it is off until the connected EA reports it.
     pub(crate) tick_footprint_counts: Arc<Mutex<bool>>,
+    /// Whether the EA pushes the chart symbol's ticks as `tick_stream` frames. Both peers negotiate
+    /// it in the handshake, so it is off until the connected EA reports it.
+    pub(crate) tick_stream: Arc<Mutex<bool>>,
+    /// The chart symbol's ticks the EA pushed as `tick_stream` frames; see `live_ticks`.
+    pub(crate) live_ticks: Arc<Mutex<super::live_ticks::LiveTickStream>>,
     pub(crate) market: Arc<Mutex<MarketSnapshot>>,
     /// The trades the chart's bars hold: the chart symbol's raw ticks, read over the indicator ticks
     /// route under reserved keys, plus the forming bar's live ticks.

@@ -77,6 +77,46 @@ def envelope(message_type: str, message_id: str, session_id: str | None, payload
     return {"v": 1, "type": message_type, "id": message_id, "session_id": session_id, "sent_at_ms": int(time.time() * 1000), "payload": payload}
 
 
+# The mock's synthetic tape: one tick record every TICK_INTERVAL_MS inside a range,
+# shared by the raw tick pages and the live stream frames so both certify the same
+# ticks. The step puts the first tick at or after the range start.
+TICK_INTERVAL_MS = 10
+MOCK_TICK_SIZE = "0.1"
+# The minute of ticks the smoke run streams before its quote, so the host can answer a
+# live read from the stream instead of asking the EA for it.
+TICK_STREAM_SMOKE_LOOKBACK_MS = 60_000
+
+
+def synthetic_tick(time_ms: int) -> dict:
+    """The mock's tick record at `time_ms`: the same quote on every stream."""
+    return {"time_ms": time_ms, "bid": "100.0", "ask": "100.1", "last": "0.0", "volume": 0, "volume_real": "0.00000000", "flags": 6}
+
+
+def synthetic_tick_times(from_ms: int, to_ms: int) -> list[int]:
+    """The instants of the mock's ticks inside [from_ms, to_ms), oldest first."""
+    first = ((from_ms + TICK_INTERVAL_MS - 1) // TICK_INTERVAL_MS) * TICK_INTERVAL_MS
+    return list(range(first, to_ms, TICK_INTERVAL_MS))
+
+
+def bounded_synthetic_ticks(message: dict, times: list[int], limits: dict) -> tuple[list[dict], int | None]:
+    """The leading synthetic ticks of `times` that fit one frame bounded by `limits`,
+    the envelope's own bytes counted: at most `max_ticks_per_page` ticks, and the first
+    tick past the frame's byte budget ends the run. Returns the ticks and the instant of
+    the first tick that did not fit, None when every tick fitted."""
+    used = len(json.dumps(message, separators=(",", ":"), ensure_ascii=False).encode())
+    ticks = []
+    for time_ms in times:
+        if len(ticks) >= limits["max_ticks_per_page"]:
+            return ticks, time_ms
+        tick = synthetic_tick(time_ms)
+        size = len(json.dumps(tick, separators=(",", ":")).encode()) + (1 if ticks else 0)
+        if used + size > limits["max_frame_bytes"]:
+            return ticks, time_ms
+        ticks.append(tick)
+        used += size
+    return ticks, None
+
+
 def synthetic_tick_history(request: dict, session_id: str, limits: dict) -> dict:
     """Generate an oldest prefix, bounded by both count and serialized bytes."""
     maximum = request["max_ticks"]
@@ -85,21 +125,28 @@ def synthetic_tick_history(request: dict, session_id: str, limits: dict) -> dict
     assert 0 <= start < end
     payload = {
         "request_id": request["_request_id"], "symbol": request["symbol"],
-        "from_ms": start, "to_ms": end, "tick_size": "0.1", "complete": False, "ticks": [],
+        "from_ms": start, "to_ms": end, "tick_size": MOCK_TICK_SIZE, "complete": False, "ticks": [],
     }
     message = envelope("tick_history_snapshot", "ea-ticks", session_id, payload)
-    used = len(json.dumps(message, separators=(",", ":"), ensure_ascii=False).encode())
-    first = ((start + 9) // 10) * 10
-    available = max(0, (end - first + 9) // 10)
-    for index in range(min(maximum, available)):
-        tick = {"time_ms": first + index * 10, "bid": "100.0", "ask": "100.1", "last": "0.0", "volume": 0, "volume_real": "0.00000000", "flags": 6}
-        size = len(json.dumps(tick, separators=(",", ":")).encode()) + (1 if payload["ticks"] else 0)
-        if used + size > limits["max_frame_bytes"]:
-            break
-        payload["ticks"].append(tick)
-        used += size
-    assert payload["ticks"] or available == 0, "tick record exceeds negotiated frame budget"
-    payload["complete"] = len(payload["ticks"]) == available
+    times = synthetic_tick_times(start, end)
+    payload["ticks"], _ = bounded_synthetic_ticks(message, times, {**limits, "max_ticks_per_page": maximum})
+    assert payload["ticks"] or not times, "tick record exceeds negotiated frame budget"
+    payload["complete"] = len(payload["ticks"]) == len(times)
+    return message
+
+
+def tick_stream_frame(session_id: str, symbol: str, from_ms: int, to_ms: int, limits: dict) -> dict:
+    """One `tick_stream` frame certifying every mock tick of `symbol` in [from_ms, to_ms),
+    chained onto the frame before it by its `from_ms`. A read bounded by `limits` ends the
+    frame at the first instant it could not carry, so the next frame starts where this one
+    stopped and the two together certify the whole range."""
+    assert 0 <= from_ms < to_ms, (from_ms, to_ms)
+    payload = {"symbol": symbol, "from_ms": from_ms, "to_ms": to_ms, "tick_size": MOCK_TICK_SIZE, "ticks": []}
+    message = envelope("tick_stream", "ea-tick-stream", session_id, payload)
+    payload["ticks"], truncated_at = bounded_synthetic_ticks(message, synthetic_tick_times(from_ms, to_ms), limits)
+    if truncated_at is not None:
+        payload["to_ms"] = truncated_at
+    assert payload["from_ms"] < payload["to_ms"], "a frame with no room for one tick is not a stream frame"
     return message
 
 
@@ -611,6 +658,46 @@ def self_test_tick_history() -> int:
     return 0
 
 
+def self_test_tick_stream() -> int:
+    """The streamed frame: ordered ticks inside its half-open range, a truncated frame
+    chaining onto the next, and the tick and frame bounds of the negotiated limits."""
+    session, symbol = "synthetic-session", "TEST.SYNTHETIC"
+    start, end = MOCK_DATA_START_MS, MOCK_DATA_START_MS + 1_000
+    limits = {**TRANSFER_LIMITS, "max_ticks_per_page": 50}
+    frame = tick_stream_frame(session, symbol, start, end, limits)
+    payload = expect_type(frame, "tick_stream")
+    assert frame["id"] == "ea-tick-stream" and frame["session_id"] == session
+    assert (payload["symbol"], payload["from_ms"], payload["tick_size"]) == (symbol, start, MOCK_TICK_SIZE)
+    all_times = synthetic_tick_times(start, end)
+    times = [tick["time_ms"] for tick in payload["ticks"]]
+    assert times == sorted(times) and len(set(times)) == len(times), "streamed ticks are ordered"
+    assert all(payload["from_ms"] <= time_ms < payload["to_ms"] for time_ms in times), "every tick is inside the frame"
+    assert times == all_times[:limits["max_ticks_per_page"]], "the tick bound truncates the frame"
+    # The truncated frame ends where the ticks it could not carry start, so the next
+    # frame chains onto its `to_ms` and the two certify the whole range together.
+    assert payload["to_ms"] == times[-1] + TICK_INTERVAL_MS
+    following = expect_type(tick_stream_frame(session, symbol, payload["to_ms"], end, limits), "tick_stream")
+    assert following["from_ms"] == payload["to_ms"]
+    assert [tick["time_ms"] for tick in following["ticks"]] == all_times[len(times):]
+    assert following["to_ms"] == end, "the rest of the range fits one frame"
+    # The streamed ticks are a raw page's for the same range, tick for tick.
+    raw = synthetic_tick_history({"symbol": symbol, "from_ms": start, "to_ms": end, "_request_id": "synthetic-page",
+                                  "max_ticks": limits["max_ticks_per_page"]}, session, limits)["payload"]
+    assert raw["ticks"] == payload["ticks"]
+    # A frame bounded by its bytes ends inside the range, the frame itself within the budget.
+    tight = {**limits, "max_frame_bytes": 4096}
+    bounded = tick_stream_frame(session, symbol, start, end, tight)
+    assert len(json.dumps(bounded, separators=(",", ":")).encode()) <= tight["max_frame_bytes"]
+    bounded_payload = expect_type(bounded, "tick_stream")
+    assert 0 < len(bounded_payload["ticks"]) < len(times)
+    assert bounded_payload["to_ms"] == bounded_payload["ticks"][-1]["time_ms"] + TICK_INTERVAL_MS
+    # A range holding none of the mock's ticks certifies an empty span.
+    empty = expect_type(tick_stream_frame(session, symbol, start + 1, start + 6, limits), "tick_stream")
+    assert empty["ticks"] == [] and (empty["from_ms"], empty["to_ms"]) == (start + 1, start + 6)
+    print("mock tick-stream self-test passed: ordered ticks in half-open ranges, chained truncated frames, tick and frame bounds")
+    return 0
+
+
 def normalized_levels(levels: list[dict]) -> list[dict]:
     return [{"price": decimal_text(Decimal(str(level["price"]))),
              "buy": decimal_text(Decimal(str(level["buy"]))),
@@ -1079,10 +1166,13 @@ def main() -> int:
             "supported_timeframes": SUPPORTED_TIMEFRAMES,
             "transfer_limits": TRANSFER_LIMITS,
             "tick_price_counts": True, "tick_footprint_counts": True,
-            "partial_close": True, "other_symbol_series": True,
+            "partial_close": True, "other_symbol_series": True, "tick_stream": True,
         }))
         hello_ack = next_non_reconcile(reader, conn, None, deadline)
         hello_payload = expect_type(hello_ack, "hello_ack")
+        # The host echoes the streamed-ticks capability: only a host that holds the
+        # capability may be pushed frames it would refuse.
+        tick_stream_negotiated = hello_payload.get("tick_stream") is True
         session_id = hello_ack.get("session_id")
         assert isinstance(session_id, str) and session_id
         # The mock's hello disables execution; the ACK reports the server's
@@ -1154,8 +1244,15 @@ def main() -> int:
                 "margin_levels_mode": 0, "margin_levels_unit": "percent", "account_company": "Mock Broker Ltd",
             }))
             send_frame(conn, portfolio_snapshot("ea-portfolio-1", session_id, OPEN_POSITIONS))
+            quote_time_ms = MOCK_DATA_START_MS + 120_000
+            if tick_stream_negotiated:
+                # The EA pushes the ticks it read since its cursor before the quote that
+                # moved it, so the host holds the window before it is asked for.
+                send_frame(conn, tick_stream_frame(session_id, "TEST.INIT",
+                                                   quote_time_ms - TICK_STREAM_SMOKE_LOOKBACK_MS, quote_time_ms + 1,
+                                                   reader.transfer_limits), reader.transfer_limits["max_frame_bytes"])
             send_frame(conn, envelope("quote_update", "ea-quote-1", session_id, {
-                "symbol": "TEST.INIT", "time_ms": MOCK_DATA_START_MS + 120_000, "bid": "102.4", "ask": "102.6",
+                "symbol": "TEST.INIT", "time_ms": quote_time_ms, "bid": "102.4", "ask": "102.6",
                 "last": "102.5", "volume": 14, "volume_real": "0", "flags": 6,
             }))
             send_frame(conn, envelope("heartbeat", "ea-heartbeat-1", session_id, {
@@ -1213,8 +1310,8 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(
-            self_test_history_page() + self_test_initial_history() + self_test_tick_history() + self_test_footprint_counts()
-            + self_test_partial_close() + self_test_margin_projection()
+            self_test_history_page() + self_test_initial_history() + self_test_tick_history() + self_test_tick_stream()
+            + self_test_footprint_counts() + self_test_partial_close() + self_test_margin_projection()
             if "--self-test" in sys.argv[1:] or os.environ.get("MT5_MOCK_SELFTEST") == "1"
             else main()
         )

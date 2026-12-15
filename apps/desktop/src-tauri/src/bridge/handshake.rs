@@ -186,6 +186,10 @@ pub(crate) async fn run_handshake(
         .lock()
         .expect("footprint capability mutex poisoned") = hello_payload.tick_footprint_counts;
     *state
+        .tick_stream
+        .lock()
+        .expect("tick stream capability mutex poisoned") = hello_payload.tick_stream;
+    *state
         .transfer_limits
         .lock()
         .expect("transfer limits mutex poisoned") = transfer_limits;
@@ -274,6 +278,7 @@ pub(crate) async fn run_handshake(
             // Acked as offered: the host reads footprints from counted pages exactly when the EA
             // reports it can serve them.
             tick_footprint_counts: hello_payload.tick_footprint_counts,
+            tick_stream: hello_payload.tick_stream,
         },
     )
     .await

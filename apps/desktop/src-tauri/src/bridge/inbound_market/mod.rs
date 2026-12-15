@@ -11,12 +11,14 @@
 mod profile_bars;
 mod series;
 mod tick_profile;
+mod tick_stream;
 mod ticks;
 
 #[cfg(test)]
 pub(crate) use tick_profile::finish_tick_page;
 pub(crate) use tick_profile::{tick_history, tick_history_error, tick_price_history};
-pub(crate) use ticks::{expire_awaited_ticks, footprint_counts_snapshot};
+pub(crate) use tick_stream::tick_stream;
+pub(crate) use ticks::{answer_streamed_reads, expire_awaited_ticks, footprint_counts_snapshot};
 
 use super::{
     accept_account, accept_bar_update, accept_quote, accept_symbol_info,

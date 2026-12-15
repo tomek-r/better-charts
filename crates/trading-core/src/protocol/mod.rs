@@ -35,6 +35,7 @@ pub use market::{
     SymbolInfoRequest, SymbolInfoResult, SymbolSearchRequest, SymbolSearchResult,
     TickFootprintHistoryRequest, TickFootprintHistorySnapshot, TickHistoryRequest,
     TickHistorySnapshot, TickPriceCount, TickPriceHistoryRequest, TickPriceHistorySnapshot,
+    TickStream,
 };
 pub use orders::{
     protective_price, validate_stop_distances, OrderCancelRequest, OrderCheckError,
@@ -121,6 +122,7 @@ pub enum MessageType {
     TickHistorySnapshot,
     TickPriceHistorySnapshot,
     TickFootprintHistorySnapshot,
+    TickStream,
     ReconcileRequest,
     ReconcileSnapshot,
     ReconcileError,

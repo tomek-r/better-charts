@@ -529,6 +529,14 @@ pub(crate) fn follow_chart_tick_quote(state: &BridgeState, quote_time_ms: i64) {
     );
 }
 
+/// The oldest instant the chart's tick tail may still ask for, while a read holds one; `None` with no
+/// chart read, or a read whose tail follows nothing.
+pub(crate) fn chart_tick_live_edge(state: &BridgeState) -> Option<i64> {
+    let mut slot = chart_tick_reads(state);
+    let reads = slot.as_mut()?;
+    live_read(reads).read.live_edge_ms()
+}
+
 /// Folds one answered page of the chart's tick read in and answers whether `key` is one of its
 /// reserved keys; a key that is neither feeds the frontend's `indicator-ticks` event instead.
 pub(crate) fn accept_chart_tick_page(

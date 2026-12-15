@@ -58,7 +58,7 @@ token is required outside development builds.
   "expert_version": "1.012", "tick_reader_version": "1.001", "trading_enabled": false,
   "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
   "tick_price_counts": true, "tick_footprint_counts": true, "partial_close": true,
-  "other_symbol_series": true,
+  "other_symbol_series": true, "tick_stream": true,
   "supported_timeframes": ["M1", "M2", "M3", "M4", "M5", "M6", "M10", "M12", "M15", "M20", "M30",
     "H1", "H2", "H3", "H4", "H6", "H8", "H12", "D1", "W1", "MN1"]
 }
@@ -71,7 +71,7 @@ token is required outside development builds.
   "heartbeat_interval_ms": 2000, "heartbeat_timeout_ms": 6000, "trading_enabled": false,
   "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
   "tick_price_counts": true, "tick_footprint_counts": true, "partial_close": true,
-  "other_symbol_series": true
+  "other_symbol_series": true, "tick_stream": true
 }
 ```
 
@@ -88,7 +88,7 @@ the server's permission; the app's local Settings permission is an additional
 startup restriction, optionally overridden with `MT5_BRIDGE_TRADING_ENABLED`.
 Neither flag submits a command or bypasses execution gates.
 
-The app requires an exact EA `expert_version` match (`1.020` for this build)
+The app requires an exact EA `expert_version` match (`1.021` for this build)
 and an exact `tick_reader_version` match (`1.002`), the version of the
 `BetterChartsTickHistoryReader` indicator. EA `1.017` reads bar history through
 that indicator: the initial window and every older-history page are copied in
@@ -137,6 +137,7 @@ also clears a refusal that belonged to the terminal it just stopped and reports
 | `tick_footprint_counts` | Defaults to `false`; footprint pages require support from both peers. `hello_ack.tick_footprint_counts:true` means the EA sums footprint volumes per price and side, see "Footprint counts" below. Raw tick pages and exact price summaries are unaffected. |
 | `partial_close` | Defaults to `false` when absent from `hello`. Rust echoes the negotiated value in `hello_ack`, publishes it as `partialClose` on the bridge status and resets it when the session ends. An EA without it ignores `order_close_request.volume` and would close the whole position, so Rust rejects every partial close unless it is `true`. |
 | `other_symbol_series` | Defaults to `false` when absent from `hello`. Rust echoes the negotiated value in `hello_ack`, publishes it as `otherSymbolSeries` on the bridge status and resets it when the session ends. An EA without it serves older-history pages for the chart symbol only, so the desktop's `request_indicator_series` rejects every other symbol unless it is `true`. |
+| `tick_stream` | Defaults to `false` when absent from `hello`. Rust echoes the negotiated value in `hello_ack` and resets it when the session ends. The capability is internal: it is not published on the bridge status and reaches no frontend type. When it is `true` the EA pushes the chart symbol's ticks as `tick_stream` frames (see "Live tick stream" under "Tick history"), and a frame a session did not negotiate is refused. |
 | `hello.supported_timeframes` | Required list of the EA's supported MT5 period codes. Must be a nonempty, unique subset of the standard periods and include `M1`. Missing, `null` or invalid advertisements reject the handshake. Published as `supportedTimeframes` on the Tauri bridge status; history commands reject periods the connected EA did not advertise. |
 
 Rust frame configuration uses Settings or the `MT5_BRIDGE_MAX_FRAME_BYTES`
@@ -1067,6 +1068,72 @@ continuous prefix, never a sample. Reject out-of-range or invalid records.
 `complete=true` covers the whole requested range, including empty ranges.
 Ticks exactly at `to_ms` are excluded.
 
+### Live tick stream
+
+An EA that negotiated `tick_stream:true` pushes the chart symbol's ticks as it
+reads them, so a live tick read need not ask MT5's single tick-request slot. The
+capability is additive: a session without it, and an EA that does not push,
+keep every read on the request path above.
+
+**`tick_stream` payload:**
+
+```json
+{
+  "symbol": "NAS100", "from_ms": 1769999400000, "to_ms": 1769999460000,
+  "tick_size": "0.1",
+  "ticks": [
+    {
+      "time_ms": 1769999400123, "bid": "25000.1", "ask": "25000.3", "last": "0",
+      "volume": 0, "volume_real": "0", "flags": 6
+    }
+  ]
+}
+```
+
+A frame certifies **every** tick of `symbol` in the half-open `[from_ms,to_ms)`:
+`from_ms < to_ms`, at most the negotiated `max_ticks_per_page` records, ordered
+oldest first with equal timestamps allowed, each inside the range and a valid
+tick record as the snapshot above carries them. A frame with no tick is valid: it
+certifies that its span holds none. Consecutive frames chain, a frame whose
+`from_ms` equals the previous frame's `to_ms` of the same symbol extending the
+covered span; any other `from_ms`, another symbol, or a gap after a frame that
+never arrived restarts coverage at that frame, and the ticks of the span before
+it are dropped. The cursor restarts on a disconnect, a new connection and a new
+window request. A frame that does not parse or fails `TickStream::validate` is
+answered with an `error` frame (`INVALID_MESSAGE`) whose message is `invalid tick
+stream`; a frame arriving in a session that did not negotiate the capability is
+answered the same way with `tick stream not negotiated`; a frame of a symbol
+other than the chart's is ignored.
+
+**EA ordering.** Once the window's history is delivered and `hello_ack` echoed
+`tick_stream:true`, the EA copies the ticks after its cursor — anchored at the
+first quote's `time_msc` — on every changed quote and sends one `tick_stream`
+frame **before** that `quote_update`, then moves the cursor to the frame's
+`to_ms`. The EA reads that stream with `CopyTicks` only while the terminal is
+connected (`TERMINAL_CONNECTED`) and the chart symbol is synchronized
+(`SymbolIsSynchronized`), because an unsynchronized symbol is where the call can
+block its timer for up to 45 s; while either is missing it restarts the stream at
+a later quote, and the host reads the uncovered window from the EA as before. A
+frame is bounded by `max_ticks_per_page` and by `max_frame_bytes`; a
+read it truncated ends the frame at the first millisecond it could not include
+whole, and the next frame continues from there. A millisecond holding more ticks
+than one frame may is logged and restarts the stream at a later quote: the host
+sees the gap and reads that window from the EA.
+
+**Host answering and retention.** The host keeps the streamed ticks in one
+buffer beside its live reads and, after every accepted quote, drops the ticks
+older than the oldest instant a live reader may still ask for — the chart tick
+bars' live tail (`chart-tick-bars-live`), the chart footprint's forming bar
+(`chart-footprint-live`) and the open price profile (`profile-live`) — keeping
+none while no reader is live. At every connection turn, before the outbound
+flush, a waiting raw live read whose whole window the buffer covers is answered
+locally with `complete=true` under the request id `host-tick-stream` and never
+sent to the EA; a window the buffer does not cover goes to the EA as before, as
+does every read that is not a raw live one. While the buffer covers the chart
+symbol past a quote, the live read end is the buffer's covered end instead of the
+later of the broker clock and the quote's own `time_ms + 1`. A new session or a
+change of the chart symbol resets the buffer.
+
 ### Exact price summaries
 
 **`tick_price_history_snapshot` payload:**
@@ -1481,6 +1548,9 @@ the quote's own `time_ms + 1` — the read end the chart footprint's forming bar
 frontend folding quotes into bars. Its pages travel the same route under their own
 reserved key `chart-tick-bars-live`, one page in flight at a time: a quote that
 arrives while one is out is not lost, it widens the window the next one asks for. A
+live read whose whole window the EA's live tick stream covers is answered by the host
+instead of reaching the EA, and one it does not cover is asked of the EA as before
+(see "Live tick stream" under "Tick history"). A
 complete page is taken whole; a truncated page is taken only up to the newest
 millisecond it answered — its oldest prefix, the ticks before the tick it was cut at
 — and the next window starts from there. The taken ticks extend the chart's newest
@@ -1602,7 +1672,11 @@ page (three times) before it gives the bar up, which keeps it out of a loop
 nobody would leave. When the chart's forming bar changes, the bar that just
 closed is read once more to its own end — resuming from that same millisecond
 too — and then counts as complete. A new session or a change of the chart symbol
-drops both reads and the ticks they collected.
+drops both reads and the ticks they collected. Under a negotiated `tick_stream`
+the forming bar's re-read stays a raw read, even when `tick_footprint_counts`
+was negotiated and the window read keeps the counted pages, and a re-read whose
+whole window the stream covers is answered by the host instead of the EA (see
+"Live tick stream" under "Tick history").
 
 Turning it on starts a read of the loaded window and re-reads the forming bar
 after each accepted quote of the chart symbol. A chart that asked for no
@@ -1794,7 +1868,9 @@ publishes them as `indicator-ticks`, so a frontend key of that name is not
 answered, like the other reserved keys. After each accepted `quote_update` of the
 chart symbol the host reads only the ticks after the profile's edge, up to the
 quote's `time_ms` and never past the range end, at most once per 250 ms and one
-read at a time.
+read at a time. A live read whose whole window the EA's live tick stream covers
+is answered by the host instead of the EA (see "Live tick stream" under "Tick
+history").
 
 Each page it can fold advances the profile and is published as
 `tick-profile-live`, whose payload is a `tick-profile` result — the same fields,

@@ -64,8 +64,18 @@ class TickReaderSourceGuards(unittest.TestCase):
         self.assertNotRegex(READER, r"\bvoid\s+OnTimer\s*\(")
         self.assertNotIn("EventSetMillisecondTimer", READER)
 
-    def test_ea_never_calls_the_blocking_tick_api(self):
-        self.assertIsNone(re.search(r"\bCopyTicks(?:Range)?\s*\(", EA))
+    def test_ea_calls_the_blocking_tick_api_only_from_the_guarded_live_stream(self):
+        # CopyTicks can hold the EA's timer for up to 45 s while MT5 synchronizes a
+        # symbol's ticks, so the live stream is its one call site and it reads only
+        # while the terminal is connected and the symbol is synchronized; every
+        # other read goes through the reader indicator.
+        calls = list(re.finditer(r"\bCopyTicks(?:Range)?\s*\(", EA))
+        self.assertEqual(len(calls), 1)
+        stream_start = EA.index("bool PollTickStream(")
+        self.assertLess(stream_start, calls[0].start())
+        guarded = EA[stream_start:calls[0].start()]
+        self.assertIn("TERMINAL_CONNECTED", guarded)
+        self.assertIn("SymbolIsSynchronized(", guarded)
         self.assertIn("StartTickReaderAttempt();", EA)
         self.assertIn("g_tick_attempt_ms>=250", EA)
 

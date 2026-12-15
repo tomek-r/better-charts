@@ -3,7 +3,7 @@
 //| MT5 bridge: market data and guarded trading commands.   |
 //+------------------------------------------------------------------+
 #property strict
-#define BRIDGE_EXPERT_VERSION "1.020"
+#define BRIDGE_EXPERT_VERSION "1.021"
 #property version BRIDGE_EXPERT_VERSION
 #property description "Better Charts MT5 bridge: market data and trading commands."
 
@@ -100,6 +100,12 @@ bool g_price_counts_enabled=false,g_tick_aggregate=false;
 bool g_partial_close_enabled=false;
 // Negotiated per session in hello_ack; a history page of another symbol is refused unless true.
 bool g_other_symbol_series_enabled=false;
+// Negotiated per session in hello_ack; no live tick stream is pushed unless true.
+bool g_tick_stream_enabled=false;
+// The live tick stream's symbol and the millisecond its next frame starts at
+// (0 = not anchored yet), which the host matches against its own live windows.
+string g_tick_stream_symbol="";
+long g_tick_stream_from_ms=0;
 struct TickPriceCounter { double price; uint total,bid,ask; bool bid_seen; };
 CHashMap<long,int> g_price_index;
 TickPriceCounter g_prices[];
@@ -256,6 +262,7 @@ void ScheduleReconnect()
 void CloseConnection()
   {
    CancelTickHistory();
+   ResetTickStream();
    ClearPendingHistoryPages();
    ClearPendingInitialHistory();
    ClearPendingSymbolSearch();
@@ -575,7 +582,7 @@ bool SendHello()
    g_identity_server=AccountInfoString(ACCOUNT_SERVER);
    // Rust reads this once per session; remembered so a later change reconnects.
    g_hello_trading_enabled=TradingEnabled();
-   string hello=StringFormat("{\"v\":%d,\"type\":\"hello\",\"id\":\"ea-%I64u\",\"session_id\":null,\"sent_at_ms\":%I64u,\"payload\":{\"token\":\"%s\",\"terminal_id\":\"%s\",\"terminal_build\":%s,\"account_login\":\"%s\",\"broker_server\":\"%s\",\"chart_symbol\":\"%s\",\"expert_version\":\"%s\",\"tick_reader_version\":%s,\"tick_price_counts\":true,\"tick_footprint_counts\":true,\"partial_close\":true,\"other_symbol_series\":true,\"supported_timeframes\":%s,\"trading_enabled\":%s,\"transfer_limits\":{\"max_frame_bytes\":%u,\"max_ticks_per_page\":%u}}}",BRIDGE_PROTOCOL_VERSION,g_message_id,(ulong)TimeGMT()*1000,JsonEscape(InpBridgeToken),terminal_id,terminal_build,account_login,broker_server,JsonEscape(_Symbol),BRIDGE_EXPERT_VERSION,NullableJsonString(g_reader_version),SupportedTimeframesJson(),(g_hello_trading_enabled ? "true" : "false"),InpBridgeMaxFrameMiB*1048576,InpBridgeMaxTicksPerPage);
+   string hello=StringFormat("{\"v\":%d,\"type\":\"hello\",\"id\":\"ea-%I64u\",\"session_id\":null,\"sent_at_ms\":%I64u,\"payload\":{\"token\":\"%s\",\"terminal_id\":\"%s\",\"terminal_build\":%s,\"account_login\":\"%s\",\"broker_server\":\"%s\",\"chart_symbol\":\"%s\",\"expert_version\":\"%s\",\"tick_reader_version\":%s,\"tick_price_counts\":true,\"tick_footprint_counts\":true,\"partial_close\":true,\"other_symbol_series\":true,\"tick_stream\":true,\"supported_timeframes\":%s,\"trading_enabled\":%s,\"transfer_limits\":{\"max_frame_bytes\":%u,\"max_ticks_per_page\":%u}}}",BRIDGE_PROTOCOL_VERSION,g_message_id,(ulong)TimeGMT()*1000,JsonEscape(InpBridgeToken),terminal_id,terminal_build,account_login,broker_server,JsonEscape(_Symbol),BRIDGE_EXPERT_VERSION,NullableJsonString(g_reader_version),SupportedTimeframesJson(),(g_hello_trading_enabled ? "true" : "false"),InpBridgeMaxFrameMiB*1048576,InpBridgeMaxTicksPerPage);
    return SendFrame(hello);
   }
 
@@ -2986,6 +2993,14 @@ bool PollCurrentQuote()
    MqlTick current;
    if(!SymbolInfoTick(g_active_symbol,current)) return false;
    if(g_have_last_quote && SameTick(current,g_last_quote)) return false;
+   // The stream frame goes out before the quote: the host answers a live tick
+   // read from the stream, so a quote certifying its own millisecond before the
+   // ticks of that millisecond arrived would leave it a window it cannot fill.
+   if(!PollTickStream(current))
+     {
+      DisconnectAndRetry("tick stream send failed");
+      return false;
+     }
    const int digits=(int)SymbolInfoInteger(g_active_symbol,SYMBOL_DIGITS);
    const string payload=StringFormat("{\"symbol\":\"%s\",%s}",JsonEscape(g_active_symbol),TickJsonFields(current,digits));
    const string quote=SessionEnvelope("quote_update","ea-quote-",payload);
@@ -2996,6 +3011,125 @@ bool PollCurrentQuote()
       return true;
      }
    return false;
+  }
+
+//--- live tick stream: the active symbol's ticks pushed as chained frames ----
+
+// Forgets the symbol and the millisecond the next frame starts at, so the next
+// frame anchors the stream at a later quote.
+void ResetTickStream()
+  {
+   g_tick_stream_symbol="";
+   g_tick_stream_from_ms=0;
+  }
+
+// Anchors the stream at the quote the EA just read unless it already runs for
+// this symbol: a stream starts at the quote that opened it, and a different
+// from_ms is what the host reads as a stream restarted elsewhere.
+bool AnchorTickStream(const string symbol,const long time_msc)
+  {
+   if(g_tick_stream_symbol==symbol && g_tick_stream_from_ms>0) return true;
+   ResetTickStream();
+   if(time_msc<=0) return false;
+   g_tick_stream_symbol=symbol;
+   g_tick_stream_from_ms=time_msc;
+   return true;
+  }
+
+// The payload of a tick_stream frame up to its tick records: the symbol, the
+// window [from_ms,to_ms) the frame certifies and the symbol's tick size.
+string TickStreamHeader(const string symbol,const long from_ms,const long to_ms,const string tick_size)
+  {
+   return StringFormat("{\"symbol\":\"%s\",\"from_ms\":%I64d,\"to_ms\":%I64d,\"tick_size\":\"%s\",\"ticks\":[",
+                       JsonEscape(symbol),from_ms,to_ms,tick_size);
+  }
+
+// How many of the first `copied` ticks have a record that fits `budget` bytes,
+// their separators included. A tick record holds numbers and punctuation only,
+// so its characters are its UTF-8 bytes.
+int TickStreamRecordsFit(const MqlTick &ticks[],const int copied,const int digits,const int budget)
+  {
+   int fit=0;
+   int bytes=0;
+   while(fit<copied)
+     {
+      const int cost=StringLen(TickJson(ticks[fit],digits))+(fit>0 ? 1 : 0);
+      if(bytes+cost>budget) break;
+      bytes+=cost;
+      fit++;
+     }
+   return fit;
+  }
+
+// One chained tick_stream frame of the active symbol's live window. Returns
+// false only when the frame could not be sent, which ends the session (the
+// caller disconnects); a window with nothing new to certify sends nothing and
+// returns true.
+bool PollTickStream(const MqlTick &quote)
+  {
+   if(!g_tick_stream_enabled || g_state!=BRIDGE_READY) return true;
+   if(!g_history_ready || g_active_symbol=="") return true;
+   const string symbol=g_active_symbol;
+   if(TerminalInfoInteger(TERMINAL_CONNECTED)==0 || !SymbolIsSynchronized(symbol))
+     {
+      // CopyTicks can block the EA's timer for up to 45 s while MT5 synchronizes a
+      // symbol's ticks; the stream restarts at a later quote instead, and the host
+      // reads the uncovered window from the EA the old way.
+      ResetTickStream();
+      return true;
+     }
+   if(!AnchorTickStream(symbol,quote.time_msc)) return true;
+   MqlTick ticks[];
+   const int copied=CopyTicks(symbol,ticks,(uint)COPY_TICKS_ALL,(ulong)g_tick_stream_from_ms,g_max_ticks_per_page);
+   // A failed or empty read leaves the anchor where it is: the next turn reads
+   // the same window again, and no frame certifies a window it does not hold.
+   if(copied<=0) return true;
+   const int digits=(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS);
+   const string tick_size=DoubleToString(SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_SIZE),digits);
+   // The frame's bytes that are not its records, measured at their widest, so no
+   // record can push the frame past the negotiated limit: the envelope this turn
+   // will send (measured with the id after the current one, which is the id
+   // SessionEnvelope takes next, without consuming it) and the payload's own
+   // text, whose to_ms is at most one past the newest tick the read holds.
+   const long widest_to_ms=ticks[copied-1].time_msc+1;
+   const string envelope=SessionEnvelope("tick_stream","ea-stream-","",IntegerToString((long)(g_message_id+1)));
+   const string payload_text=TickStreamHeader(symbol,g_tick_stream_from_ms,widest_to_ms,tick_size)+"]}";
+   uchar envelope_bytes[],payload_text_bytes[];
+   if(!Utf8Bytes(envelope,envelope_bytes) || !Utf8Bytes(payload_text,payload_text_bytes)) return false;
+   const int overhead_bytes=ArraySize(envelope_bytes)+ArraySize(payload_text_bytes);
+   if(overhead_bytes>(int)g_max_frame_bytes) return false;
+   const int fit=TickStreamRecordsFit(ticks,copied,digits,(int)g_max_frame_bytes-overhead_bytes);
+   long to_ms=0;
+   int kept=fit;
+   if(fit==copied && copied<(int)g_max_ticks_per_page) to_ms=widest_to_ms;
+   else
+     {
+      // The count or the byte budget cut the read: the frame ends at the
+      // millisecond of the first tick it could not take, and the ticks of that
+      // millisecond already appended go to the next frame, so no frame ends
+      // inside a millisecond it holds only partly.
+      to_ms=(fit<copied ? ticks[fit].time_msc : ticks[copied-1].time_msc);
+      while(kept>0 && ticks[kept-1].time_msc>=to_ms) kept--;
+     }
+   if(kept==0)
+     {
+      // Every tick of the window shares the millisecond the stream is anchored
+      // at, so no frame can advance the anchor: the stream restarts at a later
+      // quote, which the host reads as a gap.
+      PrintFormat("BetterChartsBridge tick stream reset: symbol=%s from_ms=%I64d ticks=%d",symbol,g_tick_stream_from_ms,copied);
+      ResetTickStream();
+      return true;
+     }
+   string records="";
+   for(int i=0;i<kept;i++)
+     {
+      if(i>0) records+=",";
+      records+=TickJson(ticks[i],digits);
+     }
+   const string payload=TickStreamHeader(symbol,g_tick_stream_from_ms,to_ms,tick_size)+records+"]}";
+   if(!SendFrame(SessionEnvelope("tick_stream","ea-stream-",payload))) return false;
+   g_tick_stream_from_ms=to_ms;
+   return true;
   }
 
 void PollCurrentBar()
@@ -3843,6 +3977,7 @@ void HandleFrame(const string json)
       g_footprint_counts_enabled=JsonBooleanIsTrue(json,"tick_footprint_counts");
       g_partial_close_enabled=JsonBooleanIsTrue(json,"partial_close");
       g_other_symbol_series_enabled=JsonBooleanIsTrue(json,"other_symbol_series");
+      g_tick_stream_enabled=JsonBooleanIsTrue(json,"tick_stream");
       g_session_id=session_id;
       g_state=BRIDGE_READY;
       g_backoff_index=0;
@@ -3881,6 +4016,7 @@ void HandleFrame(const string json)
          g_have_last_bar=false;
          g_have_last_quote=false;
          g_active_symbol="";
+         ResetTickStream();
          if(!ParseTimeframe(timeframe,requested_timeframe)) SendProtocolError("INVALID_MESSAGE","unsupported timeframe");
          else SendHistorySnapshot(request_id,symbol,timeframe,requested_timeframe,bars);
         }
@@ -4011,9 +4147,11 @@ void TryConnect()
    g_footprint_counts_enabled=false;
    g_partial_close_enabled=false;
    g_other_symbol_series_enabled=false;
+   g_tick_stream_enabled=false;
    ClearPendingHistoryPages();
    ClearPendingInitialHistory();
    ClearPendingSymbolSearch();
+   ResetTickStream();
    g_history_ready=false;
    g_have_last_bar=false;
    g_have_last_quote=false;

@@ -3103,6 +3103,7 @@ fn other_symbol_series_capability_defaults_to_false_and_round_trips() {
         tick_footprint_counts: false,
         partial_close: false,
         other_symbol_series: true,
+        tick_stream: false,
     })
     .unwrap();
     assert_eq!(echoed["other_symbol_series"], true);
@@ -3143,7 +3144,107 @@ fn footprint_counts_capability_defaults_to_false_and_round_trips() {
         tick_footprint_counts: true,
         partial_close: false,
         other_symbol_series: false,
+        tick_stream: false,
     })
     .unwrap();
     assert_eq!(echoed["tick_footprint_counts"], true);
+}
+
+#[test]
+fn tick_stream_capability_defaults_to_false_and_round_trips() {
+    assert_eq!(
+        serde_json::to_string(&MessageType::TickStream).unwrap(),
+        "\"tick_stream\""
+    );
+    let hello = serde_json::json!({
+        "token": "t", "terminal_id": "x", "terminal_build": 1,
+        "account_login": "1", "broker_server": "s", "chart_symbol": "A",
+        "expert_version": "1", "trading_enabled": true,
+        "supported_timeframes": ["M1"],
+    });
+    let legacy: HelloPayload = serde_json::from_value(hello.clone()).unwrap();
+    assert!(!legacy.tick_stream);
+    let mut capable = hello;
+    capable["tick_stream"] = true.into();
+    let capable: HelloPayload = serde_json::from_value(capable).unwrap();
+    assert!(capable.tick_stream);
+
+    let ack: HelloAckPayload = serde_json::from_value(serde_json::json!({
+        "heartbeat_interval_ms": 2000,
+        "heartbeat_timeout_ms": 6000,
+        "trading_enabled": true,
+    }))
+    .unwrap();
+    assert!(!ack.tick_stream);
+    let echoed = serde_json::to_value(HelloAckPayload {
+        heartbeat_interval_ms: 2000,
+        heartbeat_timeout_ms: 6000,
+        trading_enabled: true,
+        transfer_limits: Default::default(),
+        tick_price_counts: false,
+        tick_footprint_counts: false,
+        partial_close: false,
+        other_symbol_series: false,
+        tick_stream: true,
+    })
+    .unwrap();
+    assert_eq!(echoed["tick_stream"], true);
+}
+
+/// One tick of `NAS100` at `time_ms`.
+fn streamed_tick(time_ms: i64) -> MarketTick {
+    MarketTick {
+        time_ms,
+        bid: "25001.75".to_owned(),
+        ask: "25002.25".to_owned(),
+        last: "25002.00".to_owned(),
+        volume: 1,
+        volume_real: "1".to_owned(),
+        flags: 0,
+    }
+}
+
+/// A streamed `NAS100` frame of `[from_ms, to_ms)` holding a tick at each of
+/// `tick_times_ms`.
+fn tick_stream_frame(from_ms: i64, to_ms: i64, tick_times_ms: &[i64]) -> TickStream {
+    TickStream {
+        symbol: "NAS100".to_owned(),
+        from_ms,
+        to_ms,
+        tick_size: "0.1".to_owned(),
+        ticks: tick_times_ms.iter().copied().map(streamed_tick).collect(),
+    }
+}
+
+#[test]
+fn a_tick_stream_frame_certifies_its_half_open_span() {
+    let frame = tick_stream_frame(100, 200, &[100, 100, 150]);
+    assert_eq!(frame.validate(3), Ok(()));
+
+    let no_ticks = tick_stream_frame(100, 200, &[]);
+    assert_eq!(
+        no_ticks.validate(1),
+        Ok(()),
+        "a frame with no tick certifies an empty span"
+    );
+
+    assert_eq!(frame.validate(2), Err("tick stream page overflow"));
+
+    let at_the_end = tick_stream_frame(100, 200, &[200]);
+    assert_eq!(
+        at_the_end.validate(3),
+        Err("tick is outside streamed range")
+    );
+
+    let zero_width = tick_stream_frame(200, 200, &[]);
+    assert_eq!(zero_width.validate(3), Err("invalid tick stream range"));
+
+    let unordered = tick_stream_frame(100, 200, &[150, 100]);
+    assert_eq!(unordered.validate(3), Err("ticks are not ordered"));
+
+    let zero_tick_size = TickStream {
+        tick_size: "0".to_owned(),
+        ..frame
+    };
+    assert_eq!(zero_tick_size.validate(3), Err("invalid tick size"));
 }

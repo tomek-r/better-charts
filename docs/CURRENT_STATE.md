@@ -78,6 +78,20 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   the new symbol is requested on the last MT5 timeframe and its candles are dropped.
   A session that starts over (a disconnect, or another account) returns to the
   bridge's own window.
+- The chart's live ticks need not be asked of MT5 one window at a time: an EA 1.021
+  that negotiates `tick_stream` pushes the chart symbol's ticks as it reads them, one
+  `tick_stream` frame before each changed quote. The host keeps the ticks its live
+  readers may still ask for (the tick chart's tail, the chart footprint's forming bar
+  and the open profile) and answers a live read whose whole window the stream covers
+  itself, under the request id `host-tick-stream`, without sending it to MT5; a
+  window the stream does not cover is read from the EA as before. Known limits: frames
+  arrive only on a changed quote, so a quiet feed streams nothing; a millisecond
+  holding more ticks than one frame may restarts the stream, and that window is then
+  read from the EA; and the stream needs EA 1.021, so older EAs keep the request path
+  unchanged. EA 1.021 compiles in MetaEditor. The EA reads the live stream with
+  `CopyTicks` only while the terminal is connected and the symbol is synchronized,
+  restarting at a later quote otherwise: the one deliberate exception to the rule
+  that the EA reads ticks only through the reader indicator.
 - A tick interval reads time to the second: the time axis shows `HH:MM:SS` (the
   library is asked to show seconds only while a tick interval is drawn, and in
   broker time the axis writes its marks as the broker's own wall clock rather than

@@ -1,0 +1,529 @@
+//! The chart symbol's live tick stream: the ticks the EA pushes as `tick_stream`
+//! frames, held as one contiguous covered span so a live tick read can be
+//! answered from this buffer instead of asking MT5's single tick-request slot.
+//!
+//! The buffer claims nothing it does not hold: coverage is exactly the span the
+//! chained frames certified, and trimming moves its start with the ticks it
+//! drops. The oldest instant any live reader may still ask for bounds the buffer
+//! from below, so no reader's range is trimmed away while it is reading, and a
+//! buffer no live reader follows keeps no tick at all.
+
+use super::{chart_tick_live_edge, footprint_live_edge, profile_live_edge, BridgeState};
+use trading_core::protocol::{MarketTick, TickHistoryRequest, TickHistorySnapshot, TickStream};
+
+/// Request id of an answer served from the stream, so a caller can tell a
+/// streamed read from a page the EA answered.
+pub(crate) const STREAMED_ANSWER_ID: &str = "host-tick-stream";
+
+/// The ticks the EA streamed for one symbol, ordered oldest first. Every tick of
+/// `symbol` in `[covered_from_ms, covered_to_ms)` is held, and none is held
+/// outside the span the live readers still need.
+#[derive(Debug, Default)]
+pub(crate) struct LiveTickStream {
+    symbol: Option<String>,
+    tick_size: String,
+    covered_from_ms: i64,
+    covered_to_ms: i64,
+    ticks: Vec<MarketTick>,
+    /// The oldest instant any live reader may still ask for; `None` while no
+    /// reader is live.
+    retain_from_ms: Option<i64>,
+}
+
+impl LiveTickStream {
+    /// Takes the next streamed frame. A frame that does not continue the span —
+    /// another symbol, nothing held yet, or a gap after a dropped frame —
+    /// restarts coverage at that frame; the retention bound stays, so a reader
+    /// asking from before the new span still finds its range uncovered.
+    pub(crate) fn extend(&mut self, frame: &TickStream) {
+        self.tick_size.clone_from(&frame.tick_size);
+        if self.continues(frame) {
+            self.ticks.extend_from_slice(&frame.ticks);
+            self.covered_to_ms = frame.to_ms;
+        } else {
+            self.cover(frame);
+        }
+        self.trim();
+    }
+
+    /// The end of the span the stream covers, while it holds `symbol`.
+    pub(crate) fn covered_end(&self, symbol: &str) -> Option<i64> {
+        (self.symbol.as_deref() == Some(symbol)).then_some(self.covered_to_ms)
+    }
+
+    /// Bounds the buffer from below: no tick before `oldest_needed_ms`, the
+    /// oldest instant any live reader may still ask for, is kept; `None` while
+    /// no reader is live, so a frame keeps no tick.
+    pub(crate) fn retain_from(&mut self, oldest_needed_ms: Option<i64>) {
+        self.retain_from_ms = oldest_needed_ms;
+        self.trim();
+    }
+
+    /// Forgets the stream, the retention bound included: a new session or chart
+    /// symbol keeps nothing of the previous one.
+    pub(crate) fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// The stream's ticks for `request` when the covered span holds the whole
+    /// range and no more ticks than one page may: the answer is then complete,
+    /// and the read never reaches the EA.
+    pub(crate) fn answer(&self, request: &TickHistoryRequest) -> Option<TickHistorySnapshot> {
+        if request.validate().is_err()
+            || self.symbol.as_deref() != Some(request.symbol.as_str())
+            || self.covered_from_ms > request.from_ms
+            || self.covered_to_ms < request.to_ms
+        {
+            return None;
+        }
+        let ticks = self.ticks_in(request.from_ms, request.to_ms);
+        if u32::try_from(ticks.len()).map_or(true, |count| count > request.max_ticks) {
+            return None;
+        }
+        Some(TickHistorySnapshot {
+            request_id: STREAMED_ANSWER_ID.to_owned(),
+            symbol: request.symbol.clone(),
+            from_ms: request.from_ms,
+            to_ms: request.to_ms,
+            tick_size: self.tick_size.clone(),
+            complete: true,
+            ticks: ticks.to_vec(),
+        })
+    }
+
+    /// Whether `frame` carries on from the end of the span the stream covers.
+    fn continues(&self, frame: &TickStream) -> bool {
+        self.symbol.as_deref() == Some(frame.symbol.as_str()) && frame.from_ms == self.covered_to_ms
+    }
+
+    /// Restarts coverage at `frame`, replacing the symbol, the span and the ticks.
+    fn cover(&mut self, frame: &TickStream) {
+        self.symbol = Some(frame.symbol.clone());
+        self.covered_from_ms = frame.from_ms;
+        self.covered_to_ms = frame.to_ms;
+        self.ticks.clone_from(&frame.ticks);
+    }
+
+    /// The ticks inside `[from_ms, to_ms)`; the stream is ordered, so they are
+    /// one contiguous run.
+    fn ticks_in(&self, from_ms: i64, to_ms: i64) -> &[MarketTick] {
+        let oldest = self.ticks.partition_point(|tick| tick.time_ms < from_ms);
+        let ordered = &self.ticks[oldest..];
+        let inside = ordered.partition_point(|tick| tick.time_ms < to_ms);
+        &ordered[..inside]
+    }
+
+    /// Drops the ticks no reader can still ask for: from the retention bound on,
+    /// or from the end of the coverage while no reader is live. Coverage starts
+    /// where the kept ticks do, so the span never outruns the buffer.
+    fn trim(&mut self) {
+        // Frames are validated and chained before they extend the stream, so the
+        // coverage is always ordered.
+        let keep_from = self
+            .retain_from_ms
+            .unwrap_or(self.covered_to_ms)
+            .clamp(self.covered_from_ms, self.covered_to_ms);
+        let dropped = self.ticks.partition_point(|tick| tick.time_ms < keep_from);
+        self.ticks.drain(..dropped);
+        self.covered_from_ms = keep_from;
+    }
+}
+
+/// Keeps every tick a live reader may still ask for: the oldest instant the chart's tick tail, the
+/// chart footprint and the open price profile ask from bounds the buffer from below, and a reader
+/// that let go of the feed leaves nothing pinned. One reader's slot at a time, so no reader is ever
+/// locked together with the stream.
+pub(crate) fn retain_live_reads(state: &BridgeState) {
+    let oldest_needed_ms = [
+        chart_tick_live_edge(state),
+        footprint_live_edge(state),
+        profile_live_edge(state),
+    ]
+    .into_iter()
+    .flatten()
+    .min();
+    state
+        .live_ticks
+        .lock()
+        .expect("live ticks mutex poisoned")
+        .retain_from(oldest_needed_ms);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{
+        drop_live_profile, start_live_profile, target_live_profile, FootprintObserver, LiveSeed,
+        LiveTarget, ProfileSettings, TickProfileRequest,
+    };
+    use super::*;
+    use crate::footprint_feed::{footprint_window, forming_bars};
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    use std::time::Instant;
+    use trading_core::footprint::FootprintTick;
+    use trading_core::protocol::{MarketCandle, PriceBasis};
+
+    const SYMBOL: &str = "NAS100";
+    /// The page bound these tests read with: wider than any bar of theirs.
+    const PAGE_BOUND: u32 = 262_144;
+    /// The first instant of the ticks these tests stream.
+    const STREAM_FROM_MS: i64 = 100;
+    /// The end of the ticks these tests stream.
+    const STREAM_TO_MS: i64 = 1_000;
+    /// The open of the bar the chart shows.
+    const BAR_OPEN_MS: i64 = 100;
+    /// The edge of the open price profile: later than the bar the footprint follows.
+    const PROFILE_EDGE_MS: i64 = 500;
+    /// Where the profile's own window starts, before its edge.
+    const PROFILE_FROM_MS: i64 = 400;
+    /// The end the profile follows its range to, past its edge.
+    const PROFILE_LIVE_UNTIL_MS: i64 = 5_000;
+
+    /// One tick of `SYMBOL` at `time_ms`.
+    fn tick(time_ms: i64) -> MarketTick {
+        MarketTick {
+            time_ms,
+            bid: "25001.75".to_owned(),
+            ask: "25002.25".to_owned(),
+            last: "25002.00".to_owned(),
+            volume: 1,
+            volume_real: "1".to_owned(),
+            flags: 0,
+        }
+    }
+
+    /// A frame of `symbol` over `[from_ms, to_ms)` with a tick at each of
+    /// `tick_times_ms`.
+    fn frame(symbol: &str, from_ms: i64, to_ms: i64, tick_times_ms: &[i64]) -> TickStream {
+        TickStream {
+            symbol: symbol.to_owned(),
+            from_ms,
+            to_ms,
+            tick_size: "0.1".to_owned(),
+            ticks: tick_times_ms.iter().copied().map(tick).collect(),
+        }
+    }
+
+    /// A live tick read of `symbol` over `[from_ms, to_ms)`.
+    fn request(symbol: &str, from_ms: i64, to_ms: i64, max_ticks: u32) -> TickHistoryRequest {
+        TickHistoryRequest {
+            symbol: symbol.to_owned(),
+            from_ms,
+            to_ms,
+            max_ticks,
+        }
+    }
+
+    /// The timestamps a snapshot holds, in order.
+    fn times(snapshot: &TickHistorySnapshot) -> Vec<i64> {
+        snapshot.ticks.iter().map(|tick| tick.time_ms).collect()
+    }
+
+    /// The bar the chart shows, opening at [`BAR_OPEN_MS`].
+    fn bar() -> MarketCandle {
+        MarketCandle {
+            time_ms: BAR_OPEN_MS,
+            open: "25001.75".to_owned(),
+            high: "25001.75".to_owned(),
+            low: "25001.75".to_owned(),
+            close: "25001.75".to_owned(),
+            tick_volume: 1,
+            spread: 0,
+            real_volume: 0,
+        }
+    }
+
+    /// An observer that keeps the chart's ticks coming, so the chart footprint's
+    /// live reads count as live readers of the stream.
+    struct TickObserver;
+
+    impl FootprintObserver for TickObserver {
+        fn needs_ticks(&self) -> bool {
+            true
+        }
+
+        fn ticks_changed(&self, _ticks: &BTreeMap<i64, Vec<FootprintTick>>) {}
+    }
+
+    /// A bridge whose footprint feed follows the forming bar, with an observer keeping the ticks
+    /// coming.
+    fn footprint_state() -> BridgeState {
+        let state = BridgeState::with_symbol_cache_path(None);
+        assert!(
+            state.footprint_observer.set(Arc::new(TickObserver)).is_ok(),
+            "no observer stands yet"
+        );
+        let window = [bar()];
+        let mut feed = state
+            .footprint_feed
+            .lock()
+            .expect("footprint feed mutex poisoned");
+        let forming = forming_bars(&window, BAR_OPEN_MS + 1).expect("the bar is forming");
+        feed.start(
+            footprint_window(&window, BAR_OPEN_MS + 1),
+            PriceBasis::Bid,
+            PAGE_BOUND,
+        );
+        feed.follow_forming_bar(forming, Instant::now(), PAGE_BOUND);
+        drop(feed);
+        state
+    }
+
+    /// The open price profile of [`footprint_state`], its edge at [`PROFILE_EDGE_MS`].
+    fn start_profile(state: &BridgeState) {
+        let profile = TickProfileRequest {
+            wire: request(SYMBOL, PROFILE_FROM_MS, PROFILE_EDGE_MS, 500),
+            settings: ProfileSettings::default(),
+        };
+        target_live_profile(
+            state,
+            Some(LiveTarget {
+                symbol: SYMBOL.to_owned(),
+                from_ms: PROFILE_FROM_MS,
+                to_ms: PROFILE_EDGE_MS,
+                live_until_ms: PROFILE_LIVE_UNTIL_MS,
+            }),
+        );
+        let seed = TickHistorySnapshot {
+            request_id: "rust-ticks-seed".to_owned(),
+            symbol: SYMBOL.to_owned(),
+            from_ms: PROFILE_FROM_MS,
+            to_ms: PROFILE_EDGE_MS,
+            tick_size: "0.1".to_owned(),
+            complete: true,
+            ticks: vec![tick(PROFILE_FROM_MS)],
+        };
+        start_live_profile(state, &profile, LiveSeed::from_snapshot(&seed));
+    }
+
+    #[test]
+    fn chained_frames_extend_the_coverage() {
+        let mut stream = LiveTickStream::default();
+        stream.retain_from(Some(100));
+        stream.extend(&frame(SYMBOL, 100, 200, &[100, 150]));
+        stream.extend(&frame(SYMBOL, 200, 300, &[200, 250]));
+
+        assert_eq!(stream.covered_end(SYMBOL), Some(300));
+        assert_eq!(
+            stream.covered_end("EURUSD"),
+            None,
+            "another symbol is not covered"
+        );
+        let read = request(SYMBOL, 100, 300, 10);
+        let answer = stream.answer(&read).expect("the whole range is streamed");
+        assert_eq!(answer.validate(&read), Ok(()));
+        assert_eq!(answer.request_id, STREAMED_ANSWER_ID);
+        assert!(answer.complete);
+        assert_eq!(times(&answer), [100, 150, 200, 250]);
+    }
+
+    #[test]
+    fn a_gap_restarts_the_coverage_at_the_frame_that_follows_it() {
+        let mut stream = LiveTickStream::default();
+        stream.retain_from(Some(100));
+        stream.extend(&frame(SYMBOL, 100, 200, &[100, 150]));
+        stream.extend(&frame(SYMBOL, 220, 300, &[230]));
+
+        assert_eq!(stream.covered_end(SYMBOL), Some(300));
+        assert!(
+            stream.answer(&request(SYMBOL, 100, 300, 10)).is_none(),
+            "the ticks of the dropped span are gone with the gap"
+        );
+        let restarted = stream
+            .answer(&request(SYMBOL, 220, 300, 10))
+            .expect("the new frame is covered");
+        assert_eq!(times(&restarted), [230]);
+    }
+
+    #[test]
+    fn another_symbol_restarts_the_coverage() {
+        let mut stream = LiveTickStream::default();
+        stream.retain_from(Some(0));
+        stream.extend(&frame(SYMBOL, 100, 200, &[100, 150]));
+        stream.extend(&frame("EURUSD", 200, 300, &[250]));
+
+        assert_eq!(stream.covered_end(SYMBOL), None);
+        assert_eq!(stream.covered_end("EURUSD"), Some(300));
+        assert!(
+            stream.answer(&request(SYMBOL, 100, 200, 10)).is_none(),
+            "the previous symbol's ticks went with its coverage"
+        );
+        let answer = stream
+            .answer(&request("EURUSD", 200, 300, 10))
+            .expect("the new symbol's frame is covered");
+        assert_eq!(times(&answer), [250]);
+    }
+
+    #[test]
+    fn an_answer_needs_the_covered_span_to_hold_the_whole_range() {
+        let mut stream = LiveTickStream::default();
+        stream.retain_from(Some(100));
+        stream.extend(&frame(SYMBOL, 100, 300, &[100, 150, 200, 250]));
+
+        let inside = stream.answer(&request(SYMBOL, 120, 250, 10));
+        assert_eq!(
+            inside.as_ref().map(times),
+            Some(vec![150, 200]),
+            "only the ticks of the asked range are answered"
+        );
+        assert!(
+            stream.answer(&request(SYMBOL, 50, 250, 10)).is_none(),
+            "the range starts before the covered span"
+        );
+        assert!(
+            stream.answer(&request(SYMBOL, 150, 400, 10)).is_none(),
+            "the range ends after the covered span"
+        );
+        assert!(
+            stream.answer(&request(SYMBOL, 100, 300, 3)).is_none(),
+            "the range holds more ticks than one page may"
+        );
+    }
+
+    #[test]
+    fn a_frame_no_reader_retains_keeps_no_ticks_and_starts_its_coverage_at_its_end() {
+        let mut stream = LiveTickStream::default();
+        stream.extend(&frame(SYMBOL, 100, 200, &[100, 150]));
+
+        assert_eq!(stream.covered_end(SYMBOL), Some(200));
+        assert!(
+            stream.answer(&request(SYMBOL, 100, 200, 10)).is_none(),
+            "no reader retained anything, so the stream kept no tick"
+        );
+    }
+
+    #[test]
+    fn a_retention_bound_keeps_the_ticks_from_it_on() {
+        let mut stream = LiveTickStream::default();
+        stream.retain_from(Some(150));
+        stream.extend(&frame(SYMBOL, 100, 200, &[100, 150, 170]));
+
+        let kept = stream
+            .answer(&request(SYMBOL, 150, 200, 10))
+            .expect("the bound kept the ticks from it on");
+        assert_eq!(times(&kept), [150, 170]);
+        assert!(
+            stream.answer(&request(SYMBOL, 100, 200, 10)).is_none(),
+            "coverage starts at the bound"
+        );
+    }
+
+    #[test]
+    fn a_retention_bound_before_the_coverage_keeps_every_tick() {
+        let mut stream = LiveTickStream::default();
+        stream.retain_from(Some(50));
+        stream.extend(&frame(SYMBOL, 100, 200, &[100, 150, 199]));
+
+        let kept = stream
+            .answer(&request(SYMBOL, 100, 200, 10))
+            .expect("coverage starts at the frame, not at the older bound");
+        assert_eq!(times(&kept), [100, 150, 199]);
+    }
+
+    #[test]
+    fn releasing_a_reader_trims_the_ticks_no_reader_needs() {
+        let mut stream = LiveTickStream::default();
+        stream.retain_from(Some(100));
+        stream.extend(&frame(SYMBOL, 100, 200, &[100, 150, 199]));
+        stream.retain_from(Some(150));
+
+        assert!(
+            stream.answer(&request(SYMBOL, 100, 200, 10)).is_none(),
+            "the ticks before the later bound were dropped"
+        );
+        let kept = stream
+            .answer(&request(SYMBOL, 150, 200, 10))
+            .expect("the bound kept the ticks from it on");
+        assert_eq!(times(&kept), [150, 199]);
+    }
+
+    #[test]
+    fn reset_forgets_the_coverage_the_retention_bound_and_the_ticks() {
+        let mut stream = LiveTickStream::default();
+        stream.retain_from(Some(100));
+        stream.extend(&frame(SYMBOL, 100, 200, &[100, 150]));
+        stream.reset();
+
+        assert_eq!(
+            stream.covered_end(SYMBOL),
+            None,
+            "the stream holds no symbol"
+        );
+        stream.extend(&frame(SYMBOL, 100, 200, &[100, 150]));
+        assert!(
+            stream.answer(&request(SYMBOL, 100, 200, 10)).is_none(),
+            "the retention bound went with the reset, so nothing retained the ticks"
+        );
+    }
+
+    #[test]
+    fn retain_live_reads_keeps_the_ticks_from_the_oldest_reader_edge_and_none_without_a_reader() {
+        let state = footprint_state();
+        start_profile(&state);
+
+        retain_live_reads(&state);
+        state
+            .live_ticks
+            .lock()
+            .expect("live ticks mutex poisoned")
+            .extend(&frame(
+                SYMBOL,
+                STREAM_FROM_MS,
+                STREAM_TO_MS,
+                &[STREAM_FROM_MS, PROFILE_EDGE_MS - 1],
+            ));
+
+        let kept = state.live_ticks.lock().expect("live ticks mutex poisoned");
+        assert!(
+            kept.answer(&request(SYMBOL, STREAM_FROM_MS, STREAM_TO_MS, 10))
+                .is_some(),
+            "the footprint's forming bar opened first, so its edge bounds the buffer"
+        );
+        drop(kept);
+
+        // Both readers let go of the feed: no reader is live, so the buffer keeps nothing.
+        state
+            .footprint_feed
+            .lock()
+            .expect("footprint feed mutex poisoned")
+            .clear();
+        drop_live_profile(&state);
+        retain_live_reads(&state);
+
+        assert!(
+            state
+                .live_ticks
+                .lock()
+                .expect("live ticks mutex poisoned")
+                .answer(&request(SYMBOL, STREAM_FROM_MS, STREAM_TO_MS, 10))
+                .is_none(),
+            "no reader is live, so every tick was dropped"
+        );
+    }
+
+    #[test]
+    fn retain_live_reads_keeps_the_ticks_the_live_profile_alone_asks_for() {
+        let state = BridgeState::with_symbol_cache_path(None);
+        start_profile(&state);
+
+        retain_live_reads(&state);
+        state
+            .live_ticks
+            .lock()
+            .expect("live ticks mutex poisoned")
+            .extend(&frame(
+                SYMBOL,
+                PROFILE_EDGE_MS,
+                STREAM_TO_MS,
+                &[PROFILE_EDGE_MS, STREAM_TO_MS - 1],
+            ));
+
+        let kept = state
+            .live_ticks
+            .lock()
+            .expect("live ticks mutex poisoned")
+            .answer(&request(SYMBOL, PROFILE_EDGE_MS, STREAM_TO_MS, 10))
+            .expect("the live profile's edge bounds the buffer");
+        assert_eq!(times(&kept), [PROFILE_EDGE_MS, STREAM_TO_MS - 1]);
+    }
+}

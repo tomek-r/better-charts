@@ -669,3 +669,117 @@ async fn other_symbol_series_capability_is_negotiated_echoed_and_reset_on_discon
         }
     }
 }
+
+/// The first instant of the ticks the streamed frames of these tests carry.
+const TICK_STREAM_FROM_MS: i64 = 1_000;
+/// The end of the ticks the streamed frames of these tests carry.
+const TICK_STREAM_TO_MS: i64 = 2_000;
+
+/// The plumbing the two frame tests below share: one frame of `symbol` over
+/// `[from_ms, to_ms)` with a tick at each of `tick_times_ms`.
+fn tick_stream_payload(
+    symbol: &str,
+    from_ms: i64,
+    to_ms: i64,
+    tick_times_ms: &[i64],
+) -> serde_json::Value {
+    let ticks: Vec<serde_json::Value> = tick_times_ms
+        .iter()
+        .map(|time_ms| {
+            serde_json::json!({
+                "time_ms": time_ms, "bid": "100.0", "ask": "100.1", "last": "0.0",
+                "volume": 0, "volume_real": "0", "flags": 6,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "symbol": symbol, "from_ms": from_ms, "to_ms": to_ms, "tick_size": "0.1", "ticks": ticks,
+    })
+}
+
+#[tokio::test]
+async fn tick_stream_capability_is_echoed_only_when_the_hello_offers_it() {
+    for offered in [Some(true), Some(false), None] {
+        let harness = default_harness().await;
+        let mut client = BridgeClient::connect(harness.addr).await.unwrap();
+        let mut hello = valid_hello(None);
+        if let Some(offered) = offered {
+            hello.payload["tick_stream"] = offered.into();
+        }
+        client.send(hello).await.unwrap();
+        let ack = client.recv(Duration::from_secs(2)).await.unwrap();
+        assert_eq!(ack.message_type, MessageType::HelloAck);
+        let expected = offered.unwrap_or(false);
+        assert_eq!(ack.payload["tick_stream"], expected);
+        assert_eq!(
+            *harness.state.tick_stream.lock().unwrap(),
+            expected,
+            "the host streams the ticks of the EA it acknowledged"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_tick_stream_frame_the_session_did_not_negotiate_is_refused() {
+    let harness = default_harness().await;
+    let mut client = BridgeClient::connect(harness.addr).await.unwrap();
+    let handshake = complete_handshake(&mut client, &harness).await;
+    client
+        .send(BridgeClient::envelope(
+            MessageType::TickStream,
+            "tick-stream-frame",
+            Some(&handshake.session),
+            tick_stream_payload(
+                "EURUSD",
+                TICK_STREAM_FROM_MS,
+                TICK_STREAM_TO_MS,
+                &[TICK_STREAM_FROM_MS, TICK_STREAM_FROM_MS + 1],
+            ),
+        ))
+        .await
+        .unwrap();
+    let response = client.recv(Duration::from_secs(2)).await.unwrap();
+    assert_eq!(response.message_type, MessageType::Error);
+    assert!(
+        response
+            .payload
+            .to_string()
+            .contains("tick stream not negotiated"),
+        "the error frame names the missing capability: {}",
+        response.payload
+    );
+}
+
+#[tokio::test]
+async fn a_negotiated_tick_stream_frame_extends_the_live_buffer() {
+    let harness = default_harness().await;
+    let mut client = BridgeClient::connect(harness.addr).await.unwrap();
+    let mut hello = valid_hello(None);
+    hello.payload["tick_stream"] = true.into();
+    let handshake = complete_handshake_with_hello(&mut client, hello).await;
+    const CHART_SYMBOL: &str = "EURUSD";
+    // The accepted window history is what normally names the chart symbol.
+    harness.state.market.lock().unwrap().symbol = Some(CHART_SYMBOL.to_owned());
+    client
+        .send(BridgeClient::envelope(
+            MessageType::TickStream,
+            "tick-stream-frame",
+            Some(&handshake.session),
+            tick_stream_payload(
+                CHART_SYMBOL,
+                TICK_STREAM_FROM_MS,
+                TICK_STREAM_TO_MS,
+                &[TICK_STREAM_FROM_MS, TICK_STREAM_TO_MS - 1],
+            ),
+        ))
+        .await
+        .unwrap();
+    assert!(
+        wait_until(Duration::from_secs(2), || {
+            let buffer = harness.state.live_ticks.lock().unwrap();
+            buffer.covered_end(CHART_SYMBOL) == Some(TICK_STREAM_TO_MS)
+        })
+        .await,
+        "the streamed frame covers the chart symbol's span"
+    );
+}

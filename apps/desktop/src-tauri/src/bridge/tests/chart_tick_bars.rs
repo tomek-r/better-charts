@@ -8,7 +8,7 @@ use crate::chart_tick_read::{CHART_WALK_CHUNK_TICKS, MAX_PANE_BARS, MILLISECONDS
 use rust_decimal::Decimal;
 use std::time::Instant;
 use trading_core::footprint::{footprint_trade, TradeRule, TradeWeighting, TICK_FLAG_LAST};
-use trading_core::protocol::{MarketTick, PriceBasis};
+use trading_core::protocol::{MarketTick, PriceBasis, TickStream};
 use trading_core::tick_bars::{priced_ticks, whole_tick_bars, TickBar, TickGrouping};
 use trading_core::volume_profile::{TICK_FLAG_ASK, TICK_FLAG_BID};
 
@@ -293,6 +293,46 @@ fn quote_at(symbol: &str, time_ms: i64) -> QuoteUpdate {
 /// `LIVE_TICK_SPACING_MS` apart, the newest at `newest_ms`.
 fn live_feed(newest_ms: i64) -> Vec<MarketTick> {
     ticks_back(newest_ms, LIVE_TICK_SPACING_MS, LIVE_TICKS)
+}
+
+/// How far past a live window's start a stream that does not cover the window whole begins its
+/// coverage.
+const LATE_STREAM_START_MS: i64 = 500;
+
+/// Hands the stream the frame the EA pushes for the chart symbol over `[from_ms, to_ms)`, carrying the
+/// ticks of `feed` inside that span, oldest first.
+fn stream_ticks(state: &BridgeState, from_ms: i64, to_ms: i64, feed: &[MarketTick]) {
+    let frame = TickStream {
+        symbol: SYMBOL.into(),
+        from_ms,
+        to_ms,
+        tick_size: "0.1".into(),
+        ticks: ticks_in(feed, from_ms, to_ms),
+    };
+    state.live_ticks.lock().unwrap().extend(&frame);
+}
+
+/// Asserts that the bars a live draw publishes end with the bars `expected` names, every field the
+/// chart shows of them compared: the newest ticks rebuild the newest bars.
+fn assert_live_bars(event: &serde_json::Value, expected: &[TickBar]) {
+    let bars = event["bars"].as_array().expect("the bars are a list");
+    let changed = &bars[bars.len().saturating_sub(expected.len())..];
+    assert_eq!(
+        changed.len(),
+        expected.len(),
+        "the live draw carries the bars these ticks build"
+    );
+    for (bar, expected_bar) in changed.iter().zip(expected) {
+        assert_eq!(
+            bar["timeMs"].as_i64(),
+            Some(expected_bar.time_s * MILLISECONDS_PER_SECOND)
+        );
+        assert_eq!(bar["tickVolume"].as_u64(), Some(expected_bar.volume));
+        assert_eq!(bar["open"], expected_bar.open.to_string());
+        assert_eq!(bar["high"], expected_bar.high.to_string());
+        assert_eq!(bar["low"], expected_bar.low.to_string());
+        assert_eq!(bar["close"], expected_bar.close.to_string());
+    }
 }
 
 /// The one live page the chart's tick tail queued next, as its request id and the window it asks for.
@@ -814,29 +854,16 @@ fn a_quote_of_the_chart_symbol_reads_the_ticks_after_the_opening() {
     assert_eq!(event["interval"], INTERVAL);
     assert_eq!(event["phase"], "live");
     assert_eq!(event["more"], true);
-    let bars = event["bars"].as_array().expect("the bars are a list");
-    let expected = tick_bars_of(&ticks_in(&live, from_ms, to_ms));
-    let changed = &bars[bars.len().saturating_sub(expected.len())..];
-    assert_eq!(
-        changed.len(),
-        expected.len(),
-        "the live draw carries the bars the quote's ticks build"
-    );
+    assert_live_bars(event, &tick_bars_of(&ticks_in(&live, from_ms, to_ms)));
+    let newest_live = event["bars"]
+        .as_array()
+        .expect("the bars are a list")
+        .last()
+        .expect("the live draw names its bars");
     assert!(
-        changed[0]["timeMs"].as_i64() > opening_newest["timeMs"].as_i64(),
+        newest_live["timeMs"].as_i64() > opening_newest["timeMs"].as_i64(),
         "the live bars follow the newest bar the opening drew"
     );
-    for (bar, expected_bar) in changed.iter().zip(expected) {
-        assert_eq!(
-            bar["timeMs"].as_i64(),
-            Some(expected_bar.time_s * MILLISECONDS_PER_SECOND)
-        );
-        assert_eq!(bar["tickVolume"].as_u64(), Some(expected_bar.volume));
-        assert_eq!(bar["open"], expected_bar.open.to_string());
-        assert_eq!(bar["high"], expected_bar.high.to_string());
-        assert_eq!(bar["low"], expected_bar.low.to_string());
-        assert_eq!(bar["close"], expected_bar.close.to_string());
-    }
 }
 
 #[test]
@@ -1829,4 +1856,120 @@ fn a_scroll_s_walk_page_goes_out_although_the_live_tail_asks_again_after_every_a
     take_walk_page(&state);
     // The live tail follows the walk page it let go before it.
     claim_live_tail_page(&state);
+}
+
+#[test]
+fn the_streamed_ticks_answer_the_live_page_a_quote_queued() {
+    let opening = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+    let (state, recorded) = drawn_tick_chart(&opening);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    *state.tick_stream.lock().unwrap() = true;
+    let quote_time_ms = NOW_MS + QUOTE_MOVE_MS;
+    assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, quote_time_ms)).is_some());
+
+    let live = live_feed(quote_time_ms);
+    stream_ticks(&state, NOW_MS + 1, quote_time_ms + 1, &live);
+    answer_streamed_reads(&state, &events, SESSION);
+
+    assert_no_tick_request(&state);
+    let published = recorded.named(CHART_TICK_BARS_EVENT);
+    assert_eq!(
+        published.len(),
+        2,
+        "the opening keeps its one draw and the stream answers the quote's live page"
+    );
+    let event = &published[1];
+    assert_eq!(event["symbol"], SYMBOL);
+    assert_eq!(event["interval"], INTERVAL);
+    assert_eq!(event["phase"], "live");
+    assert_live_bars(
+        event,
+        &tick_bars_of(&ticks_in(&live, NOW_MS + 1, quote_time_ms + 1)),
+    );
+}
+
+#[test]
+fn the_streamed_ticks_answer_the_live_page_while_a_walk_page_awaits_its_answer() {
+    let opening = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+    let (state, recorded) = drawn_tick_chart(&opening);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    *state.tick_stream.lock().unwrap() = true;
+    request_older_chart_tick_bars_inner(&state, &events).expect("the scroll queues its walk page");
+    let walk = claim_next_tick_request(&state, &state.next_request_id, Instant::now())
+        .expect("the walk page goes out");
+    assert_eq!(walk.request.key, CHART_TICK_BARS_KEY);
+    assert!(ticks_slots(&state).is_awaited());
+
+    let quote_time_ms = NOW_MS + QUOTE_MOVE_MS;
+    assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, quote_time_ms)).is_some());
+    let live = live_feed(quote_time_ms);
+    stream_ticks(&state, NOW_MS + 1, quote_time_ms + 1, &live);
+    answer_streamed_reads(&state, &events, SESSION);
+
+    let published = recorded.named(CHART_TICK_BARS_EVENT);
+    assert_eq!(
+        published.len(),
+        2,
+        "the live page is answered although the walk page still awaits the EA"
+    );
+    assert_eq!(published[1]["phase"], "live");
+    assert_live_bars(
+        &published[1],
+        &tick_bars_of(&ticks_in(&live, NOW_MS + 1, quote_time_ms + 1)),
+    );
+}
+
+#[test]
+fn a_live_window_the_stream_covers_only_past_its_start_goes_to_the_ea() {
+    let opening = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+    let (state, recorded) = drawn_tick_chart(&opening);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    *state.tick_stream.lock().unwrap() = true;
+    let quote_time_ms = NOW_MS + QUOTE_MOVE_MS;
+    assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, quote_time_ms)).is_some());
+
+    let live = live_feed(quote_time_ms);
+    stream_ticks(
+        &state,
+        NOW_MS + 1 + LATE_STREAM_START_MS,
+        quote_time_ms + 1,
+        &live,
+    );
+    answer_streamed_reads(&state, &events, SESSION);
+
+    assert_eq!(
+        recorded.named(CHART_TICK_BARS_EVENT).len(),
+        1,
+        "the stream answers no window it does not cover from its start"
+    );
+    let (_, from_ms, to_ms) = claim_live_tail_page(&state);
+    assert_eq!(
+        (from_ms, to_ms),
+        (NOW_MS + 1, quote_time_ms + 1),
+        "the uncovered live window is the EA's to answer"
+    );
+}
+
+#[test]
+fn without_the_tick_stream_capability_the_live_page_is_the_ea_s_to_answer() {
+    let opening = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+    let (state, recorded) = drawn_tick_chart(&opening);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    let quote_time_ms = NOW_MS + QUOTE_MOVE_MS;
+    assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, quote_time_ms)).is_some());
+
+    answer_streamed_reads(&state, &events, SESSION);
+
+    let (request_id, from_ms, to_ms) = claim_live_tail_page(&state);
+    assert_eq!(
+        (from_ms, to_ms),
+        (NOW_MS + 1, quote_time_ms + 1),
+        "a peer that streams no tick leaves the live window to the EA"
+    );
+    answer_live_page(&state, &events, &request_id, &live_feed(quote_time_ms));
+    assert_eq!(
+        recorded.named(CHART_TICK_BARS_EVENT).len(),
+        2,
+        "the EA's answer draws the live bars"
+    );
 }

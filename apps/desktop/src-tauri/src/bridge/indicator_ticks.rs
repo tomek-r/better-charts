@@ -232,12 +232,18 @@ pub(crate) fn queue_tick_page(
 /// Forgets every queued and awaited tick request of `state`: a new session or
 /// another chart symbol makes all of them stale. The chart's footprint reads travel through these
 /// requests, so their feed goes with them, and so does the chart's tick bars read and the live
-/// profile following that symbol.
+/// profile following that symbol. The streamed live ticks restart too: a new session or chart
+/// symbol makes the ticks the EA pushed for the previous one stale.
 pub(crate) fn clear_indicator_ticks(state: &BridgeState) {
     ticks_slots(state).clear();
     drop_footprint_feed(state);
     drop_chart_tick_read(state);
     drop_live_profile(state);
+    state
+        .live_ticks
+        .lock()
+        .expect("live ticks mutex poisoned")
+        .reset();
 }
 
 #[cfg(test)]

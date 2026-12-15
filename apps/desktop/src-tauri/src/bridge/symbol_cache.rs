@@ -175,6 +175,8 @@ impl BridgeState {
             transfer_limits: Arc::new(Mutex::new(Default::default())),
             tick_price_counts: Arc::new(Mutex::new(false)),
             tick_footprint_counts: Arc::new(Mutex::new(false)),
+            tick_stream: Arc::new(Mutex::new(false)),
+            live_ticks: Arc::new(Mutex::new(Default::default())),
             market: Arc::new(Mutex::new(MarketSnapshot::default())),
             footprint_feed: Arc::new(Mutex::new(FootprintFeed::default())),
             chart_footprint: Arc::new(Mutex::new(

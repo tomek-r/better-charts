@@ -487,6 +487,48 @@ impl TickHistorySnapshot {
     }
 }
 
+/// Ticks the EA pushes for the chart symbol as it reads them, so a live tick
+/// read need not ask MT5's single tick-request slot. The EA certifies that
+/// `ticks` are all the ticks of `symbol` in the half-open `[from_ms, to_ms)`,
+/// ordered oldest first; consecutive frames chain, a frame's `from_ms` being
+/// the previous frame's `to_ms`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TickStream {
+    pub symbol: String,
+    pub from_ms: i64,
+    pub to_ms: i64,
+    pub tick_size: String,
+    pub ticks: Vec<MarketTick>,
+}
+
+impl TickStream {
+    /// The rules of one streamed frame; a frame with no tick is valid, because
+    /// it certifies that its span holds none.
+    pub fn validate(&self, max_ticks: u32) -> Result<(), &'static str> {
+        if self.symbol.is_empty() || self.from_ms < 0 || self.from_ms >= self.to_ms {
+            return Err("invalid tick stream range");
+        }
+        if u32::try_from(self.ticks.len()).map_or(true, |count| count > max_ticks) {
+            return Err("tick stream page overflow");
+        }
+        positive_decimal(&self.tick_size, TICK_SIZE_INVALID)?;
+        if self
+            .ticks
+            .windows(2)
+            .any(|pair| pair[0].time_ms > pair[1].time_ms)
+        {
+            return Err("ticks are not ordered");
+        }
+        for tick in &self.ticks {
+            if tick.time_ms < self.from_ms || tick.time_ms >= self.to_ms {
+                return Err("tick is outside streamed range");
+            }
+            tick.validate()?;
+        }
+        Ok(())
+    }
+}
+
 /// Optional exact price-count request; older peers keep the raw tick path.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TickPriceHistoryRequest {

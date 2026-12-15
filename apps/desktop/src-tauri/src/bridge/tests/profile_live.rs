@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use trading_core::footprint::TICK_FLAG_BUY;
 use trading_core::protocol::{
-    Envelope, ErrorCode, ErrorPayload, MarketTick, MessageType, TickHistorySnapshot,
+    Envelope, ErrorCode, ErrorPayload, MarketTick, MessageType, TickHistorySnapshot, TickStream,
     PROTOCOL_VERSION,
 };
 use trading_core::volume_profile::{
@@ -292,6 +292,22 @@ fn inbound<'a>(
     }
 }
 
+/// How far past the profile's edge a stream that does not cover the live window from its start
+/// begins its coverage.
+const LATE_STREAM_START_MS: i64 = 300;
+
+/// Hands the stream the frame the EA pushes for the chart symbol over `[from_ms, to_ms)`.
+fn stream_ticks(state: &BridgeState, from_ms: i64, to_ms: i64, ticks: &[MarketTick]) {
+    let frame = TickStream {
+        symbol: CHART_SYMBOL.into(),
+        from_ms,
+        to_ms,
+        tick_size: TICK_SIZE.into(),
+        ticks: ticks.to_vec(),
+    };
+    state.live_ticks.lock().unwrap().extend(&frame);
+}
+
 /// Claims the live read the quote queued, as the EA receives it, and answers its wire id.
 fn claim_live_page(state: &BridgeState) -> String {
     let claimed = claim_next_tick_request(state, &state.next_request_id, Instant::now())
@@ -456,6 +472,62 @@ fn a_quote_of_another_session_reads_no_live_ticks() {
         "another session's quote asks for no tick"
     );
     assert!(recorded.named(TICK_PROFILE_LIVE_EVENT).is_empty());
+}
+
+#[test]
+fn the_streamed_ticks_answer_the_live_profile_without_a_wire_request() {
+    let (state, recorded) = live_profile_state();
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    *state.tick_stream.lock().unwrap() = true;
+    assert!(accept_quote(&events, &state, SESSION, chart_quote(QUOTE_MS)).is_some());
+
+    stream_ticks(&state, SEED_TO_MS, QUOTE_MS, &later_ticks());
+    answer_streamed_reads(&state, &events, SESSION);
+
+    assert!(
+        claim_next_tick_request(&state, &state.next_request_id, Instant::now()).is_none(),
+        "the stream answered the live read, so no page reaches the EA"
+    );
+    let published = recorded.named(TICK_PROFILE_LIVE_EVENT);
+    assert_eq!(
+        published.len(),
+        1,
+        "the streamed page publishes the profile"
+    );
+    assert_eq!(
+        published[0],
+        expected_live_profile(&tape_up_to_quote(), QUOTE_MS),
+        "the profile counts the seed's ticks and the streamed ones"
+    );
+}
+
+#[test]
+fn a_live_window_the_stream_covers_only_past_its_start_goes_to_the_ea() {
+    let (state, recorded) = live_profile_state();
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    *state.tick_stream.lock().unwrap() = true;
+    assert!(accept_quote(&events, &state, SESSION, chart_quote(QUOTE_MS)).is_some());
+
+    // The stream covers the window only from past its start: the tick the tape traded before that
+    // instant is outside its span.
+    let streamed = later_ticks().split_off(1);
+    stream_ticks(
+        &state,
+        SEED_TO_MS + LATE_STREAM_START_MS,
+        QUOTE_MS,
+        &streamed,
+    );
+    answer_streamed_reads(&state, &events, SESSION);
+
+    assert!(
+        recorded.named(TICK_PROFILE_LIVE_EVENT).is_empty(),
+        "the stream answers no window it does not cover from its start"
+    );
+    let request_id = claim_live_page(&state);
+    assert!(
+        request_id.starts_with(INDICATOR_TICKS_ID_PREFIX),
+        "the uncovered live window is the EA's to answer"
+    );
 }
 
 // ---- The finished load that seeds the live profile ----

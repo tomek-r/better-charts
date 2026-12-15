@@ -42,6 +42,10 @@ pub struct HelloPayload {
     /// which the desktop's indicator series route needs to read another symbol.
     #[serde(default)]
     pub other_symbol_series: bool,
+    /// The EA pushes the chart symbol's ticks as `tick_stream` frames; used
+    /// only when both peers advertise it.
+    #[serde(default)]
+    pub tick_stream: bool,
     /// Standard MT5 periods supported by this EA.
     pub supported_timeframes: Vec<String>,
 }
@@ -63,6 +67,10 @@ pub struct HelloAckPayload {
     pub partial_close: bool,
     #[serde(default)]
     pub other_symbol_series: bool,
+    /// The EA pushes the chart symbol's ticks as `tick_stream` frames; used
+    /// only when both peers advertise it.
+    #[serde(default)]
+    pub tick_stream: bool,
 }
 
 /// One EA observation of the **active symbol's** trading session, carried on

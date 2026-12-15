@@ -178,6 +178,26 @@ impl<Request: KeyedRoute> LatestPerKeySlots<Request> {
         self.entries.iter().any(|entry| entry.request_id.is_some())
     }
 
+    /// Removes and returns the waiting requests — those not on the wire yet —
+    /// that `answerable` accepts, in the order they were queued. An awaited
+    /// request is never touched: its answer is still on its way to it.
+    pub(crate) fn take_waiting(
+        &mut self,
+        mut answerable: impl FnMut(&Request) -> bool,
+    ) -> Vec<Request> {
+        let mut taken = Vec::new();
+        let mut waiting = Vec::with_capacity(self.entries.len());
+        for entry in self.entries.drain(..) {
+            if entry.request_id.is_none() && answerable(&entry.request) {
+                taken.push(entry.request);
+            } else {
+                waiting.push(entry);
+            }
+        }
+        self.entries = waiting;
+        taken
+    }
+
     /// Removes and returns the awaited request once it has waited `timeout` or
     /// longer: its answer can no longer come, and the route's wire slot must be
     /// freed for the requests queued behind it.
@@ -406,5 +426,38 @@ mod tests {
             live_again.request.key, "tail-live",
             "a live tail with no other work waiting follows its own answer"
         );
+    }
+
+    #[test]
+    fn taking_the_waiting_requests_an_answer_accepts_leaves_the_awaited_and_the_rest() {
+        let next_request_id = AtomicU64::new(1);
+        let now = Instant::now();
+        let mut slots = slots_with(&["tail-live"]);
+        let awaited = slots
+            .claim_next(&next_request_id, now)
+            .expect("the live tail goes out");
+        slots.queue(request("other-live"));
+        slots.queue(request("walk"));
+        slots.queue(request("second-live"));
+
+        let taken = slots.take_waiting(|request| request.follows_feed());
+
+        assert_eq!(
+            taken,
+            vec![request("other-live"), request("second-live")],
+            "the waiting live requests go, in the order they were queued"
+        );
+        assert!(
+            slots.is_awaited(),
+            "the live request on the wire keeps its slot"
+        );
+        assert_eq!(
+            slots.take_awaited(&awaited.request_id),
+            Some(request("tail-live"))
+        );
+        let waiting = slots
+            .claim_next(&next_request_id, now)
+            .expect("the refused request keeps waiting");
+        assert_eq!(waiting.request.key, "walk");
     }
 }
