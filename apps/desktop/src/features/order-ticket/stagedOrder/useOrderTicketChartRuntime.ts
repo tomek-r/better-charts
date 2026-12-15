@@ -145,7 +145,14 @@ export function useOrderTicketChartRuntime(
 
 export type OrderTicketChartControls = Pick<
   OrderTicketStores['setters']['draft'],
-  'setEntry' | 'setSlOn' | 'setStopLoss' | 'setTpOn' | 'setTakeProfit' | 'setStagedDragging' | 'setDragSlMoney'
+  | 'setEntry'
+  | 'setSlOn'
+  | 'setStopLoss'
+  | 'setTpOn'
+  | 'setTakeProfit'
+  | 'setStagedDragging'
+  | 'setDragSlMoney'
+  | 'setOrderKind'
 >;
 
 export function useOrderTicketChartControls(): OrderTicketChartControls {
@@ -158,6 +165,7 @@ export function useOrderTicketChartControls(): OrderTicketChartControls {
     setTakeProfit: setters.setTakeProfit,
     setStagedDragging: setters.setStagedDragging,
     setDragSlMoney: setters.setDragSlMoney,
+    setOrderKind: setters.setOrderKind,
   };
 }
 

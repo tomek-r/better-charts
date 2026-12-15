@@ -96,9 +96,15 @@ export function useChartWorkspaceMirrorLayoutEffect(
       instrument?.digits ?? (quote ? quoteDigits(quote.bid, quote.ask) : (instrumentDigitsRef.current ?? 2));
     state.pointSize = reportedPointSize(instrument?.pointSize);
     if (!stagedOnChart) {
-      if (state.order !== null || state.currentPrice !== undefined || state.barCloseAt !== undefined) {
+      if (
+        state.order !== null ||
+        state.currentPrice !== undefined ||
+        state.quote !== undefined ||
+        state.barCloseAt !== undefined
+      ) {
         state.order = null;
         state.currentPrice = undefined;
+        state.quote = undefined;
         state.barCloseAt = undefined;
         stagedPrevPriceRef.current = undefined;
         chart.current?.refreshOverlays();
@@ -114,6 +120,9 @@ export function useChartWorkspaceMirrorLayoutEffect(
       current = Number(last.close);
     }
     state.currentPrice = current !== undefined && Number.isFinite(current) && current > 0 ? current : undefined;
+    const bid = quote ? Number(quote.bid) : NaN;
+    const ask = quote ? Number(quote.ask) : NaN;
+    state.quote = Number.isFinite(bid) && bid > 0 && Number.isFinite(ask) && ask > 0 ? { bid, ask } : undefined;
     const next: StagedOrderLevels = {
       side: riskSide,
       entry: Number.isFinite(entryPrice) && entryPrice > 0 ? entryPrice : NaN,

@@ -60,6 +60,8 @@ export interface StagedOrderLevels {
   slBand?: StagedSlBand;
 }
 
+import type { StagedOrderQuote } from './stagedOrderKind';
+
 export interface StagedOrderState {
   /** null = not staged. Mirrored from the order ticket draft. */
   order: StagedOrderLevels | null;
@@ -76,6 +78,7 @@ export interface StagedOrderState {
   /** Epoch ms when the current bar closes — drives the axis countdown tag. */
   barCloseAt?: number;
   currentPrice?: number;
+  quote?: StagedOrderQuote;
   /** Fresh geometry every paint; read by the host pointer handlers. */
   hit: {
     labels?: TradingLabelHit[];

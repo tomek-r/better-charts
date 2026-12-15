@@ -338,8 +338,8 @@ test('plain-dragging a limit entry pushes an SL the band leaves behind, keeps it
   await stageRiskOrder(page, 'Risk, % equity', { limit: LIMIT });
   await expect(stopLossInput(page)).toHaveValue('1.0840');
   // Still inside the band after a small move: untouched.
-  let release = await dragEntryTo(page, 1.0848);
-  expect(Math.abs((await entryValue(page)) - 1.0848)).toBeLessThan(0.0001);
+  let release = await dragEntryTo(page, 1.0844);
+  expect(Math.abs((await entryValue(page)) - 1.0844)).toBeLessThan(0.0001);
   await release();
   await expect(stopLossInput(page)).toHaveValue('1.0840');
   // Far enough up that the Max SL edge passes the SL: it is pushed to follow the edge exactly.
@@ -350,7 +350,7 @@ test('plain-dragging a limit entry pushes an SL the band leaves behind, keeps it
   const pushed = await stopLossInput(page).inputValue();
   await expect(page.getByLabel('Take profit price')).toHaveValue('1.0860');
   // Back toward the old entry while the pushed SL is still inside the band: it does not snap back.
-  release = await dragEntryTo(page, 1.085);
+  release = await dragEntryTo(page, 1.0852);
   await release();
   await expect(stopLossInput(page)).toHaveValue(pushed);
   // Back past the point where the SL is closer than the Min SL edge: it is pushed to that edge instead.
