@@ -117,6 +117,37 @@ class BridgeEaSourceGuards(unittest.TestCase):
         self.assertNotIn("tick_price_counts", EA)
         self.assertNotIn("tick_footprint_counts", EA)
 
+    def test_ea_keeps_one_history_reader_open_from_its_own_template(self):
+        # The bridge opens the reader itself from a copy of its own chart: only an
+        # accepted copy opens charts, the template is pointed at the reader before
+        # the chart is opened, and the token-bearing template is deleted again.
+        self.assertRegex(EA, r'#define\s+BRIDGE_HISTORY_READER_NAME\s+"BetterChartsHistoryReader"')
+        keep = EA.split("void KeepHistoryReaderOpen()\n", 1)[1].split("void OnTimer()\n", 1)[0]
+        # Only a copy the app accepted opens charts, so the guard is the first
+        # statement of the turn.
+        self.assertTrue(keep.split("{", 1)[1].lstrip().startswith("if(!g_accepted) return;"))
+        open_chart = EA.split("bool OpenHistoryReaderChart()\n", 1)[1].split("// Exactly one reader runs", 1)[0]
+        steps = ("ChartSaveTemplate(0,template_path)",
+                 "PointTemplateAtHistoryReader(text)",
+                 "WriteTemplateText(",
+                 "ChartOpen(",
+                 'ChartApplyTemplate(chart,template_path+".tpl")')
+        for earlier, later in zip(steps, steps[1:]):
+            self.assertLess(open_chart.index(earlier), open_chart.index(later))
+        # A failed open leaves no template behind: the file carries the token.
+        self.assertIn("DeleteHistoryReaderTemplate();", open_chart)
+        point = EA.split("bool PointTemplateAtHistoryReader(string &text)\n", 1)[1].split("bool OpenHistoryReaderChart()\n", 1)[0]
+        # Anything unexpected inside the <expert> block fails closed.
+        self.assertIn("!=1) return false;", point)
+        self.assertIn("if(value!=MQLInfoString(MQL_PROGRAM_NAME)) return false;", point)
+        on_init = EA.split("int OnInit()\n", 1)[1].split("void OnDeinit(", 1)[0]
+        on_deinit = EA.split("void OnDeinit(const int reason)\n", 1)[1].split("void OnTick(", 1)[0]
+        for body in (on_init, on_deinit, keep):
+            self.assertIn("DeleteHistoryReaderTemplate();", body)
+        on_timer = EA.split("void OnTimer()\n", 1)[1].split("int OnInit()\n", 1)[0]
+        # The duplicate check runs first, so a copy that gives way keeps no chart.
+        self.assertIn("if(GiveWayToAcceptedCopy()) return;\n      KeepHistoryReaderOpen();", on_timer)
+
 
 class HistoryReaderSourceGuards(unittest.TestCase):
     def test_history_reader_is_a_read_only_expert(self):
@@ -182,6 +213,17 @@ class HistoryReaderSourceGuards(unittest.TestCase):
         # read stops once per handler, right before the answer is sent.
         self.assertEqual(HISTORY_READER.count("StartPageClock();"), 2)
         self.assertEqual(HISTORY_READER.count("StopReadClock();"), 3)
+
+    def test_history_reader_gives_way_to_a_newer_copy(self):
+        # Two copies on two charts would both hold the host's history connection,
+        # so the older chart removes itself and the highest chart id never gives way.
+        on_timer = HISTORY_READER.split("void OnTimer()\n", 1)[1].split("void OnDeinit(", 1)[0]
+        self.assertIn("if(GiveWayToNewerCopy()) return;", on_timer)
+        self.assertLess(on_timer.index("if(GiveWayToNewerCopy()) return;"),
+                        on_timer.index("RunLoopTurn();"))
+        give_way = HISTORY_READER.split("bool GiveWayToNewerCopy()\n", 1)[1].split("int OnInit()\n", 1)[0]
+        self.assertIn("if(chart<=own_chart) continue;", give_way)
+        self.assertIn("ExpertRemove();", give_way)
 
 
 if __name__ == "__main__":

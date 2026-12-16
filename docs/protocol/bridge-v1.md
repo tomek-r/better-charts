@@ -186,7 +186,11 @@ a millisecond timer (`BRIDGE_IDLE_MS`). It is the only program that serves
 history (owner decisions 2026-12-15: no EA fallback, and 2026-12-16: an expert
 instead of an MQL5 Service, which MT5 offers no documented way to start);
 since EA 1.023 the EA contains no history-serving code, and the host never
-sends it a history request.
+sends it a history request. The bridge EA starts the reader itself, outside
+the protocol: once the host has acknowledged it, it opens the reader on a chart
+of its own from its own template, so both run with the same inputs (see
+`mql5/bridge/README.md`). Two readers would replace each other's history
+connection, so the one on the older chart removes itself.
 
 Its first frame is `history_hello`, sent with the envelope `session_id` `null`
 like the EA's `hello`.

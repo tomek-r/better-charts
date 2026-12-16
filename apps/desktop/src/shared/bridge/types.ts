@@ -28,13 +28,13 @@ export interface BridgeStatus {
   partialClose?: boolean;
   /** Negotiated `other_symbol_series` capability; absent or false = an indicator series reads only the chart's symbol. */
   otherSymbolSeries?: boolean;
-  /** Whether the history reader's connection is bound to the live EA session; absent or false = history is served by the EA alone. */
+  /** Whether the history reader's connection is bound to the live EA session; false = no history reaches the chart until it binds. */
   historyReaderConnected?: boolean;
   /** Algo-trading permission the EA advertised for this session (display only); absent or false = disabled in MT5. */
   tradingEnabled?: boolean;
   /**
-   * True only when the connection was refused because the installed EA or tick reader is not the version the app
-   * requires, so reinstalling the bundled files fixes it. Absent or false for every other error.
+   * True only when the connection was refused because the installed bridge EA or history reader is not the
+   * version the app requires, so reinstalling the bundled files fixes it. Absent or false for every other error.
    */
   componentOutdated?: boolean;
   /** The EA presented a token other than the one in App settings; installing through the guide hands it the current one. */

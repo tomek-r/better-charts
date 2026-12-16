@@ -28,6 +28,8 @@ input uint InpBridgeMaxTicksPerPage = 262144;
 #define BRIDGE_HANDSHAKE_TIMEOUT_MS 3000
 // Timer period of the EA's loop turn: each turn reads the socket, checks the clocks and heartbeats.
 #define BRIDGE_IDLE_MS          10
+// A second reader would replace this one's history connection, so look for one every second.
+#define BRIDGE_DUPLICATE_CHECK_MS 1000
 // A blocking read runs on this program's own thread and stops the service
 // heartbeating, which the host tolerates while it awaits the answer it asked for
 // (150 s). Giving up after 60 s always answers before the host gives up.
@@ -72,6 +74,7 @@ BridgeState g_state=BRIDGE_DISCONNECTED;
 uchar g_rx[];
 uint g_rx_size=0;
 ulong g_next_connect_ms=0, g_connected_ms=0, g_last_rx_ms=0, g_last_heartbeat_ms=0;
+ulong g_last_duplicate_check_ms=0;
 int g_backoff_index=0;
 bool g_warned_oversize=false;
 ulong g_message_id=0;
@@ -1795,6 +1798,27 @@ void RunLoopTurn()
      }
   }
 
+// MT5 runs one reader per chart, so of two copies the newer chart keeps the
+// history connection and the older copy stops: the highest chart id never gives
+// way, so two copies can never both leave.
+bool GiveWayToNewerCopy()
+  {
+   const long own_chart=ChartID();
+   const string own_name=MQLInfoString(MQL_PROGRAM_NAME);
+   long newer=-1;
+   for(long chart=ChartFirst();chart>=0;chart=ChartNext(chart))
+     {
+      if(chart<=own_chart) continue;
+      if(ChartGetString(chart,CHART_EXPERT_NAME)!=own_name) continue;
+      newer=chart;
+      break;
+     }
+   if(newer<0) return false;
+   PrintFormat("BetterChartsHistoryReader on chart %I64d gives way to the newer copy on chart %I64d",own_chart,newer);
+   ExpertRemove();
+   return true;
+  }
+
 int OnInit()
   {
    if(!TransferLimitsValid())
@@ -1813,7 +1837,15 @@ int OnInit()
   }
 
 void OnTimer()
-  { RunLoopTurn(); }
+  {
+   const ulong now=GetTickCount64();
+   if(now-g_last_duplicate_check_ms>=BRIDGE_DUPLICATE_CHECK_MS)
+     {
+      g_last_duplicate_check_ms=now;
+      if(GiveWayToNewerCopy()) return;
+     }
+   RunLoopTurn();
+  }
 
 void OnDeinit(const int reason)
   {

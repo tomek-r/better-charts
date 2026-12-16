@@ -115,13 +115,24 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   never trades: it imports no trading module, calls no trading function and reads
   no account balance. The in-app install copies and compiles it beside the bridge
   EA, and the mock (`scripts/mock_mt5_bridge.py`) plays both programs on two
-  connections. Open gaps: nothing starts the reader yet — the user attaches
-  `BetterChartsHistoryReader` to a second chart by hand with the bridge token, and
-  "Install and restart MT5" starts only the bridge EA (opening the reader's chart
-  from the bridge EA through a template is the next slice; MT5 offers no documented
-  way to start a Service, owner decision 2026-12-16); EA 1.023 and the reader 1.001
-  have not been compiled in MetaEditor (the owner compiles them); and the mock's
-  integration run against a live host was not repeated here.
+  connections. The bridge EA starts the reader itself (MT5 offers no documented way
+  to start a Service and a `[StartUp]` ini starts one expert, owner decision
+  2026-12-16): once the app has accepted it, every second it looks for a chart
+  running `BetterChartsHistoryReader`; with none, it saves its own chart as
+  `MQL5/Files/BetterChartsHistoryReaderStart.tpl`, points the template's
+  `<expert>` name and `.ex5` path at the reader (any other layout fails closed),
+  opens an H1 chart of its symbol and applies the template, so the reader gets the
+  same inputs, token included. MT5 saves that chart in the profile, so both come
+  back after a restart; a closed reader chart is reopened. The template carries the
+  token, so it is deleted once the reader shows, on any failure and on the EA's
+  init and deinit; a chart that shows no reader within 15 s is closed and the next
+  try waits 60 s. Of two readers the one on the older chart removes itself. While a
+  live session has no reader bound, the chart's wait notice says so instead of
+  counting down. Open gaps: the template rewrite relies on MT5 saving a template
+  to `\Files\` and on the `<expert>` block's `name=`/`path=` lines, which has
+  not been tried on a terminal yet; EA 1.023 and the reader 1.001 have not been
+  compiled in MetaEditor (the owner compiles them); and the mock's integration run
+  against a live host was not repeated here.
 - A tick interval reads time to the second: the time axis shows `HH:MM:SS` (the
   library is asked to show seconds only while a tick interval is drawn, and in
   broker time the axis writes its marks as the broker's own wall clock rather than

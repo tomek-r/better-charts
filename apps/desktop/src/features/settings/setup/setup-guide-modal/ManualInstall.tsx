@@ -112,9 +112,9 @@ export function ManualInstall() {
           Press <strong>F7</strong> in MetaEditor to compile both (aim for 0 errors).
         </li>
         <li>
-          Attach <code>BetterChartsBridge</code> to one chart and <code>BetterChartsHistoryReader</code> to a second
-          chart — MT5 runs one EA per chart. Open each EA's <strong>Inputs</strong> tab and paste this app's bridge
-          token into its <strong>InpBridgeToken</strong>.
+          Attach <code>BetterChartsBridge</code> to a chart, open its <strong>Inputs</strong> tab and paste this app's
+          bridge token into <strong>InpBridgeToken</strong>. Once this app accepts it, the bridge opens{' '}
+          <code>BetterChartsHistoryReader</code> on a chart of its own with the same inputs.
           <div className="setup-guide-token">
             <button type="button" className="setup-guide-secondary" disabled={!token} onClick={() => void copyToken()}>
               {copied ? 'Token copied' : 'Copy token'}

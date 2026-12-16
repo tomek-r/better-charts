@@ -81,9 +81,10 @@ remain the fallback, for example when MT5 is not found.
    DLL imports are not needed. Use a demo account.
 4. Launch Better Charts. In **App settings → Connection**, choose a private
    token and keep `127.0.0.1:8765`. Save and restart the app.
-5. Attach `BetterChartsBridge` to an MT5 chart and `BetterChartsHistoryReader`
-   to a second chart (MT5 runs one expert per chart). Set `InpBridgeToken` of
-   both to the same token, `InpBridgeHost=127.0.0.1` and `InpBridgePort=8765`.
+5. Attach `BetterChartsBridge` to an MT5 chart and set `InpBridgeToken` to the
+   same token, `InpBridgeHost=127.0.0.1` and `InpBridgePort=8765`. Once the app
+   accepts it, the EA opens `BetterChartsHistoryReader` on a chart of its own
+   with the same inputs (MT5 runs one expert per chart).
 6. For trading, enable **Allow order execution** in app settings and restart.
    MT5 Algo Trading, EA/account permissions and reconciliation must also permit
    execution. Reattach the EA if MT5 trading permissions change after connecting.

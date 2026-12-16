@@ -44,6 +44,18 @@ input uint InpBridgeMaxTicksPerPage = 262144;
 // with a temporary global variable that tells a stale copy it does not run there.
 #define BRIDGE_EXPERT_NAME_PREFIX "BetterChartsBridge"
 #define BRIDGE_ACCEPTED_PREFIX    "BetterChartsBridge.accepted."
+// MT5 runs one EA per chart and a [StartUp] configuration starts only this one, so the bridge opens the reader itself.
+#define BRIDGE_HISTORY_READER_NAME "BetterChartsHistoryReader"
+// The bridge's own chart template (in MQL5\Files, without .tpl), rewritten to start the reader.
+#define BRIDGE_READER_TEMPLATE "BetterChartsHistoryReaderStart"
+// A bound on the template read, so a damaged file cannot exhaust memory.
+#define BRIDGE_READER_TEMPLATE_MAX_BYTES 1048576
+// How long an opened chart may take to show the history reader.
+#define BRIDGE_READER_ATTACH_TIMEOUT_MS 15000
+// Wait after a failed open, so a refusing terminal is not flooded with charts.
+#define BRIDGE_READER_RETRY_MS 60000
+// The reader only answers requests, so the period of its own chart is arbitrary.
+#define BRIDGE_READER_CHART_PERIOD PERIOD_H1
 
 enum BridgeState { BRIDGE_DISCONNECTED=0, BRIDGE_CONNECTING=1, BRIDGE_HELLO_SENT=2, BRIDGE_READY=3 };
 int g_socket=INVALID_HANDLE;
@@ -61,6 +73,11 @@ ulong g_last_duplicate_check_ms=0;
 // Set once the app acknowledged this copy; it means "the app accepts this
 // version", not "holds the session now", so a disconnect keeps it.
 bool g_accepted=false;
+// The chart the bridge opened for the reader, and the clocks of its attach
+// window and of the wait after a failed open (0 = no chart, 0 = no wait).
+long g_reader_chart=0;
+ulong g_reader_opened_ms=0;
+ulong g_reader_retry_after_ms=0;
 ulong g_message_id=0;
 ulong g_heartbeat_sequence=0;
 uint g_max_frame_bytes=BRIDGE_MAX_FRAME;
@@ -2808,6 +2825,236 @@ bool HandOffToSavedChart()
    return true;
   }
 
+// MT5 runs one EA per chart and a [StartUp] configuration starts only this
+// program, so the bridge opens the history reader itself: it saves its own chart
+// as a template, points that template's program at the reader, opens a chart and
+// applies the template there. The reader has the bridge's five inputs, so the
+// template configures it. MT5 saves that chart in the profile, so both programs
+// come back after a restart. The template carries InpBridgeToken, so it is
+// deleted as soon as the reader shows, on a failure, and on deinit/init.
+long FindHistoryReaderChart()
+  {
+   for(long chart=ChartFirst();chart>=0;chart=ChartNext(chart))
+     {
+      if(ChartGetString(chart,CHART_EXPERT_NAME)==BRIDGE_HISTORY_READER_NAME) return chart;
+     }
+   return -1;
+  }
+
+void DeleteHistoryReaderTemplate()
+  {
+   const string template_file=BRIDGE_READER_TEMPLATE+".tpl";
+   if(FileIsExist(template_file)) FileDelete(template_file);
+  }
+
+// Reads a whole template into `text` and reports the encoding MT5 saved it in,
+// so the rewrite keeps it: UTF-16LE with a byte-order mark, or UTF-8 with or
+// without one.
+bool ReadTemplateText(const string file_name,string &text,bool &utf16,bool &utf8_bom)
+  {
+   text="";
+   utf16=false;
+   utf8_bom=false;
+   const int handle=FileOpen(file_name,FILE_READ|FILE_BIN);
+   if(handle==INVALID_HANDLE) return false;
+   const ulong size=FileSize(handle);
+   const bool size_usable=(size>0 && size<=(ulong)BRIDGE_READER_TEMPLATE_MAX_BYTES);
+   uchar bytes[];
+   uint read=0;
+   if(size_usable) read=FileReadArray(handle,bytes,0,(int)size);
+   FileClose(handle);
+   if(!size_usable || read!=(uint)size) return false;
+   const uchar utf16_mark_0=0xFF, utf16_mark_1=0xFE;
+   const uchar bom_0=0xEF, bom_1=0xBB, bom_2=0xBF;
+   const int count=ArraySize(bytes);
+   utf16=(count>=2 && bytes[0]==utf16_mark_0 && bytes[1]==utf16_mark_1);
+   if(utf16)
+     {
+      const int units_count=(count-2)/2;
+      ushort units[];
+      ArrayResize(units,units_count);
+      for(int i=0;i<units_count;i++) units[i]=(ushort)(bytes[2+i*2]|((ushort)bytes[3+i*2]<<8));
+      text=ShortArrayToString(units,0,units_count);
+      return true;
+     }
+   utf8_bom=(count>=3 && bytes[0]==bom_0 && bytes[1]==bom_1 && bytes[2]==bom_2);
+   const int start=(utf8_bom ? 3 : 0);
+   text=CharArrayToString(bytes,start,count-start,CP_UTF8);
+   return true;
+  }
+
+// Encodes `text` the way the template was saved, marks included, so MT5 reads
+// the rewritten file exactly as the one it wrote.
+bool EncodeTemplateText(const string text,const bool utf16,const bool utf8_bom,uchar &bytes[])
+  {
+   const uchar utf16_mark_0=0xFF, utf16_mark_1=0xFE;
+   const uchar bom_0=0xEF, bom_1=0xBB, bom_2=0xBF;
+   const int length=StringLen(text);
+   if(utf16)
+     {
+      // Exactly StringLen characters: a terminator would corrupt the template.
+      ArrayResize(bytes,2+length*2);
+      bytes[0]=utf16_mark_0;
+      bytes[1]=utf16_mark_1;
+      for(int i=0;i<length;i++)
+        {
+         const ushort character=StringGetCharacter(text,i);
+         bytes[2+i*2]=(uchar)(character&0xFF);
+         bytes[3+i*2]=(uchar)(character>>8);
+        }
+      return true;
+     }
+   uchar utf8[];
+   // StringToCharArray appends a terminator that is not part of the text.
+   const int count=StringToCharArray(text,utf8,0,WHOLE_ARRAY,CP_UTF8);
+   if(count<1) return false;
+   const int utf8_bytes=(utf8[count-1]==0 ? count-1 : count);
+   const int mark_bytes=(utf8_bom ? 3 : 0);
+   ArrayResize(bytes,mark_bytes+utf8_bytes);
+   if(utf8_bom)
+     {
+      bytes[0]=bom_0;
+      bytes[1]=bom_1;
+      bytes[2]=bom_2;
+     }
+   if(utf8_bytes>0) ArrayCopy(bytes,utf8,mark_bytes,0,utf8_bytes);
+   return true;
+  }
+
+bool WriteTemplateText(const string file_name,const string text,const bool utf16,const bool utf8_bom)
+  {
+   uchar bytes[];
+   if(!EncodeTemplateText(text,utf16,utf8_bom,bytes)) return false;
+   const int handle=FileOpen(file_name,FILE_WRITE|FILE_BIN);
+   if(handle==INVALID_HANDLE) return false;
+   const uint written=FileWriteArray(handle,bytes,0,ArraySize(bytes));
+   FileClose(handle);
+   return written==(uint)ArraySize(bytes);
+  }
+
+// Points a bridge template at the history reader: inside the <expert> block the
+// program name and the program path are the only references, and anything
+// unexpected there fails closed instead of starting an unknown program.
+bool PointTemplateAtHistoryReader(string &text)
+  {
+   const int expert_start=StringFind(text,"<expert>");
+   if(expert_start<0) return false;
+   const int block_start=expert_start+StringLen("<expert>");
+   const int block_end=StringFind(text,"</expert>",block_start);
+   if(block_end<0) return false;
+   string block=StringSubstr(text,block_start,block_end-block_start);
+   const string name_marker="\nname=";
+   const int name_start=StringFind(block,name_marker);
+   if(name_start<0) return false;
+   // A second name line means this block is not the single EA the bridge saved.
+   if(StringFind(block,name_marker,name_start+StringLen(name_marker))>=0) return false;
+   const int value_start=name_start+StringLen(name_marker);
+   const int value_line_end=StringFind(block,"\n",value_start);
+   const int value_end=(value_line_end<0 ? StringLen(block) : value_line_end);
+   string value=StringSubstr(block,value_start,value_end-value_start);
+   const int value_length=StringLen(value);
+   const bool carriage_return=(value_length>0 && StringGetCharacter(value,value_length-1)=='\r');
+   if(carriage_return) value=StringSubstr(value,0,value_length-1);
+   if(value!=MQLInfoString(MQL_PROGRAM_NAME)) return false;
+   block=StringSubstr(block,0,name_start)+name_marker+BRIDGE_HISTORY_READER_NAME+
+         (carriage_return ? "\r" : "")+StringSubstr(block,value_end);
+   const string program_path="\\"+MQLInfoString(MQL_PROGRAM_NAME)+".ex5";
+   if(StringReplace(block,program_path,"\\"+BRIDGE_HISTORY_READER_NAME+".ex5")!=1) return false;
+   text=StringSubstr(text,0,block_start)+block+StringSubstr(text,block_end);
+   return true;
+  }
+
+// Opens a chart from the bridge's own template with its program pointed at the
+// history reader. ChartApplyTemplate applies the template asynchronously, so the
+// file stays until the reader shows on that chart.
+bool OpenHistoryReaderChart()
+  {
+   // MT5 keeps the template in MQL5\Files, which FileOpen reaches by name alone
+   // while the chart functions reach it through this path.
+   const string template_path="\\Files\\"+BRIDGE_READER_TEMPLATE;
+   const string template_file=BRIDGE_READER_TEMPLATE+".tpl";
+   string text="";
+   bool utf16=false;
+   bool utf8_bom=false;
+   long chart=0;
+   string failed_step="";
+   int failed_error=0;
+   if(!ChartSaveTemplate(0,template_path))
+     {
+      failed_step="save template";
+      failed_error=GetLastError();
+     }
+   else if(!ReadTemplateText(template_file,text,utf16,utf8_bom))
+     {
+      failed_step="read template";
+      failed_error=GetLastError();
+     }
+   else if(!PointTemplateAtHistoryReader(text))
+     {
+      failed_step="point template at the history reader";
+      failed_error=GetLastError();
+     }
+   else if(!WriteTemplateText(template_file,text,utf16,utf8_bom))
+     {
+      failed_step="write template";
+      failed_error=GetLastError();
+     }
+   else
+     {
+      chart=ChartOpen(_Symbol,BRIDGE_READER_CHART_PERIOD);
+      if(chart==0)
+        {
+         failed_step="open chart";
+         failed_error=GetLastError();
+        }
+      else if(!ChartApplyTemplate(chart,template_path+".tpl"))
+        {
+         failed_step="apply template";
+         failed_error=GetLastError();
+        }
+     }
+   if(failed_step!="")
+     {
+      PrintFormat("BetterChartsBridge could not open the history reader: %s (error %d)",failed_step,failed_error);
+      if(chart!=0) ChartClose(chart);
+      DeleteHistoryReaderTemplate();
+      return false;
+     }
+   g_reader_chart=chart;
+   g_reader_opened_ms=GetTickCount64();
+   PrintFormat("BetterChartsBridge opened BetterChartsHistoryReader on chart %I64d",chart);
+   return true;
+  }
+
+// Exactly one reader runs, and only an accepted copy of the bridge opens charts.
+// A chart the bridge opened either shows the reader within the attach window or
+// is closed again; a failed open waits before the next attempt.
+void KeepHistoryReaderOpen()
+  {
+   if(!g_accepted) return;
+   const ulong now=GetTickCount64();
+   if(FindHistoryReaderChart()>=0)
+     {
+      // The reader is up, so the token-bearing template has done its work.
+      DeleteHistoryReaderTemplate();
+      g_reader_chart=0;
+      return;
+     }
+   if(g_reader_chart!=0)
+     {
+      const bool chart_exists=(ChartSymbol(g_reader_chart)!="");
+      if(chart_exists && now-g_reader_opened_ms<BRIDGE_READER_ATTACH_TIMEOUT_MS) return;
+      PrintFormat("BetterChartsBridge: BetterChartsHistoryReader did not start on chart %I64d within %d ms",g_reader_chart,BRIDGE_READER_ATTACH_TIMEOUT_MS);
+      if(chart_exists) ChartClose(g_reader_chart);
+      DeleteHistoryReaderTemplate();
+      g_reader_chart=0;
+      g_reader_retry_after_ms=now+BRIDGE_READER_RETRY_MS;
+      return;
+     }
+   if(now<g_reader_retry_after_ms) return;
+   if(!OpenHistoryReaderChart()) g_reader_retry_after_ms=now+BRIDGE_READER_RETRY_MS;
+  }
+
 void OnTimer()
   {
    if(g_handoff_pending)
@@ -2820,6 +3067,7 @@ void OnTimer()
      {
       g_last_duplicate_check_ms=duplicate_now;
       if(GiveWayToAcceptedCopy()) return;
+      KeepHistoryReaderOpen();
      }
    if(g_state==BRIDGE_DISCONNECTED) { TryConnect(); return; }
    if(!SocketIsConnected(g_socket)) { DisconnectAndRetry("socket is no longer connected"); return; }
@@ -2881,6 +3129,8 @@ int OnInit()
    g_symbol_search.active=false;
    g_symbol_search.body="";
    LoadCommandJournal();
+   // A crash may have left the template, which carries the token, behind.
+   DeleteHistoryReaderTemplate();
    EventSetMillisecondTimer(BRIDGE_TIMER_MS);
    return INIT_SUCCEEDED;
   }
@@ -2889,6 +3139,7 @@ void OnDeinit(const int reason)
   {
    EventKillTimer();
    CloseConnection();
+   DeleteHistoryReaderTemplate();
    if(g_accepted) GlobalVariableDel(BRIDGE_ACCEPTED_PREFIX+IntegerToString(ChartID()));
    ArrayFree(g_commands);
    PrintFormat("BetterChartsBridge stopped (reason=%d)",reason);

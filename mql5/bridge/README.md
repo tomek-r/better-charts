@@ -19,7 +19,7 @@ compilation in MetaEditor with 0 errors and 0 warnings. Follow the
 
 Allow only the local endpoint in MT5's Expert Advisor settings. DLL imports
 are unnecessary. Start the desktop listener before attaching the EA; attach
-one bridge EA, and the history reader to a second chart (see
+one bridge EA, which opens the history reader on a chart of its own (see
 [History reader](#history-reader)).
 
 Trading permissions are observed during the handshake. Reattach the EA after
@@ -91,14 +91,22 @@ read-only expert (version `1.001`) that takes all history work off the EA's
 timer: the chart's window, the older-history pages for any symbol, the indicator
 series, the profile's bar pages and every tick page. MT5 runs one expert per
 chart, so it needs a chart of its own: the in-app install copies it into
-`MQL5/Experts/Advisors` beside the bridge EA and compiles it; attach it to a
-second chart and set the same `InpBridge*` inputs as the EA (the token
-included). It connects to the bridge port on a socket of its own and, on its own
+`MQL5/Experts/Advisors` beside the bridge EA and compiles it, and the bridge EA
+opens that chart itself. Once the app has accepted the bridge EA, it checks every
+second for a chart running the reader; with none, it saves its own chart as
+`MQL5/Files/BetterChartsHistoryReaderStart.tpl`, points the `<expert>` block's
+name and `.ex5` path at the reader (anything unexpected there fails closed),
+opens an H1 chart of its symbol and applies the template, so the reader runs with
+the same `InpBridge*` inputs, the token included. The template is deleted as
+soon as the reader shows, on any failure, and when the bridge EA starts or stops.
+A chart that shows no reader within 15 s is closed and the next try waits 60 s.
+MT5 keeps that chart in the profile, so both experts come back after a restart,
+and a closed reader chart is reopened. Of two readers, the one on the older chart
+removes itself. Attaching the reader by hand still works. It connects to the bridge port on a socket of its own and, on its own
 thread, reads ticks with `CopyTicks` and bars with `CopyRates`. It never trades:
 it imports no trading module, calls no trading function and reads no account
-balance. Without it running the chart shows no candles and the history requests
-wait. Nothing starts it automatically yet: the bridge EA opening its chart from a
-template is planned, and "Install and restart MT5" attaches only the bridge EA.
+balance. Without it running the chart shows no candles, the history requests
+wait, and the chart's notice names the missing reader.
 
 ## Optional MT5 startup
 
