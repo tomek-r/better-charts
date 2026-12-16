@@ -184,6 +184,23 @@ class HistoryServiceSourceGuards(unittest.TestCase):
         self.assertGreaterEqual(len(calls), 1)
         self.assertEqual(HISTORY_SERVICE.count("if(PrepareRawTickPayload()) SendRawTickPage();"), len(calls))
 
+    def test_raw_tick_page_writes_records_without_per_tick_strings(self):
+        # The raw page serializes each record straight into the payload buffer.
+        # Its first record proves the fast writer against the text writer, and a
+        # value the fast decimal path cannot spell exactly takes DoubleToString.
+        page = re.search(r"void SendRawTickPage\(\)\n  \{\n(.*?)\n  \}\n", HISTORY_SERVICE, re.S)
+        self.assertIsNotNone(page)
+        page_body = page.group(1)
+        self.assertNotIn("StringFormat", page_body)
+        self.assertNotIn("TickJson(", page_body)
+        self.assertNotIn("Utf8Bytes(entry", page_body)
+        self.assertIn("AppendFastTickRecord(", HISTORY_SERVICE)
+        self.assertIn("AppendTextTickRecord(", HISTORY_SERVICE)
+        self.assertIn("FastTickEncodingMatches(", HISTORY_SERVICE)
+        decimal_text = re.search(r"bool AppendDecimalText\([^\n]*\n  \{\n(.*?)\n  \}\n", HISTORY_SERVICE, re.S)
+        self.assertIsNotNone(decimal_text)
+        self.assertIn("DoubleToString(", decimal_text.group(1))
+
     def test_every_delivered_page_logs_its_stage_timings(self):
         # Every delivered page reports how long MT5's read, the serialization and
         # the socket write took, so a slow load names its bottleneck.

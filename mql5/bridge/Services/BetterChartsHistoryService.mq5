@@ -53,6 +53,16 @@ input uint InpBridgeMaxTicksPerPage = 262144;
 #define BRIDGE_FOOTPRINT_HALF_POINT 5
 // The longest decimal text a request's carry price may carry.
 #define BRIDGE_DECIMAL_TEXT_MAX 32
+// Powers of ten up to this digit stay exact integers in both a double and a ulong.
+#define BRIDGE_FAST_DECIMAL_MAX_DIGITS 15
+// A scaled value stays an exact integer in a double only below this bound.
+#define BRIDGE_FAST_DECIMAL_MAX_SCALED 9.0e15
+// A scaled value this close to an integer rounds to it under DoubleToString too, far from any .5 tie.
+#define BRIDGE_DECIMAL_GRID_TOLERANCE 0.25
+// The larger, false-complete envelope suffix a raw page reserves after its records.
+#define BRIDGE_TICK_SUFFIX_BYTES 21
+// volume_real is always reported with these many decimals.
+#define BRIDGE_VOLUME_REAL_DIGITS 8
 
 enum BridgeState { BRIDGE_DISCONNECTED=0, BRIDGE_CONNECTING=1, BRIDGE_HELLO_SENT=2, BRIDGE_READY=3 };
 int g_socket=INVALID_HANDLE;
@@ -85,6 +95,10 @@ MqlTick g_tick_page[];
 uchar g_tick_payload[];
 int g_tick_payload_size=0;
 int g_tick_budget=0;
+// The bit pattern of a double, so a set sign bit reads as a negative `bits`.
+union DoubleBits { double value; long bits; };
+// The powers of ten one raw tick record scales its prices and real volume by.
+struct TickRecordScales { int price_digits; double price_scale; ulong price_unit; double volume_scale; ulong volume_unit; };
 struct TickPriceCounter { double price; uint total,bid,ask; bool bid_seen; };
 CHashMap<long,int> g_price_index;
 TickPriceCounter g_prices[];
@@ -877,6 +891,171 @@ bool AppendTickPayload(const string entry)
    return true;
   }
 
+// Grows the tick payload for `bytes` more record bytes and the envelope suffix a
+// raw page writes straight into the buffer after its records.
+bool ReserveRecordBytes(const int bytes)
+  {
+   if(bytes<0 || bytes>(int)g_max_frame_bytes-g_tick_payload_size-BRIDGE_TICK_SUFFIX_BYTES) return false;
+   return GrowTickPayload(g_tick_payload_size+bytes+BRIDGE_TICK_SUFFIX_BYTES);
+  }
+
+// Appends ASCII text straight into the tick payload, one byte per character;
+// only ASCII text reaches this writer.
+bool AppendAsciiText(const string text)
+  {
+   const int length=StringLen(text);
+   if(!ReserveRecordBytes(length)) return false;
+   for(int index=0;index<length;index++) g_tick_payload[g_tick_payload_size++]=(uchar)StringGetCharacter(text,index);
+   return true;
+  }
+
+// Appends the decimal digits of an unsigned value, with no sign.
+bool AppendUnsignedDigits(const ulong value)
+  {
+   uchar digit_bytes[20];
+   int count=0;
+   ulong rest=value;
+   do
+     {
+      digit_bytes[count++]=(uchar)('0'+rest%10);
+      rest/=10;
+     }
+   while(rest>0);
+   if(!ReserveRecordBytes(count)) return false;
+   for(int index=count-1;index>=0;index--) g_tick_payload[g_tick_payload_size++]=digit_bytes[index];
+   return true;
+  }
+
+// Appends the digits of `value` right-aligned in exactly `digits` columns, so a
+// scaled fraction keeps its leading zeros.
+bool AppendFixedDigits(const ulong value,const int digits)
+  {
+   uchar digit_bytes[BRIDGE_FAST_DECIMAL_MAX_DIGITS];
+   ulong rest=value;
+   for(int index=digits-1;index>=0;index--)
+     {
+      digit_bytes[index]=(uchar)('0'+rest%10);
+      rest/=10;
+     }
+   if(!ReserveRecordBytes(digits)) return false;
+   for(int index=0;index<digits;index++) g_tick_payload[g_tick_payload_size++]=digit_bytes[index];
+   return true;
+  }
+
+// Whether `value` lands on the decimal grid of `digits` places; `grid_value` is
+// then its scaled integer, the value DoubleToString rounds it to.
+bool FastDecimalGridValue(const double value,const int digits,const double scale,ulong &grid_value)
+  {
+   DoubleBits bits;
+   bits.value=value;
+   if(digits<0 || digits>BRIDGE_FAST_DECIMAL_MAX_DIGITS || !MathIsValidNumber(value) || bits.bits<0) return false;
+   const double scaled=value*scale;
+   if(scaled>=BRIDGE_FAST_DECIMAL_MAX_SCALED || MathAbs(scaled-MathRound(scaled))>BRIDGE_DECIMAL_GRID_TOLERANCE) return false;
+   grid_value=(ulong)MathRound(scaled);
+   return true;
+  }
+
+// A decimal takes the fast path only on the digit grid, where DoubleToString
+// rounds to the same digits; every other value takes DoubleToString itself.
+bool AppendDecimalText(const double value,const int digits,const double scale,const ulong unit)
+  {
+   ulong grid_value=0;
+   if(!FastDecimalGridValue(value,digits,scale,grid_value)) return AppendAsciiText(DoubleToString(value,digits));
+   if(!AppendUnsignedDigits(grid_value/unit)) return false;
+   if(digits==0) return true;
+   return AppendAsciiText(".") && AppendFixedDigits(grid_value%unit,digits);
+  }
+
+// Powers of ten built by repeated multiplication, so the small integer powers a
+// symbol's digits need stay exact.
+void TenPowers(const int digits,double &scale,ulong &unit)
+  {
+   scale=1.0;
+   unit=1;
+   for(int digit=0;digit<digits;digit++)
+     {
+      scale*=10.0;
+      unit*=10;
+     }
+  }
+
+TickRecordScales TickScalesFor(const int price_digits)
+  {
+   TickRecordScales scales;
+   scales.price_digits=price_digits;
+   TenPowers(price_digits,scales.price_scale,scales.price_unit);
+   TenPowers(BRIDGE_VOLUME_REAL_DIGITS,scales.volume_scale,scales.volume_unit);
+   return scales;
+  }
+
+// A millisecond timestamp; a negative one keeps the sign %I64d prints.
+bool AppendTickTime(const long time_msc)
+  {
+   if(time_msc<0) return AppendAsciiText(StringFormat("%I64d",time_msc));
+   return AppendUnsignedDigits((ulong)time_msc);
+  }
+
+// The raw tick record straight into the payload: the bytes TickJson writes,
+// without its per-tick string, StringFormat calls or UTF-8 copy.
+bool AppendFastTickRecord(const MqlTick &tick,const TickRecordScales &scales)
+  {
+   return AppendAsciiText("{\"time_ms\":") &&
+          AppendTickTime(tick.time_msc) &&
+          AppendAsciiText(",\"bid\":\"") &&
+          AppendDecimalText(tick.bid,scales.price_digits,scales.price_scale,scales.price_unit) &&
+          AppendAsciiText("\",\"ask\":\"") &&
+          AppendDecimalText(tick.ask,scales.price_digits,scales.price_scale,scales.price_unit) &&
+          AppendAsciiText("\",\"last\":\"") &&
+          AppendDecimalText(tick.last,scales.price_digits,scales.price_scale,scales.price_unit) &&
+          AppendAsciiText("\",\"volume\":") &&
+          AppendUnsignedDigits(tick.volume) &&
+          AppendAsciiText(",\"volume_real\":\"") &&
+          AppendDecimalText(tick.volume_real,BRIDGE_VOLUME_REAL_DIGITS,scales.volume_scale,scales.volume_unit) &&
+          AppendAsciiText("\",\"flags\":") &&
+          AppendUnsignedDigits((ulong)tick.flags) &&
+          AppendAsciiText("}");
+  }
+
+bool AppendTextTickRecord(const MqlTick &tick,const int digits)
+  {
+   if(!AppendTickPayload(TickJson(tick,digits))) return false;
+   // The page writes its envelope suffix straight into the buffer after the
+   // records, so the buffer keeps room for it.
+   return GrowTickPayload(g_tick_payload_size+BRIDGE_TICK_SUFFIX_BYTES);
+  }
+
+// Copies out the record bytes appended since `start` and rolls the payload back
+// to it, so the page can compare the two tick writers before trusting either.
+void TakeRecordSlice(const int start,uchar &record_bytes[])
+  {
+   const int size=g_tick_payload_size-start;
+   ArrayResize(record_bytes,size);
+   if(size>0) ArrayCopy(record_bytes,g_tick_payload,0,start,size);
+   g_tick_payload_size=start;
+  }
+
+// The page proves the fast tick writer against the text writer on its first
+// record before using it: a fast writer that disagrees prints both spellings,
+// so a wrong fast path is visible and the page takes the text path.
+bool FastTickEncodingMatches(const MqlTick &tick,const TickRecordScales &scales)
+  {
+   const int start=g_tick_payload_size;
+   const bool fast_written=AppendFastTickRecord(tick,scales);
+   uchar fast_bytes[];
+   TakeRecordSlice(start,fast_bytes);
+   const bool text_written=AppendTextTickRecord(tick,scales.price_digits);
+   uchar text_bytes[];
+   TakeRecordSlice(start,text_bytes);
+   if(!fast_written || !text_written) return false;
+   const int fast_size=ArraySize(fast_bytes);
+   const int text_size=ArraySize(text_bytes);
+   bool identical=(fast_size==text_size);
+   for(int index=0;identical && index<fast_size;index++) identical=(fast_bytes[index]==text_bytes[index]);
+   if(identical) return true;
+   PrintFormat("BetterChartsHistoryService fast tick encoding mismatch: fast=%s slow=%s",CharArrayToString(fast_bytes,0,fast_size),CharArrayToString(text_bytes,0,text_size));
+   return false;
+  }
+
 // The ticks of a read that lie inside the range: the copy starts at `from_ms`, so
 // every tick at or after the range end is a suffix of it.
 int TickRangePrefix(const MqlTick &ticks[],const int copied,const long to_ms)
@@ -941,10 +1120,10 @@ bool PrepareRawTickPayload()
    uchar header_bytes[];
    if(!Utf8Bytes(header,header_bytes)) { FailTickHistory("invalid tick history envelope"); return false; }
    // Reserve the larger false-complete suffix; true is one byte shorter.
-   g_tick_budget=(int)g_max_frame_bytes-ArraySize(header_bytes)-21;
+   g_tick_budget=(int)g_max_frame_bytes-ArraySize(header_bytes)-BRIDGE_TICK_SUFFIX_BYTES;
    if(g_tick_budget<0) { FailTickHistory("tick history envelope exceeds frame limit"); return false; }
    g_tick_payload_size=ArraySize(header_bytes);
-   const int reserve=(int)MathMin((long)g_max_frame_bytes,g_tick_payload_size+g_tick_max*160+21);
+   const int reserve=(int)MathMin((long)g_max_frame_bytes,g_tick_payload_size+g_tick_max*160+BRIDGE_TICK_SUFFIX_BYTES);
    if(ArrayResize(g_tick_payload,reserve)!=reserve) { FailTickHistory("tick buffer allocation failed"); return false; }
    ArrayCopy(g_tick_payload,header_bytes,0,0,g_tick_payload_size);
    return true;
@@ -952,27 +1131,27 @@ bool PrepareRawTickPayload()
 
 void SendRawTickPage()
   {
-   const int digits=(int)SymbolInfoInteger(g_tick_symbol,SYMBOL_DIGITS);
+   const TickRecordScales scales=TickScalesFor((int)SymbolInfoInteger(g_tick_symbol,SYMBOL_DIGITS));
    const int copied=ArraySize(g_tick_page);
+   // The first in-range record proves the fast writer against the text writer
+   // once for the page; a page with no in-range tick has nothing to encode.
+   const bool fast_encoding=(copied>0 && g_tick_page[0].time_msc<g_tick_to && FastTickEncodingMatches(g_tick_page[0],scales));
    int emitted=0, bytes_used=0;
    for(int index=0;index<copied && emitted<(int)g_tick_max;index++)
      {
       if(g_tick_page[index].time_msc>=g_tick_to) break;
-      const string entry=TickJson(g_tick_page[index],digits);
-      const int bytes=StringLen(entry)+(emitted>0 ? 1 : 0);
-      if(bytes>g_tick_budget-bytes_used)
+      const int record_start=g_tick_payload_size;
+      const bool record_written=(emitted==0 || AppendAsciiText(",")) &&
+                                 (fast_encoding ? AppendFastTickRecord(g_tick_page[index],scales) :
+                                                  AppendTextTickRecord(g_tick_page[index],scales.price_digits));
+      const int bytes=g_tick_payload_size-record_start;
+      if(!record_written || bytes>g_tick_budget-bytes_used)
         {
+         g_tick_payload_size=record_start;
          if(emitted==0) { FailTickHistory("tick record exceeds frame budget"); return; }
          g_tick_complete=false;
          break;
         }
-      uchar entry_bytes[];
-      if(!Utf8Bytes(entry,entry_bytes)) { FailTickHistory("invalid tick record encoding"); return; }
-      const int required=g_tick_payload_size+bytes+21;
-      if(!GrowTickPayload(required)) { FailTickHistory("tick buffer allocation failed"); return; }
-      if(emitted>0) g_tick_payload[g_tick_payload_size++]=',';
-      ArrayCopy(g_tick_payload,entry_bytes,g_tick_payload_size,0,ArraySize(entry_bytes));
-      g_tick_payload_size+=ArraySize(entry_bytes);
       bytes_used+=bytes;
       emitted++;
      }

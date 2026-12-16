@@ -1512,6 +1512,14 @@ included), `build_ms` (counting and serialization up to the socket write) and
 `send_ms` (the socket write). They show which stage a slow load spends its time
 in; they are diagnostics, not part of the wire format.
 
+A raw tick page writes its records straight into the frame buffer. Prices and
+`volume_real` that lie on their decimal grid are written from their scaled
+integers, and every other value goes through `DoubleToString` itself, so the
+bytes are the same as the text encoding's. Each page first checks this on its
+first record against the text encoding. If they differ, the service logs
+`fast tick encoding mismatch` with both spellings and encodes that page through
+the text path.
+
 The EA slices a symbol search: it parks the scan of the terminal's symbol list
 and advances it by at most one `BRIDGE_TICK_WORK_SLICE_MS` (12 ms) slice per
 20 ms timer turn, so the
