@@ -96,7 +96,7 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   connection to the bridge port and is the only program that serves history —
   older-history pages for any symbol, indicator series, every tick read (those
   following the live feed included) and the profile bar and tick pages — reading
-  with `CopyTicksRange` and `CopyRates` on its own thread and serialising in the
+  with `CopyTicks` and `CopyRates` on its own thread and serialising in the
   EA's exact formats. EA 1.022 serves no history at all; the chart's initial window
   is the only history it answers. A `history_request` carrying `before_ms`, and any
   `tick_history_request` at all, that reaches the EA's socket is answered with the

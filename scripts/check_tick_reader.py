@@ -157,17 +157,25 @@ class HistoryServiceSourceGuards(unittest.TestCase):
     def test_history_service_is_a_read_only_service(self):
         self.assertIn("#property service", HISTORY_SERVICE)
         # The service never trades, so it pulls in no trading API and starts no
-        # indicator: it reads history with CopyRates and CopyTicksRange itself.
+        # indicator: it reads history with CopyRates and CopyTicks itself.
         self.assertNotIn("Trade.mqh", HISTORY_SERVICE)
         self.assertNotIn("iCustom(", HISTORY_SERVICE)
         for name in ("OrderSend", "OrderCheck", "PositionClose", "OrderCalcMargin", "CTrade"):
             self.assertNotRegex(HISTORY_SERVICE, r"\b" + name + r"\b")
 
     def test_history_service_reads_history_directly(self):
-        self.assertRegex(HISTORY_SERVICE, r"\bCopyTicksRange\s*\(")
+        self.assertRegex(HISTORY_SERVICE, r"\bCopyTicks\s*\(")
+        self.assertNotRegex(HISTORY_SERVICE, r"\bCopyTicksRange\s*\(")
         self.assertRegex(HISTORY_SERVICE, r"\bCopyRates\s*\(")
         self.assertIn("history_service_version", HISTORY_SERVICE)
         self.assertIn("history_hello", HISTORY_SERVICE)
+
+    def test_tick_page_reads_one_tick_past_its_bound(self):
+        # A page asks MT5 for one tick beyond its own bound and swaps the read
+        # buffer in, so paging a range costs max_ticks+1 ticks per page however
+        # many ticks the range holds.
+        self.assertIn("g_tick_max+1", HISTORY_SERVICE)
+        self.assertIn("ArraySwap(g_tick_page,ticks)", HISTORY_SERVICE)
 
     def test_every_raw_tick_page_prepares_its_payload_first(self):
         # The tick budget and envelope header come from PrepareRawTickPayload,

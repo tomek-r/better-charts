@@ -185,7 +185,7 @@ trades and never receives an execution message.
 
 The program is `BetterChartsHistoryService` (`mql5/bridge/Services`), an MQL5
 Service the user starts by hand under Navigator → Services. It has a thread of
-its own, so it reads ticks with `CopyTicksRange` and bars with `CopyRates`
+its own, so it reads ticks with `CopyTicks` and bars with `CopyRates`
 directly — never through the `BetterChartsTickHistoryReader` indicator it
 otherwise mirrors — and serialises every answer in exactly the formats the EA
 produces. It is the only program that serves history (owner decision
@@ -1488,8 +1488,13 @@ range end being the fifth input `InpToMs`. The EA never reads bars itself, so
 neither `CopyRates` nor `iBarShift` runs on its timer.
 
 The history service serves each tick request in one pass on its own thread: no
-work slices and no prefetch. While MT5 reports the symbol unsynchronized, or the
-read fails, it retries `CopyTicksRange` every 100 ms for at most 60 s
+work slices and no prefetch. A page reads `CopyTicks` from `from_ms` for one tick
+more than `max_ticks` and keeps the ticks before `to_ms`, so it costs at most
+`max_ticks + 1` ticks however many the range holds; the page is complete when
+that prefix holds no more than `max_ticks` ticks. A `from_ms` of 0 reads from
+1 ms, because `CopyTicks` answers a zero start with the newest ticks. While MT5
+reports the symbol unsynchronized, or the read fails, it retries every 100 ms for
+at most 60 s
 (`BRIDGE_HISTORY_READ_DEADLINE_MS`). A read blocks the service's heartbeats, so
 the host allows a history connection with a written, unanswered request up to
 150 s of silence (`TICK_ANSWER_TIMEOUT`) and an idle one the usual 6 s. A

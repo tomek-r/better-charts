@@ -35,6 +35,10 @@ input uint InpBridgeMaxTicksPerPage = 262144;
 #define BRIDGE_HISTORY_READ_DEADLINE_MS 60000
 // A series or symbol MT5 is still building is retried at this pace until then.
 #define BRIDGE_HISTORY_READ_RETRY_MS 100
+// CopyTicks answers a zero `from` with the newest ticks instead of the oldest,
+// and no tick carries a time of zero, so the read starts at this millisecond at
+// the earliest.
+#define BRIDGE_TICK_READ_FLOOR_MS 1
 // The host bounds one history page at 1000 candles, as the EA does.
 #define BRIDGE_HISTORY_BARS_MAX 1000
 // Reconnect delays 1, 2, 4, 8 and then 10 seconds; index 4 is the longest.
@@ -873,13 +877,24 @@ bool AppendTickPayload(const string entry)
    return true;
   }
 
-// One tick page, read with CopyTicksRange over the half-open request range. A
-// symbol MT5 is still synchronizing, or a failed read, is retried until the
-// deadline; the answer is then the correlated error the EA sends for a read it
-// could not finish.
+// The ticks of a read that lie inside the range: the copy starts at `from_ms`, so
+// every tick at or after the range end is a suffix of it.
+int TickRangePrefix(const MqlTick &ticks[],const int copied,const long to_ms)
+  {
+   int count=copied;
+   while(count>0 && ticks[count-1].time_msc>=to_ms) count--;
+   return count;
+  }
+
+// One tick page, read with CopyTicks from `from_ms` and one tick past the page
+// bound, so a page costs at most max_ticks+1 ticks however many ticks the range
+// holds. A symbol MT5 is still synchronizing, or a failed read, is retried until
+// the deadline; the answer is then the correlated error the EA sends for a read
+// it could not finish.
 bool ReadTickPage()
   {
    const ulong deadline=GetTickCount64()+BRIDGE_HISTORY_READ_DEADLINE_MS;
+   const ulong first_ms=(ulong)MathMax(g_tick_from,(long)BRIDGE_TICK_READ_FLOOR_MS);
    MqlTick ticks[];
    int copied=-1;
    while(!IsStopped())
@@ -887,7 +902,7 @@ bool ReadTickPage()
       if(SymbolIsSynchronized(g_tick_symbol))
         {
          ResetLastError();
-         copied=CopyTicksRange(g_tick_symbol,ticks,COPY_TICKS_ALL,(ulong)g_tick_from,(ulong)g_tick_to);
+         copied=CopyTicks(g_tick_symbol,ticks,COPY_TICKS_ALL,first_ms,(uint)(g_tick_max+1));
          if(copied>=0) break;
         }
       if(GetTickCount64()>=deadline) break;
@@ -898,16 +913,22 @@ bool ReadTickPage()
       FailTickHistory("tick history synchronization timed out");
       return false;
      }
-   // The range copy holds no tick at or after `to_ms`, so the page covers the
-   // whole range exactly when every tick of it fit the page bound.
-   g_tick_complete=(copied<=(int)g_tick_max);
-   const int used=(int)MathMin((long)copied,g_tick_max);
-   if(ArrayResize(g_tick_page,used)!=used)
+   // The read asked for one tick past the page bound, so the in-range prefix
+   // covers the whole range exactly when it did not fill that bound: fewer ticks
+   // mean the range, or the history behind it, ended there.
+   const int in_range=TickRangePrefix(ticks,copied,g_tick_to);
+   g_tick_complete=(in_range<=(int)g_tick_max);
+   const int used=(int)MathMin((long)in_range,g_tick_max);
+   if(ArrayResize(ticks,used)!=used)
      {
       FailTickHistory("tick buffer allocation failed");
       return false;
      }
-   if(used>0) ArrayCopy(g_tick_page,ticks,0,0,used);
+   if(!ArraySwap(g_tick_page,ticks))
+     {
+      FailTickHistory("tick buffer allocation failed");
+      return false;
+     }
    return true;
   }
 

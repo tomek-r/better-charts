@@ -96,7 +96,7 @@ pages and the tick pages that do not follow the live feed. Copy it into
 `MQL5/Services`, compile it in MetaEditor and start it from the terminal's
 Navigator under **Services**. It connects to the bridge port on a socket of its
 own and takes the same `InpBridge*` inputs as the EA. On its own thread it reads
-ticks with `CopyTicksRange` and bars with `CopyRates`, answering in the EA's own
+ticks with `CopyTicks` and bars with `CopyRates`, answering in the EA's own
 formats, so the app needs no change. It never trades: it imports no trading
 module, calls no trading function and reads no account balance. Without it
 running the history requests wait: the EA serves no history beyond the chart's
