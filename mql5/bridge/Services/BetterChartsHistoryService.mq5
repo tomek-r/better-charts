@@ -1403,7 +1403,7 @@ void ServeTickHistoryPage()
    if(!ReadTickPage()) return;
    if(g_tick_aggregate) { SendPriceTickPage(); return; }
    if(g_tick_footprint) { SendFootprintTickPage(); return; }
-   SendRawTickPage();
+   if(PrepareRawTickPayload()) SendRawTickPage();
   }
 
 //--- Frame dispatch and the service loop ---------------------------------

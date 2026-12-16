@@ -169,6 +169,13 @@ class HistoryServiceSourceGuards(unittest.TestCase):
         self.assertIn("history_service_version", HISTORY_SERVICE)
         self.assertIn("history_hello", HISTORY_SERVICE)
 
+    def test_every_raw_tick_page_prepares_its_payload_first(self):
+        # The tick budget and envelope header come from PrepareRawTickPayload,
+        # so a raw page sent without it fails on its first tick.
+        calls = re.findall(r"\bSendRawTickPage\s*\(\s*\)\s*;", HISTORY_SERVICE)
+        self.assertGreaterEqual(len(calls), 1)
+        self.assertEqual(HISTORY_SERVICE.count("if(PrepareRawTickPayload()) SendRawTickPage();"), len(calls))
+
 
 if __name__ == "__main__":
     unittest.main()
