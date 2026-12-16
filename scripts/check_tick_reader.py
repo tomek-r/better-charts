@@ -89,11 +89,11 @@ class BridgeEaSourceGuards(unittest.TestCase):
         self.assertLess(feed.index("if(!EnsureSymbol(symbol))"), feed.index("g_history_ready=true;"))
 
     def test_ea_serves_no_history(self):
-        # EA 1.023 serves no history at all: the history reader EA serves the
-        # chart's window and every page, so a history or tick history request
+        # Since EA 1.023 the EA serves no history at all: the history reader EA
+        # serves the chart's window and every page, so a history or tick history request
         # that reaches the EA's socket fails closed with a correlated error
         # naming the history reader, and the session stays up.
-        self.assertIn('#define BRIDGE_EXPERT_VERSION "1.023"', EA)
+        self.assertIn('#define BRIDGE_EXPERT_VERSION "1.024"', EA)
         reason = '"history is served by the history reader"'
         self.assertEqual(EA.count(reason), 2)
         self.assertIn(f'SendCorrelatedHistoryError(JsonStringField(json,"id"),{reason});', EA)
@@ -147,6 +147,34 @@ class BridgeEaSourceGuards(unittest.TestCase):
         on_timer = EA.split("void OnTimer()\n", 1)[1].split("int OnInit()\n", 1)[0]
         # The duplicate check runs first, so a copy that gives way keeps no chart.
         self.assertIn("if(GiveWayToAcceptedCopy()) return;\n      KeepHistoryReaderOpen();", on_timer)
+
+    def test_ea_closes_a_reader_chart_that_never_showed_the_reader(self):
+        # The template is deleted on deinit, so a chart still waiting for the
+        # reader would stay empty in the MT5 profile.
+        body = (
+            EA.split("void CloseUnstartedHistoryReaderChart()\n", 1)[1]
+            .split("\n  }\n", 1)[0]
+        )
+        name_check = (
+            "ChartGetString(g_reader_chart,CHART_EXPERT_NAME)"
+            "!=BRIDGE_HISTORY_READER_NAME"
+        )
+        self.assertIn("if(g_reader_chart==0) return;", body)
+        self.assertIn(name_check, body)
+        self.assertIn("ChartClose(g_reader_chart);", body)
+        self.assertIn("g_reader_chart=0;", body)
+        self.assertLess(
+            body.index(name_check),
+            body.index("ChartClose(g_reader_chart);"),
+        )
+        on_deinit = EA.split("void OnDeinit(const int reason)\n", 1)[1].split(
+            "void OnTick(", 1
+        )[0]
+        self.assertIn("CloseUnstartedHistoryReaderChart();", on_deinit)
+        self.assertLess(
+            on_deinit.index("CloseUnstartedHistoryReaderChart();"),
+            on_deinit.index("DeleteHistoryReaderTemplate();"),
+        )
 
 
 class HistoryReaderSourceGuards(unittest.TestCase):
@@ -224,6 +252,34 @@ class HistoryReaderSourceGuards(unittest.TestCase):
         give_way = HISTORY_READER.split("bool GiveWayToNewerCopy()\n", 1)[1].split("int OnInit()\n", 1)[0]
         self.assertIn("if(chart<=own_chart) continue;", give_way)
         self.assertIn("ExpertRemove();", give_way)
+
+    def test_page_indexes_live_only_as_long_as_their_page(self):
+        # CHashMap::Clear keeps its buckets at peak size, so an index lives only
+        # as long as its page.
+        self.assertNotRegex(HISTORY_READER, r"(?m)^CHashMap<")
+        self.assertNotIn("g_price_index", HISTORY_READER)
+        self.assertNotIn("g_footprint_index", HISTORY_READER)
+        for page, index in (("SendPriceTickPage", "price_index"),
+                            ("SendFootprintTickPage", "footprint_index")):
+            with self.subTest(page=page):
+                body = HISTORY_READER.split(f"void {page}()\n", 1)[1].split("\n  }\n", 1)[0]
+                self.assertIn(f"CHashMap<long,int> {index};", body)
+
+    def test_cancel_frees_every_page_buffer(self):
+        # A page's buffers are sized to its ticks and must not outlive it.
+        cancel = HISTORY_READER.split("void CancelTickHistory()\n", 1)[1].split(
+            "void CloseConnection()", 1
+        )[0]
+        for name in (
+            "g_tick_page",
+            "g_tick_payload",
+            "g_prices",
+            "g_footprint_levels",
+            "g_footprint_keys",
+            "g_footprint_bars",
+        ):
+            with self.subTest(buffer=name):
+                self.assertIn(f"ArrayFree({name});", cancel)
 
 
 if __name__ == "__main__":

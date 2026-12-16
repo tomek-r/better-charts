@@ -28,6 +28,11 @@ submit/modify/close/cancel can execute trades. Commands are session-bound,
 journaled and sequential, with no automatic retries. See the
 [protocol contract](../../docs/protocol/bridge-v1.md).
 
+EA version `1.024` closes a chart it opened for the history reader when it
+stops before the reader showed there: the template is deleted on stop, so
+that chart would otherwise stay empty in the MT5 profile and a new one
+would be opened on the next start.
+
 EA version `1.023` serves no history at all: the chart's window comes from the
 [history reader](#history-reader) too, so the EA no longer loads the
 `BetterChartsTickHistoryReader` indicator (removed, with its version probe and
@@ -87,7 +92,7 @@ finishes the scan.
 ## History reader
 
 [BetterChartsHistoryReader.mq5](Experts/BetterChartsHistoryReader.mq5) is a
-read-only expert (version `1.001`) that takes all history work off the EA's
+read-only expert (version `1.002`) that takes all history work off the EA's
 timer: the chart's window, the older-history pages for any symbol, the indicator
 series, the profile's bar pages and every tick page. MT5 runs one expert per
 chart, so it needs a chart of its own: the in-app install copies it into
@@ -106,7 +111,10 @@ removes itself. Attaching the reader by hand still works. It connects to the bri
 thread, reads ticks with `CopyTicks` and bars with `CopyRates`. It never trades:
 it imports no trading module, calls no trading function and reads no account
 balance. Without it running the chart shows no candles, the history requests
-wait, and the chart's notice names the missing reader.
+wait, and the chart's notice names the missing reader. Version `1.002` frees the
+footprint level buffers with the rest of a page's buffers once the page is
+answered or cancelled, and builds its price and footprint indexes per page, so
+their hash tables are released with the page.
 
 ## Optional MT5 startup
 

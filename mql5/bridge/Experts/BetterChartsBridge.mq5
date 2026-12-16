@@ -3,7 +3,7 @@
 //| MT5 bridge: market data and guarded trading commands.   |
 //+------------------------------------------------------------------+
 #property strict
-#define BRIDGE_EXPERT_VERSION "1.023"
+#define BRIDGE_EXPERT_VERSION "1.024"
 #property version BRIDGE_EXPERT_VERSION
 #property description "Better Charts MT5 bridge: market data and trading commands."
 
@@ -3026,6 +3026,17 @@ bool OpenHistoryReaderChart()
    return true;
   }
 
+// A chart this copy opened that does not run the reader yet can never get it
+// once the template is deleted on deinit, and MT5 would keep it in the profile
+// as an empty chart, so it is closed with this copy.
+void CloseUnstartedHistoryReaderChart()
+  {
+   if(g_reader_chart==0) return;
+   const bool chart_exists=(ChartSymbol(g_reader_chart)!="");
+   if(chart_exists && ChartGetString(g_reader_chart,CHART_EXPERT_NAME)!=BRIDGE_HISTORY_READER_NAME) ChartClose(g_reader_chart);
+   g_reader_chart=0;
+  }
+
 // Exactly one reader runs, and only an accepted copy of the bridge opens charts.
 // A chart the bridge opened either shows the reader within the attach window or
 // is closed again; a failed open waits before the next attempt.
@@ -3139,6 +3150,7 @@ void OnDeinit(const int reason)
   {
    EventKillTimer();
    CloseConnection();
+   CloseUnstartedHistoryReaderChart();
    DeleteHistoryReaderTemplate();
    if(g_accepted) GlobalVariableDel(BRIDGE_ACCEPTED_PREFIX+IntegerToString(ChartID()));
    ArrayFree(g_commands);

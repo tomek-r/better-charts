@@ -86,18 +86,18 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   arrive only on a changed quote, so a quiet feed streams nothing; a millisecond
   holding more ticks than one frame may restarts the stream, and that window is then
   read from the history reader; and the stream needs EA 1.021, so older EAs keep the request path
-  unchanged. EA 1.021 compiled in MetaEditor; EA 1.022 and 1.023 have not been
+  unchanged. EA 1.021 compiled in MetaEditor; EA 1.022 to 1.024 have not been
   compiled there yet (see the open gaps under history below). The EA reads the live stream with
   `CopyTicks` only while the terminal is connected and the symbol is synchronized,
   restarting at a later quote otherwise: the one deliberate exception to the rule
   that the EA reads no ticks itself, since every tick read is the history reader's.
 - History needs the running history reader: the read-only
-  `BetterChartsHistoryReader` (an expert advisor, version 1.001, on a chart of its
+  `BetterChartsHistoryReader` (an expert advisor, version 1.002, on a chart of its
   own because MT5 runs one expert per chart) opens its own connection to the bridge
   port and is the only program that serves history — the chart's window,
   older-history pages for any symbol, indicator series, every tick read (those
   following the live feed included) and the profile bar and tick pages — reading
-  with `CopyTicks` and `CopyRates` on its own thread. EA 1.023 serves no history at
+  with `CopyTicks` and `CopyRates` on its own thread. Since EA 1.023 the EA serves no history at
   all: any `history_request` or `tick_history_request` that reaches the EA's socket
   is answered with the correlated error `history is served by the history reader`,
   so that request fails and the session stays up. Once the host accepts the
@@ -126,11 +126,13 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   back after a restart; a closed reader chart is reopened. The template carries the
   token, so it is deleted once the reader shows, on any failure and on the EA's
   init and deinit; a chart that shows no reader within 15 s is closed and the next
-  try waits 60 s. Of two readers the one on the older chart removes itself. While a
-  live session has no reader bound, the chart's wait notice says so instead of
-  counting down. Open gaps: the template rewrite relies on MT5 saving a template
+  try waits 60 s. A chart opened for the reader that still runs no reader when the
+  bridge EA stops is closed with it (EA 1.024): the template is gone then, so the
+  chart would stay empty in the profile. Of two readers the one on the older chart
+  removes itself. While a live session has no reader bound, the chart's wait
+  notice says so instead of counting down. Open gaps: the template rewrite relies on MT5 saving a template
   to `\Files\` and on the `<expert>` block's `name=`/`path=` lines, which has
-  not been tried on a terminal yet; EA 1.023 and the reader 1.001 have not been
+  not been tried on a terminal yet; EA 1.024 and the reader 1.002 have not been
   compiled in MetaEditor (the owner compiles them); and the mock's integration run
   against a live host was not repeated here.
 - A tick interval reads time to the second: the time axis shows `HH:MM:SS` (the

@@ -3,7 +3,7 @@
 //| MT5 bridge history reader: read-only history pages.              |
 //+------------------------------------------------------------------+
 #property strict
-#define BRIDGE_HISTORY_READER_VERSION "1.001"
+#define BRIDGE_HISTORY_READER_VERSION "1.002"
 #property version BRIDGE_HISTORY_READER_VERSION
 #property description "Better Charts MT5 history reader: read-only history pages for the bridge. It never trades."
 
@@ -105,14 +105,12 @@ union DoubleBits { double value; long bits; };
 // The powers of ten one raw tick record scales its prices and real volume by.
 struct TickRecordScales { int price_digits; double price_scale; ulong price_unit; double volume_scale; ulong volume_unit; };
 struct TickPriceCounter { double price; uint total,bid,ask; bool bid_seen; };
-CHashMap<long,int> g_price_index;
 TickPriceCounter g_prices[];
 int g_price_count=0, g_tick_rejected=0;
 double g_tick_min_quote=0, g_tick_max_quote=0;
 struct FootprintLevel { double price; double buy; double sell; };
 // One bar a multi-bar request splits at: its open and the trades counted in it.
 struct FootprintBar { long open_ms; int trades; };
-CHashMap<long,int> g_footprint_index;
 FootprintLevel g_footprint_levels[];
 long g_footprint_keys[];
 int g_footprint_level_count=0, g_footprint_emit_bar=-1, g_footprint_bar_levels=0;
@@ -476,17 +474,17 @@ void CancelTickHistory()
    g_tick_budget=0;
    ArrayFree(g_tick_page);
    ArrayFree(g_tick_payload);
-   g_price_index.Clear();
    ArrayFree(g_prices);
    g_price_count=0;
    g_tick_rejected=0;
-   g_footprint_index.Clear();
    g_footprint_level_count=0;
    g_footprint_emit_bar=-1;
    g_footprint_bar_levels=0;
    g_footprint_bar_count=0;
    g_footprint_bar_index=0;
    g_footprint_trades=0;
+   ArrayFree(g_footprint_levels);
+   ArrayFree(g_footprint_keys);
    ArrayFree(g_footprint_bars);
    g_footprint_real_volume=false;
    g_footprint_last_basis=false;
@@ -1174,14 +1172,14 @@ void SendRawTickPage()
 
 // Buckets by the integer tick-of-precision (value*10^digits) instead of a
 // formatted string; the price is formatted once per distinct bucket on output.
-bool AddPriceCount(const double value,const double scale,const uint total,const uint bid,const uint ask,const bool bid_seen)
+bool AddPriceCount(CHashMap<long,int> &price_index,const double value,const double scale,const uint total,const uint bid,const uint ask,const bool bid_seen)
   {
    const long price=(long)MathRound(value*scale);
    int index=0;
-   if(!g_price_index.TryGetValue(price,index))
+   if(!price_index.TryGetValue(price,index))
      {
       index=g_price_count;
-      if(index>=ArraySize(g_prices) || !g_price_index.Add(price,index)) return false;
+      if(index>=ArraySize(g_prices) || !price_index.Add(price,index)) return false;
       g_prices[index].price=value;
       g_prices[index].total=0;
       g_prices[index].bid=0;
@@ -1203,6 +1201,9 @@ void SendPriceTickPage()
    AcceptTickPagePrefix();
    if(ArrayResize(g_prices,g_tick_accepted*2)!=g_tick_accepted*2)
      { FailTickHistory("price counter allocation failed"); return; }
+   // A page-local index: CHashMap::Clear keeps its buckets at peak size, so the index
+   // is released with the page instead.
+   CHashMap<long,int> price_index;
    g_tick_rejected=0;
    const int digits=(int)SymbolInfoInteger(g_tick_symbol,SYMBOL_DIGITS);
    const double scale=MathPow(10.0,digits);
@@ -1216,8 +1217,8 @@ void SendPriceTickPage()
       const bool bid_changed=((g_tick_page[index].flags&TICK_FLAG_BID)!=0);
       const bool ask_changed=((g_tick_page[index].flags&TICK_FLAG_ASK)!=0);
       if(!valid) g_tick_rejected++;
-      if(!AddPriceCount(bid,scale,(valid && (bid_changed || ask_changed) ? 1 : 0),(valid && bid_changed ? 1 : 0),0,true) ||
-         (valid && ask_changed && !AddPriceCount(ask,scale,0,0,1,false)))
+      if(!AddPriceCount(price_index,bid,scale,(valid && (bid_changed || ask_changed) ? 1 : 0),(valid && bid_changed ? 1 : 0),0,true) ||
+         (valid && ask_changed && !AddPriceCount(price_index,ask,scale,0,0,1,false)))
         { FailTickHistory("price counter allocation failed"); return; }
      }
    const string tick_size=DoubleToString(SymbolInfoDouble(g_tick_symbol,SYMBOL_TRADE_TICK_SIZE),digits);
@@ -1232,7 +1233,7 @@ void SendPriceTickPage()
       if(StringLen(entry)+512>(int)g_max_frame_bytes-g_tick_payload_size || !AppendTickPayload(entry))
         {
          g_tick_aggregate=false;
-         g_price_index.Clear();
+         price_index.Clear();
          ArrayFree(g_prices);
          g_price_count=0;
          if(PrepareRawTickPayload()) SendRawTickPage();
@@ -1345,13 +1346,13 @@ string FootprintTradeSide(const MqlTick &tick,const long key,const double scale)
 
 // Adds one trade's weight to its price's level, creating the level when the
 // price is first seen; `key` is the traded price in tenths of a digit.
-bool AddFootprintWeight(const double price,const long key,const double weight,const bool is_buy)
+bool AddFootprintWeight(CHashMap<long,int> &footprint_index,const double price,const long key,const double weight,const bool is_buy)
   {
    int index=0;
-   if(!g_footprint_index.TryGetValue(key,index))
+   if(!footprint_index.TryGetValue(key,index))
      {
       index=g_footprint_level_count;
-      if(index>=ArraySize(g_footprint_levels) || !g_footprint_index.Add(key,index)) return false;
+      if(index>=ArraySize(g_footprint_levels) || !footprint_index.Add(key,index)) return false;
       g_footprint_levels[index].price=price;
       g_footprint_levels[index].buy=0.0;
       g_footprint_levels[index].sell=0.0;
@@ -1390,7 +1391,7 @@ void SortFootprintLevels()
 // weight; a tick that is no trade, or trades nowhere, adds nothing. Every
 // counted trade becomes the carry the answer returns. `failure` names why a
 // trade could not be counted.
-bool CountFootprintTick(const int index,const double scale,string &failure)
+bool CountFootprintTick(CHashMap<long,int> &footprint_index,const int index,const double scale,string &failure)
   {
    failure="";
    AdvanceFootprintBar(g_tick_page[index].time_msc);
@@ -1407,7 +1408,7 @@ bool CountFootprintTick(const int index,const double scale,string &failure)
       return false;
      }
    const string side=FootprintTradeSide(g_tick_page[index],price_key,scale);
-   if(!AddFootprintWeight(price,FootprintLevelKey(price_key),weight,side=="buy"))
+   if(!AddFootprintWeight(footprint_index,price,FootprintLevelKey(price_key),weight,side=="buy"))
      {
       failure="footprint level allocation failed";
       return false;
@@ -1457,7 +1458,9 @@ void SendFootprintTickPage()
    const int capacity=g_tick_accepted;
    if(ArrayResize(g_footprint_levels,capacity)!=capacity || ArrayResize(g_footprint_keys,capacity)!=capacity)
      { FailTickHistory("footprint level allocation failed"); return; }
-   g_footprint_index.Clear();
+   // A page-local index: CHashMap::Clear keeps its buckets at peak size, so the index
+   // is released with the page instead.
+   CHashMap<long,int> footprint_index;
    g_footprint_level_count=0;
    g_footprint_trades=0;
    for(int bar=0;bar<g_footprint_bar_count;bar++) g_footprint_bars[bar].trades=0;
@@ -1472,7 +1475,7 @@ void SendFootprintTickPage()
    for(int index=0;index<g_tick_accepted;index++)
      {
       string failure="";
-      if(!CountFootprintTick(index,scale,failure)) { FailTickHistory(failure); return; }
+      if(!CountFootprintTick(footprint_index,index,scale,failure)) { FailTickHistory(failure); return; }
      }
    SortFootprintLevels();
    const string tick_size=DoubleToString(SymbolInfoDouble(g_tick_symbol,SYMBOL_TRADE_TICK_SIZE),digits);
@@ -1496,7 +1499,7 @@ void SendFootprintTickPage()
            }
         }
       int level=0;
-      if(!g_footprint_index.TryGetValue(g_footprint_keys[slot],level))
+      if(!footprint_index.TryGetValue(g_footprint_keys[slot],level))
         { FailTickHistory("footprint level index lost"); return; }
       if(!AppendFootprintLevel(level,g_footprint_bar_levels==0,digits+1))
         { FailTickHistory("footprint levels exceed frame limit"); return; }
