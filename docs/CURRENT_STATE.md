@@ -360,8 +360,11 @@ Not implemented: break even or multiple charts.
   indicator is attached, shown again or lengthened after the chart loaded, so a
   long average draws across the whole pane instead of starting near the right edge. A reconnect of the same terminal and
   account reopens the symbol and timeframe the user was viewing (the bridge
-  requests them itself); if they cannot be served, the EA's chart symbol is
-  shown with a notice, and another account starts from the chart symbol.
+  requests them itself); a tick-built interval (ticks, seconds or range bars)
+  is kept too: the chart reads that symbol's ticks again in place of the MT5
+  window the bridge reopens. If they cannot be served, the EA's chart symbol is
+  shown on its default timeframe with a notice, and another account starts from
+  the chart symbol.
   History paging
   preserves viewport; reconnecting or a
   new symbol resets to the latest history, while any replacement of the same

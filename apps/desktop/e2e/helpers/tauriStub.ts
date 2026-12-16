@@ -2073,6 +2073,19 @@ export async function pushBridgeStatus(page: Page, status: BridgeStatus): Promis
   await pushEvent(page, 'bridge-status', status);
 }
 
+/** The same terminal and account coming back after MT5 exited, as the bridge announces it. */
+export async function pushSameSessionReconnect(page: Page): Promise<void> {
+  await pushEvent(page, 'bridge-status', { state: 'disconnected', message: 'MT5 exited' });
+  await pushEvent(page, 'bridge-status', {
+    state: 'connected',
+    supportedTimeframes: ['M1', 'M5', 'M15', 'H1', 'H4', 'D1', 'MN1'],
+    terminal: 'MetaTrader 5 (demo)',
+    account: '50123456',
+    server: 'Broker-Demo',
+    tradingEnabled: true,
+  });
+}
+
 /**
  * Pushes the `bridge-status` a session that starts over announces: another account, so another
  * bridge identity, and no separate disconnected status first, as a reconnect reaches the app.

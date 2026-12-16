@@ -1,6 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 import { answerSymbolSearch, chooseSearchResult, openSymbolSearch } from './helpers/panel';
-import { brokerSymbolFixture, gotoWithStub, pushEvent, stubInvocations, windowCandles } from './helpers/tauriStub';
+import {
+  brokerSymbolFixture,
+  gotoWithStub,
+  pushEvent,
+  pushSameSessionReconnect,
+  stubInvocations,
+  windowCandles,
+} from './helpers/tauriStub';
 
 // On a reconnect the Rust bridge opens the first window itself: the selection
 // the user was viewing when the account is unchanged, the EA's chart symbol
@@ -19,19 +26,6 @@ async function viewNas100OnM15(page: Page): Promise<void> {
   await expect(timeframeButton(page, '15m')).toHaveAttribute('aria-pressed', 'true');
 }
 
-/** The same terminal and account coming back, as the bridge announces it. */
-async function reconnect(page: Page): Promise<void> {
-  await pushEvent(page, 'bridge-status', { state: 'disconnected', message: 'MT5 exited' });
-  await pushEvent(page, 'bridge-status', {
-    state: 'connected',
-    supportedTimeframes: ['M1', 'M5', 'M15', 'H1', 'H4', 'D1', 'MN1'],
-    terminal: 'MetaTrader 5 (demo)',
-    account: '50123456',
-    server: 'Broker-Demo',
-    tradingEnabled: true,
-  });
-}
-
 const historyRequests = async (page: Page) =>
   (await stubInvocations(page)).filter((entry) => entry.cmd === 'request_history');
 
@@ -40,7 +34,7 @@ test('a reconnect leaves the symbol and timeframe the user was viewing on the ch
   await viewNas100OnM15(page);
   const requestsBefore = (await historyRequests(page)).length;
 
-  await reconnect(page);
+  await pushSameSessionReconnect(page);
   await pushEvent(page, 'market-snapshot', {
     symbol: 'NAS100',
     timeframe: 'M15',
@@ -59,7 +53,7 @@ test('a selection the bridge could not reopen is replaced by the chart symbol wi
   await gotoWithStub(page);
   await viewNas100OnM15(page);
 
-  await reconnect(page);
+  await pushSameSessionReconnect(page);
   await pushEvent(page, 'selection-fallback', { symbol: 'NAS100', timeframe: 'M15', shownSymbol: 'EURUSD' });
   await pushEvent(page, 'market-snapshot', {
     symbol: 'EURUSD',
