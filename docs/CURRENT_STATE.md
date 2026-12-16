@@ -352,7 +352,13 @@ Not implemented: break even or multiple charts.
   scale type, while an indicator pane's choices are not saved and last until
   the chart is reloaded. The first history request covers only the visible pane
   (`initialHistoryBars` in `config/bridge.json`; the UI measures the pane), then
-  one older page is prefetched when idle. A reconnect of the same terminal and
+  one older page is prefetched when idle. The chart then keeps the attached
+  indicators' warm-up (each indicator's `warmupBars`, e.g. 3 × length for an EMA)
+  before the first visible bar: while fewer bars lie there, it reads older pages
+  (broker pages on an MT5 timeframe, older tick pages on a tick-built interval)
+  one at a time until they do or the history ends. This also happens when an
+  indicator is attached, shown again or lengthened after the chart loaded, so a
+  long average draws across the whole pane instead of starting near the right edge. A reconnect of the same terminal and
   account reopens the symbol and timeframe the user was viewing (the bridge
   requests them itself); if they cannot be served, the EA's chart symbol is
   shown with a notice, and another account starts from the chart symbol.

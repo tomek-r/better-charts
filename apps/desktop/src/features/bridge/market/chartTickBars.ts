@@ -423,11 +423,12 @@ export class ChartTickBars {
   }
 
   /**
-   * Asks for the page before the oldest bar drawn while the pane still shows empty space before it: a draw that
-   * filled only part of the screen leaves the chart to read the rest page by page, as a scroll would. The gap is
-   * read on the frame after the bars land, because until the prepended bars and the re-anchored range are laid
-   * out the pane still answers the range before them — the empty space the page just filled — and would ask for
-   * a page on screen already.
+   * Asks for the page before the oldest bar drawn while the pane still shows empty space before it, or while
+   * too few bars lie there for the attached indicators to warm up over: a draw that filled only part of the
+   * screen leaves the chart to read the rest page by page, as a scroll would. The gap and the warm-up are read
+   * on the frame after the bars land, because until the prepended bars and the re-anchored range are laid out
+   * the pane still answers the range before them — the empty space the page just filled — and would ask for a
+   * page on screen already.
    */
   private fillPaneIfOlderBarsLeft(more: boolean): void {
     this.cancelFillCheck();
@@ -436,7 +437,7 @@ export class ChartTickBars {
     }
     this.fillFrame = requestAnimationFrame(() => {
       this.fillFrame = undefined;
-      this.deps.chart.current?.requestOlderIfGapRevealed();
+      this.deps.chart.current?.requestOlderIfNeeded();
     });
   }
 

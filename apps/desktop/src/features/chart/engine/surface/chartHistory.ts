@@ -50,6 +50,7 @@ export class ChartHistory {
       isBeforeHistory: () => view.isBeforeHistory(),
       oldestBarTimeSeconds: () => options.oldestBarTimeSeconds?.() ?? data.bars[0]?.time,
       visibleRange: () => view.visibleRange(),
+      warmupBars: () => indicators.warmupBars(),
       prependBars: (candles) => indicators.olderBarsAdded(data.prepend(candles)),
       anchorAfterPrepend: (previous, added) => view.anchorAfterPrepend(previous, added),
       olderBarsAdded: options.olderBarsAdded,
@@ -76,8 +77,8 @@ export class ChartHistory {
     this.pager.append(candles, complete);
   }
 
-  requestIfGapRevealed(): void {
-    this.pager.requestIfGapRevealed();
+  requestIfNeeded(): void {
+    this.pager.requestIfNeeded();
   }
 
   initialBars(): number {
@@ -129,11 +130,12 @@ export class ChartHistory {
     // symbol still belong to what the chart shows and are kept instead of asked for again.
     indicators.historyReplaced({ sameSymbol: viewportMode === HistoryViewportMode.BarsFromEnd });
     // The carried-over position can sit deeper than this window reaches, which
-    // leaves space before the oldest bar. Filling it is a page request, not a
-    // nudge of the viewport: the range subscription may not notify for a restored
-    // range, so ask here rather than leave the pane looking empty.
+    // leaves space before the oldest bar or too few bars there to warm the
+    // indicators up. Filling it is a page request, not a nudge of the viewport:
+    // the range subscription may not notify for a restored range, so ask here
+    // rather than leave the pane looking empty.
     if (preserved) {
-      this.pager.requestIfGapRevealed();
+      this.pager.requestIfNeeded();
     }
     return preserved;
   }

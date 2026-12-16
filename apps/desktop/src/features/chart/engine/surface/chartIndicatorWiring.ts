@@ -13,6 +13,8 @@ export interface ChartIndicatorSeams {
   readonly drawingSelected: () => boolean;
   /** Whether the pointer rests on a plotted line the user can click, which the pane cursor follows. */
   readonly plotHoverChanged: (overPlot: boolean) => void;
+  /** Told after the attached indicators changed, so the history loads the warm-up they need. */
+  readonly attachedChanged: () => void;
 }
 
 /** What the tool host is given: the controller options without the chart's own wiring. */
@@ -70,6 +72,7 @@ export function createChartIndicators(
     selection,
     drawingSelected: seams.drawingSelected,
     plotHoverChanged: seams.plotHoverChanged,
+    attachedChanged: seams.attachedChanged,
   });
   return { selection, indicators, toolDefinitions, defaultToolId, toolHost };
 }

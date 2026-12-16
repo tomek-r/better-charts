@@ -8,6 +8,8 @@ export interface OlderHistoryHost {
   /** Open time of the oldest cached bar in epoch seconds; undefined while there are no bars. */
   oldestBarTimeSeconds(): number | undefined;
   visibleRange(): { from: number; to: number } | null;
+  /** The bars the attached indicators need before the first visible bar; 0 when none. */
+  warmupBars(): number;
   /** Prepends the page to the bar cache and answers how many bars were added. */
   prependBars(candles: readonly Candle[]): number;
   /** Shifts the pane by the bars added so the visible bars do not move. */
@@ -17,9 +19,11 @@ export interface OlderHistoryHost {
 }
 
 /**
- * Decides when the chart asks for a page of older bars and takes the page in. Exhaustion is latched
- * here because it is a property of the loaded history, not of the request in flight; a new window is
- * a new history and `resumePaging` clears the latch.
+ * Decides when the chart asks for a page of older bars and takes the page in. An indicator's warm-up is
+ * history the pane needs as much as the space it shows, so the pane asks while too few bars lie before
+ * the first visible one as well as while it shows empty space. Exhaustion is latched here because it is a
+ * property of the loaded history, not of the request in flight; a new window is a new history and
+ * `resumePaging` clears the latch.
  */
 export class OlderHistoryPager {
   /**
@@ -33,17 +37,33 @@ export class OlderHistoryPager {
 
   constructor(private readonly host: OlderHistoryHost) {}
 
-  /** Asks for a page once the pane shows empty space before the oldest bar. */
-  requestIfGapRevealed(): void {
-    if (this.host.isBeforeHistory()) {
+  /**
+   * Asks for a page once the pane shows empty space before the oldest bar or holds fewer bars there than
+   * the attached indicators warm up over: the warm-up is history the pane needs as much as the space it
+   * shows, so a long indicator draws across the whole pane.
+   */
+  requestIfNeeded(): void {
+    if (this.host.isBeforeHistory() || this.warmupBarsMissing()) {
       this.prefetch();
     }
   }
 
+  /** Whether fewer bars lie before the first visible bar than the attached indicators warm up over. */
+  private warmupBarsMissing(): boolean {
+    const range = this.host.visibleRange();
+    if (range === null) {
+      return false;
+    }
+    // Negative means empty space before the oldest bar, which holds no bars at all.
+    const barsBeforeView = Math.max(0, Math.floor(range.from));
+    return barsBeforeView < this.host.warmupBars();
+  }
+
   /**
-   * Asks for one older page. The scroll path gates it on a revealed gap; the
-   * idle prefetch calls it directly. Both share the exhaustion latch and the
-   * callback's in-flight guard, so they can never double-request.
+   * Asks for one older page. The scroll path gates it on a revealed gap or an
+   * uncovered warm-up; the idle prefetch calls it directly. Both share the
+   * exhaustion latch and the callback's in-flight guard, so they can never
+   * double-request.
    */
   prefetch(): void {
     if (this.host.isDestroyed() || this.exhausted) {
