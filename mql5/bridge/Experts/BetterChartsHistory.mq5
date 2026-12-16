@@ -1,12 +1,11 @@
 //+------------------------------------------------------------------+
-//| BetterChartsHistoryService.mq5                                   |
-//| MT5 bridge history service: read-only history pages.             |
+//| BetterChartsHistory.mq5                                          |
+//| MT5 bridge history EA: read-only history pages.                  |
 //+------------------------------------------------------------------+
-#property service
 #property strict
-#define BRIDGE_HISTORY_SERVICE_VERSION "1.000"
-#property version BRIDGE_HISTORY_SERVICE_VERSION
-#property description "Better Charts MT5 history service: read-only history pages for the bridge."
+#define BRIDGE_HISTORY_VERSION "1.001"
+#property version BRIDGE_HISTORY_VERSION
+#property description "Better Charts MT5 history EA: read-only history pages for the bridge. It never trades."
 
 #include <Generic\HashMap.mqh>
 
@@ -27,7 +26,7 @@ input uint InpBridgeMaxTicksPerPage = 262144;
 #define BRIDGE_HEARTBEAT_MS     2000
 #define BRIDGE_IDLE_TIMEOUT_MS  6000
 #define BRIDGE_HANDSHAKE_TIMEOUT_MS 3000
-// Idle sleep of the loop below: a service has no timer, only its own thread.
+// Timer period of the EA's loop turn: each turn reads the socket, checks the clocks and heartbeats.
 #define BRIDGE_IDLE_MS          10
 // A blocking read runs on this program's own thread and stops the service
 // heartbeating, which the host tolerates while it awaits the answer it asked for
@@ -400,12 +399,12 @@ bool TakeFrame(string &json)
    const uint length=FrameLength();
    if(length==0)
      {
-      Print("BetterChartsHistoryService rejected zero-length frame");
+      Print("BetterChartsHistory rejected zero-length frame");
       return false;
      }
    if(length>g_max_frame_bytes)
      {
-      if(!g_warned_oversize) Print("BetterChartsHistoryService rejected oversized frame");
+      if(!g_warned_oversize) Print("BetterChartsHistory rejected oversized frame");
       g_warned_oversize=true;
       return false;
      }
@@ -516,7 +515,7 @@ void CloseConnection()
 
 void DisconnectAndRetry(const string reason)
   {
-   if(reason!="") PrintFormat("BetterChartsHistoryService disconnected: %s",reason);
+   if(reason!="") PrintFormat("BetterChartsHistory disconnected: %s",reason);
    CloseConnection();
    ScheduleReconnect();
   }
@@ -552,7 +551,7 @@ void SendRequestError(const string request_id,const string code,const string rea
 
 void SendCorrelatedHistoryError(const string request_id,const string reason)
   {
-   PrintFormat("BetterChartsHistoryService history request failed: id=%s reason=%s",request_id,reason);
+   PrintFormat("BetterChartsHistory history request failed: id=%s reason=%s",request_id,reason);
    SendRequestError(request_id,"INTERNAL_ERROR",reason,"history page error send failed");
   }
 
@@ -568,7 +567,7 @@ bool SendHistoryHello()
    const string broker_server=JsonEscape(AccountInfoString(ACCOUNT_SERVER));
    g_identity_login=account_login;
    g_identity_server=AccountInfoString(ACCOUNT_SERVER);
-   const string hello=StringFormat("{\"v\":%d,\"type\":\"history_hello\",\"id\":\"ea-%I64u\",\"session_id\":null,\"sent_at_ms\":%I64u,\"payload\":{\"token\":\"%s\",\"terminal_id\":\"%s\",\"terminal_build\":%s,\"account_login\":\"%s\",\"broker_server\":\"%s\",\"history_service_version\":\"%s\",\"transfer_limits\":{\"max_frame_bytes\":%u,\"max_ticks_per_page\":%u},\"tick_price_counts\":true,\"tick_footprint_counts\":true,\"other_symbol_series\":true}}",BRIDGE_PROTOCOL_VERSION,g_message_id,(ulong)TimeGMT()*1000,JsonEscape(InpBridgeToken),terminal_id,terminal_build,account_login,broker_server,BRIDGE_HISTORY_SERVICE_VERSION,InpBridgeMaxFrameMiB*1048576,InpBridgeMaxTicksPerPage);
+   const string hello=StringFormat("{\"v\":%d,\"type\":\"history_hello\",\"id\":\"ea-%I64u\",\"session_id\":null,\"sent_at_ms\":%I64u,\"payload\":{\"token\":\"%s\",\"terminal_id\":\"%s\",\"terminal_build\":%s,\"account_login\":\"%s\",\"broker_server\":\"%s\",\"history_service_version\":\"%s\",\"transfer_limits\":{\"max_frame_bytes\":%u,\"max_ticks_per_page\":%u},\"tick_price_counts\":true,\"tick_footprint_counts\":true,\"other_symbol_series\":true}}",BRIDGE_PROTOCOL_VERSION,g_message_id,(ulong)TimeGMT()*1000,JsonEscape(InpBridgeToken),terminal_id,terminal_build,account_login,broker_server,BRIDGE_HISTORY_VERSION,InpBridgeMaxFrameMiB*1048576,InpBridgeMaxTicksPerPage);
    return SendFrame(hello);
   }
 
@@ -657,7 +656,7 @@ void HandleRefusal(const string json)
    if(refusal!=g_last_refusal)
      {
       g_last_refusal=refusal;
-      PrintFormat("BetterChartsHistoryService refused by the app: %s",refusal);
+      PrintFormat("BetterChartsHistory refused by the app: %s",refusal);
      }
    if(g_state==BRIDGE_HELLO_SENT && IsPermanentRefusal(code))
      {
@@ -770,7 +769,7 @@ bool SendHistorySnapshotFrame(const string request_id,const string symbol,const 
    const ulong send_started_ms=GetTickCount64();
    const bool sent=SendFrame(snapshot);
    if(sent)
-      PrintFormat("BetterChartsHistoryService history page delivered: source=bars id=%s symbol=%s tf=%s bars=%d before_ms=%I64d complete=%s %s",request_id,symbol,timeframe_name,copied,before_ms,(complete ? "yes" : "no"),PageTimings(send_started_ms));
+      PrintFormat("BetterChartsHistory history page delivered: source=bars id=%s symbol=%s tf=%s bars=%d before_ms=%I64d complete=%s %s",request_id,symbol,timeframe_name,copied,before_ms,(complete ? "yes" : "no"),PageTimings(send_started_ms));
    return sent;
   }
 
@@ -835,7 +834,7 @@ void FailTickHistory(const string reason)
   {
    const string request_id=g_tick_request;
    CancelTickHistory();
-   PrintFormat("BetterChartsHistoryService tick request failed: id=%s reason=%s",request_id,reason);
+   PrintFormat("BetterChartsHistory tick request failed: id=%s reason=%s",request_id,reason);
    SendRequestError(request_id,TickFailureCode(reason),reason,"tick history error send failed");
   }
 
@@ -1052,7 +1051,7 @@ bool FastTickEncodingMatches(const MqlTick &tick,const TickRecordScales &scales)
    bool identical=(fast_size==text_size);
    for(int index=0;identical && index<fast_size;index++) identical=(fast_bytes[index]==text_bytes[index]);
    if(identical) return true;
-   PrintFormat("BetterChartsHistoryService fast tick encoding mismatch: fast=%s slow=%s",CharArrayToString(fast_bytes,0,fast_size),CharArrayToString(text_bytes,0,text_size));
+   PrintFormat("BetterChartsHistory fast tick encoding mismatch: fast=%s slow=%s",CharArrayToString(fast_bytes,0,fast_size),CharArrayToString(text_bytes,0,text_size));
    return false;
   }
 
@@ -1163,7 +1162,7 @@ void SendRawTickPage()
    const int payload_size=g_tick_payload_size;
    const ulong send_started_ms=GetTickCount64();
    if(!SendPayloadBytes(g_tick_payload,g_tick_payload_size)) { DisconnectAndRetry("tick history snapshot send failed"); return; }
-   PrintFormat("BetterChartsHistoryService tick page delivered: source=ticks mode=raw records=%d bytes=%d complete=%s %s",emitted,payload_size,(g_tick_complete ? "yes" : "no"),PageTimings(send_started_ms));
+   PrintFormat("BetterChartsHistory tick page delivered: source=ticks mode=raw records=%d bytes=%d complete=%s %s",emitted,payload_size,(g_tick_complete ? "yes" : "no"),PageTimings(send_started_ms));
    CancelTickHistory();
   }
 
@@ -1241,7 +1240,7 @@ void SendPriceTickPage()
    const int payload_size=g_tick_payload_size;
    const ulong send_started_ms=GetTickCount64();
    if(!SendPayloadBytes(g_tick_payload,g_tick_payload_size)) { DisconnectAndRetry("tick price snapshot send failed"); return; }
-   PrintFormat("BetterChartsHistoryService tick page delivered: source=ticks mode=prices records=%d prices=%d bytes=%d complete=%s %s",g_tick_accepted,g_price_count,payload_size,(g_tick_complete ? "yes" : "no"),PageTimings(send_started_ms));
+   PrintFormat("BetterChartsHistory tick page delivered: source=ticks mode=prices records=%d prices=%d bytes=%d complete=%s %s",g_tick_accepted,g_price_count,payload_size,(g_tick_complete ? "yes" : "no"),PageTimings(send_started_ms));
    CancelTickHistory();
   }
 
@@ -1503,7 +1502,7 @@ void SendFootprintTickPage()
    const int payload_size=g_tick_payload_size;
    const ulong send_started_ms=GetTickCount64();
    if(!SendPayloadBytes(g_tick_payload,g_tick_payload_size)) { DisconnectAndRetry("tick footprint snapshot send failed"); return; }
-   PrintFormat("BetterChartsHistoryService tick page delivered: source=ticks mode=footprint records=%d trades=%d levels=%d bytes=%d complete=%s %s",g_tick_accepted,g_footprint_trades,g_footprint_level_count,payload_size,(g_tick_complete ? "yes" : "no"),PageTimings(send_started_ms));
+   PrintFormat("BetterChartsHistory tick page delivered: source=ticks mode=footprint records=%d trades=%d levels=%d bytes=%d complete=%s %s",g_tick_accepted,g_footprint_trades,g_footprint_level_count,payload_size,(g_tick_complete ? "yes" : "no"),PageTimings(send_started_ms));
    CancelTickHistory();
   }
 
@@ -1582,7 +1581,7 @@ bool QueueTickHistory(const string request_id,const string symbol,const long fro
    g_tick_from=from_ms;
    g_tick_to=to_ms;
    g_tick_max=max_ticks;
-   Print("BetterChartsHistoryService tick history queued");
+   Print("BetterChartsHistory tick history queued");
    return true;
   }
 
@@ -1672,7 +1671,7 @@ void HandleFrame(const string json)
       g_session_id=session_id;
       g_state=BRIDGE_READY;
       g_backoff_index=0;
-      Print("BetterChartsHistoryService handshake acknowledged");
+      Print("BetterChartsHistory handshake acknowledged");
      }
    else if(type=="heartbeat_ack") g_last_rx_ms=GetTickCount64();
    else if(type=="history_request")
@@ -1745,60 +1744,78 @@ void ReadAvailable()
      }
   }
 
-void OnStart()
+bool TransferLimitsValid()
   {
-   if(InpBridgeMaxFrameMiB<1 || InpBridgeMaxFrameMiB>2047 ||
-      InpBridgeMaxTicksPerPage<1 || InpBridgeMaxTicksPerPage>262144)
+   return (InpBridgeMaxFrameMiB>=1 && InpBridgeMaxFrameMiB<=2047 &&
+           InpBridgeMaxTicksPerPage>=1 && InpBridgeMaxTicksPerPage<=262144);
+  }
+
+// One timer turn: read the socket, check the clocks and heartbeat. A blocking
+// history or tick read runs on this EA's own thread, so the bridge EA on its
+// chart keeps running.
+void RunLoopTurn()
+  {
+   if(g_state==BRIDGE_DISCONNECTED)
      {
-      Print("BetterChartsHistoryService: invalid transfer limit inputs");
+      TryConnect();
+      if(g_state==BRIDGE_DISCONNECTED) return;
+     }
+   if(!SocketIsConnected(g_socket))
+     {
+      DisconnectAndRetry("socket is no longer connected");
       return;
      }
-   PrintFormat("BetterChartsHistoryService %s: host=%s port=%u",BRIDGE_HISTORY_SERVICE_VERSION,InpBridgeHost,InpBridgePort);
-   g_next_connect_ms=0;
-   while(!IsStopped())
+   ReadAvailable();
+   if(g_state==BRIDGE_DISCONNECTED) return;
+   if(g_state==BRIDGE_READY && DisconnectIfAccountIdentityChanged()) return;
+   const ulong now=GetTickCount64();
+   if(g_state==BRIDGE_HELLO_SENT && now-g_connected_ms>BRIDGE_HANDSHAKE_TIMEOUT_MS)
      {
-      if(g_state==BRIDGE_DISCONNECTED)
-        {
-         TryConnect();
-         if(g_state==BRIDGE_DISCONNECTED)
-           {
-            Sleep(BRIDGE_IDLE_MS);
-            continue;
-           }
-        }
-      if(!SocketIsConnected(g_socket))
-        {
-         DisconnectAndRetry("socket is no longer connected");
-         continue;
-        }
-      ReadAvailable();
-      if(g_state==BRIDGE_DISCONNECTED) continue;
-      if(g_state==BRIDGE_READY && DisconnectIfAccountIdentityChanged()) continue;
-      const ulong now=GetTickCount64();
-      if(g_state==BRIDGE_HELLO_SENT && now-g_connected_ms>BRIDGE_HANDSHAKE_TIMEOUT_MS)
-        {
-         DisconnectAndRetry("handshake timeout");
-         continue;
-        }
-      if(now-g_last_rx_ms>BRIDGE_IDLE_TIMEOUT_MS)
-        {
-         DisconnectAndRetry("heartbeat timeout");
-         continue;
-        }
-      // Sent while the service is not inside a blocking read, which is what keeps
-      // the connection alive between requests.
-      if(g_state==BRIDGE_READY && now-g_last_heartbeat_ms>=BRIDGE_HEARTBEAT_MS)
-        {
-         if(!SendHeartbeat())
-           {
-            DisconnectAndRetry("heartbeat send failed");
-            continue;
-           }
-         g_last_heartbeat_ms=now;
-        }
-      Sleep(BRIDGE_IDLE_MS);
+      DisconnectAndRetry("handshake timeout");
+      return;
      }
+   if(now-g_last_rx_ms>BRIDGE_IDLE_TIMEOUT_MS)
+     {
+      DisconnectAndRetry("heartbeat timeout");
+      return;
+     }
+   // Sent while the service is not inside a blocking read, which is what keeps
+   // the connection alive between requests.
+   if(g_state==BRIDGE_READY && now-g_last_heartbeat_ms>=BRIDGE_HEARTBEAT_MS)
+     {
+      if(!SendHeartbeat())
+        {
+         DisconnectAndRetry("heartbeat send failed");
+         return;
+        }
+      g_last_heartbeat_ms=now;
+     }
+  }
+
+int OnInit()
+  {
+   if(!TransferLimitsValid())
+     {
+      Print("BetterChartsHistory: invalid transfer limit inputs");
+      return INIT_PARAMETERS_INCORRECT;
+     }
+   PrintFormat("BetterChartsHistory %s: host=%s port=%u",BRIDGE_HISTORY_VERSION,InpBridgeHost,InpBridgePort);
+   g_next_connect_ms=0;
+   if(!EventSetMillisecondTimer(BRIDGE_IDLE_MS))
+     {
+      Print("BetterChartsHistory: timer unavailable");
+      return INIT_FAILED;
+     }
+   return INIT_SUCCEEDED;
+  }
+
+void OnTimer()
+  { RunLoopTurn(); }
+
+void OnDeinit(const int reason)
+  {
+   EventKillTimer();
    CloseConnection();
-   Print("BetterChartsHistoryService stopped");
+   Print("BetterChartsHistory stopped");
   }
 //+------------------------------------------------------------------+

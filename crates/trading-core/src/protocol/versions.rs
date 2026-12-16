@@ -36,9 +36,9 @@ pub fn tick_reader_version() -> &'static str {
     &config().tick_reader_version
 }
 
-/// Exact MT5 history service version required by this desktop build. A history
-/// service connection is refused unless it reports this version, so an outdated
-/// service is never asked for pages it cannot serve.
+/// Exact MT5 history EA version required by this desktop build. A history EA
+/// connection is refused unless it reports this version, so an outdated EA is
+/// never asked for pages it cannot serve.
 pub fn history_service_version() -> &'static str {
     &config().history_service_version
 }
@@ -85,13 +85,12 @@ mod tests {
     }
 
     #[test]
-    fn history_service_advertises_the_version_required_by_the_app() {
-        let service =
-            include_str!("../../../../mql5/bridge/Services/BetterChartsHistoryService.mq5");
-        assert!(service.contains(&format!(
-            "#define BRIDGE_HISTORY_SERVICE_VERSION \"{}\"",
+    fn history_ea_advertises_the_version_required_by_the_app() {
+        let history_ea = include_str!("../../../../mql5/bridge/Experts/BetterChartsHistory.mq5");
+        assert!(history_ea.contains(&format!(
+            "#define BRIDGE_HISTORY_VERSION \"{}\"",
             history_service_version()
         )));
-        assert!(service.contains("#property version BRIDGE_HISTORY_SERVICE_VERSION"));
+        assert!(history_ea.contains("#property version BRIDGE_HISTORY_VERSION"));
     }
 }

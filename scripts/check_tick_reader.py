@@ -1,4 +1,4 @@
-"""Source guards for the MT5 bridge, its tick reader and the history service.
+"""Source guards for the MT5 bridge, its tick reader and the history EA.
 
 These checks guard tick loading and trading permissions; they complement MetaEditor
 compilation and the native demo probe, and do not start MT5 or place orders.
@@ -10,7 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 READER = (ROOT / "mql5/bridge/Indicators/BetterChartsTickHistoryReader.mq5").read_text(encoding="utf-8")
 EA = (ROOT / "mql5/bridge/Experts/BetterChartsBridge.mq5").read_text(encoding="utf-8")
-HISTORY_SERVICE = (ROOT / "mql5/bridge/Services/BetterChartsHistoryService.mq5").read_text(encoding="utf-8")
+HISTORY_EA = (ROOT / "mql5/bridge/Experts/BetterChartsHistory.mq5").read_text(encoding="utf-8")
 
 
 class TickReaderSourceGuards(unittest.TestCase):
@@ -153,65 +153,70 @@ class TickReaderSourceGuards(unittest.TestCase):
         self.assertIn("BRIDGE_INITIAL_HISTORY_SYNC_TIMEOUT_MS", EA)
 
 
-class HistoryServiceSourceGuards(unittest.TestCase):
-    def test_history_service_is_a_read_only_service(self):
-        self.assertIn("#property service", HISTORY_SERVICE)
-        # The service never trades, so it pulls in no trading API and starts no
+class HistoryEaSourceGuards(unittest.TestCase):
+    def test_history_ea_is_a_read_only_expert(self):
+        # The bridge EA opens this program on a chart of its own, so it is an
+        # expert with a timer, never a service.
+        self.assertNotIn("#property service", HISTORY_EA)
+        self.assertIn("void OnTimer()", HISTORY_EA)
+        self.assertIn("EventSetMillisecondTimer(BRIDGE_IDLE_MS)", HISTORY_EA)
+        self.assertIn("EventKillTimer();", HISTORY_EA)
+        # The history EA never trades, so it pulls in no trading API and starts no
         # indicator: it reads history with CopyRates and CopyTicks itself.
-        self.assertNotIn("Trade.mqh", HISTORY_SERVICE)
-        self.assertNotIn("iCustom(", HISTORY_SERVICE)
+        self.assertNotIn("Trade.mqh", HISTORY_EA)
+        self.assertNotIn("iCustom(", HISTORY_EA)
         for name in ("OrderSend", "OrderCheck", "PositionClose", "OrderCalcMargin", "CTrade"):
-            self.assertNotRegex(HISTORY_SERVICE, r"\b" + name + r"\b")
+            self.assertNotRegex(HISTORY_EA, r"\b" + name + r"\b")
 
-    def test_history_service_reads_history_directly(self):
-        self.assertRegex(HISTORY_SERVICE, r"\bCopyTicks\s*\(")
-        self.assertNotRegex(HISTORY_SERVICE, r"\bCopyTicksRange\s*\(")
-        self.assertRegex(HISTORY_SERVICE, r"\bCopyRates\s*\(")
-        self.assertIn("history_service_version", HISTORY_SERVICE)
-        self.assertIn("history_hello", HISTORY_SERVICE)
+    def test_history_ea_reads_history_directly(self):
+        self.assertRegex(HISTORY_EA, r"\bCopyTicks\s*\(")
+        self.assertNotRegex(HISTORY_EA, r"\bCopyTicksRange\s*\(")
+        self.assertRegex(HISTORY_EA, r"\bCopyRates\s*\(")
+        self.assertIn("history_service_version", HISTORY_EA)
+        self.assertIn("history_hello", HISTORY_EA)
 
     def test_tick_page_reads_one_tick_past_its_bound(self):
         # A page asks MT5 for one tick beyond its own bound and swaps the read
         # buffer in, so paging a range costs max_ticks+1 ticks per page however
         # many ticks the range holds.
-        self.assertIn("g_tick_max+1", HISTORY_SERVICE)
-        self.assertIn("ArraySwap(g_tick_page,ticks)", HISTORY_SERVICE)
+        self.assertIn("g_tick_max+1", HISTORY_EA)
+        self.assertIn("ArraySwap(g_tick_page,ticks)", HISTORY_EA)
 
     def test_every_raw_tick_page_prepares_its_payload_first(self):
         # The tick budget and envelope header come from PrepareRawTickPayload,
         # so a raw page sent without it fails on its first tick.
-        calls = re.findall(r"\bSendRawTickPage\s*\(\s*\)\s*;", HISTORY_SERVICE)
+        calls = re.findall(r"\bSendRawTickPage\s*\(\s*\)\s*;", HISTORY_EA)
         self.assertGreaterEqual(len(calls), 1)
-        self.assertEqual(HISTORY_SERVICE.count("if(PrepareRawTickPayload()) SendRawTickPage();"), len(calls))
+        self.assertEqual(HISTORY_EA.count("if(PrepareRawTickPayload()) SendRawTickPage();"), len(calls))
 
     def test_raw_tick_page_writes_records_without_per_tick_strings(self):
         # The raw page serializes each record straight into the payload buffer.
         # Its first record proves the fast writer against the text writer, and a
         # value the fast decimal path cannot spell exactly takes DoubleToString.
-        page = re.search(r"void SendRawTickPage\(\)\n  \{\n(.*?)\n  \}\n", HISTORY_SERVICE, re.S)
+        page = re.search(r"void SendRawTickPage\(\)\n  \{\n(.*?)\n  \}\n", HISTORY_EA, re.S)
         self.assertIsNotNone(page)
         page_body = page.group(1)
         self.assertNotIn("StringFormat", page_body)
         self.assertNotIn("TickJson(", page_body)
         self.assertNotIn("Utf8Bytes(entry", page_body)
-        self.assertIn("AppendFastTickRecord(", HISTORY_SERVICE)
-        self.assertIn("AppendTextTickRecord(", HISTORY_SERVICE)
-        self.assertIn("FastTickEncodingMatches(", HISTORY_SERVICE)
-        decimal_text = re.search(r"bool AppendDecimalText\([^\n]*\n  \{\n(.*?)\n  \}\n", HISTORY_SERVICE, re.S)
+        self.assertIn("AppendFastTickRecord(", HISTORY_EA)
+        self.assertIn("AppendTextTickRecord(", HISTORY_EA)
+        self.assertIn("FastTickEncodingMatches(", HISTORY_EA)
+        decimal_text = re.search(r"bool AppendDecimalText\([^\n]*\n  \{\n(.*?)\n  \}\n", HISTORY_EA, re.S)
         self.assertIsNotNone(decimal_text)
         self.assertIn("DoubleToString(", decimal_text.group(1))
 
     def test_every_delivered_page_logs_its_stage_timings(self):
         # Every delivered page reports how long MT5's read, the serialization and
         # the socket write took, so a slow load names its bottleneck.
-        page_log = r'PrintFormat\("BetterChartsHistoryService (?:history|tick) page delivered:'
-        delivered = re.findall(page_log, HISTORY_SERVICE)
+        page_log = r'PrintFormat\("BetterChartsHistory (?:history|tick) page delivered:'
+        delivered = re.findall(page_log, HISTORY_EA)
         self.assertEqual(len(delivered), 4)
-        self.assertEqual(len(delivered), HISTORY_SERVICE.count("PageTimings(send_started_ms)"))
+        self.assertEqual(len(delivered), HISTORY_EA.count("PageTimings(send_started_ms)"))
         # One request at a time: the clock starts once per request branch and the
         # read stops once per handler, right before the answer is sent.
-        self.assertEqual(HISTORY_SERVICE.count("StartPageClock();"), 2)
-        self.assertEqual(HISTORY_SERVICE.count("StopReadClock();"), 3)
+        self.assertEqual(HISTORY_EA.count("StartPageClock();"), 2)
+        self.assertEqual(HISTORY_EA.count("StopReadClock();"), 3)
 
 
 if __name__ == "__main__":
