@@ -1487,24 +1487,29 @@ older than `from_ms`, and `3` the bars whose open lies in `[from_ms, to_ms)`, th
 range end being the fifth input `InpToMs`. The EA never reads bars itself, so
 neither `CopyRates` nor `iBarShift` runs on its timer.
 
-The hidden `BetterChartsTickHistoryReader` performs synchronized reads, and
-the EA chunks serialization so heartbeats remain responsive. A failed reader
-or 120-second synchronization timeout produces a correlated `error` whose
-envelope `id` matches the tick request, code `INTERNAL_ERROR` or
-`FRAME_TOO_LARGE`, and `retryable=false`. Rust ends the profile without
-resetting the session; stale correlated errors are ignored. Other protocol
-errors remain fail-closed; failed requests are not retried automatically.
+The history service serves each tick request in one pass on its own thread: no
+work slices and no prefetch. While MT5 reports the symbol unsynchronized, or the
+read fails, it retries `CopyTicksRange` every 100 ms for at most 60 s
+(`BRIDGE_HISTORY_READ_DEADLINE_MS`). A read blocks the service's heartbeats, so
+the host allows a history connection with a written, unanswered request up to
+150 s of silence (`TICK_ANSWER_TIMEOUT`) and an idle one the usual 6 s. A
+read that never succeeds, a buffer that cannot be allocated or a page that cannot
+fit the frame budget produces a correlated `error` whose envelope `id` matches
+the tick request, code `INTERNAL_ERROR` or `FRAME_TOO_LARGE` (a reason naming
+the frame), and `retryable=false`. Rust ends the profile without resetting the
+session; stale correlated errors are ignored. Other protocol errors remain
+fail-closed; failed requests are not retried automatically.
 
-The EA works on tick pages in bounded slices of `BRIDGE_TICK_WORK_SLICE_MS` (12 ms)
-per 20 ms timer turn, so heartbeats, quotes and commands run every turn. For an
-incomplete `price_counts` page it prefetches the next reader page from `through_ms`
-with the same count, adopted only by a `price_counts` request with the same session,
-symbol, `from_ms`, `max_ticks` and `to_ms` not beyond the origin. Any other request,
-cancel, failure, raw fallback or disconnect discards it; an unclaimed one is released
-after 30 s. Results match an on-demand read; `tick page delivered` logs `prefetch=hit|miss`.
+Every page the service delivers is logged in the terminal's journal, bars as
+`history page delivered` and ticks as `tick page delivered`, with three
+durations in milliseconds: `read_ms` (the MT5 read, synchronization retries
+included), `build_ms` (counting and serialization up to the socket write) and
+`send_ms` (the socket write). They show which stage a slow load spends its time
+in; they are diagnostics, not part of the wire format.
 
-A symbol search is sliced the same way: the EA parks the scan of the terminal's
-symbol list and advances it by at most one slice per turn, so the
+The EA slices a symbol search: it parks the scan of the terminal's symbol list
+and advances it by at most one `BRIDGE_TICK_WORK_SLICE_MS` (12 ms) slice per
+20 ms timer turn, so the
 `symbol_search_result` of a large list is sent on the turn that finishes the scan
 instead of stalling one turn.
 

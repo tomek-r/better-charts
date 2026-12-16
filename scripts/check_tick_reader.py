@@ -176,6 +176,18 @@ class HistoryServiceSourceGuards(unittest.TestCase):
         self.assertGreaterEqual(len(calls), 1)
         self.assertEqual(HISTORY_SERVICE.count("if(PrepareRawTickPayload()) SendRawTickPage();"), len(calls))
 
+    def test_every_delivered_page_logs_its_stage_timings(self):
+        # Every delivered page reports how long MT5's read, the serialization and
+        # the socket write took, so a slow load names its bottleneck.
+        page_log = r'PrintFormat\("BetterChartsHistoryService (?:history|tick) page delivered:'
+        delivered = re.findall(page_log, HISTORY_SERVICE)
+        self.assertEqual(len(delivered), 4)
+        self.assertEqual(len(delivered), HISTORY_SERVICE.count("PageTimings(send_started_ms)"))
+        # One request at a time: the clock starts once per request branch and the
+        # read stops once per handler, right before the answer is sent.
+        self.assertEqual(HISTORY_SERVICE.count("StartPageClock();"), 2)
+        self.assertEqual(HISTORY_SERVICE.count("StopReadClock();"), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -100,6 +100,9 @@ bool g_footprint_has_carry=false, g_footprint_answer_has_carry=false;
 double g_footprint_carry_price=0, g_footprint_answer_price=0;
 long g_footprint_carry_key=0;
 string g_footprint_carry_side="", g_footprint_answer_side="";
+// The service answers one request at a time, so one clock times the request in
+// hand: when it arrived and how long MT5 took to read its history.
+ulong g_page_started_ms=0, g_page_read_ms=0;
 // MT5's standard periods, shared by parsing and history reads.
 ENUM_TIMEFRAMES g_supported_timeframes[]={
    PERIOD_M1,PERIOD_M2,PERIOD_M3,PERIOD_M4,PERIOD_M5,PERIOD_M6,
@@ -332,6 +335,31 @@ bool SendFrame(const string json)
    uchar payload[];
    if(!Utf8Bytes(json,payload)) return false;
    return SendPayloadBytes(payload,ArraySize(payload));
+  }
+
+// Starts the clock of the request just received; its read duration is not known
+// until the read ends.
+void StartPageClock()
+  {
+   g_page_started_ms=GetTickCount64();
+   g_page_read_ms=0;
+  }
+
+// Ends the read phase: the time since the request arrived is MT5's history read,
+// and everything before the send is the answer's serialization.
+void StopReadClock()
+  {
+   g_page_read_ms=GetTickCount64()-g_page_started_ms;
+  }
+
+// The three stage durations of one delivered page: the MT5 read, the build of the
+// answer and the socket write that began at `send_started_ms`.
+string PageTimings(const ulong send_started_ms)
+  {
+   const ulong read_ended_ms=g_page_started_ms+g_page_read_ms;
+   // A send stamped before the read ended would underflow the build duration.
+   const ulong build_ms=(send_started_ms>read_ended_ms ? send_started_ms-read_ended_ms : (ulong)0);
+   return StringFormat("read_ms=%I64u build_ms=%I64u send_ms=%I64u",g_page_read_ms,build_ms,GetTickCount64()-send_started_ms);
   }
 
 bool AppendReceived(const uchar &chunk[],const int count)
@@ -721,9 +749,10 @@ bool SendHistorySnapshotFrame(const string request_id,const string symbol,const 
    snapshot+="\"candles\":[";
    snapshot+=BuildCandlesJson(rates,copied,digits);
    snapshot+="]}}";
+   const ulong send_started_ms=GetTickCount64();
    const bool sent=SendFrame(snapshot);
    if(sent)
-      PrintFormat("BetterChartsHistoryService history page delivered: source=bars id=%s symbol=%s tf=%s bars=%d before_ms=%I64d complete=%s",request_id,symbol,timeframe_name,copied,before_ms,(complete ? "yes" : "no"));
+      PrintFormat("BetterChartsHistoryService history page delivered: source=bars id=%s symbol=%s tf=%s bars=%d before_ms=%I64d complete=%s %s",request_id,symbol,timeframe_name,copied,before_ms,(complete ? "yes" : "no"),PageTimings(send_started_ms));
    return sent;
   }
 
@@ -744,6 +773,7 @@ void HandleHistoryPageRequest(const string request_id,const string symbol,const 
          return;
         }
      }
+   StopReadClock();
    SendHistorySnapshotFrame(request_id,symbol,timeframe_name,rates,copied,bars,true,before_ms);
   }
 
@@ -770,6 +800,7 @@ void HandleHistoryWindowRequest(const string request_id,const string symbol,cons
       SendCorrelatedHistoryError(request_id,"history synchronization timed out");
       return;
      }
+   StopReadClock();
    SendHistorySnapshotFrame(request_id,symbol,timeframe_name,rates,copied,bars,false,0);
   }
 
@@ -930,8 +961,9 @@ void SendRawTickPage()
    ArrayCopy(g_tick_payload,suffix_bytes,g_tick_payload_size,0,ArraySize(suffix_bytes));
    g_tick_payload_size+=ArraySize(suffix_bytes);
    const int payload_size=g_tick_payload_size;
+   const ulong send_started_ms=GetTickCount64();
    if(!SendPayloadBytes(g_tick_payload,g_tick_payload_size)) { DisconnectAndRetry("tick history snapshot send failed"); return; }
-   PrintFormat("BetterChartsHistoryService tick page delivered: source=ticks mode=raw records=%d bytes=%d complete=%s",emitted,payload_size,(g_tick_complete ? "yes" : "no"));
+   PrintFormat("BetterChartsHistoryService tick page delivered: source=ticks mode=raw records=%d bytes=%d complete=%s %s",emitted,payload_size,(g_tick_complete ? "yes" : "no"),PageTimings(send_started_ms));
    CancelTickHistory();
   }
 
@@ -1007,8 +1039,9 @@ void SendPriceTickPage()
    const string suffix=StringFormat("],\"complete\":%s,\"through_ms\":%I64d,\"loaded_ticks\":%d,\"rejected_ticks\":%u,\"min_quote\":%s,\"max_quote\":%s}}",(g_tick_complete ? "true" : "false"),g_tick_through,g_tick_accepted,g_tick_rejected,low,high);
    if(!AppendTickPayload(suffix)) { FailTickHistory("price envelope exceeds frame limit"); return; }
    const int payload_size=g_tick_payload_size;
+   const ulong send_started_ms=GetTickCount64();
    if(!SendPayloadBytes(g_tick_payload,g_tick_payload_size)) { DisconnectAndRetry("tick price snapshot send failed"); return; }
-   PrintFormat("BetterChartsHistoryService tick page delivered: source=ticks mode=prices records=%d prices=%d bytes=%d complete=%s",g_tick_accepted,g_price_count,payload_size,(g_tick_complete ? "yes" : "no"));
+   PrintFormat("BetterChartsHistoryService tick page delivered: source=ticks mode=prices records=%d prices=%d bytes=%d complete=%s %s",g_tick_accepted,g_price_count,payload_size,(g_tick_complete ? "yes" : "no"),PageTimings(send_started_ms));
    CancelTickHistory();
   }
 
@@ -1268,8 +1301,9 @@ void SendFootprintTickPage()
      { FailTickHistory("footprint bars exceed frame limit"); return; }
    if(!AppendTickPayload("]}}")) { FailTickHistory("footprint envelope exceeds frame limit"); return; }
    const int payload_size=g_tick_payload_size;
+   const ulong send_started_ms=GetTickCount64();
    if(!SendPayloadBytes(g_tick_payload,g_tick_payload_size)) { DisconnectAndRetry("tick footprint snapshot send failed"); return; }
-   PrintFormat("BetterChartsHistoryService tick page delivered: source=ticks mode=footprint records=%d trades=%d levels=%d bytes=%d complete=%s",g_tick_accepted,g_footprint_trades,g_footprint_level_count,payload_size,(g_tick_complete ? "yes" : "no"));
+   PrintFormat("BetterChartsHistoryService tick page delivered: source=ticks mode=footprint records=%d trades=%d levels=%d bytes=%d complete=%s %s",g_tick_accepted,g_footprint_trades,g_footprint_level_count,payload_size,(g_tick_complete ? "yes" : "no"),PageTimings(send_started_ms));
    CancelTickHistory();
   }
 
@@ -1401,6 +1435,7 @@ bool QueueFootprintHistory(const string request_id,const string symbol,const lon
 void ServeTickHistoryPage()
   {
    if(!ReadTickPage()) return;
+   StopReadClock();
    if(g_tick_aggregate) { SendPriceTickPage(); return; }
    if(g_tick_footprint) { SendFootprintTickPage(); return; }
    if(PrepareRawTickPayload()) SendRawTickPage();
@@ -1442,6 +1477,7 @@ void HandleFrame(const string json)
    else if(type=="heartbeat_ack") g_last_rx_ms=GetTickCount64();
    else if(type=="history_request")
      {
+      StartPageClock();
       const string request_id=JsonStringField(json,"id");
       const string symbol=JsonStringField(json,"symbol");
       const string timeframe=JsonStringField(json,"timeframe");
@@ -1459,6 +1495,7 @@ void HandleFrame(const string json)
      }
    else if(type=="tick_history_request")
      {
+      StartPageClock();
       const string request_id=JsonStringField(json,"id");
       const string symbol=JsonStringField(json,"symbol");
       const long from_ms=JsonIntegerField(json,"from_ms",-1);
