@@ -84,9 +84,9 @@ pub(crate) async fn handle_connection(
             return;
         }
     };
-    // The first frame names the peer: only the history service opens with a
+    // The first frame names the peer: only the history reader opens with a
     // `history_hello`. Everything else goes through the EA handshake, which owns
-    // the session and the status the history service only attaches to.
+    // the session and the status the history reader only attaches to.
     if first.message_type == MessageType::HistoryHello {
         serve_history_connection(
             PeerConnection {

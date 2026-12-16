@@ -39,7 +39,7 @@ async fn write_series_page(
     write_symbol_series_page(harness, service, key, "EURUSD", timeframe, before_ms).await
 }
 
-/// The same for any symbol: the chart's own, or one the bound history service
+/// The same for any symbol: the chart's own, or one the bound history reader
 /// offers `other_symbol_series` for.
 async fn write_symbol_series_page(
     harness: &BridgeHarness,
@@ -65,7 +65,7 @@ async fn write_symbol_series_page(
     (page.id, request)
 }
 
-/// Answers a series page the way the history service does.
+/// Answers a series page the way the history reader does.
 async fn send_series_snapshot(
     service: &mut BridgeClient,
     session: &str,
@@ -93,7 +93,7 @@ async fn send_series_snapshot(
 
 #[tokio::test]
 async fn series_page_is_written_with_its_anchor_and_published_on_its_own_event() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     answer_window_history(&mut attached).await;
     let session = attached.handshake.session.clone();
 
@@ -156,7 +156,7 @@ async fn series_page_is_written_with_its_anchor_and_published_on_its_own_event()
 
 #[tokio::test]
 async fn newest_bars_are_asked_for_past_the_wall_clock_and_echo_a_null_anchor() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     answer_window_history(&mut attached).await;
     let session = attached.handshake.session.clone();
 
@@ -197,7 +197,7 @@ async fn newest_bars_are_asked_for_past_the_wall_clock_and_echo_a_null_anchor() 
 
 #[tokio::test]
 async fn two_keys_in_flight_each_answer_under_their_own_key() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     answer_window_history(&mut attached).await;
     let session = attached.handshake.session.clone();
 
@@ -248,7 +248,7 @@ async fn two_keys_in_flight_each_answer_under_their_own_key() {
 
 #[tokio::test]
 async fn a_second_request_for_one_key_drops_the_first_response() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     answer_window_history(&mut attached).await;
     let session = attached.handshake.session.clone();
 
@@ -305,7 +305,7 @@ async fn a_second_request_for_one_key_drops_the_first_response() {
 
 #[tokio::test]
 async fn correlated_series_error_reports_unavailable_and_keeps_the_session() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     answer_window_history(&mut attached).await;
     let session = attached.handshake.session.clone();
     let (request_id, _) = write_series_page(
@@ -379,7 +379,7 @@ async fn correlated_series_error_reports_unavailable_and_keeps_the_session() {
 
 #[tokio::test]
 async fn series_request_for_another_symbol_is_refused() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     answer_window_history(&mut attached).await;
 
     assert_eq!(
@@ -405,7 +405,7 @@ async fn series_request_for_another_symbol_is_refused() {
 
 #[tokio::test]
 async fn symbol_change_drops_the_series_in_flight() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     answer_window_history(&mut attached).await;
     let session = attached.handshake.session.clone();
     let (request_id, request) = write_series_page(
@@ -470,9 +470,9 @@ async fn symbol_change_drops_the_series_in_flight() {
 
 #[tokio::test]
 async fn other_symbol_with_empty_newest_page_is_marked_unavailable_for_the_session() {
-    // The bound history service offers `other_symbol_series`, so it serves a
+    // The bound history reader offers `other_symbol_series`, so it serves a
     // symbol the chart is not showing.
-    let mut attached = attach_history_service_with(ServiceOffer {
+    let mut attached = attach_history_reader_with(ServiceOffer {
         other_symbol_series: true,
         ..ServiceOffer::raw()
     })
@@ -525,7 +525,7 @@ async fn other_symbol_with_empty_newest_page_is_marked_unavailable_for_the_sessi
     );
 
     // The session stops asking: the command refuses the symbol before it queues
-    // anything to the history service.
+    // anything to the history reader.
     assert_eq!(
         request_indicator_series_inner(
             &attached.harness.state,
@@ -564,7 +564,7 @@ async fn other_symbol_with_empty_newest_page_is_marked_unavailable_for_the_sessi
 
 #[tokio::test]
 async fn chart_symbol_with_empty_newest_page_is_not_marked_unavailable() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     answer_window_history(&mut attached).await;
     let session = attached.handshake.session.clone();
 

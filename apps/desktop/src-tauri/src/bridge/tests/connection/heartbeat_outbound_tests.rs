@@ -1,4 +1,5 @@
 use super::*;
+use trading_core::protocol::ChartFeedRequest;
 
 #[tokio::test]
 async fn valid_heartbeat_publishes_status_and_returns_ack() {
@@ -110,6 +111,10 @@ async fn flush_outbound_drains_pending_slots_in_order() {
         bars: 100,
         before_ms: None,
     });
+    *state.pending_chart_feed.lock().unwrap() = Some(ChartFeedRequest {
+        symbol: "EURUSD".to_owned(),
+        timeframe: "M1".to_owned(),
+    });
     *state.pending_symbol_info.lock().unwrap() = Some(SymbolInfoRequest {
         symbol: "EURUSD".to_owned(),
     });
@@ -185,7 +190,7 @@ async fn flush_outbound_drains_pending_slots_in_order() {
     assert_eq!(
         types,
         vec![
-            MessageType::HistoryRequest,
+            MessageType::ChartFeedRequest,
             MessageType::SymbolInfoRequest,
             MessageType::SymbolSearchRequest,
             MessageType::RiskQuoteRequest,
@@ -194,8 +199,16 @@ async fn flush_outbound_drains_pending_slots_in_order() {
             MessageType::OrderSubmitRequest,
         ]
     );
-    // Slots were claimed, not re-queued.
-    assert!(state.pending_history.lock().unwrap().is_none());
+    // Slots were claimed, not re-queued: the EA's own flush writes the chart feed
+    // request it is asked to follow, and never the chart's window.
+    assert!(
+        state.pending_chart_feed.lock().unwrap().is_none(),
+        "the chart feed request was claimed"
+    );
+    assert!(
+        state.pending_history.lock().unwrap().is_some(),
+        "the EA's flush never writes the chart's window"
+    );
     assert!(state.pending_reconciliation.lock().unwrap().is_none());
     assert_eq!(adapter.queue_status().in_flight.as_deref(), Some("cmd-1"));
     cleanup_journal(&journal);
@@ -210,13 +223,11 @@ async fn superseded_session_cannot_claim_new_session_outbound_slots() {
 
     let state = BridgeState::default();
     *state.current_session.lock().unwrap() = Some("session-new".to_owned());
-    let request = HistoryRequest {
+    let request = ChartFeedRequest {
         symbol: "EURUSD".to_owned(),
         timeframe: "M1".to_owned(),
-        bars: 100,
-        before_ms: None,
     };
-    *state.pending_history.lock().unwrap() = Some(request.clone());
+    *state.pending_chart_feed.lock().unwrap() = Some(request.clone());
     let journal = test_journal_path();
     let adapter = ExecutionAdapterState::new(ExecutionSafetyState::open(&journal));
 
@@ -225,7 +236,7 @@ async fn superseded_session_cannot_claim_new_session_outbound_slots() {
         .expect("superseded flush is a no-op");
 
     assert_eq!(
-        state.pending_history.lock().unwrap().as_ref(),
+        state.pending_chart_feed.lock().unwrap().as_ref(),
         Some(&request)
     );
     assert!(client.recv(Duration::from_millis(20)).await.is_none());

@@ -2,6 +2,7 @@
 """End-to-end client mock that drives the Rust bridge server as an EA."""
 
 from decimal import Decimal, InvalidOperation
+import contextlib
 import copy
 import json
 import os
@@ -438,8 +439,10 @@ HISTORY_FLOOR_MS = MOCK_DATA_START_MS - 7_200_000
 HISTORY_INTERVAL_MS = 60_000
 # Mirrors the EA: older pages are served for any supported timeframe of any
 # symbol (the mock advertises `other_symbol_series`); this is the symbol the
-# last window snapshot selected.
+# host last asked the EA to chart.
 ACTIVE_FEED = {"symbol": "TEST.INIT"}
+# A chart_feed_request an EA-side wait read before the mock expected the feed.
+PENDING_CHART_FEED = {"payload": None}
 # The EA waits at most this long for a series that is still synchronizing
 # (BRIDGE_HISTORY_PAGE_DEADLINE_MS), then answers a correlated INTERNAL_ERROR.
 PAGE_SYNC_DEADLINE_SECONDS = 10.0
@@ -890,6 +893,10 @@ def wait_for(reader: FrameReader, conn: socket.socket, expected_type: str, sessi
             payload = message.get("payload", {})
             assert isinstance(payload, dict), f"{expected_type} payload must be an object"
             return {**payload, "_request_id": message.get("id")}
+        # Nobody waits for a chart_feed_request's answer, so a wait for another
+        # frame records the feed instead of failing on it.
+        if handle_chart_feed(message):
+            continue
         if message_type == "error":
             raise AssertionError(f"Rust server returned protocol error: {message}")
         raise AssertionError(f"expected {expected_type}, got {message_type!r}")
@@ -903,6 +910,8 @@ def next_non_reconcile(reader: FrameReader, conn: socket.socket, session_id: str
         if handle_tick_history(reader, conn, session_id, message):
             continue
         if handle_history_page(reader, conn, session_id, message):
+            continue
+        if handle_chart_feed(message):
             continue
         return message
 
@@ -1148,6 +1157,61 @@ def handle_close_request(conn: socket.socket, session_id: str | None, message: d
     return True
 
 
+def record_chart_feed(payload: dict) -> None:
+    """The feed the host asks the EA to chart once it accepted a window snapshot: the EA
+    never answers the request, and its symbol becomes the one older pages are served for."""
+    assert isinstance(payload.get("symbol"), str) and payload["symbol"], payload
+    assert payload.get("timeframe") in SUPPORTED_TIMEFRAMES, payload
+    ACTIVE_FEED["symbol"] = payload["symbol"]
+
+
+def handle_chart_feed(message: dict) -> bool:
+    """Records a chart_feed_request that an EA-side wait read while waiting for another
+    frame, so the mock can still assert the feed where it expected one."""
+    if message.get("type") != "chart_feed_request":
+        return False
+    payload = message.get("payload")
+    assert isinstance(payload, dict), "chart_feed_request payload must be an object"
+    record_chart_feed(payload)
+    PENDING_CHART_FEED["payload"] = payload
+    return True
+
+
+def accept_chart_feed(reader: FrameReader, conn: socket.socket, session_id: str, symbol: str, deadline: float,
+                      heartbeat_state: dict, timeframe: str | None = None) -> None:
+    """Asserts the host asked the EA to chart `symbol`: a feed an earlier EA-side wait
+    already recorded counts, otherwise the next EA-side frame has to be that request."""
+    payload = PENDING_CHART_FEED["payload"]
+    PENDING_CHART_FEED["payload"] = None
+    if payload is None:
+        payload = wait_for(reader, conn, "chart_feed_request", session_id, deadline, heartbeat_state)
+        record_chart_feed(payload)
+    assert payload["symbol"] == symbol, payload
+    assert timeframe is None or payload["timeframe"] == timeframe, payload
+
+
+def open_history_reader(connections: contextlib.ExitStack, host: str, port: int, deadline: float, identity: dict,
+                        session_id: str, heartbeat_state: dict) -> tuple[socket.socket, FrameReader]:
+    """The history reader EA on a second connection: it binds with a history_hello carrying
+    the bridge EA's identity, shares the EA session, and answers the chart's first window,
+    which the host asks for on that socket as soon as the reader is bound."""
+    conn = connections.enter_context(
+        socket.create_connection((host, port), timeout=max(0.1, deadline - time.monotonic())))
+    reader = FrameReader(conn)
+    send_frame(conn, envelope("history_hello", "history-test-1", None, {
+        **identity, "history_reader_version": MQ5_VERSIONS["historyReaderVersion"],
+        "transfer_limits": TRANSFER_LIMITS, "tick_price_counts": True, "tick_footprint_counts": True,
+        "other_symbol_series": True,
+    }))
+    hello_ack = next_non_reconcile(reader, conn, None, deadline)
+    expect_type(hello_ack, "history_hello_ack")
+    assert hello_ack.get("session_id") == session_id, hello_ack
+    window = wait_for(reader, conn, "history_request", session_id, deadline, heartbeat_state)
+    assert window.get("symbol") == "TEST.INIT" and window.get("timeframe") == "M1", window
+    send_initial_history(conn, window.get("_request_id"), "TEST.INIT", "M1", MOCK_CANDLES, session_id)
+    return conn, reader
+
+
 def main() -> int:
     host = os.environ.get("MT5_BRIDGE_HOST", "127.0.0.1")
     port = env_int("MT5_BRIDGE_PORT", 8877)
@@ -1155,14 +1219,17 @@ def main() -> int:
     mode = os.environ.get("MT5_MOCK_MODE", "search").lower()
     assert mode in {"search", "smoke", "ordercheck", "reconcile"}, "MT5_MOCK_MODE must be search, smoke, ordercheck or reconcile"
     deadline = time.monotonic() + TIMEOUT_SECONDS
+    # Both MT5 programs report the same terminal, account and broker.
+    identity = {"token": token, "terminal_id": "mock-terminal", "terminal_build": 5000,
+                "account_login": "12345678", "broker_server": "mock"}
 
-    with socket.create_connection((host, port), timeout=max(0.1, deadline - time.monotonic())) as conn:
+    with contextlib.ExitStack() as connections:
+        conn = connections.enter_context(
+            socket.create_connection((host, port), timeout=max(0.1, deadline - time.monotonic())))
         reader = FrameReader(conn)
         send_frame(conn, envelope("hello", "ea-test-1", None, {
-            "token": token, "terminal_id": "mock-terminal", "terminal_build": 5000,
-            "account_login": "12345678", "broker_server": "mock", "chart_symbol": "TEST.INIT",
-            "expert_version": MQ5_VERSIONS["expertAdviserVersion"],
-            "tick_reader_version": MQ5_VERSIONS["tickReaderVersion"], "trading_enabled": False,
+            **identity, "chart_symbol": "TEST.INIT",
+            "expert_version": MQ5_VERSIONS["expertAdviserVersion"], "trading_enabled": False,
             "supported_timeframes": SUPPORTED_TIMEFRAMES,
             "transfer_limits": TRANSFER_LIMITS,
             "tick_price_counts": True, "tick_footprint_counts": True,
@@ -1183,11 +1250,8 @@ def main() -> int:
         assert 1 <= reader.transfer_limits["max_ticks_per_page"] <= TRANSFER_LIMITS["max_ticks_per_page"]
         heartbeat_state = {"sequence": 0, "next": time.monotonic() + HEARTBEAT_SECONDS}
 
-        initial_request = next_non_reconcile(reader, conn, session_id, deadline)
-        initial = expect_type(initial_request, "history_request")
-        assert initial_request.get("session_id") == session_id
-        assert initial.get("symbol") == "TEST.INIT" and initial.get("timeframe") == "M1"
-        send_initial_history(conn, initial_request.get("id"), "TEST.INIT", "M1", MOCK_CANDLES, session_id)
+        history_conn, history_reader = open_history_reader(connections, host, port, deadline, identity, session_id,
+                                                           heartbeat_state)
         print("initial history snapshot sent", flush=True)
 
         initial_symbol_info = wait_for(reader, conn, "symbol_info_request", session_id, deadline, heartbeat_state)
@@ -1209,18 +1273,12 @@ def main() -> int:
                 if message_type == "heartbeat_ack":
                     continue
                 assert message.get("session_id") == session_id, message
+                if handle_chart_feed(message):
+                    continue
                 if message_type == "symbol_info_request":
                     info_request = message.get("payload")
                     assert isinstance(info_request, dict), "symbol_info_request payload must be an object"
                     reply_symbol_info(conn, session_id, {**info_request, "_request_id": message.get("id")})
-                elif message_type == "history_request":
-                    history_payload = message.get("payload")
-                    assert isinstance(history_payload, dict), "history_request payload must be an object"
-                    send_frame(conn, envelope("history_snapshot", "ea-history-reconcile", session_id, {
-                        "request_id": message.get("id"), "symbol": history_payload.get("symbol"),
-                        "timeframe": history_payload.get("timeframe"), "complete": True,
-                        "candles": MOCK_CANDLES,
-                    }))
                 else:
                     raise AssertionError(f"unexpected {message_type!r} in reconcile mode")
             print(f"reconcile request received: {json.dumps(RECONCILE_STATE['request'], sort_keys=True)}", flush=True)
@@ -1232,6 +1290,8 @@ def main() -> int:
             )
             print(f"reconcile outcome: {outcome}{outcome_note}", flush=True)
             return 0
+
+        accept_chart_feed(reader, conn, session_id, "TEST.INIT", deadline, heartbeat_state, timeframe="M1")
 
         if mode in {"smoke", "ordercheck"}:
             send_frame(conn, envelope("account_snapshot", "ea-account-1", session_id, {
@@ -1288,19 +1348,21 @@ def main() -> int:
         }))
         print("symbol search result sent", flush=True)
 
-        history_request = wait_for(reader, conn, "history_request", session_id, deadline, heartbeat_state)
+        history_request = wait_for(history_reader, history_conn, "history_request", session_id, deadline,
+                                   heartbeat_state)
         assert history_request.get("symbol") == "US100.TEST"
         timeframe = history_request.get("timeframe")
         assert timeframe in SUPPORTED_TIMEFRAMES
-        ACTIVE_FEED["symbol"] = "US100.TEST"
-        send_frame(conn, envelope("history_snapshot", "ea-history-us100", session_id, {
-            "request_id": history_request.get("_request_id"), "symbol": "US100.TEST", "timeframe": timeframe, "complete": True,
+        send_frame(history_conn, envelope("history_snapshot", "ea-history-us100", session_id, {
+            "request_id": history_request.get("_request_id"), "symbol": "US100.TEST",
+            "timeframe": timeframe, "complete": True,
             "candles": [
                 {"time_ms": MOCK_DATA_START_MS, "open": "18000.0", "high": "18001.0", "low": "17999.0", "close": "18000.5", "tick_volume": 10, "spread": 2, "real_volume": 0},
                 {"time_ms": MOCK_DATA_START_MS + 60_000, "open": "18000.5", "high": "18002.0", "low": "18000.0", "close": "18001.5", "tick_volume": 12, "spread": 2, "real_volume": 0},
                 {"time_ms": MOCK_DATA_START_MS + 120_000, "open": "18001.5", "high": "18003.0", "low": "18001.0", "close": "18002.5", "tick_volume": 14, "spread": 2, "real_volume": 0},
             ],
         }))
+        accept_chart_feed(reader, conn, session_id, "US100.TEST", deadline, heartbeat_state)
         selected_symbol_info = wait_for(reader, conn, "symbol_info_request", session_id, deadline, heartbeat_state)
         reply_symbol_info(conn, session_id, selected_symbol_info)
         print("US100.TEST history snapshot sent; integration checks passed", flush=True)

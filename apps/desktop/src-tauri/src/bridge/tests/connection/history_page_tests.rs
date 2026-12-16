@@ -37,7 +37,7 @@ async fn queue_page(attached: &mut Attached) -> Envelope {
 
 #[tokio::test]
 async fn history_page_response_is_ignored_after_the_symbol_changes() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     answer_window_history(&mut attached).await;
     let session = attached.handshake.session.clone();
 
@@ -104,7 +104,7 @@ async fn history_page_response_is_ignored_after_the_symbol_changes() {
 
 #[tokio::test]
 async fn history_page_is_published_without_replacing_the_market_snapshot() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     answer_window_history(&mut attached).await;
     let session = attached.handshake.session.clone();
 

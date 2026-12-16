@@ -2,18 +2,47 @@
 //! previous session was showing, not the EA's chart symbol and the default
 //! timeframe. A selection the terminal cannot serve is replaced once, by the
 //! chart symbol, and the user is told.
-use super::account_switch_tests::start_sequential_bridge;
 use super::*;
 
 const WAIT: Duration = Duration::from_secs(2);
 
-async fn bridge_for_sessions(sessions: u64) -> BridgeHarness {
-    start_sequential_bridge(
-        BridgeState::default(),
-        ExecutionAdapterState::new(ExecutionSafetyState::unavailable()),
-        sessions,
+/// A live EA session and the history reader bound to it, with the chart's window
+/// that binding asked the reader for.
+struct OpenedSession {
+    ea: BridgeClient,
+    handshake: Handshake,
+    service: BridgeClient,
+    window_id: String,
+    window: HistoryRequest,
+}
+
+/// Handshakes the EA with `hello`, binds a history reader offering the raw reads
+/// and takes the window that binding asks the reader for.
+async fn open_session(harness: &BridgeHarness, hello: Envelope) -> OpenedSession {
+    let account_login = hello.payload["account_login"]
+        .as_str()
+        .expect("the EA hello names its account")
+        .to_owned();
+    let mut ea = BridgeClient::connect(harness.addr)
+        .await
+        .expect("connect the EA");
+    let handshake = complete_handshake_with_hello(&mut ea, hello).await;
+    let offer = ServiceOffer::raw();
+    // The reader serves the account the EA handshook: the host matches the two.
+    let (mut service, _ack) = bind_history_reader_with_hello(
+        harness,
+        &handshake.session,
+        history_hello_for_account(&account_login, offer),
     )
-    .await
+    .await;
+    let (window_id, window) = read_window_request(&mut service).await;
+    OpenedSession {
+        ea,
+        handshake,
+        service,
+        window_id,
+        window,
+    }
 }
 
 fn history_snapshot(request_id: &str, symbol: &str, timeframe: &str) -> serde_json::Value {
@@ -30,9 +59,9 @@ fn history_snapshot(request_id: &str, symbol: &str, timeframe: &str) -> serde_js
 
 /// The next window request the server writes, skipping the other frames it
 /// sends after a selection.
-async fn next_window_request(client: &mut BridgeClient) -> (String, HistoryRequest) {
+async fn next_window_request(service: &mut BridgeClient) -> (String, HistoryRequest) {
     loop {
-        let frame = client.recv(WAIT).await.expect("window history request");
+        let frame = service.recv(WAIT).await.expect("window history request");
         if frame.message_type == MessageType::HistoryRequest {
             let request = serde_json::from_value(frame.payload).expect("history payload");
             return (frame.id, request);
@@ -40,14 +69,32 @@ async fn next_window_request(client: &mut BridgeClient) -> (String, HistoryReque
     }
 }
 
-/// Plays a session that shows the handshake's own window, then one the user chose.
+/// Sends the window error of `id` on the history connection, the way a reader
+/// that cannot serve the window answers it.
+async fn send_window_error(service: &mut BridgeClient, id: &str, session: &str, message: &str) {
+    service
+        .send(BridgeClient::envelope(
+            MessageType::Error,
+            id,
+            Some(session),
+            serde_json::json!({
+                "code": "INTERNAL_ERROR",
+                "message": message,
+                "retryable": false
+            }),
+        ))
+        .await
+        .unwrap();
+}
+
+/// Plays the user picking `symbol` and `timeframe` in the session and waits
+/// until that window is on screen.
 async fn show_user_selection(
     harness: &BridgeHarness,
-    client: &mut BridgeClient,
+    opened: &mut OpenedSession,
     symbol: &str,
     timeframe: &str,
 ) {
-    let handshake = complete_handshake(client, harness).await;
     request_history_inner(
         &harness.state,
         symbol.into(),
@@ -55,16 +102,14 @@ async fn show_user_selection(
         trading_core::protocol::initial_history_bars(),
     )
     .expect("selection queued");
-    let (id, request) = next_window_request(client).await;
-    assert_eq!(
-        (request.symbol.as_str(), request.timeframe.as_str()),
-        (symbol, timeframe)
-    );
-    client
+    let (id, request) = next_window_request(&mut opened.service).await;
+    assert_eq!(selection(&request), (symbol, timeframe));
+    opened
+        .service
         .send(BridgeClient::envelope(
             MessageType::HistorySnapshot,
             "snap-user",
-            Some(&handshake.session),
+            Some(&opened.handshake.session),
             history_snapshot(&id, symbol, timeframe),
         ))
         .await
@@ -76,9 +121,10 @@ async fn show_user_selection(
     assert!(shown, "the user's selection is on screen");
 }
 
-/// Closes the EA side and waits until the server ended that session.
-async fn drop_connection(harness: &BridgeHarness, client: BridgeClient) {
-    drop(client);
+/// Closes the EA's socket and its history reader and waits until the server
+/// ended that session.
+async fn drop_connection(harness: &BridgeHarness, opened: OpenedSession) {
+    drop(opened);
     let ended = wait_until(WAIT, || {
         harness.state.current_session.lock().unwrap().is_none()
     })
@@ -98,76 +144,62 @@ fn selection(request: &HistoryRequest) -> (&str, &str) {
 
 #[tokio::test]
 async fn reconnect_of_the_same_account_reopens_the_users_selection() {
-    let harness = bridge_for_sessions(2).await;
-    let mut first = BridgeClient::connect(harness.addr).await.unwrap();
+    let harness = start_bridge_for_both_peers().await;
+    let mut first = open_session(&harness, valid_hello(None)).await;
     show_user_selection(&harness, &mut first, "GBPUSD", "H1").await;
     drop_connection(&harness, first).await;
 
-    let mut second = BridgeClient::connect(harness.addr).await.unwrap();
-    let reopened = complete_handshake(&mut second, &harness).await;
-    assert_eq!(selection(&reopened.history), ("GBPUSD", "H1"));
+    let second = open_session(&harness, valid_hello(None)).await;
+    assert_eq!(selection(&second.window), ("GBPUSD", "H1"));
     assert!(!harness.events.has_event("selection-fallback"));
 }
 
 #[tokio::test]
 async fn reconnect_of_another_account_starts_from_the_chart_symbol() {
-    let harness = bridge_for_sessions(2).await;
-    let mut first = BridgeClient::connect(harness.addr).await.unwrap();
+    let harness = start_bridge_for_both_peers().await;
+    let mut first = open_session(&harness, valid_hello(None)).await;
     show_user_selection(&harness, &mut first, "GBPUSD", "H1").await;
     drop_connection(&harness, first).await;
 
-    let mut second = BridgeClient::connect(harness.addr).await.unwrap();
     let hello = hello_with(|payload| payload["account_login"] = serde_json::json!("009999"));
-    let fresh = complete_handshake_with_hello(&mut second, hello).await;
+    let fresh = open_session(&harness, hello).await;
     assert_eq!(
-        selection(&fresh.history),
+        selection(&fresh.window),
         ("EURUSD", trading_core::protocol::default_timeframe())
     );
 }
 
 #[tokio::test]
 async fn timeframe_the_terminal_no_longer_supports_is_not_reopened() {
-    let harness = bridge_for_sessions(2).await;
-    let mut first = BridgeClient::connect(harness.addr).await.unwrap();
+    let harness = start_bridge_for_both_peers().await;
+    let mut first = open_session(&harness, valid_hello(None)).await;
     show_user_selection(&harness, &mut first, "GBPUSD", "H1").await;
     drop_connection(&harness, first).await;
 
-    let mut second = BridgeClient::connect(harness.addr).await.unwrap();
     let hello = hello_with(|payload| payload["supported_timeframes"] = serde_json::json!(["M1"]));
-    let fresh = complete_handshake_with_hello(&mut second, hello).await;
-    assert_eq!(selection(&fresh.history), ("EURUSD", "M1"));
+    let fresh = open_session(&harness, hello).await;
+    assert_eq!(selection(&fresh.window), ("EURUSD", "M1"));
 }
 
 /// The restored window fails with `message` under its own request id; the
 /// session stays up and asks for the chart symbol once, telling the user.
 async fn assert_falls_back_in_session_after(message: &str) {
-    let harness = bridge_for_sessions(2).await;
-    let mut first = BridgeClient::connect(harness.addr).await.unwrap();
+    let harness = start_bridge_for_both_peers().await;
+    let mut first = open_session(&harness, valid_hello(None)).await;
     show_user_selection(&harness, &mut first, "GBPUSD", "H1").await;
     drop_connection(&harness, first).await;
 
-    let mut second = BridgeClient::connect(harness.addr).await.unwrap();
-    let reopened = complete_handshake(&mut second, &harness).await;
-    assert_eq!(selection(&reopened.history), ("GBPUSD", "H1"));
-    second
-        .send(BridgeClient::envelope(
-            MessageType::Error,
-            &reopened.history_id,
-            Some(&reopened.session),
-            serde_json::json!({
-                "code": "INTERNAL_ERROR",
-                "message": message,
-                "retryable": false
-            }),
-        ))
-        .await
-        .unwrap();
+    let mut second = open_session(&harness, valid_hello(None)).await;
+    assert_eq!(selection(&second.window), ("GBPUSD", "H1"));
+    let id = second.window_id.clone();
+    let session = second.handshake.session.clone();
+    send_window_error(&mut second.service, &id, &session, message).await;
 
-    let (_, fallback) = next_window_request(&mut second).await;
+    let (_, fallback) = next_window_request(&mut second.service).await;
     assert_eq!(selection(&fallback), ("EURUSD", "M1"));
     assert_eq!(
         harness.state.current_session.lock().unwrap().as_deref(),
-        Some(reopened.session.as_str()),
+        Some(session.as_str()),
         "the session is not torn down"
     );
     let notice = harness
@@ -196,20 +228,21 @@ async fn unavailable_restored_symbol_falls_back_to_the_chart_symbol_without_a_te
 
 #[tokio::test]
 async fn rejected_restored_symbol_is_not_asked_for_again_after_the_session_ends() {
-    let harness = bridge_for_sessions(3).await;
-    let mut first = BridgeClient::connect(harness.addr).await.unwrap();
+    let harness = start_bridge_for_both_peers().await;
+    let mut first = open_session(&harness, valid_hello(None)).await;
     show_user_selection(&harness, &mut first, "GBPUSD", "H1").await;
     drop_connection(&harness, first).await;
 
-    let mut second = BridgeClient::connect(harness.addr).await.unwrap();
-    let reopened = complete_handshake(&mut second, &harness).await;
-    assert_eq!(selection(&reopened.history), ("GBPUSD", "H1"));
-    // The EA answers an unknown symbol with an error that carries no request id.
+    let mut second = open_session(&harness, valid_hello(None)).await;
+    assert_eq!(selection(&second.window), ("GBPUSD", "H1"));
+    // An uncorrelated error on the EA's own socket: a protocol error that ends
+    // the EA session while the restored window is awaited.
     second
+        .ea
         .send(BridgeClient::envelope(
             MessageType::Error,
             "ea-1",
-            Some(&reopened.session),
+            Some(&second.handshake.session),
             serde_json::json!({
                 "code": "INVALID_MESSAGE",
                 "message": "unsupported history request",
@@ -224,48 +257,45 @@ async fn rejected_restored_symbol_is_not_asked_for_again_after_the_session_ends(
     .await;
     assert!(ended, "the rejected request ends the session");
 
-    let mut third = BridgeClient::connect(harness.addr).await.unwrap();
-    let fresh = complete_handshake(&mut third, &harness).await;
-    assert_eq!(selection(&fresh.history), ("EURUSD", "M1"));
+    let third = open_session(&harness, valid_hello(None)).await;
+    assert_eq!(selection(&third.window), ("EURUSD", "M1"));
     assert!(wait_until(WAIT, || harness.events.has_event("selection-fallback")).await);
 }
 
 #[tokio::test]
 async fn plain_drop_before_the_restored_window_keeps_asking_for_the_users_selection() {
-    let harness = bridge_for_sessions(3).await;
-    let mut first = BridgeClient::connect(harness.addr).await.unwrap();
+    let harness = start_bridge_for_both_peers().await;
+    let mut first = open_session(&harness, valid_hello(None)).await;
     show_user_selection(&harness, &mut first, "GBPUSD", "H1").await;
     drop_connection(&harness, first).await;
 
-    let mut second = BridgeClient::connect(harness.addr).await.unwrap();
-    complete_handshake(&mut second, &harness).await;
+    let second = open_session(&harness, valid_hello(None)).await;
     drop_connection(&harness, second).await;
 
-    let mut third = BridgeClient::connect(harness.addr).await.unwrap();
-    let reopened = complete_handshake(&mut third, &harness).await;
-    assert_eq!(selection(&reopened.history), ("GBPUSD", "H1"));
+    let third = open_session(&harness, valid_hello(None)).await;
+    assert_eq!(selection(&third.window), ("GBPUSD", "H1"));
     assert!(!harness.events.has_event("selection-fallback"));
 }
 
 #[tokio::test]
 async fn switching_to_another_account_and_back_reopens_the_previous_accounts_selection() {
-    let harness = bridge_for_sessions(3).await;
-    let mut first = BridgeClient::connect(harness.addr).await.unwrap();
+    let harness = start_bridge_for_both_peers().await;
+    let mut first = open_session(&harness, valid_hello(None)).await;
     show_user_selection(&harness, &mut first, "GBPUSD", "H1").await;
     drop_connection(&harness, first).await;
 
     // Another account of the same terminal opens its own default window.
-    let mut second = BridgeClient::connect(harness.addr).await.unwrap();
     let hello = hello_with(|payload| payload["account_login"] = serde_json::json!("009999"));
-    let fresh = complete_handshake_with_hello(&mut second, hello).await;
+    let mut fresh = open_session(&harness, hello).await;
     let default_window = ("EURUSD", trading_core::protocol::default_timeframe());
-    assert_eq!(selection(&fresh.history), default_window);
-    second
+    assert_eq!(selection(&fresh.window), default_window);
+    fresh
+        .service
         .send(BridgeClient::envelope(
             MessageType::HistorySnapshot,
             "snap-fresh",
-            Some(&fresh.session),
-            history_snapshot(&fresh.history_id, default_window.0, default_window.1),
+            Some(&fresh.handshake.session),
+            history_snapshot(&fresh.window_id, default_window.0, default_window.1),
         ))
         .await
         .unwrap();
@@ -274,10 +304,9 @@ async fn switching_to_another_account_and_back_reopens_the_previous_accounts_sel
     })
     .await;
     assert!(shown, "the other account's window is on screen");
-    drop_connection(&harness, second).await;
+    drop_connection(&harness, fresh).await;
 
-    let mut third = BridgeClient::connect(harness.addr).await.unwrap();
-    let reopened = complete_handshake(&mut third, &harness).await;
-    assert_eq!(selection(&reopened.history), ("GBPUSD", "H1"));
+    let third = open_session(&harness, valid_hello(None)).await;
+    assert_eq!(selection(&third.window), ("GBPUSD", "H1"));
     assert!(!harness.events.has_event("selection-fallback"));
 }

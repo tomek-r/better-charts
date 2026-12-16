@@ -387,28 +387,21 @@ fn compile_one(
     })
 }
 
-/// Compiles the installed copies in `installed` order — the indicator first, as
-/// the install step reports them — and returns one result per compiled file.
+/// Compiles every installed copy in `installed` order — the bridge EA first, as the
+/// install step reports them — and returns one result per file.
 ///
-/// A file that is not our indicator still yields its result when it has errors; a
-/// broken indicator ends the run after its own result, because the expert advisor
-/// loads it through `iCustom` and could only report the missing dependency on top.
-/// Any other failure ends the run as an error, since the outcome of that file is
-/// unknown.
+/// The two files compile independently, because the bridge EA loads no other
+/// program, so a file with compile errors still leaves the other file's result in
+/// the list. Only a compile that cannot be carried out at all ends the run as an
+/// error, since the outcome of that file is unknown.
 pub fn compile_installed(
     installation: &Mt5Installation,
     data_folder: &Path,
     installed: &[InstalledFile],
     runner: &dyn CommandRunner,
 ) -> Result<Vec<CompileResult>, CompileError> {
-    let mut results = Vec::with_capacity(installed.len());
-    for installed_file in installed {
-        let result = compile_one(installation, data_folder, installed_file, runner)?;
-        let indicator_failed = result.file == Mql5File::Indicator && result.errors > 0;
-        results.push(result);
-        if indicator_failed {
-            break;
-        }
-    }
-    Ok(results)
+    installed
+        .iter()
+        .map(|installed_file| compile_one(installation, data_folder, installed_file, runner))
+        .collect()
 }

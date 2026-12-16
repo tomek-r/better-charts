@@ -188,6 +188,7 @@ impl BridgeState {
             chart_selection: Arc::new(Mutex::new(ChartSelectionMemory::default())),
             pending_history: Arc::new(Mutex::new(None)),
             expected_history: Arc::new(Mutex::new(None)),
+            pending_chart_feed: Arc::new(Mutex::new(None)),
             pending_history_page: Arc::new(Mutex::new(None)),
             expected_history_page: Arc::new(Mutex::new(None)),
             indicator_series: Arc::new(Mutex::new(IndicatorSeriesState::default())),

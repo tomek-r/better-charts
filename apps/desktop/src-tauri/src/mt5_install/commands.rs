@@ -43,7 +43,7 @@ use super::restart::{
 use crate::app_settings::AppSettingsState;
 use crate::bridge::accept::expect_restarted_terminal;
 use crate::bridge::state::{tauri_events, BridgeConnectionState, BridgeState};
-use crate::download_resources::{EXPERT_ADVISOR_RESOURCE, INDICATOR_RESOURCE};
+use crate::download_resources::{EXPERT_ADVISOR_RESOURCE, HISTORY_READER_RESOURCE};
 use crate::execution_adapter::{ExecutionAdapterState, ExecutionQueueView};
 use crate::mt5_backend::Mt5BackendState;
 
@@ -88,7 +88,7 @@ pub(crate) type ReportedLayout = Layout;
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Mt5InstallReport {
-    /// One entry per installed file, indicator first as the install step writes it.
+    /// One entry per installed file, bridge EA first as the install step writes it.
     pub files: Vec<FileReport>,
 }
 
@@ -109,8 +109,8 @@ pub(crate) struct FileReport {
     /// Host path of the installed copy.
     pub path: String,
     pub outcome: ReportedOutcome,
-    /// `None` when the file was not compiled: a broken indicator ends the run, so
-    /// the expert advisor that loads it is never compiled.
+    /// `None` when the file was not compiled: the compile run ended with an error
+    /// before reaching it.
     pub compiled: Option<CompileResult>,
 }
 
@@ -315,7 +315,7 @@ fn resolve_bundled_resource(app: &AppHandle, resource: &str) -> Result<PathBuf, 
 fn bundled_sources(app: &AppHandle) -> Result<BundledSources, String> {
     Ok(BundledSources {
         expert_advisor: resolve_bundled_resource(app, EXPERT_ADVISOR_RESOURCE)?,
-        indicator: resolve_bundled_resource(app, INDICATOR_RESOURCE)?,
+        history_reader: resolve_bundled_resource(app, HISTORY_READER_RESOURCE)?,
     })
 }
 

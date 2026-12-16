@@ -13,11 +13,11 @@ use tauri::{path::BaseDirectory, AppHandle, Manager};
 /// and file name from this path, so the shipped names have one definition.
 pub(crate) const EXPERT_ADVISOR_RESOURCE: &str = "mql5/Experts/BetterChartsBridge.mq5";
 
-/// Bundled tick history indicator, named the same way for the same reason.
-pub(crate) const INDICATOR_RESOURCE: &str = "mql5/Indicators/BetterChartsTickHistoryReader.mq5";
+/// Bundled history reader EA, named the same way for the same reason.
+pub(crate) const HISTORY_READER_RESOURCE: &str = "mql5/Experts/BetterChartsHistoryReader.mq5";
 
 /// The only resources the setup guide can save.
-const SAVED_RESOURCES: &[&str] = &[EXPERT_ADVISOR_RESOURCE, INDICATOR_RESOURCE];
+const SAVED_RESOURCES: &[&str] = &[EXPERT_ADVISOR_RESOURCE, HISTORY_READER_RESOURCE];
 
 /// Copy a bundled resource to `destination`. Fails closed unless `resource` is
 /// in `SAVED_RESOURCES`.

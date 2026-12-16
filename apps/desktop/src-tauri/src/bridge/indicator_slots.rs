@@ -3,11 +3,11 @@
 //! one entry per caller key, ordered oldest first, and a newer request for a key
 //! replaces the older one together with the response it still awaited.
 //!
-//! A route whose requests the history service serves one at a time claims one
+//! A route whose requests the history reader serves one at a time claims one
 //! entry and asks for the next only once that one was answered or failed, letting
 //! a feed-following request go before the other waiting ones but never twice in a
 //! row while another one waits ([`LatestPerKeySlots::claim_next`]); the series
-//! route, which the history service serves several pages of at once, claims every
+//! route, which the history reader serves several pages of at once, claims every
 //! waiting entry ([`LatestPerKeySlots::claim_waiting`]).
 //!
 //! Each route keeps its slots apart from the chart's own slots and from the tick
@@ -26,7 +26,7 @@ pub(crate) trait KeyedRoute: Clone {
     /// Keys this route keeps at once, queued or awaited; a request for a new key
     /// beyond the bound drops the oldest one.
     const MAX_KEYS: usize;
-    /// Request-id family of the route. The history service echoes it on the
+    /// Request-id family of the route. The history reader echoes it on the
     /// answer and on a correlated error, which is how a frame finds the key it
     /// answers.
     const ID_PREFIX: &'static str;

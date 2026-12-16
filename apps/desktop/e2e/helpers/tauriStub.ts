@@ -591,15 +591,15 @@ export async function installTauriStub(
       install_to_mt5: {
         files: [
           {
-            file: 'indicator',
-            path: '/mt5/drive_c/Program Files/MetaTrader 5/MQL5/Indicators/BetterChartsTickHistoryReader.mq5',
-            outcome: 'installed',
+            file: 'expertAdvisor',
+            path: '/mt5/drive_c/Program Files/MetaTrader 5/MQL5/Experts/Advisors/BetterChartsBridge.mq5',
+            outcome: 'updated',
             compiled: { errors: 0, warnings: 0, messages: [] },
           },
           {
-            file: 'expertAdvisor',
-            path: '/mt5/drive_c/Program Files/MetaTrader 5/MQL5/Experts/BetterChartsBridge.mq5',
-            outcome: 'updated',
+            file: 'historyReader',
+            path: '/mt5/drive_c/Program Files/MetaTrader 5/MQL5/Experts/Advisors/BetterChartsHistoryReader.mq5',
+            outcome: 'installed',
             compiled: { errors: 0, warnings: 0, messages: [] },
           },
         ],

@@ -3,7 +3,7 @@
 //| MT5 bridge: market data and guarded trading commands.   |
 //+------------------------------------------------------------------+
 #property strict
-#define BRIDGE_EXPERT_VERSION "1.022"
+#define BRIDGE_EXPERT_VERSION "1.023"
 #property version BRIDGE_EXPERT_VERSION
 #property description "Better Charts MT5 bridge: market data and trading commands."
 
@@ -34,22 +34,6 @@ input uint InpBridgeMaxTicksPerPage = 262144;
 #define BRIDGE_CONNECT_TIMEOUT  500
 #define BRIDGE_HEARTBEAT_MS     2000
 #define BRIDGE_HANDSHAKE_TIMEOUT_MS 3000
-// Tick reader result files: page magic, then a fixed 16-byte NUL-padded ASCII
-// version, then int error, int count and the ticks. The version probe reads
-// this header; any other magic is rejected as an outdated reader.
-#define BRIDGE_READER_MAGIC         0x54435032
-#define BRIDGE_READER_VERSION_BYTES 16
-#define BRIDGE_READER_HEADER_BYTES  28
-// Bar pages: int magic, the same 16-byte version, int flags, int error, int
-// count, then `count` MqlRates records. Bit 0 marks a ready page and bit 1 the
-// series' SERIES_SYNCHRONIZED state. The indicator reads them, never the EA.
-#define BRIDGE_BAR_READER_MAGIC         0x54434231
-#define BRIDGE_BAR_READER_HEADER_BYTES  32
-#define BRIDGE_READER_MODE_INITIAL_BARS 1
-#define BRIDGE_READER_MODE_RANGE_BARS   3
-// 3 s tolerates a slow terminal without delaying the connect; on expiry the
-// hello carries a null version and the app reports the reader as missing.
-#define BRIDGE_READER_PROBE_TIMEOUT_MS 3000
 #define BRIDGE_IDLE_TIMEOUT_MS  6000
 // MT5 never saves the chart a [StartUp] configuration opens, so an EA started
 // there moves to an ordinary chart; the app deletes the template (with the token).
@@ -81,8 +65,6 @@ ulong g_message_id=0;
 ulong g_heartbeat_sequence=0;
 uint g_max_frame_bytes=BRIDGE_MAX_FRAME;
 uint g_max_ticks_per_page=5000;
-// Names the result file of one bar-reader job, so no two attempts share one.
-ulong g_reader_job_sequence=0;
 // Negotiated per session in hello_ack; a partial close is refused unless true.
 bool g_partial_close_enabled=false;
 // Negotiated per session in hello_ack; no live tick stream is pushed unless true.
@@ -92,12 +74,6 @@ bool g_tick_stream_enabled=false;
 string g_tick_stream_symbol="";
 long g_tick_stream_from_ms=0;
 ulong g_trade_sequence=0;
-// One-shot reader version probe run before each connect. Empty = unknown.
-int g_probe_reader=INVALID_HANDLE;
-string g_probe_file="";
-ulong g_probe_started_ms=0;
-bool g_probe_active=false,g_probe_done=false;
-string g_reader_version="";
 string g_session_id="";
 bool g_history_ready=false;
 MqlRates g_last_bar;
@@ -197,7 +173,6 @@ void ScheduleReconnect()
 void CloseConnection()
   {
    ResetTickStream();
-   ClearPendingInitialHistory();
    ClearPendingSymbolSearch();
    if(g_socket!=INVALID_HANDLE)
      {
@@ -337,7 +312,7 @@ string ControlType(const string json)
    // the colon.
    static string types[]=
      {
-      "hello_ack","heartbeat_ack","history_request","tick_history_request",
+      "hello_ack","heartbeat_ack","history_request","tick_history_request","chart_feed_request",
       "symbol_search_request","symbol_info_request","risk_quote_request",
       "order_check_request","reconcile_request","order_submit_request",
       "order_modify_request","order_close_request","order_cancel_request","error"
@@ -515,7 +490,7 @@ bool SendHello()
    g_identity_server=AccountInfoString(ACCOUNT_SERVER);
    // Rust reads this once per session; remembered so a later change reconnects.
    g_hello_trading_enabled=TradingEnabled();
-   string hello=StringFormat("{\"v\":%d,\"type\":\"hello\",\"id\":\"ea-%I64u\",\"session_id\":null,\"sent_at_ms\":%I64u,\"payload\":{\"token\":\"%s\",\"terminal_id\":\"%s\",\"terminal_build\":%s,\"account_login\":\"%s\",\"broker_server\":\"%s\",\"chart_symbol\":\"%s\",\"expert_version\":\"%s\",\"tick_reader_version\":%s,\"partial_close\":true,\"tick_stream\":true,\"supported_timeframes\":%s,\"trading_enabled\":%s,\"transfer_limits\":{\"max_frame_bytes\":%u,\"max_ticks_per_page\":%u}}}",BRIDGE_PROTOCOL_VERSION,g_message_id,(ulong)TimeGMT()*1000,JsonEscape(InpBridgeToken),terminal_id,terminal_build,account_login,broker_server,JsonEscape(_Symbol),BRIDGE_EXPERT_VERSION,NullableJsonString(g_reader_version),SupportedTimeframesJson(),(g_hello_trading_enabled ? "true" : "false"),InpBridgeMaxFrameMiB*1048576,InpBridgeMaxTicksPerPage);
+   string hello=StringFormat("{\"v\":%d,\"type\":\"hello\",\"id\":\"ea-%I64u\",\"session_id\":null,\"sent_at_ms\":%I64u,\"payload\":{\"token\":\"%s\",\"terminal_id\":\"%s\",\"terminal_build\":%s,\"account_login\":\"%s\",\"broker_server\":\"%s\",\"chart_symbol\":\"%s\",\"expert_version\":\"%s\",\"partial_close\":true,\"tick_stream\":true,\"supported_timeframes\":%s,\"trading_enabled\":%s,\"transfer_limits\":{\"max_frame_bytes\":%u,\"max_ticks_per_page\":%u}}}",BRIDGE_PROTOCOL_VERSION,g_message_id,(ulong)TimeGMT()*1000,JsonEscape(InpBridgeToken),terminal_id,terminal_build,account_login,broker_server,JsonEscape(_Symbol),BRIDGE_EXPERT_VERSION,SupportedTimeframesJson(),(g_hello_trading_enabled ? "true" : "false"),InpBridgeMaxFrameMiB*1048576,InpBridgeMaxTicksPerPage);
    return SendFrame(hello);
   }
 
@@ -1524,220 +1499,10 @@ string CandleJson(const MqlRates &bar,const int digits)
                        (long)bar.time*1000,DoubleToString(bar.open,digits),DoubleToString(bar.high,digits),DoubleToString(bar.low,digits),DoubleToString(bar.close,digits),bar.tick_volume,bar.spread,bar.real_volume);
   }
 
-// The comma-separated candle objects of one snapshot payload.
-string BuildCandlesJson(const MqlRates &rates[],const int copied,const int digits)
-  {
-   string candles="";
-   if(copied>0) StringReserve(candles,copied*140);
-   for(int i=0;i<copied;i++)
-     {
-      if(i>0) candles+=",";
-      candles+=CandleJson(rates[i],digits);
-     }
-   return candles;
-  }
-
 void SendProtocolError(const string code,const string message)
   {
    const string payload=StringFormat("{\"code\":\"%s\",\"message\":\"%s\",\"retryable\":false}",JsonEscape(code),JsonEscape(message));
    SendFrame(SessionEnvelope("error","ea-",payload));
-  }
-
-bool SendHistorySnapshot(const string request_id,const string symbol,const string timeframe_name,const ENUM_TIMEFRAMES timeframe,const long bars)
-  {
-   // The newest window request wins: a still-waiting older one is dropped.
-   ClearPendingInitialHistory();
-   if(bars<1 || bars>1000)
-     {
-      SendProtocolError("INVALID_MESSAGE","unsupported history request");
-      return false;
-     }
-   // A symbol this terminal does not have fails just this request: the error
-   // carries the request id, so the bridge clears it and keeps the session.
-   if(!EnsureSymbol(symbol))
-     {
-      SendCorrelatedHistoryError(request_id,"symbol not available");
-      return false;
-     }
-   ParkInitialHistory(request_id,symbol,timeframe_name,timeframe,bars);
-   // The first attempt starts now; PollPendingInitialHistory retries on the
-   // timer when the series needs longer, without ever blocking the timer turn.
-   if(!LaunchBarReader(symbol,timeframe,BRIDGE_READER_MODE_INITIAL_BARS,0,bars,g_pending_initial.job.reader,g_pending_initial.job.file,g_pending_initial.job.attempt_ms))
-     {
-      ClearPendingInitialHistory();
-      SendCorrelatedHistoryError(request_id,"bar history reader unavailable");
-      return false;
-     }
-   return true;
-  }
-
-// Releases one reader indicator and deletes its page file, so a finished or a
-// superseded attempt leaves neither a handle nor a stale file behind.
-void ReleaseReaderHandle(int &reader,string &file)
-  {
-   if(reader!=INVALID_HANDLE) IndicatorRelease(reader);
-   reader=INVALID_HANDLE;
-   if(file!="")
-     {
-      FileDelete(file);
-      FileDelete(file+".tmp");
-     }
-   file="";
-  }
-
-// One reader attempt for a bar page of `mode`: always a fresh one-shot
-// dependent indicator, so nothing of a failed attempt survives it. `attempt_ms`
-// is the moment the reader was launched. Bar history runs in the reader
-// indicator: CopyRates and iBarShift block for seconds while MT5 builds an
-// unopened series, so neither may run on the EA's timer.
-bool LaunchBarReader(const string symbol,const ENUM_TIMEFRAMES timeframe,const int mode,const long from_ms,const long bars,int &reader,string &file,ulong &attempt_ms)
-  {
-   ReleaseReaderHandle(reader,file);
-   const ulong now=GetTickCount64();
-   file=StringFormat("TradeCanvasTicks\\bars-%I64d-%I64u-%I64u.bin",ChartID(),now,++g_reader_job_sequence);
-   attempt_ms=now;
-   reader=iCustom(symbol,timeframe,"BetterChartsTickHistoryReader",from_ms,(uint)bars,file,mode);
-   return (reader!=INVALID_HANDLE);
-  }
-
-// Parses one bar page; false when the file is no whole page of this layout (a
-// wrong magic, an impossible count, or a size that does not match the count).
-// `copied` and `ready` are only meaningful on success; an unready page is
-// retried, never delivered.
-bool ReadBarReaderFile(const string file_path,const long max_bars,MqlRates &rates[],int &copied,bool &ready)
-  {
-   copied=0;
-   ready=false;
-   ArrayResize(rates,0);
-   const int file=FileOpen(file_path,FILE_READ|FILE_BIN);
-   if(file==INVALID_HANDLE) return false;
-   const int magic=FileReadInteger(file,INT_VALUE);
-   uchar version[BRIDGE_READER_VERSION_BYTES];
-   const uint version_bytes=FileReadArray(file,version,0,BRIDGE_READER_VERSION_BYTES);
-   const int flags=FileReadInteger(file,INT_VALUE);
-   // The reader's error code is advisory: flags and count already say whether
-   // the page is usable, so it is read only to reach the count.
-   FileReadInteger(file,INT_VALUE);
-   const int count=FileReadInteger(file,INT_VALUE);
-   bool valid=(version_bytes==(uint)BRIDGE_READER_VERSION_BYTES && magic==BRIDGE_BAR_READER_MAGIC &&
-               count>=0 && count<=max_bars &&
-               FileSize(file)==BRIDGE_BAR_READER_HEADER_BYTES+(ulong)count*sizeof(MqlRates));
-   if(valid && count>0)
-     {
-      if(ArrayResize(rates,count)!=count) valid=false;
-      else if(FileReadArray(file,rates,0,count)!=(uint)count) valid=false;
-     }
-   FileClose(file);
-   if(!valid) return false;
-   copied=count;
-   ready=((flags&1)!=0);
-   return true;
-  }
-
-// One bar-reader job: the dependent reader, its result file and the retry and
-// deadline clocks of the request that owns it. Both the initial history and
-// every waiting older-history page advance one job through StepBarReaderJob.
-enum BarJobStep
-  {
-   BAR_JOB_WAIT=0,
-   BAR_JOB_READY=1,
-   BAR_JOB_UNAVAILABLE=2,
-   BAR_JOB_FAILED=3,
-   BAR_JOB_TIMEOUT=4
-  };
-
-struct BarReaderJob
-  {
-   int             reader;
-   string          file;
-   ulong           attempt_ms;
-   ulong           deadline_ms;
-  };
-
-// The initial history is sent only once MT5 reports its series synchronized:
-// before that, CopyRates returns stale bars while the terminal downloads the
-// rest. The reader reports the flag with its page, so the request waits on the
-// timer and, if the series never synchronizes, ends with a correlated error.
-#define BRIDGE_INITIAL_HISTORY_SYNC_TIMEOUT_MS 10000
-
-struct PendingInitialHistory
-  {
-   bool            active;
-   string          request_id;
-   string          symbol;
-   string          timeframe_name;
-   ENUM_TIMEFRAMES timeframe;
-   long            bars;
-   BarReaderJob    job;
-  };
-
-PendingInitialHistory g_pending_initial;
-
-void ClearPendingInitialHistory()
-  {
-   ReleaseReaderHandle(g_pending_initial.job.reader,g_pending_initial.job.file);
-   g_pending_initial.active=false;
-  }
-
-void ParkInitialHistory(const string request_id,const string symbol,const string timeframe_name,const ENUM_TIMEFRAMES timeframe,const long bars)
-  {
-   g_pending_initial.active=true;
-   g_pending_initial.request_id=request_id;
-   g_pending_initial.symbol=symbol;
-   g_pending_initial.timeframe_name=timeframe_name;
-   g_pending_initial.timeframe=timeframe;
-   g_pending_initial.bars=bars;
-   g_pending_initial.job.deadline_ms=GetTickCount64()+BRIDGE_INITIAL_HISTORY_SYNC_TIMEOUT_MS;
-  }
-
-bool DeliverInitialHistory(const string request_id,const string symbol,const string timeframe_name,const ENUM_TIMEFRAMES timeframe,const long bars,const MqlRates &rates[],const int copied)
-  {
-   const int digits=(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS);
-   string snapshot=SessionEnvelopePrefix("history_snapshot","ea-history-")+
-                   StringFormat("{\"request_id\":\"%s\",\"symbol\":\"%s\",\"timeframe\":\"%s\",\"complete\":%s,\"candles\":[",JsonEscape(request_id),JsonEscape(symbol),timeframe_name,(copied==(int)bars?"true":"false"));
-   snapshot+=BuildCandlesJson(rates,copied,digits);
-   snapshot+="]}}";
-   if(!SendFrame(snapshot))
-     {
-      SendProtocolError("FRAME_TOO_LARGE","history snapshot exceeds frame limit");
-      return false;
-     }
-   g_last_bar=rates[copied-1];
-   g_have_last_bar=true;
-   g_history_ready=true;
-   g_active_symbol=symbol;
-   g_active_timeframe_name=timeframe_name;
-   g_active_timeframe=timeframe;
-   return true;
-  }
-
-// A waiting reader job re-reads an unready series this often, so MT5 is not
-// asked to relaunch the reader on every timer turn.
-#define BRIDGE_HISTORY_PAGE_RETRY_MS    250
-
-// Advances one job by at most one reader step: a first attempt (or a retry after
-// an unready page) on this turn, its result file on a later one. The slower retry
-// cadence spares MT5 from relaunching the reader every turn.
-BarJobStep StepBarReaderJob(BarReaderJob &job,const string symbol,const ENUM_TIMEFRAMES timeframe,const int mode,const long from_ms,const long max_bars,const ulong now,MqlRates &rates[],int &copied)
-  {
-   if(job.reader==INVALID_HANDLE)
-     {
-      if(now>=job.deadline_ms) return BAR_JOB_TIMEOUT;
-      if(job.attempt_ms!=0 && now-job.attempt_ms<BRIDGE_HISTORY_PAGE_RETRY_MS) return BAR_JOB_WAIT;
-      if(!LaunchBarReader(symbol,timeframe,mode,from_ms,max_bars,job.reader,job.file,job.attempt_ms)) return BAR_JOB_UNAVAILABLE;
-      return BAR_JOB_WAIT;
-     }
-   if(FileIsExist(job.file))
-     {
-      bool ready=false;
-      const bool valid=ReadBarReaderFile(job.file,max_bars,rates,copied,ready);
-      // Releases the reader and deletes the page file either way.
-      ReleaseReaderHandle(job.reader,job.file);
-      if(!valid) return BAR_JOB_FAILED;
-      if(ready) return BAR_JOB_READY;
-     }
-   if(now>=job.deadline_ms) return BAR_JOB_TIMEOUT;
-   return BAR_JOB_WAIT;
   }
 
 // A correlated failure of one market-data request: the frame carries the
@@ -1755,34 +1520,6 @@ void SendCorrelatedHistoryError(const string request_id,const string reason)
    SendCorrelatedError(request_id,reason,"history page error send failed");
   }
 
-// Drives the waiting initial history on the timer: one reader step at a time; a
-// deadline or a reader failure ends it with the correlated error.
-void PollPendingInitialHistory()
-  {
-   if(!g_pending_initial.active || g_state!=BRIDGE_READY) return;
-   const ulong now=GetTickCount64();
-   const string request_id=g_pending_initial.request_id;
-   const string symbol=g_pending_initial.symbol;
-   const string timeframe_name=g_pending_initial.timeframe_name;
-   const ENUM_TIMEFRAMES timeframe=g_pending_initial.timeframe;
-   const long bars=g_pending_initial.bars;
-   MqlRates rates[];
-   int copied=0;
-   const BarJobStep step=StepBarReaderJob(g_pending_initial.job,symbol,timeframe,BRIDGE_READER_MODE_INITIAL_BARS,0,bars,now,rates,copied);
-   if(step==BAR_JOB_READY && copied>0)
-     {
-      ClearPendingInitialHistory();
-      DeliverInitialHistory(request_id,symbol,timeframe_name,timeframe,bars,rates,copied);
-      return;
-     }
-   // A synchronized series without a usable bar is retried until the deadline.
-   if(step==BAR_JOB_WAIT || (step==BAR_JOB_READY && now<g_pending_initial.job.deadline_ms)) return;
-   ClearPendingInitialHistory();
-   if(step==BAR_JOB_UNAVAILABLE) SendCorrelatedHistoryError(request_id,"bar history reader unavailable");
-   else if(step==BAR_JOB_FAILED) SendCorrelatedHistoryError(request_id,"bar history reader failed");
-   else SendCorrelatedHistoryError(request_id,"history synchronization timed out");
-  }
-
 string TickJson(const MqlTick &tick,const int digits)
   {
    return "{"+TickJsonFields(tick,digits)+"}";
@@ -1792,90 +1529,6 @@ string TickJsonFields(const MqlTick &tick,const int digits)
   {
    return StringFormat("\"time_ms\":%I64d,\"bid\":\"%s\",\"ask\":\"%s\",\"last\":\"%s\",\"volume\":%I64u,\"volume_real\":\"%s\",\"flags\":%u",
                        tick.time_msc,DoubleToString(tick.bid,digits),DoubleToString(tick.ask,digits),DoubleToString(tick.last,digits),tick.volume,DoubleToString(tick.volume_real,8),(uint)tick.flags);
-  }
-
-void ReleaseReaderProbe()
-  {
-   ReleaseReaderHandle(g_probe_reader,g_probe_file);
-   g_probe_active=false;
-  }
-
-// Accepts only "<digits>.<digits>" (the MT5 #property version format).
-bool ValidReaderVersion(const string version)
-  {
-   const int length=StringLen(version);
-   if(length<3 || length>=BRIDGE_READER_VERSION_BYTES) return false;
-   int dot=-1;
-   for(int i=0;i<length;i++)
-     {
-      const ushort ch=StringGetCharacter(version,i);
-      if(ch=='.')
-        {
-         if(dot>=0 || i==0 || i==length-1) return false;
-         dot=i;
-        }
-      else if(ch<'0' || ch>'9') return false;
-     }
-   return dot>0;
-  }
-
-// Parses the probe page header. Returns false for anything but a current
-// versioned page, so an unversioned or malformed reader reports a null version.
-bool ParseReaderVersion(const int file,string &version)
-  {
-   version="";
-   if(FileSize(file)<BRIDGE_READER_HEADER_BYTES) return false;
-   if(FileReadInteger(file,INT_VALUE)!=BRIDGE_READER_MAGIC) return false;
-   uchar raw[BRIDGE_READER_VERSION_BYTES];
-   if(FileReadArray(file,raw,0,BRIDGE_READER_VERSION_BYTES)!=(uint)BRIDGE_READER_VERSION_BYTES) return false;
-   string parsed="";
-   int end=0;
-   while(end<BRIDGE_READER_VERSION_BYTES && raw[end]!=0)
-     {
-      parsed+=CharToString(raw[end]);
-      end++;
-     }
-   for(int i=end;i<BRIDGE_READER_VERSION_BYTES;i++)
-      if(raw[i]!=0) return false;
-   if(!ValidReaderVersion(parsed)) return false;
-   version=parsed;
-   return true;
-  }
-
-void FinishReaderProbe(const string version)
-  {
-   g_reader_version=version;
-   ReleaseReaderProbe();
-   g_probe_done=true;
-   PrintFormat("BetterChartsBridge tick reader version: %s",(version=="" ? "unavailable" : version));
-  }
-
-// Nonblocking: each call does a bounded amount of work and returns false while
-// the probe is pending, so the timer keeps running. Returns true when settled.
-bool RunReaderProbe()
-  {
-   if(g_probe_done) return true;
-   const ulong now=GetTickCount64();
-   if(!g_probe_active)
-     {
-      g_probe_file=StringFormat("TradeCanvasTicks\\probe-%I64d-%I64u.bin",ChartID(),now);
-      FileDelete(g_probe_file);
-      FileDelete(g_probe_file+".tmp");
-      g_probe_started_ms=now;
-      g_probe_active=true;
-      g_probe_reader=iCustom(_Symbol,PERIOD_M1,"BetterChartsTickHistoryReader",(long)TimeCurrent()*1000,(uint)2,g_probe_file);
-      if(g_probe_reader==INVALID_HANDLE) { FinishReaderProbe(""); return true; }
-      return false;
-     }
-   if(now-g_probe_started_ms>=BRIDGE_READER_PROBE_TIMEOUT_MS) { FinishReaderProbe(""); return true; }
-   if(!FileIsExist(g_probe_file)) return false;
-   const int file=FileOpen(g_probe_file,FILE_READ|FILE_BIN);
-   if(file==INVALID_HANDLE) return false;
-   string version;
-   const bool ok=ParseReaderVersion(file,version);
-   FileClose(file);
-   FinishReaderProbe(ok ? version : "");
-   return true;
   }
 
 // Skips the JSON whitespace before the next token.
@@ -2055,9 +1708,37 @@ bool PollTickStream(const MqlTick &quote)
    return true;
   }
 
+// The history reader has already delivered this window, so the chart's series is
+// the one the live feed reads; the app asks for the feed once the window arrived.
+void ActivateChartFeed(const string symbol,const string timeframe_name)
+  {
+   g_history_ready=false;
+   g_have_last_bar=false;
+   g_have_last_quote=false;
+   g_active_symbol="";
+   ResetTickStream();
+   ENUM_TIMEFRAMES timeframe=PERIOD_M1;
+   if(!ParseTimeframe(timeframe_name,timeframe))
+     {
+      SendProtocolError("INVALID_MESSAGE","unsupported timeframe");
+      return;
+     }
+   if(!EnsureSymbol(symbol))
+     {
+      PrintFormat("BetterChartsBridge chart feed for %s unavailable: symbol not in this terminal",symbol);
+      return;
+     }
+   g_active_symbol=symbol;
+   g_active_timeframe_name=timeframe_name;
+   g_active_timeframe=timeframe;
+   g_history_ready=true;
+  }
+
 void PollCurrentBar()
   {
    if(!g_history_ready || g_state!=BRIDGE_READY || g_active_symbol=="") return;
+   // SeriesInfoInteger answers at once; an EA's CopyRates would wait while MT5 builds the series.
+   if(SeriesInfoInteger(g_active_symbol,g_active_timeframe,SERIES_SYNCHRONIZED)==0) return;
    MqlRates current[];
    ArraySetAsSeries(current,false);
    if(CopyRates(g_active_symbol,g_active_timeframe,0,1,current)!=1) return;
@@ -2915,34 +2596,22 @@ void HandleFrame(const string json)
    else if(type=="heartbeat_ack") g_last_rx_ms=GetTickCount64();
    else if(type=="history_request")
      {
-      const string request_id=JsonStringField(json,"id");
-      const string symbol=JsonStringField(json,"symbol");
-      const string timeframe=JsonStringField(json,"timeframe");
-      const long bars=JsonIntegerField(json,"bars",0);
-      const long before_ms=JsonIntegerField(json,"before_ms",-1);
-      if(before_ms>0)
-        {
-         // Older pages are read by the history service: answer the correlated
-         // error so this request fails, never the session.
-         SendCorrelatedHistoryError(request_id,"history is served by the history service");
-        }
-      else
-        {
-         ENUM_TIMEFRAMES requested_timeframe;
-         g_history_ready=false;
-         g_have_last_bar=false;
-         g_have_last_quote=false;
-         g_active_symbol="";
-         ResetTickStream();
-         if(!ParseTimeframe(timeframe,requested_timeframe)) SendProtocolError("INVALID_MESSAGE","unsupported timeframe");
-         else SendHistorySnapshot(request_id,symbol,timeframe,requested_timeframe,bars);
-        }
+      // The history reader serves the chart's window and every page, so a
+      // history_request reaching the EA fails just that request, the
+      // session never.
+      SendCorrelatedHistoryError(JsonStringField(json,"id"),"history is served by the history reader");
      }
    else if(type=="tick_history_request")
      {
-      // Tick pages are served by the history service only; nothing of the
+      // Tick pages are served by the history reader only; nothing of the
       // request is read here, so every page is refused the same way.
-      SendCorrelatedHistoryError(JsonStringField(json,"id"),"history is served by the history service");
+      SendCorrelatedHistoryError(JsonStringField(json,"id"),"history is served by the history reader");
+     }
+   else if(type=="chart_feed_request")
+     {
+      const string symbol=JsonStringField(json,"symbol");
+      const string timeframe=JsonStringField(json,"timeframe");
+      ActivateChartFeed(symbol,timeframe);
      }
    else if(type=="symbol_search_request")
      {
@@ -3035,8 +2704,6 @@ void TryConnect()
   {
    const ulong now=GetTickCount64();
    if(now<g_next_connect_ms) return;
-   // The reader version goes into hello; settle the probe first, without blocking.
-   if(!RunReaderProbe()) return;
    g_state=BRIDGE_CONNECTING;
    ResetLastError();
    g_socket=SocketCreate(SOCKET_DEFAULT);
@@ -3057,7 +2724,6 @@ void TryConnect()
    g_session_id="";
    g_partial_close_enabled=false;
    g_tick_stream_enabled=false;
-   ClearPendingInitialHistory();
    ClearPendingSymbolSearch();
    ResetTickStream();
    g_history_ready=false;
@@ -3077,8 +2743,6 @@ void TryConnect()
    g_last_heartbeat_ms=now;
    g_warned_oversize=false;
    const bool hello_sent=SendHello();
-   // Probe again on the next connect: the reader may be updated meanwhile.
-   g_probe_done=false;
    if(!hello_sent) { DisconnectAndRetry("hello send failed"); return; }
    g_state=BRIDGE_HELLO_SENT;
    Print("BetterChartsBridge connected; awaiting handshake");
@@ -3202,7 +2866,6 @@ void OnTimer()
          g_last_portfolio_poll_ms=now;
         }
      }
-   PollPendingInitialHistory();
    PollPendingSymbolSearch();
   }
 
@@ -3215,10 +2878,6 @@ int OnInit()
    g_handoff_pending=(MQLInfoInteger(MQL_STARTED_FROM_CONFIG)!=0);
    PrintFormat("BetterChartsBridge control client: host=%s port=%u trading_enabled=%s",InpBridgeHost,InpBridgePort,(TradingEnabled() ? "yes" : "no"));
    g_next_connect_ms=0;
-   // Globals start at 0, which is not INVALID_HANDLE.
-   g_pending_initial.active=false;
-   g_pending_initial.job.reader=INVALID_HANDLE;
-   g_pending_initial.job.file="";
    g_symbol_search.active=false;
    g_symbol_search.body="";
    LoadCommandJournal();
@@ -3229,7 +2888,6 @@ int OnInit()
 void OnDeinit(const int reason)
   {
    EventKillTimer();
-   ReleaseReaderProbe();
    CloseConnection();
    if(g_accepted) GlobalVariableDel(BRIDGE_ACCEPTED_PREFIX+IntegerToString(ChartID()));
    ArrayFree(g_commands);

@@ -1,11 +1,11 @@
 //+------------------------------------------------------------------+
-//| BetterChartsHistory.mq5                                          |
-//| MT5 bridge history EA: read-only history pages.                  |
+//| BetterChartsHistoryReader.mq5                                    |
+//| MT5 bridge history reader: read-only history pages.              |
 //+------------------------------------------------------------------+
 #property strict
-#define BRIDGE_HISTORY_VERSION "1.001"
-#property version BRIDGE_HISTORY_VERSION
-#property description "Better Charts MT5 history EA: read-only history pages for the bridge. It never trades."
+#define BRIDGE_HISTORY_READER_VERSION "1.001"
+#property version BRIDGE_HISTORY_READER_VERSION
+#property description "Better Charts MT5 history reader: read-only history pages for the bridge. It never trades."
 
 #include <Generic\HashMap.mqh>
 
@@ -32,6 +32,9 @@ input uint InpBridgeMaxTicksPerPage = 262144;
 // heartbeating, which the host tolerates while it awaits the answer it asked for
 // (150 s). Giving up after 60 s always answers before the host gives up.
 #define BRIDGE_HISTORY_READ_DEADLINE_MS 60000
+// The chart's window answers within the app's initialHistorySyncTimeoutMs
+// (config/bridge.json), so the app's wait notice and this deadline end together.
+#define BRIDGE_INITIAL_HISTORY_SYNC_TIMEOUT_MS 10000
 // A series or symbol MT5 is still building is retried at this pace until then.
 #define BRIDGE_HISTORY_READ_RETRY_MS 100
 // CopyTicks answers a zero `from` with the newest ticks instead of the oldest,
@@ -399,12 +402,12 @@ bool TakeFrame(string &json)
    const uint length=FrameLength();
    if(length==0)
      {
-      Print("BetterChartsHistory rejected zero-length frame");
+      Print("BetterChartsHistoryReader rejected zero-length frame");
       return false;
      }
    if(length>g_max_frame_bytes)
      {
-      if(!g_warned_oversize) Print("BetterChartsHistory rejected oversized frame");
+      if(!g_warned_oversize) Print("BetterChartsHistoryReader rejected oversized frame");
       g_warned_oversize=true;
       return false;
      }
@@ -515,7 +518,7 @@ void CloseConnection()
 
 void DisconnectAndRetry(const string reason)
   {
-   if(reason!="") PrintFormat("BetterChartsHistory disconnected: %s",reason);
+   if(reason!="") PrintFormat("BetterChartsHistoryReader disconnected: %s",reason);
    CloseConnection();
    ScheduleReconnect();
   }
@@ -551,7 +554,7 @@ void SendRequestError(const string request_id,const string code,const string rea
 
 void SendCorrelatedHistoryError(const string request_id,const string reason)
   {
-   PrintFormat("BetterChartsHistory history request failed: id=%s reason=%s",request_id,reason);
+   PrintFormat("BetterChartsHistoryReader history request failed: id=%s reason=%s",request_id,reason);
    SendRequestError(request_id,"INTERNAL_ERROR",reason,"history page error send failed");
   }
 
@@ -567,7 +570,7 @@ bool SendHistoryHello()
    const string broker_server=JsonEscape(AccountInfoString(ACCOUNT_SERVER));
    g_identity_login=account_login;
    g_identity_server=AccountInfoString(ACCOUNT_SERVER);
-   const string hello=StringFormat("{\"v\":%d,\"type\":\"history_hello\",\"id\":\"ea-%I64u\",\"session_id\":null,\"sent_at_ms\":%I64u,\"payload\":{\"token\":\"%s\",\"terminal_id\":\"%s\",\"terminal_build\":%s,\"account_login\":\"%s\",\"broker_server\":\"%s\",\"history_service_version\":\"%s\",\"transfer_limits\":{\"max_frame_bytes\":%u,\"max_ticks_per_page\":%u},\"tick_price_counts\":true,\"tick_footprint_counts\":true,\"other_symbol_series\":true}}",BRIDGE_PROTOCOL_VERSION,g_message_id,(ulong)TimeGMT()*1000,JsonEscape(InpBridgeToken),terminal_id,terminal_build,account_login,broker_server,BRIDGE_HISTORY_VERSION,InpBridgeMaxFrameMiB*1048576,InpBridgeMaxTicksPerPage);
+   const string hello=StringFormat("{\"v\":%d,\"type\":\"history_hello\",\"id\":\"ea-%I64u\",\"session_id\":null,\"sent_at_ms\":%I64u,\"payload\":{\"token\":\"%s\",\"terminal_id\":\"%s\",\"terminal_build\":%s,\"account_login\":\"%s\",\"broker_server\":\"%s\",\"history_reader_version\":\"%s\",\"transfer_limits\":{\"max_frame_bytes\":%u,\"max_ticks_per_page\":%u},\"tick_price_counts\":true,\"tick_footprint_counts\":true,\"other_symbol_series\":true}}",BRIDGE_PROTOCOL_VERSION,g_message_id,(ulong)TimeGMT()*1000,JsonEscape(InpBridgeToken),terminal_id,terminal_build,account_login,broker_server,BRIDGE_HISTORY_READER_VERSION,InpBridgeMaxFrameMiB*1048576,InpBridgeMaxTicksPerPage);
    return SendFrame(hello);
   }
 
@@ -656,7 +659,7 @@ void HandleRefusal(const string json)
    if(refusal!=g_last_refusal)
      {
       g_last_refusal=refusal;
-      PrintFormat("BetterChartsHistory refused by the app: %s",refusal);
+      PrintFormat("BetterChartsHistoryReader refused by the app: %s",refusal);
      }
    if(g_state==BRIDGE_HELLO_SENT && IsPermanentRefusal(code))
      {
@@ -682,9 +685,9 @@ bool SeriesIsSynchronized(const string symbol,const ENUM_TIMEFRAMES timeframe)
 // a service has its own thread, so the wait blocks this program only. A series
 // still synchronizing is "not ready yet", never empty history, and the wait ends
 // at the deadline.
-bool ReadBars(const string symbol,const ENUM_TIMEFRAMES timeframe,const long bars,const long before_ms,MqlRates &rates[],int &copied)
+bool ReadBars(const string symbol,const ENUM_TIMEFRAMES timeframe,const long bars,const long before_ms,MqlRates &rates[],int &copied,const ulong deadline_ms)
   {
-   const ulong deadline=GetTickCount64()+BRIDGE_HISTORY_READ_DEADLINE_MS;
+   const ulong deadline=GetTickCount64()+deadline_ms;
    while(!IsStopped())
      {
       const bool synchronized=SeriesIsSynchronized(symbol,timeframe);
@@ -769,7 +772,7 @@ bool SendHistorySnapshotFrame(const string request_id,const string symbol,const 
    const ulong send_started_ms=GetTickCount64();
    const bool sent=SendFrame(snapshot);
    if(sent)
-      PrintFormat("BetterChartsHistory history page delivered: source=bars id=%s symbol=%s tf=%s bars=%d before_ms=%I64d complete=%s %s",request_id,symbol,timeframe_name,copied,before_ms,(complete ? "yes" : "no"),PageTimings(send_started_ms));
+      PrintFormat("BetterChartsHistoryReader history page delivered: source=bars id=%s symbol=%s tf=%s bars=%d before_ms=%I64d complete=%s %s",request_id,symbol,timeframe_name,copied,before_ms,(complete ? "yes" : "no"),PageTimings(send_started_ms));
    return sent;
   }
 
@@ -784,7 +787,7 @@ void HandleHistoryPageRequest(const string request_id,const string symbol,const 
    int copied=0;
    if(timeframe!=PERIOD_CURRENT && bars>=1 && bars<=BRIDGE_HISTORY_BARS_MAX && before_ms>0 && EnsureSymbol(symbol))
      {
-      if(!ReadBars(symbol,timeframe,bars,before_ms,rates,copied))
+      if(!ReadBars(symbol,timeframe,bars,before_ms,rates,copied,BRIDGE_HISTORY_READ_DEADLINE_MS))
         {
          SendCorrelatedHistoryError(request_id,"history page synchronization timed out");
          return;
@@ -794,8 +797,8 @@ void HandleHistoryPageRequest(const string request_id,const string symbol,const 
    SendHistorySnapshotFrame(request_id,symbol,timeframe_name,rates,copied,bars,true,before_ms);
   }
 
-// The newest `bars` candles with no anchor. The host serves the chart's window
-// from the EA, so this answers a request routed here only, in the same format.
+// The newest `bars` candles with no anchor. The host sends the chart's window
+// here; its deadline is the app's initial history deadline.
 void HandleHistoryWindowRequest(const string request_id,const string symbol,const string timeframe_name,const ENUM_TIMEFRAMES timeframe,const long bars)
   {
    if(bars<1 || bars>BRIDGE_HISTORY_BARS_MAX)
@@ -812,7 +815,7 @@ void HandleHistoryWindowRequest(const string request_id,const string symbol,cons
      }
    MqlRates rates[];
    int copied=0;
-   if(!ReadBars(symbol,timeframe,bars,0,rates,copied))
+   if(!ReadBars(symbol,timeframe,bars,0,rates,copied,BRIDGE_INITIAL_HISTORY_SYNC_TIMEOUT_MS))
      {
       SendCorrelatedHistoryError(request_id,"history synchronization timed out");
       return;
@@ -834,7 +837,7 @@ void FailTickHistory(const string reason)
   {
    const string request_id=g_tick_request;
    CancelTickHistory();
-   PrintFormat("BetterChartsHistory tick request failed: id=%s reason=%s",request_id,reason);
+   PrintFormat("BetterChartsHistoryReader tick request failed: id=%s reason=%s",request_id,reason);
    SendRequestError(request_id,TickFailureCode(reason),reason,"tick history error send failed");
   }
 
@@ -1051,7 +1054,7 @@ bool FastTickEncodingMatches(const MqlTick &tick,const TickRecordScales &scales)
    bool identical=(fast_size==text_size);
    for(int index=0;identical && index<fast_size;index++) identical=(fast_bytes[index]==text_bytes[index]);
    if(identical) return true;
-   PrintFormat("BetterChartsHistory fast tick encoding mismatch: fast=%s slow=%s",CharArrayToString(fast_bytes,0,fast_size),CharArrayToString(text_bytes,0,text_size));
+   PrintFormat("BetterChartsHistoryReader fast tick encoding mismatch: fast=%s slow=%s",CharArrayToString(fast_bytes,0,fast_size),CharArrayToString(text_bytes,0,text_size));
    return false;
   }
 
@@ -1162,7 +1165,7 @@ void SendRawTickPage()
    const int payload_size=g_tick_payload_size;
    const ulong send_started_ms=GetTickCount64();
    if(!SendPayloadBytes(g_tick_payload,g_tick_payload_size)) { DisconnectAndRetry("tick history snapshot send failed"); return; }
-   PrintFormat("BetterChartsHistory tick page delivered: source=ticks mode=raw records=%d bytes=%d complete=%s %s",emitted,payload_size,(g_tick_complete ? "yes" : "no"),PageTimings(send_started_ms));
+   PrintFormat("BetterChartsHistoryReader tick page delivered: source=ticks mode=raw records=%d bytes=%d complete=%s %s",emitted,payload_size,(g_tick_complete ? "yes" : "no"),PageTimings(send_started_ms));
    CancelTickHistory();
   }
 
@@ -1240,7 +1243,7 @@ void SendPriceTickPage()
    const int payload_size=g_tick_payload_size;
    const ulong send_started_ms=GetTickCount64();
    if(!SendPayloadBytes(g_tick_payload,g_tick_payload_size)) { DisconnectAndRetry("tick price snapshot send failed"); return; }
-   PrintFormat("BetterChartsHistory tick page delivered: source=ticks mode=prices records=%d prices=%d bytes=%d complete=%s %s",g_tick_accepted,g_price_count,payload_size,(g_tick_complete ? "yes" : "no"),PageTimings(send_started_ms));
+   PrintFormat("BetterChartsHistoryReader tick page delivered: source=ticks mode=prices records=%d prices=%d bytes=%d complete=%s %s",g_tick_accepted,g_price_count,payload_size,(g_tick_complete ? "yes" : "no"),PageTimings(send_started_ms));
    CancelTickHistory();
   }
 
@@ -1502,7 +1505,7 @@ void SendFootprintTickPage()
    const int payload_size=g_tick_payload_size;
    const ulong send_started_ms=GetTickCount64();
    if(!SendPayloadBytes(g_tick_payload,g_tick_payload_size)) { DisconnectAndRetry("tick footprint snapshot send failed"); return; }
-   PrintFormat("BetterChartsHistory tick page delivered: source=ticks mode=footprint records=%d trades=%d levels=%d bytes=%d complete=%s %s",g_tick_accepted,g_footprint_trades,g_footprint_level_count,payload_size,(g_tick_complete ? "yes" : "no"),PageTimings(send_started_ms));
+   PrintFormat("BetterChartsHistoryReader tick page delivered: source=ticks mode=footprint records=%d trades=%d levels=%d bytes=%d complete=%s %s",g_tick_accepted,g_footprint_trades,g_footprint_level_count,payload_size,(g_tick_complete ? "yes" : "no"),PageTimings(send_started_ms));
    CancelTickHistory();
   }
 
@@ -1581,7 +1584,7 @@ bool QueueTickHistory(const string request_id,const string symbol,const long fro
    g_tick_from=from_ms;
    g_tick_to=to_ms;
    g_tick_max=max_ticks;
-   Print("BetterChartsHistory tick history queued");
+   Print("BetterChartsHistoryReader tick history queued");
    return true;
   }
 
@@ -1671,7 +1674,7 @@ void HandleFrame(const string json)
       g_session_id=session_id;
       g_state=BRIDGE_READY;
       g_backoff_index=0;
-      Print("BetterChartsHistory handshake acknowledged");
+      Print("BetterChartsHistoryReader handshake acknowledged");
      }
    else if(type=="heartbeat_ack") g_last_rx_ms=GetTickCount64();
    else if(type=="history_request")
@@ -1796,14 +1799,14 @@ int OnInit()
   {
    if(!TransferLimitsValid())
      {
-      Print("BetterChartsHistory: invalid transfer limit inputs");
+      Print("BetterChartsHistoryReader: invalid transfer limit inputs");
       return INIT_PARAMETERS_INCORRECT;
      }
-   PrintFormat("BetterChartsHistory %s: host=%s port=%u",BRIDGE_HISTORY_VERSION,InpBridgeHost,InpBridgePort);
+   PrintFormat("BetterChartsHistoryReader %s: host=%s port=%u",BRIDGE_HISTORY_READER_VERSION,InpBridgeHost,InpBridgePort);
    g_next_connect_ms=0;
    if(!EventSetMillisecondTimer(BRIDGE_IDLE_MS))
      {
-      Print("BetterChartsHistory: timer unavailable");
+      Print("BetterChartsHistoryReader: timer unavailable");
       return INIT_FAILED;
      }
    return INIT_SUCCEEDED;
@@ -1816,6 +1819,6 @@ void OnDeinit(const int reason)
   {
    EventKillTimer();
    CloseConnection();
-   Print("BetterChartsHistory stopped");
+   Print("BetterChartsHistoryReader stopped");
   }
 //+------------------------------------------------------------------+

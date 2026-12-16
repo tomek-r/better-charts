@@ -2,8 +2,8 @@
 
 [BetterChartsBridge.mq5](Experts/BetterChartsBridge.mq5) is the TCP client and
 only component that calls the MT5 trading API.
-[BetterChartsTickHistoryReader.mq5](Indicators/BetterChartsTickHistoryReader.mq5)
-is a hidden helper for tick-history synchronization. All of them require
+[BetterChartsHistoryReader.mq5](Experts/BetterChartsHistoryReader.mq5) is the
+read-only expert that serves every history read. Both require
 compilation in MetaEditor with 0 errors and 0 warnings. Follow the
 [connection instructions](../../README.md#connect-to-metatrader-5).
 
@@ -19,7 +19,8 @@ compilation in MetaEditor with 0 errors and 0 warnings. Follow the
 
 Allow only the local endpoint in MT5's Expert Advisor settings. DLL imports
 are unnecessary. Start the desktop listener before attaching the EA; attach
-one bridge EA and do not manually add the tick reader to a chart.
+one bridge EA, and the history reader to a second chart (see
+[History reader](#history-reader)).
 
 Trading permissions are observed during the handshake. Reattach the EA after
 changing them. Risk preview, OrderCheck and reconciliation are read-only;
@@ -27,15 +28,18 @@ submit/modify/close/cancel can execute trades. Commands are session-bound,
 journaled and sequential, with no automatic retries. See the
 [protocol contract](../../docs/protocol/bridge-v1.md).
 
-EA version `1.022` serves no history. The chart's initial window is the only
-history the EA reads, through the reader indicator as since `1.017`, and every
-other history read belongs to the [history service](#history-service), which is
-required for any history beyond that window: a `history_request` carrying
-`before_ms`, and any `tick_history_request`, reaching the EA's socket is answered
-with the correlated error `history is served by the history service` and the
-session stays up. The hello no longer carries `tick_price_counts`,
-`tick_footprint_counts` or `other_symbol_series`, and the pending older-page
-queue, the tick page builder and its prefetch are gone.
+EA version `1.023` serves no history at all: the chart's window comes from the
+[history reader](#history-reader) too, so the EA no longer loads the
+`BetterChartsTickHistoryReader` indicator (removed, with its version probe and
+the hello's `tick_reader_version`). Every `history_request` and
+`tick_history_request` reaching the EA's socket is answered with the correlated
+error `history is served by the history reader` and the session stays up. The
+EA starts its live feed when the app sends `chart_feed_request` for the window
+the reader delivered, and skips its current-bar read while MT5 reports that
+series unsynchronized. `1.022` kept only the chart's initial window, read
+through the indicator, and dropped `tick_price_counts`, `tick_footprint_counts`
+and `other_symbol_series` from the hello with the pending older-page queue, the
+tick page builder and its prefetch.
 
 EA version `1.020` keeps one copy per terminal: once the app has accepted a copy
 (it accepts only the version it installs), every copy the app has not accepted —
@@ -47,8 +51,8 @@ EA version `1.018` moves itself from the chart a startup configuration opened
 (the app's "Install and restart MT5") onto an ordinary chart of the same symbol
 and period before it connects, because MT5 does not save that startup chart; the
 template it uses (`BetterChartsBridgeHandoff.tpl`) is deleted by the app with its
-other startup files. EA version `1.017` reads the chart's initial window
-through the `BetterChartsTickHistoryReader` indicator (reader `1.002`, bar
+other startup files. EA versions `1.017` to `1.022` read the chart's initial
+window through the since removed `BetterChartsTickHistoryReader` indicator (bar
 mode), so `CopyRates`/`iBarShift` never run on the EA's timer: a series MT5 is
 still building can no longer stall the 20 ms timer turn, and heartbeats, quotes
 and commands keep flowing. The EA polls the reader's result file on each turn,
@@ -59,27 +63,20 @@ removed that.) `1.012` advertised `other_symbol_series` and, when the app
 negotiated it, served older-history pages of any symbol the terminal had (the
 indicator series route), keeping a pending page of another symbol across
 active-symbol changes; `1.022` removed the capability and the paging with it, and
-the history service negotiates `other_symbol_series` now. `1.011` ends the reconcile history window 60 s past the server clock (the later of `TimeTradeServer()` and `TimeCurrent()`), so a deal booked after the last quote is no longer left out of a snapshot that reports `complete=true`. It also answers a window history request for a symbol the terminal does not have with the correlated history error (envelope `id` = request id, message `symbol not available`) instead of an uncorrelated `INVALID_MESSAGE` that ended the session. The account snapshot carries `account_company` (`ACCOUNT_COMPANY`, trimmed, at most 128 characters, `null` when empty). Every heartbeat also carries `broker_utc_offset_minutes` (`TimeTradeServer() - TimeGMT()` rounded to 15 minutes, `null` outside ±14 h). `1.010` adds `account_equity` (`ACCOUNT_EQUITY`) to OrderCheck results; the margin projection uses it instead of the check result's own `equity`, which MT5 leaves at 0 when the check was not evaluated (for example retcode 10027). `1.008` reconnects (`trading permission changed`) when the MT5 trading permission (for example the Algo Trading button) differs from the value advertised in the hello, so the app learns the current `trading_enabled` without a restart; the new session still needs the handshake and complete reconciliation. `1.007` adds the margin projection inputs (`margin_at_fill`, `account_margin_used`, `account_free_margin` on OrderCheck results) and the account margin-call and stop-out levels. `1.006` reconnects cleanly when the MT5 account changes: the identity check now runs before any account-stamped frame (heartbeat, portfolio snapshot), not only before account snapshots. `1.005` speeds up exact tick price aggregation (integer price keys). `1.004` added partial close (negotiated `partial_close` capability) and
+the history reader negotiates `other_symbol_series` now. `1.011` ends the reconcile history window 60 s past the server clock (the later of `TimeTradeServer()` and `TimeCurrent()`), so a deal booked after the last quote is no longer left out of a snapshot that reports `complete=true`. It also answers a window history request for a symbol the terminal does not have with the correlated history error (envelope `id` = request id, message `symbol not available`) instead of an uncorrelated `INVALID_MESSAGE` that ended the session. The account snapshot carries `account_company` (`ACCOUNT_COMPANY`, trimmed, at most 128 characters, `null` when empty). Every heartbeat also carries `broker_utc_offset_minutes` (`TimeTradeServer() - TimeGMT()` rounded to 15 minutes, `null` outside ±14 h). `1.010` adds `account_equity` (`ACCOUNT_EQUITY`) to OrderCheck results; the margin projection uses it instead of the check result's own `equity`, which MT5 leaves at 0 when the check was not evaluated (for example retcode 10027). `1.008` reconnects (`trading permission changed`) when the MT5 trading permission (for example the Algo Trading button) differs from the value advertised in the hello, so the app learns the current `trading_enabled` without a restart; the new session still needs the handshake and complete reconciliation. `1.007` adds the margin projection inputs (`margin_at_fill`, `account_margin_used`, `account_free_margin` on OrderCheck results) and the account margin-call and stop-out levels. `1.006` reconnects cleanly when the MT5 account changes: the identity check now runs before any account-stamped frame (heartbeat, portfolio snapshot), not only before account snapshots. `1.005` speeds up exact tick price aggregation (integer price keys). `1.004` added partial close (negotiated `partial_close` capability) and
 per-position `volume_min`/`volume_step`. It also includes account-currency TP/SL amounts in live portfolio
 snapshots, calculated with read-only `OrderCalcProfit` at actual entry and volume,
-and reports the installed tick reader version in the handshake.
+and reported the installed tick reader version in the handshake (until `1.023`).
 Recompile and reattach the EA after updating both the app and bridge.
 
-The EA (`BetterChartsBridge`) and the indicator (`BetterChartsTickHistoryReader`,
-version `1.002`) are versioned independently; the app requires the exact
-versions listed in `config/mq5-versions.json` and refuses to connect otherwise.
-Compile both from `MQL5/Experts` and `MQL5/Indicators`, then reattach the EA.
-Before each connect the EA briefly probes the reader (up to 3 s); a missing or
-outdated indicator is reported in the app.
+The EA (`BetterChartsBridge`) and the history reader (`BetterChartsHistoryReader`)
+are versioned independently; the app requires the exact versions listed in
+`config/mq5-versions.json` and refuses an outdated one. Compile both from
+`MQL5/Experts/Advisors`, then reattach them.
 
 The legacy EA journal filename `TradeCanvasBridge.commands.log` is retained
 for recovery compatibility. Preserve it when upgrading and replace the old EA
-rather than running two bridges. Temporary reader files under
-`MQL5/Files/TradeCanvasTicks` — the `bars-*.bin` bar pages of EA `1.017` and the
-version probe — are removed after use. Bar pages come from the
-same indicator, which reads them in a bar mode selected by an input — mode `3`
-reads the bars of a `[from_ms, to_ms)` range (`InpToMs`) — so the install and
-compile steps below are unchanged.
+rather than running two bridges.
 
 A `symbol_search_request` no longer scans the terminal's whole symbol list in one
 timer turn: the EA parks the scan and advances it in slices of
@@ -87,21 +84,21 @@ timer turn: the EA parks the scan and advances it in slices of
 commands keep flowing, and the `symbol_search_result` goes out on the turn that
 finishes the scan.
 
-## History service
+## History reader
 
-[BetterChartsHistoryService.mq5](Services/BetterChartsHistoryService.mq5) is an
-MQL5 Service (version `1.000`) that takes the history work off the EA's timer:
-the older-history pages for any symbol, the indicator series, the profile's bar
-pages and the tick pages that do not follow the live feed. Copy it into
-`MQL5/Services`, compile it in MetaEditor and start it from the terminal's
-Navigator under **Services**. It connects to the bridge port on a socket of its
-own and takes the same `InpBridge*` inputs as the EA. On its own thread it reads
-ticks with `CopyTicks` and bars with `CopyRates`, answering in the EA's own
-formats, so the app needs no change. It never trades: it imports no trading
-module, calls no trading function and reads no account balance. Without it
-running the history requests wait: the EA serves no history beyond the chart's
-initial window since `1.022`, so the service is required for any older page, any
-indicator series and every tick read.
+[BetterChartsHistoryReader.mq5](Experts/BetterChartsHistoryReader.mq5) is a
+read-only expert (version `1.001`) that takes all history work off the EA's
+timer: the chart's window, the older-history pages for any symbol, the indicator
+series, the profile's bar pages and every tick page. MT5 runs one expert per
+chart, so it needs a chart of its own: the in-app install copies it into
+`MQL5/Experts/Advisors` beside the bridge EA and compiles it; attach it to a
+second chart and set the same `InpBridge*` inputs as the EA (the token
+included). It connects to the bridge port on a socket of its own and, on its own
+thread, reads ticks with `CopyTicks` and bars with `CopyRates`. It never trades:
+it imports no trading module, calls no trading function and reads no account
+balance. Without it running the chart shows no candles and the history requests
+wait. Nothing starts it automatically yet: the bridge EA opening its chart from a
+template is planned, and "Install and restart MT5" attaches only the bridge EA.
 
 ## Optional MT5 startup
 

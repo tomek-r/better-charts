@@ -17,7 +17,7 @@ use trading_core::protocol::{
 
 /// A component version string from `hello`, or `None` when absent, not a
 /// string, or not `<digits>.<digits>[.<digits>]` within 32 bytes. Shared with
-/// the history service's own handshake, which checks its module version the
+/// the history reader's own handshake, which checks its module version the
 /// same way.
 pub(crate) fn reported_component_version(value: Option<&serde_json::Value>) -> Option<&str> {
     value.and_then(|value| value.as_str()).filter(|value| {
@@ -51,19 +51,19 @@ pub(crate) fn configured_transfer_limits(
 
 /// Refuses the connection with the same id-less `rust-error` frame every
 /// handshake refusal sends; the caller then publishes the matching status. The
-/// history service's handshake refuses with the same frame, but publishes
+/// history reader's handshake refuses with the same frame, but publishes
 /// nothing.
 pub(crate) async fn refuse_hello(stream: &mut TcpStream, code: ErrorCode, message: &str) {
     send_error(stream, "rust-error".into(), None, code, message).await;
 }
 
 /// Post-accept protocol for one connection, starting from the first frame the
-/// connection already read to tell an EA from a history service. On success
+/// connection already read to tell an EA from a history reader. On success
 /// returns the new `session_id` with every post-handshake side effect already in
 /// place: the slots are reset, the F-2/F-5 gates are set, the bridge status and
 /// the market snapshot are published, the `hello_ack` is sent, the 7-day
-/// reconciliation request is queued, and the first 1000-bar history request
-/// is in flight with its expected slot set. Every failure path emits the
+/// reconciliation request is queued, and the chart's first history window is
+/// queued for the history connection. Every failure path emits the
 /// right status itself (or disconnects), so `None` means "return from the
 /// connection task" and no further cleanup is needed.
 pub(crate) async fn run_handshake(
@@ -100,20 +100,6 @@ pub(crate) async fn run_handshake(
         let message = match reported_version {
             Some(version) => format!("App requires MT5 bridge version {expected_version}, but installed bridge version is {version}. Update and reattach BetterChartsBridge in MT5."),
             None => format!("App requires MT5 bridge version {expected_version}, but the bridge did not report a valid version. Update and reattach BetterChartsBridge in MT5."),
-        };
-        refuse_hello(stream, ErrorCode::UnsupportedVersion, &message).await;
-        protocol_error_component_outdated(events, state, message);
-        return None;
-    }
-    // Same reasoning as the EA check: validate before the schema parse, so an
-    // outdated or missing reader gets a clear message. Invalid values are
-    // never echoed back.
-    let expected_reader = trading_core::protocol::tick_reader_version();
-    let reported_reader = reported_component_version(hello.payload.get("tick_reader_version"));
-    if reported_reader != Some(expected_reader) {
-        let message = match reported_reader {
-            Some(version) => format!("App requires MT5 tick reader version {expected_reader}, but installed tick reader version is {version}. Update BetterChartsTickHistoryReader in MQL5/Indicators, then reattach BetterChartsBridge in MT5."),
-            None => format!("App requires MT5 tick reader version {expected_reader}, but the tick reader did not report a valid version. Install or update BetterChartsTickHistoryReader in MQL5/Indicators, then reattach BetterChartsBridge in MT5."),
         };
         refuse_hello(stream, ErrorCode::UnsupportedVersion, &message).await;
         protocol_error_component_outdated(events, state, message);
@@ -244,6 +230,12 @@ pub(crate) async fn run_handshake(
         .expect("symbol info mutex poisoned") = Some(SymbolInfoRequest {
         symbol: requested_history.symbol.clone(),
     });
+    // The chart's window travels the history connection, which writes it once a
+    // history reader is bound.
+    *state
+        .pending_history
+        .lock()
+        .expect("history mutex poisoned") = Some(requested_history.clone());
     publish(events, state, |status| {
         status.state = BridgeConnectionState::Connected;
         status.supported_timeframes = supported_timeframes;
@@ -257,7 +249,7 @@ pub(crate) async fn run_handshake(
         status.broker_utc_offset_minutes = None;
         status.partial_close = hello_payload.partial_close;
         status.other_symbol_series = false;
-        status.history_service_connected = false;
+        status.history_reader_connected = false;
         status.trading_enabled = hello_payload.trading_enabled;
     });
     drop(session_work);
@@ -332,30 +324,5 @@ pub(crate) async fn run_handshake(
     // the response below reaches `Complete`.
     adapter.set_reconciliation_complete(false);
     drop(session_work);
-    let history_request_id = format!("rust-history-{}", state.next_id());
-    if send(
-        stream,
-        MessageType::HistoryRequest,
-        history_request_id.clone(),
-        Some(session_id.clone()),
-        requested_history.clone(),
-    )
-    .await
-    .is_err()
-    {
-        disconnect(events, state, adapter, &session_id);
-        return None;
-    }
-    let _session_work = state
-        .session_work
-        .lock()
-        .expect("session work mutex poisoned");
-    if state.is_current_session(&session_id) {
-        *state
-            .expected_history
-            .lock()
-            .expect("history mutex poisoned") =
-            Some((history_request_id.clone(), requested_history.clone()));
-    }
     Some(session_id)
 }

@@ -6,7 +6,7 @@ use trading_core::volume_profile::RowLayout;
 
 const WAIT: Duration = Duration::from_secs(2);
 
-/// One tick as the history service writes it, with distinguishable quotes.
+/// One tick as the history reader writes it, with distinguishable quotes.
 fn tick_json(time_ms: i64, bid: &str, ask: &str) -> serde_json::Value {
     serde_json::json!({
         "time_ms": time_ms,
@@ -82,7 +82,7 @@ async fn write_ticks_page(
     (page.id, request)
 }
 
-/// Answers a ticks page the way the history service does.
+/// Answers a ticks page the way the history reader does.
 async fn send_ticks_snapshot(
     service: &mut BridgeClient,
     session: &str,
@@ -112,7 +112,7 @@ async fn send_ticks_snapshot(
 
 #[tokio::test]
 async fn ticks_page_is_written_with_its_range_and_published_on_its_own_event() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     let session = attached.handshake.session.clone();
     show_chart_symbol(&attached.harness, "EURUSD");
 
@@ -183,7 +183,7 @@ async fn ticks_page_is_written_with_its_range_and_published_on_its_own_event() {
 
 #[tokio::test]
 async fn a_tick_profile_page_waits_while_an_indicator_ticks_page_is_awaited() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     let session = attached.handshake.session.clone();
     show_chart_symbol(&attached.harness, "EURUSD");
 
@@ -284,7 +284,7 @@ async fn a_tick_profile_page_waits_while_an_indicator_ticks_page_is_awaited() {
 
 #[tokio::test]
 async fn indicator_ticks_wait_while_a_tick_profile_page_is_awaited() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     let session = attached.handshake.session.clone();
     show_chart_symbol(&attached.harness, "EURUSD");
 
@@ -371,7 +371,7 @@ async fn indicator_ticks_wait_while_a_tick_profile_page_is_awaited() {
 
 #[tokio::test]
 async fn two_queued_keys_go_out_one_at_a_time_and_answer_under_their_own_key() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     let session = attached.handshake.session.clone();
     show_chart_symbol(&attached.harness, "EURUSD");
 
@@ -465,7 +465,7 @@ async fn two_queued_keys_go_out_one_at_a_time_and_answer_under_their_own_key() {
 
 #[tokio::test]
 async fn a_second_request_for_one_key_drops_the_first_response() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     let session = attached.handshake.session.clone();
     show_chart_symbol(&attached.harness, "EURUSD");
 
@@ -526,7 +526,7 @@ async fn a_second_request_for_one_key_drops_the_first_response() {
 
 #[tokio::test]
 async fn correlated_ticks_error_reports_unavailable_and_keeps_the_session() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     let session = attached.handshake.session.clone();
     show_chart_symbol(&attached.harness, "EURUSD");
     let (request_id, _) = write_ticks_page(
@@ -596,7 +596,7 @@ async fn correlated_ticks_error_reports_unavailable_and_keeps_the_session() {
 
 #[tokio::test]
 async fn a_stale_ticks_error_is_ignored() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     let session = attached.handshake.session.clone();
     show_chart_symbol(&attached.harness, "EURUSD");
     let (request_id, request) = write_ticks_page(
@@ -695,7 +695,7 @@ async fn ticks_request_for_another_symbol_is_refused() {
 
 #[tokio::test]
 async fn symbol_change_drops_the_ticks_in_flight() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     let session = attached.handshake.session.clone();
     show_chart_symbol(&attached.harness, "EURUSD");
     let (request_id, request) = write_ticks_page(

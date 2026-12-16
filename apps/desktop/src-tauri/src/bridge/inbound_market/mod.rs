@@ -27,17 +27,18 @@ use super::{
     MarketSnapshot, PortfolioView, SymbolSearchOutcome,
 };
 use trading_core::protocol::{
-    AccountSnapshot, BarUpdate, Envelope, ErrorCode, HistorySnapshot, PortfolioSnapshot,
-    QuoteUpdate, SymbolInfoResult, SymbolSearchResult,
+    AccountSnapshot, BarUpdate, ChartFeedRequest, Envelope, ErrorCode, HistorySnapshot,
+    PortfolioSnapshot, QuoteUpdate, SymbolInfoResult, SymbolSearchResult,
 };
 
-/// `history_snapshot`: publish the market snapshot for the chart the terminal
-/// answered.
+/// `history_snapshot`: publish the market snapshot for the chart the history reader
+/// answered, and queue the chart feed the EA follows once that snapshot is out.
 pub(crate) async fn history_snapshot(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
     let Ok(snapshot) = serde_json::from_value::<HistorySnapshot>(message.payload) else {
         return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, "invalid history snapshot");
     };
-    claim_for_session(inbound.state, inbound.session_id, || {
+    let mut chart_feed_queued = false;
+    let outcome = claim_for_session(inbound.state, inbound.session_id, || {
         // The tick profile's own bar requests are claimed first; they carry
         // their own ids and never touch the chart's slots.
         if let Some(outcome) = profile_bars::profile_bar_snapshot(inbound, &snapshot) {
@@ -110,6 +111,10 @@ pub(crate) async fn history_snapshot(inbound: &Inbound<'_>, message: Envelope) -
             );
         }
         remember_shown_window(inbound.state, &snapshot.symbol, &snapshot.timeframe);
+        let chart_feed = ChartFeedRequest {
+            symbol: snapshot.symbol.clone(),
+            timeframe: snapshot.timeframe.clone(),
+        };
         let market = MarketSnapshot {
             symbol: Some(snapshot.symbol),
             timeframe: Some(snapshot.timeframe),
@@ -119,12 +124,23 @@ pub(crate) async fn history_snapshot(inbound: &Inbound<'_>, message: Envelope) -
         publish_market_inner(inbound.events, inbound.state, inbound.session_id, market);
         *inbound
             .state
+            .pending_chart_feed
+            .lock()
+            .expect("chart feed mutex poisoned") = Some(chart_feed);
+        *inbound
+            .state
             .expected_history
             .lock()
             .expect("history mutex poisoned") = None;
+        chart_feed_queued = true;
         InboundOutcome::Continue
     })
-    .unwrap_or(InboundOutcome::Continue)
+    .unwrap_or(InboundOutcome::Continue);
+    if chart_feed_queued {
+        // The EA's socket is woken to write the feed the chart now follows.
+        inbound.state.wake_outbound();
+    }
+    outcome
 }
 
 /// `bar_update`: fold accepted live bars into the market snapshot.

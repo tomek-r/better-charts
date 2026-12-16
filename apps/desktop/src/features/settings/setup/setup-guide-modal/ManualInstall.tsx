@@ -3,7 +3,7 @@ import { save } from '@tauri-apps/plugin-dialog';
 import { useEffect, useState } from 'react';
 import { useBridgeToken } from '../../AppSettingsProvider';
 
-// The EA and tick-history reader already ship with the app as Tauri resources
+// The bridge EA and the history reader EA already ship with the app as Tauri resources
 // (see tauri.conf.json). The manual steps download them to a folder the user picks:
 // the dialog plugin opens a native "Save As" dialog, then a command copies the
 // bundled file to the chosen path.
@@ -14,9 +14,9 @@ const BUNDLED_RESOURCES = [
     kind: 'Expert Advisor (EA)',
   },
   {
-    resourcePath: 'mql5/Indicators/BetterChartsTickHistoryReader.mq5',
-    fileName: 'BetterChartsTickHistoryReader.mq5',
-    kind: 'Tick-history indicator',
+    resourcePath: 'mql5/Experts/BetterChartsHistoryReader.mq5',
+    fileName: 'BetterChartsHistoryReader.mq5',
+    kind: 'History reader EA',
   },
 ] as const;
 
@@ -102,18 +102,19 @@ export function ManualInstall() {
         </li>
         <li>
           In MetaTrader 5, open <strong>MQL5</strong> in the Navigator tree, then <strong>Expert Advisors</strong>{' '}
-          (right-click &rarr; Show in Data Folder) and <strong>Indicators</strong>.
+          (right-click &rarr; Show in Data Folder).
         </li>
         <li>
-          Copy <code>BetterChartsBridge.mq5</code> into the <code>{'Experts\\Advisors'}</code> folder and{' '}
-          <code>BetterChartsTickHistoryReader.mq5</code> into the <code>Indicators</code> folder.
+          Copy <code>BetterChartsBridge.mq5</code> and <code>BetterChartsHistoryReader.mq5</code> into the{' '}
+          <code>{'Experts\\Advisors'}</code> folder.
         </li>
         <li>
-          Press <strong>F7</strong> in MetaEditor to compile both (aim for 0 errors) and attach the EA to any chart.
+          Press <strong>F7</strong> in MetaEditor to compile both (aim for 0 errors).
         </li>
         <li>
-          Attach the EA to a chart, open its <strong>Inputs</strong> tab and paste this app's bridge token into{' '}
-          <strong>InpBridgeToken</strong>.
+          Attach <code>BetterChartsBridge</code> to one chart and <code>BetterChartsHistoryReader</code> to a second
+          chart — MT5 runs one EA per chart. Open each EA's <strong>Inputs</strong> tab and paste this app's bridge
+          token into its <strong>InpBridgeToken</strong>.
           <div className="setup-guide-token">
             <button type="button" className="setup-guide-secondary" disabled={!token} onClick={() => void copyToken()}>
               {copied ? 'Token copied' : 'Copy token'}

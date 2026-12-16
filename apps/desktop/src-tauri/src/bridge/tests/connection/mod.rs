@@ -14,7 +14,9 @@ use trading_core::execution::{
     ExecutionIntent, ExecutionOperation, OrderKind as ExecOrderKind, OrderSide as ExecOrderSide,
     PlaceOrder,
 };
-use trading_core::protocol::{HistoryHelloAckPayload, OrderKind, OrderSide, TransferLimits};
+use trading_core::protocol::{
+    ChartFeedRequest, HistoryHelloAckPayload, OrderKind, OrderSide, TransferLimits,
+};
 
 mod account_switch_tests;
 mod connection_errors_tests;
@@ -22,7 +24,7 @@ mod endpoint_change_tests;
 mod handshake_history_tests;
 mod heartbeat_outbound_tests;
 mod history_page_tests;
-mod history_service_tests;
+mod history_reader_tests;
 mod history_window_error_tests;
 mod indicator_series_tests;
 mod indicator_ticks_tests;
@@ -214,7 +216,6 @@ fn valid_hello(session: Option<&str>) -> Envelope {
             "broker_server": "Broker-Demo",
             "chart_symbol": "EURUSD",
             "expert_version": trading_core::protocol::expert_adviser_version(),
-            "tick_reader_version": trading_core::protocol::tick_reader_version(),
             "supported_timeframes": ["M1", "M2", "M3", "M4", "M5", "M6", "M10", "M12", "M15", "M20", "M30",
                 "H1", "H2", "H3", "H4", "H6", "H8", "H12", "D1", "W1", "MN1"],
             "trading_enabled": true,
@@ -229,16 +230,15 @@ fn valid_hello(session: Option<&str>) -> Envelope {
 struct Handshake {
     session: String,
     ack: HelloAckPayload,
-    history: HistoryRequest,
-    history_id: String,
     reconcile: ReconcileRequest,
     transfer_limits: trading_core::protocol::TransferLimits,
 }
 
 /// Drives the handshake to completion: a valid v1 Hello with the correct
-/// token and a concrete chart symbol. Consumes the four frames the server
-/// sends proactively (HelloAck, HistoryRequest, SymbolInfoRequest,
-/// ReconcileRequest) and returns their payloads.
+/// token and a concrete chart symbol. Consumes the three frames the server
+/// sends proactively (HelloAck, SymbolInfoRequest, ReconcileRequest) and
+/// returns their payloads; the chart's window travels the history connection,
+/// never this one.
 async fn complete_handshake(client: &mut BridgeClient, _harness: &BridgeHarness) -> Handshake {
     complete_handshake_with_hello(client, valid_hello(None)).await
 }
@@ -253,19 +253,8 @@ async fn complete_handshake_with_hello(client: &mut BridgeClient, hello: Envelop
     let payload: HelloAckPayload = serde_json::from_value(ack.payload).expect("hello ack payload");
     assert!(payload.trading_enabled);
     assert!(payload.heartbeat_interval_ms > 0);
-    // The server proactively asks for history (sent directly)... the request
-    // id lives on the envelope, not in the payload.
-    let history = client
-        .recv(Duration::from_secs(2))
-        .await
-        .expect("history request");
-    assert_eq!(history.message_type, MessageType::HistoryRequest);
-    let history_id = history.id.clone();
-    let history =
-        serde_json::from_value::<HistoryRequest>(history.payload).expect("history payload");
-    // Only the first view is needed at connect; older pages are fetched on demand.
-    assert_eq!(history.bars, trading_core::protocol::initial_history_bars());
-    // ...and, on the first outbound flush, for symbol info and reconciliation.
+    // On the first outbound flush the server asks for symbol info, then for
+    // reconciliation.
     let symbol_info = client
         .recv(Duration::from_secs(2))
         .await
@@ -287,8 +276,6 @@ async fn complete_handshake_with_hello(client: &mut BridgeClient, hello: Envelop
     Handshake {
         session,
         ack: payload,
-        history,
-        history_id,
         reconcile,
         transfer_limits,
     }
@@ -399,12 +386,12 @@ const CLOSED_DEADLINE: Duration = Duration::from_secs(1);
 /// answered, so a frame meant for the silent socket would already be queued.
 const QUIET_DEADLINE: Duration = Duration::from_millis(200);
 
-/// The frame limits the history service offers in these tests: inside both
+/// The frame limits the history reader offers in these tests: inside both
 /// defaults, so the negotiated limits are the service's own offering.
 const SERVICE_FRAME_BYTES: u32 = 4 * 1024 * 1024;
 const SERVICE_TICKS_PER_PAGE: u32 = 100_000;
 
-/// What one history service connection offers when it binds: the transfer
+/// What one history reader connection offers when it binds: the transfer
 /// limits it serves and the three history capabilities its `history_hello`
 /// reports. The host serves a history capability exactly when the bound service
 /// offers it, and refuses a service whose limits fall below the live session's.
@@ -443,28 +430,37 @@ impl ServiceOffer {
     }
 }
 
-/// The `history_hello` of one history service connection: the terminal, account
-/// and broker `valid_hello` handshakes, the shared test token, the history
-/// service version this build requires, and the transfer limits and history
-/// capabilities `offer` names.
-fn history_hello(session: Option<&str>, offer: ServiceOffer) -> Envelope {
+/// The `history_hello` of one history reader connection for `account_login`:
+/// the terminal, account and broker `valid_hello` handshakes, the shared test
+/// token, the history reader version this build requires, and the transfer
+/// limits and history capabilities `offer` names.
+fn history_hello_for_account(account_login: &str, offer: ServiceOffer) -> Envelope {
     BridgeClient::envelope(
         MessageType::HistoryHello,
         "history-hello",
-        session,
+        None,
         serde_json::json!({
             "token": TEST_TOKEN,
             "terminal_id": "terminal-1",
             "terminal_build": 20250101,
-            "account_login": "001234",
+            "account_login": account_login,
             "broker_server": "Broker-Demo",
-            "history_service_version": trading_core::protocol::history_service_version(),
+            "history_reader_version": trading_core::protocol::history_reader_version(),
             "transfer_limits": offer.limits,
             "tick_price_counts": offer.tick_price_counts,
             "tick_footprint_counts": offer.tick_footprint_counts,
             "other_symbol_series": offer.other_symbol_series,
         }),
     )
+}
+
+/// The same history reader hello for the account `valid_hello` handshakes,
+/// carried on the connection that serves `session`.
+fn history_hello(session: Option<&str>, offer: ServiceOffer) -> Envelope {
+    let hello = history_hello_for_account("001234", offer);
+    let id = hello.id;
+    let payload = hello.payload;
+    BridgeClient::envelope(MessageType::HistoryHello, &id, session, payload)
 }
 
 /// A `heartbeat` of `sequence` on the connection that serves the session named.
@@ -483,7 +479,7 @@ fn heartbeat_frame(id: &str, session: Option<&str>, sequence: u64) -> Envelope {
 }
 
 /// A bridge that keeps accepting connections for the whole test: the EA and its
-/// history service are two connections to the same bridge port.
+/// history reader are two connections to the same bridge port.
 async fn start_bridge_for_both_peers() -> BridgeHarness {
     start_bridge_accepting(
         BridgeState::default(),
@@ -559,21 +555,18 @@ async fn handshake_ea(ea: &mut BridgeClient, hello: Envelope) -> (String, HelloA
     (session, payload)
 }
 
-/// Binds one history service connection offering `offer` to the live EA session
+/// Binds one history reader connection by sending `hello` to the live EA session
 /// of `harness`, returning the bound socket and the ack frame that named that
 /// session.
-async fn bind_history_service(
+async fn bind_history_reader_with_hello(
     harness: &BridgeHarness,
     session: &str,
-    offer: ServiceOffer,
+    hello: Envelope,
 ) -> (BridgeClient, Envelope) {
     let mut service = BridgeClient::connect(harness.addr)
         .await
-        .expect("connect the history service");
-    service
-        .send(history_hello(None, offer))
-        .await
-        .expect("send the history hello");
+        .expect("connect the history reader");
+    service.send(hello).await.expect("send the history hello");
     let frame = service
         .recv(FRAME_DEADLINE)
         .await
@@ -587,20 +580,49 @@ async fn bind_history_service(
     (service, frame)
 }
 
-/// A bridge with a live EA session and one history service connection bound to
-/// it, together with the ack the host answered that binding with.
+/// Binds one history reader connection offering `offer` to the live EA session
+/// of `harness`, returning the bound socket and the ack frame that named that
+/// session.
+async fn bind_history_reader(
+    harness: &BridgeHarness,
+    session: &str,
+    offer: ServiceOffer,
+) -> (BridgeClient, Envelope) {
+    bind_history_reader_with_hello(harness, session, history_hello(None, offer)).await
+}
+
+/// The chart's window, which the host writes first on a newly bound history
+/// reader: the request id it went out under and the window the service answers.
+async fn read_window_request(service: &mut BridgeClient) -> (String, HistoryRequest) {
+    let frame = service
+        .recv(FRAME_DEADLINE)
+        .await
+        .expect("window history request");
+    assert_eq!(frame.message_type, MessageType::HistoryRequest);
+    let window =
+        serde_json::from_value::<HistoryRequest>(frame.payload).expect("window history payload");
+    // Only the first view is needed at connect; older pages are fetched on demand.
+    assert_eq!(window.bars, trading_core::protocol::initial_history_bars());
+    (frame.id, window)
+}
+
+/// A bridge with a live EA session and one history reader connection bound to
+/// it, together with the ack the host answered that binding with and the chart's
+/// window that binding asked the service for.
 struct Attached {
     harness: BridgeHarness,
     ea: BridgeClient,
     service: BridgeClient,
     handshake: Handshake,
     ack: HistoryHelloAckPayload,
+    window_id: String,
+    window: HistoryRequest,
 }
 
 /// Completes an EA handshake with `ea_hello` on `harness` and attaches one
-/// history service offering `offer` to the session it established, asserting
+/// history reader offering `offer` to the session it established, asserting
 /// nothing about the ack beyond its being one.
-async fn attach_history_service_to(
+async fn attach_history_reader_to(
     harness: BridgeHarness,
     ea_hello: Envelope,
     offer: ServiceOffer,
@@ -609,7 +631,8 @@ async fn attach_history_service_to(
         .await
         .expect("connect the EA");
     let handshake = complete_handshake_with_hello(&mut ea, ea_hello).await;
-    let (service, frame) = bind_history_service(&harness, &handshake.session, offer).await;
+    let (mut service, frame) = bind_history_reader(&harness, &handshake.session, offer).await;
+    let (window_id, window) = read_window_request(&mut service).await;
     let ack = serde_json::from_value(frame.payload).expect("history hello ack payload");
     Attached {
         harness,
@@ -617,20 +640,22 @@ async fn attach_history_service_to(
         service,
         handshake,
         ack,
+        window_id,
+        window,
     }
 }
 
-/// A bridge with the default EA handshake and one history service bound to the
+/// A bridge with the default EA handshake and one history reader bound to the
 /// session it established, offering no history capability beyond the raw reads
 /// and the service's own frame limits.
-async fn attach_history_service() -> Attached {
-    attach_history_service_with(ServiceOffer::raw()).await
+async fn attach_history_reader() -> Attached {
+    attach_history_reader_with(ServiceOffer::raw()).await
 }
 
-/// The same with the history service offering `offer`: the capabilities and the
+/// The same with the history reader offering `offer`: the capabilities and the
 /// transfer limits a test needs it to serve.
-async fn attach_history_service_with(offer: ServiceOffer) -> Attached {
-    attach_history_service_to(
+async fn attach_history_reader_with(offer: ServiceOffer) -> Attached {
+    attach_history_reader_to(
         start_bridge_for_both_peers().await,
         valid_hello(None),
         offer,
@@ -652,23 +677,23 @@ fn candle_json(time_ms: i64) -> serde_json::Value {
     })
 }
 
-/// Answers the chart's window request on the EA's socket, leaving the server
-/// with `EURUSD` candles in place — the state a page or a series read must not
-/// disturb.
+/// Answers the chart's window on the history socket, leaving the server with
+/// `EURUSD` candles in place — the state a page or a series read must not
+/// disturb — and then takes the chart feed request the EA is asked to follow.
 async fn answer_window_history(attached: &mut Attached) {
     let snapshot = BridgeClient::envelope(
         MessageType::HistorySnapshot,
         "snap-window",
         Some(&attached.handshake.session),
         serde_json::json!({
-            "request_id": attached.handshake.history_id,
-            "symbol": attached.handshake.history.symbol,
-            "timeframe": attached.handshake.history.timeframe,
+            "request_id": attached.window_id,
+            "symbol": attached.window.symbol,
+            "timeframe": attached.window.timeframe,
             "complete": true,
             "candles": [candle_json(1_000), candle_json(2_000)],
         }),
     );
-    attached.ea.send(snapshot).await.unwrap();
+    attached.service.send(snapshot).await.unwrap();
     assert!(
         wait_until(FRAME_DEADLINE, || attached
             .harness
@@ -681,5 +706,19 @@ async fn answer_window_history(attached: &mut Attached) {
             == Some("EURUSD"))
         .await,
         "window history applied"
+    );
+    let feed = attached
+        .ea
+        .recv(FRAME_DEADLINE)
+        .await
+        .expect("chart feed request");
+    assert_eq!(feed.message_type, MessageType::ChartFeedRequest);
+    let feed: ChartFeedRequest = serde_json::from_value(feed.payload).expect("chart feed payload");
+    assert_eq!(
+        feed,
+        ChartFeedRequest {
+            symbol: attached.window.symbol.clone(),
+            timeframe: attached.window.timeframe.clone(),
+        }
     );
 }

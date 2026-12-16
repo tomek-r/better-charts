@@ -44,7 +44,7 @@ async fn negotiated_price_counts_reach_profile_with_tiny_payloads_and_legacy_fal
     hello.payload["transfer_limits"] =
         serde_json::to_value(TransferLimits::measured_default()).unwrap();
     hello.payload["tick_price_counts"] = true.into();
-    let mut attached = attach_history_service_to(
+    let mut attached = attach_history_reader_to(
         start_bridge_for_both_peers().await,
         hello,
         ServiceOffer {
@@ -197,7 +197,7 @@ async fn negotiated_tick_page_larger_than_one_mib_reaches_the_profile() {
     };
     let mut hello = valid_hello(None);
     hello.payload["transfer_limits"] = serde_json::to_value(limits).unwrap();
-    let mut attached = attach_history_service_to(harness, hello, ServiceOffer::raw()).await;
+    let mut attached = attach_history_reader_to(harness, hello, ServiceOffer::raw()).await;
     assert_eq!(attached.handshake.transfer_limits, limits);
     assert_eq!(*state.transfer_limits.lock().unwrap(), limits);
     assert!(
@@ -275,7 +275,7 @@ async fn negotiated_tick_page_larger_than_one_mib_reaches_the_profile() {
 
 #[tokio::test]
 async fn pending_h1_tick_history_keeps_heartbeats_alive_and_failure_preserves_session() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     let session = attached.handshake.session.clone();
     let request = TickProfileRequest {
         wire: TickHistoryRequest {
@@ -406,7 +406,7 @@ async fn pending_h1_tick_history_keeps_heartbeats_alive_and_failure_preserves_se
 
 #[tokio::test]
 async fn profile_page_limit_switches_to_bars_without_painting_prefix_or_resetting_session() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     let session = attached.handshake.session.clone();
     let request = TickProfileRequest {
         wire: TickHistoryRequest {
@@ -490,7 +490,7 @@ async fn streamed_multi_day_profile_reaches_ui_without_truncation_or_session_res
     };
     let mut hello = valid_hello(None);
     hello.payload["transfer_limits"] = serde_json::to_value(limits).unwrap();
-    let mut attached = attach_history_service_to(
+    let mut attached = attach_history_reader_to(
         start_bridge_for_both_peers().await,
         hello,
         ServiceOffer {
@@ -711,7 +711,7 @@ async fn footprint_counts_capability_is_acknowledged_only_when_the_history_hello
         );
         let mut service = BridgeClient::connect(harness.addr)
             .await
-            .expect("connect the history service");
+            .expect("connect the history reader");
         service
             .send(history_hello_offering("tick_footprint_counts", offered))
             .await
@@ -742,7 +742,7 @@ async fn footprint_counts_capability_is_acknowledged_only_when_the_history_hello
             "the capability must not outlive the history binding"
         );
         // ...and goes with the session that binding belonged to.
-        let (service, _frame) = bind_history_service(
+        let (service, _frame) = bind_history_reader(
             &harness,
             &session,
             ServiceOffer {
@@ -816,7 +816,7 @@ async fn other_symbol_series_capability_is_negotiated_echoed_and_reset_on_discon
         );
         let mut service = BridgeClient::connect(harness.addr)
             .await
-            .expect("connect the history service");
+            .expect("connect the history reader");
         service
             .send(history_hello_offering("other_symbol_series", offered))
             .await
@@ -841,13 +841,13 @@ async fn other_symbol_series_capability_is_negotiated_echoed_and_reset_on_discon
         assert!(
             wait_until(FRAME_DEADLINE, || {
                 let status = harness.state.status.lock().unwrap();
-                !status.history_service_connected && !status.other_symbol_series
+                !status.history_reader_connected && !status.other_symbol_series
             })
             .await,
             "the capability must not outlive the history binding"
         );
         // ...and goes with the session that binding belonged to.
-        let (service, _frame) = bind_history_service(
+        let (service, _frame) = bind_history_reader(
             &harness,
             &session,
             ServiceOffer {

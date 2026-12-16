@@ -29,7 +29,7 @@ use std::process::{Command, Stdio};
 use serde::Serialize;
 
 use super::discover::{HostOs, Mt5Installation};
-use crate::download_resources::{EXPERT_ADVISOR_RESOURCE, INDICATOR_RESOURCE};
+use crate::download_resources::{EXPERT_ADVISOR_RESOURCE, HISTORY_READER_RESOURCE};
 
 /// Drive a Wine prefix maps to `drive_c`. Only `C:` is guaranteed to exist inside
 /// a prefix, so any other drive is unresolvable under Wine; native Windows
@@ -65,8 +65,8 @@ pub(super) const UTF16_CODE_UNIT_BYTES: usize = 2;
 /// Prefix of the bundled MQL5 resources; the remainder is the path inside the
 /// data folder's `MQL5` folder.
 const MQL5_RESOURCE_PREFIX: &str = "mql5/";
-/// Sub-folder of `Experts` the advisor is installed into: MT5's own folder for
-/// expert advisors, where MetaQuotes' sample advisors live too.
+/// Sub-folder of `Experts` both expert advisors are installed into: MT5's own
+/// folder for expert advisors, where MetaQuotes' sample advisors live too.
 pub const EXPERT_ADVISOR_SUB_FOLDER: &str = "Advisors";
 
 /// Host a Windows path is resolved on. Passed as data so the native and the Wine
@@ -400,14 +400,14 @@ pub fn locate_data_folders(installation: &Mt5Installation) -> Vec<DataFolder> {
     data_folders_under(&install_folder, roots.iter().map(PathBuf::as_path))
 }
 
-/// The MQL5 files the app ships, told apart by the MT5 folder that runs them.
+/// The two MQL5 files the app ships, told apart by the role each plays in MT5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Mql5File {
     /// Bridge expert advisor, loaded from `Experts/Advisors`.
     ExpertAdvisor,
-    /// Tick history reader, loaded from `Indicators`.
-    Indicator,
+    /// History reader EA, loaded from `Experts/Advisors` beside the bridge EA.
+    HistoryReader,
 }
 
 impl Mql5File {
@@ -416,7 +416,7 @@ impl Mql5File {
     fn resource(self) -> &'static str {
         match self {
             Self::ExpertAdvisor => EXPERT_ADVISOR_RESOURCE,
-            Self::Indicator => INDICATOR_RESOURCE,
+            Self::HistoryReader => HISTORY_READER_RESOURCE,
         }
     }
 }
@@ -430,20 +430,16 @@ fn install_location(file: Mql5File) -> Option<(&'static str, &'static str)> {
         .rsplit_once('/')
 }
 
-/// Folder below `MQL5` the install writes `file` to: the advisor's own folder
-/// inside `Experts`, the indicator's folder unchanged.
+/// Folder below `MQL5` the install writes `file` to: the folder the bundled source
+/// ships in, then MT5's own `Advisors` folder for expert advisors.
 fn install_folder(mql5: &Path, file: Mql5File) -> Option<PathBuf> {
     let (folder, _) = install_location(file)?;
-    let shipped_folder = mql5.join(folder);
-    Some(match file {
-        Mql5File::ExpertAdvisor => shipped_folder.join(EXPERT_ADVISOR_SUB_FOLDER),
-        Mql5File::Indicator => shipped_folder,
-    })
+    Some(mql5.join(folder).join(EXPERT_ADVISOR_SUB_FOLDER))
 }
 
 /// Path the install writes `file` to: MT5's own folder for it, for example
-/// `<mql5>/Experts/Advisors/BetterChartsBridge.mq5` for the advisor and
-/// `<mql5>/Indicators/BetterChartsTickHistoryReader.mq5` for the indicator.
+/// `<mql5>/Experts/Advisors/BetterChartsBridge.mq5` for the bridge EA and
+/// `<mql5>/Experts/Advisors/BetterChartsHistoryReader.mq5` for the history reader.
 pub fn default_path(mql5: &Path, file: Mql5File) -> Option<PathBuf> {
     let (_, file_name) = install_location(file)?;
     Some(install_folder(mql5, file)?.join(file_name))

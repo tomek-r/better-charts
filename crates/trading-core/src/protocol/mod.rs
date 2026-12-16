@@ -30,9 +30,9 @@ pub use limits::{
     max_estimated_profile_ticks, max_frame_bytes, max_ticks_per_page, min_frame_bytes,
 };
 pub use market::{
-    BarUpdate, BrokerSymbol, FootprintBarCounts, FootprintCarry, FootprintLevel, FootprintSide,
-    HistoryRequest, HistorySnapshot, MarketCandle, MarketTick, PriceBasis, QuoteUpdate,
-    SymbolInfoRequest, SymbolInfoResult, SymbolSearchRequest, SymbolSearchResult,
+    BarUpdate, BrokerSymbol, ChartFeedRequest, FootprintBarCounts, FootprintCarry, FootprintLevel,
+    FootprintSide, HistoryRequest, HistorySnapshot, MarketCandle, MarketTick, PriceBasis,
+    QuoteUpdate, SymbolInfoRequest, SymbolInfoResult, SymbolSearchRequest, SymbolSearchResult,
     TickFootprintHistoryRequest, TickFootprintHistorySnapshot, TickHistoryRequest,
     TickHistorySnapshot, TickPriceCount, TickPriceHistoryRequest, TickPriceHistorySnapshot,
     TickStream,
@@ -46,7 +46,7 @@ pub use orders::{
 pub use timeframes::{
     default_timeframe, is_supported_timeframe, supported_timeframes, timeframe_seconds,
 };
-pub use versions::{expert_adviser_version, history_service_version, tick_reader_version};
+pub use versions::{expert_adviser_version, history_reader_version};
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TransferLimits {
     pub max_frame_bytes: u32,
@@ -100,6 +100,7 @@ pub enum MessageType {
     HeartbeatAck,
     HistoryRequest,
     HistorySnapshot,
+    ChartFeedRequest,
     BarUpdate,
     SymbolSearchRequest,
     SymbolSearchResult,

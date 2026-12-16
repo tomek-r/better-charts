@@ -1,5 +1,5 @@
 //! Hybrid profile over the real connection loop: the bridge plays the Rust
-//! side, the test plays the EA and its history service.
+//! side, the test plays the EA and its history reader.
 use super::*;
 use crate::bridge::inbound_market::finish_tick_page;
 use crate::bridge::tests::profile_bars::{
@@ -12,7 +12,7 @@ const MINUTE: i64 = 60_000;
 const WAIT: Duration = Duration::from_secs(2);
 const QUIET: Duration = Duration::from_millis(300);
 
-/// The profile's bar and tick pages travel on the history service's socket;
+/// The profile's bar and tick pages travel on the history reader's socket;
 /// `ea` is the session the profile belongs to and answers for it.
 struct ProfileConnection {
     harness: BridgeHarness,
@@ -22,7 +22,7 @@ struct ProfileConnection {
 }
 
 async fn profile_connection() -> ProfileConnection {
-    let attached = attach_history_service().await;
+    let attached = attach_history_reader().await;
     seed_symbol(&attached.harness.state, "EURUSD");
     attached.harness.state.market.lock().unwrap().symbol = Some("EURUSD".into());
     ProfileConnection {

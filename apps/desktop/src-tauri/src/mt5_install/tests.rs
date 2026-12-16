@@ -24,7 +24,7 @@ const INSTALL_FOLDER_IN_PREFIX: &str = "drive_c/Program Files/MetaTrader 5";
 const DATA_FOLDER_ID: &str = "A1B2C3D4E5F60718293A4B5C6D7E8F90";
 const OTHER_DATA_FOLDER_ID: &str = "B2C3D4E5F60718293A4B5C6D7E8F90A1";
 const EXPERT_ADVISOR_FILE: &str = "BetterChartsBridge.mq5";
-const INDICATOR_FILE: &str = "BetterChartsTickHistoryReader.mq5";
+const HISTORY_READER_FILE: &str = "BetterChartsHistoryReader.mq5";
 /// Standard terminals root inside a test folder.
 const TEST_TERMINALS_ROOT: &str = "roaming/MetaQuotes/Terminal";
 
@@ -304,12 +304,14 @@ fn write_advisor_copy(folder: &Path, content: &str) -> PathBuf {
 fn is_installed_finds_the_shipped_files_in_their_install_folders() {
     let fixture = TempFolder::new("installed");
     write_advisor_copy(&fixture.folder("MQL5/Experts/Advisors"), "// advisor\n");
-    let indicator = fixture.folder("MQL5/Indicators").join(INDICATOR_FILE);
-    fs::write(&indicator, "// indicator\n").expect("indicator copy is writable");
+    let history_reader = fixture
+        .folder("MQL5/Experts/Advisors")
+        .join(HISTORY_READER_FILE);
+    fs::write(&history_reader, "// history reader\n").expect("history reader copy is writable");
     let mql5 = fixture.path().join("MQL5");
 
     assert!(is_installed(&mql5, Mql5File::ExpertAdvisor));
-    assert!(is_installed(&mql5, Mql5File::Indicator));
+    assert!(is_installed(&mql5, Mql5File::HistoryReader));
 }
 
 #[test]
@@ -323,7 +325,7 @@ fn a_copy_outside_the_install_folder_is_not_installed() {
     // Restart attaches the advisor from `Experts/Advisors` alone, so a copy in
     // another folder cannot stand in for the installed one.
     assert!(!is_installed(&mql5, Mql5File::ExpertAdvisor));
-    assert!(!is_installed(&mql5, Mql5File::Indicator));
+    assert!(!is_installed(&mql5, Mql5File::HistoryReader));
 }
 
 #[test]
@@ -333,7 +335,7 @@ fn is_installed_reports_nothing_without_a_copy() {
     let mql5 = fixture.path().join("MQL5");
 
     assert!(!is_installed(&mql5, Mql5File::ExpertAdvisor));
-    assert!(!is_installed(&mql5, Mql5File::Indicator));
+    assert!(!is_installed(&mql5, Mql5File::HistoryReader));
 }
 
 #[cfg(unix)]
@@ -658,7 +660,7 @@ fn discovery_never_reaches_the_configuration_auto_start_reads() {
 
 /// Bundled sources the install tests copy; the app ships the same two file names.
 const BUNDLED_ADVISOR_SOURCE: &str = "// bundled expert advisor\n";
-const BUNDLED_INDICATOR_SOURCE: &str = "// bundled indicator\n";
+const BUNDLED_HISTORY_READER_SOURCE: &str = "// bundled history reader\n";
 /// Content of an older copy of one of our files, which the install leaves alone.
 const PREVIOUS_SOURCE: &str = "// previous version\n";
 /// Folder holding the test's copy of the bundled resources.
@@ -671,11 +673,12 @@ fn bundled_sources(fixture: &TempFolder) -> BundledSources {
     let resources = fixture.folder(BUNDLED_RESOURCES_FOLDER);
     let expert_advisor = resources.join(EXPERT_ADVISOR_FILE);
     fs::write(&expert_advisor, BUNDLED_ADVISOR_SOURCE).expect("bundled advisor is writable");
-    let indicator = resources.join(INDICATOR_FILE);
-    fs::write(&indicator, BUNDLED_INDICATOR_SOURCE).expect("bundled indicator is writable");
+    let history_reader = resources.join(HISTORY_READER_FILE);
+    fs::write(&history_reader, BUNDLED_HISTORY_READER_SOURCE)
+        .expect("bundled history reader is writable");
     BundledSources {
         expert_advisor,
-        indicator,
+        history_reader,
     }
 }
 
@@ -706,24 +709,28 @@ fn is_empty_folder(folder: &Path) -> bool {
 fn fresh_install_writes_both_files_to_the_default_folders() {
     let fixture = TempFolder::new("install-fresh");
     let mql5 = fixture.folder("MQL5");
-    let indicator = mql5.join("Indicators").join(INDICATOR_FILE);
     let advisors = mql5.join("Experts").join(EXPERT_ADVISOR_SUB_FOLDER);
     let advisor = advisors.join(EXPERT_ADVISOR_FILE);
+    let history_reader = advisors.join(HISTORY_READER_FILE);
 
     let installed = install_bundled_sources(&bundled_sources(&fixture), &mql5, &idle_queue())
         .expect("a fresh install succeeds");
 
-    // The indicator comes first: the advisor loads it through iCustom.
+    // The bridge EA comes first, as the install step writes it.
     assert_eq!(
         installed,
         vec![
-            installed_file(Mql5File::Indicator, &indicator, InstallOutcome::Installed),
             installed_file(Mql5File::ExpertAdvisor, &advisor, InstallOutcome::Installed),
+            installed_file(
+                Mql5File::HistoryReader,
+                &history_reader,
+                InstallOutcome::Installed,
+            ),
         ]
     );
     assert_eq!(
-        fs::read_to_string(&indicator).expect("indicator is readable"),
-        BUNDLED_INDICATOR_SOURCE
+        fs::read_to_string(&history_reader).expect("history reader is readable"),
+        BUNDLED_HISTORY_READER_SOURCE
     );
     assert_eq!(
         fs::read_to_string(&advisor).expect("advisor is readable"),
@@ -751,7 +758,7 @@ fn an_old_copy_in_the_experts_root_is_left_alone() {
     let advisor = experts
         .join(EXPERT_ADVISOR_SUB_FOLDER)
         .join(EXPERT_ADVISOR_FILE);
-    let installed_advisor = installed.last().expect("the advisor is installed last");
+    let installed_advisor = installed.first().expect("the advisor is installed first");
     assert_eq!(installed_advisor.file, Mql5File::ExpertAdvisor);
     assert_eq!(installed_advisor.path, advisor);
     assert_eq!(installed_advisor.outcome, InstallOutcome::Installed);
@@ -772,13 +779,13 @@ fn an_old_copy_in_the_experts_root_is_left_alone() {
 fn identical_content_is_unchanged_and_keeps_its_timestamp() {
     let fixture = TempFolder::new("install-unchanged");
     let mql5 = fixture.folder("MQL5");
-    let indicator = fixture.folder("MQL5/Indicators").join(INDICATOR_FILE);
-    fs::write(&indicator, BUNDLED_INDICATOR_SOURCE).expect("indicator copy is writable");
-    let advisor = fixture
-        .folder("MQL5/Experts/Advisors")
-        .join(EXPERT_ADVISOR_FILE);
+    let advisors = fixture.folder("MQL5/Experts/Advisors");
+    let history_reader = advisors.join(HISTORY_READER_FILE);
+    fs::write(&history_reader, BUNDLED_HISTORY_READER_SOURCE)
+        .expect("history reader copy is writable");
+    let advisor = advisors.join(EXPERT_ADVISOR_FILE);
     fs::write(&advisor, BUNDLED_ADVISOR_SOURCE).expect("advisor copy is writable");
-    let modified = fs::metadata(&indicator)
+    let modified = fs::metadata(&history_reader)
         .and_then(|metadata| metadata.modified())
         .expect("timestamp is readable");
 
@@ -787,7 +794,7 @@ fn identical_content_is_unchanged_and_keeps_its_timestamp() {
 
     let outcomes: Vec<InstallOutcome> = installed.iter().map(|file| file.outcome).collect();
     assert_eq!(outcomes, vec![InstallOutcome::Unchanged; 2]);
-    let rewritten = fs::metadata(&indicator)
+    let rewritten = fs::metadata(&history_reader)
         .and_then(|metadata| metadata.modified())
         .expect("timestamp is readable");
     assert_eq!(rewritten, modified, "an unchanged file is not rewritten");
@@ -807,7 +814,7 @@ fn an_identical_copy_in_the_advisors_folder_is_unchanged() {
 
     // The default path is the copy that gets compared, so a repeated install neither
     // rewrites it nor adds a second copy in the `Experts` root.
-    let installed_advisor = installed.last().expect("the advisor is installed last");
+    let installed_advisor = installed.first().expect("the advisor is installed first");
     assert_eq!(installed_advisor.file, Mql5File::ExpertAdvisor);
     assert_eq!(installed_advisor.path, advisor);
     assert_eq!(installed_advisor.outcome, InstallOutcome::Unchanged);
@@ -855,8 +862,8 @@ fn a_missing_source_is_reported_before_anything_is_written() {
     let fixture = TempFolder::new("install-source-missing");
     let mql5 = fixture.folder("MQL5");
     let sources = BundledSources {
-        expert_advisor: fixture.path().join(EXPERT_ADVISOR_FILE),
-        indicator: fixture.path().join("absent").join(INDICATOR_FILE),
+        expert_advisor: fixture.path().join("absent").join(EXPERT_ADVISOR_FILE),
+        history_reader: fixture.path().join(HISTORY_READER_FILE),
     };
 
     let error = install_bundled_sources(&sources, &mql5, &idle_queue())
@@ -864,7 +871,7 @@ fn a_missing_source_is_reported_before_anything_is_written() {
 
     match error {
         InstallError::SourceUnreadable { file, .. } => {
-            assert_eq!(file, Mql5File::Indicator, "the indicator is read first");
+            assert_eq!(file, Mql5File::ExpertAdvisor, "the advisor is read first");
         }
         other => panic!("unexpected install error: {other:?}"),
     }
@@ -1015,18 +1022,20 @@ fn windows_installation_with_editor(fixture: &TempFolder) -> (Mt5Installation, P
 }
 
 /// A Wine installation with both shipped files installed in the portable layout,
-/// reported the way the install step reports them: indicator first.
+/// reported the way the install step reports them: the bridge EA first.
 fn portable_install(fixture: &TempFolder) -> (Mt5Installation, PathBuf, Vec<InstalledFile>) {
     let (installation, install_folder) = wine_installation_with_editor(fixture);
-    let indicator = fixture
-        .folder(&format!("{INSTALL_FOLDER_IN_PREFIX}/MQL5/Indicators"))
-        .join(INDICATOR_FILE);
-    let advisor = fixture
-        .folder(&format!("{INSTALL_FOLDER_IN_PREFIX}/MQL5/Experts/Advisors"))
-        .join(EXPERT_ADVISOR_FILE);
+    let advisors = install_folder.join("MQL5").join("Experts").join("Advisors");
+    create_folder(&advisors);
+    let advisor = advisors.join(EXPERT_ADVISOR_FILE);
+    let history_reader = advisors.join(HISTORY_READER_FILE);
     let installed = vec![
-        installed_file(Mql5File::Indicator, &indicator, InstallOutcome::Installed),
         installed_file(Mql5File::ExpertAdvisor, &advisor, InstallOutcome::Installed),
+        installed_file(
+            Mql5File::HistoryReader,
+            &history_reader,
+            InstallOutcome::Installed,
+        ),
     ];
     (installation, install_folder, installed)
 }
@@ -1093,13 +1102,13 @@ fn the_wine_command_runs_the_editor_relative_to_the_data_folder() {
 fn the_windows_command_runs_the_editor_itself() {
     let fixture = TempFolder::new("compile-windows-command");
     let (installation, install_folder) = windows_installation_with_editor(&fixture);
-    let source = join_relative(&install_folder, "MQL5/Indicators").join(INDICATOR_FILE);
+    let source = join_relative(&install_folder, "MQL5/Experts/Advisors").join(HISTORY_READER_FILE);
     let editor = install_folder.join(METAEDITOR_EXE_FILE);
 
     let command =
         compile_command(&installation, &install_folder, &source).expect("the command is built");
 
-    let expected_source = format!(r"/compile:MQL5\Indicators\{INDICATOR_FILE}");
+    let expected_source = format!(r"/compile:MQL5\Experts\Advisors\{HISTORY_READER_FILE}");
     assert_eq!(command.program, editor, "no wine on native Windows");
     assert_eq!(command.args, vec![expected_source, "/log".to_string()]);
     assert_eq!(command.working_directory, install_folder);
@@ -1126,44 +1135,54 @@ fn a_missing_editor_is_reported_before_the_run() {
 fn the_compile_reports_the_installed_files_in_order() {
     let fixture = TempFolder::new("compile-order");
     let (installation, data_folder, installed) = portable_install(&fixture);
-    let indicator_warning = format!("{INDICATOR_FILE}(40,5) : warning 42: implicit conversion");
-    let indicator_log = log_path_for(&installed[0].path);
-    let advisor_log = log_path_for(&installed[1].path);
+    let reader_warning = format!("{HISTORY_READER_FILE}(40,5) : warning 42: implicit conversion");
+    let advisor_log = log_path_for(&installed[0].path);
+    let reader_log = log_path_for(&installed[1].path);
     let runner = FakeRunner::writing([
-        (
-            indicator_log,
-            format!("{indicator_warning}\r\nResult: 0 errors, 1 warnings\r\n"),
-        ),
         (advisor_log, SUCCESS_RESULT_LINE.to_string()),
+        (
+            reader_log,
+            format!("{reader_warning}\r\nResult: 0 errors, 1 warnings\r\n"),
+        ),
     ]);
 
     let results = compile_installed(&installation, &data_folder, &installed, &runner)
         .expect("both files compile");
 
     let files: Vec<Mql5File> = results.iter().map(|result| result.file).collect();
-    assert_eq!(files, vec![Mql5File::Indicator, Mql5File::ExpertAdvisor]);
-    assert_eq!(results[0].warnings, 1);
-    assert_eq!(results[0].messages, vec![indicator_warning]);
-    assert_eq!(results[1].errors, 0);
-    assert!(results[1].messages.is_empty());
+    assert_eq!(
+        files,
+        vec![Mql5File::ExpertAdvisor, Mql5File::HistoryReader]
+    );
+    assert_eq!(results[0].errors, 0);
+    assert!(results[0].messages.is_empty());
+    assert_eq!(results[1].warnings, 1);
+    assert_eq!(results[1].messages, vec![reader_warning]);
     assert_eq!(runner.run_count(), 2);
 }
 
 #[test]
-fn a_broken_indicator_ends_the_run_before_the_advisor() {
-    let fixture = TempFolder::new("compile-indicator-error");
+fn a_file_with_compile_errors_does_not_stop_the_other_compile() {
+    let fixture = TempFolder::new("compile-file-errors");
     let (installation, data_folder, installed) = portable_install(&fixture);
-    let indicator_log = log_path_for(&installed[0].path);
     let failed_log = "Result: 2 errors, 0 warnings, 800 ms elapsed\r\n";
-    let runner = FakeRunner::writing([(indicator_log, failed_log.to_string())]);
+    let runner = FakeRunner::writing([
+        (log_path_for(&installed[0].path), failed_log.to_string()),
+        (
+            log_path_for(&installed[1].path),
+            SUCCESS_RESULT_LINE.to_string(),
+        ),
+    ]);
 
     let results = compile_installed(&installation, &data_folder, &installed, &runner)
         .expect("a compile with errors is a result, not a failure");
 
-    assert_eq!(results.len(), 1, "the advisor is not compiled");
-    assert_eq!(results[0].file, Mql5File::Indicator);
+    assert_eq!(results.len(), 2, "both files are compiled");
+    assert_eq!(results[0].file, Mql5File::ExpertAdvisor);
     assert_eq!(results[0].errors, 2);
-    assert_eq!(runner.run_count(), 1, "the reader has to compile first");
+    assert_eq!(results[1].file, Mql5File::HistoryReader);
+    assert_eq!(results[1].errors, 0);
+    assert_eq!(runner.run_count(), 2);
 }
 
 #[test]
@@ -1181,8 +1200,8 @@ fn a_run_without_a_log_reports_a_missing_log() {
 fn a_log_without_a_result_line_reports_no_result() {
     let fixture = TempFolder::new("compile-no-result");
     let (installation, data_folder, installed) = portable_install(&fixture);
-    let indicator_log = log_path_for(&installed[0].path);
-    let runner = FakeRunner::writing([(indicator_log, WARNING_DIAGNOSTIC.to_string())]);
+    let advisor_log = log_path_for(&installed[0].path);
+    let runner = FakeRunner::writing([(advisor_log, WARNING_DIAGNOSTIC.to_string())]);
 
     let outcome = compile_installed(&installation, &data_folder, &installed, &runner);
 
@@ -1381,25 +1400,24 @@ fn only_the_exact_listed_form_of_a_data_folder_is_accepted() {
 
 #[test]
 fn the_report_names_each_file_with_its_outcome_and_compile_result() {
-    let indicator_path =
-        Path::new("/wine/drive_c/Program Files/MetaTrader 5/MQL5/Indicators").join(INDICATOR_FILE);
     let advisors = Path::new("/wine/drive_c/Program Files/MetaTrader 5/MQL5/Experts/Advisors");
     let advisor_path = advisors.join(EXPERT_ADVISOR_FILE);
+    let history_reader_path = advisors.join(HISTORY_READER_FILE);
     let installed = vec![
-        installed_file(
-            Mql5File::Indicator,
-            &indicator_path,
-            InstallOutcome::Unchanged,
-        ),
         installed_file(
             Mql5File::ExpertAdvisor,
             &advisor_path,
+            InstallOutcome::Unchanged,
+        ),
+        installed_file(
+            Mql5File::HistoryReader,
+            &history_reader_path,
             InstallOutcome::Updated,
         ),
     ];
-    // The broken indicator ended the compile run, so the advisor never ran.
+    // The run ended before the second file compiled, so it has no result.
     let compiles = vec![CompileResult {
-        file: Mql5File::Indicator,
+        file: Mql5File::ExpertAdvisor,
         errors: 1,
         warnings: 1,
         messages: vec![ERROR_DIAGNOSTIC.to_string(), WARNING_DIAGNOSTIC.to_string()],
@@ -1411,8 +1429,8 @@ fn the_report_names_each_file_with_its_outcome_and_compile_result() {
     let expected = serde_json::json!({
         "files": [
             {
-                "file": "indicator",
-                "path": indicator_path.display().to_string(),
+                "file": "expertAdvisor",
+                "path": advisor_path.display().to_string(),
                 "outcome": "unchanged",
                 "compiled": {
                     "errors": 1,
@@ -1421,8 +1439,8 @@ fn the_report_names_each_file_with_its_outcome_and_compile_result() {
                 },
             },
             {
-                "file": "expertAdvisor",
-                "path": advisor_path.display().to_string(),
+                "file": "historyReader",
+                "path": history_reader_path.display().to_string(),
                 "outcome": "updated",
                 "compiled": null,
             },
@@ -1440,11 +1458,11 @@ fn a_compile_result_belongs_to_its_own_file() {
         &advisor_path,
         InstallOutcome::Installed,
     )];
-    // Results are matched by file, never by position: the indicator's result says
-    // nothing about the advisor.
+    // Results are matched by file, never by position: the history reader's result
+    // says nothing about the advisor.
     let compiles = vec![
         CompileResult {
-            file: Mql5File::Indicator,
+            file: Mql5File::HistoryReader,
             errors: 3,
             warnings: 0,
             messages: Vec::new(),

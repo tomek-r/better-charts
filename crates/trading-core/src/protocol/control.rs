@@ -32,10 +32,6 @@ pub struct HelloPayload {
     pub broker_server: String,
     pub chart_symbol: String,
     pub expert_version: String,
-    /// Version of the `BetterChartsTickHistoryReader` indicator the EA probed
-    /// at connect; `null` or absent when it is missing, unversioned or invalid.
-    #[serde(default)]
-    pub tick_reader_version: Option<String>,
     pub trading_enabled: bool,
     #[serde(default)]
     pub transfer_limits: TransferLimits,
@@ -86,7 +82,7 @@ pub struct HelloAckPayload {
     pub tick_stream: bool,
 }
 
-/// The history service's handshake on its own connection: it names the EA
+/// The history reader's handshake on its own connection: it names the EA
 /// session it serves and the history traffic it can carry. It never trades, so
 /// it has no chart, permissions or execution capabilities.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -101,8 +97,8 @@ pub struct HistoryHelloPayload {
     pub account_login: String,
     /// Broker server of that account.
     pub broker_server: String,
-    /// The history service's own module version, MT5's `X.YYY` format.
-    pub history_service_version: String,
+    /// The history reader's own module version, MT5's `X.YYY` format.
+    pub history_reader_version: String,
     /// Byte and tick limits the service offers; negotiated like the EA's.
     #[serde(default)]
     pub transfer_limits: TransferLimits,

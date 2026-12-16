@@ -82,40 +82,46 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   readers may still ask for (the tick chart's tail, the chart footprint's forming bar
   and the open profile) and answers a live read whose whole window the stream covers
   itself, under the request id `host-tick-stream`, without sending it to MT5; a
-  window the stream does not cover is read from the EA as before. Known limits: frames
+  window the stream does not cover is read from the history reader. Known limits: frames
   arrive only on a changed quote, so a quiet feed streams nothing; a millisecond
   holding more ticks than one frame may restarts the stream, and that window is then
-  read from the EA; and the stream needs EA 1.021, so older EAs keep the request path
-  unchanged. EA 1.021 compiled in MetaEditor; EA 1.022 has not been compiled there
-  yet (see the open gaps under history below). The EA reads the live stream with
+  read from the history reader; and the stream needs EA 1.021, so older EAs keep the request path
+  unchanged. EA 1.021 compiled in MetaEditor; EA 1.022 and 1.023 have not been
+  compiled there yet (see the open gaps under history below). The EA reads the live stream with
   `CopyTicks` only while the terminal is connected and the symbol is synchronized,
   restarting at a later quote otherwise: the one deliberate exception to the rule
-  that the EA reads no ticks itself, since every tick read is the history service's.
-- History needs the running history service: the read-only
-  `BetterChartsHistoryService` (an MQL5 Service, version 1.000) opens its own
-  connection to the bridge port and is the only program that serves history —
+  that the EA reads no ticks itself, since every tick read is the history reader's.
+- History needs the running history reader: the read-only
+  `BetterChartsHistoryReader` (an expert advisor, version 1.001, on a chart of its
+  own because MT5 runs one expert per chart) opens its own connection to the bridge
+  port and is the only program that serves history — the chart's window,
   older-history pages for any symbol, indicator series, every tick read (those
   following the live feed included) and the profile bar and tick pages — reading
-  with `CopyTicks` and `CopyRates` on its own thread and serialising in the
-  EA's exact formats. EA 1.022 serves no history at all; the chart's initial window
-  is the only history it answers. A `history_request` carrying `before_ms`, and any
-  `tick_history_request` at all, that reaches the EA's socket is answered with the
-  correlated error `history is served by the history service`, so that request
-  fails and the session stays up. There is no EA fallback (owner decision
-  2026-12-15): without a bound service the history requests wait in their slots (latest per key wins)
-  and go out once a service binds, and a service that drops hands its awaited
-  requests back to the next one. The three history capabilities
-  (`tick_price_counts`, `tick_footprint_counts`, `other_symbol_series`) are
-  negotiated on the history connection; the EA 1.022 no longer advertises them in
-  its `hello`, and an older EA's fields are ignored and acked `false`. The service
-  never trades: it imports no trading module, calls no
-  trading function and reads no account balance. Open gaps: the in-app installer
-  and the setup guide do not ship or compile it yet (the next slice); the service
-  source has not been compiled in MetaEditor; EA 1.022 has not been compiled in
-  MetaEditor either (the owner compiles it); and the mock
-  (`scripts/mock_mt5_bridge.py`) still acts as an EA that serves history and has no
-  history-service mode yet, so `pnpm dev` against the mock loads no history beyond
-  the chart's initial window until that slice.
+  with `CopyTicks` and `CopyRates` on its own thread. EA 1.023 serves no history at
+  all: any `history_request` or `tick_history_request` that reaches the EA's socket
+  is answered with the correlated error `history is served by the history reader`,
+  so that request fails and the session stays up. Once the host accepts the
+  window's snapshot it sends the EA `chart_feed_request {symbol, timeframe}`, and
+  only then does the EA stream quotes, `bar_update` and `tick_stream` for it; its
+  one bar read, the current bar, is skipped while the series is not synchronized.
+  The `BetterChartsTickHistoryReader` indicator, its version probe and the
+  handshake's `tick_reader_version` are gone; an older EA's field is ignored. There
+  is no EA fallback (owner decision 2026-12-15): without a bound reader the history
+  requests, the chart's window included, wait in their slots (latest per key wins)
+  and go out once a reader binds, so the chart shows no candles until then, and a
+  reader that drops hands its awaited requests back to the next one. The three
+  history capabilities (`tick_price_counts`, `tick_footprint_counts`,
+  `other_symbol_series`) are negotiated on the history connection. The reader
+  never trades: it imports no trading module, calls no trading function and reads
+  no account balance. The in-app install copies and compiles it beside the bridge
+  EA, and the mock (`scripts/mock_mt5_bridge.py`) plays both programs on two
+  connections. Open gaps: nothing starts the reader yet — the user attaches
+  `BetterChartsHistoryReader` to a second chart by hand with the bridge token, and
+  "Install and restart MT5" starts only the bridge EA (opening the reader's chart
+  from the bridge EA through a template is the next slice; MT5 offers no documented
+  way to start a Service, owner decision 2026-12-16); EA 1.023 and the reader 1.001
+  have not been compiled in MetaEditor (the owner compiles them); and the mock's
+  integration run against a live host was not repeated here.
 - A tick interval reads time to the second: the time axis shows `HH:MM:SS` (the
   library is asked to show seconds only while a tick interval is drawn, and in
   broker time the axis writes its marks as the broker's own wall clock rather than
@@ -196,11 +202,10 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   restartable at once, without restarting Better Charts; its terminal path, Wine
   prefix and Wine binary are saved for the next launch. When detection found
   nothing, the step says so and points at "Choose folder…" or the manual steps.
-  "Install" copies `BetterChartsTickHistoryReader.mq5` into `Indicators` and
-  `BetterChartsBridge.mq5` into `Experts/Advisors`, leaves older copies elsewhere
-  below `MQL5` untouched, and compiles both with MetaEditor, reporting per file;
-  the UTF-16LE log decides, and an indicator with errors stops the run before the
-  EA. "Connect" waits for the EA with a short checklist, names what to do after
+  "Install" copies `BetterChartsBridge.mq5` and `BetterChartsHistoryReader.mq5`
+  into `Experts/Advisors`, leaves older copies elsewhere below `MQL5` untouched,
+  and compiles both with MetaEditor, reporting per file, the bridge EA first; the
+  UTF-16LE log decides, and one file's errors do not stop the other's compile. "Connect" waits for the EA with a short checklist, names what to do after
   20 s without one, and points a token mismatch or an outdated component back at
   the install. The manual steps stay folded away under "Install manually instead",
   with the file download buttons and a "Copy token" button.
@@ -263,7 +268,7 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   bridge token and saves it, so an EA already attached in MT5 cannot know it until
   the guide's install hands it over. The bridge, the environment exported at
   startup and the EA preset then share a token nobody had to invent.
-- An outdated EA or tick reader sets `componentOutdated` on the bridge status; the
+- An outdated EA sets `componentOutdated` on the bridge status; the
   error notice offers "Update in MT5", which opens the setup guide at its Install
   step. A token
   mismatch sets `tokenMismatch` instead: the setup screen says the token differs

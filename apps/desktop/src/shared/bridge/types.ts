@@ -28,8 +28,8 @@ export interface BridgeStatus {
   partialClose?: boolean;
   /** Negotiated `other_symbol_series` capability; absent or false = an indicator series reads only the chart's symbol. */
   otherSymbolSeries?: boolean;
-  /** Whether the history service's connection is bound to the live EA session; absent or false = history is served by the EA alone. */
-  historyServiceConnected?: boolean;
+  /** Whether the history reader's connection is bound to the live EA session; absent or false = history is served by the EA alone. */
+  historyReaderConnected?: boolean;
   /** Algo-trading permission the EA advertised for this session (display only); absent or false = disabled in MT5. */
   tradingEnabled?: boolean;
   /**
@@ -620,7 +620,7 @@ export interface Mt5DataFolderView {
 }
 
 /** The bundled file, named by the role it plays in MT5. */
-export type Mt5InstallFile = 'expertAdvisor' | 'indicator';
+export type Mt5InstallFile = 'expertAdvisor' | 'historyReader';
 
 /** What the install step did to one file. */
 export type Mt5InstallOutcome = 'installed' | 'updated' | 'unchanged';
@@ -639,13 +639,13 @@ export interface Mt5FileReport {
   /** Host path of the installed copy. */
   path: string;
   outcome: Mt5InstallOutcome;
-  /** Null when the file was not compiled: a broken indicator ends the run, so the EA is never compiled. */
+  /** Null only while the file carries no result: each file compiles on its own, so its errors never stop the other. */
   compiled: Mt5CompiledView | null;
 }
 
 /** `install_to_mt5` report: what installing and compiling the two bundled files produced. */
 export interface Mt5InstallReport {
-  /** One entry per installed file, indicator first as the install step writes it. */
+  /** One entry per installed file, the bridge EA first as the install step writes it. */
   files: Mt5FileReport[];
 }
 

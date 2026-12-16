@@ -443,8 +443,8 @@ pub(crate) fn end_current_session(
 }
 
 /// Forgets every request in flight that belongs to the session: the history
-/// window, the profile requests, the symbol lookups, and the account,
-/// portfolio and risk snapshots. The caller holds `session_work`.
+/// window, the queued chart feed, the profile requests, the symbol lookups, and
+/// the account, portfolio and risk snapshots. The caller holds `session_work`.
 pub(crate) fn clear_request_slots(state: &BridgeState) {
     *state
         .pending_history
@@ -454,6 +454,10 @@ pub(crate) fn clear_request_slots(state: &BridgeState) {
         .expected_history
         .lock()
         .expect("history mutex poisoned") = None;
+    *state
+        .pending_chart_feed
+        .lock()
+        .expect("chart feed mutex poisoned") = None;
     clear_profile_request_slots(state);
     *state
         .pending_symbol_search
@@ -552,7 +556,7 @@ fn end_session(
         .current_session
         .lock()
         .expect("session mutex poisoned") = None;
-    // The history service is bound to the session that just ended.
+    // The history reader is bound to the session that just ended.
     super::clear_history_link(state);
     state
         .chart_selection

@@ -39,6 +39,24 @@ impl HistoryRequest {
     }
 }
 
+/// The chart window the EA's live feed (quotes, bar_update, tick_stream)
+/// follows. The host sends it once the history connection delivered that
+/// window, so the feed starts where the chart's history ends.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChartFeedRequest {
+    pub symbol: String,
+    pub timeframe: String,
+}
+
+impl ChartFeedRequest {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.symbol.is_empty() || !is_supported_timeframe(&self.timeframe) {
+            return Err("invalid chart feed request");
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MarketCandle {
     pub time_ms: i64,

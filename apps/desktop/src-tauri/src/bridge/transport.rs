@@ -158,19 +158,10 @@ pub(crate) async fn flush_outbound(
             return Ok(());
         }
     }
-    let _ = flush_slot(
-        stream,
-        state,
-        session_id,
-        &state.pending_history,
-        &state.expected_history,
-        MessageType::HistoryRequest,
-        "rust-history",
-    )
-    .await?;
+    flush_chart_feed(stream, state, session_id).await?;
 
-    // The rest of the history group — older pages, series, tick reads and the
-    // profile's bar and tick pages — travels only on the bound history
+    // The history group — the chart's window, older pages, series, tick reads
+    // and the profile's bar and tick pages — travels only on the bound history
     // connection's socket, never on the EA's.
     let _ = flush_slot(
         stream,
@@ -286,22 +277,73 @@ pub(crate) async fn flush_outbound(
     Ok(())
 }
 
+/// Writes the chart feed the EA's live feed follows: the window the history
+/// connection delivered. The EA answers no chart feed request, so no slot awaits
+/// it.
+async fn flush_chart_feed(
+    stream: &mut TcpStream,
+    state: &BridgeState,
+    session_id: &str,
+) -> Result<(), ()> {
+    let feed = claim_for_session(state, session_id, || {
+        state
+            .pending_chart_feed
+            .lock()
+            .expect("chart feed mutex poisoned")
+            .take()
+    })?;
+    let Some(feed) = feed else {
+        return Ok(());
+    };
+    let request_id = format!("rust-chart-feed-{}", state.next_id());
+    send(
+        stream,
+        MessageType::ChartFeedRequest,
+        request_id,
+        Some(session_id.to_owned()),
+        feed,
+    )
+    .await
+}
+
 /// Writes the history group on the bound history connection's socket and returns
 /// the ids it wrote, so the connection can hand them back if it ends while they
-/// are still awaited. The order inside the group is fixed: the older page, the
-/// series, the tick request, the profile's bar page and the tick profile's page.
+/// are still awaited. The order inside the group is fixed: the chart's window,
+/// the older page, the series, the tick request, the profile's bar page and the
+/// tick profile's page.
 pub(crate) async fn flush_history_requests(
     stream: &mut TcpStream,
     state: &BridgeState,
     session_id: &str,
 ) -> Result<Vec<String>, ()> {
     let mut written = Vec::new();
+    flush_history_window(stream, state, session_id, &mut written).await?;
     flush_history_page(stream, state, session_id, &mut written).await?;
     flush_series_pages(stream, state, session_id, &mut written).await?;
     flush_tick_request(stream, state, session_id, &mut written).await?;
     flush_profile_bar_page(stream, state, session_id, &mut written).await?;
     flush_tick_profile_page(stream, state, session_id, &mut written).await?;
     Ok(written)
+}
+
+/// The chart's window, the group's first request: the chart gets its bars as
+/// soon as a history reader binds to the session's connection.
+async fn flush_history_window(
+    stream: &mut TcpStream,
+    state: &BridgeState,
+    session_id: &str,
+    written: &mut Vec<String>,
+) -> Result<(), ()> {
+    flush_awaited_history(
+        stream,
+        state,
+        session_id,
+        &state.pending_history,
+        &state.expected_history,
+        "rust-history",
+        written,
+    )
+    .await
 }
 
 /// The desktop's older-history page, one at a time, kept apart from the window
@@ -312,14 +354,37 @@ async fn flush_history_page(
     session_id: &str,
     written: &mut Vec<String>,
 ) -> Result<(), ()> {
-    let sent = flush_slot(
+    flush_awaited_history(
         stream,
         state,
         session_id,
         &state.pending_history_page,
         &state.expected_history_page,
-        MessageType::HistoryRequest,
         "rust-history-page",
+        written,
+    )
+    .await
+}
+
+/// Writes one history request slot and remembers the id it went out under while
+/// the connection awaits its answer.
+async fn flush_awaited_history<R: serde::Serialize + Clone>(
+    stream: &mut TcpStream,
+    state: &BridgeState,
+    session_id: &str,
+    pending: &Mutex<Option<R>>,
+    expected: &Mutex<Option<(String, R)>>,
+    id_prefix: &str,
+    written: &mut Vec<String>,
+) -> Result<(), ()> {
+    let sent = flush_slot(
+        stream,
+        state,
+        session_id,
+        pending,
+        expected,
+        MessageType::HistoryRequest,
+        id_prefix,
     )
     .await?;
     if let Some(request_id) = sent {
@@ -356,7 +421,7 @@ async fn flush_series_pages(
 }
 
 /// The indicator ticks, one page each: the raw ticks, or the counted trades of a
-/// footprint read once the bound history service negotiated
+/// footprint read once the bound history reader negotiated
 /// `tick_footprint_counts`. They never touch the tick profile's own request. MT5
 /// serves one tick history request at a time, so only the oldest waiting one goes
 /// out, and only while nothing this route shares its slot with awaits an answer.
@@ -513,6 +578,7 @@ pub(crate) fn hand_back_history_requests(
         return;
     };
     for request_id in written {
+        hand_back_history_window(state, request_id);
         hand_back_history_page(state, request_id);
         hand_back_profile_bar_page(state, request_id);
         hand_back_tick_profile_page(state, request_id);
@@ -522,14 +588,31 @@ pub(crate) fn hand_back_history_requests(
     state.wake_outbound();
 }
 
+/// Hands the chart's window awaited under `request_id` back into its pending slot
+/// unless a newer window already waits, which is the one to write next.
+fn hand_back_history_window(state: &BridgeState, request_id: &str) {
+    hand_back_awaited_history(request_id, &state.pending_history, &state.expected_history);
+}
+
 /// Hands the older-history page awaited under `request_id` back into its pending
 /// slot unless a newer page already waits, which is the one to write next.
 fn hand_back_history_page(state: &BridgeState, request_id: &str) {
+    hand_back_awaited_history(
+        request_id,
+        &state.pending_history_page,
+        &state.expected_history_page,
+    );
+}
+
+/// Moves the history request awaited under `request_id` back into its pending
+/// slot unless a newer one already waits there, which is the one to write next.
+fn hand_back_awaited_history<R: Clone>(
+    request_id: &str,
+    pending_slot: &Mutex<Option<R>>,
+    expected_slot: &Mutex<Option<(String, R)>>,
+) {
     let awaited = {
-        let mut expected = state
-            .expected_history_page
-            .lock()
-            .expect("history page mutex poisoned");
+        let mut expected = expected_slot.lock().expect("history mutex poisoned");
         let awaited = expected
             .as_ref()
             .filter(|(id, _)| id == request_id)
@@ -542,10 +625,7 @@ fn hand_back_history_page(state: &BridgeState, request_id: &str) {
     let Some(request) = awaited else {
         return;
     };
-    let mut pending = state
-        .pending_history_page
-        .lock()
-        .expect("history page mutex poisoned");
+    let mut pending = pending_slot.lock().expect("history mutex poisoned");
     if pending.is_none() {
         *pending = Some(request);
     }
@@ -633,6 +713,15 @@ pub(crate) fn prune_written_history_ids(state: &BridgeState, written: &mut HashS
 
 /// Whether any slot of the session still awaits `request_id`.
 fn request_is_awaited(state: &BridgeState, request_id: &str) -> bool {
+    let window = state
+        .expected_history
+        .lock()
+        .expect("history mutex poisoned")
+        .as_ref()
+        .is_some_and(|(id, _)| id == request_id);
+    if window {
+        return true;
+    }
     let page = state
         .expected_history_page
         .lock()

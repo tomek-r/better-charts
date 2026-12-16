@@ -1,6 +1,6 @@
-//! The history service connection bound to the live EA session.
+//! The history reader connection bound to the live EA session.
 //!
-//! The history service opens a connection of its own on the bridge port and
+//! The history reader opens a connection of its own on the bridge port and
 //! serves history only. This module holds which connection is bound to the EA
 //! session, the history capabilities that binding carries and publishes both on
 //! the bridge status.
@@ -8,7 +8,7 @@
 use super::{publish, BridgeEvents, BridgeState};
 use std::sync::Arc;
 
-/// The history service connection bound to the live EA session.
+/// The history reader connection bound to the live EA session.
 #[derive(Debug, Clone)]
 pub(crate) struct HistoryLink {
     /// The accept number of the connection holding the link: a newer history
@@ -43,7 +43,7 @@ pub(crate) fn bind_history_link(
         .expect("history link mutex poisoned") = Some(link);
     set_history_capabilities(state, capabilities);
     publish(events, state, |status| {
-        status.history_service_connected = true;
+        status.history_reader_connected = true;
         status.other_symbol_series = capabilities.other_symbol_series;
     });
     // The connection this one replaced wakes here instead of waiting out its
@@ -91,7 +91,7 @@ pub(crate) fn release_history_link(
     if released {
         set_history_capabilities(state, HistoryCapabilities::default());
         publish(events, state, |status| {
-            status.history_service_connected = false;
+            status.history_reader_connected = false;
             status.other_symbol_series = false;
         });
     }

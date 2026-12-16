@@ -6,14 +6,14 @@
 //! The route has slots of its own, kept apart from the tick profile's request,
 //! cache and events, so an indicator read never displaces a profile page (and
 //! vice versa). Requests are keyed by the caller, and the latest request per key
-//! wins. The history service serves one `tick_history_request` at a time and
+//! wins. The history reader serves one `tick_history_request` at a time and
 //! silently cancels the one it was serving, so the host keeps one request in flight
 //! at once, across this route and the tick profile together (see
 //! [`claim_next_tick_request`]), and only on the history connection: the EA's
 //! socket carries no tick read.
 //! Price counts are never asked for: the indicator nests its own bars from the raw
 //! ticks. The host's own footprint reads ask this route for MT5's counted pages
-//! once the bound history service negotiated `tick_footprint_counts`, and keep the
+//! once the bound history reader negotiated `tick_footprint_counts`, and keep the
 //! raw page for one that did not.
 
 use super::{

@@ -1,4 +1,4 @@
-//! The history service's own connection on the bridge port: how it attaches to
+//! The history reader's own connection on the bridge port: how it attaches to
 //! the live EA session, how it is refused, that it is the only program serving
 //! history, and that it never disturbs that session or the status describing it.
 use super::*;
@@ -109,8 +109,8 @@ fn tick_answer(request: &Envelope, session: &str) -> Envelope {
 }
 
 #[tokio::test]
-async fn history_service_attaches_to_the_live_ea_session() {
-    let attached = attach_history_service_with(ServiceOffer::all()).await;
+async fn history_reader_attaches_to_the_live_ea_session() {
+    let attached = attach_history_reader_with(ServiceOffer::all()).await;
     assert_eq!(attached.ack.heartbeat_interval_ms, 2000);
     assert_eq!(attached.ack.heartbeat_timeout_ms, 6000);
     assert_eq!(
@@ -125,9 +125,9 @@ async fn history_service_attaches_to_the_live_ea_session() {
     assert!(attached.ack.tick_footprint_counts);
     assert!(attached.ack.other_symbol_series);
     let status = attached.harness.state.status.lock().unwrap().clone();
-    assert!(status.history_service_connected);
+    assert!(status.history_reader_connected);
     assert_eq!(
-        serde_json::to_value(status).unwrap()["historyServiceConnected"],
+        serde_json::to_value(status).unwrap()["historyReaderConnected"],
         true
     );
     assert_eq!(
@@ -144,7 +144,7 @@ async fn history_service_attaches_to_the_live_ea_session() {
 }
 
 #[tokio::test]
-async fn history_service_without_a_live_ea_session_is_refused() {
+async fn history_reader_without_a_live_ea_session_is_refused() {
     let harness = start_bridge_for_both_peers().await;
     let mut service = BridgeClient::connect(harness.addr).await.unwrap();
     service
@@ -168,7 +168,7 @@ async fn history_service_without_a_live_ea_session_is_refused() {
             .status
             .lock()
             .unwrap()
-            .history_service_connected
+            .history_reader_connected
     );
 }
 
@@ -186,7 +186,7 @@ impl HistoryRefusal {
         match self {
             Self::AnotherAccount => hello.payload["account_login"] = "009999".into(),
             Self::WrongToken => hello.payload["token"] = "another-token".into(),
-            Self::WrongVersion => hello.payload["history_service_version"] = "0.999".into(),
+            Self::WrongVersion => hello.payload["history_reader_version"] = "0.999".into(),
         }
     }
 
@@ -199,15 +199,15 @@ impl HistoryRefusal {
 
     fn message(self) -> &'static str {
         match self {
-            Self::AnotherAccount => "history service does not match the live session",
+            Self::AnotherAccount => "history reader does not match the live session",
             Self::WrongToken => "authentication failed",
-            Self::WrongVersion => "App requires MT5 history service version",
+            Self::WrongVersion => "App requires MT5 history reader version",
         }
     }
 }
 
 #[tokio::test]
-async fn history_service_refusals_leave_the_live_ea_session_untouched() {
+async fn history_reader_refusals_leave_the_live_ea_session_untouched() {
     for case in [
         HistoryRefusal::AnotherAccount,
         HistoryRefusal::WrongToken,
@@ -227,14 +227,14 @@ async fn history_service_refusals_leave_the_live_ea_session_untouched() {
             .expect("refusal message");
         assert!(message.contains(case.message()), "{case:?}: {message}");
         if matches!(case, HistoryRefusal::WrongVersion) {
-            assert!(message.contains(trading_core::protocol::history_service_version()));
+            assert!(message.contains(trading_core::protocol::history_reader_version()));
             assert!(message.contains("0.999"), "{message}");
         }
         // Neither the session nor the status the EA published moved.
         let status = harness.state.status.lock().unwrap().clone();
         assert_eq!(status.state, BridgeConnectionState::Connected, "{case:?}");
         assert_eq!(status.message, None, "{case:?}");
-        assert!(!status.history_service_connected, "{case:?}");
+        assert!(!status.history_reader_connected, "{case:?}");
         assert_eq!(
             harness.state.current_session.lock().unwrap().as_deref(),
             Some(handshake.session.as_str()),
@@ -257,7 +257,7 @@ async fn history_service_refusals_leave_the_live_ea_session_untouched() {
 
 #[tokio::test]
 async fn history_connection_answers_heartbeats_without_touching_the_ea_clock() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     attached
         .service
         .send(heartbeat_frame(
@@ -282,12 +282,12 @@ async fn history_connection_answers_heartbeats_without_touching_the_ea_clock() {
     // that carries it are exactly as the EA left them.
     let status = attached.harness.state.status.lock().unwrap().clone();
     assert!(status.last_heartbeat.is_none());
-    assert!(status.history_service_connected);
+    assert!(status.history_reader_connected);
 }
 
 #[tokio::test]
 async fn the_ea_session_keeps_working_while_a_history_connection_is_open() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     attached
         .ea
         .send(heartbeat_frame(
@@ -310,12 +310,12 @@ async fn the_ea_session_keeps_working_while_a_history_connection_is_open() {
         status.last_heartbeat.is_some(),
         "the EA's own heartbeat still reaches the status"
     );
-    assert!(status.history_service_connected);
+    assert!(status.history_reader_connected);
 }
 
 #[tokio::test]
 async fn the_ea_disconnect_closes_the_history_connection_and_clears_the_flag() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     drop(attached.ea);
     assert!(
         wait_until(FRAME_DEADLINE, || {
@@ -325,7 +325,7 @@ async fn the_ea_disconnect_closes_the_history_connection_and_clears_the_flag() {
                 .status
                 .lock()
                 .unwrap()
-                .history_service_connected
+                .history_reader_connected
         })
         .await,
         "the history binding must not outlive the EA session"
@@ -359,7 +359,7 @@ async fn the_ea_disconnect_closes_the_history_connection_and_clears_the_flag() {
 
 #[tokio::test]
 async fn a_newer_history_connection_replaces_the_older_one() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     let mut replacement = BridgeClient::connect(attached.harness.addr).await.unwrap();
     replacement
         .send(history_hello(None, ServiceOffer::all()))
@@ -374,6 +374,8 @@ async fn a_newer_history_connection_replaces_the_older_one() {
         ack.session_id.as_deref(),
         Some(attached.handshake.session.as_str())
     );
+    // The window waiting for a reader goes out first on the replacement's socket.
+    let _ = read_window_request(&mut replacement).await;
     // The replaced connection is closed: the beat it sends is answered by nobody.
     let _ = attached
         .service
@@ -392,7 +394,7 @@ async fn a_newer_history_connection_replaces_the_older_one() {
             .status
             .lock()
             .unwrap()
-            .history_service_connected
+            .history_reader_connected
     );
     replacement
         .send(heartbeat_frame(
@@ -413,7 +415,7 @@ async fn a_newer_history_connection_replaces_the_older_one() {
 #[tokio::test]
 async fn a_history_frame_the_bound_connection_does_not_carry_closes_it() {
     for foreign_session in [true, false] {
-        let mut attached = attach_history_service().await;
+        let mut attached = attach_history_reader().await;
         let offending = if foreign_session {
             heartbeat_frame("foreign-session-heartbeat", Some("session-other"), 12)
         } else {
@@ -452,7 +454,7 @@ async fn a_history_frame_the_bound_connection_does_not_carry_closes_it() {
                     .status
                     .lock()
                     .unwrap()
-                    .history_service_connected
+                    .history_reader_connected
             })
             .await,
             "a service that broke the connection protocol gives up its binding"
@@ -462,7 +464,7 @@ async fn a_history_frame_the_bound_connection_does_not_carry_closes_it() {
 
 #[tokio::test]
 async fn a_queued_older_page_is_written_on_the_history_socket_and_answered_there() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     *attached.harness.state.pending_history_page.lock().unwrap() = Some(page_request());
     attached.harness.state.wake_outbound();
 
@@ -519,11 +521,13 @@ async fn history_requests_wait_while_no_service_is_bound_and_go_out_once_one_bin
 
     assert!(
         ea.recv(QUIET_DEADLINE).await.is_none(),
-        "without a history service no page or tick request reaches the EA"
+        "without a history reader no page or tick request reaches the EA"
     );
 
     let (mut service, _ack) =
-        bind_history_service(&harness, &handshake.session, ServiceOffer::all()).await;
+        bind_history_reader(&harness, &handshake.session, ServiceOffer::all()).await;
+    // The window waiting for a reader goes out first on the newly bound socket.
+    let _ = read_window_request(&mut service).await;
 
     let page = service
         .recv(FRAME_DEADLINE)
@@ -552,7 +556,7 @@ async fn history_requests_wait_while_no_service_is_bound_and_go_out_once_one_bin
 
 #[tokio::test]
 async fn a_live_tick_request_is_written_on_the_history_socket_never_the_eas() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     queue_indicator_ticks(&attached.harness.state, live_tick_request());
 
     let live = attached
@@ -570,7 +574,7 @@ async fn a_live_tick_request_is_written_on_the_history_socket_never_the_eas() {
 
 #[tokio::test]
 async fn the_history_connection_keeps_one_tick_request_in_flight() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     queue_indicator_ticks(
         &attached.harness.state,
         tick_read_request("first-history-read"),
@@ -611,7 +615,7 @@ async fn the_history_connection_keeps_one_tick_request_in_flight() {
 
 #[tokio::test]
 async fn a_dropped_history_connection_hands_its_awaited_page_back_to_the_next_service() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     *attached.harness.state.pending_history_page.lock().unwrap() = Some(page_request());
     attached.harness.state.wake_outbound();
 
@@ -640,12 +644,14 @@ async fn a_dropped_history_connection_hands_its_awaited_page_back_to_the_next_se
         "the handed-back page never falls back to the EA's socket"
     );
 
-    let (mut next, _ack) = bind_history_service(
+    let (mut next, _ack) = bind_history_reader(
         &attached.harness,
         &attached.handshake.session,
         ServiceOffer::all(),
     )
     .await;
+    // The window waiting for a reader goes out first on the next service's socket.
+    let _ = read_window_request(&mut next).await;
     let handed_back = next
         .recv(FRAME_DEADLINE)
         .await
@@ -666,7 +672,7 @@ async fn a_dropped_history_connection_hands_its_awaited_page_back_to_the_next_se
 
 #[tokio::test]
 async fn a_malformed_answer_on_the_history_socket_closes_only_that_connection() {
-    let mut attached = attach_history_service().await;
+    let mut attached = attach_history_reader().await;
     attached
         .service
         .send(BridgeClient::envelope(
@@ -716,7 +722,7 @@ async fn a_malformed_answer_on_the_history_socket_closes_only_that_connection() 
                 .status
                 .lock()
                 .unwrap()
-                .history_service_connected
+                .history_reader_connected
         })
         .await,
         "a history connection closed by a bad answer gives up its binding"
@@ -751,7 +757,7 @@ async fn a_malformed_answer_on_the_history_socket_closes_only_that_connection() 
 }
 
 #[tokio::test]
-async fn a_history_service_below_the_live_session_limits_is_refused() {
+async fn a_history_reader_below_the_live_session_limits_is_refused() {
     let harness = start_bridge_for_both_peers().await;
     let mut ea = BridgeClient::connect(harness.addr).await.unwrap();
     let mut hello = valid_hello(None);
@@ -777,13 +783,13 @@ async fn a_history_service_below_the_live_session_limits_is_refused() {
     assert_eq!(refusal.payload["code"], "INVALID_MESSAGE");
     assert_eq!(
         refusal.payload["message"],
-        "history service does not cover the live session"
+        "history reader does not cover the live session"
     );
     assert!(service.recv(CLOSED_DEADLINE).await.is_none());
 
     let status = harness.state.status.lock().unwrap().clone();
     assert_eq!(status.state, BridgeConnectionState::Connected);
-    assert!(!status.history_service_connected);
+    assert!(!status.history_reader_connected);
     assert_eq!(
         harness.state.current_session.lock().unwrap().as_deref(),
         Some(handshake.session.as_str())
@@ -821,10 +827,10 @@ async fn the_ea_hello_history_capabilities_are_ignored_and_acked_false() {
 }
 
 #[tokio::test]
-async fn a_bound_history_service_sets_the_history_capabilities_and_release_clears_them() {
+async fn a_bound_history_reader_sets_the_history_capabilities_and_release_clears_them() {
     let (harness, _ea, handshake) = start_ea_session().await;
     let (service, frame) =
-        bind_history_service(&harness, &handshake.session, ServiceOffer::all()).await;
+        bind_history_reader(&harness, &handshake.session, ServiceOffer::all()).await;
     let ack: HistoryHelloAckPayload =
         serde_json::from_value(frame.payload).expect("history hello ack payload");
     assert!(ack.tick_price_counts);
@@ -832,7 +838,7 @@ async fn a_bound_history_service_sets_the_history_capabilities_and_release_clear
     assert!(ack.other_symbol_series);
 
     let status = harness.state.status.lock().unwrap().clone();
-    assert!(status.history_service_connected);
+    assert!(status.history_reader_connected);
     assert!(
         status.other_symbol_series,
         "the status flag follows the bound service"
@@ -844,7 +850,7 @@ async fn a_bound_history_service_sets_the_history_capabilities_and_release_clear
     assert!(
         wait_until(FRAME_DEADLINE, || {
             let status = harness.state.status.lock().unwrap();
-            !status.history_service_connected && !status.other_symbol_series
+            !status.history_reader_connected && !status.other_symbol_series
         })
         .await,
         "releasing the link clears the history capabilities and status flags"
@@ -861,7 +867,7 @@ async fn history_capabilities_follow_what_the_service_offers() {
         other_symbol_series: false,
         ..ServiceOffer::all()
     };
-    let (_service, frame) = bind_history_service(&harness, &handshake.session, offer).await;
+    let (_service, frame) = bind_history_reader(&harness, &handshake.session, offer).await;
     let ack: HistoryHelloAckPayload =
         serde_json::from_value(frame.payload).expect("history hello ack payload");
     assert!(!ack.tick_price_counts);
@@ -869,7 +875,7 @@ async fn history_capabilities_follow_what_the_service_offers() {
     assert!(!ack.other_symbol_series);
 
     let status = harness.state.status.lock().unwrap().clone();
-    assert!(status.history_service_connected);
+    assert!(status.history_reader_connected);
     assert!(!status.other_symbol_series);
     assert!(!*harness.state.tick_price_counts.lock().unwrap());
     assert!(*harness.state.tick_footprint_counts.lock().unwrap());

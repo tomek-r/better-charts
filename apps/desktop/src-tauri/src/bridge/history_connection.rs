@@ -1,4 +1,4 @@
-//! The history service's own connection: the handshake that binds it to the
+//! The history reader's own connection: the handshake that binds it to the
 //! live EA session and the loop that serves history while bound.
 //!
 //! The service serves history and nothing else, so a refusal here answers an
@@ -28,14 +28,14 @@ use trading_core::protocol::{
     HistoryHelloPayload, MessageType, TransferLimits, PROTOCOL_VERSION,
 };
 
-/// How often the history service is asked to send a `heartbeat`: the same two
+/// How often the history reader is asked to send a `heartbeat`: the same two
 /// seconds the EA's handshake advertises.
 const HEARTBEAT_INTERVAL_MS: u64 = 2000;
 /// Silence on a history connection after which the host drops it: the same six
 /// seconds the EA's handshake advertises and `HEARTBEAT_TIMEOUT` enforces.
 const HEARTBEAT_TIMEOUT_MS: u64 = 6000;
 
-/// Serves one history service connection: the handshake that binds it to the
+/// Serves one history reader connection: the handshake that binds it to the
 /// live EA session, then the loop that serves the history reads until that
 /// session ends or a newer history connection replaces it.
 pub(crate) async fn serve_history_connection(
@@ -52,7 +52,7 @@ pub(crate) async fn serve_history_connection(
         connection,
     } = peer;
     let Some(session_id) =
-        accept_history_service(stream, source, hello, events, state, endpoint, connection).await
+        accept_history_reader(stream, source, hello, events, state, endpoint, connection).await
     else {
         return;
     };
@@ -80,11 +80,11 @@ pub(crate) async fn serve_history_connection(
 /// the EA's.
 async fn refuse_history_connection(stream: &mut TcpStream, code: ErrorCode, message: &str) {
     refuse_hello(stream, code, message).await;
-    let line = format!("history service connection refused: {message}");
+    let line = format!("history reader connection refused: {message}");
     log_warn(line.as_str());
 }
 
-/// The live EA session a history service binds to: the session it is bound to
+/// The live EA session a history reader binds to: the session it is bound to
 /// and the terminal, account and broker its handshake named.
 struct LiveSessionIdentity {
     session_id: String,
@@ -113,22 +113,22 @@ fn live_session_identity(state: &BridgeState) -> Option<LiveSessionIdentity> {
     })
 }
 
-/// The refusal of a history service whose own module version is not the one
+/// The refusal of a history reader whose own module version is not the one
 /// this build requires, or `None` when it is. Checked before the payload schema
 /// so an outdated service still reports the required and installed versions;
 /// invalid values are never echoed.
-fn history_service_version_refusal(payload: &serde_json::Value) -> Option<String> {
-    let required = trading_core::protocol::history_service_version();
-    let reported = reported_component_version(payload.get("history_service_version"));
+fn history_reader_version_refusal(payload: &serde_json::Value) -> Option<String> {
+    let required = trading_core::protocol::history_reader_version();
+    let reported = reported_component_version(payload.get("history_reader_version"));
     if reported == Some(required) {
         return None;
     }
     Some(match reported {
         Some(reported) => format!(
-            "App requires MT5 history service version {required}, but installed history service version is {reported}. Update and reattach the history service in MT5."
+            "App requires MT5 history reader version {required}, but installed history reader version is {reported}. Update and reattach the history reader in MT5."
         ),
         None => format!(
-            "App requires MT5 history service version {required}, but the history service did not report a valid version. Update and reattach the history service in MT5."
+            "App requires MT5 history reader version {required}, but the history reader did not report a valid version. Update and reattach the history reader in MT5."
         ),
     })
 }
@@ -136,7 +136,7 @@ fn history_service_version_refusal(payload: &serde_json::Value) -> Option<String
 /// Whether the service covers the live session: its negotiated limits are at
 /// least the session's own. A service that fell short would answer the pages the
 /// session already allows too small, so it is refused instead of binding it.
-fn history_service_limits_cover_session(
+fn history_reader_limits_cover_session(
     state: &BridgeState,
     service_limits: &TransferLimits,
 ) -> bool {
@@ -148,9 +148,9 @@ fn history_service_limits_cover_session(
         && service_limits.max_ticks_per_page >= session_limits.max_ticks_per_page
 }
 
-/// Accepts one history service connection and returns the EA session it was
+/// Accepts one history reader connection and returns the EA session it was
 /// bound to, or `None` when it was refused and the socket is done.
-async fn accept_history_service(
+async fn accept_history_reader(
     stream: &mut TcpStream,
     source: &mut FrameSource,
     hello: Envelope,
@@ -177,7 +177,7 @@ async fn accept_history_service(
         .await;
         return None;
     }
-    if let Some(message) = history_service_version_refusal(&hello.payload) {
+    if let Some(message) = history_reader_version_refusal(&hello.payload) {
         refuse_history_connection(stream, ErrorCode::UnsupportedVersion, &message).await;
         return None;
     }
@@ -190,7 +190,7 @@ async fn accept_history_service(
         refuse_history_connection(
             stream,
             ErrorCode::InvalidMessage,
-            "MT5 history service sent an invalid connection handshake. Recompile and reattach the history service in MT5.",
+            "MT5 history reader sent an invalid connection handshake. Recompile and reattach the history reader in MT5.",
         )
         .await;
         return None;
@@ -223,16 +223,16 @@ async fn accept_history_service(
         refuse_history_connection(
             stream,
             ErrorCode::AuthFailed,
-            "history service does not match the live session",
+            "history reader does not match the live session",
         )
         .await;
         return None;
     }
-    if !history_service_limits_cover_session(state, &transfer_limits) {
+    if !history_reader_limits_cover_session(state, &transfer_limits) {
         refuse_history_connection(
             stream,
             ErrorCode::InvalidMessage,
-            "history service does not cover the live session",
+            "history reader does not cover the live session",
         )
         .await;
         return None;

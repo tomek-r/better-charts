@@ -105,13 +105,11 @@ test('Install manually instead folds out the steps, the downloads and a token co
   await expect(guide.locator('.setup-guide-steps li')).toHaveCount(6);
 
   const ea = guide.locator('.setup-guide-download[data-resource="mql5/Experts/BetterChartsBridge.mq5"]');
-  const reader = guide.locator(
-    '.setup-guide-download[data-resource="mql5/Indicators/BetterChartsTickHistoryReader.mq5"]',
-  );
+  const reader = guide.locator('.setup-guide-download[data-resource="mql5/Experts/BetterChartsHistoryReader.mq5"]');
   await expect(ea).toBeEnabled();
   await expect(reader).toBeEnabled();
   await expect(ea).toContainText('BetterChartsBridge.mq5');
-  await expect(reader).toContainText('BetterChartsTickHistoryReader.mq5');
+  await expect(reader).toContainText('BetterChartsHistoryReader.mq5');
 
   await ea.click();
   await expect

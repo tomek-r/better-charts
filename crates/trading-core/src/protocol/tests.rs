@@ -101,6 +101,33 @@ fn tick_history_request_accepts_the_largest_page_and_rejects_beyond() {
 }
 
 #[test]
+fn chart_feed_request_needs_a_symbol_and_a_supported_timeframe() {
+    let request = |symbol: &str, timeframe: &str| ChartFeedRequest {
+        symbol: symbol.into(),
+        timeframe: timeframe.into(),
+    };
+    assert!(request("NAS100", "M1").validate().is_ok());
+    assert!(request("NAS100", "MN1").validate().is_ok());
+    assert!(request("", "M1").validate().is_err());
+    assert!(request("NAS100", "M7").validate().is_err());
+    assert!(request("NAS100", "").validate().is_err());
+    // The wire shape stays the two snake_case fields, and the message type its
+    // snake_case name.
+    assert_eq!(
+        serde_json::to_value(ChartFeedRequest {
+            symbol: "NAS100".into(),
+            timeframe: "M1".into(),
+        })
+        .unwrap(),
+        serde_json::json!({"symbol": "NAS100", "timeframe": "M1"})
+    );
+    assert_eq!(
+        serde_json::to_value(MessageType::ChartFeedRequest).unwrap(),
+        serde_json::json!("chart_feed_request")
+    );
+}
+
+#[test]
 fn negotiated_frames_accept_large_fragmented_payloads_and_reject_oversize_headers() {
     let payload = vec![b'a'; 2 * MAX_FRAME_SIZE];
     assert!(encode_frame(&payload).is_err());
@@ -3262,7 +3289,7 @@ fn history_hello_message_types_serialize_snake_case() {
     }
 }
 
-/// The history service's handshake as the service puts it on the wire.
+/// The history reader's handshake as the service puts it on the wire.
 fn history_hello() -> HistoryHelloPayload {
     HistoryHelloPayload {
         token: "example-token".into(),
@@ -3270,7 +3297,7 @@ fn history_hello() -> HistoryHelloPayload {
         terminal_build: 5000,
         account_login: "12345678".into(),
         broker_server: "Broker-Demo".into(),
-        history_service_version: "1.000".into(),
+        history_reader_version: "1.000".into(),
         transfer_limits: TransferLimits {
             max_frame_bytes: 8 * 1024 * 1024,
             max_ticks_per_page: 262_144,
@@ -3292,7 +3319,7 @@ fn history_hello_and_its_ack_round_trip_their_wire_names() {
         "terminal_build",
         "account_login",
         "broker_server",
-        "history_service_version",
+        "history_reader_version",
         "transfer_limits",
         "tick_price_counts",
         "tick_footprint_counts",
@@ -3300,8 +3327,8 @@ fn history_hello_and_its_ack_round_trip_their_wire_names() {
     ] {
         assert!(encoded.get(field).is_some(), "{field} must stay snake_case");
     }
-    assert_eq!(encoded["history_service_version"], "1.000");
-    assert!(encoded.get("historyServiceVersion").is_none());
+    assert_eq!(encoded["history_reader_version"], "1.000");
+    assert!(encoded.get("historyReaderVersion").is_none());
     // A service serves history only: it names no chart and no permissions.
     for trading_field in ["chart_symbol", "trading_enabled", "supported_timeframes"] {
         assert!(
@@ -3311,10 +3338,7 @@ fn history_hello_and_its_ack_round_trip_their_wire_names() {
     }
     let parsed: HistoryHelloPayload = serde_json::from_value(encoded).unwrap();
     parsed.validate().unwrap();
-    assert_eq!(
-        parsed.history_service_version,
-        hello.history_service_version
-    );
+    assert_eq!(parsed.history_reader_version, hello.history_reader_version);
     assert_eq!(parsed.terminal_build, hello.terminal_build);
     assert_eq!(parsed.transfer_limits, hello.transfer_limits);
 
@@ -3348,7 +3372,7 @@ fn history_hello_capabilities_and_limits_default_when_absent() {
     let minimal = serde_json::json!({
         "token": "t", "terminal_id": "x", "terminal_build": 1,
         "account_login": "1", "broker_server": "s",
-        "history_service_version": "1.000",
+        "history_reader_version": "1.000",
     });
     let bare: HistoryHelloPayload = serde_json::from_value(minimal.clone()).unwrap();
     assert!(!bare.tick_price_counts);

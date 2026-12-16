@@ -8,7 +8,7 @@ import type {
 /** The `.mq5` file each report entry names, as it appears in the MT5 folders. */
 export const FILE_NAMES: Record<Mt5InstallFile, string> = {
   expertAdvisor: 'BetterChartsBridge.mq5',
-  indicator: 'BetterChartsTickHistoryReader.mq5',
+  historyReader: 'BetterChartsHistoryReader.mq5',
 };
 
 /** What the install step did, in the words the result row shows. */
@@ -32,10 +32,10 @@ function counted(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 
-/** MetaEditor's summary for one file; a file the run never reached has no result to show. */
+/** MetaEditor's summary for one file; `null` means the run never reached the file, so it has no result to show. */
 export function compileText(compiled: Mt5CompiledView | null): string {
   if (!compiled) {
-    return 'Not compiled: the indicator has errors';
+    return 'Not compiled';
   }
   if (compiled.errors === 0 && compiled.warnings === 0) {
     return 'Compiled, 0 errors';
