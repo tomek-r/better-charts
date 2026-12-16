@@ -106,7 +106,9 @@ export class ChartHistory {
     }
     // Rebuilding the same symbol on the same interval only redraws the bars the
     // view already shows, so the price scale is left where the user has it:
-    // fitting it again jumped the chart on every older page and live redraw.
+    // fitting it again jumped the chart on every older page and live redraw. The
+    // pages filling an opening that left the pane partly empty are the exception,
+    // and fitPricesWhileOpeningFills below refits for them.
     const sameInterval = hadBars && timeframe !== undefined && previousTimeframe === timeframe;
     // A replaced window is a new history: paging may resume where the last
     // series had already reached its end, and candles held for the old one are stale.
@@ -119,6 +121,9 @@ export class ChartHistory {
     // pane empty when a paged series handed its index to a shorter one.
     const preserved =
       previousAnchor !== null && view.restoreVisibleAnchor(previousAnchor, previousSpacing, !sameInterval);
+    if (preserved) {
+      view.fitPricesWhileOpeningFills();
+    }
     barsChanged();
     // BarsFromEnd only carries the same symbol onto another timeframe, so the candles an indicator read of that
     // symbol still belong to what the chart shows and are kept instead of asked for again.

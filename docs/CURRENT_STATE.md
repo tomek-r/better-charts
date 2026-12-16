@@ -327,6 +327,10 @@ Not implemented: break even or multiple charts.
   the start line) and on the painted value labels column; with no profile painted
   (previewing, no bins) only the handles and the band select it.
 - Price scale fits on load, then holds until rescaled; axis hover exposes `A`/`L`.
+  Load includes the older pages that fill a pane an opening drew only partly
+  (a short tick or range opening): each refits the scale to the bars on screen
+  until the pane holds no gap or the user presses or wheels on the chart; older
+  pages after that, including range rebuilds, keep the scale where it is.
   Every pane has its own `A`/`L` at the foot of its own axis, and the price
   pane's row sits above the indicator panes: the price pane's `L` is the saved
   scale type, while an indicator pane's choices are not saved and last until
