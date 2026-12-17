@@ -219,7 +219,7 @@ fn a_bar_without_trades_is_left_out_of_the_closed_footprints() {
     assert_eq!(
         closed.iter().map(|bar| bar.open_ms).collect::<Vec<_>>(),
         [100_000],
-        "the range filler at 101 names no footprint"
+        "the bar at 101 without trades names no footprint"
     );
 }
 

@@ -2,7 +2,7 @@
 //! host can draw a tick chart without shipping the ticks to the client. A range
 //! bar is bounded by price rather than by a count of ticks or a block of
 //! seconds: it spans at most a fixed number of ticks of price, and the ranges a
-//! price jump skips are left as empty bars.
+//! tick jumps over get no bar at all, so the chart shows a price gap there.
 //!
 //! An N-tick bar groups `n` consecutive ticks; a seconds bar groups every tick
 //! of one block of its broker day's grid. A read starts mid-stream, so the ticks
@@ -75,9 +75,9 @@ pub struct TickBar {
 /// The bars a fold builds, with the trades each bar folded in.
 ///
 /// `bar_trades` has one entry per bar, and `bar_trades[i]` holds, oldest first,
-/// the trade of every tick folded into `bars[i]`. A filler range bar, a tick
-/// whose trade is `None`, and a seconds tick of a block older than the newest
-/// bar (which the fold ignores) add none.
+/// the trade of every tick folded into `bars[i]`. A tick whose trade is `None`,
+/// and a seconds tick of a block older than the newest bar (which the fold
+/// ignores) add none.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TickBarFold {
     pub bars: Vec<TickBar>,
@@ -561,19 +561,16 @@ impl RangeSize {
     }
 }
 
-/// Volume of a filler bar: the ranges it covers were jumped over, never traded.
-const FILLER_VOLUME: u64 = 0;
-
 /// Builds range bars from chronological ticks.
 ///
 /// A range bar covers at most `range` ticks of price. A tick that would push
 /// the forming bar past its span closes that bar on the bound the range
 /// reaches - `low + span` on an up break, `high - span` on a down break - and
-/// opens the next bar from that same bound. The close sits on the bound
-/// because the range, not a tick, ends the bar. A tick that jumps over
-/// several ranges has the skipped ranges drawn as empty filler bars, which
-/// keeps neighbouring bars contiguous in price. The last bar of the result is
-/// the one still forming; no ticks produce no bars.
+/// opens the next bar on the last bound it reached. The close sits on the bound
+/// because the range, not a tick, ends the bar. The ranges a tick jumps over
+/// get no bar at all, because nothing traded there, so the chart shows a price
+/// gap between the closed bar and the bar the tick opens. The last bar of the
+/// result is the one still forming; no ticks produce no bars.
 pub fn range_bars(ticks: &[PricedTick], range: RangeSize) -> Vec<TickBar> {
     fold_range_bars(None, ticks, range).bars
 }
@@ -581,8 +578,8 @@ pub fn range_bars(ticks: &[PricedTick], range: RangeSize) -> Vec<TickBar> {
 /// The range bars `forming` then `ticks` build, oldest first, the last still
 /// forming, with the trades each bar folded in: `forming` extended by every tick
 /// its span holds, and closed by the ticks that break it over one or more
-/// ranges. A breaking tick records its trade on the bar it opens, after the
-/// closed and filler bars it pushed.
+/// ranges, which open their own bar on the last bound they reached. A breaking
+/// tick records its trade on the bar it opens.
 fn fold_range_bars(
     forming: Option<TickBar>,
     ticks: &[PricedTick],
@@ -624,22 +621,21 @@ fn next_range_bar(
 }
 
 /// Handles a tick that leaves the forming bar upwards: closes the bar on its
-/// upper bound, fills the ranges the tick jumps over, and returns the bar the
-/// tick opens on the last bound reached.
+/// upper bound and returns the bar the tick opens on the last bound it reached.
+/// The ranges the tick jumps over get no bar at all, because nothing traded
+/// there.
 fn break_upwards(
     bars: &mut Vec<TickBar>,
     forming: TickBar,
     tick: PricedTick,
     span: Decimal,
 ) -> TickBar {
-    let tick_s = tick_seconds_of(tick.time_ms);
     let mut lower_bound = forming.low + span;
     push_timed_bar(bars, close_on_upper_bound(forming, lower_bound));
     while tick.price - lower_bound > span {
-        push_timed_bar(bars, upper_filler_bar(tick_s, lower_bound, span));
         lower_bound += span;
     }
-    bar_opened_on_bound(tick_s, lower_bound, tick.price)
+    bar_opened_on_bound(tick_seconds_of(tick.time_ms), lower_bound, tick.price)
 }
 
 /// Mirror of [`break_upwards`] for a tick that leaves the forming bar
@@ -650,14 +646,12 @@ fn break_downwards(
     tick: PricedTick,
     span: Decimal,
 ) -> TickBar {
-    let tick_s = tick_seconds_of(tick.time_ms);
     let mut upper_bound = forming.high - span;
     push_timed_bar(bars, close_on_lower_bound(forming, upper_bound));
     while upper_bound - tick.price > span {
-        push_timed_bar(bars, lower_filler_bar(tick_s, upper_bound, span));
         upper_bound -= span;
     }
-    bar_opened_on_bound(tick_s, upper_bound, tick.price)
+    bar_opened_on_bound(tick_seconds_of(tick.time_ms), upper_bound, tick.price)
 }
 
 /// The bar a breaking tick opens on the bound the range reached: `bound` is its
@@ -694,26 +688,6 @@ fn close_on_lower_bound(bar: TickBar, lower_bound: Decimal) -> TickBar {
         low: lower_bound,
         close: lower_bound,
         ..bar
-    }
-}
-
-/// Empty bar covering the range from `lower_bound` up to `lower_bound + span`.
-fn upper_filler_bar(time_s: i64, lower_bound: Decimal, span: Decimal) -> TickBar {
-    let opened = opened_bar(time_s, lower_bound);
-    let closed = close_on_upper_bound(opened, lower_bound + span);
-    TickBar {
-        volume: FILLER_VOLUME,
-        ..closed
-    }
-}
-
-/// Empty bar covering the range from `upper_bound - span` up to `upper_bound`.
-fn lower_filler_bar(time_s: i64, upper_bound: Decimal, span: Decimal) -> TickBar {
-    let opened = opened_bar(time_s, upper_bound);
-    let closed = close_on_lower_bound(opened, upper_bound - span);
-    TickBar {
-        volume: FILLER_VOLUME,
-        ..closed
     }
 }
 

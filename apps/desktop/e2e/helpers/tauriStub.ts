@@ -1118,11 +1118,6 @@ export async function installTauriStub(
       };
     }
 
-    /** An empty bar spanning the range `start` → `end`, which a break stepped over without a tick of its own. */
-    function fillerRangeBar(start: number, end: number): Omit<RangeBar, 'timeMs'> {
-      return { open: start, high: Math.max(start, end), low: Math.min(start, end), close: end, volume: 0 };
-    }
-
     /** The bar a break's tick opens on `bound`, its own price reaching the other end of it. */
     function rangeTickBar(bound: number, price: number): Omit<RangeBar, 'timeMs'> {
       return { open: bound, high: Math.max(bound, price), low: Math.min(bound, price), close: price, volume: 1 };
@@ -1134,8 +1129,8 @@ export async function installTauriStub(
     }
 
     /**
-     * Closes `forming` on the range edge `price` broke, fills every whole range the break stepped over with an
-     * empty bar, and opens the tick's own bar on the bound it reached, as the host groups range bars.
+     * Closes `forming` on the range edge `price` broke and opens the tick's own bar on the bound it reached, as the
+     * host groups range bars: the ranges the break stepped over get no bar at all, because nothing traded there.
      */
     function breakRange(
       series: RangeSeries,
@@ -1157,9 +1152,6 @@ export async function installTauriStub(
         direction === RANGE_UPWARDS
           ? { ...forming, high: closingEdge, close: closingEdge }
           : { ...forming, low: closingEdge, close: closingEdge };
-      for (let step = 1; step < steps; step += 1) {
-        pushRangeBar(series, fillerRangeBar(bound(step), bound(step + 1)), second, tickIndex);
-      }
       pushRangeBar(series, rangeTickBar(bound(steps), price), second, tickIndex);
     }
 

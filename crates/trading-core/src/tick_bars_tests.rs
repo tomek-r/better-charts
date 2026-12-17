@@ -548,9 +548,10 @@ fn an_up_break_closes_the_bar_on_its_bound() {
 }
 
 #[test]
-fn a_jump_over_two_ranges_draws_empty_filler_bars() {
-    // 1.0885 is three ranges above 1.0850: the two ranges the tick jumps over are
-    // drawn empty, and the tick opens the fourth bar.
+fn a_jump_over_several_ranges_leaves_a_gap_instead_of_filler_bars() {
+    // 1.0885 is three ranges above 1.0850: the bar closes on its 1.0860 bound, the
+    // two ranges the tick jumps over get no bar, and the tick opens its own bar on
+    // the last bound it reached.
     let ticks = [
         priced_tick(FIRST_TICK_MS, "1.0850"),
         priced_tick(FIRST_TICK_MS, "1.0885"),
@@ -560,9 +561,26 @@ fn a_jump_over_two_ranges_draws_empty_filler_bars() {
 
     let expected = vec![
         bar(FIRST_TICK_S, "1.0850,1.0860,1.0850,1.0860", 1),
-        bar(FIRST_TICK_S + 1, "1.0860,1.0870,1.0860,1.0870", 0),
-        bar(FIRST_TICK_S + 2, "1.0870,1.0880,1.0870,1.0880", 0),
-        bar(FIRST_TICK_S + 3, "1.0880,1.0885,1.0880,1.0885", 1),
+        bar(FIRST_TICK_S + 1, "1.0880,1.0885,1.0880,1.0885", 1),
+    ];
+    assert_eq!(bars, expected);
+}
+
+#[test]
+fn a_drop_over_several_ranges_leaves_a_gap_instead_of_filler_bars() {
+    // 1.0815 is three ranges below 1.0850: the bar closes on its 1.0840 bound, the
+    // two ranges the tick drops over get no bar, and the tick opens its own bar on
+    // the last bound it reached.
+    let ticks = [
+        priced_tick(FIRST_TICK_MS, "1.0850"),
+        priced_tick(FIRST_TICK_MS, "1.0815"),
+    ];
+
+    let bars = range_bars(&ticks, range_size(TEN_TICK_RANGE));
+
+    let expected = vec![
+        bar(FIRST_TICK_S, "1.0850,1.0850,1.0840,1.0840", 1),
+        bar(FIRST_TICK_S + 1, "1.0820,1.0820,1.0815,1.0815", 1),
     ];
     assert_eq!(bars, expected);
 }
@@ -721,8 +739,8 @@ fn a_seconds_series_continued_from_its_forming_bar_is_the_whole_series() {
 #[test]
 fn a_range_series_continued_from_its_forming_bar_is_the_whole_series() {
     // 1.0885 is three ranges above the bar opened at 1.0850, and 1.0850 is three
-    // ranges below the 1.0886 high reached after it, so the walk draws the filler
-    // bars of a jump upwards and of a break downwards.
+    // ranges below the 1.0886 high reached after it, so the walk leaves a gap on a
+    // jump upwards and on a break downwards.
     let walk = [
         priced_tick(FIRST_TICK_MS, "1.0850"),
         priced_tick(FIRST_TICK_MS, "1.0885"),
@@ -899,9 +917,9 @@ fn a_range_fold_records_a_breaking_tick_on_the_bar_it_opens() {
     let range = RangeSize::new(2, dec("0.0001")).expect("a range");
     let fold = whole_tick_bar_fold(&ticks, TickGrouping::Range(range));
 
-    assert_eq!(fold.bars.len(), 4);
+    assert_eq!(fold.bars.len(), 2);
     let volumes: Vec<u64> = fold.bars.iter().map(|bar| bar.volume).collect();
-    assert_eq!(volumes, vec![2, 0, 0, 1]);
+    assert_eq!(volumes, vec![2, 1]);
     assert_eq!(
         fold.bar_trades,
         vec![
@@ -909,8 +927,6 @@ fn a_range_fold_records_a_breaking_tick_on_the_bar_it_opens() {
                 trade_at(second_ms(0), "1.0850"),
                 trade_at(second_ms(1), "1.0851"),
             ],
-            vec![],
-            vec![],
             vec![trade_at(second_ms(2), "1.0857")],
         ]
     );

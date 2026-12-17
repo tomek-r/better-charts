@@ -157,9 +157,11 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   section after "Ticks", and the menu's input takes any other count up to 10,000
   (`R7`, `R1000`). The price a bar is fed is the tick's bid, else its last. The bars
   are built by the host from the chart symbol's raw ticks, as an N-tick bar is, and
-  bars the ticks jump over are filled in with no volume, so the series never leaves
-  a gap. A range bar has no span of time of its own, so it draws no bar countdown,
-  and a scroll past the oldest bar rebuilds the whole series from the older ticks.
+  when one tick jumps over several ranges, the ranges it skipped get no bar: the
+  next bar opens on the bound the tick reached, leaving a price gap, because nothing
+  traded there (owner decision 2026-12-17: no filler bars). A range bar has no span
+  of time of its own, so it draws no bar countdown, and a scroll past the oldest bar
+  rebuilds the whole series from the older ticks.
 - Seconds intervals (`S5`, `S15`, `S30`, `S90` through `S86400`) draw bars built
   from the same raw ticks on a fixed grid: a bar covers a block of N seconds
   counted from the start of the tick's broker day (00:00 of its server-time day),

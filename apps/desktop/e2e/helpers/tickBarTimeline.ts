@@ -169,11 +169,6 @@ function rangeBreakDirection(forming: RenderBar, price: number, range: ResolvedR
   return ticksBetween(price, forming.high, range.tickSize) > range.rangeTicks ? DOWNWARDS : undefined;
 }
 
-/** An empty bar spanning the range `start` → `end`, which the break skipped over without a tick of its own. */
-function fillerBar(start: number, end: number): Omit<RenderBar, 'time'> {
-  return { open: start, high: Math.max(start, end), low: Math.min(start, end), close: end, volume: 0 };
-}
-
 /** The bar a break's tick opens on `bound`, its own price reaching the other end of it. */
 function rangeTickBar(bound: number, price: number): Omit<RenderBar, 'time'> {
   return { open: bound, high: Math.max(bound, price), low: Math.min(bound, price), close: price, volume: 1 };
@@ -185,8 +180,8 @@ function timedBarAfter(bars: readonly RenderBar[], bar: Omit<RenderBar, 'time'>,
 }
 
 /**
- * Closes `forming` on the range edge `price` broke, fills every whole range the break stepped over with
- * an empty bar, and opens the tick's own bar on the bound it reached, as the host groups range bars.
+ * Closes `forming` on the range edge `price` broke and opens the tick's own bar on the bound it reached, as the
+ * host groups range bars: the ranges the break stepped over get no bar at all, because nothing traded there.
  */
 function breakRange(
   bars: RenderBar[],
@@ -203,11 +198,6 @@ function breakRange(
     direction === UPWARDS
       ? { ...forming, high: closingEdge, close: closingEdge }
       : { ...forming, low: closingEdge, close: closingEdge };
-  for (let step = 1; step < steps; step += 1) {
-    const start = rangeBound(edge, step, direction, range);
-    const filler = fillerBar(start, rangeBound(edge, step + 1, direction, range));
-    bars.push(timedBarAfter(bars, filler, timeSeconds));
-  }
   bars.push(timedBarAfter(bars, rangeTickBar(rangeBound(edge, steps, direction, range), price), timeSeconds));
 }
 

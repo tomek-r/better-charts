@@ -1663,11 +1663,11 @@ held back and completed by the next older page.
 Each tick extends the forming bar until one would push it past that span: that tick
 closes the bar on the bound the range reaches — `low + n × tick size` on an up
 break, `high - n × tick size` on a down break — and opens the next bar from that
-same bound, so neighbouring bars are contiguous in price, and a tick that jumps
-over several ranges draws the ranges it skipped as empty filler bars with
-`tickVolume` 0. A range series is path-dependent from its oldest tick, so a range
-read holds no tick back: every tick it took is kept, and the last bar of a draw is
-the one still forming.
+same bound. A tick that jumps over several ranges opens its bar on the last bound
+it reached instead, and the ranges it skipped get no bar at all, so the series shows
+a price gap there rather than bars nothing traded in. A range series is
+path-dependent from its oldest tick, so a range read holds no tick back: every tick
+it took is kept, and the last bar of a draw is the one still forming.
 
 The event `chart-tick-bars` carries each draw:
 
