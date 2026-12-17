@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { SettingInputDefinition } from '../src/features/chart/engine/settings/settingInputs';
 import { mountSettingsForm, savedValues } from './helpers/drawingSettingsPage';
 
@@ -59,6 +59,17 @@ function tokenColour(page: Page, token: string): Promise<string> {
     probe.remove();
     return color;
   }, token);
+}
+
+/** Opens the Defaults menu with a click and hands back the row that resets the draft. */
+async function openDefaultsMenu(page: Page): Promise<Locator> {
+  await page.getByRole('button', { name: DEFAULTS_LABEL, exact: true }).click();
+  return page.getByRole('menuitem', { name: RESET_ROW_LABEL, exact: true });
+}
+
+/** The background colour an element paints, in the browser's own notation. */
+function paintedBackground(element: Locator): Promise<string> {
+  return element.evaluate((node) => getComputedStyle(node).backgroundColor);
 }
 
 test('a group caption is uppercase, muted and not bold', async ({ page }) => {
@@ -158,11 +169,23 @@ test('Defaults resets the draft to the declared default, which OK then saves', a
   const depth = page.getByLabel(DEPTH_TITLE, { exact: true });
   await depth.fill(String(EDITED_DEPTH));
 
-  await page.getByRole('button', { name: DEFAULTS_LABEL, exact: true }).click();
-  await page.getByRole('menuitem', { name: RESET_ROW_LABEL, exact: true }).click();
+  const reset = await openDefaultsMenu(page);
+  await reset.click();
 
   await expect(depth).toHaveValue(String(DEPTH_DEFAULT));
 
   await page.getByRole('button', { name: OK_LABEL, exact: true }).click();
   expect(await savedValues(page)).toEqual([{ depth: DEPTH_DEFAULT }]);
+});
+
+test('the Defaults menu row lights up under the pointer', async ({ page }) => {
+  await mountSettingsForm(page, { inputs: [DEPTH_INPUT] });
+  const reset = await openDefaultsMenu(page);
+  const highlight = await tokenColour(page, '--color-border-subtle');
+
+  await page.mouse.move(AWAY_FROM_FORM.x, AWAY_FROM_FORM.y);
+  await expect.poll(() => paintedBackground(reset)).not.toBe(highlight);
+
+  await reset.hover();
+  await expect.poll(() => paintedBackground(reset)).toBe(highlight);
 });
