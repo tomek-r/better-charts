@@ -48,6 +48,9 @@ jobs:
         with:
           # Save only after setup and formatting pass so an early failure never writes an empty cache.
           cache-on-failure: true
+          # The build profiles live in the root Cargo.toml, which the automatic key leaves out; without it a
+          # profile change keeps restoring a cache whose artifacts no longer match, and every dependency rebuilds.
+          key: ${{ hashFiles('Cargo.toml') }}
       - run: cargo fetch --locked
       - run: cargo test --workspace --locked --offline
       - run: cargo clippy --workspace --all-targets --locked --offline -- -D warnings
