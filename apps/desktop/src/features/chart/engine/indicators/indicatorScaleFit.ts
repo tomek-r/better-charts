@@ -13,6 +13,49 @@ const CLOSED_VALUES_MINIMUM = 2;
 /** No bottom margin: a plot drawn from zero stands on its pane's foot. */
 const NO_BOTTOM_MARGIN = 0;
 
+/** The two ends of the price range a scale fits a pane to. */
+export interface PriceRange {
+  readonly minValue: number;
+  readonly maxValue: number;
+}
+
+/**
+ * `range` widened to span every price in `levelPrices`, so a pane's scale reaches the levels an
+ * indicator draws as well as its plots. A null `range` stays null: levels alone never invent a scale,
+ * and no level price leaves the range exactly as it was.
+ */
+export function rangeWithLevels(range: PriceRange | null, levelPrices: readonly number[]): PriceRange | null {
+  if (range === null || levelPrices.length === 0) {
+    return range;
+  }
+  return {
+    minValue: Math.min(range.minValue, ...levelPrices),
+    maxValue: Math.max(range.maxValue, ...levelPrices),
+  };
+}
+
+/**
+ * The autoscale provider a series hosting levels runs: it widens whatever range the series' own
+ * provider `base` gives — a plot's closed-bars floor included — so the pane also spans `levelPrices`,
+ * and leaves `base`, or the series' own data when it has none, in charge of everything else.
+ */
+export function levelsRange(
+  base: AutoscaleInfoProvider | undefined,
+  levelPrices: readonly number[],
+): AutoscaleInfoProvider {
+  return (baseImplementation) => {
+    const autoscale = base === undefined ? baseImplementation() : base(baseImplementation);
+    if (autoscale === null) {
+      return null;
+    }
+    const priceRange = rangeWithLevels(autoscale.priceRange, levelPrices);
+    if (priceRange === null) {
+      return autoscale;
+    }
+    return { ...autoscale, priceRange };
+  };
+}
+
 /**
  * The lowest of `values` other than the last one, which belongs to the forming bar; null while the plot
  * has no closed bar to fit. A volume's forming bar holds almost nothing, so its low value would flatten

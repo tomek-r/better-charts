@@ -22,6 +22,7 @@ import {
 import { drawnPaneOf, pickIndicatorAt } from './indicatorPick';
 import {
   addPlotSeries,
+  fitScaleToLevels,
   isHistogramPlotSeries,
   plotColorOf,
   removePlotSeries,
@@ -272,6 +273,7 @@ export class IndicatorLayer {
       setPlotSeriesHidden(series, hidden, shown.plotVisible[plotIndex]);
     }
     setLevelLinesHidden(shown.levelLines, shown.levels, hidden);
+    fitScaleToLevels(hostSeriesOf(shown.series), shown.levels, shown.hidden);
     shown.fillPrimitive?.setHidden(hidden);
   }
 
@@ -431,6 +433,7 @@ export class IndicatorLayer {
       lookKey,
     };
     this.shown.set(id, drawn);
+    fitScaleToLevels(hostSeriesOf(drawn.series), drawn.levels, drawn.hidden);
     // A frame drawn again appends fresh series, so the whole listed order goes back over the pane.
     this.applyStoredLayerOrder();
     if (id === this.selectedId) {
