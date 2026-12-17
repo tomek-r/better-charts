@@ -73,18 +73,18 @@ and both are refused while an order is being sent. The manual steps below
 remain the fallback, for example when MT5 is not found.
 
 1. Open MT5's **File → Open Data Folder**. Copy
-   [BetterChartsBridge.mq5](mql5/bridge/Experts/BetterChartsBridge.mq5) into
-   `MQL5/Experts/` and
-   [BetterChartsTickHistoryReader.mq5](mql5/bridge/Indicators/BetterChartsTickHistoryReader.mq5)
-   into `MQL5/Indicators/`.
-2. Compile both in MetaEditor with **0 errors and 0 warnings**. The EA loads
-   the indicator automatically; attach only the EA.
+   [BetterChartsBridge.mq5](mql5/bridge/Experts/BetterChartsBridge.mq5) and
+   [BetterChartsHistoryReader.mq5](mql5/bridge/Experts/BetterChartsHistoryReader.mq5)
+   into `MQL5/Experts/Advisors/`.
+2. Compile both in MetaEditor with **0 errors and 0 warnings**.
 3. Allow the local address `127.0.0.1` in **Tools → Options → Expert Advisors**.
    DLL imports are not needed. Use a demo account.
 4. Launch Better Charts. In **App settings → Connection**, choose a private
    token and keep `127.0.0.1:8765`. Save and restart the app.
-5. Attach the EA to an MT5 chart. Set `InpBridgeToken` to the same token,
-   `InpBridgeHost=127.0.0.1` and `InpBridgePort=8765`.
+5. Attach `BetterChartsBridge` to an MT5 chart and set `InpBridgeToken` to the
+   same token, `InpBridgeHost=127.0.0.1` and `InpBridgePort=8765`. Once the app
+   accepts it, the EA opens `BetterChartsHistoryReader` on a chart of its own
+   with the same inputs (MT5 runs one expert per chart).
 6. For trading, enable **Allow order execution** in app settings and restart.
    MT5 Algo Trading, EA/account permissions and reconciliation must also permit
    execution. Reattach the EA if MT5 trading permissions change after connecting.

@@ -17,8 +17,9 @@ use tauri::Emitter;
 use tokio::sync::watch;
 use trading_core::footprint::FootprintTick;
 use trading_core::protocol::{
-    HistoryRequest, OrderCheckRequest, OrderCheckResult, RiskQuoteRequest, SymbolInfoRequest,
-    SymbolSearchRequest, TickHistoryRequest, TickHistorySnapshot, PROTOCOL_VERSION,
+    ChartFeedRequest, HistoryRequest, OrderCheckRequest, OrderCheckResult, RiskQuoteRequest,
+    SymbolInfoRequest, SymbolSearchRequest, TickHistoryRequest, TickHistorySnapshot,
+    PROTOCOL_VERSION,
 };
 use trading_core::volume_profile::{
     FixedRangeProfileConfig, RowLayout, DEFAULT_VALUE_AREA_PERCENT,
@@ -150,11 +151,16 @@ pub(crate) struct BridgeStatus {
     /// the single source the close gate reads. False whenever no session is live.
     #[serde(rename = "partialClose", default)]
     pub partial_close: bool,
-    /// Whether the connected EA negotiated serving older-history pages for a
+    /// Whether the bound history reader serves older-history pages for a
     /// symbol other than the chart's; the indicator series route reads another
-    /// symbol only when it is true. False whenever no session is live.
+    /// symbol only when it is true. False whenever no service is bound.
     #[serde(rename = "otherSymbolSeries", default)]
     pub other_symbol_series: bool,
+    /// Whether the history reader's own connection is bound to the live EA
+    /// session; a service attaches to a session, so it is false whenever no
+    /// session is live or no service is bound.
+    #[serde(rename = "historyReaderConnected", default)]
+    pub history_reader_connected: bool,
     /// Algo-trading permission the EA advertised in this session's hello.
     /// Display only: the dispatch gate keeps its own copy. False whenever no
     /// session is live.
@@ -191,13 +197,14 @@ impl BridgeStatus {
     }
 
     /// Clears everything that is only true while a session is live: the
-    /// market-session observation, the broker offset, and the three negotiated
-    /// permissions.
+    /// market-session observation, the broker offset, the three negotiated
+    /// permissions and the attached history reader connection.
     pub(crate) fn clear_session_fields(&mut self) {
         self.market_session = None;
         self.broker_utc_offset_minutes = None;
         self.partial_close = false;
         self.other_symbol_series = false;
+        self.history_reader_connected = false;
         self.trading_enabled = false;
     }
 }
@@ -217,6 +224,7 @@ impl Default for BridgeStatus {
             supported_timeframes: Vec::new(),
             partial_close: false,
             other_symbol_series: false,
+            history_reader_connected: false,
             trading_enabled: false,
             component_outdated: false,
             token_mismatch: false,
@@ -287,16 +295,26 @@ pub(crate) struct ChartTickReads {
 pub(crate) struct BridgeState {
     pub(crate) status: Arc<Mutex<BridgeStatus>>,
     pub(crate) current_session: Arc<Mutex<Option<String>>>,
+    /// The history reader connection bound to the live EA session; `None`
+    /// while no service is attached.
+    pub(crate) history_link: Arc<Mutex<Option<super::history_link::HistoryLink>>>,
     /// Serializes synchronous session replacement/reset with session-bound
     /// command producers, outbound claims, and inbound state application.
     /// Lock order is session_work → bridge state / adapter → journal; adapter
     /// code never acquires this lock. Never hold it across an `.await`.
     pub(crate) session_work: Arc<Mutex<()>>,
     pub(crate) transfer_limits: Arc<Mutex<trading_core::protocol::TransferLimits>>,
+    /// Whether the bound history reader serves exact price summaries for tick pages; negotiated on
+    /// the history connection, so it is off until a service binds.
     pub(crate) tick_price_counts: Arc<Mutex<bool>>,
-    /// Whether the EA answers footprint reads with MT5's counted pages instead of the raw ticks. Both
-    /// peers negotiate it in the handshake, so it is off until the connected EA reports it.
+    /// Whether the bound history reader answers footprint reads with MT5's counted pages instead of
+    /// the raw ticks; negotiated on the history connection, so it is off until a service binds.
     pub(crate) tick_footprint_counts: Arc<Mutex<bool>>,
+    /// Whether the EA pushes the chart symbol's ticks as `tick_stream` frames. Both peers negotiate
+    /// it in the handshake, so it is off until the connected EA reports it.
+    pub(crate) tick_stream: Arc<Mutex<bool>>,
+    /// The chart symbol's ticks the EA pushed as `tick_stream` frames; see `live_ticks`.
+    pub(crate) live_ticks: Arc<Mutex<super::live_ticks::LiveTickStream>>,
     pub(crate) market: Arc<Mutex<MarketSnapshot>>,
     /// The trades the chart's bars hold: the chart symbol's raw ticks, read over the indicator ticks
     /// route under reserved keys, plus the forming bar's live ticks.
@@ -315,6 +333,10 @@ pub(crate) struct BridgeState {
     pub(crate) chart_selection: Arc<Mutex<ChartSelectionMemory>>,
     pub(crate) pending_history: Arc<Mutex<Option<HistoryRequest>>>,
     pub(crate) expected_history: Arc<Mutex<Option<(String, HistoryRequest)>>>,
+    /// The feed the EA is asked to follow: the chart window the history
+    /// connection delivered, queued when that snapshot is accepted and written
+    /// once on the EA's socket.
+    pub(crate) pending_chart_feed: Arc<Mutex<Option<ChartFeedRequest>>>,
     /// One older-history page, kept apart from [`Self::pending_history`] so lazy
     /// loading can never displace the in-flight window request (and vice versa).
     pub(crate) pending_history_page: Arc<Mutex<Option<HistoryRequest>>>,

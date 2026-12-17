@@ -85,6 +85,12 @@ function fractionalLogicalIndex(bars: readonly RenderBar[], timeframe: string, t
 }
 
 /**
+ * Listening on the capture phase keeps a press or a wheel that lands on a pane, or on a control drawn over it,
+ * from being missed; the listener observes the gesture only, so it stays passive.
+ */
+const OPENING_FILL_LISTENER: AddEventListenerOptions = { capture: true, passive: true };
+
+/**
  * Owns everything the time scale determines: the pane geometry, the helper
  * points that extend the scale past the last real bar, the follow anchor and the
  * coordinate conversions.
@@ -107,6 +113,12 @@ export class ViewportController {
   private queuedWrite: { to: number; barSpacing: number } | null = null;
   private queuedWriteFrame = 0;
   /**
+   * Set while an opening left the pane partly empty and only the load has moved it since. The pages that fill
+   * it keep fitting the price scale, and it clears once the pane holds no gap or the user presses or wheels on
+   * the chart.
+   */
+  private openingFill = false;
+  /**
    * Set by the controller: reports every visible-range change. This is the only
    * signal lazy loading has that the user moved the pane over a gap.
    */
@@ -123,12 +135,18 @@ export class ViewportController {
   /** Starts watching the time scale, which decides when more helper points are needed. */
   start(): void {
     this.chart.timeScale().subscribeVisibleLogicalRangeChange(this.onRangeChange);
+    const element = this.chart.chartElement();
+    element.addEventListener('pointerdown', this.stopOpeningFill, OPENING_FILL_LISTENER);
+    element.addEventListener('wheel', this.stopOpeningFill, OPENING_FILL_LISTENER);
   }
 
   destroy(): void {
     cancelAnimationFrame(this.futureFrame);
     cancelAnimationFrame(this.queuedWriteFrame);
     this.chart.timeScale().unsubscribeVisibleLogicalRangeChange(this.onRangeChange);
+    const element = this.chart.chartElement();
+    element.removeEventListener('pointerdown', this.stopOpeningFill, OPENING_FILL_LISTENER);
+    element.removeEventListener('wheel', this.stopOpeningFill, OPENING_FILL_LISTENER);
   }
 
   /** Empty bars kept to the right of the last bar, which a reset restores and a replacement anchors against. */
@@ -235,6 +253,7 @@ export class ViewportController {
       const scale = this.chart.timeScale();
       scale.setVisibleLogicalRange({ from: previous.from + added, to: previous.to + added });
       this.noteQueuedWrite(previous.to + added, scale.width() / (previous.to - previous.from + 1));
+      this.fitPricesWhileOpeningFills();
     });
   }
 
@@ -316,7 +335,24 @@ export class ViewportController {
       const to = timeScaleBaseIndex(this.data.bars.length, this.marginBars);
       this.restoreViewport(to, DEFAULT_BAR_SPACING);
       this.fitPrices(to, DEFAULT_BAR_SPACING);
+      this.openingFill = this.isBeforeHistory();
     });
+  }
+
+  /**
+   * Refits the price scale to the bars on screen while the pages filling an opening are still arriving. Every
+   * other same-interval rebuild leaves the scale where the user has it; only a short opening, which the load and
+   * not the user is still filling, keeps fitting.
+   */
+  fitPricesWhileOpeningFills(): void {
+    if (!this.openingFill) {
+      return;
+    }
+    const range = this.visibleRange();
+    if (range) {
+      this.fitPrices(range.to, this.barSpacing());
+    }
+    this.openingFill = this.isBeforeHistory();
   }
 
   restoreViewport(to: number, barSpacing: number): void {
@@ -459,6 +495,9 @@ export class ViewportController {
     this.restoreViewport(to, barSpacing);
     if (fitPrices) {
       this.fitPrices(to, barSpacing);
+      // A replacement that fits prices is a new series, which starts a load just as resetToEnd does: any gap
+      // the load leaves has to keep fitting the scale while its pages arrive.
+      this.openingFill = this.isBeforeHistory();
     }
     return true;
   }
@@ -489,6 +528,11 @@ export class ViewportController {
   private fitPrices(to: number, barSpacing: number): void {
     fitPriceScale(this.candles, this.data.bars, { to, barSpacing, paneWidth: this.chart.timeScale().width() });
   }
+
+  /** A press or a wheel on the chart is the user taking the view: the load no longer fits the scale to it. */
+  private readonly stopOpeningFill = (): void => {
+    this.openingFill = false;
+  };
 
   private readonly onRangeChange = (): void => {
     if (this.isDisposed()) {

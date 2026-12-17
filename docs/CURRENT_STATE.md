@@ -47,6 +47,19 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   pages), until 500 bars are built or the 1,000,000-tick budget is spent, and
   publishes only the bars on `chart-tick-bars`, which the chart draws exactly as an
   accepted MT5 window. No raw tick of the read reaches the frontend.
+  An N-tick bar never spans a trading break (owner decision 2026-12-17): the host
+  closes the forming bar wherever the symbol's quote hours open a session after
+  the tick before it and no later than the next one, so a bar holds one session's
+  ticks. Sessions that run into each other overnight or across the weekend are
+  one session, so a symbol quoting around the clock has no break, while a session
+  the broker skips (a holiday) is a break. A history read builds each run of ticks
+  between breaks from its newest tick, so a run's first bar is the short one; the
+  live fold closes the bar the next tick's session leaves behind, so the last bar
+  before the break is short there, and a reload can place those bars differently
+  than the live series did. Known limits: without the symbol's quote hours (an EA
+  older than 1.025, or a symbol MT5 lists no hours for) N-tick bars are not split
+  at all, and MT5 lists weekly hours only, so a holiday registers as a break only
+  because no tick arrives until a later session opens.
   Once the opening has drawn, the host keeps the bars following the feed itself:
   each accepted quote of the chart symbol asks the read for MT5's ticks after the
   ones it took (pages on the reserved indicator ticks key `chart-tick-bars-live`,
@@ -59,7 +72,11 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   before the first of them and replaces the rest. The frontend no longer folds
   quotes into tick bars, so a quote with no tick behind it changes no bar, and a
   forming bar of a tick interval holds MT5's ticks, not the quotes that reached the
-  app. A tick bar has no fixed length, so the bar countdown shows the ticks the
+  app. Those live reads (and the chart footprint's and open profile's live reads)
+  share MT5's one tick history slot with the history walks: a waiting live read goes
+  before a queued walk page, but never twice in a row while one waits, so the
+  forming bar is not held behind the walk's queue and scrolling back is never
+  starved. A tick bar has no fixed length, so the bar countdown shows the ticks the
   newest N-tick bar still needs instead of a time, the legend's previous-day close is
   off on tick intervals, and windows, live bars and pages of
   MT5 timeframes never replace the tick bars while one is shown. A live page cut
@@ -72,6 +89,65 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   the new symbol is requested on the last MT5 timeframe and its candles are dropped.
   A session that starts over (a disconnect, or another account) returns to the
   bridge's own window.
+- The chart's live ticks need not be asked of MT5 one window at a time: an EA 1.021
+  that negotiates `tick_stream` pushes the chart symbol's ticks as it reads them, one
+  `tick_stream` frame before each changed quote. The host keeps the ticks its live
+  readers may still ask for (the tick chart's tail, the chart footprint's forming bar
+  and the open profile) and answers a live read whose whole window the stream covers
+  itself, under the request id `host-tick-stream`, without sending it to MT5; a
+  window the stream does not cover is read from the history reader. Known limits: frames
+  arrive only on a changed quote, so a quiet feed streams nothing; a millisecond
+  holding more ticks than one frame may restarts the stream, and that window is then
+  read from the history reader; and the stream needs EA 1.021, so older EAs keep the request path
+  unchanged. EA 1.021 compiled in MetaEditor; EA 1.022 to 1.025 have not been
+  compiled there yet (see the open gaps under history below). The EA reads the live stream with
+  `CopyTicks` only while the terminal is connected and the symbol is synchronized,
+  restarting at a later quote otherwise: the one deliberate exception to the rule
+  that the EA reads no ticks itself, since every tick read is the history reader's.
+- History needs the running history reader: the read-only
+  `BetterChartsHistoryReader` (an expert advisor, version 1.002, on a chart of its
+  own because MT5 runs one expert per chart) opens its own connection to the bridge
+  port and is the only program that serves history — the chart's window,
+  older-history pages for any symbol, indicator series, every tick read (those
+  following the live feed included) and the profile bar and tick pages — reading
+  with `CopyTicks` and `CopyRates` on its own thread. Since EA 1.023 the EA serves no history at
+  all: any `history_request` or `tick_history_request` that reaches the EA's socket
+  is answered with the correlated error `history is served by the history reader`,
+  so that request fails and the session stays up. Once the host accepts the
+  window's snapshot it sends the EA `chart_feed_request {symbol, timeframe}`, and
+  only then does the EA stream quotes, `bar_update` and `tick_stream` for it; its
+  one bar read, the current bar, is skipped while the series is not synchronized.
+  The `BetterChartsTickHistoryReader` indicator, its version probe and the
+  handshake's `tick_reader_version` are gone; an older EA's field is ignored. There
+  is no EA fallback (owner decision 2026-12-15): without a bound reader the history
+  requests, the chart's window included, wait in their slots (latest per key wins)
+  and go out once a reader binds, so the chart shows no candles until then, and a
+  reader that drops hands its awaited requests back to the next one. The three
+  history capabilities (`tick_price_counts`, `tick_footprint_counts`,
+  `other_symbol_series`) are negotiated on the history connection. The reader
+  never trades: it imports no trading module, calls no trading function and reads
+  no account balance. The in-app install copies and compiles it beside the bridge
+  EA, and the mock (`scripts/mock_mt5_bridge.py`) plays both programs on two
+  connections. The bridge EA starts the reader itself (MT5 offers no documented way
+  to start a Service and a `[StartUp]` ini starts one expert, owner decision
+  2026-12-16): once the app has accepted it, every second it looks for a chart
+  running `BetterChartsHistoryReader`; with none, it saves its own chart as
+  `MQL5/Files/BetterChartsHistoryReaderStart.tpl`, points the template's
+  `<expert>` name and `.ex5` path at the reader (any other layout fails closed),
+  opens an H1 chart of its symbol and applies the template, so the reader gets the
+  same inputs, token included. MT5 saves that chart in the profile, so both come
+  back after a restart; a closed reader chart is reopened. The template carries the
+  token, so it is deleted once the reader shows, on any failure and on the EA's
+  init and deinit; a chart that shows no reader within 15 s is closed and the next
+  try waits 60 s. A chart opened for the reader that still runs no reader when the
+  bridge EA stops is closed with it (EA 1.024): the template is gone then, so the
+  chart would stay empty in the profile. Of two readers the one on the older chart
+  removes itself. While a live session has no reader bound, the chart's wait
+  notice says so instead of counting down. Open gaps: the template rewrite relies on MT5 saving a template
+  to `\Files\` and on the `<expert>` block's `name=`/`path=` lines, which has
+  not been tried on a terminal yet; EA 1.024 and the reader 1.002 have not been
+  compiled in MetaEditor (the owner compiles them); and the mock's integration run
+  against a live host was not repeated here.
 - A tick interval reads time to the second: the time axis shows `HH:MM:SS` (the
   library is asked to show seconds only while a tick interval is drawn, and in
   broker time the axis writes its marks as the broker's own wall clock rather than
@@ -94,9 +170,11 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   section after "Ticks", and the menu's input takes any other count up to 10,000
   (`R7`, `R1000`). The price a bar is fed is the tick's bid, else its last. The bars
   are built by the host from the chart symbol's raw ticks, as an N-tick bar is, and
-  bars the ticks jump over are filled in with no volume, so the series never leaves
-  a gap. A range bar has no span of time of its own, so it draws no bar countdown,
-  and a scroll past the oldest bar rebuilds the whole series from the older ticks.
+  when one tick jumps over several ranges, the ranges it skipped get no bar: the
+  next bar opens on the bound the tick reached, leaving a price gap, because nothing
+  traded there (owner decision 2026-12-17: no filler bars). A range bar has no span
+  of time of its own, so it draws no bar countdown, and a scroll past the oldest bar
+  rebuilds the whole series from the older ticks.
 - Seconds intervals (`S5`, `S15`, `S30`, `S90` through `S86400`) draw bars built
   from the same raw ticks on a fixed grid: a bar covers a block of N seconds
   counted from the start of the tick's broker day (00:00 of its server-time day),
@@ -152,11 +230,10 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   restartable at once, without restarting Better Charts; its terminal path, Wine
   prefix and Wine binary are saved for the next launch. When detection found
   nothing, the step says so and points at "Choose folder…" or the manual steps.
-  "Install" copies `BetterChartsTickHistoryReader.mq5` into `Indicators` and
-  `BetterChartsBridge.mq5` into `Experts/Advisors`, leaves older copies elsewhere
-  below `MQL5` untouched, and compiles both with MetaEditor, reporting per file;
-  the UTF-16LE log decides, and an indicator with errors stops the run before the
-  EA. "Connect" waits for the EA with a short checklist, names what to do after
+  "Install" copies `BetterChartsBridge.mq5` and `BetterChartsHistoryReader.mq5`
+  into `Experts/Advisors`, leaves older copies elsewhere below `MQL5` untouched,
+  and compiles both with MetaEditor, reporting per file, the bridge EA first; the
+  UTF-16LE log decides, and one file's errors do not stop the other's compile. "Connect" waits for the EA with a short checklist, names what to do after
   20 s without one, and points a token mismatch or an outdated component back at
   the install. The manual steps stay folded away under "Install manually instead",
   with the file download buttons and a "Copy token" button.
@@ -219,7 +296,7 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   bridge token and saves it, so an EA already attached in MT5 cannot know it until
   the guide's install hands it over. The bridge, the environment exported at
   startup and the EA preset then share a token nobody had to invent.
-- An outdated EA or tick reader sets `componentOutdated` on the bridge status; the
+- An outdated EA sets `componentOutdated` on the bridge status; the
   error notice offers "Update in MT5", which opens the setup guide at its Install
   step. A token
   mismatch sets `tokenMismatch` instead: the setup screen says the token differs
@@ -283,15 +360,28 @@ Not implemented: break even or multiple charts.
   the start line) and on the painted value labels column; with no profile painted
   (previewing, no bins) only the handles and the band select it.
 - Price scale fits on load, then holds until rescaled; axis hover exposes `A`/`L`.
+  Load includes the older pages that fill a pane an opening drew only partly
+  (a short tick or range opening): each refits the scale to the bars on screen
+  until the pane holds no gap or the user presses or wheels on the chart; older
+  pages after that, including range rebuilds, keep the scale where it is.
   Every pane has its own `A`/`L` at the foot of its own axis, and the price
   pane's row sits above the indicator panes: the price pane's `L` is the saved
   scale type, while an indicator pane's choices are not saved and last until
   the chart is reloaded. The first history request covers only the visible pane
   (`initialHistoryBars` in `config/bridge.json`; the UI measures the pane), then
-  one older page is prefetched when idle. A reconnect of the same terminal and
+  one older page is prefetched when idle. The chart then keeps the attached
+  indicators' warm-up (each indicator's `warmupBars`, e.g. 3 × length for an EMA)
+  before the first visible bar: while fewer bars lie there, it reads older pages
+  (broker pages on an MT5 timeframe, older tick pages on a tick-built interval)
+  one at a time until they do or the history ends. This also happens when an
+  indicator is attached, shown again or lengthened after the chart loaded, so a
+  long average draws across the whole pane instead of starting near the right edge. A reconnect of the same terminal and
   account reopens the symbol and timeframe the user was viewing (the bridge
-  requests them itself); if they cannot be served, the EA's chart symbol is
-  shown with a notice, and another account starts from the chart symbol.
+  requests them itself); a tick-built interval (ticks, seconds or range bars)
+  is kept too: the chart reads that symbol's ticks again in place of the MT5
+  window the bridge reopens. If they cannot be served, the EA's chart symbol is
+  shown on its default timeframe with a notice, and another account starts from
+  the chart symbol.
   History paging
   preserves viewport; reconnecting or a
   new symbol resets to the latest history, while any replacement of the same

@@ -1,12 +1,13 @@
 //! Copy the bundled MQL5 sources into a data folder's `MQL5` tree.
 //!
 //! Only the two files the app ships are written, and they always go into the
-//! folders MT5 loads them from: `Experts/Advisors` (the expert advisor) and
-//! `Indicators` (the tick reader) below `MQL5`. Nothing else below an MT5 folder is
-//! written or deleted, so an older copy of the same file name elsewhere stays where
-//! it is. An identical destination is left untouched, so a repeated install does not
-//! disturb MT5's compile state; a changed one is replaced through a temporary file in
-//! the same folder and a rename, so MT5 never reads a half-written source.
+//! folder MT5 loads them from: `Experts/Advisors` below `MQL5`, which holds the
+//! bridge expert advisor and the history reader EA beside it. Nothing else below an
+//! MT5 folder is written or deleted, so an older copy of the same file name
+//! elsewhere stays where it is. An identical destination is left untouched, so a
+//! repeated install does not disturb MT5's compile state; a changed one is replaced
+//! through a temporary file in the same folder and a rename, so MT5 never reads a
+//! half-written source.
 //!
 //! Privacy: below an MT5 folder the only file this module reads is the destination
 //! copy of one of our own two `.mq5` files, which the identical-content check needs.
@@ -31,17 +32,16 @@ use crate::execution_adapter::ExecutionQueueView;
 /// leaves a truncated source for MT5 to compile.
 const TEMPORARY_SUFFIX: &str = ".install-tmp";
 
-/// The shipped files in install order. The indicator comes first because the
-/// expert advisor loads it through `iCustom("BetterChartsTickHistoryReader")`: MT5
-/// has to be able to compile the reader before the advisor that calls it.
-const INSTALL_ORDER: [Mql5File; 2] = [Mql5File::Indicator, Mql5File::ExpertAdvisor];
+/// The shipped files in install order, the bridge expert advisor first. The two
+/// compile independently, because the bridge EA loads no other program.
+const INSTALL_ORDER: [Mql5File; 2] = [Mql5File::ExpertAdvisor, Mql5File::HistoryReader];
 
 /// The real files behind the bundled resources. The caller resolves the Tauri
 /// resource paths; nothing here guesses them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BundledSources {
     pub expert_advisor: PathBuf,
-    pub indicator: PathBuf,
+    pub history_reader: PathBuf,
 }
 
 impl BundledSources {
@@ -49,7 +49,7 @@ impl BundledSources {
     fn source_of(&self, file: Mql5File) -> &Path {
         match file {
             Mql5File::ExpertAdvisor => &self.expert_advisor,
-            Mql5File::Indicator => &self.indicator,
+            Mql5File::HistoryReader => &self.history_reader,
         }
     }
 }
@@ -194,7 +194,7 @@ pub(super) fn ensure_no_order_pending(queue: &ExecutionQueueView) -> Result<(), 
 }
 
 /// Copies the bundled sources into the data folder behind `mql5` and reports where
-/// each file went, indicator first.
+/// each file went, the bridge EA first.
 ///
 /// Each file lands in the default folder MT5 loads it from; a copy of the same file
 /// name elsewhere below `MQL5` is left where it is.

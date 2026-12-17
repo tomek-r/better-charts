@@ -130,6 +130,8 @@ export class ChartController {
       clearDrawingSelection: () => this.drawings.clearSelection(),
       drawingSelected: () => this.drawings.selected() !== null,
       plotHoverChanged: (overPlot) => this.pointer.setOverPlot(overPlot),
+      // The history is built below, so this seam reads it when the indicators change, long after that.
+      attachedChanged: () => this.history.requestIfNeeded(),
     });
     this.indicatorSelection = indicatorWiring.selection;
     this.chartIndicators = indicatorWiring.indicators;
@@ -221,7 +223,7 @@ export class ChartController {
       liveBarChanged: () => this.indicators.liveBarChanged(),
     });
     this.resize();
-    this.view.onViewportChanged = () => this.history.requestIfGapRevealed();
+    this.view.onViewportChanged = () => this.history.requestIfNeeded();
     this.view.start();
     // Last of the construction: a tool's `activate` may repaint, which reaches the
     // primitives and controllers built above.
@@ -282,15 +284,16 @@ export class ChartController {
     this.resetView();
   }
 
-  /** Asks for one older page now; the idle prefetch calls it, the scroll path gates it on a revealed gap. */
+  /** Asks for one older page now; the idle prefetch calls it, the scroll path gates it on a gap or a warm-up. */
   prefetchOlderHistory = (): void => this.history.prefetchOlder();
 
   /**
    * Asks for one older page while the pane still shows empty space before its oldest bar, which a draw that
-   * filled only part of the screen leaves. The pane answers the range its queued write will produce, so the gap
-   * is read exactly as the bars just handed over lay it out.
+   * filled only part of the screen leaves, or while too few bars lie there for the attached indicators to warm
+   * up over. The pane answers the range its queued write will produce, so the gap is read exactly as the bars
+   * just handed over lay it out.
    */
-  requestOlderIfGapRevealed = (): void => this.history.requestIfGapRevealed();
+  requestOlderIfNeeded = (): void => this.history.requestIfNeeded();
 
   /** Bars the first history request should ask for, given the pane as measured now. */
   initialHistoryBars = (): number => this.history.initialBars();

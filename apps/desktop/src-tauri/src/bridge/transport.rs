@@ -4,7 +4,7 @@ use super::{
 };
 use crate::execution_adapter::{ExecutionAdapterError, ExecutionAdapterState};
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     sync::{Mutex, MutexGuard},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -15,7 +15,7 @@ use tokio::{
 };
 use trading_core::protocol::{
     decode_json, encode_json, Envelope, ErrorCode, ErrorPayload, FrameDecoder, MessageType,
-    MAX_FRAME_SIZE, PROTOCOL_VERSION,
+    TickPriceHistoryRequest, MAX_FRAME_SIZE, PROTOCOL_VERSION,
 };
 
 pub(crate) fn now_ms() -> i64 {
@@ -158,109 +158,12 @@ pub(crate) async fn flush_outbound(
             return Ok(());
         }
     }
-    flush_slot(
-        stream,
-        state,
-        session_id,
-        &state.pending_history,
-        &state.expected_history,
-        MessageType::HistoryRequest,
-        "rust-history",
-    )
-    .await?;
+    flush_chart_feed(stream, state, session_id).await?;
 
-    // Sent after the window on purpose: a window request clears the page slots,
-    // so claiming it first means a page queued for the previous symbol or
-    // timeframe is never written to the wire.
-    flush_slot(
-        stream,
-        state,
-        session_id,
-        &state.pending_history_page,
-        &state.expected_history_page,
-        MessageType::HistoryRequest,
-        "rust-history-page",
-    )
-    .await?;
-
-    // The desktop's indicator series, one page each. Ids are assigned before the
-    // write so a request queued for the same key meanwhile supersedes the older
-    // one instead of both awaiting the same key.
-    let waiting_series = claim_for_session(state, session_id, || {
-        series_slots(state).claim_waiting(&state.next_request_id)
-    })?;
-    for series in waiting_series {
-        send(
-            stream,
-            MessageType::HistoryRequest,
-            series.request_id,
-            Some(session_id.to_owned()),
-            series.request.page,
-        )
-        .await?;
-    }
-
-    // The desktop's indicator ticks, one page each: the raw ticks, or the counted trades of a
-    // footprint read once the EA negotiated `tick_footprint_counts`. They never touch the tick
-    // profile's own request. The EA serves one tick history request at a time, so only the oldest
-    // waiting one goes out, and only while neither this route nor the tick profile awaits an answer.
-    let waiting_ticks = claim_for_session(state, session_id, || {
-        claim_next_tick_request(state, &state.next_request_id, Instant::now())
-    })?;
-    if let Some(ticks) = waiting_ticks {
-        send(
-            stream,
-            MessageType::TickHistoryRequest,
-            ticks.request_id,
-            Some(session_id.to_owned()),
-            ticks.request.wire_request(),
-        )
-        .await?;
-    }
-
-    // The tick profile's own bar pages. A request whose generation was
-    // superseded while queued is dropped here instead of written to the wire.
-    let pending_profile_bars = claim_for_session(state, session_id, || {
-        let pending = state
-            .pending_profile_bars
-            .lock()
-            .expect("profile bars mutex poisoned")
-            .take();
-        pending.filter(|(generation, _)| {
-            state
-                .tick_controller
-                .lock()
-                .expect("tick controller mutex poisoned")
-                .bar_request_is_current(*generation)
-        })
-    })?;
-    if let Some((generation, request)) = pending_profile_bars {
-        let request_id = format!("rust-profile-bars-{}", state.next_id());
-        send(
-            stream,
-            MessageType::HistoryRequest,
-            request_id.clone(),
-            Some(session_id.to_owned()),
-            request.clone(),
-        )
-        .await?;
-        claim_for_session(state, session_id, || {
-            if state
-                .tick_controller
-                .lock()
-                .expect("tick controller mutex poisoned")
-                .bar_request_is_current(generation)
-            {
-                *state
-                    .expected_profile_bars
-                    .lock()
-                    .expect("profile bars mutex poisoned") =
-                    Some((generation, request_id, request));
-            }
-        })?;
-    }
-
-    flush_slot(
+    // The history group — the chart's window, older pages, series, tick reads
+    // and the profile's bar and tick pages — travels only on the bound history
+    // connection's socket, never on the EA's.
+    let _ = flush_slot(
         stream,
         state,
         session_id,
@@ -271,56 +174,7 @@ pub(crate) async fn flush_outbound(
     )
     .await?;
 
-    let pending_profile = claim_for_session(state, session_id, || {
-        // The profile's page shares the EA's one tick history slot with the
-        // indicator ticks route: it stays pending here while that route awaits an
-        // answer, and a later flush writes it.
-        if ticks_slots(state).is_awaited() {
-            return None;
-        }
-        state
-            .pending_tick_profile
-            .lock()
-            .expect("tick profile mutex poisoned")
-            .take()
-    })?;
-    if pending_profile.is_some() {
-        let (next_page, price_counts) = claim_for_session(state, session_id, || {
-            let next_page = state
-                .tick_controller
-                .lock()
-                .expect("tick controller mutex poisoned")
-                .next_page();
-            let price_counts = *state
-                .tick_price_counts
-                .lock()
-                .expect("tick capability mutex poisoned");
-            (next_page, price_counts)
-        })?;
-        if let Some((generation, request)) = next_page {
-            let request_id = format!("rust-ticks-{}", state.next_id());
-            send(
-                stream,
-                MessageType::TickHistoryRequest,
-                request_id.clone(),
-                Some(session_id.to_owned()),
-                trading_core::protocol::TickPriceHistoryRequest {
-                    history: request.wire.clone(),
-                    price_counts,
-                },
-            )
-            .await?;
-            claim_for_session(state, session_id, || {
-                *state
-                    .expected_tick_profile
-                    .lock()
-                    .expect("tick profile mutex poisoned") =
-                    Some((generation, request_id, request));
-            })?;
-        }
-    }
-
-    flush_slot(
+    let _ = flush_slot(
         stream,
         state,
         session_id,
@@ -423,6 +277,478 @@ pub(crate) async fn flush_outbound(
     Ok(())
 }
 
+/// Writes the chart feed the EA's live feed follows: the window the history
+/// connection delivered. The EA answers no chart feed request, so no slot awaits
+/// it.
+async fn flush_chart_feed(
+    stream: &mut TcpStream,
+    state: &BridgeState,
+    session_id: &str,
+) -> Result<(), ()> {
+    let feed = claim_for_session(state, session_id, || {
+        state
+            .pending_chart_feed
+            .lock()
+            .expect("chart feed mutex poisoned")
+            .take()
+    })?;
+    let Some(feed) = feed else {
+        return Ok(());
+    };
+    let request_id = format!("rust-chart-feed-{}", state.next_id());
+    send(
+        stream,
+        MessageType::ChartFeedRequest,
+        request_id,
+        Some(session_id.to_owned()),
+        feed,
+    )
+    .await
+}
+
+/// Writes the history group on the bound history connection's socket and returns
+/// the ids it wrote, so the connection can hand them back if it ends while they
+/// are still awaited. The order inside the group is fixed: the chart's window,
+/// the older page, the series, the tick request, the profile's bar page and the
+/// tick profile's page.
+pub(crate) async fn flush_history_requests(
+    stream: &mut TcpStream,
+    state: &BridgeState,
+    session_id: &str,
+) -> Result<Vec<String>, ()> {
+    let mut written = Vec::new();
+    flush_history_window(stream, state, session_id, &mut written).await?;
+    flush_history_page(stream, state, session_id, &mut written).await?;
+    flush_series_pages(stream, state, session_id, &mut written).await?;
+    flush_tick_request(stream, state, session_id, &mut written).await?;
+    flush_profile_bar_page(stream, state, session_id, &mut written).await?;
+    flush_tick_profile_page(stream, state, session_id, &mut written).await?;
+    Ok(written)
+}
+
+/// The chart's window, the group's first request: the chart gets its bars as
+/// soon as a history reader binds to the session's connection.
+async fn flush_history_window(
+    stream: &mut TcpStream,
+    state: &BridgeState,
+    session_id: &str,
+    written: &mut Vec<String>,
+) -> Result<(), ()> {
+    flush_awaited_history(
+        stream,
+        state,
+        session_id,
+        &state.pending_history,
+        &state.expected_history,
+        "rust-history",
+        written,
+    )
+    .await
+}
+
+/// The desktop's older-history page, one at a time, kept apart from the window
+/// request so lazy loading can never displace it.
+async fn flush_history_page(
+    stream: &mut TcpStream,
+    state: &BridgeState,
+    session_id: &str,
+    written: &mut Vec<String>,
+) -> Result<(), ()> {
+    flush_awaited_history(
+        stream,
+        state,
+        session_id,
+        &state.pending_history_page,
+        &state.expected_history_page,
+        "rust-history-page",
+        written,
+    )
+    .await
+}
+
+/// Writes one history request slot and remembers the id it went out under while
+/// the connection awaits its answer.
+async fn flush_awaited_history<R: serde::Serialize + Clone>(
+    stream: &mut TcpStream,
+    state: &BridgeState,
+    session_id: &str,
+    pending: &Mutex<Option<R>>,
+    expected: &Mutex<Option<(String, R)>>,
+    id_prefix: &str,
+    written: &mut Vec<String>,
+) -> Result<(), ()> {
+    let sent = flush_slot(
+        stream,
+        state,
+        session_id,
+        pending,
+        expected,
+        MessageType::HistoryRequest,
+        id_prefix,
+    )
+    .await?;
+    if let Some(request_id) = sent {
+        written.push(request_id);
+    }
+    Ok(())
+}
+
+/// The desktop's indicator series, one page each. Ids are assigned before the
+/// write so a request queued for the same key meanwhile supersedes the older one
+/// instead of both awaiting the same key.
+async fn flush_series_pages(
+    stream: &mut TcpStream,
+    state: &BridgeState,
+    session_id: &str,
+    written: &mut Vec<String>,
+) -> Result<(), ()> {
+    let waiting_series = claim_for_session(state, session_id, || {
+        series_slots(state).claim_waiting(&state.next_request_id)
+    })?;
+    for series in waiting_series {
+        let request_id = series.request_id.clone();
+        send(
+            stream,
+            MessageType::HistoryRequest,
+            series.request_id,
+            Some(session_id.to_owned()),
+            series.request.page,
+        )
+        .await?;
+        written.push(request_id);
+    }
+    Ok(())
+}
+
+/// The indicator ticks, one page each: the raw ticks, or the counted trades of a
+/// footprint read once the bound history reader negotiated
+/// `tick_footprint_counts`. They never touch the tick profile's own request. MT5
+/// serves one tick history request at a time, so only the oldest waiting one goes
+/// out, and only while nothing this route shares its slot with awaits an answer.
+async fn flush_tick_request(
+    stream: &mut TcpStream,
+    state: &BridgeState,
+    session_id: &str,
+    written: &mut Vec<String>,
+) -> Result<(), ()> {
+    let now = Instant::now();
+    let waiting_ticks = claim_for_session(state, session_id, || {
+        claim_next_tick_request(state, &state.next_request_id, now)
+    })?;
+    let Some(ticks) = waiting_ticks else {
+        return Ok(());
+    };
+    send(
+        stream,
+        MessageType::TickHistoryRequest,
+        ticks.request_id.clone(),
+        Some(session_id.to_owned()),
+        ticks.request.wire_request(),
+    )
+    .await?;
+    written.push(ticks.request_id);
+    Ok(())
+}
+
+/// The tick profile's own bar pages. A request whose generation was superseded
+/// while queued is dropped here instead of written to the wire.
+async fn flush_profile_bar_page(
+    stream: &mut TcpStream,
+    state: &BridgeState,
+    session_id: &str,
+    written: &mut Vec<String>,
+) -> Result<(), ()> {
+    let pending_profile_bars = claim_for_session(state, session_id, || {
+        let pending = state
+            .pending_profile_bars
+            .lock()
+            .expect("profile bars mutex poisoned")
+            .take();
+        pending.filter(|(generation, _)| {
+            state
+                .tick_controller
+                .lock()
+                .expect("tick controller mutex poisoned")
+                .bar_request_is_current(*generation)
+        })
+    })?;
+    let Some((generation, request)) = pending_profile_bars else {
+        return Ok(());
+    };
+    let request_id = format!("rust-profile-bars-{}", state.next_id());
+    send(
+        stream,
+        MessageType::HistoryRequest,
+        request_id.clone(),
+        Some(session_id.to_owned()),
+        request.clone(),
+    )
+    .await?;
+    claim_for_session(state, session_id, || {
+        if state
+            .tick_controller
+            .lock()
+            .expect("tick controller mutex poisoned")
+            .bar_request_is_current(generation)
+        {
+            *state
+                .expected_profile_bars
+                .lock()
+                .expect("profile bars mutex poisoned") =
+                Some((generation, request_id.clone(), request));
+        }
+    })?;
+    written.push(request_id);
+    Ok(())
+}
+
+/// The tick profile's own tick pages. The profile's page shares the one tick
+/// history slot with the indicator ticks route: it stays pending while that slot
+/// is awaited, and a later flush writes it.
+async fn flush_tick_profile_page(
+    stream: &mut TcpStream,
+    state: &BridgeState,
+    session_id: &str,
+    written: &mut Vec<String>,
+) -> Result<(), ()> {
+    let pending_profile = claim_for_session(state, session_id, || {
+        if ticks_slots(state).is_awaited() {
+            return None;
+        }
+        state
+            .pending_tick_profile
+            .lock()
+            .expect("tick profile mutex poisoned")
+            .take()
+    })?;
+    if pending_profile.is_none() {
+        return Ok(());
+    }
+    let (next_page, price_counts) = claim_for_session(state, session_id, || {
+        let next_page = state
+            .tick_controller
+            .lock()
+            .expect("tick controller mutex poisoned")
+            .next_page();
+        let price_counts = *state
+            .tick_price_counts
+            .lock()
+            .expect("tick capability mutex poisoned");
+        (next_page, price_counts)
+    })?;
+    let Some((generation, request)) = next_page else {
+        return Ok(());
+    };
+    let request_id = format!("rust-ticks-{}", state.next_id());
+    send(
+        stream,
+        MessageType::TickHistoryRequest,
+        request_id.clone(),
+        Some(session_id.to_owned()),
+        TickPriceHistoryRequest {
+            history: request.wire.clone(),
+            price_counts,
+        },
+    )
+    .await?;
+    claim_for_session(state, session_id, || {
+        *state
+            .expected_tick_profile
+            .lock()
+            .expect("tick profile mutex poisoned") =
+            Some((generation, request_id.clone(), request));
+    })?;
+    written.push(request_id);
+    Ok(())
+}
+
+/// Hands every request the history connection wrote and still awaits back to
+/// waiting, so the next service connection to bind writes it again. Nothing is
+/// handed back once `session_id` is no longer live: the session reset already
+/// cleared every slot.
+pub(crate) fn hand_back_history_requests(
+    state: &BridgeState,
+    session_id: &str,
+    written: &HashSet<String>,
+) {
+    if written.is_empty() {
+        return;
+    }
+    let Some(_session_work) = session_claim(state, session_id) else {
+        return;
+    };
+    for request_id in written {
+        hand_back_history_window(state, request_id);
+        hand_back_history_page(state, request_id);
+        hand_back_profile_bar_page(state, request_id);
+        hand_back_tick_profile_page(state, request_id);
+        series_slots(state).release_awaited(request_id);
+        ticks_slots(state).release_awaited(request_id);
+    }
+    state.wake_outbound();
+}
+
+/// Hands the chart's window awaited under `request_id` back into its pending slot
+/// unless a newer window already waits, which is the one to write next.
+fn hand_back_history_window(state: &BridgeState, request_id: &str) {
+    hand_back_awaited_history(request_id, &state.pending_history, &state.expected_history);
+}
+
+/// Hands the older-history page awaited under `request_id` back into its pending
+/// slot unless a newer page already waits, which is the one to write next.
+fn hand_back_history_page(state: &BridgeState, request_id: &str) {
+    hand_back_awaited_history(
+        request_id,
+        &state.pending_history_page,
+        &state.expected_history_page,
+    );
+}
+
+/// Moves the history request awaited under `request_id` back into its pending
+/// slot unless a newer one already waits there, which is the one to write next.
+fn hand_back_awaited_history<R: Clone>(
+    request_id: &str,
+    pending_slot: &Mutex<Option<R>>,
+    expected_slot: &Mutex<Option<(String, R)>>,
+) {
+    let awaited = {
+        let mut expected = expected_slot.lock().expect("history mutex poisoned");
+        let awaited = expected
+            .as_ref()
+            .filter(|(id, _)| id == request_id)
+            .map(|(_, request)| request.clone());
+        if awaited.is_some() {
+            *expected = None;
+        }
+        awaited
+    };
+    let Some(request) = awaited else {
+        return;
+    };
+    let mut pending = pending_slot.lock().expect("history mutex poisoned");
+    if pending.is_none() {
+        *pending = Some(request);
+    }
+}
+
+/// Hands the profile's bar page awaited under `request_id` back into its pending
+/// slot when the controller still serves the page's generation and nothing newer
+/// waits; a superseded generation has nothing left to ask for.
+fn hand_back_profile_bar_page(state: &BridgeState, request_id: &str) {
+    let awaited = {
+        let mut expected = state
+            .expected_profile_bars
+            .lock()
+            .expect("profile bars mutex poisoned");
+        let awaited = expected
+            .as_ref()
+            .filter(|(_, id, _)| id == request_id)
+            .map(|(generation, _, request)| (*generation, request.clone()));
+        if awaited.is_some() {
+            *expected = None;
+        }
+        awaited
+    };
+    let Some((generation, request)) = awaited else {
+        return;
+    };
+    let current = state
+        .tick_controller
+        .lock()
+        .expect("tick controller mutex poisoned")
+        .bar_request_is_current(generation);
+    if !current {
+        return;
+    }
+    let mut pending = state
+        .pending_profile_bars
+        .lock()
+        .expect("profile bars mutex poisoned");
+    if pending.is_none() {
+        *pending = Some((generation, request));
+    }
+}
+
+/// Clears the tick profile page awaited under `request_id` and re-arms its
+/// request while the controller still serves the page's generation; the next
+/// flush asks `next_page()` again for the page it maps to.
+fn hand_back_tick_profile_page(state: &BridgeState, request_id: &str) {
+    let awaited = {
+        let mut expected = state
+            .expected_tick_profile
+            .lock()
+            .expect("tick profile mutex poisoned");
+        let awaited = expected
+            .as_ref()
+            .filter(|(_, id, _)| id == request_id)
+            .map(|(generation, _, request)| (*generation, request.clone()));
+        if awaited.is_some() {
+            *expected = None;
+        }
+        awaited
+    };
+    let Some((generation, request)) = awaited else {
+        return;
+    };
+    let current = state
+        .tick_controller
+        .lock()
+        .expect("tick controller mutex poisoned")
+        .generation
+        == generation;
+    if current {
+        *state
+            .pending_tick_profile
+            .lock()
+            .expect("tick profile mutex poisoned") = Some(request);
+    }
+}
+
+/// Drops from `written` the ids no slot awaits any more — answered, superseded or
+/// expired — so it stays bounded by the requests a history connection still has
+/// in flight.
+pub(crate) fn prune_written_history_ids(state: &BridgeState, written: &mut HashSet<String>) {
+    written.retain(|request_id| request_is_awaited(state, request_id));
+}
+
+/// Whether any slot of the session still awaits `request_id`.
+fn request_is_awaited(state: &BridgeState, request_id: &str) -> bool {
+    let window = state
+        .expected_history
+        .lock()
+        .expect("history mutex poisoned")
+        .as_ref()
+        .is_some_and(|(id, _)| id == request_id);
+    if window {
+        return true;
+    }
+    let page = state
+        .expected_history_page
+        .lock()
+        .expect("history page mutex poisoned")
+        .as_ref()
+        .is_some_and(|(id, _)| id == request_id);
+    if page {
+        return true;
+    }
+    let profile_bars = state
+        .expected_profile_bars
+        .lock()
+        .expect("profile bars mutex poisoned")
+        .as_ref()
+        .is_some_and(|(_, id, _)| id == request_id);
+    if profile_bars {
+        return true;
+    }
+    let tick_profile = state
+        .expected_tick_profile
+        .lock()
+        .expect("tick profile mutex poisoned")
+        .as_ref()
+        .is_some_and(|(_, id, _)| id == request_id);
+    tick_profile || series_slots(state).awaits(request_id) || ticks_slots(state).awaits(request_id)
+}
+
 /// Takes the session gate for `session_id`: the caller holds `session_work` for
 /// as long as it keeps the guard, and `None` means the gate is poisoned or
 /// another session took over.
@@ -449,7 +775,8 @@ pub(crate) fn claim_for_session<T>(
 }
 
 /// Writes one pending request slot and records the id it went out under in the
-/// matching expected slot, both under the same session claim.
+/// matching expected slot, both under the same session claim. Returns the id it
+/// wrote, or `None` when the slot was empty.
 async fn flush_slot<R: serde::Serialize + Clone>(
     stream: &mut TcpStream,
     state: &BridgeState,
@@ -458,12 +785,12 @@ async fn flush_slot<R: serde::Serialize + Clone>(
     expected: &Mutex<Option<(String, R)>>,
     message_type: MessageType,
     id_prefix: &str,
-) -> Result<(), ()> {
+) -> Result<Option<String>, ()> {
     let request = claim_for_session(state, session_id, || {
         pending.lock().expect("request slot mutex poisoned").take()
     })?;
     let Some(request) = request else {
-        return Ok(());
+        return Ok(None);
     };
     let request_id = format!("{id_prefix}-{}", state.next_id());
     send(
@@ -477,8 +804,9 @@ async fn flush_slot<R: serde::Serialize + Clone>(
     claim_for_session(state, session_id, || {
         *expected
             .lock()
-            .expect("expected request slot mutex poisoned") = Some((request_id, request));
-    })
+            .expect("expected request slot mutex poisoned") = Some((request_id.clone(), request));
+    })?;
+    Ok(Some(request_id))
 }
 
 #[cfg(test)]

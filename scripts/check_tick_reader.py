@@ -1,4 +1,4 @@
-"""Source guards for the MT5 bridge and dependent-indicator tick reader.
+"""Source guards for the MT5 bridge EA and the history reader EA.
 
 These checks guard tick loading and trading permissions; they complement MetaEditor
 compilation and the native demo probe, and do not start MT5 or place orders.
@@ -8,11 +8,11 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-READER = (ROOT / "mql5/bridge/Indicators/BetterChartsTickHistoryReader.mq5").read_text(encoding="utf-8")
 EA = (ROOT / "mql5/bridge/Experts/BetterChartsBridge.mq5").read_text(encoding="utf-8")
+HISTORY_READER = (ROOT / "mql5/bridge/Experts/BetterChartsHistoryReader.mq5").read_text(encoding="utf-8")
 
 
-class TickReaderSourceGuards(unittest.TestCase):
+class BridgeEaSourceGuards(unittest.TestCase):
     def test_trading_permission_is_shared_by_handshake_log_and_dispatch(self):
         helper = EA.split("bool TradingEnabled()", 1)[1].split("bool SendHello()", 1)[0]
         for flag in ("TERMINAL_CONNECTED", "TERMINAL_TRADE_ALLOWED", "MQL_TRADE_ALLOWED",
@@ -32,128 +32,40 @@ class TickReaderSourceGuards(unittest.TestCase):
     def test_rebranding_preserves_execution_journal_path(self):
         self.assertIn('#define BRIDGE_COMMAND_JOURNAL        "TradeCanvasBridge.commands.log"', EA)
 
-    def test_ea_loads_the_renamed_tick_reader(self):
-        self.assertRegex(EA, r'\biCustom\([^;]*"BetterChartsTickHistoryReader"')
-
-    def test_reader_and_ea_agree_on_the_versioned_page_header(self):
-        for source in (READER, EA):
-            self.assertIn("#define BRIDGE_READER_MAGIC         0x54435032", source)
-            self.assertIn("#define BRIDGE_READER_VERSION_BYTES 16", source)
-        self.assertIn("#define BRIDGE_READER_HEADER_BYTES  28", EA)
-        self.assertIn("#property version BRIDGE_TICK_READER_VERSION", READER)
-        self.assertNotIn("0x54435031,INT_VALUE", READER)
-        # magic + 16 version bytes + error + count
-        self.assertEqual(4 + 16 + 4 + 4, 28)
-        # The EA rejects the unversioned layout instead of misparsing it.
-        self.assertIn("BRIDGE_READER_MAGIC_LEGACY", EA)
-
-    def test_version_probe_is_bounded_and_never_sleeps(self):
-        probe = EA.split("bool RunReaderProbe()", 1)[1].split("bool QueueTickHistory(", 1)[0]
-        self.assertIn("BRIDGE_READER_PROBE_TIMEOUT_MS", probe)
+    def test_ea_never_sleeps_and_loads_no_indicator(self):
+        # The history reader EA holds every history read, so the bridge waits on
+        # nothing and loads no indicator of its own.
         self.assertNotIn("Sleep(", EA)
-        self.assertIn("if(!RunReaderProbe()) return;", EA.split("void TryConnect()", 1)[1])
-        self.assertRegex(EA, r"#define BRIDGE_READER_PROBE_TIMEOUT_MS 3000\b")
-        # The probe handle and file are always released when it settles.
-        finish = EA.split("void FinishReaderProbe(", 1)[1].split("bool RunReaderProbe()", 1)[0]
-        self.assertIn("ReleaseReaderProbe();", finish)
-        self.assertIn("tick_reader_version", EA)
+        self.assertNotIn("iCustom(", EA)
+        for name in ("RunReaderProbe", "tick_reader_version", "BRIDGE_READER_MAGIC",
+                     "BRIDGE_BAR_READER_MAGIC"):
+            self.assertNotIn(name, EA)
 
-    def test_dependent_indicator_reads_during_initialization(self):
-        init = READER.split("int OnInit()", 1)[1].split("void ReadTickPage()", 1)[0]
-        self.assertIn("ReadTickPage();", init)
-        self.assertNotRegex(READER, r"\bvoid\s+OnTimer\s*\(")
-        self.assertNotIn("EventSetMillisecondTimer", READER)
-
-    def test_ea_never_calls_the_blocking_tick_api(self):
-        self.assertIsNone(re.search(r"\bCopyTicks(?:Range)?\s*\(", EA))
-        self.assertIn("StartTickReaderAttempt();", EA)
-        self.assertIn("g_tick_attempt_ms>=250", EA)
-
-    def test_tick_page_uses_a_byte_buffer(self):
-        page = EA.split("void PollTickHistory()", 1)[1].split("bool SameBar", 1)[0]
-        self.assertIn("SendPayloadBytes(g_tick_payload,g_tick_payload_size)", page)
-        self.assertIn("ArrayCopy(g_tick_payload,entry_bytes", page)
-        self.assertNotIn("g_tick_body", page)
-
-    def test_price_counts_are_exact_and_keep_timestamp_boundary(self):
-        prefix = EA.split("void AcceptTickPagePrefix()", 1)[1].split("bool PreparePriceTickPayload()", 1)[0]
-        self.assertIn("time_msc>=g_tick_through", prefix)
-        prepare = EA.split("bool PreparePriceTickPayload()", 1)[1].split("bool AddPriceCount", 1)[0]
-        self.assertIn("AcceptTickPagePrefix();", prepare)
-        aggregate = EA.split("void PollPriceTickPayload()", 1)[1].split("bool PrepareRawTickPayload", 1)[0]
-        self.assertIn("valid && (bid_changed || ask_changed)", aggregate)
-        self.assertIn("g_tick_rejected++", aggregate)
-        self.assertIn("GetTickCount64()-started>=BRIDGE_TICK_WORK_SLICE_MS", aggregate)
-        self.assertIn("PrepareRawTickPayload();", aggregate)
-        self.assertNotIn("TickJson(", aggregate)
-
-    def test_footprint_counts_share_the_prefix_and_work_in_slices(self):
-        prepare = EA.split("bool PrepareFootprintPayload()", 1)[1].split("bool CountFootprintTick", 1)[0]
-        self.assertIn("AcceptTickPagePrefix();", prepare)
-        self.assertNotIn("StartTickPrefetch", prepare)
-        poll = EA.split("void PollFootprintPayload()", 1)[1].split("bool PrepareRawTickPayload", 1)[0]
-        self.assertIn("GetTickCount64()-started>=BRIDGE_TICK_WORK_SLICE_MS", poll)
-        self.assertIn("SendPayloadBytes(g_tick_payload,g_tick_payload_size)", poll)
-        self.assertIn("footprint levels exceed frame limit", poll)
-        # A multi-bar answer keeps the top-level levels empty and lists its bars.
-        self.assertIn(r'\"levels\":[],\"bars\":[', poll)
-        self.assertNotIn("TickJson(", poll)
-
-    def test_prefetch_is_session_bound_and_released_on_every_exit(self):
-        matches = EA.split("bool PrefetchMatches", 1)[1].split("bool StartTickReaderAttempt", 1)[0]
-        for guard in ("g_prefetch_session==g_session_id", "g_prefetch_symbol==symbol", "g_prefetch_from==from_ms", "g_prefetch_max==max_ticks", "to_ms<=g_prefetch_source_to"):
-            self.assertIn(guard, matches)
-        cancel = EA.split("void CancelTickHistory()", 1)[1].split("void FailTickHistory", 1)[0]
-        self.assertIn("ReleaseTickPrefetch();", cancel)
-        prepare = EA.split("bool PreparePriceTickPayload()", 1)[1].split("bool AddPriceCount", 1)[0]
-        self.assertIn("!g_tick_complete && g_tick_through>g_tick_from", prepare)
-
-    def test_tick_buffer_growth_is_geometric_and_bounded(self):
-        grow = EA.split("bool GrowTickPayload", 1)[1].split("bool AppendTickPayload", 1)[0]
-        self.assertIn("(long)current*2", grow)
-        self.assertIn("g_max_frame_bytes", grow)
-        self.assertIn("required", grow)
-        price = EA.split("bool AppendTickPayload", 1)[1].split("void PollPriceTickPayload", 1)[0]
-        raw = EA.split("void PollTickHistory()", 1)[1].split("bool SameBar", 1)[0]
-        self.assertIn("GrowTickPayload(g_tick_payload_size+size)", price)
-        self.assertIn("GrowTickPayload(required)", raw)
-        # Doubling requires at most log2(max/first)+1 allocations and copies
-        # less than twice the final capacity even for one-byte appends.
-        maximum = 8 * 1024 * 1024
-        capacity = 0
-        copied = 0
-        allocations = 0
-        for required in range(1, maximum + 1):
-            if required <= capacity:
-                continue
-            copied += capacity
-            capacity = min(maximum, max(required, max(65536, capacity * 2)))
-            allocations += 1
-        self.assertEqual(allocations, 8)
-        self.assertLess(copied, maximum)
-
-    def test_reader_and_ea_agree_on_the_bar_page_header(self):
-        magic = re.compile(r"#define\s+BRIDGE_BAR_READER_MAGIC\s+0x54434231\b")
-        self.assertRegex(READER, magic)
-        self.assertRegex(EA, magic)
-        header_bytes = re.compile(r"#define\s+BRIDGE_BAR_READER_HEADER_BYTES\s+32\b")
-        self.assertRegex(EA, header_bytes)
-        self.assertEqual(4 + 16 + 4 + 4 + 4, 32)
-
-    def test_dependent_indicator_reads_bars_during_initialization(self):
-        init = READER.split("int OnInit()", 1)[1].split("void ReadTickPage()", 1)[0]
-        self.assertIn("ReadTickPage();", init)
-        self.assertIn("ReadBarPage(", init)
-        self.assertIsNone(re.search(r"\bvoid\s+OnTimer\s*\(", READER))
-        self.assertNotIn("EventSetMillisecondTimer", READER)
+    def test_ea_calls_the_blocking_tick_api_only_from_the_guarded_live_stream(self):
+        # CopyTicks can hold the EA's timer for up to 45 s while MT5 synchronizes a
+        # symbol's ticks, so the live stream is its one call site and it reads only
+        # while the terminal is connected and the symbol is synchronized; every
+        # other read is the history reader's.
+        calls = list(re.finditer(r"\bCopyTicks(?:Range)?\s*\(", EA))
+        self.assertEqual(len(calls), 1)
+        stream_start = EA.index("bool PollTickStream(")
+        self.assertLess(stream_start, calls[0].start())
+        guarded = EA[stream_start:calls[0].start()]
+        self.assertIn("TERMINAL_CONNECTED", guarded)
+        self.assertIn("SymbolIsSynchronized(", guarded)
+        # The retry bookkeeping of the removed history page builder is gone with it.
+        self.assertNotIn("StartTickReaderAttempt", EA)
+        self.assertNotIn("g_tick_attempt_ms", EA)
 
     def test_ea_never_calls_blocking_history_bar_api(self):
         self.assertIsNone(re.search(r"\biBarShift\s*\(", EA))
         live_tick_check = "CopyRates(g_active_symbol,g_active_timeframe,0,1,current)"
         copy_rates_calls = re.findall(r"\bCopyRates\s*\([^)]*\)", EA)
-        self.assertLessEqual(len(copy_rates_calls), 1)
-        for call in copy_rates_calls:
-            self.assertEqual(call, live_tick_check)
+        self.assertEqual(copy_rates_calls, [live_tick_check])
+        # CopyRates waits while MT5 builds the series, so PollCurrentBar leaves
+        # before it whenever the series is not synchronized.
+        bar_poll = EA.split("void PollCurrentBar()", 1)[1].split(live_tick_check, 1)[0]
+        self.assertIn("if(SeriesInfoInteger(g_active_symbol,g_active_timeframe,SERIES_SYNCHRONIZED)==0) return;", bar_poll)
 
     def test_symbol_search_is_sliced_across_timer_turns(self):
         on_timer = EA.split("void OnTimer()", 1)[1].split("int OnInit()", 1)[0]
@@ -167,17 +79,210 @@ class TickReaderSourceGuards(unittest.TestCase):
         poll_search = poll_body.split("bool SendSymbolSearchResult(", 1)[0]
         self.assertIn("BRIDGE_TICK_WORK_SLICE_MS", poll_search)
 
-    def test_reader_supports_bar_range_mode(self):
-        on_init = READER.split("int OnInit()", 1)[1].split("void ReadTickPage()", 1)[0]
-        self.assertIn("BRIDGE_READER_MODE_RANGE_BARS", on_init)
-        self.assertIn("ReadBarRange();", on_init)
+    def test_ea_follows_the_chart_feed_the_host_names(self):
+        # The host names the chart feed it wants; the EA serves it and reports
+        # the series ready only once EnsureSymbol selected the symbol.
+        self.assertIn('"chart_feed_request",', EA)
+        self.assertIn('else if(type=="chart_feed_request")', EA)
+        feed = EA.split("void ActivateChartFeed(", 1)[1].split("void PollCurrentBar()", 1)[0]
+        self.assertIn("g_history_ready=true;", feed)
+        self.assertLess(feed.index("if(!EnsureSymbol(symbol))"), feed.index("g_history_ready=true;"))
 
-    def test_new_window_cancels_stale_pending_history_pages(self):
-        send = EA.split("bool SendHistorySnapshot(", 1)[1].split("void ReleaseReaderHandle(", 1)[0]
-        self.assertIn("CancelStaleHistoryPages(symbol,timeframe);", send)
-        cancel = EA.split("void CancelStaleHistoryPages(", 1)[1].split("void RemovePendingHistoryPage(", 1)[0]
-        for token in ("follows_active", "rust-history-page-", "RemovePendingHistoryPage("):
-            self.assertIn(token, cancel)
+    def test_ea_serves_no_history(self):
+        # Since EA 1.023 the EA serves no history at all: the history reader EA
+        # serves the chart's window and every page, so a history or tick history request
+        # that reaches the EA's socket fails closed with a correlated error
+        # naming the history reader, and the session stays up.
+        self.assertIn('#define BRIDGE_EXPERT_VERSION "1.025"', EA)
+        # A symbol record carries the symbol's weekly quote hours (EA 1.025), which
+        # the host uses to close an N-tick bar at a trading break.
+        self.assertIn('\\"quote_sessions\\":"+QuoteSessionsJson(symbol)', EA)
+        reason = '"history is served by the history reader"'
+        self.assertEqual(EA.count(reason), 2)
+        self.assertIn(f'SendCorrelatedHistoryError(JsonStringField(json,"id"),{reason});', EA)
+        # The allowlist keeps the type, so a tick request is answered instead of
+        # being silently ignored.
+        self.assertIn('"tick_history_request",', EA)
+        for name in ("QueueTickHistory", "QueueFootprintHistory", "PollTickHistory",
+                     "HandleHistoryPageRequest", "SendHistoryPageFrame", "g_pending_pages",
+                     "TickPriceCounter", "g_prefetch_reader", "CancelTickHistory",
+                     "FailPendingHistoryPages", "BRIDGE_READER_MAGIC_LEGACY",
+                     "BRIDGE_FOOTPRINT_MAX_BARS", "SendHistorySnapshot",
+                     "BRIDGE_INITIAL_HISTORY_SYNC_TIMEOUT_MS"):
+            self.assertNotIn(name, EA)
+        # The hello advertises neither history capability any more, and the
+        # hello_ack parsing of them is gone; the EA's own capabilities stay.
+        self.assertNotIn(r'\"tick_price_counts\":true', EA)
+        self.assertNotIn(r'\"tick_footprint_counts\":true', EA)
+        self.assertNotIn("other_symbol_series", EA)
+        self.assertIn(r'\"partial_close\":true', EA)
+        self.assertIn(r'\"tick_stream\":true', EA)
+        self.assertNotIn("tick_price_counts", EA)
+        self.assertNotIn("tick_footprint_counts", EA)
+
+    def test_ea_keeps_one_history_reader_open_from_its_own_template(self):
+        # The bridge opens the reader itself from a copy of its own chart: only an
+        # accepted copy opens charts, the template is pointed at the reader before
+        # the chart is opened, and the token-bearing template is deleted again.
+        self.assertRegex(EA, r'#define\s+BRIDGE_HISTORY_READER_NAME\s+"BetterChartsHistoryReader"')
+        keep = EA.split("void KeepHistoryReaderOpen()\n", 1)[1].split("void OnTimer()\n", 1)[0]
+        # Only a copy the app accepted opens charts, so the guard is the first
+        # statement of the turn.
+        self.assertTrue(keep.split("{", 1)[1].lstrip().startswith("if(!g_accepted) return;"))
+        open_chart = EA.split("bool OpenHistoryReaderChart()\n", 1)[1].split("// Exactly one reader runs", 1)[0]
+        steps = ("ChartSaveTemplate(0,template_path)",
+                 "PointTemplateAtHistoryReader(text)",
+                 "WriteTemplateText(",
+                 "ChartOpen(",
+                 'ChartApplyTemplate(chart,template_path+".tpl")')
+        for earlier, later in zip(steps, steps[1:]):
+            self.assertLess(open_chart.index(earlier), open_chart.index(later))
+        # A failed open leaves no template behind: the file carries the token.
+        self.assertIn("DeleteHistoryReaderTemplate();", open_chart)
+        point = EA.split("bool PointTemplateAtHistoryReader(string &text)\n", 1)[1].split("bool OpenHistoryReaderChart()\n", 1)[0]
+        # Anything unexpected inside the <expert> block fails closed.
+        self.assertIn("!=1) return false;", point)
+        self.assertIn("if(value!=MQLInfoString(MQL_PROGRAM_NAME)) return false;", point)
+        on_init = EA.split("int OnInit()\n", 1)[1].split("void OnDeinit(", 1)[0]
+        on_deinit = EA.split("void OnDeinit(const int reason)\n", 1)[1].split("void OnTick(", 1)[0]
+        for body in (on_init, on_deinit, keep):
+            self.assertIn("DeleteHistoryReaderTemplate();", body)
+        on_timer = EA.split("void OnTimer()\n", 1)[1].split("int OnInit()\n", 1)[0]
+        # The duplicate check runs first, so a copy that gives way keeps no chart.
+        self.assertIn("if(GiveWayToAcceptedCopy()) return;\n      KeepHistoryReaderOpen();", on_timer)
+
+    def test_ea_closes_a_reader_chart_that_never_showed_the_reader(self):
+        # The template is deleted on deinit, so a chart still waiting for the
+        # reader would stay empty in the MT5 profile.
+        body = (
+            EA.split("void CloseUnstartedHistoryReaderChart()\n", 1)[1]
+            .split("\n  }\n", 1)[0]
+        )
+        name_check = (
+            "ChartGetString(g_reader_chart,CHART_EXPERT_NAME)"
+            "!=BRIDGE_HISTORY_READER_NAME"
+        )
+        self.assertIn("if(g_reader_chart==0) return;", body)
+        self.assertIn(name_check, body)
+        self.assertIn("ChartClose(g_reader_chart);", body)
+        self.assertIn("g_reader_chart=0;", body)
+        self.assertLess(
+            body.index(name_check),
+            body.index("ChartClose(g_reader_chart);"),
+        )
+        on_deinit = EA.split("void OnDeinit(const int reason)\n", 1)[1].split(
+            "void OnTick(", 1
+        )[0]
+        self.assertIn("CloseUnstartedHistoryReaderChart();", on_deinit)
+        self.assertLess(
+            on_deinit.index("CloseUnstartedHistoryReaderChart();"),
+            on_deinit.index("DeleteHistoryReaderTemplate();"),
+        )
+
+
+class HistoryReaderSourceGuards(unittest.TestCase):
+    def test_history_reader_is_a_read_only_expert(self):
+        # The bridge EA opens this program on a chart of its own, so it is an
+        # expert with a timer, never a service.
+        self.assertNotIn("#property service", HISTORY_READER)
+        self.assertIn("void OnTimer()", HISTORY_READER)
+        self.assertIn("EventSetMillisecondTimer(BRIDGE_IDLE_MS)", HISTORY_READER)
+        self.assertIn("EventKillTimer();", HISTORY_READER)
+        # The history reader never trades, so it pulls in no trading API and starts no
+        # indicator: it reads history with CopyRates and CopyTicks itself.
+        self.assertNotIn("Trade.mqh", HISTORY_READER)
+        self.assertNotIn("iCustom(", HISTORY_READER)
+        for name in ("OrderSend", "OrderCheck", "PositionClose", "OrderCalcMargin", "CTrade"):
+            self.assertNotRegex(HISTORY_READER, r"\b" + name + r"\b")
+
+    def test_history_reader_reads_history_directly(self):
+        self.assertRegex(HISTORY_READER, r"\bCopyTicks\s*\(")
+        self.assertNotRegex(HISTORY_READER, r"\bCopyTicksRange\s*\(")
+        self.assertRegex(HISTORY_READER, r"\bCopyRates\s*\(")
+        self.assertIn("history_reader_version", HISTORY_READER)
+        self.assertIn("history_hello", HISTORY_READER)
+
+    def test_tick_page_reads_one_tick_past_its_bound(self):
+        # A page asks MT5 for one tick beyond its own bound and swaps the read
+        # buffer in, so paging a range costs max_ticks+1 ticks per page however
+        # many ticks the range holds.
+        self.assertIn("g_tick_max+1", HISTORY_READER)
+        self.assertIn("ArraySwap(g_tick_page,ticks)", HISTORY_READER)
+
+    def test_every_raw_tick_page_prepares_its_payload_first(self):
+        # The tick budget and envelope header come from PrepareRawTickPayload,
+        # so a raw page sent without it fails on its first tick.
+        calls = re.findall(r"\bSendRawTickPage\s*\(\s*\)\s*;", HISTORY_READER)
+        self.assertGreaterEqual(len(calls), 1)
+        self.assertEqual(HISTORY_READER.count("if(PrepareRawTickPayload()) SendRawTickPage();"), len(calls))
+
+    def test_raw_tick_page_writes_records_without_per_tick_strings(self):
+        # The raw page serializes each record straight into the payload buffer.
+        # Its first record proves the fast writer against the text writer, and a
+        # value the fast decimal path cannot spell exactly takes DoubleToString.
+        page = re.search(r"void SendRawTickPage\(\)\n  \{\n(.*?)\n  \}\n", HISTORY_READER, re.S)
+        self.assertIsNotNone(page)
+        page_body = page.group(1)
+        self.assertNotIn("StringFormat", page_body)
+        self.assertNotIn("TickJson(", page_body)
+        self.assertNotIn("Utf8Bytes(entry", page_body)
+        self.assertIn("AppendFastTickRecord(", HISTORY_READER)
+        self.assertIn("AppendTextTickRecord(", HISTORY_READER)
+        self.assertIn("FastTickEncodingMatches(", HISTORY_READER)
+        decimal_text = re.search(r"bool AppendDecimalText\([^\n]*\n  \{\n(.*?)\n  \}\n", HISTORY_READER, re.S)
+        self.assertIsNotNone(decimal_text)
+        self.assertIn("DoubleToString(", decimal_text.group(1))
+
+    def test_every_delivered_page_logs_its_stage_timings(self):
+        # Every delivered page reports how long MT5's read, the serialization and
+        # the socket write took, so a slow load names its bottleneck.
+        page_log = r'PrintFormat\("BetterChartsHistoryReader (?:history|tick) page delivered:'
+        delivered = re.findall(page_log, HISTORY_READER)
+        self.assertEqual(len(delivered), 4)
+        self.assertEqual(len(delivered), HISTORY_READER.count("PageTimings(send_started_ms)"))
+        # One request at a time: the clock starts once per request branch and the
+        # read stops once per handler, right before the answer is sent.
+        self.assertEqual(HISTORY_READER.count("StartPageClock();"), 2)
+        self.assertEqual(HISTORY_READER.count("StopReadClock();"), 3)
+
+    def test_history_reader_gives_way_to_a_newer_copy(self):
+        # Two copies on two charts would both hold the host's history connection,
+        # so the older chart removes itself and the highest chart id never gives way.
+        on_timer = HISTORY_READER.split("void OnTimer()\n", 1)[1].split("void OnDeinit(", 1)[0]
+        self.assertIn("if(GiveWayToNewerCopy()) return;", on_timer)
+        self.assertLess(on_timer.index("if(GiveWayToNewerCopy()) return;"),
+                        on_timer.index("RunLoopTurn();"))
+        give_way = HISTORY_READER.split("bool GiveWayToNewerCopy()\n", 1)[1].split("int OnInit()\n", 1)[0]
+        self.assertIn("if(chart<=own_chart) continue;", give_way)
+        self.assertIn("ExpertRemove();", give_way)
+
+    def test_page_indexes_live_only_as_long_as_their_page(self):
+        # CHashMap::Clear keeps its buckets at peak size, so an index lives only
+        # as long as its page.
+        self.assertNotRegex(HISTORY_READER, r"(?m)^CHashMap<")
+        self.assertNotIn("g_price_index", HISTORY_READER)
+        self.assertNotIn("g_footprint_index", HISTORY_READER)
+        for page, index in (("SendPriceTickPage", "price_index"),
+                            ("SendFootprintTickPage", "footprint_index")):
+            with self.subTest(page=page):
+                body = HISTORY_READER.split(f"void {page}()\n", 1)[1].split("\n  }\n", 1)[0]
+                self.assertIn(f"CHashMap<long,int> {index};", body)
+
+    def test_cancel_frees_every_page_buffer(self):
+        # A page's buffers are sized to its ticks and must not outlive it.
+        cancel = HISTORY_READER.split("void CancelTickHistory()\n", 1)[1].split(
+            "void CloseConnection()", 1
+        )[0]
+        for name in (
+            "g_tick_page",
+            "g_tick_payload",
+            "g_prices",
+            "g_footprint_levels",
+            "g_footprint_keys",
+            "g_footprint_bars",
+        ):
+            with self.subTest(buffer=name):
+                self.assertIn(f"ArrayFree({name});", cancel)
 
 
 if __name__ == "__main__":

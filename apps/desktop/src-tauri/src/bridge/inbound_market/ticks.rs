@@ -14,7 +14,7 @@ use super::super::{
     accept_chart_tick_page, accept_footprint_counts_page, accept_footprint_page,
     accept_profile_live_page, bridge_emit, claim_for_session, drop_live_profile, log_warn,
     ticks_slots, BridgeEvents, BridgeState, Inbound, InboundOutcome, IndicatorTickView,
-    IndicatorTicksRequest, IndicatorTicksUnavailableView, IndicatorTicksView,
+    IndicatorTicksRequest, IndicatorTicksUnavailableView, IndicatorTicksView, KeyedRoute,
     CHART_TICK_BARS_LIVE_KEY, PROFILE_LIVE_KEY, TICK_ANSWER_TIMEOUT,
 };
 use std::{sync::Arc, time::Instant};
@@ -49,17 +49,29 @@ pub(super) fn ticks_snapshot(
             "invalid tick history snapshot",
         ));
     }
-    if accept_chart_tick_page(inbound.state, inbound.events, &request.key, snapshot) {
-        return Some(InboundOutcome::Continue);
+    deliver_tick_page(inbound.state, inbound.events, request, snapshot);
+    Some(InboundOutcome::Continue)
+}
+
+/// Hands one raw tick page to the read that asked for it under `request`'s key: the host's own
+/// reads fold it in, and a frontend read hears it as `indicator-ticks`.
+fn deliver_tick_page(
+    state: &BridgeState,
+    events: &Arc<dyn BridgeEvents>,
+    request: IndicatorTicksRequest,
+    snapshot: &TickHistorySnapshot,
+) {
+    if accept_chart_tick_page(state, events, &request.key, snapshot) {
+        return;
     }
-    if accept_footprint_page(inbound.state, inbound.events, &request.key, snapshot) {
-        return Some(InboundOutcome::Continue);
+    if accept_footprint_page(state, events, &request.key, snapshot) {
+        return;
     }
-    if accept_profile_live_page(inbound.state, inbound.events, &request.key, snapshot) {
-        return Some(InboundOutcome::Continue);
+    if accept_profile_live_page(state, events, &request.key, snapshot) {
+        return;
     }
     bridge_emit(
-        inbound.events,
+        events,
         "indicator-ticks",
         IndicatorTicksView {
             key: request.key,
@@ -70,7 +82,6 @@ pub(super) fn ticks_snapshot(
             ticks: snapshot.ticks.iter().map(IndicatorTickView::from).collect(),
         },
     );
-    Some(InboundOutcome::Continue)
 }
 
 /// Handles `tick_footprint_history_snapshot`: the counted answer to a footprint read, under the key
@@ -121,6 +132,47 @@ pub(super) fn ticks_error(
         fail_awaited_tick(inbound.state, inbound.events, request, message);
     });
     InboundOutcome::Continue
+}
+
+/// Answers every waiting read of the live feed out of the streamed ticks, when the stream covers the
+/// window the read asks for: the request leaves the slot the EA would have been asked from, and its
+/// page is delivered exactly as an answer of the EA's would be. One pass — the connection loop runs it
+/// again after anything new is queued.
+pub(crate) fn answer_streamed_reads(
+    state: &BridgeState,
+    events: &Arc<dyn BridgeEvents>,
+    session_id: &str,
+) {
+    let _ = claim_for_session(state, session_id, || {
+        for (request, snapshot) in streamed_answers(state) {
+            deliver_tick_page(state, events, request, &snapshot);
+        }
+    });
+}
+
+/// The waiting reads the streamed ticks answer, each with the page the stream holds for it, taken out
+/// of the tick slots so the EA is never asked for them. The slots and the stream are locked in that
+/// order and released before any page is delivered.
+fn streamed_answers(state: &BridgeState) -> Vec<(IndicatorTicksRequest, TickHistorySnapshot)> {
+    let mut slots = ticks_slots(state);
+    let live_ticks = state.live_ticks.lock().expect("live ticks mutex poisoned");
+    let mut answered = Vec::new();
+    let streamed = slots.take_waiting(|request| {
+        stream_may_answer(request) && live_ticks.answer(&request.page).is_some()
+    });
+    for request in streamed {
+        let Some(snapshot) = live_ticks.answer(&request.page) else {
+            continue;
+        };
+        answered.push((request, snapshot));
+    }
+    answered
+}
+
+/// Whether `request` is a read the stream may answer: one that follows the live feed and asks for raw
+/// ticks, because a counted page must come from the EA.
+fn stream_may_answer(request: &IndicatorTicksRequest) -> bool {
+    request.follows_feed() && request.footprint_counts.is_none()
 }
 
 /// Fails the tick request the EA has not answered within [`TICK_ANSWER_TIMEOUT`],

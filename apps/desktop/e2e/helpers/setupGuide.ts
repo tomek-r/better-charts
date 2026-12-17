@@ -38,20 +38,20 @@ export function mt5Installation(overrides: Partial<Mt5InstallationView> = {}): M
  */
 export function cleanInstallReport(
   expertAdvisor: Mt5InstallOutcome,
-  indicator: Mt5InstallOutcome = expertAdvisor,
+  historyReader: Mt5InstallOutcome = expertAdvisor,
 ): Mt5InstallReport {
   return {
     files: [
       {
-        file: 'indicator',
-        path: `${PORTABLE_MQL5_PATH}/Indicators/BetterChartsTickHistoryReader.mq5`,
-        outcome: indicator,
+        file: 'expertAdvisor',
+        path: `${PORTABLE_MQL5_PATH}/Experts/Advisors/BetterChartsBridge.mq5`,
+        outcome: expertAdvisor,
         compiled: { errors: 0, warnings: 0, messages: [] },
       },
       {
-        file: 'expertAdvisor',
-        path: `${PORTABLE_MQL5_PATH}/Experts/BetterChartsBridge.mq5`,
-        outcome: expertAdvisor,
+        file: 'historyReader',
+        path: `${PORTABLE_MQL5_PATH}/Experts/Advisors/BetterChartsHistoryReader.mq5`,
+        outcome: historyReader,
         compiled: { errors: 0, warnings: 0, messages: [] },
       },
     ],

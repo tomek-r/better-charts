@@ -17,3 +17,10 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 all = "warn"
 
+# Bridge frames are parsed by serde_json on every tick page; an unoptimised dev
+# build spent ~9x longer per page than release, slowing tick history in `pnpm tauri dev`.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

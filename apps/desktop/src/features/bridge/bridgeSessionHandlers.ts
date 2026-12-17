@@ -25,8 +25,17 @@ type BridgeSessionHandlersSession = Pick<
   | 'dataKeyRef'
   | 'latestCandleRef'
   | 'historyWaitSetters'
+  | 'requestedTickIntervalRef'
+  | 'setTickPickPending'
   | 'stores'
 >;
+
+/** The tick-built interval a live session showed, kept to reopen when the same identity reconnects. */
+interface CarriedTickChart {
+  identity: string;
+  symbol: string;
+  interval: string;
+}
 
 interface BridgeSessionHandlersDependencies {
   run: BridgeEffectRun;
@@ -75,15 +84,47 @@ export function createBridgeSessionHandlers({
     dataKeyRef,
     latestCandleRef,
     historyWaitSetters,
+    requestedTickIntervalRef,
+    setTickPickPending,
     stores,
   } = session;
   let bridgeIdentity = '';
+  /** The tick-built interval the last live session showed, reopened only when the same identity comes back. */
+  let carriedTickChart: CarriedTickChart | undefined;
 
   const rememberBridgeIdentity = (status: BridgeStatus) => {
     bridgeIdentity = bridgeIdentityKey(status);
   };
 
+  const tickChartShown = (): CarriedTickChart | undefined => {
+    const interval = requestedTickIntervalRef.current;
+    const symbol = currentSymbol.current;
+    if (!interval || !symbol) {
+      return undefined;
+    }
+
+    return { identity: bridgeIdentity, symbol, interval };
+  };
+
+  const reopenCarriedTickChart = (identity: string): void => {
+    const carried = carriedTickChart;
+    carriedTickChart = undefined;
+    if (carried === undefined || carried.identity !== identity) {
+      return;
+    }
+
+    // The host reopens the MT5 window behind the tick chart; the chart reads ticks again in its place.
+    targetSymbol.current = carried.symbol;
+    requestedTickIntervalRef.current = carried.interval;
+    setSymbolLoading(true);
+    setTickPickPending(true);
+  };
+
   const resetForNewSession = (nextState: BridgeStatus['state']) => {
+    // A reset that follows a disconnect keeps the interval the live session carried.
+    if (run.bridgeState === 'connected') {
+      carriedTickChart = tickChartShown();
+    }
     marketRuntime.cancelCandles();
     marketRuntime.cancelPrefetch();
     marketRuntime.resetTickBars();
@@ -135,6 +176,9 @@ export function createBridgeSessionHandlers({
     }
     bridgeIdentity = identity;
     run.bridgeState = next.state;
+    if (sessionReset && next.state === 'connected') {
+      reopenCarriedTickChart(identity);
+    }
     restoreState.supportedTimeframes = next.supportedTimeframes;
     setStatus(next);
     void restore.restoreForAccount();

@@ -36,6 +36,8 @@ export interface ChartIndicatorsOptions {
   readonly drawingSelected: () => boolean;
   /** Whether the pointer rests on a plotted line the user can click, which the pane cursor follows. */
   readonly plotHoverChanged: (hovered: boolean) => void;
+  /** Told after the attached indicators changed, so the history loads the warm-up they need. */
+  readonly attachedChanged: () => void;
   /** Another timeframe's candles, which an indicator reads through this chart; omitted without a bridge. */
   readonly seriesSource?: IndicatorSeriesSource;
   /** The chart symbol's raw ticks, which an indicator reads through this chart; omitted without a bridge. */
@@ -57,6 +59,7 @@ export class ChartIndicators {
   private readonly selection: IndicatorSelection;
   private readonly drawingSelected: ChartIndicatorsOptions['drawingSelected'];
   private readonly plotHoverChanged: ChartIndicatorsOptions['plotHoverChanged'];
+  private readonly attachedChanged: ChartIndicatorsOptions['attachedChanged'];
   private readonly stopFollowingSelection: () => void;
   private readonly legend: IndicatorLegend;
   private readonly legendWords: ChartIndicatorsOptions['legendWords'];
@@ -75,6 +78,7 @@ export class ChartIndicators {
     this.selection = options.selection;
     this.drawingSelected = options.drawingSelected;
     this.plotHoverChanged = options.plotHoverChanged;
+    this.attachedChanged = options.attachedChanged;
     this.legendWords = options.legendWords;
     this.hoveredBar = new HoveredBar(chart, options.bars);
     this.layer = new IndicatorLayer(chart, options.priceSeries);
@@ -202,6 +206,8 @@ export class ChartIndicators {
   private attachedStateChanged(): void {
     this.selection.dropUnattached(this.runtime.attachedState().map(({ instanceId }) => instanceId));
     this.legend.refresh();
+    // Last: the history reads the attached indicators, which have now settled.
+    this.attachedChanged();
   }
 
   /** The legend's words for an attached indicator: empty while the status line shows no titles. */

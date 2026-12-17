@@ -113,6 +113,8 @@ const LATER_TICK_COUNT = 3;
 const LATER_TICKS = risingRangeTicks(STUB_NOW + MS_PER_SECOND, LATER_TICK_COUNT, LATER_TICK_PRICE);
 /** The rebuilt feed, plus the ticks only a quote after the clock makes the chart draw. */
 const REBUILT_LIVE_FEED: RecordedTicks[] = [{ symbol: 'EURUSD', ticks: [...REBUILT_FEED[0].ticks, ...LATER_TICKS] }];
+/** Bars the opening draw is capped at, so the load fills the rest of the pane a page at a time. */
+const SHORT_OPENING_BARS = 10;
 
 /** Scrolls the pane to the bars before its oldest one, which is what asks the host for an older page. */
 async function scrollToOldestBar(page: Page): Promise<void> {
@@ -155,18 +157,63 @@ async function scrollUntilWholeRecordRead(page: Page, expectedBars: number): Pro
 
 /**
  * Opens EURUSD on R10 over `recordedTicks`, and answers the bars its opening draw holds: the pane the chart
- * asked the host for, or every bar the feed's ticks before its clock build.
+ * asked the host for, or every bar the feed's ticks before its clock build. `openingBarsCap` opens the chart on
+ * fewer bars than the pane holds, leaving the load to fill the rest of the pane a page at a time: those pages
+ * can rebuild the pane past the opening's count before the wait reads it, so a capped opening waits for at
+ * least that many bars rather than exactly them.
  */
-async function openRangeChart(page: Page, recordedTicks: RecordedTicks[]): Promise<number> {
-  await gotoWithStub(page, { recordedTicks, symbolInfo: eurusd });
+async function openRangeChart(page: Page, recordedTicks: RecordedTicks[], openingBarsCap?: number): Promise<number> {
+  await gotoWithStub(page, {
+    recordedTicks,
+    symbolInfo: eurusd,
+    ...(openingBarsCap === undefined ? {} : { chartTickOpeningBars: openingBarsCap }),
+  });
   await openChart(page);
   await chooseTypedInterval(page, RANGE_LABEL);
   const paneBars = await openingPaneBars(page);
   const [show] = await invocationsOf(page, 'show_chart_tick_bars');
   const drawnTicks = recordedTicks[0].ticks.filter((tick) => tick.timeMs <= Number(show.args.newestMs));
-  const openingBars = Math.min(paneBars, tickBarTimeline(drawnTicks, RANGE_GROUPING).bars.length);
-  await expect.poll(async () => (await chartBars(page)).length, { timeout: 20_000 }).toBe(openingBars);
+  const drawnBars = tickBarTimeline(drawnTicks, RANGE_GROUPING).bars.length;
+  const openingBars = Math.min(paneBars, drawnBars, openingBarsCap ?? drawnBars);
+  // The pages filling a capped opening rebuild the pane past its draw, so the exact count is already gone by
+  // the time the poll reads it; an uncapped opening draws the whole pane at once, so its count stays exact.
+  const shown = expect.poll(async () => (await chartBars(page)).length, { timeout: 20_000 });
+  await (openingBarsCap === undefined ? shown.toBe(openingBars) : shown.toBeGreaterThanOrEqual(openingBars));
   return openingBars;
+}
+
+/** The pane's visible logical range, which the short-opening tests read while older pages are arriving. */
+async function paneVisibleRange(page: Page): Promise<{ from: number; to: number } | null> {
+  return page.evaluate(() => window.__chartTest!.visibleRange());
+}
+
+/** Waits until the pages filling a short opening have consumed the empty space before the oldest bar. */
+async function waitForOpeningFill(page: Page): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const range = await paneVisibleRange(page);
+        return range !== null && range.from >= 0;
+      },
+      { timeout: 15_000 },
+    )
+    .toBe(true);
+}
+
+/** The lowest low and highest high of the bars the pane shows, which the price scale has to cover. */
+async function visibleBarsPriceSpan(page: Page): Promise<{ low: number; high: number }> {
+  const range = await paneVisibleRange(page);
+  if (range === null) {
+    throw new Error('The chart shows no visible range.');
+  }
+  const bars = await chartBars(page);
+  const firstIndex = Math.max(0, Math.ceil(range.from));
+  const lastIndex = Math.min(bars.length - 1, Math.floor(range.to));
+  const shown = bars.slice(firstIndex, lastIndex + 1);
+  return {
+    low: Math.min(...shown.map((bar) => bar.low)),
+    high: Math.max(...shown.map((bar) => bar.high)),
+  };
 }
 
 test('picking R10 asks the host for its range bars, which draw two bars of ten ticks of price', async ({ page }) => {
@@ -285,6 +332,40 @@ test('rebuilding range bars on an older scroll keeps the price scale steady', as
 
   const priceScaleAfter = await page.evaluate(() => window.__chartTest!.priceScale());
   expect(priceScaleAfter).toEqual(priceScaleBefore);
+});
+
+test('a short range opening keeps fitting the price scale while older pages fill the pane', async ({ page }) => {
+  await openRangeChart(page, REBUILT_FEED, SHORT_OPENING_BARS);
+  await waitForOpeningFill(page);
+  const visibleSpan = await visibleBarsPriceSpan(page);
+
+  // The pages that fill the pane end on the newest bars, whose prices sit far above the opening's few: the scale
+  // has to cover every bar the pane shows, not the narrow band the opening fitted it to.
+  await expect
+    .poll(
+      async () => {
+        const priceRange = (await page.evaluate(() => window.__chartTest!.priceScale())).range;
+        return priceRange !== null && priceRange.from <= visibleSpan.low && priceRange.to >= visibleSpan.high;
+      },
+      { timeout: 15_000 },
+    )
+    .toBe(true);
+});
+
+test('once older pages have filled a short opening, an older scroll keeps the price scale steady', async ({ page }) => {
+  await openRangeChart(page, REBUILT_FEED, SHORT_OPENING_BARS);
+  await waitForOpeningFill(page);
+  const barsOnceFilled = await chartBars(page);
+  const priceScaleOnceFilled = await page.evaluate(() => window.__chartTest!.priceScale());
+
+  await scrollUntilOlderRead(page);
+  await expect
+    .poll(async () => (await chartBars(page)).length, { timeout: 15_000 })
+    .toBeGreaterThan(barsOnceFilled.length);
+
+  // The pane the opening left short is full, so the user's scroll is the only one moving the view: the scale stays
+  // where it was fitted, as it does after any other older scroll of a full pane.
+  expect(await page.evaluate(() => window.__chartTest!.priceScale())).toEqual(priceScaleOnceFilled);
 });
 
 test('scrolling left after live bars keeps them', async ({ page }) => {

@@ -8,14 +8,14 @@
 //! error frame and publishing the protocol-error status.
 
 use super::{
-    account_snapshot, bar_update, disconnect, end_current_session, expire_awaited_ticks,
-    flush_outbound, footprint_counts_snapshot, heartbeat, history_snapshot, order_check_error,
-    order_check_result, order_command_error, order_command_update, portfolio_snapshot,
-    protocol_error, protocol_error_session, publish, quote_update, read_one, reconcile_error,
-    reconcile_snapshot, risk_quote_error, risk_quote_result, run_handshake, send_error,
-    symbol_info, symbol_search, tauri_events, tick_history, tick_history_error, tick_price_history,
-    BridgeConnectionState, BridgeEvents, BridgeState, ExecutionAdapterState, FrameSource,
-    HEARTBEAT_TIMEOUT,
+    account_snapshot, answer_streamed_reads, bar_update, disconnect, end_current_session,
+    expire_awaited_ticks, flush_outbound, footprint_counts_snapshot, heartbeat, history_snapshot,
+    order_check_error, order_check_result, order_command_error, order_command_update,
+    portfolio_snapshot, protocol_error, protocol_error_session, publish, quote_update, read_one,
+    reconcile_error, reconcile_snapshot, risk_quote_error, risk_quote_result, run_handshake,
+    send_error, serve_history_connection, symbol_info, symbol_search, tauri_events, tick_history,
+    tick_history_error, tick_price_history, tick_stream, BridgeConnectionState, BridgeEvents,
+    BridgeState, ExecutionAdapterState, FrameSource, HANDSHAKE_TIMEOUT, HEARTBEAT_TIMEOUT,
 };
 use crate::bridge::endpoint::BridgeEndpoint;
 use std::{net::SocketAddr, sync::Arc};
@@ -34,6 +34,16 @@ pub(crate) struct Inbound<'a> {
     pub(crate) state: &'a BridgeState,
     pub(crate) adapter: &'a ExecutionAdapterState,
     pub(crate) session_id: &'a str,
+}
+
+/// The transport halves of one accepted connection plus the accept number that
+/// keeps the session id its handshake answers unique. A handshake takes them as
+/// one handle: it is the handshake that sets the frame budget its negotiation
+/// produced, and the post-handshake loop needs both halves back afterwards.
+pub(crate) struct PeerConnection<'a> {
+    pub(crate) stream: &'a mut TcpStream,
+    pub(crate) source: &'a mut FrameSource,
+    pub(crate) connection: u64,
 }
 
 /// How the connection loop continues after one dispatched frame.
@@ -67,14 +77,43 @@ pub(crate) async fn handle_connection(
     // avoidable half of that interaction.
     let _ = stream.set_nodelay(true);
     let mut source = FrameSource::new();
+    let first = match read_one(&mut stream, &mut source, HANDSHAKE_TIMEOUT).await {
+        Ok(first) => first,
+        Err(_) => {
+            protocol_error(&events, &state, "malformed handshake");
+            return;
+        }
+    };
+    // The first frame names the peer: only the history reader opens with a
+    // `history_hello`. Everything else goes through the EA handshake, which owns
+    // the session and the status the history reader only attaches to.
+    if first.message_type == MessageType::HistoryHello {
+        serve_history_connection(
+            PeerConnection {
+                stream: &mut stream,
+                source: &mut source,
+                connection: session_number,
+            },
+            first,
+            &events,
+            &state,
+            &adapter,
+            &endpoint,
+        )
+        .await;
+        return;
+    }
     let Some(session_id) = run_handshake(
-        &mut stream,
-        &mut source,
+        PeerConnection {
+            stream: &mut stream,
+            source: &mut source,
+            connection: session_number,
+        },
+        first,
         &events,
         &state,
         &adapter,
         &endpoint,
-        session_number,
     )
     .await
     else {
@@ -90,6 +129,9 @@ pub(crate) async fn handle_connection(
         // slot: every loop turn checks the timeout before the flush, so the EA's
         // heartbeat (every 2 s) keeps the check running.
         expire_awaited_ticks(&state, &events, &session_id);
+        // A live read the streamed ticks already cover never reaches the EA, so the flush below
+        // writes no page for it.
+        answer_streamed_reads(&state, &events, &session_id);
         if flush_outbound(&mut stream, &state, &adapter, &session_id)
             .await
             .is_err()
@@ -178,6 +220,7 @@ pub(crate) async fn handle_connection(
             MessageType::TickFootprintHistorySnapshot => {
                 footprint_counts_snapshot(&inbound, message)
             }
+            MessageType::TickStream => tick_stream(&inbound, message).await,
             MessageType::Error => tick_history_error(&inbound, message).await,
             // `heartbeat_ack` has no side effect beyond its parse, and the
             // original arm continued on both outcomes.

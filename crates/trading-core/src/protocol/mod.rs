@@ -20,7 +20,7 @@ pub use account::{
 };
 pub use control::{
     Envelope, ErrorCode, ErrorPayload, HeartbeatAckPayload, HeartbeatPayload, HelloAckPayload,
-    HelloPayload, MarketSessionStatus,
+    HelloPayload, HistoryHelloAckPayload, HistoryHelloPayload, MarketSessionStatus,
 };
 pub use framing::{
     decode_json, encode_frame, encode_frame_with_limit, encode_json, FrameDecoder, FrameError,
@@ -30,11 +30,12 @@ pub use limits::{
     max_estimated_profile_ticks, max_frame_bytes, max_ticks_per_page, min_frame_bytes,
 };
 pub use market::{
-    BarUpdate, BrokerSymbol, FootprintBarCounts, FootprintCarry, FootprintLevel, FootprintSide,
-    HistoryRequest, HistorySnapshot, MarketCandle, MarketTick, PriceBasis, QuoteUpdate,
-    SymbolInfoRequest, SymbolInfoResult, SymbolSearchRequest, SymbolSearchResult,
-    TickFootprintHistoryRequest, TickFootprintHistorySnapshot, TickHistoryRequest,
-    TickHistorySnapshot, TickPriceCount, TickPriceHistoryRequest, TickPriceHistorySnapshot,
+    BarUpdate, BrokerSymbol, ChartFeedRequest, FootprintBarCounts, FootprintCarry, FootprintLevel,
+    FootprintSide, HistoryRequest, HistorySnapshot, MarketCandle, MarketTick, PriceBasis,
+    QuoteSession, QuoteUpdate, SymbolInfoRequest, SymbolInfoResult, SymbolSearchRequest,
+    SymbolSearchResult, TickFootprintHistoryRequest, TickFootprintHistorySnapshot,
+    TickHistoryRequest, TickHistorySnapshot, TickPriceCount, TickPriceHistoryRequest,
+    TickPriceHistorySnapshot, TickStream,
 };
 pub use orders::{
     protective_price, validate_stop_distances, OrderCancelRequest, OrderCheckError,
@@ -45,7 +46,7 @@ pub use orders::{
 pub use timeframes::{
     default_timeframe, is_supported_timeframe, supported_timeframes, timeframe_seconds,
 };
-pub use versions::{expert_adviser_version, tick_reader_version};
+pub use versions::{expert_adviser_version, history_reader_version};
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TransferLimits {
     pub max_frame_bytes: u32,
@@ -93,10 +94,13 @@ impl TransferLimits {
 pub enum MessageType {
     Hello,
     HelloAck,
+    HistoryHello,
+    HistoryHelloAck,
     Heartbeat,
     HeartbeatAck,
     HistoryRequest,
     HistorySnapshot,
+    ChartFeedRequest,
     BarUpdate,
     SymbolSearchRequest,
     SymbolSearchResult,
@@ -121,6 +125,7 @@ pub enum MessageType {
     TickHistorySnapshot,
     TickPriceHistorySnapshot,
     TickFootprintHistorySnapshot,
+    TickStream,
     ReconcileRequest,
     ReconcileSnapshot,
     ReconcileError,

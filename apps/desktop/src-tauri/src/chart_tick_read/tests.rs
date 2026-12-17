@@ -1,6 +1,8 @@
 use super::*;
 use rust_decimal::Decimal;
 use trading_core::footprint::{FootprintTick, TickSide};
+use trading_core::protocol::QuoteSession;
+use trading_core::quote_sessions::{from_sessions, QuoteSchedule};
 use trading_core::tick_bars::{range_bars, RangeSize};
 
 /// The newest instant the bridge is known to have reached: every case reads back from it.
@@ -192,7 +194,13 @@ impl DrivenRead {
         pane_bars: usize,
     ) -> (Self, ReadStep) {
         let newest_ms = feed.newest_ms;
-        let (read, step) = ChartTickRead::start(grouping, newest_ms, page_bound, pane_bars);
+        let (read, step) = ChartTickRead::start(
+            grouping,
+            QuoteSchedule::default(),
+            newest_ms,
+            page_bound,
+            pane_bars,
+        );
         let driven = Self {
             read,
             feed,
@@ -522,6 +530,7 @@ fn answer_empty_windows(
 fn non_empty_pages_reset_empty_windows_and_weekend_gaps_are_crossed() {
     let (mut read, step) = ChartTickRead::start(
         TickGrouping::Ticks(1_000),
+        QuoteSchedule::default(),
         NOW_MS,
         PAGE_BOUND,
         MAX_PANE_BARS,
@@ -705,6 +714,7 @@ fn a_dense_range_read_draws_at_the_opening_page_cap_with_the_bars_it_holds() {
     let page_bound = chart_read_page_bound(PAGE_BOUND);
     let (mut read, mut step) = ChartTickRead::start(
         TickGrouping::Range(thousand_tick_range()),
+        QuoteSchedule::default(),
         NOW_MS,
         page_bound,
         MAX_PANE_BARS,
@@ -755,6 +765,7 @@ fn a_dense_range_read_draws_at_the_opening_page_cap_with_the_bars_it_holds() {
 fn a_range_pane_of_a_moving_price_rebuilds_its_whole_series_for_an_older_page() {
     let (mut read, step) = ChartTickRead::start(
         TickGrouping::Range(ten_tick_range()),
+        QuoteSchedule::default(),
         NOW_MS,
         PAGE_BOUND,
         MAX_PANE_BARS,
@@ -817,6 +828,7 @@ fn a_range_pane_of_a_moving_price_rebuilds_its_whole_series_for_an_older_page() 
 fn an_empty_older_page_on_a_range_read_keeps_walking_instead_of_rebuilding_the_same_bars() {
     let (mut read, step) = ChartTickRead::start(
         TickGrouping::Range(ten_tick_range()),
+        QuoteSchedule::default(),
         NOW_MS,
         PAGE_BOUND,
         MAX_PANE_BARS,
@@ -1046,7 +1058,13 @@ fn opening_page(
     pane_ticks: usize,
     ticks_of: fn(Vec<PricedTick>) -> Vec<PricedTick>,
 ) -> (ChartTickRead, TickBarsDraw, Vec<PricedTick>) {
-    let (mut read, step) = ChartTickRead::start(grouping, NOW_MS, PAGE_BOUND, MAX_PANE_BARS);
+    let (mut read, step) = ChartTickRead::start(
+        grouping,
+        QuoteSchedule::default(),
+        NOW_MS,
+        PAGE_BOUND,
+        MAX_PANE_BARS,
+    );
     let newest = step.next.expect("the read asks for its newest window");
     let pane_count = i64::try_from(pane_ticks).expect("a test's tick count an i64 counts");
     let spacing_ms = (FIRST_WINDOW_MS / pane_count).max(1);
@@ -1076,6 +1094,7 @@ fn drawn_read(grouping: TickGrouping, pane_ticks: usize) -> (ChartTickRead, Tick
 fn a_range_read_folds_live_ticks_into_its_newest_bar_and_keeps_them_for_a_rebuild() {
     let (mut read, step) = ChartTickRead::start(
         TickGrouping::Range(ten_tick_range()),
+        QuoteSchedule::default(),
         NOW_MS,
         PAGE_BOUND,
         MAX_PANE_BARS,
@@ -1327,8 +1346,13 @@ fn an_n_tick_older_draw_carries_the_trades_of_the_ticks_it_joins() {
 
 #[test]
 fn a_live_page_in_flight_holds_the_quotes_that_arrive_meanwhile() {
-    let (mut undrawn, step) =
-        ChartTickRead::start(TickGrouping::Ticks(1), NOW_MS, PAGE_BOUND, MAX_PANE_BARS);
+    let (mut undrawn, step) = ChartTickRead::start(
+        TickGrouping::Ticks(1),
+        QuoteSchedule::default(),
+        NOW_MS,
+        PAGE_BOUND,
+        MAX_PANE_BARS,
+    );
     assert!(
         undrawn
             .follow_quote(LIVE_QUOTE_END_MS, PAGE_BOUND)
@@ -1541,4 +1565,376 @@ fn a_live_page_for_another_window_is_ignored_and_an_abandoned_one_is_asked_again
         Some(window),
         "the abandoned window is asked again"
     );
+}
+
+/// The page bound the walk continuation cases read with: small enough that a window of a busy feed
+/// is cut, so the walk keeps the ticks a page took and asks only the rest of its window.
+const CONTINUED_PAGE_BOUND: u32 = 1_000;
+
+#[test]
+fn a_truncated_page_keeps_its_ticks_and_asks_only_the_rest_of_its_window() {
+    let (mut driven, step) = DrivenRead::start_with_pane(
+        TickGrouping::Ticks(10),
+        TickFeed::quiet_newest_minute(NOW_MS, 100, 60),
+        CONTINUED_PAGE_BOUND,
+        MAX_PANE_BARS,
+    );
+
+    let step = driven.answer(step, CONTINUED_PAGE_BOUND);
+    assert_eq!(
+        driven.tally.pages,
+        vec![600],
+        "the quiet minute holds six hundred ticks"
+    );
+
+    let second = step
+        .next
+        .expect("the walk asks the window the rate it showed sizes");
+    assert_eq!(
+        second,
+        TickWindow {
+            from_ms: NOW_MS - 139_999,
+            to_ms: NOW_MS - 59_999,
+            max_ticks: CONTINUED_PAGE_BOUND,
+        },
+        "a window a page covered whole is sized by the rate the page showed"
+    );
+
+    let step = driven.answer(step, CONTINUED_PAGE_BOUND);
+    assert_eq!(
+        step.next,
+        Some(TickWindow {
+            from_ms: NOW_MS - 80_040,
+            to_ms: NOW_MS - 59_999,
+            max_ticks: CONTINUED_PAGE_BOUND,
+        }),
+        "the truncated page keeps its ticks and asks only the rest of its window"
+    );
+    assert!(step.draw.is_none(), "a truncated page draws nothing");
+
+    let step = driven.answer(step, CONTINUED_PAGE_BOUND);
+    assert_eq!(
+        driven.tally.pages,
+        vec![600, 1_000, 335],
+        "completing the window costs the rest of it alone, not the whole window again"
+    );
+    let next = step
+        .next
+        .expect("the walk goes on once the window is whole");
+    assert_eq!(
+        next.to_ms,
+        NOW_MS - 139_999,
+        "the walk moved past the whole of the window the truncated page was cut in"
+    );
+}
+
+/// A tick at `time_ms` carrying the price `price`.
+fn priced_tick(time_ms: i64, price: i64) -> PricedTick {
+    PricedTick {
+        time_ms,
+        price: Decimal::new(price, 0),
+        trade: None,
+    }
+}
+
+/// The bars a pane of one-tick bars draws, which the millisecond case reads: one bar a tick.
+const ONE_TICK_BARS_IN_PANE: usize = 4;
+
+#[test]
+fn a_truncated_page_cut_inside_a_millisecond_reads_that_millisecond_again() {
+    let (mut read, step) = ChartTickRead::start(
+        TickGrouping::Ticks(1),
+        QuoteSchedule::default(),
+        NOW_MS,
+        PAGE_BOUND,
+        ONE_TICK_BARS_IN_PANE,
+    );
+    let window = step.next.expect("the read asks for its newest window");
+    let prefix = [
+        priced_tick(window.from_ms, 101),
+        priced_tick(window.from_ms + 1, 102),
+        priced_tick(window.from_ms + 1, 103),
+    ];
+
+    let step = read.accept_page(
+        window.from_ms,
+        window.to_ms,
+        false,
+        prefix.len(),
+        &prefix,
+        PAGE_BOUND,
+    );
+
+    assert!(step.draw.is_none(), "a truncated page draws nothing");
+    let rest = step
+        .next
+        .expect("the walk asks the rest of the window the page was cut in");
+    assert_eq!(
+        rest,
+        TickWindow {
+            from_ms: window.from_ms + 1,
+            to_ms: window.to_ms,
+            max_ticks: PAGE_BOUND,
+        },
+        "the millisecond the page was cut in is read again"
+    );
+
+    let suffix = [
+        priced_tick(window.from_ms + 1, 102),
+        priced_tick(window.from_ms + 1, 103),
+        priced_tick(window.from_ms + 2, 104),
+    ];
+    let step = read.accept_page(
+        rest.from_ms,
+        rest.to_ms,
+        true,
+        suffix.len(),
+        &suffix,
+        PAGE_BOUND,
+    );
+
+    let draw = step.draw.expect("the pane of four one-tick bars fills");
+    assert_eq!(draw.phase, DrawPhase::Opening);
+    let closes: Vec<Decimal> = draw.bars.iter().map(|bar| bar.close).collect();
+    assert_eq!(
+        closes,
+        vec![
+            Decimal::new(101, 0),
+            Decimal::new(102, 0),
+            Decimal::new(103, 0),
+            Decimal::new(104, 0),
+        ],
+        "no tick of the millisecond the page was cut in is lost or read twice"
+    );
+    assert!(step.next.is_none(), "the pane filled");
+}
+
+/// The page bound of the case whose truncated page leaves a rest too large for one page: a page of
+/// 1,250 ticks fills 1,000, so the rate the page showed narrows its window to the narrowest one a
+/// read asks instead of ending the walk.
+const OUTGROWN_PAGE_BOUND: u32 = 1_250;
+
+/// The ticks the truncated page of the outgrown-rest case carries, a millisecond apart: the rest of
+/// its minute is about fifty-nine thousand more, which no page of that bound carries.
+const OUTGROWN_REST_PAGE_TICKS: usize = 1_000;
+
+#[test]
+fn a_truncated_page_whose_rest_outgrows_a_page_is_asked_again_narrower() {
+    let (mut read, step) = ChartTickRead::start(
+        TickGrouping::Ticks(1),
+        QuoteSchedule::default(),
+        NOW_MS,
+        OUTGROWN_PAGE_BOUND,
+        MAX_PANE_BARS,
+    );
+    let window = step.next.expect("the read asks for its newest window");
+    let ticks = spaced_ticks(window.from_ms, ONE_MILLISECOND, OUTGROWN_REST_PAGE_TICKS);
+
+    let step = read.accept_page(
+        window.from_ms,
+        window.to_ms,
+        false,
+        ticks.len(),
+        &ticks,
+        OUTGROWN_PAGE_BOUND,
+    );
+
+    assert!(step.draw.is_none(), "a narrowed window draws nothing");
+    assert_eq!(
+        step.next,
+        Some(TickWindow {
+            from_ms: window.to_ms - NARROWEST_WINDOW_MS,
+            to_ms: window.to_ms,
+            max_ticks: OUTGROWN_PAGE_BOUND,
+        }),
+        "the rest of the window is asked again narrower, from the read's anchor"
+    );
+}
+
+/// The Tuesday quote sessions of the break-schedule cases: a market that opens at 09:59:30 and
+/// again at 10:00:00 server time, with a five-second break between them.
+fn break_schedule() -> QuoteSchedule {
+    const TUESDAY: u8 = 2;
+    const FIRST_SESSION_FROM_S: u32 = 35_970;
+    const FIRST_SESSION_TO_S: u32 = 35_995;
+    const SECOND_SESSION_FROM_S: u32 = 36_000;
+    const SECOND_SESSION_TO_S: u32 = 86_400;
+    from_sessions(&[
+        QuoteSession {
+            day: TUESDAY,
+            from_s: FIRST_SESSION_FROM_S,
+            to_s: FIRST_SESSION_TO_S,
+        },
+        QuoteSession {
+            day: TUESDAY,
+            from_s: SECOND_SESSION_FROM_S,
+            to_s: SECOND_SESSION_TO_S,
+        },
+    ])
+}
+
+/// The ticks one bar of the break-schedule cases groups.
+const BREAK_TICKS_PER_BAR: u32 = 3;
+/// The bars the break-schedule cases' chart shows at once, so one bar fills its pane.
+const BREAK_PANE_BARS: usize = 1;
+/// The offsets from [`NOW_MS`] of the two ticks before the 09:59:30 opening, oldest first.
+const BEFORE_BREAK_OFFSETS_MS: [i64; 2] = [-40_000, -35_000];
+/// The prices of the two ticks before the 09:59:30 opening, oldest first.
+const BEFORE_BREAK_PRICES: [i64; 2] = [101, 102];
+/// The offsets from [`NOW_MS`] of the two ticks after the 09:59:30 opening, oldest first.
+const AFTER_BREAK_OFFSETS_MS: [i64; 2] = [-20_000, -10_000];
+/// The prices of the two ticks after the 09:59:30 opening, oldest first.
+const AFTER_BREAK_PRICES: [i64; 2] = [103, 104];
+/// The offset from [`NOW_MS`] of the live tick after the 10:00:00 opening.
+const AFTER_OPENING_TICK_OFFSET_MS: i64 = 1_000;
+/// The price of the live tick after the 10:00:00 opening.
+const AFTER_OPENING_TICK_PRICE: i64 = 105;
+/// The volume of the forming bar the two ticks after the 09:59:30 opening fill.
+const FORMING_BAR_VOLUME: u64 = 2;
+/// The volume of the forming bar once the live tick after the 10:00:00 opening joins it.
+const JOINED_BAR_VOLUME: u64 = 3;
+
+/// The ticks stamped `offsets` from [`NOW_MS`], priced `prices`, oldest first.
+fn offset_ticks(offsets: &[i64], prices: &[i64]) -> Vec<PricedTick> {
+    offsets
+        .iter()
+        .zip(prices)
+        .map(|(&offset_ms, &price)| priced_tick(NOW_MS + offset_ms, price))
+        .collect()
+}
+
+/// The break-schedule ticks before and after the 09:59:30 opening, oldest first.
+fn break_ticks() -> Vec<PricedTick> {
+    let mut ticks = offset_ticks(&BEFORE_BREAK_OFFSETS_MS, &BEFORE_BREAK_PRICES);
+    ticks.extend(offset_ticks(&AFTER_BREAK_OFFSETS_MS, &AFTER_BREAK_PRICES));
+    ticks
+}
+
+/// The ticks after the 09:59:30 opening, which fill the forming bar the live tick then joins or
+/// closes.
+fn after_break_ticks() -> Vec<PricedTick> {
+    offset_ticks(&AFTER_BREAK_OFFSETS_MS, &AFTER_BREAK_PRICES)
+}
+
+/// The opening draw of a read of `grouping` with `schedule` whose chart shows `pane_bars` bars at
+/// once: answers its newest window with `ticks` and any older window it asks for empty until it
+/// draws.
+fn opening_draw_with_schedule(
+    grouping: TickGrouping,
+    schedule: QuoteSchedule,
+    pane_bars: usize,
+    ticks: &[PricedTick],
+) -> (ChartTickRead, TickBarsDraw) {
+    let (mut read, step) = ChartTickRead::start(grouping, schedule, NOW_MS, PAGE_BOUND, pane_bars);
+    let window = step.next.expect("the read asks for its newest window");
+    let mut step = read.accept_page(
+        window.from_ms,
+        window.to_ms,
+        true,
+        ticks.len(),
+        ticks,
+        PAGE_BOUND,
+    );
+    for _ in 0..MAX_ANSWERED_PAGES {
+        if let Some(draw) = step.draw {
+            return (read, draw);
+        }
+        let next = step
+            .next
+            .expect("the read asks for an older window until it draws");
+        step = read.accept_page(next.from_ms, next.to_ms, true, 0, &[], PAGE_BOUND);
+    }
+    panic!("the opening drew within {MAX_ANSWERED_PAGES} pages");
+}
+
+/// The live draw a read of `schedule` publishes when its opening drew `ticks` and a live page
+/// answers the tick at `AFTER_OPENING_TICK_OFFSET_MS` past [`NOW_MS`], priced
+/// `AFTER_OPENING_TICK_PRICE`.
+fn live_draw_after_opening(schedule: QuoteSchedule, ticks: &[PricedTick]) -> TickBarsDraw {
+    let (mut read, _) = opening_draw_with_schedule(
+        TickGrouping::Ticks(BREAK_TICKS_PER_BAR),
+        schedule,
+        BREAK_PANE_BARS,
+        ticks,
+    );
+    let live_tick = priced_tick(
+        NOW_MS + AFTER_OPENING_TICK_OFFSET_MS,
+        AFTER_OPENING_TICK_PRICE,
+    );
+    let window = read
+        .follow_quote(
+            NOW_MS + AFTER_OPENING_TICK_OFFSET_MS + HALF_OPEN_END_OFFSET_MS,
+            PAGE_BOUND,
+        )
+        .expect("the drawn read follows the feed");
+    let step = read.accept_live_page(
+        window.from_ms,
+        window.to_ms,
+        true,
+        Some(live_tick.time_ms),
+        &[live_tick],
+        PAGE_BOUND,
+    );
+    step.draw.expect("the live tick changes the forming bar")
+}
+
+#[test]
+fn an_opening_read_closes_an_n_tick_bar_at_a_session_opening() {
+    let (_, draw) = opening_draw_with_schedule(
+        TickGrouping::Ticks(BREAK_TICKS_PER_BAR),
+        break_schedule(),
+        BREAK_PANE_BARS,
+        &break_ticks(),
+    );
+
+    assert_eq!(draw.phase, DrawPhase::Opening);
+    assert_eq!(
+        draw.bars.len(),
+        1,
+        "the two ticks before the 09:59:30 opening are held back for the page before"
+    );
+    let bar = &draw.bars[0];
+    assert_eq!(bar.open, Decimal::new(AFTER_BREAK_PRICES[0], 0));
+    assert_eq!(bar.close, Decimal::new(AFTER_BREAK_PRICES[1], 0));
+    assert_eq!(bar.volume, FORMING_BAR_VOLUME);
+}
+
+#[test]
+fn a_live_tick_after_a_session_opening_closes_the_forming_bar() {
+    let live = live_draw_after_opening(break_schedule(), &break_ticks());
+
+    assert_eq!(live.phase, DrawPhase::Live);
+    assert_eq!(
+        live.bars.len(),
+        2,
+        "the forming bar closes at the 10:00:00 opening and the live tick opens a new bar"
+    );
+    assert_eq!(live.bars[0].open, Decimal::new(AFTER_BREAK_PRICES[0], 0));
+    assert_eq!(live.bars[0].close, Decimal::new(AFTER_BREAK_PRICES[1], 0));
+    assert_eq!(live.bars[0].volume, FORMING_BAR_VOLUME);
+    assert_eq!(live.bars[1].open, Decimal::new(AFTER_OPENING_TICK_PRICE, 0));
+    assert_eq!(
+        live.bars[1].close,
+        Decimal::new(AFTER_OPENING_TICK_PRICE, 0)
+    );
+    assert_eq!(
+        live.bars[1].volume, 1,
+        "the new bar holds the live tick alone"
+    );
+
+    // The same forming bar without a session opening takes the live tick into its third tick.
+    let joined = live_draw_after_opening(QuoteSchedule::default(), &after_break_ticks());
+
+    assert_eq!(joined.phase, DrawPhase::Live);
+    assert_eq!(
+        joined.bars.len(),
+        1,
+        "the forming bar takes the live tick instead of closing"
+    );
+    assert_eq!(joined.bars[0].open, Decimal::new(AFTER_BREAK_PRICES[0], 0));
+    assert_eq!(
+        joined.bars[0].close,
+        Decimal::new(AFTER_OPENING_TICK_PRICE, 0)
+    );
+    assert_eq!(joined.bars[0].volume, JOINED_BAR_VOLUME);
 }

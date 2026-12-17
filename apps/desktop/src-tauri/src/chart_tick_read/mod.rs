@@ -11,6 +11,9 @@
 //! bar it left short, which the page before them completes — or, for a range series, every tick it
 //! took: a range bar is path-dependent from the oldest tick, so an older page restarts its series.
 //!
+//! A page the peer truncates keeps the ticks it took and asks only the rest of its window, from
+//! the millisecond it was cut in; a window whose rest would not fit one page narrows instead.
+//!
 //! Once it has drawn, the read also follows the feed: a quote that says the feed moved on asks for
 //! the ticks newer than the ones it took, page by page, which fold into the newest bar it drew and
 //! publish as a live draw — the bars the chart replaces from that bar on. A range read keeps those
@@ -24,9 +27,10 @@
 use std::collections::HashSet;
 
 use trading_core::footprint::FootprintTick;
+use trading_core::quote_sessions::QuoteSchedule;
 use trading_core::tick_bars::{
     extend_tick_bar_fold, held_tick_bars, joined_tick_bars, whole_tick_bar_fold, whole_tick_bars,
-    PricedTick, TickBar, TickGrouping,
+    FormingBar, PricedTick, TickBar, TickGrouping,
 };
 
 /// The most bars one read's pane may ask for: a chart shows at most this many at once, so a read
@@ -56,8 +60,8 @@ const FIRST_WINDOW_MS: i64 = 60_000;
 /// few pages.
 const WINDOW_GROWTH: i64 = 2;
 
-/// A truncated page narrows its window, and a window that would go below this ends the walk instead,
-/// because a narrower page would leave a hole in the ticks held.
+/// A truncated page whose rest would not fit one page narrows its window, and a window that would go
+/// below this ends the walk instead, because a narrower page would leave a hole in the ticks held.
 const NARROWEST_WINDOW_MS: i64 = 1_000;
 
 /// How much wider than the window it read a rate-sized one may grow, so one quiet window cannot ask
@@ -75,7 +79,7 @@ const HALF_OPEN_END_OFFSET_MS: i64 = 1;
 
 /// The widest raw tick record the EA writes, in bytes, as its own page buffer reserves it: a page
 /// asks no more ticks than one frame carries at this width, because the EA cuts a page that outgrows
-/// its frame and the read must then ask the whole window again, narrower.
+/// its frame and the read must then ask the rest of the window in another page.
 pub(crate) const RAW_TICK_WIRE_BYTES: usize = 160;
 
 /// The bytes a raw tick page's envelope may take around its ticks.
@@ -175,10 +179,28 @@ impl PageRate {
     }
 }
 
+/// A window whose truncated page left the rest of it to read: the window as the walk asked for it,
+/// the ticks its pages took so far, and how many ticks they answered.
+///
+/// Its invariant is that the held ticks are the oldest ticks of `window`, contiguous from its
+/// start, and that the window in flight is the rest of `window` alone: `[cut_ms, to_ms)`. While
+/// one is held, the walk's anchor and window still describe `window`, so its next window is
+/// sized from the whole window's rate once the rest arrives.
+struct ContinuedWindow {
+    /// The window the walk asked for before a page of it was cut.
+    window: TickWindow,
+    /// The priced ticks its truncated pages took, oldest first.
+    ticks: Vec<PricedTick>,
+    /// How many ticks those pages answered, which the rate the whole window showed is counted from.
+    answered_ticks: usize,
+}
+
 /// One chart's tick read: the walk it is on, what it holds for the bars it draws, and the pane it is
 /// filling or the older page it is taking. It names no symbol: its caller binds it to one.
 pub(crate) struct ChartTickRead {
     grouping: TickGrouping,
+    /// The chart symbol's quote hours, which tell where an N-tick bar must close.
+    schedule: QuoteSchedule,
     /// The bars the chart shows at once, which its panes are filled with: at least one and no more
     /// than [`MAX_PANE_BARS`].
     pane_bars: usize,
@@ -190,6 +212,9 @@ pub(crate) struct ChartTickRead {
     window_ms: i64,
     /// The window the read asked for and no page has answered yet.
     pending: Option<TickWindow>,
+    /// The window a truncated page left unfinished, whose ticks the walk holds while it asks for
+    /// the rest: set only while the window in flight is such a rest.
+    continued: Option<ContinuedWindow>,
     /// The opening pages' priced ticks, newest page first, joined oldest first when the read draws.
     opening_pages: Vec<Vec<PricedTick>>,
     /// How many opening pages carried a tick: only those count towards the pages an opening may take,
@@ -212,9 +237,9 @@ pub(crate) struct ChartTickRead {
     oldest_drawn_time_s: i64,
     /// The instant of the oldest tick taken: an older walk reads the ticks before it.
     oldest_tick_ms: i64,
-    /// The newest bar the chart draws, which live ticks extend: the last bar the opening drew, or the
-    /// last bar an older page rebuilt its series to.
-    forming: Option<TickBar>,
+    /// The newest bar the chart draws and the instant of its newest tick, which live ticks extend:
+    /// the last bar the opening drew, or the last bar an older page rebuilt its series to.
+    forming: Option<FormingBar>,
     /// Set once the opening drew, whichever way: only a chart with bars follows the feed.
     opened: bool,
     /// The exclusive end of the ticks the read took: the live tail reads the ticks from here on.
@@ -228,11 +253,12 @@ pub(crate) struct ChartTickRead {
 }
 
 impl ChartTickRead {
-    /// Starts a read of `grouping`'s bars backwards from `newest_ms`, and the window it asks for
-    /// first: `pane_bars` is the bars the chart shows at once, and `page_bound` is the largest page
-    /// the connected peer accepts.
+    /// Starts a read of `grouping`'s bars with the chart symbol's quote `schedule` backwards from
+    /// `newest_ms`, and the window it asks for first: `pane_bars` is the bars the chart shows at
+    /// once, and `page_bound` is the largest page the connected peer accepts.
     pub(crate) fn start(
         grouping: TickGrouping,
+        schedule: QuoteSchedule,
         newest_ms: i64,
         page_bound: u32,
         pane_bars: usize,
@@ -240,11 +266,13 @@ impl ChartTickRead {
         let newest_end_ms = newest_ms.saturating_add(HALF_OPEN_END_OFFSET_MS);
         let mut read = Self {
             grouping,
+            schedule,
             pane_bars: pane_bars.clamp(1, MAX_PANE_BARS),
             phase: DrawPhase::Opening,
             anchor_ms: newest_end_ms,
             window_ms: FIRST_WINDOW_MS,
             pending: None,
+            continued: None,
             opening_pages: Vec::new(),
             opening_ticked_pages: 0,
             opening_priced_ticks: 0,
@@ -285,8 +313,33 @@ impl ChartTickRead {
         }
         self.pending = None;
         if !complete {
-            return self.narrow_window(window, priced, page_bound);
+            return self.take_truncated_page(window, answered_ticks, priced, page_bound);
         }
+        let Some(continued) = self.continued.take() else {
+            return self.take_whole_page(window, answered_ticks, priced, page_bound);
+        };
+        // The ticks the truncated pages held are the oldest ones of the window the walk asked for, so
+        // this page completes them: the walk goes on from the whole window, at the rate its pages
+        // together showed.
+        let mut ticks = continued.ticks;
+        ticks.extend_from_slice(priced);
+        self.take_whole_page(
+            continued.window,
+            continued.answered_ticks.saturating_add(answered_ticks),
+            &ticks,
+            page_bound,
+        )
+    }
+
+    /// Folds one page that answered its whole window in: the anchor moves to the window's start,
+    /// the empty windows the read spent are counted, and the page joins the walk its phase is on.
+    fn take_whole_page(
+        &mut self,
+        window: TickWindow,
+        answered_ticks: usize,
+        priced: &[PricedTick],
+        page_bound: u32,
+    ) -> ReadStep {
         self.anchor_ms = window.from_ms;
         if answered_ticks > 0 {
             self.empty_windows = 0;
@@ -300,6 +353,54 @@ impl ChartTickRead {
         } else {
             self.take_older_page(window, priced, page_bound)
         }
+    }
+
+    /// Folds one truncated page in: the walk keeps the ticks it took before the millisecond it was
+    /// cut in and asks for the rest of the window, or narrows the window when that rest would not
+    /// fit one page.
+    fn take_truncated_page(
+        &mut self,
+        window: TickWindow,
+        answered_ticks: usize,
+        priced: &[PricedTick],
+        page_bound: u32,
+    ) -> ReadStep {
+        // A page cut inside its first millisecond hands over ticks that may hide the one that cut
+        // it, so the walk reads the whole window again instead of continuing it.
+        let newest_answered_ms = priced.last().map(|tick| tick.time_ms);
+        let Some(cut_ms) = taken_page_end(window, false, newest_answered_ms) else {
+            return self.narrow_window(window, priced, page_bound);
+        };
+        if estimated_rest_ticks(window, cut_ms, answered_ticks) > i128::from(page_bound) {
+            return self.narrow_window(window, priced, page_bound);
+        }
+        self.continue_window(window, cut_ms, answered_ticks, priced, page_bound)
+    }
+
+    /// Keeps the ticks a truncated page took before `cut_ms` and asks for the rest of its window.
+    fn continue_window(
+        &mut self,
+        window: TickWindow,
+        cut_ms: i64,
+        answered_ticks: usize,
+        priced: &[PricedTick],
+        page_bound: u32,
+    ) -> ReadStep {
+        let continued = self.continued.get_or_insert_with(|| ContinuedWindow {
+            window,
+            ticks: Vec::new(),
+            answered_ticks: 0,
+        });
+        continued
+            .ticks
+            .extend_from_slice(ticks_before(priced, cut_ms));
+        continued.answered_ticks = continued.answered_ticks.saturating_add(answered_ticks);
+        let rest = TickWindow {
+            from_ms: cut_ms,
+            to_ms: window.to_ms,
+            max_ticks: page_bound,
+        };
+        self.ask_window(rest)
     }
 
     /// The step an older scroll asks for: the first window of a walk back from the oldest tick the
@@ -331,6 +432,12 @@ impl ChartTickRead {
     /// live tail follows.
     pub(crate) fn has_drawn(&self) -> bool {
         self.opened
+    }
+
+    /// The oldest instant the live tail may still ask for: the end of the ticks it took, once the
+    /// opening drew and the tail is still following the feed; `None` while it asks for nothing.
+    pub(crate) fn live_edge_ms(&self) -> Option<i64> {
+        (self.opened && !self.live_stalled).then_some(self.live_end_ms)
     }
 
     /// Follows a quote that says the feed moved on to `read_end_ms`: the live window the tick tail
@@ -365,7 +472,7 @@ impl ChartTickRead {
             return LiveStep::default();
         }
         self.live_pending = None;
-        let Some(page_end_ms) = live_page_end(window, complete, newest_answered_ms) else {
+        let Some(page_end_ms) = taken_page_end(window, complete, newest_answered_ms) else {
             // The page was cut inside its first millisecond, so the ticks it hands over may hide
             // the one that cut it: no tick can be taken without leaving a hole.
             self.live_stalled = true;
@@ -374,7 +481,7 @@ impl ChartTickRead {
                 ..LiveStep::default()
             };
         };
-        let draw = self.fold_live_ticks(live_ticks_before(priced, page_end_ms), page_end_ms);
+        let draw = self.fold_live_ticks(ticks_before(priced, page_end_ms), page_end_ms);
         LiveStep {
             draw,
             next: self.ask_live(page_bound),
@@ -414,8 +521,8 @@ impl ChartTickRead {
         if matches!(self.grouping, TickGrouping::Range(_)) {
             self.held_oldest.extend_from_slice(taken);
         }
-        let fold = extend_tick_bar_fold(self.forming, taken, self.grouping);
-        self.forming = fold.bars.last().copied();
+        let fold = extend_tick_bar_fold(self.forming, taken, self.grouping, &self.schedule);
+        self.forming = forming_bar_of(&fold.bars, taken.last().map(|tick| tick.time_ms));
         Some(TickBarsDraw {
             phase: DrawPhase::Live,
             bars: fold.bars,
@@ -428,27 +535,31 @@ impl ChartTickRead {
     /// there is none left to ask for.
     fn ask(&mut self, page_bound: u32) -> ReadStep {
         match self.next_window(page_bound) {
-            Some(window) => ReadStep {
-                draw: None,
-                next: Some(window),
-            },
+            Some(window) => self.ask_window(window),
             None => self.end_read(),
+        }
+    }
+
+    /// Sets the window in flight and names the step that asks for it.
+    fn ask_window(&mut self, window: TickWindow) -> ReadStep {
+        self.pending = Some(window);
+        ReadStep {
+            draw: None,
+            next: Some(window),
         }
     }
 
     /// The window the read asks for next, once one is left to ask for: the anchor moves back one
     /// window, and the page carries no more ticks than the peer accepts.
-    fn next_window(&mut self, page_bound: u32) -> Option<TickWindow> {
+    fn next_window(&self, page_bound: u32) -> Option<TickWindow> {
         if self.anchor_ms <= 0 {
             return None;
         }
-        let window = TickWindow {
+        Some(TickWindow {
             from_ms: self.anchor_ms.saturating_sub(self.window_ms).max(0),
             to_ms: self.anchor_ms,
             max_ticks: page_bound,
-        };
-        self.pending = Some(window);
-        Some(window)
+        })
     }
 
     /// Ends the read: an opening read draws the bars it holds, an older one tells the chart there is
@@ -456,6 +567,8 @@ impl ChartTickRead {
     fn end_read(&mut self) -> ReadStep {
         self.ended = true;
         self.pending = None;
+        // The ticks of a window still being continued belong to no page of the walk that ends here.
+        self.continued = None;
         let draw = if self.phase == DrawPhase::Opening {
             self.opening_draw()
         } else {
@@ -525,6 +638,7 @@ impl ChartTickRead {
             &self.held_oldest,
             self.grouping,
             self.oldest_drawn_time_s,
+            &self.schedule,
         );
         self.held_oldest = joined.oldest_ticks;
         if let Some(oldest_tick) = priced.first() {
@@ -538,7 +652,10 @@ impl ChartTickRead {
         if matches!(phase, DrawPhase::Rebuilt) {
             // The rebuild replaces the whole series the chart draws, its newest bar included; an
             // `older` page only puts bars in front of the newest one the chart already draws.
-            self.forming = joined.bars.last().copied();
+            self.forming = forming_bar_of(
+                &joined.bars,
+                self.held_oldest.last().map(|tick| tick.time_ms),
+            );
         }
         ReadStep {
             draw: Some(TickBarsDraw {
@@ -566,7 +683,7 @@ impl ChartTickRead {
         self.opening_priced_ticks = self.opening_priced_ticks.saturating_add(page.len());
         if matches!(self.grouping, TickGrouping::Seconds(_)) {
             self.opening_blocks.extend(
-                whole_tick_bars(page, self.grouping)
+                whole_tick_bars(page, self.grouping, &self.schedule)
                     .into_iter()
                     .map(|bar| bar.time_s),
             );
@@ -584,7 +701,8 @@ impl ChartTickRead {
             // A range bar groups no fixed count of ticks, so only the whole series says how many
             // bars the opening pages hold.
             TickGrouping::Range(_) => {
-                whole_tick_bars(&self.opening_ticks(), self.grouping).len() >= self.pane_bars
+                whole_tick_bars(&self.opening_ticks(), self.grouping, &self.schedule).len()
+                    >= self.pane_bars
             }
         }
     }
@@ -601,12 +719,12 @@ impl ChartTickRead {
     /// The bars the opening pages build, and what an older page needs to join them.
     fn opening_draw(&mut self) -> TickBarsDraw {
         let ticks = self.opening_ticks();
-        let mut hold = held_tick_bars(&ticks, self.grouping);
+        let mut hold = held_tick_bars(&ticks, self.grouping, &self.schedule);
         // A read that holds no whole bar draws the ticks it found as the interval's forming bar.
         if hold.bars.is_empty() {
-            let forming = whole_tick_bar_fold(&hold.oldest_ticks, self.grouping);
-            hold.bars = forming.bars;
-            hold.bar_trades = forming.bar_trades;
+            let folded = whole_tick_bar_fold(&hold.oldest_ticks, self.grouping, &self.schedule);
+            hold.bars = folded.bars;
+            hold.bar_trades = folded.bar_trades;
             hold.oldest_ticks.clear();
         }
         self.held_oldest = hold.oldest_ticks;
@@ -617,7 +735,7 @@ impl ChartTickRead {
         self.opening_priced_ticks = 0;
         self.opening_blocks.clear();
         self.opened = true;
-        self.forming = hold.bars.last().copied();
+        self.forming = forming_bar_of(&hold.bars, ticks.last().map(|tick| tick.time_ms));
         TickBarsDraw {
             phase: DrawPhase::Opening,
             more: self.more(),
@@ -635,15 +753,19 @@ impl ChartTickRead {
         }
     }
 
-    /// Narrows the window a truncated page left and asks for it again, keeping its anchor: an
-    /// opening read sizes the narrower window from the rate the page's oldest ticks showed, an older
-    /// one halves the window it read.
+    /// Narrows the window a truncated page left and asks for it again from the read's anchor, which
+    /// is what the walk does when the rest of that window would not fit one page: an opening read
+    /// sizes the narrower window from the rate the page's oldest ticks showed, an older one halves
+    /// the window it read.
     fn narrow_window(
         &mut self,
         window: TickWindow,
         priced: &[PricedTick],
         page_bound: u32,
     ) -> ReadStep {
+        // A narrowed window starts over from its anchor: the ticks a page of its wider window held
+        // belong to no page of it.
+        self.continued = None;
         let halved_ms = self.window_ms / WINDOW_GROWTH;
         let narrowed_ms = if self.phase == DrawPhase::Opening {
             match priced.last() {
@@ -722,10 +844,22 @@ impl ChartTickRead {
     }
 }
 
-/// Where the ticks a live page hands over end, or `None` when the read can take none of them: a
-/// complete page ends at its window's end, a truncated one is the oldest prefix of its window and so
-/// ends at the newest millisecond it answered — the instant of the tick it was cut before.
-fn live_page_end(
+/// The forming bar `bars` leaves open, stamped with the newest tick's instant `newest_tick_ms`;
+/// `None` while the draw holds no bar or no tick.
+fn forming_bar_of(bars: &[TickBar], newest_tick_ms: Option<i64>) -> Option<FormingBar> {
+    bars.last()
+        .zip(newest_tick_ms)
+        .map(|(bar, newest_tick_ms)| FormingBar {
+            bar: *bar,
+            newest_tick_ms,
+        })
+}
+
+/// Where the ticks a page hands over end, or `None` when the read can take none of them: a complete
+/// page ends at its window's end, a truncated one is the oldest prefix of its window and so ends at
+/// the newest millisecond it answered — the instant of the tick it was cut before. The walk and
+/// the live tail both take their ticks before that instant and ask on from it.
+fn taken_page_end(
     window: TickWindow,
     complete: bool,
     newest_answered_ms: Option<i64>,
@@ -737,8 +871,8 @@ fn live_page_end(
     (newest_answered_ms > window.from_ms).then_some(newest_answered_ms)
 }
 
-/// The oldest ticks of a live page, those that end before the instant its page ends at.
-fn live_ticks_before(priced: &[PricedTick], page_end_ms: i64) -> &[PricedTick] {
+/// The oldest ticks of a page, those that end before the instant its page ends at.
+fn ticks_before(priced: &[PricedTick], page_end_ms: i64) -> &[PricedTick] {
     let taken = priced
         .iter()
         .take_while(|tick| tick.time_ms < page_end_ms)
@@ -808,6 +942,15 @@ fn page_ticks_span(page_ticks: usize, ticks: usize, span_ms: i64) -> i64 {
         .saturating_mul(i128::from(span_ms));
     let filled_ms = numerator / i128::try_from(ticks.max(1)).unwrap_or(1);
     i64::try_from(filled_ms).unwrap_or(i64::MAX)
+}
+
+/// The ticks the rest of `window` holds at the rate its truncated prefix showed: the ticks the
+/// prefix answered, rounded up over the milliseconds the window still has after `cut_ms`.
+fn estimated_rest_ticks(window: TickWindow, cut_ms: i64, answered_ticks: usize) -> i128 {
+    let prefix_ms = i128::from(cut_ms - window.from_ms);
+    let rest_ms = i128::from(window.to_ms - cut_ms);
+    let answered = i128::try_from(answered_ticks).unwrap_or(i128::MAX);
+    divide_rounding_up(answered.saturating_mul(rest_ms), prefix_ms)
 }
 
 /// `window_ms` kept between the narrowest window a read asks and the widest one a single page may

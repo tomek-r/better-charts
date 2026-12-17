@@ -1,6 +1,14 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { BridgeStatus } from '../src/shared/bridge/types';
 import { answerSymbolSearch, chooseSearchResult, openSymbolSearch, openTradePanel } from './helpers/panel';
-import { brokerSymbolFixture, gotoWithStub, pausePageClockAhead, pushEvent, windowCandles } from './helpers/tauriStub';
+import {
+  brokerSymbolFixture,
+  gotoWithStub,
+  pausePageClockAhead,
+  pushBridgeStatus,
+  pushEvent,
+  windowCandles,
+} from './helpers/tauriStub';
 
 /** The EA's synchronization deadline is 10 s; the notice shows for the last 5 s of it. */
 const NEVER_ANSWERED_MS = 600_000;
@@ -8,6 +16,21 @@ const waitingText = (seconds: number) =>
   `Loading is taking longer than usual. Waiting ${seconds} s. If no data arrives, switch to another symbol.`;
 const unavailableText = (symbol: string, timeframeLabel: string) =>
   `No data received for ${symbol} ${timeframeLabel}. Switch to another symbol or try again later.`;
+/** The app's own wording while no history reader is bound, copied so the assertion reads on its own. */
+const readerMissingText =
+  'Chart history cannot load yet. Better Charts usually sets this up in MetaTrader 5 on its own. If this ' +
+  'message stays, add BetterChartsHistoryReader to any chart in MetaTrader 5.';
+
+/** A live session status announcing whether its history reader is bound to it. */
+const readerStatus = (historyReaderConnected: boolean): BridgeStatus => ({
+  state: 'connected',
+  terminal: 'MetaTrader 5 (demo)',
+  account: '50123456',
+  server: 'Broker-Demo',
+  tradingEnabled: true,
+  supportedTimeframes: ['M1', 'M5', 'M15', 'H1', 'H4', 'D1', 'MN1'],
+  historyReaderConnected,
+});
 
 const notice = (page: Page) => page.locator('.chart-wait-notice');
 
@@ -16,6 +39,12 @@ async function startWithUnansweredHistory(page: Page) {
   await pausePageClockAhead(page);
   await gotoWithStub(page, { historyDelayMs: NEVER_ANSWERED_MS });
   await page.clock.runFor(100);
+}
+
+/** The same unanswered wait, in a live session whose history reader has not bound: no history can arrive. */
+async function startWithoutHistoryReader(page: Page) {
+  await startWithUnansweredHistory(page);
+  await pushBridgeStatus(page, readerStatus(false));
 }
 
 test('stays silent for five seconds, then counts down 5 to 1 toward the deadline', async ({ page }) => {
@@ -29,6 +58,25 @@ test('stays silent for five seconds, then counts down 5 to 1 toward the deadline
     await page.clock.runFor(1_000);
     await expect(notice(page)).toHaveText(waitingText(seconds));
   }
+});
+
+test('a missing history reader replaces the countdown with its own message', async ({ page }) => {
+  await startWithoutHistoryReader(page);
+  await page.clock.runFor(4_650);
+  await expect(notice(page)).toHaveText('');
+  await page.clock.runFor(600);
+  await expect(notice(page)).toHaveText(readerMissingText);
+  // It holds for the rest of the wait instead of counting down to a deadline no reader can answer.
+  await page.clock.runFor(4_000);
+  await expect(notice(page)).toHaveText(readerMissingText);
+});
+
+test('the countdown returns once the history reader connects', async ({ page }) => {
+  await startWithoutHistoryReader(page);
+  await page.clock.runFor(5_250);
+  await expect(notice(page)).toHaveText(readerMissingText);
+  await pushBridgeStatus(page, readerStatus(true));
+  await expect(notice(page)).toHaveText(waitingText(5));
 });
 
 test('the notice is an accessible polite live region that leaves the top bar usable', async ({ page }) => {
@@ -134,6 +182,14 @@ test('history-unavailable replaces the countdown with the no-data message', asyn
   await pushEvent(page, 'history-unavailable', { symbol: 'EURUSD', timeframe: 'M5' });
   await expect(notice(page)).toHaveText(unavailableText('EURUSD', '5m'));
   await page.clock.runFor(3_000);
+  await expect(notice(page)).toHaveText(unavailableText('EURUSD', '5m'));
+});
+
+test('history-unavailable wins over the missing-reader message', async ({ page }) => {
+  await startWithoutHistoryReader(page);
+  await page.clock.runFor(5_250);
+  await expect(notice(page)).toHaveText(readerMissingText);
+  await pushEvent(page, 'history-unavailable', { symbol: 'EURUSD', timeframe: 'M5' });
   await expect(notice(page)).toHaveText(unavailableText('EURUSD', '5m'));
 });
 

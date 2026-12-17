@@ -108,15 +108,8 @@ async fn order_command_update_settles_and_releases_slot() {
             1,
         )
         .expect("queue second command");
-    client
-        .send(BridgeClient::envelope(
-            MessageType::Heartbeat,
-            "hb-1",
-            Some(&session),
-            serde_json::json!({"sequence": 1, "terminal_connected": true, "account_connected": true, "broker_server": "Broker-Demo"}),
-        ))
-        .await
-        .unwrap();
+    let heartbeat = heartbeat_frame("hb-1", Some(&session), 1);
+    client.send(heartbeat).await.unwrap();
     let mut dispatched_second = false;
     for _ in 0..3 {
         if let Some(message) = client.recv(Duration::from_secs(2)).await {
@@ -143,23 +136,7 @@ async fn account_mismatch_update_earns_invalid_message_and_keeps_session() {
     let session = handshake.session.clone();
     // Register a command bound to a DIFFERENT account than the session and
     // let an update arrive for it: the F-5 binding check must reject it.
-    let foreign = ExecutionIntent::new(
-        "cmd-foreign",
-        "999999",
-        "Other-Broker",
-        ExecutionOperation::PlaceOrder(PlaceOrder {
-            symbol: "EURUSD".to_owned(),
-            side: ExecOrderSide::Buy,
-            kind: ExecOrderKind::Market,
-            volume: "0.10".to_owned(),
-            entry: "1.10000".to_owned(),
-            stop_loss: None,
-            take_profit: None,
-            time_in_force: None,
-            limit_price: None,
-        }),
-    )
-    .expect("valid intent");
+    let foreign = place_order_intent_for_account("cmd-foreign", "999999", "Other-Broker");
     harness
         .adapter
         .enqueue(
@@ -198,15 +175,8 @@ async fn account_mismatch_update_earns_invalid_message_and_keeps_session() {
     let payload: ErrorPayload = serde_json::from_value(error.payload).unwrap();
     assert_eq!(payload.code, ErrorCode::InvalidMessage);
     // The session survives a single bad update (unlike a bad snapshot).
-    client
-        .send(BridgeClient::envelope(
-            MessageType::Heartbeat,
-            "hb-1",
-            Some(&session),
-            serde_json::json!({"sequence": 1, "terminal_connected": true, "account_connected": true, "broker_server": "Broker-Demo"}),
-        ))
-        .await
-        .unwrap();
+    let heartbeat = heartbeat_frame("hb-1", Some(&session), 1);
+    client.send(heartbeat).await.unwrap();
     let ack = client
         .recv(Duration::from_secs(2))
         .await
@@ -237,15 +207,8 @@ async fn reconciliation_complete_opens_dispatch_gate() {
             1,
         )
         .expect("queue command");
-    client
-        .send(BridgeClient::envelope(
-            MessageType::Heartbeat,
-            "hb-1",
-            Some(&session),
-            serde_json::json!({"sequence": 1, "terminal_connected": true, "account_connected": true, "broker_server": "Broker-Demo"}),
-        ))
-        .await
-        .unwrap();
+    let heartbeat = heartbeat_frame("hb-1", Some(&session), 1);
+    client.send(heartbeat).await.unwrap();
     let ack = client
         .recv(Duration::from_secs(2))
         .await
@@ -320,15 +283,8 @@ async fn disabled_trading_handshake_stays_read_only_after_reconciliation() {
         .unwrap();
     // Read-only traffic continues after reconciliation, but the EA permission
     // remains a separate gate even though hello_ack permits server dispatch.
-    client
-        .send(BridgeClient::envelope(
-            MessageType::Heartbeat,
-            "hb-disabled",
-            Some(&handshake.session),
-            serde_json::json!({"sequence": 1, "terminal_connected": true, "account_connected": true, "broker_server": "Broker-Demo"}),
-        ))
-        .await
-        .unwrap();
+    let heartbeat = heartbeat_frame("hb-disabled", Some(&handshake.session), 1);
+    client.send(heartbeat).await.unwrap();
     let ack = client
         .recv(Duration::from_secs(2))
         .await

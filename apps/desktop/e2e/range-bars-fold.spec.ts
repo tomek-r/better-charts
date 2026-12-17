@@ -4,9 +4,10 @@ import { tickBarTimeline, type FoldGrouping } from './helpers/tickBarTimeline';
 
 /**
  * The reference series of range bars: an R<n> bar is n ticks of the symbol's price wide, so a tick further
- * than that past the bar's far edge closes the bar and opens the next one, with a bar for every whole range
- * the tick skipped over. The chart no longer folds ticks itself — the host groups the recorded ticks and the
- * chart draws its bars — so the series is worked out here, independently of the chart, as the host builds it.
+ * than that past the bar's far edge closes the bar and opens the next one on the bound it reached; the ranges
+ * it skipped over get no bar at all, leaving a price gap. The chart no longer folds ticks itself — the host
+ * groups the recorded ticks and the chart draws its bars — so the series is worked out here, independently of
+ * the chart, as the host builds it.
  */
 
 /** EURUSD's tick size, so an R10 bar spans a tenth of a cent. */

@@ -6,13 +6,15 @@
 //! The route has slots of its own, kept apart from the tick profile's request,
 //! cache and events, so an indicator read never displaces a profile page (and
 //! vice versa). Requests are keyed by the caller, and the latest request per key
-//! wins. The EA serves one `tick_history_request` at a time and silently cancels
-//! the one it was serving, so the host keeps one request in flight at once, across
-//! this route and the tick profile together (see [`claim_next_tick_request`]).
+//! wins. The history reader serves one `tick_history_request` at a time and
+//! silently cancels the one it was serving, so the host keeps one request in flight
+//! at once, across this route and the tick profile together (see
+//! [`claim_next_tick_request`]), and only on the history connection: the EA's
+//! socket carries no tick read.
 //! Price counts are never asked for: the indicator nests its own bars from the raw
 //! ticks. The host's own footprint reads ask this route for MT5's counted pages
-//! once the handshake negotiated `tick_footprint_counts`, and keep the raw page for
-//! an EA that did not.
+//! once the bound history reader negotiated `tick_footprint_counts`, and keep the
+//! raw page for one that did not.
 
 use super::{
     drop_chart_tick_read, drop_footprint_feed, drop_live_profile,
@@ -38,6 +40,15 @@ pub(crate) const INDICATOR_TICKS_ID_PREFIX: &str = "rust-indicator-ticks-";
 /// fails a read of its own after 120 s, so a request unanswered past this can no
 /// longer be served and must not hold the host's one wire slot.
 pub(crate) const TICK_ANSWER_TIMEOUT: Duration = Duration::from_secs(150);
+/// The reserved reads that follow the live feed, one page after every quote: the
+/// chart's tick bar tail, the chart footprint's forming bar and the open price
+/// profile. The single-flight claim lets them go before the other waiting reads,
+/// though never twice in a row while another read waits.
+const FEED_FOLLOWING_KEYS: [&str; 3] = [
+    super::chart_tick_bars::CHART_TICK_BARS_LIVE_KEY,
+    super::footprint_ticks::CHART_FOOTPRINT_LIVE_KEY,
+    super::profile_live::PROFILE_LIVE_KEY,
+];
 
 /// The payload one ticks request writes: the raw tick page, or the counted page of a footprint read.
 /// Both are `tick_history_request` frames, so the wire's message type never changes.
@@ -137,6 +148,10 @@ impl KeyedRoute for IndicatorTicksRequest {
     fn key(&self) -> &str {
         &self.key
     }
+
+    fn follows_feed(&self) -> bool {
+        FEED_FOLLOWING_KEYS.contains(&self.key.as_str())
+    }
 }
 
 /// Queued and awaited tick requests, one entry per caller key and bounded to
@@ -154,10 +169,12 @@ pub(crate) fn ticks_slots(state: &BridgeState) -> MutexGuard<'_, IndicatorTicksS
         .expect("indicator ticks mutex poisoned")
 }
 
-/// Claims the oldest queued tick request for the wire, or answers `None` while a
-/// tick history request is awaited at the EA — this route's or the tick profile's.
-/// The EA serves one at a time and silently cancels the one it was serving, so a
-/// second request must stay queued until the first is answered or failed.
+/// Claims the next queued tick request for the wire — a request that follows the live
+/// feed before the older ones, unless the claim before it followed the feed already —
+/// or answers `None` while a tick history request is awaited — this route's or the
+/// tick profile's. MT5 serves one at a time and silently cancels the one it was
+/// serving, so a second request must stay queued until the first is answered or
+/// failed.
 pub(crate) fn claim_next_tick_request(
     state: &BridgeState,
     next_request_id: &AtomicU64,
@@ -170,7 +187,7 @@ pub(crate) fn claim_next_tick_request(
 }
 
 /// Whether the tick profile's own page is awaited: the profile's page and this
-/// route's requests share the EA's one tick history slot.
+/// route's requests share the one tick history slot.
 fn tick_profile_awaits(state: &BridgeState) -> bool {
     state
         .expected_tick_profile
@@ -217,12 +234,18 @@ pub(crate) fn queue_tick_page(
 /// Forgets every queued and awaited tick request of `state`: a new session or
 /// another chart symbol makes all of them stale. The chart's footprint reads travel through these
 /// requests, so their feed goes with them, and so does the chart's tick bars read and the live
-/// profile following that symbol.
+/// profile following that symbol. The streamed live ticks restart too: a new session or chart
+/// symbol makes the ticks the EA pushed for the previous one stale.
 pub(crate) fn clear_indicator_ticks(state: &BridgeState) {
     ticks_slots(state).clear();
     drop_footprint_feed(state);
     drop_chart_tick_read(state);
     drop_live_profile(state);
+    state
+        .live_ticks
+        .lock()
+        .expect("live ticks mutex poisoned")
+        .reset();
 }
 
 #[cfg(test)]

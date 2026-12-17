@@ -211,6 +211,7 @@ fn account_view_uses_frontend_camel_case_shape_and_identity_is_checked() {
         supported_timeframes: vec!["M1".into(), "M5".into()],
         partial_close: false,
         other_symbol_series: false,
+        history_reader_connected: false,
         trading_enabled: false,
         component_outdated: false,
         token_mismatch: false,

@@ -134,8 +134,8 @@ mod tests {
     }
 
     /// `initialHistorySyncTimeoutMs` is read by the frontend (its wait notice
-    /// counts down to it) and mirrored by the EA, which cannot read the file;
-    /// the desktop backend only relays the EA's answer.
+    /// counts down to it) and mirrored by the history reader, which cannot read the
+    /// file; the desktop backend only relays the history reader's answer.
     fn initial_history_sync_timeout_ms() -> u64 {
         let config: serde_json::Value = serde_json::from_str(CONFIG).expect("valid config");
         config["initialHistorySyncTimeoutMs"]
@@ -144,9 +144,10 @@ mod tests {
     }
 
     #[test]
-    fn ea_waits_exactly_as_long_as_the_shared_sync_timeout() {
-        let ea = include_str!("../../../../mql5/bridge/Experts/BetterChartsBridge.mq5");
-        assert!(ea.contains(&format!(
+    fn history_reader_waits_exactly_as_long_as_the_shared_sync_timeout() {
+        let history_reader =
+            include_str!("../../../../mql5/bridge/Experts/BetterChartsHistoryReader.mq5");
+        assert!(history_reader.contains(&format!(
             "#define BRIDGE_INITIAL_HISTORY_SYNC_TIMEOUT_MS {}\n",
             initial_history_sync_timeout_ms()
         )));

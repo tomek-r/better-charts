@@ -76,6 +76,56 @@ fn opening() -> TickBarsDraw {
     )
 }
 
+/// The footprints [`opening`] stores, which every later draw of the chart extends.
+fn footprints_with_opening() -> TickBarFootprints {
+    let mut footprints = TickBarFootprints::default();
+    footprints.apply_draw(&opening());
+    footprints
+}
+
+/// The draw of a live read that extends the forming bar at 102 and opens the bar at 103.
+fn live_draw() -> TickBarsDraw {
+    draw(
+        DrawPhase::Live,
+        vec![bar(102, "1.0"), bar(103, "1.0")],
+        vec![vec![trade(102_001, "1.1")], vec![trade(103_000, "1.0")]],
+    )
+}
+
+/// The draw of an older read that puts the bars at 98 and 99 in front of the closed ones.
+fn older_draw() -> TickBarsDraw {
+    draw(
+        DrawPhase::Older,
+        vec![bar(98, "1.0"), bar(99, "1.0")],
+        vec![vec![trade(98_000, "1.0")], vec![trade(99_000, "1.0")]],
+    )
+}
+
+/// The open time of every closed footprint, in the order the footprints hold them.
+fn closed_open_ms(footprints: &mut TickBarFootprints) -> Vec<i64> {
+    footprints
+        .closed_footprints(mintick(), &settings())
+        .iter()
+        .map(|bar| bar.open_ms)
+        .collect()
+}
+
+/// The row basis of the bars at `prices`, in that order: each bar's high, low and close are its
+/// own price.
+fn flat_basis(prices: &[&str]) -> Vec<BarRange> {
+    prices
+        .iter()
+        .map(|price| {
+            let price = dec(price);
+            BarRange {
+                high: price,
+                low: price,
+                close: price,
+            }
+        })
+        .collect()
+}
+
 #[test]
 fn an_opening_draws_the_closed_footprints_and_the_forming_one() {
     let mut footprints = TickBarFootprints::default();
@@ -103,14 +153,9 @@ fn an_opening_draws_the_closed_footprints_and_the_forming_one() {
 
 #[test]
 fn a_live_draw_extends_the_forming_bar_and_closes_it() {
-    let mut footprints = TickBarFootprints::default();
-    footprints.apply_draw(&opening());
+    let mut footprints = footprints_with_opening();
 
-    let changed = footprints.apply_draw(&draw(
-        DrawPhase::Live,
-        vec![bar(102, "1.0"), bar(103, "1.0")],
-        vec![vec![trade(102_001, "1.1")], vec![trade(103_000, "1.0")]],
-    ));
+    let changed = footprints.apply_draw(&live_draw());
 
     assert!(changed, "the bar at 102 closed");
     let closed = footprints.closed_footprints(mintick(), &settings());
@@ -132,13 +177,8 @@ fn a_live_draw_extends_the_forming_bar_and_closes_it() {
 
 #[test]
 fn a_live_draw_of_the_forming_bar_alone_closes_nothing() {
-    let mut footprints = TickBarFootprints::default();
-    footprints.apply_draw(&opening());
-    footprints.apply_draw(&draw(
-        DrawPhase::Live,
-        vec![bar(102, "1.0"), bar(103, "1.0")],
-        vec![vec![trade(102_001, "1.1")], vec![trade(103_000, "1.0")]],
-    ));
+    let mut footprints = footprints_with_opening();
+    footprints.apply_draw(&live_draw());
 
     let changed = footprints.apply_draw(&draw(
         DrawPhase::Live,
@@ -160,27 +200,20 @@ fn a_live_draw_of_the_forming_bar_alone_closes_nothing() {
 
 #[test]
 fn an_older_draw_puts_its_bars_in_front_of_the_closed_ones() {
-    let mut footprints = TickBarFootprints::default();
-    footprints.apply_draw(&opening());
+    let mut footprints = footprints_with_opening();
 
-    let changed = footprints.apply_draw(&draw(
-        DrawPhase::Older,
-        vec![bar(98, "1.0"), bar(99, "1.0")],
-        vec![vec![trade(98_000, "1.0")], vec![trade(99_000, "1.0")]],
-    ));
+    let changed = footprints.apply_draw(&older_draw());
 
     assert!(changed);
-    let closed = footprints.closed_footprints(mintick(), &settings());
     assert_eq!(
-        closed.iter().map(|bar| bar.open_ms).collect::<Vec<_>>(),
+        closed_open_ms(&mut footprints),
         [98_000, 99_000, 100_000, 101_000]
     );
 }
 
 #[test]
 fn a_rebuilt_draw_replaces_every_bar() {
-    let mut footprints = TickBarFootprints::default();
-    footprints.apply_draw(&opening());
+    let mut footprints = footprints_with_opening();
 
     let changed = footprints.apply_draw(&draw(
         DrawPhase::Rebuilt,
@@ -189,9 +222,8 @@ fn a_rebuilt_draw_replaces_every_bar() {
     ));
 
     assert!(changed);
-    let closed = footprints.closed_footprints(mintick(), &settings());
     assert_eq!(
-        closed.iter().map(|bar| bar.open_ms).collect::<Vec<_>>(),
+        closed_open_ms(&mut footprints),
         [200_000],
         "only the rebuilt closed bar stands"
     );
@@ -214,55 +246,28 @@ fn a_bar_without_trades_is_left_out_of_the_closed_footprints() {
         ],
     ));
 
-    let closed = footprints.closed_footprints(mintick(), &settings());
-
     assert_eq!(
-        closed.iter().map(|bar| bar.open_ms).collect::<Vec<_>>(),
+        closed_open_ms(&mut footprints),
         [100_000],
-        "the range filler at 101 names no footprint"
+        "the bar at 101 without trades names no footprint"
     );
 }
 
 #[test]
 fn the_row_basis_holds_the_opening_bars_until_a_rebuilt_draw_replaces_them() {
-    let mut footprints = TickBarFootprints::default();
-    footprints.apply_draw(&opening());
-    let opening_basis = [
-        BarRange {
-            high: dec("1.0"),
-            low: dec("1.0"),
-            close: dec("1.0"),
-        },
-        BarRange {
-            high: dec("1.0"),
-            low: dec("1.0"),
-            close: dec("1.0"),
-        },
-        BarRange {
-            high: dec("1.0"),
-            low: dec("1.0"),
-            close: dec("1.0"),
-        },
-    ];
+    let mut footprints = footprints_with_opening();
+    let opening_basis = flat_basis(&["1.0", "1.0", "1.0"]);
 
     assert_eq!(footprints.row_basis(), opening_basis);
 
-    footprints.apply_draw(&draw(
-        DrawPhase::Live,
-        vec![bar(102, "1.0"), bar(103, "1.0")],
-        vec![vec![trade(102_001, "1.1")], vec![trade(103_000, "1.0")]],
-    ));
+    footprints.apply_draw(&live_draw());
     assert_eq!(
         footprints.row_basis(),
         opening_basis,
         "a live draw moves no row"
     );
 
-    footprints.apply_draw(&draw(
-        DrawPhase::Older,
-        vec![bar(98, "1.0"), bar(99, "1.0")],
-        vec![vec![trade(98_000, "1.0")], vec![trade(99_000, "1.0")]],
-    ));
+    footprints.apply_draw(&older_draw());
     assert_eq!(
         footprints.row_basis(),
         opening_basis,
@@ -276,18 +281,7 @@ fn the_row_basis_holds_the_opening_bars_until_a_rebuilt_draw_replaces_them() {
     ));
     assert_eq!(
         footprints.row_basis(),
-        [
-            BarRange {
-                high: dec("2.0"),
-                low: dec("2.0"),
-                close: dec("2.0"),
-            },
-            BarRange {
-                high: dec("2.1"),
-                low: dec("2.1"),
-                close: dec("2.1"),
-            },
-        ],
+        flat_basis(&["2.0", "2.1"]),
         "a rebuilt draw is the new basis the rows are measured over"
     );
 }

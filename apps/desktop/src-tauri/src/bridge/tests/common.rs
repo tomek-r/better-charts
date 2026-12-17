@@ -20,6 +20,7 @@ pub(super) fn broker_symbol(symbol: &str) -> BrokerSymbol {
         calc_mode: None,
         sector: None,
         chart_mode: None,
+        quote_sessions: None,
         volume_min: "0.01".into(),
         volume_max: "100".into(),
         volume_step: "0.01".into(),
@@ -135,12 +136,22 @@ impl RecordedEvents {
     }
 }
 
+/// Parses one emitted payload and appends it to `emitted`, the way every test
+/// event recorder stores what the bridge published.
+pub(super) fn push_emitted_payload(
+    emitted: &Mutex<Vec<(String, serde_json::Value)>>,
+    event: &str,
+    json: String,
+) {
+    let payload = serde_json::from_str(&json).expect("event payload is valid JSON");
+    emitted
+        .lock()
+        .expect("events mutex poisoned")
+        .push((event.to_owned(), payload));
+}
+
 impl BridgeEvents for RecordedEvents {
     fn emit_json(&self, event: &str, json: String) {
-        let payload = serde_json::from_str(&json).expect("event payload is valid JSON");
-        self.emitted
-            .lock()
-            .expect("events mutex poisoned")
-            .push((event.to_owned(), payload));
+        push_emitted_payload(&self.emitted, event, json);
     }
 }

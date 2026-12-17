@@ -101,6 +101,33 @@ fn tick_history_request_accepts_the_largest_page_and_rejects_beyond() {
 }
 
 #[test]
+fn chart_feed_request_needs_a_symbol_and_a_supported_timeframe() {
+    let request = |symbol: &str, timeframe: &str| ChartFeedRequest {
+        symbol: symbol.into(),
+        timeframe: timeframe.into(),
+    };
+    assert!(request("NAS100", "M1").validate().is_ok());
+    assert!(request("NAS100", "MN1").validate().is_ok());
+    assert!(request("", "M1").validate().is_err());
+    assert!(request("NAS100", "M7").validate().is_err());
+    assert!(request("NAS100", "").validate().is_err());
+    // The wire shape stays the two snake_case fields, and the message type its
+    // snake_case name.
+    assert_eq!(
+        serde_json::to_value(ChartFeedRequest {
+            symbol: "NAS100".into(),
+            timeframe: "M1".into(),
+        })
+        .unwrap(),
+        serde_json::json!({"symbol": "NAS100", "timeframe": "M1"})
+    );
+    assert_eq!(
+        serde_json::to_value(MessageType::ChartFeedRequest).unwrap(),
+        serde_json::json!("chart_feed_request")
+    );
+}
+
+#[test]
 fn negotiated_frames_accept_large_fragmented_payloads_and_reject_oversize_headers() {
     let payload = vec![b'a'; 2 * MAX_FRAME_SIZE];
     assert!(encode_frame(&payload).is_err());
@@ -1011,6 +1038,7 @@ fn validates_symbol_search_and_serializes_snake_case() {
         calc_mode: None,
         sector: None,
         chart_mode: None,
+        quote_sessions: None,
         volume_min: "0.01".into(),
         volume_max: "100".into(),
         volume_step: "0.01".into(),
@@ -1141,6 +1169,7 @@ fn rejects_invalid_broker_symbol_parameters() {
         calc_mode: None,
         sector: None,
         chart_mode: None,
+        quote_sessions: None,
         volume_min: "0".into(),
         volume_max: "1".into(),
         volume_step: "0.01".into(),
@@ -1261,6 +1290,54 @@ fn broker_symbol_classification_fields_are_optional_and_never_blank() {
                 "{blank:?} must not pass as {field}"
             );
         }
+    }
+}
+
+#[test]
+fn broker_symbol_quote_sessions_are_optional_and_validated() {
+    let with_quote_sessions = |quote_sessions: Option<serde_json::Value>| -> BrokerSymbol {
+        let mut payload = broker_symbol_payload();
+        if let Some(quote_sessions) = quote_sessions {
+            payload["quote_sessions"] = quote_sessions;
+        }
+        serde_json::from_value(payload).unwrap()
+    };
+
+    // An EA 1.025+ reports the symbol's weekly quote hours, and the rows
+    // round-trip under their own name in MT5's order.
+    let rows = serde_json::json!([
+        {"day": 1, "from_s": 3600, "to_s": 86400},
+        {"day": 0, "from_s": 79200, "to_s": 3600},
+    ]);
+    let reported = with_quote_sessions(Some(rows.clone()));
+    reported.validate().unwrap();
+    let encoded = serde_json::to_value(&reported).unwrap();
+    assert_eq!(encoded["quote_sessions"], rows);
+    assert_eq!(
+        serde_json::from_value::<BrokerSymbol>(encoded).unwrap(),
+        reported
+    );
+
+    // Older EAs omit the field: the week's hours are unknown, not empty.
+    let legacy = with_quote_sessions(None);
+    assert_eq!(legacy.quote_sessions, None);
+    legacy.validate().unwrap();
+
+    // A symbol MT5 lists no quote hours for reports an empty list, which is valid.
+    let no_hours = with_quote_sessions(Some(serde_json::json!([])));
+    assert_eq!(no_hours.quote_sessions, Some(Vec::new()));
+    no_hours.validate().unwrap();
+
+    // A row outside the week, or outside one day's hours, names no quote session.
+    for row in [
+        serde_json::json!({"day": 7, "from_s": 0, "to_s": 3600}),
+        serde_json::json!({"day": 1, "from_s": 86400, "to_s": 86400}),
+        serde_json::json!({"day": 1, "from_s": 0, "to_s": 172801}),
+    ] {
+        assert_eq!(
+            with_quote_sessions(Some(serde_json::json!([row]))).validate(),
+            Err("invalid quote session")
+        );
     }
 }
 
@@ -3103,6 +3180,7 @@ fn other_symbol_series_capability_defaults_to_false_and_round_trips() {
         tick_footprint_counts: false,
         partial_close: false,
         other_symbol_series: true,
+        tick_stream: false,
     })
     .unwrap();
     assert_eq!(echoed["other_symbol_series"], true);
@@ -3143,7 +3221,283 @@ fn footprint_counts_capability_defaults_to_false_and_round_trips() {
         tick_footprint_counts: true,
         partial_close: false,
         other_symbol_series: false,
+        tick_stream: false,
     })
     .unwrap();
     assert_eq!(echoed["tick_footprint_counts"], true);
+}
+
+#[test]
+fn tick_stream_capability_defaults_to_false_and_round_trips() {
+    assert_eq!(
+        serde_json::to_string(&MessageType::TickStream).unwrap(),
+        "\"tick_stream\""
+    );
+    let hello = serde_json::json!({
+        "token": "t", "terminal_id": "x", "terminal_build": 1,
+        "account_login": "1", "broker_server": "s", "chart_symbol": "A",
+        "expert_version": "1", "trading_enabled": true,
+        "supported_timeframes": ["M1"],
+    });
+    let legacy: HelloPayload = serde_json::from_value(hello.clone()).unwrap();
+    assert!(!legacy.tick_stream);
+    let mut capable = hello;
+    capable["tick_stream"] = true.into();
+    let capable: HelloPayload = serde_json::from_value(capable).unwrap();
+    assert!(capable.tick_stream);
+
+    let ack: HelloAckPayload = serde_json::from_value(serde_json::json!({
+        "heartbeat_interval_ms": 2000,
+        "heartbeat_timeout_ms": 6000,
+        "trading_enabled": true,
+    }))
+    .unwrap();
+    assert!(!ack.tick_stream);
+    let echoed = serde_json::to_value(HelloAckPayload {
+        heartbeat_interval_ms: 2000,
+        heartbeat_timeout_ms: 6000,
+        trading_enabled: true,
+        transfer_limits: Default::default(),
+        tick_price_counts: false,
+        tick_footprint_counts: false,
+        partial_close: false,
+        other_symbol_series: false,
+        tick_stream: true,
+    })
+    .unwrap();
+    assert_eq!(echoed["tick_stream"], true);
+}
+
+/// One tick of `NAS100` at `time_ms`.
+fn streamed_tick(time_ms: i64) -> MarketTick {
+    MarketTick {
+        time_ms,
+        bid: "25001.75".to_owned(),
+        ask: "25002.25".to_owned(),
+        last: "25002.00".to_owned(),
+        volume: 1,
+        volume_real: "1".to_owned(),
+        flags: 0,
+    }
+}
+
+/// A streamed `NAS100` frame of `[from_ms, to_ms)` holding a tick at each of
+/// `tick_times_ms`.
+fn tick_stream_frame(from_ms: i64, to_ms: i64, tick_times_ms: &[i64]) -> TickStream {
+    TickStream {
+        symbol: "NAS100".to_owned(),
+        from_ms,
+        to_ms,
+        tick_size: "0.1".to_owned(),
+        ticks: tick_times_ms.iter().copied().map(streamed_tick).collect(),
+    }
+}
+
+#[test]
+fn a_tick_stream_frame_certifies_its_half_open_span() {
+    let frame = tick_stream_frame(100, 200, &[100, 100, 150]);
+    assert_eq!(frame.validate(3), Ok(()));
+
+    let no_ticks = tick_stream_frame(100, 200, &[]);
+    assert_eq!(
+        no_ticks.validate(1),
+        Ok(()),
+        "a frame with no tick certifies an empty span"
+    );
+
+    assert_eq!(frame.validate(2), Err("tick stream page overflow"));
+
+    let at_the_end = tick_stream_frame(100, 200, &[200]);
+    assert_eq!(
+        at_the_end.validate(3),
+        Err("tick is outside streamed range")
+    );
+
+    let zero_width = tick_stream_frame(200, 200, &[]);
+    assert_eq!(zero_width.validate(3), Err("invalid tick stream range"));
+
+    let unordered = tick_stream_frame(100, 200, &[150, 100]);
+    assert_eq!(unordered.validate(3), Err("ticks are not ordered"));
+
+    let zero_tick_size = TickStream {
+        tick_size: "0".to_owned(),
+        ..frame
+    };
+    assert_eq!(zero_tick_size.validate(3), Err("invalid tick size"));
+}
+
+#[test]
+fn history_hello_message_types_serialize_snake_case() {
+    for (message_type, expected) in [
+        (MessageType::HistoryHello, "history_hello"),
+        (MessageType::HistoryHelloAck, "history_hello_ack"),
+    ] {
+        assert_eq!(
+            serde_json::to_string(&message_type).unwrap(),
+            format!("\"{expected}\"")
+        );
+    }
+}
+
+/// The history reader's handshake as the service puts it on the wire.
+fn history_hello() -> HistoryHelloPayload {
+    HistoryHelloPayload {
+        token: "example-token".into(),
+        terminal_id: "installation-instance-id".into(),
+        terminal_build: 5000,
+        account_login: "12345678".into(),
+        broker_server: "Broker-Demo".into(),
+        history_reader_version: "1.000".into(),
+        transfer_limits: TransferLimits {
+            max_frame_bytes: 8 * 1024 * 1024,
+            max_ticks_per_page: 262_144,
+        },
+        tick_price_counts: true,
+        tick_footprint_counts: true,
+        other_symbol_series: true,
+    }
+}
+
+#[test]
+fn history_hello_and_its_ack_round_trip_their_wire_names() {
+    let hello = history_hello();
+    hello.validate().unwrap();
+    let encoded = serde_json::to_value(&hello).unwrap();
+    for field in [
+        "token",
+        "terminal_id",
+        "terminal_build",
+        "account_login",
+        "broker_server",
+        "history_reader_version",
+        "transfer_limits",
+        "tick_price_counts",
+        "tick_footprint_counts",
+        "other_symbol_series",
+    ] {
+        assert!(encoded.get(field).is_some(), "{field} must stay snake_case");
+    }
+    assert_eq!(encoded["history_reader_version"], "1.000");
+    assert!(encoded.get("historyReaderVersion").is_none());
+    // A service serves history only: it names no chart and no permissions.
+    for trading_field in ["chart_symbol", "trading_enabled", "supported_timeframes"] {
+        assert!(
+            encoded.get(trading_field).is_none(),
+            "{trading_field} is not history traffic"
+        );
+    }
+    let parsed: HistoryHelloPayload = serde_json::from_value(encoded).unwrap();
+    parsed.validate().unwrap();
+    assert_eq!(parsed.history_reader_version, hello.history_reader_version);
+    assert_eq!(parsed.terminal_build, hello.terminal_build);
+    assert_eq!(parsed.transfer_limits, hello.transfer_limits);
+
+    let ack = HistoryHelloAckPayload {
+        heartbeat_interval_ms: 2000,
+        heartbeat_timeout_ms: 6000,
+        transfer_limits: hello.transfer_limits,
+        tick_price_counts: true,
+        tick_footprint_counts: true,
+        other_symbol_series: true,
+    };
+    let encoded = serde_json::to_value(&ack).unwrap();
+    assert_eq!(encoded["heartbeat_interval_ms"], 2000);
+    assert_eq!(encoded["heartbeat_timeout_ms"], 6000);
+    assert_eq!(encoded["transfer_limits"]["max_ticks_per_page"], 262_144);
+    assert_eq!(encoded["tick_price_counts"], true);
+    assert_eq!(encoded["tick_footprint_counts"], true);
+    assert_eq!(encoded["other_symbol_series"], true);
+    assert!(encoded.get("trading_enabled").is_none());
+    let parsed: HistoryHelloAckPayload = serde_json::from_value(encoded).unwrap();
+    assert_eq!(parsed.heartbeat_interval_ms, ack.heartbeat_interval_ms);
+    assert_eq!(parsed.heartbeat_timeout_ms, ack.heartbeat_timeout_ms);
+    assert_eq!(parsed.transfer_limits, ack.transfer_limits);
+    assert_eq!(parsed.tick_price_counts, ack.tick_price_counts);
+    assert_eq!(parsed.tick_footprint_counts, ack.tick_footprint_counts);
+    assert_eq!(parsed.other_symbol_series, ack.other_symbol_series);
+}
+
+#[test]
+fn history_hello_capabilities_and_limits_default_when_absent() {
+    let minimal = serde_json::json!({
+        "token": "t", "terminal_id": "x", "terminal_build": 1,
+        "account_login": "1", "broker_server": "s",
+        "history_reader_version": "1.000",
+    });
+    let bare: HistoryHelloPayload = serde_json::from_value(minimal.clone()).unwrap();
+    assert!(!bare.tick_price_counts);
+    assert!(!bare.tick_footprint_counts);
+    assert!(!bare.other_symbol_series);
+    assert_eq!(bare.transfer_limits, TransferLimits::default());
+    bare.validate().unwrap();
+
+    let mut capable = minimal;
+    capable["tick_price_counts"] = true.into();
+    capable["tick_footprint_counts"] = true.into();
+    capable["other_symbol_series"] = true.into();
+    let capable: HistoryHelloPayload = serde_json::from_value(capable).unwrap();
+    assert!(capable.tick_price_counts);
+    assert!(capable.tick_footprint_counts);
+    assert!(capable.other_symbol_series);
+    capable.validate().unwrap();
+
+    // The host writes the whole ack, so a partial one is not a contract shape.
+    assert!(
+        serde_json::from_value::<HistoryHelloAckPayload>(serde_json::json!({
+            "heartbeat_interval_ms": 2000, "heartbeat_timeout_ms": 6000,
+        }))
+        .is_err()
+    );
+}
+
+#[test]
+fn a_history_hello_binds_only_to_the_identical_terminal_account_and_broker() {
+    let hello = history_hello();
+    assert!(hello.binds_to("installation-instance-id", "12345678", "Broker-Demo"));
+    assert!(!hello.binds_to("another-installation", "12345678", "Broker-Demo"));
+    assert!(!hello.binds_to("installation-instance-id", "87654321", "Broker-Demo"));
+    assert!(!hello.binds_to("installation-instance-id", "12345678", "Broker-Live"));
+}
+
+#[test]
+fn history_hello_refuses_a_blank_identity_or_impossible_limits() {
+    for blank in ["", "   "] {
+        for hello in [
+            HistoryHelloPayload {
+                token: blank.into(),
+                ..history_hello()
+            },
+            HistoryHelloPayload {
+                terminal_id: blank.into(),
+                ..history_hello()
+            },
+            HistoryHelloPayload {
+                account_login: blank.into(),
+                ..history_hello()
+            },
+            HistoryHelloPayload {
+                broker_server: blank.into(),
+                ..history_hello()
+            },
+        ] {
+            assert_eq!(
+                hello.validate(),
+                Err("invalid history hello"),
+                "{blank:?} must not pass as an identity"
+            );
+        }
+    }
+
+    // The limits are the session's own rule, reported as such.
+    assert_eq!(
+        HistoryHelloPayload {
+            transfer_limits: TransferLimits {
+                max_ticks_per_page: 0,
+                ..history_hello().transfer_limits
+            },
+            ..history_hello()
+        }
+        .validate(),
+        Err("invalid transfer limits")
+    );
 }

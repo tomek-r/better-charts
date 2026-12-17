@@ -60,21 +60,21 @@ function cleanCompile() {
   return { errors: 0, warnings: 0, messages: [] };
 }
 
-/** An install report whose indicator compiled as given and whose EA compiled clean. */
-function reportWithIndicator(indicatorCompiled: { errors: number; warnings: number; messages: string[] } | null) {
+/** An install report whose bridge EA compiled clean and whose history reader compiled as given. */
+function reportWithHistoryReader(historyReaderCompiled: { errors: number; warnings: number; messages: string[] }) {
   return {
     files: [
       {
-        file: 'indicator',
-        path: '/mt5/drive_c/Program Files/MetaTrader 5/MQL5/Indicators/BetterChartsTickHistoryReader.mq5',
+        file: 'expertAdvisor',
+        path: '/mt5/drive_c/Program Files/MetaTrader 5/MQL5/Experts/Advisors/BetterChartsBridge.mq5',
         outcome: 'installed',
-        compiled: indicatorCompiled,
+        compiled: cleanCompile(),
       },
       {
-        file: 'expertAdvisor',
-        path: '/mt5/drive_c/Program Files/MetaTrader 5/MQL5/Experts/BetterChartsBridge.mq5',
+        file: 'historyReader',
+        path: '/mt5/drive_c/Program Files/MetaTrader 5/MQL5/Experts/Advisors/BetterChartsHistoryReader.mq5',
         outcome: 'unchanged',
-        compiled: indicatorCompiled && indicatorCompiled.errors > 0 ? null : cleanCompile(),
+        compiled: historyReaderCompiled,
       },
     ],
   };
@@ -137,31 +137,30 @@ test('a clean Install and restart moves on to Connect, and the connection finish
 
 test('a compile with a warning is not clean, so the restart button stops at the rows', async ({ page }) => {
   const guide = await pressInstall(page, INSTALL_AND_RESTART_BUTTON, {
-    responses: { install_to_mt5: reportWithIndicator({ errors: 0, warnings: 1, messages: [] }) },
+    responses: { install_to_mt5: reportWithHistoryReader({ errors: 0, warnings: 1, messages: [] }) },
   });
 
   await expect(guide.locator('.setup-guide-install-file-compile')).toHaveText([
-    '0 errors, 1 warning',
     'Compiled, 0 errors',
+    '0 errors, 1 warning',
   ]);
   await expectGuideOnStep(guide, 'Install');
   expect(await mt5InstallRequests(page)).toEqual([PORTABLE_TARGET]);
   expect(await mt5RestartRequests(page)).toEqual([]);
 });
 
-test('a broken indicator reports its messages and never restarts MT5', async ({ page }) => {
-  const indicatorMessage =
-    "BetterChartsTickHistoryReader.mq5 (48,12) : error 123: 'OnCalculate' - undeclared identifier";
+test('a broken history reader reports its messages and never restarts MT5', async ({ page }) => {
+  const readerMessage = "BetterChartsHistoryReader.mq5 (48,12) : error 123: 'OnTimer' - undeclared identifier";
   const guide = await pressInstall(page, INSTALL_AND_RESTART_BUTTON, {
-    responses: { install_to_mt5: reportWithIndicator({ errors: 1, warnings: 2, messages: [indicatorMessage] }) },
+    responses: { install_to_mt5: reportWithHistoryReader({ errors: 1, warnings: 2, messages: [readerMessage] }) },
   });
 
   await expect(guide.locator('.setup-guide-install-file-outcome')).toHaveText(['Installed', 'Already up to date']);
   await expect(guide.locator('.setup-guide-install-file-compile')).toHaveText([
+    'Compiled, 0 errors',
     '1 error, 2 warnings',
-    'Not compiled: the indicator has errors',
   ]);
-  await expect(guide.locator('.setup-guide-install-messages li')).toHaveText([indicatorMessage]);
+  await expect(guide.locator('.setup-guide-install-messages li')).toHaveText([readerMessage]);
   expect(await mt5RestartRequests(page)).toEqual([]);
 });
 

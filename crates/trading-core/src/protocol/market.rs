@@ -39,6 +39,24 @@ impl HistoryRequest {
     }
 }
 
+/// The chart window the EA's live feed (quotes, bar_update, tick_stream)
+/// follows. The host sends it once the history connection delivered that
+/// window, so the feed starts where the chart's history ends.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChartFeedRequest {
+    pub symbol: String,
+    pub timeframe: String,
+}
+
+impl ChartFeedRequest {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.symbol.is_empty() || !is_supported_timeframe(&self.timeframe) {
+            return Err("invalid chart feed request");
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MarketCandle {
     pub time_ms: i64,
@@ -134,6 +152,38 @@ impl SymbolSearchRequest {
     }
 }
 
+/// One quote session row MT5 lists for a symbol (`SymbolInfoSessionQuote`): on
+/// `day` (0 = Sunday … 6 = Saturday) quotes run from `from_s` to `to_s`
+/// seconds after that server day's midnight; a `to_s` at or before `from_s`
+/// runs past midnight.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct QuoteSession {
+    pub day: u8,
+    pub from_s: u32,
+    pub to_s: u32,
+}
+
+/// The seconds of a day a quote session row counts its hours from.
+const SECONDS_PER_DAY: u32 = 86_400;
+
+/// MT5's `ENUM_DAY_OF_WEEK` ends at Saturday: 0 is Sunday.
+const LAST_WEEKDAY: u8 = 6;
+
+/// A quote session row may run past midnight into the next day, but no further.
+const QUOTE_SESSION_END_LIMIT_S: u32 = 2 * SECONDS_PER_DAY;
+
+impl QuoteSession {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.day > LAST_WEEKDAY
+            || self.from_s >= SECONDS_PER_DAY
+            || self.to_s > QUOTE_SESSION_END_LIMIT_S
+        {
+            return Err("invalid quote session");
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BrokerSymbol {
     pub symbol: String,
@@ -175,6 +225,11 @@ pub struct BrokerSymbol {
     /// the last price; `None` from EAs older than 1.020.
     #[serde(default)]
     pub chart_mode: Option<u32>,
+    /// MT5's `SymbolInfoSessionQuote` rows: the symbol's weekly quote hours, the
+    /// rows of every weekday in MT5's order; `None` from EAs older than 1.025,
+    /// and an empty list means MT5 lists no quote hours.
+    #[serde(default)]
+    pub quote_sessions: Option<Vec<QuoteSession>>,
     pub volume_min: String,
     pub volume_max: String,
     pub volume_step: String,
@@ -218,6 +273,9 @@ impl BrokerSymbol {
             .is_some_and(|chart_mode| !is_known_chart_mode(chart_mode))
         {
             return Err("invalid chart mode");
+        }
+        for session in self.quote_sessions.iter().flatten() {
+            session.validate()?;
         }
         match (&self.tick_value_profit, &self.tick_value_loss) {
             (None, None) => {}
@@ -480,6 +538,48 @@ impl TickHistorySnapshot {
         for tick in &self.ticks {
             if tick.time_ms < request.from_ms || tick.time_ms >= request.to_ms {
                 return Err("tick is outside requested range");
+            }
+            tick.validate()?;
+        }
+        Ok(())
+    }
+}
+
+/// Ticks the EA pushes for the chart symbol as it reads them, so a live tick
+/// read need not ask MT5's single tick-request slot. The EA certifies that
+/// `ticks` are all the ticks of `symbol` in the half-open `[from_ms, to_ms)`,
+/// ordered oldest first; consecutive frames chain, a frame's `from_ms` being
+/// the previous frame's `to_ms`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TickStream {
+    pub symbol: String,
+    pub from_ms: i64,
+    pub to_ms: i64,
+    pub tick_size: String,
+    pub ticks: Vec<MarketTick>,
+}
+
+impl TickStream {
+    /// The rules of one streamed frame; a frame with no tick is valid, because
+    /// it certifies that its span holds none.
+    pub fn validate(&self, max_ticks: u32) -> Result<(), &'static str> {
+        if self.symbol.is_empty() || self.from_ms < 0 || self.from_ms >= self.to_ms {
+            return Err("invalid tick stream range");
+        }
+        if u32::try_from(self.ticks.len()).map_or(true, |count| count > max_ticks) {
+            return Err("tick stream page overflow");
+        }
+        positive_decimal(&self.tick_size, TICK_SIZE_INVALID)?;
+        if self
+            .ticks
+            .windows(2)
+            .any(|pair| pair[0].time_ms > pair[1].time_ms)
+        {
+            return Err("ticks are not ordered");
+        }
+        for tick in &self.ticks {
+            if tick.time_ms < self.from_ms || tick.time_ms >= self.to_ms {
+                return Err("tick is outside streamed range");
             }
             tick.validate()?;
         }

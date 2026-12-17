@@ -13,7 +13,7 @@ const CONFIG: &str = include_str!("../../../../config/mq5-versions.json");
 #[serde(rename_all = "camelCase")]
 struct Mq5Versions {
     expert_adviser_version: String,
-    tick_reader_version: String,
+    history_reader_version: String,
 }
 
 /// A malformed file is a build-visible defect: the tests parse it, and every
@@ -30,9 +30,11 @@ pub fn expert_adviser_version() -> &'static str {
     &config().expert_adviser_version
 }
 
-/// Exact tick-history reader indicator version required by this desktop build.
-pub fn tick_reader_version() -> &'static str {
-    &config().tick_reader_version
+/// Exact MT5 history reader version required by this desktop build. A history reader
+/// connection is refused unless it reports this version, so an outdated EA is
+/// never asked for pages it cannot serve.
+pub fn history_reader_version() -> &'static str {
+    &config().history_reader_version
 }
 
 #[cfg(test)]
@@ -51,7 +53,7 @@ mod tests {
     #[test]
     fn versions_config_parses_with_mt5_formatted_versions() {
         assert!(is_mt5_version(expert_adviser_version()));
-        assert!(is_mt5_version(tick_reader_version()));
+        assert!(is_mt5_version(history_reader_version()));
     }
 
     #[test]
@@ -65,13 +67,13 @@ mod tests {
     }
 
     #[test]
-    fn tick_reader_advertises_the_version_required_by_the_app() {
-        let reader =
-            include_str!("../../../../mql5/bridge/Indicators/BetterChartsTickHistoryReader.mq5");
-        assert!(reader.contains(&format!(
-            "#define BRIDGE_TICK_READER_VERSION \"{}\"",
-            tick_reader_version()
+    fn history_reader_advertises_the_version_required_by_the_app() {
+        let history_reader =
+            include_str!("../../../../mql5/bridge/Experts/BetterChartsHistoryReader.mq5");
+        assert!(history_reader.contains(&format!(
+            "#define BRIDGE_HISTORY_READER_VERSION \"{}\"",
+            history_reader_version()
         )));
-        assert!(reader.contains("#property version BRIDGE_TICK_READER_VERSION"));
+        assert!(history_reader.contains("#property version BRIDGE_HISTORY_READER_VERSION"));
     }
 }

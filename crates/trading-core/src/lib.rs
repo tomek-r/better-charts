@@ -10,6 +10,7 @@ pub mod margin_projection;
 pub mod partial_close;
 pub mod position_sizing;
 pub mod protocol;
+pub mod quote_sessions;
 pub mod symbol_cache;
 #[cfg(test)]
 mod test_clock;

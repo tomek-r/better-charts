@@ -4,6 +4,7 @@ use super::super::{
     TickProfileLevels, TickProfileRequest, TickProfileResult,
 };
 use trading_core::protocol::{BrokerSymbol, PriceBasis};
+use trading_core::quote_sessions::{from_sessions, QuoteSchedule};
 use trading_core::volume_profile::{
     calculate_fixed_range_profile, infer_tick_size, FixedRangeProfile, Tick as ProfileTick,
 };
@@ -56,6 +57,16 @@ pub(crate) fn cached_tick_size(state: &BridgeState, symbol: &str) -> Option<rust
 pub(crate) fn cached_price_basis(state: &BridgeState, symbol: &str) -> PriceBasis {
     let cached = with_cached_symbol(state, symbol, |entry| Some(entry.price_basis()));
     cached.unwrap_or(PriceBasis::Bid)
+}
+
+/// The quote hours of `symbol`'s cache entry, the schedule its N-tick bars close at each session
+/// open. A symbol the mirror holds no entry or no quote hours for — an EA older than 1.025 — gets
+/// a schedule with no break, so its N-tick bars are not split.
+pub(crate) fn cached_quote_schedule(state: &BridgeState, symbol: &str) -> QuoteSchedule {
+    with_cached_symbol(state, symbol, |entry| {
+        entry.quote_sessions.as_deref().map(from_sessions)
+    })
+    .unwrap_or_default()
 }
 
 /// Heuristic grid when symbol metadata is unavailable, from the bids and the

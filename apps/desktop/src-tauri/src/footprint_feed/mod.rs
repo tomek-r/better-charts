@@ -1073,6 +1073,17 @@ impl FootprintFeed {
         Some((forming.open_ms, ticks))
     }
 
+    /// The oldest instant the live reads may still ask for: the earlier of the bar the live read in
+    /// flight is of and the forming bar's own open, and `None` while the feed follows neither.
+    pub(crate) fn live_edge_ms(&self) -> Option<i64> {
+        let reading = self.live.as_ref().map(|live| live.span.open_ms);
+        let forming = self.forming.map(|forming| forming.open_ms);
+        match (reading, forming) {
+            (Some(reading), Some(forming)) => Some(reading.min(forming)),
+            (reading, forming) => reading.or(forming),
+        }
+    }
+
     /// Whether a read stopped inside the bar that opened at `open_ms`.
     fn is_incomplete(&self, open_ms: i64) -> bool {
         self.incomplete_bars().contains(&open_ms)

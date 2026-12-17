@@ -7,12 +7,13 @@
 //! outside every per-session reset, so a drop and a reconnect never change what
 //! the user was looking at.
 //!
-//! A restored symbol can be unavailable. The EA answers that two ways: a
-//! correlated history failure (the series never synchronizes), handled by
-//! [`ChartSelectionMemory::restore_unavailable`]; or an uncorrelated protocol
-//! error that ends the session, handled by [`ChartSelectionMemory::session_ended`].
-//! Either way the restore is attempted once: the next request is the chart
-//! symbol, so a bad symbol can never reconnect-loop.
+//! A restored symbol can be unavailable. The history reader answers that with a
+//! correlated history failure, handled by
+//! [`ChartSelectionMemory::restore_unavailable`]; an EA session that ends with a
+//! protocol error before the restored window arrived is handled by
+//! [`ChartSelectionMemory::session_ended`]. Either way the restore is attempted
+//! once: the next request is the chart symbol, so a bad symbol can never
+//! reconnect-loop.
 
 use std::collections::HashMap;
 

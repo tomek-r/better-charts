@@ -22,8 +22,8 @@
 use super::footprint_ticks::quote_read_end_ms;
 use super::state::ChartTickReads;
 use super::{
-    bridge_emit, cached_price_basis, cached_tick_size, log_warn, queue_tick_page, session_gate,
-    tauri_events, BridgeEvents, BridgeState, TickHistorySnapshot,
+    bridge_emit, cached_price_basis, cached_quote_schedule, cached_tick_size, log_warn,
+    queue_tick_page, session_gate, tauri_events, BridgeEvents, BridgeState, TickHistorySnapshot,
 };
 use crate::chart_footprint::events::{
     FootprintChart, CHART_FOOTPRINT_EVENT, CHART_FOOTPRINT_FORMING_EVENT,
@@ -337,7 +337,8 @@ pub(crate) fn show_chart_tick_bars_inner(
         return Err("symbol is not the chart's symbol".into());
     }
     let basis = price_basis.unwrap_or_else(|| cached_price_basis(state, &symbol));
-    let (read, step) = ChartTickRead::start(grouping, newest_ms, page_bound, pane_bars);
+    let schedule = cached_quote_schedule(state, &symbol);
+    let (read, step) = ChartTickRead::start(grouping, schedule, newest_ms, page_bound, pane_bars);
     let step = {
         let mut held = HeldChartTickRead {
             symbol,
@@ -431,6 +432,14 @@ pub(crate) fn follow_chart_tick_quote(state: &BridgeState, quote_time_ms: i64) {
         ChartTickPage { symbol, window },
         page_bound,
     );
+}
+
+/// The oldest instant the chart's tick tail may still ask for, while a read holds one; `None` with no
+/// chart read, or a read whose tail follows nothing.
+pub(crate) fn chart_tick_live_edge(state: &BridgeState) -> Option<i64> {
+    let mut slot = chart_tick_reads(state);
+    let reads = slot.as_mut()?;
+    live_read(reads).read.live_edge_ms()
 }
 
 /// Folds one answered page of the chart's tick read in and answers whether `key` is one of its

@@ -12,7 +12,7 @@ use std::time::Instant;
 use trading_core::footprint::{FootprintTick, TICK_FLAG_BUY, TICK_FLAG_SELL};
 use trading_core::protocol::{
     FootprintBarCounts, FootprintCarry, FootprintLevel, FootprintSide, MarketTick,
-    TickFootprintHistoryRequest, TickFootprintHistorySnapshot,
+    TickFootprintHistoryRequest, TickFootprintHistorySnapshot, TickStream,
 };
 
 const SESSION: &str = "session-1";
@@ -567,6 +567,19 @@ fn a_live_reread_waits_for_the_window_page_holding_the_one_tick_slot() {
 /// The connected EA negotiated the counted pages: footprints then read per-price totals.
 fn negotiate_footprint_counts(state: &BridgeState) {
     *state.tick_footprint_counts.lock().unwrap() = true;
+}
+
+/// Hands the stream the frame the EA pushes for the chart symbol over `[from_ms, to_ms)`, oldest tick
+/// first.
+fn stream_ticks(state: &BridgeState, from_ms: i64, to_ms: i64, ticks: &[MarketTick]) {
+    let frame = TickStream {
+        symbol: SYMBOL.into(),
+        from_ms,
+        to_ms,
+        tick_size: "0.1".into(),
+        ticks: ticks.to_vec(),
+    };
+    state.live_ticks.lock().unwrap().extend(&frame);
 }
 
 /// The broker's clock, so a read of the newest bar reaches past its opening millisecond.
@@ -1450,4 +1463,55 @@ fn a_new_bar_whose_first_counted_page_loaded_no_ticks_is_read_again_by_the_next_
     assert_eq!(event["bar"]["openMs"], MINUTE_MS);
     assert_eq!(event["bar"]["buyVolume"], "3");
     assert_eq!(event["bar"]["sellVolume"], "2");
+}
+
+#[test]
+fn a_forming_read_with_a_tick_stream_is_a_raw_page_though_counts_were_negotiated() {
+    let window = [candle(0, "100"), candle(MINUTE_MS, "100")];
+    let (state, recorded) = counted_chart(&window);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    *state.tick_stream.lock().unwrap() = true;
+
+    assert!(accept_quote(&events, &state, SESSION, chart_quote(MINUTE_MS)).is_some());
+
+    let live = claim_page(&state);
+    assert_eq!(live.key, CHART_FOOTPRINT_LIVE_KEY);
+    assert_eq!(
+        (live.page.from_ms, live.page.to_ms),
+        (MINUTE_MS, MINUTE_MS + 1),
+        "the forming bar, from its open to the quote's own millisecond"
+    );
+    assert!(
+        live.footprint_counts.is_none(),
+        "a counted page must come from the EA, so the stream follows the forming bar raw"
+    );
+}
+
+#[test]
+fn the_streamed_ticks_publish_the_forming_footprint_without_a_wire_request() {
+    let window = [candle(0, "100"), candle(MINUTE_MS, "100")];
+    let (state, recorded) = counted_chart(&window);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    *state.tick_stream.lock().unwrap() = true;
+    assert!(accept_quote(&events, &state, SESSION, chart_quote(MINUTE_MS)).is_some());
+
+    stream_ticks(
+        &state,
+        MINUTE_MS,
+        MINUTE_MS + 1,
+        &[tick(MINUTE_MS, "100", "1", TICK_FLAG_BUY)],
+    );
+    answer_streamed_reads(&state, &events, SESSION);
+
+    assert!(
+        claim_next_tick_request(&state, &state.next_request_id, Instant::now()).is_none(),
+        "the stream answered the forming bar's read, so no page reaches the EA"
+    );
+    let forming = recorded.named(CHART_FOOTPRINT_FORMING_EVENT);
+    let event = forming
+        .last()
+        .expect("the streamed page publishes the forming bar");
+    assert_eq!(event["bar"]["openMs"], MINUTE_MS);
+    assert_eq!(event["bar"]["buyVolume"], "1");
+    assert_eq!(event["bar"]["sellVolume"], "0");
 }

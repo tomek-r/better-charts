@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use trading_core::footprint::TICK_FLAG_BUY;
 use trading_core::protocol::{
-    Envelope, ErrorCode, ErrorPayload, MarketTick, MessageType, TickHistorySnapshot,
+    Envelope, ErrorCode, ErrorPayload, MarketTick, MessageType, TickHistorySnapshot, TickStream,
     PROTOCOL_VERSION,
 };
 use trading_core::volume_profile::{
@@ -230,38 +230,60 @@ fn seed_request() -> TickProfileRequest {
     }
 }
 
-/// A connected bridge on [`CHART_SYMBOL`] that holds no tick of the range yet.
-fn connected_state() -> (BridgeState, Arc<RecordedEvents>) {
-    let recorded = Arc::new(RecordedEvents::default());
-    let state = BridgeState::with_symbol_cache_path(None);
-    *state.current_session.lock().unwrap() = Some(SESSION.into());
-    *state.market.lock().unwrap() = MarketSnapshot {
-        symbol: Some(CHART_SYMBOL.into()),
-        timeframe: Some(TIMEFRAME.into()),
-        ..MarketSnapshot::default()
-    };
-    (state, recorded)
+/// A bridge a test drives on [`CHART_SYMBOL`]: its state, the events it publishes, and the adapter
+/// the EA's frames are read through.
+struct ProfileBridge {
+    state: BridgeState,
+    recorded: Arc<RecordedEvents>,
+    events: Arc<dyn BridgeEvents>,
+    adapter: ExecutionAdapterState,
 }
 
-/// The same bridge with price counts negotiated by the EA.
-fn counted_state() -> (BridgeState, Arc<RecordedEvents>) {
-    let (state, recorded) = connected_state();
-    *state.tick_price_counts.lock().unwrap() = true;
-    (state, recorded)
-}
+impl ProfileBridge {
+    /// A connected bridge that holds no tick of the range yet.
+    fn connected() -> Self {
+        let recorded = Arc::new(RecordedEvents::default());
+        let state = BridgeState::with_symbol_cache_path(None);
+        *state.current_session.lock().unwrap() = Some(SESSION.into());
+        *state.market.lock().unwrap() = MarketSnapshot {
+            symbol: Some(CHART_SYMBOL.into()),
+            timeframe: Some(TIMEFRAME.into()),
+            ..MarketSnapshot::default()
+        };
+        let events: Arc<dyn BridgeEvents> = recorded.clone();
+        Self {
+            state,
+            recorded,
+            events,
+            adapter: ExecutionAdapterState::new(ExecutionSafetyState::unavailable()),
+        }
+    }
 
-/// The same bridge, with the open range's profile seeded by its own load.
-fn live_profile_state() -> (BridgeState, Arc<RecordedEvents>) {
-    let (state, recorded) = connected_state();
-    target_live_profile(&state, Some(live_target()));
-    let seed = page(PROFILE_LIVE_KEY, SEED_FROM_MS, SEED_TO_MS, &seed_ticks());
-    let counts = live_counts_from_snapshot(&seed).expect("the seed profile's counts");
-    start_live_profile(
-        &state,
-        &seed_request(),
-        Some(LiveSeed::from_counts(counts, false)),
-    );
-    (state, recorded)
+    /// The same bridge with price counts negotiated by the EA.
+    fn counted() -> Self {
+        let bridge = Self::connected();
+        *bridge.state.tick_price_counts.lock().unwrap() = true;
+        bridge
+    }
+
+    /// The same bridge, with the open range's profile seeded by its own load.
+    fn live_profile() -> Self {
+        let bridge = Self::connected();
+        target_live_profile(&bridge.state, Some(live_target()));
+        let seed = page(PROFILE_LIVE_KEY, SEED_FROM_MS, SEED_TO_MS, &seed_ticks());
+        let counts = live_counts_from_snapshot(&seed).expect("the seed profile's counts");
+        start_live_profile(
+            &bridge.state,
+            &seed_request(),
+            Some(LiveSeed::from_counts(counts, false)),
+        );
+        bridge
+    }
+
+    /// The inbound frame context the EA's frames arrive in.
+    fn inbound(&self) -> Inbound<'_> {
+        inbound(&self.events, &self.state, &self.adapter)
+    }
 }
 
 /// One accepted quote of the chart symbol at `time_ms`.
@@ -290,6 +312,22 @@ fn inbound<'a>(
         adapter,
         session_id: SESSION,
     }
+}
+
+/// How far past the profile's edge a stream that does not cover the live window from its start
+/// begins its coverage.
+const LATE_STREAM_START_MS: i64 = 300;
+
+/// Hands the stream the frame the EA pushes for the chart symbol over `[from_ms, to_ms)`.
+fn stream_ticks(state: &BridgeState, from_ms: i64, to_ms: i64, ticks: &[MarketTick]) {
+    let frame = TickStream {
+        symbol: CHART_SYMBOL.into(),
+        from_ms,
+        to_ms,
+        tick_size: TICK_SIZE.into(),
+        ticks: ticks.to_vec(),
+    };
+    state.live_ticks.lock().unwrap().extend(&frame);
 }
 
 /// Claims the live read the quote queued, as the EA receives it, and answers its wire id.
@@ -349,40 +387,53 @@ fn expected_live_profile(ticks: &[MarketTick], end_ms: i64) -> serde_json::Value
     .expect("the expected profile serializes")
 }
 
-#[test]
-fn a_quote_after_the_seed_edge_reads_the_ticks_the_live_profile_waits_for() {
-    let (state, recorded) = live_profile_state();
-    let events: Arc<dyn BridgeEvents> = recorded.clone();
+/// Hands `bridge` the chart symbol's quote at [`QUOTE_MS`], expecting the live profile to read it.
+fn accept_chart_quote(bridge: &ProfileBridge) {
+    let quote = chart_quote(QUOTE_MS);
+    assert!(accept_quote(&bridge.events, &bridge.state, SESSION, quote).is_some());
+}
 
-    assert!(accept_quote(&events, &state, SESSION, chart_quote(QUOTE_MS)).is_some());
-
-    let request_id = claim_live_page(&state);
+/// Asserts `state` queued no tick read for the EA, `reason` saying why none is expected.
+fn assert_no_queued_read(state: &BridgeState, reason: &str) {
     assert!(
-        request_id.starts_with(INDICATOR_TICKS_ID_PREFIX),
-        "the read travels the indicator ticks route"
-    );
-    assert!(
-        claim_next_tick_request(&state, &state.next_request_id, Instant::now()).is_none(),
-        "one live read at a time"
+        claim_next_tick_request(state, &state.next_request_id, Instant::now()).is_none(),
+        "{reason}"
     );
 }
 
-#[tokio::test]
-async fn an_answered_live_page_publishes_the_seed_ticks_and_the_page_s() {
-    let (state, recorded) = live_profile_state();
-    let events: Arc<dyn BridgeEvents> = recorded.clone();
-    let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
-    let inbound = inbound(&events, &state, &adapter);
-    assert!(accept_quote(&events, &state, SESSION, chart_quote(QUOTE_MS)).is_some());
-    let request_id = claim_live_page(&state);
-
+/// Answers the live read the quote queues with the tape's ticks after the profile's edge,
+/// expecting the bridge to fold the page.
+async fn answer_live_read(bridge: &ProfileBridge) {
+    accept_chart_quote(bridge);
+    let request_id = claim_live_page(&bridge.state);
     let answered = page(&request_id, SEED_TO_MS, QUOTE_MS, &later_ticks());
+    let inbound = bridge.inbound();
     assert!(matches!(
         tick_history(&inbound, page_envelope(&answered)).await,
         InboundOutcome::Continue
     ));
+}
 
-    let published = recorded.named(TICK_PROFILE_LIVE_EVENT);
+#[test]
+fn a_quote_after_the_seed_edge_reads_the_ticks_the_live_profile_waits_for() {
+    let bridge = ProfileBridge::live_profile();
+
+    accept_chart_quote(&bridge);
+
+    let request_id = claim_live_page(&bridge.state);
+    assert!(
+        request_id.starts_with(INDICATOR_TICKS_ID_PREFIX),
+        "the read travels the indicator ticks route"
+    );
+    assert_no_queued_read(&bridge.state, "one live read at a time");
+}
+
+#[tokio::test]
+async fn an_answered_live_page_publishes_the_seed_ticks_and_the_page_s() {
+    let bridge = ProfileBridge::live_profile();
+    answer_live_read(&bridge).await;
+
+    let published = bridge.recorded.named(TICK_PROFILE_LIVE_EVENT);
     assert_eq!(published.len(), 1, "the folded page publishes one profile");
     assert_eq!(published[0]["endMs"], QUOTE_MS);
     let all = tape_up_to_quote();
@@ -395,38 +446,31 @@ async fn an_answered_live_page_publishes_the_seed_ticks_and_the_page_s() {
 
 #[tokio::test]
 async fn a_failed_live_read_is_asked_again_by_a_later_quote() {
-    let (state, recorded) = live_profile_state();
-    let events: Arc<dyn BridgeEvents> = recorded.clone();
-    let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
-    let inbound = inbound(&events, &state, &adapter);
-    assert!(accept_quote(&events, &state, SESSION, chart_quote(QUOTE_MS)).is_some());
-    let request_id = claim_live_page(&state);
+    let bridge = ProfileBridge::live_profile();
+    let inbound = bridge.inbound();
+    accept_chart_quote(&bridge);
+    let request_id = claim_live_page(&bridge.state);
 
     assert!(matches!(
         tick_history_error(&inbound, failed_read_envelope(&request_id)).await,
         InboundOutcome::Continue
     ));
-    assert!(
-        claim_next_tick_request(&state, &state.next_request_id, Instant::now()).is_none(),
-        "the released read waits for the interval"
-    );
+    assert_no_queued_read(&bridge.state, "the released read waits for the interval");
 
     // The quote past the interval asks for the ticks after the edge again, since the failed page
     // folded none of them.
     std::thread::sleep(LIVE_READ_INTERVAL);
-    assert!(accept_quote(&events, &state, SESSION, chart_quote(QUOTE_MS)).is_some());
-    let asked_again = claim_live_page(&state);
+    accept_chart_quote(&bridge);
+    let asked_again = claim_live_page(&bridge.state);
     assert_ne!(asked_again, request_id, "the read is asked under a new id");
 }
 
 #[tokio::test]
 async fn a_page_the_read_cannot_answer_drops_the_live_profile() {
-    let (state, recorded) = live_profile_state();
-    let events: Arc<dyn BridgeEvents> = recorded.clone();
-    let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
-    let inbound = inbound(&events, &state, &adapter);
-    assert!(accept_quote(&events, &state, SESSION, chart_quote(QUOTE_MS)).is_some());
-    let request_id = claim_live_page(&state);
+    let bridge = ProfileBridge::live_profile();
+    let inbound = bridge.inbound();
+    accept_chart_quote(&bridge);
+    let request_id = claim_live_page(&bridge.state);
 
     // A page of another symbol does not answer the read it was claimed under.
     let mut invalid = page(&request_id, SEED_TO_MS, QUOTE_MS, &later_ticks());
@@ -436,26 +480,74 @@ async fn a_page_the_read_cannot_answer_drops_the_live_profile() {
         InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, _)
     ));
 
-    assert!(accept_quote(&events, &state, SESSION, chart_quote(QUOTE_MS)).is_some());
-    assert!(
-        claim_next_tick_request(&state, &state.next_request_id, Instant::now()).is_none(),
-        "a dropped profile asks for no more ticks"
-    );
-    assert!(recorded.named(TICK_PROFILE_LIVE_EVENT).is_empty());
+    accept_chart_quote(&bridge);
+    assert_no_queued_read(&bridge.state, "a dropped profile asks for no more ticks");
+    assert!(bridge.recorded.named(TICK_PROFILE_LIVE_EVENT).is_empty());
 }
 
 #[test]
 fn a_quote_of_another_session_reads_no_live_ticks() {
-    let (state, recorded) = live_profile_state();
-    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    let bridge = ProfileBridge::live_profile();
+    let quote = chart_quote(QUOTE_MS);
 
-    assert!(accept_quote(&events, &state, OTHER_SESSION, chart_quote(QUOTE_MS)).is_none());
+    assert!(accept_quote(&bridge.events, &bridge.state, OTHER_SESSION, quote).is_none());
+
+    assert_no_queued_read(&bridge.state, "another session's quote asks for no tick");
+    assert!(bridge.recorded.named(TICK_PROFILE_LIVE_EVENT).is_empty());
+}
+
+#[test]
+fn the_streamed_ticks_answer_the_live_profile_without_a_wire_request() {
+    let bridge = ProfileBridge::live_profile();
+    *bridge.state.tick_stream.lock().unwrap() = true;
+    accept_chart_quote(&bridge);
+
+    stream_ticks(&bridge.state, SEED_TO_MS, QUOTE_MS, &later_ticks());
+    answer_streamed_reads(&bridge.state, &bridge.events, SESSION);
+
+    assert_no_queued_read(
+        &bridge.state,
+        "the stream answered the live read, so no page reaches the EA",
+    );
+    let published = bridge.recorded.named(TICK_PROFILE_LIVE_EVENT);
+    assert_eq!(
+        published.len(),
+        1,
+        "the streamed page publishes the profile"
+    );
+    assert_eq!(
+        published[0],
+        expected_live_profile(&tape_up_to_quote(), QUOTE_MS),
+        "the profile counts the seed's ticks and the streamed ones"
+    );
+}
+
+#[test]
+fn a_live_window_the_stream_covers_only_past_its_start_goes_to_the_ea() {
+    let bridge = ProfileBridge::live_profile();
+    *bridge.state.tick_stream.lock().unwrap() = true;
+    accept_chart_quote(&bridge);
+
+    // The stream covers the window only from past its start: the tick the tape traded before that
+    // instant is outside its span.
+    let streamed = later_ticks().split_off(1);
+    stream_ticks(
+        &bridge.state,
+        SEED_TO_MS + LATE_STREAM_START_MS,
+        QUOTE_MS,
+        &streamed,
+    );
+    answer_streamed_reads(&bridge.state, &bridge.events, SESSION);
 
     assert!(
-        claim_next_tick_request(&state, &state.next_request_id, Instant::now()).is_none(),
-        "another session's quote asks for no tick"
+        bridge.recorded.named(TICK_PROFILE_LIVE_EVENT).is_empty(),
+        "the stream answers no window it does not cover from its start"
     );
-    assert!(recorded.named(TICK_PROFILE_LIVE_EVENT).is_empty());
+    let request_id = claim_live_page(&bridge.state);
+    assert!(
+        request_id.starts_with(INDICATOR_TICKS_ID_PREFIX),
+        "the uncovered live window is the EA's to answer"
+    );
 }
 
 // ---- The finished load that seeds the live profile ----
@@ -473,6 +565,14 @@ fn request_window(state: &BridgeState, end_ms: i64, live_until_ms: Option<i64>) 
         live_until_ms,
     )
     .expect("the chart symbol's window is a valid request")
+}
+
+/// Asks for the same window as [`request_window`], expecting the EA to load it.
+fn request_loading_window(bridge: &ProfileBridge, end_ms: i64, live_until_ms: Option<i64>) {
+    assert!(matches!(
+        request_window(&bridge.state, end_ms, live_until_ms),
+        ProfileStart::Loading(_)
+    ));
 }
 
 /// Takes the queued load as the outbound flush does, and expects its page
@@ -493,27 +593,51 @@ fn next_profile_page(state: &BridgeState, request_id: &str) -> (u64, TickProfile
     (generation, page)
 }
 
+/// Answers the open range's load queued under `request_id` with [`seed_ticks`], expecting the
+/// bridge to fold the page.
+async fn answer_seed_load(bridge: &ProfileBridge, request_id: &str) {
+    next_profile_page(&bridge.state, request_id);
+    let load = page(request_id, SEED_FROM_MS, SEED_TO_MS, &seed_ticks());
+    let inbound = bridge.inbound();
+    assert!(matches!(
+        tick_history(&inbound, page_envelope(&load)).await,
+        InboundOutcome::Continue
+    ));
+}
+
 /// The profile a fresh bridge publishes for `ticks` over
 /// `SEED_FROM_MS..end_ms`: what a full reload of that window computes.
 async fn reloaded_profile(ticks: &[MarketTick], end_ms: i64) -> serde_json::Value {
-    let (reloaded, recorded) = connected_state();
-    let events: Arc<dyn BridgeEvents> = recorded.clone();
-    let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
-    let inbound = inbound(&events, &reloaded, &adapter);
+    let reloaded = ProfileBridge::connected();
+    let inbound = reloaded.inbound();
 
-    assert!(matches!(
-        request_window(&reloaded, end_ms, None),
-        ProfileStart::Loading(_)
-    ));
-    next_profile_page(&reloaded, RELOAD_ID);
+    request_loading_window(&reloaded, end_ms, None);
+    next_profile_page(&reloaded.state, RELOAD_ID);
     let reload = sized_page(RELOAD_ID, SEED_FROM_MS, end_ms, TAPE_TICK_SIZE, ticks);
     assert!(matches!(
         tick_history(&inbound, page_envelope(&reload)).await,
         InboundOutcome::Continue
     ));
-    let mut profiles = recorded.named("tick-profile");
+    let mut profiles = reloaded.recorded.named("tick-profile");
     assert_eq!(profiles.len(), 1, "the reload publishes one profile");
     profiles.remove(0)
+}
+
+/// Asserts the live profile `recorded` published is the one a full reload of the same window
+/// computes, `live_profile_message` saying why one profile is expected and `reload_message` what
+/// the live window counts.
+async fn assert_live_profile_matches_reload(
+    recorded: &RecordedEvents,
+    live_profile_message: &str,
+    reload_message: &str,
+) {
+    let published = recorded.named(TICK_PROFILE_LIVE_EVENT);
+    assert_eq!(published.len(), 1, "{live_profile_message}");
+    assert_eq!(
+        published[0],
+        reloaded_profile(&tape_up_to_quote(), QUOTE_MS).await,
+        "{reload_message}"
+    );
 }
 
 /// The `tick_price_history` frame the EA answers the open range's load with:
@@ -549,16 +673,11 @@ fn counted_page_envelope(request_id: &str) -> Envelope {
 
 #[tokio::test]
 async fn the_load_that_started_the_live_profile_seeds_its_counts() {
-    let (state, recorded) = connected_state();
-    let events: Arc<dyn BridgeEvents> = recorded.clone();
-    let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
-    let inbound = inbound(&events, &state, &adapter);
+    let bridge = ProfileBridge::connected();
+    let inbound = bridge.inbound();
 
-    assert!(matches!(
-        request_window(&state, SEED_TO_MS, Some(RANGE_END_MS)),
-        ProfileStart::Loading(_)
-    ));
-    let (_, load_page) = next_profile_page(&state, LOAD_ID);
+    request_loading_window(&bridge, SEED_TO_MS, Some(RANGE_END_MS));
+    let (_, load_page) = next_profile_page(&bridge.state, LOAD_ID);
     assert_eq!(
         (load_page.wire.from_ms, load_page.wire.to_ms),
         (SEED_FROM_MS, SEED_TO_MS),
@@ -570,138 +689,90 @@ async fn the_load_that_started_the_live_profile_seeds_its_counts() {
         InboundOutcome::Continue
     ));
     assert_eq!(
-        recorded.named("tick-profile").len(),
+        bridge.recorded.named("tick-profile").len(),
         1,
         "the load publishes its profile"
     );
 
     // The quote past the load's edge asks for the ticks the load did not count.
-    assert!(accept_quote(&events, &state, SESSION, chart_quote(QUOTE_MS)).is_some());
-    let request_id = claim_live_page(&state);
-    let answered = page(&request_id, SEED_TO_MS, QUOTE_MS, &later_ticks());
-    assert!(matches!(
-        tick_history(&inbound, page_envelope(&answered)).await,
-        InboundOutcome::Continue
-    ));
-
-    let published = recorded.named(TICK_PROFILE_LIVE_EVENT);
-    assert_eq!(published.len(), 1, "the quote's page publishes the profile");
-    assert_eq!(
-        published[0],
-        reloaded_profile(&tape_up_to_quote(), QUOTE_MS).await,
-        "the live profile counts the load's ticks and the page's, exactly as a full reload of the same window does"
-    );
+    answer_live_read(&bridge).await;
+    assert_live_profile_matches_reload(
+        &bridge.recorded,
+        "the quote's page publishes the profile",
+        "the live profile counts the load's ticks and the page's, exactly as a full reload of the same window does",
+    )
+    .await;
 }
 
 #[tokio::test]
 async fn a_counted_load_seeds_the_live_profile_too() {
-    let (state, recorded) = counted_state();
-    let events: Arc<dyn BridgeEvents> = recorded.clone();
-    let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
-    let inbound = inbound(&events, &state, &adapter);
+    let bridge = ProfileBridge::counted();
+    let inbound = bridge.inbound();
 
-    assert!(matches!(
-        request_window(&state, SEED_TO_MS, Some(RANGE_END_MS)),
-        ProfileStart::Loading(_)
-    ));
-    next_profile_page(&state, COUNTED_ID);
+    request_loading_window(&bridge, SEED_TO_MS, Some(RANGE_END_MS));
+    next_profile_page(&bridge.state, COUNTED_ID);
     assert!(matches!(
         tick_price_history(&inbound, counted_page_envelope(COUNTED_ID)).await,
         InboundOutcome::Continue
     ));
     assert_eq!(
-        recorded.named("tick-profile").len(),
+        bridge.recorded.named("tick-profile").len(),
         1,
         "the counted load publishes its profile"
     );
-    assert!(accept_quote(&events, &state, SESSION, chart_quote(QUOTE_MS)).is_some());
-    let request_id = claim_live_page(&state);
-    let answered = page(&request_id, SEED_TO_MS, QUOTE_MS, &later_ticks());
-    assert!(matches!(
-        tick_history(&inbound, page_envelope(&answered)).await,
-        InboundOutcome::Continue
-    ));
-
-    let published = recorded.named(TICK_PROFILE_LIVE_EVENT);
-    assert_eq!(published.len(), 1, "the counted load keeps its counts live");
-    assert_eq!(
-        published[0],
-        reloaded_profile(&tape_up_to_quote(), QUOTE_MS).await,
-        "the counted load's price counts seed the same histogram the tape's ticks do"
-    );
+    answer_live_read(&bridge).await;
+    assert_live_profile_matches_reload(
+        &bridge.recorded,
+        "the counted load keeps its counts live",
+        "the counted load's price counts seed the same histogram the tape's ticks do",
+    )
+    .await;
 }
 
 #[tokio::test]
 async fn a_cached_load_with_a_live_target_seeds_the_live_profile() {
-    let (state, recorded) = connected_state();
-    let events: Arc<dyn BridgeEvents> = recorded.clone();
-    let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
-    let inbound = inbound(&events, &state, &adapter);
+    let bridge = ProfileBridge::connected();
 
     // A first load caches the range's ticks.
-    assert!(matches!(
-        request_window(&state, SEED_TO_MS, None),
-        ProfileStart::Loading(_)
-    ));
-    next_profile_page(&state, LOAD_ID);
-    let load = page(LOAD_ID, SEED_FROM_MS, SEED_TO_MS, &seed_ticks());
-    assert!(matches!(
-        tick_history(&inbound, page_envelope(&load)).await,
-        InboundOutcome::Continue
-    ));
-    assert_eq!(recorded.named("tick-profile").len(), 1);
+    request_loading_window(&bridge, SEED_TO_MS, None);
+    answer_seed_load(&bridge, LOAD_ID).await;
+    assert_eq!(bridge.recorded.named("tick-profile").len(), 1);
 
     // The same window with a live end comes straight from the cache...
     assert!(matches!(
-        request_window(&state, SEED_TO_MS, Some(RANGE_END_MS)),
+        request_window(&bridge.state, SEED_TO_MS, Some(RANGE_END_MS)),
         ProfileStart::Ready(_)
     ));
 
     // ...and its counts still seed the live profile.
-    assert!(accept_quote(&events, &state, SESSION, chart_quote(QUOTE_MS)).is_some());
-    let request_id = claim_live_page(&state);
-    let answered = page(&request_id, SEED_TO_MS, QUOTE_MS, &later_ticks());
-    assert!(matches!(
-        tick_history(&inbound, page_envelope(&answered)).await,
-        InboundOutcome::Continue
-    ));
-
-    let published = recorded.named(TICK_PROFILE_LIVE_EVENT);
-    assert_eq!(published.len(), 1, "the cached load goes live too");
-    assert_eq!(
-        published[0],
-        reloaded_profile(&tape_up_to_quote(), QUOTE_MS).await,
-        "the live profile counts the cached ticks and the quote's page"
-    );
+    answer_live_read(&bridge).await;
+    assert_live_profile_matches_reload(
+        &bridge.recorded,
+        "the cached load goes live too",
+        "the live profile counts the cached ticks and the quote's page",
+    )
+    .await;
 }
 
 #[tokio::test]
 async fn a_load_superseded_by_a_newer_request_seeds_nothing() {
-    let (state, recorded) = connected_state();
-    let events: Arc<dyn BridgeEvents> = recorded.clone();
-    let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
-    let inbound = inbound(&events, &state, &adapter);
+    let bridge = ProfileBridge::connected();
+    let inbound = bridge.inbound();
 
-    assert!(matches!(
-        request_window(&state, SEED_TO_MS, Some(RANGE_END_MS)),
-        ProfileStart::Loading(_)
-    ));
-    let (superseded, page_of_load) = next_profile_page(&state, SUPERSEDED_ID);
+    request_loading_window(&bridge, SEED_TO_MS, Some(RANGE_END_MS));
+    let (superseded, page_of_load) = next_profile_page(&bridge.state, SUPERSEDED_ID);
 
     // The frontend asks for the same window again before the EA answered the
     // page the previous load is awaiting.
-    assert!(matches!(
-        request_window(&state, SEED_TO_MS, Some(RANGE_END_MS)),
-        ProfileStart::Loading(_)
-    ));
+    request_loading_window(&bridge, SEED_TO_MS, Some(RANGE_END_MS));
     assert_ne!(
-        state.tick_controller.lock().unwrap().generation,
+        bridge.state.tick_controller.lock().unwrap().generation,
         superseded,
         "the newer request supersedes the load"
     );
 
     // The EA still answers the superseded page under the id it was asked with.
-    *state.expected_tick_profile.lock().unwrap() =
+    *bridge.state.expected_tick_profile.lock().unwrap() =
         Some((superseded, SUPERSEDED_ID.to_owned(), page_of_load));
     let seed = page(SUPERSEDED_ID, SEED_FROM_MS, SEED_TO_MS, &seed_ticks());
     assert!(matches!(
@@ -710,44 +781,27 @@ async fn a_load_superseded_by_a_newer_request_seeds_nothing() {
     ));
 
     assert!(
-        recorded.named("tick-profile").is_empty(),
+        bridge.recorded.named("tick-profile").is_empty(),
         "a superseded load paints nothing"
     );
-    assert!(accept_quote(&events, &state, SESSION, chart_quote(QUOTE_MS)).is_some());
-    assert!(
-        claim_next_tick_request(&state, &state.next_request_id, Instant::now()).is_none(),
-        "a superseded load seeds no live profile"
-    );
-    assert!(recorded.named(TICK_PROFILE_LIVE_EVENT).is_empty());
+    accept_chart_quote(&bridge);
+    assert_no_queued_read(&bridge.state, "a superseded load seeds no live profile");
+    assert!(bridge.recorded.named(TICK_PROFILE_LIVE_EVENT).is_empty());
 }
 
 #[tokio::test]
 async fn a_load_without_a_live_end_seeds_nothing() {
-    let (state, recorded) = connected_state();
-    let events: Arc<dyn BridgeEvents> = recorded.clone();
-    let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
-    let inbound = inbound(&events, &state, &adapter);
+    let bridge = ProfileBridge::connected();
 
-    assert!(matches!(
-        request_window(&state, SEED_TO_MS, None),
-        ProfileStart::Loading(_)
-    ));
-    next_profile_page(&state, LOAD_ID);
-    let load = page(LOAD_ID, SEED_FROM_MS, SEED_TO_MS, &seed_ticks());
-    assert!(matches!(
-        tick_history(&inbound, page_envelope(&load)).await,
-        InboundOutcome::Continue
-    ));
+    request_loading_window(&bridge, SEED_TO_MS, None);
+    answer_seed_load(&bridge, LOAD_ID).await;
     assert_eq!(
-        recorded.named("tick-profile").len(),
+        bridge.recorded.named("tick-profile").len(),
         1,
         "the one-off load publishes its profile"
     );
 
-    assert!(accept_quote(&events, &state, SESSION, chart_quote(QUOTE_MS)).is_some());
-    assert!(
-        claim_next_tick_request(&state, &state.next_request_id, Instant::now()).is_none(),
-        "a one-off profile is not kept live"
-    );
-    assert!(recorded.named(TICK_PROFILE_LIVE_EVENT).is_empty());
+    accept_chart_quote(&bridge);
+    assert_no_queued_read(&bridge.state, "a one-off profile is not kept live");
+    assert!(bridge.recorded.named(TICK_PROFILE_LIVE_EVENT).is_empty());
 }

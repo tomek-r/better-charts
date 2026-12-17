@@ -393,6 +393,11 @@ export function createBridgeMarketRuntime(
     }
     const { symbol, shownSymbol } = event.payload;
     setChartError(`${symbol} is not available on this account — showing ${shownSymbol}`);
+    if (requestedTickIntervalRef.current !== null && targetSymbol.current === symbol) {
+      // A tick interval carried over a reconnect waited for this symbol; the fallback window is drawn as it comes.
+      requestedTickIntervalRef.current = null;
+      finishPickedSymbol(symbol, 'failed');
+    }
   };
 
   // The same symbol always carries the view over, measured from the newest

@@ -21,6 +21,11 @@
 //! the capability keeps the raw path above unchanged; the keys, the events, the timing lines and the
 //! observer hear the same thing either way.
 //!
+//! Once the handshake negotiated `tick_stream`, the forming bar's re-reads stay on the raw path even
+//! when the EA counts footprint pages: a counted page must come from the EA, while a raw one is
+//! answered from the streamed ticks whenever they cover its window, which then ends where the stream's
+//! coverage does.
+//!
 //! The chart footprint publishes over the same reads: the loaded window's complete bars after each
 //! answered page — so the newest bars reach the chart after the first page instead of after the whole
 //! read — and again when the read finishes, and the forming bar after each whole live re-read, with
@@ -93,6 +98,31 @@ fn reads_footprint_counts(state: &BridgeState) -> bool {
         .expect("footprint capability mutex poisoned")
 }
 
+/// Whether the EA pushes the chart symbol's live ticks, as the handshake negotiated: the host then
+/// answers the live reads out of that buffer itself.
+fn streams_live_ticks(state: &BridgeState) -> bool {
+    *state
+        .tick_stream
+        .lock()
+        .expect("tick stream mutex poisoned")
+}
+
+/// Whether the forming bar's live re-reads ask for counted pages: a counted page must come from the
+/// EA, so a negotiated tick stream follows the forming bar on the raw path, whose page the stream
+/// answers.
+fn live_reads_footprint_counts(state: &BridgeState) -> bool {
+    reads_footprint_counts(state) && !streams_live_ticks(state)
+}
+
+/// The oldest instant the chart footprint's live reads may still ask for, while the chart reads its
+/// ticks at all: the earlier of the forming bar's open and the bar a live read is of.
+pub(crate) fn footprint_live_edge(state: &BridgeState) -> Option<i64> {
+    if !footprint_needed(state) {
+        return None;
+    }
+    footprint_feed(state).live_edge_ms()
+}
+
 /// Replaces the feed with a read of `candles`' window of `symbol` and queues its first page.
 pub(crate) fn start_footprint_read(state: &BridgeState, symbol: &str, candles: &[MarketCandle]) {
     let bars = footprint_window(candles, read_end_ms(state));
@@ -138,7 +168,9 @@ pub(crate) fn follow_footprint_quote(
     if !footprint_needed(state) {
         return;
     }
-    let counts = reads_footprint_counts(state);
+    // The window read keeps whichever page kind it has: only the forming bar's re-read is read raw
+    // while the stream covers it.
+    let counts = live_reads_footprint_counts(state);
     let Some((symbol, forming)) = chart_forming_bars(state, quote_time_ms) else {
         return;
     };
@@ -228,6 +260,8 @@ pub(crate) fn abandon_footprint_read(
         return false;
     };
     let counts = reads_footprint_counts(state);
+    // The forming bar is read raw while the EA streams live ticks, so its live read ends as a raw one.
+    let live_counts = live_reads_footprint_counts(state);
     let chart = chart_footprint::footprint_chart(state);
     let mut feed = footprint_feed(state);
     match read {
@@ -235,8 +269,8 @@ pub(crate) fn abandon_footprint_read(
             // A live read that ends here can leave the forming bar without whole ticks, which whoever
             // reads them hears at once; a closing read that ends here drops the footprint the window held
             // provisionally for the bar the chart left, which it must hear too.
-            let closing = counts && feed.closing_counts_live_read();
-            let dropped = if counts {
+            let closing = live_counts && feed.closing_counts_live_read();
+            let dropped = if live_counts {
                 feed.abandon_counts_live_read()
             } else {
                 feed.abandon_live_read()
@@ -568,8 +602,33 @@ fn read_end_ms(state: &BridgeState) -> i64 {
 /// own clock, or past the quote's own millisecond when that is later, so a read covers the quote that
 /// just arrived even while the heartbeat's clock still lags behind it. A bar that opened on such a
 /// quote reads the trades that opened it instead of its opening millisecond alone.
+///
+/// While the EA streams the chart symbol's ticks past that instant, the read ends where the stream's
+/// coverage does: the stream holds every tick before its end, so the live windows end there and the
+/// host answers them from the buffer instead of asking the EA for them.
 pub(crate) fn quote_read_end_ms(state: &BridgeState, quote_time_ms: i64) -> i64 {
-    read_end_ms(state).max(quote_time_ms.saturating_add(1))
+    match streamed_end_past_quote(state, quote_time_ms) {
+        Some(end_ms) => end_ms,
+        None => read_end_ms(state).max(quote_time_ms.saturating_add(1)),
+    }
+}
+
+/// The end of the streamed ticks the EA pushed for the chart symbol, while that coverage reaches past
+/// the quote at `quote_time_ms`.
+fn streamed_end_past_quote(state: &BridgeState, quote_time_ms: i64) -> Option<i64> {
+    let symbol = market_symbol(state)?;
+    let end_ms = state
+        .live_ticks
+        .lock()
+        .expect("live ticks mutex poisoned")
+        .covered_end(&symbol)?;
+    (end_ms > quote_time_ms).then_some(end_ms)
+}
+
+/// The symbol the chart shows: the live reads follow no other.
+fn market_symbol(state: &BridgeState) -> Option<String> {
+    let market = state.market.lock().expect("market mutex poisoned");
+    market.symbol.clone()
 }
 
 /// The largest tick page the connected EA accepts.
