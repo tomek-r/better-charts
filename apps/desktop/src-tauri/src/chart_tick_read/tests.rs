@@ -1542,3 +1542,185 @@ fn a_live_page_for_another_window_is_ignored_and_an_abandoned_one_is_asked_again
         "the abandoned window is asked again"
     );
 }
+
+/// The page bound the walk continuation cases read with: small enough that a window of a busy feed
+/// is cut, so the walk keeps the ticks a page took and asks only the rest of its window.
+const CONTINUED_PAGE_BOUND: u32 = 1_000;
+
+#[test]
+fn a_truncated_page_keeps_its_ticks_and_asks_only_the_rest_of_its_window() {
+    let (mut driven, step) = DrivenRead::start_with_pane(
+        TickGrouping::Ticks(10),
+        TickFeed::quiet_newest_minute(NOW_MS, 100, 60),
+        CONTINUED_PAGE_BOUND,
+        MAX_PANE_BARS,
+    );
+
+    let step = driven.answer(step, CONTINUED_PAGE_BOUND);
+    assert_eq!(
+        driven.tally.pages,
+        vec![600],
+        "the quiet minute holds six hundred ticks"
+    );
+
+    let second = step
+        .next
+        .expect("the walk asks the window the rate it showed sizes");
+    assert_eq!(
+        second,
+        TickWindow {
+            from_ms: NOW_MS - 139_999,
+            to_ms: NOW_MS - 59_999,
+            max_ticks: CONTINUED_PAGE_BOUND,
+        },
+        "a window a page covered whole is sized by the rate the page showed"
+    );
+
+    let step = driven.answer(step, CONTINUED_PAGE_BOUND);
+    assert_eq!(
+        step.next,
+        Some(TickWindow {
+            from_ms: NOW_MS - 80_040,
+            to_ms: NOW_MS - 59_999,
+            max_ticks: CONTINUED_PAGE_BOUND,
+        }),
+        "the truncated page keeps its ticks and asks only the rest of its window"
+    );
+    assert!(step.draw.is_none(), "a truncated page draws nothing");
+
+    let step = driven.answer(step, CONTINUED_PAGE_BOUND);
+    assert_eq!(
+        driven.tally.pages,
+        vec![600, 1_000, 335],
+        "completing the window costs the rest of it alone, not the whole window again"
+    );
+    let next = step
+        .next
+        .expect("the walk goes on once the window is whole");
+    assert_eq!(
+        next.to_ms,
+        NOW_MS - 139_999,
+        "the walk moved past the whole of the window the truncated page was cut in"
+    );
+}
+
+/// A tick at `time_ms` carrying the price `price`.
+fn priced_tick(time_ms: i64, price: i64) -> PricedTick {
+    PricedTick {
+        time_ms,
+        price: Decimal::new(price, 0),
+        trade: None,
+    }
+}
+
+/// The bars a pane of one-tick bars draws, which the millisecond case reads: one bar a tick.
+const ONE_TICK_BARS_IN_PANE: usize = 4;
+
+#[test]
+fn a_truncated_page_cut_inside_a_millisecond_reads_that_millisecond_again() {
+    let (mut read, step) = ChartTickRead::start(
+        TickGrouping::Ticks(1),
+        NOW_MS,
+        PAGE_BOUND,
+        ONE_TICK_BARS_IN_PANE,
+    );
+    let window = step.next.expect("the read asks for its newest window");
+    let prefix = [
+        priced_tick(window.from_ms, 101),
+        priced_tick(window.from_ms + 1, 102),
+        priced_tick(window.from_ms + 1, 103),
+    ];
+
+    let step = read.accept_page(
+        window.from_ms,
+        window.to_ms,
+        false,
+        prefix.len(),
+        &prefix,
+        PAGE_BOUND,
+    );
+
+    assert!(step.draw.is_none(), "a truncated page draws nothing");
+    let rest = step
+        .next
+        .expect("the walk asks the rest of the window the page was cut in");
+    assert_eq!(
+        rest,
+        TickWindow {
+            from_ms: window.from_ms + 1,
+            to_ms: window.to_ms,
+            max_ticks: PAGE_BOUND,
+        },
+        "the millisecond the page was cut in is read again"
+    );
+
+    let suffix = [
+        priced_tick(window.from_ms + 1, 102),
+        priced_tick(window.from_ms + 1, 103),
+        priced_tick(window.from_ms + 2, 104),
+    ];
+    let step = read.accept_page(
+        rest.from_ms,
+        rest.to_ms,
+        true,
+        suffix.len(),
+        &suffix,
+        PAGE_BOUND,
+    );
+
+    let draw = step.draw.expect("the pane of four one-tick bars fills");
+    assert_eq!(draw.phase, DrawPhase::Opening);
+    let closes: Vec<Decimal> = draw.bars.iter().map(|bar| bar.close).collect();
+    assert_eq!(
+        closes,
+        vec![
+            Decimal::new(101, 0),
+            Decimal::new(102, 0),
+            Decimal::new(103, 0),
+            Decimal::new(104, 0),
+        ],
+        "no tick of the millisecond the page was cut in is lost or read twice"
+    );
+    assert!(step.next.is_none(), "the pane filled");
+}
+
+/// The page bound of the case whose truncated page leaves a rest too large for one page: a page of
+/// 1,250 ticks fills 1,000, so the rate the page showed narrows its window to the narrowest one a
+/// read asks instead of ending the walk.
+const OUTGROWN_PAGE_BOUND: u32 = 1_250;
+
+/// The ticks the truncated page of the outgrown-rest case carries, a millisecond apart: the rest of
+/// its minute is about fifty-nine thousand more, which no page of that bound carries.
+const OUTGROWN_REST_PAGE_TICKS: usize = 1_000;
+
+#[test]
+fn a_truncated_page_whose_rest_outgrows_a_page_is_asked_again_narrower() {
+    let (mut read, step) = ChartTickRead::start(
+        TickGrouping::Ticks(1),
+        NOW_MS,
+        OUTGROWN_PAGE_BOUND,
+        MAX_PANE_BARS,
+    );
+    let window = step.next.expect("the read asks for its newest window");
+    let ticks = spaced_ticks(window.from_ms, ONE_MILLISECOND, OUTGROWN_REST_PAGE_TICKS);
+
+    let step = read.accept_page(
+        window.from_ms,
+        window.to_ms,
+        false,
+        ticks.len(),
+        &ticks,
+        OUTGROWN_PAGE_BOUND,
+    );
+
+    assert!(step.draw.is_none(), "a narrowed window draws nothing");
+    assert_eq!(
+        step.next,
+        Some(TickWindow {
+            from_ms: window.to_ms - NARROWEST_WINDOW_MS,
+            to_ms: window.to_ms,
+            max_ticks: OUTGROWN_PAGE_BOUND,
+        }),
+        "the rest of the window is asked again narrower, from the read's anchor"
+    );
+}

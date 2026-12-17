@@ -1642,8 +1642,11 @@ the reserved key `chart-tick-bars`, and the pages of its live tail under
 back from `newestMs + 1` (half-open), starting with one minute and sizing every
 next window from the rate the page before showed — as wide as the ticks it still
 wants, at most four fifths of the page bound and at most 1024 times the
-window before — so a page rarely comes back truncated; a truncated page is not used
-and its window is asked again narrower, and below one second the walk ends. No page
+window before — so a page rarely comes back truncated. A truncated page keeps the
+ticks before the newest millisecond it answered and asks only the rest of its window,
+from that millisecond, when the rate its ticks showed says the rest fits one page;
+otherwise, or when it was cut inside its first millisecond, it is not used and its
+window is asked again narrower, and below one second the walk ends. No page
 of a chart read asks for more than 50,000 ticks, however wide the negotiated page
 bound is, so one page stays a quick read for MT5 even on a dense feed. An opening
 read stops once it holds the chart's pane of bars, once it has read four pages that
