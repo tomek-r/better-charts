@@ -1,11 +1,12 @@
-import type { IChartApi, ISeriesApi } from 'lightweight-charts';
+import type { AutoscaleInfoProvider, IChartApi, ISeriesApi } from 'lightweight-charts';
 import type { ChartSeriesPrimitive } from '../surface/chartSeriesPrimitive';
-import type { IndicatorPlot } from './indicatorFrame';
+import type { IndicatorLevel, IndicatorPlot } from './indicatorFrame';
+import { visibleLevelPrices } from './indicatorLevels';
 import { priceFormatOf } from './indicatorPanes';
 import { IndicatorPlotHandles } from './indicatorPlotHandles';
 import { IndicatorPlotMarkers, type IndicatorMarkerShape } from './indicatorPlotMarkers';
 import { PLOT_STYLE_RULES, type IndicatorPlotSeries, type PlotStyleRule } from './indicatorPlotStyles';
-import { closedBarsFloor } from './indicatorScaleFit';
+import { closedBarsFloor, levelsRange } from './indicatorScaleFit';
 
 /** The library's own names for its column and area series, which `seriesType()` reports back. */
 const HISTOGRAM_SERIES_TYPE = 'Histogram';
@@ -19,6 +20,12 @@ const handlePrimitives = new WeakMap<IndicatorPlotSeries, IndicatorPlotHandles>(
 
 /** Each plot's style rule, keyed by its series so the rule goes away with the series. */
 const plotStyleRules = new WeakMap<IndicatorPlotSeries, PlotStyleRule>();
+
+/**
+ * Each plot's own autoscale provider, before any level widens it, keyed by its series so it goes away
+ * with the series. A level range composes over this one rather than over the last range it installed.
+ */
+const plotScaleBases = new WeakMap<IndicatorPlotSeries, AutoscaleInfoProvider>();
 
 /**
  * Adds one plot's series at `paneIndex`, writing its values with `precision` decimals when the frame
@@ -80,6 +87,31 @@ export function plotColorOf(series: IndicatorPlotSeries): string {
   return isAreaPlotSeries(series) ? series.options().lineColor : series.options().color;
 }
 
+/**
+ * Widens the pane's scale over `levelPrices`: the level lines `series` hosts then sit inside the pane
+ * instead of running past its edge. Whatever provider the plot itself runs keeps deciding its own range,
+ * so a plot whose values grow during its bar keeps the floor that holds its forming bar out.
+ */
+export function applyLevelsRange(series: IndicatorPlotSeries, levelPrices: readonly number[]): void {
+  series.applyOptions({ autoscaleInfoProvider: levelsRange(plotScaleBases.get(series), levelPrices) });
+}
+
+/**
+ * Widens the pane's scale over the levels `hostSeries` draws as visible lines, so a band as wide as the RSI's
+ * stays inside the pane instead of running past its foot. The plots' own range still decides the rest,
+ * and a level switched off, or an indicator hidden, holds nothing open.
+ */
+export function fitScaleToLevels(
+  hostSeries: IndicatorPlotSeries | undefined,
+  levels: readonly IndicatorLevel[],
+  hidden: boolean,
+): void {
+  if (hostSeries === undefined || levels.length === 0) {
+    return;
+  }
+  applyLevelsRange(hostSeries, visibleLevelPrices(levels, hidden));
+}
+
 /** The style rule `series` was created with; every series comes from `addPlotSeries`. */
 export function plotStyleRuleOf(series: IndicatorPlotSeries): PlotStyleRule {
   const rule = plotStyleRules.get(series);
@@ -133,7 +165,9 @@ function applyClosedBarsFloor(
   if (plot.growsDuringBar !== true || rule.drawsFromZero) {
     return;
   }
-  series.applyOptions({ autoscaleInfoProvider: closedBarsFloor(series, chart) });
+  const floor = closedBarsFloor(series, chart);
+  plotScaleBases.set(series, floor);
+  series.applyOptions({ autoscaleInfoProvider: floor });
 }
 
 /** `series` writing its values with `precision` decimals when the frame states them. */

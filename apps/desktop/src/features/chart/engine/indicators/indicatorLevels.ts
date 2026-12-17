@@ -52,6 +52,17 @@ export function setLevelLinesHidden(
   }
 }
 
+/**
+ * The prices of `levels` whose line is visible, which a pane's scale has to span; a hidden indicator
+ * draws none of them, so none of them holds the scale open.
+ */
+export function visibleLevelPrices(levels: readonly IndicatorLevel[], hidden: boolean): number[] {
+  if (hidden) {
+    return [];
+  }
+  return levels.filter((level) => level.visible !== false).map((level) => level.price);
+}
+
 /** Removes level lines from the series that drew them. */
 export function removeLevelLines(series: ISeriesApi<SeriesType>, lines: readonly IPriceLine[]): void {
   for (const line of lines) {

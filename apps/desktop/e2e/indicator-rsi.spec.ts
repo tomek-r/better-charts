@@ -61,6 +61,11 @@ const BAND_PLOT: IndicatorPlot = { title: 'band', style: 'line', color: DEFAULT_
 const WIDE_BAND_PLOT: IndicatorPlot = { ...BAND_PLOT, lineWidth: PLOT_OVER_FILL_WIDTH };
 /** How far the line rises per bar, so the pane's scale spans both level prices. */
 const BAND_VALUE_STEP = 10;
+/** The band the level-only frame's line stays inside: from its low to its high, both inside the outer bands. */
+const BAND_PLOT_LOW = 60;
+const BAND_PLOT_HIGH = 80;
+/** The pane a frame drawn in a pane of its own lands in: the price pane is zero. */
+const OWN_PANE = 1;
 /** Fill colours no band or line of the chart is drawn in, so a screenshot cannot mistake one for another. */
 const LEVEL_BAND_FILL_COLOR = '#123456';
 const PLOT_EDGE_FILL_COLOR = '#654321';
@@ -188,6 +193,39 @@ function bandFrame(times: readonly number[], fill: IndicatorFill, plot: Indicato
     levels: BAND_LEVELS,
     fills: [fill],
   };
+}
+
+/**
+ * The three bands over a line that stays between 60 and 80, with the lower band switched off unless
+ * `lowerBandVisible`: no band is needed for the scale to fit the line, so only the levels can reach 30.
+ */
+function bandOnlyFrame(times: readonly number[], lowerBandVisible = true): IndicatorFrame {
+  const step = (BAND_PLOT_HIGH - BAND_PLOT_LOW) / Math.max(times.length - 1, 1);
+  return {
+    ...frameOf([BAND_PLOT], times, (_plotIndex, barIndex) => BAND_PLOT_LOW + barIndex * step),
+    levels: lowerBandVisible ? BAND_LEVELS : withoutLowerBand(),
+  };
+}
+
+/** The three bands with the lower one switched off, as the style settings switch a band off. */
+function withoutLowerBand(): IndicatorLevel[] {
+  return BAND_LEVELS.map((level, index) => (index === LOWER_LEVEL_INDEX ? { ...level, visible: false } : level));
+}
+
+/** Draws the band-only frame in a pane of its own and answers the bar times it stands over. */
+async function openBandOnlyFrame(page: Page): Promise<readonly number[]> {
+  const times = await openChartTimes(page);
+  await showFrame(page, DEMO_ID, bandOnlyFrame(times), 'own');
+  return times;
+}
+
+/** Whether the own pane's visible price range spans `price`; false while the pane has no range at all. */
+async function paneShowsPrice(page: Page, price: number): Promise<boolean> {
+  const scale = await page.evaluate((index) => window.__chartTest!.paneScale(index), OWN_PANE);
+  if (scale === null || scale.lowestVisiblePrice === null || scale.highestVisiblePrice === null) {
+    return false;
+  }
+  return scale.lowestVisiblePrice <= price && price <= scale.highestVisiblePrice;
 }
 
 /** The pane's x of a bar, in CSS pixels from the pane's left edge. */
@@ -427,6 +465,26 @@ test('the registry names the RSI and draws it in a pane of its own', () => {
   expect(findChartIndicatorPlugin('rsi')?.title).toBe(rsiPlugin.title);
   expect(findChartIndicatorPlugin('rsi')?.pane).toBe('own');
   expect(indicatorLegendTitle('rsi', resolveSettingValues(rsiPlugin, {}))).toBe('RSI 14 close');
+});
+
+test.describe('the scale the bands set', () => {
+  failOnPageNoise();
+
+  test('the pane holding the bands spans the lower band and the top of the line', async ({ page }) => {
+    await openBandOnlyFrame(page);
+
+    await expect.poll(async () => paneShowsPrice(page, LOWER_BAND)).toBe(true);
+    await expect.poll(async () => paneShowsPrice(page, BAND_PLOT_HIGH)).toBe(true);
+  });
+
+  test('a lower band switched off stops holding the pane scale down to it', async ({ page }) => {
+    const times = await openBandOnlyFrame(page);
+    await expect.poll(async () => paneShowsPrice(page, LOWER_BAND)).toBe(true);
+
+    await showFrame(page, DEMO_ID, bandOnlyFrame(times, false), 'own');
+
+    await expect.poll(async () => paneShowsPrice(page, LOWER_BAND)).toBe(false);
+  });
 });
 
 test.describe('the band a fill paints', () => {

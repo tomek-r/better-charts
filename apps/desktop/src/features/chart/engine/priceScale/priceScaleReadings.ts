@@ -17,6 +17,7 @@ export interface PaneScaleReading {
   readonly autoScale: boolean;
   readonly logarithmic: boolean;
   readonly lowestVisiblePrice: number | null;
+  readonly highestVisiblePrice: number | null;
 }
 
 /** The price pane's scale, that pane's height and the time axis below it, as plain values. */
@@ -45,5 +46,6 @@ export function readPaneScale(chart: IChartApi, index: number): PaneScaleReading
     autoScale: options.autoScale,
     logarithmic: options.mode === PriceScaleMode.Logarithmic,
     lowestVisiblePrice: scale.getVisibleRange()?.from ?? null,
+    highestVisiblePrice: scale.getVisibleRange()?.to ?? null,
   };
 }
