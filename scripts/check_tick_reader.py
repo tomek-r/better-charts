@@ -93,7 +93,10 @@ class BridgeEaSourceGuards(unittest.TestCase):
         # serves the chart's window and every page, so a history or tick history request
         # that reaches the EA's socket fails closed with a correlated error
         # naming the history reader, and the session stays up.
-        self.assertIn('#define BRIDGE_EXPERT_VERSION "1.024"', EA)
+        self.assertIn('#define BRIDGE_EXPERT_VERSION "1.025"', EA)
+        # A symbol record carries the symbol's weekly quote hours (EA 1.025), which
+        # the host uses to close an N-tick bar at a trading break.
+        self.assertIn('\\"quote_sessions\\":"+QuoteSessionsJson(symbol)', EA)
         reason = '"history is served by the history reader"'
         self.assertEqual(EA.count(reason), 2)
         self.assertIn(f'SendCorrelatedHistoryError(JsonStringField(json,"id"),{reason});', EA)

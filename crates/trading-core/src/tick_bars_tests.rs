@@ -1,6 +1,7 @@
 use super::*;
 use crate::footprint::{TickSide, TICK_FLAG_LAST};
-use crate::protocol::PriceBasis;
+use crate::protocol::{PriceBasis, QuoteSession};
+use crate::quote_sessions::from_sessions;
 use crate::volume_profile::{TICK_FLAG_ASK, TICK_FLAG_BID};
 
 /// Ten o'clock UTC on 14 May 2024, on a whole second, so every bar time of these
@@ -293,7 +294,11 @@ fn n_tick_bars_of_ticks_inside_one_second_are_a_second_apart() {
     // second the group before it opened in.
     let ticks = ticks_apart(20, MILLISECONDS_PER_SECOND / 10, "1.0850");
 
-    let hold = held_tick_bars(&bid_priced(&ticks), TickGrouping::Ticks(2));
+    let hold = held_tick_bars(
+        &bid_priced(&ticks),
+        TickGrouping::Ticks(2),
+        &QuoteSchedule::default(),
+    );
 
     let times: Vec<i64> = hold.bars.iter().map(|bar| bar.time_s).collect();
     let expected: Vec<i64> = (0..10).map(|index| FIRST_TICK_S + index).collect();
@@ -306,7 +311,11 @@ fn n_tick_bars_of_ticks_inside_one_second_are_a_second_apart() {
 fn n_tick_bars_keep_the_second_their_first_tick_arrived_in() {
     let ticks = rising_ticks(FIRST_TICK_MS, 4, FIRST_PRICE);
 
-    let hold = held_tick_bars(&bid_priced(&ticks), TickGrouping::Ticks(2));
+    let hold = held_tick_bars(
+        &bid_priced(&ticks),
+        TickGrouping::Ticks(2),
+        &QuoteSchedule::default(),
+    );
 
     let expected = vec![
         bar(FIRST_TICK_S, "1.0850,1.0860,1.0850,1.0860", 2),
@@ -321,7 +330,11 @@ fn a_read_short_of_a_bar_holds_its_oldest_ticks_back() {
     // short of a third at the old end.
     let priced = bid_priced(&rising_ticks(FIRST_TICK_MS, 23, FIRST_PRICE));
 
-    let hold = held_tick_bars(&priced, TickGrouping::Ticks(TICKS_PER_BAR));
+    let hold = held_tick_bars(
+        &priced,
+        TickGrouping::Ticks(TICKS_PER_BAR),
+        &QuoteSchedule::default(),
+    );
 
     let times: Vec<i64> = hold.bars.iter().map(|bar| bar.time_s).collect();
     assert_eq!(times, vec![FIRST_TICK_S + 3, FIRST_TICK_S + 13]);
@@ -333,7 +346,11 @@ fn a_read_short_of_a_bar_holds_its_oldest_ticks_back() {
 #[test]
 fn the_page_before_completes_the_held_bar_and_holds_its_own_short_start() {
     let read = bid_priced(&rising_ticks(FIRST_TICK_MS, 23, FIRST_PRICE));
-    let hold = held_tick_bars(&read, TickGrouping::Ticks(TICKS_PER_BAR));
+    let hold = held_tick_bars(
+        &read,
+        TickGrouping::Ticks(TICKS_PER_BAR),
+        &QuoteSchedule::default(),
+    );
     let older_start_ms = FIRST_TICK_MS - 15 * MILLISECONDS_PER_SECOND;
     let older = bid_priced(&rising_ticks(older_start_ms, 15, "1.2000"));
 
@@ -342,6 +359,7 @@ fn the_page_before_completes_the_held_bar_and_holds_its_own_short_start() {
         &hold.oldest_ticks,
         TickGrouping::Ticks(TICKS_PER_BAR),
         hold.bars[0].time_s,
+        &QuoteSchedule::default(),
     );
 
     // Fifteen older ticks and the three held back make one whole bar of ten, and
@@ -358,7 +376,13 @@ fn a_page_of_ticks_the_chart_also_draws_is_moved_just_before_it() {
     let ticks = bid_priced(&ticks_apart(20, MILLISECONDS_PER_SECOND / 20, "1.2000"));
     let grouping = TickGrouping::Ticks(TICKS_PER_BAR);
 
-    let joined = joined_tick_bars(&ticks, &[], grouping, FIRST_TICK_S);
+    let joined = joined_tick_bars(
+        &ticks,
+        &[],
+        grouping,
+        FIRST_TICK_S,
+        &QuoteSchedule::default(),
+    );
 
     let times: Vec<i64> = joined.bars.iter().map(|bar| bar.time_s).collect();
     assert_eq!(times, vec![FIRST_TICK_S - 2, FIRST_TICK_S - 1]);
@@ -408,7 +432,11 @@ fn a_block_grid_that_does_not_divide_the_day_restarts_at_midnight() {
 fn a_read_starting_mid_block_holds_the_ticks_of_its_oldest_block() {
     let priced = bid_priced(&mid_block_ticks());
 
-    let hold = held_tick_bars(&priced, TickGrouping::Seconds(SECONDS_PER_BAR));
+    let hold = held_tick_bars(
+        &priced,
+        TickGrouping::Seconds(SECONDS_PER_BAR),
+        &QuoteSchedule::default(),
+    );
 
     let expected = vec![
         bar(FIRST_TICK_S + 5, "1.0852,1.0852,1.0852,1.0852", 1),
@@ -423,6 +451,7 @@ fn the_page_before_completes_the_held_block_and_its_own_short_block_waits() {
     let hold = held_tick_bars(
         &bid_priced(&mid_block_ticks()),
         TickGrouping::Seconds(SECONDS_PER_BAR),
+        &QuoteSchedule::default(),
     );
     // Nine, eight and four seconds before ten o'clock: two in one block of five,
     // one in the block after it.
@@ -437,6 +466,7 @@ fn the_page_before_completes_the_held_block_and_its_own_short_block_waits() {
         &hold.oldest_ticks,
         TickGrouping::Seconds(SECONDS_PER_BAR),
         hold.bars[0].time_s,
+        &QuoteSchedule::default(),
     );
 
     // The page's own oldest block is short as well, so its two ticks wait for the
@@ -462,6 +492,7 @@ fn a_joined_block_the_chart_already_draws_from_is_dropped() {
         &held[..2],
         TickGrouping::Seconds(SECONDS_PER_BAR),
         FIRST_TICK_S,
+        &QuoteSchedule::default(),
     );
 
     // A seconds block cannot be moved off its grid, so the bar at the chart's own
@@ -476,7 +507,11 @@ fn a_whole_read_builds_the_bar_a_read_starting_mid_stream_holds_back() {
     // that make a third, which only a whole read draws.
     let priced = bid_priced(&rising_ticks(FIRST_TICK_MS, 23, FIRST_PRICE));
 
-    let bars = whole_tick_bars(&priced, TickGrouping::Ticks(TICKS_PER_BAR));
+    let bars = whole_tick_bars(
+        &priced,
+        TickGrouping::Ticks(TICKS_PER_BAR),
+        &QuoteSchedule::default(),
+    );
 
     let times: Vec<i64> = bars.iter().map(|bar| bar.time_s).collect();
     assert_eq!(
@@ -484,10 +519,13 @@ fn a_whole_read_builds_the_bar_a_read_starting_mid_stream_holds_back() {
         vec![FIRST_TICK_S, FIRST_TICK_S + 10, FIRST_TICK_S + 20]
     );
     assert_eq!(bars[2].volume, 3, "the last three ticks make a bar");
+    let hold = held_tick_bars(
+        &priced,
+        TickGrouping::Ticks(TICKS_PER_BAR),
+        &QuoteSchedule::default(),
+    );
     assert_eq!(
-        held_tick_bars(&priced, TickGrouping::Ticks(TICKS_PER_BAR))
-            .oldest_ticks
-            .len(),
+        hold.oldest_ticks.len(),
         3,
         "the read that starts mid-stream holds those ticks back instead"
     );
@@ -498,8 +536,14 @@ fn a_zero_bar_groups_nothing_and_holds_nothing() {
     let ticks = bid_priced(&rising_ticks(FIRST_TICK_MS, 4, FIRST_PRICE));
     let empty_hold = TickBarHold::default();
 
-    assert_eq!(held_tick_bars(&ticks, TickGrouping::Ticks(0)), empty_hold);
-    assert_eq!(held_tick_bars(&ticks, TickGrouping::Seconds(0)), empty_hold);
+    assert_eq!(
+        held_tick_bars(&ticks, TickGrouping::Ticks(0), &QuoteSchedule::default()),
+        empty_hold
+    );
+    assert_eq!(
+        held_tick_bars(&ticks, TickGrouping::Seconds(0), &QuoteSchedule::default()),
+        empty_hold
+    );
 }
 
 /// The symbol's tick size the range-bar cases measure a range in, and the ranges
@@ -651,7 +695,11 @@ fn no_ticks_build_no_range_bars() {
 fn a_range_read_holds_every_tick_back_and_builds_the_whole_series() {
     let priced = bid_priced(&rising_ticks(FIRST_TICK_MS, 4, FIRST_PRICE));
 
-    let hold = held_tick_bars(&priced, TickGrouping::Range(range_size(TEN_TICK_RANGE)));
+    let hold = held_tick_bars(
+        &priced,
+        TickGrouping::Range(range_size(TEN_TICK_RANGE)),
+        &QuoteSchedule::default(),
+    );
 
     assert_eq!(
         hold.oldest_ticks, priced,
@@ -672,13 +720,19 @@ fn a_range_page_rebuilds_the_series_from_its_older_first_tick() {
     // 1.0850, so the rebuilt series opens on that older tick instead.
     let read = [priced_tick(FIRST_TICK_MS, "1.0861")];
     let grouping = TickGrouping::Range(range_size(TEN_TICK_RANGE));
-    let hold = held_tick_bars(&read, grouping);
+    let hold = held_tick_bars(&read, grouping, &QuoteSchedule::default());
     let older = [priced_tick(
         FIRST_TICK_MS - MILLISECONDS_PER_SECOND,
         "1.0850",
     )];
 
-    let joined = joined_tick_bars(&older, &hold.oldest_ticks, grouping, hold.bars[0].time_s);
+    let joined = joined_tick_bars(
+        &older,
+        &hold.oldest_ticks,
+        grouping,
+        hold.bars[0].time_s,
+        &QuoteSchedule::default(),
+    );
 
     assert_eq!(hold.bars[0].open, dec("1.0861"));
     let expected = vec![
@@ -701,12 +755,23 @@ fn range_size_refuses_zero_ticks_and_a_tick_size_not_above_zero() {
 /// Asserts that continuing the series every split of `walk` builds with the ticks
 /// after it is the series the whole walk builds: the forming bar of the earlier
 /// series takes the later ticks, so a host that reads on never rebuilds a bar.
-fn assert_every_split_continues_the_whole_series(walk: &[PricedTick], grouping: TickGrouping) {
-    let whole = whole_tick_bars(walk, grouping);
+fn assert_every_split_continues_the_whole_series(
+    walk: &[PricedTick],
+    grouping: TickGrouping,
+    schedule: &QuoteSchedule,
+) {
+    let whole = whole_tick_bars(walk, grouping, schedule);
     for split in 0..=walk.len() {
-        let mut continued = whole_tick_bars(&walk[..split], grouping);
-        let forming = continued.pop();
-        continued.extend(extend_tick_bar_fold(forming, &walk[split..], grouping).bars);
+        let (earlier, later) = walk.split_at(split);
+        let mut continued = whole_tick_bars(earlier, grouping, schedule);
+        let forming = continued
+            .pop()
+            .zip(earlier.last())
+            .map(|(bar, newest_tick)| FormingBar {
+                bar,
+                newest_tick_ms: newest_tick.time_ms,
+            });
+        continued.extend(extend_tick_bar_fold(forming, later, grouping, schedule).bars);
 
         assert_eq!(
             continued, whole,
@@ -723,7 +788,7 @@ fn an_n_tick_series_continued_from_its_forming_bar_is_the_whole_series() {
     let walk = bid_priced(&rising_ticks(FIRST_TICK_MS, 23, FIRST_PRICE));
     let grouping = TickGrouping::Ticks(TICKS_PER_BAR);
 
-    assert_every_split_continues_the_whole_series(&walk, grouping);
+    assert_every_split_continues_the_whole_series(&walk, grouping, &QuoteSchedule::default());
 }
 
 #[test]
@@ -733,7 +798,7 @@ fn a_seconds_series_continued_from_its_forming_bar_is_the_whole_series() {
     let walk = bid_priced(&rising_ticks(FIRST_TICK_MS, 13, FIRST_PRICE));
     let grouping = TickGrouping::Seconds(SECONDS_PER_BAR);
 
-    assert_every_split_continues_the_whole_series(&walk, grouping);
+    assert_every_split_continues_the_whole_series(&walk, grouping, &QuoteSchedule::default());
 }
 
 #[test]
@@ -750,23 +815,26 @@ fn a_range_series_continued_from_its_forming_bar_is_the_whole_series() {
     ];
     let grouping = TickGrouping::Range(range_size(TEN_TICK_RANGE));
 
-    assert_every_split_continues_the_whole_series(&walk, grouping);
+    assert_every_split_continues_the_whole_series(&walk, grouping, &QuoteSchedule::default());
 }
 
 #[test]
 fn extending_a_series_with_no_ticks_leaves_its_forming_bar_alone() {
     let forming = bar(FIRST_TICK_S, "1.0850,1.0860,1.0850,1.0855", 4);
+    let forming_bar = FormingBar {
+        bar: forming,
+        newest_tick_ms: FIRST_TICK_MS,
+    };
     let groupings = [
         TickGrouping::Ticks(TICKS_PER_BAR),
         TickGrouping::Seconds(SECONDS_PER_BAR),
         TickGrouping::Range(range_size(TEN_TICK_RANGE)),
     ];
+    let schedule = QuoteSchedule::default();
 
     for grouping in groupings {
-        assert_eq!(
-            extend_tick_bar_fold(Some(forming), &[], grouping).bars,
-            vec![forming]
-        );
+        let fold = extend_tick_bar_fold(Some(forming_bar), &[], grouping, &schedule);
+        assert_eq!(fold.bars, vec![forming]);
     }
 }
 
@@ -778,11 +846,12 @@ fn extending_no_forming_bar_builds_the_series_the_whole_walk_builds() {
         TickGrouping::Seconds(SECONDS_PER_BAR),
         TickGrouping::Range(range_size(TEN_TICK_RANGE)),
     ];
+    let schedule = QuoteSchedule::default();
 
     for grouping in groupings {
         assert_eq!(
-            extend_tick_bar_fold(None, &walk, grouping).bars,
-            whole_tick_bars(&walk, grouping)
+            extend_tick_bar_fold(None, &walk, grouping, &schedule).bars,
+            whole_tick_bars(&walk, grouping, &schedule)
         );
     }
 }
@@ -791,7 +860,10 @@ fn extending_no_forming_bar_builds_the_series_the_whole_walk_builds() {
 fn an_n_tick_forming_bar_takes_three_ticks_and_the_fourth_opens_a_bar_a_second_later() {
     // A forming bar three ticks short of ten, then four ticks all inside its own
     // second: the third makes the bar whole and the fourth opens the next one.
-    let forming = bar(FIRST_TICK_S, "1.0850,1.0870,1.0850,1.0860", 7);
+    let forming = FormingBar {
+        bar: bar(FIRST_TICK_S, "1.0850,1.0870,1.0850,1.0860", 7),
+        newest_tick_ms: FIRST_TICK_MS,
+    };
     let ticks = [
         priced_tick(FIRST_TICK_MS, "1.0861"),
         priced_tick(FIRST_TICK_MS, "1.0862"),
@@ -800,7 +872,8 @@ fn an_n_tick_forming_bar_takes_three_ticks_and_the_fourth_opens_a_bar_a_second_l
     ];
 
     let grouping = TickGrouping::Ticks(TICKS_PER_BAR);
-    let bars = extend_tick_bar_fold(Some(forming), &ticks, grouping).bars;
+    let bars =
+        extend_tick_bar_fold(Some(forming), &ticks, grouping, &QuoteSchedule::default()).bars;
 
     let expected = vec![
         bar(FIRST_TICK_S, "1.0850,1.0870,1.0850,1.0863", 10),
@@ -813,17 +886,21 @@ fn an_n_tick_forming_bar_takes_three_ticks_and_the_fourth_opens_a_bar_a_second_l
 fn a_seconds_tick_of_a_block_older_than_the_forming_bar_is_dropped() {
     // The forming bar is the block ten o'clock's first five seconds make, so a
     // tick of the block before it would rewrite history.
-    let forming = bar(FIRST_TICK_S + 5, "1.0860,1.0862,1.0860,1.0861", 2);
+    let forming = FormingBar {
+        bar: bar(FIRST_TICK_S + 5, "1.0860,1.0862,1.0860,1.0861", 2),
+        newest_tick_ms: second_ms(5),
+    };
     let older_tick = priced_tick(FIRST_TICK_MS, "1.0850");
 
     let bars = extend_tick_bar_fold(
         Some(forming),
         &[older_tick],
         TickGrouping::Seconds(SECONDS_PER_BAR),
+        &QuoteSchedule::default(),
     )
     .bars;
 
-    assert_eq!(bars, vec![forming]);
+    assert_eq!(bars, vec![forming.bar]);
 }
 
 #[test]
@@ -844,9 +921,13 @@ fn whole_tick_bar_fold_records_each_bar_s_trades() {
         traded_tick(second_ms(3), "1.0853"),
         traded_tick(second_ms(4), "1.0854"),
     ];
-    let fold = whole_tick_bar_fold(&ticks, TickGrouping::Ticks(2));
+    let schedule = QuoteSchedule::default();
+    let fold = whole_tick_bar_fold(&ticks, TickGrouping::Ticks(2), &schedule);
 
-    assert_eq!(fold.bars, whole_tick_bars(&ticks, TickGrouping::Ticks(2)));
+    assert_eq!(
+        fold.bars,
+        whole_tick_bars(&ticks, TickGrouping::Ticks(2), &schedule)
+    );
     assert_eq!(
         fold.bar_trades,
         vec![
@@ -870,7 +951,7 @@ fn a_tick_with_no_trade_prices_its_bar_but_adds_no_trade() {
         priced_tick(second_ms(1), "1.0851"),
         traded_tick(second_ms(2), "1.0852"),
     ];
-    let fold = whole_tick_bar_fold(&ticks, TickGrouping::Ticks(2));
+    let fold = whole_tick_bar_fold(&ticks, TickGrouping::Ticks(2), &QuoteSchedule::default());
 
     let volumes: Vec<u64> = fold.bars.iter().map(|bar| bar.volume).collect();
     assert_eq!(volumes, vec![2, 1]);
@@ -891,7 +972,7 @@ fn a_seconds_fold_records_trades_on_the_bar_of_their_block() {
         traded_tick(second_ms(2), "1.0852"),
         traded_tick(second_ms(7), "1.0853"),
     ];
-    let fold = whole_tick_bar_fold(&ticks, TickGrouping::Seconds(5));
+    let fold = whole_tick_bar_fold(&ticks, TickGrouping::Seconds(5), &QuoteSchedule::default());
 
     let times: Vec<i64> = fold.bars.iter().map(|bar| bar.time_s).collect();
     assert_eq!(times, vec![FIRST_TICK_S, FIRST_TICK_S + 5]);
@@ -915,7 +996,11 @@ fn a_range_fold_records_a_breaking_tick_on_the_bar_it_opens() {
         traded_tick(second_ms(2), "1.0857"),
     ];
     let range = RangeSize::new(2, dec("0.0001")).expect("a range");
-    let fold = whole_tick_bar_fold(&ticks, TickGrouping::Range(range));
+    let fold = whole_tick_bar_fold(
+        &ticks,
+        TickGrouping::Range(range),
+        &QuoteSchedule::default(),
+    );
 
     assert_eq!(fold.bars.len(), 2);
     let volumes: Vec<u64> = fold.bars.iter().map(|bar| bar.volume).collect();
@@ -934,18 +1019,22 @@ fn a_range_fold_records_a_breaking_tick_on_the_bar_it_opens() {
 
 #[test]
 fn extending_a_forming_bar_records_only_the_trades_the_ticks_fold_in() {
-    let forming = whole_tick_bars(
+    let schedule = QuoteSchedule::default();
+    let series = whole_tick_bars(
         &[traded_tick(second_ms(0), "1.0850")],
         TickGrouping::Ticks(2),
-    )
-    .last()
-    .copied();
+        &schedule,
+    );
+    let forming = FormingBar {
+        bar: series.last().copied().expect("the bar the tick opens"),
+        newest_tick_ms: second_ms(0),
+    };
     let ticks = [
         traded_tick(second_ms(1), "1.0851"),
         traded_tick(second_ms(2), "1.0852"),
         traded_tick(second_ms(3), "1.0853"),
     ];
-    let fold = extend_tick_bar_fold(forming, &ticks, TickGrouping::Ticks(2));
+    let fold = extend_tick_bar_fold(Some(forming), &ticks, TickGrouping::Ticks(2), &schedule);
 
     assert_eq!(fold.bars.len(), 2);
     assert_eq!(
@@ -969,7 +1058,7 @@ fn a_held_read_trades_line_up_with_the_bars_it_draws() {
         traded_tick(second_ms(3), "1.0853"),
         traded_tick(second_ms(4), "1.0854"),
     ];
-    let hold = held_tick_bars(&ticks, TickGrouping::Ticks(2));
+    let hold = held_tick_bars(&ticks, TickGrouping::Ticks(2), &QuoteSchedule::default());
 
     assert_eq!(hold.oldest_ticks, vec![ticks[0]]);
     assert_eq!(
@@ -994,7 +1083,13 @@ fn a_joined_page_short_of_a_bar_holds_its_ticks_and_draws_nothing() {
         traded_tick(second_ms(1), "1.0851"),
     ];
     let held = [traded_tick(second_ms(6), "1.0852")];
-    let joined = joined_tick_bars(&older, &held, TickGrouping::Seconds(5), FIRST_TICK_S + 5);
+    let joined = joined_tick_bars(
+        &older,
+        &held,
+        TickGrouping::Seconds(5),
+        FIRST_TICK_S + 5,
+        &QuoteSchedule::default(),
+    );
 
     assert!(joined.bars.is_empty());
     assert!(joined.bar_trades.is_empty());
@@ -1003,15 +1098,221 @@ fn a_joined_page_short_of_a_bar_holds_its_ticks_and_draws_nothing() {
 
 #[test]
 fn a_zero_grouping_keeps_one_trade_entry_for_its_forming_bar() {
-    let forming = whole_tick_bars(
+    let series = whole_tick_bars(
         &[traded_tick(second_ms(0), "1.0850")],
         TickGrouping::Ticks(2),
-    )
-    .last()
-    .copied();
+        &QuoteSchedule::default(),
+    );
+    let forming = FormingBar {
+        bar: series.last().copied().expect("the bar the tick opens"),
+        newest_tick_ms: second_ms(0),
+    };
     let ticks = [traded_tick(second_ms(1), "1.0851")];
-    let fold = extend_tick_bar_fold(forming, &ticks, TickGrouping::Ticks(0));
+    let fold = extend_tick_bar_fold(
+        Some(forming),
+        &ticks,
+        TickGrouping::Ticks(0),
+        &QuoteSchedule::default(),
+    );
 
     assert_eq!(fold.bars.len(), 1);
     assert_eq!(fold.bar_trades, vec![Vec::<FootprintTick>::new()]);
+}
+
+/// The seconds and milliseconds of an hour: the nightly schedule's session opens
+/// at 01:00, an hour after each weekday's midnight.
+const HOUR_S: i64 = 3_600;
+const HOUR_MS: i64 = HOUR_S * MILLISECONDS_PER_SECOND;
+
+/// The midnight the cases' first tick of ten o'clock falls ten hours after, in
+/// milliseconds.
+const DAY_START_MS: i64 = DAY_START_S * MILLISECONDS_PER_SECOND;
+
+/// The second and instant the run of Monday's last ticks starts at: 23:59:55,
+/// five seconds before that midnight.
+const MONDAY_LAST_TICKS_S: i64 = DAY_START_S - 5;
+const MONDAY_LAST_TICKS_MS: i64 = MONDAY_LAST_TICKS_S * MILLISECONDS_PER_SECOND;
+
+/// The second and instant the Tuesday session opens at: 01:00.
+const NIGHTLY_OPEN_S: i64 = DAY_START_S + HOUR_S;
+const NIGHTLY_OPEN_MS: i64 = DAY_START_MS + HOUR_MS;
+
+/// The second of the day a nightly session opens at and the second it closes at:
+/// an hour after midnight, up to midnight.
+const NIGHTLY_OPEN_S_OF_DAY: u32 = 3_600;
+const MIDNIGHT_S_OF_DAY: u32 = 86_400;
+
+/// The symbol's nightly schedule: each weekday's quotes run from 01:00 to
+/// midnight, so an hour's break closes Monday before Tuesday's session opens.
+fn nightly_break_schedule() -> QuoteSchedule {
+    let sessions: Vec<QuoteSession> = (1..=5)
+        .map(|day| QuoteSession {
+            day,
+            from_s: NIGHTLY_OPEN_S_OF_DAY,
+            to_s: MIDNIGHT_S_OF_DAY,
+        })
+        .collect();
+    from_sessions(&sessions)
+}
+
+/// One tick a second from `first_ms`, one for each of `prices`, priced as written.
+fn ticks_each_second(first_ms: i64, prices: &[&str]) -> Vec<PricedTick> {
+    let mut ticks = Vec::with_capacity(prices.len());
+    let mut time_ms = first_ms;
+    for &price in prices {
+        ticks.push(priced_tick(time_ms, price));
+        time_ms += MILLISECONDS_PER_SECOND;
+    }
+    ticks
+}
+
+/// The four ticks of Monday's last quotes, a second apart from 23:59:55, priced 1
+/// to 4.
+fn monday_last_ticks() -> Vec<PricedTick> {
+    ticks_each_second(MONDAY_LAST_TICKS_MS, &["1", "2", "3", "4"])
+}
+
+/// The five ticks of the Tuesday session's first seconds, a second apart from its
+/// 01:00 open, priced 5 to 9.
+fn tuesday_open_ticks() -> Vec<PricedTick> {
+    ticks_each_second(NIGHTLY_OPEN_MS, &["5", "6", "7", "8", "9"])
+}
+
+/// The ticks the nightly break splits: Monday's last four, then the first five of
+/// the Tuesday session.
+fn nightly_break_ticks() -> Vec<PricedTick> {
+    let mut ticks = monday_last_ticks();
+    ticks.extend(tuesday_open_ticks());
+    ticks
+}
+
+#[test]
+fn a_nightly_break_splits_n_tick_bars_into_runs_counted_from_each_newest_tick() {
+    let schedule = nightly_break_schedule();
+
+    let hold = held_tick_bars(&nightly_break_ticks(), TickGrouping::Ticks(3), &schedule);
+
+    let times: Vec<i64> = hold.bars.iter().map(|bar| bar.time_s).collect();
+    assert!(
+        times.windows(2).all(|pair| pair[0] < pair[1]),
+        "the bars' times strictly increase"
+    );
+    // Monday's four ticks hold one back and build one whole bar; the Tuesday run
+    // of five is counted from its newest tick, so its first bar holds the two left
+    // over.
+    let expected = vec![
+        bar(MONDAY_LAST_TICKS_S + 1, "2,4,2,4", 3),
+        bar(NIGHTLY_OPEN_S, "5,6,5,6", 2),
+        bar(NIGHTLY_OPEN_S + 2, "7,9,7,9", 3),
+    ];
+    assert_eq!(
+        hold.bars, expected,
+        "no bar holds ticks from both sides of the break"
+    );
+    assert_eq!(
+        hold.oldest_ticks,
+        vec![priced_tick(MONDAY_LAST_TICKS_MS, "1")],
+        "Monday's oldest tick is held back for the page before it"
+    );
+    assert_eq!(
+        hold.bar_trades.len(),
+        hold.bars.len(),
+        "the runs' trades still line up one entry per bar"
+    );
+}
+
+#[test]
+fn the_default_schedule_builds_the_same_n_tick_bars_across_a_break() {
+    let hold = held_tick_bars(
+        &nightly_break_ticks(),
+        TickGrouping::Ticks(3),
+        &QuoteSchedule::default(),
+    );
+
+    // Nine ticks in whole bars of three, the middle one holding ticks from both
+    // sides of the break, as they always have.
+    let expected = vec![
+        bar(MONDAY_LAST_TICKS_S, "1,3,1,3", 3),
+        bar(MONDAY_LAST_TICKS_S + 3, "4,6,4,6", 3),
+        bar(NIGHTLY_OPEN_S + 2, "7,9,7,9", 3),
+    ];
+    assert_eq!(hold.bars, expected);
+    assert!(hold.oldest_ticks.is_empty());
+}
+
+#[test]
+fn a_nightly_break_closes_the_forming_n_tick_bar_when_the_next_tick_opens_a_session() {
+    let forming = FormingBar {
+        bar: bar(MONDAY_LAST_TICKS_S + 3, "1,1,1,1", 1),
+        newest_tick_ms: MONDAY_LAST_TICKS_MS + 3 * MILLISECONDS_PER_SECOND,
+    };
+    let ticks = ticks_each_second(NIGHTLY_OPEN_MS, &["2", "3"]);
+
+    let bars = extend_tick_bar_fold(
+        Some(forming),
+        &ticks,
+        TickGrouping::Ticks(3),
+        &nightly_break_schedule(),
+    )
+    .bars;
+
+    let expected = vec![
+        bar(MONDAY_LAST_TICKS_S + 3, "1,1,1,1", 1),
+        bar(NIGHTLY_OPEN_S, "2,3,2,3", 2),
+    ];
+    assert_eq!(
+        bars, expected,
+        "the forming bar closes on the break and the new session's ticks open a bar of their own"
+    );
+}
+
+#[test]
+fn joining_the_page_before_a_break_completes_the_run_the_chart_started_in() {
+    let grouping = TickGrouping::Ticks(3);
+    let schedule = nightly_break_schedule();
+    let tuesday = tuesday_open_ticks();
+    let read = held_tick_bars(&tuesday, grouping, &schedule);
+
+    // The Tuesday run is counted from its newest tick, so the read holds its two
+    // oldest ticks back and draws the whole bar they leave.
+    assert_eq!(read.oldest_ticks, tuesday[..2].to_vec());
+    assert_eq!(read.bars, vec![bar(NIGHTLY_OPEN_S + 2, "7,9,7,9", 3)]);
+
+    let joined = joined_tick_bars(
+        &monday_last_ticks(),
+        &read.oldest_ticks,
+        grouping,
+        read.bars[0].time_s,
+        &schedule,
+    );
+
+    let expected = vec![
+        bar(MONDAY_LAST_TICKS_S + 1, "2,4,2,4", 3),
+        bar(NIGHTLY_OPEN_S, "5,6,5,6", 2),
+    ];
+    assert_eq!(
+        joined.bars, expected,
+        "the page completes the Tuesday short bar and builds the Monday whole bar before it"
+    );
+    assert_eq!(
+        joined.oldest_ticks,
+        vec![priced_tick(MONDAY_LAST_TICKS_MS, "1")],
+        "Monday's oldest tick waits for the page before it"
+    );
+    assert_eq!(
+        joined.bars[..],
+        held_tick_bars(&nightly_break_ticks(), grouping, &schedule).bars[..2],
+        "joining the page builds the bars one read of every tick builds"
+    );
+}
+
+#[test]
+fn an_n_tick_series_continued_across_a_nightly_break_is_the_whole_series() {
+    let walk = nightly_break_ticks();
+
+    assert_every_split_continues_the_whole_series(
+        &walk,
+        TickGrouping::Ticks(3),
+        &nightly_break_schedule(),
+    );
 }

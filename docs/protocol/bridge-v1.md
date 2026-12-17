@@ -55,7 +55,7 @@ token is required outside development builds.
 {
   "token": "example-token", "terminal_id": "installation-instance-id", "terminal_build": 5000,
   "account_login": "12345678", "broker_server": "Broker-Demo", "chart_symbol": "NAS100",
-  "expert_version": "1.024", "trading_enabled": false,
+  "expert_version": "1.025", "trading_enabled": false,
   "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
   "partial_close": true,
   "tick_stream": true,
@@ -95,7 +95,7 @@ the server's permission; the app's local Settings permission is an additional
 startup restriction, optionally overridden with `MT5_BRIDGE_TRADING_ENABLED`.
 Neither flag submits a command or bypasses execution gates.
 
-The app requires an exact EA `expert_version` match (`1.024` for this build).
+The app requires an exact EA `expert_version` match (`1.025` for this build).
 Since EA 1.023 the EA serves no history at all: every `history_request` and
 every `tick_history_request` that reaches its socket is answered with the
 correlated error `history is served by the history reader` (see "History
@@ -623,6 +623,7 @@ for a different feed.
       "point_size": "0.1", "contract_size": "1", "currency_profit": "USD",
       "currency_base": "USD", "exchange": null, "isin": null, "calc_mode": 2,
       "sector": null, "chart_mode": 0,
+      "quote_sessions": [{"day": 1, "from_s": 0, "to_s": 86400}],
       "volume_min": "0.01", "volume_max": "100",
       "volume_step": "0.01", "trade_mode": 4, "stops_level": 0, "freeze_level": 0,
       "filling_mode": 1, "order_mode": 127, "expiration_mode": 15, "trade_execution": 2
@@ -657,6 +658,13 @@ builds the symbol's bars from the bid and 1 from the last price; older EAs omit
 it, which Rust reads as the bid; any other value rejects the record. The host
 builds tick, seconds and range bars and the footprint's trades from the same
 price.
+`quote_sessions` (EA 1.025+, additive) lists every `SymbolInfoSessionQuote` row
+of every weekday, in MT5's order, as `{day, from_s, to_s}`: `day` 0 is Sunday
+(at most 6), `from_s` and `to_s` are seconds after that day's midnight with
+`from_s < 86400` and `to_s <= 172800`, and a `to_s` at or before `from_s` means
+the row runs past midnight. Older EAs omit the field, and an empty list means
+MT5 lists no quote hours for the symbol. The host uses it only to close an
+N-tick bar at a trading break (see "Chart tick bars").
 Restriction levels and mode masks are unsigned integers passed directly from
 MT5. Selecting a symbol uses the same history feed; it does not create another
 connection. Rust publishes active metadata as the camelCase `symbol-info`
@@ -1659,7 +1667,18 @@ answer timeout) ends the read with the bars it holds.
 **Bars.** An N-tick bar groups N consecutive priced ticks (the bid, else the last
 price), timed at its first tick's second and at least one second after the bar
 before it; a seconds bar groups the ticks of one block of the broker day's grid,
-timed at the block start. The ticks short of the oldest bar a read would draw are
+timed at the block start. An N-tick bar never spans a trading break (owner
+decision 2026-12-17): a break lies between two ticks when a quote session of the
+symbol opens after the earlier tick and no later than the later one. Sessions that
+touch across midnight or across the week's end are one session, so a symbol
+quoting around the clock has no break, while a skipped session — a holiday — is
+a break. A history read counts each run of ticks between breaks from its newest
+tick, so a run's first bar is the short one; a live fold closes the forming bar
+when the next tick opens a new session, so there the last bar before the break is
+short, and a reload may therefore place those bars differently than the live
+series did. A symbol whose record carries no `quote_sessions` (the mirror holds
+none for it, or the EA is older than 1.025) or an empty list gets no break, so its
+N-tick bars are not split. The ticks short of the oldest bar a read would draw are
 held back and completed by the next older page.
 
 **Range bars.** A range bar spans at most `n` of the symbol's tick sizes of price.

@@ -27,9 +27,10 @@
 use std::collections::HashSet;
 
 use trading_core::footprint::FootprintTick;
+use trading_core::quote_sessions::QuoteSchedule;
 use trading_core::tick_bars::{
     extend_tick_bar_fold, held_tick_bars, joined_tick_bars, whole_tick_bar_fold, whole_tick_bars,
-    PricedTick, TickBar, TickGrouping,
+    FormingBar, PricedTick, TickBar, TickGrouping,
 };
 
 /// The most bars one read's pane may ask for: a chart shows at most this many at once, so a read
@@ -198,6 +199,8 @@ struct ContinuedWindow {
 /// filling or the older page it is taking. It names no symbol: its caller binds it to one.
 pub(crate) struct ChartTickRead {
     grouping: TickGrouping,
+    /// The chart symbol's quote hours, which tell where an N-tick bar must close.
+    schedule: QuoteSchedule,
     /// The bars the chart shows at once, which its panes are filled with: at least one and no more
     /// than [`MAX_PANE_BARS`].
     pane_bars: usize,
@@ -234,9 +237,9 @@ pub(crate) struct ChartTickRead {
     oldest_drawn_time_s: i64,
     /// The instant of the oldest tick taken: an older walk reads the ticks before it.
     oldest_tick_ms: i64,
-    /// The newest bar the chart draws, which live ticks extend: the last bar the opening drew, or the
-    /// last bar an older page rebuilt its series to.
-    forming: Option<TickBar>,
+    /// The newest bar the chart draws and the instant of its newest tick, which live ticks extend:
+    /// the last bar the opening drew, or the last bar an older page rebuilt its series to.
+    forming: Option<FormingBar>,
     /// Set once the opening drew, whichever way: only a chart with bars follows the feed.
     opened: bool,
     /// The exclusive end of the ticks the read took: the live tail reads the ticks from here on.
@@ -250,11 +253,12 @@ pub(crate) struct ChartTickRead {
 }
 
 impl ChartTickRead {
-    /// Starts a read of `grouping`'s bars backwards from `newest_ms`, and the window it asks for
-    /// first: `pane_bars` is the bars the chart shows at once, and `page_bound` is the largest page
-    /// the connected peer accepts.
+    /// Starts a read of `grouping`'s bars with the chart symbol's quote `schedule` backwards from
+    /// `newest_ms`, and the window it asks for first: `pane_bars` is the bars the chart shows at
+    /// once, and `page_bound` is the largest page the connected peer accepts.
     pub(crate) fn start(
         grouping: TickGrouping,
+        schedule: QuoteSchedule,
         newest_ms: i64,
         page_bound: u32,
         pane_bars: usize,
@@ -262,6 +266,7 @@ impl ChartTickRead {
         let newest_end_ms = newest_ms.saturating_add(HALF_OPEN_END_OFFSET_MS);
         let mut read = Self {
             grouping,
+            schedule,
             pane_bars: pane_bars.clamp(1, MAX_PANE_BARS),
             phase: DrawPhase::Opening,
             anchor_ms: newest_end_ms,
@@ -516,8 +521,8 @@ impl ChartTickRead {
         if matches!(self.grouping, TickGrouping::Range(_)) {
             self.held_oldest.extend_from_slice(taken);
         }
-        let fold = extend_tick_bar_fold(self.forming, taken, self.grouping);
-        self.forming = fold.bars.last().copied();
+        let fold = extend_tick_bar_fold(self.forming, taken, self.grouping, &self.schedule);
+        self.forming = forming_bar_of(&fold.bars, taken.last().map(|tick| tick.time_ms));
         Some(TickBarsDraw {
             phase: DrawPhase::Live,
             bars: fold.bars,
@@ -633,6 +638,7 @@ impl ChartTickRead {
             &self.held_oldest,
             self.grouping,
             self.oldest_drawn_time_s,
+            &self.schedule,
         );
         self.held_oldest = joined.oldest_ticks;
         if let Some(oldest_tick) = priced.first() {
@@ -646,7 +652,10 @@ impl ChartTickRead {
         if matches!(phase, DrawPhase::Rebuilt) {
             // The rebuild replaces the whole series the chart draws, its newest bar included; an
             // `older` page only puts bars in front of the newest one the chart already draws.
-            self.forming = joined.bars.last().copied();
+            self.forming = forming_bar_of(
+                &joined.bars,
+                self.held_oldest.last().map(|tick| tick.time_ms),
+            );
         }
         ReadStep {
             draw: Some(TickBarsDraw {
@@ -674,7 +683,7 @@ impl ChartTickRead {
         self.opening_priced_ticks = self.opening_priced_ticks.saturating_add(page.len());
         if matches!(self.grouping, TickGrouping::Seconds(_)) {
             self.opening_blocks.extend(
-                whole_tick_bars(page, self.grouping)
+                whole_tick_bars(page, self.grouping, &self.schedule)
                     .into_iter()
                     .map(|bar| bar.time_s),
             );
@@ -692,7 +701,8 @@ impl ChartTickRead {
             // A range bar groups no fixed count of ticks, so only the whole series says how many
             // bars the opening pages hold.
             TickGrouping::Range(_) => {
-                whole_tick_bars(&self.opening_ticks(), self.grouping).len() >= self.pane_bars
+                whole_tick_bars(&self.opening_ticks(), self.grouping, &self.schedule).len()
+                    >= self.pane_bars
             }
         }
     }
@@ -709,12 +719,12 @@ impl ChartTickRead {
     /// The bars the opening pages build, and what an older page needs to join them.
     fn opening_draw(&mut self) -> TickBarsDraw {
         let ticks = self.opening_ticks();
-        let mut hold = held_tick_bars(&ticks, self.grouping);
+        let mut hold = held_tick_bars(&ticks, self.grouping, &self.schedule);
         // A read that holds no whole bar draws the ticks it found as the interval's forming bar.
         if hold.bars.is_empty() {
-            let forming = whole_tick_bar_fold(&hold.oldest_ticks, self.grouping);
-            hold.bars = forming.bars;
-            hold.bar_trades = forming.bar_trades;
+            let folded = whole_tick_bar_fold(&hold.oldest_ticks, self.grouping, &self.schedule);
+            hold.bars = folded.bars;
+            hold.bar_trades = folded.bar_trades;
             hold.oldest_ticks.clear();
         }
         self.held_oldest = hold.oldest_ticks;
@@ -725,7 +735,7 @@ impl ChartTickRead {
         self.opening_priced_ticks = 0;
         self.opening_blocks.clear();
         self.opened = true;
-        self.forming = hold.bars.last().copied();
+        self.forming = forming_bar_of(&hold.bars, ticks.last().map(|tick| tick.time_ms));
         TickBarsDraw {
             phase: DrawPhase::Opening,
             more: self.more(),
@@ -832,6 +842,17 @@ impl ChartTickRead {
     fn more(&self) -> bool {
         !self.ended
     }
+}
+
+/// The forming bar `bars` leaves open, stamped with the newest tick's instant `newest_tick_ms`;
+/// `None` while the draw holds no bar or no tick.
+fn forming_bar_of(bars: &[TickBar], newest_tick_ms: Option<i64>) -> Option<FormingBar> {
+    bars.last()
+        .zip(newest_tick_ms)
+        .map(|(bar, newest_tick_ms)| FormingBar {
+            bar: *bar,
+            newest_tick_ms,
+        })
 }
 
 /// Where the ticks a page hands over end, or `None` when the read can take none of them: a complete

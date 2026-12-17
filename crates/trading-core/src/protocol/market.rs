@@ -152,6 +152,38 @@ impl SymbolSearchRequest {
     }
 }
 
+/// One quote session row MT5 lists for a symbol (`SymbolInfoSessionQuote`): on
+/// `day` (0 = Sunday … 6 = Saturday) quotes run from `from_s` to `to_s`
+/// seconds after that server day's midnight; a `to_s` at or before `from_s`
+/// runs past midnight.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct QuoteSession {
+    pub day: u8,
+    pub from_s: u32,
+    pub to_s: u32,
+}
+
+/// The seconds of a day a quote session row counts its hours from.
+const SECONDS_PER_DAY: u32 = 86_400;
+
+/// MT5's `ENUM_DAY_OF_WEEK` ends at Saturday: 0 is Sunday.
+const LAST_WEEKDAY: u8 = 6;
+
+/// A quote session row may run past midnight into the next day, but no further.
+const QUOTE_SESSION_END_LIMIT_S: u32 = 2 * SECONDS_PER_DAY;
+
+impl QuoteSession {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.day > LAST_WEEKDAY
+            || self.from_s >= SECONDS_PER_DAY
+            || self.to_s > QUOTE_SESSION_END_LIMIT_S
+        {
+            return Err("invalid quote session");
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BrokerSymbol {
     pub symbol: String,
@@ -193,6 +225,11 @@ pub struct BrokerSymbol {
     /// the last price; `None` from EAs older than 1.020.
     #[serde(default)]
     pub chart_mode: Option<u32>,
+    /// MT5's `SymbolInfoSessionQuote` rows: the symbol's weekly quote hours, the
+    /// rows of every weekday in MT5's order; `None` from EAs older than 1.025,
+    /// and an empty list means MT5 lists no quote hours.
+    #[serde(default)]
+    pub quote_sessions: Option<Vec<QuoteSession>>,
     pub volume_min: String,
     pub volume_max: String,
     pub volume_step: String,
@@ -236,6 +273,9 @@ impl BrokerSymbol {
             .is_some_and(|chart_mode| !is_known_chart_mode(chart_mode))
         {
             return Err("invalid chart mode");
+        }
+        for session in self.quote_sessions.iter().flatten() {
+            session.validate()?;
         }
         match (&self.tick_value_profit, &self.tick_value_loss) {
             (None, None) => {}

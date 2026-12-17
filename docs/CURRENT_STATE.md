@@ -47,6 +47,19 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   pages), until 500 bars are built or the 1,000,000-tick budget is spent, and
   publishes only the bars on `chart-tick-bars`, which the chart draws exactly as an
   accepted MT5 window. No raw tick of the read reaches the frontend.
+  An N-tick bar never spans a trading break (owner decision 2026-12-17): the host
+  closes the forming bar wherever the symbol's quote hours open a session after
+  the tick before it and no later than the next one, so a bar holds one session's
+  ticks. Sessions that run into each other overnight or across the weekend are
+  one session, so a symbol quoting around the clock has no break, while a session
+  the broker skips (a holiday) is a break. A history read builds each run of ticks
+  between breaks from its newest tick, so a run's first bar is the short one; the
+  live fold closes the bar the next tick's session leaves behind, so the last bar
+  before the break is short there, and a reload can place those bars differently
+  than the live series did. Known limits: without the symbol's quote hours (an EA
+  older than 1.025, or a symbol MT5 lists no hours for) N-tick bars are not split
+  at all, and MT5 lists weekly hours only, so a holiday registers as a break only
+  because no tick arrives until a later session opens.
   Once the opening has drawn, the host keeps the bars following the feed itself:
   each accepted quote of the chart symbol asks the read for MT5's ticks after the
   ones it took (pages on the reserved indicator ticks key `chart-tick-bars-live`,
@@ -86,7 +99,7 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   arrive only on a changed quote, so a quiet feed streams nothing; a millisecond
   holding more ticks than one frame may restarts the stream, and that window is then
   read from the history reader; and the stream needs EA 1.021, so older EAs keep the request path
-  unchanged. EA 1.021 compiled in MetaEditor; EA 1.022 to 1.024 have not been
+  unchanged. EA 1.021 compiled in MetaEditor; EA 1.022 to 1.025 have not been
   compiled there yet (see the open gaps under history below). The EA reads the live stream with
   `CopyTicks` only while the terminal is connected and the symbol is synchronized,
   restarting at a later quote otherwise: the one deliberate exception to the rule

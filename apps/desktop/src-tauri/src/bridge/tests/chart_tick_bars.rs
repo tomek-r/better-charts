@@ -9,6 +9,7 @@ use rust_decimal::Decimal;
 use std::time::Instant;
 use trading_core::footprint::{footprint_trade, TradeRule, TradeWeighting, TICK_FLAG_LAST};
 use trading_core::protocol::{MarketTick, PriceBasis, TickStream};
+use trading_core::quote_sessions::QuoteSchedule;
 use trading_core::tick_bars::{priced_ticks, whole_tick_bars, TickBar, TickGrouping};
 use trading_core::volume_profile::{TICK_FLAG_ASK, TICK_FLAG_BID};
 
@@ -390,6 +391,7 @@ fn tick_bars_of(ticks: &[MarketTick]) -> Vec<TickBar> {
     whole_tick_bars(
         &priced_ticks(ticks, rule.basis, |tick| footprint_trade(tick, rule)),
         TickGrouping::Ticks(TICKS_PER_BAR),
+        &QuoteSchedule::default(),
     )
 }
 

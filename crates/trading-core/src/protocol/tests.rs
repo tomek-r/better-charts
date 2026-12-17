@@ -1038,6 +1038,7 @@ fn validates_symbol_search_and_serializes_snake_case() {
         calc_mode: None,
         sector: None,
         chart_mode: None,
+        quote_sessions: None,
         volume_min: "0.01".into(),
         volume_max: "100".into(),
         volume_step: "0.01".into(),
@@ -1168,6 +1169,7 @@ fn rejects_invalid_broker_symbol_parameters() {
         calc_mode: None,
         sector: None,
         chart_mode: None,
+        quote_sessions: None,
         volume_min: "0".into(),
         volume_max: "1".into(),
         volume_step: "0.01".into(),
@@ -1288,6 +1290,54 @@ fn broker_symbol_classification_fields_are_optional_and_never_blank() {
                 "{blank:?} must not pass as {field}"
             );
         }
+    }
+}
+
+#[test]
+fn broker_symbol_quote_sessions_are_optional_and_validated() {
+    let with_quote_sessions = |quote_sessions: Option<serde_json::Value>| -> BrokerSymbol {
+        let mut payload = broker_symbol_payload();
+        if let Some(quote_sessions) = quote_sessions {
+            payload["quote_sessions"] = quote_sessions;
+        }
+        serde_json::from_value(payload).unwrap()
+    };
+
+    // An EA 1.025+ reports the symbol's weekly quote hours, and the rows
+    // round-trip under their own name in MT5's order.
+    let rows = serde_json::json!([
+        {"day": 1, "from_s": 3600, "to_s": 86400},
+        {"day": 0, "from_s": 79200, "to_s": 3600},
+    ]);
+    let reported = with_quote_sessions(Some(rows.clone()));
+    reported.validate().unwrap();
+    let encoded = serde_json::to_value(&reported).unwrap();
+    assert_eq!(encoded["quote_sessions"], rows);
+    assert_eq!(
+        serde_json::from_value::<BrokerSymbol>(encoded).unwrap(),
+        reported
+    );
+
+    // Older EAs omit the field: the week's hours are unknown, not empty.
+    let legacy = with_quote_sessions(None);
+    assert_eq!(legacy.quote_sessions, None);
+    legacy.validate().unwrap();
+
+    // A symbol MT5 lists no quote hours for reports an empty list, which is valid.
+    let no_hours = with_quote_sessions(Some(serde_json::json!([])));
+    assert_eq!(no_hours.quote_sessions, Some(Vec::new()));
+    no_hours.validate().unwrap();
+
+    // A row outside the week, or outside one day's hours, names no quote session.
+    for row in [
+        serde_json::json!({"day": 7, "from_s": 0, "to_s": 3600}),
+        serde_json::json!({"day": 1, "from_s": 86400, "to_s": 86400}),
+        serde_json::json!({"day": 1, "from_s": 0, "to_s": 172801}),
+    ] {
+        assert_eq!(
+            with_quote_sessions(Some(serde_json::json!([row]))).validate(),
+            Err("invalid quote session")
+        );
     }
 }
 

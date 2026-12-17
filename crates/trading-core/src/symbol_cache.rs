@@ -165,6 +165,7 @@ mod tests {
             calc_mode: None,
             sector: None,
             chart_mode: None,
+            quote_sessions: None,
             volume_min: "0.01".into(),
             volume_max: "100".into(),
             volume_step: "0.01".into(),

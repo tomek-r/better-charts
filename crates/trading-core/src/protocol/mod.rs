@@ -32,10 +32,10 @@ pub use limits::{
 pub use market::{
     BarUpdate, BrokerSymbol, ChartFeedRequest, FootprintBarCounts, FootprintCarry, FootprintLevel,
     FootprintSide, HistoryRequest, HistorySnapshot, MarketCandle, MarketTick, PriceBasis,
-    QuoteUpdate, SymbolInfoRequest, SymbolInfoResult, SymbolSearchRequest, SymbolSearchResult,
-    TickFootprintHistoryRequest, TickFootprintHistorySnapshot, TickHistoryRequest,
-    TickHistorySnapshot, TickPriceCount, TickPriceHistoryRequest, TickPriceHistorySnapshot,
-    TickStream,
+    QuoteSession, QuoteUpdate, SymbolInfoRequest, SymbolInfoResult, SymbolSearchRequest,
+    SymbolSearchResult, TickFootprintHistoryRequest, TickFootprintHistorySnapshot,
+    TickHistoryRequest, TickHistorySnapshot, TickPriceCount, TickPriceHistoryRequest,
+    TickPriceHistorySnapshot, TickStream,
 };
 pub use orders::{
     protective_price, validate_stop_distances, OrderCancelRequest, OrderCheckError,

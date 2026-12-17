@@ -926,6 +926,8 @@ def symbol_info(symbol: str, description: str) -> dict:
         "volume_min": "0.01", "volume_max": "100.00", "volume_step": "0.01", "trade_mode": 0,
         "stops_level": 0, "freeze_level": 0, "filling_mode": 1, "order_mode": 127,
         "expiration_mode": 15, "trade_execution": 2, "chart_mode": 0,
+        # A weekday market: one quote session a day, Monday through Friday.
+        "quote_sessions": [{"day": day, "from_s": 0, "to_s": 86400} for day in range(1, 6)],
     }
 
 

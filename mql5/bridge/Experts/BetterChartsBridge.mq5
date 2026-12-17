@@ -3,7 +3,7 @@
 //| MT5 bridge: market data and guarded trading commands.   |
 //+------------------------------------------------------------------+
 #property strict
-#define BRIDGE_EXPERT_VERSION "1.024"
+#define BRIDGE_EXPERT_VERSION "1.025"
 #property version BRIDGE_EXPERT_VERSION
 #property description "Better Charts MT5 bridge: market data and trading commands."
 
@@ -1402,6 +1402,30 @@ string AccountTickValuesJson(const string symbol,const double tick_size)
    return unavailable;
   }
 
+// The JSON array of every `SymbolInfoSessionQuote` row of every weekday, in
+// MT5's order: {"day":d,"from_s":f,"to_s":t}, where d is 0 for Sunday and f/t
+// are seconds after that day's midnight (t passes 86400 for a row that runs
+// past midnight). The host closes an N-tick bar wherever a quote session opens,
+// so no bar spans a trading break; a symbol MT5 lists no hours for sends [].
+string QuoteSessionsJson(const string symbol)
+  {
+   string sessions="[";
+   int emitted=0;
+   for(int day=0;day<=6;day++)
+     {
+      datetime from=0,to=0;
+      // MT5 reports false once the index passes that weekday's last row.
+      for(uint index=0;;index++)
+        {
+         if(!SymbolInfoSessionQuote(symbol,(ENUM_DAY_OF_WEEK)day,index,from,to)) break;
+         if(emitted>0) sessions+=",";
+         sessions+=StringFormat("{\"day\":%d,\"from_s\":%I64d,\"to_s\":%I64d}",day,(long)from,(long)to);
+         emitted++;
+        }
+     }
+   return sessions+"]";
+  }
+
 string SymbolMetadataJson(const string symbol)
   {
    const int digits=(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS);
@@ -1421,7 +1445,7 @@ string SymbolMetadataJson(const string symbol)
    const string sector=StringFormat("%I64d",SymbolInfoInteger(symbol,SYMBOL_SECTOR));
    const string chart_mode=StringFormat("%I64d",SymbolInfoInteger(symbol,SYMBOL_CHART_MODE));
    const string metadata=StringFormat("{\"symbol\":\"%s\",\"description\":\"%s\",\"digits\":%d,\"tick_size\":\"%s\",\"volume_min\":\"%s\",\"volume_max\":\"%s\",\"volume_step\":\"%s\",\"trade_mode\":%I64d,\"point_size\":\"%s\",\"contract_size\":\"%s\",\"stops_level\":%I64d,\"freeze_level\":%I64d,\"filling_mode\":%I64d,\"order_mode\":%I64d,\"expiration_mode\":%I64d,\"trade_execution\":%I64d}",JsonEscape(symbol),description,digits,DoubleToString(tick_size,tick_digits),DoubleToString(volume_min,8),DoubleToString(volume_max,8),DoubleToString(volume_step,8),SymbolInfoInteger(symbol,SYMBOL_TRADE_MODE),DoubleToString(point_size,tick_digits),DoubleToString(contract_size,8),SymbolInfoInteger(symbol,SYMBOL_TRADE_STOPS_LEVEL),SymbolInfoInteger(symbol,SYMBOL_TRADE_FREEZE_LEVEL),SymbolInfoInteger(symbol,SYMBOL_FILLING_MODE),SymbolInfoInteger(symbol,SYMBOL_ORDER_MODE),SymbolInfoInteger(symbol,SYMBOL_EXPIRATION_MODE),SymbolInfoInteger(symbol,SYMBOL_TRADE_EXEMODE));
-   return StringSubstr(metadata,0,StringLen(metadata)-1)+","+AccountTickValuesJson(symbol,tick_size)+",\"currency_profit\":\""+profit_currency+"\",\"currency_base\":"+base_currency+",\"exchange\":"+exchange+",\"isin\":"+isin+",\"calc_mode\":"+calc_mode+",\"sector\":"+sector+",\"chart_mode\":"+chart_mode+"}";
+   return StringSubstr(metadata,0,StringLen(metadata)-1)+","+AccountTickValuesJson(symbol,tick_size)+",\"currency_profit\":\""+profit_currency+"\",\"currency_base\":"+base_currency+",\"exchange\":"+exchange+",\"isin\":"+isin+",\"calc_mode\":"+calc_mode+",\"sector\":"+sector+",\"chart_mode\":"+chart_mode+",\"quote_sessions\":"+QuoteSessionsJson(symbol)+"}";
   }
 
 struct PendingSymbolSearch { bool active; string needle; long limit; int cursor; int total; int found; string body; };

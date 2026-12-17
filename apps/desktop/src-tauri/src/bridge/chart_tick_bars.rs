@@ -22,8 +22,8 @@
 use super::footprint_ticks::quote_read_end_ms;
 use super::state::ChartTickReads;
 use super::{
-    bridge_emit, cached_price_basis, cached_tick_size, log_warn, queue_tick_page, session_gate,
-    tauri_events, BridgeEvents, BridgeState, TickHistorySnapshot,
+    bridge_emit, cached_price_basis, cached_quote_schedule, cached_tick_size, log_warn,
+    queue_tick_page, session_gate, tauri_events, BridgeEvents, BridgeState, TickHistorySnapshot,
 };
 use crate::chart_footprint::events::{
     FootprintChart, CHART_FOOTPRINT_EVENT, CHART_FOOTPRINT_FORMING_EVENT,
@@ -337,7 +337,8 @@ pub(crate) fn show_chart_tick_bars_inner(
         return Err("symbol is not the chart's symbol".into());
     }
     let basis = price_basis.unwrap_or_else(|| cached_price_basis(state, &symbol));
-    let (read, step) = ChartTickRead::start(grouping, newest_ms, page_bound, pane_bars);
+    let schedule = cached_quote_schedule(state, &symbol);
+    let (read, step) = ChartTickRead::start(grouping, schedule, newest_ms, page_bound, pane_bars);
     let step = {
         let mut held = HeldChartTickRead {
             symbol,
