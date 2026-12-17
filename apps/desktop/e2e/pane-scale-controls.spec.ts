@@ -1,6 +1,6 @@
 import { expect, test, type JSHandle, type Locator, type Page } from '@playwright/test';
 import type { IndicatorFrame, IndicatorPlot } from '../src/features/chart/engine/indicators/indicatorFrame';
-import { lowestClosedValue } from '../src/features/chart/engine/indicators/indicatorScaleFit';
+import { lowestClosedValue, rangeWithLevels } from '../src/features/chart/engine/indicators/indicatorScaleFit';
 import { DEMO_ID, frameOf, openChartTimes, showFrame } from './helpers/indicatorFrames';
 import { waitTwoAnimationFrames } from './helpers/animationFrames';
 import { openChartMenu } from './helpers/chartMenu';
@@ -397,6 +397,18 @@ test('the lowest closed value leaves the forming bar out', () => {
 test('a plot without a closed bar has no closed value', () => {
   expect(lowestClosedValue([5])).toBeNull();
   expect(lowestClosedValue([])).toBeNull();
+});
+
+test('a range widened over level prices spans every one of them', () => {
+  const range = { minValue: 60, maxValue: 80 };
+
+  expect(rangeWithLevels(range, [70, 50, 30])).toEqual({ minValue: 30, maxValue: 80 });
+  expect(rangeWithLevels(range, [65, 79])).toEqual(range);
+});
+
+test('level prices alone invent no range and no level leaves the range as it was', () => {
+  expect(rangeWithLevels(null, [70, 50, 30])).toBeNull();
+  expect(rangeWithLevels({ minValue: 60, maxValue: 80 }, [])).toEqual({ minValue: 60, maxValue: 80 });
 });
 
 test('a stepped plot that grows during its bar keeps the forming bar low off its pane scale', async ({ page }) => {
