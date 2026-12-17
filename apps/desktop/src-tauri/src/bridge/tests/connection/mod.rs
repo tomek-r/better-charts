@@ -93,11 +93,7 @@ impl RecordingEvents {
 
 impl BridgeEvents for RecordingEvents {
     fn emit_json(&self, event: &str, json: String) {
-        let payload = serde_json::from_str(&json).expect("event payload is valid JSON");
-        self.emitted
-            .lock()
-            .expect("events mutex poisoned")
-            .push((event.to_owned(), payload));
+        super::common::push_emitted_payload(&self.emitted, event, json);
         self.emitted_signal.notify_waiters();
     }
 }
@@ -167,21 +163,31 @@ struct BridgeHarness {
     adapter: ExecutionAdapterState,
 }
 
-/// Starts a bare bridge server on loopback with a fresh session.
-async fn start_bridge(state: BridgeState, adapter: ExecutionAdapterState) -> BridgeHarness {
+/// Binds the bridge's loopback port and builds the harness a test drives it
+/// through. The server half is still unspawned: each starter decides how many
+/// connections that port serves.
+async fn bind_bridge_port(
+    state: &BridgeState,
+    adapter: &ExecutionAdapterState,
+) -> (TcpListener, BridgeHarness) {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind loopback listener");
     let addr = listener.local_addr().expect("listener address");
-    let events = RecordingEvents::new();
-    let endpoint = test_endpoint(addr);
-    let events_dyn: Arc<dyn BridgeEvents> = events.clone();
     let harness = BridgeHarness {
         addr,
-        events,
+        events: RecordingEvents::new(),
         state: state.clone(),
         adapter: adapter.clone(),
     };
+    (listener, harness)
+}
+
+/// Starts a bare bridge server on loopback with a fresh session.
+async fn start_bridge(state: BridgeState, adapter: ExecutionAdapterState) -> BridgeHarness {
+    let (listener, harness) = bind_bridge_port(&state, &adapter).await;
+    let endpoint = test_endpoint(harness.addr);
+    let events_dyn: Arc<dyn BridgeEvents> = harness.events.clone();
     tokio::spawn(async move {
         let Ok((stream, _)) = listener.accept().await else {
             return;
@@ -328,12 +334,23 @@ fn cleanup_journal(path: &std::path::Path) {
     }
 }
 
-/// A command the client can dispatch once the reconciliation gate is open.
+/// A command the client can dispatch once the reconciliation gate is open, bound
+/// to the account `valid_hello` handshakes with.
 fn place_order_intent(id: &str) -> ExecutionIntent {
+    place_order_intent_for_account(id, "001234", "Broker-Demo")
+}
+
+/// The same command bound to the account `account_login` on `broker_server`, for
+/// tests that dispatch for an account other than the handshaken one.
+fn place_order_intent_for_account(
+    id: &str,
+    account_login: &str,
+    broker_server: &str,
+) -> ExecutionIntent {
     ExecutionIntent::new(
         id.to_owned(),
-        "001234".to_owned(),
-        "Broker-Demo".to_owned(),
+        account_login.to_owned(),
+        broker_server.to_owned(),
         ExecutionOperation::PlaceOrder(PlaceOrder {
             symbol: "EURUSD".to_owned(),
             side: ExecOrderSide::Buy,
@@ -478,38 +495,23 @@ fn heartbeat_frame(id: &str, session: Option<&str>, sequence: u64) -> Envelope {
     )
 }
 
-/// A bridge that keeps accepting connections for the whole test: the EA and its
-/// history reader are two connections to the same bridge port.
-async fn start_bridge_for_both_peers() -> BridgeHarness {
-    start_bridge_accepting(
-        BridgeState::default(),
-        ExecutionAdapterState::new(ExecutionSafetyState::unavailable()),
-    )
-    .await
-}
-
-/// The same port with `state` and `adapter`, for a test that drives the
-/// session's negotiated transfer limits or its journals itself.
-async fn start_bridge_accepting(
+/// Serves the bridge port with `handle_connection`, numbering connections like
+/// `run_server`: the first `sessions` connections, or every connection until the
+/// test ends when `sessions` is `None`.
+async fn start_bridge_serving(
     state: BridgeState,
     adapter: ExecutionAdapterState,
+    sessions: Option<u64>,
 ) -> BridgeHarness {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind loopback listener");
-    let addr = listener.local_addr().expect("listener address");
-    let events = RecordingEvents::new();
-    let endpoint = test_endpoint(addr);
-    let harness = BridgeHarness {
-        addr,
-        events: events.clone(),
-        state: state.clone(),
-        adapter: adapter.clone(),
-    };
-    let events_dyn: Arc<dyn BridgeEvents> = events;
+    let (listener, harness) = bind_bridge_port(&state, &adapter).await;
+    let endpoint = test_endpoint(harness.addr);
+    let events_dyn: Arc<dyn BridgeEvents> = harness.events.clone();
     tokio::spawn(async move {
         let mut connection = 0u64;
         loop {
+            if sessions.is_some_and(|sessions| connection >= sessions) {
+                return;
+            }
             let Ok((stream, _)) = listener.accept().await else {
                 return;
             };
@@ -527,6 +529,36 @@ async fn start_bridge_accepting(
     harness
 }
 
+/// A bridge that keeps accepting connections for the whole test: the EA and its
+/// history reader are two connections to the same bridge port.
+async fn start_bridge_for_both_peers() -> BridgeHarness {
+    start_bridge_serving(
+        BridgeState::default(),
+        ExecutionAdapterState::new(ExecutionSafetyState::unavailable()),
+        None,
+    )
+    .await
+}
+
+/// The same port with `state` and `adapter`, for a test that drives the
+/// session's negotiated transfer limits or its journals itself.
+async fn start_bridge_accepting(
+    state: BridgeState,
+    adapter: ExecutionAdapterState,
+) -> BridgeHarness {
+    start_bridge_serving(state, adapter, None).await
+}
+
+/// A loopback socket pair with no bridge behind it: the client end a frame
+/// arrives on and the stream the test's own flush or inbound handler writes to.
+async fn direct_socket_pair() -> (BridgeClient, TcpStream) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().unwrap();
+    let client = BridgeClient::connect(addr).await.unwrap();
+    let (stream, _) = listener.accept().await.unwrap();
+    (client, stream)
+}
+
 /// A bridge with a live EA session: the EA's socket and the handshake that
 /// established it. The client must stay alive for the session to stay live.
 async fn start_ea_session_with_hello(hello: Envelope) -> (BridgeHarness, BridgeClient, Handshake) {
@@ -541,6 +573,15 @@ async fn start_ea_session_with_hello(hello: Envelope) -> (BridgeHarness, BridgeC
 /// A bridge with a live EA session handshaken with the default `valid_hello`.
 async fn start_ea_session() -> (BridgeHarness, BridgeClient, Handshake) {
     start_ea_session_with_hello(valid_hello(None)).await
+}
+
+/// A default harness and the client whose EA side handshook with it, together
+/// with the handshake that established the session.
+async fn handshaken_client() -> (BridgeHarness, BridgeClient, Handshake) {
+    let harness = default_harness().await;
+    let mut client = BridgeClient::connect(harness.addr).await.unwrap();
+    let handshake = complete_handshake(&mut client, &harness).await;
+    (harness, client, handshake)
 }
 
 /// Sends `hello` on `ea` and returns the session the host established and the
@@ -677,6 +718,33 @@ fn candle_json(time_ms: i64) -> serde_json::Value {
     })
 }
 
+/// The first instant of the ticks the streamed frames of these tests carry.
+const TICK_STREAM_FROM_MS: i64 = 1_000;
+/// The end of the ticks the streamed frames of these tests carry.
+const TICK_STREAM_TO_MS: i64 = 2_000;
+
+/// The plumbing the tick stream frame tests share: one frame of `symbol` over
+/// `[from_ms, to_ms)` with a tick at each of `tick_times_ms`.
+fn tick_stream_payload(
+    symbol: &str,
+    from_ms: i64,
+    to_ms: i64,
+    tick_times_ms: &[i64],
+) -> serde_json::Value {
+    let ticks: Vec<serde_json::Value> = tick_times_ms
+        .iter()
+        .map(|time_ms| {
+            serde_json::json!({
+                "time_ms": time_ms, "bid": "100.0", "ask": "100.1", "last": "0.0",
+                "volume": 0, "volume_real": "0", "flags": 6,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "symbol": symbol, "from_ms": from_ms, "to_ms": to_ms, "tick_size": "0.1", "ticks": ticks,
+    })
+}
+
 /// Answers the chart's window on the history socket, leaving the server with
 /// `EURUSD` candles in place — the state a page or a series read must not
 /// disturb — and then takes the chart feed request the EA is asked to follow.
@@ -721,4 +789,109 @@ async fn answer_window_history(attached: &mut Attached) {
             timeframe: attached.window.timeframe.clone(),
         }
     );
+}
+
+/// The payload of the first `event` the server emitted.
+fn emitted(harness: &BridgeHarness, event: &str) -> serde_json::Value {
+    harness
+        .events
+        .events()
+        .into_iter()
+        .find(|(name, _)| name == event)
+        .map(|(_, payload)| payload)
+        .expect("event emitted")
+}
+
+/// The session the live bridge connection serves is still `session`.
+fn assert_live_session(attached: &Attached, session: &str) {
+    assert_eq!(
+        attached
+            .harness
+            .state
+            .current_session
+            .lock()
+            .unwrap()
+            .as_deref(),
+        Some(session)
+    );
+}
+
+/// A history reader attached to the default EA session, offering `offer`, whose
+/// chart window is already answered.
+async fn attach_reader_with_answered_window_for(offer: ServiceOffer) -> Attached {
+    let mut attached = attach_history_reader_with(offer).await;
+    answer_window_history(&mut attached).await;
+    attached
+}
+
+/// `attach_reader_with_answered_window_for` with the default offer.
+async fn attach_reader_with_answered_window() -> Attached {
+    attach_reader_with_answered_window_for(ServiceOffer::raw()).await
+}
+
+/// Publishes a `GBPUSD` M1 market snapshot on the session, the way the chart
+/// does when the user switches ticker.
+fn publish_gbp_chart(harness: &BridgeHarness, session: &str) {
+    let events: Arc<dyn BridgeEvents> = harness.events.clone();
+    publish_market(
+        &events,
+        &harness.state,
+        session,
+        MarketSnapshot {
+            symbol: Some("GBPUSD".into()),
+            timeframe: Some("M1".into()),
+            complete: true,
+            candles: vec![],
+        },
+    );
+}
+
+/// Sends an `error` of `id` on the history connection that serves `session`,
+/// the way the history reader reports a request it could not serve.
+async fn send_history_error(attached: &mut Attached, id: &str, session: &str, message: &str) {
+    let error = BridgeClient::envelope(
+        MessageType::Error,
+        id,
+        Some(session),
+        serde_json::json!({
+            "code": "INTERNAL_ERROR",
+            "message": message,
+            "retryable": false
+        }),
+    );
+    attached.service.send(error).await.unwrap();
+}
+
+/// Sends a `heartbeat` of `heartbeat_id` on the EA's socket and asserts the ack
+/// that answers it. The history connection is in-order, so the ack proves the
+/// server already dispatched every earlier frame.
+async fn ack_ea_heartbeat(attached: &mut Attached, heartbeat_id: &str, sequence: u64) {
+    let heartbeat = heartbeat_frame(heartbeat_id, Some(&attached.handshake.session), sequence);
+    attached.ea.send(heartbeat).await.unwrap();
+    let ack = attached
+        .ea
+        .recv(FRAME_DEADLINE)
+        .await
+        .expect("session still open");
+    assert_eq!(ack.message_type, MessageType::HeartbeatAck);
+}
+
+/// `ack_ea_heartbeat`, and the session it was served for is still the live one.
+async fn assert_ea_session_alive(attached: &mut Attached, heartbeat_id: &str, sequence: u64) {
+    ack_ea_heartbeat(attached, heartbeat_id, sequence).await;
+    assert_live_session(attached, &attached.handshake.session);
+}
+
+/// Sends a `heartbeat` of `heartbeat_id` on the history connection and asserts
+/// the ack that answers it. That connection is in-order too, so the ack proves
+/// the server already dispatched every earlier frame.
+async fn ack_history_heartbeat(attached: &mut Attached, heartbeat_id: &str, sequence: u64) {
+    let heartbeat = heartbeat_frame(heartbeat_id, Some(&attached.handshake.session), sequence);
+    attached.service.send(heartbeat).await.unwrap();
+    let ack = attached
+        .service
+        .recv(FRAME_DEADLINE)
+        .await
+        .expect("still connected");
+    assert_eq!(ack.message_type, MessageType::HeartbeatAck);
 }

@@ -3,23 +3,9 @@ use trading_core::protocol::ChartFeedRequest;
 
 #[tokio::test]
 async fn valid_heartbeat_publishes_status_and_returns_ack() {
-    let harness = default_harness().await;
-    let mut client = BridgeClient::connect(harness.addr).await.unwrap();
-    let handshake = complete_handshake(&mut client, &harness).await;
-    client
-        .send(BridgeClient::envelope(
-            MessageType::Heartbeat,
-            "hb-2",
-            Some(&handshake.session),
-            serde_json::json!({
-                "sequence": 2,
-                "terminal_connected": true,
-                "account_connected": true,
-                "broker_server": "Broker-Demo"
-            }),
-        ))
-        .await
-        .unwrap();
+    let (harness, mut client, handshake) = handshaken_client().await;
+    let heartbeat = heartbeat_frame("hb-2", Some(&handshake.session), 2);
+    client.send(heartbeat).await.unwrap();
 
     let ack = client
         .recv(Duration::from_secs(2))
@@ -40,9 +26,7 @@ async fn valid_heartbeat_publishes_status_and_returns_ack() {
 
 #[tokio::test]
 async fn unsupported_client_message_closes_connection() {
-    let harness = default_harness().await;
-    let mut client = BridgeClient::connect(harness.addr).await.unwrap();
-    let handshake = complete_handshake(&mut client, &harness).await;
+    let (_harness, mut client, handshake) = handshaken_client().await;
     let session = handshake.session.clone();
     // Tick history is server -> EA only.
     client
@@ -64,9 +48,7 @@ async fn unsupported_client_message_closes_connection() {
 
 #[tokio::test]
 async fn heartbeat_from_wrong_broker_closes_connection() {
-    let harness = default_harness().await;
-    let mut client = BridgeClient::connect(harness.addr).await.unwrap();
-    let handshake = complete_handshake(&mut client, &harness).await;
+    let (harness, mut client, handshake) = handshaken_client().await;
     let session = handshake.session.clone();
     client
         .send(BridgeClient::envelope(
@@ -96,10 +78,7 @@ async fn heartbeat_from_wrong_broker_closes_connection() {
 
 #[tokio::test]
 async fn flush_outbound_drains_pending_slots_in_order() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().unwrap();
-    let mut client = BridgeClient::connect(addr).await.unwrap();
-    let (stream, _) = listener.accept().await.unwrap();
+    let (mut client, stream) = direct_socket_pair().await;
     let stream = stream.into_std().unwrap();
     let mut stream = tokio::net::TcpStream::from_std(stream).unwrap();
 
@@ -216,10 +195,7 @@ async fn flush_outbound_drains_pending_slots_in_order() {
 
 #[tokio::test]
 async fn superseded_session_cannot_claim_new_session_outbound_slots() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().unwrap();
-    let mut client = BridgeClient::connect(addr).await.unwrap();
-    let (mut stream, _) = listener.accept().await.unwrap();
+    let (mut client, mut stream) = direct_socket_pair().await;
 
     let state = BridgeState::default();
     *state.current_session.lock().unwrap() = Some("session-new".to_owned());
@@ -245,9 +221,7 @@ async fn superseded_session_cannot_claim_new_session_outbound_slots() {
 
 #[tokio::test]
 async fn heartbeat_market_session_is_stored_and_clears_when_absent() {
-    let harness = default_harness().await;
-    let mut client = BridgeClient::connect(harness.addr).await.unwrap();
-    let handshake = complete_handshake(&mut client, &harness).await;
+    let (harness, mut client, handshake) = handshaken_client().await;
 
     client
         .send(BridgeClient::envelope(
@@ -285,20 +259,8 @@ async fn heartbeat_market_session_is_stored_and_clears_when_absent() {
 
     // A later heartbeat without the field clears the observation, so the
     // submission gate fails closed instead of trusting a stale session.
-    client
-        .send(BridgeClient::envelope(
-            MessageType::Heartbeat,
-            "hb-ms-2",
-            Some(&handshake.session),
-            serde_json::json!({
-                "sequence": 12,
-                "terminal_connected": true,
-                "account_connected": true,
-                "broker_server": "Broker-Demo"
-            }),
-        ))
-        .await
-        .unwrap();
+    let without_market_session = heartbeat_frame("hb-ms-2", Some(&handshake.session), 12);
+    client.send(without_market_session).await.unwrap();
     let _ = client.recv(Duration::from_secs(2)).await.expect("ack");
     assert!(harness
         .state
@@ -311,9 +273,7 @@ async fn heartbeat_market_session_is_stored_and_clears_when_absent() {
 
 #[tokio::test]
 async fn heartbeat_broker_utc_offset_is_stored_and_invalid_offset_rejected() {
-    let harness = default_harness().await;
-    let mut client = BridgeClient::connect(harness.addr).await.unwrap();
-    let handshake = complete_handshake(&mut client, &harness).await;
+    let (harness, mut client, handshake) = handshaken_client().await;
     let heartbeat = |id: &str, sequence: u64, offset: serde_json::Value| {
         BridgeClient::envelope(
             MessageType::Heartbeat,
@@ -346,20 +306,8 @@ async fn heartbeat_broker_utc_offset_is_stored_and_invalid_offset_rejected() {
     );
 
     // A heartbeat without the field (older EA) clears it.
-    client
-        .send(BridgeClient::envelope(
-            MessageType::Heartbeat,
-            "hb-off-3",
-            Some(&handshake.session),
-            serde_json::json!({
-                "sequence": 23,
-                "terminal_connected": true,
-                "account_connected": true,
-                "broker_server": "Broker-Demo"
-            }),
-        ))
-        .await
-        .unwrap();
+    let without_offset = heartbeat_frame("hb-off-3", Some(&handshake.session), 23);
+    client.send(without_offset).await.unwrap();
     let _ = client.recv(Duration::from_secs(2)).await.expect("ack");
     assert_eq!(
         harness
@@ -393,9 +341,7 @@ async fn heartbeat_broker_utc_offset_is_stored_and_invalid_offset_rejected() {
 
 #[tokio::test]
 async fn heartbeat_with_malformed_market_session_is_rejected() {
-    let harness = default_harness().await;
-    let mut client = BridgeClient::connect(harness.addr).await.unwrap();
-    let handshake = complete_handshake(&mut client, &harness).await;
+    let (harness, mut client, handshake) = handshaken_client().await;
     client
         .send(BridgeClient::envelope(
             MessageType::Heartbeat,
@@ -433,10 +379,7 @@ async fn heartbeat_with_malformed_market_session_is_rejected() {
 
 #[tokio::test]
 async fn heartbeat_from_a_stale_session_is_ignored_without_ack() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().unwrap();
-    let mut client = BridgeClient::connect(addr).await.unwrap();
-    let (mut stream, _) = listener.accept().await.unwrap();
+    let (mut client, mut stream) = direct_socket_pair().await;
 
     let state = BridgeState::default();
     *state.current_session.lock().unwrap() = Some("session-current".to_owned());
@@ -450,17 +393,7 @@ async fn heartbeat_from_a_stale_session_is_ignored_without_ack() {
     };
     let mut last_heartbeat = tokio::time::Instant::now();
     let liveness_before = last_heartbeat;
-    let message = BridgeClient::envelope(
-        MessageType::Heartbeat,
-        "hb-stale",
-        Some("session-stale"),
-        serde_json::json!({
-            "sequence": 41,
-            "terminal_connected": true,
-            "account_connected": true,
-            "broker_server": "Broker-Demo"
-        }),
-    );
+    let message = heartbeat_frame("hb-stale", Some("session-stale"), 41);
 
     let outcome = heartbeat(&mut stream, &inbound, message, &mut last_heartbeat).await;
 

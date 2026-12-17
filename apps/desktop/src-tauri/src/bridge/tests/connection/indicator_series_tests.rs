@@ -5,16 +5,8 @@ use super::*;
 
 const WAIT: Duration = Duration::from_secs(2);
 
-/// The payload of the first `event` the server emitted.
-fn emitted(harness: &BridgeHarness, event: &str) -> serde_json::Value {
-    harness
-        .events
-        .events()
-        .into_iter()
-        .find(|(name, _)| name == event)
-        .map(|(_, payload)| payload)
-        .expect("event emitted")
-}
+/// What the history reader says about a series page it could not synchronize.
+const SERIES_SYNC_TIMEOUT: &str = "history page synchronization timed out";
 
 /// Every `indicator-series` payload emitted so far, in emission order.
 fn series_events(harness: &BridgeHarness) -> Vec<serde_json::Value> {
@@ -91,20 +83,45 @@ async fn send_series_snapshot(
         .unwrap();
 }
 
-#[tokio::test]
-async fn series_page_is_written_with_its_anchor_and_published_on_its_own_event() {
-    let mut attached = attach_history_reader().await;
-    answer_window_history(&mut attached).await;
-    let session = attached.handshake.session.clone();
+/// The page request a test queued on its attached history reader, with the
+/// reader and the session its connection serves.
+struct QueuedSeriesPage {
+    attached: Attached,
+    session: String,
+    request_id: String,
+    request: HistoryRequest,
+}
 
+/// Attaches a history reader with its chart window answered, then queues one
+/// `key` series page of `timeframe` anchored at `before_ms` and reads the page
+/// request off the history socket.
+async fn queue_series_page(key: &str, timeframe: &str, before_ms: Option<i64>) -> QueuedSeriesPage {
+    let mut attached = attach_reader_with_answered_window().await;
+    let session = attached.handshake.session.clone();
     let (request_id, request) = write_series_page(
         &attached.harness,
         &mut attached.service,
-        "macd-h1",
-        "H1",
-        Some(1_000),
+        key,
+        timeframe,
+        before_ms,
     )
     .await;
+    QueuedSeriesPage {
+        attached,
+        session,
+        request_id,
+        request,
+    }
+}
+
+#[tokio::test]
+async fn series_page_is_written_with_its_anchor_and_published_on_its_own_event() {
+    let QueuedSeriesPage {
+        mut attached,
+        session,
+        request_id,
+        request,
+    } = queue_series_page("macd-h1", "H1", Some(1_000)).await;
     assert_eq!(request.symbol, "EURUSD");
     assert_eq!(request.timeframe, "H1");
     assert_eq!(request.bars, 200);
@@ -156,18 +173,12 @@ async fn series_page_is_written_with_its_anchor_and_published_on_its_own_event()
 
 #[tokio::test]
 async fn newest_bars_are_asked_for_past_the_wall_clock_and_echo_a_null_anchor() {
-    let mut attached = attach_history_reader().await;
-    answer_window_history(&mut attached).await;
-    let session = attached.handshake.session.clone();
-
-    let (request_id, request) = write_series_page(
-        &attached.harness,
-        &mut attached.service,
-        "rsi-m15",
-        "M15",
-        None,
-    )
-    .await;
+    let QueuedSeriesPage {
+        mut attached,
+        session,
+        request_id,
+        request,
+    } = queue_series_page("rsi-m15", "M15", None).await;
     assert!(
         request.before_ms.is_some_and(|anchor| anchor > now_ms()),
         "the newest bars need an anchor past the wall clock"
@@ -197,19 +208,13 @@ async fn newest_bars_are_asked_for_past_the_wall_clock_and_echo_a_null_anchor() 
 
 #[tokio::test]
 async fn two_keys_in_flight_each_answer_under_their_own_key() {
-    let mut attached = attach_history_reader().await;
-    answer_window_history(&mut attached).await;
-    let session = attached.handshake.session.clone();
-
-    let first = write_series_page(
-        &attached.harness,
-        &mut attached.service,
-        "ema-h4",
-        "H4",
-        Some(1_000),
-    )
-    .await;
-    let second = write_series_page(
+    let QueuedSeriesPage {
+        mut attached,
+        session,
+        request_id: first_id,
+        request: first,
+    } = queue_series_page("ema-h4", "H4", Some(1_000)).await;
+    let (second_id, second) = write_series_page(
         &attached.harness,
         &mut attached.service,
         "rsi-d1",
@@ -217,21 +222,21 @@ async fn two_keys_in_flight_each_answer_under_their_own_key() {
         Some(1_000),
     )
     .await;
-    assert_ne!(first.0, second.0, "one id per request");
+    assert_ne!(first_id, second_id, "one id per request");
 
     send_series_snapshot(
         &mut attached.service,
         &session,
-        &second.0,
-        &second.1,
+        &second_id,
+        &second,
         vec![candle_json(500)],
     )
     .await;
     send_series_snapshot(
         &mut attached.service,
         &session,
-        &first.0,
-        &first.1,
+        &first_id,
+        &first,
         vec![candle_json(400), candle_json(800)],
     )
     .await;
@@ -248,18 +253,12 @@ async fn two_keys_in_flight_each_answer_under_their_own_key() {
 
 #[tokio::test]
 async fn a_second_request_for_one_key_drops_the_first_response() {
-    let mut attached = attach_history_reader().await;
-    answer_window_history(&mut attached).await;
-    let session = attached.handshake.session.clone();
-
-    let (replaced_id, replaced) = write_series_page(
-        &attached.harness,
-        &mut attached.service,
-        "ema-h4",
-        "H4",
-        Some(2_000),
-    )
-    .await;
+    let QueuedSeriesPage {
+        mut attached,
+        session,
+        request_id: replaced_id,
+        request: replaced,
+    } = queue_series_page("ema-h4", "H4", Some(2_000)).await;
     let (current_id, current) = write_series_page(
         &attached.harness,
         &mut attached.service,
@@ -305,32 +304,14 @@ async fn a_second_request_for_one_key_drops_the_first_response() {
 
 #[tokio::test]
 async fn correlated_series_error_reports_unavailable_and_keeps_the_session() {
-    let mut attached = attach_history_reader().await;
-    answer_window_history(&mut attached).await;
-    let session = attached.handshake.session.clone();
-    let (request_id, _) = write_series_page(
-        &attached.harness,
-        &mut attached.service,
-        "macd-h1",
-        "H1",
-        Some(1_000),
-    )
-    .await;
+    let QueuedSeriesPage {
+        mut attached,
+        session,
+        request_id,
+        ..
+    } = queue_series_page("macd-h1", "H1", Some(1_000)).await;
 
-    attached
-        .service
-        .send(BridgeClient::envelope(
-            MessageType::Error,
-            &request_id,
-            Some(&session),
-            serde_json::json!({
-                "code": "INTERNAL_ERROR",
-                "message": "history page synchronization timed out",
-                "retryable": false
-            }),
-        ))
-        .await
-        .unwrap();
+    send_history_error(&mut attached, &request_id, &session, SERIES_SYNC_TIMEOUT).await;
     assert!(
         wait_until(WAIT, || attached
             .harness
@@ -343,30 +324,11 @@ async fn correlated_series_error_reports_unavailable_and_keeps_the_session() {
     assert_eq!(unavailable["key"], "macd-h1");
     assert_eq!(unavailable["symbol"], "EURUSD");
     assert_eq!(unavailable["timeframe"], "H1");
-    assert_eq!(
-        unavailable["message"],
-        "history page synchronization timed out"
-    );
+    assert_eq!(unavailable["message"], SERIES_SYNC_TIMEOUT);
     assert!(!attached.harness.events.has_event("indicator-series"));
 
     // The EA session, its reconciliation request and the chart's slots are intact.
-    attached
-        .ea
-        .send(heartbeat_frame("hb-series", Some(&session), 1))
-        .await
-        .unwrap();
-    let ack = attached.ea.recv(WAIT).await.expect("session still open");
-    assert_eq!(ack.message_type, MessageType::HeartbeatAck);
-    assert_eq!(
-        attached
-            .harness
-            .state
-            .current_session
-            .lock()
-            .unwrap()
-            .as_deref(),
-        Some(session.as_str())
-    );
+    assert_ea_session_alive(&mut attached, "hb-series", 1).await;
     assert!(attached
         .harness
         .state
@@ -379,8 +341,7 @@ async fn correlated_series_error_reports_unavailable_and_keeps_the_session() {
 
 #[tokio::test]
 async fn series_request_for_another_symbol_is_refused() {
-    let mut attached = attach_history_reader().await;
-    answer_window_history(&mut attached).await;
+    let attached = attach_reader_with_answered_window().await;
 
     assert_eq!(
         request_indicator_series_inner(
@@ -405,30 +366,14 @@ async fn series_request_for_another_symbol_is_refused() {
 
 #[tokio::test]
 async fn symbol_change_drops_the_series_in_flight() {
-    let mut attached = attach_history_reader().await;
-    answer_window_history(&mut attached).await;
-    let session = attached.handshake.session.clone();
-    let (request_id, request) = write_series_page(
-        &attached.harness,
-        &mut attached.service,
-        "macd-h1",
-        "H1",
-        Some(1_000),
-    )
-    .await;
+    let QueuedSeriesPage {
+        mut attached,
+        session,
+        request_id,
+        request,
+    } = queue_series_page("macd-h1", "H1", Some(1_000)).await;
 
-    let events: Arc<dyn BridgeEvents> = attached.harness.events.clone();
-    publish_market(
-        &events,
-        &attached.harness.state,
-        &session,
-        MarketSnapshot {
-            symbol: Some("GBPUSD".into()),
-            timeframe: Some("M1".into()),
-            complete: true,
-            candles: vec![],
-        },
-    );
+    publish_gbp_chart(&attached.harness, &session);
     send_series_snapshot(
         &mut attached.service,
         &session,
@@ -440,44 +385,24 @@ async fn symbol_change_drops_the_series_in_flight() {
     // The history connection is in-order: a heartbeat ack that follows proves
     // the series snapshot was already dispatched (and ignored) when nothing was
     // published.
-    attached
-        .service
-        .send(heartbeat_frame("hb-series-symbol", Some(&session), 1))
-        .await
-        .unwrap();
-    let ack = attached.service.recv(WAIT).await.expect("still connected");
-    assert_eq!(ack.message_type, MessageType::HeartbeatAck);
+    ack_history_heartbeat(&mut attached, "hb-series-symbol", 1).await;
     assert!(
         !attached.harness.events.has_event("indicator-series"),
         "a series for the previous symbol must not be published"
     );
     // The EA session the series was served for is untouched.
-    attached
-        .ea
-        .send(heartbeat_frame("hb-series-ea", Some(&session), 2))
-        .await
-        .unwrap();
-    assert_eq!(
-        attached
-            .ea
-            .recv(WAIT)
-            .await
-            .expect("session still open")
-            .message_type,
-        MessageType::HeartbeatAck
-    );
+    ack_ea_heartbeat(&mut attached, "hb-series-ea", 2).await;
 }
 
 #[tokio::test]
 async fn other_symbol_with_empty_newest_page_is_marked_unavailable_for_the_session() {
     // The bound history reader offers `other_symbol_series`, so it serves a
     // symbol the chart is not showing.
-    let mut attached = attach_history_reader_with(ServiceOffer {
+    let mut attached = attach_reader_with_answered_window_for(ServiceOffer {
         other_symbol_series: true,
         ..ServiceOffer::raw()
     })
     .await;
-    answer_window_history(&mut attached).await;
     let session = attached.handshake.session.clone();
 
     let (request_id, request) = write_symbol_series_page(
@@ -564,18 +489,12 @@ async fn other_symbol_with_empty_newest_page_is_marked_unavailable_for_the_sessi
 
 #[tokio::test]
 async fn chart_symbol_with_empty_newest_page_is_not_marked_unavailable() {
-    let mut attached = attach_history_reader().await;
-    answer_window_history(&mut attached).await;
-    let session = attached.handshake.session.clone();
-
-    let (request_id, request) = write_series_page(
-        &attached.harness,
-        &mut attached.service,
-        "ema-h4",
-        "H4",
-        None,
-    )
-    .await;
+    let QueuedSeriesPage {
+        mut attached,
+        session,
+        request_id,
+        request,
+    } = queue_series_page("ema-h4", "H4", None).await;
     send_series_snapshot(
         &mut attached.service,
         &session,

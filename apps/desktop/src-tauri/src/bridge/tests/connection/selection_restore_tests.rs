@@ -142,12 +142,19 @@ fn selection(request: &HistoryRequest) -> (&str, &str) {
     (request.symbol.as_str(), request.timeframe.as_str())
 }
 
-#[tokio::test]
-async fn reconnect_of_the_same_account_reopens_the_users_selection() {
+/// A bridge whose first session showed the user's GBPUSD/H1 selection and then
+/// closed: the state every reconnect below starts from.
+async fn harness_after_closed_user_selection() -> BridgeHarness {
     let harness = start_bridge_for_both_peers().await;
     let mut first = open_session(&harness, valid_hello(None)).await;
     show_user_selection(&harness, &mut first, "GBPUSD", "H1").await;
     drop_connection(&harness, first).await;
+    harness
+}
+
+#[tokio::test]
+async fn reconnect_of_the_same_account_reopens_the_users_selection() {
+    let harness = harness_after_closed_user_selection().await;
 
     let second = open_session(&harness, valid_hello(None)).await;
     assert_eq!(selection(&second.window), ("GBPUSD", "H1"));
@@ -156,10 +163,7 @@ async fn reconnect_of_the_same_account_reopens_the_users_selection() {
 
 #[tokio::test]
 async fn reconnect_of_another_account_starts_from_the_chart_symbol() {
-    let harness = start_bridge_for_both_peers().await;
-    let mut first = open_session(&harness, valid_hello(None)).await;
-    show_user_selection(&harness, &mut first, "GBPUSD", "H1").await;
-    drop_connection(&harness, first).await;
+    let harness = harness_after_closed_user_selection().await;
 
     let hello = hello_with(|payload| payload["account_login"] = serde_json::json!("009999"));
     let fresh = open_session(&harness, hello).await;
@@ -171,10 +175,7 @@ async fn reconnect_of_another_account_starts_from_the_chart_symbol() {
 
 #[tokio::test]
 async fn timeframe_the_terminal_no_longer_supports_is_not_reopened() {
-    let harness = start_bridge_for_both_peers().await;
-    let mut first = open_session(&harness, valid_hello(None)).await;
-    show_user_selection(&harness, &mut first, "GBPUSD", "H1").await;
-    drop_connection(&harness, first).await;
+    let harness = harness_after_closed_user_selection().await;
 
     let hello = hello_with(|payload| payload["supported_timeframes"] = serde_json::json!(["M1"]));
     let fresh = open_session(&harness, hello).await;
@@ -184,10 +185,7 @@ async fn timeframe_the_terminal_no_longer_supports_is_not_reopened() {
 /// The restored window fails with `message` under its own request id; the
 /// session stays up and asks for the chart symbol once, telling the user.
 async fn assert_falls_back_in_session_after(message: &str) {
-    let harness = start_bridge_for_both_peers().await;
-    let mut first = open_session(&harness, valid_hello(None)).await;
-    show_user_selection(&harness, &mut first, "GBPUSD", "H1").await;
-    drop_connection(&harness, first).await;
+    let harness = harness_after_closed_user_selection().await;
 
     let mut second = open_session(&harness, valid_hello(None)).await;
     assert_eq!(selection(&second.window), ("GBPUSD", "H1"));
@@ -228,10 +226,7 @@ async fn unavailable_restored_symbol_falls_back_to_the_chart_symbol_without_a_te
 
 #[tokio::test]
 async fn rejected_restored_symbol_is_not_asked_for_again_after_the_session_ends() {
-    let harness = start_bridge_for_both_peers().await;
-    let mut first = open_session(&harness, valid_hello(None)).await;
-    show_user_selection(&harness, &mut first, "GBPUSD", "H1").await;
-    drop_connection(&harness, first).await;
+    let harness = harness_after_closed_user_selection().await;
 
     let mut second = open_session(&harness, valid_hello(None)).await;
     assert_eq!(selection(&second.window), ("GBPUSD", "H1"));
@@ -264,10 +259,7 @@ async fn rejected_restored_symbol_is_not_asked_for_again_after_the_session_ends(
 
 #[tokio::test]
 async fn plain_drop_before_the_restored_window_keeps_asking_for_the_users_selection() {
-    let harness = start_bridge_for_both_peers().await;
-    let mut first = open_session(&harness, valid_hello(None)).await;
-    show_user_selection(&harness, &mut first, "GBPUSD", "H1").await;
-    drop_connection(&harness, first).await;
+    let harness = harness_after_closed_user_selection().await;
 
     let second = open_session(&harness, valid_hello(None)).await;
     drop_connection(&harness, second).await;
@@ -279,10 +271,7 @@ async fn plain_drop_before_the_restored_window_keeps_asking_for_the_users_select
 
 #[tokio::test]
 async fn switching_to_another_account_and_back_reopens_the_previous_accounts_selection() {
-    let harness = start_bridge_for_both_peers().await;
-    let mut first = open_session(&harness, valid_hello(None)).await;
-    show_user_selection(&harness, &mut first, "GBPUSD", "H1").await;
-    drop_connection(&harness, first).await;
+    let harness = harness_after_closed_user_selection().await;
 
     // Another account of the same terminal opens its own default window.
     let hello = hello_with(|payload| payload["account_login"] = serde_json::json!("009999"));

@@ -1,6 +1,156 @@
 use super::*;
 use trading_core::protocol::HistoryHelloAckPayload;
+use trading_core::protocol::MarketTick;
 use trading_core::volume_profile::RowLayout;
+
+/// The instant the streamed test ticks change price at.
+const PRICE_CHANGE_AT_MS: i64 = 250_000;
+/// The end of the ticks the streamed pages of these tests carry.
+const STREAMED_TICK_END_MS: i64 = 300_000;
+
+/// Queues `request` as the active tick profile: the controller begins it, the
+/// host remembers it and the outbound loop is woken to ask the reader for it.
+fn start_tick_profile(state: &BridgeState, request: TickProfileRequest) {
+    state.tick_controller.lock().unwrap().begin(request.clone());
+    *state.pending_tick_profile.lock().unwrap() = Some(request);
+    state.wake_outbound();
+}
+
+/// The raw tick page the reader answers a streamed profile request with: a tick
+/// for every millisecond up to `end_ms`, priced higher once the price stepped.
+fn streamed_tick_page(
+    request_id: &str,
+    wire: &TickHistoryRequest,
+    end_ms: i64,
+) -> TickHistorySnapshot {
+    TickHistorySnapshot {
+        request_id: request_id.to_owned(),
+        symbol: wire.symbol.clone(),
+        from_ms: wire.from_ms,
+        to_ms: wire.to_ms,
+        tick_size: "0.1".into(),
+        complete: end_ms == STREAMED_TICK_END_MS,
+        ticks: (wire.from_ms..end_ms)
+            .map(|index| MarketTick {
+                time_ms: index,
+                bid: if index < PRICE_CHANGE_AT_MS {
+                    "100"
+                } else {
+                    "400"
+                }
+                .into(),
+                ask: if index < PRICE_CHANGE_AT_MS {
+                    "101"
+                } else {
+                    "401"
+                }
+                .into(),
+                last: "0".into(),
+                volume: 0,
+                volume_real: "0".into(),
+                flags: 6,
+            })
+            .collect(),
+    }
+}
+
+/// Waits until the bridge emitted the event of the profile it finished.
+async fn wait_for_tick_profile(harness: &BridgeHarness) {
+    assert!(
+        wait_until(Duration::from_secs(2), || harness
+            .events
+            .has_event("tick-profile"))
+        .await
+    );
+}
+
+/// The payload of the `tick-profile` event the bridge emitted, checked to be
+/// complete with the `total_weight` ticks its pages carried.
+fn completed_tick_profile(harness: &BridgeHarness, total_weight: i64) -> serde_json::Value {
+    let (_, profile) = harness
+        .events
+        .events()
+        .into_iter()
+        .find(|(event, _)| event == "tick-profile")
+        .unwrap();
+    assert_eq!(profile["complete"], true);
+    assert_eq!(profile["totalWeight"], total_weight);
+    profile
+}
+
+/// The session survived the profile: it is still the current one and no profile
+/// error was reported.
+fn assert_session_survived_profile(harness: &BridgeHarness, session: &str) {
+    assert!(!harness.events.has_event("tick-profile-error"));
+    assert_eq!(
+        harness.state.current_session.lock().unwrap().as_deref(),
+        Some(session)
+    );
+}
+
+/// Handshakes a fresh bridge with a hello advertising `capability` = `offered`,
+/// left out of the payload for `None`; the harness, the client and the hello
+/// ack are returned.
+async fn handshake_capability(
+    capability: &str,
+    offered: Option<bool>,
+) -> (BridgeHarness, BridgeClient, Envelope) {
+    let harness = default_harness().await;
+    let mut client = BridgeClient::connect(harness.addr).await.unwrap();
+    let mut hello = valid_hello(None);
+    if let Some(offered) = offered {
+        hello.payload[capability] = offered.into();
+    }
+    client.send(hello).await.unwrap();
+    let ack = client.recv(Duration::from_secs(2)).await.unwrap();
+    assert_eq!(ack.message_type, MessageType::HelloAck);
+    (harness, client, ack)
+}
+
+/// Connects a history reader and handshakes it with a history hello advertising
+/// `capability` = `offered`; the reader and its hello ack are returned.
+async fn connect_history_offering(
+    harness: &BridgeHarness,
+    capability: &str,
+    offered: Option<bool>,
+) -> (BridgeClient, HistoryHelloAckPayload) {
+    let mut service = BridgeClient::connect(harness.addr)
+        .await
+        .expect("connect the history reader");
+    service
+        .send(history_hello_offering(capability, offered))
+        .await
+        .expect("send the history hello");
+    let frame = service
+        .recv(FRAME_DEADLINE)
+        .await
+        .expect("history hello ack");
+    assert_eq!(frame.message_type, MessageType::HistoryHelloAck);
+    let ack: HistoryHelloAckPayload =
+        serde_json::from_value(frame.payload).expect("history hello ack payload");
+    (service, ack)
+}
+
+/// A bridge whose EA handshook with the default hello but never bound a history
+/// reader: the harness, the EA socket, the session the host established and the
+/// `hello_ack` the EA answered with.
+async fn ea_without_history() -> (BridgeHarness, BridgeClient, String, HelloAckPayload) {
+    let harness = start_bridge_for_both_peers().await;
+    let mut ea = BridgeClient::connect(harness.addr)
+        .await
+        .expect("connect the EA");
+    let (session, ack) = handshake_ea(&mut ea, valid_hello(None)).await;
+    (harness, ea, session, ack)
+}
+
+/// The EA serves no history in these tests, so the history capability its
+/// `hello_ack` reports is false.
+fn assert_ea_serves_no_history(history_capability: bool) {
+    assert!(
+        !history_capability,
+        "the EA serves no history: its hello_ack carries the capability false"
+    );
+}
 
 #[test]
 fn frame_configuration_accepts_measured_sizes_and_rejects_invalid_values() {
@@ -39,7 +189,7 @@ async fn invalid_transfer_limits_are_rejected_before_establishing_a_session() {
 
 #[tokio::test]
 async fn negotiated_price_counts_reach_profile_with_tiny_payloads_and_legacy_fallback() {
-    use trading_core::protocol::{MarketTick, TransferLimits};
+    use trading_core::protocol::TransferLimits;
     let mut hello = valid_hello(None);
     hello.payload["transfer_limits"] =
         serde_json::to_value(TransferLimits::measured_default()).unwrap();
@@ -55,10 +205,7 @@ async fn negotiated_price_counts_reach_profile_with_tiny_payloads_and_legacy_fal
         },
     )
     .await;
-    assert!(
-        !attached.handshake.ack.tick_price_counts,
-        "the EA serves no history: its hello_ack carries the capability false"
-    );
+    assert_ea_serves_no_history(attached.handshake.ack.tick_price_counts);
     assert!(
         attached.ack.tick_price_counts,
         "the bound service echoes the price counts it offers"
@@ -76,41 +223,15 @@ async fn negotiated_price_counts_reach_profile_with_tiny_payloads_and_legacy_fal
         },
         settings: ProfileSettings::default(),
     };
-    attached
-        .harness
-        .state
-        .tick_controller
-        .lock()
-        .unwrap()
-        .begin(request.clone());
-    *attached.harness.state.pending_tick_profile.lock().unwrap() = Some(request);
-    attached.harness.state.wake_outbound();
+    start_tick_profile(&attached.harness.state, request);
     let mut bytes = 0;
     for page_index in 0..5 {
         let page = attached.service.recv(Duration::from_secs(2)).await.unwrap();
         assert_eq!(page.payload["price_counts"], true);
         let wire: TickHistoryRequest = serde_json::from_value(page.payload).unwrap();
-        let end = (wire.from_ms + i64::from(wire.max_ticks)).min(300_000);
-        let complete = end == 300_000;
-        let raw = TickHistorySnapshot {
-            request_id: page.id,
-            symbol: wire.symbol,
-            from_ms: wire.from_ms,
-            to_ms: wire.to_ms,
-            tick_size: "0.1".into(),
-            complete,
-            ticks: (wire.from_ms..end)
-                .map(|index| MarketTick {
-                    time_ms: index,
-                    bid: if index < 250_000 { "100" } else { "400" }.into(),
-                    ask: if index < 250_000 { "101" } else { "401" }.into(),
-                    last: "0".into(),
-                    volume: 0,
-                    volume_real: "0".into(),
-                    flags: 6,
-                })
-                .collect(),
-        };
+        let end = (wire.from_ms + i64::from(wire.max_ticks)).min(STREAMED_TICK_END_MS);
+        let complete = end == STREAMED_TICK_END_MS;
+        let raw = streamed_tick_page(&page.id, &wire, end);
         // A high-cardinality summary may use the already-read raw page instead.
         let (message_type, payload) = if page_index == 1 {
             (
@@ -149,42 +270,18 @@ async fn negotiated_price_counts_reach_profile_with_tiny_payloads_and_legacy_fal
             .await
         );
     }
-    assert!(
-        wait_until(Duration::from_secs(2), || attached
-            .harness
-            .events
-            .has_event("tick-profile"))
-        .await
-    );
-    let (_, profile) = attached
-        .harness
-        .events
-        .events()
-        .into_iter()
-        .find(|(event, _)| event == "tick-profile")
-        .unwrap();
-    assert_eq!(profile["complete"], true);
-    assert_eq!(profile["totalWeight"], 300_000);
+    wait_for_tick_profile(&attached.harness).await;
+    completed_tick_profile(&attached.harness, 300_000);
     assert!(
         bytes < 4000,
         "four summary pages should be much smaller than raw tick JSON"
     );
-    assert!(!attached.harness.events.has_event("tick-profile-error"));
-    assert_eq!(
-        attached
-            .harness
-            .state
-            .current_session
-            .lock()
-            .unwrap()
-            .as_deref(),
-        Some(attached.handshake.session.as_str())
-    );
+    assert_session_survived_profile(&attached.harness, &attached.handshake.session);
 }
 
 #[tokio::test]
 async fn negotiated_tick_page_larger_than_one_mib_reaches_the_profile() {
-    use trading_core::protocol::{encode_frame_with_limit, MarketTick, TransferLimits};
+    use trading_core::protocol::{encode_frame_with_limit, TransferLimits};
     let state = BridgeState::with_symbol_cache_path(None);
     let harness = start_bridge_accepting(
         state.clone(),
@@ -219,9 +316,7 @@ async fn negotiated_tick_page_larger_than_one_mib_reaches_the_profile() {
             ..ProfileSettings::default()
         },
     };
-    state.tick_controller.lock().unwrap().begin(request.clone());
-    *state.pending_tick_profile.lock().unwrap() = Some(request);
-    state.wake_outbound();
+    start_tick_profile(&state, request);
     let page = attached.service.recv(Duration::from_secs(2)).await.unwrap();
     assert_eq!(page.message_type, MessageType::TickHistoryRequest);
     let wire: TickHistoryRequest = serde_json::from_value(page.payload).unwrap();
@@ -255,22 +350,8 @@ async fn negotiated_tick_page_larger_than_one_mib_reaches_the_profile() {
     assert!(payload.len() > trading_core::protocol::MAX_FRAME_SIZE);
     let frame = encode_frame_with_limit(&payload, limits.max_frame_bytes as usize).unwrap();
     attached.service.stream.write_all(&frame).await.unwrap();
-    assert!(
-        wait_until(Duration::from_secs(2), || attached
-            .harness
-            .events
-            .has_event("tick-profile"))
-        .await
-    );
-    let (_, profile) = attached
-        .harness
-        .events
-        .events()
-        .into_iter()
-        .find(|(name, _)| name == "tick-profile")
-        .unwrap();
-    assert_eq!(profile["complete"], true);
-    assert_eq!(profile["totalWeight"], 20_000);
+    wait_for_tick_profile(&attached.harness).await;
+    completed_tick_profile(&attached.harness, 20_000);
 }
 
 #[tokio::test]
@@ -286,15 +367,7 @@ async fn pending_h1_tick_history_keeps_heartbeats_alive_and_failure_preserves_se
         },
         settings: ProfileSettings::default(),
     };
-    attached
-        .harness
-        .state
-        .tick_controller
-        .lock()
-        .unwrap()
-        .begin(request.clone());
-    *attached.harness.state.pending_tick_profile.lock().unwrap() = Some(request);
-    attached.harness.state.wake_outbound();
+    start_tick_profile(&attached.harness.state, request);
     let page = attached.service.recv(Duration::from_secs(2)).await.unwrap();
     assert_eq!(page.message_type, MessageType::TickHistoryRequest);
     // Historical synchronization lasts longer than the unchanged six-second
@@ -481,7 +554,7 @@ async fn profile_page_limit_switches_to_bars_without_painting_prefix_or_resettin
 
 #[tokio::test]
 async fn streamed_multi_day_profile_reaches_ui_without_truncation_or_session_reset() {
-    use trading_core::protocol::{encode_frame_with_limit, MarketTick, TransferLimits};
+    use trading_core::protocol::{encode_frame_with_limit, TransferLimits};
     // A 65,535-tick peer keeps this transfer at five pages, long enough to
     // span several heartbeat deadlines; the negotiated minimum applies.
     let limits = TransferLimits {
@@ -509,15 +582,7 @@ async fn streamed_multi_day_profile_reaches_ui_without_truncation_or_session_res
         },
         settings: ProfileSettings::default(),
     };
-    attached
-        .harness
-        .state
-        .tick_controller
-        .lock()
-        .unwrap()
-        .begin(request.clone());
-    *attached.harness.state.pending_tick_profile.lock().unwrap() = Some(request);
-    attached.harness.state.wake_outbound();
+    start_tick_profile(&attached.harness.state, request);
     for page_index in 0..5 {
         let page = attached.service.recv(Duration::from_secs(3)).await.unwrap();
         assert_eq!(page.message_type, MessageType::TickHistoryRequest);
@@ -545,26 +610,8 @@ async fn streamed_multi_day_profile_reaches_ui_without_truncation_or_session_res
         }
         let wire: TickHistoryRequest = serde_json::from_value(page.payload).unwrap();
         assert_eq!(wire.max_ticks, 65_535);
-        let end = (wire.from_ms + i64::from(wire.max_ticks)).min(300_000);
-        let snapshot = TickHistorySnapshot {
-            request_id: page.id,
-            symbol: wire.symbol,
-            from_ms: wire.from_ms,
-            to_ms: wire.to_ms,
-            tick_size: "0.1".into(),
-            complete: end == 300_000,
-            ticks: (wire.from_ms..end)
-                .map(|index| MarketTick {
-                    time_ms: index,
-                    bid: if index < 250_000 { "100" } else { "400" }.into(),
-                    ask: if index < 250_000 { "101" } else { "401" }.into(),
-                    last: "0".into(),
-                    volume: 0,
-                    volume_real: "0".into(),
-                    flags: 6,
-                })
-                .collect(),
-        };
+        let end = (wire.from_ms + i64::from(wire.max_ticks)).min(STREAMED_TICK_END_MS);
+        let snapshot = streamed_tick_page(&page.id, &wire, end);
         let envelope = BridgeClient::envelope(
             MessageType::TickHistorySnapshot,
             "multi-day-page",
@@ -614,15 +661,7 @@ async fn streamed_multi_day_profile_reaches_ui_without_truncation_or_session_res
         event, "tick-profile",
         "the session ended before the profile arrived: {payload}"
     );
-    let (_, profile) = attached
-        .harness
-        .events
-        .events()
-        .into_iter()
-        .find(|(name, _)| name == "tick-profile")
-        .unwrap();
-    assert_eq!(profile["complete"], true);
-    assert_eq!(profile["totalWeight"], 300_000);
+    let profile = completed_tick_profile(&attached.harness, 300_000);
     assert!(profile["bins"].as_array().unwrap().iter().any(|bin| {
         let low = bin["low"]
             .as_str()
@@ -638,29 +677,14 @@ async fn streamed_multi_day_profile_reaches_ui_without_truncation_or_session_res
             && high > rust_decimal::Decimal::from(400)
             && bin["bid"] == 50_000
     }));
-    assert!(!attached.harness.events.has_event("tick-profile-error"));
-    assert_eq!(
-        attached
-            .harness
-            .state
-            .current_session
-            .lock()
-            .unwrap()
-            .as_deref(),
-        Some(attached.handshake.session.as_str())
-    );
+    assert_session_survived_profile(&attached.harness, &attached.handshake.session);
 }
 
 #[tokio::test]
 async fn trading_permission_is_shown_from_the_hello_and_reset_on_disconnect() {
-    for advertised in [true, false] {
-        let harness = default_harness().await;
-        let mut client = BridgeClient::connect(harness.addr).await.unwrap();
-        let mut hello = valid_hello(None);
-        hello.payload["trading_enabled"] = advertised.into();
-        client.send(hello).await.unwrap();
-        let ack = client.recv(Duration::from_secs(2)).await.unwrap();
-        assert_eq!(ack.message_type, MessageType::HelloAck);
+    for offered in [Some(true), Some(false)] {
+        let (harness, client, _) = handshake_capability("trading_enabled", offered).await;
+        let advertised = offered.unwrap_or(false);
         let status = harness.state.status.lock().unwrap().clone();
         assert_eq!(status.trading_enabled, advertised);
         assert_eq!(
@@ -700,29 +724,10 @@ fn history_hello_offering(field: &str, offered: Option<bool>) -> Envelope {
 #[tokio::test]
 async fn footprint_counts_capability_is_acknowledged_only_when_the_history_hello_offers_it() {
     for offered in [Some(true), Some(false), None] {
-        let harness = start_bridge_for_both_peers().await;
-        let mut ea = BridgeClient::connect(harness.addr)
-            .await
-            .expect("connect the EA");
-        let (session, ea_ack) = handshake_ea(&mut ea, valid_hello(None)).await;
-        assert!(
-            !ea_ack.tick_footprint_counts,
-            "the EA serves no history: its hello_ack carries the capability false"
-        );
-        let mut service = BridgeClient::connect(harness.addr)
-            .await
-            .expect("connect the history reader");
-        service
-            .send(history_hello_offering("tick_footprint_counts", offered))
-            .await
-            .expect("send the history hello");
-        let frame = service
-            .recv(FRAME_DEADLINE)
-            .await
-            .expect("history hello ack");
-        assert_eq!(frame.message_type, MessageType::HistoryHelloAck);
-        let ack: HistoryHelloAckPayload =
-            serde_json::from_value(frame.payload).expect("history hello ack payload");
+        let (harness, ea, session, ea_ack) = ea_without_history().await;
+        assert_ea_serves_no_history(ea_ack.tick_footprint_counts);
+        let (service, ack) =
+            connect_history_offering(&harness, "tick_footprint_counts", offered).await;
         let expected = offered.unwrap_or(false);
         assert_eq!(ack.tick_footprint_counts, expected);
         assert_eq!(
@@ -772,15 +777,7 @@ async fn footprint_counts_capability_is_acknowledged_only_when_the_history_hello
 #[tokio::test]
 async fn partial_close_capability_is_negotiated_echoed_and_reset_on_disconnect() {
     for offered in [Some(true), Some(false), None] {
-        let harness = default_harness().await;
-        let mut client = BridgeClient::connect(harness.addr).await.unwrap();
-        let mut hello = valid_hello(None);
-        if let Some(offered) = offered {
-            hello.payload["partial_close"] = offered.into();
-        }
-        client.send(hello).await.unwrap();
-        let ack = client.recv(Duration::from_secs(2)).await.unwrap();
-        assert_eq!(ack.message_type, MessageType::HelloAck);
+        let (harness, client, ack) = handshake_capability("partial_close", offered).await;
         let expected = offered.unwrap_or(false);
         assert_eq!(ack.payload["partial_close"], expected);
         let status = harness.state.status.lock().unwrap().clone();
@@ -805,29 +802,10 @@ async fn partial_close_capability_is_negotiated_echoed_and_reset_on_disconnect()
 #[tokio::test]
 async fn other_symbol_series_capability_is_negotiated_echoed_and_reset_on_disconnect() {
     for offered in [Some(true), Some(false), None] {
-        let harness = start_bridge_for_both_peers().await;
-        let mut ea = BridgeClient::connect(harness.addr)
-            .await
-            .expect("connect the EA");
-        let (session, ea_ack) = handshake_ea(&mut ea, valid_hello(None)).await;
-        assert!(
-            !ea_ack.other_symbol_series,
-            "the EA serves no history: its hello_ack carries the capability false"
-        );
-        let mut service = BridgeClient::connect(harness.addr)
-            .await
-            .expect("connect the history reader");
-        service
-            .send(history_hello_offering("other_symbol_series", offered))
-            .await
-            .expect("send the history hello");
-        let frame = service
-            .recv(FRAME_DEADLINE)
-            .await
-            .expect("history hello ack");
-        assert_eq!(frame.message_type, MessageType::HistoryHelloAck);
-        let ack: HistoryHelloAckPayload =
-            serde_json::from_value(frame.payload).expect("history hello ack payload");
+        let (harness, ea, session, ea_ack) = ea_without_history().await;
+        assert_ea_serves_no_history(ea_ack.other_symbol_series);
+        let (service, ack) =
+            connect_history_offering(&harness, "other_symbol_series", offered).await;
         let expected = offered.unwrap_or(false);
         assert_eq!(ack.other_symbol_series, expected);
         let status = harness.state.status.lock().unwrap().clone();
@@ -875,45 +853,10 @@ async fn other_symbol_series_capability_is_negotiated_echoed_and_reset_on_discon
     }
 }
 
-/// The first instant of the ticks the streamed frames of these tests carry.
-const TICK_STREAM_FROM_MS: i64 = 1_000;
-/// The end of the ticks the streamed frames of these tests carry.
-const TICK_STREAM_TO_MS: i64 = 2_000;
-
-/// The plumbing the two frame tests below share: one frame of `symbol` over
-/// `[from_ms, to_ms)` with a tick at each of `tick_times_ms`.
-fn tick_stream_payload(
-    symbol: &str,
-    from_ms: i64,
-    to_ms: i64,
-    tick_times_ms: &[i64],
-) -> serde_json::Value {
-    let ticks: Vec<serde_json::Value> = tick_times_ms
-        .iter()
-        .map(|time_ms| {
-            serde_json::json!({
-                "time_ms": time_ms, "bid": "100.0", "ask": "100.1", "last": "0.0",
-                "volume": 0, "volume_real": "0", "flags": 6,
-            })
-        })
-        .collect();
-    serde_json::json!({
-        "symbol": symbol, "from_ms": from_ms, "to_ms": to_ms, "tick_size": "0.1", "ticks": ticks,
-    })
-}
-
 #[tokio::test]
 async fn tick_stream_capability_is_echoed_only_when_the_hello_offers_it() {
     for offered in [Some(true), Some(false), None] {
-        let harness = default_harness().await;
-        let mut client = BridgeClient::connect(harness.addr).await.unwrap();
-        let mut hello = valid_hello(None);
-        if let Some(offered) = offered {
-            hello.payload["tick_stream"] = offered.into();
-        }
-        client.send(hello).await.unwrap();
-        let ack = client.recv(Duration::from_secs(2)).await.unwrap();
-        assert_eq!(ack.message_type, MessageType::HelloAck);
+        let (harness, _client, ack) = handshake_capability("tick_stream", offered).await;
         let expected = offered.unwrap_or(false);
         assert_eq!(ack.payload["tick_stream"], expected);
         assert_eq!(
@@ -926,9 +869,7 @@ async fn tick_stream_capability_is_echoed_only_when_the_hello_offers_it() {
 
 #[tokio::test]
 async fn a_tick_stream_frame_the_session_did_not_negotiate_is_refused() {
-    let harness = default_harness().await;
-    let mut client = BridgeClient::connect(harness.addr).await.unwrap();
-    let handshake = complete_handshake(&mut client, &harness).await;
+    let (_harness, mut client, handshake) = handshaken_client().await;
     client
         .send(BridgeClient::envelope(
             MessageType::TickStream,

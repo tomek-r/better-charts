@@ -159,6 +159,47 @@ impl ProfileConnection {
         .unwrap();
     }
 
+    /// Starts a profile over the day and answers its estimate page with a range
+    /// too big for ticks, so the bridge pages bars back from the range end; the
+    /// first bar page request is returned.
+    async fn start_over_budget_profile(&mut self) -> (String, HistoryRequest) {
+        self.start_profile();
+        let (estimate_id, _) = self.recv_bar_request().await;
+        self.send_bars(
+            &estimate_id,
+            "M2",
+            RANGE_END,
+            true,
+            covering_m2_bars(100_000),
+        )
+        .await;
+        self.recv_bar_request().await
+    }
+
+    /// Starts a profile twice, so the first request is superseded before its
+    /// estimate is answered; the two bar page request ids are returned, oldest
+    /// first.
+    async fn start_superseded_profile(&mut self) -> (String, String) {
+        self.start_profile();
+        let (stale_id, _) = self.recv_bar_request().await;
+        self.start_profile();
+        let (current_id, _) = self.recv_bar_request().await;
+        (stale_id, current_id)
+    }
+
+    /// Answers the page that closes the day: 441 one-minute bars from one minute
+    /// before the range start, so the oldest of them opens outside the range.
+    async fn send_closing_m1_page(&mut self, id: &str, before_ms: i64) {
+        self.send_bars(
+            id,
+            "M1",
+            before_ms,
+            true,
+            bars_every(RANGE_FROM - MINUTE, MINUTE, 441, 10),
+        )
+        .await;
+    }
+
     fn events_named(&self, name: &str) -> Vec<serde_json::Value> {
         self.harness
             .events
@@ -200,18 +241,7 @@ async fn affordable_range_loads_exact_ticks_after_the_estimate() {
 #[tokio::test]
 async fn over_budget_range_pages_bars_back_to_the_range_start_and_emits_a_bar_profile() {
     let mut connection = profile_connection().await;
-    connection.start_profile();
-    let (estimate_id, _) = connection.recv_bar_request().await;
-    connection
-        .send_bars(
-            &estimate_id,
-            "M2",
-            RANGE_END,
-            true,
-            covering_m2_bars(100_000),
-        )
-        .await;
-    let (first_id, first) = connection.recv_bar_request().await;
+    let (first_id, first) = connection.start_over_budget_profile().await;
     assert_eq!((first.timeframe.as_str(), first.bars), ("M1", 1000));
     assert_eq!(first.before_ms, Some(RANGE_END));
     let first_oldest = RANGE_END - 1000 * MINUTE;
@@ -233,15 +263,8 @@ async fn over_budget_range_pages_bars_back_to_the_range_start_and_emits_a_bar_pr
             .has_event("tick-profile-progress"))
         .await
     );
-    // 441 bars: the oldest opens one minute before the range start.
     connection
-        .send_bars(
-            &second_id,
-            "M1",
-            first_oldest,
-            true,
-            bars_every(RANGE_FROM - MINUTE, MINUTE, 441, 10),
-        )
+        .send_closing_m1_page(&second_id, first_oldest)
         .await;
     assert!(wait_until(WAIT, || connection.harness.events.has_event("tick-profile")).await);
     let profile = connection.event("tick-profile").unwrap();
@@ -288,18 +311,7 @@ async fn invalid_estimate_snapshot_falls_back_to_ticks() {
 #[tokio::test]
 async fn bar_page_error_during_collection_reports_an_error_for_the_range() {
     let mut connection = profile_connection().await;
-    connection.start_profile();
-    let (estimate_id, _) = connection.recv_bar_request().await;
-    connection
-        .send_bars(
-            &estimate_id,
-            "M2",
-            RANGE_END,
-            true,
-            covering_m2_bars(100_000),
-        )
-        .await;
-    let (page_id, _) = connection.recv_bar_request().await;
+    let (page_id, _) = connection.start_over_budget_profile().await;
     connection
         .service
         .send(BridgeClient::envelope(
@@ -326,10 +338,7 @@ async fn bar_page_error_during_collection_reports_an_error_for_the_range() {
 #[tokio::test]
 async fn estimate_response_of_a_superseded_request_is_ignored() {
     let mut connection = profile_connection().await;
-    connection.start_profile();
-    let (stale_id, _) = connection.recv_bar_request().await;
-    connection.start_profile();
-    let (current_id, _) = connection.recv_bar_request().await;
+    let (stale_id, current_id) = connection.start_superseded_profile().await;
     assert_ne!(stale_id, current_id);
     connection
         .send_bars(&stale_id, "M2", RANGE_END, true, covering_m2_bars(100_000))
@@ -359,18 +368,7 @@ async fn estimate_response_after_cancel_is_ignored() {
 #[tokio::test]
 async fn collected_pages_after_cancel_are_ignored() {
     let mut connection = profile_connection().await;
-    connection.start_profile();
-    let (estimate_id, _) = connection.recv_bar_request().await;
-    connection
-        .send_bars(
-            &estimate_id,
-            "M2",
-            RANGE_END,
-            true,
-            covering_m2_bars(100_000),
-        )
-        .await;
-    let (page_id, _) = connection.recv_bar_request().await;
+    let (page_id, _) = connection.start_over_budget_profile().await;
     crate::bridge::commands::cancel_active_tick_profile(&connection.harness.state);
     connection
         .send_bars(
@@ -607,18 +605,7 @@ async fn profile_bar_pages_and_chart_history_pages_do_not_consume_each_other() {
 async fn refreshing_an_open_bar_profile_asks_the_ea_only_for_the_newest_bars() {
     let mut connection = profile_connection().await;
     // First load: the estimate page plus two full pages and a short one.
-    connection.start_profile();
-    let (estimate_id, _) = connection.recv_bar_request().await;
-    connection
-        .send_bars(
-            &estimate_id,
-            "M2",
-            RANGE_END,
-            true,
-            covering_m2_bars(100_000),
-        )
-        .await;
-    let (first_id, _) = connection.recv_bar_request().await;
+    let (first_id, _) = connection.start_over_budget_profile().await;
     let first_oldest = RANGE_END - 1000 * MINUTE;
     connection
         .send_bars(
@@ -631,13 +618,7 @@ async fn refreshing_an_open_bar_profile_asks_the_ea_only_for_the_newest_bars() {
         .await;
     let (second_id, _) = connection.recv_bar_request().await;
     connection
-        .send_bars(
-            &second_id,
-            "M1",
-            first_oldest,
-            true,
-            bars_every(RANGE_FROM - MINUTE, MINUTE, 441, 10),
-        )
+        .send_closing_m1_page(&second_id, first_oldest)
         .await;
     assert!(wait_until(WAIT, || connection.harness.events.has_event("tick-profile")).await);
     assert_eq!(
@@ -706,10 +687,7 @@ async fn stale_correlated_error_for_a_chart_history_page_is_ignored() {
 #[tokio::test]
 async fn stale_correlated_error_for_a_profile_bar_page_is_ignored() {
     let mut connection = profile_connection().await;
-    connection.start_profile();
-    let (stale_id, _) = connection.recv_bar_request().await;
-    connection.start_profile();
-    let (current_id, _) = connection.recv_bar_request().await;
+    let (stale_id, current_id) = connection.start_superseded_profile().await;
     connection.send_internal_error(&stale_id).await;
     connection.expect_silence().await;
     assert!(connection.event("tick-profile-error").is_none());

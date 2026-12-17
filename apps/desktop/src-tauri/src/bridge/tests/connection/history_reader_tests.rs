@@ -108,6 +108,25 @@ fn tick_answer(request: &Envelope, session: &str) -> Envelope {
     )
 }
 
+/// A broken history connection gives up its binding — `reason` names what broke
+/// it — and the EA session keeps its session id meanwhile.
+async fn assert_history_binding_released(attached: &mut Attached, reason: &str) {
+    assert_live_session(attached, &attached.handshake.session);
+    assert!(
+        wait_until(FRAME_DEADLINE, || {
+            !attached
+                .harness
+                .state
+                .status
+                .lock()
+                .unwrap()
+                .history_reader_connected
+        })
+        .await,
+        "{reason}"
+    );
+}
+
 #[tokio::test]
 async fn history_reader_attaches_to_the_live_ea_session() {
     let attached = attach_history_reader_with(ServiceOffer::all()).await;
@@ -436,29 +455,11 @@ async fn a_history_frame_the_bound_connection_does_not_carry_closes_it() {
         assert_eq!(refusal.payload["code"], "INVALID_MESSAGE");
         assert_eq!(refusal.payload["message"], "unsupported history message");
         // The EA session survives the refusal; only the service loses its link.
-        assert_eq!(
-            attached
-                .harness
-                .state
-                .current_session
-                .lock()
-                .unwrap()
-                .as_deref(),
-            Some(attached.handshake.session.as_str())
-        );
-        assert!(
-            wait_until(FRAME_DEADLINE, || {
-                !attached
-                    .harness
-                    .state
-                    .status
-                    .lock()
-                    .unwrap()
-                    .history_reader_connected
-            })
-            .await,
-            "a service that broke the connection protocol gives up its binding"
-        );
+        assert_history_binding_released(
+            &mut attached,
+            "a service that broke the connection protocol gives up its binding",
+        )
+        .await;
     }
 }
 
@@ -704,29 +705,11 @@ async fn a_malformed_answer_on_the_history_socket_closes_only_that_connection() 
     // The EA session, its status and its own traffic are untouched.
     let status = attached.harness.state.status.lock().unwrap().clone();
     assert_eq!(status.state, BridgeConnectionState::Connected);
-    assert_eq!(
-        attached
-            .harness
-            .state
-            .current_session
-            .lock()
-            .unwrap()
-            .as_deref(),
-        Some(attached.handshake.session.as_str())
-    );
-    assert!(
-        wait_until(FRAME_DEADLINE, || {
-            !attached
-                .harness
-                .state
-                .status
-                .lock()
-                .unwrap()
-                .history_reader_connected
-        })
-        .await,
-        "a history connection closed by a bad answer gives up its binding"
-    );
+    assert_history_binding_released(
+        &mut attached,
+        "a history connection closed by a bad answer gives up its binding",
+    )
+    .await;
     assert!(
         !attached
             .harness

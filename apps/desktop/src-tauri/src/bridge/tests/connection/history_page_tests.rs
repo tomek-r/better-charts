@@ -35,27 +35,39 @@ async fn queue_page(attached: &mut Attached) -> Envelope {
     page_request
 }
 
+/// Answers the queued older-history page with a `history_snapshot` of `EURUSD`
+/// M1 candles, marking it `complete` when the service has no older bars left.
+async fn answer_page(
+    attached: &mut Attached,
+    request_id: &str,
+    complete: bool,
+    candles: Vec<serde_json::Value>,
+) {
+    let answer = BridgeClient::envelope(
+        MessageType::HistorySnapshot,
+        "snap-page",
+        Some(&attached.handshake.session),
+        serde_json::json!({
+            "request_id": request_id,
+            "symbol": "EURUSD",
+            "timeframe": "M1",
+            "complete": complete,
+            "before_ms": 1_000,
+            "candles": candles,
+        }),
+    );
+    attached.service.send(answer).await.unwrap();
+}
+
 #[tokio::test]
 async fn history_page_response_is_ignored_after_the_symbol_changes() {
-    let mut attached = attach_history_reader().await;
-    answer_window_history(&mut attached).await;
+    let mut attached = attach_reader_with_answered_window().await;
     let session = attached.handshake.session.clone();
 
     let page_request = queue_page(&mut attached).await;
 
     // The user switches ticker while the page is still in flight.
-    let events: Arc<dyn BridgeEvents> = attached.harness.events.clone();
-    publish_market(
-        &events,
-        &attached.harness.state,
-        &session,
-        MarketSnapshot {
-            symbol: Some("GBPUSD".into()),
-            timeframe: Some("M1".into()),
-            complete: true,
-            candles: vec![],
-        },
-    );
+    publish_gbp_chart(&attached.harness, &session);
     assert!(attached
         .harness
         .state
@@ -64,38 +76,13 @@ async fn history_page_response_is_ignored_after_the_symbol_changes() {
         .expect("history page mutex poisoned")
         .is_none());
 
-    attached
-        .service
-        .send(BridgeClient::envelope(
-            MessageType::HistorySnapshot,
-            "snap-page",
-            Some(&session),
-            serde_json::json!({
-                "request_id": page_request.id,
-                "symbol": "EURUSD",
-                "timeframe": "M1",
-                "complete": true,
-                "before_ms": 1_000,
-                "candles": [candle_json(-1_000)],
-            }),
-        ))
-        .await
-        .unwrap();
+    let page_candles = vec![candle_json(-1_000)];
+    answer_page(&mut attached, &page_request.id, true, page_candles).await;
 
     // Prove the server read the frame before asserting it published nothing:
     // the history connection is in-order, so a heartbeat ack that follows means
     // the page was already dispatched.
-    attached
-        .service
-        .send(heartbeat_frame("hb-1", Some(&session), 1))
-        .await
-        .unwrap();
-    let ack = attached
-        .service
-        .recv(Duration::from_secs(2))
-        .await
-        .expect("still connected");
-    assert_eq!(ack.message_type, MessageType::HeartbeatAck);
+    ack_history_heartbeat(&mut attached, "hb-1", 1).await;
     assert!(
         !attached.harness.events.has_event("history-page"),
         "a page for the previous ticker must not be prepended"
@@ -104,9 +91,7 @@ async fn history_page_response_is_ignored_after_the_symbol_changes() {
 
 #[tokio::test]
 async fn history_page_is_published_without_replacing_the_market_snapshot() {
-    let mut attached = attach_history_reader().await;
-    answer_window_history(&mut attached).await;
-    let session = attached.handshake.session.clone();
+    let mut attached = attach_reader_with_answered_window().await;
 
     // Lazy loading asks for bars strictly older than the oldest held candle.
     let page_request = queue_page(&mut attached).await;
@@ -114,23 +99,8 @@ async fn history_page_is_published_without_replacing_the_market_snapshot() {
     assert_eq!(requested.before_ms, Some(1_000));
     assert!(requested.is_page());
 
-    attached
-        .service
-        .send(BridgeClient::envelope(
-            MessageType::HistorySnapshot,
-            "snap-page",
-            Some(&session),
-            serde_json::json!({
-                "request_id": page_request.id,
-                "symbol": "EURUSD",
-                "timeframe": "M1",
-                "complete": false,
-                "before_ms": 1_000,
-                "candles": [candle_json(-1_000), candle_json(0)],
-            }),
-        ))
-        .await
-        .unwrap();
+    let page_candles = vec![candle_json(-1_000), candle_json(0)];
+    answer_page(&mut attached, &page_request.id, false, page_candles).await;
 
     assert!(
         wait_until(Duration::from_secs(2), || attached
@@ -140,13 +110,7 @@ async fn history_page_is_published_without_replacing_the_market_snapshot() {
         .await,
         "page published on its own event"
     );
-    let (_, page) = attached
-        .harness
-        .events
-        .events()
-        .into_iter()
-        .find(|(event, _)| event == "history-page")
-        .expect("history-page payload");
+    let page = emitted(&attached.harness, "history-page");
     assert_eq!(page["symbol"], "EURUSD");
     assert_eq!(page["beforeMs"], 1_000);
     // `complete: false` is how the frontend learns history is exhausted.

@@ -147,10 +147,8 @@ async fn valid_history_snapshot_publishes_and_enables_quotes() {
         attached.harness.state.market.lock().unwrap().candles.len(),
         1
     );
-    attached.ea.send(BridgeClient::envelope(
-        MessageType::Heartbeat, "heartbeat-after-deficit", Some(&session),
-        serde_json::json!({"sequence": 1, "terminal_connected": true, "account_connected": true, "broker_server": "Broker-Demo"}),
-    )).await.unwrap();
+    let heartbeat = heartbeat_frame("heartbeat-after-deficit", Some(&session), 1);
+    attached.ea.send(heartbeat).await.unwrap();
     assert_eq!(
         attached
             .ea
@@ -164,9 +162,7 @@ async fn valid_history_snapshot_publishes_and_enables_quotes() {
 
 #[tokio::test]
 async fn stale_history_snapshot_is_ignored_without_closing() {
-    let harness = default_harness().await;
-    let mut client = BridgeClient::connect(harness.addr).await.unwrap();
-    let handshake = complete_handshake(&mut client, &harness).await;
+    let (harness, mut client, handshake) = handshaken_client().await;
     let session = handshake.session.clone();
     // The snapshot answers a request id the server never sent: stale.
     client
@@ -185,15 +181,8 @@ async fn stale_history_snapshot_is_ignored_without_closing() {
         .await
         .unwrap();
     // Nothing is published and the connection must still accept heartbeats.
-    client
-        .send(BridgeClient::envelope(
-            MessageType::Heartbeat,
-            "hb-1",
-            Some(&session),
-            serde_json::json!({"sequence": 1, "terminal_connected": true, "account_connected": true, "broker_server": "Broker-Demo"}),
-        ))
-        .await
-        .unwrap();
+    let heartbeat = heartbeat_frame("hb-1", Some(&session), 1);
+    client.send(heartbeat).await.unwrap();
     let ack = client
         .recv(Duration::from_secs(2))
         .await
@@ -213,9 +202,7 @@ async fn stale_history_snapshot_is_ignored_without_closing() {
 
 #[tokio::test]
 async fn handshake_success_establishes_session() {
-    let harness = default_harness().await;
-    let mut client = BridgeClient::connect(harness.addr).await.unwrap();
-    let handshake = complete_handshake(&mut client, &harness).await;
+    let (harness, mut client, handshake) = handshaken_client().await;
     assert_eq!(
         handshake.transfer_limits,
         trading_core::protocol::TransferLimits::default()
@@ -234,15 +221,8 @@ async fn handshake_success_establishes_session() {
             == Some("terminal-1")
     );
     // The connection stays alive: a heartbeat round-trips.
-    client
-        .send(BridgeClient::envelope(
-            MessageType::Heartbeat,
-            "hb-1",
-            Some(&session),
-            serde_json::json!({"sequence": 1, "terminal_connected": true, "account_connected": true, "broker_server": "Broker-Demo"}),
-        ))
-        .await
-        .unwrap();
+    let heartbeat = heartbeat_frame("hb-1", Some(&session), 1);
+    client.send(heartbeat).await.unwrap();
     let ack = client
         .recv(Duration::from_secs(2))
         .await
@@ -252,21 +232,9 @@ async fn handshake_success_establishes_session() {
 
 #[tokio::test]
 async fn session_mismatch_closes_connection() {
-    let harness = default_harness().await;
-    let mut client = BridgeClient::connect(harness.addr).await.unwrap();
-    let _ = complete_handshake(&mut client, &harness).await;
+    let (harness, mut client, _) = handshaken_client().await;
     // Data for a different session is a protocol error, not a stale drop.
-    client
-        .send(BridgeClient::envelope(
-            MessageType::QuoteUpdate,
-            "quote-1",
-            Some("someone-else"),
-            serde_json::json!({"symbol": "EURUSD", "time_ms": 1, "bid": "1.1", "ask": "1.11", "last": "1.1", "volume": 0, "volume_real": "0", "flags": 0} ),
-        ))
-        .await
-        .unwrap();
-    let error = client
-        .recv(Duration::from_secs(2))
+    let error = send_quote_update(&mut client, Some("someone-else"))
         .await
         .expect("session mismatch error");
     let payload: ErrorPayload = serde_json::from_value(error.payload).unwrap();
@@ -319,17 +287,7 @@ async fn handshake_requires_hello() {
     let harness = default_harness().await;
     let mut client = BridgeClient::connect(harness.addr).await.unwrap();
     // A quote update cannot precede the handshake.
-    client
-        .send(BridgeClient::envelope(
-            MessageType::QuoteUpdate,
-            "quote-1",
-            None,
-            serde_json::json!({"symbol": "EURUSD", "time_ms": 1, "bid": "1.1", "ask": "1.11", "last": "1.1", "volume": 0, "volume_real": "0", "flags": 0} ),
-        ))
-        .await
-        .unwrap();
-    let error = client
-        .recv(Duration::from_secs(2))
+    let error = send_quote_update(&mut client, None)
         .await
         .expect("handshake required error");
     let payload: ErrorPayload = serde_json::from_value(error.payload).unwrap();
@@ -435,12 +393,7 @@ async fn handshake_rejects_invalid_timeframe_capabilities() {
 async fn handshake_requires_timeframe_capabilities() {
     let harness = default_harness().await;
     let mut client = BridgeClient::connect(harness.addr).await.unwrap();
-    let mut hello = valid_hello(None);
-    hello
-        .payload
-        .as_object_mut()
-        .unwrap()
-        .remove("supported_timeframes");
+    let hello = hello_omitting("supported_timeframes");
     client.send(hello).await.unwrap();
     let reply = client.recv(Duration::from_secs(2)).await.unwrap();
     assert_eq!(reply.message_type, MessageType::Error);
@@ -472,13 +425,8 @@ async fn malformed_handshake_has_actionable_copy_without_echoing_payload_values(
 async fn older_ea_reports_required_and_installed_versions_before_schema_validation() {
     let harness = default_harness().await;
     let mut client = BridgeClient::connect(harness.addr).await.unwrap();
-    let mut hello = valid_hello(None);
+    let mut hello = hello_omitting("supported_timeframes");
     hello.payload["expert_version"] = serde_json::json!("0.6.0");
-    hello
-        .payload
-        .as_object_mut()
-        .unwrap()
-        .remove("supported_timeframes");
     client.send(hello).await.unwrap();
     let reply = client.recv(Duration::from_secs(2)).await.unwrap();
     let message = format!("App requires MT5 bridge version {}, but installed bridge version is 0.6.0. Update and reattach BetterChartsBridge in MT5.", trading_core::protocol::expert_adviser_version());
@@ -491,6 +439,31 @@ async fn older_ea_reports_required_and_installed_versions_before_schema_validati
         .await
     );
     assert!(harness.state.current_session.lock().unwrap().is_none());
+}
+
+/// Sends a `quote-update` of `EURUSD` on `client` for `session` and returns the
+/// frame the bridge answers it with.
+async fn send_quote_update(client: &mut BridgeClient, session: Option<&str>) -> Option<Envelope> {
+    let quote = BridgeClient::envelope(
+        MessageType::QuoteUpdate,
+        "quote-1",
+        session,
+        serde_json::json!({"symbol": "EURUSD", "time_ms": 1, "bid": "1.1", "ask": "1.11", "last": "1.1", "volume": 0, "volume_real": "0", "flags": 0}),
+    );
+    client.send(quote).await.unwrap();
+    client.recv(FRAME_DEADLINE).await
+}
+
+/// A `valid_hello` whose payload omits `field`.
+fn hello_omitting(field: &str) -> Envelope {
+    let mut hello = valid_hello(None);
+    hello.payload.as_object_mut().unwrap().remove(field);
+    hello
+}
+
+/// A hello payload whose token is not the bridge's.
+fn wrong_token(payload: &mut serde_json::Map<String, serde_json::Value>) {
+    payload.insert("token".into(), serde_json::json!("wrong-token"));
 }
 
 /// What a refused handshake left behind: the status the UI reads through the
@@ -549,10 +522,7 @@ async fn outdated_ea_is_flagged_as_an_outdated_component() {
 
 #[tokio::test]
 async fn other_refusals_are_not_flagged_as_an_outdated_component() {
-    let refused = refused_handshake(|payload| {
-        payload.insert("token".into(), serde_json::json!("wrong-token"));
-    })
-    .await;
+    let refused = refused_handshake(wrong_token).await;
     assert!(!refused.status.component_outdated);
     assert_eq!(refused.event["componentOutdated"], false);
     assert_eq!(refused.event["message"], "authentication failed");
@@ -560,10 +530,7 @@ async fn other_refusals_are_not_flagged_as_an_outdated_component() {
 
 #[tokio::test]
 async fn token_mismatch_is_flagged_as_a_token_mismatch() {
-    let refused = refused_handshake(|payload| {
-        payload.insert("token".into(), serde_json::json!("wrong-token"));
-    })
-    .await;
+    let refused = refused_handshake(wrong_token).await;
     assert!(refused.status.token_mismatch);
     assert_eq!(refused.event["tokenMismatch"], true);
     assert_eq!(refused.event["componentOutdated"], false);

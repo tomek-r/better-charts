@@ -6,55 +6,7 @@ pub(super) async fn start_sequential_bridge(
     adapter: ExecutionAdapterState,
     sessions: u64,
 ) -> BridgeHarness {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind loopback listener");
-    let addr = listener.local_addr().expect("listener address");
-    let events = RecordingEvents::new();
-    let endpoint = test_endpoint(addr);
-    let events_dyn: Arc<dyn BridgeEvents> = events.clone();
-    let harness = BridgeHarness {
-        addr,
-        events,
-        state: state.clone(),
-        adapter: adapter.clone(),
-    };
-    tokio::spawn(async move {
-        for session_number in 1..=sessions {
-            let Ok((stream, _)) = listener.accept().await else {
-                return;
-            };
-            tokio::spawn(handle_connection(
-                stream,
-                events_dyn.clone(),
-                state.clone(),
-                adapter.clone(),
-                endpoint.clone(),
-                session_number,
-            ));
-        }
-    });
-    harness
-}
-
-fn account_intent(id: &str, account_login: &str) -> ExecutionIntent {
-    ExecutionIntent::new(
-        id.to_owned(),
-        account_login.to_owned(),
-        "Broker-Demo".to_owned(),
-        ExecutionOperation::PlaceOrder(PlaceOrder {
-            symbol: "EURUSD".to_owned(),
-            side: ExecOrderSide::Buy,
-            kind: ExecOrderKind::Market,
-            volume: "0.10".to_owned(),
-            entry: "1.10000".to_owned(),
-            stop_loss: None,
-            take_profit: None,
-            time_in_force: None,
-            limit_price: None,
-        }),
-    )
-    .expect("valid intent")
+    start_bridge_serving(state, adapter, Some(sessions)).await
 }
 
 /// An MT5 login switch makes the EA reconnect with a new `hello`. The new
@@ -122,7 +74,11 @@ async fn account_switch_reconnect_reaches_ready_and_dispatches_for_new_account()
                 message_type: MessageType::OrderSubmitRequest,
                 payload: serde_json::json!({ "command_id": command_id }),
             },
-            Some(account_intent(&command_id, "009999")),
+            Some(place_order_intent_for_account(
+                &command_id,
+                "009999",
+                "Broker-Demo",
+            )),
             1,
         )
         .expect("queue command for the new account");
