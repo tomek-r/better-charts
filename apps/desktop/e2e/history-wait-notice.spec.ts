@@ -18,8 +18,8 @@ const unavailableText = (symbol: string, timeframeLabel: string) =>
   `No data received for ${symbol} ${timeframeLabel}. Switch to another symbol or try again later.`;
 /** The app's own wording while no history reader is bound, copied so the assertion reads on its own. */
 const readerMissingText =
-  'The MT5 history reader is not connected. BetterChartsBridge opens BetterChartsHistoryReader on a chart of its ' +
-  'own; if that chart is missing, attach BetterChartsHistoryReader to any chart in MT5.';
+  'Chart history cannot load yet. Better Charts usually sets this up in MetaTrader 5 on its own. If this ' +
+  'message stays, add BetterChartsHistoryReader to any chart in MetaTrader 5.';
 
 /** A live session status announcing whether its history reader is bound to it. */
 const readerStatus = (historyReaderConnected: boolean): BridgeStatus => ({

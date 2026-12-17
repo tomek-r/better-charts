@@ -6,8 +6,8 @@ import { useHistoryWaitSecondsLeft } from './historyWaitCountdown';
 
 /** The notice shown while no history reader is bound to the live session, so no history can reach the chart. */
 export const HISTORY_READER_MISSING_TEXT =
-  'The MT5 history reader is not connected. BetterChartsBridge opens BetterChartsHistoryReader on a chart of ' +
-  'its own; if that chart is missing, attach BetterChartsHistoryReader to any chart in MT5.';
+  'Chart history cannot load yet. Better Charts usually sets this up in MetaTrader 5 on its own. If this ' +
+  'message stays, add BetterChartsHistoryReader to any chart in MetaTrader 5.';
 
 /** The countdown toward the EA's deadline while MT5 still owes the chart its first window. */
 function countdownText(secondsLeft: number): string {
