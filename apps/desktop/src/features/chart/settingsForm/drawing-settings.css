@@ -55,6 +55,12 @@
   white-space: nowrap;
 }
 
+/* The shared row has no hover of its own, so this menu paints one like every other popup menu does. */
+.drawing-settings-defaults-menu .popup-menu-row:hover:not(:disabled),
+.drawing-settings-defaults-menu .popup-menu-row:focus-visible {
+  background: var(--color-border-subtle);
+}
+
 /* A field's label, control cell and tooltip join the group's grid directly. */
 .drawing-settings-field {
   display: contents;
