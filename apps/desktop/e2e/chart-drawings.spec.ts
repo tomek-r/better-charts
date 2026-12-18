@@ -82,6 +82,14 @@ function commandsFor(answers: CommandAnswers, calls: CommandCall[]): ChartDrawin
       calls.push({ name: 'deleteDrawing', args: [toolId, drawingId] });
       return answers.removes;
     },
+    deleteDrawingsOn: (paneId) => {
+      calls.push({ name: 'deleteDrawingsOn', args: [paneId] });
+      return answers.removes;
+    },
+    ownPaneDigits: (toolId, drawingId) => {
+      calls.push({ name: 'ownPaneDigits', args: [toolId, drawingId] });
+      return undefined;
+    },
     setDrawingLocked: (toolId, drawingId, locked) => {
       calls.push({ name: 'setDrawingLocked', args: [toolId, drawingId, locked] });
     },
@@ -234,6 +242,17 @@ test('deleting one drawing asks the commands to remove it and repaints only when
 
   harness.answers.removes = true;
   expect(harness.drawings.delete('trend-line', 'line-1')).toBe(true);
+  expect(harness.timeline).toEqual(['repaint']);
+});
+
+test('deleting every drawing of a pane hands the pane on and repaints only when it removed one', () => {
+  const harness = buildHarness();
+  harness.drawings.deleteOnPane('indicator-pane-1');
+  expect(harness.calls).toEqual([{ name: 'deleteDrawingsOn', args: ['indicator-pane-1'] }]);
+  expect(harness.timeline).toEqual([]);
+
+  harness.answers.removes = true;
+  harness.drawings.deleteOnPane('indicator-pane-1');
   expect(harness.timeline).toEqual(['repaint']);
 });
 

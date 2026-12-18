@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, type RefObject } from 'react';
 import { withIndicators, withStatusLineValue, type ChartSettings } from '../chart/chartSettings/chartSettings';
 import { useChartSettings } from '../chart/chartSettings/ChartSettingsProvider';
 import type { SavedIndicator } from '../chart/chartSettings/savedIndicators';
+import { useChartResources } from '../chart/ChartWorkspaceProvider';
 import type { DrawingTimeframeVisibility } from '../chart/engine/drawings/timeframeVisibility';
-import type { IndicatorPaneHeight } from '../chart/engine/indicators/indicatorLayer';
+import type { IndicatorPaneHeight } from '../chart/engine/indicators/indicatorLayerState';
 import type { SettingValues } from '../chart/engine/settings/settingInputs';
 import {
   withIndicatorHidden,
@@ -40,6 +41,7 @@ function withEditedIndicators(settings: ChartSettings, edit: IndicatorListEdit):
  */
 export interface IndicatorRowCommands {
   readonly setHidden: (instanceId: string, hidden: boolean) => void;
+  /** Detaches the indicator; the drawings on its own pane go with it. */
   readonly remove: (instanceId: string) => void;
   /** Saves the heights the user dragged the pane separators to, relative to the price pane. */
   readonly setPaneHeights: (heights: readonly IndicatorPaneHeight[]) => void;
@@ -71,6 +73,7 @@ export interface IndicatorSettingsCommands {
  */
 export function useIndicatorRowCommands(): IndicatorRowCommands {
   const { keep } = useChartSettings();
+  const { chart } = useChartResources();
   const latestSettings = useLatestSettings();
 
   // The commands keep the identity of the chart's own saving commands, so a row that holds them is not
@@ -79,8 +82,10 @@ export function useIndicatorRowCommands(): IndicatorRowCommands {
     () => ({
       setHidden: (instanceId, hidden) =>
         keep(withEditedIndicators(latestSettings.current, (saved) => withIndicatorHidden(saved, instanceId, hidden))),
-      remove: (instanceId) =>
-        keep(withEditedIndicators(latestSettings.current, (saved) => withoutIndicator(saved, instanceId))),
+      remove: (instanceId) => {
+        chart.current?.drawings.deleteOnPane(instanceId);
+        keep(withEditedIndicators(latestSettings.current, (saved) => withoutIndicator(saved, instanceId)));
+      },
       setPaneHeights: (heights) =>
         keep(withEditedIndicators(latestSettings.current, (saved) => withIndicatorPaneHeights(saved, heights))),
       setLegendCollapsed: (collapsed) =>
@@ -88,7 +93,7 @@ export function useIndicatorRowCommands(): IndicatorRowCommands {
       setPricePaneZOrders: (heights) =>
         keep(withEditedIndicators(latestSettings.current, (saved) => withIndicatorZOrders(saved, heights))),
     }),
-    [keep, latestSettings],
+    [keep, latestSettings, chart],
   );
 }
 

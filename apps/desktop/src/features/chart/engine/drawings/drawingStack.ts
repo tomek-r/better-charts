@@ -6,6 +6,11 @@ export interface DrawingRef {
   readonly drawingId: string;
 }
 
+/** Ids repeat across tools, so both halves key a drawing; the separator cannot appear in a tool id. */
+export function drawingKeyOf({ toolId, drawingId }: DrawingRef): string {
+  return `${toolId}\n${drawingId}`;
+}
+
 /**
  * One drawing with the height it paints at in the price pane's shared order: a positive height paints it
  * over the bars, a negative one under them.

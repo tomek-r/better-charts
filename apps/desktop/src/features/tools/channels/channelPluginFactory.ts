@@ -210,6 +210,8 @@ export interface ChannelToolDefinition<Id extends string> {
   readonly spec: GeometricToolSpec;
   /** The toolbar buttons the tool's settings offer, defaulting to a band channel's lines and background. */
   readonly toolbarStyle?: NonNullable<ChartToolPlugin['toolbarStyle']>;
+  /** Whether the drawing is computed from the price bars, so its presses are refused off the price pane. */
+  readonly priceBarsOnly?: boolean;
 }
 
 /** What one channel shape adds to the shared spec: the band its anchors name and the handles its second edge shows. */
@@ -274,6 +276,7 @@ export function channelPluginOf<Id extends string>(definition: ChannelToolDefini
     railGroup: CHANNEL_RAIL_GROUP,
     cursor: 'crosshair',
     placesDrawings: true,
+    ...(definition.priceBarsOnly === true ? { priceBarsOnly: true } : {}),
     inputs: spec.rules.inputs,
     styles: spec.rules.styles,
     points: spec.rules.points,
@@ -534,7 +537,13 @@ function paintAnchorPrices(
     return;
   }
   const labels = anchorPriceLabelsOf(context, channel);
-  drawAnchorPriceLabels(target.context, labels, lineColor, readPricesFontSize(context.settings));
+  drawAnchorPriceLabels(
+    target.context,
+    labels,
+    lineColor,
+    readPricesFontSize(context.settings),
+    context.host.panes?.ownDigits(),
+  );
 }
 
 /** One price label per anchor of the channel, in the order the gesture placed them. */

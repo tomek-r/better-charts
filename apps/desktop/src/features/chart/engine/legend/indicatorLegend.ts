@@ -1,5 +1,5 @@
 import { OBJECT_SETTINGS_ICON_PATHS } from '../../../../shared/ui/icons/objectSettingsIcon';
-import type { IndicatorLegendValue, IndicatorPaneHeight } from '../indicators/indicatorLayer';
+import type { IndicatorLegendValue, IndicatorPaneHeight } from '../indicators/indicatorLayerState';
 import {
   INDICATOR_MORE_ACTIONS_LABEL,
   INDICATOR_SETTINGS_LABEL,

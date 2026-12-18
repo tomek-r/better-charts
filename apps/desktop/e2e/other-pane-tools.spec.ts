@@ -145,14 +145,13 @@ test('the pass sizes both tool passes to this pane while keeping the x coordinat
   expect(host.toolTargets.map(({ viewport }) => viewport.chartRect)).toEqual([lowerPaneChartRect, lowerPaneChartRect]);
 });
 
-test('the pane view keeps its identity and its top z-order, which the library caches views by', () => {
+test('the pane views keep their identity, which the library caches them by: one over the plots and one behind them', () => {
   const { primitive } = buildPane();
 
   const views = primitive.paneViews();
 
   expect(views).toBe(primitive.paneViews());
-  expect(views).toHaveLength(1);
-  expect(views[0]?.zOrder?.()).toBe('top');
+  expect(views.map((view) => view.zOrder?.())).toEqual(['top', 'bottom']);
 });
 
 test('attach and detach are symmetric: a detached pass leaves no state, so it asks for no repaint', () => {

@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import type { ChartIndicatorPane } from '../../src/features/chart/engine/indicators/indicatorContract';
 import type { IndicatorFrame, IndicatorPlot } from '../../src/features/chart/engine/indicators/indicatorFrame';
-import type { IndicatorLayerState } from '../../src/features/chart/engine/indicators/indicatorLayer';
+import type { IndicatorLayerState } from '../../src/features/chart/engine/indicators/indicatorLayerState';
 import type { IndicatorPointState } from '../../src/features/chart/engine/indicators/indicatorPlotState';
 import { openChart } from './openChart';
 import { gotoWithStub } from './tauriStub';

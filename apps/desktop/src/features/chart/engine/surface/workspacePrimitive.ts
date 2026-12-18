@@ -9,6 +9,7 @@ import {
 } from './drawTarget';
 import type { ChartDrawTarget } from '../tools/toolContract';
 import type { RenderViewport } from './overlayRenderer';
+import type { OwnPanePainter } from './ownPanePainting';
 import { ChartSeriesPrimitive } from './chartSeriesPrimitive';
 
 /**
@@ -20,6 +21,8 @@ export interface WorkspaceRenderHost {
   viewport(): RenderViewport;
   /** Each tool's own content for the below-trading layer, painted before every overlay in the list. */
   drawTools(target: ChartDrawTarget): void;
+  /** Paints the drawings an indicator's own pane holds; absent on a host without any. */
+  readonly ownPanes?: OwnPanePainter;
 }
 
 /**

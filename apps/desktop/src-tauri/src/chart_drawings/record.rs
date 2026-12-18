@@ -75,6 +75,10 @@ pub(crate) struct ChartDrawingRecord {
     /// stacking flag give them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) z_order: Option<i64>,
+    /// The indicator whose own pane the drawing is on; absent for a drawing on the price pane,
+    /// which is also what payloads and rows saved before panes existed mean.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pane_id: Option<String>,
     /// On which timeframes the drawing paints. Absent in older payloads, which show it everywhere.
     #[serde(default)]
     pub(crate) timeframe_visibility: TimeframeVisibility,
@@ -101,6 +105,7 @@ impl ChartDrawingRecord {
         self.timeframe_visibility.validate()?;
         self.validate_settings()?;
         self.validate_z_order()?;
+        self.validate_pane_id()?;
         self.validate_points()
     }
 
@@ -144,6 +149,18 @@ impl ChartDrawingRecord {
             return Err(ChartDrawingError::Invalid(
                 "A drawing's z-order is negative exactly when it is below the bars".to_owned(),
             ));
+        }
+        Ok(())
+    }
+
+    fn validate_pane_id(&self) -> Result<(), ChartDrawingError> {
+        let Some(pane_id) = self.pane_id.as_deref() else {
+            return Ok(());
+        };
+        if !is_present_within(pane_id, MAX_ID_BYTES) {
+            return Err(ChartDrawingError::Invalid(format!(
+                "A drawing's pane id must be 1 to {MAX_ID_BYTES} bytes"
+            )));
         }
         Ok(())
     }
@@ -214,6 +231,7 @@ mod tests {
             visible: true,
             below_bars: false,
             z_order: None,
+            pane_id: None,
             timeframe_visibility: TimeframeVisibility::default(),
             settings: BTreeMap::from([("rows".into(), json!(128))]),
             points: vec![point(Some(1), None), point(Some(2), None)],
@@ -263,6 +281,23 @@ mod tests {
         let mut long_tool = record();
         long_tool.tool_id = "t".repeat(MAX_ID_BYTES + 1);
         assert!(refusal(long_tool).contains("tool id"));
+    }
+
+    #[test]
+    fn the_pane_id_is_optional_and_bounded() {
+        assert!(record().validate().is_ok());
+
+        let mut on_indicator_pane = record();
+        on_indicator_pane.pane_id = Some("rsi-1".into());
+        assert!(on_indicator_pane.validate().is_ok());
+
+        let mut empty = record();
+        empty.pane_id = Some(String::new());
+        assert!(refusal(empty).contains("pane id"));
+
+        let mut long = record();
+        long.pane_id = Some("p".repeat(MAX_ID_BYTES + 1));
+        assert!(refusal(long).contains("pane id"));
     }
 
     #[test]

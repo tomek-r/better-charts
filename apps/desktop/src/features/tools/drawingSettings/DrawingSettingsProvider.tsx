@@ -55,6 +55,33 @@ function drawingsOf(chart: ChartResourcesRef): ChartDrawings | undefined {
 }
 
 /**
+ * The bars the Coordinates tab reads: the live model, with the decimals of the pane the drawing sits on,
+ * so a drawing in an indicator's own pane shows its value with that pane's decimals; the price pane's
+ * drawings keep the model's own precision. The model is never spread: its members are live getters.
+ */
+function timeModelOf(chart: ChartResourcesRef, toolId: string, drawingId: string): TimeModel | undefined {
+  const resources = chart.current;
+  const model = resources?.timeModel;
+  const digits = resources?.drawings.ownPaneDigits(toolId, drawingId);
+  if (model === undefined || digits === undefined) {
+    return model;
+  }
+  return {
+    get bars() {
+      return model.bars;
+    },
+    get timeframe() {
+      return model.timeframe;
+    },
+    get intervalSeconds() {
+      return model.intervalSeconds;
+    },
+    lastBar: () => model.lastBar(),
+    pricePrecision: digits,
+  };
+}
+
+/**
  * Opens the settings of one drawing, from the floating toolbar or from an object tree row alike. The
  * answers function keeps its identity while the chart does, so the rows that hold it do not re-render
  * when a dialog opens or closes.
@@ -90,7 +117,7 @@ export function DrawingSettingsProvider({ children }: DrawingSettingsProviderPro
       // Opening selects the drawing too, so the dialog clears itself when another drawing is picked.
       drawings?.select(toolId, drawingId);
       const stored = storedDrawingState(drawings, toolId, drawingId, plugin);
-      setTarget({ toolId, drawingId, ...stored, timeModel: chart.current?.timeModel });
+      setTarget({ toolId, drawingId, ...stored, timeModel: timeModelOf(chart, toolId, drawingId) });
     },
     [chart],
   );

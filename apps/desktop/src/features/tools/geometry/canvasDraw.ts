@@ -684,7 +684,12 @@ const TIME_TAG_CORNERS: TagCorners = [0, 0, AXIS_TAG_RADIUS, AXIS_TAG_RADIUS];
  * and the axis starts at the pane's right edge. A price the scale cannot place, or one whose box would
  * leave the axis, paints nothing; duplicated prices share one tag.
  */
-export function drawPriceAxisAnchorTags(target: ChartDrawTarget, prices: readonly number[], accentColor: string): void {
+export function drawPriceAxisAnchorTags(
+  target: ChartDrawTarget,
+  prices: readonly number[],
+  accentColor: string,
+  digits?: number,
+): void {
   if (target.layer.surface !== 'priceAxis' || target.layer.depth !== 'belowTradingOverlays') {
     return;
   }
@@ -701,7 +706,7 @@ export function drawPriceAxisAnchorTags(target: ChartDrawTarget, prices: readonl
       continue;
     }
     tagged.add(price);
-    const text = formatPointPrice(price);
+    const text = formatPointPrice(price, digits);
     paintTagBox(context, {
       accentColor,
       text,
@@ -811,10 +816,11 @@ export function drawAnchorPriceLabels(
   labels: readonly AnchorPriceLabel[],
   accentColor: string,
   fontSize?: number,
+  digits?: number,
 ): void {
   const font = tagFontOf(fontSize ?? AXIS_TAG_FONT_SIZE);
   for (const label of labels) {
-    paintAnchorPriceLabel(ctx, label, accentColor, font);
+    paintAnchorPriceLabel(ctx, label, accentColor, font, digits);
   }
 }
 
@@ -824,12 +830,13 @@ function paintAnchorPriceLabel(
   label: AnchorPriceLabel,
   accentColor: string,
   font: TagFont,
+  digits?: number,
 ): void {
   const { x, y, price, side } = label;
   if (!allFinite(x, y, price)) {
     return;
   }
-  const text = formatPointPrice(price);
+  const text = formatPointPrice(price, digits);
   const width = tagBoxWidthOf(ctx, text, font);
   paintTagBox(ctx, {
     accentColor,
