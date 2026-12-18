@@ -2,10 +2,10 @@ import type { IChartApi, IPaneApi, PriceFormatBuiltIn, Time } from 'lightweight-
 import { IndicatorPaneOverlay } from './indicatorPaneOverlay';
 
 /**
- * The stretch factor of an indicator pane the user has not resized. The library starts the price pane at a
- * factor of 2, so such a pane takes about a ninth of the chart's height.
+ * The height of an indicator pane the user has not resized, relative to the price pane: about a ninth of the
+ * chart's height.
  */
-const OWN_PANE_STRETCH_FACTOR = 0.25;
+const DEFAULT_OWN_PANE_HEIGHT = 0.125;
 
 /** The base of the smallest move a scale labels: one step of the last decimal the values are written with. */
 const MIN_MOVE_BASE = 10;
@@ -25,14 +25,11 @@ export function pricePaneStretchFactor(chart: IChartApi): number {
 }
 
 /**
- * The stretch factor a new own pane is given: the height the user gave its indicator relative to the price
- * pane, or the default one while they never resized it.
+ * The stretch factor a new own pane is given: the height the user gave its indicator, or the default one
+ * while they never resized it. Both heights are relative to the price pane.
  */
 export function ownPaneStretchFactor(chart: IChartApi, paneHeight: number | undefined): number {
-  if (paneHeight === undefined) {
-    return OWN_PANE_STRETCH_FACTOR;
-  }
-  return paneHeight * pricePaneStretchFactor(chart);
+  return (paneHeight ?? DEFAULT_OWN_PANE_HEIGHT) * pricePaneStretchFactor(chart);
 }
 
 /** Adds a pane under the ones already there, sized to the height its indicator was saved with. */

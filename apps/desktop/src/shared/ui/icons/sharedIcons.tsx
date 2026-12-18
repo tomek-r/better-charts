@@ -25,6 +25,30 @@ export function CheckIcon({ className }: { className: string }) {
   return <OutlineIcon className={className}>{CHECK_GLYPH}</OutlineIcon>;
 }
 
+const UNDO_GLYPH: ReactNode = (
+  <>
+    <path d="M9 14 4 9l5-5" />
+    <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+  </>
+);
+
+/** A leftward arrow curving back over itself: the undo mark the chart header draws. */
+export function UndoIcon({ className }: { className: string }) {
+  return <OutlineIcon className={className}>{UNDO_GLYPH}</OutlineIcon>;
+}
+
+const REDO_GLYPH: ReactNode = (
+  <>
+    <path d="M15 14 20 9l-5-5" />
+    <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
+  </>
+);
+
+/** The mirror of the undo mark: a rightward arrow curving back over itself, which redo draws. */
+export function RedoIcon({ className }: { className: string }) {
+  return <OutlineIcon className={className}>{REDO_GLYPH}</OutlineIcon>;
+}
+
 const RESET_VIEW_GLYPH: ReactNode = (
   <>
     <path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5" />

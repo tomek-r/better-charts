@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { SavedIndicator } from '../src/features/chart/chartSettings/savedIndicators';
 import { indicatorSettingsSchema } from '../src/features/chart/engine/indicators/indicatorDisplaySettings';
 import type { AttachedIndicatorState } from '../src/features/chart/engine/indicators/indicatorRuntime';
+import type { OwnPanePlacement } from '../src/features/chart/engine/indicators/ownPaneLayout';
 import type { SettingValues } from '../src/features/chart/engine/settings/settingInputs';
 import { resolveSettingValues } from '../src/features/chart/engine/settings/settingsSchema';
 import { findChartIndicatorPlugin } from '../src/features/indicators/registry';
@@ -31,6 +32,9 @@ const MACD_PANE = 2;
 /** The default Length the RSI starts on, and the one the cases type over it. */
 const STORED_LENGTH = 14;
 const EDITED_LENGTH = 22;
+
+/** The height the RSI pane was saved with, relative to the price pane. */
+const RESIZED_PANE_HEIGHT = 1.5;
 
 /** The names the RSI settings dialog and its Length field go by. */
 const RSI_SHORT_TITLE = 'RSI';
@@ -172,10 +176,14 @@ test.describe('editing a saved indicator', () => {
   });
 });
 
-/** What a fake runtime records of the sync: every call by name, and what each `setSettings` was given. */
+/**
+ * What a fake runtime records of the sync: every indicator call by name, what each `setSettings` was given, and the
+ * own pane placements the sync handed over.
+ */
 interface FakeRuntime {
   readonly calls: string[];
   readonly storedPassed: unknown[];
+  readonly placements: OwnPanePlacement[];
   readonly runtime: Parameters<typeof syncIndicators>[0];
 }
 
@@ -183,6 +191,7 @@ interface FakeRuntime {
 function fakeRuntime(attached: readonly AttachedIndicatorState[]): FakeRuntime {
   const calls: string[] = [];
   const storedPassed: unknown[] = [];
+  const placements: OwnPanePlacement[] = [];
   const runtime: Parameters<typeof syncIndicators>[0] = {
     attachedState: () => [...attached],
     attach: (instanceId: string, definitionId: string) => {
@@ -199,8 +208,11 @@ function fakeRuntime(attached: readonly AttachedIndicatorState[]): FakeRuntime {
     setHidden: (instanceId: string, hidden: boolean) => {
       calls.push(`setHidden ${instanceId} ${hidden}`);
     },
+    setPaneLayout: (given: readonly OwnPanePlacement[]) => {
+      placements.push(...given);
+    },
   };
-  return { calls, storedPassed, runtime };
+  return { calls, storedPassed, placements, runtime };
 }
 
 /** The RSI as the registry registers it, whose inputs the sync resolves a saved instance's settings with. */
@@ -252,5 +264,18 @@ test.describe('the indicator sync', () => {
       `attach ${RSI_INSTANCE_ID} ${MACD_DEFINITION_ID}`,
       `setHidden ${RSI_INSTANCE_ID} false`,
     ]);
+  });
+
+  test('hands the panes the saved order and the heights the indicators carry', () => {
+    const resized: SavedIndicator = { ...SAVED_RSI, paneHeight: RESIZED_PANE_HEIGHT };
+    const fake = fakeRuntime([]);
+
+    syncIndicators(fake.runtime, [resized, SAVED_MACD]);
+
+    expect(fake.placements).toEqual([
+      { instanceId: RSI_INSTANCE_ID, paneHeight: RESIZED_PANE_HEIGHT },
+      { instanceId: MACD_INSTANCE_ID },
+    ]);
+    expect(fake.placements[1]).not.toHaveProperty('paneHeight');
   });
 });

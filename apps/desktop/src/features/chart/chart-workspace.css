@@ -97,12 +97,18 @@
   height: 18px;
 }
 
-.chart-header-button:hover,
+.chart-header-button:hover:not(:disabled),
 .chart-header-button[aria-expanded='true'],
 .chart-header-button[aria-pressed='true'] {
   color: var(--color-text);
   border-color: var(--color-text-secondary);
   background: var(--color-border-subtle);
+}
+
+/* A disabled header button has no command to run: it stays muted and keeps the default cursor. */
+.chart-header-button:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 /* The buttons have a border of their own, which takes the accent: a ring around them would double it. */

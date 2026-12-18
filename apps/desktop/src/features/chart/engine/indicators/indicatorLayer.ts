@@ -43,6 +43,7 @@ import type { IndicatorPlotSeries } from './indicatorPlotStyles';
 import type { PanePoint } from './indicatorPanePoint';
 import { lastTimeOf, pointOf, pointsOf, timeOf } from './indicatorPoints';
 import { applyPlotScaleMargins } from './indicatorScaleFit';
+import { OwnPaneLayout, type OwnPanePlacement } from './ownPaneLayout';
 import { OPENING_OWN_PANE_SCALE, readOwnPaneScale, restoreOwnPaneScale } from './ownPaneScale';
 
 /** The height every price-pane indicator paints at, by instance id. */
@@ -141,12 +142,16 @@ export class IndicatorLayer {
   private readonly paintOrderListeners = new Set<() => void>();
   /** What the chart does for the own panes; null until the chart connects it. */
   private ownPaneHooks: OwnPaneHooks | null = null;
+  /** The heights and the order the saved indicators give the own panes the layer holds. */
+  private readonly ownPaneLayout: OwnPaneLayout;
 
   constructor(
     private readonly chart: IChartApi,
     /** The series that draws the price bars, whose price format the pane's axis keeps while a plot paints under it. */
     private readonly priceBars: ISeriesApi<'Candlestick'>,
-  ) {}
+  ) {
+    this.ownPaneLayout = new OwnPaneLayout(chart, this);
+  }
 
   /**
    * Draws a whole frame for `id`; a frame without plots keeps neither. A frame whose look is the one
@@ -174,6 +179,8 @@ export class IndicatorLayer {
       restoreOwnPaneScale(drawnPane, drawnPane === heldPane && heldScale !== null ? heldScale : OPENING_OWN_PANE_SCALE);
     }
     if (drawnPane !== heldPane) {
+      // A pane that came or went takes the saved order again, so a pane opened again is not left at the bottom.
+      this.ownPaneLayout.restoreOrder();
       this.ownPaneHooks?.panesChanged();
     }
   }
@@ -264,6 +271,12 @@ export class IndicatorLayer {
   /** Stores what the chart does for the own panes, so the layer can tell it when one comes or goes. */
   connectOwnPanes(hooks: OwnPaneHooks): void {
     this.ownPaneHooks = hooks;
+  }
+
+  /** Gives the own panes the saved heights and the saved order, then tells the chart its panes changed. */
+  setPaneLayout(placements: readonly OwnPanePlacement[]): void {
+    this.ownPaneLayout.set(placements);
+    this.ownPaneHooks?.panesChanged();
   }
 
   /** Each indicator that draws in a pane of its own, with the pane and the plots that paint there. */

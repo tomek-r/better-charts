@@ -235,6 +235,78 @@ test('an import replaces the drawings the collection already held, disposing of 
   expect(previous.events).toEqual(['shown', 'disposed']);
 });
 
+/** Two time anchors the two-time rule holds and the seeded ones do not: anchors an import has to restore. */
+const IMPORTED_POINTS: ChartDrawingPoint[] = [
+  { timeMs: 4_000, price: null },
+  { timeMs: 5_000, price: null },
+];
+
+/** A collection holding one drawing the app stored under 'stored-1', with the anchors an import repeats. */
+function collectionWithStoredRecord(): { collection: Collection; drawing: FakeDrawingShape } {
+  const { collection } = buildCollection();
+  const drawing = new FakeDrawingShape(0, [TIME_POINT, TIME_POINT]);
+  collection.add(drawing, { id: 'stored-1' });
+  return { collection, drawing };
+}
+
+test('an import keeps the live drawing of a record whose anchors did not change', () => {
+  const { collection, drawing } = collectionWithStoredRecord();
+
+  collection.importRecords([recordOf([TIME_POINT, TIME_POINT], { locked: true })]);
+
+  expect(drawing.events).toEqual(['shown']);
+  expect(collection.entries()[0]?.drawing).toBe(drawing);
+  expect(collection.isLocked('stored-1')).toBe(true);
+});
+
+test('an import with other anchors restores the drawing again and disposes of the old one', () => {
+  const { collection, drawing } = collectionWithStoredRecord();
+
+  collection.importRecords([recordOf(IMPORTED_POINTS)]);
+
+  expect(drawing.events).toEqual(['shown', 'disposed']);
+  const restored = collection.entries()[0]?.drawing;
+  expect(restored).not.toBe(drawing);
+  expect(restored?.points()).toEqual(IMPORTED_POINTS);
+});
+
+test('an import that hides a kept drawing tells it once', () => {
+  const { collection, drawing } = collectionWithStoredRecord();
+
+  collection.importRecords([recordOf([TIME_POINT, TIME_POINT], { visible: false })]);
+
+  expect(drawing.events).toEqual(['shown', 'hidden']);
+  expect(collection.isVisible('stored-1')).toBe(false);
+});
+
+test('an import follows the order of the records', () => {
+  const { collection } = buildCollection();
+  const first = new FakeDrawingShape(0, [TIME_POINT, TIME_POINT]);
+  const second = new FakeDrawingShape(0, [TIME_POINT, TIME_POINT]);
+  collection.add(first, { id: 'stored-1' });
+  collection.add(second, { id: 'stored-2' });
+
+  collection.importRecords([
+    recordOf([TIME_POINT, TIME_POINT], { id: 'stored-2' }),
+    recordOf([TIME_POINT, TIME_POINT], { id: 'stored-1' }),
+  ]);
+
+  expect(collection.drawingIds()).toEqual(['stored-2', 'stored-1']);
+  expect(first.events).toEqual(['shown']);
+  expect(second.events).toEqual(['shown']);
+});
+
+test('an import drops the selection and a settings preview of a kept drawing', () => {
+  const { collection } = collectionWithStoredRecord();
+  collection.select('stored-1');
+  collection.previewSettings('stored-1', { period: 50 });
+
+  collection.importRecords([recordOf([TIME_POINT, TIME_POINT], { settings: { period: 35 } })]);
+
+  expect(selectedId(collection)).toBeNull();
+  expect(collection.settingsShown('stored-1')).toEqual({ period: 35 });
+});
+
 test('hits answers only for a visible drawing the point is on', () => {
   const { collection } = buildCollection();
   const lower = collection.add(new FakeDrawingShape(10));

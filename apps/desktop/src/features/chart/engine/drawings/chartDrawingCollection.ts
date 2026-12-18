@@ -1,3 +1,4 @@
+import { samePlainValue } from '../../../../shared/samePlainValue';
 import { newChartDrawingId, type ChartDrawingPoint, type ChartToolDrawingRecord } from './drawingRecord';
 import type { SettingValues } from '../settings/settingInputs';
 import { assertUniqueSettingKeys, resolveSettingValues } from '../settings/settingsSchema';
@@ -65,6 +66,14 @@ function shownSettings(kept: Pick<KeptDrawing<ChartDrawingShape>, 'previewSettin
 /** The drawing a paint pass and a hit test read: the previewed anchors while a gesture drags, else the stored ones. */
 function shownDrawing<Drawing extends ChartDrawingShape>(kept: KeptDrawing<Drawing>): Drawing {
   return kept.previewDrawing ?? kept.drawing;
+}
+
+/** Whether a held drawing carries the id and the very anchors a record names, so an import can keep it alive. */
+function holdsAnchorsOf(
+  kept: Pick<KeptDrawing<ChartDrawingShape>, 'id' | 'drawing'>,
+  record: ChartToolDrawingRecord,
+): boolean {
+  return kept.id === record.id && samePlainValue(kept.drawing.points(), record.points);
 }
 
 /**
@@ -186,11 +195,7 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
   /** Hides or shows one drawing; it hears about a real change only, and a hidden drawing loses the selection. */
   setVisible(drawingId: string, visible: boolean): boolean {
     return this.mutateDrawing(drawingId, (entry) => {
-      if (entry.visible !== visible) {
-        entry.visible = visible;
-        entry.drawing.visibilityChanged(visible);
-        entry.previewDrawing?.visibilityChanged(visible);
-      }
+      this.applyVisible(entry, visible);
       if (!visible && this.selectedId === entry.id) {
         this.selectedId = null;
       }
@@ -307,14 +312,18 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
     }));
   }
 
-  /** Replaces the whole set; a record whose anchors or settings the tool cannot paint again is dropped. */
+  /**
+   * Replaces the whole set; a record whose anchors or settings the tool cannot paint again is dropped. A
+   * record whose anchors did not change keeps the drawing the collection already held under its id, so a
+   * drawing that owns backend work, such as a volume profile, does not ask for its data again.
+   */
   importRecords(records: readonly ChartToolDrawingRecord[]): void {
-    this.forgetEveryDrawing();
+    const held = this.takeEveryDrawing();
     for (const record of records) {
-      const drawing = this.restoreHeld(record.points);
-      if (drawing !== undefined) {
-        this.keep(drawing, record);
-      }
+      this.holdRecord(record, held);
+    }
+    for (const entry of held) {
+      this.disposeKept(entry);
     }
     this.requestRepaint();
   }
@@ -332,7 +341,7 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
       drawing,
       locked: state.locked ?? false,
       visible: state.visible ?? true,
-      settings: resolveSettingValues(this.rules, this.upgradedSettings(state.settings)),
+      settings: this.resolvedSettings(state.settings),
       previewSettings: null,
       previewDrawing: null,
     };
@@ -340,6 +349,53 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
     drawing.settingsChanged?.(kept.settings);
     drawing.visibilityChanged(kept.visible);
     return kept.id;
+  }
+
+  /**
+   * Holds one imported record: the drawing the collection held under its id again when it paints the
+   * record's anchors, else a drawing the tool restores from them.
+   */
+  private holdRecord(record: ChartToolDrawingRecord, held: KeptDrawing<Drawing>[]): void {
+    const index = held.findIndex((entry) => holdsAnchorsOf(entry, record));
+    if (index < 0) {
+      this.holdRestored(record);
+      return;
+    }
+    const [live] = held.splice(index, 1);
+    this.keepHeldAgain(live, record);
+  }
+
+  /** Holds one record the collection could not keep alive, restored from anchors the tool may refuse. */
+  private holdRestored(record: ChartToolDrawingRecord): void {
+    const drawing = this.restoreHeld(record.points);
+    if (drawing === undefined) {
+      return;
+    }
+    this.keep(drawing, record);
+  }
+
+  /**
+   * Holds a drawing the collection already kept under the record's id: its previews go, so what it paints
+   * is the record, and it hears only the settings and the visibility it was not already painting.
+   */
+  private keepHeldAgain(kept: KeptDrawing<Drawing>, record: ChartToolDrawingRecord): void {
+    const paintedSettings = shownSettings(kept);
+    kept.previewDrawing?.dispose();
+    kept.previewDrawing = null;
+    kept.previewSettings = null;
+    kept.locked = record.locked ?? false;
+    kept.settings = this.resolvedSettings(record.settings);
+    if (!samePlainValue(paintedSettings, kept.settings)) {
+      kept.drawing.settingsChanged?.(kept.settings);
+    }
+    // The visibility goes last, so a drawing shown again starts its work with the settings the record carries.
+    this.applyVisible(kept, record.visible ?? true);
+    this.kept.push(kept);
+  }
+
+  /** The settings a stored record or a start state resolves to: the tool's upgrade first, then the definitions. */
+  private resolvedSettings(storedSettings: ChartDrawingStart['settings']): SettingValues {
+    return resolveSettingValues(this.rules, this.upgradedSettings(storedSettings));
   }
 
   /**
@@ -355,13 +411,33 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
     return upgrade(storedSettings);
   }
 
+  /** Takes every drawing out of the collection and forgets the selection, without disposing of them yet. */
+  private takeEveryDrawing(): KeptDrawing<Drawing>[] {
+    this.selectedId = null;
+    return this.kept.splice(0, this.kept.length);
+  }
+
   /** Drops every drawing and the previews they hold, letting each release what it owns. */
   private forgetEveryDrawing(): void {
-    for (const entry of this.kept.splice(0, this.kept.length)) {
-      entry.previewDrawing?.dispose();
-      entry.drawing.dispose();
+    for (const entry of this.takeEveryDrawing()) {
+      this.disposeKept(entry);
     }
-    this.selectedId = null;
+  }
+
+  /** Lets one drawing, and the preview painting over it, release what they own. */
+  private disposeKept(kept: KeptDrawing<Drawing>): void {
+    kept.previewDrawing?.dispose();
+    kept.drawing.dispose();
+  }
+
+  /** Tells a drawing, and the preview painting over it, their visibility, when it really changed. */
+  private applyVisible(kept: KeptDrawing<Drawing>, visible: boolean): void {
+    if (kept.visible === visible) {
+      return;
+    }
+    kept.visible = visible;
+    kept.drawing.visibilityChanged(visible);
+    kept.previewDrawing?.visibilityChanged(visible);
   }
 
   /** Tells the drawing, and the preview painting over it, the settings they are shown with. */

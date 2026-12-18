@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { errorText } from '../../../shared/errorText';
 import { useNotifyError } from '../../../shared/ui/notification/ErrorNotifications';
 import { useBridgeChartState } from '../../bridge/bridgeSelectors';
@@ -10,13 +10,17 @@ import { LatestSaveQueue } from './latestSaveQueue';
 /**
  * Saves every drawing on the chart per chart, account and symbol, and restores them when that symbol
  * comes back: after a symbol switch, a timeframe switch, a reconnect or an app restart the drawings
- * return with their ids, lock flags and settings.
+ * return with their ids, lock flags and settings. Answers the scope whose stored drawings are on the
+ * chart: the scope just after its records were put in, so a reader sees the restored set in the render
+ * that announces it, and undefined once the scope on screen is another one.
  */
-export function useChartDrawingPersistence(store: ChartDrawingStore): void {
+export function useChartDrawingPersistence(store: ChartDrawingStore): ChartScope | undefined {
   const { chart } = useChartResources();
   const { symbol } = useBridgeChartState();
   const notifyError = useNotifyError();
   const scope = useChartScope();
+  /** The scope whose records were put on the chart, answered only while it is the scope on screen. */
+  const [restoredScope, setRestoredScope] = useState<ChartScope | undefined>(undefined);
   /** The scope whose drawings the chart holds: the only one a change may be saved under. */
   const loadedScope = useRef<ChartScope | undefined>(undefined);
   /** The saves of the loaded scope; a change of scope starts a new one, so orders never mix. */
@@ -48,6 +52,7 @@ export function useChartDrawingPersistence(store: ChartDrawingStore): void {
         }
         drawings.replaceRecords(records);
         loadedScope.current = scope;
+        setRestoredScope(scope);
         saves.current = new LatestSaveQueue((changed) => store.save(scope, changed), notifyError);
       })
       .catch((error: unknown) => {
@@ -76,4 +81,6 @@ export function useChartDrawingPersistence(store: ChartDrawingStore): void {
       queue.enqueue(drawings.exportRecords());
     });
   }, [chart]);
+
+  return restoredScope === scope ? restoredScope : undefined;
 }

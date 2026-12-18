@@ -8,6 +8,11 @@ export function popupOwnsKeyboard(): boolean {
   return document.querySelector('.popup-surface') !== null;
 }
 
+/** Whether a dialog or an open menu owns the keyboard, so the chart's own shortcuts must stay out of the way. */
+export function dialogOrMenuOwnsKeyboard(): boolean {
+  return document.querySelector('[data-modal-dialog]') !== null || popupOwnsKeyboard() || toolFlyoutOpen();
+}
+
 /**
  * The rail's tool flyout, when open, owns Escape: it closes itself and restores focus, and its own
  * document-level handler stops the event from reaching the chart shortcuts. This is the guard for the
