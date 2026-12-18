@@ -294,6 +294,22 @@ export function createBridgeMarketRuntime(
   const resetPageState = () => {
     Object.assign(pageState, emptyPageState());
   };
+  /**
+   * The metadata the host sends for the window it requested, ahead of the window on its own reader:
+   * it waits here for the snapshot it names, never reaching a symbol it does not belong to.
+   */
+  let awaitingWindowInstrument: BrokerSymbol | undefined;
+  const forgetAwaitingInstrument = () => {
+    awaitingWindowInstrument = undefined;
+  };
+  /** Applies the held metadata to `symbol`'s chart once its window is accepted, and forgets it either way. */
+  const applyAwaitingInstrument = (symbol: string | undefined) => {
+    const instrument = awaitingWindowInstrument;
+    forgetAwaitingInstrument();
+    if (instrument !== undefined && instrument.symbol === symbol) {
+      setInstrument(instrument);
+    }
+  };
 
   /** The selection a live answer must belong to: the pick in flight, else what is on screen; unset matches anything. */
   const expectedSelection = () => ({
@@ -520,6 +536,7 @@ export function createBridgeMarketRuntime(
       setChartError('Chart data could not be rendered.');
     }
     setSnapshot(accepted);
+    applyAwaitingInstrument(accepted.symbol);
     if (loadingTimeframeRef.current === accepted.timeframe) {
       clearLoadingTimeframe();
     }
@@ -575,8 +592,16 @@ export function createBridgeMarketRuntime(
   ];
 
   const onSymbolInfo = (event: PayloadEvent<BrokerSymbol>) => {
+    if (run.disposed) {
+      return;
+    }
     const expected = expectedSelection().symbol;
-    if (!run.disposed && expected && event.payload.symbol === expected) {
+    if (!expected) {
+      // The EA's socket sends the symbol's metadata with the window request, before the window itself lands.
+      awaitingWindowInstrument = event.payload;
+      return;
+    }
+    if (expected === event.payload.symbol) {
       setInstrument(event.payload);
     }
   };
@@ -658,6 +683,7 @@ export function createBridgeMarketRuntime(
   return {
     cancelCandles,
     cancelPrefetch: idlePrefetch.cancel,
+    forgetAwaitingInstrument,
     resetPageState,
     resetTickBars,
     disposeTickBars,
