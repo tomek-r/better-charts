@@ -64,6 +64,10 @@ const BAND_VALUE_STEP = 10;
 /** The band the level-only frame's line stays inside: from its low to its high, both inside the outer bands. */
 const BAND_PLOT_LOW = 60;
 const BAND_PLOT_HIGH = 80;
+/** A stems plot's base price: the value its stems grow from, which the pane has to keep on its scale. */
+const STEMS_BASE_PRICE = 0;
+/** The band-only frame's line drawn as stems, so its base sits on the pane's scale under the bands. */
+const STEMS_BAND_PLOT: IndicatorPlot = { ...BAND_PLOT, style: 'stems' };
 /** The pane a frame drawn in a pane of its own lands in: the price pane is zero. */
 const OWN_PANE = 1;
 /** Fill colours no band or line of the chart is drawn in, so a screenshot cannot mistake one for another. */
@@ -199,10 +203,14 @@ function bandFrame(times: readonly number[], fill: IndicatorFill, plot: Indicato
  * The three bands over a line that stays between 60 and 80, with the lower band switched off unless
  * `lowerBandVisible`: no band is needed for the scale to fit the line, so only the levels can reach 30.
  */
-function bandOnlyFrame(times: readonly number[], lowerBandVisible = true): IndicatorFrame {
+function bandOnlyFrame(
+  times: readonly number[],
+  lowerBandVisible = true,
+  plot: IndicatorPlot = BAND_PLOT,
+): IndicatorFrame {
   const step = (BAND_PLOT_HIGH - BAND_PLOT_LOW) / Math.max(times.length - 1, 1);
   return {
-    ...frameOf([BAND_PLOT], times, (_plotIndex, barIndex) => BAND_PLOT_LOW + barIndex * step),
+    ...frameOf([plot], times, (_plotIndex, barIndex) => BAND_PLOT_LOW + barIndex * step),
     levels: lowerBandVisible ? BAND_LEVELS : withoutLowerBand(),
   };
 }
@@ -484,6 +492,14 @@ test.describe('the scale the bands set', () => {
     await showFrame(page, DEMO_ID, bandOnlyFrame(times, false), 'own');
 
     await expect.poll(async () => paneShowsPrice(page, LOWER_BAND)).toBe(false);
+  });
+
+  test('a stems plot under the bands keeps its base on the pane scale', async ({ page }) => {
+    const times = await openChartTimes(page);
+    await showFrame(page, DEMO_ID, bandOnlyFrame(times, true, STEMS_BAND_PLOT), 'own');
+
+    await expect.poll(async () => paneShowsPrice(page, STEMS_BASE_PRICE)).toBe(true);
+    await expect.poll(async () => paneShowsPrice(page, BAND_PLOT_HIGH)).toBe(true);
   });
 });
 

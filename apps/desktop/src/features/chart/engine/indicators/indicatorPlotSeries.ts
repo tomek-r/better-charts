@@ -22,8 +22,9 @@ const handlePrimitives = new WeakMap<IndicatorPlotSeries, IndicatorPlotHandles>(
 const plotStyleRules = new WeakMap<IndicatorPlotSeries, PlotStyleRule>();
 
 /**
- * Each plot's own autoscale provider, before any level widens it, keyed by its series so it goes away
- * with the series. A level range composes over this one rather than over the last range it installed.
+ * Each plot's own scale base: the autoscale provider its series was created with, or the closed-bars
+ * floor that replaced it, keyed by its series so it goes away with the series. A level range composes
+ * over this one rather than over the last range it installed.
  */
 const plotScaleBases = new WeakMap<IndicatorPlotSeries, AutoscaleInfoProvider>();
 
@@ -40,6 +41,7 @@ export function addPlotSeries(
 ): IndicatorPlotSeries {
   const rule = PLOT_STYLE_RULES[plot.style];
   const series = rule.addSeries(chart, plot, paneIndex, priceLabelsVisible);
+  recordScaleBase(series);
   applyPriceFormat(series, precision);
   applyClosedBarsFloor(series, plot, rule, chart);
   attachMarkers(series, rule.markerShape, plot.color);
@@ -149,6 +151,17 @@ function detachRecordedPrimitive<Primitive extends ChartSeriesPrimitive>(
   }
   series.detachPrimitive(primitive);
   primitives.delete(series);
+}
+
+/**
+ * Records the autoscale provider `series` was created with as its scale base, so a level range composes
+ * over it: a style whose provider keeps a base price on the scale, as stems does, keeps it that way.
+ */
+function recordScaleBase(series: IndicatorPlotSeries): void {
+  const provider = series.options().autoscaleInfoProvider;
+  if (provider !== undefined) {
+    plotScaleBases.set(series, provider);
+  }
 }
 
 /**
