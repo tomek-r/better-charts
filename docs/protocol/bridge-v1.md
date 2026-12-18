@@ -546,7 +546,8 @@ anchored one year past the wall clock, comfortably past any bar a broker holds.
 Requests are kept in slots of their own — apart from the chart's window, its lazy
 pages and the profile bar pages — so a series read can neither displace lazy
 loading nor be consumed as a page, and it never touches the live feed, the tick
-profile or the profile-bars requests. At most 16 keys are kept (queued or
+profile or the profile-bars requests. At most 16 caller keys, plus one for
+the host's own `profile-bars-live`, are kept (queued or
 awaited); a request for a new key beyond that drops the oldest one, and a newer
 request for a key replaces the older one together with the response it still
 awaited (latest per key wins). Each queued request is written as a
@@ -2072,6 +2073,21 @@ its `endMs` is newer than the painted one and at most the committed range's end;
 the painted end then moves to that `endMs`. While live results keep arriving
 (within 4 s of the last one) the 2 s reload is skipped, so an open range follows
 the tape instead of reloading it.
+
+An open range whose full load answered with `source: "bars"` is live from its
+bars. After an accepted `quote_update` the host asks for the newest bars of the
+profile's own timeframe, from the newest bar it holds up to the quote's
+`time_ms` and never past the range's end, with the existing `history_request`
+page form. The request travels on the indicator series route under the reserved
+key `profile-bars-live`: its answers are never published as `indicator-series`,
+and a frontend request for that key is refused. One read is in flight at a time
+and serves every open window of its timeframe, with the same pause between reads
+as the tick windows. The fetched bars replace the held ones from their first open
+time on, and each window is published as `tick-profile-live` with
+`source: "bars"`, its `barTimeframe` and its `coveredFromMs`. A window ends until
+the next full load starts it again when the fetched bars do not join the held
+ones, when the read fails, or when the range has grown past the bar limit of its
+timeframe, where the full load chooses a coarser one.
 
 ### Hybrid profile: ticks or bars (no wire change)
 

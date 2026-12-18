@@ -1,41 +1,59 @@
 //! Thin state layer over the live profile windows: every open profile is
 //! live, one shared read feeds all of them, published results carry the key
 //! of the window they belong to, a page that cannot be folded ends the
-//! waiting windows, and bar profiles are never live.
+//! waiting windows, and bar profiles are live too, from their newest bars.
 
 use std::sync::{Arc, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use super::live_windows::{LiveProfileSlot, LiveRead, LiveSeed, LiveTarget};
+use super::live_bars::LiveBarSlot;
+use super::live_windows::{LiveProfileSlot, LiveProfileView, LiveRead, LiveSeed, LiveTarget};
 use super::{
-    bridge_emit, cached_tick_size, log_warn, queue_indicator_ticks, BridgeEvents, BridgeState,
-    IndicatorTicksRequest, TickHistorySnapshot, TickProfileRequest,
+    bridge_emit, cached_tick_size, log_warn, queue_indicator_ticks, series_slots, BridgeEvents,
+    BridgeState, IndicatorSeriesRequest, IndicatorTicksRequest, MarketCandle, TickHistorySnapshot,
+    TickProfileRequest,
 };
+use rust_decimal::Decimal;
+use trading_core::protocol::HistorySnapshot;
+use trading_core::volume_profile::BarSeries;
 
 /// The request key every live profile read travels under.
 pub(crate) const PROFILE_LIVE_KEY: &str = "profile-live";
+/// The request key every live bar profile read travels under.
+pub(crate) const PROFILE_BARS_LIVE_KEY: &str = "profile-bars-live";
 /// The event carrying one live profile window to the frontend.
 pub(crate) const TICK_PROFILE_LIVE_EVENT: &str = "tick-profile-live";
 
 /// Replaces the window of `key` by `target`, or by none; the other keys'
-/// windows stay.
+/// windows stay, and so do only the live bar windows of the target's symbol.
 pub(crate) fn replace_live_window(state: &BridgeState, key: &str, target: Option<LiveTarget>) {
+    let symbol = target
+        .as_ref()
+        .map(|target| target.request.wire.symbol.clone());
     live_slot(state).replace(key, target);
+    let mut bars = live_bar_slot(state);
+    bars.release(key);
+    if let Some(symbol) = symbol {
+        bars.keep_symbol(&symbol);
+    }
 }
 
-/// Drops the window of `key`; an unknown key changes nothing.
+/// Drops the window of `key` and its live bar windows; an unknown key changes nothing.
 pub(crate) fn release_live_window(state: &BridgeState, key: &str) {
     live_slot(state).release(key);
+    live_bar_slot(state).release(key);
 }
 
 /// Drops the windows of every symbol but `symbol`, since the chart left them.
 pub(crate) fn keep_live_windows_of(state: &BridgeState, symbol: &str) {
     live_slot(state).keep_symbol(symbol);
+    live_bar_slot(state).keep_symbol(symbol);
 }
 
 /// Drops every live profile and its target: nothing stays live.
 pub(crate) fn drop_live_profile(state: &BridgeState) {
     *live_slot(state) = LiveProfileSlot::default();
+    *live_bar_slot(state) = LiveBarSlot::default();
 }
 
 /// Gives up the read in flight and ends the windows waiting on it, until a full
@@ -62,6 +80,31 @@ pub(crate) fn start_live_profile(
     live_slot(state).seed(request, &seed);
 }
 
+/// Starts the live bar profile of a finished bar profile on `bars`, one window
+/// per live target that names `request`; no target or an unusable series
+/// starts nothing.
+pub(crate) fn start_live_bars(
+    state: &BridgeState,
+    request: &TickProfileRequest,
+    timeframe: &str,
+    bars: &[MarketCandle],
+) {
+    let targets = live_slot(state).targets_of(request);
+    if targets.is_empty() {
+        return;
+    }
+    for target in targets {
+        let Ok(series) = BarSeries::new(timeframe, bars.to_vec(), false) else {
+            log_warn(&format!(
+                "live bar profile {} {timeframe} cannot start: bars do not form a series",
+                request.wire.symbol
+            ));
+            return;
+        };
+        live_bar_slot(state).start(target, series);
+    }
+}
+
 /// Asks for the ticks a new quote brought when a live profile is due for
 /// them.
 pub(crate) fn follow_profile_quote(state: &BridgeState, quote_time_ms: i64) {
@@ -86,6 +129,21 @@ pub(crate) fn follow_profile_quote(state: &BridgeState, quote_time_ms: i64) {
     }
 }
 
+/// Asks for the newest bars a new quote brought when a live bar profile is due
+/// on them.
+pub(crate) fn follow_profile_bars_quote(state: &BridgeState, quote_time_ms: i64) {
+    let Some(page) = live_bar_slot(state).next_read(quote_time_ms, Instant::now()) else {
+        return;
+    };
+    let request = IndicatorSeriesRequest {
+        key: PROFILE_BARS_LIVE_KEY.to_owned(),
+        before_ms: page.before_ms,
+        page,
+    };
+    series_slots(state).queue(request);
+    state.wake_outbound();
+}
+
 /// Folds an answered live page into every window it reaches and publishes each
 /// one's result. Returns whether `key` belonged to the live profile at all.
 pub(crate) fn accept_profile_live_page(
@@ -97,20 +155,47 @@ pub(crate) fn accept_profile_live_page(
     if key != PROFILE_LIVE_KEY {
         return false;
     }
-    // Resolve the grid step before taking the slot: the symbol cache has its
-    // own lock and the slot stays short-lived.
-    let cached = cached_tick_size(state, &snapshot.symbol);
-    let views = {
-        let mut slot = live_slot(state);
-        let started_at = Instant::now();
-        let views = slot.accept(snapshot, cached);
-        let finished_at = Instant::now();
-        slot.rest(finished_at, finished_at.duration_since(started_at));
-        views
-    };
-    for view in views {
-        bridge_emit(events, TICK_PROFILE_LIVE_EVENT, view);
+    accept_live_page(
+        state,
+        events,
+        &snapshot.symbol,
+        live_slot,
+        |slot, cached| slot.accept(snapshot, cached),
+        |slot, finished_at, calculation| slot.rest(finished_at, calculation),
+    );
+    true
+}
+
+/// Folds an answered live bar page into every window it reaches and publishes
+/// each one's result. Returns whether `key` belonged to the live bar profile at
+/// all.
+pub(crate) fn accept_profile_bars_page(
+    state: &BridgeState,
+    events: &Arc<dyn BridgeEvents>,
+    key: &str,
+    page: &HistorySnapshot,
+) -> bool {
+    if key != PROFILE_BARS_LIVE_KEY {
+        return false;
     }
+    accept_live_page(
+        state,
+        events,
+        &page.symbol,
+        live_bar_slot,
+        |slot, cached| slot.accept(page, cached),
+        |slot, finished_at, calculation| slot.rest(finished_at, calculation),
+    );
+    true
+}
+
+/// Ends the live bar windows of the read in flight when the bridge gives up on
+/// the answer. Returns whether `key` belonged to the live bar profile at all.
+pub(crate) fn end_profile_bars_read(state: &BridgeState, key: &str) -> bool {
+    if key != PROFILE_BARS_LIVE_KEY {
+        return false;
+    }
+    live_bar_slot(state).end_read();
     true
 }
 
@@ -129,6 +214,36 @@ pub(crate) fn abandon_profile_live_read(state: &BridgeState, key: &str) -> bool 
 /// profile is live.
 pub(crate) fn profile_live_edge(state: &BridgeState) -> Option<i64> {
     live_slot(state).live_edge_ms()
+}
+
+/// Folds one answered live page into the slot `slot_of` hands out, rests it by
+/// the fold's calculation time, and publishes each view once the lock is gone.
+fn accept_live_page<'a, Slot: 'a>(
+    state: &'a BridgeState,
+    events: &Arc<dyn BridgeEvents>,
+    symbol: &str,
+    slot_of: impl FnOnce(&'a BridgeState) -> MutexGuard<'a, Slot>,
+    fold: impl FnOnce(&mut Slot, Option<Decimal>) -> Vec<LiveProfileView>,
+    rest: impl FnOnce(&mut Slot, Instant, Duration),
+) {
+    // Resolve the grid step before taking the slot: the symbol cache has its
+    // own lock and the slot stays short-lived.
+    let cached = cached_tick_size(state, symbol);
+    let views = {
+        let mut slot = slot_of(state);
+        let started_at = Instant::now();
+        let views = fold(&mut slot, cached);
+        let finished_at = Instant::now();
+        rest(
+            &mut slot,
+            finished_at,
+            finished_at.duration_since(started_at),
+        );
+        views
+    };
+    for view in views {
+        bridge_emit(events, TICK_PROFILE_LIVE_EVENT, view);
+    }
 }
 
 /// The ticks of `quote_time_ms` a live window waits for, with the symbol
@@ -151,4 +266,11 @@ fn live_slot(state: &BridgeState) -> MutexGuard<'_, LiveProfileSlot> {
         .profile_live
         .lock()
         .expect("live profile mutex poisoned")
+}
+
+fn live_bar_slot(state: &BridgeState) -> MutexGuard<'_, LiveBarSlot> {
+    state
+        .profile_live_bars
+        .lock()
+        .expect("live bars mutex poisoned")
 }

@@ -1,6 +1,7 @@
 //! The indicator series route: the caller key, the "newest bars" anchor, the
 //! bounded latest-per-key slots and the command boundary.
 use super::*;
+use crate::bridge::profile_live::PROFILE_BARS_LIVE_KEY;
 
 const WALL_CLOCK_MS: i64 = 1_760_000_000_000;
 
@@ -65,16 +66,36 @@ fn newest_bars_are_anchored_one_year_past_the_wall_clock() {
 }
 
 #[test]
-fn at_most_sixteen_keys_are_kept_and_the_oldest_drops_out() {
+fn sixteen_caller_keys_fit_beside_the_hosts_own_live_bar_key() {
     let state = BridgeState::default();
-    let keys: Vec<String> = (0..=MAX_INDICATOR_SERIES_KEYS)
+    let keys: Vec<String> = (0..MAX_INDICATOR_SERIES_KEYS)
+        .map(|index| format!("key-{index}"))
+        .collect();
+    for key in &keys {
+        series_slots(&state).queue(series_request(key, Some(1_000)));
+    }
+    series_slots(&state).queue(series_request(PROFILE_BARS_LIVE_KEY, Some(1_000)));
+    let waiting = series_slots(&state).claim_waiting(&state.next_request_id);
+    assert_eq!(waiting.len(), MAX_INDICATOR_SERIES_KEYS + 1);
+    let kept: Vec<&str> = waiting
+        .iter()
+        .map(|series| series.request.key.as_str())
+        .collect();
+    assert!(kept.contains(&keys[0].as_str()), "the first key is kept");
+    assert!(kept.contains(&PROFILE_BARS_LIVE_KEY));
+}
+
+#[test]
+fn a_key_past_the_routes_bound_drops_the_oldest() {
+    let state = BridgeState::default();
+    let keys: Vec<String> = (0..=MAX_INDICATOR_SERIES_KEYS + 1)
         .map(|index| format!("key-{index}"))
         .collect();
     for key in &keys {
         series_slots(&state).queue(series_request(key, Some(1_000)));
     }
     let waiting = series_slots(&state).claim_waiting(&state.next_request_id);
-    assert_eq!(waiting.len(), MAX_INDICATOR_SERIES_KEYS);
+    assert_eq!(waiting.len(), MAX_INDICATOR_SERIES_KEYS + 1);
     let kept: Vec<&str> = waiting
         .iter()
         .map(|series| series.request.key.as_str())
@@ -83,7 +104,7 @@ fn at_most_sixteen_keys_are_kept_and_the_oldest_drops_out() {
         !kept.contains(&keys[0].as_str()),
         "the oldest key is dropped"
     );
-    assert!(kept.contains(&keys[MAX_INDICATOR_SERIES_KEYS].as_str()));
+    assert!(kept.contains(&keys[MAX_INDICATOR_SERIES_KEYS + 1].as_str()));
 }
 
 #[test]

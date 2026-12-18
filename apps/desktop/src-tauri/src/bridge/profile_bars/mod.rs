@@ -849,15 +849,13 @@ pub(crate) fn log_partial_history(
     }
 }
 
-/// Builds the approximate profile event payload from the collected bars.
-pub(crate) fn build_bar_profile(
-    state: &BridgeState,
+/// Builds the approximate profile payload from already collected bars.
+pub(crate) fn bar_profile_result(
     request: &TickProfileRequest,
     timeframe: &str,
     bars: &[MarketCandle],
+    tick_size: Decimal,
 ) -> Result<TickProfileResult, &'static str> {
-    let tick_size = cached_tick_size(state, &request.wire.symbol)
-        .ok_or("Bar profile needs the symbol tick size; reconnect or reselect the symbol")?;
     let in_range =
         bars_overlapping_range(bars, timeframe, request.wire.from_ms, request.wire.to_ms)?;
     let calculated = calculate_bar_profile(&in_range, &request.config(tick_size))?;
@@ -874,6 +872,18 @@ pub(crate) fn build_bar_profile(
     Ok(result)
 }
 
+/// Builds the approximate profile event payload from the collected bars.
+pub(crate) fn build_bar_profile(
+    state: &BridgeState,
+    request: &TickProfileRequest,
+    timeframe: &str,
+    bars: &[MarketCandle],
+) -> Result<TickProfileResult, &'static str> {
+    let tick_size = cached_tick_size(state, &request.wire.symbol)
+        .ok_or("Bar profile needs the symbol tick size; reconnect or reselect the symbol")?;
+    bar_profile_result(request, timeframe, bars, tick_size)
+}
+
 /// Builds the approximate profile and emits it, or the error that prevented it.
 pub(crate) fn emit_bar_profile(
     events: &Arc<dyn BridgeEvents>,
@@ -883,7 +893,10 @@ pub(crate) fn emit_bar_profile(
     bars: &[MarketCandle],
 ) {
     match build_bar_profile(state, request, timeframe, bars) {
-        Ok(result) => super::bridge_emit(events, "tick-profile", result),
+        Ok(result) => {
+            super::bridge_emit(events, "tick-profile", result);
+            super::start_live_bars(state, request, timeframe, bars);
+        }
         Err(error) => emit_profile_error(events, request, error.to_owned()),
     }
 }

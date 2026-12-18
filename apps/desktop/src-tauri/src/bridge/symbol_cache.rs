@@ -198,6 +198,7 @@ impl BridgeState {
             expected_tick_profile: Arc::new(Mutex::new(None)),
             tick_controller: Arc::new(Mutex::new(TickCacheController::default())),
             profile_live: Arc::new(Mutex::new(super::live_windows::LiveProfileSlot::default())),
+            profile_live_bars: Arc::new(Mutex::new(super::live_bars::LiveBarSlot::default())),
             pending_profile_bars: Arc::new(Mutex::new(None)),
             expected_profile_bars: Arc::new(Mutex::new(None)),
             pending_symbol_search: Arc::new(Mutex::new(None)),

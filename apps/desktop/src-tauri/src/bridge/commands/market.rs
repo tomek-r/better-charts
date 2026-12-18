@@ -4,7 +4,7 @@
 
 use super::super::profile_live::{
     keep_live_windows_of, release_live_window, replace_live_window, start_live_profile,
-    wants_live_profile,
+    wants_live_profile, PROFILE_BARS_LIVE_KEY,
 };
 use super::super::{
     cache_line, cached_tick_size, can_estimate, clear_profile_request_slots,
@@ -226,6 +226,9 @@ pub(crate) fn request_indicator_series_inner(
     bars: u16,
     before_ms: Option<i64>,
 ) -> Result<(), String> {
+    if key == PROFILE_BARS_LIVE_KEY {
+        return Err("invalid indicator series key".into());
+    }
     let request = IndicatorSeriesRequest::build(key, symbol, timeframe, bars, before_ms, now_ms())?;
     let _gate = session_gate(state)?;
     require_connected(state)?;
