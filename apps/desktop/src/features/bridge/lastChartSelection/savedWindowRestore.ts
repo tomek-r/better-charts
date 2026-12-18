@@ -1,4 +1,4 @@
-import type { AccountSnapshot } from '../../../shared/bridge/types';
+import type { AccountSnapshot, BridgeStatus } from '../../../shared/bridge/types';
 import { initialHistoryBarsFor } from '../../chart/engine/bars/initialHistoryWindow';
 import { isTickBuiltInterval, seriesRequestOf } from '../../../shared/bridge/chartIntervals';
 import type { BridgeSessionState } from '../useBridgeSession';
@@ -11,6 +11,7 @@ import {
   loadLastChartSelection,
   restorableSelection,
   settleAccountRestore,
+  unsettleAccountRestore,
   type LastChartSelection,
 } from './lastChartSelection';
 
@@ -33,6 +34,11 @@ type SavedWindowSession = Pick<
   | 'historyWaitSetters'
 >;
 
+export interface SavedWindowRestoreAttempt {
+  /** The window asked for; unset while the broker's symbol list is still being read. */
+  window: LastChartSelection | undefined;
+}
+
 /**
  * What one bootstrap run knows about the connection while it decides whether to
  * reopen the saved window. The start path and the bridge listeners both write it,
@@ -45,12 +51,19 @@ export interface SavedWindowRestoreState {
    * account still gets its own saved window back.
    */
   restoredAccountKey: string | undefined;
+  /**
+   * The restore the current session has not yet handed over to the next one: it
+   * stays until that session ends, and only a window still being opened when it
+   * does is reopened again.
+   */
+  attempt: SavedWindowRestoreAttempt | undefined;
   connectedAccount: AccountIdentity | undefined;
   supportedTimeframes: readonly string[] | undefined;
 }
 
 export const createSavedWindowRestoreState = (): SavedWindowRestoreState => ({
   restoredAccountKey: undefined,
+  attempt: undefined,
   connectedAccount: undefined,
   supportedTimeframes: undefined,
 });
@@ -127,6 +140,30 @@ export function createSavedWindowRestore(
       ? { symbol: currentSymbol.current, timeframe: currentTimeframe.current }
       : undefined;
 
+  /** Claims `accountKey` and stores the attempt its restore is about to make. */
+  const claimAttempt = (accountKey: string): SavedWindowRestoreAttempt => {
+    state.restoredAccountKey = accountKey;
+    const attempt: SavedWindowRestoreAttempt = { window: undefined };
+    state.attempt = attempt;
+    return attempt;
+  };
+
+  // A session that ended meanwhile took its attempt with it, so its restore is no longer ours to finish.
+  const attemptEnded = (attempt: SavedWindowRestoreAttempt | undefined): boolean =>
+    run.disposed || (attempt !== undefined && state.attempt !== attempt);
+
+  /** Records how the attempt ended: the window it reopened, or none the next session should retry. */
+  const finishAttempt = (attempt: SavedWindowRestoreAttempt | undefined, reopened: LastChartSelection | undefined) => {
+    if (!attempt) {
+      return;
+    }
+    if (reopened) {
+      attempt.window = reopened;
+      return;
+    }
+    state.attempt = undefined;
+  };
+
   // Applied once per account: on the first connected session that account owns.
   const restoreForAccount = async () => {
     const adapter = resources.adapterRef.current;
@@ -138,18 +175,16 @@ export function createSavedWindowRestore(
     if (!accountKey || state.restoredAccountKey === accountKey) {
       return;
     }
-    state.restoredAccountKey = accountKey;
+    const attempt = claimAttempt(accountKey);
     const saved = await savedSelectionFor(account, state.supportedTimeframes, currentShownWindow());
-    if (run.disposed || state.restoredAccountKey !== accountKey) {
+    if (attemptEnded(attempt)) {
       return;
     }
-    if (run.bridgeState !== 'connected') {
-      state.restoredAccountKey = undefined;
-      return;
+    const reopened = saved && !isSameChartSelection(saved, currentShownWindow()) ? saved : undefined;
+    if (reopened) {
+      openSavedWindow(adapter, reopened);
     }
-    if (saved && !isSameChartSelection(saved, currentShownWindow())) {
-      openSavedWindow(adapter, saved);
-    }
+    finishAttempt(attempt, reopened);
     settleAccountRestore(accountKey);
   };
 
@@ -166,25 +201,56 @@ export function createSavedWindowRestore(
   ) => {
     const { shownWindow } = start;
     const accountKey = accountIdentityKey(start.account?.accountLogin, start.account?.brokerServer);
+    // Another account's restore owns the app run; the start window must not reopen over it.
+    if (accountKey && state.restoredAccountKey !== accountKey) {
+      return;
+    }
+    const attempt = accountKey ? claimAttempt(accountKey) : undefined;
     const savedSelection =
       run.bridgeState === 'connected'
         ? await savedSelectionFor(start.account, start.supportedTimeframes, shownWindow)
         : undefined;
-    if (run.disposed) {
+    if (attemptEnded(attempt)) {
       return;
     }
-    if (accountKey && state.restoredAccountKey !== accountKey) {
-      return;
-    }
-    if (run.bridgeState === 'connected' && savedSelection) {
-      openSavedWindow(adapter, savedSelection);
+    const reopened = run.bridgeState === 'connected' ? savedSelection : undefined;
+    if (reopened) {
+      openSavedWindow(adapter, reopened);
     } else if (run.bridgeState === 'connected' && shownWindow) {
       requestWindow(adapter, shownWindow);
     }
+    finishAttempt(attempt, reopened);
     if (accountKey && state.restoredAccountKey === accountKey) {
       settleAccountRestore(accountKey);
     }
   };
 
-  return { restoreForAccount, openStartWindow };
+  /** True while the bridge is still answering the pick for `window`, not a later one. */
+  const windowInFlight = (window: LastChartSelection): boolean =>
+    targetSymbol.current === window.symbol &&
+    (requestedTickIntervalRef.current ?? loadingTimeframeRef.current) === window.timeframe;
+
+  /**
+   * Whether the next session owes the saved window this one was still opening. A
+   * plain drop says nothing about the window, so it is tried again; a session ended
+   * by a protocol error may have been ended by that window, so it is not, exactly as
+   * the Rust host treats its own reopened selection. A pick made after the window
+   * was accepted or refused is no longer that window, so it is not reopened over it.
+   */
+  const reopenInNextSession = (nextState: BridgeStatus['state']): boolean => {
+    const attempt = state.attempt;
+    state.attempt = undefined;
+    if (!attempt) {
+      return false;
+    }
+    const window = attempt.window;
+    if (window && (nextState === 'protocol_error' || !windowInFlight(window))) {
+      return false;
+    }
+    state.restoredAccountKey = undefined;
+    unsettleAccountRestore();
+    return true;
+  };
+
+  return { restoreForAccount, openStartWindow, reopenInNextSession };
 }

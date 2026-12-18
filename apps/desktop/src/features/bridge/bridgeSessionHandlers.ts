@@ -46,7 +46,10 @@ interface BridgeSessionHandlersDependencies {
     ReturnType<typeof createBridgeMarketRuntime>,
     'cancelCandles' | 'cancelPrefetch' | 'forgetAwaitingInstrument' | 'resetPageState' | 'resetTickBars'
   >;
-  restore: { restoreForAccount: () => Promise<void> };
+  restore: {
+    restoreForAccount: () => Promise<void>;
+    reopenInNextSession: (nextState: BridgeStatus['state']) => boolean;
+  };
   restoreState: SavedWindowRestoreState;
 }
 
@@ -123,7 +126,10 @@ export function createBridgeSessionHandlers({
   const resetForNewSession = (nextState: BridgeStatus['state']) => {
     // A reset that follows a disconnect keeps the interval the live session carried.
     if (run.bridgeState === 'connected') {
-      carriedTickChart = tickChartShown();
+      const savedWindowOwed = restore.reopenInNextSession(nextState);
+      // An owed saved window is reopened by its restore, so its tick interval is not
+      // carried to the symbol shown meanwhile.
+      carriedTickChart = savedWindowOwed ? undefined : tickChartShown();
     }
     marketRuntime.cancelCandles();
     marketRuntime.cancelPrefetch();
@@ -138,6 +144,8 @@ export function createBridgeSessionHandlers({
     targetSymbol.current = undefined;
     pendingMetadata.current = undefined;
     setSymbolLoading(false);
+    // The tick read this pick waited for went with the session; left set, it would hide the new session's chart.
+    setTickPickPending(false);
     resources.chart.current?.resetTools('session');
     restoreState.connectedAccount = undefined;
     currentSymbol.current = undefined;

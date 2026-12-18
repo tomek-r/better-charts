@@ -20,6 +20,11 @@ export function settleAccountRestore(accountKey: string): void {
   settledRestoreAccountKey = accountKey;
 }
 
+/** The restore starts over, so nothing is stored until it decides again. */
+export function unsettleAccountRestore(): void {
+  settledRestoreAccountKey = undefined;
+}
+
 export function isAccountRestoreSettled(accountKey: string | undefined): boolean {
   return Boolean(accountKey && settledRestoreAccountKey === accountKey);
 }
