@@ -336,6 +336,14 @@ export interface ProfileResult {
   bins: TickProfileBin[];
 }
 
+/**
+ * A live result of the window `liveKey` names: the profile the host folded up to the newest instant it holds,
+ * published while the window stays open.
+ */
+export interface LiveProfileResult extends ProfileResult {
+  liveKey: string;
+}
+
 export interface ProfileProgress {
   symbol: string;
   fromMs: number;

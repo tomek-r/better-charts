@@ -470,6 +470,10 @@ test("a live result after the profile paints at once and moves the range's paint
     endMs: STUB_NOW,
     liveUntilMs: selected.endMs,
   });
+  // The request names the live window of the drawing that asked, which its live results are named by.
+  const liveKey = request.args.liveKey;
+  expect(typeof liveKey).toBe('string');
+  expect(liveKey).not.toBe('');
 
   await respond(page);
   await expect.poll(async () => (await profileState(page)).hasProfile).toBe(true);
@@ -486,6 +490,28 @@ test("a live result after the profile paints at once and moves the range's paint
   expect(live.hasProfile).toBe(true);
   // The live event painted it; no reload was asked for.
   expect(await requests(page)).toHaveLength(1);
+});
+
+test('two open profiles from one start bar each move only their own painted end', async ({ page }) => {
+  // The first placed range ends on the later slot, so nothing but the live key tells the two apart.
+  await commitFutureRange(page, OTHER_FUTURE_SLOT);
+  await select(page, 2, FUTURE_SLOT);
+  await respond(page, 0);
+  await expect.poll(async () => (await requests(page)).length).toBe(2);
+  await respond(page, 1);
+  const [firstRequest, secondRequest] = await requests(page);
+  expect(secondRequest.args.fromMs).toBe(firstRequest.args.fromMs);
+  expect(secondRequest.args.liveUntilMs).not.toBe(firstRequest.args.liveUntilMs);
+  expect(secondRequest.args.liveKey).not.toBe(firstRequest.args.liveKey);
+  await expect.poll(() => paintedEnds(page)).toEqual([STUB_NOW, STUB_NOW]);
+
+  const firstLiveEndMs = STUB_NOW + LIVE_FOLD_MS;
+  await respondLive(page, 0, firstLiveEndMs);
+  await expect.poll(() => paintedEnds(page)).toEqual([firstLiveEndMs, STUB_NOW]);
+
+  const secondLiveEndMs = STUB_NOW + 2 * LIVE_FOLD_MS;
+  await respondLive(page, 1, secondLiveEndMs);
+  await expect.poll(() => paintedEnds(page)).toEqual([firstLiveEndMs, secondLiveEndMs]);
 });
 
 test('a rejected request_tick_profile surfaces an error and leaves no profile pending', async ({ page }) => {
@@ -664,12 +690,14 @@ const FUTURE_SLOT = 12;
 /** Open time of the future slot, and the end-exclusive range end it produces. */
 const FUTURE_LINE_MS = STUB_NOW + (FUTURE_SLOT - 10) * INTERVAL;
 const FUTURE_END_MS = FUTURE_LINE_MS + INTERVAL;
+/** A second future slot right of FUTURE_SLOT, so two open ranges can end on different slots. */
+const OTHER_FUTURE_SLOT = FUTURE_SLOT + 1;
 
-/** Selects the tool and drags a range from bar 2 into empty space right of the newest bar. */
-async function commitFutureRange(page: Page) {
+/** Selects the tool and drags a range from bar 2 into the empty area right of the newest bar at `endSlot`. */
+async function commitFutureRange(page: Page, endSlot = FUTURE_SLOT) {
   await gotoWithStub(page);
   await ready(page);
-  await select(page, 2, FUTURE_SLOT);
+  await select(page, 2, endSlot);
   await expect.poll(async () => (await requests(page)).length).toBe(1);
 }
 
@@ -678,6 +706,16 @@ async function commitFutureRangeWithProfile(page: Page): Promise<void> {
   await commitFutureRange(page);
   await respond(page);
   await expect.poll(async () => (await profileState(page)).hasProfile).toBe(true);
+}
+
+/** The painted end of every fixed range volume profile drawing, bottom to top, which is placement order. */
+async function paintedEnds(page: Page) {
+  return page.evaluate(() =>
+    window
+      .__chartTest!.tool('fixedRangeProfile')!
+      .drawings()
+      .map((drawing) => drawing.paintedEndMs),
+  );
 }
 
 /**

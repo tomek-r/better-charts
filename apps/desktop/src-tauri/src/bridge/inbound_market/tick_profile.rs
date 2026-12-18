@@ -1,4 +1,5 @@
-use super::super::profile_live::{start_live_profile, wants_live_profile, LiveSeed};
+use super::super::live_windows::LiveSeed;
+use super::super::profile_live::{start_live_profile, wants_live_profile};
 use super::super::{
     bridge_emit, cached_tick_size, claim_for_session, collect_timeframe, completion_line,
     emit_profile_error, log_info, log_warn, request_history_inner, safety_net_line, session_claim,

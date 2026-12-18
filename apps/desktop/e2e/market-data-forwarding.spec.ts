@@ -10,8 +10,8 @@ import { pushEvent } from './helpers/tauriStub';
 
 const profileWindow = { symbol: 'EURUSD', fromMs: 1, endMs: 2 };
 const result = { ...profileWindow, complete: true, bins: [] };
-/** A live result names the newest tick instant folded, past the window the request loaded. */
-const liveResult = { ...result, endMs: profileWindow.endMs + 1 };
+/** A live result names the newest tick instant folded, past the window the request loaded, and its live window. */
+const liveResult = { ...result, endMs: profileWindow.endMs + 1, liveKey: 'range-a' };
 
 test('profile events are forwarded while the run is live and dropped once it is disposed', async ({ page }) => {
   await gotoHarness(page, {});

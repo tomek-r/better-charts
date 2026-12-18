@@ -1,4 +1,4 @@
-import type { ProfileResult } from '../../src/shared/bridge/types';
+import type { LiveProfileResult, ProfileResult } from '../../src/shared/bridge/types';
 import {
   createMarketDataConnection,
   type MarketDataPort,
@@ -12,6 +12,7 @@ import {
 export function createFakeMarketDataPort() {
   const connection = createMarketDataConnection();
   const requests: TickProfileRequest[] = [];
+  const releasedLiveKeys: string[] = [];
   let cancelCount = 0;
   const port: MarketDataPort = {
     ...connection.port,
@@ -21,8 +22,11 @@ export function createFakeMarketDataPort() {
     cancelTickProfile: () => {
       cancelCount += 1;
     },
+    releaseLiveTickProfile: (liveKey) => {
+      releasedLiveKeys.push(liveKey);
+    },
   };
-  return { port, publisher: connection.publisher, requests, cancelCount: () => cancelCount };
+  return { port, publisher: connection.publisher, requests, releasedLiveKeys, cancelCount: () => cancelCount };
 }
 
 /** A finished, empty profile result for the window `[fromMs, endMs)`. */
@@ -45,4 +49,13 @@ export function profileResultFor({ fromMs, endMs }: { fromMs: number; endMs: num
     askLevels: null,
     bins: [],
   };
+}
+
+/** A live result of the window `[fromMs, endMs)`, published for the live window `liveKey` names. */
+export function liveProfileResultFor(
+  window: { fromMs: number; endMs: number },
+  symbol: string,
+  liveKey: string,
+): LiveProfileResult {
+  return { ...profileResultFor(window, symbol), liveKey };
 }

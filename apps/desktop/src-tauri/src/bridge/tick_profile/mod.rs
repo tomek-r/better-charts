@@ -1,7 +1,7 @@
 mod calculation;
 pub(crate) use calculation::*;
 
-use super::profile_live::profile_tick;
+use super::live_windows::profile_tick;
 use super::TickProfileLimit;
 use super::{
     ActiveTickProfile, CachedTickRange, CompactTickProfile, TickHistorySnapshot, TickPageResult,

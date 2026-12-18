@@ -579,6 +579,7 @@ export async function installTauriStub(
       search_symbols: opts.brokerSymbols ? 'reactive' : null,
       request_tick_profile: null,
       cancel_tick_profile: null,
+      release_live_tick_profile: null,
       start_mt5_backend: null,
       stop_mt5_backend: null,
       // Setup guide: one portable installation on this machine, the folder its picker

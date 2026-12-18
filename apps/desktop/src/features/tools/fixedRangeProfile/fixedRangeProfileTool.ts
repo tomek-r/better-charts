@@ -165,10 +165,10 @@ export class FixedRangeProfileTool implements ChartTool {
   }
 
   dispose(): void {
-    // Forgetting the requests first keeps every disposed drawing from sending a cancel of its own.
-    this.queue.clear();
-    this.drawings.clear();
+    // Disposing the queue first releases each live window once; the drawings dropped after it find
+    // nothing held and nothing in flight, so none of them sends a cancel of its own.
     this.queue.dispose();
+    this.drawings.clear();
   }
 
   testApi(): FixedRangeProfileTestApi {

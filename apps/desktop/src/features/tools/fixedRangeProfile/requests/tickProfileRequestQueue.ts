@@ -19,10 +19,16 @@ interface InFlightTickProfile extends WaitingTickProfile {
  * drawings share this queue: one request is in flight and the others wait their turn. A drawing that
  * re-requests while its own request is in flight is sent at once, which replaces that load exactly
  * as a single drawing did before.
+ *
+ * Every request sent names the live window of the drawing that asked, so the host's live results reach
+ * that drawing alone. The queue remembers which drawings the host still holds a live window for, and
+ * releases each of those windows exactly once, when the drawing lets it go.
  */
 export class TickProfileRequestQueue {
   private inFlight: InFlightTickProfile | null = null;
   private waiting: WaitingTickProfile[] = [];
+  /** The drawings whose last sent request left a live window on the host, by the key that window answers to. */
+  private readonly liveWindowOwners = new Set<string>();
   private readonly unsubscribe: Unsubscribe[];
 
   constructor(
@@ -38,31 +44,44 @@ export class TickProfileRequestQueue {
 
   /**
    * The port of one drawing: a full port, so a requester talks to it as it always talked to the
-   * bridge. Its requests go through the queue, its cancel names only its own request, and its
-   * subscriptions pass straight to the real port, which sends every event to every drawing.
+   * bridge. Its requests go through the queue, its cancel names only its own request, its live
+   * results are only the ones of the window it holds, and the rest pass straight to the real port.
    */
   portFor(ownerId: string): MarketDataPort {
     return {
       requestTickProfile: (request) => this.enqueue(ownerId, request),
       cancelTickProfile: () => this.cancel(ownerId),
+      releaseLiveTickProfile: (liveKey) => this.port.releaseLiveTickProfile(liveKey),
       onTickProfile: (handler) => this.port.onTickProfile(handler),
-      // A live result is not a terminal event: it never ends the load in flight, it only reaches the drawings.
-      onTickProfileLive: (handler) => this.port.onTickProfileLive(handler),
+      // A live result is not a terminal event: it never ends the load in flight, it only reaches the drawing
+      // whose live window it names.
+      onTickProfileLive: (handler) =>
+        this.port.onTickProfileLive((profile) => {
+          if (profile.liveKey === ownerId) {
+            handler(profile);
+          }
+        }),
       onTickProfileCancelled: (handler) => this.port.onTickProfileCancelled(handler),
       onTickProfileError: (handler) => this.port.onTickProfileError(handler),
     };
   }
 
-  /** Drops a waiting request of that drawing: it abandoned locally, so no backend work is cancelled. */
+  /**
+   * Drops a waiting request of that drawing and releases the live window it holds: the drawing gave both
+   * up on its own, so the load in flight is left alone.
+   */
   release(ownerId: string): void {
-    this.waiting = this.waiting.filter((entry) => entry.ownerId !== ownerId);
+    this.dropWaiting(ownerId);
+    this.releaseLiveWindow(ownerId);
   }
 
   /**
-   * Stops the load in flight: the one backend cancel a reset sends. The next waiting request is not
-   * sent, because the caller drops every drawing and calls `clear` next.
+   * Stops the load in flight — the one backend cancel a reset sends — and releases every live window the
+   * drawings hold. The next waiting request is not sent, because the caller drops every drawing and calls
+   * `clear` next.
    */
   cancelInFlight(): void {
+    this.releaseLiveWindows();
     if (this.inFlight === null) {
       return;
     }
@@ -70,13 +89,16 @@ export class TickProfileRequestQueue {
     this.port.cancelTickProfile();
   }
 
-  /** Forgets every request without touching the backend: the session's backend state is gone too. */
+  /** Forgets every request and every live window without touching the backend: the session's backend state is gone. */
   clear(): void {
     this.inFlight = null;
     this.waiting = [];
+    this.liveWindowOwners.clear();
   }
 
+  /** Releases the live windows the drawings still hold, then forgets everything and stops listening. */
   dispose(): void {
+    this.releaseLiveWindows();
     this.clear();
     for (const release of this.unsubscribe) {
       release();
@@ -93,8 +115,22 @@ export class TickProfileRequestQueue {
   }
 
   private send(ownerId: string, request: TickProfileRequest): void {
+    this.rememberLiveWindow(ownerId, request);
     this.inFlight = { ownerId, request, sentAt: this.now() };
-    this.port.requestTickProfile(request);
+    // The request names the window of the drawing that asked, so that drawing alone hears its live results.
+    this.port.requestTickProfile({ ...request, liveKey: ownerId });
+  }
+
+  /**
+   * Remembers whether the host now holds a live window for that drawing. This request replaces the window
+   * its key names, so a request with no live end leaves nothing to release.
+   */
+  private rememberLiveWindow(ownerId: string, request: TickProfileRequest): void {
+    if (request.liveUntilMs === undefined) {
+      this.liveWindowOwners.delete(ownerId);
+      return;
+    }
+    this.liveWindowOwners.add(ownerId);
   }
 
   /** Queues a request behind the load in flight; a newer request of that drawing replaces its waiting one. */
@@ -107,14 +143,35 @@ export class TickProfileRequestQueue {
     this.waiting[queued] = { ownerId, request };
   }
 
+  /** Drops that drawing's waiting request, if it has one. */
+  private dropWaiting(ownerId: string): void {
+    this.waiting = this.waiting.filter((entry) => entry.ownerId !== ownerId);
+  }
+
+  /** Releases the live window of that drawing, if the host still holds one for it. */
+  private releaseLiveWindow(ownerId: string): void {
+    if (!this.liveWindowOwners.delete(ownerId)) {
+      return;
+    }
+    this.port.releaseLiveTickProfile(ownerId);
+  }
+
+  private releaseLiveWindows(): void {
+    for (const ownerId of [...this.liveWindowOwners]) {
+      this.releaseLiveWindow(ownerId);
+    }
+  }
+
   /**
    * A drawing withdrew its request: a waiting one is only dropped. The load in flight gets a separate
    * backend cancel only when nothing else waits, because a waiting request already replaces the load
-   * in flight, and a cancel could reach the backend after that request and stop the wrong load.
+   * in flight, and a cancel could reach the backend after that request and stop the wrong load. The
+   * drawing's live window goes either way, since it wants no more live results.
    */
   private cancel(ownerId: string): void {
+    this.releaseLiveWindow(ownerId);
     if (this.inFlight?.ownerId !== ownerId) {
-      this.release(ownerId);
+      this.dropWaiting(ownerId);
       return;
     }
     this.inFlight = null;
