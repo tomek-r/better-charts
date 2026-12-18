@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { withFakeClock, type FakeClock } from './helpers/fakeClock';
-import { createFakeMarketDataPort, profileResultFor } from './helpers/fakeMarketDataPort';
+import { createFakeMarketDataPort, liveProfileResultFor, profileResultFor } from './helpers/fakeMarketDataPort';
 import { createFakeToolHost } from './helpers/fakeToolHost';
 import {
   DEFAULT_PROFILE_REQUEST_PARAMS,
@@ -10,7 +10,7 @@ import {
 import type { FixedRangeProfileState } from '../src/features/tools/fixedRangeProfile/profileState';
 import type { FixedRangeProfileRange } from '../src/features/tools/fixedRangeProfile/fixedRangeProfileRange';
 import type { TickProfileRequest } from '../src/features/bridge/marketDataPort';
-import type { ProfileResult } from '../src/shared/bridge/types';
+import type { LiveProfileResult } from '../src/shared/bridge/types';
 
 /**
  * The request side of the fixed range profile, with a fake clock and a fake market data
@@ -33,12 +33,16 @@ const CLOSED_RANGE: FixedRangeProfileRange = { fromMs: 1_000_000, endMs: 3_000_0
 const QUOTE_TIME_MS = 5_000_000;
 /** How far past the loaded window a live result folds: inside RANGE, past its clip to the quote time. */
 const LIVE_STEP_MS = 60_000;
+/** The live window the drawing's own request opened, which the host names its live results by. */
+const LIVE_KEY = 'the-drawing';
 
 const resultFor = (window: { fromMs: number; endMs: number }, symbol = SYMBOL) => profileResultFor(window, symbol);
-
+/** A live result of the window, published for the live window the drawing holds. */
+const liveResultFor = (window: { fromMs: number; endMs: number }, symbol = SYMBOL) =>
+  liveProfileResultFor(window, symbol, LIVE_KEY);
 /** A live result of the request's window, folded `LIVE_STEP_MS` past the end it loaded. */
 const liveResultOf = (request: { fromMs: number; endMs: number }, symbol = SYMBOL) =>
-  resultFor({ fromMs: request.fromMs, endMs: request.endMs + LIVE_STEP_MS }, symbol);
+  liveResultFor({ fromMs: request.fromMs, endMs: request.endMs + LIVE_STEP_MS }, symbol);
 
 function createRequester(committed: FixedRangeProfileRange | null = RANGE) {
   const market = createFakeMarketDataPort();
@@ -147,16 +151,19 @@ test('a live result for a window that has not settled yet is ignored', () =>
   }));
 
 /** Live results that do not continue this drawing's awaited window inside the committed range it belongs to. */
-const STRAY_LIVE_RESULTS: ReadonlyArray<{ name: string; live: (request: TickProfileRequest) => ProfileResult }> = [
+const STRAY_LIVE_RESULTS: ReadonlyArray<{
+  name: string;
+  live: (request: TickProfileRequest) => LiveProfileResult;
+}> = [
   { name: 'of another symbol', live: (request) => liveResultOf(request, 'OTHER') },
   {
     name: 'starting at another instant',
-    live: (request) => resultFor({ fromMs: request.fromMs + 1, endMs: request.endMs + LIVE_STEP_MS }),
+    live: (request) => liveResultFor({ fromMs: request.fromMs + 1, endMs: request.endMs + LIVE_STEP_MS }),
   },
-  { name: 'that folds no newer instant', live: (request) => resultFor(request) },
+  { name: 'that folds no newer instant', live: (request) => liveResultFor(request) },
   {
     name: 'past the committed range end',
-    live: (request) => resultFor({ fromMs: request.fromMs, endMs: RANGE.endMs + 1 }),
+    live: (request) => liveResultFor({ fromMs: request.fromMs, endMs: RANGE.endMs + 1 }),
   },
 ];
 
@@ -219,7 +226,7 @@ test('live results hold the 2 s reload back until 4 s after the last one, then t
     for (let elapsedMs = 0; elapsedMs < LIVE_RESULT_FRESH_MS; elapsedMs += LIVE_TICK_MS) {
       clock.advance(LIVE_TICK_MS);
       foldedEndMs += 1;
-      market.publisher.publishTickProfileLive(resultFor({ fromMs: request.fromMs, endMs: foldedEndMs }));
+      market.publisher.publishTickProfileLive(liveResultFor({ fromMs: request.fromMs, endMs: foldedEndMs }));
       requester.requestThrottledRefresh(RANGE);
     }
     expect(market.requests).toHaveLength(1);

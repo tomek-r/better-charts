@@ -152,10 +152,11 @@ pub(crate) fn retain_live_reads(state: &BridgeState) {
 #[cfg(test)]
 mod tests {
     use super::super::{
-        drop_live_profile, start_live_profile, target_live_profile, FootprintObserver, LiveSeed,
-        LiveTarget, ProfileSettings, TickProfileRequest,
+        drop_live_profile, start_live_profile, FootprintObserver, LiveSeed, LiveTarget,
+        ProfileSettings, TickProfileRequest,
     };
     use super::*;
+    use crate::bridge::profile_live::replace_live_window;
     use crate::footprint_feed::{footprint_window, forming_bars};
     use std::collections::BTreeMap;
     use std::sync::Arc;
@@ -178,6 +179,8 @@ mod tests {
     const PROFILE_FROM_MS: i64 = 400;
     /// The end the profile follows its range to, past its edge.
     const PROFILE_LIVE_UNTIL_MS: i64 = 5_000;
+    /// The key the open price profile's live window is kept under.
+    const PROFILE_WINDOW_KEY: &str = "rust-ticks-profile";
 
     /// One tick of `SYMBOL` at `time_ms`.
     fn tick(time_ms: i64) -> MarketTick {
@@ -275,12 +278,12 @@ mod tests {
             wire: request(SYMBOL, PROFILE_FROM_MS, PROFILE_EDGE_MS, 500),
             settings: ProfileSettings::default(),
         };
-        target_live_profile(
+        replace_live_window(
             state,
+            PROFILE_WINDOW_KEY,
             Some(LiveTarget {
-                symbol: SYMBOL.to_owned(),
-                from_ms: PROFILE_FROM_MS,
-                to_ms: PROFILE_EDGE_MS,
+                key: PROFILE_WINDOW_KEY.to_owned(),
+                request: profile.clone(),
                 live_until_ms: PROFILE_LIVE_UNTIL_MS,
             }),
         );

@@ -2027,34 +2027,47 @@ command succeeds without emitting an event. Late snapshots are ignored.
 ### Live profile (no wire change)
 
 An open range is kept live from the terminal's ticks between two full loads.
-`request_tick_profile` takes one additive argument, `liveUntilMs` (a number or
-`null`): the frontend sends the range's own end there when the request's `endMs`
-was clipped to the live edge, so the host knows where the open window stops. The
-host keeps that window live only while `liveUntilMs` is beyond `endMs`; a newer
-request of any window, and `cancel_tick_profile`, replaces or ends it, so one
-window is live at a time — the newest request's.
+`request_tick_profile` takes two additive arguments. `liveUntilMs` (a number or
+`null`) is the range's own end, sent when the request's `endMs` was clipped to
+the live edge, so the host knows where the open window stops. `liveKey` (a string
+or `null`) names the window; every drawing has its own key, so every open range is
+live at once, without a limit on their number.
+
+- A request with a `liveKey` replaces that key's window: by a new one while
+  `liveUntilMs` is beyond `endMs`, otherwise by none. Other keys' windows stay.
+- A request with neither argument leaves every window as it is. A live end without
+  a key, or an empty key, is refused before any state changes.
+- `release_live_tick_profile { liveKey }` drops that key's window; an unknown key
+  succeeds. `cancel_tick_profile` ends only the load in flight.
+- A window request for another symbol drops the other symbols' windows, a timeframe
+  switch of the same symbol keeps them, and the end of the session drops all.
 
 Those reads use the indicator ticks route under the reserved key `profile-live`
 (no wire change): Rust consumes their `tick_history_snapshot` answers and never
 publishes them as `indicator-ticks`, so a frontend key of that name is not
 answered, like the other reserved keys. After each accepted `quote_update` of the
-chart symbol the host reads only the ticks after the profile's edge, up to the
-quote's `time_ms` and never past the range end, at most once per 250 ms and one
-read at a time. A live read whose whole window the EA's live tick stream covers
+chart symbol the host sends one read that all the windows share: from the lowest
+edge of the windows behind the quote, up to the quote's `time_ms` and never past
+the latest of their range ends, one read at a time. The next read waits 250 ms or
+four times the time the last page's results took to calculate, whichever is
+longer, so a large profile updates less often instead of not at all. A window
+seeded while a read was in flight, whose edge lies before that read's start, waits
+for the next one, so no tick is skipped. A live read whose whole window the EA's live tick stream covers
 is answered by the host instead of the history reader (see "Live tick stream"
 under "Tick history").
 
-Each page it can fold advances the profile and is published as
-`tick-profile-live`, whose payload is a `tick-profile` result — the same fields,
-`source` and `complete` included. Its `endMs` is the newest instant the host
+Each page a window can fold advances its profile and is published as that window's
+own `tick-profile-live`, whose payload is a `tick-profile` result — the same
+fields, `source` and `complete` included — plus `liveKey`. Its `endMs` is the newest instant the host
 folded, the exclusive end of the ticks it read, so it moves the profile's end
 forward; the page reaching the range end publishes it and closes the window. A
 page the host cannot fold — one of another symbol, one that does not advance the
-edge, or a failed read — ends the live window until a full load seeds a new one,
-and the 2 s reload covers the range meanwhile.
+edge, or a failed read — ends the live windows waiting on it until a full load
+seeds them again, and the 2 s reload covers those ranges meanwhile.
 
-The frontend paints a live result at once, and only when the awaited
-`tick-profile` has settled, the result names the same symbol and `fromMs`, and
+The frontend paints a live result at once, and only when it carries the drawing's
+own `liveKey`, the awaited `tick-profile` has settled, the result names the same
+symbol and `fromMs`, and
 its `endMs` is newer than the painted one and at most the committed range's end;
 the painted end then moves to that `endMs`. While live results keep arriving
 (within 4 s of the last one) the 2 s reload is skipped, so an open range follows

@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { ProfileCancelled, ProfileError, ProfileResult } from '../../shared/bridge/types';
+import type { LiveProfileResult, ProfileCancelled, ProfileError, ProfileResult } from '../../shared/bridge/types';
 import { errorText } from '../../shared/errorText';
 
 /**
@@ -25,6 +25,11 @@ export interface TickProfileRequest extends ProfileRequestParams {
    * it, folding every newer quote and publishing `tick-profile-live`. Absent for a range that is already closed.
    */
   liveUntilMs?: number;
+  /**
+   * The live window this request speaks for: the host replaces that window with this request's, and drops it when
+   * `liveUntilMs` is absent, leaving every other window alone. Absent for a request that names no window.
+   */
+  liveKey?: string;
 }
 
 export type Unsubscribe = () => void;
@@ -38,9 +43,12 @@ export type Unsubscribe = () => void;
  */
 export interface MarketDataPort {
   requestTickProfile(request: TickProfileRequest): void;
+  /** Stops the load in flight only: the live windows the host holds stay as they are. */
   cancelTickProfile(): void;
+  /** Drops the live window `liveKey` names; a window the host no longer holds is already released. */
+  releaseLiveTickProfile(liveKey: string): void;
   onTickProfile(handler: (profile: ProfileResult) => void): Unsubscribe;
-  onTickProfileLive(handler: (profile: ProfileResult) => void): Unsubscribe;
+  onTickProfileLive(handler: (profile: LiveProfileResult) => void): Unsubscribe;
   onTickProfileCancelled(handler: (event: ProfileCancelled) => void): Unsubscribe;
   onTickProfileError(handler: (event: ProfileError) => void): Unsubscribe;
 }
@@ -48,7 +56,7 @@ export interface MarketDataPort {
 /** The bridge-side publisher: the market runtime forwards events it accepted into the port. */
 export interface MarketDataPublisher {
   publishTickProfile(profile: ProfileResult): void;
-  publishTickProfileLive(profile: ProfileResult): void;
+  publishTickProfileLive(profile: LiveProfileResult): void;
   publishTickProfileCancelled(event: ProfileCancelled): void;
   publishTickProfileError(event: ProfileError): void;
 }
@@ -78,12 +86,12 @@ function createEventChannel<T>() {
 /** One long-lived instance per bridge session; it outlives the market runtime's effect runs. */
 export function createMarketDataConnection(): MarketDataConnection {
   const profile = createEventChannel<ProfileResult>();
-  const live = createEventChannel<ProfileResult>();
+  const live = createEventChannel<LiveProfileResult>();
   const cancelled = createEventChannel<ProfileCancelled>();
   const failed = createEventChannel<ProfileError>();
   return {
     port: {
-      requestTickProfile: ({ symbol, fromMs, endMs, liveUntilMs, rowsLayout, valueAreaPercent }) => {
+      requestTickProfile: ({ symbol, fromMs, endMs, liveUntilMs, liveKey, rowsLayout, valueAreaPercent }) => {
         // A rejected command never produces a backend event, so the requester would wait
         // forever: report it as the same error event a backend failure would send.
         invoke('request_tick_profile', {
@@ -92,6 +100,7 @@ export function createMarketDataConnection(): MarketDataConnection {
           endMs,
           // The command takes null for "no live window", which is the one-off profile.
           liveUntilMs: liveUntilMs ?? null,
+          liveKey: liveKey ?? null,
           rowsLayout,
           valueAreaPercent,
         }).catch((reason: unknown) => {
@@ -107,6 +116,10 @@ export function createMarketDataConnection(): MarketDataConnection {
       // `ProfileError` to attribute; the tool has already abandoned the request locally.
       cancelTickProfile: () => {
         void invoke('cancel_tick_profile').catch(() => undefined);
+      },
+      // Silent on failure for the same reason: the tool has already let the window go.
+      releaseLiveTickProfile: (liveKey) => {
+        void invoke('release_live_tick_profile', { liveKey }).catch(() => undefined);
       },
       onTickProfile: profile.subscribe,
       onTickProfileLive: live.subscribe,

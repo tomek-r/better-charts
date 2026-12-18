@@ -76,7 +76,8 @@ export async function select(page: Page, first = 2, second = 6) {
 
 /**
  * Pushes the profile the `requestIndex`-th request asks for, ending at `endMs` when one is named, as the full
- * result on `tick-profile` or as the live result the host publishes between two full loads.
+ * result on `tick-profile` or as the live result the host publishes between two full loads. A live result
+ * carries the live window the request it answers opened, so only that window's drawing takes it.
  */
 async function pushProfile(
   page: Page,
@@ -94,6 +95,7 @@ async function pushProfile(
     fromMs: request.args.fromMs,
     endMs: endMs ?? request.args.endMs,
     complete,
+    ...(event === 'tick-profile-live' ? { liveKey: request.args.liveKey } : {}),
     rejectedTicks: 0,
     actualRows: 2,
     totalWeight: 4,

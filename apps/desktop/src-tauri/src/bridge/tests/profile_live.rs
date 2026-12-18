@@ -3,17 +3,21 @@
 use super::common::RecordedEvents;
 use super::tick_profile::{live_state, start_profile, FIRST_END_MS, LIVE_FROM_MS, LIVE_SYMBOL};
 use super::*;
-use crate::bridge::commands::{cancel_active_tick_profile, start_tick_profile, ProfileStart};
+use crate::bridge::commands::{
+    cancel_active_tick_profile, request_history_inner, start_tick_profile, LiveWindowRequest,
+    ProfileStart,
+};
 use crate::bridge::inbound_market::{tick_history, tick_history_error, tick_price_history};
 use crate::bridge::indicator_ticks::clear_indicator_ticks;
+use crate::bridge::profile_live::{release_live_window, replace_live_window};
 use crate::execution_adapter::ExecutionAdapterState;
 use crate::execution_journal::ExecutionSafetyState;
 use std::sync::Arc;
 use std::time::Instant;
 use trading_core::footprint::TICK_FLAG_BUY;
 use trading_core::protocol::{
-    Envelope, ErrorCode, ErrorPayload, MarketTick, MessageType, TickHistorySnapshot, TickStream,
-    PROTOCOL_VERSION,
+    initial_history_bars, Envelope, ErrorCode, ErrorPayload, MarketTick, MessageType,
+    TickHistorySnapshot, TickStream, PROTOCOL_VERSION,
 };
 use trading_core::volume_profile::{
     RowLayout, DEFAULT_VALUE_AREA_PERCENT, TICK_FLAG_ASK, TICK_FLAG_BID,
@@ -26,6 +30,12 @@ const LIVE_UNTIL_MS: i64 = LIVE_FROM_MS + HOUR_MS;
 
 /// A symbol the chart is not on.
 const OTHER_SYMBOL: &str = "GER40";
+
+/// The key the frontend keeps the open range's live window under.
+const WINDOW_KEY: &str = "open-range";
+
+/// The key of a second live window, over a range the open one only follows later.
+const LATER_WINDOW_KEY: &str = "later-range";
 
 /// The tick limit of the request the live window is asked about; no window
 /// decision reads it.
@@ -44,24 +54,57 @@ fn window_request() -> TickProfileRequest {
     }
 }
 
-/// Starts the first load of the open range, kept live until `live_until_ms`.
-fn start_live_window(state: &BridgeState, live_until_ms: Option<i64>) {
+/// The request of a second live window: the range the open window only follows after its own end.
+fn later_window_request() -> TickProfileRequest {
+    TickProfileRequest {
+        wire: TickHistoryRequest {
+            from_ms: FIRST_END_MS,
+            to_ms: LIVE_UNTIL_MS,
+            ..window_request().wire
+        },
+        settings: ProfileSettings::default(),
+    }
+}
+
+/// The target of the second live window, over [`later_window_request`].
+fn later_window_target() -> LiveTarget {
+    LiveTarget {
+        key: LATER_WINDOW_KEY.to_owned(),
+        request: later_window_request(),
+        live_until_ms: LIVE_UNTIL_MS,
+    }
+}
+
+/// Starts the open range's profile of `symbol`, kept live for `window_key` until `live_until_ms`.
+fn start_live_window_of(
+    state: &BridgeState,
+    symbol: &str,
+    window_key: &str,
+    live_until_ms: i64,
+) -> Result<ProfileStart, String> {
+    let live = LiveWindowRequest::parse(Some(window_key.to_owned()), Some(live_until_ms))
+        .expect("a named window with a live end is a valid request");
     start_tick_profile(
         state,
-        LIVE_SYMBOL.into(),
+        symbol.into(),
         LIVE_FROM_MS,
         FIRST_END_MS,
         RowLayout::default(),
         DEFAULT_VALUE_AREA_PERCENT,
-        live_until_ms,
+        live,
     )
-    .expect("the window request is valid");
+}
+
+/// Starts the open range's profile, kept live for `window_key` until `live_until_ms`.
+fn start_live_window(state: &BridgeState, window_key: &str, live_until_ms: i64) {
+    start_live_window_of(state, LIVE_SYMBOL, window_key, live_until_ms)
+        .expect("the window request is valid");
 }
 
 #[test]
 fn a_range_that_outlives_its_request_end_is_kept_live() {
     let state = live_state(false);
-    start_live_window(&state, Some(LIVE_UNTIL_MS));
+    start_live_window(&state, WINDOW_KEY, LIVE_UNTIL_MS);
     assert!(wants_live_profile(&state, &window_request()));
 }
 
@@ -73,29 +116,34 @@ fn a_request_without_a_live_end_keeps_nothing_live() {
 }
 
 #[test]
-fn a_live_end_at_the_request_end_keeps_nothing_live() {
+fn a_live_end_at_the_request_end_drops_the_window_of_its_key() {
     let state = live_state(false);
-    start_live_window(&state, Some(LIVE_UNTIL_MS));
-    start_live_window(&state, Some(FIRST_END_MS));
+    start_live_window(&state, WINDOW_KEY, LIVE_UNTIL_MS);
+    start_live_window(&state, WINDOW_KEY, FIRST_END_MS);
     assert!(
         !wants_live_profile(&state, &window_request()),
-        "the live end supersedes the previous window"
+        "the live end at the request's own end supersedes the previous window of that key"
     );
 }
 
 #[test]
-fn cancelling_the_profile_drops_the_live_window() {
+fn cancelling_the_profile_keeps_the_live_window() {
     let state = live_state(false);
-    start_live_window(&state, Some(LIVE_UNTIL_MS));
+    start_live_window(&state, WINDOW_KEY, LIVE_UNTIL_MS);
     // The view is the caller's to publish; the window is what this test reads.
     let _cancelled = cancel_active_tick_profile(&state);
-    assert!(!wants_live_profile(&state, &window_request()));
+    assert!(
+        wants_live_profile(&state, &window_request()),
+        "a cancel stops the load, not a window the frontend has not released"
+    );
 }
 
 #[test]
 fn a_new_session_or_chart_symbol_drops_the_live_window() {
     let state = live_state(false);
-    start_live_window(&state, Some(LIVE_UNTIL_MS));
+    start_live_window(&state, WINDOW_KEY, LIVE_UNTIL_MS);
+    // The chart moved to another symbol, so the window of the symbol it left is gone.
+    state.market.lock().unwrap().symbol = Some(OTHER_SYMBOL.into());
     clear_indicator_ticks(&state);
     assert!(!wants_live_profile(&state, &window_request()));
 }
@@ -103,22 +151,108 @@ fn a_new_session_or_chart_symbol_drops_the_live_window() {
 #[test]
 fn a_request_refused_for_another_symbol_keeps_the_previous_window() {
     let state = live_state(false);
-    start_live_window(&state, Some(LIVE_UNTIL_MS));
+    start_live_window(&state, WINDOW_KEY, LIVE_UNTIL_MS);
 
-    let refused = start_tick_profile(
-        &state,
-        OTHER_SYMBOL.into(),
-        LIVE_FROM_MS,
-        FIRST_END_MS,
-        RowLayout::default(),
-        DEFAULT_VALUE_AREA_PERCENT,
-        Some(LIVE_UNTIL_MS),
-    );
+    let refused = start_live_window_of(&state, OTHER_SYMBOL, LATER_WINDOW_KEY, LIVE_UNTIL_MS);
     assert!(
         refused.is_err(),
         "only the chart symbol has a profile to keep live"
     );
     assert!(wants_live_profile(&state, &window_request()));
+}
+
+#[test]
+fn releasing_a_key_drops_only_its_window() {
+    let state = live_state(false);
+    start_live_window(&state, WINDOW_KEY, LIVE_UNTIL_MS);
+    replace_live_window(&state, LATER_WINDOW_KEY, Some(later_window_target()));
+
+    release_live_window(&state, WINDOW_KEY);
+
+    assert!(!wants_live_profile(&state, &window_request()));
+    assert!(
+        wants_live_profile(&state, &later_window_request()),
+        "another key's window stays live"
+    );
+}
+
+#[test]
+fn a_request_for_one_key_keeps_the_window_of_another() {
+    let state = live_state(false);
+    replace_live_window(&state, LATER_WINDOW_KEY, Some(later_window_target()));
+
+    start_live_window(&state, WINDOW_KEY, LIVE_UNTIL_MS);
+
+    assert!(wants_live_profile(&state, &window_request()));
+    assert!(
+        wants_live_profile(&state, &later_window_request()),
+        "the request names its own window, so the other one stays live"
+    );
+}
+
+#[test]
+fn a_request_without_a_live_key_keeps_every_window() {
+    let state = live_state(false);
+    start_live_window(&state, WINDOW_KEY, LIVE_UNTIL_MS);
+    replace_live_window(&state, LATER_WINDOW_KEY, Some(later_window_target()));
+
+    start_profile(&state, FIRST_END_MS);
+
+    assert!(wants_live_profile(&state, &window_request()));
+    assert!(
+        wants_live_profile(&state, &later_window_request()),
+        "a request naming no window leaves every window alone"
+    );
+}
+
+/// Asks for the history of `symbol` through the command a symbol switch runs.
+fn request_history_of(state: &BridgeState, symbol: &str) {
+    // The cancelled view is the caller's to publish; the window is what this test reads.
+    let _cancelled = request_history_inner(
+        state,
+        symbol.into(),
+        TIMEFRAME.into(),
+        initial_history_bars(),
+    )
+    .expect("the history request is queued");
+}
+
+/// A history request of the chart symbol — a timeframe switch — keeps its live windows live.
+#[test]
+fn a_history_request_of_the_chart_symbol_keeps_the_live_windows() {
+    let state = live_state(false);
+    start_live_window(&state, WINDOW_KEY, LIVE_UNTIL_MS);
+
+    request_history_of(&state, LIVE_SYMBOL);
+
+    assert!(wants_live_profile(&state, &window_request()));
+}
+
+/// A history request of another symbol leaves the live windows of the chart symbol behind.
+#[test]
+fn a_history_request_of_another_symbol_drops_the_live_windows() {
+    let state = live_state(false);
+    start_live_window(&state, WINDOW_KEY, LIVE_UNTIL_MS);
+
+    request_history_of(&state, OTHER_SYMBOL);
+
+    assert!(!wants_live_profile(&state, &window_request()));
+}
+
+#[test]
+fn a_live_end_without_a_key_is_refused() {
+    assert!(
+        LiveWindowRequest::parse(None, Some(LIVE_UNTIL_MS)).is_err(),
+        "no window can follow without a key to name it"
+    );
+}
+
+#[test]
+fn an_empty_live_key_is_refused() {
+    assert!(
+        LiveWindowRequest::parse(Some(String::new()), Some(LIVE_UNTIL_MS)).is_err(),
+        "a window must be named by a key the frontend can release"
+    );
 }
 
 // ---- The ticks a quote brings the open profile ----
@@ -207,12 +341,12 @@ fn sized_page(
     }
 }
 
-/// The live target the frontend asked for: the open range, kept until its own end.
-fn live_target() -> LiveTarget {
+/// The live target the frontend asked for under `window_key`: the open range, kept until its own
+/// end.
+fn live_target(window_key: &str) -> LiveTarget {
     LiveTarget {
-        symbol: CHART_SYMBOL.to_owned(),
-        from_ms: SEED_FROM_MS,
-        to_ms: SEED_TO_MS,
+        key: window_key.to_owned(),
+        request: seed_request(),
         live_until_ms: RANGE_END_MS,
     }
 }
@@ -266,10 +400,13 @@ impl ProfileBridge {
         bridge
     }
 
-    /// The same bridge, with the open range's profile seeded by its own load.
-    fn live_profile() -> Self {
+    /// The same bridge, with the open range's profile seeded for every window keyed in
+    /// `window_keys`.
+    fn live_windows(window_keys: &[&str]) -> Self {
         let bridge = Self::connected();
-        target_live_profile(&bridge.state, Some(live_target()));
+        for &window_key in window_keys {
+            replace_live_window(&bridge.state, window_key, Some(live_target(window_key)));
+        }
         let seed = page(PROFILE_LIVE_KEY, SEED_FROM_MS, SEED_TO_MS, &seed_ticks());
         let counts = live_counts_from_snapshot(&seed).expect("the seed profile's counts");
         start_live_profile(
@@ -278,6 +415,11 @@ impl ProfileBridge {
             Some(LiveSeed::from_counts(counts, false)),
         );
         bridge
+    }
+
+    /// The same bridge, with the open range's profile seeded for [`WINDOW_KEY`].
+    fn live_profile() -> Self {
+        Self::live_windows(&[WINDOW_KEY])
     }
 
     /// The inbound frame context the EA's frames arrive in.
@@ -372,19 +514,40 @@ fn failed_read_envelope(request_id: &str) -> Envelope {
     }
 }
 
-/// The live profile a full load of `ticks` up to `end_ms` publishes.
-fn expected_live_profile(ticks: &[MarketTick], end_ms: i64) -> serde_json::Value {
+/// `profile` as the frontend receives it for the window keyed `window_key`.
+fn with_live_key(mut profile: serde_json::Value, window_key: &str) -> serde_json::Value {
+    profile
+        .as_object_mut()
+        .expect("a profile result is a JSON object")
+        .insert("liveKey".to_owned(), window_key.into());
+    profile
+}
+
+/// The profile a live view carries, without the key of the window it belongs to.
+fn profile_without_live_key(view: &serde_json::Value) -> serde_json::Value {
+    let mut profile = view
+        .as_object()
+        .expect("a live view is a JSON object")
+        .clone();
+    profile.remove("liveKey");
+    serde_json::Value::Object(profile)
+}
+
+/// The live profile a full load of `ticks` up to `end_ms` publishes for the window keyed
+/// `window_key`.
+fn expected_live_profile(ticks: &[MarketTick], end_ms: i64, window_key: &str) -> serde_json::Value {
     let loaded = page(PROFILE_LIVE_KEY, SEED_FROM_MS, end_ms, ticks);
     let counts = live_counts_from_snapshot(&loaded).expect("the loaded ticks' counts");
     let config = seed_request().config(counts.inferred_tick_size());
-    serde_json::to_value(profile_result(
+    let profile = serde_json::to_value(profile_result(
         CHART_SYMBOL.to_owned(),
         SEED_FROM_MS,
         end_ms,
         false,
         counts.calculate(&config),
     ))
-    .expect("the expected profile serializes")
+    .expect("the expected profile serializes");
+    with_live_key(profile, window_key)
 }
 
 /// Hands `bridge` the chart symbol's quote at [`QUOTE_MS`], expecting the live profile to read it.
@@ -439,9 +602,30 @@ async fn an_answered_live_page_publishes_the_seed_ticks_and_the_page_s() {
     let all = tape_up_to_quote();
     assert_eq!(
         published[0],
-        expected_live_profile(&all, QUOTE_MS),
+        expected_live_profile(&all, QUOTE_MS, WINDOW_KEY),
         "the profile counts the seed's ticks and the page's"
     );
+}
+
+#[tokio::test]
+async fn one_answered_page_publishes_one_profile_per_open_window() {
+    let bridge = ProfileBridge::live_windows(&[WINDOW_KEY, LATER_WINDOW_KEY]);
+
+    answer_live_read(&bridge).await;
+
+    let published = bridge.recorded.named(TICK_PROFILE_LIVE_EVENT);
+    assert_eq!(
+        published.len(),
+        2,
+        "one answered page advances every open window"
+    );
+    let tape = tape_up_to_quote();
+    for window_key in [WINDOW_KEY, LATER_WINDOW_KEY] {
+        assert!(
+            published.contains(&expected_live_profile(&tape, QUOTE_MS, window_key)),
+            "the page publishes the profile of the window keyed {window_key}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -517,7 +701,7 @@ fn the_streamed_ticks_answer_the_live_profile_without_a_wire_request() {
     );
     assert_eq!(
         published[0],
-        expected_live_profile(&tape_up_to_quote(), QUOTE_MS),
+        expected_live_profile(&tape_up_to_quote(), QUOTE_MS, WINDOW_KEY),
         "the profile counts the seed's ticks and the streamed ones"
     );
 }
@@ -552,9 +736,11 @@ fn a_live_window_the_stream_covers_only_past_its_start_goes_to_the_ea() {
 
 // ---- The finished load that seeds the live profile ----
 
-/// Asks for the chart symbol's window ending at `end_ms`, kept live until
+/// Asks for the chart symbol's window ending at `end_ms`, kept live under [`WINDOW_KEY`] until
 /// `live_until_ms`.
 fn request_window(state: &BridgeState, end_ms: i64, live_until_ms: Option<i64>) -> ProfileStart {
+    let live = LiveWindowRequest::parse(Some(WINDOW_KEY.to_owned()), live_until_ms)
+        .expect("a named live window is a valid request");
     start_tick_profile(
         state,
         CHART_SYMBOL.into(),
@@ -562,7 +748,7 @@ fn request_window(state: &BridgeState, end_ms: i64, live_until_ms: Option<i64>) 
         end_ms,
         RowLayout::default(),
         DEFAULT_VALUE_AREA_PERCENT,
-        live_until_ms,
+        live,
     )
     .expect("the chart symbol's window is a valid request")
 }
@@ -634,7 +820,7 @@ async fn assert_live_profile_matches_reload(
     let published = recorded.named(TICK_PROFILE_LIVE_EVENT);
     assert_eq!(published.len(), 1, "{live_profile_message}");
     assert_eq!(
-        published[0],
+        profile_without_live_key(&published[0]),
         reloaded_profile(&tape_up_to_quote(), QUOTE_MS).await,
         "{reload_message}"
     );

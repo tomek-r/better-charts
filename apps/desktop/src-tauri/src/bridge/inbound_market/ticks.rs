@@ -9,13 +9,14 @@
 //! way, under keys of its own: one for the walk it opens and scrolls, one for the live tail its
 //! quotes read. The open price profile's live read travels it under a key of its own too.
 
+use super::super::profile_live::end_profile_live_read;
 use super::super::{
     abandon_chart_tick_read, abandon_footprint_read, abandon_profile_live_read,
     accept_chart_tick_page, accept_footprint_counts_page, accept_footprint_page,
-    accept_profile_live_page, bridge_emit, claim_for_session, drop_live_profile, log_warn,
-    ticks_slots, BridgeEvents, BridgeState, Inbound, InboundOutcome, IndicatorTickView,
-    IndicatorTicksRequest, IndicatorTicksUnavailableView, IndicatorTicksView, KeyedRoute,
-    CHART_TICK_BARS_LIVE_KEY, PROFILE_LIVE_KEY, TICK_ANSWER_TIMEOUT,
+    accept_profile_live_page, bridge_emit, claim_for_session, log_warn, ticks_slots, BridgeEvents,
+    BridgeState, Inbound, InboundOutcome, IndicatorTickView, IndicatorTicksRequest,
+    IndicatorTicksUnavailableView, IndicatorTicksView, KeyedRoute, CHART_TICK_BARS_LIVE_KEY,
+    PROFILE_LIVE_KEY, TICK_ANSWER_TIMEOUT,
 };
 use std::{sync::Arc, time::Instant};
 use trading_core::protocol::{
@@ -41,8 +42,9 @@ pub(super) fn ticks_snapshot(
             abandon_chart_tick_read(inbound.state, inbound.events, &request.key);
         }
         if request.key == PROFILE_LIVE_KEY {
-            // The page the profile waited for is gone: keeping the read in flight would freeze it.
-            drop_live_profile(inbound.state);
+            // The page the live read waited for is gone: the windows waiting on it end until a full
+            // load seeds them again.
+            end_profile_live_read(inbound.state);
         }
         return Some(InboundOutcome::ErrorFrame(
             ErrorCode::InvalidMessage,

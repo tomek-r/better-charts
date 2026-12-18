@@ -345,15 +345,17 @@ Not implemented: break even or multiple charts.
   publishes `tick-profile-live`; the frontend paints it at once, moving the
   painted end to the newest instant folded while the committed range's end stays
   on its slot. The 2 s reload is the fallback: a live result within the last 4 s
-  skips it. Known gaps, each with its reason: only one window is live at a time,
-  the newest request's, so with several profiles open the others still reload
-  every 2 s; bar-sourced (approximate) profiles are never live, because their
-  bid/ask series are up/down bar volume rather than quote sides; a profile with
-  more than 50,000 distinct prices stays on the 2 s reload, because every live
-  result recomputes the whole histogram under the session gate; and a live page
+  skips it. Every open profile is live at once: each drawing names its own window
+  with a `liveKey`, one shared read feeds all of them, and a drawing that is
+  hidden, deleted or disposed releases only its own window. Because every live
+  result recomputes whole histograms under the session gate, the next read waits
+  at least four times as long as the last calculation took, so large profiles
+  update less often instead of not at all. Known gaps, each with its reason:
+  bar-sourced (approximate) profiles are never live, because their bid/ask series
+  are up/down bar volume rather than quote sides; and a live page
   that cannot be folded (another symbol's page, a page that does not advance the
-  edge, or a failed read) ends the live window until the next full load re-seeds
-  it.
+  edge, or a failed read) ends the live windows waiting on it until their next
+  full load re-seeds them.
   A press selects the profile on a handle, between the handles, on the painted
   histogram bars (including the part outside the range, e.g. the down bars left of
   the start line) and on the painted value labels column; with no profile painted

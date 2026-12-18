@@ -7,6 +7,7 @@ import type { ChartToolDefinition } from '../../src/features/chart/engine/tools/
 const NO_MARKET_DATA = {
   requestTickProfile: () => undefined,
   cancelTickProfile: () => undefined,
+  releaseLiveTickProfile: () => undefined,
   onTickProfile: () => () => undefined,
   onTickProfileLive: () => () => undefined,
   onTickProfileCancelled: () => () => undefined,

@@ -21,6 +21,8 @@ export interface FixedRangeProfileTestApi {
     locked: boolean;
     range: { fromMs: number; endMs: number };
     hasProfile: boolean;
+    /** The end of the range the last profile load painted, which a live result moves; null before one loads. */
+    paintedEndMs: number | null;
     /** Whether the last paint drew the boundary lines and circles. */
     handlesShown: boolean;
   }>;
@@ -32,6 +34,11 @@ function shownDrawing(
 ): FixedRangeProfileDrawing | undefined {
   const entries = drawings.entries();
   return (entries.find((entry) => entry.selected) ?? entries.at(-1))?.drawing;
+}
+
+/** The end of the range one drawing last painted, which is its loaded window rather than its committed one. */
+function paintedEndMsOf(drawing: FixedRangeProfileDrawing): number | null {
+  return drawing.state.range?.toMs ?? null;
 }
 
 /** The test API over the tool's drawings; `currentDrag` is read per call because a drag starts and ends later. */
@@ -61,6 +68,7 @@ export function createFixedRangeProfileTestApi(
         id,
         locked,
         ...drawing.summary(),
+        paintedEndMs: paintedEndMsOf(drawing),
         handlesShown: drawing.wereHandlesPainted(),
       })),
   };

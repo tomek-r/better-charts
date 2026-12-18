@@ -1,4 +1,4 @@
-use super::super::profile_live::{profile_tick, LiveSeed};
+use super::super::live_windows::{profile_tick, LiveSeed};
 use super::super::{
     BridgeState, CompactTickProfile, ProfileSource, TickHistorySnapshot, TickProfileBin,
     TickProfileLevels, TickProfileRequest, TickProfileResult,

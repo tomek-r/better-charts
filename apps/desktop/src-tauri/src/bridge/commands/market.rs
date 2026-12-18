@@ -2,17 +2,19 @@
 //! history and tick-profile requests, symbol search and the reconciliation
 //! status reader.
 
-use super::super::profile_live::{start_live_profile, wants_live_profile};
+use super::super::profile_live::{
+    keep_live_windows_of, release_live_window, replace_live_window, start_live_profile,
+    wants_live_profile,
+};
 use super::super::{
-    cache_line, cached_tick_size, can_estimate, clear_profile_request_slots, drop_live_profile,
+    cache_line, cached_tick_size, can_estimate, clear_profile_request_slots,
     invalidate_validated_order_check, is_unavailable_other_symbol, log_decision, log_info, now_ms,
-    series_slots, session_gate, supported_timeframes, target_live_profile, ticks_slots,
-    AccountView, BridgeState, BridgeStatus, HistoryRequest, IndicatorSeriesRequest,
-    IndicatorTicksRequest, LiveTarget, MarketSnapshot, Mt5BackendState, Mt5BackendStatus,
-    PortfolioView, ProfileSettings, ProfileSource, QuoteView, ReconciliationStatus, SourceDecision,
-    SourceReason, State, SymbolInfoRequest, SymbolSearchRequest, SymbolSearchResultView,
-    TickHistoryRequest, TickProfileCancelledView, TickProfileProgress, TickProfileRequest,
-    TickProfileResult,
+    series_slots, session_gate, supported_timeframes, ticks_slots, AccountView, BridgeState,
+    BridgeStatus, HistoryRequest, IndicatorSeriesRequest, IndicatorTicksRequest, LiveTarget,
+    MarketSnapshot, Mt5BackendState, Mt5BackendStatus, PortfolioView, ProfileSettings,
+    ProfileSource, QuoteView, ReconciliationStatus, SourceDecision, SourceReason, State,
+    SymbolInfoRequest, SymbolSearchRequest, SymbolSearchResultView, TickHistoryRequest,
+    TickProfileCancelledView, TickProfileProgress, TickProfileRequest, TickProfileResult,
 };
 use super::{chart_symbol_is, require_connected, require_supported_timeframe};
 use tauri::Emitter;
@@ -130,6 +132,9 @@ pub(crate) fn request_history_inner(
         .expected_history_page
         .lock()
         .expect("history page mutex poisoned") = None;
+    // Live windows follow the chart symbol: a window keyed to another symbol
+    // must not keep following once the selection moved on.
+    keep_live_windows_of(state, &request.symbol);
     // Profile data is timeframe-independent, so a same-symbol window request
     // (a timeframe switch) leaves the load running. A different symbol drops
     // it, and the awaiting frontend must hear about that like any cancel.
@@ -290,9 +295,36 @@ pub(crate) fn request_indicator_ticks_inner(
     Ok(())
 }
 
-/// Loads the tick profile of a chart-symbol range. `live_until_ms` names the
-/// range's own end when the frontend wants that window kept live after this
-/// load; a missing or null value asks for a one-off profile.
+/// A live window a profile request names by its `key`, with the end it should
+/// keep following until when it outlasts the requested range.
+#[derive(Debug)]
+pub(crate) struct LiveWindowRequest {
+    key: String,
+    live_until_ms: Option<i64>,
+}
+
+impl LiveWindowRequest {
+    pub(crate) fn parse(
+        live_key: Option<String>,
+        live_until_ms: Option<i64>,
+    ) -> Result<Option<Self>, String> {
+        let Some(key) = live_key else {
+            return if live_until_ms.is_some() {
+                Err("a live window end requires a live key".into())
+            } else {
+                Ok(None)
+            };
+        };
+        if key.is_empty() {
+            return Err("a live window key must not be empty".into());
+        }
+        Ok(Some(Self { key, live_until_ms }))
+    }
+}
+
+/// Loads the tick profile of a chart-symbol range. `live_key` names the window
+/// the frontend wants kept live after this load and `live_until_ms` its end;
+/// omitting both asks for a one-off profile, while a live end requires a key.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn request_tick_profile(
@@ -304,7 +336,9 @@ pub(crate) fn request_tick_profile(
     rows_layout: RowLayout,
     value_area_percent: u8,
     live_until_ms: Option<i64>,
+    live_key: Option<String>,
 ) -> Result<(), String> {
+    let live = LiveWindowRequest::parse(live_key, live_until_ms)?;
     match start_tick_profile(
         &state,
         symbol,
@@ -312,7 +346,7 @@ pub(crate) fn request_tick_profile(
         end_ms,
         rows_layout,
         value_area_percent,
-        live_until_ms,
+        live,
     )? {
         ProfileStart::Ready(result) => {
             let _ = app.emit("tick-profile", *result);
@@ -334,10 +368,11 @@ pub(crate) enum ProfileStart {
     Loading(Option<TickProfileProgress>),
 }
 
-/// Starts a tick-profile load of a chart-symbol range and records the window
-/// the frontend wants kept live: only a live end after the request's own end
-/// keeps anything live, every accepted request supersedes the previous window,
-/// and a refused one leaves that window alone.
+/// Starts a tick-profile load of a chart-symbol range and records the live
+/// window named by its key: a live end after the request's own end keeps that
+/// key's window following, a shorter or missing live end clears it, and a
+/// request without a live key leaves existing windows alone. A refused request
+/// changes none of them.
 pub(crate) fn start_tick_profile(
     state: &BridgeState,
     symbol: String,
@@ -345,7 +380,7 @@ pub(crate) fn start_tick_profile(
     end_ms: i64,
     layout: RowLayout,
     value_area_percent: u8,
-    live_until_ms: Option<i64>,
+    live: Option<LiveWindowRequest>,
 ) -> Result<ProfileStart, String> {
     layout
         .validate_request()
@@ -367,13 +402,16 @@ pub(crate) fn start_tick_profile(
     if !chart_symbol_is(state, &symbol) {
         return Err("profile symbol does not match the active chart".into());
     }
-    // Every accepted request supersedes the previous live window, including
-    // one that keeps nothing live.
-    target_live_profile(state, live_target(&symbol, from_ms, end_ms, live_until_ms));
     let profile = TickProfileRequest {
         wire: wire.clone(),
         settings: ProfileSettings { layout, value_area },
     };
+    // A request naming a live window replaces only that key's window; a live
+    // end at or before the request's own end clears it.
+    if let Some(live) = live {
+        let target = live_target(&live.key, &profile, live.live_until_ms, end_ms);
+        replace_live_window(state, &live.key, target);
+    }
     // Invalidate the old wire request before creating a new generation.  A
     // response already in flight retains its old generation and is ignored.
     clear_profile_request_slots(state);
@@ -450,16 +488,15 @@ pub(crate) fn start_tick_profile(
 /// The live window an accepted request asks for, `None` when the range ends
 /// with the request: a live end at or before `end_ms` keeps nothing live.
 fn live_target(
-    symbol: &str,
-    from_ms: i64,
-    end_ms: i64,
+    key: &str,
+    request: &TickProfileRequest,
     live_until_ms: Option<i64>,
+    end_ms: i64,
 ) -> Option<LiveTarget> {
     let live_until_ms = live_until_ms.filter(|until_ms| *until_ms > end_ms)?;
     Some(LiveTarget {
-        symbol: symbol.to_owned(),
-        from_ms,
-        to_ms: end_ms,
+        key: key.to_owned(),
+        request: request.clone(),
         live_until_ms,
     })
 }
@@ -496,6 +533,17 @@ pub(crate) fn cancel_tick_profile(
     Ok(())
 }
 
+/// Releases the live window the frontend keyed as `live_key`; an unknown key
+/// is not an error.
+#[tauri::command]
+pub(crate) fn release_live_tick_profile(
+    state: State<'_, BridgeState>,
+    live_key: String,
+) -> Result<(), String> {
+    release_live_window(&state, &live_key);
+    Ok(())
+}
+
 pub(crate) fn cancel_active_tick_profile(state: &BridgeState) -> Option<TickProfileCancelledView> {
     let _session_work = state
         .session_work
@@ -505,11 +553,10 @@ pub(crate) fn cancel_active_tick_profile(state: &BridgeState) -> Option<TickProf
 }
 
 /// Cancels the active profile load; the caller already holds `session_work`.
-/// The live window it seeded goes with the load, so nothing keeps following
-/// the chart symbol. Returns the view the frontend needs to stop waiting for
+/// Live windows are keyed by the frontend, so a cancel stops only the load and
+/// leaves them alone. Returns the view the frontend needs to stop waiting for
 /// it.
 fn cancel_tick_profile_locked(state: &BridgeState) -> Option<TickProfileCancelledView> {
-    drop_live_profile(state);
     clear_profile_request_slots(state);
     let mut controller = state
         .tick_controller

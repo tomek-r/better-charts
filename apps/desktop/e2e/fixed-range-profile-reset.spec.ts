@@ -44,6 +44,23 @@ for (const [reason, placed, expectedCancels] of [
   });
 }
 
+/** A quote inside the placed range keeps its end in the future, so the request opens a live window. */
+const OPEN_RANGE_QUOTE_MS = 1_300_000;
+
+test('disposing the tool releases the live window it holds once and sends no backend cancel', () => {
+  const { tool, market, placeRange, setQuoteTime } = createToolWithPlacedRange();
+  setQuoteTime(OPEN_RANGE_QUOTE_MS);
+  placeRange();
+  const [request] = market.requests;
+  // The range ends after the quote, so the host keeps folding that window live until the tool lets it go.
+  expect(request.liveUntilMs).toBeGreaterThan(OPEN_RANGE_QUOTE_MS);
+
+  tool.dispose();
+
+  expect(market.releasedLiveKeys).toEqual([request.liveKey]);
+  expect(market.cancelCount()).toBe(0);
+});
+
 test('a result for a request abandoned by a reset is ignored', () => {
   const { tool, market, placeRange } = createToolWithPlacedRange();
   placeRange();
