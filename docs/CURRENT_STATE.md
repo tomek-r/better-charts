@@ -36,7 +36,7 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   (label left, control right), and uses an app-styled drop-down instead of the native select.
   A style's colour (and a line's thickness and line style) is edited in one colour picker
   popover; colours are stored as `#rrggbb`, or `#rrggbbaa` when not fully opaque.
-- The last chart window survives an app restart: on connect the app reopens the symbol and timeframe saved for the same login and broker server, and only when the broker still lists that symbol and serves that timeframe; another account, or a symbol the broker no longer lists, keeps the session default.
+- The last chart window survives an app restart: on connect the app reopens the symbol and timeframe saved for the same login and broker server, and only when the broker still lists that symbol and serves that timeframe; another account, or a symbol the broker no longer lists, keeps the session default. A saved window still on its way when the connection drops is asked for again after the reconnect; a session that ended with a protocol error does not ask again.
 - Tick intervals: the interval selector offers `1T`, `10T`, `100T` and `1000T`
   before the MT5 timeframes (a "Ticks" section, listed first in the menu as
   TradingView lists them), and a tick interval can be starred and is restored like
