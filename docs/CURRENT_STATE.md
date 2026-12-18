@@ -640,7 +640,19 @@ Removing the indicator removes the drawings of its pane. Known limits:
 - The fixed range volume profile and the regression trend read the price bars, so they draw on the price pane only;
   a click on another pane says so and places nothing.
 - A drawing stays on the pane it was placed on; it cannot be moved to another pane.
-- Undo and redo do not exist yet, so a removed indicator does not bring its drawings back.
+
+The Undo and Redo buttons stand beside the Indicators button. The keys follow the operating system: Cmd+Z and
+Cmd+Shift+Z on macOS, Ctrl+Z and Ctrl+Y or Ctrl+Shift+Z elsewhere; a text field, a dialog or an open menu keeps
+its own keys. One step is one action on the chart's drawings or its saved settings: placing, moving, editing,
+ordering or removing a drawing, adding, changing or removing an indicator, resizing its pane, and every chart
+setting that is saved. Removing an indicator and the drawings of its pane is one step, and undo puts the pane back
+at its height and its place. A new action drops the steps that could be redone. The number of steps has no limit:
+a step keeps only what it changed. A drawing an undo does not touch stays as it is, so a volume profile does not
+load its data again. Known limits:
+- The history lives in memory, per chart, account and symbol, so an app restart starts it again.
+- Switching the symbol or the timeframe is not a step, and orders and positions are never undone.
+- The keys are tested in the browser only. Whether the Edit menu of macOS takes Cmd+Z before the chart does is not
+  verified in the desktop app.
 
 A tool may upgrade the settings a drawing was saved with when the drawing loads. A parallel channel saved with an
 edge and a midline opens with the levels they map to. An info line saved with its old card switches

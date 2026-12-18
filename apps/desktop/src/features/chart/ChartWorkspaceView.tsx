@@ -11,6 +11,9 @@ import { ChartPartialClose } from '../partial-close/ChartPartialClose';
 import { useChartDrawn } from './useChartDrawn';
 import { createTauriChartDrawingStore, type ChartDrawingStore } from './drawingPersistence/chartDrawingStore';
 import { useChartDrawingPersistence } from './drawingPersistence/useChartDrawingPersistence';
+import { ChartHistoryProvider } from './history/ChartHistoryProvider';
+import { ChartHistoryButtons } from './history/ChartHistoryButtons';
+import { useChartHistoryRecorder } from './history/useChartHistoryRecorder';
 import { ChartDrawingToolbar } from '../tools/drawingToolbar/ChartDrawingToolbar';
 import { FavoriteDrawingToolsBar } from '../tools/favorites/FavoriteDrawingToolsBar';
 import { ChartSettingsDialogHost, useOpenChartSettings } from './chartSettings/dialog/ChartSettingsDialogHost';
@@ -112,7 +115,7 @@ function ChartHeaderEndButtons() {
 function ChartDrawingPersistence(): null {
   // One store for the lifetime of the chart: it holds nothing but the two commands.
   const [store] = useState<ChartDrawingStore>(createTauriChartDrawingStore);
-  useChartDrawingPersistence(store);
+  useChartHistoryRecorder(useChartDrawingPersistence(store));
   return null;
 }
 
@@ -120,32 +123,35 @@ export function ChartWorkspaceView() {
   const chartDrawn = useChartDrawn();
   return (
     <ChartSettingsDialogHost>
-      <div className="chart-workspace">
-        <section className={chartDrawn ? 'chart-section' : 'chart-section chart-section-waiting'}>
-          <div className="chart-heading">
-            <ChartTitle />
-            <ChartQuotes />
+      <ChartHistoryProvider>
+        <div className="chart-workspace">
+          <section className={chartDrawn ? 'chart-section' : 'chart-section chart-section-waiting'}>
+            <div className="chart-heading">
+              <ChartTitle />
+              <ChartQuotes />
+            </div>
+            <div className="chart-header-tools">
+              <ChartTimeframes />
+              <ChartBarStyleMenu />
+              <IndicatorsButton />
+              <ChartHistoryButtons />
+              <ChartHeaderEndButtons />
+            </div>
+            <ChartCanvas>
+              <ChartDrawingPersistence />
+              <ChartIndicatorSync />
+              <ChartIndicatorLegendCommands />
+              <ChartIndicatorSelectionKeys />
+              <ChartPartialClose />
+              <ChartDrawingToolbar />
+              <FavoriteDrawingToolsBar />
+            </ChartCanvas>
+          </section>
+          <div className="chart-footer">
+            <ChartTimeZoneControl />
           </div>
-          <div className="chart-header-tools">
-            <ChartTimeframes />
-            <ChartBarStyleMenu />
-            <IndicatorsButton />
-            <ChartHeaderEndButtons />
-          </div>
-          <ChartCanvas>
-            <ChartDrawingPersistence />
-            <ChartIndicatorSync />
-            <ChartIndicatorLegendCommands />
-            <ChartIndicatorSelectionKeys />
-            <ChartPartialClose />
-            <ChartDrawingToolbar />
-            <FavoriteDrawingToolsBar />
-          </ChartCanvas>
-        </section>
-        <div className="chart-footer">
-          <ChartTimeZoneControl />
         </div>
-      </div>
+      </ChartHistoryProvider>
     </ChartSettingsDialogHost>
   );
 }

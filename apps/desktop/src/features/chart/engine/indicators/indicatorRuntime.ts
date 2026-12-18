@@ -19,6 +19,7 @@ import type { IndicatorFrame } from './indicatorFrame';
 import type { IndicatorLayer, IndicatorZOrders } from './indicatorLayer';
 import type { IndicatorSeriesSource } from './indicatorSeriesSource';
 import type { IndicatorTickSource } from './indicatorTickSource';
+import type { OwnPanePlacement } from './ownPaneLayout';
 
 export interface AttachedIndicatorState {
   readonly instanceId: string;
@@ -122,6 +123,14 @@ export class IndicatorRuntime {
    */
   setPaintOrder(zOrders: IndicatorZOrders): void {
     this.layer.setPaintOrder(zOrders);
+  }
+
+  /**
+   * Gives the open own panes the heights and the order the saved indicators carry, so a pane whose indicator is
+   * shown again takes the height it was saved with and its saved place among the panes.
+   */
+  setPaneLayout(placements: readonly OwnPanePlacement[]): void {
+    this.layer.setPaneLayout(placements);
   }
 
   /** A whole new history replaced the series: every attached indicator is told so, then loads again. */

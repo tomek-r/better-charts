@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useChartResources } from '../chart/ChartWorkspaceProvider';
-import { popupOwnsKeyboard, toolFlyoutOpen } from '../../shared/ui/popup/popupKeyboardOwnership';
+import { dialogOrMenuOwnsKeyboard } from '../../shared/ui/popup/popupKeyboardOwnership';
 import { useIndicatorRowCommands } from './useIndicatorCommands';
 
 /** Whether `target` is a field the user types in, which owns Delete and Backspace for its own text. */
@@ -9,11 +9,6 @@ function isTextEntry(target: EventTarget | null): boolean {
     return true;
   }
   return target instanceof HTMLElement && target.isContentEditable;
-}
-
-/** Whether a dialog or an open menu owns the keyboard, so the chart's own shortcuts must stay out of the way. */
-function dialogOrMenuOwnsKeyboard(): boolean {
-  return document.querySelector('[data-modal-dialog]') !== null || popupOwnsKeyboard() || toolFlyoutOpen();
 }
 
 /**

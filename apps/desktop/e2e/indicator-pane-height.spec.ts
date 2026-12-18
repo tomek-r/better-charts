@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { CHART_HOST_SELECTOR, paneSeparatorCenter } from './helpers/chartHost';
+import { CHART_HOST_SELECTOR, dragPaneSeparatorUp } from './helpers/chartHost';
 import { drawnIndicators } from './helpers/indicatorFrames';
 import { failOnPageNoise } from './helpers/pageNoise';
 import { latestSavedIndicators, openWithSavedIndicators } from './helpers/savedIndicators';
@@ -15,7 +15,6 @@ const DEFAULT_PANE_HEIGHT = 0.125;
 const SAVED_PANE_HEIGHT = 0.5;
 /** How far up the separator is dragged, which makes the RSI pane taller. */
 const DRAG_UP_PX = 60;
-const DRAG_STEPS = 5;
 /** A point inside the price pane, away from the legend and the separator. */
 const PRICE_PANE_CLICK = { x: 200, y: 100 };
 
@@ -60,11 +59,7 @@ test('dragging the separator stores the height the pane is given', async ({ page
   await openWithSavedIndicators(page, [SAVED_RSI]);
   await expectRsiPaneHeight(page, DEFAULT_PANE_HEIGHT, 2);
 
-  const start = await paneSeparatorCenter(page);
-  await page.mouse.move(start.x, start.y);
-  await page.mouse.down();
-  await page.mouse.move(start.x, start.y - DRAG_UP_PX, { steps: DRAG_STEPS });
-  await page.mouse.up();
+  await dragPaneSeparatorUp(page, DRAG_UP_PX);
 
   await expect.poll(async () => storedRsiPaneHeight(page)).toBeGreaterThan(DEFAULT_PANE_HEIGHT);
   const stored = await storedRsiPaneHeight(page);

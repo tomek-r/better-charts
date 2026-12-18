@@ -27,6 +27,11 @@ import { usePriceScaleModeRequests } from './usePriceScaleModeRequests';
 interface ChartSettingsChoice {
   /** The settings the chart shows now, the settings dialog's preview included. */
   readonly settings: ChartSettings;
+  /**
+   * The settings the chart keeps for the scope on screen, without a dialog's preview; undefined until
+   * they are loaded.
+   */
+  readonly kept: ChartSettings | undefined;
   /** Shows `next` without saving it, so the chart follows the dialog. */
   preview(next: ChartSettings): void;
   /** Shows `next` and stores it as this chart's overrides for the account and symbol on screen. */
@@ -208,8 +213,8 @@ function useChartSettingsChoice(store: ChartSettingsStore): ChartSettingsChoice 
   }, [chartTickPriceBasis, chartPriceBasisRef, tickBarsRef]);
 
   const choice = useMemo<ChartSettingsChoice>(
-    () => ({ settings, preview, keep, revert, selectTimeZone }),
-    [keep, preview, revert, selectTimeZone, settings],
+    () => ({ settings, kept: loaded?.kept, preview, keep, revert, selectTimeZone }),
+    [keep, loaded?.kept, preview, revert, selectTimeZone, settings],
   );
 
   // The engine formats its axis and readout in the chart's zone; the bars themselves never move.
