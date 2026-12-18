@@ -99,8 +99,7 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   arrive only on a changed quote, so a quiet feed streams nothing; a millisecond
   holding more ticks than one frame may restarts the stream, and that window is then
   read from the history reader; and the stream needs EA 1.021, so older EAs keep the request path
-  unchanged. EA 1.021 compiled in MetaEditor; EA 1.022 to 1.025 have not been
-  compiled there yet (see the open gaps under history below). The EA reads the live stream with
+  unchanged. The EA reads the live stream with
   `CopyTicks` only while the terminal is connected and the symbol is synchronized,
   restarting at a later quote otherwise: the one deliberate exception to the rule
   that the EA reads no ticks itself, since every tick read is the history reader's.
@@ -143,11 +142,11 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   bridge EA stops is closed with it (EA 1.024): the template is gone then, so the
   chart would stay empty in the profile. Of two readers the one on the older chart
   removes itself. While a live session has no reader bound, the chart's wait
-  notice says so instead of counting down. Open gaps: the template rewrite relies on MT5 saving a template
-  to `\Files\` and on the `<expert>` block's `name=`/`path=` lines, which has
-  not been tried on a terminal yet; EA 1.024 and the reader 1.002 have not been
-  compiled in MetaEditor (the owner compiles them); and the mock's integration run
-  against a live host was not repeated here.
+  notice says so instead of counting down. The template rewrite relies on MT5 saving a template
+  to `\Files\` and on the `<expert>` block's `name=`/`path=` lines. EA 1.022 to
+  1.025 and the reader 1.002 compile in MetaEditor and work on the owner's terminal
+  (confirmed 2026-12-18). The mock's four modes (`smoke`, `reconcile`, `search`,
+  `ordercheck`) passed against the running desktop app on Linux the same day.
 - A tick interval reads time to the second: the time axis shows `HH:MM:SS` (the
   library is asked to show seconds only while a tick interval is drawn, and in
   broker time the axis writes its marks as the broker's own wall clock rather than

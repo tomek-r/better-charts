@@ -19,10 +19,9 @@ import {
   gotoWithStub,
   pausePageClockAhead,
   pushBridgeStatus,
-  pushEvent,
+  pushEurusdWindow,
   setStubResponse,
   wasInvoked,
-  windowCandles,
   type TauriStubOptions,
 } from './helpers/tauriStub';
 
@@ -178,16 +177,6 @@ async function openAwaitingScreen(page: Page): Promise<Locator> {
   return page.locator('.bridge-awaiting-screen');
 }
 
-/** The window the chart waited for, which a bridge that connected sends once it has the series. */
-async function pushChartWindow(page: Page): Promise<void> {
-  await pushEvent(page, 'market-snapshot', {
-    symbol: 'EURUSD',
-    timeframe: 'M5',
-    complete: true,
-    candles: windowCandles(10),
-  });
-}
-
 test('an unconnected bridge covers the workspace and offers the guide alone', async ({ page }) => {
   await gotoWithStub(page, { responses: WAITING_FOR_BRIDGE });
   const screen = setupScreen(page);
@@ -235,7 +224,7 @@ test('the awaiting screen fades out when the data arrives', async ({ page }) => 
   await pushBridgeStatus(page, CONNECTED_STATUS);
   await expect(screen).toHaveAttribute('aria-label', 'Loading market data');
   // Then the window the chart waited for lands.
-  await pushChartWindow(page);
+  await pushEurusdWindow(page);
 
   // The screen does not vanish: it fades out, so it is still there wearing `is-leaving`.
   await expect(screen).toHaveClass(/is-leaving/);
