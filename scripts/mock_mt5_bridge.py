@@ -1364,9 +1364,12 @@ def main() -> int:
                 {"time_ms": MOCK_DATA_START_MS + 120_000, "open": "18001.5", "high": "18003.0", "low": "18001.0", "close": "18002.5", "tick_volume": 14, "spread": 2, "real_volume": 0},
             ],
         }))
-        accept_chart_feed(reader, conn, session_id, "US100.TEST", deadline, heartbeat_state)
+        # The host queues the selected symbol's info when the symbol is picked and the
+        # chart feed once its window is accepted, so either may reach the EA first: a
+        # feed read while waiting for the info is recorded and accepted after it.
         selected_symbol_info = wait_for(reader, conn, "symbol_info_request", session_id, deadline, heartbeat_state)
         reply_symbol_info(conn, session_id, selected_symbol_info)
+        accept_chart_feed(reader, conn, session_id, "US100.TEST", deadline, heartbeat_state)
         print("US100.TEST history snapshot sent; integration checks passed", flush=True)
     return 0
 
