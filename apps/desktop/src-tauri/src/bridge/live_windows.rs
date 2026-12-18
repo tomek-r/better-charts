@@ -243,6 +243,15 @@ impl LiveProfileSlot {
             .any(|window| window.target.matches_request(request))
     }
 
+    /// The targets whose request `request` addresses, for the bar windows following them.
+    pub(crate) fn targets_of(&self, request: &TickProfileRequest) -> Vec<LiveTarget> {
+        self.windows
+            .iter()
+            .filter(|window| window.target.matches_request(request))
+            .map(|window| window.target.clone())
+            .collect()
+    }
+
     pub(crate) fn seed(&mut self, request: &TickProfileRequest, seed: &LiveSeed) {
         for window in &mut self.windows {
             if !window.target.matches_request(request)
@@ -322,11 +331,7 @@ impl LiveProfileSlot {
     }
 
     pub(crate) fn rest(&mut self, finished_at: Instant, calculation: Duration) {
-        let rest_until = finished_at + calculation * LIVE_CALCULATION_REST_FACTOR;
-        self.next_read_at = Some(
-            self.next_read_at
-                .map_or(rest_until, |next_read_at| next_read_at.max(rest_until)),
-        );
+        self.next_read_at = Some(rest_until(self.next_read_at, finished_at, calculation));
     }
 
     pub(crate) fn end_read(&mut self) {
@@ -357,6 +362,16 @@ impl LiveProfileSlot {
             }
         }
     }
+}
+
+/// The next read waits for the later of the scheduled quiet period and the calculation rest.
+pub(crate) fn rest_until(
+    next_read_at: Option<Instant>,
+    finished_at: Instant,
+    calculation: Duration,
+) -> Instant {
+    let earliest = finished_at + calculation * LIVE_CALCULATION_REST_FACTOR;
+    next_read_at.map_or(earliest, |scheduled| scheduled.max(earliest))
 }
 
 fn snapshot_matches(snapshot: &TickHistorySnapshot, read: &LiveRead) -> bool {

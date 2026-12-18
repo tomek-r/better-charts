@@ -12,6 +12,7 @@ mod dispatch;
 mod frontend_views;
 mod indicator_series;
 mod indicator_ticks;
+mod live_bars;
 mod live_window_lifecycle;
 mod live_window_pacing;
 mod live_window_sharing;

@@ -1,8 +1,9 @@
 use super::super::{
     bridge_emit, clear_indicator_series, clear_indicator_ticks, clear_profile_bar_slots,
-    follow_chart_tick_quote, follow_footprint_quote, follow_profile_quote, footprint_needed,
-    invalidate_validated_order_check, retain_live_reads, start_footprint_read, AccountSnapshot,
-    AccountView, BarUpdate, BridgeEvents, BridgeState, MarketSnapshot, QuoteUpdate, QuoteView,
+    follow_chart_tick_quote, follow_footprint_quote, follow_profile_bars_quote,
+    follow_profile_quote, footprint_needed, invalidate_validated_order_check, retain_live_reads,
+    start_footprint_read, AccountSnapshot, AccountView, BarUpdate, BridgeEvents, BridgeState,
+    MarketSnapshot, QuoteUpdate, QuoteView,
 };
 use crate::chart_footprint;
 use std::sync::Arc;
@@ -204,6 +205,8 @@ pub(crate) fn accept_quote(
     follow_chart_tick_quote(state, quote.time_ms);
     // The open price profile's ticks come from MT5's tick history too, so the quote asks for them.
     follow_profile_quote(state, quote.time_ms);
+    // The open profile's live bar windows read their newest bars from that history too.
+    follow_profile_bars_quote(state, quote.time_ms);
     // The live reads just followed are the only bound on the streamed ticks: the buffer keeps what
     // they may still ask for and nothing else.
     retain_live_reads(state);

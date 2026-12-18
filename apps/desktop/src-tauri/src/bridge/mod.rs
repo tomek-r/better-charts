@@ -19,6 +19,7 @@ pub(crate) mod inbound_market;
 pub(crate) mod indicator_series;
 pub(crate) mod indicator_slots;
 pub(crate) mod indicator_ticks;
+pub(crate) mod live_bars;
 pub(crate) mod live_ticks;
 pub(crate) mod live_windows;
 pub(crate) mod profile_bars;

@@ -4,9 +4,9 @@
 //! the chart's window and page slots never see them.
 
 use super::super::{
-    bridge_emit, claim_for_session, log_warn, mark_unavailable_other_symbol, series_slots,
-    BridgeState, Inbound, InboundOutcome, IndicatorSeriesUnavailableView, IndicatorSeriesView,
-    UNAVAILABLE_OTHER_SYMBOL_MESSAGE,
+    accept_profile_bars_page, bridge_emit, claim_for_session, end_profile_bars_read, log_warn,
+    mark_unavailable_other_symbol, series_slots, BridgeState, Inbound, InboundOutcome,
+    IndicatorSeriesUnavailableView, IndicatorSeriesView, UNAVAILABLE_OTHER_SYMBOL_MESSAGE,
 };
 use trading_core::protocol::{ErrorCode, HistorySnapshot};
 
@@ -35,6 +35,9 @@ pub(super) fn series_snapshot(
             ErrorCode::InvalidMessage,
             "invalid history snapshot",
         ));
+    }
+    if accept_profile_bars_page(inbound.state, inbound.events, &request.key, snapshot) {
+        return Some(InboundOutcome::Continue);
     }
     // The newest page of another symbol came back empty: the broker holds no
     // history for it at all, so the read ends here and the session stops asking.
@@ -87,6 +90,10 @@ pub(super) fn series_error(
             "indicator series {} {} {} failed: {message}",
             request.key, request.page.symbol, request.page.timeframe
         ));
+        // The host's own live bar read never reaches the frontend.
+        if end_profile_bars_read(inbound.state, &request.key) {
+            return;
+        }
         // A broker that cannot serve another symbol will not serve it on the next
         // try either: the read that just failed is its last one this session.
         if is_other_symbol(inbound.state, &request.page.symbol) {

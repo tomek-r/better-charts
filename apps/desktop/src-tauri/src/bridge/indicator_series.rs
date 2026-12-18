@@ -92,7 +92,9 @@ pub(crate) fn series_anchor_ms(before_ms: Option<i64>, wall_clock_ms: i64) -> i6
 }
 
 impl KeyedRoute for IndicatorSeriesRequest {
-    const MAX_KEYS: usize = MAX_INDICATOR_SERIES_KEYS;
+    // One more than the caller keys: the host's own live bar read must not
+    // displace a caller's key.
+    const MAX_KEYS: usize = MAX_INDICATOR_SERIES_KEYS + 1;
     const ID_PREFIX: &'static str = INDICATOR_SERIES_ID_PREFIX;
 
     fn key(&self) -> &str {
@@ -100,10 +102,11 @@ impl KeyedRoute for IndicatorSeriesRequest {
     }
 }
 
-/// Queued and awaited series requests, one entry per caller key and bounded to
-/// [`MAX_INDICATOR_SERIES_KEYS`], apart from every chart slot. A newer request
-/// for a key replaces the older one together with the response it still awaited,
-/// so the latest request per key wins.
+/// Queued and awaited series requests, one entry per key, apart from every
+/// chart slot; the bound is [`MAX_INDICATOR_SERIES_KEYS`] caller keys plus the
+/// host's own live bar key. A newer request for a key replaces the older one
+/// together with the response it still awaited, so the latest request per key
+/// wins.
 pub(crate) type IndicatorSeriesState = LatestPerKeySlots<IndicatorSeriesRequest>;
 
 /// The series slots of `state`: the single place naming the poisoned-mutex

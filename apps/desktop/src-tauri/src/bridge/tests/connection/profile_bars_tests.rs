@@ -1,7 +1,12 @@
 //! Hybrid profile over the real connection loop: the bridge plays the Rust
 //! side, the test plays the EA and its history reader.
 use super::*;
+use crate::bridge::commands::{
+    request_indicator_series_inner, start_tick_profile, LiveWindowRequest,
+};
 use crate::bridge::inbound_market::finish_tick_page;
+use crate::bridge::live_windows::LIVE_READ_INTERVAL;
+use crate::bridge::profile_live::PROFILE_BARS_LIVE_KEY;
 use crate::bridge::tests::profile_bars::{
     bar, bar_snapshot, bars_every, profile_request, seed_symbol, RANGE_END, RANGE_FROM,
 };
@@ -9,6 +14,8 @@ use crate::bridge::{request_tick_profile_inner, MarketCandle};
 use trading_core::volume_profile::{RowLayout, DEFAULT_VALUE_AREA_PERCENT};
 
 const MINUTE: i64 = 60_000;
+const HOUR: i64 = 60 * MINUTE;
+const LIVE_KEY: &str = "drawing-1";
 const WAIT: Duration = Duration::from_secs(2);
 const QUIET: Duration = Duration::from_millis(300);
 
@@ -49,11 +56,41 @@ impl ProfileConnection {
 
     /// Next profile bar request the bridge writes to the history socket.
     async fn recv_bar_request(&mut self) -> (String, HistoryRequest) {
-        let frame = self.service.recv(WAIT).await.expect("bar request");
+        self.recv_history_request("rust-profile-bars-").await
+    }
+
+    /// Next live-bar series request the bridge writes to the history socket.
+    async fn recv_live_bar_request(&mut self) -> (String, HistoryRequest) {
+        self.recv_history_request("rust-series-").await
+    }
+
+    async fn recv_history_request(&mut self, id_prefix: &str) -> (String, HistoryRequest) {
+        let frame = self.service.recv(WAIT).await.expect("history request");
         assert_eq!(frame.message_type, MessageType::HistoryRequest);
-        assert!(frame.id.starts_with("rust-profile-bars-"), "{}", frame.id);
+        assert!(frame.id.starts_with(id_prefix), "{}", frame.id);
         let request = serde_json::from_value(frame.payload).unwrap();
         (frame.id, request)
+    }
+
+    async fn send_quote(&mut self, time_ms: i64) {
+        self.ea
+            .send(BridgeClient::envelope(
+                MessageType::QuoteUpdate,
+                "quote",
+                Some(&self.session),
+                serde_json::json!({
+                    "symbol": "EURUSD",
+                    "time_ms": time_ms,
+                    "bid": "1.1000",
+                    "ask": "1.1002",
+                    "last": "0",
+                    "volume": 0,
+                    "volume_real": "0",
+                    "flags": 6
+                }),
+            ))
+            .await
+            .unwrap();
     }
 
     async fn send_bars(
@@ -164,6 +201,13 @@ impl ProfileConnection {
     /// first bar page request is returned.
     async fn start_over_budget_profile(&mut self) -> (String, HistoryRequest) {
         self.start_profile();
+        self.answer_estimate_over_budget().await
+    }
+
+    /// Answers the estimate page with a range too big for ticks, so the bridge
+    /// pages bars back from the range end; the first bar page request is
+    /// returned.
+    async fn answer_estimate_over_budget(&mut self) -> (String, HistoryRequest) {
         let (estimate_id, _) = self.recv_bar_request().await;
         self.send_bars(
             &estimate_id,
@@ -174,6 +218,25 @@ impl ProfileConnection {
         )
         .await;
         self.recv_bar_request().await
+    }
+
+    /// Opens a live bar profile over the day and loads the whole day, so later
+    /// quotes follow its newest bars.
+    async fn open_live_bar_profile(&mut self) {
+        let live = LiveWindowRequest::parse(Some(LIVE_KEY.into()), Some(RANGE_END + HOUR)).unwrap();
+        start_tick_profile(
+            &self.harness.state,
+            "EURUSD".into(),
+            RANGE_FROM,
+            RANGE_END,
+            RowLayout::default(),
+            DEFAULT_VALUE_AREA_PERCENT,
+            live,
+        )
+        .map(|_| ())
+        .unwrap();
+        let (first_id, _) = self.answer_estimate_over_budget().await;
+        self.collect_day_of_minute_bars(&first_id).await;
     }
 
     /// Starts a profile twice, so the first request is superseded before its
@@ -198,6 +261,24 @@ impl ProfileConnection {
             bars_every(RANGE_FROM - MINUTE, MINUTE, 441, 10),
         )
         .await;
+    }
+
+    /// Answers the two pages of a day-long minute collection: 1000 bars from
+    /// 1000 minutes before the range end, then the closing page; waits for the
+    /// profile the collection emits.
+    async fn collect_day_of_minute_bars(&mut self, first_id: &str) {
+        let first_oldest = RANGE_END - 1000 * MINUTE;
+        self.send_bars(
+            first_id,
+            "M1",
+            RANGE_END,
+            true,
+            bars_every(first_oldest, MINUTE, 1000, 10),
+        )
+        .await;
+        let (second_id, _) = self.recv_bar_request().await;
+        self.send_closing_m1_page(&second_id, first_oldest).await;
+        assert!(wait_until(WAIT, || self.harness.events.has_event("tick-profile")).await);
     }
 
     fn events_named(&self, name: &str) -> Vec<serde_json::Value> {
@@ -606,21 +687,7 @@ async fn refreshing_an_open_bar_profile_asks_the_ea_only_for_the_newest_bars() {
     let mut connection = profile_connection().await;
     // First load: the estimate page plus two full pages and a short one.
     let (first_id, _) = connection.start_over_budget_profile().await;
-    let first_oldest = RANGE_END - 1000 * MINUTE;
-    connection
-        .send_bars(
-            &first_id,
-            "M1",
-            RANGE_END,
-            true,
-            bars_every(first_oldest, MINUTE, 1000, 10),
-        )
-        .await;
-    let (second_id, _) = connection.recv_bar_request().await;
-    connection
-        .send_closing_m1_page(&second_id, first_oldest)
-        .await;
-    assert!(wait_until(WAIT, || connection.harness.events.has_event("tick-profile")).await);
+    connection.collect_day_of_minute_bars(&first_id).await;
     assert_eq!(
         connection.event("tick-profile").unwrap()["totalWeight"],
         14_400
@@ -695,6 +762,75 @@ async fn stale_correlated_error_for_a_profile_bar_page_is_ignored() {
         .send_bars(&current_id, "M2", RANGE_END, true, covering_m2_bars(100))
         .await;
     connection.expect_tick_request().await;
+}
+
+#[tokio::test]
+async fn a_quote_makes_an_open_bar_profile_follow_its_newest_bars() {
+    let mut connection = profile_connection().await;
+    connection.open_live_bar_profile().await;
+    let quote_ms = RANGE_END + MINUTE / 2;
+    connection.send_quote(quote_ms).await;
+    let (id, page) = connection.recv_live_bar_request().await;
+    assert_eq!(
+        (page.timeframe.as_str(), page.before_ms, page.bars),
+        ("M1", Some(quote_ms), 3)
+    );
+    connection
+        .send_bars(
+            &id,
+            "M1",
+            quote_ms,
+            true,
+            bars_every(RANGE_END - MINUTE, MINUTE, 2, 10),
+        )
+        .await;
+    assert!(
+        wait_until(WAIT, || connection
+            .harness
+            .events
+            .has_event("tick-profile-live"))
+        .await
+    );
+    let live = connection.event("tick-profile-live").unwrap();
+    assert_eq!(live["liveKey"], LIVE_KEY);
+    assert_eq!(live["source"], "bars");
+    assert_eq!(live["barTimeframe"], "M1");
+    assert_eq!(live["fromMs"], RANGE_FROM);
+    assert_eq!(live["endMs"], quote_ms);
+    assert_eq!(live["totalWeight"], 14_410);
+    assert!(connection.event("indicator-series").is_none());
+}
+
+#[tokio::test]
+async fn a_failed_live_bar_read_stays_inside_the_host() {
+    let mut connection = profile_connection().await;
+    connection.open_live_bar_profile().await;
+    connection.send_quote(RANGE_END + MINUTE / 2).await;
+    let (id, _) = connection.recv_live_bar_request().await;
+    connection.send_internal_error(&id).await;
+    // A live read interval later the failed window is over, so only the ended
+    // window keeps the next quote quiet.
+    tokio::time::sleep(LIVE_READ_INTERVAL).await;
+    connection.send_quote(RANGE_END + MINUTE).await;
+    connection.expect_silence().await;
+    assert!(connection.event("tick-profile-error").is_none());
+    assert!(connection.event("indicator-series-unavailable").is_none());
+    connection.assert_session_alive().await;
+}
+
+#[tokio::test]
+async fn the_live_bar_key_is_refused_from_the_frontend() {
+    let mut connection = profile_connection().await;
+    assert!(request_indicator_series_inner(
+        &connection.harness.state,
+        PROFILE_BARS_LIVE_KEY.into(),
+        "EURUSD".into(),
+        "M1".into(),
+        10,
+        None,
+    )
+    .is_err());
+    connection.expect_silence().await;
 }
 
 #[tokio::test]

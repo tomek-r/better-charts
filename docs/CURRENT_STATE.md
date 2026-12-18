@@ -13,7 +13,9 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   when a tick load hits the page/price limit) it is an APPROXIMATE bar profile
   (UP/DOWN volume in the ask/bid series, bar timeframe shown in the range band);
   fetched bars are cached in memory so refreshing an open range only fetches the
-  newest (and, if extended, older) bars. When the broker's history for the bar
+  newest (and, if extended, older) bars. An open bar profile is live too: after a quote
+  the host reads its newest bars again, under the reserved indicator series key
+  `profile-bars-live`, and republishes it. When the broker's history for the bar
   timeframe ends inside the range, coarser timeframes (up to D1) are tried for
   the whole range; if none reaches the range start, the furthest-reaching one is
   used and the band label turns amber (`M2 · from 20 Mar`, `coveredFromMs`) so a
