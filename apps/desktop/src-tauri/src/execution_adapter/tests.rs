@@ -538,6 +538,81 @@ fn session_close_strands_queued_commands_and_unknowns_the_in_flight_one() {
     );
 }
 
+/// An adapter of `session-1` with `cmd-a`, `cmd-b` and `cmd-c` queued and
+/// `cmd-a` already handed to the wire.
+fn adapter_with_claimed_command(temp: &Temp) -> ExecutionAdapterState {
+    let adapter = ready_adapter_with_queue(temp, &["cmd-a", "cmd-b", "cmd-c"]);
+    let claimed = adapter
+        .next_wire_message_for_session("session-1")
+        .expect("all gates are open");
+    assert_eq!(claimed.command_id, "cmd-a");
+    adapter
+}
+
+/// The durable state `command_id` ended at, read from the closed journal.
+fn journaled_state(path: &std::path::Path, command_id: &str) -> String {
+    let journal = ExecutionJournal::open(path).unwrap();
+    let (_, entries) = journal.recovery_snapshot().unwrap();
+    let entry = entries
+        .iter()
+        .find(|entry| entry.command_id == command_id)
+        .expect("the command is journaled");
+    entry.state.clone()
+}
+
+#[test]
+fn permission_change_drains_the_session_orders_and_keeps_its_id() {
+    let temp = Temp::new();
+    let adapter = adapter_with_claimed_command(&temp);
+
+    adapter.trading_permission_changed_for_session("session-1", true, "001234", "Broker-Demo");
+
+    let view = adapter.queue_status();
+    assert_eq!(view.in_flight, None, "the sent command is never re-queued");
+    assert_eq!(
+        view.pending, 0,
+        "queued commands do not survive the permission change"
+    );
+    assert_eq!(view.stranded, 2, "the two unsent commands are surfaced");
+
+    // The session keeps its id and its work starts over: the claim gate opens
+    // only for the reconciliation that follows the new permission.
+    enqueue(&adapter, "cmd-kept").unwrap();
+    assert!(
+        adapter.next_wire_message_for_session("session-1").is_none(),
+        "a permission change closes the reconciliation gate"
+    );
+    adapter.set_reconciliation_complete(true);
+    assert_eq!(
+        adapter
+            .next_wire_message_for_session("session-1")
+            .expect("complete reconciliation reopens the kept session")
+            .command_id,
+        "cmd-kept"
+    );
+
+    // A permission that turns trading off gates the kept session outright.
+    adapter.trading_permission_changed_for_session("session-1", false, "001234", "Broker-Demo");
+    adapter.set_reconciliation_complete(true);
+    enqueue(&adapter, "cmd-read-only").unwrap();
+    assert!(
+        adapter.next_wire_message_for_session("session-1").is_none(),
+        "trading_enabled=false blocks the claim even after reconciliation"
+    );
+    drop(adapter);
+
+    assert_eq!(
+        journaled_state(&temp.0, "cmd-a"),
+        "unknown",
+        "the command handed to the wire resolves as unknown, never retried"
+    );
+    assert_eq!(
+        queue_dropped_ids(&temp.0),
+        vec![vec!["cmd-b".to_owned(), "cmd-c".to_owned()]],
+        "QueueDropped names exactly the commands the permission change dropped"
+    );
+}
+
 /// An adapter with an open session, complete reconciliation and `queued` commands
 /// named `cmd-a`, `cmd-b`, ... already enqueued.
 fn ready_adapter_with_queue(temp: &Temp, queued: &[&str]) -> ExecutionAdapterState {

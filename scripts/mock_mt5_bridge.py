@@ -1067,6 +1067,39 @@ def handle_reconcile(reader: FrameReader, conn: socket.socket, session_id: str |
     return True
 
 
+def await_reconcile_request(reader: FrameReader, conn: socket.socket, session_id: str, deadline: float,
+                            heartbeat_state: dict) -> dict:
+    """Answers the host's next reconcile_request on the live session and returns the
+    request it named, so each round of reconcile mode earns the configured reply, while
+    every other frame the wait meets (heartbeat acks, tick history, chart feed, symbol
+    info) is still answered."""
+    while True:
+        assert time.monotonic() < deadline, "timed out waiting for reconcile_request"
+        maybe_heartbeat(conn, session_id, heartbeat_state)
+        try:
+            message = reader.next_message(min(deadline, time.monotonic() + 0.2))
+        except TimeoutError:
+            continue
+        if message.get("type") == "reconcile_request":
+            assert message.get("session_id") == session_id, message
+        if handle_reconcile(reader, conn, session_id, message):
+            return RECONCILE_STATE["request"]
+        if handle_tick_history(reader, conn, session_id, message):
+            continue
+        message_type = message.get("type")
+        if message_type == "heartbeat_ack":
+            continue
+        assert message.get("session_id") == session_id, message
+        if handle_chart_feed(message):
+            continue
+        if message_type == "symbol_info_request":
+            info_request = message.get("payload")
+            assert isinstance(info_request, dict), "symbol_info_request payload must be an object"
+            reply_symbol_info(conn, session_id, {**info_request, "_request_id": message.get("id")})
+        else:
+            raise AssertionError(f"unexpected {message_type!r} in reconcile mode")
+
+
 # Three fixed M1 candles every mock history reply serves.
 MOCK_CANDLES = [
     {"time_ms": MOCK_DATA_START_MS, "open": "100.0", "high": "101.0", "low": "99.0", "close": "100.5", "tick_volume": 10, "spread": 2, "real_volume": 0},
@@ -1260,30 +1293,9 @@ def main() -> int:
         reply_symbol_info(conn, session_id, initial_symbol_info)
 
         if mode == "reconcile":
-            while not RECONCILE_STATE["seen"]:
-                assert time.monotonic() < deadline, "timed out waiting for reconcile_request"
-                maybe_heartbeat(conn, session_id, heartbeat_state)
-                try:
-                    message = reader.next_message(min(deadline, time.monotonic() + 0.2))
-                except TimeoutError:
-                    continue
-                if handle_reconcile(reader, conn, session_id, message):
-                    continue
-                if handle_tick_history(reader, conn, session_id, message):
-                    continue
-                message_type = message.get("type")
-                if message_type == "heartbeat_ack":
-                    continue
-                assert message.get("session_id") == session_id, message
-                if handle_chart_feed(message):
-                    continue
-                if message_type == "symbol_info_request":
-                    info_request = message.get("payload")
-                    assert isinstance(info_request, dict), "symbol_info_request payload must be an object"
-                    reply_symbol_info(conn, session_id, {**info_request, "_request_id": message.get("id")})
-                else:
-                    raise AssertionError(f"unexpected {message_type!r} in reconcile mode")
-            print(f"reconcile request received: {json.dumps(RECONCILE_STATE['request'], sort_keys=True)}", flush=True)
+            first = (RECONCILE_STATE["request"] if RECONCILE_STATE["seen"]
+                     else await_reconcile_request(reader, conn, session_id, deadline, heartbeat_state))
+            print(f"reconcile request received: {json.dumps(first, sort_keys=True)}", flush=True)
             outcome = RECONCILE_STATE["outcome"]
             outcome_note = (
                 " (complete=false, sequence_after == sequence_before: truncation/caps variant)"
@@ -1291,6 +1303,15 @@ def main() -> int:
                 else ""
             )
             print(f"reconcile outcome: {outcome}{outcome_note}", flush=True)
+            # A permission flip on the same session must earn its own fresh request,
+            # answered the way the first one was.
+            send_frame(conn, envelope("trading_permission", "ea-trading-permission", session_id, {
+                "trading_enabled": False, "account_login": "12345678", "broker_server": "mock",
+            }))
+            second = await_reconcile_request(reader, conn, session_id, deadline, heartbeat_state)
+            assert second.get("request_id") != first.get("request_id"), (
+                "a trading permission change must reconcile under a fresh request_id")
+            print("trading permission change reconciled the same session under a fresh request", flush=True)
             return 0
 
         accept_chart_feed(reader, conn, session_id, "TEST.INIT", deadline, heartbeat_state, timeframe="M1")

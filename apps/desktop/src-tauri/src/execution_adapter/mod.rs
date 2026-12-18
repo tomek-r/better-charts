@@ -527,7 +527,13 @@ impl ExecutionAdapterState {
     /// reconciliation restarts as not-complete for the new session.
     #[cfg(test)]
     pub fn session_started(&self, trading_enabled: bool, account_login: &str, broker_server: &str) {
-        self.start_session(None, trading_enabled, account_login, broker_server);
+        self.start_session(
+            "session replaced",
+            None,
+            trading_enabled,
+            account_login,
+            broker_server,
+        );
     }
 
     /// Starts a bridge session with an id used by session-scoped enqueue and
@@ -540,6 +546,7 @@ impl ExecutionAdapterState {
         broker_server: &str,
     ) {
         self.start_session(
+            "session replaced",
             Some(session_id.to_owned()),
             trading_enabled,
             account_login,
@@ -547,15 +554,42 @@ impl ExecutionAdapterState {
         );
     }
 
+    /// Applies a trading-permission flip the terminal reports for the live
+    /// session `session_id`, which keeps its id: the permission belongs to the
+    /// account the session already serves, so nothing about the session itself
+    /// has to be installed again. Orders still drain exactly like a replaced
+    /// session's, because both kinds of work belong to the permission that just
+    /// changed: a command already on the wire may have been placed under the
+    /// old one (its outcome is `unknown` and it is never retried) and a queued
+    /// command was queued under a permission the account no longer grants.
+    pub fn trading_permission_changed_for_session(
+        &self,
+        session_id: &str,
+        trading_enabled: bool,
+        account_login: &str,
+        broker_server: &str,
+    ) {
+        self.start_session(
+            "trading permission changed",
+            Some(session_id.to_owned()),
+            trading_enabled,
+            account_login,
+            broker_server,
+        );
+    }
+
+    /// Installs a session's gates, account binding and queue teardown; `reason`
+    /// is what the journal records for the commands it drops.
     fn start_session(
         &self,
+        reason: &str,
         session_id: Option<String>,
         trading_enabled: bool,
         account_login: &str,
         broker_server: &str,
     ) {
         self.transition_session(
-            "session replaced",
+            reason,
             session_id,
             trading_enabled,
             Some((account_login.to_owned(), broker_server.to_owned())),

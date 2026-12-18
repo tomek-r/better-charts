@@ -840,7 +840,12 @@ timeframe; the Object tree keeps listing it.
 `DISPATCH_ENABLED=true`; dispatch also needs app trading permission, handshake
 `trading_enabled`, complete reconciliation and a working journal. EA rechecks
 permissions. New submissions require an open broker session; modify/close/cancel
-are exempt. No automatic retries; session loss/change drains the queue. Missing
+are exempt. No automatic retries; session loss/change drains the queue, and so does
+a change of the MT5 trading permission, which the EA reports over the open
+connection (`trading_permission`, EA 1.026): the gate takes the new value and needs a
+fresh complete reconciliation, a reviewed OrderCheck goes back to editing, and the
+chart keeps its window. EA 1.026 has not been compiled in MetaEditor or run against
+a live terminal yet. Missing
 broker records do not prove non-execution. Preview/check/reconciliation never send orders.
 
 The setup guide's install and restart reuse the same execution queue guard: both

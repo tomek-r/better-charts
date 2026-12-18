@@ -22,8 +22,8 @@ are unnecessary. Start the desktop listener before attaching the EA; attach
 one bridge EA, which opens the history reader on a chart of its own (see
 [History reader](#history-reader)).
 
-Trading permissions are observed during the handshake. Reattach the EA after
-changing them. Risk preview, OrderCheck and reconciliation are read-only;
+Trading permissions are reported in the handshake and again whenever they change,
+so the EA needs no reattach after switching them. Risk preview, OrderCheck and reconciliation are read-only;
 submit/modify/close/cancel can execute trades. Commands are session-bound,
 journaled and sequential, with no automatic retries. See the
 [protocol contract](../../docs/protocol/bridge-v1.md).
@@ -32,6 +32,13 @@ EA version `1.024` closes a chart it opened for the history reader when it
 stops before the reader showed there: the template is deleted on stop, so
 that chart would otherwise stay empty in the MT5 profile and a new one
 would be opened on the next start.
+
+EA version `1.026` reports a changed MT5 trading permission (for example the Algo
+Trading button) with a `trading_permission` message over the open connection, so
+the app no longer loads the whole chart again. The app treats its order side like a
+new session: the queue empties and nothing dispatches before a fresh complete
+reconciliation. The EA still reconnects for it when the terminal lost its broker
+connection since the hello, so that the new window refills the missed bars.
 
 EA version `1.023` serves no history at all: the chart's window comes from the
 [history reader](#history-reader) too, so the EA no longer loads the
