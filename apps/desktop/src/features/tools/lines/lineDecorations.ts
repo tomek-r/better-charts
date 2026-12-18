@@ -104,6 +104,8 @@ function paintAnchorPrices(
     ctx,
     [priceLabelOf(line.p1, line.p2, prices[0]), priceLabelOf(line.p2, line.p1, prices[1])],
     line.style.color,
+    undefined,
+    context.host.panes?.ownDigits(),
   );
 }
 

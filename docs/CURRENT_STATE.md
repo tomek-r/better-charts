@@ -632,6 +632,16 @@ The line, channel and pitchfork tools carry these options in their settings dial
 - A pitchfork always draws its median, even one saved hidden.
 - Drawing tools paint on every indicator pane, not only the price pane.
 
+Every drawing tool also draws on an indicator's own pane (Volume, RSI, MACD): its anchors take that pane's values,
+and it is picked, dragged, hidden by the pane's timeframes and removed there like a drawing on the price pane. Its
+price labels, stats and Coordinates tab use the pane's decimals, and pips are left out there. The record names the
+pane by its indicator (`paneId`, schema version 8 of the chart database; a price-pane drawing carries none).
+Removing the indicator removes the drawings of its pane. Known limits:
+- The fixed range volume profile and the regression trend read the price bars, so they draw on the price pane only;
+  a click on another pane says so and places nothing.
+- A drawing stays on the pane it was placed on; it cannot be moved to another pane.
+- Undo and redo do not exist yet, so a removed indicator does not bring its drawings back.
+
 A tool may upgrade the settings a drawing was saved with when the drawing loads. A parallel channel saved with an
 edge and a midline opens with the levels they map to. An info line saved with its old card switches
 (`showPercentRange`, `showPipsRange`, `showDateRange`) opens with them under their current ids: a switch saved
@@ -794,7 +804,9 @@ separates the groups, which carry no visible heading. The first group holds ever
 pane in one list, topmost first: the drawings, the price-pane indicators by their legend names and
 the price bars among them, so the bars row marks where the candles stand; then comes one group per
 indicator with a pane of its own (RSI, MACD, Volume), in the order those panes stand under the
-price pane, each holding that indicator's row. A row's buttons open the indicator's settings, hide
+price pane, each holding that indicator's row and the drawings of its pane, which are ordered around
+the indicator as the price pane's are around the bars: a drawing listed under the indicator paints behind
+its plots. A row moves within its own group only. A row's buttons open the indicator's settings, hide
 or show it and remove it, and a double click or Delete on its name does the same as in a drawing
 row. A right press on a row opens the indicator's actions menu at the pointer, the menu the
 legend row's More button opens less its Object tree row, which would point back at the drawer the

@@ -1,4 +1,5 @@
 import type { TimeModel } from '../../chart/engine/bars/timeModel';
+import { PRICE_PANE } from '../../chart/engine/drawings/drawingPaneStore';
 import type {
   ChartDrawingAnchor,
   ChartDrawingPointRule,
@@ -31,6 +32,7 @@ import { textSettingsInputs, type LineDrawStyle, type TextInputDefaults } from '
 import {
   anchorDragHandle,
   handleOf,
+  isDrawingOnPaintedPane,
   PointDrawingTool,
   type GeometricDrawingContext,
   type GeometricHandle,
@@ -315,7 +317,7 @@ class LineTool extends PointDrawingTool {
     super.draw(target);
     const lines = this.taggedLines();
     if (this.axisTags.price) {
-      paintPriceAxisLabels(target, lines);
+      paintPriceAxisLabels(target, lines, this.chartHost);
     }
     if (this.axisTags.time) {
       paintTimeAxisLabels(target, lines, this.chartHost);
@@ -325,11 +327,15 @@ class LineTool extends PointDrawingTool {
 
   /** Every drawing as the axis tags read it: whether it is shown, the anchor it marks and its settings. */
   private taggedLines(): TaggedLine[] {
-    return this.drawings.entries().map(({ visible, settings, drawing }) => ({
-      visible,
-      settings,
-      anchor: drawing.anchors()[0],
-    }));
+    return this.drawings
+      .entries()
+      .filter(({ id }) => this.chartHost.drawingShownOnTimeframe(id))
+      .map(({ id, visible, settings, drawing }) => ({
+        drawingId: id,
+        visible,
+        settings,
+        anchor: drawing.anchors()[0],
+      }));
   }
 
   /**
@@ -352,7 +358,7 @@ class LineTool extends PointDrawingTool {
       }
       const x = anchorXOf(drawing.anchors()[0], this.chartHost);
       if (x !== undefined) {
-        lines.push({ x, style });
+        lines.push({ x, style, paneId: this.chartHost.panes?.paneOf(id) ?? PRICE_PANE });
       }
     }
     return lines;
@@ -361,6 +367,7 @@ class LineTool extends PointDrawingTool {
 
 /** One drawing as the axis tags read it. */
 export interface TaggedLine {
+  readonly drawingId?: string;
   readonly visible: boolean;
   readonly settings: SettingValues;
   readonly anchor: GeometricAnchor | undefined;
@@ -368,21 +375,41 @@ export interface TaggedLine {
 
 /** One drawing as an axis tag paints it: the colour its tag takes and the anchor it marks. */
 interface AxisTaggedLine {
+  readonly drawingId: string | undefined;
   readonly color: string;
   readonly anchor: GeometricAnchor | undefined;
 }
 
 /**
- * The price-axis tags of the shown lines that mark a price: one per drawing, in the line's own colour, and
- * none for a line whose Price label switch is off.
+ * The price-axis tags of the shown lines that mark a price on the painted axis' pane: one per drawing, in
+ * the line's own colour, and none for a line whose Price label switch is off.
  */
-export function paintPriceAxisLabels(target: ChartDrawTarget, lines: readonly TaggedLine[]): void {
-  for (const { color, anchor } of axisTaggedLines(lines, SHOW_PRICE_INPUT_ID)) {
+export function paintPriceAxisLabels(
+  target: ChartDrawTarget,
+  lines: readonly TaggedLine[],
+  host?: ChartToolHost,
+): void {
+  for (const { drawingId, color, anchor } of axisTaggedLines(lines, SHOW_PRICE_INPUT_ID)) {
+    if (!lineOnPaintedPane(target, drawingId, host)) {
+      continue;
+    }
     const price = taggedPriceOf(anchor);
     if (price !== undefined) {
-      drawPriceAxisAnchorTags(target, [price], color);
+      drawPriceAxisAnchorTags(target, [price], color, host?.panes?.ownDigits());
     }
   }
+}
+
+/** Whether a tagged line sits on the pane the target paints; an unknown id keeps the line painted. */
+function lineOnPaintedPane(
+  target: ChartDrawTarget,
+  drawingId: string | undefined,
+  host: ChartToolHost | undefined,
+): boolean {
+  if (host?.panes === undefined || drawingId === undefined) {
+    return true;
+  }
+  return isDrawingOnPaintedPane(target, host.panes.paneOf(drawingId));
 }
 
 /**
@@ -405,12 +432,12 @@ export function paintTimeAxisLabels(target: ChartDrawTarget, lines: readonly Tag
  */
 function axisTaggedLines(lines: readonly TaggedLine[], labelInputId: string): readonly AxisTaggedLine[] {
   const tagged: AxisTaggedLine[] = [];
-  for (const { visible, settings, anchor } of lines) {
+  for (const { drawingId, visible, settings, anchor } of lines) {
     const style = readLine(settings);
     if (!visible || !style.visible || !readSwitch(settings, labelInputId)) {
       continue;
     }
-    tagged.push({ color: style.color, anchor });
+    tagged.push({ drawingId, color: style.color, anchor });
   }
   return tagged;
 }
@@ -457,25 +484,43 @@ function anchorXOf(anchor: GeometricAnchor | undefined, host: ChartToolHost): nu
   return Number.isFinite(x) ? x : undefined;
 }
 
-/** One line as a pane below the price pane paints it: the x it stands at and the style it runs in. */
+/** One line as another pane paints it: the x it stands at, its style, and the pane it belongs to. */
 interface CrossPaneLine {
   readonly x: number;
   readonly style: LineDrawStyle;
+  readonly paneId: string | null;
 }
 
 /**
- * The lines a chart-wide line paints on a pane below the price pane: one crisp full-height segment per drawing,
- * at the x it holds and in the style it runs in on the price pane. Nothing else goes there — no label, no time
- * tag and no handle, which all belong to the price pane the drawing is edited on.
+ * The lines a chart-wide line paints on every pane but its own: one crisp full-height segment per drawing,
+ * at the x it holds and in the style it runs in on the pane it belongs to. Nothing else goes there — no
+ * label, no time tag and no handle, which all belong to the pane the drawing is edited on.
  */
 function paintCrossPaneLines(target: ChartDrawTarget, lines: readonly CrossPaneLine[]): void {
-  if (target.layer.surface !== 'otherPane' || target.layer.depth !== 'belowTradingOverlays') {
+  if (target.layer.depth !== 'belowTradingOverlays') {
     return;
   }
   const paneHeight = target.viewport.chartRect.height;
-  for (const { x, style } of lines) {
+  for (const { x, style } of crossPaneLinesOn(target, lines)) {
     drawCrispOrthogonalLine(target, 'vertical', x, 0, paneHeight, style);
   }
+}
+
+/** The cross-pane lines a pass paints: every pane except the one each drawing sits on. */
+function crossPaneLinesOn(target: ChartDrawTarget, lines: readonly CrossPaneLine[]): readonly CrossPaneLine[] {
+  if (target.layer.surface === 'pane') {
+    if (target.paneId !== undefined) {
+      return [];
+    }
+    return lines.filter((line) => !isDrawingOnPaintedPane(target, line.paneId));
+  }
+  if (target.layer.surface !== 'otherPane') {
+    return [];
+  }
+  if (target.paneId === undefined) {
+    return lines;
+  }
+  return lines.filter((line) => !isDrawingOnPaintedPane(target, line.paneId));
 }
 
 /** The spec of a line drawn between two anchors: the segment, its extension, its text and its decoration. */

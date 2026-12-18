@@ -5,6 +5,7 @@ import type { RenderViewport } from '../surface/overlayRenderer';
 import type { ChartSizedLineAppearance } from '../surface/chartAppearance';
 import type { SettingInputDefinition } from '../settings/settingInputs';
 import type { SettingStyleDefinition } from '../settings/settingStyles';
+import type { DrawingPaneId } from '../drawings/drawingPaneStore';
 import type { ChartDrawingPointRule, ChartDrawingRules, ChartToolDrawings } from '../drawings/toolDrawings';
 
 /** The viewport geometry a tool hit-tests against, in pane CSS pixels. */
@@ -110,6 +111,11 @@ export interface ChartDrawTarget {
   readonly viewport: RenderViewport;
   readonly layer: ChartDrawLayer;
   readonly bitmap: ChartBitmapSpace;
+  /**
+   * The indicator whose own pane is being painted, absent on the price pane, on the price pane's axes and on
+   * the edge between two panes: only a pass over one indicator's own plot names it.
+   */
+  readonly paneId?: string;
 }
 
 /**
@@ -189,6 +195,22 @@ export interface ChartTool {
   testApi?(): unknown;
 }
 
+/**
+ * What a tool may ask about the panes its drawings live on. A pane that is not on the chart answers no height
+ * and no scale, so a tool never places or paints a drawing of a removed indicator at the price pane's values.
+ */
+export interface ChartToolPanes {
+  /** The pane that drawing sits on: the price pane unless an indicator's own pane took it. */
+  paneOf(drawingId: string): DrawingPaneId;
+  /** The pane the gesture in progress runs on: the one the press landed on. */
+  gesturePane(): DrawingPaneId;
+  /**
+   * The decimals the values of the indicator pane this call runs on read with; undefined on the price pane,
+   * whose precision the chart's own price scale sets.
+   */
+  ownDigits(): number | undefined;
+}
+
 /** Why a press is offered to a tool. */
 export type ChartPointerDownPurpose = 'startNewDrawing' | 'editExistingDrawing';
 
@@ -243,10 +265,18 @@ export interface ChartToolHost {
    * such as a test's, whose tools then write no time label.
    */
   formatTimeLabel?: (timeMs: number) => string;
+  /**
+   * The panes the drawings live on. Omitted by a host with only a price pane, whose tools then place,
+   * select and edit every drawing on it.
+   */
+  readonly panes?: ChartToolPanes;
 }
 
 /** What the owner of a tool set supplies; the set adds the drawing callbacks and the timeframe check. */
-export type ChartToolHostBase = Omit<ChartToolHost, 'drawingShownOnTimeframe' | 'drawingPlaced' | 'drawingsChanged'>;
+export type ChartToolHostBase = Omit<
+  ChartToolHost,
+  'drawingShownOnTimeframe' | 'drawingPlaced' | 'drawingsChanged' | 'panes'
+>;
 
 /** Why the host resets its tools. */
 export type ChartToolResetReason = 'symbol' | 'disconnect' | 'session';
@@ -265,6 +295,11 @@ export interface ChartToolDefinition {
    * overlays. Pointer tools stay active until another is picked.
    */
   readonly placesDrawings: boolean;
+  /**
+   * The drawing is computed from the price bars, so it is placed on the price pane only: a press on another
+   * pane is refused instead of placing those bars' values on a scale that is not theirs.
+   */
+  readonly priceBarsOnly?: boolean;
   /**
    * The settings every drawing of this tool carries, in the setting input kinds;
    * omitted means the tool's drawings have no settings.

@@ -4,6 +4,7 @@ import type { ChartLayerEntry } from '../src/features/chart/engine/drawings/char
 import { DEFAULT_TIMEFRAME_VISIBILITY } from '../src/features/chart/engine/drawings/timeframeVisibility';
 import {
   highestPricePaneZOrder,
+  indicatorPaneRows,
   pricePaneRowEdits,
   pricePaneRows,
   visualOrderTargetIndex,
@@ -52,6 +53,11 @@ function drawingAt(id: string, zOrder: number): ChartLayerEntry {
   return { kind: 'drawing', record: { ...drawingRecord(id), belowBars: zOrder < 0, zOrder } };
 }
 
+/** One drawing of an indicator's own pane at the height the engine saved with it. */
+function drawingOnPane(id: string, zOrder: number, paneId: string): ChartLayerEntry {
+  return { kind: 'drawing', record: { ...drawingRecord(id), belowBars: zOrder < 0, zOrder, paneId } };
+}
+
 /** A drawing as a record from before drawings had heights holds it: painted over the bars. */
 function drawingOverBars(id: string): ChartLayerEntry {
   return { kind: 'drawing', record: { ...drawingRecord(id), belowBars: false } };
@@ -65,7 +71,7 @@ function drawingUnderBars(id: string): ChartLayerEntry {
 /** The rows as plain keys, topmost first: an indicator by its instance id, a drawing by its id, the bars as 'bars'. */
 function rowKeys(rows: readonly PricePaneRow[]): string[] {
   return rows.map((row) => {
-    if (row.kind === 'indicator') {
+    if (row.kind !== 'layer') {
       return row.indicator.saved.instanceId;
     }
     return row.layer.kind === 'bars' ? 'bars' : row.layer.record.id;
@@ -76,6 +82,19 @@ test('the rows sort the drawings and the indicators by height around the bars ro
   const rows = pricePaneRows([drawingAt('top', 3), BARS, drawingAt('low', -2)], [SAVED_SMA_AT_2, SAVED_EMA_AT_MINUS_1]);
 
   expect(rowKeys(rows)).toEqual(['top', 'sma-1', 'bars', 'ema-1', 'low']);
+});
+
+test("an indicator's own pane lists its drawings around the indicator", () => {
+  const layers = [
+    drawingOnPane('top', 1024, 'rsi-1'),
+    drawingAt('price', 5),
+    BARS,
+    drawingOnPane('low', -1024, 'rsi-1'),
+  ];
+  const saved = [{ instanceId: 'rsi-1', definitionId: 'rsi', settings: {} }];
+
+  expect(rowKeys(indicatorPaneRows(layers, saved, 'rsi-1'))).toEqual(['top', 'rsi-1', 'low']);
+  expect(rowKeys(pricePaneRows(layers, saved))).toEqual(['price', 'bars']);
 });
 
 test('the rows of a chart saved without heights keep the order the chart painted them in', () => {

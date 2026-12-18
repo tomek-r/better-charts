@@ -1,6 +1,6 @@
 import { paneHeightField, timeframeVisibilityField, type SavedIndicator } from '../chart/chartSettings/savedIndicators';
 import type { DrawingTimeframeVisibility } from '../chart/engine/drawings/timeframeVisibility';
-import type { IndicatorPaneHeight } from '../chart/engine/indicators/indicatorLayer';
+import type { IndicatorPaneHeight } from '../chart/engine/indicators/indicatorLayerState';
 import type { SettingValues } from '../chart/engine/settings/settingInputs';
 import { isStoredZOrder } from '../chart/engine/surface/pricePaneOrder';
 

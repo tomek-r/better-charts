@@ -30,7 +30,10 @@ export interface ObjectTreeIndicatorRowProps {
   readonly saved: SavedIndicator;
   /** The registry entry that drew the indicator: the row names it as the legend does and edits it. */
   readonly plugin: RegisteredChartIndicatorPlugin;
-  /** The drag and Alt+Arrow reordering of the price pane's rows; absent for an own pane's row, which stays put. */
+  /**
+   * The drag and Alt+Arrow reordering of its pane's rows; absent for an own pane's row while its pane holds no
+   * drawing.
+   */
   readonly reorder?: RowReorder;
 }
 

@@ -29,13 +29,16 @@ import { ChartToolSet, type ChartToolInput } from '../tools/toolSet';
 import { ChartDrawings } from '../drawings/chartDrawings';
 import { WorkspacePrimitive } from './workspacePrimitive';
 import { createPricePaneStacking, type DrawingHostOrder, type PricePaneStacking } from './pricePaneStacking';
+import { OwnPaneAxisPrimitive, OwnPanePainter } from './ownPanePainting';
 import { installChartDevTestApi, removeDevTestApi } from './devTestApi';
 import type { ChartControllerOptions } from './chartControllerOptions';
 import { ChartHistory, type ReplaceHistoryOptions } from './chartHistory';
 import type { ChartFootprintView } from './chartFootprintView';
 import { ChartReadouts } from './chartReadouts';
 import { createChartIndicators } from './chartIndicatorWiring';
-import { indicatorDrawingSeams, type IndicatorLayer } from '../indicators/indicatorLayer';
+import { indicatorDrawingSeams } from '../indicators/indicatorDrawingSeams';
+import { IndicatorOwnPanes } from '../indicators/indicatorOwnPanes';
+import type { IndicatorLayer } from '../indicators/indicatorLayer';
 import type { IndicatorRuntime } from '../indicators/indicatorRuntime';
 import { ChartIndicators } from '../indicators/chartIndicators';
 import { IndicatorSelection } from '../indicators/indicatorSelection';
@@ -89,6 +92,8 @@ export class ChartController {
   private readonly history: ChartHistory;
   /** Selection, user commands and saved records of the chart's drawings. */
   readonly drawings: ChartDrawings;
+  /** The drawings on the indicators' own panes. */
+  readonly ownPanes: OwnPanePainter;
   /** The indicator the user has selected, if any: the chart selects one object at a time. */
   readonly indicatorSelection: IndicatorSelection;
   /** The indicators drawn on the price pane, each from the frames its producer hands over. */
@@ -166,6 +171,7 @@ export class ChartController {
       // Lazy: the readouts this writes through are built below, long after the tools hold the host.
       formatTimeLabel: (timeMs) => this.readouts.timeLabels.timeLabel(timeMs),
     };
+    const indicatorPanes = new IndicatorOwnPanes(this.indicatorLayer, host);
     this.tools = new ChartToolSet(indicatorWiring.toolDefinitions, indicatorWiring.defaultToolId, toolHost, {
       cursorChanged: (toolCursor) => this.pointer.setToolCursor(toolCursor),
       selectionChanged: (selection) => {
@@ -173,13 +179,19 @@ export class ChartController {
         this.indicatorSelection.drawingSelected(selection);
       },
       drawingsChanged: () => this.drawings.drawingsChanged(),
+      panes: indicatorPanes,
       ...indicatorDrawingSeams(this.indicatorLayer),
     });
+    this.ownPanes = new OwnPanePainter(indicatorPanes, this.tools);
     this.toolInput = this.tools;
     this.drawings = new ChartDrawings(this.tools, () => this.refreshOverlays());
     this.primitive = new WorkspacePrimitive(this, this.overlayState);
     this.candles.attachPrimitive(this.primitive);
     this.stacking = createPricePaneStacking(this.chart, this.indicatorLayer, this.tools, () => this.view.viewport());
+    this.indicatorLayer.connectOwnPanes({
+      axisPrimitive: (paneId) => new OwnPaneAxisPrimitive(paneId, this.tools, this.viewport),
+      panesChanged: () => this.ownPanesChanged(),
+    });
     // The legend's lines, the footprint notice and the countdown tag, which is the chart's second primitive:
     // it paints on the axis canvas and owns the timer that repaints it, counting on the same broker time the
     // clock's format is read against. Built here, before the Bid/Ask tags and the pointer's labels.
@@ -478,6 +490,15 @@ export class ChartController {
     if (import.meta.env.DEV) {
       removeDevTestApi();
     }
+  }
+
+  /** Tells the tools that a pane holding drawings came or went, and repaints what the chart shows of them. */
+  private ownPanesChanged(): void {
+    if (this.removed) {
+      return;
+    }
+    this.tools.panesChanged();
+    this.refreshOverlays();
   }
 
   /** Brings everything that reads the bars up to date after they changed. */

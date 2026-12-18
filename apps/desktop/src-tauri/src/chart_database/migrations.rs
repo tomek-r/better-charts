@@ -31,6 +31,9 @@ const DRAWING_SETTINGS_VERSION: u32 = 6;
 /// indicators and the price bars.
 const DRAWING_Z_ORDER_VERSION: u32 = 7;
 
+/// The version that records which indicator pane a drawing belongs to.
+const DRAWING_PANE_VERSION: u32 = 8;
+
 /// The schema of the first version: one drawing, then its ordered points.
 const CREATE_SCHEMA: &str = "\
 CREATE TABLE chart_drawings (
@@ -165,6 +168,12 @@ const ADD_Z_ORDER_COLUMN: &str = "\
 ALTER TABLE chart_drawings
   ADD COLUMN z_order INTEGER";
 
+/// The indicator pane a drawing belongs to. A drawing saved before panes existed keeps NULL,
+/// which is the price pane, as does a drawing on it today.
+const ADD_PANE_ID_COLUMN: &str = "\
+ALTER TABLE chart_drawings
+  ADD COLUMN pane_id TEXT";
+
 /// The migrations of the app database, applied in order and never undone.
 pub(super) const MIGRATIONS: &[Migration] = &[
     Migration {
@@ -194,6 +203,10 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration {
         target_version: DRAWING_Z_ORDER_VERSION,
         apply: |transaction| transaction.execute_batch(ADD_Z_ORDER_COLUMN),
+    },
+    Migration {
+        target_version: DRAWING_PANE_VERSION,
+        apply: |transaction| transaction.execute_batch(ADD_PANE_ID_COLUMN),
     },
 ];
 

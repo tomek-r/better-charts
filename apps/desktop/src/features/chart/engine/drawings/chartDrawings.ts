@@ -9,6 +9,9 @@ export interface ChartDrawingCommands {
   selectDrawing(toolId: string, drawingId: string): void;
   clearSelection(): void;
   deleteDrawing(toolId: string, drawingId: string): boolean;
+  deleteDrawingsOn(paneId: string): boolean;
+  /** The decimals of the indicator pane a drawing sits on; undefined for a drawing on the price pane. */
+  ownPaneDigits(toolId: string, drawingId: string): number | undefined;
   setDrawingLocked(toolId: string, drawingId: string, locked: boolean): void;
   setDrawingVisible(toolId: string, drawingId: string, visible: boolean): void;
   setDrawingSettings(toolId: string, drawingId: string, settings: SettingValues): void;
@@ -164,6 +167,18 @@ export class ChartDrawings {
     }
     this.repaint();
     return true;
+  }
+
+  /** Removes every drawing of one indicator's own pane, as removing that indicator does. */
+  deleteOnPane(paneId: string): void {
+    if (this.commands.deleteDrawingsOn(paneId)) {
+      this.repaint();
+    }
+  }
+
+  /** The decimals of the indicator pane a drawing sits on; undefined for a drawing on the price pane. */
+  ownPaneDigits(toolId: string, drawingId: string): number | undefined {
+    return this.commands.ownPaneDigits(toolId, drawingId);
   }
 
   /** Removes the selected drawing only, even when it is locked; false when nothing is selected. */

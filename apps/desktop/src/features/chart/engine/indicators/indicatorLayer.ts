@@ -1,16 +1,26 @@
 import {
-  MismatchDirection,
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
+  type ISeriesPrimitive,
   type PriceFormat,
   type SeriesType,
+  type Time,
 } from 'lightweight-charts';
 import type { ChartIndicatorPane } from './indicatorContract';
 import { IndicatorFillPrimitive } from './indicatorFillPrimitive';
-import type { IndicatorFill, IndicatorFillEdge, IndicatorFrame, IndicatorLevel } from './indicatorFrame';
+import type { IndicatorFill, IndicatorFrame, IndicatorLevel } from './indicatorFrame';
 import { frameLookKey } from './indicatorFrameLook';
+import {
+  fillStateOf,
+  legendValueOf,
+  levelStateOf,
+  type IndicatorLayerState,
+  type IndicatorLegendValue,
+  type IndicatorPaneHeight,
+} from './indicatorLayerState';
 import { createLevelLines, removeLevelLines, setLevelLinesHidden } from './indicatorLevels';
+import type { IndicatorOwnPane, OwnPaneHooks } from './indicatorOwnPanes';
 import {
   PRICE_PANE_INDEX,
   addOwnPane,
@@ -24,60 +34,16 @@ import {
   addPlotSeries,
   fitScaleToLevels,
   isHistogramPlotSeries,
-  plotColorOf,
   removePlotSeries,
   setPlotSeriesHandles,
   setPlotSeriesHidden,
 } from './indicatorPlotSeries';
-import { plotStateOf, type IndicatorPlotState } from './indicatorPlotState';
+import { plotStateOf } from './indicatorPlotState';
 import type { IndicatorPlotSeries } from './indicatorPlotStyles';
 import type { PanePoint } from './indicatorPanePoint';
-import { isValuePoint, lastTimeOf, pointColorOf, pointOf, pointsOf, timeOf } from './indicatorPoints';
+import { lastTimeOf, pointOf, pointsOf, timeOf } from './indicatorPoints';
 import { applyPlotScaleMargins } from './indicatorScaleFit';
 import { OPENING_OWN_PANE_SCALE, readOwnPaneScale, restoreOwnPaneScale } from './ownPaneScale';
-
-/** One horizontal level as the dev hook shows it. */
-export interface IndicatorLevelState {
-  readonly title: string;
-  readonly price: number;
-  readonly color: string;
-  readonly visible: boolean;
-}
-
-/** One filled band as the dev hook shows it: the two edges it spans, and the colour it is painted in. */
-export interface IndicatorFillState {
-  readonly from: IndicatorFillEdge;
-  readonly to: IndicatorFillEdge;
-  readonly color: string;
-}
-
-/** Every indicator the layer draws, in the order it was shown, as plain copies of its lines. */
-export interface IndicatorLayerState {
-  readonly id: string;
-  readonly hidden: boolean;
-  readonly plots: readonly IndicatorPlotState[];
-  readonly levels: readonly IndicatorLevelState[];
-  readonly fills: readonly IndicatorFillState[];
-  /** The pane its first plot series is in: the price pane for an overlay, its own pane otherwise. */
-  readonly paneIndex: number;
-  /** Its own pane's height relative to the price pane; null for an overlay. */
-  readonly paneHeight: number | null;
-  /** Decimals its values are written with; null when the frame states none. */
-  readonly precision: number | null;
-  /** Whether its plots paint the selection handles of the selected indicator. */
-  readonly selectionHandles: boolean;
-  /**
-   * The index its plots hold among the pane's series, which the library reports: the greater it is, the higher
-   * it paints. Null while it draws no series.
-   */
-  readonly seriesOrder: number | null;
-}
-
-/** How tall one indicator's own pane is: its stretch factor over the price pane's, so the price pane's stays 1. */
-export interface IndicatorPaneHeight {
-  readonly instanceId: string;
-  readonly paneHeight: number;
-}
 
 /** The height every price-pane indicator paints at, by instance id. */
 export type IndicatorZOrders = ReadonlyMap<string, number>;
@@ -97,12 +63,6 @@ export type PricePaneLayer =
 export interface PricePaneLayerOrder {
   readonly topFirst: readonly PricePaneLayer[];
   readonly aboveBars: number;
-}
-
-/** One plot's value at one bar and the colour it is drawn in. */
-export interface IndicatorLegendValue {
-  readonly value: number | null;
-  readonly color: string;
 }
 
 /** What a caller says about drawing a frame, beyond the frame itself. */
@@ -131,34 +91,11 @@ interface Shown {
   levelLines: IPriceLine[];
   fills: readonly IndicatorFill[];
   fillPrimitive: IndicatorFillPrimitive | null;
+  axisPrimitive: ISeriesPrimitive<Time> | null;
   ownPane: OwnPane | null;
   precision: number | null;
   /** What the frame draws beyond its bars, which decides whether a later frame can keep these series. */
   lookKey: string;
-}
-
-/**
- * The legend's value for one plot at the bar with `logicalIndex`: the colour its point carries, and no
- * value where the plot has no point (a whitespace bar or a bar before it).
- */
-function legendValueOf(series: IndicatorPlotSeries, logicalIndex: number): IndicatorLegendValue {
-  const color = plotColorOf(series);
-  if (logicalIndex < 0) {
-    return { value: null, color };
-  }
-  const point = series.dataByIndex(logicalIndex, MismatchDirection.None);
-  if (point === null || !isValuePoint(point)) {
-    return { value: null, color };
-  }
-  return { value: point.value, color: pointColorOf(point) ?? color };
-}
-
-function levelStateOf(level: IndicatorLevel): IndicatorLevelState {
-  return { title: level.title, price: level.price, color: level.color, visible: level.visible !== false };
-}
-
-function fillStateOf(fill: IndicatorFill): IndicatorFillState {
-  return { from: fill.from, to: fill.to, color: fill.color };
 }
 
 /**
@@ -202,6 +139,8 @@ export class IndicatorLayer {
   private layerOrder: PricePaneLayerOrder = EMPTY_LAYER_ORDER;
   /** The listeners told when the heights change, which is when the pane's layers are rebuilt. */
   private readonly paintOrderListeners = new Set<() => void>();
+  /** What the chart does for the own panes; null until the chart connects it. */
+  private ownPaneHooks: OwnPaneHooks | null = null;
 
   constructor(
     private readonly chart: IChartApi,
@@ -233,6 +172,9 @@ export class IndicatorLayer {
     const drawnPane = this.shown.get(id)?.ownPane ?? null;
     if (drawnPane !== null) {
       restoreOwnPaneScale(drawnPane, drawnPane === heldPane && heldScale !== null ? heldScale : OPENING_OWN_PANE_SCALE);
+    }
+    if (drawnPane !== heldPane) {
+      this.ownPaneHooks?.panesChanged();
     }
   }
 
@@ -319,6 +261,18 @@ export class IndicatorLayer {
     };
   }
 
+  /** Stores what the chart does for the own panes, so the layer can tell it when one comes or goes. */
+  connectOwnPanes(hooks: OwnPaneHooks): void {
+    this.ownPaneHooks = hooks;
+  }
+
+  /** Each indicator that draws in a pane of its own, with the pane and the plots that paint there. */
+  ownPanes(): IndicatorOwnPane[] {
+    return [...this.shown].flatMap(([instanceId, { ownPane, series, precision }]) =>
+      ownPane === null ? [] : [{ instanceId, pane: ownPane.pane, series, precision }],
+    );
+  }
+
   /** Removes everything `id` drew and gives back the pane it held, if any. */
   remove(id: string): void {
     const heldPane = this.shown.get(id)?.ownPane ?? null;
@@ -327,6 +281,9 @@ export class IndicatorLayer {
       this.selectedId = null;
     }
     removeOwnPane(this.chart, heldPane);
+    if (heldPane !== null) {
+      this.ownPaneHooks?.panesChanged();
+    }
   }
 
   destroy(): void {
@@ -396,6 +353,16 @@ export class IndicatorLayer {
     return pickIndicatorAt(this.chart, higher, { paneIndex: PRICE_PANE_INDEX, x, y }) !== null;
   }
 
+  /** Whether the own pane of `instanceId` has a plot under the pane point; false for an overlay or an unknown id. */
+  hasPlotAt(instanceId: string, x: number, y: number): boolean {
+    const shown = this.shown.get(instanceId);
+    if (shown === undefined || shown.ownPane === null) {
+      return false;
+    }
+    const paneIndex = shown.ownPane.pane.paneIndex();
+    return pickIndicatorAt(this.chart, [[instanceId, shown]], { paneIndex, x, y }) !== null;
+  }
+
   /** Draws `frame` for `id`, in its own pane or on the price pane when `ownPane` is null. */
   private draw(
     id: string,
@@ -428,6 +395,7 @@ export class IndicatorLayer {
       levelLines: hostSeries === undefined ? [] : createLevelLines(hostSeries, levels),
       fills,
       fillPrimitive: hostSeries === undefined ? null : this.attachFill(hostSeries, series, levels, fills),
+      axisPrimitive: hostSeries === undefined || ownPane === null ? null : this.attachAxis(hostSeries, id),
       ownPane,
       precision,
       lookKey,
@@ -533,6 +501,16 @@ export class IndicatorLayer {
     }
   }
 
+  /** Attaches on the host series the primitive that paints the tools' labels on that pane's price axis. */
+  private attachAxis(hostSeries: IndicatorPlotSeries, instanceId: string): ISeriesPrimitive<Time> | null {
+    const primitive = this.ownPaneHooks?.axisPrimitive(instanceId) ?? null;
+    if (primitive === null) {
+      return null;
+    }
+    hostSeries.attachPrimitive(primitive);
+    return primitive;
+  }
+
   /** Attaches the fill primitive to the host series, which owns the pane the band is drawn in. */
   private attachFill(
     hostSeries: IndicatorPlotSeries,
@@ -548,7 +526,7 @@ export class IndicatorLayer {
     return primitive;
   }
 
-  /** Takes the fill primitive and the level lines off the host series before the series themselves go. */
+  /** Takes the fill and axis primitives and the level lines off the host series before the series themselves go. */
   private detachExtras(shown: Shown): void {
     const hostSeries = hostSeriesOf(shown.series);
     if (hostSeries === undefined) {
@@ -557,18 +535,9 @@ export class IndicatorLayer {
     if (shown.fillPrimitive !== null) {
       hostSeries.detachPrimitive(shown.fillPrimitive);
     }
+    if (shown.axisPrimitive !== null) {
+      hostSeries.detachPrimitive(shown.axisPrimitive);
+    }
     removeLevelLines(hostSeries, shown.levelLines);
   }
-}
-
-/**
- * What the drawing registry asks the pane's plots about the shared order, which only the layer can answer: whether a
- * plot paints over a drawing's height at a pane point, and the highest height the plots paint at, or zero while there
- * is none, which a new drawing lands over.
- */
-export function indicatorDrawingSeams(layer: Pick<IndicatorLayer, 'paintsOverAt' | 'indicatorZOrders'>) {
-  return {
-    coveredAt: (x: number, y: number, zOrder: number) => layer.paintsOverAt(x, y, zOrder),
-    highestIndicatorZOrder: () => Math.max(0, ...layer.indicatorZOrders().values()),
-  };
 }

@@ -83,7 +83,8 @@ const NO_TIME_SPAN: TimeSpanTexts = { bars: '', duration: '' };
 interface PriceChange {
   readonly price: number;
   readonly fromPrice: number;
-  readonly quoteDigits: number | undefined;
+  readonly priceDigits: number | undefined;
+  readonly pipsDigits: number | undefined;
 }
 
 /** The two instants the line spans. */
@@ -123,7 +124,24 @@ function priceChangeOf(context: GeometricDrawingContext): PriceChange | null {
   if (first === undefined || second === undefined || !('price' in first) || !('price' in second)) {
     return null;
   }
-  return { price: second.price - first.price, fromPrice: first.price, quoteDigits: quoteDigitsOf(context.host) };
+  return {
+    price: second.price - first.price,
+    fromPrice: first.price,
+    ...priceDigitsOf(context.host),
+  };
+}
+
+/**
+ * The decimals a price change reads with: an indicator pane's own, and none for the pips, because a pip is
+ * a step of the quote; on the price pane both read with the quote's decimals.
+ */
+function priceDigitsOf(host: ChartToolHost): Pick<PriceChange, 'priceDigits' | 'pipsDigits'> {
+  const ownDigits = host.panes?.ownDigits();
+  if (ownDigits !== undefined) {
+    return { priceDigits: ownDigits, pipsDigits: undefined };
+  }
+  const quote = quoteDigitsOf(host);
+  return { priceDigits: quote, pipsDigits: quote };
 }
 
 /** The decimals the app's own quote presentation implies, if a quote has arrived. */
@@ -137,7 +155,7 @@ function priceTextOf(settings: SettingValues, switches: LineMeasureSwitches, cha
   if (!readSwitch(settings, switches.priceRange)) {
     return '';
   }
-  return priceChangeText(change.price, change.quoteDigits ?? DEFAULT_PRICE_DIGITS);
+  return priceChangeText(change.price, change.priceDigits ?? DEFAULT_PRICE_DIGITS);
 }
 
 /** The percentage part of the price change row, and nothing while its switch is off or the first price is zero. */
@@ -150,7 +168,7 @@ function percentTextOf(settings: SettingValues, switches: LineMeasureSwitches, c
 
 /** The pips part of the price change row, and nothing while its switch is off or the quote's decimals are unknown. */
 function pipsTextOf(settings: SettingValues, switches: LineMeasureSwitches, change: PriceChange): string {
-  const digits = change.quoteDigits;
+  const digits = change.pipsDigits;
   if (!readSwitch(settings, switches.pipsRange) || digits === undefined) {
     return '';
   }

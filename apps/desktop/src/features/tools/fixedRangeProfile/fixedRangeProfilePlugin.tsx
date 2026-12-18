@@ -22,6 +22,7 @@ export const fixedRangeProfilePlugin: ChartToolPlugin<'fixedRangeProfile'> = {
   },
   cursor: 'crosshair',
   placesDrawings: true,
+  priceBarsOnly: true,
   inputs: FIXED_RANGE_PROFILE_INPUTS,
   styles: FIXED_RANGE_PROFILE_STYLES,
   points: FIXED_RANGE_PROFILE_POINTS,

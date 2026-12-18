@@ -5,7 +5,7 @@ import type { SettingValues } from '../chart/engine/settings/settingInputs';
 import { useChartResources } from '../chart/ChartWorkspaceProvider';
 import { useLatestSettings } from '../indicators/useIndicatorCommands';
 import {
-  pricePaneRows,
+  paneRows,
   visualOrderTargetIndex,
   type PricePaneRow,
   type PricePaneVisualOrderDirection,
@@ -13,8 +13,8 @@ import {
 import { useMovePricePaneRow } from '../object-tree/useMovePricePaneRow';
 
 /**
- * Where a drawing moves in the price pane's shared order: to the front or the back of its own side of the bars, or
- * one row toward them, past the indicators and the other drawings alike.
+ * Where a drawing moves among the rows of its own pane: to the front or the back of its own side of the pane's
+ * baseline, or one row toward them, past the indicators and the other drawings alike.
  */
 export type DrawingVisualOrderDirection = PricePaneVisualOrderDirection;
 
@@ -30,7 +30,7 @@ export interface DrawingCommands {
   /** The settings the drawing is shown with; undefined while the chart holds no such drawing. */
   readonly currentSettings: () => SettingValues | undefined;
   /**
-   * Moves the drawing among all the price pane's rows on its own side of the bars, past the indicators and the other
+   * Moves the drawing among all its pane's rows on its own side of the bars, past the indicators and the other
    * drawings alike; a command that cannot move it does nothing.
    */
   readonly moveVisualOrder: (direction: DrawingVisualOrderDirection) => void;
@@ -48,9 +48,9 @@ function shownSettingsOf(
   return shown.find((candidate) => candidate.toolId === toolId && candidate.id === drawingId)?.settings;
 }
 
-/** Whether a row of the price pane holds that drawing: ids repeat across tools, so both halves must match. */
+/** Whether a row of a pane holds that drawing: ids repeat across tools, so both halves must match. */
 function isDrawingRow(row: PricePaneRow, toolId: string, drawingId: string): boolean {
-  if (row.kind === 'indicator') {
+  if (row.kind !== 'layer') {
     return false;
   }
   const { layer } = row;
@@ -82,14 +82,18 @@ export function useDrawingCommands(toolId: string, drawingId: string): DrawingCo
       currentSettings: () => shownSettingsOf(chart.current?.drawings, toolId, drawingId),
       moveVisualOrder: (direction) => {
         const layers = chart.current?.drawings.layerList() ?? [];
-        const rows = pricePaneRows(layers, latestSettings.current.indicators);
+        const layer = layers.find(
+          (entry) => entry.kind === 'drawing' && entry.record.toolId === toolId && entry.record.id === drawingId,
+        );
+        const paneId = layer?.kind === 'drawing' ? layer.record.paneId : undefined;
+        const rows = paneRows(layers, latestSettings.current.indicators, paneId);
         const index = rows.findIndex((row) => isDrawingRow(row, toolId, drawingId));
         if (index < 0) {
           return;
         }
         const targetIndex = visualOrderTargetIndex(rows, index, direction);
         if (targetIndex !== undefined) {
-          movePricePaneRow(index, targetIndex);
+          movePricePaneRow(index, targetIndex, paneId);
         }
       },
       clone: () => {

@@ -145,6 +145,7 @@ export const regressionTrendPlugin: ChartToolPlugin<typeof TOOL_ID> = channelPlu
     ...LINE_ICON_FRAME,
   },
   toolbarStyle: { lineStyleId: BASE_LINE_STYLE_ID },
+  priceBarsOnly: true,
   spec: {
     toolId: TOOL_ID,
     pointCount: 2,

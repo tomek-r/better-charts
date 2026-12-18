@@ -2,6 +2,7 @@ import { palette } from '../../../shared/theme/palette';
 import type { TimeModel } from '../../chart/engine/bars/timeModel';
 import { ChartDrawingCollection, type ChartDrawingEntry } from '../../chart/engine/drawings/chartDrawingCollection';
 import type { ChartDrawingPoint } from '../../chart/engine/drawings/drawingRecord';
+import { PRICE_PANE } from '../../chart/engine/drawings/drawingPaneStore';
 import type {
   ChartDrawingAnchor,
   ChartDrawingFactory,
@@ -149,7 +150,7 @@ class PointDrawing implements ChartDrawingShape {
   }
 
   points(): ChartDrawingPoint[] {
-    return pointsOf(this.currentAnchors, this.spec.anchorKind, this.host.barSeries.pricePrecision);
+    return pointsOf(this.currentAnchors, this.spec.anchorKind, storagePrecisionOf(this.host, this.drawingId));
   }
 
   contains(x: number, y: number): boolean {
@@ -406,6 +407,9 @@ export class PointDrawingTool implements ChartTool {
   }
 
   private drawPlacementPreview(target: ChartDrawTarget): void {
+    if (!isDrawingOnPaintedPane(target, this.host.panes?.gesturePane())) {
+      return;
+    }
     const anchors = this.previewAnchors();
     if (anchors === null) {
       return;
@@ -426,10 +430,11 @@ export class PointDrawingTool implements ChartTool {
       return;
     }
     const entry = this.drawings.entries().find((candidate) => candidate.selected && candidate.visible);
-    if (entry === undefined) {
+    if (entry === undefined || !isDrawingOnPaintedPane(target, this.host.panes?.paneOf(entry.id))) {
       return;
     }
-    drawPriceAxisAnchorTags(target, priceTagPrices(entry.drawing.anchors(), entry.settings), SELECTION_COLOR);
+    const prices = priceTagPrices(entry.drawing.anchors(), entry.settings);
+    drawPriceAxisAnchorTags(target, prices, SELECTION_COLOR, this.host.panes?.ownDigits());
   }
 
   private drawHandles(ctx: CanvasRenderingContext2D, context: GeometricDrawingContext): void {
@@ -529,7 +534,7 @@ export class PointDrawingTool implements ChartTool {
       drag.handle === null
         ? bodyDragAnchors(drag, target, this.host.barSeries, this.spec.anchorKind)
         : drag.handle.onDrag(drag.startAnchors, target, this.host.barSeries);
-    const precision = this.host.barSeries.pricePrecision;
+    const precision = storagePrecisionOf(this.host, drag.drawingId);
     if (!this.drawings.setPoints(drag.drawingId, pointsOf(anchors, this.spec.anchorKind, precision))) {
       return false;
     }
@@ -550,7 +555,7 @@ export class PointDrawingTool implements ChartTool {
   /** A cancelled drag puts the drawing back where the press found it and reports nothing. */
   private restoreDrag(drag: DrawingDrag): void {
     if (drag.changed) {
-      const precision = this.host.barSeries.pricePrecision;
+      const precision = storagePrecisionOf(this.host, drag.drawingId);
       this.drawings.setPoints(drag.drawingId, pointsOf(drag.startAnchors, this.spec.anchorKind, precision));
     }
   }
@@ -633,6 +638,21 @@ function pointsOf(
   pricePrecision?: number,
 ): ChartDrawingPoint[] {
   return anchors.map((anchor) => toDrawingPoint(anchor, kind, pricePrecision));
+}
+
+/** The decimals a drawing's prices are stored at: the price pane's, none on an indicator pane. */
+function storagePrecisionOf(host: ChartToolHost, drawingId: string | null): number | undefined {
+  const panes = host.panes;
+  if (panes === undefined) {
+    return host.barSeries.pricePrecision;
+  }
+  const paneId = drawingId === null ? panes.gesturePane() : panes.paneOf(drawingId);
+  return paneId === PRICE_PANE ? host.barSeries.pricePrecision : undefined;
+}
+
+/** Whether a drawing on `paneId` sits on the pane this target paints: no pane id names the price pane. */
+export function isDrawingOnPaintedPane(target: ChartDrawTarget, paneId: string | null | undefined): boolean {
+  return (paneId ?? PRICE_PANE) === (target.paneId ?? PRICE_PANE);
 }
 
 /** The drawing's text, which its settings store under the text input's own id. */

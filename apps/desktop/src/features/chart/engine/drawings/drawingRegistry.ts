@@ -6,6 +6,7 @@ import type {
   ChartDrawingSelection,
   ChartToolDrawingRecord,
 } from './drawingRecord';
+import { PRICE_PANE, DrawingPaneStore, type DrawingPaneId } from './drawingPaneStore';
 import { DrawingStack, drawingRefs, type DrawingRef, type DrawingStackEntry, type DrawingZOrder } from './drawingStack';
 import type { DrawingTimeframeVisibility } from './timeframeVisibility';
 import { TimeframeVisibilityStore } from './timeframeVisibilityStore';
@@ -22,8 +23,16 @@ export interface DrawingSource {
 export interface DrawingRegistryListeners {
   selectionChanged(selection: ChartDrawingSelection | null): void;
   drawingsChanged(): void;
-  /** Asked, not told: whether something paints over a drawing's height at a point. Nothing does without it. */
+  /**
+   * Asked, not told: whether something paints over a drawing's height at a point of one pane. Nothing does
+   * without it.
+   */
   readonly coveredAt?: DrawingCoverage;
+  /**
+   * Asked, not told: whether the indicator pane the id names is on the chart. A drawing on a pane that is
+   * gone is hidden like one the current timeframe hides; without it every pane is on the chart.
+   */
+  readonly isPaneShown?: (paneId: string) => boolean;
   /**
    * Asked, not told: the highest height the price pane's indicators paint at, so a new drawing lands over them.
    * Nothing paints over a drawing without it, and the bars alone hold the pane at zero.
@@ -32,10 +41,10 @@ export interface DrawingRegistryListeners {
 }
 
 /**
- * Whether something that is not a drawing paints over the given height at a price pane point: an indicator plot
- * higher in the pane's order hides the drawing under it there, so a press on that point belongs to the plot.
+ * Whether something that is not a drawing paints over the given height at a point of one pane: an indicator plot
+ * higher in that pane's order hides the drawing under it there, so a press on that point belongs to the plot.
  */
-export type DrawingCoverage = (x: number, y: number, zOrder: number) => boolean;
+export type DrawingCoverage = (x: number, y: number, zOrder: number, paneId: DrawingPaneId) => boolean;
 
 /** The drawing a tool paints as selected, kept so the next selection can clear it first. */
 interface DrawingHighlight {
@@ -78,13 +87,19 @@ function isSameSelection(current: ChartDrawingSelection | null, next: ChartDrawi
   return samePlainValue(current, next);
 }
 
+/** The pane field a stored record carries: only a drawing off the price pane names one, never an empty field. */
+function paneField(paneId: DrawingPaneId): { readonly paneId?: string } {
+  return paneId === PRICE_PANE ? {} : { paneId };
+}
+
 /**
  * Every drawing of every tool as one set: the selection, the user's commands on a drawing, the single
  * stacking order, the timeframes each drawing paints on, and the records the app saves. It knows the
  * tools only through their drawing operations; which tool is active and how pointers route stay with
- * the tool set.
+ * the tool set. The decimals of a pane stay there too: it holds each drawing's pane but no pane's scale,
+ * so `ownPaneDigits` is the tool set's answer, not this one's.
  */
-export class DrawingRegistry implements ChartDrawingCommands {
+export class DrawingRegistry implements Omit<ChartDrawingCommands, 'ownPaneDigits'> {
   /** The chart's single stacking order, shared by every tool's drawings. */
   private readonly stack = new DrawingStack();
   /** The selected drawing; the state decides whether a new selection really differs. */
@@ -92,6 +107,8 @@ export class DrawingRegistry implements ChartDrawingCommands {
   private highlight: DrawingHighlight | null = null;
   /** On which timeframes each drawing paints; the tools never see it, only the paint and hit passes do. */
   private readonly timeframeVisibility = new TimeframeVisibilityStore();
+  /** On which pane each drawing sits, which the tools never see either: only routing and painting will. */
+  private readonly panes = new DrawingPaneStore();
 
   constructor(
     private readonly sources: readonly DrawingSource[],
@@ -120,26 +137,47 @@ export class DrawingRegistry implements ChartDrawingCommands {
   }
 
   /**
-   * Picks the topmost drawing under a pane point, or clears the selection on a miss. A drawing an indicator plot
-   * paints over at that point is a miss too, so the press goes on to pick the plot the user sees on top.
+   * Picks the topmost drawing of one pane under a point of it, or clears the selection on a miss. A drawing an
+   * indicator plot paints over at that point is a miss too, so the press goes on to pick the plot on top.
    */
-  selectDrawingAt(x: number, y: number): void {
-    this.selectionState.set(this.hitTestDrawings(x, y));
+  selectDrawingAt(x: number, y: number, paneId: DrawingPaneId = PRICE_PANE): void {
+    this.selectionState.set(this.hitTestDrawings(x, y, paneId));
   }
 
-  /** A tool committed a new drawing: it becomes the selection and the change is reported for saving. */
-  commitDrawing(toolId: string, drawingId: string): void {
+  /**
+   * A tool committed a new drawing: the pane it went on is stored, then it becomes the selection and the
+   * change is reported for saving.
+   */
+  commitDrawing(toolId: string, drawingId: string, paneId: DrawingPaneId = PRICE_PANE): void {
+    this.panes.set({ toolId, drawingId }, paneId);
     this.selectionState.set(this.selectionFor(toolId, drawingId));
     this.listeners.drawingsChanged();
   }
 
+  /** The pane one drawing sits on; the price pane while it belongs to no other. */
+  paneOf(ref: DrawingRef): DrawingPaneId {
+    return this.panes.of(ref);
+  }
+
   /** Removes one drawing of any tool, even when it is locked; false when there is no such drawing. */
   deleteDrawing(toolId: string, drawingId: string): boolean {
-    if (this.drawingsOf(toolId)?.delete(drawingId) !== true) {
+    if (!this.removeDrawing(toolId, drawingId)) {
       return false;
     }
-    this.selectionState.clearIfDrawing(toolId, drawingId);
-    this.timeframeVisibility.remove({ toolId, drawingId });
+    this.listeners.drawingsChanged();
+    return true;
+  }
+
+  /**
+   * Removes every drawing of one indicator's own pane, locked ones too, and reports them as one change:
+   * a pane the user closed takes the drawings it held with it; false when it held none.
+   */
+  deleteDrawingsOn(paneId: string): boolean {
+    const onPane = this.existingRefs().filter((ref) => this.panes.of(ref) === paneId);
+    const removed = onPane.filter(({ toolId, drawingId }) => this.removeDrawing(toolId, drawingId));
+    if (removed.length === 0) {
+      return false;
+    }
     this.listeners.drawingsChanged();
     return true;
   }
@@ -235,6 +273,11 @@ export class DrawingRegistry implements ChartDrawingCommands {
     });
   }
 
+  /** The heights of one pane's drawings alone, bottom first, as that pane paints and hits them. */
+  drawingZOrdersOn(paneId: DrawingPaneId): DrawingZOrder[] {
+    return this.drawingZOrders().filter(({ ref }) => this.panes.of(ref) === paneId);
+  }
+
   /**
    * Sets the height of drawings in the price pane's shared order, which is what a move of the indicators or of
    * another tool leaves behind: a height that really changed reorders every tool to the new order and is
@@ -275,6 +318,7 @@ export class DrawingRegistry implements ChartDrawingCommands {
       drawings?.importRecords(records.filter((record) => record.toolId === toolId));
     }
     this.timeframeVisibility.replace(records);
+    this.panes.replace(records);
     this.stack.replace(
       records
         .filter((record) => this.findSource(record.toolId) !== undefined)
@@ -286,14 +330,27 @@ export class DrawingRegistry implements ChartDrawingCommands {
     );
   }
 
-  /** Drops the stacking order and the timeframe settings; the tools drop their own drawings. */
+  /**
+   * Drops the stacking order, the timeframes each drawing paints on and the pane each sits on; the tools
+   * drop their own drawings.
+   */
   clearStackAndTimeframes(): void {
     this.stack.clear();
     this.timeframeVisibility.clear();
+    this.panes.clear();
   }
 
-  /** Whether the drawing's timeframe setting lets it paint and be hit on the chart's current timeframe. */
+  /**
+   * Whether the drawing paints and is hit here: false while the indicator pane it sits on is off the chart,
+   * which comes before the timeframe rule, and otherwise what its timeframe setting says on the current
+   * timeframe.
+   */
   isShownHere(ref: DrawingRef): boolean {
+    const paneId = this.panes.of(ref);
+    // The price pane is always on the chart, so the owner is asked about an indicator's own pane alone.
+    if (paneId !== PRICE_PANE && this.listeners.isPaneShown?.(paneId) === false) {
+      return false;
+    }
     return this.timeframeVisibility.isShown(ref, this.currentTimeframe());
   }
 
@@ -328,23 +385,41 @@ export class DrawingRegistry implements ChartDrawingCommands {
   }
 
   /**
-   * The topmost drawing under a pane point in the chart's stacking order, below-bars drawings included; null when
-   * none is hit or when an indicator plot over the topmost hit drawing covers the point.
+   * The topmost drawing of one pane under a point of it, in the chart's stacking order and below-bars drawings
+   * included; null when none is hit or when an indicator plot over the topmost hit drawing covers the point.
    */
-  private hitTestDrawings(x: number, y: number): ChartDrawingSelection | null {
+  private hitTestDrawings(x: number, y: number, paneId: DrawingPaneId): ChartDrawingSelection | null {
     for (const ref of drawingRefs(this.drawingStack()).reverse()) {
       const { toolId, drawingId } = ref;
-      if (this.isShownHere(ref) && this.drawingsOf(toolId)?.hits(drawingId, x, y) === true) {
-        return this.isCovered(ref, x, y) ? null : this.selectionFor(toolId, drawingId);
+      if (this.panes.of(ref) !== paneId || !this.isShownHere(ref)) {
+        continue;
+      }
+      if (this.drawingsOf(toolId)?.hits(drawingId, x, y) === true) {
+        return this.isCovered(ref, x, y, paneId) ? null : this.selectionFor(toolId, drawingId);
       }
     }
     return null;
   }
 
-  /** Whether something higher in the price pane's order paints over the drawing at the point. */
-  private isCovered(ref: DrawingRef, x: number, y: number): boolean {
+  /** Whether something higher in that pane's order paints over the drawing at the point. */
+  private isCovered(ref: DrawingRef, x: number, y: number, paneId: DrawingPaneId): boolean {
     const zOrder = this.stack.zOrderOf(ref);
-    return zOrder !== undefined && this.listeners.coveredAt?.(x, y, zOrder) === true;
+    return zOrder !== undefined && this.listeners.coveredAt?.(x, y, zOrder, paneId) === true;
+  }
+
+  /**
+   * Drops one drawing from the tool, the order, the timeframes and the panes, and from the selection when it
+   * was selected; each caller reports the change it made. False when the tool has no such drawing.
+   */
+  private removeDrawing(toolId: string, drawingId: string): boolean {
+    if (this.drawingsOf(toolId)?.delete(drawingId) !== true) {
+      return false;
+    }
+    const ref = { toolId, drawingId };
+    this.selectionState.clearIfDrawing(toolId, drawingId);
+    this.timeframeVisibility.remove(ref);
+    this.panes.remove(ref);
+    return true;
   }
 
   /** One drawing as its tool exports it; undefined when the tool is unknown or has no such drawing. */
@@ -360,7 +435,12 @@ export class DrawingRegistry implements ChartDrawingCommands {
     const record = this.recordOf(toolId, drawingId);
     return record === undefined
       ? undefined
-      : { ...record, toolId, timeframeVisibility: this.timeframeVisibility.of(ref) };
+      : {
+          ...record,
+          toolId,
+          timeframeVisibility: this.timeframeVisibility.of(ref),
+          ...paneField(this.panes.of(ref)),
+        };
   }
 
   /** The selection for one drawing; its flags come from the tool's exported record. */

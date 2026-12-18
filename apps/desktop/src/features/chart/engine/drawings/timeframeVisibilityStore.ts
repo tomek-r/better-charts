@@ -3,18 +3,13 @@ import {
   isShownOnTimeframe,
   type DrawingTimeframeVisibility,
 } from './timeframeVisibility';
-import type { DrawingRef } from './drawingStack';
+import { drawingKeyOf, type DrawingRef } from './drawingStack';
 
 /** What an import hands over for one drawing: where it lives and on which timeframes it paints. */
 interface StoredTimeframeVisibility {
   readonly toolId: string;
   readonly id: string;
   readonly timeframeVisibility: DrawingTimeframeVisibility;
-}
-
-/** Ids repeat across tools, so both halves key a drawing; the separator cannot appear in a tool id. */
-function keyOf({ toolId, drawingId }: DrawingRef): string {
-  return `${toolId}\n${drawingId}`;
 }
 
 /**
@@ -25,7 +20,7 @@ export class TimeframeVisibilityStore {
   private readonly byDrawing = new Map<string, DrawingTimeframeVisibility>();
 
   of(ref: DrawingRef): DrawingTimeframeVisibility {
-    return this.byDrawing.get(keyOf(ref)) ?? DEFAULT_TIMEFRAME_VISIBILITY;
+    return this.byDrawing.get(drawingKeyOf(ref)) ?? DEFAULT_TIMEFRAME_VISIBILITY;
   }
 
   isShown(ref: DrawingRef, timeframeWire: string): boolean {
@@ -34,14 +29,14 @@ export class TimeframeVisibilityStore {
 
   set(ref: DrawingRef, visibility: DrawingTimeframeVisibility): void {
     if (visibility === DEFAULT_TIMEFRAME_VISIBILITY) {
-      this.byDrawing.delete(keyOf(ref));
+      this.byDrawing.delete(drawingKeyOf(ref));
       return;
     }
-    this.byDrawing.set(keyOf(ref), visibility);
+    this.byDrawing.set(drawingKeyOf(ref), visibility);
   }
 
   remove(ref: DrawingRef): void {
-    this.byDrawing.delete(keyOf(ref));
+    this.byDrawing.delete(drawingKeyOf(ref));
   }
 
   /** Forgets every drawing, then holds the ones the records name. */

@@ -30,13 +30,14 @@ const SECOND_CHART_ID: &str = "second-chart";
 const BAR_MS: i64 = 300_000;
 /// Schema versions stay as they are in the migrations, so these stay valid: the one before the
 /// stacking flag, the one before the timeframe setting, the last one before the charts, the one
-/// that still named a drawing's stored values its inputs, and the one before a drawing's own
-/// place in the paint order.
+/// that still named a drawing's stored values its inputs, the one before a drawing's own place
+/// in the paint order, and the one before a drawing names its indicator pane.
 const BEFORE_BELOW_BARS_VERSION: u32 = 1;
 const BEFORE_TIMEFRAME_VISIBILITY_VERSION: u32 = 2;
 const BEFORE_CHART_SETTINGS_VERSION: u32 = 4;
 const BEFORE_DRAWING_SETTINGS_VERSION: u32 = 5;
 const BEFORE_DRAWING_Z_ORDER_VERSION: u32 = 6;
+const BEFORE_DRAWING_PANE_VERSION: u32 = 7;
 
 /// The drawings of one chart database this test owns, with the chart the migration seeds.
 struct TestChart {
@@ -156,6 +157,7 @@ fn record(id: &str) -> ChartDrawingRecord {
         visible: true,
         below_bars: false,
         z_order: None,
+        pane_id: None,
         timeframe_visibility: TimeframeVisibility::default(),
         settings: BTreeMap::from([("rows".to_owned(), json!(128))]),
         points: vec![time_point(1_700_000_000_000), time_point(1_700_000_900_000)],
@@ -359,6 +361,22 @@ fn the_z_order_round_trips_above_below_and_absent() {
 }
 
 #[test]
+fn the_pane_id_round_trips_and_stays_absent() {
+    let chart = TestChart::new();
+    let on_indicator_pane = ChartDrawingRecord {
+        pane_id: Some("rsi-1".into()),
+        ..record("on-indicator-pane")
+    };
+    let on_price_pane = record("on-price-pane");
+
+    chart.save(ACCOUNT_KEY, "EURUSD", &[on_indicator_pane, on_price_pane]);
+
+    let restored = chart.loaded(ACCOUNT_KEY, "EURUSD");
+    assert_eq!(restored[0].pane_id.as_deref(), Some("rsi-1"));
+    assert_eq!(restored[1].pane_id, None);
+}
+
+#[test]
 fn a_stored_payload_without_the_below_bars_flag_stands_above_the_bars() {
     let stored: ChartDrawingRecord = serde_json::from_str(
         r#"{"id":"profile-1","toolId":"fixedRangeProfile","locked":false,"visible":true,
@@ -393,6 +411,32 @@ fn a_stored_payload_with_a_z_order_reads_it() {
     .expect("the record parses with a z-order");
 
     assert_eq!(stored.z_order, Some(7));
+}
+
+#[test]
+fn a_stored_payload_without_a_pane_id_is_on_the_price_pane() {
+    let stored: ChartDrawingRecord = serde_json::from_str(
+        r#"{"id":"profile-1","toolId":"fixedRangeProfile","locked":false,"visible":true,
+            "settings":{},"points":[{"timeMs":1700000000000,"price":null}]}"#,
+    )
+    .expect("the record parses without a pane id");
+
+    assert_eq!(stored.pane_id, None);
+
+    let written = serde_json::to_value(&stored).expect("the record serializes");
+    let fields = written.as_object().expect("a record writes as an object");
+    assert!(!fields.contains_key("paneId"));
+}
+
+#[test]
+fn a_stored_payload_with_a_pane_id_reads_it() {
+    let stored: ChartDrawingRecord = serde_json::from_str(
+        r#"{"id":"profile-1","toolId":"fixedRangeProfile","locked":false,"visible":true,
+            "paneId":"rsi-1","settings":{},"points":[{"timeMs":1700000000000,"price":null}]}"#,
+    )
+    .expect("the record parses with a pane id");
+
+    assert_eq!(stored.pane_id.as_deref(), Some("rsi-1"));
 }
 
 /// Minutes 1 to 15 only, no hours and no weeks: a setting that differs from the default everywhere.
@@ -802,16 +846,16 @@ fn a_drawing_saved_before_the_settings_column_keeps_its_settings() {
     );
 }
 
-#[test]
-fn a_drawing_written_before_the_z_order_migration_keeps_the_place_it_had() {
+/// Writes one drawing and its two points into a database at `version`, runs the remaining
+/// migrations, and reads the single drawing back.
+fn drawing_restored_after_migration(version: u32) -> ChartDrawingRecord {
     let directory = TestDirectory::new();
     let path = directory.path().join(chart_database::DATABASE_FILE_NAME);
     {
-        let database = chart_database::open_at_version(&path, BEFORE_DRAWING_Z_ORDER_VERSION)
+        let database = chart_database::open_at_version(&path, version)
             .expect("the database opens with the earlier migrations");
         let chart_id = seeded_chart_id(&database);
-        // The row names the columns that build had, so only the migration can fill its z-order,
-        // and the column's NULL leaves the drawing where its list position put it.
+        // The row names only columns those builds shared, so each later column takes its default.
         insert_drawing(&database, &chart_id, "profile-1", r#"{"rows":128}"#);
         insert_point(&database, "profile-1", 0, 1_700_000_000_000);
         insert_point(&database, "profile-1", 1, 1_700_000_900_000);
@@ -821,17 +865,30 @@ fn a_drawing_written_before_the_z_order_migration_keeps_the_place_it_had() {
         open_chart_database(Some(directory.path().to_path_buf())).expect("the database migrates");
     let store = SqliteChartDrawingStore::from_database(Arc::clone(&migrated));
 
-    let restored = store
+    let mut restored = store
         .load(&scope_of(
             &seeded_chart_id(&migrated),
             ACCOUNT_KEY,
             "EURUSD",
         ))
         .expect("the drawings load");
-
     assert_eq!(restored.len(), 1);
-    assert_eq!(restored[0].z_order, None);
-    assert!(!restored[0].below_bars);
+    restored.remove(0)
+}
+
+#[test]
+fn a_drawing_written_before_the_z_order_migration_keeps_the_place_it_had() {
+    let restored = drawing_restored_after_migration(BEFORE_DRAWING_Z_ORDER_VERSION);
+
+    assert_eq!(restored.z_order, None);
+    assert!(!restored.below_bars);
+}
+
+#[test]
+fn a_drawing_written_before_the_pane_migration_is_on_the_price_pane() {
+    let restored = drawing_restored_after_migration(BEFORE_DRAWING_PANE_VERSION);
+
+    assert_eq!(restored.pane_id, None);
 }
 
 #[test]

@@ -47,6 +47,11 @@ export interface ChartDrawingRecord extends ChartToolDrawingRecord {
    * tool's own record, and a payload stored before it existed reads as shown everywhere.
    */
   readonly timeframeVisibility: DrawingTimeframeVisibility;
+  /**
+   * The instance id of the indicator on whose own pane the drawing sits, absent while it sits on the price
+   * pane; the backend refuses a field that names no pane, so the price pane writes none at all.
+   */
+  readonly paneId?: string;
 }
 
 /** The drawing the user picked: which tool owns it, and whether it is locked and shown. */
@@ -96,7 +101,8 @@ export function readChartDrawingRecord(value: unknown): ChartDrawingRecord | und
   }
   const below = readBelowBars(belowBars);
   const anchors = readPoints(points);
-  if (below === undefined || anchors === undefined) {
+  const pane = readPaneId(value.paneId);
+  if (below === undefined || anchors === undefined || pane === undefined) {
     return undefined;
   }
   return {
@@ -107,9 +113,23 @@ export function readChartDrawingRecord(value: unknown): ChartDrawingRecord | und
     belowBars: below,
     ...zOrderField(value.zOrder, below),
     timeframeVisibility: readTimeframeVisibility(timeframeVisibility),
+    ...pane,
     settings,
     points: anchors,
   };
+}
+
+/**
+ * The pane field to stamp on a record: a stored drawing without one sits on the price pane, and the backend
+ * refuses a field that names no pane, so only a named pane is written. A field that is there but names no
+ * pane refuses the whole record instead, since reading it as the price pane would place the drawing at the
+ * values of another scale.
+ */
+function readPaneId(value: unknown): { readonly paneId?: string } | undefined {
+  if (value === undefined) {
+    return {};
+  }
+  return isPresentString(value) ? { paneId: value } : undefined;
 }
 
 /**

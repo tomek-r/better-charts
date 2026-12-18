@@ -1,4 +1,4 @@
-import type { IndicatorPaneHeight } from './indicatorLayer';
+import type { IndicatorPaneHeight } from './indicatorLayerState';
 
 /**
  * The heights `resized` gives differently from `snapshot`, which is what the user dragged. An entry the

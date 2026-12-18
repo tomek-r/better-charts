@@ -1,17 +1,21 @@
 import type { ChartDrawingCommands, ShownDrawingSettings } from '../drawings/chartDrawings';
 import type { ChartDrawingPoint, ChartDrawingRecord, ChartDrawingSelection } from '../drawings/drawingRecord';
+import { PRICE_PANE, type DrawingPaneId } from '../drawings/drawingPaneStore';
 import { DrawingRegistry, type DrawingCoverage } from '../drawings/drawingRegistry';
 import type { DrawingRef, DrawingStackEntry, DrawingZOrder } from '../drawings/drawingStack';
 import type { DrawingTimeframeVisibility } from '../drawings/timeframeVisibility';
 import type { SettingValues } from '../settings/settingInputs';
+import { PaneScopedGeometry, type IndicatorPanes } from './paneGeometry';
 import type {
   ChartDrawingPaintTarget,
+  ChartDrawingTextEditRequest,
   ChartDrawTarget,
   ChartPointerUpOutcome,
   ChartTool,
   ChartToolDefinition,
   ChartToolHost,
   ChartToolHostBase,
+  ChartToolPanes,
   ChartToolResetReason,
 } from './toolContract';
 
@@ -40,6 +44,8 @@ export interface ChartToolSetListeners {
    * pane at zero without it.
    */
   readonly highestIndicatorZOrder?: () => number;
+  /** The indicator panes the drawings route to; omitted on a chart whose drawings all stay on the price pane. */
+  readonly panes?: IndicatorPanes;
 }
 
 function resolveTool(tool: ChartTool): ResolvedChartTool {
@@ -91,6 +97,13 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
   private hoverPoint: { x: number; y: number } | null = null;
   private readonly entries: readonly ToolEntry[];
   private readonly registry: DrawingRegistry;
+  /** The pane every tool reads this set's geometry and pane answers through: the price pane outside a scope. */
+  private readonly geometry: PaneScopedGeometry;
+  /**
+   * The pane the gesture in progress runs on: the one its press landed on. A press stores it before any
+   * tool hears the press, so the tools' own pane answers stay that press' pane for the whole gesture.
+   */
+  private gesturePane: DrawingPaneId = PRICE_PANE;
   /** The timeframe the last `barsChanged` saw, so a selection is dropped on a switch and not on a live tick. */
   private lastTimeframe: string;
 
@@ -111,6 +124,7 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
       throw new Error(`Default chart tool "${defaultToolId}" is not registered`);
     }
     this.lastTimeframe = host.barSeries.timeframe;
+    this.geometry = new PaneScopedGeometry(host.geometry, listeners.panes);
     this.entries = definitions.map((definition) => ({
       definition,
       tool: resolveTool(new definition.toolClass(this.hostFor(definition.id, host))),
@@ -118,7 +132,7 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
     this.registry = new DrawingRegistry(
       this.entries.map(({ definition, tool }) => ({ toolId: definition.id, drawings: tool.drawings })),
       () => host.barSeries.timeframe,
-      listeners,
+      { ...listeners, isPaneShown: (paneId) => listeners.panes?.geometryOf(paneId) !== undefined },
     );
     this.activeEntry = this.entry(defaultToolId);
   }
@@ -140,9 +154,7 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
     if (id === this.activeEntry.definition.id && gestures.length === 0) {
       return;
     }
-    for (const tool of gestures) {
-      tool.cancelGesture();
-    }
+    this.onPane(this.gesturePane, () => gestures.forEach((tool) => tool.cancelGesture()));
     this.switchToTool(id);
     if (this.entry(id).definition.placesDrawings) {
       this.registry.clearSelection();
@@ -155,36 +167,42 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
   }
 
   /**
-   * Routes a press to the active tool first, which may start a new drawing, then to every tool so an
-   * existing drawing stays editable. A press that selects a drawing only selects it: editing needs a
-   * press on an already selected drawing, because its edit handles show only then.
+   * Routes a press to the pane under the pointer, then to the active tool first, which may start a new
+   * drawing, and then to every tool so an existing drawing stays editable. A press that selects a drawing
+   * only selects it: editing needs a press on an already selected drawing, because its edit handles show
+   * only then.
    */
   pointerDown(x: number, y: number): boolean {
-    const selectionBefore = this.registry.selectedDrawing();
-    this.selectDrawingAt(x, y);
-    const active = this.activeEntry.tool;
-    const mayEdit = this.registry.selectedDrawing() === selectionBefore;
-    return (
-      active.pointerDown(x, y, 'startNewDrawing') ||
-      (mayEdit && this.tools().some((tool) => tool !== active && tool.pointerDown(x, y, 'editExistingDrawing')))
+    const pane = this.pointerDownPane(y);
+    this.gesturePane = pane;
+    if (pane !== PRICE_PANE && this.activeEntry.definition.priceBarsOnly === true) {
+      this.host.notifyError('This tool reads the price bars, so it draws on the main chart only.');
+      return true;
+    }
+    return this.onPointer(pane, x, y, (localX, localY) => this.pressOnPane(pane, localX, localY));
+  }
+
+  /** Moves answer for the pane of the selected drawing, so its handles react only where they are painted. */
+  pointerMove(x: number, y: number): boolean {
+    return this.onPointer(this.selectedPane(), x, y, (localX, localY) =>
+      this.tools().some((tool) => tool.pointerMove(localX, localY)),
     );
   }
 
-  pointerMove(x: number, y: number): boolean {
-    return this.tools().some((tool) => tool.pointerMove(x, y));
-  }
-
+  /** The release runs on the pane its press landed on, whatever pane the pointer has moved to since. */
   pointerUp(outcome: ChartPointerUpOutcome): boolean {
-    // `map` before `some`: every tool must see the release, so a consuming tool must not short-circuit the rest.
-    return this.tools()
-      .map((tool) => tool.pointerUp(outcome))
-      .some(Boolean);
+    return this.onPane(this.gesturePane, () =>
+      // `map` before `some`: every tool must see the release, so a consuming tool must not short-circuit the rest.
+      this.tools()
+        .map((tool) => tool.pointerUp(outcome))
+        .some(Boolean),
+    );
   }
 
   /** Every pane pointer move goes to the active tool, independent of `pointerMove` routing. */
   pointerHover(x: number, y: number): void {
     this.hoverPoint = { x, y };
-    this.activeEntry.tool.pointerHover(x, y);
+    this.onPointer(PRICE_PANE, x, y, (localX, localY) => this.activeEntry.tool.pointerHover(localX, localY));
   }
 
   pointerLeave(): void {
@@ -194,8 +212,8 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
 
   /**
    * One layer pass: every tool, in registry order, each isolated by save/restore so none leaks canvas
-   * state. A tool draws only its own content here: the drawings paint from the price pane's host series,
-   * one run at a time, from the place the merged height order gives them.
+   * state. A tool draws its own content here, in the price pane's scale, and the drawings paint from
+   * the host series, one run at a time, from the place the merged height order gives them.
    */
   draw(target: ChartDrawTarget): void {
     for (const tool of this.tools()) {
@@ -203,8 +221,32 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
     }
   }
 
+  /**
+   * One own pane's layer pass: the preview of the gesture running on that pane, from the tools that
+   * place drawings. A gesture belongs to one pane, so a tool with none running here paints nothing.
+   */
+  drawOnOwnPane(target: ChartDrawTarget, paneId: string): void {
+    this.geometry.within(paneId, () => {
+      for (const entry of this.entries) {
+        if (entry.tool.hasGesture()) {
+          this.paintOwnPaneTool(target, paneId, entry);
+        }
+      }
+    });
+  }
+
+  /** One own pane's axis pass: every tool that places drawings paints it in that pane's own scale. */
+  drawOwnPaneAxis(target: ChartDrawTarget, paneId: string): void {
+    this.geometry.within(paneId, () => {
+      for (const entry of this.entries) {
+        this.paintOwnPaneTool(target, paneId, entry);
+      }
+    });
+  }
+
+  /** Drops every gesture on the pane the one in progress runs on: a gesture never spans two scales. */
   cancelGestures(): void {
-    this.tools().forEach((tool) => tool.cancelGesture());
+    this.onPane(this.gesturePane, () => this.tools().forEach((tool) => tool.cancelGesture()));
   }
 
   selectedDrawing(): ChartDrawingSelection | null {
@@ -284,6 +326,35 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
     return this.registry.drawingZOrders();
   }
 
+  /** The height of every drawing in one pane's shared order, bottom first, with the drawing it holds. */
+  drawingZOrdersOn(paneId: DrawingPaneId): readonly DrawingZOrder[] {
+    return this.registry.drawingZOrdersOn(paneId);
+  }
+
+  /** Deletes every drawing that pane holds; whether one went is the answer. */
+  deleteDrawingsOn(paneId: string): boolean {
+    return this.registry.deleteDrawingsOn(paneId);
+  }
+
+  /** The pane one drawing sits on: the price pane unless an indicator's own pane took it. */
+  paneOf(ref: DrawingRef): DrawingPaneId {
+    return this.registry.paneOf(ref);
+  }
+
+  /** The decimals of the indicator pane a drawing sits on; undefined for a drawing on the price pane. */
+  ownPaneDigits(toolId: string, drawingId: string): number | undefined {
+    const pane = this.paneOf({ toolId, drawingId });
+    if (pane === PRICE_PANE) {
+      return undefined;
+    }
+    return this.listeners.panes?.geometryOf(pane)?.digits;
+  }
+
+  /** An indicator pane came or went; a selection on a pane that went is dropped. */
+  panesChanged(): void {
+    this.registry.dropSelectionIfHiddenHere();
+  }
+
   /** The bars changed; a switch to another timeframe also drops a selection the new timeframe hides. */
   barsChanged(): void {
     this.tools().forEach((tool) => tool.barsChanged());
@@ -310,18 +381,107 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
     return this.entries.find(({ definition }) => definition.id === id)?.tool.testApi();
   }
 
-  /** The tool's host: what the owner supplies plus the two drawing callbacks of this set. */
-  private hostFor(toolId: string, host: ChartToolHostBase): ChartToolHost {
+  /**
+   * The tool's host: what the owner supplies plus the drawing callbacks of this set, its pane-scoped
+   * geometry and the pane answers. The geometry is the one instance this set scopes, never the owner's,
+   * so a tool's answers follow the pane the set has open around the call.
+   */
+  private hostFor(toolId: string, base: ChartToolHostBase): ChartToolHost {
+    const requestTextEdit = base.requestTextEdit;
     return {
-      ...host,
+      ...base,
+      geometry: this.geometry,
+      panes: this.paneAnswers(toolId),
       drawingShownOnTimeframe: (drawingId) => this.registry.isShownHere({ toolId, drawingId }),
-      drawingPlaced: (drawingId) => this.registry.commitDrawing(toolId, drawingId),
+      drawingPlaced: (drawingId) => this.registry.commitDrawing(toolId, drawingId, this.gesturePane),
       drawingsChanged: () => this.listeners.drawingsChanged(),
+      // Absent while the owner shows no editor, so a tool drops the request instead of a no-op call.
+      ...(requestTextEdit === undefined ? {} : this.textEditRequest(requestTextEdit)),
+    };
+  }
+
+  /**
+   * The app's text editor as a tool reaches it: a request is in pane coordinates, so it carries the current
+   * pane's top moved back onto the host before the app sees it.
+   */
+  private textEditRequest(requestTextEdit: (request: ChartDrawingTextEditRequest) => void): {
+    requestTextEdit: (request: ChartDrawingTextEditRequest) => void;
+  } {
+    return {
+      requestTextEdit: (request) => requestTextEdit({ ...request, y: request.y + this.geometry.top() }),
+    };
+  }
+
+  /**
+   * What one tool asks about the panes: where its own drawing lives, where the gesture runs and its
+   * pane's decimals. Each tool asks about its own drawings, whichever tool is active.
+   */
+  private paneAnswers(toolId: string): ChartToolPanes {
+    return {
+      paneOf: (drawingId) => this.registry.paneOf({ toolId, drawingId }),
+      gesturePane: () => this.gesturePane,
+      ownDigits: () => this.geometry.ownDigits(),
     };
   }
 
   private tools(): ResolvedChartTool[] {
     return this.entries.map(({ tool }) => tool);
+  }
+
+  /**
+   * Runs a tool call on one pane: the geometry answers for that pane, while a gesture already in progress
+   * keeps its own, so no call tells a tool to switch panes mid-gesture.
+   */
+  private onPane<Result>(paneId: DrawingPaneId, run: () => Result): Result {
+    return this.geometry.within(this.anyGesture() ? this.gesturePane : paneId, run);
+  }
+
+  /** One pointer call, with the host's pointer y moved to the pane's own y inside that pane's scope. */
+  private onPointer<Result>(
+    paneId: DrawingPaneId,
+    x: number,
+    hostY: number,
+    run: (x: number, localY: number) => Result,
+  ): Result {
+    return this.onPane(paneId, () => run(x, hostY - this.geometry.top()));
+  }
+
+  private anyGesture(): boolean {
+    return this.tools().some((tool) => tool.hasGesture());
+  }
+
+  /** The pane a press at that host y belongs to: a gesture's own pane, otherwise the pane the point is over. */
+  private pointerDownPane(hostY: number): DrawingPaneId {
+    if (this.anyGesture()) {
+      return this.gesturePane;
+    }
+    return this.listeners.panes?.paneIdAt(hostY) ?? PRICE_PANE;
+  }
+
+  /** The pane whose edit handles a pointer move answers for, so they react only where they are painted. */
+  private selectedPane(): DrawingPaneId {
+    if (this.anyGesture()) {
+      return this.gesturePane;
+    }
+    const selection = this.registry.selectedDrawing();
+    return selection === null ? PRICE_PANE : this.registry.paneOf(selection);
+  }
+
+  /**
+   * A press, already inside the pressed pane's scope: the selection it makes is that pane's, and an
+   * existing drawing is offered for editing only when the selected one is on the pressed pane, so no
+   * drawing is ever edited through another pane's scale.
+   */
+  private pressOnPane(pane: DrawingPaneId, x: number, localY: number): boolean {
+    const selectionBefore = this.registry.selectedDrawing();
+    this.selectDrawingAt(x, localY);
+    const mayEdit = this.registry.selectedDrawing() === selectionBefore && this.selectedPane() === pane;
+    const active = this.activeEntry.tool;
+    const startsNew = active.pointerDown(x, localY, 'startNewDrawing');
+    if (startsNew || !mayEdit) {
+      return startsNew;
+    }
+    return this.tools().some((tool) => tool !== active && tool.pointerDown(x, localY, 'editExistingDrawing'));
   }
 
   /**
@@ -333,7 +493,7 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
     if (this.activeEntry.definition.placesDrawings) {
       return;
     }
-    this.registry.selectDrawingAt(x, y);
+    this.registry.selectDrawingAt(x, y, this.geometry.currentPane());
   }
 
   /** One run of the stacking order, bottom to top, each drawing painted by its own tool and isolated. */
@@ -347,8 +507,23 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
       if (!this.registry.isShownHere({ toolId, drawingId })) {
         continue;
       }
-      this.paintIsolated(target.context, () => tool.drawDrawing(target, drawingId));
+      const pane = this.registry.paneOf({ toolId, drawingId });
+      this.geometry.within(pane, () =>
+        this.paintIsolated(target.context, () =>
+          tool.drawDrawing(pane === PRICE_PANE ? target : { ...target, viewport: this.geometry.viewport() }, drawingId),
+        ),
+      );
     }
+  }
+
+  /** One tool's own pane paint, isolated, and only for a tool whose definition places drawings. */
+  private paintOwnPaneTool(target: ChartDrawTarget, paneId: string, entry: ToolEntry): void {
+    if (!entry.definition.placesDrawings) {
+      return;
+    }
+    this.paintIsolated(target.context, () =>
+      entry.tool.draw({ ...target, paneId, viewport: this.geometry.viewport() }),
+    );
   }
 
   /** Runs one paint step with the canvas state saved around it, so no tool leaks styles into the next. */
@@ -370,7 +545,8 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
     this.activeEntry = next;
     next.tool.activate();
     if (this.hoverPoint !== null) {
-      next.tool.pointerHover(this.hoverPoint.x, this.hoverPoint.y);
+      const { x, y } = this.hoverPoint;
+      this.onPointer(PRICE_PANE, x, y, (localX, localY) => next.tool.pointerHover(localX, localY));
     }
     this.listeners.cursorChanged(next.definition.cursor);
   }

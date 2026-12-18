@@ -6,6 +6,7 @@ import {
   type ISeriesApi,
   type LineSeriesPartialOptions,
 } from 'lightweight-charts';
+import { PRICE_PANE } from '../drawings/drawingPaneStore';
 import type { DrawingRef, DrawingZOrder } from '../drawings/drawingStack';
 import type { IndicatorLayer, PricePaneLayer } from '../indicators/indicatorLayer';
 import { PRICE_PANE_INDEX } from '../indicators/indicatorPanes';
@@ -298,7 +299,7 @@ function drawingKey(ref: DrawingRef): string {
 }
 
 /** The drawing operations the stacking reads from the chart's tool set. */
-export type StackedDrawings = Pick<ChartToolSet, 'drawingZOrders' | 'paintDrawingRefs'>;
+export type StackedDrawings = Pick<ChartToolSet, 'drawingZOrdersOn' | 'paintDrawingRefs'>;
 
 /**
  * Builds the price pane's stacking on `chart`: its hosts are line series of the price pane, and it paints the
@@ -312,7 +313,7 @@ export function createPricePaneStacking(
 ): PricePaneStacking {
   const stacking = new PricePaneStacking({
     layer,
-    drawingZOrders: () => drawings.drawingZOrders(),
+    drawingZOrders: () => drawings.drawingZOrdersOn(PRICE_PANE),
     paintDrawings: (target, refs) => drawings.paintDrawingRefs(target, refs),
     viewport,
     addHostSeries: () => chart.addSeries(LineSeries, DRAWING_HOST_OPTIONS, PRICE_PANE_INDEX),
