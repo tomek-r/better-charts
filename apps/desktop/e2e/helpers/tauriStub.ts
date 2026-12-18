@@ -2079,6 +2079,16 @@ export async function pushSameSessionReconnect(page: Page): Promise<void> {
   });
 }
 
+/** Pushes the complete EURUSD M5 window the chart accepts once the bridge has its series. */
+export async function pushEurusdWindow(page: Page): Promise<void> {
+  await pushEvent(page, 'market-snapshot', {
+    symbol: 'EURUSD',
+    timeframe: 'M5',
+    complete: true,
+    candles: windowCandles(10),
+  });
+}
+
 /**
  * Pushes the `bridge-status` a session that starts over announces: another account, so another
  * bridge identity, and no separate disconnected status first, as a reconnect reaches the app.
