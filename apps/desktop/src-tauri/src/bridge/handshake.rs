@@ -3,16 +3,16 @@ use super::{
     clear_request_slots, clear_unavailable_other_symbols, disconnect,
     invalidate_validated_order_check, now_ms, protocol_error, protocol_error_component_outdated,
     protocol_error_session, protocol_error_token_mismatch, publish, publish_market,
-    publish_reconciliation_status, reconciliation_request_status, reset_reconciliation, send,
-    send_error, BridgeConnectionState, BridgeEvents, BridgeState, ExecutionAdapterState,
-    MarketSnapshot, PeerConnection, PendingReconciliation, ReconciliationStatus, TerminalIdentity,
+    queue_reconciliation, reset_reconciliation, send, send_error, BridgeConnectionState,
+    BridgeEvents, BridgeState, ExecutionAdapterState, MarketSnapshot, PeerConnection,
+    ReconciliationStatus, TerminalIdentity,
 };
 use crate::bridge::endpoint::BridgeEndpoint;
 use std::sync::Arc;
 use tokio::net::TcpStream;
 use trading_core::protocol::{
     initial_history_bars, Envelope, ErrorCode, HelloAckPayload, HelloPayload, HistoryRequest,
-    MessageType, ReconcileRequest, SymbolInfoRequest, TransferLimits, PROTOCOL_VERSION,
+    MessageType, SymbolInfoRequest, TransferLimits, PROTOCOL_VERSION,
 };
 
 /// A component version string from `hello`, or `None` when absent, not a
@@ -289,15 +289,16 @@ pub(crate) async fn run_handshake(
     if !state.is_current_session(&session_id) {
         return None;
     }
-    let reconcile_request = ReconcileRequest {
-        request_id: format!("rust-reconcile-{}", state.next_id()),
-        account_login: hello_payload.account_login.clone(),
-        broker_server: hello_payload.broker_server.clone(),
-        history_from_ms: now_ms().saturating_sub(7 * 24 * 60 * 60 * 1000).max(0),
-        max_history_orders: 500,
-        max_history_deals: 500,
-    };
-    if reconcile_request.validate().is_err() {
+    if queue_reconciliation(
+        events,
+        state,
+        adapter,
+        &session_id,
+        &hello_payload.account_login,
+        &hello_payload.broker_server,
+    )
+    .is_err()
+    {
         drop(session_work);
         protocol_error_session(
             events,
@@ -308,21 +309,6 @@ pub(crate) async fn run_handshake(
         );
         return None;
     }
-    *state
-        .pending_reconciliation
-        .lock()
-        .expect("pending reconciliation mutex poisoned") = Some(PendingReconciliation {
-        session_id: session_id.clone(),
-        request: reconcile_request.clone(),
-    });
-    publish_reconciliation_status(
-        events,
-        state,
-        reconciliation_request_status(&reconcile_request),
-    );
-    // A fresh request keeps the F-2 claim gate closed; it opens only when
-    // the response below reaches `Complete`.
-    adapter.set_reconciliation_complete(false);
     drop(session_work);
     Some(session_id)
 }

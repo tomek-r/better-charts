@@ -7,6 +7,9 @@ const IDENTITY_MAX_BYTES: usize = 128;
 
 const INVALID_HISTORY_HELLO: &str = "invalid history hello";
 
+/// The error of a permission report that names no account the session serves.
+const INVALID_TRADING_PERMISSION: &str = "invalid trading permission";
+
 /// A well-formed identity field: nonempty, trimmed, inside the byte bound.
 fn valid_identity(value: &str) -> bool {
     super::bounded_id(value, IDENTITY_MAX_BYTES)
@@ -222,6 +225,31 @@ pub struct HeartbeatAckPayload {
     pub sequence: u64,
 }
 
+/// The EA's report of the account's MT5 trading permission. It travels the
+/// open connection whenever the permission flips, so the host re-evaluates its
+/// dispatch gate without the EA reconnecting — a reconnect reloads the chart.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TradingPermissionPayload {
+    /// True while MT5 lets this account's EA send trade requests.
+    pub trading_enabled: bool,
+    /// Broker account login the permission was read from; it must name the
+    /// live session's account, or the session ends.
+    pub account_login: String,
+    /// Broker server of that account.
+    pub broker_server: String,
+}
+
+impl TradingPermissionPayload {
+    /// Refuses a malformed identity: a permission that names no account never
+    /// reaches the dispatch gate.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if !valid_identity(&self.account_login) || !valid_identity(&self.broker_server) {
+            return Err(INVALID_TRADING_PERMISSION);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ErrorPayload {
     pub code: ErrorCode,
@@ -240,4 +268,43 @@ pub enum ErrorCode {
     HandshakeRequired,
     SessionMismatch,
     InternalError,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A permission reported for the test account.
+    fn permission(trading_enabled: bool) -> TradingPermissionPayload {
+        TradingPermissionPayload {
+            trading_enabled,
+            account_login: "001234".to_owned(),
+            broker_server: "Broker-Demo".to_owned(),
+        }
+    }
+
+    #[test]
+    fn trading_permission_round_trips_over_the_wire() {
+        let wire = serde_json::to_value(permission(false)).expect("serialize permission");
+        let decoded: TradingPermissionPayload =
+            serde_json::from_value(wire).expect("deserialize permission");
+        assert!(!decoded.trading_enabled);
+        assert_eq!(decoded.account_login, "001234");
+        assert_eq!(decoded.broker_server, "Broker-Demo");
+        assert_eq!(decoded.validate(), Ok(()));
+    }
+
+    #[test]
+    fn trading_permission_refuses_a_malformed_identity() {
+        let blank = TradingPermissionPayload {
+            account_login: " ".to_owned(),
+            ..permission(true)
+        };
+        assert_eq!(blank.validate(), Err(INVALID_TRADING_PERMISSION));
+        let oversized = TradingPermissionPayload {
+            broker_server: "x".repeat(129),
+            ..permission(true)
+        };
+        assert_eq!(oversized.validate(), Err(INVALID_TRADING_PERMISSION));
+    }
 }

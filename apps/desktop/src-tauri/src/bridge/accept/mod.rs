@@ -1,16 +1,17 @@
 use super::{
     bridge_emit, clear_profile_bar_slots, clear_profile_request_slots, clear_validated_order_check,
-    invalidate_validated_order_check, AccountView, BridgeConnectionState, BridgeEvents,
+    invalidate_validated_order_check, now_ms, AccountView, BridgeConnectionState, BridgeEvents,
     BridgeState, BridgeStatus, BrokerSymbolView, ExecutionAdapterState, ExpectedOrderCheck,
     MarginRiskView, OrderCheckError, OrderCheckErrorView, OrderCheckResult, OrderCheckResultView,
-    ReconciliationStatus, SymbolInfoResult, SymbolSearchOutcome, SymbolSearchResult,
-    SymbolSearchResultView, ValidatedOrderCheck,
+    PendingReconciliation, ReconciliationStatus, SymbolInfoResult, SymbolSearchOutcome,
+    SymbolSearchResult, SymbolSearchResultView, ValidatedOrderCheck,
 };
 use rust_decimal::{Decimal, RoundingStrategy};
 use std::sync::Arc;
 use trading_core::margin_projection::{
     classify_margin_risk, project_margin_after_fill, MarginLevelsUnit,
 };
+use trading_core::protocol::ReconcileRequest;
 
 mod market;
 mod reconciliation;
@@ -308,6 +309,52 @@ pub(crate) fn reset_reconciliation(
         .lock()
         .expect("expected reconciliation mutex poisoned") = None;
     publish_reconciliation_status(events, state, status);
+}
+
+/// How far back a reconciliation request asks the terminal for closed history:
+/// one week of orders and deals.
+const RECONCILIATION_HISTORY_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// Closed orders and closed deals one reconciliation request asks the terminal
+/// for.
+const RECONCILIATION_HISTORY_LIMIT: usize = 500;
+
+/// Queues the reconciliation request the live `session_id` needs before it may
+/// dispatch anything, and closes the F-2 claim gate until its answer reaches
+/// `Complete`. The caller holds `session_work`, so the request cannot land on a
+/// session that has already ended. A request the protocol refuses is reported
+/// as `Err` for the caller to answer, and changes nothing.
+pub(crate) fn queue_reconciliation(
+    events: &Arc<dyn BridgeEvents>,
+    state: &BridgeState,
+    adapter: &ExecutionAdapterState,
+    session_id: &str,
+    account_login: &str,
+    broker_server: &str,
+) -> Result<(), &'static str> {
+    let request = ReconcileRequest {
+        request_id: format!("rust-reconcile-{}", state.next_id()),
+        account_login: account_login.to_owned(),
+        broker_server: broker_server.to_owned(),
+        history_from_ms: now_ms().saturating_sub(RECONCILIATION_HISTORY_MS).max(0),
+        max_history_orders: RECONCILIATION_HISTORY_LIMIT,
+        max_history_deals: RECONCILIATION_HISTORY_LIMIT,
+    };
+    request
+        .validate()
+        .map_err(|_| "invalid reconciliation request")?;
+    *state
+        .pending_reconciliation
+        .lock()
+        .expect("pending reconciliation mutex poisoned") = Some(PendingReconciliation {
+        session_id: session_id.to_owned(),
+        request: request.clone(),
+    });
+    publish_reconciliation_status(events, state, reconciliation_request_status(&request));
+    // A fresh request keeps the F-2 claim gate closed; it opens only when the
+    // terminal's response reaches `Complete`.
+    adapter.set_reconciliation_complete(false);
+    Ok(())
 }
 
 /// Why a protocol error was reported. `ComponentOutdated` is fixed by

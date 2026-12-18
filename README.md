@@ -87,7 +87,7 @@ remain the fallback, for example when MT5 is not found.
    with the same inputs (MT5 runs one expert per chart).
 6. For trading, enable **Allow order execution** in app settings and restart.
    MT5 Algo Trading, EA/account permissions and reconciliation must also permit
-   execution. Reattach the EA if MT5 trading permissions change after connecting.
+   execution. The app follows later changes of the MT5 trading permissions by itself.
 
 Trading and MT5 auto-start are disabled by default. The gear icon reopens
 settings; saved changes apply at once (a new bridge address, token or frame size

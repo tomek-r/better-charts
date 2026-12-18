@@ -3,7 +3,7 @@
 //| MT5 bridge: market data and guarded trading commands.   |
 //+------------------------------------------------------------------+
 #property strict
-#define BRIDGE_EXPERT_VERSION "1.025"
+#define BRIDGE_EXPERT_VERSION "1.026"
 #property version BRIDGE_EXPERT_VERSION
 #property description "Better Charts MT5 bridge: market data and trading commands."
 
@@ -102,7 +102,11 @@ string g_active_timeframe_name="";
 ENUM_TIMEFRAMES g_active_timeframe=PERIOD_M1;
 string g_identity_login="";
 string g_identity_server="";
-bool g_hello_trading_enabled=false;
+// The trading permission the app was last told, by the hello or a
+// trading_permission frame.
+bool g_reported_trading_enabled=false;
+// The terminal lost its broker connection since the hello.
+bool g_broker_link_dropped=false;
 string g_last_account_payload="";
 bool g_have_account_snapshot=false;
 string g_last_portfolio_payload="";
@@ -505,9 +509,11 @@ bool SendHello()
    const string broker_server=JsonEscape(AccountInfoString(ACCOUNT_SERVER));
    g_identity_login=account_login;
    g_identity_server=AccountInfoString(ACCOUNT_SERVER);
-   // Rust reads this once per session; remembered so a later change reconnects.
-   g_hello_trading_enabled=TradingEnabled();
-   string hello=StringFormat("{\"v\":%d,\"type\":\"hello\",\"id\":\"ea-%I64u\",\"session_id\":null,\"sent_at_ms\":%I64u,\"payload\":{\"token\":\"%s\",\"terminal_id\":\"%s\",\"terminal_build\":%s,\"account_login\":\"%s\",\"broker_server\":\"%s\",\"chart_symbol\":\"%s\",\"expert_version\":\"%s\",\"partial_close\":true,\"tick_stream\":true,\"supported_timeframes\":%s,\"trading_enabled\":%s,\"transfer_limits\":{\"max_frame_bytes\":%u,\"max_ticks_per_page\":%u}}}",BRIDGE_PROTOCOL_VERSION,g_message_id,(ulong)TimeGMT()*1000,JsonEscape(InpBridgeToken),terminal_id,terminal_build,account_login,broker_server,JsonEscape(_Symbol),BRIDGE_EXPERT_VERSION,SupportedTimeframesJson(),(g_hello_trading_enabled ? "true" : "false"),InpBridgeMaxFrameMiB*1048576,InpBridgeMaxTicksPerPage);
+   // Rust reads trading_enabled from the hello first; remembered so a later
+   // change is reported against what the app was told.
+   g_reported_trading_enabled=TradingEnabled();
+   g_broker_link_dropped=(TerminalInfoInteger(TERMINAL_CONNECTED)==0);
+   string hello=StringFormat("{\"v\":%d,\"type\":\"hello\",\"id\":\"ea-%I64u\",\"session_id\":null,\"sent_at_ms\":%I64u,\"payload\":{\"token\":\"%s\",\"terminal_id\":\"%s\",\"terminal_build\":%s,\"account_login\":\"%s\",\"broker_server\":\"%s\",\"chart_symbol\":\"%s\",\"expert_version\":\"%s\",\"partial_close\":true,\"tick_stream\":true,\"supported_timeframes\":%s,\"trading_enabled\":%s,\"transfer_limits\":{\"max_frame_bytes\":%u,\"max_ticks_per_page\":%u}}}",BRIDGE_PROTOCOL_VERSION,g_message_id,(ulong)TimeGMT()*1000,JsonEscape(InpBridgeToken),terminal_id,terminal_build,account_login,broker_server,JsonEscape(_Symbol),BRIDGE_EXPERT_VERSION,SupportedTimeframesJson(),(g_reported_trading_enabled ? "true" : "false"),InpBridgeMaxFrameMiB*1048576,InpBridgeMaxTicksPerPage);
    return SendFrame(hello);
   }
 
@@ -616,13 +622,26 @@ bool DisconnectIfAccountIdentityChanged()
    return true;
   }
 
-// The app reads trading_enabled only from the hello, so a mid-session change is
-// applied by reconnecting, which carries the current value in the new hello.
-bool DisconnectIfTradingPermissionChanged()
+// A mid-session permission change travels over the open connection, so the chart
+// keeps its bars instead of reloading. A broker link the terminal lost still
+// reconnects, because that reload refills the bars the chart missed meanwhile.
+bool ReportTradingPermissionChange()
   {
-   if(TradingEnabled()==g_hello_trading_enabled) return false;
-   DisconnectAndRetry("trading permission changed");
-   return true;
+   const bool trading_enabled=TradingEnabled();
+   if(TerminalInfoInteger(TERMINAL_CONNECTED)==0) g_broker_link_dropped=true;
+   if(trading_enabled==g_reported_trading_enabled) return false;
+   if(g_broker_link_dropped)
+     {
+      DisconnectAndRetry("trading permission changed");
+      return true;
+     }
+   if(!SendTradingPermission(trading_enabled))
+     {
+      DisconnectAndRetry("trading permission send failed");
+      return true;
+     }
+   g_reported_trading_enabled=trading_enabled;
+   return false;
   }
 
 // The envelope every frame shares, up to the payload: protocol version, type,
@@ -638,6 +657,17 @@ string SessionEnvelopePrefix(const string type,const string id_prefix,const stri
 string SessionEnvelope(const string type,const string id_prefix,const string payload,const string id_override="")
   {
    return SessionEnvelopePrefix(type,id_prefix,id_override)+payload+"}";
+  }
+
+// The permission the terminal grants now, stamped with the account it belongs
+// to so the host matches the frame to the session it holds.
+bool SendTradingPermission(const bool trading_enabled)
+  {
+   const string payload=StringFormat("{\"trading_enabled\":%s,\"account_login\":\"%s\",\"broker_server\":\"%s\"}",
+                                     (trading_enabled ? "true" : "false"),
+                                     JsonEscape(IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN))),
+                                     JsonEscape(AccountInfoString(ACCOUNT_SERVER)));
+   return SendFrame(SessionEnvelope("trading_permission","ea-trading-permission-",payload));
   }
 
 bool PollAccountSnapshot()
@@ -3111,7 +3141,7 @@ void OnTimer()
    // Checked before any emission this turn (heartbeat stamps the live
    // broker_server), not only inside the snapshot polls.
    if(g_state==BRIDGE_READY && DisconnectIfAccountIdentityChanged()) return;
-   if(g_state==BRIDGE_READY && DisconnectIfTradingPermissionChanged()) return;
+   if(g_state==BRIDGE_READY && ReportTradingPermissionChange()) return;
    PollMarketData();
    const ulong now=GetTickCount64();
    if(g_state==BRIDGE_READY)

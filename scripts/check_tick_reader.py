@@ -19,11 +19,40 @@ class BridgeEaSourceGuards(unittest.TestCase):
                      "ACCOUNT_LOGIN", "ACCOUNT_TRADE_ALLOWED", "ACCOUNT_TRADE_EXPERT"):
             self.assertIn(flag, helper)
         # The hello advertises the remembered value read from the same helper, so
-        # the timer pass can compare against exactly what the app was told.
-        self.assertIn("g_hello_trading_enabled=TradingEnabled();", EA)
-        self.assertIn('g_hello_trading_enabled ? "true" : "false"', EA)
-        self.assertIn("if(TradingEnabled()==g_hello_trading_enabled) return false;", EA)
-        self.assertIn('DisconnectAndRetry("trading permission changed")', EA)
+        # the timer pass can compare against exactly what the app was told. It
+        # also remembers a broker link the terminal had already lost, which is
+        # the one case a permission change still reconnects for.
+        hello = EA.split("bool SendHello()\n", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn("g_reported_trading_enabled=TradingEnabled();", hello)
+        self.assertIn('g_reported_trading_enabled ? "true" : "false"', hello)
+        self.assertIn("g_broker_link_dropped=(TerminalInfoInteger(TERMINAL_CONNECTED)==0);", hello)
+        # A mid-session change is reported over the open connection, so the
+        # chart keeps its bars; only a lost broker link reconnects.
+        report = EA.split("bool ReportTradingPermissionChange()\n", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn("if(trading_enabled==g_reported_trading_enabled) return false;", report)
+        self.assertIn("if(g_broker_link_dropped)", report)
+        self.assertLess(
+            report.index("if(g_broker_link_dropped)"),
+            report.index('DisconnectAndRetry("trading permission changed")'),
+        )
+        self.assertLess(
+            report.index('DisconnectAndRetry("trading permission changed")'),
+            report.index("SendTradingPermission("),
+        )
+        self.assertIn("g_reported_trading_enabled=trading_enabled;", report)
+        # The frame names the account the permission belongs to, so the host can
+        # match it to the session it holds.
+        send = EA.split("bool SendTradingPermission(const bool trading_enabled)\n", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn('SessionEnvelope("trading_permission","ea-trading-permission-",payload)', send)
+        self.assertIn(r'\"trading_enabled\":', send)
+        self.assertIn("account_login", send)
+        self.assertIn("broker_server", send)
+        # Only a live session has an open connection to report over.
+        on_timer = EA.split("void OnTimer()\n", 1)[1].split("int OnInit()\n", 1)[0]
+        self.assertIn("if(g_state==BRIDGE_READY && ReportTradingPermissionChange()) return;", on_timer)
+        self.assertEqual(on_timer.count("ReportTradingPermissionChange("), 1)
+        self.assertNotIn("g_hello_trading_enabled", EA)
+        self.assertNotIn("DisconnectIfTradingPermissionChanged", EA)
         self.assertIn('TradingEnabled() ? "yes" : "no"', EA)
         self.assertEqual(EA.count("if(!TradingEnabled())"), 2)
         self.assertNotIn("trading_enabled=yes", EA)
@@ -93,7 +122,7 @@ class BridgeEaSourceGuards(unittest.TestCase):
         # serves the chart's window and every page, so a history or tick history request
         # that reaches the EA's socket fails closed with a correlated error
         # naming the history reader, and the session stays up.
-        self.assertIn('#define BRIDGE_EXPERT_VERSION "1.025"', EA)
+        self.assertIn('#define BRIDGE_EXPERT_VERSION "1.026"', EA)
         # A symbol record carries the symbol's weekly quote hours (EA 1.025), which
         # the host uses to close an N-tick bar at a trading break.
         self.assertIn('\\"quote_sessions\\":"+QuoteSessionsJson(symbol)', EA)

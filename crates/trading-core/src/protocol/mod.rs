@@ -21,6 +21,7 @@ pub use account::{
 pub use control::{
     Envelope, ErrorCode, ErrorPayload, HeartbeatAckPayload, HeartbeatPayload, HelloAckPayload,
     HelloPayload, HistoryHelloAckPayload, HistoryHelloPayload, MarketSessionStatus,
+    TradingPermissionPayload,
 };
 pub use framing::{
     decode_json, encode_frame, encode_frame_with_limit, encode_json, FrameDecoder, FrameError,
@@ -98,6 +99,7 @@ pub enum MessageType {
     HistoryHelloAck,
     Heartbeat,
     HeartbeatAck,
+    TradingPermission,
     HistoryRequest,
     HistorySnapshot,
     ChartFeedRequest,

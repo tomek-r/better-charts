@@ -152,6 +152,8 @@ export function useOrderTicketOrderCheckEffects(ticket: OrderTicketOrderCheckEff
     account?.currency,
     account?.currencyDigits,
     status.state,
+    // The backend invalidates the check on a permission change that keeps the session.
+    status.tradingEnabled,
     riskSide,
     entry,
     stopLoss,

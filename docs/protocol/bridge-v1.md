@@ -55,7 +55,7 @@ token is required outside development builds.
 {
   "token": "example-token", "terminal_id": "installation-instance-id", "terminal_build": 5000,
   "account_login": "12345678", "broker_server": "Broker-Demo", "chart_symbol": "NAS100",
-  "expert_version": "1.025", "trading_enabled": false,
+  "expert_version": "1.026", "trading_enabled": false,
   "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
   "partial_close": true,
   "tick_stream": true,
@@ -85,17 +85,38 @@ sends there.
 The EA's `hello.trading_enabled` is a permission snapshot: MT5 must be connected
 with a nonzero account login, and terminal Algo Trading, EA trading, account
 trading, and account expert trading must all be allowed. The EA rechecks these
-permissions before accepting and dispatching commands. Since EA 1.008 a change
-of this permission mid-session makes the EA reconnect (`trading permission
-changed`), so the next hello carries the current value; no reattach is needed.
-The new session still requires the handshake and complete reconciliation. The
-app exposes the advertised value to the UI as `tradingEnabled` (display only).
+permissions before accepting and dispatching commands. A change of this
+permission mid-session needs no reattach: since EA 1.026 the EA reports it with
+`trading_permission` (below) over the open connection. The app exposes the last
+reported value to the UI as `tradingEnabled` (display only).
 `hello_ack.trading_enabled` advertises
 the server's permission; the app's local Settings permission is an additional
 startup restriction, optionally overridden with `MT5_BRIDGE_TRADING_ENABLED`.
 Neither flag submits a command or bypasses execution gates.
 
-The app requires an exact EA `expert_version` match (`1.025` for this build).
+**`trading_permission` payload (EA → Rust, EA 1.026+):**
+
+```json
+{"trading_enabled": false, "account_login": "12345678", "broker_server": "Broker-Demo"}
+```
+
+The EA sends it when the permission differs from the value it last reported, for
+example after the Algo Trading button is switched. EA 1.008 to 1.025 reconnected
+instead, which made the app load the whole chart again. The session, the chart's
+window, its live feed and the history connection stay as they are. The order side
+starts over exactly as it does for a new session: queued commands are dropped
+(`QueueDropped`), a command in flight becomes `unknown` and is never retried, a
+validated OrderCheck is discarded, the dispatch gate takes the new value, and Rust
+sends a fresh `reconcile_request`; nothing dispatches before it is answered
+completely. An answer to the earlier request is ignored.
+
+Rust ends the session when the account or server is not the session's own, and
+answers a malformed payload with `INVALID_MESSAGE` before ending it. The EA still
+reconnects (`trading permission changed`) when the terminal lost its broker
+connection since the hello, because the new session's window refills the bars the
+chart missed, and when the frame cannot be sent.
+
+The app requires an exact EA `expert_version` match (`1.026` for this build).
 Since EA 1.023 the EA serves no history at all: every `history_request` and
 every `tick_history_request` that reaches its socket is answered with the
 correlated error `history is served by the history reader` (see "History
@@ -1070,13 +1091,14 @@ schema remain compatible; replay preserves stored intent semantics.
 
 Rust sends submit/modify/close/cancel commands; only the EA calls MT5 trading
 APIs. Dispatch requires all three gates: `DISPATCH_ENABLED=true`, active
-handshake `trading_enabled=true`, and complete reconciliation. Journal
+handshake `trading_enabled=true` (or the last `trading_permission`), and complete
+reconciliation. Journal
 availability, the immutable app startup trading permission, and active-session
 binding are also required when claiming a
 queued command. Account/broker identity must agree with the session.
 
 The Rust queue holds at most 32 pending commands, with one in flight. Session
-loss/change drains it; reconnect never replays or automatically retries
+loss/change or a `trading_permission` change drains it; reconnect never replays or automatically retries
 commands. The EA keeps a bounded registry of 512 commands, evicting inactive
 records when needed, and journals acceptance before broker submission. Rust's
 journal is append-only and fail-closed.

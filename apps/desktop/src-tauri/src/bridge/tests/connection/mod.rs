@@ -32,6 +32,7 @@ mod profile_bars_tests;
 mod reconciliation_execution_tests;
 mod restart_status_tests;
 mod selection_restore_tests;
+mod trading_permission_tests;
 mod transfer_profile_tests;
 
 /// Records events the server would emit to the frontend.

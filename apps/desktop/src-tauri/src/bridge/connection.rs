@@ -14,8 +14,9 @@ use super::{
     portfolio_snapshot, protocol_error, protocol_error_session, publish, quote_update, read_one,
     reconcile_error, reconcile_snapshot, risk_quote_error, risk_quote_result, run_handshake,
     send_error, serve_history_connection, symbol_info, symbol_search, tauri_events, tick_history,
-    tick_history_error, tick_price_history, tick_stream, BridgeConnectionState, BridgeEvents,
-    BridgeState, ExecutionAdapterState, FrameSource, HANDSHAKE_TIMEOUT, HEARTBEAT_TIMEOUT,
+    tick_history_error, tick_price_history, tick_stream, trading_permission, BridgeConnectionState,
+    BridgeEvents, BridgeState, ExecutionAdapterState, FrameSource, HANDSHAKE_TIMEOUT,
+    HEARTBEAT_TIMEOUT,
 };
 use crate::bridge::endpoint::BridgeEndpoint;
 use std::{net::SocketAddr, sync::Arc};
@@ -228,6 +229,7 @@ pub(crate) async fn handle_connection(
             MessageType::Heartbeat => {
                 heartbeat(&mut stream, &inbound, message, &mut last_heartbeat).await
             }
+            MessageType::TradingPermission => trading_permission(&inbound, message).await,
             MessageType::OrderCommandUpdate => {
                 order_command_update(&mut stream, &inbound, message).await
             }
