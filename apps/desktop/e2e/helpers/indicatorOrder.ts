@@ -56,14 +56,32 @@ const CANDLE_SERIES_TYPE = 'Candlestick';
  * with a greater index paints over the candles and one with a smaller index under them.
  */
 export async function barsSeriesOrder(page: Page): Promise<number> {
+  return pricePaneSeriesIndex(page, CANDLE_SERIES_TYPE);
+}
+
+/**
+ * The index the price pane draws `seriesType` at, which is the series order a bar style's own series holds there;
+ * -1 while the pane draws no such series.
+ */
+export async function pricePaneSeriesIndex(page: Page, seriesType: string): Promise<number> {
   const types = await page.evaluate(() => window.__chartTest!.priceSeriesTypes());
-  return types.indexOf(CANDLE_SERIES_TYPE);
+  return types.indexOf(seriesType);
 }
 
 /** Whether the chart paints the plots of `instanceId` over the price bars; false while it draws no plot there. */
 export async function paintsOverBars(page: Page, instanceId: string): Promise<boolean> {
   const order = await seriesOrderOf(page, instanceId);
   return order !== null && order > (await barsSeriesOrder(page));
+}
+
+/**
+ * Whether the chart paints the plot of `instanceId` over the series `seriesType` names, which is the one the chosen
+ * bar style draws in the price bars' place; false while either series is missing from the price pane.
+ */
+export async function paintsOverBarStyle(page: Page, instanceId: string, seriesType: string): Promise<boolean> {
+  const barsIndex = await pricePaneSeriesIndex(page, seriesType);
+  const order = await seriesOrderOf(page, instanceId);
+  return barsIndex !== -1 && order !== null && order > barsIndex;
 }
 
 /** Whether the chart paints `top` over `under`: the saved order's first is the higher series order. */

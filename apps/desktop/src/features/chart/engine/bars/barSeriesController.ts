@@ -47,8 +47,9 @@ export class BarSeriesController {
     private readonly candles: ISeriesApi<'Candlestick'>,
     chart: IChartApi,
   ) {
-    // Built after the surface's series (see createChartSurface), so its series paints above them.
-    this.barStyle = new BarStyleSeries(chart);
+    // The bars take the anchor's paint order when they are added, so their place does not depend on the
+    // order the surface's own series arrive in.
+    this.barStyle = new BarStyleSeries(chart, this.candles);
   }
 
   get bars(): readonly RenderBar[] {

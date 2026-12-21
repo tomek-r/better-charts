@@ -112,7 +112,8 @@ function sameFootprints(first: BarFootprints, second: BarFootprints): boolean {
 /**
  * The second series that draws the chart's bars while the bar style is not candles. The anchor series
  * stays the one every primitive, the price format and the price fit read, so this series draws the bars
- * and nothing else, and it is added last so it paints above them.
+ * and nothing else, and it sits directly over the anchor in the paint order, where the object tree lists
+ * the bars row, so the indicators listed over that row paint over it.
  */
 export class BarStyleSeries {
   private appearance: BarStyleAppearance = DEFAULT_BAR_STYLE_APPEARANCE;
@@ -132,7 +133,10 @@ export class BarStyleSeries {
   /** The writes made so far, whose counts the test hook copies out to prove what a publish costs. */
   private readonly writeCount = { data: 0, update: 0 };
 
-  constructor(private readonly chart: IChartApi) {}
+  constructor(
+    private readonly chart: IChartApi,
+    private readonly anchor: ISeriesApi<'Candlestick'>,
+  ) {}
 
   /**
    * Draws `appearance` over `bars`. A style of another series cannot be repainted into the new one, so a
@@ -344,9 +348,21 @@ export class BarStyleSeries {
     this.series = drawn.series;
     this.options = drawn.options;
     this.drawnStyle = appearance.style;
+    if (repainted === null) {
+      this.liftOverAnchor(drawn.series);
+    }
     this.syncBaselineLevel(drawn.series, appearance);
     // A series added again for another style starts visible, so the bars' own state is applied to it.
     this.applyBarsHidden();
+  }
+
+  /**
+   * Puts a newly added series directly over the anchor, because the library adds every series on top of
+   * the pane and an indicator listed over the bars row must paint over the bars from the first paint.
+   */
+  private liftOverAnchor(series: ISeriesApi<SeriesType>): void {
+    const directlyOverAnchor = this.anchor.seriesOrder() + 1;
+    series.setSeriesOrder(directlyOverAnchor);
   }
 
   /** Writes whether the bars are hidden into the series' options, and into the copy the test hook reads. */

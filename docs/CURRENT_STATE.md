@@ -749,7 +749,7 @@ the way TradingView lists its objects. A click on a row selects that drawing on 
 hovering a row reveals Settings, Lock, Hide/Show and Remove buttons (the floating
 toolbar's order), a double click or the Settings button opens the drawing's settings dialog, and Delete or Backspace removes the drawing of the focused row.
 Arrow keys walk the rows. The price bars have a row of their own (the chart's symbol and
-timeframe, e.g. "EURUSD, 1H", with a candlestick icon) at their place in the stacking order,
+timeframe, e.g. "EURUSD, 1H", with a candlestick icon) at their place in the stacking order (every bar type draws there, Volume footprint included),
 and a hover shows its one button, Hide/Show price bars. Hiding stops the chart drawing the
 bars of its main series — the candles, bars or line the bar type chooses, and the last price
 they label — while the drawings and indicators stay; the row then keeps its crossed eye in
