@@ -1245,8 +1245,8 @@ export async function installTauriStub(
     /**
      * The draw a range read rebuilds once an older ask reads back past its oldest tick: the whole series of
      * every tick the read now covers — the live ones it has taken included — which replaces the chart's bars.
-     * It takes older ticks a pane at a time until the series holds `olderBars` bars more than the ticks already
-     * covered, and the read ends once none is left.
+     * It steps back by the ticks still wanted at a time until the series holds `olderBars` bars more than the ticks
+     * already covered, and the read ends once none is left.
      */
     function rebuiltRangeDrawOf(read: HeldChartTickRead, range: StubRange, olderBars: number): Record<string, unknown> {
       const priced = pricedTicksOf(read.symbol, read.priceBasis);
@@ -1257,7 +1257,7 @@ export async function installTauriStub(
       const drawnBars = series.bars.length;
       let olderEnd = olderTicks.length;
       while (olderEnd > 0 && series.bars.length - drawnBars < olderBars) {
-        const pageStart = Math.max(0, olderEnd - read.paneBars);
+        const pageStart = Math.max(0, olderEnd - Math.max(1, olderBars - (series.bars.length - drawnBars)));
         cursor = olderTicks[pageStart]?.timeMs ?? cursor;
         olderEnd = pageStart;
         covered = ticksCoveredOf(priced, cursor, read.newestMs);

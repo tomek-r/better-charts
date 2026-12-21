@@ -92,6 +92,12 @@ export function useTickPickPending(): boolean {
   return useStore(stores.market, (state) => state.tickPickPending);
 }
 
+/** The loaded share (0 to 1) of the older bars the chart misses, undefined while none is loading. */
+export function useOlderBarsProgress(): number | undefined {
+  const stores = useBridgeStoresOf('useOlderBarsProgress');
+  return useStore(stores.market, (state) => state.olderBarsProgress);
+}
+
 export function useBridgeQuoteSelector<T>(selector: (quote: QuoteSnapshot | undefined) => T): T {
   const stores = useBridgeStoresOf('useBridgeQuoteSelector');
   return useStore(stores.quote, (state) => selector(state.quote));

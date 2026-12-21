@@ -10,6 +10,7 @@ import { useErrorNotification } from '../../shared/ui/notification/ErrorNotifica
 import { offersTextEditing } from '../../shared/ui/textEditing/textEditingTarget';
 import { LoadingMessage } from '../../shared/ui/loading/LoadingMessage';
 import { HistoryWaitNotice } from './historyWait/HistoryWaitNotice';
+import { OlderBarsProgress } from './olderBars/OlderBarsProgress';
 import { useAppPlatform } from '../settings/AppSettingsProvider';
 import { useBridgeReconnectWait } from '../settings/setup/useBridgeReconnectWait';
 import { useChartContextMenu } from './contextMenu/useChartContextMenu';
@@ -65,6 +66,7 @@ function ChartFrame({
   return (
     <div className="chart-frame" onContextMenu={onContextMenu}>
       <div ref={chartHost} className="chart-host" aria-label="Market chart" tabIndex={0} />
+      <OlderBarsProgress />
       {children}
       {menu}
       {scalesAndLinesMenu}

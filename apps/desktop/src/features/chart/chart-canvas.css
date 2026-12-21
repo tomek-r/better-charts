@@ -77,3 +77,33 @@
   background: var(--color-sell-fill-translucent);
   font-size: 12px;
 }
+
+/* Fills of the older bars a tick-built chart misses: a thin bar along the frame's top edge, above the chart's
+   layers and below the menus hung in the frame. */
+.older-bars-progress {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 5;
+  height: 3px;
+  overflow: hidden;
+  background: var(--color-border);
+  pointer-events: none;
+}
+
+.older-bars-progress-fill {
+  width: 100%;
+  height: 100%;
+  background: var(--color-accent);
+  transform-origin: left center;
+  /* At least 2% wide so a fill that has only just begun still shows. */
+  transform: scaleX(max(0.02, var(--older-bars-progress, 0)));
+  transition: transform 120ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .older-bars-progress-fill {
+    transition: none;
+  }
+}

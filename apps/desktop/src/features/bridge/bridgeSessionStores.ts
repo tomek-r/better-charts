@@ -24,6 +24,8 @@ interface BridgeMarketStoreState {
   symbolLoading: boolean;
   /** A pick or restore whose bars a tick interval reads from raw ticks: the chart waits until they land. */
   tickPickPending: boolean;
+  /** The loaded share (0 to 1) of the older bars the chart misses, undefined while none is loading. */
+  olderBarsProgress: number | undefined;
   chartError: string | undefined;
   /** When the pending initial history request of the current selection started; drives the wait notice. */
   historyWaitStartedAtMs: number | undefined;
@@ -59,6 +61,7 @@ export function createBridgeSessionStores() {
       loadingTimeframe: undefined,
       symbolLoading: false,
       tickPickPending: false,
+      olderBarsProgress: undefined,
       chartError: undefined,
       historyWaitStartedAtMs: undefined,
       historyUnavailable: undefined,
