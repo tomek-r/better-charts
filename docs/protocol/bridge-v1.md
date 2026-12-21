@@ -55,7 +55,7 @@ token is required outside development builds.
 {
   "token": "example-token", "terminal_id": "installation-instance-id", "terminal_build": 5000,
   "account_login": "12345678", "broker_server": "Broker-Demo", "chart_symbol": "NAS100",
-  "expert_version": "1.026", "trading_enabled": false,
+  "expert_version": "1.027", "trading_enabled": false,
   "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
   "partial_close": true,
   "tick_stream": true,
@@ -116,7 +116,7 @@ reconnects (`trading permission changed`) when the terminal lost its broker
 connection since the hello, because the new session's window refills the bars the
 chart missed, and when the frame cannot be sent.
 
-The app requires an exact EA `expert_version` match (`1.026` for this build).
+The app requires an exact EA `expert_version` match (`1.027` for this build).
 Since EA 1.023 the EA serves no history at all: every `history_request` and
 every `tick_history_request` that reaches its socket is answered with the
 correlated error `history is served by the history reader` (see "History
@@ -222,7 +222,7 @@ like the EA's `hello`.
 {
   "token": "example-token", "terminal_id": "installation-instance-id",
   "terminal_build": 5000, "account_login": "12345678",
-  "broker_server": "Broker-Demo", "history_reader_version": "1.002",
+  "broker_server": "Broker-Demo", "history_reader_version": "1.004",
   "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
   "tick_price_counts": true, "tick_footprint_counts": true,
   "other_symbol_series": true
@@ -1296,11 +1296,18 @@ other than the chart's is ignored.
 first quote's `time_msc` — on every changed quote and sends one `tick_stream`
 frame **before** that `quote_update`, then moves the cursor to the frame's
 `to_ms`. The EA reads that stream with `CopyTicks` only while the terminal is
-connected (`TERMINAL_CONNECTED`) and the chart symbol is synchronized
-(`SymbolIsSynchronized`), because an unsynchronized symbol is where the call can
-block its timer for up to 45 s; while either is missing it restarts the stream at
-a later quote, and the host reads the uncovered window from the history
-reader as before. A frame is bounded by `max_ticks_per_page` and by
+connected (`TERMINAL_CONNECTED`), the chart symbol is synchronized
+(`SymbolIsSynchronized`), and — since EA 1.027 — the history reader has read the
+symbol's recent ticks: measured 2026-12-21, one second after a terminal start the
+symbol already reported itself connected and synchronized, yet `CopyTicks`
+blocked the EA's timer, and with it every order command, for about 70 s while MT5
+still loaded the ticks, and the app dropped the session after 6 s. The reader
+takes that wait on its own thread and tells the EA through the temporary terminal
+global variable `BetterChartsTicksReady.<symbol>` (no wire change), set only
+after it read a tick page ending near the symbol's last quote; the EA drops the
+marks on start and while the broker link is down, because MT5 may load the ticks
+again. While any of the three is missing the stream restarts at a later quote,
+and the host reads the uncovered window from the history reader as before. A frame is bounded by `max_ticks_per_page` and by
 `max_frame_bytes`; a read it truncated ends the frame at the first millisecond it
 could not include whole, and the next frame continues from there. A millisecond
 holding more ticks than one frame may is logged and restarts the stream at a

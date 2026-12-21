@@ -33,6 +33,18 @@ stops before the reader showed there: the template is deleted on stop, so
 that chart would otherwise stay empty in the MT5 profile and a new one
 would be opened on the next start.
 
+EA version `1.027` reads the live tick stream only once the history reader
+(version `1.004`) has read that symbol's recent ticks, so a terminal restart no
+longer freezes it — and every order command — while MT5 still loads the ticks:
+the reader marks each symbol it has read recently with the temporary terminal
+global variable `BetterChartsTicksReady.<symbol>`, and the EA drops the marks when
+it starts and while the broker link is down. A copy that gives way or hands off
+closes its chart when our experts opened it and it holds no indicator, extra
+window or object; empty charts left by earlier versions carry no mark and must be
+closed by hand. The mark of a chart our experts opened
+(`BetterChartsOwnChart.<chart id>`) is deleted with that chart, or when the EA is
+removed from it.
+
 EA version `1.026` reports a changed MT5 trading permission (for example the Algo
 Trading button) with a `trading_permission` message over the open connection, so
 the app no longer loads the whole chart again. The app treats its order side like a
@@ -99,7 +111,7 @@ finishes the scan.
 ## History reader
 
 [BetterChartsHistoryReader.mq5](Experts/BetterChartsHistoryReader.mq5) is a
-read-only expert (version `1.002`) that takes all history work off the EA's
+read-only expert (version `1.004`) that takes all history work off the EA's
 timer: the chart's window, the older-history pages for any symbol, the indicator
 series, the profile's bar pages and every tick page. MT5 runs one expert per
 chart, so it needs a chart of its own: the in-app install copies it into

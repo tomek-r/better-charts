@@ -101,12 +101,16 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   arrive only on a changed quote, so a quiet feed streams nothing; a millisecond
   holding more ticks than one frame may restarts the stream, and that window is then
   read from the history reader; and the stream needs EA 1.021, so older EAs keep the request path
-  unchanged. The EA reads the live stream with
-  `CopyTicks` only while the terminal is connected and the symbol is synchronized,
+  unchanged. After a restart MT5 itself can take over a minute to serve the first ticks,
+  so a tick-built interval waits that long. The EA reads the live stream with
+  `CopyTicks` only while the terminal is connected, the symbol is synchronized and
+  the history reader has read the symbol's recent ticks (EA 1.027; the reader marks
+  that in the temporary terminal global variable `BetterChartsTicksReady.<symbol>`
+  and the EA drops the marks on start and while the broker link is down),
   restarting at a later quote otherwise: the one deliberate exception to the rule
   that the EA reads no ticks itself, since every tick read is the history reader's.
 - History needs the running history reader: the read-only
-  `BetterChartsHistoryReader` (an expert advisor, version 1.002, on a chart of its
+  `BetterChartsHistoryReader` (an expert advisor, version 1.004, on a chart of its
   own because MT5 runs one expert per chart) opens its own connection to the bridge
   port and is the only program that serves history — the chart's window,
   older-history pages for any symbol, indicator series, every tick read (those
@@ -143,11 +147,15 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   try waits 60 s. A chart opened for the reader that still runs no reader when the
   bridge EA stops is closed with it (EA 1.024): the template is gone then, so the
   chart would stay empty in the profile. Of two readers the one on the older chart
-  removes itself. While a live session has no reader bound, the chart's wait
-  notice says so instead of counting down. The template rewrite relies on MT5 saving a template
+  removes itself, closing its chart when our experts opened it and it holds no
+  indicator, extra window or object; an empty chart left by an earlier version
+  carries no mark and must be closed by hand. While a live session has no reader
+  bound, the chart's wait notice says so instead of counting down. The template rewrite relies on MT5 saving a template
   to `\Files\` and on the `<expert>` block's `name=`/`path=` lines. EA 1.022 to
   1.025 and the reader 1.002 compile in MetaEditor and work on the owner's terminal
-  (confirmed 2026-12-18). The mock's four modes (`smoke`, `reconcile`, `search`,
+  (confirmed 2026-12-18). EA 1.027 and the reader 1.004 compile
+  through the in-app install and work on the owner's terminal (2026-12-21); a first
+  start after a long pause, when MT5 has many ticks to fetch, is not measured yet. The mock's four modes (`smoke`, `reconcile`, `search`,
   `ordercheck`) passed against the running desktop app on Linux the same day.
 - A tick interval reads time to the second: the time axis shows `HH:MM:SS` (the
   library is asked to show seconds only while a tick interval is drawn, and in
@@ -258,7 +266,10 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   `MQL5/Profiles/Templates/BetterChartsBridgeHandoff.tpl`, opens an ordinary chart of
   the same symbol and period, applies the template there and removes itself from the
   startup chart; the new chart is kept across restarts, and the app deletes the
-  template with the other startup files. The EA keeps one copy per terminal:
+  template with the other startup files. A copy that hands off or gives way closes
+  its own chart when our experts opened it and it holds no indicator, extra window
+  or object; empty charts left by earlier versions carry no mark and must be
+  closed by hand. The EA keeps one copy per terminal:
   once the app has accepted a copy (it accepts only the version it installs),
   every copy the app has not accepted — older or newer — removes itself within a
   second, and of two accepted copies the one on the newest chart (highest chart
@@ -407,7 +418,12 @@ Not implemented: break even or multiple charts.
   `history-unavailable` event and "No data received for {symbol} {timeframe}.
   Switch to another symbol or try again later." The notice and the "Loading
   market data" message are centered on the window (a pointer-transparent fixed
-  layer), not on the chart frame. The session, reconciliation and
+  layer), not on the chart frame. A tick-built chart keeps waiting after that
+  window lands, because MT5 still owes it the raw ticks: once the tick read has
+  run 5 s the notice says "MetaTrader 5 is still loading ticks for this chart.
+  After MetaTrader 5 starts, this can take a minute or two." instead of going
+  silent, and a missing history reader replaces that message as it replaces the
+  countdown. The session, reconciliation and
   dispatch gates are untouched, and the app never retries on its own.
 - Countdown uses broker quote time and hides on stale quotes. Bid/Ask labels
   avoid overlap/axis-width shifts; timeframe buttons share one 44 px width, and
@@ -868,8 +884,8 @@ are exempt. No automatic retries; session loss/change drains the queue, and so d
 a change of the MT5 trading permission, which the EA reports over the open
 connection (`trading_permission`, EA 1.026): the gate takes the new value and needs a
 fresh complete reconciliation, a reviewed OrderCheck goes back to editing, and the
-chart keeps its window. EA 1.026 has not been compiled in MetaEditor or run against
-a live terminal yet. Missing
+chart keeps its window. Switching the permission inside a live session has not
+been tried on a live terminal yet. Missing
 broker records do not prove non-execution. Preview/check/reconciliation never send orders.
 
 The setup guide's install and restart reuse the same execution queue guard: both

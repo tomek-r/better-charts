@@ -3,7 +3,7 @@
 //| MT5 bridge history reader: read-only history pages.              |
 //+------------------------------------------------------------------+
 #property strict
-#define BRIDGE_HISTORY_READER_VERSION "1.002"
+#define BRIDGE_HISTORY_READER_VERSION "1.004"
 #property version BRIDGE_HISTORY_READER_VERSION
 #property description "Better Charts MT5 history reader: read-only history pages for the bridge. It never trades."
 
@@ -43,6 +43,15 @@ input uint InpBridgeMaxTicksPerPage = 262144;
 // and no tick carries a time of zero, so the read starts at this millisecond at
 // the earliest.
 #define BRIDGE_TICK_READ_FLOOR_MS 1
+// Marks a symbol whose recent ticks MT5 has served, so the bridge EA may read its live
+// ticks without blocking; the name is shared with BetterChartsBridge.
+#define BRIDGE_TICKS_READY_PREFIX "BetterChartsTicksReady."
+// A read whose last tick lies this close to the symbol's last quote has read its recent ticks.
+#define BRIDGE_RECENT_TICKS_MS 60000
+// Marks a chart our experts opened, so a copy leaving it may close it; a global
+// variable survives a restart, like the chart, and the name is shared with
+// BetterChartsBridge.
+#define BRIDGE_OWN_CHART_PREFIX "BetterChartsOwnChart."
 // The host bounds one history page at 1000 candles, as the EA does.
 #define BRIDGE_HISTORY_BARS_MAX 1000
 // Reconnect delays 1, 2, 4, 8 and then 10 seconds; index 4 is the longest.
@@ -1068,6 +1077,21 @@ int TickRangePrefix(const MqlTick &ticks[],const int copied,const long to_ms)
    return count;
   }
 
+// Tells the bridge EA that MT5 serves this symbol's recent ticks. A read whose last
+// tick read is older than the recent window proves nothing about them, and neither
+// does a read that found none. Every such read marks again, because the bridge EA
+// drops the marks when the broker link is lost.
+void MarkTicksReady(const MqlTick &ticks[],const int copied)
+  {
+   if(copied<=0) return;
+   const long last_quote_ms=SymbolInfoInteger(g_tick_symbol,SYMBOL_TIME_MSC);
+   if(last_quote_ms<=0) return;
+   if(ticks[copied-1].time_msc+BRIDGE_RECENT_TICKS_MS<last_quote_ms) return;
+   const string mark=BRIDGE_TICKS_READY_PREFIX+g_tick_symbol;
+   GlobalVariableTemp(mark);
+   GlobalVariableSet(mark,1.0);
+  }
+
 // One tick page, read with CopyTicks from `from_ms` and one tick past the page
 // bound, so a page costs at most max_ticks+1 ticks however many ticks the range
 // holds. A symbol MT5 is still synchronizing, or a failed read, is retried until
@@ -1095,6 +1119,7 @@ bool ReadTickPage()
       FailTickHistory("tick history synchronization timed out");
       return false;
      }
+   MarkTicksReady(ticks,copied);
    // The read asked for one tick past the page bound, so the in-range prefix
    // covers the whole range exactly when it did not fill that bound: fewer ticks
    // mean the range, or the history behind it, ended there.
@@ -1801,6 +1826,30 @@ void RunLoopTurn()
      }
   }
 
+// Whether our experts opened this chart and the user added nothing to it since.
+bool OwnChartIsEmpty()
+  {
+   if(!GlobalVariableCheck(BRIDGE_OWN_CHART_PREFIX+IntegerToString(ChartID()))) return false;
+   if(ChartGetInteger(0,CHART_WINDOWS_TOTAL)!=1 || ChartIndicatorsTotal(0,0)!=0) return false;
+   return ObjectsTotal(0)==0;
+  }
+
+// Closes a chart our experts opened together with its mark, so no mark outlives its chart.
+void CloseOwnChart(const long chart)
+  {
+   GlobalVariableDel(BRIDGE_OWN_CHART_PREFIX+IntegerToString(chart));
+   ChartClose(chart);
+  }
+
+// Stops this copy. MT5 would keep its chart in the profile as an empty one, so a chart
+// our experts opened is closed with it; a chart the user opened or uses stays.
+void LeaveChart()
+  {
+   ExpertRemove();
+   if(!OwnChartIsEmpty()) return;
+   CloseOwnChart(ChartID());
+  }
+
 // MT5 runs one reader per chart, so of two copies the newer chart keeps the
 // history connection and the older copy stops: the highest chart id never gives
 // way, so two copies can never both leave.
@@ -1818,7 +1867,7 @@ bool GiveWayToNewerCopy()
      }
    if(newer<0) return false;
    PrintFormat("BetterChartsHistoryReader on chart %I64d gives way to the newer copy on chart %I64d",own_chart,newer);
-   ExpertRemove();
+   LeaveChart();
    return true;
   }
 
@@ -1831,6 +1880,9 @@ int OnInit()
      }
    PrintFormat("BetterChartsHistoryReader %s: host=%s port=%u",BRIDGE_HISTORY_READER_VERSION,InpBridgeHost,InpBridgePort);
    g_next_connect_ms=0;
+   // MT5 drops a variable unused for four weeks, so refresh the mark of a chart our experts opened.
+   if(GlobalVariableCheck(BRIDGE_OWN_CHART_PREFIX+IntegerToString(ChartID())))
+      GlobalVariableSet(BRIDGE_OWN_CHART_PREFIX+IntegerToString(ChartID()),1.0);
    if(!EventSetMillisecondTimer(BRIDGE_IDLE_MS))
      {
       Print("BetterChartsHistoryReader: timer unavailable");
@@ -1854,6 +1906,8 @@ void OnDeinit(const int reason)
   {
    EventKillTimer();
    CloseConnection();
+   // The chart is the user's from the moment the EA leaves it, so its mark goes.
+   if(reason==REASON_REMOVE || reason==REASON_CHARTCLOSE) GlobalVariableDel(BRIDGE_OWN_CHART_PREFIX+IntegerToString(ChartID()));
    Print("BetterChartsHistoryReader stopped");
   }
 //+------------------------------------------------------------------+

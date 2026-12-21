@@ -3,7 +3,7 @@
 //| MT5 bridge: market data and guarded trading commands.   |
 //+------------------------------------------------------------------+
 #property strict
-#define BRIDGE_EXPERT_VERSION "1.026"
+#define BRIDGE_EXPERT_VERSION "1.027"
 #property version BRIDGE_EXPERT_VERSION
 #property description "Better Charts MT5 bridge: market data and trading commands."
 
@@ -44,6 +44,13 @@ input uint InpBridgeMaxTicksPerPage = 262144;
 // with a temporary global variable that tells a stale copy it does not run there.
 #define BRIDGE_EXPERT_NAME_PREFIX "BetterChartsBridge"
 #define BRIDGE_ACCEPTED_PREFIX    "BetterChartsBridge.accepted."
+// The history reader marks a symbol whose recent ticks it has read with a temporary
+// global variable of this prefix; the name is shared with BetterChartsHistoryReader.
+#define BRIDGE_TICKS_READY_PREFIX "BetterChartsTicksReady."
+// Marks a chart our experts opened, so a copy leaving it may close it; a global
+// variable survives a restart, like the chart, and the name is shared with
+// BetterChartsHistoryReader.
+#define BRIDGE_OWN_CHART_PREFIX "BetterChartsOwnChart."
 // MT5 runs one EA per chart and a [StartUp] configuration starts only this one, so the bridge opens the reader itself.
 #define BRIDGE_HISTORY_READER_NAME "BetterChartsHistoryReader"
 // The bridge's own chart template (in MQL5\Files, without .tpl), rewritten to start the reader.
@@ -1683,6 +1690,11 @@ bool AnchorTickStream(const string symbol,const long time_msc)
    return true;
   }
 
+// Forgets which symbols' ticks were read: after a lost broker link or an EA start
+// MT5 may load them again, so the history reader must read them first.
+void ForgetReadyTicks()
+  { GlobalVariablesDeleteAll(BRIDGE_TICKS_READY_PREFIX); }
+
 // The payload of a tick_stream frame up to its tick records: the symbol, the
 // window [from_ms,to_ms) the frame certifies and the symbol's tick size.
 string TickStreamHeader(const string symbol,const long from_ms,const long to_ms,const string tick_size)
@@ -1717,11 +1729,14 @@ bool PollTickStream(const MqlTick &quote)
    if(!g_tick_stream_enabled || g_state!=BRIDGE_READY) return true;
    if(!g_history_ready || g_active_symbol=="") return true;
    const string symbol=g_active_symbol;
-   if(TerminalInfoInteger(TERMINAL_CONNECTED)==0 || !SymbolIsSynchronized(symbol))
+   if(TerminalInfoInteger(TERMINAL_CONNECTED)==0 || !SymbolIsSynchronized(symbol) ||
+      !GlobalVariableCheck(BRIDGE_TICKS_READY_PREFIX+symbol))
      {
-      // CopyTicks can block the EA's timer for up to 45 s while MT5 synchronizes a
-      // symbol's ticks; the stream restarts at a later quote instead, and the host
-      // reads the uncovered window from the EA the old way.
+      // CopyTicks can block the EA's timer, and with it every order command, for over
+      // a minute while MT5 loads a symbol's ticks, even once the symbol reports itself
+      // synchronized. The history reader takes that wait on its own thread; until it
+      // has, the stream restarts at a later quote and the host reads the uncovered
+      // window from the reader.
       ResetTickStream();
       return true;
      }
@@ -2819,6 +2834,37 @@ void TryConnect()
    Print("BetterChartsBridge connected; awaiting handshake");
   }
 
+// Remembers a chart our experts opened, so a copy leaving it may close it.
+void MarkOwnChart(const long chart)
+  {
+   GlobalVariableSet(BRIDGE_OWN_CHART_PREFIX+IntegerToString(chart),1.0);
+   GlobalVariablesFlush();
+  }
+
+// Closes a chart our experts opened together with its mark, so no mark outlives its chart.
+void CloseOwnChart(const long chart)
+  {
+   GlobalVariableDel(BRIDGE_OWN_CHART_PREFIX+IntegerToString(chart));
+   ChartClose(chart);
+  }
+
+// Whether our experts opened this chart and the user added nothing to it since.
+bool OwnChartIsEmpty()
+  {
+   if(!GlobalVariableCheck(BRIDGE_OWN_CHART_PREFIX+IntegerToString(ChartID()))) return false;
+   if(ChartGetInteger(0,CHART_WINDOWS_TOTAL)!=1 || ChartIndicatorsTotal(0,0)!=0) return false;
+   return ObjectsTotal(0)==0;
+  }
+
+// Stops this copy. MT5 would keep its chart in the profile as an empty one, so a chart
+// our experts opened is closed with it; a chart the user opened or uses stays.
+void LeaveChart()
+  {
+   ExpertRemove();
+   if(!OwnChartIsEmpty()) return;
+   CloseOwnChart(ChartID());
+  }
+
 // One bridge session per terminal, decided by the app: an accepted copy (only
 // the version the app installs gets a hello_ack) marks its chart, so a copy the
 // app did not accept and, of two accepted copies, the one on a lower chart id
@@ -2843,7 +2889,7 @@ bool GiveWayToAcceptedCopy()
      }
    if(other<0) return false;
    PrintFormat("BetterChartsBridge %s copy on chart %I64d gives way to the copy the app accepted on chart %I64d",(g_accepted ? "duplicate" : "unaccepted"),ChartID(),other);
-   ExpertRemove();
+   LeaveChart();
    return true;
   }
 
@@ -2868,14 +2914,17 @@ bool HandOffToSavedChart()
       PrintFormat("BetterChartsBridge could not open a %s %s chart (error %d): the EA stays on the startup chart, which MT5 never saves, and will not survive a restart",_Symbol,EnumToString(_Period),GetLastError());
       return false;
      }
+   MarkOwnChart(chart);
    if(!ChartApplyTemplate(chart,template_file))
      {
       PrintFormat("BetterChartsBridge could not apply template %s to chart %I64d (error %d): the EA stays on the startup chart, which MT5 never saves, and will not survive a restart",template_file,chart,GetLastError());
-      ChartClose(chart);
+      CloseOwnChart(chart);
       return false;
      }
    PrintFormat("BetterChartsBridge moved to chart %I64d, which MT5 keeps across restarts",chart);
-   ExpertRemove();
+   // The terminal opened the startup chart for this EA, so this copy may close it.
+   MarkOwnChart(ChartID());
+   LeaveChart();
    return true;
   }
 
@@ -3061,16 +3110,20 @@ bool OpenHistoryReaderChart()
          failed_step="open chart";
          failed_error=GetLastError();
         }
-      else if(!ChartApplyTemplate(chart,template_path+".tpl"))
+      else
         {
-         failed_step="apply template";
-         failed_error=GetLastError();
+         MarkOwnChart(chart);
+         if(!ChartApplyTemplate(chart,template_path+".tpl"))
+           {
+            failed_step="apply template";
+            failed_error=GetLastError();
+           }
         }
      }
    if(failed_step!="")
      {
       PrintFormat("BetterChartsBridge could not open the history reader: %s (error %d)",failed_step,failed_error);
-      if(chart!=0) ChartClose(chart);
+      if(chart!=0) CloseOwnChart(chart);
       DeleteHistoryReaderTemplate();
       return false;
      }
@@ -3087,7 +3140,7 @@ void CloseUnstartedHistoryReaderChart()
   {
    if(g_reader_chart==0) return;
    const bool chart_exists=(ChartSymbol(g_reader_chart)!="");
-   if(chart_exists && ChartGetString(g_reader_chart,CHART_EXPERT_NAME)!=BRIDGE_HISTORY_READER_NAME) ChartClose(g_reader_chart);
+   if(!chart_exists || ChartGetString(g_reader_chart,CHART_EXPERT_NAME)!=BRIDGE_HISTORY_READER_NAME) CloseOwnChart(g_reader_chart);
    g_reader_chart=0;
   }
 
@@ -3110,7 +3163,7 @@ void KeepHistoryReaderOpen()
       const bool chart_exists=(ChartSymbol(g_reader_chart)!="");
       if(chart_exists && now-g_reader_opened_ms<BRIDGE_READER_ATTACH_TIMEOUT_MS) return;
       PrintFormat("BetterChartsBridge: BetterChartsHistoryReader did not start on chart %I64d within %d ms",g_reader_chart,BRIDGE_READER_ATTACH_TIMEOUT_MS);
-      if(chart_exists) ChartClose(g_reader_chart);
+      CloseOwnChart(g_reader_chart);
       DeleteHistoryReaderTemplate();
       g_reader_chart=0;
       g_reader_retry_after_ms=now+BRIDGE_READER_RETRY_MS;
@@ -3127,6 +3180,7 @@ void OnTimer()
       g_handoff_pending=false;
       if(HandOffToSavedChart()) return;
      }
+   if(TerminalInfoInteger(TERMINAL_CONNECTED)==0) ForgetReadyTicks();
    const ulong duplicate_now=GetTickCount64();
    if(duplicate_now-g_last_duplicate_check_ms>=BRIDGE_DUPLICATE_CHECK_MS)
      {
@@ -3194,8 +3248,11 @@ int OnInit()
    g_symbol_search.active=false;
    g_symbol_search.body="";
    LoadCommandJournal();
+   ForgetReadyTicks();
    // A crash may have left the template, which carries the token, behind.
    DeleteHistoryReaderTemplate();
+   // MT5 drops a variable unused for four weeks, so refresh the mark of a chart our experts opened.
+   if(GlobalVariableCheck(BRIDGE_OWN_CHART_PREFIX+IntegerToString(ChartID()))) MarkOwnChart(ChartID());
    EventSetMillisecondTimer(BRIDGE_TIMER_MS);
    return INIT_SUCCEEDED;
   }
@@ -3206,7 +3263,14 @@ void OnDeinit(const int reason)
    CloseConnection();
    CloseUnstartedHistoryReaderChart();
    DeleteHistoryReaderTemplate();
-   if(g_accepted) GlobalVariableDel(BRIDGE_ACCEPTED_PREFIX+IntegerToString(ChartID()));
+   if(g_accepted)
+     {
+      GlobalVariableDel(BRIDGE_ACCEPTED_PREFIX+IntegerToString(ChartID()));
+      // Only the accepted copy is the bridge, so only it drops the ready-tick marks.
+      ForgetReadyTicks();
+     }
+   // The chart is the user's from the moment the EA leaves it, so its mark goes.
+   if(reason==REASON_REMOVE || reason==REASON_CHARTCLOSE) GlobalVariableDel(BRIDGE_OWN_CHART_PREFIX+IntegerToString(ChartID()));
    ArrayFree(g_commands);
    PrintFormat("BetterChartsBridge stopped (reason=%d)",reason);
   }
