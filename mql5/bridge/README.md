@@ -33,6 +33,11 @@ stops before the reader showed there: the template is deleted on stop, so
 that chart would otherwise stay empty in the MT5 profile and a new one
 would be opened on the next start.
 
+EA version `1.028` clears the ready-tick marks whenever the broker link changes,
+both when it drops and when it returns, instead of on every timer turn while it
+was down: the history reader can finish a read and mark its symbol while the link
+is down, and a tick can arrive before the timer sees the restored link.
+
 EA version `1.027` reads the live tick stream only once the history reader
 (version `1.004`) has read that symbol's recent ticks, so a terminal restart no
 longer freezes it — and every order command — while MT5 still loads the ticks:

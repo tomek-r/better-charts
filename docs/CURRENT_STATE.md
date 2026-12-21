@@ -105,8 +105,9 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   so a tick-built interval waits that long. The EA reads the live stream with
   `CopyTicks` only while the terminal is connected, the symbol is synchronized and
   the history reader has read the symbol's recent ticks (EA 1.027; the reader marks
-  that in the temporary terminal global variable `BetterChartsTicksReady.<symbol>`
-  and the EA drops the marks on start and while the broker link is down),
+  that in the temporary terminal global variable `BetterChartsTicksReady.<symbol>`,
+  and since EA 1.028 the EA drops the marks on start and whenever the broker link
+  drops or returns; 1.027 cleared them on every timer turn while it was down),
   restarting at a later quote otherwise: the one deliberate exception to the rule
   that the EA reads no ticks itself, since every tick read is the history reader's.
 - History needs the running history reader: the read-only
@@ -155,7 +156,8 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   1.025 and the reader 1.002 compile in MetaEditor and work on the owner's terminal
   (confirmed 2026-12-18). EA 1.027 and the reader 1.004 compile
   through the in-app install and work on the owner's terminal (2026-12-21); a first
-  start after a long pause, when MT5 has many ticks to fetch, is not measured yet. The mock's four modes (`smoke`, `reconcile`, `search`,
+  start after a long pause, when MT5 has many ticks to fetch, is not measured yet.
+  EA 1.028 has not been compiled in MetaEditor or run on a real terminal yet. The mock's four modes (`smoke`, `reconcile`, `search`,
   `ordercheck`) passed against the running desktop app on Linux the same day.
 - A tick interval reads time to the second: the time axis shows `HH:MM:SS` (the
   library is asked to show seconds only while a tick interval is drawn, and in

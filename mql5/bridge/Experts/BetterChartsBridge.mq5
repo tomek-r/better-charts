@@ -3,7 +3,7 @@
 //| MT5 bridge: market data and guarded trading commands.   |
 //+------------------------------------------------------------------+
 #property strict
-#define BRIDGE_EXPERT_VERSION "1.027"
+#define BRIDGE_EXPERT_VERSION "1.028"
 #property version BRIDGE_EXPERT_VERSION
 #property description "Better Charts MT5 bridge: market data and trading commands."
 
@@ -114,6 +114,8 @@ string g_identity_server="";
 bool g_reported_trading_enabled=false;
 // The terminal lost its broker connection since the hello.
 bool g_broker_link_dropped=false;
+// The broker link state the ready-tick marks were last cleared for.
+bool g_ready_ticks_link_up=false;
 string g_last_account_payload="";
 bool g_have_account_snapshot=false;
 string g_last_portfolio_payload="";
@@ -1695,6 +1697,16 @@ bool AnchorTickStream(const string symbol,const long time_msc)
 void ForgetReadyTicks()
   { GlobalVariablesDeleteAll(BRIDGE_TICKS_READY_PREFIX); }
 
+// Drops the marks once per change of the broker link. Both edges count: the history
+// reader can finish a read and mark its symbol while the link is down.
+void ForgetReadyTicksOnLinkChange()
+  {
+   const bool link_up=(TerminalInfoInteger(TERMINAL_CONNECTED)!=0);
+   if(link_up==g_ready_ticks_link_up) return;
+   g_ready_ticks_link_up=link_up;
+   ForgetReadyTicks();
+  }
+
 // The payload of a tick_stream frame up to its tick records: the symbol, the
 // window [from_ms,to_ms) the frame certifies and the symbol's tick size.
 string TickStreamHeader(const string symbol,const long from_ms,const long to_ms,const string tick_size)
@@ -1729,6 +1741,8 @@ bool PollTickStream(const MqlTick &quote)
    if(!g_tick_stream_enabled || g_state!=BRIDGE_READY) return true;
    if(!g_history_ready || g_active_symbol=="") return true;
    const string symbol=g_active_symbol;
+   // OnTick can run before the timer sees a restored link.
+   ForgetReadyTicksOnLinkChange();
    if(TerminalInfoInteger(TERMINAL_CONNECTED)==0 || !SymbolIsSynchronized(symbol) ||
       !GlobalVariableCheck(BRIDGE_TICKS_READY_PREFIX+symbol))
      {
@@ -3180,7 +3194,7 @@ void OnTimer()
       g_handoff_pending=false;
       if(HandOffToSavedChart()) return;
      }
-   if(TerminalInfoInteger(TERMINAL_CONNECTED)==0) ForgetReadyTicks();
+   ForgetReadyTicksOnLinkChange();
    const ulong duplicate_now=GetTickCount64();
    if(duplicate_now-g_last_duplicate_check_ms>=BRIDGE_DUPLICATE_CHECK_MS)
      {
@@ -3248,6 +3262,7 @@ int OnInit()
    g_symbol_search.active=false;
    g_symbol_search.body="";
    LoadCommandJournal();
+   g_ready_ticks_link_up=(TerminalInfoInteger(TERMINAL_CONNECTED)!=0);
    ForgetReadyTicks();
    // A crash may have left the template, which carries the token, behind.
    DeleteHistoryReaderTemplate();

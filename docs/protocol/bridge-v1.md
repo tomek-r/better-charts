@@ -55,7 +55,7 @@ token is required outside development builds.
 {
   "token": "example-token", "terminal_id": "installation-instance-id", "terminal_build": 5000,
   "account_login": "12345678", "broker_server": "Broker-Demo", "chart_symbol": "NAS100",
-  "expert_version": "1.027", "trading_enabled": false,
+  "expert_version": "1.028", "trading_enabled": false,
   "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
   "partial_close": true,
   "tick_stream": true,
@@ -116,7 +116,7 @@ reconnects (`trading permission changed`) when the terminal lost its broker
 connection since the hello, because the new session's window refills the bars the
 chart missed, and when the frame cannot be sent.
 
-The app requires an exact EA `expert_version` match (`1.027` for this build).
+The app requires an exact EA `expert_version` match (`1.028` for this build).
 Since EA 1.023 the EA serves no history at all: every `history_request` and
 every `tick_history_request` that reaches its socket is answered with the
 correlated error `history is served by the history reader` (see "History
@@ -1316,8 +1316,9 @@ still loaded the ticks, and the app dropped the session after 6 s. The reader
 takes that wait on its own thread and tells the EA through the temporary terminal
 global variable `BetterChartsTicksReady.<symbol>` (no wire change), set only
 after it read a tick page ending near the symbol's last quote; the EA drops the
-marks on start and while the broker link is down, because MT5 may load the ticks
-again. While any of the three is missing the stream restarts at a later quote,
+marks on start and whenever the broker link drops or returns (EA 1.028; 1.027
+cleared them on every timer turn while it was down), because MT5 may load the
+ticks again. While any of the three is missing the stream restarts at a later quote,
 and the host reads the uncovered window from the history reader as before. A frame is bounded by `max_ticks_per_page` and by
 `max_frame_bytes`; a read it truncated ends the frame at the first millisecond it
 could not include whole, and the next frame continues from there. A millisecond

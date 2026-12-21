@@ -13,15 +13,25 @@ HISTORY_READER = (ROOT / "mql5/bridge/Experts/BetterChartsHistoryReader.mq5").re
 
 
 class BridgeEaSourceGuards(unittest.TestCase):
-    def test_ea_forgets_ready_ticks_when_the_broker_link_drops(self):
+    def test_ea_forgets_ready_ticks_once_per_broker_link_change(self):
         on_timer = EA.split("void OnTimer()\n", 1)[1].split("int OnInit()\n", 1)[0]
-        drop = "if(TerminalInfoInteger(TERMINAL_CONNECTED)==0) ForgetReadyTicks();"
-        self.assertIn(drop, on_timer)
+        self.assertIn("ForgetReadyTicksOnLinkChange();", on_timer)
+        self.assertNotIn("ForgetReadyTicks();", on_timer)
         self.assertLess(
-            on_timer.index(drop),
+            on_timer.index("ForgetReadyTicksOnLinkChange();"),
             on_timer.index("if(g_state==BRIDGE_DISCONNECTED) { TryConnect(); return; }"))
+        # Both edges clear, because the history reader can mark a symbol while the link is down.
+        forget = EA.split("void ForgetReadyTicksOnLinkChange()\n", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn("if(link_up==g_ready_ticks_link_up) return;", forget)
+        self.assertLess(
+            forget.index("if(link_up==g_ready_ticks_link_up) return;"),
+            forget.index("ForgetReadyTicks();"))
         on_init = EA.split("int OnInit()\n", 1)[1].split("void OnDeinit(", 1)[0]
         self.assertIn("ForgetReadyTicks();", on_init)
+        self.assertIn(
+            "g_ready_ticks_link_up=(TerminalInfoInteger(TERMINAL_CONNECTED)!=0);",
+            on_init,
+        )
 
     def test_trading_permission_is_shared_by_handshake_log_and_dispatch(self):
         helper = EA.split("bool TradingEnabled()", 1)[1].split("bool SendHello()", 1)[0]
@@ -135,7 +145,7 @@ class BridgeEaSourceGuards(unittest.TestCase):
         # serves the chart's window and every page, so a history or tick history request
         # that reaches the EA's socket fails closed with a correlated error
         # naming the history reader, and the session stays up.
-        self.assertIn('#define BRIDGE_EXPERT_VERSION "1.027"', EA)
+        self.assertIn('#define BRIDGE_EXPERT_VERSION "1.028"', EA)
         # A symbol record carries the symbol's weekly quote hours (EA 1.025), which
         # the host uses to close an N-tick bar at a trading break.
         self.assertIn('\\"quote_sessions\\":"+QuoteSessionsJson(symbol)', EA)
