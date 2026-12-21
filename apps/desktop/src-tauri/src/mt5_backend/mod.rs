@@ -144,6 +144,24 @@ fn terminal_env(config: &Mt5BackendConfig) -> Vec<(String, String)> {
     }
 }
 
+/// Spawns `command` and reaps the child on a background thread.
+///
+/// MT5 outlives the call, yet an exited child nobody waits for stays a zombie that
+/// `inspect_terminal` takes for a running MT5.
+pub(crate) fn spawn_reaped(command: &mut Command) -> std::io::Result<u32> {
+    let mut child = command.spawn()?;
+    let id = child.id();
+    let reaper = std::thread::Builder::new()
+        .name("mt5-terminal-reaper".to_owned())
+        .spawn(move || {
+            let _ = child.wait();
+        });
+    if let Err(error) = reaper {
+        eprintln!("[mt5-backend] failed to start terminal reaper thread: {error}");
+    }
+    Ok(id)
+}
+
 /// Detects a running `terminal64.exe` for the read-only status/stop paths
 /// (`Unknown` collapses to `false`, preserving their historical semantics).
 pub fn is_terminal_running() -> bool {
@@ -351,13 +369,13 @@ where
     for (key, value) in terminal_env(config) {
         command.env(key, value);
     }
-    let child = command
-        .args(terminal_args(config))
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| format!("failed to start MT5 terminal: {error}"))?;
-    Ok(child.id())
+    spawn_reaped(
+        command
+            .args(terminal_args(config))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .map_err(|error| format!("failed to start MT5 terminal: {error}"))
 }
 
 /// Point-in-time backend status for the status command.

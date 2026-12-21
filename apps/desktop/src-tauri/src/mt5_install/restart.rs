@@ -54,7 +54,7 @@ use super::locate::{
 };
 use crate::bridge::connection::validate_bind_address;
 use crate::execution_adapter::ExecutionQueueView;
-use crate::mt5_backend::{inspect_terminal, stop_terminal, ProcessCheck};
+use crate::mt5_backend::{inspect_terminal, spawn_reaped, stop_terminal, ProcessCheck};
 
 /// Startup ini of this app. The name is ours and fixed, so the startup cleanup can
 /// find a file an interrupted restart left behind.
@@ -684,11 +684,10 @@ pub(super) fn wine_graceful_close_command(
 }
 
 /// Starts the terminal with no standard streams: wine is noisy on all three
-/// descriptors, and nothing is waited for, so MT5 outlives this call.
+/// descriptors; the child is reaped by the backend reaper thread, so nothing
+/// waits on the calling thread and MT5 outlives this call.
 fn spawn_terminal(command: &TerminalCommand) -> Result<(), String> {
-    command
-        .command()
-        .spawn()
+    spawn_reaped(&mut command.command())
         .map(drop)
         .map_err(|error| error.to_string())
 }
