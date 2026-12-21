@@ -319,9 +319,14 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   bridge token and saves it, so an EA already attached in MT5 cannot know it until
   the guide's install hands it over. The bridge, the environment exported at
   startup and the EA preset then share a token nobody had to invent.
-- An outdated EA sets `componentOutdated` on the bridge status; the
-  error notice offers "Update in MT5", which opens the setup guide at its Install
-  step. A token
+- An outdated EA or history reader sets `componentOutdated` on the bridge status
+  (a live session stays `connected`); the setup guide opens by itself once per
+  refusal message, at its first step "Find MetaTrader 5", unless the setup flow is
+  already on screen, and the error notice stays, offering "Update in MT5", to
+  reopen it. While an outdated history reader's refusal is reported, the chart
+  shows no "History request timed out." toast and no missing-reader notice; a
+  history reader binding clears the refusal.
+  A token
   mismatch sets `tokenMismatch` instead: the setup screen says the token differs
   and points at the guide's install, and no error notice is shown for it. Detected
   installation paths fill the App settings fields the user left unset (terminal
@@ -428,9 +433,9 @@ Not implemented: break even or multiple charts.
   to move the bridge to its symbol, reading just that bar's volume kind, and one
   bar holds no gap a stale bar could leave, so the history reader answers it with
   the bar MT5 stores whatever the synchronized flag says. Once the shared deadline
-  (`initialHistorySyncTimeoutMs`, 10 s, in `config/bridge.json`) has 5 s left,
-  the notice says "Loading is taking longer than usual. You can switch to
-  another symbol." and keeps saying it, with no countdown, until the wait ends;
+  (`initialHistorySyncTimeoutMs`, 10 s, in `config/bridge.json`) has 5 s left the
+  notice stays empty while a history reader is bound; with none bound it names the
+  missing reader and keeps saying it, with no countdown, until the wait ends;
   a newly picked symbol starts its own 5 s. A series that
   never synchronizes ends with a correlated error, the non-fatal
   `history-unavailable` event and "No data received for {symbol} {timeframe}.

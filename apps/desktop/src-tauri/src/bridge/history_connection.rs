@@ -2,9 +2,9 @@
 //! live EA session and the loop that serves history while bound.
 //!
 //! The service serves history and nothing else, so a refusal here answers an
-//! error frame and closes the socket without reporting anything on the bridge
-//! status and without touching the EA session: the status describes the EA
-//! connection the service only attaches to.
+//! error frame and closes the socket without touching the EA session: the
+//! status describes the EA connection the service only attaches to, and only
+//! an outdated reader is reported on the live session's status.
 
 use super::connection::{Inbound, InboundOutcome};
 use super::history_link::HistoryCapabilities;
@@ -14,10 +14,10 @@ use super::transport::{
 };
 use super::{
     bind_history_link, claim_for_session, configured_transfer_limits, footprint_counts_snapshot,
-    history_link_is, history_snapshot, log_warn, read_one, refuse_hello, release_history_link,
-    reported_component_version, send, send_error, tick_history, tick_history_error,
-    tick_price_history, token_matches, BridgeEvents, BridgeState, ExecutionAdapterState,
-    FrameSource, HistoryLink, PeerConnection, HEARTBEAT_TIMEOUT,
+    history_link_is, history_snapshot, log_warn, publish, read_one, refuse_hello,
+    release_history_link, reported_component_version, send, send_error, tick_history,
+    tick_history_error, tick_price_history, token_matches, BridgeEvents, BridgeState,
+    ExecutionAdapterState, FrameSource, HistoryLink, PeerConnection, HEARTBEAT_TIMEOUT,
 };
 use crate::bridge::endpoint::BridgeEndpoint;
 use std::collections::HashSet;
@@ -75,9 +75,10 @@ pub(crate) async fn serve_history_connection(
 }
 
 /// Refuses the connection the way every handshake refusal does: an id-less
-/// `rust-error` frame and one log line. Nothing is published: a refused history
-/// connection never was the bridge session, so its refusal must not describe
-/// the EA's.
+/// `rust-error` frame and one log line. Only an outdated history reader's
+/// refusal publishes on the live session's status (see
+/// [`report_outdated_history_reader`]); every other refusal publishes nothing,
+/// because a refused history connection never was the bridge session.
 async fn refuse_history_connection(stream: &mut TcpStream, code: ErrorCode, message: &str) {
     refuse_hello(stream, code, message).await;
     let line = format!("history reader connection refused: {message}");
@@ -133,6 +134,36 @@ fn history_reader_version_refusal(payload: &serde_json::Value) -> Option<String>
     })
 }
 
+/// Reports an outdated history reader on the live session's status so the UI
+/// can offer to update it. Nothing is reported while no session is live, while
+/// the session ends before the report, while a reader is already bound, or while
+/// the same refusal is already reported: an old copy beside a working one is not
+/// a problem to report, and a reader reconnects every few seconds, so the same
+/// refusal is reported once.
+fn report_outdated_history_reader(
+    events: &Arc<dyn BridgeEvents>,
+    state: &BridgeState,
+    message: &str,
+) {
+    let Some(live) = live_session_identity(state) else {
+        return;
+    };
+    let _ = claim_for_session(state, &live.session_id, || {
+        let nothing_to_report = {
+            let status = state.status.lock().expect("bridge status mutex poisoned");
+            status.history_reader_connected
+                || (status.component_outdated && status.message.as_deref() == Some(message))
+        };
+        if nothing_to_report {
+            return;
+        }
+        publish(events, state, |status| {
+            status.component_outdated = true;
+            status.message = Some(message.to_owned());
+        });
+    });
+}
+
 /// Whether the service covers the live session: its negotiated limits are at
 /// least the session's own. A service that fell short would answer the pages the
 /// session already allows too small, so it is refused instead of binding it.
@@ -178,6 +209,7 @@ async fn accept_history_reader(
         return None;
     }
     if let Some(message) = history_reader_version_refusal(&hello.payload) {
+        report_outdated_history_reader(events, state, &message);
         refuse_history_connection(stream, ErrorCode::UnsupportedVersion, &message).await;
         return None;
     }

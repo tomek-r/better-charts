@@ -166,10 +166,12 @@ pub(crate) struct BridgeStatus {
     /// session is live.
     #[serde(rename = "tradingEnabled", default)]
     pub trading_enabled: bool,
-    /// True only for a refusal the bundled MT5 files fix (an outdated EA or
-    /// tick reader), so the UI can offer to install them again instead of
-    /// reading the message. False for every other error, and cleared wherever
-    /// `message` is.
+    /// True only for a refusal the bundled MT5 files fix (an outdated EA, tick
+    /// reader or history reader), so the UI can offer to install them again
+    /// instead of reading the message. The history reader's version refusal
+    /// sets it on a live session whose state stays connected; false for every
+    /// other error, and cleared wherever `message` is, and when a history
+    /// reader binds to that session.
     #[serde(rename = "componentOutdated", default)]
     pub component_outdated: bool,
     /// True only when the EA presented a token other than the one in App

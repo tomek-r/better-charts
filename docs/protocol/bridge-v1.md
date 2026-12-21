@@ -137,11 +137,14 @@ EA 1.022 and earlier also sent `tick_reader_version`, the version of the
 removed `BetterChartsTickHistoryReader` indicator; the host no longer checks it
 and ignores the field, and such an EA is refused for its own version anyway.
 Other malformed handshakes include recompile/reattach instructions.
-The EA version refusal is also the only one that marks the Tauri
-`bridge-status` payload with `componentOutdated: true` (camelCase, beside
+The EA version refusal and the refusal of an outdated history reader mark the
+Tauri `bridge-status` payload with `componentOutdated: true` (camelCase, beside
 `message`); every other status carries `false`, and a successful handshake,
-disconnect or bind retry clears it. The UI acts on that flag — never on the
-message text — and offers the setup guide's automatic install for it.
+disconnect, bind retry or a history reader binding clears it. The history
+reader's refusal reports on the live session's status, whose state stays
+`connected`, and only while no reader is bound; an old reader beside a working
+one publishes nothing. The UI acts on that flag — never on the message text —
+and offers the setup guide's automatic install for it.
 A token refusal marks the same payload with `tokenMismatch: true` instead (never
 together with `componentOutdated`), so the setup screen can say the EA presented
 a different token and point at the guide's install, which hands it the current
@@ -254,13 +257,16 @@ Rust accepts a `history_hello` only when a live EA session exists, when its
 the EA's handshake, and when `history_reader_version` equals
 `historyReaderVersion` from `config/mq5-versions.json` exactly. A reader of
 another terminal, account or broker therefore never attaches to the session, and
-an outdated reader is refused instead of answering pages. Payload validation
-refuses a blank token, a malformed identity field and transfer limits outside
-the valid ranges. `transfer_limits` combine the host's frame budget with the
-reader's offer as the minimum of both values, and `tick_price_counts`,
-`tick_footprint_counts` and `other_symbol_series` are echoed as offered: the
-host serves a history capability exactly when the bound reader reports it can,
-and clears all three when the binding ends.
+an outdated reader is refused instead of answering pages. That version refusal
+reports `componentOutdated: true` and the message naming the required and
+installed versions on the live session's `bridge-status`, whose state stays
+`connected`, unless a reader is already bound; a later binding clears both.
+Payload validation refuses a blank token, a malformed identity field and
+transfer limits outside the valid ranges. `transfer_limits` combine the host's
+frame budget with the reader's offer as the minimum of both values, and
+`tick_price_counts`, `tick_footprint_counts` and `other_symbol_series` are
+echoed as offered: the host serves a history capability exactly when the bound
+reader reports it can, and clears all three when the binding ends.
 
 A reader whose negotiated `transfer_limits` fall below the live session's in
 either field is refused with `INVALID_MESSAGE`
@@ -463,9 +469,10 @@ window arrives, the user picks another window or the session ends; a user's own
 failed pick is never retried on its own. The host emits `selection-fallback`
 only when the terminal rejected the window (the session ended with a protocol
 error). An error whose id is stale or not issued by
-the bridge is ignored or fails closed as before. The frontend shows a wait
-notice during the last 5 s before the deadline and a "no data" notice after the
-event.
+the bridge is ignored or fails closed as before. The frontend keeps the wait
+notice silent while a history reader is bound; during the last 5 s before the
+deadline it names the missing reader when none is bound, and after the event it
+shows a "no data" notice.
 
 A window request for a symbol the terminal does not have ends the same way, at
 once: the same correlated `error` frame (envelope `id` = the `history_request`

@@ -45,6 +45,10 @@ pub(crate) fn bind_history_link(
     publish(events, state, |status| {
         status.history_reader_connected = true;
         status.other_symbol_series = capabilities.other_symbol_series;
+        if status.component_outdated {
+            status.component_outdated = false;
+            status.message = None;
+        }
     });
     // The connection this one replaced wakes here instead of waiting out its
     // heartbeat deadline to learn it lost the binding.
