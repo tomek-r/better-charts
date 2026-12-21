@@ -254,9 +254,9 @@ fn a_bar_without_trades_is_left_out_of_the_closed_footprints() {
 }
 
 #[test]
-fn the_row_basis_holds_the_opening_bars_until_a_rebuilt_draw_replaces_them() {
+fn the_row_basis_holds_the_finished_opening_bars_until_a_rebuilt_draw_replaces_them() {
     let mut footprints = footprints_with_opening();
-    let opening_basis = flat_basis(&["1.0", "1.0", "1.0"]);
+    let opening_basis = flat_basis(&["1.0", "1.0"]);
 
     assert_eq!(footprints.row_basis(), opening_basis);
 
@@ -284,6 +284,42 @@ fn the_row_basis_holds_the_opening_bars_until_a_rebuilt_draw_replaces_them() {
         flat_basis(&["2.0", "2.1"]),
         "a rebuilt draw is the new basis the rows are measured over"
     );
+}
+
+#[test]
+fn a_draw_that_differs_only_in_its_unfinished_bar_bases_the_rows_the_same() {
+    let mut first = TickBarFootprints::default();
+    first.apply_draw(&opening());
+    let mut second = TickBarFootprints::default();
+    second.apply_draw(&draw(
+        DrawPhase::Opening,
+        vec![bar(100, "1.0"), bar(101, "1.0"), bar(102, "9.9")],
+        vec![
+            vec![trade(100_000, "1.0")],
+            vec![trade(101_000, "1.0"), trade(101_001, "1.1")],
+            vec![trade(102_000, "9.9")],
+        ],
+    ));
+
+    assert_eq!(first.row_basis(), flat_basis(&["1.0", "1.0"]));
+    assert_eq!(
+        first.row_basis(),
+        second.row_basis(),
+        "the newest, unfinished bar moves no row"
+    );
+}
+
+#[test]
+fn a_window_of_two_bars_bases_the_rows_on_its_whole_window() {
+    let mut footprints = TickBarFootprints::default();
+
+    footprints.apply_draw(&draw(
+        DrawPhase::Opening,
+        vec![bar(100, "1.0"), bar(101, "2.0")],
+        vec![vec![trade(100_000, "1.0")], vec![trade(101_000, "2.0")]],
+    ));
+
+    assert_eq!(footprints.row_basis(), flat_basis(&["1.0", "2.0"]));
 }
 
 #[test]

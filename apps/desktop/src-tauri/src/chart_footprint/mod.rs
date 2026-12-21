@@ -6,8 +6,9 @@
 //! is published while the chart footprint is off.
 //!
 //! A row is a whole number of the symbol's ticks. The chart names that number itself, or asks for the
-//! automatic one, which the host resolves from the window it just loaded and never from a live tick,
-//! so the rows do not move while the chart reads them.
+//! automatic one, which the host resolves from the bars it just loaded and never from a live tick: a
+//! fifth of Wilder's ATR of the window's finished bars, its newest, still-forming bar left out, or
+//! of a range chart's own bar span. The rows do not move while the chart reads them.
 
 mod commands;
 pub(crate) mod events;
@@ -29,9 +30,10 @@ use trading_core::footprint::FootprintSettings;
 use trading_core::protocol::MarketCandle;
 use trading_core::tick_bars::TickBar;
 
-/// The share of the window's average true range one automatic row spans, in percent: a charting
-/// platform documents its automatic row size as `0.2 * NormalizedATR` and leaves the normalization
-/// undocumented, and this host reads it as that ATR measured in the symbol's own ticks.
+/// The share of the average range one automatic row spans, in percent: a charting platform documents
+/// its automatic row size as `0.2 * NormalizedATR` and leaves the normalization undocumented, and
+/// this host reads it as that ATR measured in the symbol's own ticks — over the finished bars of a
+/// window, or over the span every finished range bar takes.
 const AUTO_ROW_ATR_SHARE_PERCENT: u32 = 20;
 /// The narrowest row a request may name, and the narrowest an automatic size resolves to.
 const MIN_TICKS_PER_ROW: u32 = 1;
@@ -70,11 +72,12 @@ pub(crate) struct ChartFootprintRequest {
 }
 
 /// How the chart names a row's width: a number of the symbol's ticks, or the automatic width the host
-/// resolves from the loaded window.
+/// resolves from the finished bars of the loaded window, or from a range chart's own bar span.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum ChartFootprintRowSize {
-    /// `0.2 * ATR(atrLength)` in the symbol's ticks, at least one tick.
+    /// `0.2 * ATR(atrLength)` in the symbol's ticks, at least one tick: Wilder's ATR over the finished
+    /// bars of the window, or a range chart's own bar span.
     Auto {
         #[serde(rename = "atrLength")]
         atr_length: u32,
@@ -164,13 +167,35 @@ where
     deserializer.deserialize_any(PercentVisitor)
 }
 
+/// What an automatic row is measured over: the finished bars of a window, averaged over the request's
+/// ATR length, or a fixed bar span a range chart's bars take, used as the average range itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AutoRowBasis<'a> {
+    /// The finished bars of the window, whose true ranges the ATR averages.
+    FinishedBars(&'a [BarRange]),
+    /// One bar's fixed span in price, which every finished range bar takes.
+    FixedBarSpan(Decimal),
+}
+
+impl AutoRowBasis<'_> {
+    /// The average range an automatic row is a share of: Wilder's over the finished bars, or the
+    /// fixed span itself.
+    fn average_range(self, atr_length: u32) -> Option<Decimal> {
+        match self {
+            Self::FinishedBars(ranges) => average_range_of(ranges, atr_length),
+            Self::FixedBarSpan(span) => Some(span),
+        }
+    }
+}
+
 /// What the chart asked the host for, and the row width the host resolved for it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ChartFootprintState {
     /// The chart's request; `None` while the chart footprint is off.
     request: Option<ChartFootprintRequest>,
-    /// The row width the events carry: the chart's own, or the automatic one resolved from the window
-    /// it last loaded. Never below one tick, so no event names a footprint without rows.
+    /// The row width the events carry: the chart's own, or the automatic one resolved from the
+    /// finished bars of the window it last loaded. Never below one tick, so no event names a
+    /// footprint without rows.
     ticks_per_row: u32,
 }
 
@@ -199,18 +224,21 @@ impl ChartFootprintState {
         })
     }
 
-    /// The settings a chart tick read's footprints are computed with, measured over `ranges`;
-    /// `None` while the chart footprint is off. A manual width stands as the chart named it; an
-    /// automatic one is resolved from `ranges` alone, so the row width the MT5 window resolved
+    /// The settings a chart tick read's footprints are computed with, the automatic row measured over
+    /// `basis`; `None` while the chart footprint is off. A manual width stands as the chart named it;
+    /// an automatic one is resolved from `basis` alone, so the row width the MT5 window resolved
     /// keeps standing beside it, untouched.
-    fn settings_over(&self, ranges: &[BarRange], mintick: Decimal) -> Option<FootprintSettings> {
+    fn settings_over(
+        &self,
+        basis: AutoRowBasis<'_>,
+        mintick: Decimal,
+    ) -> Option<FootprintSettings> {
         let request = self.request?;
         let mut settings = self.settings()?;
         let ChartFootprintRowSize::Auto { atr_length } = request.row_size else {
             return Some(settings);
         };
-        settings.ticks_per_row =
-            ticks_per_row_of(average_range_of(ranges, atr_length), Some(mintick));
+        settings.ticks_per_row = ticks_per_row_of(basis.average_range(atr_length), Some(mintick));
         Some(settings)
     }
 
@@ -230,7 +258,7 @@ impl ChartFootprintState {
     }
 
     /// Resolves the row width of the window `candles` over `mintick`: a manual width stands, an
-    /// automatic one becomes the window's own.
+    /// automatic one becomes the finished window's own, its newest, still-forming candle left out.
     fn resolve(&mut self, candles: &[MarketCandle], mintick: Option<Decimal>) {
         let Some(request) = self.request else {
             return;
@@ -238,7 +266,7 @@ impl ChartFootprintState {
         let ChartFootprintRowSize::Auto { atr_length } = request.row_size else {
             return;
         };
-        self.ticks_per_row = auto_row_size(candles, mintick, atr_length);
+        self.ticks_per_row = auto_row_size(finished_bars(candles), mintick, atr_length);
     }
 }
 
@@ -260,15 +288,15 @@ pub(crate) fn footprint_settings(state: &BridgeState) -> Option<FootprintSetting
     footprint(state).settings()
 }
 
-/// The settings a chart tick read's footprints are computed with, measured over `ranges`;
-/// `None` while the chart footprint is off. Resolving the automatic width here never writes the
-/// width the MT5 window resolved: the two windows keep their own rows side by side.
+/// The settings a chart tick read's footprints are computed with, the automatic row measured over
+/// `basis`; `None` while the chart footprint is off. Resolving the automatic width here never writes
+/// the width the MT5 window resolved: the two windows keep their own rows side by side.
 pub(crate) fn tick_bar_settings(
     state: &BridgeState,
-    ranges: &[BarRange],
+    basis: AutoRowBasis<'_>,
     mintick: Decimal,
 ) -> Option<FootprintSettings> {
-    footprint(state).settings_over(ranges, mintick)
+    footprint(state).settings_over(basis, mintick)
 }
 
 /// Stores the chart's request, validating it first: `Some` asks for a footprint, `None` turns it off.
@@ -304,7 +332,8 @@ pub(crate) fn apply(
     Ok(())
 }
 
-/// Resolves the automatic row width from the window the host just loaded. A manual width stands.
+/// Resolves the automatic row width from the window the host just loaded, its newest, still-forming
+/// candle left out. A manual width stands.
 pub(crate) fn resolve_row_size(
     state: &BridgeState,
     candles: &[MarketCandle],
@@ -313,11 +342,24 @@ pub(crate) fn resolve_row_size(
     footprint(state).resolve(candles, mintick);
 }
 
+/// The finished bars of `bars`, which the automatic row is measured over: every bar but the newest,
+/// still-forming one, or the whole slice while dropping it would leave fewer than the two bars an
+/// average range needs.
+fn finished_bars<T>(bars: &[T]) -> &[T] {
+    const MINIMUM_AVERAGE_BARS: usize = 2;
+    let finished = bars.len().saturating_sub(1);
+    if finished < MINIMUM_AVERAGE_BARS {
+        return bars;
+    }
+    &bars[..finished]
+}
+
 /// The row width an automatic size names: `0.2 * ATR(atr_length)` in the symbol's ticks, at least one.
 ///
-/// The ATR is Wilder's over the loaded window's candles. A window without a readable range or an
-/// unknown tick size (the mirror has no entry for the symbol yet) names one tick, the narrowest row
-/// the engine rows: an approximation that draws every trade instead of failing to draw the bar.
+/// The ATR is Wilder's over the finished bars of the window the caller hands it. A window without a
+/// readable range or an unknown tick size (the mirror has no entry for the symbol yet) names one
+/// tick, the narrowest row the engine rows: an approximation that draws every trade instead of
+/// failing to draw the bar.
 fn auto_row_size(candles: &[MarketCandle], mintick: Option<Decimal>, atr_length: u32) -> u32 {
     ticks_per_row_of(average_true_range(candles, atr_length), mintick)
 }

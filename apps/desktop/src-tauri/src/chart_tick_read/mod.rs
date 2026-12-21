@@ -473,6 +473,15 @@ impl ChartTickRead {
         self.pane_bars
     }
 
+    /// The span of the read's range bars in price; `None` while it draws another grouping's bars.
+    /// Every finished range bar takes exactly that span, whatever the bars loaded.
+    pub(crate) fn range_span(&self) -> Option<rust_decimal::Decimal> {
+        match self.grouping {
+            TickGrouping::Range(range) => Some(range.span()),
+            _ => None,
+        }
+    }
+
     /// The oldest instant the live tail may still ask for: the end of the ticks it took, once the
     /// opening drew and the tail is still following the feed; `None` while it asks for nothing.
     pub(crate) fn live_edge_ms(&self) -> Option<i64> {

@@ -200,8 +200,9 @@ impl HeldChartTickRead {
     }
 
     /// The chart the footprint events name — this read's symbol, its interval as the timeframe, and
-    /// the symbol's tick size — with the settings over the bars drawn so far; `None` while the chart
-    /// footprint is off or either is unknown.
+    /// the symbol's tick size — with the settings over the finished bars drawn so far, or over the
+    /// read's own range span while it draws range bars; `None` while the chart footprint is off or
+    /// either is unknown.
     fn footprint_chart_settings(
         &self,
         state: &BridgeState,
@@ -210,8 +211,14 @@ impl HeldChartTickRead {
             return None;
         }
         let mintick = crate::chart_footprint::mintick_of(state, &self.symbol)?;
-        let settings =
-            crate::chart_footprint::tick_bar_settings(state, self.footprints.row_basis(), mintick)?;
+        let basis = match self.read.range_span() {
+            Some(span) => crate::chart_footprint::AutoRowBasis::FixedBarSpan(span),
+            None => {
+                let ranges = self.footprints.row_basis();
+                crate::chart_footprint::AutoRowBasis::FinishedBars(ranges)
+            }
+        };
+        let settings = crate::chart_footprint::tick_bar_settings(state, basis, mintick)?;
         Some((
             FootprintChart {
                 symbol: self.symbol.clone(),

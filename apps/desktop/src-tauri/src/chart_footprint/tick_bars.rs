@@ -2,7 +2,7 @@
 //! and their footprints.
 
 use super::events::{ChartFootprintEvent, ChartFootprintFormingEvent, FootprintChart};
-use super::BarRange;
+use super::{finished_bars, BarRange};
 use crate::chart_tick_read::{open_ms_of, DrawPhase, TickBarsDraw};
 use crate::footprint_feed::FootprintCache;
 use rust_decimal::Decimal;
@@ -14,8 +14,8 @@ use trading_core::footprint::{bar_footprint, BarFootprint, FootprintSettings, Fo
 pub(crate) struct TickBarFootprints {
     /// The trades of each bar the draws hold, keyed by the bar's open time in milliseconds.
     trades_by_bar: BTreeMap<i64, Vec<FootprintTick>>,
-    /// The bars the last opening or rebuilt draw held, which the automatic row width is measured
-    /// over: live and older bars never move the rows.
+    /// The finished bars of the last opening or rebuilt draw, which the automatic row width is
+    /// measured over: the newest, unfinished bar, live bars and older bars never move the rows.
     row_basis: Vec<BarRange>,
     /// The footprints of the closed bars, computed once and reused while their trades and the
     /// settings they were computed with hold still.
@@ -40,7 +40,10 @@ impl TickBarFootprints {
             DrawPhase::Opening | DrawPhase::Rebuilt => {
                 self.trades_by_bar.clear();
                 self.store_drawn_bars(draw);
-                self.row_basis = draw.bars.iter().map(BarRange::from).collect();
+                self.row_basis = finished_bars(&draw.bars)
+                    .iter()
+                    .map(BarRange::from)
+                    .collect();
                 true
             }
             DrawPhase::Older => {
@@ -116,8 +119,8 @@ impl TickBarFootprints {
         bar_footprint(*open_ms, trades, mintick, settings)
     }
 
-    /// The bars the last opening or rebuilt draw held, which the automatic row width is measured
-    /// over, so live and older bars never move the rows.
+    /// The finished bars of the last opening or rebuilt draw, which the automatic row width is
+    /// measured over, so the newest, unfinished bar, live bars and older bars never move the rows.
     pub(crate) fn row_basis(&self) -> &[BarRange] {
         &self.row_basis
     }

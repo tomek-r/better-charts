@@ -587,7 +587,12 @@ computes each drawn bar's footprint from the very ticks that built it and publis
 `chart-footprint` (closed bars, nothing incomplete) and `chart-footprint-forming`
 named with the interval code as timeframe after every draw and when the footprint is
 turned on. It resolves the automatic row size from the bars of the opening (or
-rebuilt) draw without changing the MT5 window's row size.
+rebuilt) draw without changing the MT5 window's row size. The newest, unfinished bar never
+counts towards an automatic row, and a range chart's row is a fifth of the range itself (Range
+400: 80 ticks) whatever the ATR length, because every finished range bar spans exactly its range:
+a range chart keeps the same rows after a restart. On the other intervals the ATR moves with the
+finished bars loaded, so a later load can still resolve a slightly different automatic row; a manual
+row never changes.
 
 The `Volume footprint` bar style draws these rows. Its Symbol settings choose the row size
 (Auto with an ATR length, or Manual ticks per row), the display (Cluster, or Profile with

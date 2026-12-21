@@ -266,6 +266,21 @@ fn footprint_on(state: &BridgeState, events: &Arc<dyn BridgeEvents>) {
     .expect("a valid footprint request");
 }
 
+/// Turns the chart footprint on with the automatic row over `atr_length` bars, publishing the
+/// footprints of the chart tick read's drawn bars with the row it resolves.
+fn automatic_footprint_on(state: &BridgeState, events: &Arc<dyn BridgeEvents>, atr_length: u32) {
+    chart_footprint::apply(
+        state,
+        events,
+        Some(ChartFootprintRequest {
+            row_size: ChartFootprintRowSize::Auto { atr_length },
+            va_percent: Decimal::from(VA_PERCENT),
+            imbalance_percent: Decimal::from(IMBALANCE_PERCENT),
+        }),
+    )
+    .expect("a valid footprint request");
+}
+
 /// A bridge whose chart tick read has drawn its pane out of `feed`, and the events it published.
 fn drawn_tick_chart(feed: &[MarketTick]) -> (BridgeState, Arc<RecordedEvents>) {
     let (state, recorded) = tick_chart_state();
@@ -1297,6 +1312,9 @@ const LIVE_ROUND_TICKS: i64 = 25;
 /// The seconds one bar of the seconds chart groups.
 const SECONDS_PER_BAR: u32 = 5;
 
+/// A feed of chart ticks: `count` ticks one `spacing_ms` apart, the newest at `newest_ms`.
+type TickFeedFn = fn(i64, i64, i64) -> Vec<MarketTick>;
+
 /// `count` ticks of the chart symbol one `spacing_ms` apart, the newest at `newest_ms`, their price
 /// walking a triangle wave of `ZIGZAG_CLIMB_RUNGS` rungs up and as many down, one tick size per
 /// rung: two whole units up and down, so a range bar of ten ticks closes often.
@@ -1317,6 +1335,20 @@ fn zigzag_feed(newest_ms: i64, spacing_ms: i64, count: i64) -> Vec<MarketTick> {
             priced_tick(newest_ms - index * spacing_ms, &format!("{:.1}", price))
         })
         .collect()
+}
+
+/// The zigzag feed ending [`ZIGZAG_CLIMB_RUNGS`] rungs up its climb instead of at the start of its
+/// wave: the same series, at the same tick times, ending at another point of the wave.
+fn zigzag_feed_up_the_climb(newest_ms: i64, spacing_ms: i64, count: i64) -> Vec<MarketTick> {
+    let skipped = usize::try_from(ZIGZAG_CLIMB_RUNGS).expect("the skipped rungs fit a usize");
+    zigzag_feed(
+        newest_ms + ZIGZAG_CLIMB_RUNGS * spacing_ms,
+        spacing_ms,
+        count + ZIGZAG_CLIMB_RUNGS,
+    )
+    .into_iter()
+    .skip(skipped)
+    .collect()
 }
 
 /// Asserts that the forming bar the chart's newest draw reports is that draw's newest bar, and that
@@ -1369,7 +1401,7 @@ fn drawn_live_chart(
 fn drawn_live_chart_of(
     interval: &str,
     grouping: ChartTickGroupingInput,
-    feed: fn(i64, i64, i64) -> Vec<MarketTick>,
+    feed: TickFeedFn,
 ) -> (BridgeState, Arc<RecordedEvents>) {
     let (state, recorded) = tick_chart_state();
     let events: Arc<dyn BridgeEvents> = recorded.clone();
@@ -1417,6 +1449,40 @@ fn a_range_chart_s_forming_footprint_counts_only_its_own_ticks() {
             .expect("the range chart drew its bars")["phase"],
         "live",
         "the range chart kept drawing through its live rounds"
+    );
+}
+
+/// The range a range chart whose automatic row is checked spans, wide enough that a fifth of it is
+/// more than the one-tick minimum, and the ATR length its automatic row asks for, which the range
+/// span makes irrelevant.
+const AUTOMATIC_RANGE_TICKS: u32 = 40;
+const AUTOMATIC_ROW_ATR_LENGTH: u32 = 14;
+
+#[test]
+fn a_range_chart_publishes_the_same_automatic_row_whatever_point_its_feed_ends_at() {
+    let feeds: [TickFeedFn; 2] = [zigzag_feed, zigzag_feed_up_the_climb];
+    let mut rows = Vec::new();
+    for feed in feeds {
+        let (state, recorded) =
+            drawn_live_chart_of("40R", grouping_range(AUTOMATIC_RANGE_TICKS), feed);
+        let events: Arc<dyn BridgeEvents> = recorded.clone();
+        automatic_footprint_on(&state, &events, AUTOMATIC_ROW_ATR_LENGTH);
+
+        let windows = recorded.named(CHART_FOOTPRINT_EVENT);
+        let window = windows
+            .last()
+            .expect("the automatic row published a window");
+        rows.push(
+            window["ticksPerRow"]
+                .as_u64()
+                .expect("a window names its ticks per row"),
+        );
+    }
+
+    assert_eq!(
+        rows,
+        [8, 8],
+        "a fifth of the 40-tick range, whatever point of the series the feed ends at"
     );
 }
 
