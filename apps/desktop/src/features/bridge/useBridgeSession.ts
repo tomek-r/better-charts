@@ -2,7 +2,7 @@
 // Selection refs reject stale events; the coordinator owns request dedupe and timeout.
 import { useCallback, useMemo, useRef } from 'react';
 import type { Candle, BrokerSymbol } from '../../shared/bridge/types';
-import { initialHistoryBarsFor } from '../chart/engine/bars/initialHistoryWindow';
+import { windowBarsFor } from '../chart/engine/bars/initialHistoryWindow';
 import { DEFAULT_TIMEFRAME } from '../../shared/bridge/timeframes';
 import { isTickBuiltInterval, seriesRequestOf } from '../../shared/bridge/chartIntervals';
 import { useFieldSetterSelector } from '../../shared/store/fieldStore';
@@ -70,8 +70,12 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
       if (!adapter) {
         throw new Error('chart adapter unavailable');
       }
-      // An aggregated interval is asked for through its base series, one base bar for every block.
-      const request = seriesRequestOf(timeframe, initialHistoryBarsFor(chart.current));
+      // An aggregated interval is asked for through its base series, one base bar for every block; a
+      // tick interval shown or owed here asks for its one-bar window on the MT5 timeframe beside it.
+      const request = seriesRequestOf(
+        timeframe,
+        windowBarsFor(chart.current, requestedTickIntervalRef.current ?? timeframe),
+      );
       return adapter.requestHistory(symbol, request.timeframe, request.bars);
     },
     [adapterRef, chart],

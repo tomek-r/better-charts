@@ -111,7 +111,7 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   restarting at a later quote otherwise: the one deliberate exception to the rule
   that the EA reads no ticks itself, since every tick read is the history reader's.
 - History needs the running history reader: the read-only
-  `BetterChartsHistoryReader` (an expert advisor, version 1.004, on a chart of its
+  `BetterChartsHistoryReader` (an expert advisor, version 1.005, on a chart of its
   own because MT5 runs one expert per chart) opens its own connection to the bridge
   port and is the only program that serves history — the chart's window,
   older-history pages for any symbol, indicator series, every tick read (those
@@ -157,7 +157,8 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   (confirmed 2026-12-18). EA 1.027 and the reader 1.004 compile
   through the in-app install and work on the owner's terminal (2026-12-21); a first
   start after a long pause, when MT5 has many ticks to fetch, is not measured yet.
-  EA 1.028 has not been compiled in MetaEditor or run on a real terminal yet. The mock's four modes (`smoke`, `reconcile`, `search`,
+  The reader 1.005 has not run on a real terminal yet. EA 1.028 has not been
+  compiled in MetaEditor or run on a real terminal yet. The mock's four modes (`smoke`, `reconcile`, `search`,
   `ordercheck`) passed against the running desktop app on Linux the same day.
 - A tick interval reads time to the second: the time axis shows `HH:MM:SS` (the
   library is asked to show seconds only while a tick interval is drawn, and in
@@ -418,7 +419,11 @@ Not implemented: break even or multiple charts.
   Clicking the current portfolio symbol keeps the chart.
 - The EA (1.012) sends the initial history only after MT5 reports the series
   synchronized, so stale cached bars never anchor the live feed. A synchronized
-  but shallow series is sent as is (`complete=false`). Once the shared deadline
+  but shallow series is sent as is (`complete=false`). A window of one bar is the
+  one exception: a tick-built chart draws no MT5 candles and asks for one bar only
+  to move the bridge to its symbol, reading just that bar's volume kind, and one
+  bar holds no gap a stale bar could leave, so the history reader answers it with
+  the bar MT5 stores whatever the synchronized flag says. Once the shared deadline
   (`initialHistorySyncTimeoutMs`, 10 s, in `config/bridge.json`) has 5 s left,
   the notice says "Loading is taking longer than usual. You can switch to
   another symbol." and keeps saying it, with no countdown, until the wait ends;

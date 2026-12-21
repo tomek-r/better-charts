@@ -1,7 +1,7 @@
 import type { AccountSnapshot, BridgeStatus } from '../../../shared/bridge/types';
 import { isTickBuiltInterval, seriesRequestOf } from '../../../shared/bridge/chartIntervals';
 import { INITIAL_HISTORY_SYNC_TIMEOUT_MS } from '../../../shared/bridge/config';
-import { initialHistoryBarsFor } from '../../chart/engine/bars/initialHistoryWindow';
+import { windowBarsFor } from '../../chart/engine/bars/initialHistoryWindow';
 import type { BridgeSessionState } from '../useBridgeSession';
 import type { BridgeEffectRun, BridgeMarketResources } from '../market/bridgeMarketRuntime';
 import { brokerListsSymbol } from '../market/brokerSymbolList';
@@ -108,7 +108,7 @@ export function createSavedWindowRestore(
   /** The series the bridge answers a window on: a tick-built interval is asked through its MT5 window. */
   const windowRequestOf = (selection: LastChartSelection) => {
     const shown = isTickBuiltInterval(selection.timeframe) ? mt5TimeframeRef.current : selection.timeframe;
-    return seriesRequestOf(shown, initialHistoryBarsFor(resources.chart.current));
+    return seriesRequestOf(shown, windowBarsFor(resources.chart.current, selection.timeframe));
   };
 
   /**

@@ -320,6 +320,9 @@ class HistoryReaderSourceGuards(unittest.TestCase):
         self.assertRegex(HISTORY_READER, r"\bCopyRates\s*\(")
         self.assertIn("history_reader_version", HISTORY_READER)
         self.assertIn("history_hello", HISTORY_READER)
+        # A window of one bar is asked for by a chart that draws ticks, so the
+        # reader serves MT5's stored bar whatever the synchronized flag says.
+        self.assertIn("ready=(synchronized || bars==1);", HISTORY_READER)
 
     def test_tick_page_reads_one_tick_past_its_bound(self):
         # A page asks MT5 for one tick beyond its own bound and swaps the read

@@ -3,7 +3,7 @@
 //| MT5 bridge history reader: read-only history pages.              |
 //+------------------------------------------------------------------+
 #property strict
-#define BRIDGE_HISTORY_READER_VERSION "1.004"
+#define BRIDGE_HISTORY_READER_VERSION "1.005"
 #property version BRIDGE_HISTORY_READER_VERSION
 #property description "Better Charts MT5 history reader: read-only history pages for the bridge. It never trades."
 
@@ -703,6 +703,8 @@ bool ReadBars(const string symbol,const ENUM_TIMEFRAMES timeframe,const long bar
       const bool synchronized=SeriesIsSynchronized(symbol,timeframe);
       copied=0;
       bool ready=false;
+      // The error of this turn's bar read, logged when an initial window runs out.
+      int read_error=0;
       if(before_ms>0)
         {
          // The anchor is the open time of the oldest candle the caller holds, so
@@ -734,15 +736,26 @@ bool ReadBars(const string symbol,const ENUM_TIMEFRAMES timeframe,const long bar
          ArraySetAsSeries(rates,false);
          ResetLastError();
          const int result=CopyRates(symbol,timeframe,0,(int)bars,rates);
+         read_error=GetLastError();
          ArraySetAsSeries(rates,false);
          if(result>0)
            {
             copied=result;
-            ready=synchronized;
+            // A window of one bar is asked for by a chart that draws ticks; one
+            // bar holds no gap, so MT5's stored bar serves whatever the flag says.
+            ready=(synchronized || bars==1);
            }
         }
       if(ready) return true;
-      if(GetTickCount64()>=deadline) return false;
+      if(GetTickCount64()>=deadline)
+        {
+         // Only an initial window logs its deadline: a page ends in its own correlated error.
+         if(before_ms<=0)
+           {
+            PrintFormat("BetterChartsHistoryReader initial window deadline: symbol=%s tf=%s copied=%d synchronized=%s error=%d",symbol,EnumToString(timeframe),copied,(synchronized ? "true" : "false"),read_error);
+           }
+         return false;
+        }
       Sleep(BRIDGE_HISTORY_READ_RETRY_MS);
      }
    return false;

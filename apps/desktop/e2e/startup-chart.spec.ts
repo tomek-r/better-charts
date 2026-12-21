@@ -39,7 +39,7 @@ import {
   STUB_NOW,
   type TauriStubOptions,
 } from './helpers/tauriStub';
-import { tickAt } from './helpers/tickChartPage';
+import { invocationsOf, tickAt } from './helpers/tickChartPage';
 import { INITIAL_HISTORY_SYNC_TIMEOUT_MS } from '../src/shared/bridge/config';
 import { MS_PER_SECOND } from '../src/shared/time/units';
 
@@ -64,12 +64,19 @@ const nas100Recording = {
   ),
 };
 
+/** The bars the bridge was last asked for on `symbol`'s window. */
+async function lastRequestedBars(page: Page, symbol: string): Promise<unknown> {
+  const requests = (await invocationsOf(page, 'request_history')).filter((request) => request.args?.symbol === symbol);
+  return requests.at(-1)?.args?.bars;
+}
+
 test('a saved chart opens with one request and stays stored while MT5 is already running', async ({ page }) => {
   const { collected } = await openSavedWindowAndWaitForFirstAsk(page, NAS100_ON_15M, listedSymbols);
 
   await expectNas100On15mStored(page, ACCOUNT_KEY);
   expect(await historyRequestCount(page)).toBe(1);
   expect(await lastRequestedTimeframe(page, 'NAS100')).toBe('M15');
+  expect(await lastRequestedBars(page, 'NAS100')).toBeGreaterThan(1);
   expect(await symbolLookups(page)).toEqual(['NAS100']);
   expectNoErrors(collected);
 });
@@ -214,6 +221,8 @@ test('a saved range window whose history became unavailable is asked again and d
     ...historyUnanswered,
     recordedTicks: [nas100Recording],
   });
+  // A range chart draws no MT5 candle, so its window asks for the one bar whose volume kind it reads.
+  expect(await lastRequestedBars(page, 'NAS100')).toBe(1);
   await failSavedWindowOnPace(page, 'NAS100', seriesTimeframe, 2);
   await drawSavedRangeWindowTicks(page, nas100OnR400, seriesTimeframe);
   const showRequests = await showTickBarsRequests(page);

@@ -39,7 +39,7 @@ was down: the history reader can finish a read and mark its symbol while the lin
 is down, and a tick can arrive before the timer sees the restored link.
 
 EA version `1.027` reads the live tick stream only once the history reader
-(version `1.004`) has read that symbol's recent ticks, so a terminal restart no
+(version `1.005`) has read that symbol's recent ticks, so a terminal restart no
 longer freezes it — and every order command — while MT5 still loads the ticks:
 the reader marks each symbol it has read recently with the temporary terminal
 global variable `BetterChartsTicksReady.<symbol>`, and the EA drops the marks when
@@ -116,7 +116,7 @@ finishes the scan.
 ## History reader
 
 [BetterChartsHistoryReader.mq5](Experts/BetterChartsHistoryReader.mq5) is a
-read-only expert (version `1.004`) that takes all history work off the EA's
+read-only expert (version `1.005`) that takes all history work off the EA's
 timer: the chart's window, the older-history pages for any symbol, the indicator
 series, the profile's bar pages and every tick page. MT5 runs one expert per
 chart, so it needs a chart of its own: the in-app install copies it into

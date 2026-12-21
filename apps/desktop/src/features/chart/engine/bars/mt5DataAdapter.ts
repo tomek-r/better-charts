@@ -1,6 +1,7 @@
 import { HISTORY_BARS, INITIAL_HISTORY_SYNC_TIMEOUT_MS } from '../../../../shared/bridge/config';
 import type { MarketSnapshot } from '../../../../shared/bridge/types';
 import { errorText } from '../../../../shared/errorText';
+import { TICK_CHART_WINDOW_BARS } from './initialHistoryWindow';
 
 /** Older pages wait for the EA's own page deadline (BRIDGE_HISTORY_PAGE_DEADLINE_MS). */
 const PAGE_TIMEOUT_MS = 10_000;
@@ -31,6 +32,7 @@ type HistoryListener = (failure: Mt5HistoryError) => void;
 interface PendingHistory {
   symbol: string;
   timeframe: string;
+  bars: number;
   dispatched: boolean;
   timer?: ReturnType<typeof setTimeout>;
 }
@@ -73,9 +75,15 @@ export class Mt5DataAdapter {
       throw new Error('No symbol selected yet.');
     }
     const key = pendingKey(symbol, timeframe);
+    const requestedBars = clampBars(bars);
     const existing = this.pending.get(key);
     if (existing) {
-      return;
+      // A chart drawing candles cannot live on one bar, so a pending one-bar window
+      // (a tick-built chart's) is replaced by a request for more bars of its series.
+      if (existing.bars !== TICK_CHART_WINDOW_BARS || requestedBars <= existing.bars) {
+        return;
+      }
+      this.settle(key, existing);
     }
     const generation = ++this.selectionGeneration;
 
@@ -83,6 +91,7 @@ export class Mt5DataAdapter {
     const pending: PendingHistory = {
       symbol,
       timeframe,
+      bars: requestedBars,
       dispatched: false,
     };
     this.pending.set(key, pending);
@@ -101,7 +110,7 @@ export class Mt5DataAdapter {
       this.startTimeout(key, pending);
     }
     try {
-      await this.transport.requestHistory({ symbol, timeframe, bars: clampBars(bars) });
+      await this.transport.requestHistory({ symbol, timeframe, bars: requestedBars });
     } catch (error) {
       const message = errorText(error);
       this.settle(key, pending);
@@ -141,11 +150,12 @@ export class Mt5DataAdapter {
       return;
     }
     const generation = this.selectionGeneration;
-    const pending: PendingHistory = { symbol, timeframe, dispatched: true };
+    const requestedBars = clampBars(bars);
+    const pending: PendingHistory = { symbol, timeframe, bars: requestedBars, dispatched: true };
     this.pending.set(key, pending);
     this.startTimeout(key, pending, 'page');
     try {
-      await this.transport.requestHistoryPage({ symbol, timeframe, bars: clampBars(bars), beforeMs });
+      await this.transport.requestHistoryPage({ symbol, timeframe, bars: requestedBars, beforeMs });
     } catch (error) {
       this.settle(key, pending);
       if (generation === this.selectionGeneration) {

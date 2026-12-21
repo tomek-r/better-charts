@@ -222,7 +222,7 @@ like the EA's `hello`.
 {
   "token": "example-token", "terminal_id": "installation-instance-id",
   "terminal_build": 5000, "account_login": "12345678",
-  "broker_server": "Broker-Demo", "history_reader_version": "1.004",
+  "broker_server": "Broker-Demo", "history_reader_version": "1.005",
   "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
   "tick_price_counts": true, "tick_footprint_counts": true,
   "other_symbol_series": true
@@ -439,7 +439,11 @@ EA's heartbeats, quotes and commands keep flowing on the other connection. The
 distinction that
 matters is synchronization, not depth: a synchronized series holding fewer bars
 than requested (broker history depth, `TERMINAL_MAXBARS`) is a legitimate short
-history, sent at once with `complete=false` and no error.
+history, sent at once with `complete=false` and no error. A window of one bar is
+the one exception: a chart built from ticks asks for it only to move the bridge
+to its symbol and reads just that bar's volume kind, and one bar holds no gap a
+stale cached bar could leave, so `bars: 1` is answered with the bar MT5 stores
+whatever the synchronized flag says.
 
 A series that is still not synchronized after
 `initialHistorySyncTimeoutMs` (`config/bridge.json`, currently 10,000 ms; the
