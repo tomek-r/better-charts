@@ -31,6 +31,7 @@ type SavedWindowSession = Pick<
   | 'setTickPickPending'
   | 'setInstrument'
   | 'setQuote'
+  | 'setRetriedSavedSymbol'
   | 'historyWaitSetters'
 >;
 
@@ -90,6 +91,7 @@ export function createSavedWindowRestore(
     setTickPickPending,
     setInstrument,
     setQuote,
+    setRetriedSavedSymbol,
   } = session;
 
   /** Bumped on every session reset, user pick and dispose: an older restore never finishes in a newer session. */
@@ -159,6 +161,9 @@ export function createSavedWindowRestore(
     accountKey ? restorableSelection(loadLastChartSelection(accountKey), supportedTimeframes) : undefined;
 
   const isStale = (epoch: number): boolean => run.disposed || epoch !== sessionEpoch;
+
+  /** Ends the notice's naming of the retried symbol once the retries it stood for are over. */
+  const endRetriedSymbol = (): void => setRetriedSavedSymbol(undefined);
 
   /** Drops the watched window and the retry it scheduled. */
   const forgetWatch = (): void => {
@@ -259,12 +264,16 @@ export function createSavedWindowRestore(
   const onWindowFailed = (symbol: string | undefined, timeframe: string | undefined): void => {
     const target = watch;
     if (target !== undefined && matchesWatchedSeries(symbol, timeframe)) {
+      // Named for as long as the retries last: the notice keeps the words between one ask and the next.
+      setRetriedSavedSymbol(target.window.symbol);
       scheduleRetry(target);
     }
   };
 
   const onWindowAccepted = (symbol: string | undefined, timeframe: string | undefined): void => {
     if (matchesWatchedSeries(symbol, timeframe)) {
+      // The retries are over, so the notice names no symbol again.
+      endRetriedSymbol();
       forgetWatch();
       userPickedSinceSavedShown = false;
       return;
@@ -384,6 +393,7 @@ export function createSavedWindowRestore(
       saved && accountKey && liveSessionShowed(saved, accountKey) && (nextState !== 'connected' || sameBridgeIdentity),
     );
     forgetWatch();
+    endRetriedSymbol();
     sessionEpoch += 1;
     restoreStage = 'undecided';
     protocolErrorPending = nextState !== 'connected' && followsProtocolError;
@@ -394,6 +404,7 @@ export function createSavedWindowRestore(
   const onUserPick = (): void => {
     userPickedSinceSavedShown = true;
     forgetWatch();
+    endRetriedSymbol();
     // A pick takes the session over: every restore in flight is stale and no restore starts after it.
     sessionEpoch += 1;
     restoreStage = 'asked';
@@ -405,6 +416,7 @@ export function createSavedWindowRestore(
   const dispose = (): void => {
     unsubscribeFromPicks();
     forgetWatch();
+    endRetriedSymbol();
     sessionEpoch += 1;
   };
 

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { answerSymbolSearch, chooseSearchResult, openSymbolSearch } from './helpers/panel';
 import { STUB_ACCOUNT_KEY as ACCOUNT_KEY } from './helpers/savedSelection';
 import {
@@ -270,5 +270,53 @@ test('a session that follows a protocol error does not ask for the saved window 
   expect(await symbolRequestCount(page, 'NAS100')).toBe(1);
   await expectAskedAfterRetryPaces(page, 'NAS100', 1);
   expect(await storedSelection(page, ACCOUNT_KEY)).toEqual(NAS100_ON_15M);
+  expectNoErrors(collected);
+});
+
+/** The centered live region that names the wait holding the empty chart. */
+const waitNotice = (page: Page) => page.locator('.chart-wait-notice');
+
+/** The sentence the notice says while the saved window's restore keeps asking for `symbol`. */
+const savedRetryText = (symbol: string) =>
+  `MetaTrader 5 has no data for ${symbol} yet. The chart opens as soon as the data arrives. ` +
+  'You can also switch to another symbol.';
+
+test('a slow start keeps one loading message', async ({ page }) => {
+  const { collected } = await openSavedWindowAndWaitForFirstAsk(page, NAS100_ON_15M, historyUnanswered);
+
+  await failSavedWindow(page, 'NAS100', 'M15');
+  await expect(waitNotice(page)).toHaveText(savedRetryText('NAS100'));
+  // The ask the failure started is on its way, and the notice keeps naming the symbol it waits for.
+  await advancePaceAndWaitForRequests(page, 'NAS100', 2);
+  await expect(waitNotice(page)).toHaveText(savedRetryText('NAS100'));
+  await failSavedWindow(page, 'NAS100', 'M15');
+  await expect(waitNotice(page)).toHaveText(savedRetryText('NAS100'));
+  await advancePaceAndWaitForRequests(page, 'NAS100', 3);
+  await expect(waitNotice(page)).toHaveText(savedRetryText('NAS100'));
+
+  await drawNas100On15mAndExpectStored(page);
+  await expect(waitNotice(page)).toHaveText('');
+  expectNoErrors(collected);
+});
+
+test('the symbol search stays reachable while the saved chart is retried and nothing is drawn', async ({ page }) => {
+  const { collected } = await openSavedWindowAndWaitForFirstAsk(page, NAS100_ON_15M, {
+    ...historyUnanswered,
+    brokerSymbols: [eurusd, nas100, gbpusd],
+    responses: { request_history: null, get_market_snapshot: { complete: false, candles: [] } },
+  });
+  await failSavedWindow(page, 'NAS100', 'M15');
+  // The top bar keeps its Trade button out of sight while the retries draw no chart.
+  await expect(page.getByRole('button', { name: 'Toggle trade panel' })).toBeHidden();
+  await advancePaceAndWaitForRequests(page, 'NAS100', 2);
+  await expect(page.getByRole('button', { name: 'Toggle trade panel' })).toBeHidden();
+
+  // No window is drawn, so the screen the retries leave up must still hand the window to the symbol search.
+  const { dialog, input } = await openSymbolSearch(page);
+  await input.fill('GBPUSD');
+  await expect(dialog.locator('.search-result-row')).toHaveCount(1);
+  await chooseSearchResult(dialog, 'GBPUSD');
+  await waitForSymbolRequests(page, 'GBPUSD', 1);
+  await expect(waitNotice(page)).not.toContainText('NAS100');
   expectNoErrors(collected);
 });

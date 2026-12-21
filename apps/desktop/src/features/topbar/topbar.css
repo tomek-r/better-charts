@@ -65,6 +65,11 @@
   visibility: hidden;
 }
 
+/* The user may leave a saved chart MetaTrader 5 has no data for yet, so its search stays reachable. */
+.topbar-actions-waiting .search-trigger-reachable {
+  visibility: visible;
+}
+
 .search-trigger {
   display: flex;
   align-items: center;

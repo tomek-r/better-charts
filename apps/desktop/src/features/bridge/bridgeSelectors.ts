@@ -92,6 +92,12 @@ export function useTickPickPending(): boolean {
   return useStore(stores.market, (state) => state.tickPickPending);
 }
 
+/** Whether the saved window's restore is asking again for its symbol, which the wait notice names. */
+export function useSavedChartRetrying(): boolean {
+  const stores = useBridgeStoresOf('useSavedChartRetrying');
+  return useStore(stores.market, (state) => state.retriedSavedSymbol !== undefined);
+}
+
 /** The loaded share (0 to 1) of the older bars the chart misses, undefined while none is loading. */
 export function useOlderBarsProgress(): number | undefined {
   const stores = useBridgeStoresOf('useOlderBarsProgress');

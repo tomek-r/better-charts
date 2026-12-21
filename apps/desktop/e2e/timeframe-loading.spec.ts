@@ -119,7 +119,7 @@ async function expectStartupWait(page: Page): Promise<void> {
   const screen = loadingScreen(page);
   await expect(screen).toBeVisible();
   await expect(screen).toContainText('Loading market data');
-  await expect(screen).toContainText('Loading the chart from MetaTrader 5.');
+  await expect(screen).toContainText('Waiting for data from MetaTrader 5.');
   await expect(screen.locator('.loading-message')).toHaveCount(1);
   await expect(loadingMessage(page)).toHaveCount(1);
   // The screen covers the window in the window's own colour, so nothing behind it — a chart still switching, or

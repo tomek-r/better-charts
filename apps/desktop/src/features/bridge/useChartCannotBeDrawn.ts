@@ -1,4 +1,9 @@
-import { useBridgeConnectionSelector, useBridgeMarketSelector, useHasCandles } from './bridgeSelectors';
+import {
+  useBridgeConnectionSelector,
+  useBridgeMarketSelector,
+  useHasCandles,
+  useSavedChartRetrying,
+} from './bridgeSelectors';
 
 /**
  * What both waits below read from the connection: without Tauri the bridge is unreachable, and only a connected
@@ -33,6 +38,12 @@ export function useChartCannotBeDrawn(): boolean {
 export function useChartLoadingMarketData(): boolean {
   const { tauriAvailable, connected } = useConnectionReach();
   const symbolLoading = useBridgeMarketSelector((market) => market.symbolLoading);
+  const savedSymbolRetrying = useSavedChartRetrying();
   const hasCandles = useHasCandles();
+  // The opaque screen would cover the symbol search, so it leaves while the saved window's retries are named in
+  // the notice: the user can then reach another symbol during them.
+  if (savedSymbolRetrying) {
+    return false;
+  }
   return symbolLoading || (tauriAvailable && connected && !hasCandles);
 }

@@ -11,16 +11,10 @@ import {
   useStandaloneGuideOpen,
 } from '../AppSettingsProvider';
 
-/** The bridge's own wait: a completed setup that MetaTrader 5 has not sent its data to yet. */
-const AWAITING_MT5_COPY: WaitCopy = {
-  title: 'Waiting for MetaTrader 5',
-  hint: 'The chart appears as soon as MetaTrader 5 sends its data.',
-};
-
-/** The chart's own wait: a pick or restore in flight, or a connected bridge whose first candles are on their way. */
-const LOADING_MARKET_DATA_COPY: WaitCopy = {
+/** The one wait copy: MetaTrader 5's own wait and the chart's own wait say the same words. */
+const LOADING_COPY: WaitCopy = {
   title: 'Loading market data',
-  hint: 'Loading the chart from MetaTrader 5.',
+  hint: 'Waiting for data from MetaTrader 5.',
 };
 
 const BridgeSetupScreenChunk = lazy(() =>
@@ -47,7 +41,7 @@ function LazyBridgeSetupScreen() {
  */
 function useChartLoadingCopy(): WaitCopy | undefined {
   const loadingMarketData = useChartLoadingMarketData();
-  return loadingMarketData ? LOADING_MARKET_DATA_COPY : undefined;
+  return loadingMarketData ? LOADING_COPY : undefined;
 }
 
 /**
@@ -99,17 +93,17 @@ function CompletedSetupBridge() {
   const blurHeldWhileGuideFinishes = useBlurHeldWhileGuideFinishes();
   const loadingCopy = useChartLoadingCopy();
   // The bridge's wait comes first, and its limit is the only one that retires the screen early: a slow chart load
-  // is the history-wait notice's to report, over the screen, so the loading copy holds it as long as the load
-  // lasts. Both copies go through the one screen, so the swap between them never remounts it.
+  // is the history-wait notice's to report, over the screen, so the loading copy holds it as long as the load lasts.
   const awaitingBridge = screenShown || blurHeldWhileGuideFinishes;
+  // One copy for both waits, so the screen never changes its words while it holds the window: once the bridge's
+  // wait no longer holds it, the chart's own wait is what keeps it up.
+  const copy = awaitingBridge || loadingCopy !== undefined ? LOADING_COPY : undefined;
   // The screen says the chart's own wait once the bridge's wait no longer holds it, so it carries the notice then.
-  const chartWaitOnScreen = !awaitingBridge && loadingCopy !== undefined;
+  const chartWaitOnScreen = !awaitingBridge && copy !== undefined;
   return (
     <>
       <BridgeNotices waitingTooLong={waitingTooLong} />
-      <BridgeAwaitingScreen copy={awaitingBridge ? AWAITING_MT5_COPY : loadingCopy}>
-        {chartWaitOnScreen && <HistoryWaitNotice />}
-      </BridgeAwaitingScreen>
+      <BridgeAwaitingScreen copy={copy}>{chartWaitOnScreen && <HistoryWaitNotice />}</BridgeAwaitingScreen>
     </>
   );
 }

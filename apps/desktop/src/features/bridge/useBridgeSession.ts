@@ -53,6 +53,7 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
     setChartError,
     setHistoryWaitStartedAtMs,
     setHistoryUnavailable,
+    setRetriedSavedSymbol,
   } = useFieldSetterSelector(stores.market, (setters) => setters);
   const historyWaitSetters = useMemo(
     () => ({ setHistoryWaitStartedAtMs, setHistoryUnavailable }),
@@ -220,6 +221,7 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
     setChartError,
     setHistoryWaitStartedAtMs,
     setHistoryUnavailable,
+    setRetriedSavedSymbol,
     historyWaitSetters,
     setTauriAvailable,
     setLoadingTimeframe,

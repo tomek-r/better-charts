@@ -31,6 +31,8 @@ interface BridgeMarketStoreState {
   historyWaitStartedAtMs: number | undefined;
   /** The selection whose series the EA could not synchronize in time. */
   historyUnavailable: HistoryUnavailable | undefined;
+  /** The saved chart's symbol while its restore keeps asking for it, so the notice stays steady between the asks. */
+  retriedSavedSymbol: string | undefined;
 }
 
 interface BridgeQuoteStoreState {
@@ -65,6 +67,7 @@ export function createBridgeSessionStores() {
       chartError: undefined,
       historyWaitStartedAtMs: undefined,
       historyUnavailable: undefined,
+      retriedSavedSymbol: undefined,
     }),
     quote: createFieldStore<BridgeQuoteStoreState>({ quote: undefined }),
     account: createFieldStore<BridgeAccountStoreState>({ account: undefined }),
