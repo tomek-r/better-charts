@@ -307,6 +307,9 @@ export class ChartController {
    */
   requestOlderIfNeeded = (): void => this.history.requestIfNeeded();
 
+  /** Bars the pane lacks before its first visible bar for the attached indicators to warm up over. */
+  olderBarsMissing = (): number => this.history.olderBarsMissing();
+
   /** Bars the first history request should ask for, given the pane as measured now. */
   initialHistoryBars = (): number => this.history.initialBars();
 

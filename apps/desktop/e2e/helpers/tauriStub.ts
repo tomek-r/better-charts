@@ -47,9 +47,11 @@ import { STUB_NOW } from './stubClock';
  *  - `show_chart_tick_bars`  → `chart-tick-bars` event with the newest pane of bars the recorded ticks build —
  *                              the `paneBars` bars the request names, a whole pane when it names none — at the
  *                              price basis the request names (`last` prices only the ticks that report a trade,
- *                              `bid` / null the bid, else the last), `request_older_chart_tick_bars` the bars of
- *                              the page before them, and `stop_chart_tick_bars` answers null after forgetting
- *                              the read. After the opening draw, every `quote-update` reads the recorded ticks
+ *                              `bid` / null the bid, else the last), `request_older_chart_tick_bars` for a range
+ *                              read one rebuilt series after paging older ticks back until it holds `olderBars`
+ *                              bars more than it drew, or the page before them for other intervals, and
+ *                              `stop_chart_tick_bars` answers null after forgetting the read. After the opening
+ *                              draw, every `quote-update` reads the recorded ticks
  *                              the host has not taken yet and publishes the bars they changed, as the host does
  *                              per quote
  *  - `set_chart_footprint`   → answers null, records the call, and after an enable publishes the
@@ -1241,16 +1243,26 @@ export async function installTauriStub(
     }
 
     /**
-     * The draw a range read rebuilds once a scroll reads older ticks: the whole series of every tick the read
-     * now covers — the live ones it has taken included — which replaces the chart's bars. A page adds a pane of
-     * older ticks, and the read ends once none is left.
+     * The draw a range read rebuilds once an older ask reads back past its oldest tick: the whole series of
+     * every tick the read now covers — the live ones it has taken included — which replaces the chart's bars.
+     * It takes older ticks a pane at a time until the series holds `olderBars` bars more than the ticks already
+     * covered, and the read ends once none is left.
      */
-    function rebuiltRangeDrawOf(read: HeldChartTickRead, range: StubRange): Record<string, unknown> {
+    function rebuiltRangeDrawOf(read: HeldChartTickRead, range: StubRange, olderBars: number): Record<string, unknown> {
       const priced = pricedTicksOf(read.symbol, read.priceBasis);
-      const page = priced.filter((tick) => tick.timeMs < read.cursor).slice(-read.paneBars);
-      const cursor = page[0]?.timeMs ?? read.cursor;
-      const covered = ticksCoveredOf(priced, cursor, read.newestMs);
-      const series = rangeSeriesOf(covered, range);
+      const olderTicks = priced.filter((tick) => tick.timeMs < read.cursor);
+      let cursor = read.cursor;
+      let covered = ticksCoveredOf(priced, cursor, read.newestMs);
+      let series = rangeSeriesOf(covered, range);
+      const drawnBars = series.bars.length;
+      let olderEnd = olderTicks.length;
+      while (olderEnd > 0 && series.bars.length - drawnBars < olderBars) {
+        const pageStart = Math.max(0, olderEnd - read.paneBars);
+        cursor = olderTicks[pageStart]?.timeMs ?? cursor;
+        olderEnd = pageStart;
+        covered = ticksCoveredOf(priced, cursor, read.newestMs);
+        series = rangeSeriesOf(covered, range);
+      }
       const newestBarMs = series.bars[series.bars.length - 1]?.timeMs ?? read.newestBarMs;
       chartTickRead = { ...read, cursor, heldTicks: [], coveredTicks: covered, newestBarMs };
       const bars = series.bars.map(wireBarOfRange);
@@ -1685,7 +1697,8 @@ export async function installTauriStub(
             throw new Error(RANGE_TICK_SIZE_UNKNOWN);
           }
           // The rebuilt series replaces the chart's bars, so it answers every older ask with the whole series.
-          const draw = rebuiltRangeDrawOf(read, { rangeTicks: read.grouping.count, tickSize });
+          const olderBars = Math.max(1, Math.floor(Number(args.olderBars)) || 1);
+          const draw = rebuiltRangeDrawOf(read, { rangeTicks: read.grouping.count, tickSize }, olderBars);
           setTimeout(() => emit('chart-tick-bars', draw), opts.historyDelayMs ?? 0);
           return null;
         }

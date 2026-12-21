@@ -68,6 +68,10 @@ const INVALID_INSTANT: &str = "invalid tick chart instant";
 /// pane holds.
 const INVALID_PANE_BARS: &str = "invalid tick chart pane bars";
 
+/// The refusal of a scroll of no older bars: a chart misses at least one bar before the ones it
+/// draws.
+const INVALID_OLDER_BARS: &str = "invalid tick chart older bars";
+
 /// The refusal of a range grouping the host cannot measure: a range bar is as wide as a count of the
 /// symbol's tick sizes, and the host knows none for its symbol.
 const RANGE_TICK_SIZE_UNKNOWN: &str = "range tick size unknown";
@@ -127,6 +131,19 @@ fn pane_bars_of(pane_bars: Option<u32>) -> Result<usize, String> {
         return Ok(pane_bars);
     }
     Err(INVALID_PANE_BARS.to_owned())
+}
+
+/// The bars a scroll reads before the ones the chart draws, or the refusal of none: absent leaves the
+/// read's own pane of bars.
+fn older_bars_of(older_bars: Option<u32>) -> Result<Option<usize>, String> {
+    let Some(older_bars) = older_bars else {
+        return Ok(None);
+    };
+    let older_bars = usize::try_from(older_bars).map_err(|_| INVALID_OLDER_BARS.to_owned())?;
+    if older_bars == 0 {
+        return Err(INVALID_OLDER_BARS.to_owned());
+    }
+    Ok(Some(older_bars))
 }
 
 /// The chart's tick read, bound to the symbol and interval it draws: a read of the symbol the chart
@@ -360,22 +377,27 @@ pub(crate) fn show_chart_tick_bars_inner(
     Ok(())
 }
 
-/// Reads one page of ticks older than the ones the chart holds, which is what a scroll past its
-/// oldest bar asks for.
+/// Reads the ticks older than the ones the chart holds, which is what a scroll past its oldest bar
+/// asks for: `older_bars` names the bars the chart misses before the ones it draws, and `None` reads
+/// the read's own pane of bars.
 #[tauri::command]
 pub(crate) async fn request_older_chart_tick_bars(
     app: tauri::AppHandle,
     state: State<'_, BridgeState>,
+    older_bars: Option<u32>,
 ) -> Result<(), String> {
-    request_older_chart_tick_bars_inner(&state, &tauri_events(&app))
+    request_older_chart_tick_bars_inner(&state, &tauri_events(&app), older_bars)
 }
 
-/// The body of [`request_older_chart_tick_bars`]: queues the next page of an older walk, and draws
-/// the empty older page when the walk has no window left to ask for.
+/// The body of [`request_older_chart_tick_bars`]: refuses a scroll of no older bars, then queues the
+/// next page of an older walk, and draws the empty older page when the walk has no window left to
+/// ask for.
 pub(crate) fn request_older_chart_tick_bars_inner(
     state: &BridgeState,
     events: &Arc<dyn BridgeEvents>,
+    older_bars: Option<u32>,
 ) -> Result<(), String> {
+    let older_bars = older_bars_of(older_bars)?;
     let page_bound = page_bound(state);
     let _gate = session_gate(state)?;
     let step = {
@@ -383,7 +405,11 @@ pub(crate) fn request_older_chart_tick_bars_inner(
         let Some(reads) = slot.as_mut() else {
             return Ok(());
         };
-        let step = reads.current.read.request_older(page_bound);
+        let older_bars = match older_bars {
+            Some(older_bars) => older_bars,
+            None => reads.current.read.pane_bars(),
+        };
+        let step = reads.current.read.request_older(older_bars, page_bound);
         reads.current.take_step(state, step)
     };
     publish_step(state, events, CHART_TICK_BARS_KEY, step, page_bound);

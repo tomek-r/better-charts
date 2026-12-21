@@ -1668,9 +1668,13 @@ host's cache holds no tick size for), `invalid tick chart pane bars` (`paneBars`
 below 1 or above 500), `invalid tick chart instant` (`newestMs <= 0`), `bridge is
 not connected` or `symbol is not the chart's symbol`. A new `show_chart_tick_bars`
 replaces the read in flight (latest wins);
-`request_older_chart_tick_bars(state)` reads the page before the oldest bar it
-drew, one screen of the chart's bars per call, and `stop_chart_tick_bars(state)`
-drops the read. A new session or a change of the chart symbol drops it too.
+`request_older_chart_tick_bars(state, olderBars)` names the older bars the chart
+misses as `olderBars` (absent reads the read's own pane of bars, and zero is
+refused with `invalid tick chart older bars`): a range read collects that many
+bars before it builds, while an N-tick or seconds read reads the page before the
+oldest bar it drew, one screen of the chart's bars per call;
+`stop_chart_tick_bars(state)` drops the read. A new session or a change of the
+chart symbol drops it too.
 
 **Reserved key.** The read's pages are issued on the indicator ticks route under
 the reserved key `chart-tick-bars`, and the pages of its live tail under
@@ -1734,10 +1738,10 @@ The event `chart-tick-bars` carries each draw:
 ```
 
 `phase` is `opening` for the pane a read fills, `older` for a page a scroll asked
-for, `rebuilt` for an older page of a range read, which republishes the whole
-series from the new oldest tick and replaces the chart's bars, and `live` for the
-bars a quote's ticks changed (below); `more` is false once nothing older will be
-read. Prices stay decimal strings. An opening read that ends short of a whole bar
+for, `rebuilt` for a range read, which collects the older bars the chart named and
+publishes one rebuilt series from the new oldest tick, replacing the chart's bars,
+or draws what it holds when the walk ends, and `live` for the bars a quote's ticks
+changed (below); `more` is false once nothing older will be read. Prices stay decimal strings. An opening read that ends short of a whole bar
 draws the ticks it found as one bar (`tickVolume` below `n` for an N-tick interval),
 which live ticks complete; an opening with no bars found no tick; an older draw with
 no bars and `more: false` ends the chart's paging.

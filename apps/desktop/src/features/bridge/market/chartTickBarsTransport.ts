@@ -38,8 +38,12 @@ export interface ChartTickBarsRequest {
 export interface ChartTickBarsPort {
   /** Draws `interval`'s bars of `symbol`, replacing any read in flight. */
   show(request: ChartTickBarsRequest): Promise<void>;
-  /** Draws the bars of the page before the oldest one the chart holds. */
-  requestOlder(): Promise<void>;
+  /**
+   * Draws the bars before the oldest one the chart holds: a range read pages back until its series
+   * holds `olderBars` bars more than it drew, then publishes one rebuilt draw; other intervals read
+   * one older page.
+   */
+  requestOlder(olderBars: number): Promise<void>;
   /** Drops the read, so the host reads no more of that interval's ticks. */
   stop(): Promise<void>;
   /** Takes every draw the host publishes, and answers with the way to stop taking them. */
@@ -82,8 +86,8 @@ export function createChartTickBarsPort(): ChartTickBarsPort {
       });
     },
 
-    async requestOlder() {
-      await invoke('request_older_chart_tick_bars');
+    async requestOlder(olderBars) {
+      await invoke('request_older_chart_tick_bars', { olderBars });
     },
 
     async stop() {

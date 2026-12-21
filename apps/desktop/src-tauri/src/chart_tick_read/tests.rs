@@ -390,7 +390,7 @@ fn an_older_page_draws_bars_before_the_ones_the_chart_holds() {
     let opening = step.draw.expect("the pane fills");
     let oldest_drawn_time_s = opening.bars[0].time_s;
 
-    let step = driven.read.request_older(PAGE_BOUND);
+    let step = driven.read.request_older(MAX_PANE_BARS, PAGE_BOUND);
     let step = driven.read_until_draw(step, PAGE_BOUND);
 
     let older = step.draw.expect("the older page draws its bars");
@@ -430,7 +430,7 @@ fn an_older_scroll_of_a_small_pane_asks_the_ticks_its_chart_shows() {
 
     let older = driven
         .read
-        .request_older(PAGE_BOUND)
+        .request_older(MAX_PANE_BARS, PAGE_BOUND)
         .next
         .expect("the scroll asks for the page before the oldest bar");
 
@@ -478,7 +478,7 @@ fn an_opening_read_past_the_opening_page_cap_draws_and_keeps_older_scrolling_ope
     );
     assert!(opening.more, "an older scroll is still open");
 
-    let step = driven.read.request_older(WIDE_PAGE_BOUND);
+    let step = driven.read.request_older(MAX_PANE_BARS, WIDE_PAGE_BOUND);
     let step = driven.read_until_draw(step, WIDE_PAGE_BOUND);
 
     let older = step.draw.expect("an older page draws");
@@ -492,7 +492,7 @@ fn an_opening_read_past_the_opening_page_cap_draws_and_keeps_older_scrolling_ope
         "the read takes more than the budget it used to stop at: {:?}",
         driven.tally.transferred_ticks()
     );
-    let next = driven.read.request_older(WIDE_PAGE_BOUND);
+    let next = driven.read.request_older(MAX_PANE_BARS, WIDE_PAGE_BOUND);
     let next_window = next.next.expect("the older walk asks for its next window");
     assert_eq!(
         next_window.max_ticks, WIDE_PAGE_BOUND,
@@ -754,7 +754,7 @@ fn a_dense_range_read_draws_at_the_opening_page_cap_with_the_bars_it_holds() {
         "the read asks no window after its opening"
     );
 
-    let older = read.request_older(page_bound);
+    let older = read.request_older(MAX_PANE_BARS, page_bound);
     assert!(
         older.next.is_some(),
         "the scroll asks the page before the oldest bar it drew"
@@ -792,7 +792,7 @@ fn a_range_pane_of_a_moving_price_rebuilds_its_whole_series_for_an_older_page() 
     let opening_bar_count = opening.bars.len();
     let opening_oldest_open = opening.bars[0].open;
 
-    let step = read.request_older(PAGE_BOUND);
+    let step = read.request_older(MAX_PANE_BARS, PAGE_BOUND);
     let older = step.next.expect("the older read asks for a window");
     let older_ticks = stepped_ticks(
         older.from_ms,
@@ -824,6 +824,247 @@ fn a_range_pane_of_a_moving_price_rebuilds_its_whole_series_for_an_older_page() 
     assert!(rebuilt.bars[0].open < opening_oldest_open);
 }
 
+/// The older bars the range load cases ask for: the bars the chart misses before the ones it draws.
+const RANGE_OLDER_BARS: usize = 600;
+
+/// The ticks the ended range walk case's older page carries: enough for a few bars, but fewer
+/// than the pane of older bars the walk asks for, so the walk does not rebuild yet.
+const ENDED_RANGE_OLDER_TICKS: usize = 100;
+
+/// Answers the window `step` asks for with a [`dense_range_page`], and returns the step the read
+/// answers with and the ticks the page carried.
+fn answer_dense_range_page(
+    read: &mut ChartTickRead,
+    step: ReadStep,
+    page_bound: u32,
+) -> (ReadStep, Vec<PricedTick>) {
+    let window = step.next.expect("a range read asks for its next page");
+    let (ticks, complete) = dense_range_page(window);
+    let answered = read.accept_page(
+        window.from_ms,
+        window.to_ms,
+        complete,
+        ticks.len(),
+        &ticks,
+        page_bound,
+    );
+    (answered, ticks)
+}
+
+/// The ticks `pages` hold, newest page first, oldest first.
+fn pages_oldest_first(pages: &[Vec<PricedTick>]) -> Vec<PricedTick> {
+    pages.iter().rev().flatten().copied().collect()
+}
+
+#[test]
+fn a_range_load_builds_the_bars_the_chart_misses_once() {
+    let page_bound = chart_read_page_bound(PAGE_BOUND);
+    let (mut read, mut step) = ChartTickRead::start(
+        TickGrouping::Range(thousand_tick_range()),
+        QuoteSchedule::default(),
+        NOW_MS,
+        page_bound,
+        MAX_PANE_BARS,
+    );
+    let mut pages: Vec<Vec<PricedTick>> = Vec::new();
+    let opening = loop {
+        let (answered, ticks) = answer_dense_range_page(&mut read, step, page_bound);
+        pages.push(ticks);
+        step = answered;
+        if let Some(draw) = step.draw.take() {
+            break draw;
+        }
+    };
+    assert_eq!(opening.phase, DrawPhase::Opening);
+    let opening_bars = opening.bars.len();
+
+    let mut step = read.request_older(RANGE_OLDER_BARS, page_bound);
+    let mut draws = 0usize;
+    let mut older_pages = 0usize;
+    let mut first_exact_page = None;
+    let draw = loop {
+        let (answered, ticks) = answer_dense_range_page(&mut read, step, page_bound);
+        pages.push(ticks);
+        step = answered;
+        older_pages += 1;
+        if first_exact_page.is_none() {
+            let exact_missing = range_bars(&pages_oldest_first(&pages), thousand_tick_range())
+                .len()
+                .saturating_sub(opening_bars);
+            if exact_missing >= RANGE_OLDER_BARS {
+                first_exact_page = Some(older_pages);
+            }
+        }
+        if let Some(draw) = step.draw.take() {
+            draws += 1;
+            break draw;
+        }
+    };
+
+    assert_eq!(draws, 1, "the older load publishes one draw");
+    assert_eq!(draw.phase, DrawPhase::Rebuilt);
+    assert!(
+        draw.bars.len() >= opening_bars + RANGE_OLDER_BARS,
+        "the rebuild holds the bars the chart missed: {} for {opening_bars} drawn",
+        draw.bars.len()
+    );
+    assert_eq!(
+        bar_facts(&draw.bars),
+        bar_facts(&range_bars(
+            &pages_oldest_first(&pages),
+            thousand_tick_range()
+        )),
+        "the rebuild draws the whole series the load took"
+    );
+    let first_exact_page = first_exact_page.expect("the load reached its older bars");
+    assert!(
+        older_pages <= first_exact_page + 2,
+        "the load answered {older_pages} older pages, past the exact count reached on page {first_exact_page}"
+    );
+}
+
+#[test]
+fn a_live_bar_during_a_range_load_is_not_counted_as_an_older_one() {
+    let page_bound = chart_read_page_bound(PAGE_BOUND);
+    let (mut read, mut step) = ChartTickRead::start(
+        TickGrouping::Range(thousand_tick_range()),
+        QuoteSchedule::default(),
+        NOW_MS,
+        page_bound,
+        MAX_PANE_BARS,
+    );
+    let mut pages: Vec<Vec<PricedTick>> = Vec::new();
+    let opening = loop {
+        let (answered, ticks) = answer_dense_range_page(&mut read, step, page_bound);
+        pages.push(ticks);
+        step = answered;
+        if let Some(draw) = step.draw.take() {
+            break draw;
+        }
+    };
+    let opening_bars = opening.bars.len();
+
+    let mut older_step = read.request_older(RANGE_OLDER_BARS, page_bound);
+    let (answered, older_ticks) = answer_dense_range_page(&mut read, older_step, page_bound);
+    pages.push(older_ticks);
+    older_step = answered;
+    assert!(
+        older_step.draw.is_none(),
+        "one older page holds fewer bars than the chart misses"
+    );
+
+    let live_window = read
+        .follow_quote(LIVE_QUOTE_END_MS, page_bound)
+        .expect("a drawn range read follows the feed");
+    let live_ticks = [
+        priced_tick(live_window.from_ms, 100_000),
+        priced_tick(live_window.from_ms + RANGE_TICK_SPACING_MS, 200_000),
+        priced_tick(live_window.from_ms + 2 * RANGE_TICK_SPACING_MS, 300_000),
+    ];
+    let live = read
+        .accept_live_page(
+            live_window.from_ms,
+            live_window.to_ms,
+            true,
+            live_ticks.last().map(|tick| tick.time_ms),
+            &live_ticks,
+            page_bound,
+        )
+        .draw
+        .expect("the live ticks change the range bars");
+    assert_eq!(live.phase, DrawPhase::Live);
+    let live_new_bars = live.bars.len().saturating_sub(1);
+    assert!(live_new_bars > 0, "a live tick opens a new range bar");
+
+    let draw = loop {
+        let (answered, ticks) = answer_dense_range_page(&mut read, older_step, page_bound);
+        pages.push(ticks);
+        older_step = answered;
+        if let Some(draw) = older_step.draw.take() {
+            break draw;
+        }
+    };
+
+    assert_eq!(draw.phase, DrawPhase::Rebuilt);
+    assert!(
+        draw.bars.len() >= opening_bars + live_new_bars + RANGE_OLDER_BARS,
+        "the rebuild still holds the bars the chart missed after the live bars it drew"
+    );
+    let mut all_ticks = pages_oldest_first(&pages);
+    all_ticks.extend(live_ticks);
+    assert_eq!(
+        bar_facts(&draw.bars),
+        bar_facts(&range_bars(&all_ticks, thousand_tick_range())),
+        "the rebuild holds the live ticks and every older tick it took"
+    );
+}
+
+#[test]
+fn a_range_walk_that_ends_draws_the_older_pages_it_holds() {
+    let (mut read, step) = ChartTickRead::start(
+        TickGrouping::Range(ten_tick_range()),
+        QuoteSchedule::default(),
+        NOW_MS,
+        PAGE_BOUND,
+        MAX_PANE_BARS,
+    );
+    let newest = step.next.expect("the read asks for its newest window");
+    let opening_ticks = stepped_ticks(
+        newest.from_ms,
+        Decimal::new(NEWEST_PAGE_PRICE, 0),
+        RANGE_PAGE_TICKS,
+    );
+    let step = read.accept_page(
+        newest.from_ms,
+        newest.to_ms,
+        true,
+        opening_ticks.len(),
+        &opening_ticks,
+        PAGE_BOUND,
+    );
+    assert!(step.draw.is_some(), "the newest page fills the pane");
+
+    let step = read.request_older(MAX_PANE_BARS, PAGE_BOUND);
+    let older = step.next.expect("the older read asks for a window");
+    let older_ticks = stepped_ticks(
+        older.from_ms,
+        Decimal::new(OLDER_PAGE_PRICE, 0),
+        ENDED_RANGE_OLDER_TICKS,
+    );
+    let step = read.accept_page(
+        older.from_ms,
+        older.to_ms,
+        true,
+        older_ticks.len(),
+        &older_ticks,
+        PAGE_BOUND,
+    );
+    assert!(
+        step.draw.is_none(),
+        "the page holds fewer bars than the pane of older bars the walk asks for"
+    );
+    assert!(step.next.is_some(), "the walk asks for the page before it");
+
+    let abandoned = read.abandon();
+    let draw = abandoned
+        .draw
+        .expect("the ended walk draws the older pages it holds");
+    assert_eq!(draw.phase, DrawPhase::Rebuilt);
+    assert!(!draw.more);
+    assert!(abandoned.next.is_none());
+    let mut taken_ticks = older_ticks;
+    taken_ticks.extend(opening_ticks);
+    assert_eq!(
+        bar_facts(&draw.bars),
+        bar_facts(&range_bars(&taken_ticks, ten_tick_range())),
+        "every tick taken is in the series the walk draws"
+    );
+
+    let again = read.abandon();
+    assert!(again.draw.is_none(), "an ended read draws nothing more");
+    assert!(again.next.is_none());
+}
+
 #[test]
 fn an_empty_older_page_on_a_range_read_keeps_walking_instead_of_rebuilding_the_same_bars() {
     let (mut read, step) = ChartTickRead::start(
@@ -849,7 +1090,7 @@ fn an_empty_older_page_on_a_range_read_keeps_walking_instead_of_rebuilding_the_s
     );
     assert!(step.draw.is_some(), "the newest page fills the pane");
 
-    let step = read.request_older(PAGE_BOUND);
+    let step = read.request_older(MAX_PANE_BARS, PAGE_BOUND);
     let first_older = step.next.expect("an older window is asked");
     let mut step = read.accept_page(
         first_older.from_ms,
@@ -1177,7 +1418,7 @@ fn a_range_read_folds_live_ticks_into_its_newest_bar_and_keeps_them_for_a_rebuil
         "the live bars continue the series from the newest bar the opening drew"
     );
 
-    let step = read.request_older(PAGE_BOUND);
+    let step = read.request_older(MAX_PANE_BARS, PAGE_BOUND);
     let older_window = step.next.expect("the older read asks for its window");
     let older_ticks = traded(stepped_ticks(
         older_window.from_ms,
@@ -1321,7 +1562,7 @@ fn an_n_tick_opening_draw_carries_each_bars_trades_and_its_live_draw_the_added_o
 fn an_n_tick_older_draw_carries_the_trades_of_the_ticks_it_joins() {
     let (mut read, _opening, opening_ticks) = traded_opening(TEN_TICKS, OPENING_TRADE_TICKS);
 
-    let step = read.request_older(PAGE_BOUND);
+    let step = read.request_older(MAX_PANE_BARS, PAGE_BOUND);
     let window = step.next.expect("the older read asks for its window");
     let older_count = i64::try_from(OLDER_TRADE_TICKS).expect("a test's tick count an i64 counts");
     let spacing_ms = ((window.to_ms - window.from_ms) / older_count).max(1);

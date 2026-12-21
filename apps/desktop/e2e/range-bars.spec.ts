@@ -1,7 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { IndicatorTick } from '../src/shared/bridge/types';
+import { resolveSettingValues } from '../src/features/chart/engine/settings/settingsSchema';
+import { EmaIndicator, LENGTH_INPUT } from '../src/features/indicators/ema/emaIndicator';
+import { emaPlugin } from '../src/features/indicators/ema/emaPlugin';
 import { clearPriceAxisPaints, priceAxisPaints, recordPriceAxisText } from './helpers/canvasText';
 import { openChart } from './helpers/openChart';
+import { EURUSD_CHART } from './helpers/savedIndicators';
 import { tickBarTimeline, type FoldGrouping } from './helpers/tickBarTimeline';
 import {
   chartBars,
@@ -105,6 +109,16 @@ const REBUILT_FEED = rangeFeed(200, 500);
 const REBUILT_SERIES = tickBarTimeline(REBUILT_FEED[0].ticks, RANGE_GROUPING).bars;
 /** A feed whose older ticks need more than one page, so a scroll that rebuilt once can ask for another. */
 const PAGED_FEED = rangeFeed(200, 1400);
+/** A feed whose ticks build far more range bars than the EMA's warm-up needs before the pane. */
+const EMA_RANGE_FEED = rangeFeed(2000, 500);
+const EMA_LENGTH = 200;
+const EMA_MIN_BARS_BEFORE_PANE = 600;
+const EMA_WARMUP_BARS = new EmaIndicator().warmupBars(resolveSettingValues(emaPlugin, { [LENGTH_INPUT]: EMA_LENGTH }));
+const EMA_CHART_SETTINGS = {
+  [EURUSD_CHART]: {
+    indicators: [{ instanceId: 'ema-1', definitionId: 'ema', settings: { [LENGTH_INPUT]: EMA_LENGTH } }],
+  },
+};
 /** The price the ticks after the clock continue the rebuilt feed's rise from: one break step above its newest tick. */
 const LATER_TICK_PRICE =
   Number(REBUILT_FEED[0].ticks[REBUILT_FEED[0].ticks.length - 1].bid) + RANGE_BREAK_TICKS * TICK_SIZE;
@@ -156,16 +170,23 @@ async function scrollUntilWholeRecordRead(page: Page, expectedBars: number): Pro
 }
 
 /**
- * Opens EURUSD on R10 over `recordedTicks`, and answers the bars its opening draw holds: the pane the chart
- * asked the host for, or every bar the feed's ticks before its clock build. `openingBarsCap` opens the chart on
- * fewer bars than the pane holds, leaving the load to fill the rest of the pane a page at a time: those pages
- * can rebuild the pane past the opening's count before the wait reads it, so a capped opening waits for at
- * least that many bars rather than exactly them.
+ * Opens EURUSD on R10 over `recordedTicks`, with `chartSettingOverrides` seeded when given, and answers
+ * the bars its opening draw holds: the pane the chart asked the host for, or every bar the feed's ticks
+ * before its clock build. `openingBarsCap` opens the chart on fewer bars than the pane holds, leaving the
+ * load to fill the rest of the pane a page at a time: those pages can rebuild the pane past the opening's
+ * count before the wait reads it, so a capped opening waits for at least that many bars rather than exactly
+ * them.
  */
-async function openRangeChart(page: Page, recordedTicks: RecordedTicks[], openingBarsCap?: number): Promise<number> {
+async function openRangeChart(
+  page: Page,
+  recordedTicks: RecordedTicks[],
+  openingBarsCap?: number,
+  chartSettingOverrides?: Record<string, object>,
+): Promise<number> {
   await gotoWithStub(page, {
     recordedTicks,
     symbolInfo: eurusd,
+    ...(chartSettingOverrides === undefined ? {} : { chartSettingOverrides }),
     ...(openingBarsCap === undefined ? {} : { chartTickOpeningBars: openingBarsCap }),
   });
   await openChart(page);
@@ -185,6 +206,38 @@ async function openRangeChart(page: Page, recordedTicks: RecordedTicks[], openin
 /** The pane's visible logical range, which the short-opening tests read while older pages are arriving. */
 async function paneVisibleRange(page: Page): Promise<{ from: number; to: number } | null> {
   return page.evaluate(() => window.__chartTest!.visibleRange());
+}
+
+/** The bars the pane holds before its first visible bar. */
+async function barsBeforePane(page: Page): Promise<number> {
+  const range = await paneVisibleRange(page);
+  return range === null ? 0 : Math.floor(range.from);
+}
+
+/** The bars the pane shows at once, which the loaded bars and the first visible index leave visible. */
+async function visiblePaneBars(page: Page): Promise<number> {
+  const range = await paneVisibleRange(page);
+  if (range === null) {
+    return 0;
+  }
+  const bars = await chartBars(page);
+  return bars.length - Math.floor(range.from);
+}
+
+/** The bars missing before an opening pane's first visible bar, from its opening and visible bar counts. */
+function openingBarsMissing(openingBars: number, visibleBars: number, warmupBars: number): number {
+  const barsBeforeView = Math.max(0, openingBars - visibleBars);
+  const emptySpace = Math.max(0, visibleBars - openingBars);
+  return emptySpace + Math.max(0, warmupBars - barsBeforeView);
+}
+
+/** Lets `frames` animation frames pass, so a scheduled fill check has run before a test counts asks. */
+async function waitForAnimationFrames(page: Page, frames: number): Promise<void> {
+  await page.evaluate(async (count) => {
+    for (let frame = 0; frame < count; frame += 1) {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    }
+  }, frames);
 }
 
 /** Waits until the pages filling a short opening have consumed the empty space before the oldest bar. */
@@ -388,6 +441,18 @@ test('scrolling left after live bars keeps them', async ({ page }) => {
   // The rebuilt series covers every tick of the record, the live ones included, and still ends on the live bars.
   expect(rebuilt).toEqual(recordedBars);
   expect(rebuilt.slice(-(addedBars + 1))).toEqual(liveBars);
+});
+
+test('a range chart opened with a long EMA reads its missing bars in one older ask', async ({ page }) => {
+  const openingBars = await openRangeChart(page, EMA_RANGE_FEED, SHORT_OPENING_BARS, EMA_CHART_SETTINGS);
+
+  await expect.poll(() => barsBeforePane(page), { timeout: 15_000 }).toBeGreaterThanOrEqual(EMA_MIN_BARS_BEFORE_PANE);
+  await waitForAnimationFrames(page, 2);
+  const missingAtOpening = openingBarsMissing(openingBars, await visiblePaneBars(page), EMA_WARMUP_BARS);
+  const olderAsks = await invocationsOf(page, 'request_older_chart_tick_bars');
+
+  expect(olderAsks).toHaveLength(1);
+  expect(Number(olderAsks[0].args.olderBars)).toBeGreaterThanOrEqual(missingAtOpening);
 });
 
 test.describe('the range intervals in the interval menu', () => {

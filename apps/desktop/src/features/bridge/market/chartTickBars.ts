@@ -149,8 +149,9 @@ const LIVE_REPLACED_BARS = 1;
 
 /**
  * The chart's bars while a tick-built interval is shown: the interval's bars as the host groups them
- * from the symbol's raw ticks, read page by page until the pane is full and then one page of older bars
- * per scroll past the oldest bar.
+ * from the symbol's raw ticks, read page by page until the pane is full, then an older page per scroll
+ * past the oldest bar. A range read takes as many older pages as it needs to hold the bars the chart
+ * says it misses, and publishes their rebuilt series as one draw.
  *
  * The host reads MT5's ticks itself, after each quote as much as on demand, and publishes the bars those
  * ticks changed; the chart only draws what each draw brings. A quote alone changes no bar: only the ticks
@@ -167,7 +168,7 @@ export class ChartTickBars {
   private drawnRead: ChartRead | null = null;
   /** Whether an opening read is on its way: set by show, cleared by its opening draw or a failed show. */
   private openingPending = false;
-  /** Whether an older draw is on its way: one page is asked at a time, and its draw answers it. */
+  /** Whether an older ask is on its way: one is made at a time, and its draw answers it. */
   private olderPending = false;
   /** Set once the host holds nothing older: no scroll asks it for another page. */
   private readEnded = false;
@@ -225,7 +226,8 @@ export class ChartTickBars {
 
   /**
    * Reads the bars before the oldest one on screen, which a scroll past it asks for, and which a draw that left
-   * the pane short of bars asks for until the screen is full.
+   * the pane short of bars asks for until the screen is full. The host takes at least a pane of bars, and as
+   * many more as the pane misses before its first visible bar.
    */
   requestOlderTicks(): void {
     // While an opening is pending, the read in flight is about to be replaced: an older page of it would
@@ -234,8 +236,10 @@ export class ChartTickBars {
       return;
     }
     this.olderPending = true;
+    const chart = this.deps.chart.current;
+    const olderBars = Math.max(paneBarsOf(chart), chart?.olderBarsMissing() ?? 0);
     // A refused ask draws nothing, so the next scroll may ask again.
-    void this.deps.bars.requestOlder().catch(() => {
+    void this.deps.bars.requestOlder(olderBars).catch(() => {
       this.olderPending = false;
     });
   }
@@ -343,21 +347,26 @@ export class ChartTickBars {
   }
 
   /**
-   * Takes the whole series a range read rebuilt after an older page: the draw answers the scroll that asked
-   * for it, and its series reaches further back than the bars on screen, so it replaces them.
+   * Takes the whole series a range read rebuilt after an older ask: the draw answers the ask, and its
+   * series reaches further back than the bars on screen, so it replaces them. The ask stays pending
+   * until the series is drawn, so a draw raised while the new bars are laid out cannot ask again from
+   * the range it is replacing.
    */
   private takeRebuiltDraw(draw: ChartTickBarsEvent): void {
     const drawing = this.drawing;
-    this.olderPending = false;
     if (drawing === null) {
+      this.olderPending = false;
       return;
     }
     const candles = candlesOfDraw(draw);
     if (candles.length === 0) {
+      this.olderPending = false;
       return;
     }
     this.readEnded = !draw.more;
     this.drawWholeSeries(drawing, candles);
+    this.olderPending = false;
+    this.fillPaneIfOlderBarsLeft(draw.more);
   }
 
   /**
@@ -423,12 +432,12 @@ export class ChartTickBars {
   }
 
   /**
-   * Asks for the page before the oldest bar drawn while the pane still shows empty space before it, or while
-   * too few bars lie there for the attached indicators to warm up over: a draw that filled only part of the
-   * screen leaves the chart to read the rest page by page, as a scroll would. The gap and the warm-up are read
-   * on the frame after the bars land, because until the prepended bars and the re-anchored range are laid out
-   * the pane still answers the range before them — the empty space the page just filled — and would ask for a
-   * page on screen already.
+   * Asks for the older bars before the oldest bar drawn while the pane still shows empty space before it, or
+   * while too few bars lie there for the attached indicators to warm up over: a draw that filled only part of
+   * the screen leaves the chart to read the rest, as a scroll would. The gap and the warm-up are read on the
+   * frame after the bars land, because until the prepended bars and the re-anchored range are laid out the pane
+   * still answers the range before them — the empty space the draw just filled — and would ask for bars on
+   * screen already.
    */
   private fillPaneIfOlderBarsLeft(more: boolean): void {
     this.cancelFillCheck();

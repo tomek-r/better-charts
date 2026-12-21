@@ -479,6 +479,20 @@ fn a_chart_of_no_pane_of_bars_or_one_past_the_widest_is_refused() {
     }
 }
 
+#[test]
+fn a_scroll_of_no_older_bars_is_refused() {
+    let (state, recorded) = tick_chart_state();
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+
+    let refused = request_older_chart_tick_bars_inner(&state, &events, Some(0));
+
+    assert_eq!(
+        refused.err().as_deref(),
+        Some("invalid tick chart older bars")
+    );
+    assert_no_tick_request(&state);
+}
+
 /// The range a range chart asks for, and the one past the widest a chart offers.
 const RANGE_TICKS: u32 = 10;
 const TOO_WIDE_RANGE_TICKS: u32 = 10_001;
@@ -1760,7 +1774,8 @@ fn a_scroll_s_walk_page_goes_out_although_the_live_tail_asks_again_after_every_a
     let opening = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
     let (state, recorded) = drawn_tick_chart(&opening);
     let events: Arc<dyn BridgeEvents> = recorded.clone();
-    request_older_chart_tick_bars_inner(&state, &events).expect("the scroll queues its walk page");
+    request_older_chart_tick_bars_inner(&state, &events, None)
+        .expect("the scroll queues its walk page");
 
     let first_quote_ms = NOW_MS + QUOTE_MOVE_MS;
     assert!(
@@ -1820,7 +1835,8 @@ fn the_streamed_ticks_answer_the_live_page_while_a_walk_page_awaits_its_answer()
     let (state, recorded) = drawn_tick_chart(&opening);
     let events: Arc<dyn BridgeEvents> = recorded.clone();
     *state.tick_stream.lock().unwrap() = true;
-    request_older_chart_tick_bars_inner(&state, &events).expect("the scroll queues its walk page");
+    request_older_chart_tick_bars_inner(&state, &events, None)
+        .expect("the scroll queues its walk page");
     let walk = claim_next_tick_request(&state, &state.next_request_id, Instant::now())
         .expect("the walk page goes out");
     assert_eq!(walk.request.key, CHART_TICK_BARS_KEY);

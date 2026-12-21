@@ -89,6 +89,24 @@ test('asks for nothing while the chart holds no bars', () => {
   expect(harness.requestedBeforeMs).toEqual([]);
 });
 
+test('counts the warm-up bars still missing before the first visible bar', () => {
+  const harness = createPagerHarness({ barsBeforeView: 100, warmupBars: 600 });
+
+  expect(harness.pager.olderBarsMissing()).toBe(500);
+});
+
+test('counts the empty space before the oldest bar as missing bars', () => {
+  const harness = createPagerHarness({ barsBeforeView: -5, warmupBars: 0 });
+
+  expect(harness.pager.olderBarsMissing()).toBe(5);
+});
+
+test('counts no missing bars once the warm-up lies before the pane', () => {
+  const harness = createPagerHarness({ barsBeforeView: 600, warmupBars: 600 });
+
+  expect(harness.pager.olderBarsMissing()).toBe(0);
+});
+
 const EMA_LENGTH = 200; // long enough that its warm-up reaches far past the bars a chart starts with
 const EMA_WARMUP_BARS = new EmaIndicator().warmupBars(resolveSettingValues(emaPlugin, { [LENGTH_INPUT]: EMA_LENGTH }));
 const SMA_LENGTH = 600; // typed after load, so its warm-up reaches past the bars already drawn

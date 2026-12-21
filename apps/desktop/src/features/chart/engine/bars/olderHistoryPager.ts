@@ -51,12 +51,28 @@ export class OlderHistoryPager {
   /** Whether fewer bars lie before the first visible bar than the attached indicators warm up over. */
   private warmupBarsMissing(): boolean {
     const range = this.host.visibleRange();
+    return range !== null && this.warmupGapBefore(range) > 0;
+  }
+
+  /**
+   * The bars the pane lacks before its first visible bar: the empty space it shows plus the warm-up the
+   * bars before that bar do not cover. 0 when the pane lacks none or has no visible range.
+   */
+  olderBarsMissing(): number {
+    const range = this.host.visibleRange();
     if (range === null) {
-      return false;
+      return 0;
     }
+    const firstVisible = Math.floor(range.from);
+    const emptySpace = Math.max(0, -firstVisible);
+    return emptySpace + this.warmupGapBefore(range);
+  }
+
+  /** How many warm-up bars lie before the first visible bar beyond those the pane already holds. */
+  private warmupGapBefore(range: { from: number; to: number }): number {
     // Negative means empty space before the oldest bar, which holds no bars at all.
     const barsBeforeView = Math.max(0, Math.floor(range.from));
-    return barsBeforeView < this.host.warmupBars();
+    return Math.max(0, this.host.warmupBars() - barsBeforeView);
   }
 
   /**
