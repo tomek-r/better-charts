@@ -98,7 +98,10 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   and the open profile) and answers a live read whose whole window the stream covers
   itself, under the request id `host-tick-stream`, without sending it to MT5; a
   window the stream does not cover is read from the history reader. Known limits: frames
-  arrive only on a changed quote, so a quiet feed streams nothing; a millisecond
+  arrive only on a changed quote, so a quiet feed streams nothing; MT5 can deliver more ticks of a
+  millisecond after it was read, so each frame repeats the newest millisecond of the frame before it
+  (EA 1.030) and the tick chart's tail reads that millisecond again and skips the ticks it already
+  counted: a live tick, seconds or range bar holds the same ticks as after a restart; a millisecond
   holding more ticks than one frame may restarts the stream, and that window is then
   read from the history reader; and the stream needs EA 1.021, so older EAs keep the request path
   unchanged. After a restart MT5 itself can take over a minute to serve the first ticks,
@@ -159,7 +162,8 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   start after a long pause, when MT5 has many ticks to fetch, is not measured yet.
   The reader 1.005 has not run on a real terminal yet. EA 1.029, which
   waits for a symbol MT5 has not loaded instead of ending the session, has not been
-  compiled in MetaEditor or run on a real terminal yet. The mock's four modes (`smoke`, `reconcile`, `search`,
+  compiled in MetaEditor or run on a real terminal yet; nor has EA 1.030, which repeats the newest
+  millisecond of each live tick frame. The mock's four modes (`smoke`, `reconcile`, `search`,
   `ordercheck`) passed against the running desktop app on Linux the same day.
 - A tick interval reads time to the second: the time axis shows `HH:MM:SS` (the
   library is asked to show seconds only while a tick interval is drawn, and in

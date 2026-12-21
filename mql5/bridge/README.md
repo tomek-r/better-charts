@@ -33,6 +33,9 @@ stops before the reader showed there: the template is deleted on stop, so
 that chart would otherwise stay empty in the MT5 profile and a new one
 would be opened on the next start.
 
+EA version `1.030` repeats the newest millisecond of a live tick frame in the next
+one, so a tick MetaTrader 5 delivers late in that millisecond still reaches the app.
+
 EA version `1.029` answers a symbol-info request once MetaTrader 5 has loaded the
 symbol instead of ending the session with an error.
 

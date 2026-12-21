@@ -790,7 +790,7 @@ fn a_quote_of_the_chart_symbol_reads_the_ticks_after_the_opening() {
     let (request_id, from_ms, to_ms) = claim_live_tail_page(&state);
     assert_eq!(
         (from_ms, to_ms),
-        (NOW_MS + 1, quote_time_ms + 1),
+        (NOW_MS, quote_time_ms + 1),
         "the ticks after the ones the opening took, as far as the quote's own millisecond"
     );
     assert_no_tick_request(&state);
@@ -829,7 +829,7 @@ fn a_quote_while_a_live_page_is_in_flight_asks_nothing_and_its_answer_reads_up_t
     let events: Arc<dyn BridgeEvents> = recorded.clone();
     let first_quote_ms = NOW_MS + QUOTE_MOVE_MS;
     assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, first_quote_ms)).is_some());
-    let (request_id, _, first_to_ms) = claim_live_tail_page(&state);
+    let (request_id, _, _) = claim_live_tail_page(&state);
 
     let second_quote_ms = first_quote_ms + QUOTE_MOVE_MS;
     assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, second_quote_ms)).is_some());
@@ -840,7 +840,7 @@ fn a_quote_while_a_live_page_is_in_flight_asks_nothing_and_its_answer_reads_up_t
     let (_, asked_from_ms, asked_to_ms) = claim_live_tail_page(&state);
     assert_eq!(
         (asked_from_ms, asked_to_ms),
-        (first_to_ms, second_quote_ms + 1),
+        (first_quote_ms, second_quote_ms + 1),
         "the tail reads on from the page it took, as far as the later quote"
     );
 }
@@ -980,7 +980,7 @@ fn a_quote_while_another_interval_loads_reads_the_ticks_of_the_interval_the_char
     let (request_id, from_ms, to_ms) = claim_live_tail_page(&state);
     assert_eq!(
         (from_ms, to_ms),
-        (NOW_MS + 1, quote_time_ms + 1),
+        (NOW_MS, quote_time_ms + 1),
         "the read whose bars are on screen reads on from the ticks its opening took"
     );
     answer_live_page(&state, &events, &request_id, &live_feed(quote_time_ms));
@@ -1008,10 +1008,7 @@ fn once_the_loaded_interval_draws_a_late_answer_of_the_interval_before_it_publis
     let stale_quote_ms = NOW_MS + QUOTE_MOVE_MS;
     assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, stale_quote_ms)).is_some());
     let (stale_request, stale_from_ms, stale_to_ms) = claim_live_tail_page(&state);
-    assert_eq!(
-        (stale_from_ms, stale_to_ms),
-        (NOW_MS + 1, stale_quote_ms + 1)
-    );
+    assert_eq!((stale_from_ms, stale_to_ms), (NOW_MS, stale_quote_ms + 1));
 
     show_interval(&state, NEXT_INTERVAL, NEXT_TICKS_PER_BAR).expect("a live chart symbol");
     // The ticks route holds one page awaited at a time, so the loaded read's opening waits behind the
@@ -1039,7 +1036,7 @@ fn once_the_loaded_interval_draws_a_late_answer_of_the_interval_before_it_publis
     let (request_id, from_ms, to_ms) = claim_live_tail_page(&state);
     assert_eq!(
         (from_ms, to_ms),
-        (NOW_MS + 1, quote_ms + 1),
+        (NOW_MS, quote_ms + 1),
         "the read the chart draws asks for the ticks after its own opening"
     );
     answer_live_page(&state, &events, &request_id, &live_feed(quote_ms));
@@ -1875,7 +1872,7 @@ fn the_streamed_ticks_answer_the_live_page_a_quote_queued() {
     assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, quote_time_ms)).is_some());
 
     let live = live_feed(quote_time_ms);
-    stream_ticks(&state, NOW_MS + 1, quote_time_ms + 1, &live);
+    stream_ticks(&state, NOW_MS, quote_time_ms + 1, &live);
     answer_streamed_reads(&state, &events, SESSION);
 
     assert_no_tick_request(&state);
@@ -1911,7 +1908,7 @@ fn the_streamed_ticks_answer_the_live_page_while_a_walk_page_awaits_its_answer()
     let quote_time_ms = NOW_MS + QUOTE_MOVE_MS;
     assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, quote_time_ms)).is_some());
     let live = live_feed(quote_time_ms);
-    stream_ticks(&state, NOW_MS + 1, quote_time_ms + 1, &live);
+    stream_ticks(&state, NOW_MS, quote_time_ms + 1, &live);
     answer_streamed_reads(&state, &events, SESSION);
 
     let published = recorded.named(CHART_TICK_BARS_EVENT);
@@ -1939,7 +1936,7 @@ fn a_live_window_the_stream_covers_only_past_its_start_goes_to_the_ea() {
     let live = live_feed(quote_time_ms);
     stream_ticks(
         &state,
-        NOW_MS + 1 + LATE_STREAM_START_MS,
+        NOW_MS + LATE_STREAM_START_MS,
         quote_time_ms + 1,
         &live,
     );
@@ -1953,7 +1950,7 @@ fn a_live_window_the_stream_covers_only_past_its_start_goes_to_the_ea() {
     let (_, from_ms, to_ms) = claim_live_tail_page(&state);
     assert_eq!(
         (from_ms, to_ms),
-        (NOW_MS + 1, quote_time_ms + 1),
+        (NOW_MS, quote_time_ms + 1),
         "the uncovered live window is the EA's to answer"
     );
 }
@@ -1971,7 +1968,7 @@ fn without_the_tick_stream_capability_the_live_page_is_the_ea_s_to_answer() {
     let (request_id, from_ms, to_ms) = claim_live_tail_page(&state);
     assert_eq!(
         (from_ms, to_ms),
-        (NOW_MS + 1, quote_time_ms + 1),
+        (NOW_MS, quote_time_ms + 1),
         "a peer that streams no tick leaves the live window to the EA"
     );
     answer_live_page(&state, &events, &request_id, &live_feed(quote_time_ms));
@@ -1979,5 +1976,60 @@ fn without_the_tick_stream_capability_the_live_page_is_the_ea_s_to_answer() {
         recorded.named(CHART_TICK_BARS_EVENT).len(),
         2,
         "the EA's answer draws the live bars"
+    );
+}
+
+/// The trades the footprint bar `bar` counts: every tick of the bar is one of them.
+fn footprint_bar_trades(bar: &serde_json::Value) -> u64 {
+    bar["buyTrades"].as_u64().expect("buy trades")
+        + bar["sellTrades"].as_u64().expect("sell trades")
+}
+
+/// The forming bar the chart's newest footprint forming event carries.
+fn newest_forming_bar(recorded: &RecordedEvents) -> serde_json::Value {
+    let forming = recorded.named(CHART_FOOTPRINT_FORMING_EVENT);
+    let event = forming.last().expect("the chart published a forming bar");
+    event["bar"].clone()
+}
+
+#[test]
+fn a_stream_frame_repeating_a_millisecond_counts_the_ticks_of_that_millisecond_once() {
+    let opening = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+    // A millisecond two of the live ticks share, and a tick one spacing after it.
+    let shared_ms = NOW_MS + 2 * TICK_SPACING_MS;
+    let later_ms = shared_ms + TICK_SPACING_MS;
+    let shared = tick(shared_ms);
+    let later = tick(later_ms);
+    let (state, recorded) = drawn_tick_chart(&opening);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    footprint_on(&state, &events);
+    *state.tick_stream.lock().unwrap() = true;
+
+    // The first frame starts at the newest tick the opening folded in and carries it along with one
+    // of the two ticks of the shared millisecond.
+    let first_frame: Vec<MarketTick> = std::iter::once(shared.clone())
+        .chain(opening.iter().cloned())
+        .collect();
+    assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, shared_ms)).is_some());
+    stream_ticks(&state, NOW_MS, shared_ms + 1, &first_frame);
+    answer_streamed_reads(&state, &events, SESSION);
+
+    // The second frame starts at the shared millisecond and repeats it whole, adding a later tick.
+    let second_frame = vec![later.clone(), shared.clone(), shared.clone()];
+    assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, later_ms)).is_some());
+    stream_ticks(&state, shared_ms, later_ms + 1, &second_frame);
+    answer_streamed_reads(&state, &events, SESSION);
+
+    let published = recorded.named(CHART_TICK_BARS_EVENT);
+    assert_eq!(
+        published.len(),
+        3,
+        "the opening keeps its one draw and the stream answers both live pages"
+    );
+
+    assert_eq!(
+        footprint_bar_trades(&newest_forming_bar(&recorded)),
+        u64::try_from(second_frame.len()).expect("the second frame's tick count"),
+        "each tick of the live forming bar is counted once"
     );
 }

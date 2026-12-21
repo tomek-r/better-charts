@@ -18,9 +18,10 @@
 //!
 //! Once it has drawn, the read also follows the feed: a quote that says the feed moved on asks for
 //! the ticks newer than the ones it took, page by page, which fold into the newest bar it drew and
-//! publish as a live draw — the bars the chart replaces from that bar on. A range read keeps those
-//! ticks too, so the series an older page rebuilds covers them instead of ending where the opening
-//! read ended.
+//! publish as a live draw — the bars the chart replaces from that bar on. The tail re-reads the
+//! newest millisecond it took and skips the ticks already folded in, so a tick arriving late with
+//! that millisecond is not lost. A range read keeps those ticks too, so the series an older page
+//! rebuilds covers them instead of ending where the opening read ended.
 //!
 //! Nothing here touches the bridge, a symbol or a mutex: a read is a pure state machine whose caller
 //! binds it to a symbol, queues the window each step names and hands every answered page back — so a
@@ -172,6 +173,39 @@ pub(crate) struct LiveStep {
     pub(crate) stalled: bool,
 }
 
+/// The millisecond the live tail reads from and how many priced ticks of it are folded in already.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LiveCursor {
+    /// The millisecond the tail reads from.
+    from_ms: i64,
+    /// How many priced ticks of `from_ms` are folded in already.
+    taken_ticks: usize,
+}
+
+impl LiveCursor {
+    /// The cursor after the ticks of `newest_ms` that `ticks` holds are folded in.
+    fn after(ticks: &[PricedTick], newest_ms: i64) -> Self {
+        Self {
+            from_ms: newest_ms,
+            taken_ticks: ticks
+                .iter()
+                .filter(|tick| tick.time_ms == newest_ms)
+                .count(),
+        }
+    }
+
+    /// The page's ticks without the ones of `from_ms` already folded in: it skips at most the
+    /// page's leading ticks whose instant is `from_ms`.
+    fn fresh_of(self, page_ticks: &[PricedTick]) -> &[PricedTick] {
+        let skipped = page_ticks
+            .iter()
+            .take(self.taken_ticks)
+            .take_while(|tick| tick.time_ms == self.from_ms)
+            .count();
+        &page_ticks[skipped..]
+    }
+}
+
 /// The rate one answered page showed: the ticks it carried over the milliseconds it spanned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PageRate {
@@ -267,12 +301,15 @@ pub(crate) struct ChartTickRead {
     forming: Option<FormingBar>,
     /// Set once the opening drew, whichever way: only a chart with bars follows the feed.
     opened: bool,
-    /// The exclusive end of the ticks the read took: the live tail reads the ticks from here on.
-    live_end_ms: i64,
+    /// The millisecond the live tail reads from and how many priced ticks of it are folded in.
+    live_cursor: LiveCursor,
     /// The live window the read asked for and no page has answered yet.
     live_pending: Option<TickWindow>,
     /// The furthest end a quote has asked the live tail to read to.
     live_wanted_end_ms: i64,
+    /// Set once a quote arrived that no window has asked for yet, or a truncated page left its cut
+    /// millisecond to read again.
+    live_due: bool,
     /// Set once a live page could not be taken without a hole: no tick is taken after it.
     live_stalled: bool,
 }
@@ -315,9 +352,13 @@ impl ChartTickRead {
             oldest_tick_ms: 0,
             forming: None,
             opened: false,
-            live_end_ms: newest_end_ms,
+            live_cursor: LiveCursor {
+                from_ms: newest_end_ms,
+                taken_ticks: 0,
+            },
             live_pending: None,
             live_wanted_end_ms: newest_end_ms,
+            live_due: false,
             live_stalled: false,
         };
         let step = read.ask(page_bound);
@@ -482,19 +523,22 @@ impl ChartTickRead {
         }
     }
 
-    /// The oldest instant the live tail may still ask for: the end of the ticks it took, once the
-    /// opening drew and the tail is still following the feed; `None` while it asks for nothing.
+    /// The oldest instant the live tail may still ask for: the millisecond its cursor reads from,
+    /// once the opening drew and the tail is still following the feed; `None` while it asks for
+    /// nothing.
     pub(crate) fn live_edge_ms(&self) -> Option<i64> {
-        (self.opened && !self.live_stalled).then_some(self.live_end_ms)
+        (self.opened && !self.live_stalled).then_some(self.live_cursor.from_ms)
     }
 
-    /// Follows a quote that says the feed moved on to `read_end_ms`: the live window the tick tail
-    /// asks for next, once the opening has drawn and no live page is in flight.
+    /// Follows a quote that says the feed moved on to `read_end_ms`: marks the live tail due to ask
+    /// for ticks and names the live window it asks for next, once the opening has drawn and no live
+    /// page is in flight.
     pub(crate) fn follow_quote(&mut self, read_end_ms: i64, page_bound: u32) -> Option<TickWindow> {
         if !self.opened || self.live_stalled {
             return None;
         }
         self.live_wanted_end_ms = self.live_wanted_end_ms.max(read_end_ms);
+        self.live_due = true;
         if self.live_pending.is_some() {
             return None;
         }
@@ -502,8 +546,10 @@ impl ChartTickRead {
     }
 
     /// Folds one answered live page in: the ticks newer than the ones the read took extend the
-    /// chart's newest bar, and the bars they changed publish as a `live` draw. A page whose range is
-    /// not the live window in flight — a read this one replaced asked for it — changes nothing.
+    /// chart's newest bar, and the bars they changed publish as a `live` draw. The ticks of the
+    /// millisecond the cursor already took are skipped, so a tick that arrived late with it is the
+    /// first fresh one; the cursor then moves past the page. A page whose range is not the live
+    /// window in flight — a read this one replaced asked for it — changes nothing.
     pub(crate) fn accept_live_page(
         &mut self,
         from_ms: i64,
@@ -529,7 +575,10 @@ impl ChartTickRead {
                 ..LiveStep::default()
             };
         };
-        let draw = self.fold_live_ticks(ticks_before(priced, page_end_ms), page_end_ms);
+        let page_ticks = ticks_before(priced, page_end_ms);
+        let fresh = self.live_cursor.fresh_of(page_ticks);
+        self.move_live_cursor(page_ticks, complete, page_end_ms, newest_answered_ms);
+        let draw = self.fold_live_ticks(fresh);
         LiveStep {
             draw,
             next: self.ask_live(page_bound),
@@ -537,30 +586,66 @@ impl ChartTickRead {
         }
     }
 
+    /// Moves the live cursor past the ticks of an answered page: a complete page whose newest tick
+    /// is at `newest_answered_ms` re-reads that millisecond with its ticks so far skipped, an empty
+    /// complete page leaves the cursor where it was, and a truncated page re-reads its cut
+    /// millisecond.
+    fn move_live_cursor(
+        &mut self,
+        page_ticks: &[PricedTick],
+        complete: bool,
+        page_end_ms: i64,
+        newest_answered_ms: Option<i64>,
+    ) {
+        if !complete {
+            self.live_cursor = LiveCursor {
+                from_ms: page_end_ms,
+                taken_ticks: 0,
+            };
+            self.live_due = true;
+            return;
+        }
+        let Some(newest_answered_ms) = newest_answered_ms else {
+            return;
+        };
+        let mut next_cursor = LiveCursor::after(page_ticks, newest_answered_ms);
+        // A page that re-reads the cursor's own millisecond can hold fewer of its ticks than were
+        // folded in already: the ticks already taken stay taken.
+        if next_cursor.from_ms == self.live_cursor.from_ms {
+            next_cursor.taken_ticks = next_cursor.taken_ticks.max(self.live_cursor.taken_ticks);
+        }
+        self.live_cursor = next_cursor;
+    }
+
     /// Forgets the live page in flight, so the next quote asks its window again.
     pub(crate) fn abandon_live(&mut self) {
         self.live_pending = None;
     }
 
-    /// The live window the read asks for next, once one is left to ask for: the ticks newer than the
-    /// ones it took, up to the furthest end a quote named.
+    /// The live window the read asks for next, once it owes one: it sets no window while nothing is
+    /// due, and otherwise reads from the cursor's millisecond up to the furthest end a quote named,
+    /// at least one millisecond long.
     fn ask_live(&mut self, page_bound: u32) -> Option<TickWindow> {
-        if self.live_wanted_end_ms <= self.live_end_ms {
+        if !self.live_due {
             return None;
         }
+        self.live_due = false;
+        let from_ms = self.live_cursor.from_ms;
+        let to_ms = self
+            .live_wanted_end_ms
+            .max(from_ms.saturating_add(HALF_OPEN_END_OFFSET_MS));
         let window = TickWindow {
-            from_ms: self.live_end_ms,
-            to_ms: self.live_wanted_end_ms,
+            from_ms,
+            to_ms,
             max_ticks: page_bound,
         };
         self.live_pending = Some(window);
         Some(window)
     }
 
-    /// Takes the live ticks a page ending at `page_end_ms` hands over into the newest bar the chart
-    /// draws, and names the draw their bars publish, if they changed any.
-    fn fold_live_ticks(&mut self, taken: &[PricedTick], page_end_ms: i64) -> Option<TickBarsDraw> {
-        self.live_end_ms = page_end_ms;
+    /// Takes the live ticks a page hands over into the newest bar the chart draws, and names the
+    /// draw their bars publish, if they changed any.
+    fn fold_live_ticks(&mut self, taken: &[PricedTick]) -> Option<TickBarsDraw> {
         if taken.is_empty() {
             return None;
         }
@@ -870,9 +955,14 @@ impl ChartTickRead {
         ticks
     }
 
-    /// The bars the opening pages build, and what an older page needs to join them.
+    /// The bars the opening pages build, and what an older page needs to join them. The live tail
+    /// starts from the newest millisecond the opening took, with the ticks of it already held
+    /// skipped.
     fn opening_draw(&mut self) -> TickBarsDraw {
         let ticks = self.opening_ticks();
+        if let Some(newest) = ticks.last() {
+            self.live_cursor = LiveCursor::after(&ticks, newest.time_ms);
+        }
         let mut hold = held_tick_bars(&ticks, self.grouping, &self.schedule);
         // A read that holds no whole bar draws the ticks it found as the interval's forming bar.
         if hold.bars.is_empty() {

@@ -55,7 +55,7 @@ token is required outside development builds.
 {
   "token": "example-token", "terminal_id": "installation-instance-id", "terminal_build": 5000,
   "account_login": "12345678", "broker_server": "Broker-Demo", "chart_symbol": "NAS100",
-  "expert_version": "1.029", "trading_enabled": false,
+  "expert_version": "1.030", "trading_enabled": false,
   "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
   "partial_close": true,
   "tick_stream": true,
@@ -116,7 +116,7 @@ reconnects (`trading permission changed`) when the terminal lost its broker
 connection since the hello, because the new session's window refills the bars the
 chart missed, and when the frame cannot be sent.
 
-The app requires an exact EA `expert_version` match (`1.029` for this build).
+The app requires an exact EA `expert_version` match (`1.030` for this build).
 Since EA 1.023 the EA serves no history at all: every `history_request` and
 every `tick_history_request` that reaches its socket is answered with the
 correlated error `history is served by the history reader` (see "History
@@ -1302,11 +1302,14 @@ A frame certifies **every** tick of `symbol` in the half-open `[from_ms,to_ms)`:
 `from_ms < to_ms`, at most the negotiated `max_ticks_per_page` records, ordered
 oldest first with equal timestamps allowed, each inside the range and a valid
 tick record as the snapshot above carries them. A frame with no tick is valid: it
-certifies that its span holds none. Consecutive frames chain, a frame whose
-`from_ms` equals the previous frame's `to_ms` of the same symbol extending the
-covered span; any other `from_ms`, another symbol, or a gap after a frame that
-never arrived restarts coverage at that frame, and the ticks of the span before
-it are dropped. The cursor restarts on a disconnect, a new connection and a new
+certifies that its span holds none. Consecutive frames chain: a frame of the same
+symbol whose `from_ms` lies inside the covered span or at its end continues it, and
+its ticks replace the held ones of its own range. That lets a frame repeat the
+newest millisecond the frame before it sent: MT5 can deliver more ticks of a
+millisecond after the EA read it, so the newest millisecond of a frame is only
+final once a later frame repeated it. Any other `from_ms`, another symbol, or a gap
+after a frame that never arrived restarts coverage at that frame, and the ticks of
+the span before it are dropped. The cursor restarts on a disconnect, a new connection and a new
 `chart_feed_request`. A frame that does not parse or fails `TickStream::validate` is
 answered with an `error` frame (`INVALID_MESSAGE`) whose message is `invalid tick
 stream`; a frame arriving in a session that did not negotiate the capability is
@@ -1316,8 +1319,11 @@ other than the chart's is ignored.
 **EA ordering.** Once the host's `chart_feed_request` named the chart (see
 "Chart feed") and `hello_ack` echoed `tick_stream:true`, the EA copies the ticks after its cursor — anchored at the
 first quote's `time_msc` — on every changed quote and sends one `tick_stream`
-frame **before** that `quote_update`, then moves the cursor to the frame's
-`to_ms`. The EA reads that stream with `CopyTicks` only while the terminal is
+frame **before** that `quote_update`. Since EA 1.030 the cursor then stays on the
+newest millisecond the frame sent, so the next frame repeats that millisecond whole
+with the ticks that arrived late in it; up to 1.029 it moved to the frame's `to_ms`
+and such a tick was never streamed. After a frame its limits cut, the cursor moves
+to the frame's `to_ms`. The EA reads that stream with `CopyTicks` only while the terminal is
 connected (`TERMINAL_CONNECTED`), the chart symbol is synchronized
 (`SymbolIsSynchronized`), and — since EA 1.027 — the history reader has read the
 symbol's recent ticks: measured 2026-12-21, one second after a terminal start the

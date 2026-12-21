@@ -3,7 +3,7 @@
 //| MT5 bridge: market data and guarded trading commands.   |
 //+------------------------------------------------------------------+
 #property strict
-#define BRIDGE_EXPERT_VERSION "1.029"
+#define BRIDGE_EXPERT_VERSION "1.030"
 #property version BRIDGE_EXPERT_VERSION
 #property description "Better Charts MT5 bridge: market data and trading commands."
 
@@ -1797,8 +1797,14 @@ bool PollTickStream(const MqlTick &quote)
    if(overhead_bytes>(int)g_max_frame_bytes) return false;
    const int fit=TickStreamRecordsFit(ticks,copied,digits,(int)g_max_frame_bytes-overhead_bytes);
    long to_ms=0;
+   long next_from_ms=0;
    int kept=fit;
-   if(fit==copied && copied<(int)g_max_ticks_per_page) to_ms=widest_to_ms;
+   if(fit==copied && copied<(int)g_max_ticks_per_page)
+     {
+      to_ms=widest_to_ms;
+      // MT5 can still deliver ticks of the newest millisecond.
+      next_from_ms=ticks[copied-1].time_msc;
+     }
    else
      {
       // The count or the byte budget cut the read: the frame ends at the
@@ -1806,6 +1812,7 @@ bool PollTickStream(const MqlTick &quote)
       // millisecond already appended go to the next frame, so no frame ends
       // inside a millisecond it holds only partly.
       to_ms=(fit<copied ? ticks[fit].time_msc : ticks[copied-1].time_msc);
+      next_from_ms=to_ms;
       while(kept>0 && ticks[kept-1].time_msc>=to_ms) kept--;
      }
    if(kept==0)
@@ -1825,7 +1832,7 @@ bool PollTickStream(const MqlTick &quote)
      }
    const string payload=TickStreamHeader(symbol,g_tick_stream_from_ms,to_ms,tick_size)+records+"]}";
    if(!SendFrame(SessionEnvelope("tick_stream","ea-stream-",payload))) return false;
-   g_tick_stream_from_ms=to_ms;
+   g_tick_stream_from_ms=next_from_ms;
    return true;
   }
 

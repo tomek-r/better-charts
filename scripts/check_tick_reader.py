@@ -109,6 +109,22 @@ class BridgeEaSourceGuards(unittest.TestCase):
         self.assertNotIn("StartTickReaderAttempt", EA)
         self.assertNotIn("g_tick_attempt_ms", EA)
 
+    def test_tick_stream_resumes_from_the_newest_sent_millisecond(self):
+        # An uncut frame resumes at the newest millisecond it sent, so a tick
+        # MT5 delivers late in that millisecond is still streamed; a cut frame
+        # resumes at to_ms, a millisecond the frame did not send.
+        stream = EA.split("bool PollTickStream(", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn("long next_from_ms=0;", stream)
+        self.assertIn("g_tick_stream_from_ms=next_from_ms;", stream)
+        self.assertNotIn("g_tick_stream_from_ms=to_ms;", stream)
+        decision = stream.split(
+            "if(fit==copied && copied<(int)g_max_ticks_per_page)", 1
+        )[1].split("if(kept==0)", 1)[0]
+        uncut, cut = decision.split("else", 1)
+        self.assertIn("to_ms=widest_to_ms;", uncut)
+        self.assertIn("next_from_ms=ticks[copied-1].time_msc;", uncut)
+        self.assertIn("next_from_ms=to_ms;", cut)
+
     def test_ea_never_calls_blocking_history_bar_api(self):
         self.assertIsNone(re.search(r"\biBarShift\s*\(", EA))
         live_tick_check = "CopyRates(g_active_symbol,g_active_timeframe,0,1,current)"
@@ -145,7 +161,7 @@ class BridgeEaSourceGuards(unittest.TestCase):
         # serves the chart's window and every page, so a history or tick history request
         # that reaches the EA's socket fails closed with a correlated error
         # naming the history reader, and the session stays up.
-        self.assertIn('#define BRIDGE_EXPERT_VERSION "1.029"', EA)
+        self.assertIn('#define BRIDGE_EXPERT_VERSION "1.030"', EA)
         # A symbol record carries the symbol's weekly quote hours (EA 1.025), which
         # the host uses to close an N-tick bar at a trading break.
         self.assertIn('\\"quote_sessions\\":"+QuoteSessionsJson(symbol)', EA)
