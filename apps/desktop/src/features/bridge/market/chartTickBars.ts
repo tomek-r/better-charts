@@ -196,6 +196,10 @@ export class ChartTickBars {
   private readEnded = false;
   /** The frame the pane's fill is checked on once a prepended page is laid out; dropped when the read moves on. */
   private fillFrame: number | undefined;
+  /** Set while the bars of the last draw are not on screen yet: the gap they leave cannot be read before. */
+  private drawAwaited = false;
+  /** Names the newest fill check, so one a later draw superseded does nothing. */
+  private fillCheckId = 0;
   /** The most older bars the chart missed since the current fill began, undefined while no fill is loading. */
   private fillMostMissingBars: number | undefined;
   /** The last loaded share reported in the current fill, so a later ask of the same fill never reports less. */
@@ -263,13 +267,16 @@ export class ChartTickBars {
     this.fillCheckAsked = true;
     // While an opening is pending, the read in flight is about to be replaced: an older page of it would
     // be drawn by a read that is gone.
-    if (this.drawnBars === null || this.openingPending || this.olderPending || this.readEnded) {
+    if (this.drawAwaited || this.drawnBars === null || this.openingPending || this.olderPending || this.readEnded) {
       return;
     }
     this.olderPending = true;
     const missingBars = this.deps.chart.current?.olderBarsMissing() ?? 0;
     this.reportOlderBarsProgress(missingBars);
-    const olderBars = olderChunkBars(this.drawnBars.length, missingBars);
+    const olderBars = olderChunkBars(
+      this.drawnBars.length,
+      this.deps.chart.current?.baseBarsFor(missingBars) ?? missingBars,
+    );
     // A refused ask draws nothing, so the next scroll may ask again.
     void this.deps.bars.requestOlder(olderBars).catch(() => {
       this.olderPending = false;
@@ -512,26 +519,42 @@ export class ChartTickBars {
    * the screen leaves the chart to read the rest, as a scroll would. The gap and the warm-up are read on the
    * frame after the bars land, because until the prepended bars and the re-anchored range are laid out the pane
    * still answers the range before them — the empty space the draw just filled — and would ask for bars on
-   * screen already.
+   * screen already. A chart type computes its bars first, so the check waits until they are on screen.
    */
   private fillPaneIfOlderBarsLeft(more: boolean): void {
     this.cancelFillCheck();
-    if (!more) {
-      this.completeOlderFill();
+    this.drawAwaited = true;
+    const checkId = this.fillCheckId;
+    const checkFill = (): void => {
+      if (checkId !== this.fillCheckId) {
+        return;
+      }
+      this.drawAwaited = false;
+      if (!more) {
+        this.completeOlderFill();
+        return;
+      }
+      this.fillFrame = requestAnimationFrame(() => {
+        this.fillFrame = undefined;
+        this.fillCheckAsked = false;
+        this.deps.chart.current?.requestOlderIfNeeded();
+        if (!this.fillCheckAsked) {
+          this.completeOlderFill();
+        }
+      });
+    };
+    const chart = this.deps.chart.current;
+    if (chart === null) {
+      checkFill();
       return;
     }
-    this.fillFrame = requestAnimationFrame(() => {
-      this.fillFrame = undefined;
-      this.fillCheckAsked = false;
-      this.deps.chart.current?.requestOlderIfNeeded();
-      if (!this.fillCheckAsked) {
-        this.completeOlderFill();
-      }
-    });
+    chart.afterBarsDrawn(checkFill);
   }
 
   /** Drops the frame the pane's fill was to be checked on, which a later draw, another read or a stop supersedes. */
   private cancelFillCheck(): void {
+    this.fillCheckId += 1;
+    this.drawAwaited = false;
     if (this.fillFrame === undefined) {
       return;
     }

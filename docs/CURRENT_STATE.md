@@ -551,7 +551,10 @@ columns computed in Rust from the broker's bars
 (the `trading-core` `chart_types` module and Tauri command `compute_chart_type_bars`),
 so the time axis, the legend, the drawings and the indicators run on them, with
 synthetic times at least a second apart, second-precision time labels and no bar
-countdown, and a live update is asked for again at most every 250 ms.
+countdown, and a live update is asked for again at most every 250 ms and never before the last
+request is answered, so a slow answer is drawn instead of dropped. A tick-built chart that fills its
+pane with older bars measures the gap once the chart type's bars are on screen, asks for the base bars
+that draw the missing ones, and keeps asking while they draw no bar at all.
 Their settings and defaults are Renko's box by ATR 14, fixed or percentage of the last
 price with wicks on, Line break's 3 lines, Kagi's reversal by ATR 14, fixed or percentage
 with the yang and yin colours and widths, and Point & figure's high/low or close source,
