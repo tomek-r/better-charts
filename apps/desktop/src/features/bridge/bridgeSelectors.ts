@@ -98,7 +98,10 @@ export function useSavedChartRetrying(): boolean {
   return useStore(stores.market, (state) => state.retriedSavedSymbol !== undefined);
 }
 
-/** The loaded share (0 to 1) of the older bars the chart misses, undefined while none is loading. */
+/**
+ * The loaded share (0 to 1) of the older bars the chart misses; 1 means the last fill completed,
+ * undefined while no fill is loading or completed.
+ */
 export function useOlderBarsProgress(): number | undefined {
   const stores = useBridgeStoresOf('useOlderBarsProgress');
   return useStore(stores.market, (state) => state.olderBarsProgress);

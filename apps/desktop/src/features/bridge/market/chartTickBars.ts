@@ -79,7 +79,8 @@ export interface ChartTickBarsDeps extends TickBarsWindowTarget {
   readonly onOpeningSettled?: () => void;
   /**
    * Called while a fill of the older bars the chart misses reports the loaded share (0 to 1) of those bars,
-   * and once with undefined when the fill ends and nothing is being loaded any more.
+   * with 1 once the fill completes, and with undefined when the fill ends unfinished; a completed fill's 1
+   * stays until the next fill reports or the read is reset.
    */
   readonly onOlderBarsProgress?: (progress: number | undefined) => void;
 }
@@ -199,6 +200,8 @@ export class ChartTickBars {
   private fillMostMissingBars: number | undefined;
   /** The last loaded share reported in the current fill, so a later ask of the same fill never reports less. */
   private fillLastProgress = 0;
+  /** Whether the listener holds a report from this read: an active fill's share or a completed fill's 1. */
+  private fillReported = false;
   /** Whether the pane asked for bars while the current fill check ran; reset before each check. */
   private fillCheckAsked = false;
   /** The newest instant a live tick carried, which a later read must not look past. */
@@ -332,17 +335,34 @@ export class ChartTickBars {
     this.fillMostMissingBars = mostMissingBars;
     const progress = (mostMissingBars - missingBars) / mostMissingBars;
     this.fillLastProgress = Math.max(this.fillLastProgress, progress);
+    this.fillReported = true;
     this.deps.onOlderBarsProgress?.(this.fillLastProgress);
   }
 
-  /** Ends the current fill, if one is loading, telling its listener nothing is being loaded any more. */
-  private endOlderFill(): void {
+  /** Finishes the fill that is loading, reporting it complete and forgetting its counters. */
+  private completeOlderFill(): void {
     if (this.fillMostMissingBars === undefined) {
       return;
     }
+    this.forgetOlderFill();
+    this.fillReported = true;
+    this.deps.onOlderBarsProgress?.(1);
+  }
+
+  /** Ends the current fill or clears a completed one, telling its listener nothing is being loaded any more. */
+  private endOlderFill(): void {
+    if (!this.fillReported) {
+      return;
+    }
+    this.forgetOlderFill();
+    this.fillReported = false;
+    this.deps.onOlderBarsProgress?.(undefined);
+  }
+
+  /** Forgets the counters of the fill that was loading. */
+  private forgetOlderFill(): void {
     this.fillMostMissingBars = undefined;
     this.fillLastProgress = 0;
-    this.deps.onOlderBarsProgress?.(undefined);
   }
 
   /** Drops the bars on screen when they belong to another symbol, whose live bars they must never take. */
@@ -478,7 +498,7 @@ export class ChartTickBars {
     if (candles.length === 0) {
       // Nothing older is left: the chart's paging learns there is no more history.
       this.deps.chart.current?.appendOlderHistory([], false);
-      this.endOlderFill();
+      this.completeOlderFill();
       return;
     }
     this.drawnBars = [...renderBarsOf(candles), ...drawn];
@@ -497,7 +517,7 @@ export class ChartTickBars {
   private fillPaneIfOlderBarsLeft(more: boolean): void {
     this.cancelFillCheck();
     if (!more) {
-      this.endOlderFill();
+      this.completeOlderFill();
       return;
     }
     this.fillFrame = requestAnimationFrame(() => {
@@ -505,7 +525,7 @@ export class ChartTickBars {
       this.fillCheckAsked = false;
       this.deps.chart.current?.requestOlderIfNeeded();
       if (!this.fillCheckAsked) {
-        this.endOlderFill();
+        this.completeOlderFill();
       }
     });
   }

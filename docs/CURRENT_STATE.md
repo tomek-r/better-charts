@@ -463,9 +463,9 @@ Not implemented: break even or multiple charts.
   chart paging older ticks back), a thin 3 px progress bar runs along the top edge
   of the chart frame: it appears once the fill has run 0.5 s on a connected bridge,
   its fill shows the rounded percent of the older bars the chart missed that have
-  loaded (rising and never falling within one fill), and it leaves when the fill
-  ends — the pane asks for no more, the history ends, an ask is refused, or the
-  chart switches interval.
+  loaded (rising and never falling within one fill), a completed fill shows 100%
+  for a moment before the bar leaves, and a refused ask or an interval switch
+  removes it at once.
 - Countdown uses broker quote time and hides on stale quotes. Bid/Ask labels
   avoid overlap/axis-width shifts; timeframe buttons share one 44 px width, and
   a shown tick interval's longer label (`1000T`) widens the whole row together.

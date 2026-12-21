@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   EMA_CHART_SETTINGS,
   EMA_MIN_BARS_BEFORE_PANE,
@@ -76,7 +76,8 @@ function readProgressWatch(page: Page): Promise<OlderBarsProgressWatch> {
   });
 }
 
-test('a slow fill shows the older-bars bar, which rises and never falls until the bars load', async ({ page }) => {
+/** Opens the range chart on a slow fill and returns its older-bars bar once that bar is visible. */
+async function openSlowRangeChart(page: Page): Promise<Locator> {
   await openRangeChart(page, EMA_RANGE_FEED, {
     openingBarsCap: SHORT_OPENING_BARS,
     chartSettingOverrides: EMA_CHART_SETTINGS,
@@ -84,8 +85,13 @@ test('a slow fill shows the older-bars bar, which rises and never falls until th
     beforePick: () => watchOlderBarsProgress(page),
   });
   const bar = olderBarsProgress(page);
-
   await expect(bar).toBeVisible({ timeout: 15_000 });
+  return bar;
+}
+
+test('a slow fill shows the older-bars bar, which rises and never falls until the bars load', async ({ page }) => {
+  const bar = await openSlowRangeChart(page);
+
   await expect(bar).toHaveAttribute('aria-valuemin', '0');
   await expect(bar).toHaveAttribute('aria-valuemax', '100');
   await expect.poll(async () => (await readProgressWatch(page)).values.length, { timeout: 15_000 }).toBeGreaterThan(1);
@@ -94,7 +100,7 @@ test('a slow fill shows the older-bars bar, which rises and never falls until th
   const { values } = await readProgressWatch(page);
   expect(values.length).toBeGreaterThan(1);
   expect(values.every((value, index) => index === 0 || value >= values[index - 1])).toBe(true);
-  expect(values[values.length - 1]).toBeGreaterThan(values[0]);
+  expect(values[values.length - 1]).toBe(100);
 });
 
 test('an instant load never shows the older-bars bar', async ({ page }) => {
@@ -113,15 +119,11 @@ test('an instant load never shows the older-bars bar', async ({ page }) => {
 });
 
 test('switching to 5 minutes mid-load removes the older-bars bar', async ({ page }) => {
-  await openRangeChart(page, EMA_RANGE_FEED, {
-    openingBarsCap: SHORT_OPENING_BARS,
-    chartSettingOverrides: EMA_CHART_SETTINGS,
-    historyDelayMs: SLOW_HISTORY_DELAY_MS,
-  });
-  const bar = olderBarsProgress(page);
+  const bar = await openSlowRangeChart(page);
 
-  await expect(bar).toBeVisible({ timeout: 15_000 });
   await chooseInterval(page, '5 minutes');
 
   await expect(bar).toHaveCount(0);
+  const { values } = await readProgressWatch(page);
+  expect(values).not.toContain(100);
 });
