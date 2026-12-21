@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { answerSymbolSearch, chooseSearchResult, openSymbolSearch } from './helpers/panel';
+import { chooseSearchResult, openSymbolSearch } from './helpers/panel';
 import { STUB_ACCOUNT_KEY as ACCOUNT_KEY } from './helpers/savedSelection';
 import {
   advancePaceAndWaitForRequests,
@@ -18,6 +18,7 @@ import {
   NAS100_ON_15M,
   openSavedWindowAndWaitForFirstAsk,
   openWithSavedWindow,
+  pickWhileSavedLookupWaits,
   pushMarketSnapshot,
   reconnectAndWaitForAsk,
   reconnectDrawnWindow,
@@ -123,12 +124,7 @@ test('a pick made while the saved symbol lookup is unanswered keeps the pick and
 }) => {
   // The stub lists no symbol, so the saved symbol's lookup stays unanswered.
   const collected = await openWithSavedWindow(page, NAS100_ON_15M);
-  await expect.poll(() => symbolLookups(page)).toEqual(['NAS100']);
-
-  const { dialog, input } = await openSymbolSearch(page);
-  await answerSymbolSearch(page, input, 'GBPUSD', [gbpusd], 2);
-  await chooseSearchResult(dialog, 'GBPUSD');
-  await waitForSymbolRequests(page, 'GBPUSD', 1);
+  await pickWhileSavedLookupWaits(page, gbpusd);
 
   // The saved symbol's lookup answers yes once the user has already picked another symbol.
   await pushEvent(page, 'symbol-search-result', { query: 'NAS100', source: 'live', symbols: [nas100] });

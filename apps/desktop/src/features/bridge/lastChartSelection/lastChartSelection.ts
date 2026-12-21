@@ -14,14 +14,14 @@ export const lastChartSelectionKey = 'better-charts.last-chart-selection.v1';
 // pick the user made in this session may replace an account's saved window; a
 // default, a fallback or a failed restore never does. Page-wide, because the
 // record outlives the pick's own chart window until the session starts over.
-let userPickedAccountKey: string | undefined;
+let userPick: { accountKey: string | undefined; symbol: string } | undefined;
 
 type UserPickListener = () => void;
 
 const userPickListeners = new Set<UserPickListener>();
 
-export function recordUserPickForAccount(accountKey: string | undefined): void {
-  userPickedAccountKey = accountKey;
+export function recordUserPickForAccount(accountKey: string | undefined, symbol: string): void {
+  userPick = { accountKey, symbol };
   for (const listener of userPickListeners) {
     listener();
   }
@@ -29,11 +29,12 @@ export function recordUserPickForAccount(accountKey: string | undefined): void {
 
 /** The session starts over: the next one records only the picks made in it. */
 export function clearUserPickAccount(): void {
-  userPickedAccountKey = undefined;
+  userPick = undefined;
 }
 
-export function hasUserPickedForAccount(accountKey: string | undefined): boolean {
-  return Boolean(accountKey && userPickedAccountKey === accountKey);
+/** Whether the user picked `symbol` in this session: a failed pick of another symbol never vouches for the one shown. */
+export function hasUserPickedForAccount(accountKey: string | undefined, symbol: string): boolean {
+  return Boolean(accountKey && userPick?.accountKey === accountKey && userPick.symbol === symbol);
 }
 
 /** Lets the saved window's restore stop retrying the moment the user picks a window. */

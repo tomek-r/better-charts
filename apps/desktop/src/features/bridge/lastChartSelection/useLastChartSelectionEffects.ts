@@ -54,7 +54,7 @@ export function useLastChartSelectionEffects(
     const saved = loadLastChartSelection(accountKey);
     // Only a pick made in this session replaces a saved window; a default, a fallback
     // or a failed restore leaves it as it is, and a window with nothing saved is kept.
-    if (saved && !hasUserPickedForAccount(accountKey) && !isSameChartSelection(saved, shownSelection)) {
+    if (saved && !hasUserPickedForAccount(accountKey, symbol) && !isSameChartSelection(saved, shownSelection)) {
       return;
     }
     saveLastChartSelection(accountKey, shownSelection);

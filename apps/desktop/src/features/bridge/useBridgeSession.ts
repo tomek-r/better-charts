@@ -81,10 +81,13 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
     [adapterRef, chart],
   );
   // A user pick is the only thing that may replace a saved window or stop its restore from asking again.
-  const noteUserPick = useCallback((): void => {
-    const account = stores.account.getState().account;
-    recordUserPickForAccount(accountIdentityKey(account?.accountLogin, account?.brokerServer));
-  }, [stores]);
+  const noteUserPick = useCallback(
+    (symbol: string): void => {
+      const account = stores.account.getState().account;
+      recordUserPickForAccount(accountIdentityKey(account?.accountLogin, account?.brokerServer), symbol);
+    },
+    [stores],
+  );
   const requestInterval = useCallback(
     async (wire: string) => {
       const symbol = targetSymbol.current ?? stores.market.getState().snapshot.symbol;
@@ -105,7 +108,7 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
       if (isRepeatedPick()) {
         return;
       }
-      noteUserPick();
+      noteUserPick(symbol);
       if (isTickBuiltInterval(wire)) {
         // A tick-built interval has no series to request: its bars are read from the chart symbol's own ticks.
         requestedTickIntervalRef.current = wire;
@@ -137,7 +140,7 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
       if (stores.connection.getState().status.state !== 'connected') {
         return;
       }
-      noteUserPick();
+      noteUserPick(symbol);
       pendingMetadata.current = metadata;
       targetSymbol.current = symbol;
       setInstrument(metadata);

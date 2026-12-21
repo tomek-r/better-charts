@@ -21,7 +21,7 @@ import type {
   SelectionFallback,
 } from '../../shared/bridge/types';
 import type { BridgeSessionHandles } from './BridgeSessionProvider';
-import type { AccountRefs } from './bridgeEventTypes';
+import type { AccountRefs, PayloadEvent } from './bridgeEventTypes';
 import type { BridgeTicketResponsePort } from './bridgeTicketResponseHandlers';
 import { applyInitialBridgeState } from './applyInitialBridgeState';
 import { createBridgeSessionHandlers } from './bridgeSessionHandlers';
@@ -89,11 +89,49 @@ export function useBridgeBootstrapEffects(
       restore,
       restoreState,
     });
+    let initialStateApplied = false;
+    const eventsBeforeInitialState: Array<() => void> = [];
+    /** Holds an event that lands before the first state is on screen, so it is handled after that state, in order. */
+    const afterInitialState =
+      <Payload>(handle: (event: PayloadEvent<Payload>) => void) =>
+      (event: PayloadEvent<Payload>): void => {
+        if (initialStateApplied) {
+          handle(event);
+          return;
+        }
+        eventsBeforeInitialState.push(() => handle(event));
+      };
+    const handleHeldEvents = (): void => {
+      initialStateApplied = true;
+      for (const handleEvent of eventsBeforeInitialState.splice(0)) {
+        handleEvent();
+      }
+    };
     const start = async () => {
       // Capture the adapter before any await: once this run is disposed the ref
       // may already point at the NEXT mount's adapter, which we must not touch.
       const adapter = adapterRef.current;
       try {
+        // The EA sends an unchanged account snapshot only once, so the listeners are ready before the state is read.
+        const registration = subscriptions.register([
+          listen<BridgeStatus>('bridge-status', afterInitialState(sessionHandlers.onBridgeStatus)),
+          listen<MarketSnapshot>('market-snapshot', afterInitialState(marketRuntime.onMarketSnapshot)),
+          listen<HistoryPage>('history-page', afterInitialState(marketRuntime.onHistoryPage)),
+          listen<HistoryUnavailable>('history-unavailable', afterInitialState(marketRuntime.onHistoryUnavailable)),
+          listen<SelectionFallback>('selection-fallback', afterInitialState(marketRuntime.onSelectionFallback)),
+          ...marketRuntime.forwardMarketDataEvents(),
+          listen<BrokerSymbol>('symbol-info', afterInitialState(marketRuntime.onSymbolInfo)),
+          listen<QuoteSnapshot>('quote-update', afterInitialState(marketRuntime.onQuoteUpdate)),
+          listen<AccountSnapshot>('account-snapshot', afterInitialState(sessionHandlers.onAccountSnapshot)),
+          listen<PortfolioSnapshot>('portfolio-snapshot', afterInitialState(sessionHandlers.onPortfolioSnapshot)),
+          listen<RiskPreview>('risk-preview', afterInitialState(ticketHandlers.onRiskPreview)),
+          listen<RiskPreviewError>('risk-preview-error', afterInitialState(ticketHandlers.onRiskPreviewError)),
+          listen<OrderCheckResult>('order-check-result', afterInitialState(ticketHandlers.onOrderCheckResult)),
+          listen<OrderCheckError>('order-check-error', afterInitialState(ticketHandlers.onOrderCheckError)),
+          // Coalesce same-bar ticks before paint; retain every distinct new bar.
+          listen<BarUpdate | Candle>('bar-update', afterInitialState(marketRuntime.onBarUpdate)),
+        ]);
+        await Promise.allSettled([registration]);
         const initial = await fetchInitialBridgeState();
         if (run.disposed) {
           return;
@@ -110,24 +148,8 @@ export function useBridgeBootstrapEffects(
           adapter,
           initial,
         );
-        await subscriptions.register([
-          listen<BridgeStatus>('bridge-status', sessionHandlers.onBridgeStatus),
-          listen<MarketSnapshot>('market-snapshot', marketRuntime.onMarketSnapshot),
-          listen<HistoryPage>('history-page', marketRuntime.onHistoryPage),
-          listen<HistoryUnavailable>('history-unavailable', marketRuntime.onHistoryUnavailable),
-          listen<SelectionFallback>('selection-fallback', marketRuntime.onSelectionFallback),
-          ...marketRuntime.forwardMarketDataEvents(),
-          listen<BrokerSymbol>('symbol-info', marketRuntime.onSymbolInfo),
-          listen<QuoteSnapshot>('quote-update', marketRuntime.onQuoteUpdate),
-          listen<AccountSnapshot>('account-snapshot', sessionHandlers.onAccountSnapshot),
-          listen<PortfolioSnapshot>('portfolio-snapshot', sessionHandlers.onPortfolioSnapshot),
-          listen<RiskPreview>('risk-preview', ticketHandlers.onRiskPreview),
-          listen<RiskPreviewError>('risk-preview-error', ticketHandlers.onRiskPreviewError),
-          listen<OrderCheckResult>('order-check-result', ticketHandlers.onOrderCheckResult),
-          listen<OrderCheckError>('order-check-error', ticketHandlers.onOrderCheckError),
-          // Coalesce same-bar ticks before paint; retain every distinct new bar.
-          listen<BarUpdate | Candle>('bar-update', marketRuntime.onBarUpdate),
-        ]);
+        // A failed registration still throws here, after the state is applied, so its message stays the same.
+        await registration;
         // The scope releases late registrations after this run is disposed.
         if (run.disposed) {
           return;
@@ -135,11 +157,14 @@ export function useBridgeBootstrapEffects(
         if (adapter) {
           subscriptions.add(adapter.onError(marketRuntime.onAdapterHistoryError));
           installOlderHistoryRequest(chart.current, marketRuntime.requestOlderHistory, subscriptions);
+          handleHeldEvents();
           await restore.openStartWindow(adapter, {
             shownWindow,
             account,
             supportedTimeframes: initial.status.supportedTimeframes,
           });
+        } else {
+          handleHeldEvents();
         }
       } catch {
         if (!run.disposed) {

@@ -98,8 +98,8 @@ export function createSavedWindowRestore(
   let sessionEpoch = 0;
   let restoreStage: SessionRestoreStage = 'undecided';
   let skipSavedWindow = false;
-  let protocolErrorPending = false;
-  let userPickedSinceSavedShown = false;
+  /** Kept until the next session starts, however many states the bridge passes through before it. */
+  let savedWindowRejected = false;
   let liveSessionWindow: LiveSessionWindow | undefined;
   let watch: SavedWindowWatch | undefined;
   /** True while the watched window is the host's to open, so another window arriving first means it will not come. */
@@ -212,17 +212,6 @@ export function createSavedWindowRestore(
     return !shown || (shown.symbol === saved.symbol && isTickBuiltInterval(saved.timeframe));
   };
 
-  /** The saved window is on screen: a pick before it no longer keeps the next session from asking for it. */
-  const observeSavedWindowShown = (saved: LastChartSelection | undefined): void => {
-    if (!saved || !userPickedSinceSavedShown || !isSameChartSelection(saved, currentShownWindow())) {
-      return;
-    }
-    if (targetSymbol.current !== undefined || loadingTimeframeRef.current !== undefined) {
-      return;
-    }
-    userPickedSinceSavedShown = false;
-  };
-
   const attemptSavedWindow = async (
     adapter: MarketAdapter,
     saved: LastChartSelection,
@@ -236,6 +225,7 @@ export function createSavedWindowRestore(
     }
     // A false answer also covers a failed or unanswered search, so it never proves the symbol gone.
     if (!listed) {
+      setRetriedSavedSymbol(saved.symbol);
       scheduleRetry(attempt);
       return false;
     }
@@ -275,7 +265,6 @@ export function createSavedWindowRestore(
       // The retries are over, so the notice names no symbol again.
       endRetriedSymbol();
       forgetWatch();
-      userPickedSinceSavedShown = false;
       return;
     }
     // Nothing failed here, so the saved window is asked for at once rather than on the retry pace.
@@ -308,7 +297,6 @@ export function createSavedWindowRestore(
     const epoch = sessionEpoch;
     restoreStage = 'asked';
     const saved = savedWindowFor(accountKey, supportedTimeframes);
-    observeSavedWindowShown(saved);
     const shown = currentShownWindow() ?? startWindow;
     const hostReopens = saved !== undefined && liveSessionShowed(saved, accountKey) && hostMayStillReopen(saved);
     // What the live session showed decides this session only: no later restore may watch it again.
@@ -372,8 +360,8 @@ export function createSavedWindowRestore(
   /**
    * A session reset cancels this session's restore and decides what the next session
    * owes: every new session of the account asks for a saved window it does not show,
-   * unless that session follows a protocol error, the user picked since it was last
-   * shown, or the host reopens the window the live session showed itself. Returns
+   * unless a protocol error ended the session that was asking for it, or the host
+   * reopens the window the live session showed itself. Returns
    * whether the next session owes the saved window.
    */
   const resetForSession = (nextState: BridgeStatus['state'], sameBridgeIdentity: boolean): boolean => {
@@ -384,11 +372,11 @@ export function createSavedWindowRestore(
       liveSessionWindow = shown && accountKey ? { accountKey, window: shown } : undefined;
     }
     const saved = savedWindowFor(accountKey, state.supportedTimeframes);
-    observeSavedWindowShown(saved);
-    const followsProtocolError =
-      nextState === 'protocol_error' ||
-      protocolErrorPending ||
-      (nextState === 'connected' && run.bridgeState === 'protocol_error');
+    // Only an error that ends the live session while the saved window is asked for can be about that window.
+    // A refused handshake or a busy port never reached it, so neither keeps the next session from asking.
+    if (nextState === 'protocol_error' && run.bridgeState === 'connected' && watch?.seriesTimeframe !== undefined) {
+      savedWindowRejected = true;
+    }
     const hostReopens = Boolean(
       saved && accountKey && liveSessionShowed(saved, accountKey) && (nextState !== 'connected' || sameBridgeIdentity),
     );
@@ -396,13 +384,14 @@ export function createSavedWindowRestore(
     endRetriedSymbol();
     sessionEpoch += 1;
     restoreStage = 'undecided';
-    protocolErrorPending = nextState !== 'connected' && followsProtocolError;
-    skipSavedWindow = followsProtocolError || userPickedSinceSavedShown;
+    skipSavedWindow = savedWindowRejected;
+    if (nextState === 'connected') {
+      savedWindowRejected = false;
+    }
     return Boolean(saved && !skipSavedWindow && !hostReopens);
   };
 
   const onUserPick = (): void => {
-    userPickedSinceSavedShown = true;
     forgetWatch();
     endRetriedSymbol();
     // A pick takes the session over: every restore in flight is stale and no restore starts after it.

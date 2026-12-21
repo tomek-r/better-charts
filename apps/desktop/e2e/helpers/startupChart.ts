@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import { accountSnapshotFixture } from './bridgeConnect';
 import { readStoredJson } from './pageStorage';
-import { chooseSearchResult, openSymbolSearch } from './panel';
+import { answerSymbolSearch, chooseSearchResult, openSymbolSearch } from './panel';
 import { STUB_ACCOUNT_KEY as ACCOUNT_KEY, seedSavedSelection } from './savedSelection';
 import {
   gotoWithStub,
@@ -10,6 +10,7 @@ import {
   STUB_NOW,
   stubInvocations,
   windowCandles,
+  type brokerSymbolFixture,
   type RecordedInvoke,
   type TauriStubOptions,
 } from './tauriStub';
@@ -141,6 +142,18 @@ export async function symbolRequestCount(page: Page, symbol: string): Promise<nu
 /** Waits until the app has asked the bridge for `symbol` `count` times in total. */
 export async function waitForSymbolRequests(page: Page, symbol: string, count: number): Promise<void> {
   await expect.poll(() => symbolRequestCount(page, symbol)).toBe(count);
+}
+
+/** The saved symbol's lookup is unanswered; the user then picks `picked` and the app asks for its window. */
+export async function pickWhileSavedLookupWaits(
+  page: Page,
+  picked: ReturnType<typeof brokerSymbolFixture>,
+): Promise<void> {
+  await expect.poll(() => symbolLookups(page)).toEqual([NAS100_ON_15M.symbol]);
+  const { dialog, input } = await openSymbolSearch(page);
+  await answerSymbolSearch(page, input, picked.symbol, [picked], 2);
+  await chooseSearchResult(dialog, picked.symbol);
+  await waitForSymbolRequests(page, picked.symbol, 1);
 }
 
 /** Advances one saved-window retry pace and waits for `symbol`'s `count`th ask in total. */
