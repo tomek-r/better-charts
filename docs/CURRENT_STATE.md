@@ -849,7 +849,10 @@ status dot, the chart values, the bar change against the previous close, the bar
 the last day change, and the indicator titles, inputs and values, and draws a background behind
 them. The last day change is the last price against the close of the newest loaded bar on an
 earlier broker day, so it is not shown on timeframes above one day or while no earlier day is
-loaded.
+loaded. A tick-built chart (ticks, seconds or range bars) rarely holds a bar of an earlier day, so it
+reads the last daily candle before the newest bar's broker day from MetaTrader 5 instead, once per
+symbol and day; a read MetaTrader 5 refuses or never answers is repeated every
+`initialHistorySyncTimeoutMs` (10 s) until it is answered.
 
 Under the OHLC line the legend lists one row per price-pane indicator: its short title, its input
 values and each plot's value at the crosshair bar, or at the last bar while the pointer is off the

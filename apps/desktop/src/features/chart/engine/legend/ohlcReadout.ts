@@ -1,8 +1,10 @@
 import type { BarSeriesController, LegendBar } from '../bars/barSeriesController';
 import type { RenderBar } from '../bars/renderBar';
+import type { IndicatorSeriesSource } from '../indicators/indicatorSeriesSource';
 import type { HoveredBar } from './hoveredBar';
 import { barChangeReference, formatPriceChange, formatVolume, previousDayClose } from './legendValues';
 import { OhlcLegend } from './ohlcLegend';
+import { PreviousDailyClose } from './previousDailyClose';
 import {
   DEFAULT_STATUS_LINE_APPEARANCE,
   statusLineTitle,
@@ -25,24 +27,6 @@ type StatusLineBars = Pick<
 >;
 
 /**
- * The last day change compares the newest loaded bar with the newest bar of an earlier broker day, so it
- * never follows the hovered bar; it is computed when the bars change and kept for the moves between them.
- * A tick interval has no bar length to measure a day in, so it shows none.
- */
-function lastDayChangeOf(bars: StatusLineBars, digits: number): DayChange | null {
-  const series = bars.bars;
-  const lastBar: RenderBar | undefined = series[series.length - 1];
-  const previousClose = bars.isTickBars ? null : previousDayClose(series, bars.intervalSeconds);
-  if (lastBar === undefined || previousClose === null) {
-    return null;
-  }
-  return {
-    text: formatPriceChange(lastBar.close, previousClose, digits),
-    color: bars.directionColor(lastBar.close >= previousClose),
-  };
-}
-
-/**
  * Keeps the OHLC line on the bar under the pointer: the hovered bar reports the bar its time belongs to,
  * and the legend prints that bar's values.
  */
@@ -50,6 +34,8 @@ export class OhlcReadout {
   private readonly legend: OhlcLegend;
   private readonly hoveredBar: HoveredBar;
   private readonly stopFollowingHover: () => void;
+  /** The host's daily candle close, which only a chart of tick bars needs and only with a bridge. */
+  private readonly previousDailyClose: PreviousDailyClose | null;
   private appearance = DEFAULT_STATUS_LINE_APPEARANCE;
   private description: string | undefined;
   private lastDayChange: DayChange | null = null;
@@ -59,10 +45,13 @@ export class OhlcReadout {
     private readonly bars: StatusLineBars,
     hoveredBar: HoveredBar,
     private readonly symbol: () => string,
+    seriesSource?: IndicatorSeriesSource,
   ) {
     this.legend = new OhlcLegend(host);
     this.hoveredBar = hoveredBar;
     this.stopFollowingHover = hoveredBar.subscribe(() => this.writeLine());
+    this.previousDailyClose =
+      seriesSource === undefined ? null : new PreviousDailyClose(seriesSource, () => this.refresh());
   }
 
   container(): HTMLElement {
@@ -83,8 +72,44 @@ export class OhlcReadout {
 
   /** Recomputes what the bars decide, then writes the line for the bar the pointer is over. */
   refresh(): void {
-    this.lastDayChange = lastDayChangeOf(this.bars, this.bars.pricePrecision);
+    this.lastDayChange = this.dayChangeOf(this.bars.pricePrecision);
     this.writeLine();
+  }
+
+  /**
+   * The last day change compares the newest loaded bar with the close of the newest bar of an earlier
+   * broker day, so it never follows the hovered bar; it is computed when the bars change and kept for the
+   * moves between them.
+   */
+  private dayChangeOf(digits: number): DayChange | null {
+    const series = this.bars.bars;
+    const lastBar: RenderBar | undefined = series[series.length - 1];
+    const reference = this.dayChangeReference(lastBar);
+    if (lastBar === undefined || reference === null) {
+      return null;
+    }
+    return {
+      text: formatPriceChange(lastBar.close, reference, digits),
+      color: this.bars.directionColor(lastBar.close >= reference),
+    };
+  }
+
+  /**
+   * A chart of time bars finds the previous day close among its own bars; a chart of tick bars rarely holds
+   * a bar of the previous day, so it reads the host's daily candle. The read only runs while the day change
+   * is shown, there are bars and the symbol is known.
+   */
+  private dayChangeReference(lastBar: RenderBar | undefined): number | null {
+    if (!this.bars.isTickBars) {
+      this.previousDailyClose?.release();
+      return previousDayClose(this.bars.bars, this.bars.intervalSeconds);
+    }
+    const symbol = this.symbol();
+    if (!this.appearance.lastDayChange || lastBar === undefined || symbol === '') {
+      this.previousDailyClose?.release();
+      return null;
+    }
+    return this.previousDailyClose?.closeBefore(symbol, lastBar.time) ?? null;
   }
 
   private writeLine(): void {
@@ -121,6 +146,7 @@ export class OhlcReadout {
 
   destroy(): void {
     this.stopFollowingHover();
+    this.previousDailyClose?.destroy();
     this.legend.destroy();
   }
 }

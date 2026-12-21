@@ -632,8 +632,10 @@ async function openWithSma(page: Page): Promise<void> {
 }
 
 /** The series the indicator route was asked to read, oldest first. */
-async function seriesRequests(page: Page): Promise<RecordedInvoke[]> {
-  return (await invocationsOf(page, 'request_indicator_series')).filter((entry) => entry.args.symbol === 'EURUSD');
+async function seriesRequests(page: Page, timeframe: string): Promise<RecordedInvoke[]> {
+  return (await invocationsOf(page, 'request_indicator_series')).filter(
+    (entry) => entry.args.symbol === 'EURUSD' && entry.args.timeframe === timeframe,
+  );
 }
 
 test('the Calculation drop-down disables the tick choices the chart already groups, and reads 1H as a series', async ({
@@ -662,6 +664,10 @@ test('the Calculation drop-down disables the tick choices the chart already grou
   await dialog.getByRole('button', { name: 'OK', exact: true }).click();
   await expect(dialog).toBeHidden();
 
-  await expect.poll(async () => (await seriesRequests(page)).length).toBeGreaterThan(0);
-  expect((await seriesRequests(page))[0].args).toMatchObject({ symbol: 'EURUSD', timeframe: 'H1', beforeMs: null });
+  await expect.poll(async () => (await seriesRequests(page, 'H1')).length).toBeGreaterThan(0);
+  expect((await seriesRequests(page, 'H1'))[0].args).toMatchObject({
+    symbol: 'EURUSD',
+    timeframe: 'H1',
+    beforeMs: null,
+  });
 });

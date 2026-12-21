@@ -65,8 +65,8 @@ export class BarSeriesController {
   }
 
   /**
-   * Whether the chart builds its bars from ticks: such a bar has no MT5 series behind it, so a
-   * reading measured in bar lengths (the day change) has none.
+   * Whether the chart builds its bars from ticks: such a bar has no MT5 series behind it, so the
+   * previous day close is read from the host's daily candle rather than from the loaded bars.
    */
   get isTickBars(): boolean {
     return isTickBuiltInterval(this.period);

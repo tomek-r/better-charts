@@ -6,7 +6,7 @@ import { openChart } from './openChart';
 import { EURUSD_CHART } from './savedIndicators';
 import { tickBarTimeline, type FoldGrouping } from './tickBarTimeline';
 import { chartBars, chooseTypedInterval, invocationsOf, openingPaneBars, tickAt, tickReads } from './tickChartPage';
-import { STUB_NOW, brokerSymbolFixture, gotoWithStub, type RecordedTicks } from './tauriStub';
+import { STUB_NOW, brokerSymbolFixture, gotoWithStub, type RecordedHistory, type RecordedTicks } from './tauriStub';
 
 /** The ticks of price one R10 bar spans, and the tick size the stub's EURUSD trades in. */
 export const RANGE_TICKS = 10;
@@ -207,6 +207,8 @@ export interface OpenRangeChartOptions {
   readonly chartSettingOverrides?: Record<string, object>;
   /** Delay the stub answers its history and tick asks with, for a load a test observes while it runs. */
   readonly historyDelayMs?: number;
+  /** Candles of other timeframes the stub answers indicator series reads with. */
+  readonly recordedHistory?: RecordedHistory[];
   /** Runs once the chart draws its first bars and before the range interval is picked. */
   readonly beforePick?: () => Promise<void>;
 }
@@ -229,6 +231,7 @@ export async function openRangeChart(
     ...(options.chartSettingOverrides === undefined ? {} : { chartSettingOverrides: options.chartSettingOverrides }),
     ...(options.openingBarsCap === undefined ? {} : { chartTickOpeningBars: options.openingBarsCap }),
     ...(options.historyDelayMs === undefined ? {} : { historyDelayMs: options.historyDelayMs }),
+    ...(options.recordedHistory === undefined ? {} : { recordedHistory: options.recordedHistory }),
   });
   await openChart(page);
   if (options.beforePick !== undefined) {

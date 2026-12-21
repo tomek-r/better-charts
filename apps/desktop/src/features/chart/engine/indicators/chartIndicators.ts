@@ -53,6 +53,8 @@ export class ChartIndicators {
   /** The bar the pointer is over, which this legend follows and the OHLC line shares. */
   readonly hoveredBar: HoveredBar;
   readonly layer: IndicatorLayer;
+  /** Another timeframe's candles, as the chart's options were given them; undefined without a bridge. */
+  readonly seriesSource: IndicatorSeriesSource | undefined;
   /** The app's row commands; null while none is mounted, and the legend's buttons then do nothing. */
   private commands: IndicatorLegendCommands | null = null;
   readonly runtime: IndicatorRuntime;
@@ -76,6 +78,7 @@ export class ChartIndicators {
     options: ChartIndicatorsOptions,
   ) {
     this.chart = chart;
+    this.seriesSource = options.seriesSource;
     this.selection = options.selection;
     this.drawingSelected = options.drawingSelected;
     this.plotHoverChanged = options.plotHoverChanged;
