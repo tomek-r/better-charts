@@ -102,7 +102,7 @@ export function createBridgeMarketRuntime(
   resources: BridgeMarketResources,
   tickBarsRef: { current: ChartTickBars | null },
   savedWindowRestore: {
-    onWindowFailed: (symbol: string, timeframe: string) => void;
+    onWindowFailed: (symbol: string, timeframe: string) => boolean;
     onWindowAccepted: (symbol: string | undefined, timeframe: string | undefined) => void;
   },
 ) {
@@ -376,11 +376,14 @@ export function createBridgeMarketRuntime(
       }
       return;
     }
-    savedWindowRestore.onWindowFailed(failure.symbol, failure.timeframe);
+    const askedAgain = savedWindowRestore.onWindowFailed(failure.symbol, failure.timeframe);
     if (isExpectedSelection(failure.symbol, failure.timeframe)) {
       clearLoadingTimeframe();
       endHistoryWait(historyWaitSetters);
-      setChartError(failure.kind === 'timeout' ? 'History request timed out.' : 'History request could not be sent.');
+      // The wait notice names a saved chart that is asked for again.
+      if (!(askedAgain && failure.kind === 'timeout')) {
+        setChartError(failure.kind === 'timeout' ? 'History request timed out.' : 'History request could not be sent.');
+      }
       finishPickedSymbol(failure.symbol, 'failed');
     }
   };

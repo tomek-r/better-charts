@@ -22,3 +22,14 @@ export const TOKEN_MISMATCH_STATUS: BridgeStatus = {
   message: 'authentication failed',
   tokenMismatch: true,
 };
+
+/** A live session status announcing whether its history reader is bound to it. */
+export const readerStatus = (historyReaderConnected: boolean): BridgeStatus => ({
+  state: 'connected',
+  terminal: 'MetaTrader 5 (demo)',
+  account: '50123456',
+  server: 'Broker-Demo',
+  tradingEnabled: true,
+  supportedTimeframes: ['M1', 'M5', 'M15', 'H1', 'H4', 'D1', 'MN1'],
+  historyReaderConnected,
+});

@@ -251,13 +251,16 @@ export function createSavedWindowRestore(
     awaitingHostWindow = true;
   };
 
-  const onWindowFailed = (symbol: string | undefined, timeframe: string | undefined): void => {
+  /** Returns whether the failed window is the watched one, which is asked for again. */
+  const onWindowFailed = (symbol: string | undefined, timeframe: string | undefined): boolean => {
     const target = watch;
-    if (target !== undefined && matchesWatchedSeries(symbol, timeframe)) {
-      // Named for as long as the retries last: the notice keeps the words between one ask and the next.
-      setRetriedSavedSymbol(target.window.symbol);
-      scheduleRetry(target);
+    if (target === undefined || !matchesWatchedSeries(symbol, timeframe)) {
+      return false;
     }
+    // Named for as long as the retries last: the notice keeps the words between one ask and the next.
+    setRetriedSavedSymbol(target.window.symbol);
+    scheduleRetry(target);
+    return true;
   };
 
   const onWindowAccepted = (symbol: string | undefined, timeframe: string | undefined): void => {

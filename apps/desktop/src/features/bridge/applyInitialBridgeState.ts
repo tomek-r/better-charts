@@ -53,6 +53,7 @@ export function applyInitialBridgeState(
 ): { shownWindow: LastChartSelection | undefined; account: AccountSnapshot | undefined } {
   const { status: bridge, market, quote: initialQuote, account: initialAccount, portfolio: initialPortfolio } = initial;
   session.setStatus(bridge);
+  adapter?.setHistoryReaderBound(bridge.historyReaderConnected !== false);
   run.bridgeState = bridge.state;
   rememberBridgeIdentity(bridge);
   if (bridge.state !== 'connected') {

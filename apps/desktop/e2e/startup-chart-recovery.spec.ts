@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { accountSnapshotFixture } from './helpers/bridgeConnect';
+import { readerStatus } from './helpers/bridgeStates';
 import { STUB_ACCOUNT_KEY as ACCOUNT_KEY } from './helpers/savedSelection';
 import {
   drawNas100On15mAndExpectStored,
@@ -26,6 +27,9 @@ import type { BridgeStatus } from '../src/shared/bridge/types';
 const eurusd = brokerSymbolFixture('EURUSD', 'Euro vs US Dollar');
 const nas100 = brokerSymbolFixture('NAS100', 'US Tech 100');
 const gbpusd = brokerSymbolFixture('GBPUSD', 'GB Pound vs US Dollar');
+
+/** The notice the app shows once MT5's own deadline for a window runs out. */
+const historyTimeout = (page: Page) => page.getByText('History request timed out.', { exact: true });
 
 /** The broker lists the saved symbol; every window the app asks for is left unanswered. */
 const historyUnanswered: TauriStubOptions = {
@@ -131,4 +135,39 @@ test('a saved symbol MT5 does not list yet is named while the app waits for it',
   await openWithSavedWindow(page, NAS100_ON_15M, { ...historyUnanswered, brokerSymbols: [eurusd] });
 
   await expect(page.locator('.chart-wait-notice')).toContainText('MetaTrader 5 has no data for NAS100 yet.');
+});
+
+/** Time the app waits for a history reader that is not connected, well past MT5's own deadline. */
+const readerNotConnectedMs = 30_000;
+/** A window asked just before its 12 s deadline and then just past it. */
+const beforeWindowDeadlineMs = 11_000;
+const pastWindowDeadlineMs = 2_000;
+/** Past the deadline after which the saved chart is asked for again on the retry pace. */
+const savedChartRetryMs = 12_500;
+
+test('a chart asked for before the history reader connects does not time out', async ({ page }) => {
+  await openWithSavedWindow(page, { symbol: 'EURUSD', timeframe: 'M5' }, historyUnanswered);
+  await pushBridgeStatus(page, readerStatus(false));
+
+  await page.getByRole('button', { name: '1m', exact: true }).click();
+  await expect.poll(() => lastRequestedTimeframe(page, 'EURUSD')).toBe('M1');
+  await page.clock.fastForward(readerNotConnectedMs);
+  await expect(historyTimeout(page)).toHaveCount(0);
+
+  await pushBridgeStatus(page, readerStatus(true));
+  await page.clock.fastForward(beforeWindowDeadlineMs);
+  await expect(historyTimeout(page)).toHaveCount(0);
+  await page.clock.fastForward(pastWindowDeadlineMs);
+  await expect(historyTimeout(page)).toBeVisible();
+});
+
+test('a saved chart that is slow to load is asked for again without a timeout error', async ({ page }) => {
+  await openSavedWindowAndWaitForFirstAsk(page, NAS100_ON_15M, historyUnanswered);
+
+  await page.clock.fastForward(savedChartRetryMs);
+  await expect(page.locator('.chart-wait-notice')).toContainText('MetaTrader 5 has no data for NAS100 yet.');
+  await waitForSymbolRequests(page, 'NAS100', 2);
+  await expect(historyTimeout(page)).toHaveCount(0);
+
+  await drawNas100On15mAndExpectStored(page);
 });

@@ -326,7 +326,10 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   already on screen, and the error notice stays, offering "Update in MT5", to
   reopen it. While an outdated history reader's refusal is reported, the chart
   shows no "History request timed out." toast and no missing-reader notice; a
-  history reader binding clears the refusal.
+  history reader binding clears the refusal. The 12 s deadline behind that toast runs only
+  while a history reader is connected, counted from the moment it connects, because the
+  host holds the request until then. A saved chart that passes the deadline is asked for
+  again, so the chart's wait notice names its symbol instead of a toast.
   A token
   mismatch sets `tokenMismatch` instead: the setup screen says the token differs
   and points at the guide's install, and no error notice is shown for it. Detected

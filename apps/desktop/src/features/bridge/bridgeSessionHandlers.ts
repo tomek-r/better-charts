@@ -192,6 +192,7 @@ export function createBridgeSessionHandlers({
     }
     restoreState.supportedTimeframes = next.supportedTimeframes;
     setStatus(next);
+    resources.adapterRef.current?.setHistoryReaderBound(next.historyReaderConnected !== false);
     void restore.restoreForAccount();
   };
 

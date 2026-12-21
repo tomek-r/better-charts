@@ -30,6 +30,7 @@ export interface HistoryTransport {
 
 type HistoryListener = (failure: Mt5HistoryError) => void;
 interface PendingHistory {
+  kind: 'timeout' | 'page';
   symbol: string;
   timeframe: string;
   bars: number;
@@ -53,6 +54,11 @@ function pageKey(symbol: string, timeframe: string): string {
 /** Coordinates one outstanding history request per effective symbol/timeframe selection. */
 export class Mt5DataAdapter {
   private pending = new Map<string, PendingHistory>();
+  /**
+   * False while MT5's history reader is not connected; the host holds a window request until it is,
+   * so its deadline has not started.
+   */
+  private historyReaderBound = true;
   private listeners = new Set<HistoryListener>();
   private disposed = false;
   private selectionGeneration = 0;
@@ -89,6 +95,7 @@ export class Mt5DataAdapter {
 
     this.settleAll(key);
     const pending: PendingHistory = {
+      kind: 'timeout',
       symbol,
       timeframe,
       bars: requestedBars,
@@ -151,9 +158,9 @@ export class Mt5DataAdapter {
     }
     const generation = this.selectionGeneration;
     const requestedBars = clampBars(bars);
-    const pending: PendingHistory = { symbol, timeframe, bars: requestedBars, dispatched: true };
+    const pending: PendingHistory = { kind: 'page', symbol, timeframe, bars: requestedBars, dispatched: true };
     this.pending.set(key, pending);
-    this.startTimeout(key, pending, 'page');
+    this.startTimeout(key, pending);
     try {
       await this.transport.requestHistoryPage({ symbol, timeframe, bars: requestedBars, beforeMs });
     } catch (error) {
@@ -185,18 +192,38 @@ export class Mt5DataAdapter {
     this.settleAll();
   }
 
-  private startTimeout(key: string, pending: PendingHistory, kind: 'timeout' | 'page' = 'timeout'): void {
+  /**
+   * A window's deadline runs only while the history reader is connected, counted from the moment it connects.
+   */
+  setHistoryReaderBound(bound: boolean): void {
+    if (this.disposed || this.historyReaderBound === bound) {
+      return;
+    }
+    this.historyReaderBound = bound;
+    for (const [key, pending] of [...this.pending]) {
+      if (pending.kind === 'timeout') {
+        this.startTimeout(key, pending);
+      }
+    }
+  }
+
+  private startTimeout(key: string, pending: PendingHistory): void {
     if (pending.timer !== undefined) {
       clearTimeout(pending.timer);
+      pending.timer = undefined;
     }
-    const timeoutMs = kind === 'page' ? PAGE_TIMEOUT_MS : WINDOW_TIMEOUT_MS;
+    // The host holds a window request until the history reader connects, so its deadline has not started.
+    if (pending.kind === 'timeout' && !this.historyReaderBound) {
+      return;
+    }
+    const timeoutMs = pending.kind === 'page' ? PAGE_TIMEOUT_MS : WINDOW_TIMEOUT_MS;
     pending.timer = setTimeout(() => {
       this.settle(key, pending);
       this.emitError({
         message: HISTORY_TIMEOUT_MESSAGE,
         symbol: pending.symbol,
         timeframe: pending.timeframe,
-        kind,
+        kind: pending.kind,
       });
     }, timeoutMs);
   }

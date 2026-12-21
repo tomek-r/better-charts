@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import type { BridgeStatus } from '../src/shared/bridge/types';
+import { readerStatus } from './helpers/bridgeStates';
 import { answerSymbolSearch, chooseSearchResult, openSymbolSearch, openTradePanel } from './helpers/panel';
 import { STUB_ACCOUNT_KEY, seedSavedSelection } from './helpers/savedSelection';
 import { invocationsOf } from './helpers/tickChartPage';
@@ -31,17 +31,6 @@ const TICK_WAIT_SILENT_MS = 3_500;
 const SAVED_TICK_INTERVAL = 'T100';
 /** How long the stub takes to answer the saved tick chart's window before the tick read takes the chart over. */
 const TICK_WINDOW_DELAY_MS = 100;
-
-/** A live session status announcing whether its history reader is bound to it. */
-const readerStatus = (historyReaderConnected: boolean): BridgeStatus => ({
-  state: 'connected',
-  terminal: 'MetaTrader 5 (demo)',
-  account: '50123456',
-  server: 'Broker-Demo',
-  tradingEnabled: true,
-  supportedTimeframes: ['M1', 'M5', 'M15', 'H1', 'H4', 'D1', 'MN1'],
-  historyReaderConnected,
-});
 
 const notice = (page: Page) => page.locator('.chart-wait-notice');
 
