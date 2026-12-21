@@ -279,7 +279,8 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   every copy the app has not accepted — older or newer — removes itself within a
   second, and of two accepted copies the one on the newest chart (highest chart
   id) stays, so two copies never take the bridge session from each other. Copies
-  check on the first timer turn and every second.
+  check on the first timer turn and every second. MT5 runs in its own process
+  group, so stopping the app with Ctrl+C in a terminal does not reach it.
 - While no chart can be drawn — the bridge is unreachable or still without candles —
   a full-window blurred setup screen replaces the workspace until the setup is
   completed on this device: it names the missing MetaTrader 5 connection, keeps the

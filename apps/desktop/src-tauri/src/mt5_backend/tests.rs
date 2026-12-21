@@ -426,6 +426,21 @@ fn unknown_inspection_keeps_the_legacy_running_flag_false() {
     }
 }
 
+/// Process group id `ps` reports for `pid`, shared by the process-group tests.
+#[cfg(unix)]
+pub(crate) fn process_group_id(pid: u32) -> u32 {
+    let output = std::process::Command::new("ps")
+        .args(["-o", "pgid=", "-p"])
+        .arg(pid.to_string())
+        .output()
+        .expect("ps runs");
+    assert!(output.status.success(), "ps reports the group of {pid}");
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse::<u32>()
+        .expect("ps prints the process group id")
+}
+
 /// A config whose wine binary is a script, with the wine directory it lives in;
 /// the caller removes both that directory and `config.wine_prefix`.
 #[cfg(unix)]
@@ -445,6 +460,30 @@ fn config_with_fake_wine(tag: &str, script: &str) -> (Mt5BackendConfig, PathBuf)
         enabled: true,
     };
     (config, wine_directory)
+}
+
+#[cfg(unix)]
+#[test]
+fn start_terminal_starts_wine_in_its_own_process_group() {
+    let (config, wine_directory) =
+        config_with_fake_wine("process-group", "#!/bin/sh\nexec sleep 5\n");
+
+    let pid =
+        start_terminal_with(&config, || ProcessCheck::NotRunning).expect("the terminal starts");
+
+    assert_eq!(
+        process_group_id(pid),
+        pid,
+        "the wine child leads its own process group"
+    );
+
+    let stopped = std::process::Command::new("kill")
+        .arg(pid.to_string())
+        .status()
+        .expect("kill runs");
+    assert!(stopped.success(), "the child is stopped by its pid");
+    std::fs::remove_dir_all(&config.wine_prefix).unwrap();
+    std::fs::remove_dir_all(wine_directory).unwrap();
 }
 
 /// How long the reaping test waits between looks at the process table.

@@ -4,6 +4,8 @@
 //! Installation paths and startup INI files must be explicitly configured.
 //! Unknown process state and an active bridge session always suppress startup.
 
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -141,6 +143,20 @@ fn terminal_env(config: &Mt5BackendConfig) -> Vec<(String, String)> {
             "WINEPREFIX".to_string(),
             config.wine_prefix.to_string_lossy().into_owned(),
         )]
+    }
+}
+
+/// Runs every Wine child in a process group of its own: a terminal Ctrl+C reaches
+/// the whole foreground group, and Wine's interrupt handler crashes on MT5's
+/// window thread. Native Windows GUI programs receive no console Ctrl+C.
+pub(crate) fn run_in_own_process_group(command: &mut Command) {
+    #[cfg(unix)]
+    {
+        command.process_group(0);
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = command;
     }
 }
 
@@ -369,6 +385,7 @@ where
     for (key, value) in terminal_env(config) {
         command.env(key, value);
     }
+    run_in_own_process_group(&mut command);
     spawn_reaped(
         command
             .args(terminal_args(config))
@@ -566,4 +583,4 @@ impl Mt5BackendState {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

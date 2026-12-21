@@ -30,6 +30,7 @@ use serde::Serialize;
 
 use super::discover::{HostOs, Mt5Installation};
 use crate::download_resources::{EXPERT_ADVISOR_RESOURCE, HISTORY_READER_RESOURCE};
+use crate::mt5_backend::run_in_own_process_group;
 
 /// Drive a Wine prefix maps to `drive_c`. Only `C:` is guaranteed to exist inside
 /// a prefix, so any other drive is unresolvable under Wine; native Windows
@@ -478,6 +479,7 @@ impl ProcessCommand {
         for (key, value) in &self.env {
             process.env(key, value);
         }
+        run_in_own_process_group(&mut process);
         process
     }
 }
