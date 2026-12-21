@@ -1,6 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { BridgeStatus } from '../src/shared/bridge/types';
 import { answerSymbolSearch, chooseSearchResult, openSymbolSearch, openTradePanel } from './helpers/panel';
+import { STUB_ACCOUNT_KEY, seedSavedSelection } from './helpers/savedSelection';
+import { invocationsOf } from './helpers/tickChartPage';
 import {
   brokerSymbolFixture,
   gotoWithStub,
@@ -20,6 +22,17 @@ const unavailableText = (symbol: string, timeframeLabel: string) =>
 const readerMissingText =
   'Chart history cannot load yet. Better Charts usually sets this up in MetaTrader 5 on its own. If this ' +
   'message stays, add BetterChartsHistoryReader to any chart in MetaTrader 5.';
+/** The app's own wording while MT5 still owes a tick-built chart its ticks, copied for the assertion. */
+const tickWaitText =
+  'MetaTrader 5 is still loading ticks for this chart. After MetaTrader 5 starts, this can take a minute or two.';
+/** The tick wait notice appears once the tick read has run this long. */
+const TICK_WAIT_REVEAL_MS = 5_000;
+/** Safely short of TICK_WAIT_REVEAL_MS, since restoring the tick chart may already have used part of it. */
+const TICK_WAIT_SILENT_MS = 3_500;
+/** The interval the restored selection reopens: bars built from a hundred raw ticks each. */
+const SAVED_TICK_INTERVAL = 'T100';
+/** How long the stub takes to answer the saved tick chart's window before the tick read takes the chart over. */
+const TICK_WINDOW_DELAY_MS = 100;
 
 /** A live session status announcing whether its history reader is bound to it. */
 const readerStatus = (historyReaderConnected: boolean): BridgeStatus => ({
@@ -45,6 +58,27 @@ async function startWithUnansweredHistory(page: Page) {
 async function startWithoutHistoryReader(page: Page) {
   await startWithUnansweredHistory(page);
   await pushBridgeStatus(page, readerStatus(false));
+}
+
+/**
+ * A restored saved tick interval whose tick read never lands: the host answers the saved window, then stays
+ * silent on the raw ticks the chart's bars are built from.
+ */
+async function startWithUnansweredTickRead(page: Page): Promise<void> {
+  await seedSavedSelection(page, { [STUB_ACCOUNT_KEY]: { symbol: 'EURUSD', timeframe: SAVED_TICK_INTERVAL } });
+  await pausePageClockAhead(page);
+  await gotoWithStub(page, {
+    brokerSymbols: [brokerSymbolFixture('EURUSD', 'Euro vs US Dollar')],
+    historyDelayMs: TICK_WINDOW_DELAY_MS,
+    responses: { show_chart_tick_bars: null },
+  });
+  // Wait for the restored chart's tick read, so the test can neither pass nor fail on an unopened chart.
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(TICK_WINDOW_DELAY_MS);
+      return (await invocationsOf(page, 'show_chart_tick_bars')).length;
+    })
+    .toBe(1);
 }
 
 test('stays silent for five seconds, then counts down 5 to 1 toward the deadline', async ({ page }) => {
@@ -77,6 +111,24 @@ test('the countdown returns once the history reader connects', async ({ page }) 
   await expect(notice(page)).toHaveText(readerMissingText);
   await pushBridgeStatus(page, readerStatus(true));
   await expect(notice(page)).toHaveText(waitingText(5));
+});
+
+test('a tick read that never lands names itself once it passes the five second reveal', async ({ page }) => {
+  await startWithUnansweredTickRead(page);
+  await page.clock.runFor(TICK_WAIT_SILENT_MS);
+  await expect(notice(page)).toHaveText('');
+  await page.clock.runFor(TICK_WAIT_REVEAL_MS);
+  await expect(notice(page)).toHaveText(tickWaitText);
+  // Still the truth a minute later: MT5 owes the chart every tick its bars are built from.
+  await page.clock.fastForward(60_000);
+  await expect(notice(page)).toHaveText(tickWaitText);
+});
+
+test('a missing history reader replaces the tick wait with its own message', async ({ page }) => {
+  await startWithUnansweredTickRead(page);
+  await pushBridgeStatus(page, readerStatus(false));
+  await page.clock.runFor(TICK_WAIT_REVEAL_MS);
+  await expect(notice(page)).toHaveText(readerMissingText);
 });
 
 test('the notice is an accessible polite live region that leaves the top bar usable', async ({ page }) => {

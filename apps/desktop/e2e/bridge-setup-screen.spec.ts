@@ -244,6 +244,9 @@ test('a completed setup that waits too long hands over to a notice that opens th
   await expect(waitingScreen(page)).toHaveCount(0);
   const notice = bridgeNotice(page, 'MetaTrader 5 is not sending data');
   await expect(notice).toBeVisible();
+  await expect(notice.locator('span')).toHaveText(
+    'MetaTrader 5 is not sending data. Check that MetaTrader 5 and the BetterChartsBridge EA are running.',
+  );
 
   await notice.getByRole('button', { name: 'Open setup guide' }).click();
   await revealLazyGuide(page);
