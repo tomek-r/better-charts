@@ -1,8 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { IndicatorTick } from '../src/shared/bridge/types';
-import { resolveSettingValues } from '../src/features/chart/engine/settings/settingsSchema';
-import { EmaIndicator, LENGTH_INPUT } from '../src/features/indicators/ema/emaIndicator';
-import { emaPlugin } from '../src/features/indicators/ema/emaPlugin';
+import { MIN_OLDER_CHUNK_BARS, olderChunkBars } from '../src/features/bridge/market/chartTickBars';
+import { LENGTH_INPUT } from '../src/features/indicators/ema/emaIndicator';
 import { clearPriceAxisPaints, priceAxisPaints, recordPriceAxisText } from './helpers/canvasText';
 import { openChart } from './helpers/openChart';
 import { EURUSD_CHART } from './helpers/savedIndicators';
@@ -112,8 +111,10 @@ const PAGED_FEED = rangeFeed(200, 1400);
 /** A feed whose ticks build far more range bars than the EMA's warm-up needs before the pane. */
 const EMA_RANGE_FEED = rangeFeed(2000, 500);
 const EMA_LENGTH = 200;
+/** The bars the EMA's warm-up wants before the pane's first visible bar, which the chart reads older bars for. */
 const EMA_MIN_BARS_BEFORE_PANE = 600;
-const EMA_WARMUP_BARS = new EmaIndicator().warmupBars(resolveSettingValues(emaPlugin, { [LENGTH_INPUT]: EMA_LENGTH }));
+/** The most older asks that fill may take: each chunk of bars grows with the series the chart draws. */
+const EMA_MAX_OLDER_ASKS = 12;
 const EMA_CHART_SETTINGS = {
   [EURUSD_CHART]: {
     indicators: [{ instanceId: 'ema-1', definitionId: 'ema', settings: { [LENGTH_INPUT]: EMA_LENGTH } }],
@@ -214,23 +215,6 @@ async function barsBeforePane(page: Page): Promise<number> {
   return range === null ? 0 : Math.floor(range.from);
 }
 
-/** The bars the pane shows at once, which the loaded bars and the first visible index leave visible. */
-async function visiblePaneBars(page: Page): Promise<number> {
-  const range = await paneVisibleRange(page);
-  if (range === null) {
-    return 0;
-  }
-  const bars = await chartBars(page);
-  return bars.length - Math.floor(range.from);
-}
-
-/** The bars missing before an opening pane's first visible bar, from its opening and visible bar counts. */
-function openingBarsMissing(openingBars: number, visibleBars: number, warmupBars: number): number {
-  const barsBeforeView = Math.max(0, openingBars - visibleBars);
-  const emptySpace = Math.max(0, visibleBars - openingBars);
-  return emptySpace + Math.max(0, warmupBars - barsBeforeView);
-}
-
 /** Lets `frames` animation frames pass, so a scheduled fill check has run before a test counts asks. */
 async function waitForAnimationFrames(page: Page, frames: number): Promise<void> {
   await page.evaluate(async (count) => {
@@ -238,6 +222,11 @@ async function waitForAnimationFrames(page: Page, frames: number): Promise<void>
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     }
   }, frames);
+}
+
+/** Whether every ask of `asks` reaches at least as far as the one before it, the last ask aside. */
+function chunksNeverShrink(asks: readonly number[]): boolean {
+  return asks.every((ask, index) => index === 0 || index === asks.length - 1 || ask >= asks[index - 1]);
 }
 
 /** Waits until the pages filling a short opening have consumed the empty space before the oldest bar. */
@@ -443,16 +432,26 @@ test('scrolling left after live bars keeps them', async ({ page }) => {
   expect(rebuilt.slice(-(addedBars + 1))).toEqual(liveBars);
 });
 
-test('a range chart opened with a long EMA reads its missing bars in one older ask', async ({ page }) => {
-  const openingBars = await openRangeChart(page, EMA_RANGE_FEED, SHORT_OPENING_BARS, EMA_CHART_SETTINGS);
+test('a range chart opened with a long EMA fills its older bars in a few growing chunks', async ({ page }) => {
+  await openRangeChart(page, EMA_RANGE_FEED, SHORT_OPENING_BARS, EMA_CHART_SETTINGS);
 
   await expect.poll(() => barsBeforePane(page), { timeout: 15_000 }).toBeGreaterThanOrEqual(EMA_MIN_BARS_BEFORE_PANE);
   await waitForAnimationFrames(page, 2);
-  const missingAtOpening = openingBarsMissing(openingBars, await visiblePaneBars(page), EMA_WARMUP_BARS);
   const olderAsks = await invocationsOf(page, 'request_older_chart_tick_bars');
+  const asks = olderAsks.map((ask) => Number(ask.args.olderBars));
 
-  expect(olderAsks).toHaveLength(1);
-  expect(Number(olderAsks[0].args.olderBars)).toBeGreaterThanOrEqual(missingAtOpening);
+  // No single ask reaches for every bar the chart misses: it asks again once a chunk is drawn.
+  expect(asks.length).toBeGreaterThan(1);
+  expect(asks.length).toBeLessThanOrEqual(EMA_MAX_OLDER_ASKS);
+  expect(asks.every((ask) => ask >= MIN_OLDER_CHUNK_BARS)).toBe(true);
+  expect(chunksNeverShrink(asks)).toBe(true);
+});
+
+test('an older ask takes at least fifty bars and a quarter of the bars drawn, never more than are missing', () => {
+  expect(olderChunkBars(20, 680)).toBe(MIN_OLDER_CHUNK_BARS);
+  expect(olderChunkBars(400, 280)).toBe(100);
+  expect(olderChunkBars(2000, 120)).toBe(120);
+  expect(olderChunkBars(400, 0)).toBe(MIN_OLDER_CHUNK_BARS);
 });
 
 test.describe('the range intervals in the interval menu', () => {

@@ -28,6 +28,21 @@ function paneBarsOf(chart: ChartController | null): number {
   return Math.max(1, Math.min(MAX_PANE_BARS, initialHistoryBarsFor(chart)));
 }
 
+/** The fewest older bars one ask of a range read takes: a chunk wide enough to fill the pane in visible steps. */
+export const MIN_OLDER_CHUNK_BARS = 50;
+
+/** What share of the bars drawn one ask of a range read takes, so the chunks grow with the series on screen. */
+const OLDER_CHUNK_GROWTH_DIVISOR = 4;
+
+/**
+ * The older bars one ask of a range read takes: the `missingBars` the chart misses, in chunks of at least
+ * `MIN_OLDER_CHUNK_BARS` and otherwise a share of the `drawnBars` on screen. The chart fills in visible steps,
+ * and steps that grow with the series keep the rebuilds few, each rebuild folding every tick it holds.
+ */
+export function olderChunkBars(drawnBars: number, missingBars: number): number {
+  return Math.max(MIN_OLDER_CHUNK_BARS, Math.min(missingBars, Math.ceil(drawnBars / OLDER_CHUNK_GROWTH_DIVISOR)));
+}
+
 type TickBarsSession = Pick<
   BridgeSessionState,
   | 'mt5TimeframeRef'
@@ -150,8 +165,9 @@ const LIVE_REPLACED_BARS = 1;
 /**
  * The chart's bars while a tick-built interval is shown: the interval's bars as the host groups them
  * from the symbol's raw ticks, read page by page until the pane is full, then an older page per scroll
- * past the oldest bar. A range read takes as many older pages as it needs to hold the bars the chart
- * says it misses, and publishes their rebuilt series as one draw.
+ * past the oldest bar. A range read asks for the older bars the chart misses one chunk at a time, and
+ * asks again once a chunk is drawn while bars are still missing; the host answers each ask with one
+ * rebuilt series.
  *
  * The host reads MT5's ticks itself, after each quote as much as on demand, and publishes the bars those
  * ticks changed; the chart only draws what each draw brings. A quote alone changes no bar: only the ticks
@@ -225,9 +241,9 @@ export class ChartTickBars {
   }
 
   /**
-   * Reads the bars before the oldest one on screen, which a scroll past it asks for, and which a draw that left
-   * the pane short of bars asks for until the screen is full. The host takes at least a pane of bars, and as
-   * many more as the pane misses before its first visible bar.
+   * Reads the older bars the chart misses before the oldest one on screen, which a scroll past it asks for and
+   * which a draw that left the pane short of bars asks for until the screen is full. A range read takes one
+   * chunk of them at a time, and the ask the chunk's rebuilt series releases takes the next.
    */
   requestOlderTicks(): void {
     // While an opening is pending, the read in flight is about to be replaced: an older page of it would
@@ -236,8 +252,7 @@ export class ChartTickBars {
       return;
     }
     this.olderPending = true;
-    const chart = this.deps.chart.current;
-    const olderBars = Math.max(paneBarsOf(chart), chart?.olderBarsMissing() ?? 0);
+    const olderBars = olderChunkBars(this.drawnBars.length, this.deps.chart.current?.olderBarsMissing() ?? 0);
     // A refused ask draws nothing, so the next scroll may ask again.
     void this.deps.bars.requestOlder(olderBars).catch(() => {
       this.olderPending = false;

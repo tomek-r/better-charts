@@ -184,8 +184,9 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   traded there (owner decision 2026-12-17: no filler bars). A range bar has no span
   of time of its own, so it draws no bar countdown, and a scroll past the oldest bar
   names the older bars the chart misses (`olderBars`, the read's pane of bars when
-  absent) and collects them: a range read publishes one rebuilt series from the older
-  ticks, or draws what it holds when the walk ends.
+  absent) and collects them: the chart asks for the bars it misses in chunks of at
+  least 50 bars or a quarter of the bars drawn, each answered by one rebuilt series
+  from the older ticks, or by what the host holds when the walk ends.
 - Seconds intervals (`S5`, `S15`, `S30`, `S90` through `S86400`) draw bars built
   from the same raw ticks on a fixed grid: a bar covers a block of N seconds
   counted from the start of the tick's broker day (00:00 of its server-time day),
