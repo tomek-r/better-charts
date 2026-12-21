@@ -4,6 +4,7 @@ import { samePlainValue } from '../../shared/samePlainValue';
 import { normalizeAccount, normalizePortfolio } from './bridgePayloadNormalizers';
 import type { AccountRefs, PayloadEvent } from './bridgeEventTypes';
 import type { SavedWindowRestoreState } from './lastChartSelection/savedWindowRestore';
+import { clearUserPickAccount } from './lastChartSelection/lastChartSelection';
 import type { BridgeEffectRun, BridgeMarketResources, createBridgeMarketRuntime } from './market/bridgeMarketRuntime';
 import { beginHistoryWait, endHistoryWait } from './market/historyWait';
 import type { BridgeSessionState } from './useBridgeSession';
@@ -48,7 +49,7 @@ interface BridgeSessionHandlersDependencies {
   >;
   restore: {
     restoreForAccount: () => Promise<void>;
-    reopenInNextSession: (nextState: BridgeStatus['state']) => boolean;
+    resetForSession: (nextState: BridgeStatus['state'], sameBridgeIdentity: boolean) => boolean;
   };
   restoreState: SavedWindowRestoreState;
 }
@@ -123,10 +124,11 @@ export function createBridgeSessionHandlers({
     setTickPickPending(true);
   };
 
-  const resetForNewSession = (nextState: BridgeStatus['state']) => {
+  const resetForNewSession = (nextState: BridgeStatus['state'], sameBridgeIdentity: boolean) => {
+    const savedWindowOwed = restore.resetForSession(nextState, sameBridgeIdentity);
+    clearUserPickAccount();
     // A reset that follows a disconnect keeps the interval the live session carried.
     if (run.bridgeState === 'connected') {
-      const savedWindowOwed = restore.reopenInNextSession(nextState);
       // An owed saved window is reopened by its restore, so its tick interval is not
       // carried to the symbol shown meanwhile.
       carriedTickChart = savedWindowOwed ? undefined : tickChartShown();
@@ -181,7 +183,7 @@ export function createBridgeSessionHandlers({
       run.bridgeState !== 'connected' ||
       Boolean(bridgeIdentity && identity !== bridgeIdentity);
     if (sessionReset) {
-      resetForNewSession(next.state);
+      resetForNewSession(next.state, identity === bridgeIdentity);
     }
     bridgeIdentity = identity;
     run.bridgeState = next.state;

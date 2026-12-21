@@ -36,7 +36,7 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   (label left, control right), and uses an app-styled drop-down instead of the native select.
   A style's colour (and a line's thickness and line style) is edited in one colour picker
   popover; colours are stored as `#rrggbb`, or `#rrggbbaa` when not fully opaque.
-- The last chart window survives an app restart: on connect the app reopens the symbol and timeframe saved for the same login and broker server, and only when the broker still lists that symbol and serves that timeframe; another account, or a symbol the broker no longer lists, keeps the session default. A saved window still on its way when the connection drops is asked for again after the reconnect; a session that ended with a protocol error does not ask again.
+- The last chart window survives an app restart and is never lost to a slow MetaTrader 5: on connect the app reopens the symbol and timeframe saved for the same login and broker server when that timeframe is served and the broker's symbol list answers yes; another account keeps its own saved window or the session default. A saved window that is not on screen is asked for again in every new session of that account, unless that session follows a protocol error or the user picked something since the saved window was last shown. Within a session, `history-unavailable` for the saved window (a tick-built interval included) asks for it again at most once per `initialHistorySyncTimeoutMs` (10 s) counted from the previous ask, until its window arrives, the user picks, or the session ends; a symbol-list lookup answering false (not listed, failed or unanswered within 8 s) never proves the symbol gone and is repeated on the same pace. While those retries run the user can open the symbol search and pick another symbol or interval at once: the pick wins, is saved and stops them. Only a pick made in the current session replaces a saved window: a default, a fallback or a failed restore leaves the saved one stored, while an account with no saved window stores the window it shows as before. A tick-built interval that was live is still carried across a reconnect of the same terminal and account.
 - Tick intervals: the interval selector offers `1T`, `10T`, `100T` and `1000T`
   before the MT5 timeframes (a "Ticks" section, listed first in the menu as
   TradingView lists them), and a tick interval can be starred and is restored like
@@ -396,9 +396,11 @@ Not implemented: break even or multiple charts.
   account reopens the symbol and timeframe the user was viewing (the bridge
   requests them itself); a tick-built interval (ticks, seconds or range bars)
   is kept too: the chart reads that symbol's ticks again in place of the MT5
-  window the bridge reopens. If they cannot be served, the EA's chart symbol is
-  shown on its default timeframe with a notice, and another account starts from
-  the chart symbol.
+  window the bridge reopens. A saved window the session does not show is asked
+  for again, as the last chart window rule above describes. Only when the
+  terminal rejects the window (the session ended with a protocol error) does the
+  bridge fall back to the EA's chart symbol on its default timeframe, with a
+  notice; another account starts from its own saved window or the chart symbol.
   History paging
   preserves viewport; reconnecting or a
   new symbol resets to the latest history, while any replacement of the same
@@ -427,7 +429,9 @@ Not implemented: break even or multiple charts.
   After MetaTrader 5 starts, this can take a minute or two." instead of going
   silent, and a missing history reader replaces that message as it replaces the
   countdown. The session, reconciliation and
-  dispatch gates are untouched, and the app never retries on its own.
+  dispatch gates are untouched, and the app never retries a user's own pick on
+  its own; the saved window's restore is the one exception, asking again at most
+  once per 10 s as the last chart window rule above describes.
 - While a tick-built chart fills the older bars its pane misses (a tick or range
   chart paging older ticks back), a thin 3 px progress bar runs along the top edge
   of the chart frame: it appears once the fill has run 0.5 s on a connected bridge,

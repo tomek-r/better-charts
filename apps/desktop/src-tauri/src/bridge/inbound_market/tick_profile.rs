@@ -1,17 +1,16 @@
 use super::super::live_windows::LiveSeed;
 use super::super::profile_live::{start_live_profile, wants_live_profile};
 use super::super::{
-    bridge_emit, cached_tick_size, claim_for_session, collect_timeframe, completion_line,
-    emit_profile_error, log_info, log_warn, request_history_inner, safety_net_line, session_claim,
-    start_bar_collect, ChartSelection, FinishedTicks, HistoryUnavailableView, ProfileSource,
-    TickCacheController, TickPageResult, TickProfileLimit, TickProfileProgress, TickProfileRequest,
-    TickProfileResult, INDICATOR_SERIES_ID_PREFIX, INDICATOR_TICKS_ID_PREFIX,
+    bridge_emit, cached_tick_size, collect_timeframe, completion_line, emit_profile_error,
+    log_info, log_warn, safety_net_line, session_claim, start_bar_collect, FinishedTicks,
+    HistoryUnavailableView, ProfileSource, TickCacheController, TickPageResult, TickProfileLimit,
+    TickProfileProgress, TickProfileRequest, TickProfileResult, INDICATOR_SERIES_ID_PREFIX,
+    INDICATOR_TICKS_ID_PREFIX,
 };
 use super::{Inbound, InboundOutcome};
 use rust_decimal::Decimal;
 use trading_core::protocol::{
-    initial_history_bars, Envelope, ErrorCode, ErrorPayload, TickHistorySnapshot,
-    TickPriceHistorySnapshot,
+    Envelope, ErrorCode, ErrorPayload, TickHistorySnapshot, TickPriceHistorySnapshot,
 };
 
 /// `tick_history_snapshot`: ingest one page of the active tick-profile
@@ -444,59 +443,35 @@ fn history_page_error(inbound: &Inbound<'_>, request_id: &str, code: ErrorCode) 
 /// are untouched, and no stale candles are shown. A stale id (the window was
 /// answered or replaced meanwhile) is ignored.
 ///
-/// When the failed window was the selection a reconnect reopened, the chart
-/// symbol is requested once in its place and the user is told, instead of
-/// leaving the chart empty.
+/// The selection a reconnect reopened stays remembered: nothing is requested in
+/// its place, so a slow terminal start never drops the chart the user was
+/// watching.
 fn history_window_error(inbound: &Inbound<'_>, request_id: &str) -> InboundOutcome {
-    let fallback = claim_for_session(inbound.state, inbound.session_id, || {
-        let mut slot = inbound
-            .state
-            .expected_history
-            .lock()
-            .expect("history mutex poisoned");
-        if !slot.as_ref().is_some_and(|(id, _)| id == request_id) {
-            return None;
-        }
-        let (_, request) = slot.take().expect("checked above");
-        drop(slot);
-        log_warn(&format!(
-            "history {} {} was not synchronized in time",
-            request.symbol, request.timeframe
-        ));
-        let restore = inbound
-            .state
-            .chart_selection
-            .lock()
-            .expect("chart selection mutex poisoned")
-            .restore_unavailable(&ChartSelection {
-                symbol: request.symbol.clone(),
-                timeframe: request.timeframe.clone(),
-            });
-        if let Some((notice, fallback)) = restore {
-            bridge_emit(inbound.events, "selection-fallback", notice);
-            return Some(fallback);
-        }
-        bridge_emit(
-            inbound.events,
-            "history-unavailable",
-            HistoryUnavailableView {
-                symbol: request.symbol,
-                timeframe: request.timeframe,
-            },
-        );
-        None
-    })
-    .ok()
-    .flatten();
-    if let Some(fallback) = fallback {
-        // Queues like a user selection; a failure leaves the chart empty, as before.
-        let _ = request_history_inner(
-            inbound.state,
-            fallback.symbol,
-            fallback.timeframe,
-            initial_history_bars(),
-        );
+    let Some(_session_work) = session_claim(inbound.state, inbound.session_id) else {
+        return InboundOutcome::Continue;
+    };
+    let mut slot = inbound
+        .state
+        .expected_history
+        .lock()
+        .expect("history mutex poisoned");
+    if !slot.as_ref().is_some_and(|(id, _)| id == request_id) {
+        return InboundOutcome::Continue;
     }
+    let (_, request) = slot.take().expect("checked above");
+    drop(slot);
+    log_warn(&format!(
+        "history {} {} was not synchronized in time",
+        request.symbol, request.timeframe
+    ));
+    bridge_emit(
+        inbound.events,
+        "history-unavailable",
+        HistoryUnavailableView {
+            symbol: request.symbol,
+            timeframe: request.timeframe,
+        },
+    );
     InboundOutcome::Continue
 }
 

@@ -74,12 +74,12 @@ export function useBridgeBootstrapEffects(
     const subscriptions = new SubscriptionScope();
     let runtimeAvailable = false;
     const restoreState = createSavedWindowRestoreState();
-    const marketRuntime = createBridgeMarketRuntime(run, session, resources, session.tickBarsRef);
+    const restore = createSavedWindowRestore(run, session, resources, restoreState);
+    const marketRuntime = createBridgeMarketRuntime(run, session, resources, session.tickBarsRef, restore);
     const ticketHandlers = createBridgeTicketResponseHandlers(run, session.currentSymbol, ticket, {
       accountLoginRef,
       brokerServerRef,
     });
-    const restore = createSavedWindowRestore(run, session, resources, restoreState);
     const sessionHandlers = createBridgeSessionHandlers({
       run,
       session,
@@ -156,6 +156,7 @@ export function useBridgeBootstrapEffects(
     void start();
     return () => {
       run.disposed = true;
+      restore.dispose();
       marketRuntime.cancelCandles();
       marketRuntime.cancelPrefetch();
       marketRuntime.disposeTickBars();

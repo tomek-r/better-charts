@@ -9,7 +9,7 @@ import {
   validCandlesOf,
 } from './bridgePayloadNormalizers';
 import type { fetchInitialBridgeState } from './fetchInitialBridgeState';
-import { accountIdentityKey, type LastChartSelection } from './lastChartSelection/lastChartSelection';
+import type { LastChartSelection } from './lastChartSelection/lastChartSelection';
 import type { SavedWindowRestoreState } from './lastChartSelection/savedWindowRestore';
 import { applyAcceptedSnapshot } from './market/applyAcceptedSnapshot';
 import type { BridgeEffectRun, BridgeMarketResources } from './market/bridgeMarketRuntime';
@@ -80,8 +80,6 @@ export function applyInitialBridgeState(
   restoreState.supportedTimeframes = bridge.supportedTimeframes;
   if (run.bridgeState === 'connected' && account) {
     restoreState.connectedAccount = account;
-    // This start path applies the saved window itself, before any listener event.
-    restoreState.restoredAccountKey = accountIdentityKey(account.accountLogin, account.brokerServer);
   }
   if (initialPortfolio) {
     session.setPortfolio(normalizePortfolio(initialPortfolio));

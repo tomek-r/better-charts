@@ -7,6 +7,7 @@ import { DEFAULT_TIMEFRAME } from '../../shared/bridge/timeframes';
 import { isTickBuiltInterval, seriesRequestOf } from '../../shared/bridge/chartIntervals';
 import { useFieldSetterSelector } from '../../shared/store/fieldStore';
 import type { BridgeSessionStores } from './bridgeSessionStores';
+import { accountIdentityKey, recordUserPickForAccount } from './lastChartSelection/lastChartSelection';
 import type { BridgeMarketResources } from './market/bridgeMarketRuntime';
 import type { ChartTickBars } from './market/chartTickBars';
 import type { ChartTickPriceBasis } from './market/chartTickBarsTransport';
@@ -74,6 +75,11 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
     },
     [adapterRef, chart],
   );
+  // A user pick is the only thing that may replace a saved window or stop its restore from asking again.
+  const noteUserPick = useCallback((): void => {
+    const account = stores.account.getState().account;
+    recordUserPickForAccount(accountIdentityKey(account?.accountLogin, account?.brokerServer));
+  }, [stores]);
   const requestInterval = useCallback(
     async (wire: string) => {
       const symbol = targetSymbol.current ?? stores.market.getState().snapshot.symbol;
@@ -94,6 +100,7 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
       if (isRepeatedPick()) {
         return;
       }
+      noteUserPick();
       if (isTickBuiltInterval(wire)) {
         // A tick-built interval has no series to request: its bars are read from the chart symbol's own ticks.
         requestedTickIntervalRef.current = wire;
@@ -118,13 +125,14 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
         }
       }
     },
-    [historyWaitSetters, sendInitialHistory, setChartError, setLoadingTimeframe, stores],
+    [historyWaitSetters, noteUserPick, sendInitialHistory, setChartError, setLoadingTimeframe, stores],
   );
   const requestSymbolSelection = useCallback(
     async (symbol: string, metadata?: BrokerSymbol) => {
       if (stores.connection.getState().status.state !== 'connected') {
         return;
       }
+      noteUserPick();
       pendingMetadata.current = metadata;
       targetSymbol.current = symbol;
       setInstrument(metadata);
@@ -165,6 +173,7 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
     },
     [
       historyWaitSetters,
+      noteUserPick,
       sendInitialHistory,
       setChartError,
       setInstrument,

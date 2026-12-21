@@ -374,15 +374,18 @@ account (`terminal_id`, `account_login`, `broker_server` all equal) instead
 requests the symbol and timeframe of the last window the bridge accepted, when
 the new `hello` still advertises that timeframe, so the chart keeps what the
 user was viewing; another account starts from `chart_symbol` and the default
-timeframe as above. The reopened selection is tried once. Any correlated
-history error for it (`history synchronization timed out`, or `symbol not
-available`, which the history reader answers for a symbol the terminal does not
-have) makes the bridge request
-`chart_symbol` in its place, inside the session. Should an uncorrelated error
-end the session before the window arrives, the stored selection is dropped and
-the next `hello` starts from `chart_symbol`. Both cases emit the non-fatal
-`selection-fallback` Tauri event (`{symbol, timeframe, shownSymbol}`), which the
-UI shows as "SYMBOL is not available on this account — showing SHOWN". The wire
+timeframe as above. A correlated history error for the reopened selection
+(`history synchronization timed out`, or `symbol not available`, which the
+history reader answers for a symbol the terminal does not have) is reported with
+the non-fatal `history-unavailable` event and leaves the stored selection in
+place: the bridge requests nothing in its place, and the next session of the
+same account reopens it. Should an uncorrelated error end the session before the
+window arrives, the terminal rejected the request: the stored selection is
+dropped, the next `hello` starts from `chart_symbol`, and the bridge emits the
+non-fatal `selection-fallback` Tauri event (`{symbol, timeframe, shownSymbol}`),
+which the UI shows as "SYMBOL is not available on this account — showing
+SHOWN". `selection-fallback` therefore comes only from a rejected window, never
+from a slow terminal that could not synchronize the series in time. The wire
 format is unchanged. The desktop UI sizes its own requests
 the same way from the measured pane width and then prefetches one older page
 when idle; the history reader honours any `bars` in `1..=1000`, so this is not a wire change. Supported
@@ -447,10 +450,18 @@ ends with an `error` frame (`INTERNAL_ERROR`, `retryable: false`, message
 `history_request` id**, and no candles. The bridge treats a correlated
 `rust-history-<n>` error like a page error: it clears the awaited request,
 emits the non-fatal `history-unavailable` event (`{symbol, timeframe}`), and
-leaves the session, reconciliation and the dispatch gates untouched. An error
-whose id is stale or not issued by the bridge is ignored or fails closed as
-before. The frontend shows a wait notice during the last 5 s before the
-deadline and a "no data" notice after the event; it never retries on its own.
+leaves the session, reconciliation and the dispatch gates untouched; when the
+window was the selection a reconnect reopened, the stored selection stays and
+the host requests nothing in its place. The desktop re-asks that stored window
+at most once per `initialHistorySyncTimeoutMs` counted from its previous ask (a
+symbol-list lookup answering false is repeated on the same pace), until its
+window arrives, the user picks another window or the session ends; a user's own
+failed pick is never retried on its own. The host emits `selection-fallback`
+only when the terminal rejected the window (the session ended with a protocol
+error). An error whose id is stale or not issued by
+the bridge is ignored or fails closed as before. The frontend shows a wait
+notice during the last 5 s before the deadline and a "no data" notice after the
+event.
 
 A window request for a symbol the terminal does not have ends the same way, at
 once: the same correlated `error` frame (envelope `id` = the `history_request`

@@ -101,6 +101,10 @@ export function createBridgeMarketRuntime(
   session: BridgeMarketSession,
   resources: BridgeMarketResources,
   tickBarsRef: { current: ChartTickBars | null },
+  savedWindowRestore: {
+    onWindowFailed: (symbol: string, timeframe: string) => void;
+    onWindowAccepted: (symbol: string | undefined, timeframe: string | undefined) => void;
+  },
 ) {
   const chartRef = resources.chart;
   const marketAdapterRef = resources.adapterRef;
@@ -372,6 +376,7 @@ export function createBridgeMarketRuntime(
       }
       return;
     }
+    savedWindowRestore.onWindowFailed(failure.symbol, failure.timeframe);
     if (isExpectedSelection(failure.symbol, failure.timeframe)) {
       clearLoadingTimeframe();
       endHistoryWait(historyWaitSetters);
@@ -390,6 +395,7 @@ export function createBridgeMarketRuntime(
       return;
     }
     const { symbol, timeframe } = event.payload;
+    savedWindowRestore.onWindowFailed(symbol, timeframe);
     if (!isExpectedSelection(symbol, timeframe)) {
       return;
     }
@@ -458,6 +464,7 @@ export function createBridgeMarketRuntime(
   const readTicksInsteadOfWindow = (snapshot: MarketSnapshot, tickInterval: string) => {
     marketAdapterRef.current?.acceptSnapshot(snapshot);
     endHistoryWait(historyWaitSetters);
+    savedWindowRestore.onWindowAccepted(snapshot.symbol, snapshot.timeframe);
     clearLoadingTimeframe();
     if (!snapshot.symbol || targetSymbol.current !== snapshot.symbol) {
       return;
@@ -503,6 +510,7 @@ export function createBridgeMarketRuntime(
       return;
     }
     endHistoryWait(historyWaitSetters);
+    savedWindowRestore.onWindowAccepted(next.symbol, next.timeframe);
     finishPickedSymbol(next.symbol, 'settled');
     // An aggregated selection is shown as its own code, over the candles its base series brought.
     // An unset selection matches anything, so it keeps the snapshot's own timeframe, as before.

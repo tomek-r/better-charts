@@ -1,18 +1,32 @@
 import { expect, test, type Page } from '@playwright/test';
 import { accountSnapshotFixture, connectBridgeSession, type AccountSnapshotFixture } from './helpers/bridgeConnect';
 import { blockedStorage, fixedStorage, memoryStorage } from './helpers/memoryStorage';
-import { readStoredJson, seedStoredValue } from './helpers/pageStorage';
+import { seedStoredValue } from './helpers/pageStorage';
 import {
   brokerSymbolFixture,
   chartScopeKey,
   expectNoErrors,
   gotoWithStub,
   pushEvent,
+  STUB_NOW,
   stubInvocations,
-  windowCandles,
 } from './helpers/tauriStub';
-import { chooseSearchResult, openSymbolSearch } from './helpers/panel';
-import { STUB_ACCOUNT_KEY as ACCOUNT_KEY, seedSavedSelection } from './helpers/savedSelection';
+import {
+  HALF_PACE_MS,
+  NAS100_ON_15M,
+  expectDefaultWindow,
+  expectDefaultWithoutLookup,
+  expectNas100On15mShown,
+  expectNas100On15mStored,
+  historyRequestCount,
+  pickChartWindow,
+  pushMarketSnapshot,
+  requestedWindow,
+  seedSavedWindow,
+  storedSelection,
+  symbolLookups,
+} from './helpers/startupChart';
+import { STUB_ACCOUNT_KEY as ACCOUNT_KEY } from './helpers/savedSelection';
 import {
   accountIdentityKey,
   isSameChartSelection,
@@ -21,6 +35,7 @@ import {
   restorableSelection,
   saveLastChartSelection,
 } from '../src/features/bridge/lastChartSelection/lastChartSelection';
+import { INITIAL_HISTORY_SYNC_TIMEOUT_MS } from '../src/shared/bridge/config';
 
 const eurusd = brokerSymbolFixture('EURUSD', 'Euro vs US Dollar');
 const nas100 = brokerSymbolFixture('NAS100', 'US Tech 100');
@@ -31,65 +46,6 @@ const supportedTimeframes = ['M1', 'M5', 'M15', 'H1'];
 /** A second account of the same terminal, on a live server. */
 const liveAccount = accountSnapshotFixture({ accountLogin: '70001234', brokerServer: 'Broker-Live' });
 const LIVE_ACCOUNT_KEY = '70001234@Broker-Live';
-
-const heading = (page: Page) => page.locator('.chart-heading h1');
-const timeframeButton = (page: Page, label: string) =>
-  page.getByRole('group', { name: 'Chart timeframe' }).getByRole('button', { name: label, exact: true });
-
-/** The window a session opens when nothing is restored. */
-async function expectDefaultWindow(page: Page): Promise<void> {
-  await expect(heading(page)).toHaveText('EURUSD');
-  await expect(timeframeButton(page, '5m')).toHaveAttribute('aria-pressed', 'true');
-}
-
-async function storedSelection(page: Page, accountKey: string) {
-  const stored = (await readStoredJson(page, lastChartSelectionKey)) as Record<string, unknown>;
-  return stored[accountKey];
-}
-
-/** The user picks `symbol` from the symbol search and switches the chart to `timeframeLabel`. */
-async function pickChartWindow(page: Page, symbol: string, timeframeLabel: string): Promise<void> {
-  const { dialog, input } = await openSymbolSearch(page);
-  await input.fill(symbol);
-  await expect(dialog.locator('.search-result-row')).toHaveCount(1);
-  await chooseSearchResult(dialog, symbol);
-  await expect(heading(page)).toHaveText(symbol);
-  await timeframeButton(page, timeframeLabel).click();
-  await expect(timeframeButton(page, timeframeLabel)).toHaveAttribute('aria-pressed', 'true');
-}
-
-/** NAS100 on 15m is on screen and still stored for `accountKey`. */
-async function expectNas100On15mStored(page: Page, accountKey: string): Promise<void> {
-  await expect(heading(page)).toHaveText('NAS100');
-  await expect(timeframeButton(page, '15m')).toHaveAttribute('aria-pressed', 'true');
-  await expect.poll(() => storedSelection(page, accountKey)).toEqual({ symbol: 'NAS100', timeframe: 'M15' });
-}
-
-/** The queries the app sent to the broker's symbol list. */
-async function symbolLookups(page: Page): Promise<unknown[]> {
-  const invocations = await stubInvocations(page);
-  return invocations.filter((entry) => entry.cmd === 'search_symbols').map((entry) => entry.args.query);
-}
-
-async function historyRequestCount(page: Page): Promise<number> {
-  const invocations = await stubInvocations(page);
-  return invocations.filter((entry) => entry.cmd === 'request_history').length;
-}
-
-/** Whether the app already asked the bridge for `symbol`'s `timeframe` series. */
-async function requestedWindow(page: Page, symbol: string, timeframe: string): Promise<boolean> {
-  const invocations = await stubInvocations(page);
-  return invocations.some(
-    (entry) => entry.cmd === 'request_history' && entry.args.symbol === symbol && entry.args.timeframe === timeframe,
-  );
-}
-
-/** The default window opened and the broker's symbol list was never consulted. */
-async function expectDefaultWithoutLookup(page: Page): Promise<void> {
-  await expectDefaultWindow(page);
-  await expect.poll(() => historyRequestCount(page)).toBeGreaterThan(0);
-  expect(await symbolLookups(page)).toEqual([]);
-}
 
 test('an account identity needs both the login and the broker server', () => {
   expect(accountIdentityKey('50123456', 'Broker-Demo')).toBe(ACCOUNT_KEY);
@@ -161,12 +117,11 @@ test('a saved window is restorable only on a timeframe the config and the handsh
 test('the same account reopens the symbol and timeframe it was watching after a restart', async ({ page }) => {
   const collected = await gotoWithStub(page, { brokerSymbols: [eurusd, nas100] });
   await pickChartWindow(page, 'NAS100', '15m');
-  await expect.poll(() => storedSelection(page, ACCOUNT_KEY)).toEqual({ symbol: 'NAS100', timeframe: 'M15' });
+  await expect.poll(() => storedSelection(page, ACCOUNT_KEY)).toEqual(NAS100_ON_15M);
 
   await page.reload();
 
-  await expect(heading(page)).toHaveText('NAS100');
-  await expect(timeframeButton(page, '15m')).toHaveAttribute('aria-pressed', 'true');
+  await expectNas100On15mShown(page);
   const historyRequests = (await stubInvocations(page)).filter((entry) => entry.cmd === 'request_history');
   expect(historyRequests.at(-1)?.args).toMatchObject({ symbol: 'NAS100', timeframe: 'M15' });
   expectNoErrors(collected);
@@ -183,8 +138,8 @@ async function switchToAccount(page: Page, account: AccountSnapshotFixture): Pro
   await connectBridgeSession(page, account, { status: { supportedTimeframes } });
 }
 
-test('an app started before MT5 connects reopens the saved window once, on the first connection', async ({ page }) => {
-  await seedSavedSelection(page, { [ACCOUNT_KEY]: { symbol: 'NAS100', timeframe: 'M15' } });
+test('an app started before MT5 connects reopens the saved window in every new session', async ({ page }) => {
+  await seedSavedWindow(page, ACCOUNT_KEY, NAS100_ON_15M);
   const collected = await gotoWithStub(page, {
     brokerSymbols: [eurusd, nas100],
     responses: { get_bridge_status: { state: 'disconnected' }, get_account_snapshot: null },
@@ -193,13 +148,12 @@ test('an app started before MT5 connects reopens the saved window once, on the f
 
   await connectBridge(page);
 
-  await expect(heading(page)).toHaveText('NAS100');
-  await expect(timeframeButton(page, '15m')).toHaveAttribute('aria-pressed', 'true');
+  await expectNas100On15mShown(page);
 
-  // A later reconnect keeps the session's own window instead of restoring again.
+  // A reconnect is a new session of the same account: the saved window is asked for again.
   await pushEvent(page, 'bridge-status', { state: 'disconnected' });
   await connectBridge(page);
-  await expectDefaultWindow(page);
+  await expectNas100On15mStored(page, ACCOUNT_KEY);
   expectNoErrors(collected);
 });
 
@@ -208,24 +162,33 @@ for (const [label, otherAccountKey] of [
   ['server', '50123456@Broker-Live'],
 ] as const) {
   test(`a saved window of another ${label} never replaces this account's default`, async ({ page }) => {
-    await seedSavedSelection(page, { [otherAccountKey]: { symbol: 'NAS100', timeframe: 'M15' } });
+    await seedSavedWindow(page, otherAccountKey, NAS100_ON_15M);
     await gotoWithStub(page, { brokerSymbols: [eurusd, nas100] });
 
     await expectDefaultWithoutLookup(page);
   });
 }
 
-test('a saved symbol the broker does not list keeps the session default', async ({ page }) => {
-  await seedSavedSelection(page, { [ACCOUNT_KEY]: { symbol: 'NAS100', timeframe: 'M15' } });
+test('a saved symbol the broker does not list keeps the session default and the saved window', async ({ page }) => {
+  await page.clock.install({ time: STUB_NOW });
+  await seedSavedWindow(page, ACCOUNT_KEY, NAS100_ON_15M);
   const collected = await gotoWithStub(page, { brokerSymbols: [eurusd] });
 
   await expectDefaultWindow(page);
   await expect.poll(() => symbolLookups(page)).toEqual(['NAS100']);
+  expect(await storedSelection(page, ACCOUNT_KEY)).toEqual(NAS100_ON_15M);
+
+  // A false lookup proves nothing, so the lookup is asked again on the 10 s pace.
+  await page.clock.fastForward(HALF_PACE_MS);
+  expect(await symbolLookups(page)).toEqual(['NAS100']);
+  await page.clock.fastForward(INITIAL_HISTORY_SYNC_TIMEOUT_MS);
+  await expect.poll(() => symbolLookups(page)).toEqual(['NAS100', 'NAS100']);
+  expect(await storedSelection(page, ACCOUNT_KEY)).toEqual(NAS100_ON_15M);
   expectNoErrors(collected);
 });
 
 test('a saved timeframe outside config/timeframes.json keeps the session default', async ({ page }) => {
-  await seedSavedSelection(page, { [ACCOUNT_KEY]: { symbol: 'NAS100', timeframe: 'BOGUS' } });
+  await seedSavedWindow(page, ACCOUNT_KEY, { symbol: 'NAS100', timeframe: 'BOGUS' });
   await gotoWithStub(page, { brokerSymbols: [eurusd, nas100] });
 
   // An unusable timeframe is rejected before the broker is asked about the symbol.
@@ -233,7 +196,7 @@ test('a saved timeframe outside config/timeframes.json keeps the session default
 });
 
 test('a saved timeframe the handshake does not advertise keeps the session default', async ({ page }) => {
-  await seedSavedSelection(page, { [ACCOUNT_KEY]: { symbol: 'NAS100', timeframe: 'M15' } });
+  await seedSavedWindow(page, ACCOUNT_KEY, NAS100_ON_15M);
   await gotoWithStub(page, {
     brokerSymbols: [eurusd, nas100],
     responses: { get_bridge_status: { state: 'connected', supportedTimeframes: ['M1', 'M5', 'MN1'] } },
@@ -273,7 +236,7 @@ test("switching to another account and back reopens the previous account's last 
 test('switching to an account with a saved chart restores it without overwriting it with the default', async ({
   page,
 }) => {
-  await seedSavedSelection(page, { [LIVE_ACCOUNT_KEY]: { symbol: 'NAS100', timeframe: 'M15' } });
+  await seedSavedWindow(page, LIVE_ACCOUNT_KEY, NAS100_ON_15M);
   const collected = await gotoWithStub(page, { brokerSymbols: [eurusd, nas100] });
   await expectDefaultWindow(page);
 
@@ -286,7 +249,7 @@ test('switching to an account with a saved chart restores it without overwriting
 test('switching to an account with a saved chart does not overwrite it while the restored window is still loading', async ({
   page,
 }) => {
-  await seedSavedSelection(page, { [LIVE_ACCOUNT_KEY]: { symbol: 'NAS100', timeframe: 'M15' } });
+  await seedSavedWindow(page, LIVE_ACCOUNT_KEY, NAS100_ON_15M);
   const collected = await gotoWithStub(page, {
     brokerSymbols: [eurusd, nas100],
     responses: { request_history: null },
@@ -296,14 +259,9 @@ test('switching to an account with a saved chart does not overwrite it while the
 
   // The restore asked for its window and its bars never landed: `snapshot` still holds the default window.
   await expect.poll(() => requestedWindow(page, 'NAS100', 'M15')).toBe(true);
-  expect(await storedSelection(page, LIVE_ACCOUNT_KEY)).toEqual({ symbol: 'NAS100', timeframe: 'M15' });
+  expect(await storedSelection(page, LIVE_ACCOUNT_KEY)).toEqual(NAS100_ON_15M);
 
-  await pushEvent(page, 'market-snapshot', {
-    symbol: 'NAS100',
-    timeframe: 'M15',
-    complete: true,
-    candles: windowCandles(10),
-  });
+  await pushMarketSnapshot(page, 'NAS100', 'M15');
 
   await expectNas100On15mStored(page, LIVE_ACCOUNT_KEY);
   expectNoErrors(collected);

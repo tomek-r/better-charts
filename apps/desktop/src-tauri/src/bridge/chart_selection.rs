@@ -7,12 +7,13 @@
 //! outside every per-session reset, so a drop and a reconnect never change what
 //! the user was looking at.
 //!
-//! A restored symbol can be unavailable. The history reader answers that with a
-//! correlated history failure, handled by
-//! [`ChartSelectionMemory::restore_unavailable`]; an EA session that ends with a
-//! protocol error before the restored window arrived is handled by
-//! [`ChartSelectionMemory::session_ended`]. Either way the restore is attempted
-//! once: the next request is the chart symbol, so a bad symbol can never
+//! A restored window the terminal cannot synchronize in time is reported as
+//! unavailable without touching the memory: the selection stays, is asked for
+//! again, and the next session reopens it, so a slow terminal start never drops
+//! the chart the user was watching. An EA session that ends with a protocol
+//! error before the restored window arrived (an unknown symbol is answered that
+//! way) is handled by [`ChartSelectionMemory::session_ended`]: the selection is
+//! forgotten and reported once on the next handshake, so a bad symbol can never
 //! reconnect-loop.
 
 use std::collections::HashMap;
@@ -39,7 +40,6 @@ pub(crate) struct TerminalIdentity {
 struct Restore {
     identity: TerminalIdentity,
     requested: ChartSelection,
-    fallback: ChartSelection,
 }
 
 /// Tells the user which selection could not be reopened and what is shown instead.
@@ -103,7 +103,6 @@ impl ChartSelectionMemory {
                 self.restoring = Some(Restore {
                     identity: identity.clone(),
                     requested: requested.clone(),
-                    fallback,
                 });
                 requested
             }
@@ -116,21 +115,6 @@ impl ChartSelectionMemory {
     pub(crate) fn window_accepted(&mut self, identity: TerminalIdentity, shown: ChartSelection) {
         self.shown_by_identity.insert(identity, shown);
         self.restoring = None;
-    }
-
-    /// The EA could not synchronize the restored series: forget it and report
-    /// what to show instead. `None` for any other selection.
-    pub(crate) fn restore_unavailable(
-        &mut self,
-        unavailable: &ChartSelection,
-    ) -> Option<(SelectionFallbackView, ChartSelection)> {
-        if self.restoring.as_ref()?.requested != *unavailable {
-            return None;
-        }
-        let restore = self.restoring.take()?;
-        self.shown_by_identity.remove(&restore.identity);
-        let view = SelectionFallbackView::new(restore.requested, &restore.fallback);
-        Some((view, restore.fallback))
     }
 
     /// A session ended before the restored window arrived. A protocol error
@@ -237,34 +221,25 @@ mod tests {
     }
 
     #[test]
-    fn unavailable_restore_falls_back_once_and_forgets_the_selection() {
+    fn a_window_that_never_arrives_keeps_the_selection_for_the_next_session() {
         let mut memory = memory_showing("GBPUSD", "H1");
         memory.begin_session(&identity("1"), "EURUSD", &all_timeframes());
-        let (view, fallback) = memory
-            .restore_unavailable(&selection("GBPUSD", "H1"))
-            .expect("the restore was awaited");
-        assert_eq!(fallback, chart_default());
-        assert_eq!(view.symbol, "GBPUSD");
-        assert_eq!(view.timeframe, "H1");
-        assert_eq!(view.shown_symbol, "EURUSD");
-        assert_eq!(memory.restore_unavailable(&selection("GBPUSD", "H1")), None);
+        // A history timeout reports the window unavailable without touching the
+        // memory, so the next session still reopens it.
         let next = memory.begin_session(&identity("1"), "EURUSD", &all_timeframes());
-        assert_eq!(next.request, chart_default());
+        assert_eq!(next.request, selection("GBPUSD", "H1"));
+        assert_eq!(next.rejected, None);
     }
 
     #[test]
-    fn another_selection_is_not_a_failed_restore() {
-        let mut memory = memory_showing("GBPUSD", "H1");
-        memory.begin_session(&identity("1"), "EURUSD", &all_timeframes());
-        assert_eq!(memory.restore_unavailable(&selection("USDJPY", "H1")), None);
-    }
-
-    #[test]
-    fn restored_window_ends_the_restore() {
+    fn protocol_error_after_the_restored_window_was_shown_keeps_it() {
         let mut memory = memory_showing("GBPUSD", "H1");
         memory.begin_session(&identity("1"), "EURUSD", &all_timeframes());
         memory.window_accepted(identity("1"), selection("GBPUSD", "H1"));
-        assert_eq!(memory.restore_unavailable(&selection("GBPUSD", "H1")), None);
+        memory.session_ended(true);
+        let next = memory.begin_session(&identity("1"), "EURUSD", &all_timeframes());
+        assert_eq!(next.request, selection("GBPUSD", "H1"));
+        assert_eq!(next.rejected, None);
     }
 
     #[test]
