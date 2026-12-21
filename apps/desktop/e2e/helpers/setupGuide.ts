@@ -146,7 +146,7 @@ async function clickGuideOpeners(page: Page, press: OpenerPress = 'pointer'): Pr
   } else {
     await gear.click();
   }
-  await page.getByRole('button', { name: 'How to set up the bridge connection' }).click();
+  await page.getByRole('button', { name: 'Install in MetaTrader 5' }).click();
   return setupGuideDialog(page);
 }
 

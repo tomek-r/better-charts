@@ -257,7 +257,11 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   reopens it with the EA attached (the `Experts/Advisors` copy the install wrote,
   never an older copy left elsewhere), but only once every file compiled with 0
   errors and 0 warnings, so a run that needs fixing stops at its per-file rows. A
-  clean run of either button moves the guide on to "Connect". The restart writes a
+  clean run of either button moves the guide on to "Connect". A run goes on when the
+  guide closes: a guide reopened during a run returns to the step the user left it on and
+  shows the run with both buttons disabled, a guide reopened after a failure opens at
+  "Install" with the error on screen, and with neither it opens at its first step, "Find
+  MetaTrader 5". The restart writes a
   temporary UTF-16LE
   `config/BetterChartsStartup.ini` below the install folder under Wine and below the
   MT5 data folder on native Windows (passed as an absolute `/config:` path; no

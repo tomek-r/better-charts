@@ -62,10 +62,11 @@
   line-height: 1.4;
 }
 
-/* ── Info icon on the "Bridge connection" heading ────────────────────── */
+/* ── Install button on the "Bridge connection" heading ──────────────── */
 
-/* One text line tall, like every other heading: the larger info button overflows it evenly above and
-   below instead of pushing the heading and the fields under it down. */
+/* One text line tall, like every other heading: the button beside the title is taller than the
+   line, so it overflows evenly above and below instead of pushing the heading and the fields
+   under it down. */
 .settings-content h3.settings-section-title {
   display: flex;
   align-items: center;
@@ -73,36 +74,27 @@
   height: 1lh;
 }
 
-.section-info-trigger {
+.section-install-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
   height: 26px;
   flex-shrink: 0;
-  margin-left: 2px;
-  /* The icon draws its own ring, so the button adds no second one. */
+  padding: 0 12px;
   border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--color-accent);
+  border-radius: var(--border-radius);
+  background: var(--color-accent);
+  color: var(--color-root);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: normal;
   cursor: pointer;
-  transition: background-color 120ms ease;
 }
 
-.section-info-trigger:hover {
-  background-color: var(--color-accent-ring-soft);
-}
-
-.section-info-trigger:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: -2px;
-}
-
-.section-info-trigger svg {
-  display: block;
-  width: 18px;
-  height: 18px;
+.section-install-button:hover {
+  filter: brightness(1.1);
 }
 
 /* About tab links: the opener plugin takes them to the system browser. */

@@ -628,7 +628,7 @@ test('settings and the setup guide close on their backdrop animationend, not on 
   const settingsBackdrop = page.locator('.settings-backdrop');
   await expect(settingsBackdrop).toBeVisible();
 
-  await settingsBackdrop.getByRole('button', { name: 'How to set up the bridge connection' }).click();
+  await settingsBackdrop.getByRole('button', { name: 'Install in MetaTrader 5' }).click();
   const guideBackdrop = page.locator('.setup-guide-backdrop');
   await expect(guideBackdrop).toBeVisible();
   await guideBackdrop.getByRole('button', { name: 'Close setup guide' }).click();

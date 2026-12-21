@@ -1,7 +1,8 @@
 import type { Mt5FileReport, Mt5InstallReport } from '../../../../../shared/bridge/types';
+import type { InstallButton } from '../../../useAppSettings';
 import { GuideError } from '../GuideError';
 import { compileText, FILE_NAMES, INSTALLING_TEXT, OUTCOME_WORDS, RESTARTING_TEXT } from '../installation/installText';
-import type { InstallButton, InstallToMt5View } from '../installation/useInstallToMt5';
+import type { InstallToMt5View } from '../installation/useInstallToMt5';
 import { ManualInstall } from '../ManualInstall';
 
 /** The running button names its step; the idle one keeps its own label. */

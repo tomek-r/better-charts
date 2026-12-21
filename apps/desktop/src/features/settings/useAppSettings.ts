@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
+import type { Mt5InstallReport } from '../../shared/bridge/types';
 import type { FieldStore } from '../../shared/store/fieldStore';
 import { loadAppSettings } from './appSettingsCommands';
 import type { AppSettingsData } from './appSettingsData';
+import { everyFileCompiledClean } from './setup/setup-guide-modal/installation/installText';
 
 /** Where this device remembers that the setup finished, so the guide never returns on its own. */
 const SETUP_COMPLETION_KEY = 'better-charts.setup-completed';
@@ -34,6 +36,41 @@ export enum SetupGuideStep {
   Connect = 'connect',
 }
 
+/** The two presses the guide offers: the plain install, and the install that then restarts MT5. */
+export type InstallButton = 'install' | 'installAndRestart';
+
+/** The call in flight: which button started it, and whether it has reached the restart. */
+export interface InstallRun {
+  button: InstallButton;
+  restarting: boolean;
+}
+
+/**
+ * The setup guide's install, kept here rather than by the guide so a run outlives its
+ * closing: the call in flight, the last report, the last refusal and the folder the user
+ * chose, which a retry after reopening installs into again.
+ */
+export interface Mt5InstallState {
+  run: InstallRun | undefined;
+  report: Mt5InstallReport | undefined;
+  error: string | undefined;
+  /** The folder both presses install into, remembered so a reopened guide keeps the choice. */
+  selectedKey: string | undefined;
+}
+
+/** Nothing has been installed yet. */
+const emptyMt5InstallState: Mt5InstallState = {
+  run: undefined,
+  report: undefined,
+  error: undefined,
+  selectedKey: undefined,
+};
+
+/** The last run left something to fix: it failed, or one of its files did not compile clean. */
+function lastRunLeftSomethingToFix({ report, error }: Mt5InstallState): boolean {
+  return error !== undefined || (report !== undefined && !everyFileCompiledClean(report.files));
+}
+
 export interface AppSettingsState {
   settings: AppSettingsData | undefined;
   loadRequest: Promise<void>;
@@ -43,6 +80,11 @@ export interface AppSettingsState {
   setupGuideOpen: boolean;
   /** The step of the guide on screen; the other steps keep their own state while it is elsewhere. */
   setupGuideStep: SetupGuideStep;
+  /**
+   * The guide's install: the chosen folder, the run in flight, the last report and the last
+   * error, so they outlive the guide.
+   */
+  mt5Install: Mt5InstallState;
   /** The setup completed while the guide was open: it is playing its slow exit before it goes. */
   setupGuideFinishing: boolean;
   /** The bridge connected while the guide was open: the finished screen stands over the chart. */
@@ -65,6 +107,7 @@ export const initialAppSettingsState: AppSettingsState = {
   closing: false,
   setupGuideOpen: false,
   setupGuideStep: SetupGuideStep.Find,
+  mt5Install: emptyMt5InstallState,
   setupGuideFinishing: false,
   setupCompleteShown: false,
   setupCompleteOverSetupScreen: false,
@@ -138,10 +181,18 @@ export function useAppSettings(store: AppSettingsStore, tauriAvailable: boolean)
   // The guide stands on its own window, so any surface can open it without App settings
   // beneath it (e.g. a connection error offering to reinstall the bundled MT5 files);
   // App settings renders it nested when that dialog is already open.
-  // Every entry point starts at the first step, because the later steps build on the
-  // installation that step finds.
+  // A reopened guide returns the user where they left it: a run in flight keeps the step it
+  // was left on, a failure or a file that did not compile clean opens at Install so it is on
+  // screen, and with neither the guide starts at the first step, because the later steps build
+  // on what that step finds.
   const openSetupGuide = useCallback(() => {
-    store.setField('setupGuideStep', SetupGuideStep.Find);
+    const mt5Install = store.getState().mt5Install;
+    if (mt5Install.run === undefined) {
+      store.setField(
+        'setupGuideStep',
+        lastRunLeftSomethingToFix(mt5Install) ? SetupGuideStep.Install : SetupGuideStep.Find,
+      );
+    }
     store.setField('setupGuideOpen', true);
   }, [store]);
   const showSetupGuideStep = useCallback((step: SetupGuideStep) => store.setField('setupGuideStep', step), [store]);
