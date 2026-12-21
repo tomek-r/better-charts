@@ -55,7 +55,7 @@ token is required outside development builds.
 {
   "token": "example-token", "terminal_id": "installation-instance-id", "terminal_build": 5000,
   "account_login": "12345678", "broker_server": "Broker-Demo", "chart_symbol": "NAS100",
-  "expert_version": "1.028", "trading_enabled": false,
+  "expert_version": "1.029", "trading_enabled": false,
   "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
   "partial_close": true,
   "tick_stream": true,
@@ -116,7 +116,7 @@ reconnects (`trading permission changed`) when the terminal lost its broker
 connection since the hello, because the new session's window refills the bars the
 chart missed, and when the frame cannot be sent.
 
-The app requires an exact EA `expert_version` match (`1.028` for this build).
+The app requires an exact EA `expert_version` match (`1.029` for this build).
 Since EA 1.023 the EA serves no history at all: every `history_request` and
 every `tick_history_request` that reaches its socket is answered with the
 correlated error `history is served by the history reader` (see "History
@@ -653,7 +653,7 @@ for a different feed.
 | --- | --- |
 | `symbol_search_request` | `query` (trimmed, 1–64 characters), `limit` (`1..=50`). |
 | `symbol_search_result` | `request_id`, exact `query`, `symbols` (unique symbols, at most requested limit). |
-| `symbol_info_request` | `symbol`. Sent alongside history requests for the active symbol. |
+| `symbol_info_request` | `symbol`. Sent alongside history requests for the active symbol. A symbol the terminal cannot describe yet (MT5 is still loading it) is answered once it can be, not with an error (EA 1.029); a newer request replaces the waiting one. |
 | `symbol_info_result` | `request_id`, `symbol_info` (one record using the symbol schema below). |
 
 **`symbol_search_result` payload:**

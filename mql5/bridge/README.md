@@ -33,6 +33,9 @@ stops before the reader showed there: the template is deleted on stop, so
 that chart would otherwise stay empty in the MT5 profile and a new one
 would be opened on the next start.
 
+EA version `1.029` answers a symbol-info request once MetaTrader 5 has loaded the
+symbol instead of ending the session with an error.
+
 EA version `1.028` clears the ready-tick marks whenever the broker link changes,
 both when it drops and when it returns, instead of on every timer turn while it
 was down: the history reader can finish a read and mark its symbol while the link

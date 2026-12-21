@@ -145,7 +145,7 @@ class BridgeEaSourceGuards(unittest.TestCase):
         # serves the chart's window and every page, so a history or tick history request
         # that reaches the EA's socket fails closed with a correlated error
         # naming the history reader, and the session stays up.
-        self.assertIn('#define BRIDGE_EXPERT_VERSION "1.028"', EA)
+        self.assertIn('#define BRIDGE_EXPERT_VERSION "1.029"', EA)
         # A symbol record carries the symbol's weekly quote hours (EA 1.025), which
         # the host uses to close an N-tick bar at a trading break.
         self.assertIn('\\"quote_sessions\\":"+QuoteSessionsJson(symbol)', EA)
@@ -171,6 +171,14 @@ class BridgeEaSourceGuards(unittest.TestCase):
         self.assertIn(r'\"tick_stream\":true', EA)
         self.assertNotIn("tick_price_counts", EA)
         self.assertNotIn("tick_footprint_counts", EA)
+
+    def test_unloaded_symbol_keeps_the_session(self):
+        poll = EA.split("void PollPendingSymbolInfo()", 1)[1].split("\n  }", 1)[0]
+        self.assertIn("if(!EnsureSymbol(symbol) || !HasValidSymbolMetadata(symbol)) return;", poll)
+        self.assertNotIn("unsupported symbol info request", poll)
+        timer = EA.split("void OnTimer()", 1)[1].split("int OnInit()", 1)[0]
+        self.assertIn("PollPendingSymbolInfo();", timer)
+        self.assertIn("ClearPendingSymbolSearch();\n   ClearPendingSymbolInfo();", EA)
 
     def test_ea_keeps_one_history_reader_open_from_its_own_template(self):
         # The bridge opens the reader itself from a copy of its own chart: only an

@@ -157,7 +157,8 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   (confirmed 2026-12-18). EA 1.027 and the reader 1.004 compile
   through the in-app install and work on the owner's terminal (2026-12-21); a first
   start after a long pause, when MT5 has many ticks to fetch, is not measured yet.
-  The reader 1.005 has not run on a real terminal yet. EA 1.028 has not been
+  The reader 1.005 has not run on a real terminal yet. EA 1.029, which
+  waits for a symbol MT5 has not loaded instead of ending the session, has not been
   compiled in MetaEditor or run on a real terminal yet. The mock's four modes (`smoke`, `reconcile`, `search`,
   `ordercheck`) passed against the running desktop app on Linux the same day.
 - A tick interval reads time to the second: the time axis shows `HH:MM:SS` (the

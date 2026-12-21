@@ -3,7 +3,7 @@
 //| MT5 bridge: market data and guarded trading commands.   |
 //+------------------------------------------------------------------+
 #property strict
-#define BRIDGE_EXPERT_VERSION "1.028"
+#define BRIDGE_EXPERT_VERSION "1.029"
 #property version BRIDGE_EXPERT_VERSION
 #property description "Better Charts MT5 bridge: market data and trading commands."
 
@@ -204,6 +204,7 @@ void CloseConnection()
   {
    ResetTickStream();
    ClearPendingSymbolSearch();
+   ClearPendingSymbolInfo();
    if(g_socket!=INVALID_HANDLE)
      {
       SocketClose(g_socket);
@@ -1557,20 +1558,40 @@ bool SendSymbolSearchResult(const string request_id,const string query,const lon
    return true;
   }
 
-bool SendSymbolInfoResult(const string request_id,const string symbol)
+// The newest symbol-info request, kept until the terminal can describe the symbol:
+// right after MT5 starts, a symbol the broker lists may not be loaded yet.
+struct PendingSymbolInfo { bool active; string request_id; string symbol; };
+PendingSymbolInfo g_symbol_info;
+
+void ClearPendingSymbolInfo()
   {
-   if(!EnsureSymbol(symbol) || !HasValidSymbolMetadata(symbol))
+   g_symbol_info.active=false;
+   g_symbol_info.request_id="";
+   g_symbol_info.symbol="";
+  }
+
+void PollPendingSymbolInfo()
+  {
+   if(!g_symbol_info.active || g_state!=BRIDGE_READY) return;
+   const string symbol=g_symbol_info.symbol;
+   if(!EnsureSymbol(symbol) || !HasValidSymbolMetadata(symbol)) return;
+   const string payload=StringFormat("{\"request_id\":\"%s\",\"symbol_info\":%s}",JsonEscape(g_symbol_info.request_id),SymbolMetadataJson(symbol));
+   ClearPendingSymbolInfo();
+   if(!SendFrame(SessionEnvelope("symbol_info_result","ea-symbol-info-",payload)))
+      SendProtocolError("FRAME_TOO_LARGE","symbol info result exceeds frame limit");
+  }
+
+void TakeSymbolInfoRequest(const string request_id,const string symbol)
+  {
+   if(symbol=="")
      {
       SendProtocolError("INVALID_MESSAGE","unsupported symbol info request");
-      return false;
+      return;
      }
-   const string payload=StringFormat("{\"request_id\":\"%s\",\"symbol_info\":%s}",JsonEscape(request_id),SymbolMetadataJson(symbol));
-   if(!SendFrame(SessionEnvelope("symbol_info_result","ea-symbol-info-",payload)))
-     {
-      SendProtocolError("FRAME_TOO_LARGE","symbol info result exceeds frame limit");
-      return false;
-     }
-   return true;
+   g_symbol_info.active=true;
+   g_symbol_info.request_id=request_id;
+   g_symbol_info.symbol=symbol;
+   PollPendingSymbolInfo();
   }
 
 string CandleJson(const MqlRates &bar,const int digits)
@@ -2724,7 +2745,7 @@ void HandleFrame(const string json)
      {
       const string request_id=JsonStringField(json,"id");
       const string symbol=JsonStringField(json,"symbol");
-      SendSymbolInfoResult(request_id,symbol);
+      TakeSymbolInfoRequest(request_id,symbol);
      }
    else if(type=="risk_quote_request")
      {
@@ -2825,6 +2846,7 @@ void TryConnect()
    g_partial_close_enabled=false;
    g_tick_stream_enabled=false;
    ClearPendingSymbolSearch();
+   ClearPendingSymbolInfo();
    ResetTickStream();
    g_history_ready=false;
    g_have_last_bar=false;
@@ -3248,6 +3270,7 @@ void OnTimer()
         }
      }
    PollPendingSymbolSearch();
+   PollPendingSymbolInfo();
   }
 
 int OnInit()
