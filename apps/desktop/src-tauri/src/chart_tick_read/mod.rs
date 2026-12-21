@@ -75,6 +75,14 @@ const MAX_WINDOW_GROWTH: i64 = 1_024;
 const PAGE_FILL_NUMERATOR: usize = 4;
 const PAGE_FILL_DENOMINATOR: usize = 5;
 
+/// An exact count waits until the older ticks grew by this share since the last one, so a walk over
+/// quiet pages counts a logarithmic number of times instead of once a page, and takes at most about
+/// a quarter more older ticks than it needed.
+const RANGE_COUNT_GROWTH_DIVISOR: usize = 4;
+
+/// The held ticks one step of an exact count folds, so its throwaway trades stay one page large.
+const RANGE_COUNT_CHUNK_TICKS: usize = 50_000;
+
 /// A tick window is half-open, so a read that must hold the tick stamped at the newest instant the
 /// bridge is known to have reached ends this far past that instant.
 const HALF_OPEN_END_OFFSET_MS: i64 = 1;
@@ -239,6 +247,8 @@ pub(crate) struct ChartTickRead {
     /// alone: a page folded on its own overcounts its partial first and last bars, so the sum only
     /// says when an exact count is worth making.
     older_range_bars_estimate: usize,
+    /// How many older range ticks the last exact count that fell short covered; 0 while none did.
+    older_range_ticks_counted: usize,
     empty_windows: u8,
     /// Set once nothing older will be asked for: the walk ran out, or the peer could not answer a
     /// page.
@@ -296,6 +306,7 @@ impl ChartTickRead {
             opening_blocks: HashSet::new(),
             older_range_pages: Vec::new(),
             older_range_bars_estimate: 0,
+            older_range_ticks_counted: 0,
             empty_windows: 0,
             ended: false,
             last_rate: None,
@@ -705,42 +716,85 @@ impl ChartTickRead {
     }
 
     /// Takes one whole page of an older range walk in: adds the page's bars to the estimate and asks
-    /// the next window while the estimate misses the bars the chart wants; once it reaches them, it
-    /// builds the joined series and publishes the rebuild once that exact series holds them, keeping
-    /// the pages and asking on otherwise.
+    /// the next window while the estimate misses the bars the chart wants or an exact count is not
+    /// due; once one is due it counts the series exactly without joining its ticks, and when that
+    /// count still falls short it records how many older ticks it covered and asks on; otherwise it
+    /// joins the series once and publishes the rebuild.
     fn take_older_range_page(&mut self, priced: &[PricedTick], page_bound: u32) -> ReadStep {
         self.older_range_pages.push(priced.to_vec());
         let page_bars = whole_tick_bars(priced, self.grouping, &self.schedule).len();
         self.older_range_bars_estimate = self.older_range_bars_estimate.saturating_add(page_bars);
-        if self.older_range_bars_estimate < self.older_bars_wanted {
+        if self.older_range_bars_estimate < self.older_bars_wanted || !self.range_count_is_due() {
+            return self.ask(page_bound);
+        }
+        let added_bars = self.range_bar_count().saturating_sub(self.drawn_bars);
+        if added_bars < self.older_bars_wanted {
+            self.older_range_bars_estimate = added_bars;
+            self.older_range_ticks_counted = self.older_range_ticks();
             return self.ask(page_bound);
         }
         let joined = self.joined_range_series();
-        let added_bars = joined.bars.len().saturating_sub(self.drawn_bars);
-        if added_bars < self.older_bars_wanted {
-            self.older_range_bars_estimate = added_bars;
-            return self.ask(page_bound);
-        }
         ReadStep {
             draw: Some(self.rebuilt_draw(joined)),
             next: None,
         }
     }
 
-    /// The series the older range pages and the ticks the read holds build together: the pages
-    /// join oldest first in front of `held_oldest`.
-    fn joined_range_series(&self) -> TickBarHold {
-        let mut older_ticks = Vec::new();
-        for page in self.older_range_pages.iter().rev() {
-            older_ticks.extend_from_slice(page);
+    /// How many older range ticks the pages hold.
+    fn older_range_ticks(&self) -> usize {
+        self.older_range_pages.iter().map(Vec::len).sum()
+    }
+
+    /// Whether the older ticks grew enough since the last exact count to count again.
+    fn range_count_is_due(&self) -> bool {
+        self.older_range_ticks()
+            .saturating_sub(self.older_range_ticks_counted)
+            >= self.older_range_ticks_counted / RANGE_COUNT_GROWTH_DIVISOR
+    }
+
+    /// The bars the older range pages and the ticks the read holds build together, counted without
+    /// copying their ticks or keeping their trades: the pages fold oldest first in front of
+    /// `held_oldest`, one slice at a time, carrying the forming bar from slice to slice.
+    fn range_bar_count(&self) -> usize {
+        let mut closed_bars = 0usize;
+        let mut forming = None;
+        let slices = self
+            .older_range_pages
+            .iter()
+            .rev()
+            .map(|page| page.as_slice())
+            .chain(self.held_oldest.chunks(RANGE_COUNT_CHUNK_TICKS));
+        for slice in slices {
+            if slice.is_empty() {
+                continue;
+            }
+            let fold = extend_tick_bar_fold(forming, slice, self.grouping, &self.schedule);
+            closed_bars = closed_bars.saturating_add(fold.bars.len().saturating_sub(1));
+            forming = forming_bar_of(&fold.bars, slice.last().map(|tick| tick.time_ms));
         }
-        joined_tick_bars(
-            &older_ticks,
-            &self.held_oldest,
-            self.grouping,
-            self.oldest_drawn_time_s,
-            &self.schedule,
-        )
+        if forming.is_some() {
+            closed_bars.saturating_add(1)
+        } else {
+            closed_bars
+        }
+    }
+
+    /// The series the older range pages and the ticks the read holds build together: the pages
+    /// join oldest first in front of `held_oldest`. Consumes the pages and the held ticks, so the
+    /// caller must publish the result with [`Self::rebuilt_draw`].
+    fn joined_range_series(&mut self) -> TickBarHold {
+        let mut ticks = Vec::with_capacity(self.older_range_ticks() + self.held_oldest.len());
+        let pages = std::mem::take(&mut self.older_range_pages);
+        for page in pages.into_iter().rev() {
+            ticks.extend(page);
+        }
+        ticks.extend(std::mem::take(&mut self.held_oldest));
+        let fold = whole_tick_bar_fold(&ticks, self.grouping, &self.schedule);
+        TickBarHold {
+            bars: fold.bars,
+            bar_trades: fold.bar_trades,
+            oldest_ticks: ticks,
+        }
     }
 
     /// Publishes a joined range series as the one rebuilt draw that replaces the whole series the
@@ -758,8 +812,8 @@ impl ChartTickRead {
             self.held_oldest.last().map(|tick| tick.time_ms),
         );
         self.drawn_bars = joined.bars.len();
-        self.older_range_pages.clear();
         self.older_range_bars_estimate = 0;
+        self.older_range_ticks_counted = 0;
         TickBarsDraw {
             phase: DrawPhase::Rebuilt,
             bars: joined.bars,

@@ -1752,7 +1752,10 @@ The event `chart-tick-bars` carries each draw:
 for, `rebuilt` for a range read, which collects the older bars the chart named and
 publishes one rebuilt series from the new oldest tick, replacing the chart's bars,
 or draws what it holds when the walk ends, and `live` for the bars a quote's ticks
-changed (below); `more` is false once nothing older will be read. Prices stay decimal strings. An opening read that ends short of a whole bar
+changed (below); `more` is false once nothing older will be read. Over quiet pages the
+host spaces its exact bar counts, so such a rebuild may hold up to about a quarter
+more older ticks than the bars asked for needed. Prices stay decimal strings. An
+opening read that ends short of a whole bar
 draws the ticks it found as one bar (`tickVolume` below `n` for an N-tick interval),
 which live ticks complete; an opening with no bars found no tick; an older draw with
 no bars and `more: false` ends the chart's paging.

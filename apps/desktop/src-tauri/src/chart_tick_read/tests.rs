@@ -1065,6 +1065,125 @@ fn a_range_walk_that_ends_draws_the_older_pages_it_holds() {
     assert!(again.next.is_none());
 }
 
+/// The flat older pages the quiet range walk case answers before stepping the price back.
+const QUIET_RANGE_PAGES: usize = 40;
+
+/// Ticks at `price` one [`RANGE_TICK_SPACING_MS`] apart that fill `window`.
+fn flat_range_page(window: TickWindow, price: Decimal) -> Vec<PricedTick> {
+    let count = usize::try_from(window.span_ms() / RANGE_TICK_SPACING_MS)
+        .expect("a window's tick count a usize counts");
+    (0..count)
+        .map(|index| {
+            let steps = i64::try_from(index).expect("a test's tick index an i64 counts");
+            PricedTick {
+                time_ms: window.from_ms + RANGE_TICK_SPACING_MS * steps,
+                price,
+                trade: None,
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn a_quiet_range_walk_counts_its_bars_ever_more_rarely() {
+    let page_bound = 1_000;
+    let (mut read, step) = ChartTickRead::start(
+        TickGrouping::Range(ten_tick_range()),
+        QuoteSchedule::default(),
+        NOW_MS,
+        page_bound,
+        MAX_PANE_BARS,
+    );
+    let newest = step.next.expect("the read asks for its newest window");
+    let opening_ticks = stepped_ticks(
+        newest.from_ms,
+        Decimal::new(NEWEST_PAGE_PRICE, 0),
+        RANGE_PAGE_TICKS,
+    );
+    let step = read.accept_page(
+        newest.from_ms,
+        newest.to_ms,
+        true,
+        opening_ticks.len(),
+        &opening_ticks,
+        page_bound,
+    );
+    assert!(step.draw.is_some(), "the newest page fills the pane");
+
+    let mut step = read.request_older(1, page_bound);
+    let mut pages = vec![opening_ticks];
+    let mut counts = Vec::new();
+    let mut counted = read.older_range_ticks_counted;
+    for _ in 0..QUIET_RANGE_PAGES {
+        let window = step.next.expect("the quiet walk asks for its next page");
+        let ticks = flat_range_page(window, Decimal::new(NEWEST_PAGE_PRICE, 0));
+        step = read.accept_page(
+            window.from_ms,
+            window.to_ms,
+            true,
+            ticks.len(),
+            &ticks,
+            page_bound,
+        );
+        assert!(step.draw.is_none(), "a flat older page adds no bar to draw");
+        pages.push(ticks);
+        if read.older_range_ticks_counted != counted {
+            counted = read.older_range_ticks_counted;
+            counts.push(counted);
+        }
+    }
+    assert!(
+        !counts.is_empty(),
+        "a quiet walk makes at least one exact count"
+    );
+    assert!(
+        counts.len() <= QUIET_RANGE_PAGES / 2,
+        "a quiet walk counts its bars {} times over {QUIET_RANGE_PAGES} pages",
+        counts.len()
+    );
+
+    let max_stepped_pages = QUIET_RANGE_PAGES / RANGE_COUNT_GROWTH_DIVISOR + 1;
+    let mut stepped_pages = 0usize;
+    let draw = loop {
+        let Some(window) = step.next else {
+            panic!("the walk ended after {stepped_pages} stepped pages instead of drawing");
+        };
+        assert!(
+            stepped_pages < max_stepped_pages,
+            "the walk draws within {max_stepped_pages} stepped pages"
+        );
+        let ticks = stepped_ticks(
+            window.from_ms,
+            Decimal::new(OLDER_PAGE_PRICE, 0),
+            RANGE_PAGE_TICKS,
+        );
+        step = read.accept_page(
+            window.from_ms,
+            window.to_ms,
+            true,
+            ticks.len(),
+            &ticks,
+            page_bound,
+        );
+        pages.push(ticks);
+        stepped_pages += 1;
+        if let Some(draw) = step.draw.take() {
+            break draw;
+        }
+    };
+
+    assert_eq!(draw.phase, DrawPhase::Rebuilt);
+    assert_eq!(
+        bar_facts(&draw.bars),
+        bar_facts(&range_bars(&pages_oldest_first(&pages), ten_tick_range())),
+        "the rebuild draws the whole series the walk took"
+    );
+    assert_eq!(
+        read.older_range_ticks_counted, 0,
+        "the rebuild clears the count it replaced"
+    );
+}
+
 #[test]
 fn an_empty_older_page_on_a_range_read_keeps_walking_instead_of_rebuilding_the_same_bars() {
     let (mut read, step) = ChartTickRead::start(
