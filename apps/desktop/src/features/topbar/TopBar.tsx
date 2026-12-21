@@ -1,7 +1,7 @@
 import { AccountBadge } from '../account-badge/AccountBadge';
 import { isSimulatedEnvironment } from '../account-badge/accountEnvironment';
 import { useAccountEnvironment } from '../account-badge/useAccountEnvironment';
-import { useSavedChartRetrying } from '../bridge/bridgeSelectors';
+import { useSavedChartNamed } from '../bridge/bridgeSelectors';
 import { useChartDrawn } from '../chart/useChartDrawn';
 import { BrandMark, PanelIcon, SearchIcon, SettingsIcon } from './topbarIcons';
 
@@ -59,10 +59,10 @@ export function TopBar({
   onOpenSettings: () => void;
 }) {
   const chartDrawn = useChartDrawn();
-  const savedChartRetrying = useSavedChartRetrying();
+  const savedChartNamed = useSavedChartNamed();
   const actionsClassName = chartDrawn ? 'topbar-actions' : 'topbar-actions topbar-actions-waiting';
-  // The bar keeps its search button in reach while a saved chart is retried, even with no chart drawn.
-  const searchClassName = savedChartRetrying ? 'search-trigger search-trigger-reachable' : 'search-trigger';
+  // The bar keeps its search button in reach while the notice names the saved chart, even with no chart drawn.
+  const searchClassName = savedChartNamed ? 'search-trigger search-trigger-reachable' : 'search-trigger';
   return (
     <header className="topbar">
       <div className="brand">

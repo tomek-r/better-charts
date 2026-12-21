@@ -241,7 +241,14 @@ export function createBridgeMarketRuntime(
     candleFrame = undefined;
     const candles = [...pendingCandles.values()];
     pendingCandles.clear();
-    if (run.disposed || run.bridgeState !== 'connected' || !chartRef.current || candles.length === 0) {
+    if (
+      run.disposed ||
+      run.bridgeState !== 'connected' ||
+      !chartRef.current ||
+      // A chart that was put away shows no symbol, so a candle queued before it went is not its own.
+      !currentSymbolRef.current ||
+      candles.length === 0
+    ) {
       return;
     }
     // A tick-built interval draws quotes: a candle queued for the interval before it is not this chart's.

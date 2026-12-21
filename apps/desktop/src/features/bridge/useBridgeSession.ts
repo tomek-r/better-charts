@@ -54,6 +54,7 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
     setHistoryWaitStartedAtMs,
     setHistoryUnavailable,
     setRetriedSavedSymbol,
+    setUnservedSavedChart,
   } = useFieldSetterSelector(stores.market, (setters) => setters);
   const historyWaitSetters = useMemo(
     () => ({ setHistoryWaitStartedAtMs, setHistoryUnavailable }),
@@ -204,7 +205,9 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
       if (stores.connection.getState().status.state !== 'connected' || !symbol) {
         return;
       }
-      if (symbol === snapshot.symbol || symbol === targetSymbol.current) {
+      // An unserved saved chart asked for nothing, so the symbol it holds is the user's to pick.
+      const holdingEmptyChart = stores.market.getState().unservedSavedChart !== undefined;
+      if (symbol === snapshot.symbol || (!holdingEmptyChart && symbol === targetSymbol.current)) {
         return;
       }
       await requestSymbolSelection(symbol);
@@ -229,6 +232,7 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
     setHistoryWaitStartedAtMs,
     setHistoryUnavailable,
     setRetriedSavedSymbol,
+    setUnservedSavedChart,
     historyWaitSetters,
     setTauriAvailable,
     setLoadingTimeframe,

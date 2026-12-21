@@ -9,6 +9,7 @@ import type {
   QuoteSnapshot,
 } from '../../shared/bridge/types';
 import { createFieldStore } from '../../shared/store/fieldStore';
+import type { LastChartSelection } from './lastChartSelection/lastChartSelection';
 
 interface BridgeConnectionStoreState {
   status: BridgeStatus;
@@ -36,6 +37,8 @@ interface BridgeMarketStoreState {
   historyUnavailable: HistoryUnavailable | undefined;
   /** The saved chart's symbol while its restore keeps asking for it, so the notice stays steady between the asks. */
   retriedSavedSymbol: string | undefined;
+  /** The saved chart whose timeframe the terminal does not offer; the chart stays empty until the user picks. */
+  unservedSavedChart: LastChartSelection | undefined;
 }
 
 interface BridgeQuoteStoreState {
@@ -71,6 +74,7 @@ export function createBridgeSessionStores() {
       historyWaitStartedAtMs: undefined,
       historyUnavailable: undefined,
       retriedSavedSymbol: undefined,
+      unservedSavedChart: undefined,
     }),
     quote: createFieldStore<BridgeQuoteStoreState>({ quote: undefined }),
     account: createFieldStore<BridgeAccountStoreState>({ account: undefined }),

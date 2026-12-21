@@ -92,10 +92,16 @@ export function useTickPickPending(): boolean {
   return useStore(stores.market, (state) => state.tickPickPending);
 }
 
-/** Whether the saved window's restore is asking again for its symbol, which the wait notice names. */
-export function useSavedChartRetrying(): boolean {
-  const stores = useBridgeStoresOf('useSavedChartRetrying');
-  return useStore(stores.market, (state) => state.retriedSavedSymbol !== undefined);
+/**
+ * Whether the wait notice names the saved chart instead of a wait: its restore keeps asking for its symbol,
+ * or its timeframe is one MetaTrader 5 does not offer, so the chart stays empty until a pick.
+ */
+export function useSavedChartNamed(): boolean {
+  const stores = useBridgeStoresOf('useSavedChartNamed');
+  return useStore(
+    stores.market,
+    (state) => state.retriedSavedSymbol !== undefined || state.unservedSavedChart !== undefined,
+  );
 }
 
 /**

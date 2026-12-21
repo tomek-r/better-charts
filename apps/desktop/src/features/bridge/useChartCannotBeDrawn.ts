@@ -2,7 +2,7 @@ import {
   useBridgeConnectionSelector,
   useBridgeMarketSelector,
   useHasCandles,
-  useSavedChartRetrying,
+  useSavedChartNamed,
 } from './bridgeSelectors';
 
 /**
@@ -38,11 +38,11 @@ export function useChartCannotBeDrawn(): boolean {
 export function useChartLoadingMarketData(): boolean {
   const { tauriAvailable, connected } = useConnectionReach();
   const symbolLoading = useBridgeMarketSelector((market) => market.symbolLoading);
-  const savedSymbolRetrying = useSavedChartRetrying();
+  const savedChartNamed = useSavedChartNamed();
   const hasCandles = useHasCandles();
-  // The opaque screen would cover the symbol search, so it leaves while the saved window's retries are named in
-  // the notice: the user can then reach another symbol during them.
-  if (savedSymbolRetrying) {
+  // The opaque screen would cover the symbol search, so it leaves while the notice names the saved chart: the
+  // user can then reach another symbol, whether its restore keeps asking or its timeframe is not offered.
+  if (savedChartNamed) {
     return false;
   }
   return symbolLoading || (tauriAvailable && connected && !hasCandles);

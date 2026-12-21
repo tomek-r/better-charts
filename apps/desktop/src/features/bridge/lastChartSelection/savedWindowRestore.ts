@@ -5,7 +5,8 @@ import { windowBarsFor } from '../../chart/engine/bars/initialHistoryWindow';
 import type { BridgeSessionState } from '../useBridgeSession';
 import type { BridgeEffectRun, BridgeMarketResources } from '../market/bridgeMarketRuntime';
 import { brokerListsSymbol } from '../market/brokerSymbolList';
-import { beginHistoryWait } from '../market/historyWait';
+import { clearShownChart } from '../market/clearShownChart';
+import { beginHistoryWait, endHistoryWait } from '../market/historyWait';
 import {
   accountIdentityKey,
   isSameChartSelection,
@@ -24,14 +25,19 @@ type SavedWindowSession = Pick<
   | 'loadingTimeframeRef'
   | 'currentSymbol'
   | 'currentTimeframe'
+  | 'dataKeyRef'
+  | 'latestCandleRef'
   | 'mt5TimeframeRef'
   | 'requestedTickIntervalRef'
   | 'setLoadingTimeframe'
   | 'setSymbolLoading'
   | 'setTickPickPending'
+  | 'setSnapshot'
+  | 'setLatestCandle'
   | 'setInstrument'
   | 'setQuote'
   | 'setRetriedSavedSymbol'
+  | 'setUnservedSavedChart'
   | 'historyWaitSetters'
 >;
 
@@ -92,6 +98,7 @@ export function createSavedWindowRestore(
     setInstrument,
     setQuote,
     setRetriedSavedSymbol,
+    setUnservedSavedChart,
   } = session;
 
   /** Bumped on every session reset, user pick and dispose: an older restore never finishes in a newer session. */
@@ -104,6 +111,8 @@ export function createSavedWindowRestore(
   let watch: SavedWindowWatch | undefined;
   /** True while the watched window is the host's to open, so another window arriving first means it will not come. */
   let awaitingHostWindow = false;
+  /** True while the chart is held empty for a saved window the terminal does not offer. */
+  let emptyChartHeld = false;
 
   /** The series the bridge answers a window on: a tick-built interval is asked through its MT5 window. */
   const windowRequestOf = (selection: LastChartSelection) => {
@@ -164,6 +173,32 @@ export function createSavedWindowRestore(
 
   /** Ends the notice's naming of the retried symbol once the retries it stood for are over. */
   const endRetriedSymbol = (): void => setRetriedSavedSymbol(undefined);
+
+  /**
+   * Holds the chart empty for a saved window the terminal does not offer: nothing of the EA's own symbol
+   * stays on screen, the saved window stays stored, and the notice names why the chart is empty. Asking for
+   * anything would move the bridge, so the held selection refuses every window that is not the saved one.
+   */
+  const holdEmptyChart = (stored: LastChartSelection): void => {
+    liveSessionWindow = undefined;
+    clearShownChart(resources.chart, session);
+    targetSymbol.current = stored.symbol;
+    loadingTimeframeRef.current = stored.timeframe;
+    endHistoryWait(historyWaitSetters);
+    setUnservedSavedChart(stored);
+    emptyChartHeld = true;
+  };
+
+  /** Releases the held empty chart, so the next pick reads the session's own selection. */
+  const releaseEmptyChart = (): void => {
+    if (!emptyChartHeld) {
+      return;
+    }
+    emptyChartHeld = false;
+    targetSymbol.current = undefined;
+    loadingTimeframeRef.current = undefined;
+    setUnservedSavedChart(undefined);
+  };
 
   /** Drops the watched window and the retry it scheduled. */
   const forgetWatch = (): void => {
@@ -299,8 +334,15 @@ export function createSavedWindowRestore(
     }
     const epoch = sessionEpoch;
     restoreStage = 'asked';
-    const saved = savedWindowFor(accountKey, supportedTimeframes);
+    const stored = loadLastChartSelection(accountKey);
+    const saved = restorableSelection(stored, supportedTimeframes);
     const shown = currentShownWindow() ?? startWindow;
+    // A saved timeframe the terminal does not offer is never asked for: the chart stays empty and stored.
+    // A window already on screen was served, so it stays.
+    if (stored && saved === undefined && !isSameChartSelection(stored, shown)) {
+      holdEmptyChart(stored);
+      return;
+    }
     const hostReopens = saved !== undefined && liveSessionShowed(saved, accountKey) && hostMayStillReopen(saved);
     // What the live session showed decides this session only: no later restore may watch it again.
     liveSessionWindow = undefined;
@@ -385,6 +427,7 @@ export function createSavedWindowRestore(
     );
     forgetWatch();
     endRetriedSymbol();
+    releaseEmptyChart();
     sessionEpoch += 1;
     restoreStage = 'undecided';
     skipSavedWindow = savedWindowRejected;
@@ -395,6 +438,8 @@ export function createSavedWindowRestore(
   };
 
   const onUserPick = (): void => {
+    // Released before the pick reads the session's selection, so the pick asks for its own window.
+    releaseEmptyChart();
     forgetWatch();
     endRetriedSymbol();
     // A pick takes the session over: every restore in flight is stale and no restore starts after it.
@@ -409,6 +454,7 @@ export function createSavedWindowRestore(
     unsubscribeFromPicks();
     forgetWatch();
     endRetriedSymbol();
+    releaseEmptyChart();
     sessionEpoch += 1;
   };
 

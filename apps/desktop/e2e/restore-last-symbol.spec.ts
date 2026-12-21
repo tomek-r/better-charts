@@ -187,22 +187,71 @@ test('a saved symbol the broker does not list keeps the session default and the 
   expectNoErrors(collected);
 });
 
-test('a saved timeframe outside config/timeframes.json keeps the session default', async ({ page }) => {
-  await seedSavedWindow(page, ACCOUNT_KEY, { symbol: 'NAS100', timeframe: 'BOGUS' });
-  await gotoWithStub(page, { brokerSymbols: [eurusd, nas100] });
+/** The bars the chart currently renders. */
+function chartBarCount(page: Page): Promise<number> {
+  return page.evaluate(() => window.__chartTest?.data().length ?? 0);
+}
 
-  // An unusable timeframe is rejected before the broker is asked about the symbol.
-  await expectDefaultWithoutLookup(page);
-});
-
-test('a saved timeframe the handshake does not advertise keeps the session default', async ({ page }) => {
-  await seedSavedWindow(page, ACCOUNT_KEY, NAS100_ON_15M);
-  await gotoWithStub(page, {
-    brokerSymbols: [eurusd, nas100],
+for (const { label, saved, responses } of [
+  {
+    label: 'a timeframe outside config/timeframes.json',
+    saved: { symbol: 'NAS100', timeframe: 'BOGUS' },
+    responses: {},
+  },
+  {
+    label: 'a timeframe the handshake does not advertise',
+    saved: NAS100_ON_15M,
     responses: { get_bridge_status: { state: 'connected', supportedTimeframes: ['M1', 'M5', 'MN1'] } },
+  },
+]) {
+  test(`a saved chart on ${label} leaves the chart empty until a symbol is picked`, async ({ page }) => {
+    await seedSavedWindow(page, ACCOUNT_KEY, saved);
+    const collected = await gotoWithStub(page, { brokerSymbols: [eurusd, nas100], responses });
+
+    // The saved chart is named at once, and the chart shows nothing of the EA's own symbol.
+    await expect(page.locator('.chart-wait-notice')).toContainText('Your last chart, NAS100');
+    expect(await chartBarCount(page)).toBe(0);
+
+    // A window of another symbol is not the held chart's: the chart stays empty and the bridge is not asked.
+    await pushMarketSnapshot(page, 'EURUSD', 'M5');
+    await pushMarketSnapshot(page, 'NAS100', 'M5');
+    expect(await chartBarCount(page)).toBe(0);
+    expect(await historyRequestCount(page)).toBe(0);
+    expect(await symbolLookups(page)).toEqual([]);
+    expect(await storedSelection(page, ACCOUNT_KEY)).toEqual(saved);
+
+    await pickChartWindow(page, 'EURUSD', '5m');
+
+    await expect.poll(() => chartBarCount(page)).toBeGreaterThan(0);
+    await expect(page.locator('.chart-wait-notice')).toHaveText('');
+    await expect.poll(() => storedSelection(page, ACCOUNT_KEY)).toEqual({ symbol: 'EURUSD', timeframe: 'M5' });
+    expectNoErrors(collected);
+  });
+}
+
+test('a chart left empty stays empty when MT5 reconnects', async ({ page }) => {
+  const savedChart = { symbol: 'NAS100', timeframe: 'H4' };
+  await seedSavedWindow(page, ACCOUNT_KEY, savedChart);
+  const collected = await gotoWithStub(page, {
+    brokerSymbols: [eurusd, nas100],
+    responses: { get_bridge_status: { state: 'disconnected' }, get_account_snapshot: null },
   });
 
-  await expectDefaultWithoutLookup(page);
+  // The handshake offers no H4, so neither the first session nor a reconnect may fill the chart.
+  const sessionCount = 2;
+  for (let session = 0; session < sessionCount; session += 1) {
+    await connectBridge(page);
+    await expect(page.locator('.chart-wait-notice')).toContainText('Your last chart, NAS100 4H');
+
+    await pushMarketSnapshot(page, 'EURUSD', 'M5');
+    expect(await chartBarCount(page)).toBe(0);
+    expect(await historyRequestCount(page)).toBe(0);
+
+    await pushEvent(page, 'bridge-status', { state: 'disconnected' });
+  }
+
+  expect(await storedSelection(page, ACCOUNT_KEY)).toEqual(savedChart);
+  expectNoErrors(collected);
 });
 
 for (const [label, raw] of [

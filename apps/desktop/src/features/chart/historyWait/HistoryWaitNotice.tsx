@@ -6,6 +6,7 @@ import { BridgeRefusal } from '../../../shared/bridge/bridgeRefusal';
 import { INITIAL_HISTORY_SYNC_TIMEOUT_MS } from '../../../shared/bridge/config';
 import { timeframeLabel } from '../../../shared/bridge/timeframes';
 import { useBridgeSessionStores } from '../../bridge/BridgeSessionProvider';
+import type { LastChartSelection } from '../../bridge/lastChartSelection/lastChartSelection';
 import { useBridgeRefusal } from '../../bridge/useBridgeRefusal';
 
 /** The notice shown while no history reader is bound to the live session, so no history can reach the chart. */
@@ -31,6 +32,14 @@ function savedSymbolRetryText(symbol: string): string {
   return (
     `MetaTrader 5 has no data for ${symbol} yet. The chart opens as soon as the data arrives. ` +
     'You can also switch to another symbol.'
+  );
+}
+
+/** The message shown while the saved chart's timeframe is one MetaTrader 5 does not offer. */
+function unservedSavedChartText(saved: LastChartSelection): string {
+  return (
+    `Your last chart, ${saved.symbol} ${timeframeLabel(saved.timeframe)}, cannot be opened: ` +
+    'MetaTrader 5 does not offer this timeframe. Choose a symbol to open a chart.'
   );
 }
 
@@ -66,21 +75,24 @@ function useSlowWaitRevealed(startedAtMs: number | undefined): boolean {
  * silent while a history reader is bound; five seconds in, the notice speaks only when no reader has bound,
  * naming the reader as the missing piece, because without one no candle can reach the chart. A tick-built
  * chart waits on after its first window lands, because MT5 still owes it raw ticks: a tick read silent for
- * five seconds is named in the notice, and the message naming the reader stands in for that one too. While
- * the saved window's restore keeps asking for its symbol, the notice names that symbol ahead of every other
- * wait, so it stays steady between the asks. An outdated history reader's refusal keeps the notice empty:
- * its update notice names the cause, and telling the user to add the reader would be wrong.
+ * five seconds is named in the notice, and the message naming the reader stands in for that one too. A saved
+ * chart whose timeframe MetaTrader 5 does not offer is named ahead of every other wait, while the chart stays
+ * empty until the user picks a symbol. While the saved window's restore keeps asking for its symbol, the notice
+ * names that symbol ahead of every other wait, so it stays steady between the asks. An outdated history
+ * reader's refusal keeps the notice empty: its update notice names the cause, and telling the user to add the
+ * reader would be wrong.
  */
 export function HistoryWaitNotice() {
   const stores = useBridgeSessionStores();
   const refusal = useBridgeRefusal();
-  const { startedAtMs, unavailable, tickPickPending, retriedSavedSymbol } = useStore(
+  const { startedAtMs, unavailable, tickPickPending, retriedSavedSymbol, unservedSavedChart } = useStore(
     stores.market,
     useShallow((state) => ({
       startedAtMs: state.historyWaitStartedAtMs,
       unavailable: state.historyUnavailable,
       tickPickPending: state.tickPickPending,
       retriedSavedSymbol: state.retriedSavedSymbol,
+      unservedSavedChart: state.unservedSavedChart,
     })),
   );
   const { connected, readerMissing } = useStore(
@@ -96,7 +108,9 @@ export function HistoryWaitNotice() {
   const tickWaitNoticeDue = tickWaitRevealed && connected && startedAtMs === undefined;
   let text: string | undefined;
   if (refusal !== BridgeRefusal.ComponentOutdated) {
-    if (retriedSavedSymbol !== undefined) {
+    if (unservedSavedChart !== undefined) {
+      text = unservedSavedChartText(unservedSavedChart);
+    } else if (retriedSavedSymbol !== undefined) {
       text = waitNoticeText(savedSymbolRetryText(retriedSavedSymbol), readerMissing);
     } else if (unavailable) {
       text = `No data received for ${unavailable.symbol} ${timeframeLabel(unavailable.timeframe)}. Switch to another symbol or try again later.`;
