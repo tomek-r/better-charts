@@ -23,6 +23,8 @@ import type {
   ChartToolHostBase,
 } from '../src/features/chart/engine/tools/toolContract';
 import { ArrowTool } from '../src/features/tools/arrow/arrowTool';
+import { DrawingMagnet } from '../src/features/chart/engine/tools/drawingMagnet';
+import { DEFAULT_MAGNET_SETTINGS } from '../src/features/tools/magnet/magnetSettings';
 import { FakeDrawingShape } from './helpers/fakeDrawingShape';
 
 /**
@@ -44,6 +46,7 @@ const FAKE_DRAWING_RULES = { inputs: FAKE_INPUTS, points: FAKE_POINTS };
 /** How often the set reported something worth saving. */
 interface ChangeReports {
   drawingsChanged: number;
+  newDrawingStarted: number;
 }
 
 type FakeDrawings = ChartDrawingCollection<FakeDrawingShape>;
@@ -69,9 +72,16 @@ interface Harness {
 /** The timeframe every harness starts on. */
 const START_TIMEFRAME = 'M5';
 
-/** The only part of the owner's host the set reads: the bar series and its timeframe. */
+/** The magnet every host carries: off, with no bar prices to snap to, which no case here asks for. */
+function hostMagnet(): DrawingMagnet {
+  const magnet = new DrawingMagnet({ magnetPrices: () => undefined }, { visiblePlotValuesAt: () => [] });
+  magnet.configure(DEFAULT_MAGNET_SETTINGS);
+  return magnet;
+}
+
+/** The parts of the owner's host the set reads here: the bar series and its timeframe, and the magnet it requires. */
 function hostOn(barSeries: { timeframe: string }): ChartToolHostBase {
-  return { barSeries } as unknown as ChartToolHostBase;
+  return { barSeries, magnet: hostMagnet() } as unknown as ChartToolHostBase;
 }
 
 /** The tool ids a harness builds tools for, and the ones that place drawings. */
@@ -144,7 +154,7 @@ function buildToolSet({ toolIds = ['a', 'b', 'c'], placementToolIds = [] }: Tool
   const log: string[] = [];
   const cursors: Array<string | undefined> = [];
   const selections: Array<ChartDrawingSelection | null> = [];
-  const reports: ChangeReports = { drawingsChanged: 0 };
+  const reports: ChangeReports = { drawingsChanged: 0, newDrawingStarted: 0 };
   const gesturing = new Set<string>();
   const drawActions = new Map<string, (context: CanvasRenderingContext2D) => void>();
   const drawings = new Map<string, FakeDrawings>();
@@ -185,7 +195,10 @@ function buildToolSet({ toolIds = ['a', 'b', 'c'], placementToolIds = [] }: Tool
         };
         reset = () => this.drawings.clear();
 
-        pointerDown = (x: number) => {
+        pointerDown = (x: number, _y: number, purpose?: string) => {
+          if (purpose === 'editExistingDrawing') {
+            log.push(`${id}:editExistingDrawing`);
+          }
           if (!placesDrawings) {
             return false;
           }
@@ -212,6 +225,9 @@ function buildToolSet({ toolIds = ['a', 'b', 'c'], placementToolIds = [] }: Tool
     selectionChanged: (selection) => selections.push(selection),
     drawingsChanged: () => {
       reports.drawingsChanged += 1;
+    },
+    newDrawingStarted: () => {
+      reports.newDrawingStarted += 1;
     },
   });
   tools.activateDefaultTool();
@@ -241,6 +257,7 @@ function seedSelectedDrawing(harness: Harness): string {
   harness.tools.pointerDown(5, 1);
   harness.selections.length = 0;
   harness.reports.drawingsChanged = 0;
+  harness.reports.newDrawingStarted = 0;
   return drawingId;
 }
 
@@ -467,6 +484,69 @@ test('locking or showing through an unknown tool or drawing changes nothing', ()
   harness.tools.setDrawingVisible('missing', 'missing', true);
 
   expect(harness.reports.drawingsChanged).toBe(0);
+});
+
+test('a locked set still selects a drawing on a press', () => {
+  const harness = buildToolSet();
+  const drawingId = seedDrawing(harness, 'a', 5);
+  harness.tools.setAllLocked(true);
+  harness.log.length = 0;
+
+  const pressHandled = harness.tools.pointerDown(5, 1);
+
+  expect(pressHandled).toBe(false);
+  expect(harness.tools.selectedDrawing()).toEqual(selectionOf('a', drawingId, false, true));
+  expect(harness.log).toEqual([]);
+});
+
+test('a locked set offers no edit of a selected drawing and offers it again when unlocked', () => {
+  const harness = buildToolSet();
+  const drawingId = seedSelectedDrawing(harness);
+  harness.tools.setAllLocked(true);
+  harness.log.length = 0;
+
+  harness.tools.pointerDown(5, 1);
+
+  expect(harness.tools.selectedDrawing()).toEqual(selectionOf('a', drawingId, false, true));
+  expect(harness.log).toEqual([]);
+
+  harness.tools.setAllLocked(false);
+  harness.tools.pointerDown(5, 1);
+
+  expect(harness.log).toEqual(['b:editExistingDrawing', 'c:editExistingDrawing']);
+});
+
+test('switching the drawings lock on during a drag cancels it', () => {
+  const harness = buildToolSet();
+  harness.gesturing.add('a');
+
+  harness.tools.setAllLocked(true);
+
+  expect(harness.log).toEqual(['a:cancelGesture']);
+});
+
+test('a locked set starts a new drawing and reports the lock release once', () => {
+  const harness = buildToolSet({ toolIds: ['a', 'b'], placementToolIds: ['b'] });
+  harness.tools.setAllLocked(true);
+  harness.tools.selectTool('b');
+  harness.reports.newDrawingStarted = 0;
+
+  harness.tools.pointerDown(20, 0);
+  harness.tools.pointerUp('released');
+
+  expect(harness.reports.newDrawingStarted).toBe(1);
+  expect(harness.tools.exportDrawings()).toHaveLength(1);
+});
+
+test('a new drawing started while unlocked reports no lock release', () => {
+  const harness = buildToolSet({ toolIds: ['a', 'b'], placementToolIds: ['b'] });
+  harness.tools.selectTool('b');
+
+  harness.tools.pointerDown(20, 0);
+  harness.tools.pointerUp('released');
+
+  expect(harness.reports.newDrawingStarted).toBe(0);
+  expect(harness.tools.exportDrawings()).toHaveLength(1);
 });
 
 test('hiding the selected drawing clears the selection and reports the change once', () => {

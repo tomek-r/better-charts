@@ -24,20 +24,20 @@ import {
   type TradingDisplayOptions,
 } from '../trading/tradingDisplayOptions';
 import { ViewportController, type DiagnosticViewport } from '../viewport/viewportController';
-import type { ChartDrawTarget, ChartToolHostBase, ChartToolResetReason } from '../tools/toolContract';
+import type { ChartDrawTarget, ChartToolResetReason } from '../tools/toolContract';
+import { DrawingMagnet } from '../tools/drawingMagnet';
 import { ChartToolSet, type ChartToolInput } from '../tools/toolSet';
 import { ChartDrawings } from '../drawings/chartDrawings';
 import { WorkspacePrimitive } from './workspacePrimitive';
-import { createPricePaneStacking, type DrawingHostOrder, type PricePaneStacking } from './pricePaneStacking';
-import { OwnPaneAxisPrimitive, OwnPanePainter } from './ownPanePainting';
+import type { DrawingHostOrder, PricePaneStacking } from './pricePaneStacking';
+import type { OwnPanePainter } from './ownPanePainting';
 import { installChartDevTestApi, removeDevTestApi } from './devTestApi';
 import type { ChartControllerOptions } from './chartControllerOptions';
 import { ChartHistory, type ReplaceHistoryOptions } from './chartHistory';
 import type { ChartFootprintView } from './chartFootprintView';
 import { ChartReadouts } from './chartReadouts';
 import { createChartIndicators } from './chartIndicatorWiring';
-import { indicatorDrawingSeams } from '../indicators/indicatorDrawingSeams';
-import { IndicatorOwnPanes } from '../indicators/indicatorOwnPanes';
+import { createChartPresentation } from './chartPresentationWiring';
 import type { IndicatorLayer } from '../indicators/indicatorLayer';
 import type { IndicatorRuntime } from '../indicators/indicatorRuntime';
 import { ChartIndicators } from '../indicators/chartIndicators';
@@ -79,6 +79,8 @@ export class ChartController {
   // The bar cache, its interval and the price precision are owned by
   // BarSeriesController; the `bars` accessor below is the read-only seam onto it.
   private readonly data: BarSeriesController;
+  /** The drawing magnet the tools snap their points' prices through; the app configures its settings. */
+  readonly magnet: DrawingMagnet;
   /** The candles the broker sent, and the bars a chart type draws from them while one is the bar style. */
   private readonly chartTypeBars: ChartTypeBarSource;
   private symbol = '';
@@ -142,98 +144,53 @@ export class ChartController {
     this.chartIndicators = indicatorWiring.indicators;
     this.indicatorLayer = this.chartIndicators.layer;
     this.indicators = this.chartIndicators.runtime;
+    // The magnet reads the indicator plots' values, so it is built after the layer that answers them.
+    this.magnet = new DrawingMagnet(this.data, this.indicatorLayer);
     this.priceLines = new PriceLineController(this.candles, this.overlayState, this.priceTags);
     this.view = new ViewportController(this.chart, this.candles, future, this.data, () => this.removed);
-    this.history = new ChartHistory({
+    const parts = createChartPresentation({
       chart: this.chart,
-      view: this.view,
-      data: this.data,
-      indicators: this.indicators,
-      isDestroyed: () => this.removed,
-      oldestBarTimeSeconds: () => this.chartTypeBars.oldestBarTimeSeconds() ?? this.data.bars[0]?.time,
-      discardHeldCandles: () => this.liveBars.discardHeld(),
-      barsChanged: () => this.afterBarsChanged(),
-      olderBarsAdded: () => {
-        this.readouts.refresh();
-        this.refreshOverlays();
-      },
-    });
-    const toolHost: ChartToolHostBase = {
-      ...indicatorWiring.toolHost,
-      barSeries: this.data,
-      geometry: this.view,
-      requestRepaint: () => this.refreshOverlays(),
-      crosshairStyle: () => this.crosshairStyle(),
-      returnToDefaultTool: () => {
-        this.tools.returnToDefaultTool();
-        this.onToolRelease?.();
-      },
-      // Lazy: the readouts this writes through are built below, long after the tools hold the host.
-      formatTimeLabel: (timeMs) => this.readouts.timeLabels.timeLabel(timeMs),
-    };
-    const indicatorPanes = new IndicatorOwnPanes(this.indicatorLayer, host);
-    this.tools = new ChartToolSet(indicatorWiring.toolDefinitions, indicatorWiring.defaultToolId, toolHost, {
-      cursorChanged: (toolCursor) => this.pointer.setToolCursor(toolCursor),
-      selectionChanged: (selection) => {
-        this.drawings.selectionChanged(selection);
-        this.indicatorSelection.drawingSelected(selection);
-      },
-      drawingsChanged: () => this.drawings.drawingsChanged(),
-      panes: indicatorPanes,
-      ...indicatorDrawingSeams(this.indicatorLayer),
-    });
-    this.ownPanes = new OwnPanePainter(indicatorPanes, this.tools);
-    this.toolInput = this.tools;
-    this.drawings = new ChartDrawings(this.tools, () => this.refreshOverlays());
-    this.primitive = new WorkspacePrimitive(this, this.overlayState);
-    this.candles.attachPrimitive(this.primitive);
-    this.stacking = createPricePaneStacking(this.chart, this.indicatorLayer, this.tools, () => this.view.viewport());
-    this.indicatorLayer.connectOwnPanes({
-      axisPrimitive: (paneId) => new OwnPaneAxisPrimitive(paneId, this.tools, this.viewport),
-      panesChanged: () => this.ownPanesChanged(),
-    });
-    // The legend's lines, the footprint notice and the countdown tag, which is the chart's second primitive:
-    // it paints on the axis canvas and owns the timer that repaints it, counting on the same broker time the
-    // clock's format is read against. Built here, before the Bid/Ask tags and the pointer's labels.
-    this.readouts = new ChartReadouts({
       host,
-      chart: this.chart,
       candles: this.candles,
-      labels: this.pointer.labels,
-      data: this.data,
-      indicators: this.chartIndicators,
-      symbol: () => this.symbol,
-      drawnQuote: () => this.priceLines.drawnQuote(),
-      chartTypeBars: () => this.chartTypeBars,
-      pane: this.view,
-      isRemoved: () => this.removed,
-    });
-    this.footprints = this.readouts.footprints;
-    [this.priceTags, this.pointer.labels].forEach((primitive) => this.candles.attachPrimitive(primitive));
-    // The price scale is painted on the library's own canvas, so its toggles
-    // (A = auto scale, L = the price scale mode) are DOM buttons in the axis column, as
-    // is the gear in its corner; the gear asks for the settings with an event.
-    this.scaleControls = new PriceScaleController(host, this.chart, this.candles);
-    this.scales = new ChartScalesPresenter({
-      priceScale: this.scaleControls,
-      countdown: this.readouts.countdown,
-      quotes: this.priceLines,
-      tags: this.priceTags,
-      timeLabels: this.readouts.timeLabels,
-      isDisposed: () => this.removed,
-    });
-    this.appearance = new ChartAppearanceController(this.chart, this.view, this.scaleControls);
-    this.observer = new ResizeObserver(() => this.resize());
-    this.observer.observe(host);
-    this.liveBars = new ChartLiveBars(host, this.chartTypeBars, {
-      chart: this.chart,
       data: this.data,
       view: this.view,
-      isDisposed: () => this.removed,
+      magnet: this.magnet,
+      pointer: this.pointer,
+      indicatorWiring,
+      chartIndicators: this.chartIndicators,
+      indicatorLayer: this.indicatorLayer,
+      indicatorSelection: this.indicatorSelection,
+      priceLines: this.priceLines,
+      priceTags: this.priceTags,
+      chartTypeBars: this.chartTypeBars,
+      symbol: () => this.symbol,
+      isRemoved: () => this.removed,
+      repaint: () => this.refreshOverlays(),
+      crosshairStyle: () => this.crosshairStyle(),
+      newDrawingStarted: () => options.newDrawingStarted?.(),
+      toolReleased: () => this.onToolRelease?.(),
+      panesChanged: () => this.ownPanesChanged(),
       resetView: () => this.resetView(),
       barsChanged: () => this.afterBarsChanged(),
-      liveBarChanged: () => this.indicators.liveBarChanged(),
+      liveBars: () => this.liveBars,
     });
+    this.tools = parts.tools;
+    this.ownPanes = parts.ownPanes;
+    this.toolInput = parts.tools;
+    this.drawings = parts.drawings;
+    this.stacking = parts.stacking;
+    this.history = parts.history;
+    this.readouts = parts.readouts;
+    this.footprints = parts.readouts.footprints;
+    this.scaleControls = parts.scaleControls;
+    this.scales = parts.scales;
+    this.appearance = parts.appearance;
+    this.liveBars = parts.liveBars;
+    this.primitive = new WorkspacePrimitive(this, this.overlayState);
+    this.candles.attachPrimitive(this.primitive);
+    [this.priceTags, this.pointer.labels].forEach((primitive) => this.candles.attachPrimitive(primitive));
+    this.observer = new ResizeObserver(() => this.resize());
+    this.observer.observe(host);
     this.resize();
     this.view.onViewportChanged = () => this.history.requestIfNeeded();
     this.view.start();

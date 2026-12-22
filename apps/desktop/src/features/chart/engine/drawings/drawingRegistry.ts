@@ -97,9 +97,10 @@ function paneField(paneId: DrawingPaneId): { readonly paneId?: string } {
  * stacking order, the timeframes each drawing paints on, and the records the app saves. It knows the
  * tools only through their drawing operations; which tool is active and how pointers route stay with
  * the tool set. The decimals of a pane stay there too: it holds each drawing's pane but no pane's scale,
- * so `ownPaneDigits` is the tool set's answer, not this one's.
+ * so `ownPaneDigits` is the tool set's answer, not this one's; locking every drawing at once stays with
+ * the tool set too.
  */
-export class DrawingRegistry implements Omit<ChartDrawingCommands, 'ownPaneDigits'> {
+export class DrawingRegistry implements Omit<ChartDrawingCommands, 'ownPaneDigits' | 'setAllLocked'> {
   /** The chart's single stacking order, shared by every tool's drawings. */
   private readonly stack = new DrawingStack();
   /** The selected drawing; the state decides whether a new selection really differs. */

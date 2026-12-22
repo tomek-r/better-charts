@@ -7,6 +7,7 @@ import type { SettingInputDefinition } from '../settings/settingInputs';
 import type { SettingStyleDefinition } from '../settings/settingStyles';
 import type { DrawingPaneId } from '../drawings/drawingPaneStore';
 import type { ChartDrawingPointRule, ChartDrawingRules, ChartToolDrawings } from '../drawings/toolDrawings';
+import type { DrawingMagnet } from './drawingMagnet';
 
 /** The viewport geometry a tool hit-tests against, in pane CSS pixels. */
 export interface ChartToolGeometry {
@@ -266,6 +267,12 @@ export interface ChartToolHost {
    */
   formatTimeLabel?: (timeMs: number) => string;
   /**
+   * The price the drawing magnet snaps `price` to at pane x, unchanged while the magnet is off, the call
+   * runs on another pane or no bar lies under x. Omitted by a host without a magnet, whose tools place the
+   * pointer's own price.
+   */
+  magnetPriceAt?: (x: number, price: number) => number;
+  /**
    * The panes the drawings live on. Omitted by a host with only a price pane, whose tools then place,
    * select and edit every drawing on it.
    */
@@ -275,8 +282,11 @@ export interface ChartToolHost {
 /** What the owner of a tool set supplies; the set adds the drawing callbacks and the timeframe check. */
 export type ChartToolHostBase = Omit<
   ChartToolHost,
-  'drawingShownOnTimeframe' | 'drawingPlaced' | 'drawingsChanged' | 'panes'
->;
+  'drawingShownOnTimeframe' | 'drawingPlaced' | 'drawingsChanged' | 'panes' | 'magnetPriceAt'
+> & {
+  /** The chart's drawing magnet, which the set asks for the pane each tool call runs on. */
+  readonly magnet: DrawingMagnet;
+};
 
 /** Why the host resets its tools. */
 export type ChartToolResetReason = 'symbol' | 'disconnect' | 'session';
