@@ -35,6 +35,8 @@ export interface FakeToolHost {
   repaintCount(): number;
   /** The quote time the tool sees; undefined means no quote has arrived. */
   setQuoteTime(timeMs: number | undefined): void;
+  /** Whether the host answers that Shift is held, which the host starts without. */
+  setShiftHeld(held: boolean): void;
 }
 
 /** Ten one-minute bars from 1_020 s: the series every fake host starts with. */
@@ -49,6 +51,7 @@ export function createFakeToolHost(marketDataPort: MarketDataPort): FakeToolHost
   let changes = 0;
   let repaints = 0;
   let quoteTimeMs: number | undefined;
+  let shiftHeld = false;
   const host = {
     barSeries,
     geometry: {
@@ -77,6 +80,7 @@ export function createFakeToolHost(marketDataPort: MarketDataPort): FakeToolHost
     drawingsChanged: () => {
       changes += 1;
     },
+    isShiftHeld: () => shiftHeld,
   } as unknown as ChartToolHost;
   return {
     host,
@@ -87,6 +91,9 @@ export function createFakeToolHost(marketDataPort: MarketDataPort): FakeToolHost
     repaintCount: () => repaints,
     setQuoteTime: (timeMs) => {
       quoteTimeMs = timeMs;
+    },
+    setShiftHeld: (held) => {
+      shiftHeld = held;
     },
   };
 }
@@ -117,6 +124,8 @@ export function createPreviewToolHost(): ChartToolHost {
     drawingsChanged: () => undefined,
     // A chart that has not received a quote yet, so a measure in pips writes nothing.
     currentMarket: { symbol: () => undefined, quote: () => undefined },
+    // Shift is let go: a spec that holds it spreads this host with its own `isShiftHeld`.
+    isShiftHeld: () => false,
   } as unknown as ChartToolHost;
 }
 

@@ -247,6 +247,11 @@ export interface ChartToolHost {
   /** Surfaces a failure to the user. */
   notifyError(message: string): void;
   /**
+   * Whether Shift is held right now, so a gesture the pointer drives can keep Gann's proportions. Answered
+   * by the tool set, which the chart's pointer routing tells on every press and move.
+   */
+  isShiftHeld(): boolean;
+  /**
    * Whether the chart's current timeframe lets that drawing of this tool paint and be grabbed. A drawing
    * the timeframe hides must not answer a press, exactly like a hidden one.
    */
@@ -281,10 +286,10 @@ export interface ChartToolHost {
   readonly panes?: ChartToolPanes;
 }
 
-/** What the owner of a tool set supplies; the set adds the drawing callbacks and the timeframe check. */
+/** What the owner of a tool set supplies; the set adds the drawing callbacks, the timeframe check and Shift. */
 export type ChartToolHostBase = Omit<
   ChartToolHost,
-  'drawingShownOnTimeframe' | 'drawingPlaced' | 'drawingsChanged' | 'panes'
+  'drawingShownOnTimeframe' | 'drawingPlaced' | 'drawingsChanged' | 'panes' | 'isShiftHeld'
 >;
 
 /** Why the host resets its tools. */

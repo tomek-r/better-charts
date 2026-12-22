@@ -6,25 +6,18 @@ import type { DrawingRef, DrawingStackEntry, DrawingZOrder } from '../drawings/d
 import type { DrawingTimeframeVisibility } from '../drawings/timeframeVisibility';
 import type { SettingValues } from '../settings/settingInputs';
 import { PaneScopedGeometry, type IndicatorPanes } from './paneGeometry';
+import { resolveTool, type ResolvedChartTool } from './resolvedTool';
 import type {
   ChartDrawingPaintTarget,
   ChartDrawingTextEditRequest,
   ChartDrawTarget,
   ChartPointerUpOutcome,
-  ChartTool,
   ChartToolDefinition,
   ChartToolHost,
   ChartToolHostBase,
   ChartToolPanes,
   ChartToolResetReason,
 } from './toolContract';
-
-/**
- * A tool with every optional member defaulted: `resolveTool` is the single place a missing member
- * means a no-op. `drawings` stays undefined when a tool places no drawings, which is how the set
- * knows to skip it.
- */
-type ResolvedChartTool = Required<Omit<ChartTool, 'drawings'>> & Pick<ChartTool, 'drawings'>;
 
 /** A registered tool: what the app says about it and the instance the engine built. */
 interface ToolEntry {
@@ -48,31 +41,12 @@ export interface ChartToolSetListeners {
   readonly panes?: IndicatorPanes;
 }
 
-function resolveTool(tool: ChartTool): ResolvedChartTool {
-  return {
-    hasGesture: () => tool.hasGesture?.() ?? false,
-    activate: () => tool.activate?.(),
-    deactivate: () => tool.deactivate?.(),
-    pointerDown: (x, y, purpose) => tool.pointerDown?.(x, y, purpose) ?? false,
-    pointerMove: (x, y) => tool.pointerMove?.(x, y) ?? false,
-    pointerUp: (outcome) => tool.pointerUp?.(outcome) ?? false,
-    pointerHover: (x, y) => tool.pointerHover?.(x, y),
-    pointerLeave: () => tool.pointerLeave?.(),
-    cancelGesture: () => tool.cancelGesture?.(),
-    drawings: tool.drawings,
-    draw: (target) => tool.draw?.(target),
-    drawDrawing: (target, drawingId) => tool.drawDrawing?.(target, drawingId),
-    barsChanged: () => tool.barsChanged?.(),
-    reset: (reason) => tool.reset?.(reason),
-    dispose: () => tool.dispose?.(),
-    testApi: () => tool.testApi?.(),
-  };
-}
-
 /** The pointer and selection commands the chart's input routing sends to the active tool. */
 export interface ChartToolInput {
   isPlacementToolActive(): boolean;
   selectTool(id: string): void;
+  /** Whether Shift is held: the routing reports it on every press and move, before it routes them. */
+  setShiftHeld(held: boolean): void;
   pointerDown(x: number, y: number): boolean;
   pointerMove(x: number, y: number): boolean;
   pointerUp(outcome: ChartPointerUpOutcome): boolean;
@@ -106,6 +80,8 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
   private gesturePane: DrawingPaneId = PRICE_PANE;
   /** The timeframe the last `barsChanged` saw, so a selection is dropped on a switch and not on a live tick. */
   private lastTimeframe: string;
+  /** Whether Shift is held: the pointer routing reports it before each press and move it routes. */
+  private shiftHeld = false;
 
   constructor(
     definitions: readonly ChartToolDefinition[],
@@ -146,6 +122,11 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
   /** Whether a tool that places drawings (not a pointer tool) is active. */
   isPlacementToolActive(): boolean {
     return this.activeEntry.definition.placesDrawings;
+  }
+
+  /** Whether Shift is held right now, which every tool's host answers its gesture from. */
+  setShiftHeld(held: boolean): void {
+    this.shiftHeld = held;
   }
 
   /** Makes a tool the active one after dropping any half-placed drawing; picking the active tool again is a no-op. */
@@ -395,6 +376,7 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
       drawingShownOnTimeframe: (drawingId) => this.registry.isShownHere({ toolId, drawingId }),
       drawingPlaced: (drawingId) => this.registry.commitDrawing(toolId, drawingId, this.gesturePane),
       drawingsChanged: () => this.listeners.drawingsChanged(),
+      isShiftHeld: () => this.shiftHeld,
       // Absent while the owner shows no editor, so a tool drops the request instead of a no-op call.
       ...(requestTextEdit === undefined ? {} : this.textEditRequest(requestTextEdit)),
     };
