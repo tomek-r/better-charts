@@ -1601,9 +1601,11 @@ export async function installTauriStub(
         const older = (recorded(args.symbol, timeframe)?.candles ?? []).filter(
           (candle) => beforeMs === null || candle.timeMs < beforeMs,
         );
+        // Read here, not in the delayed answer, so a refusal the test switches off after the request still refuses it.
+        const refused = indicatorSeriesUnavailable;
         // Async emit, like the other history answers: the request resolves before its page lands.
         setTimeout(() => {
-          if (indicatorSeriesUnavailable) {
+          if (refused) {
             emit('indicator-series-unavailable', {
               key: args.key,
               symbol: args.symbol,
@@ -1630,9 +1632,11 @@ export async function installTauriStub(
         const maxTicks = Math.max(1, Math.floor(Number(args.maxTicks)) || 1);
         const recordedTicks = opts.recordedTicks?.find((record) => record.symbol === args.symbol)?.ticks ?? [];
         const insideRange = recordedTicks.filter((tick) => tick.timeMs >= fromMs && tick.timeMs < toMs);
+        // Read here, not in the delayed answer, so a refusal the test switches off after the request still refuses it.
+        const refused = indicatorTicksUnavailable;
         // Async emit, like the other history answers: the request resolves before its page lands.
         setTimeout(() => {
-          if (indicatorTicksUnavailable) {
+          if (refused) {
             emit('indicator-ticks-unavailable', {
               key: args.key,
               symbol: args.symbol,
