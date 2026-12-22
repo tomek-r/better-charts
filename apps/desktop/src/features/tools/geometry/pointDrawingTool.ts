@@ -309,6 +309,10 @@ export class PointDrawingTool implements ChartTool {
     });
   }
 
+  /**
+   * A move drives the gesture it belongs to; with no gesture in progress it tracks what the pointer rests
+   * on, which every tool hears, so a drawing of a tool that is not active keeps its own highlight.
+   */
   pointerMove(x: number, y: number): boolean {
     if (this.drag !== null) {
       return this.moveDrag(x, y);
@@ -318,7 +322,10 @@ export class PointDrawingTool implements ChartTool {
       this.host.requestRepaint();
       return true;
     }
-    this.trackHoveredHandle(x, y);
+    if (!this.hasGesture()) {
+      this.trackHoveredHandle(x, y);
+      this.trackHoveredPart(x, y);
+    }
     return false;
   }
 
@@ -338,9 +345,14 @@ export class PointDrawingTool implements ChartTool {
     this.trackHoveredPart(x, y);
   }
 
-  /** The pointer left the pane: the part it rested on is no longer hovered. */
+  /** The pointer left the pane: neither the handle nor the part it rested on stays hovered, painted at most once. */
   pointerLeave(): void {
-    this.dropHoveredPart();
+    const hovered = this.hoveredHandleId !== null || this.hoveredPart !== null;
+    this.hoveredHandleId = null;
+    this.hoveredPart = null;
+    if (hovered) {
+      this.host.requestRepaint();
+    }
   }
 
   pointerUp(outcome: ChartPointerUpOutcome): boolean {
@@ -639,15 +651,6 @@ export class PointDrawingTool implements ChartTool {
     }
     const part = this.spec.hoverPartAt?.(x, y, this.contextFor(entry)) ?? null;
     return part === null ? null : { drawingId: entry.id, part };
-  }
-
-  /** Forgets the part the pointer rested on, repainting away the highlight it left on the drawing. */
-  private dropHoveredPart(): void {
-    if (this.hoveredPart === null) {
-      return;
-    }
-    this.hoveredPart = null;
-    this.host.requestRepaint();
   }
 
   /** Forgets the part of that drawing the pointer rested on: a drawing the chart does not select has none. */

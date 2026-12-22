@@ -41,7 +41,7 @@ export interface ChartToolSetListeners {
   readonly panes?: IndicatorPanes;
 }
 
-/** The pointer and selection commands the chart's input routing sends to the active tool. */
+/** The pointer and selection commands the chart's input routing sends to the tool set. */
 export interface ChartToolInput {
   isPlacementToolActive(): boolean;
   selectTool(id: string): void;
@@ -186,9 +186,13 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
     this.onPointer(PRICE_PANE, x, y, (localX, localY) => this.activeEntry.tool.pointerHover(localX, localY));
   }
 
+  /**
+   * The pointer left the pane: every tool hears it, so a highlight a drawing of a tool that is not active
+   * holds drops too, and the hover point a tool becoming active replays is forgotten.
+   */
   pointerLeave(): void {
     this.hoverPoint = null;
-    this.activeEntry.tool.pointerLeave();
+    this.tools().forEach((tool) => tool.pointerLeave());
   }
 
   /**
