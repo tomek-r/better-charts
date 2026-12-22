@@ -153,7 +153,7 @@ test('keepStrokeOf leaves a row width and dash out but keeps its colour', () => 
 });
 
 test('every-line line buttons appear only while their target list is not empty', () => {
-  expect(drawingToolbarButtonOrder({ everyLine: everyLineSettingsOf(RETRACEMENT_STYLES) })).toEqual([
+  expect(drawingToolbarButtonOrder({ everyLine: everyLineSettingsOf(RETRACEMENT_STYLES) }, {})).toEqual([
     'grip',
     'lineColor',
     'lineWidth',
@@ -164,7 +164,7 @@ test('every-line line buttons appear only while their target list is not empty',
     'remove',
     'more',
   ]);
-  expect(drawingToolbarButtonOrder({ everyLine: { colors: [], widths: [], dashes: [] } })).toEqual([
+  expect(drawingToolbarButtonOrder({ everyLine: { colors: [], widths: [], dashes: [] } }, {})).toEqual([
     'grip',
     'settings',
     'lock',

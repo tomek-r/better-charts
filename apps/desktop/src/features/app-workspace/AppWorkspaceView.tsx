@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppLifecycle } from '../../lifecycle/AppLifecycle';
-import { isAltOnly } from '../../shared/ui/keyboard/shortcutKeys';
+import { isToolShortcut } from '../../shared/ui/keyboard/shortcutKeys';
 import { useKeepMousePointerShown } from '../../shared/ui/keyboard/useKeepMousePointerShown';
 import { offersTextEditing } from '../../shared/ui/textEditing/textEditingTarget';
 import { AccountSwitchGuard } from '../account-switch/AccountSwitchGuard';
@@ -68,22 +68,24 @@ function SymbolChangeTicketReset() {
 }
 
 /**
- * The drawing tools as a whole: the rail of every registered tool, and the Alt bindings the plugins
+ * The drawing tools as a whole: the rail of every registered tool, and the keyboard bindings the plugins
  * declare, both activating a tool the one way the chart and the app agree on.
  */
 function DrawingToolsView() {
   const { activeChartToolId } = useChartDrawing();
   const activateTool = useActivateChartTool();
 
-  // The plugin that declares an Alt binding for the pressed key becomes the active tool, the same way picking
-  // it from the rail does. Nothing is claimed while a field is being typed in, so the chart's keys never eat a
-  // letter meant for an input.
+  // The plugin whose declared binding the pressed keys make becomes the active tool, the same way picking it
+  // from the rail does; whether Shift is part of the chord is the binding's to name. Nothing is claimed while a
+  // field is being typed in, so the chart's keys never eat a letter meant for an input.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!isAltOnly(event) || offersTextEditing(event.target)) {
+      if (offersTextEditing(event.target)) {
         return;
       }
-      const plugin = CHART_TOOL_PLUGINS.find((candidate) => candidate.shortcut?.code === event.code);
+      const plugin = CHART_TOOL_PLUGINS.find(
+        (candidate) => candidate.shortcut !== undefined && isToolShortcut(event, candidate.shortcut),
+      );
       if (plugin === undefined) {
         return;
       }

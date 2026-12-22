@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import type { ToolShortcut } from '../../shared/ui/keyboard/shortcutKeys';
 import type { ChartDrawingRecord } from '../chart/engine/drawings/drawingRecord';
 import type { ChartToolDefinition } from '../chart/engine/tools/toolContract';
 
@@ -28,24 +29,34 @@ export interface EveryLineTargets {
 interface ToolbarStyleShared {
   /** The colour row that recolours every line the drawing paints, which the line colour button edits instead. */
   readonly oneColorStyleId?: string;
+  /** The colour row the fill colour button edits. */
   readonly fillColorId?: string;
+  /** Whether the fill button shows only while the fill row's own `visible` value is true. */
+  readonly fillShownWhileOn?: true;
   readonly textColorId?: string;
   readonly textInputId?: string;
 }
 
-/** A tool whose line buttons edit one line row; it never declares `everyLine` beside `lineStyleId`. */
+/** A tool whose line buttons edit one line row or one stroke colour row; it never declares `everyLine` beside them. */
 interface ToolbarStyleOneLine extends ToolbarStyleShared {
+  /** The line row whose colour, width and dash pattern the three line quick-style buttons edit. */
   readonly lineStyleId?: string;
+  /** The colour row the line colour button edits, for a drawing whose line colour is a row of its own. */
+  readonly strokeColorId?: string;
+  /** The `int` input whose options the line width button offers and writes, for a drawing with no line row. */
+  readonly widthInputId?: string;
   readonly everyLine?: undefined;
 }
 
-/** A tool whose line buttons edit every line of the drawing at once; it never declares `lineStyleId` beside it. */
+/** A tool whose line buttons edit every line of the drawing at once; it never declares a line row beside it. */
 interface ToolbarStyleEveryLine extends ToolbarStyleShared {
   readonly everyLine: EveryLineTargets;
   readonly lineStyleId?: undefined;
+  readonly strokeColorId?: undefined;
+  readonly widthInputId?: undefined;
 }
 
-/** The quick-style rows of one drawing's toolbar: `lineStyleId` or `everyLine`, never both. */
+/** The quick-style rows of one drawing's toolbar: a line row, a stroke colour row with a width input, or every line. */
 type ToolbarStyle = ToolbarStyleOneLine | ToolbarStyleEveryLine;
 
 /**
@@ -75,15 +86,14 @@ export type ChartToolPlugin<Id extends string = string> = ChartToolDefinition & 
    */
   readonly railGroup?: { id: string; label: string; section?: string };
   /**
-   * The tool's keyboard binding. `code` is the key the browser reports (`KeyboardEvent.code`,
-   * so the layout the user types on does not matter) and `key` the letter the flyout shows.
-   * Held with Alt alone: Option on macOS, Alt everywhere else.
+   * The tool's keyboard binding, which the key handler activates the tool on and the flyout badges it
+   * with: held with Alt alone, or with Alt and Shift where the binding declares Shift.
    */
-  readonly shortcut?: { readonly code: string; readonly key: string };
+  readonly shortcut?: ToolShortcut;
   /**
    * The quick-style settings the drawing toolbar edits directly, by setting input id. A tool leaves out
-   * the ids it has no input for, which is how the toolbar gets the buttons it shows, and its line buttons
-   * edit either one line row (`lineStyleId`) or every line (`everyLine`), never both.
+   * the ids it has no input for, which is how the toolbar gets the buttons it shows. A tool declares its
+   * line as a line row, as a stroke colour row with a width input, or as every line, never as more than one.
    */
   readonly toolbarStyle?: ToolbarStyle;
   /**

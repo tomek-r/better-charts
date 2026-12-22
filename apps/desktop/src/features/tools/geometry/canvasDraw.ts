@@ -52,8 +52,11 @@ const TEXT_MASK_PADDING_Y = 4;
 const TEXT_LINE_HEIGHT_FACTOR = 1.25;
 /** How far a text aligned to an end of its line sits inside that end, at most a quarter of the line. */
 const TEXT_EDGE_INSET = 12;
-/** How far a text aligned to the top or the bottom of its line clears the line by. */
-const TEXT_ALIGN_CLEARANCE = 6;
+/**
+ * How far a text aligned to the top or the bottom of its line clears the line by, in pane CSS px. A drawing
+ * whose own geometry states the gap its text stands clear by takes this off the point it hands over.
+ */
+export const TEXT_ALIGN_CLEARANCE = 6;
 const TEXT_MASK_COLOR = palette.panel;
 const ADD_TEXT_COLOR = palette.muted;
 
@@ -135,14 +138,21 @@ export function strokePolyline(
   }
   for (const stretch of paneStretchesOf(points)) {
     if (stretch.length > 1) {
-      strokePaneStretch(ctx, stretch, style);
+      strokeConnectedPoints(ctx, stretch, style);
     }
   }
 }
 
-/** One unbroken stretch of a polyline, stroked in the style its row names. */
-function strokePaneStretch(ctx: CanvasRenderingContext2D, stretch: readonly PanePoint[], style: LineDrawStyle): void {
-  const [first, ...rest] = stretch;
+/**
+ * Points stroked in the given style with every point joined to the one after it, so a run of them reads as one
+ * line; no points paints nothing.
+ */
+export function strokeConnectedPoints(
+  ctx: CanvasRenderingContext2D,
+  points: readonly PanePoint[],
+  style: LineDrawStyle,
+): void {
+  const [first, ...rest] = points;
   if (first === undefined) {
     return;
   }

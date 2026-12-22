@@ -2,6 +2,11 @@ import type { ChartToolPlugin } from './chartToolPlugin';
 import { anchoredVolumeProfilePlugin } from './anchoredVolumeProfile/anchoredVolumeProfilePlugin';
 import { anchoredVwapPlugin } from './anchoredVwap/anchoredVwapPlugin';
 import { arrowPlugin } from './arrow/arrowPlugin';
+import { arrowLinePlugin } from './arrows/arrowLinePlugin';
+import { arrowMarkerPlugin } from './arrows/arrowMarkerPlugin';
+import { arrowMarkDownPlugin, arrowMarkUpPlugin } from './arrows/arrowMarkPlugin';
+import { brushPlugin } from './brushes/brushPlugin';
+import { highlighterPlugin } from './brushes/highlighterPlugin';
 import { barsPatternPlugin } from './forecast/barsPatternPlugin';
 import { ghostFeedPlugin } from './forecast/ghostFeedPlugin';
 import { disjointChannelPlugin } from './channels/disjointChannelPlugin';
@@ -44,6 +49,15 @@ import { modifiedSchiffPitchforkPlugin } from './pitchforks/modifiedSchiffPitchf
 import { pitchforkPlugin } from './pitchforks/pitchforkPlugin';
 import { schiffPitchforkPlugin } from './pitchforks/schiffPitchforkPlugin';
 import { longPositionPlugin, shortPositionPlugin } from './positions/positionPlugins';
+import { arcPlugin } from './shapes/arcPlugin';
+import { circlePlugin } from './shapes/circlePlugin';
+import { curvePlugin, doubleCurvePlugin } from './shapes/curvePlugin';
+import { ellipsePlugin } from './shapes/ellipsePlugin';
+import { pathPlugin } from './shapes/pathPlugin';
+import { polylinePlugin } from './shapes/polylinePlugin';
+import { rectanglePlugin } from './shapes/rectanglePlugin';
+import { rotatedRectanglePlugin } from './shapes/rotatedRectanglePlugin';
+import { trianglePlugin } from './shapes/trianglePlugin';
 
 /**
  * Every chart tool, pointers included, in rail order. Adding a tool is a folder
@@ -57,7 +71,8 @@ import { longPositionPlugin, shortPositionPlugin } from './positions/positionPlu
  * way, from Forecasting through Volume-based to Measurers, with the two
  * position tools, the position forecast, the bars pattern, the ghost feed and
  * the sector leading Forecasting before the anchored VWAP, and the anchored
- * VWAP leading the profile.
+ * VWAP leading the profile. The shapes group follows it, as Brushes, Arrows and
+ * Shapes.
  */
 export const CHART_TOOL_PLUGINS = [
   arrowPlugin,
@@ -106,6 +121,22 @@ export const CHART_TOOL_PLUGINS = [
   priceRangePlugin,
   dateRangePlugin,
   dateAndPriceRangePlugin,
+  brushPlugin,
+  highlighterPlugin,
+  arrowMarkerPlugin,
+  arrowLinePlugin,
+  arrowMarkUpPlugin,
+  arrowMarkDownPlugin,
+  rectanglePlugin,
+  rotatedRectanglePlugin,
+  pathPlugin,
+  circlePlugin,
+  ellipsePlugin,
+  polylinePlugin,
+  trianglePlugin,
+  arcPlugin,
+  curvePlugin,
+  doubleCurvePlugin,
 ] as const satisfies readonly ChartToolPlugin[];
 
 export type ChartToolId = (typeof CHART_TOOL_PLUGINS)[number]['id'];

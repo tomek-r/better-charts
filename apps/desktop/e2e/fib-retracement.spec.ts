@@ -15,6 +15,7 @@ import type { PointDrawingTool } from '../src/features/tools/geometry/pointDrawi
 import { EXTEND_RIGHT_INPUT_ID } from '../src/features/tools/lines/lineSettings';
 import { createPreviewToolHost } from './helpers/fakeToolHost';
 import { TEXT_CHAR_WIDTH_PX, withMeasuringDocument } from './helpers/measuringDocument';
+import { SILENT_PATH_CALLS } from './helpers/silentCanvas';
 
 /**
  * The Fib retracement tool: the two presses that place it, the level rows, the bands and the trend line it
@@ -192,15 +193,9 @@ function recordingHost(): { readonly host: ChartToolHost; readonly edits: ChartD
 /** A canvas context that records the text painted through it and ignores everything else. */
 function recordingContext(paintedTexts: string[]): CanvasRenderingContext2D {
   const context = {
-    save: () => undefined,
-    restore: () => undefined,
-    beginPath: () => undefined,
-    moveTo: () => undefined,
-    lineTo: () => undefined,
-    closePath: () => undefined,
+    ...SILENT_PATH_CALLS,
     fill: () => undefined,
     stroke: () => undefined,
-    setLineDash: () => undefined,
     fillRect: () => undefined,
     arc: () => undefined,
     roundRect: () => undefined,

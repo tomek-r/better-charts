@@ -65,7 +65,7 @@ export const RIGHT_END_INPUT_ID = 'rightEnd';
 export type LineEndStyle = 'normal' | 'arrow';
 
 /** The choices a line end offers, as TradingView writes them. */
-const LINE_END_CHOICES: readonly SettingInputEnumOption[] = [
+export const LINE_END_CHOICES: readonly SettingInputEnumOption[] = [
   { value: 'normal', title: 'Normal' },
   { value: 'arrow', title: 'Arrow' },
 ];

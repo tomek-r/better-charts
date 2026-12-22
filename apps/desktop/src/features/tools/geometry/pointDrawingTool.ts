@@ -37,6 +37,7 @@ import {
   drawStyledSegment,
   type TextHitBox,
 } from './canvasDraw';
+import { MIN_FREEHAND_ANCHORS, type FreehandStroke } from './freehandStroke';
 import type { LineDrawStyle } from './lineSettingsSchemas';
 import { routePress } from './paneBounds';
 
@@ -137,7 +138,6 @@ export interface GeometricTextBox extends TextHitBox {
   /** The text the drawing carries now, which the editor opens with. */
   readonly currentText: string;
 }
-
 /** What one kind of geometric drawing is: its anchors, its pixels and the handles it offers. */
 export interface GeometricToolSpec {
   readonly toolId: string;
@@ -155,6 +155,14 @@ export interface GeometricToolSpec {
    * so finishing a drawing changes nothing it paints. Omitted starts every drawing at the defaults.
    */
   placedSettings?(host: ChartToolHost, anchors: readonly GeometricAnchor[]): SettingValues;
+  /**
+   * The collector one freehand stroke is drawn into: naming it makes the placement a whole stroke per gesture
+   * instead of an anchor per press, and `pointCount` bounds no stroke. The press adds the stroke's first
+   * anchor, every move with the button held adds the next one, and the release ends the stroke as one drawing
+   * — which leaves the tool picked for the next stroke. A stroke of one anchor is dropped, and so is one that
+   * a cancelled release or Escape ends.
+   */
+  freehandPlacement?(): FreehandStroke;
   /** What each of its anchors holds: a time, a price, or both. */
   readonly anchorKind: ChartDrawingAnchor;
   readonly rules: ChartDrawingRules;
@@ -312,6 +320,8 @@ export class PointDrawingTool implements ChartTool {
   private pressed: GeometricAnchor | null = null;
   /** Where the pointer is while a drawing is placed, for the rubber band. */
   private hover: GeometricAnchor | null = null;
+  /** The stroke a freehand press opened, which lives while the button it was pressed with stays down. */
+  private stroke: FreehandStroke | null = null;
   private drag: DrawingDrag | null = null;
   private textCue: TextCue | null = null;
   private hoveredHandleId: string | null = null;
@@ -352,6 +362,10 @@ export class PointDrawingTool implements ChartTool {
     if (this.drag !== null) {
       return this.moveDrag(x, y);
     }
+    const stroke = this.stroke;
+    if (stroke !== null) {
+      return this.growStroke(stroke, x, y);
+    }
     if (this.placement.length > 0) {
       this.followPlacementWithPointer(x, y);
       return true;
@@ -390,6 +404,10 @@ export class PointDrawingTool implements ChartTool {
   }
 
   pointerUp(outcome: ChartPointerUpOutcome): boolean {
+    const stroke = this.stroke;
+    if (stroke !== null) {
+      return this.endStroke(stroke, outcome);
+    }
     const commit = outcome === 'released';
     if (this.pressed !== null) {
       const anchor = this.pressed;
@@ -479,12 +497,60 @@ export class PointDrawingTool implements ChartTool {
 
   /** The first press of a drawing: inside the pane the placement tool consumes it, anchored or not. */
   private beginPlacement(x: number, y: number): boolean {
-    const anchor = magnetAnchorFromPointer(this.host, x, y, this.spec.anchorKind);
+    const anchor = this.pressAnchorAt(x, y);
     if (anchor !== null) {
       this.pressed = anchor;
       this.hover = anchor;
+      this.startStroke(anchor, x, y);
     }
     this.host.requestRepaint();
+    return true;
+  }
+
+  /**
+   * The anchor a press starts on, snapped by the magnet unless it opens a freehand stroke: a stroke follows the
+   * pointer, so a snapped first anchor would jump away from the rest of it.
+   */
+  private pressAnchorAt(x: number, y: number): GeometricAnchor | null {
+    const anchorAt = this.spec.freehandPlacement === undefined ? magnetAnchorFromPointer : anchorFromPointer;
+    return anchorAt(this.host, x, y, this.spec.anchorKind);
+  }
+
+  /**
+   * Opens the stroke a freehand press draws, with the pressed anchor as its first: a tool that places one
+   * anchor per press opens none.
+   */
+  private startStroke(anchor: GeometricAnchor, x: number, y: number): void {
+    const freehandPlacement = this.spec.freehandPlacement;
+    if (freehandPlacement === undefined) {
+      return;
+    }
+    const stroke = freehandPlacement();
+    stroke.add({ x, y }, anchor);
+    this.stroke = stroke;
+  }
+
+  /** A pointer travel under the button grows the freehand stroke once it stands far enough past the last anchor. */
+  private growStroke(stroke: FreehandStroke, x: number, y: number): boolean {
+    const anchor = anchorFromPointer(this.host, x, y, this.spec.anchorKind);
+    if (anchor !== null && stroke.add({ x, y }, anchor)) {
+      this.host.requestRepaint();
+    }
+    return true;
+  }
+
+  /**
+   * The release ends the freehand stroke: a released stroke of two anchors or more becomes a drawing, which
+   * leaves the tool picked for the next stroke, and every other ending drops it.
+   */
+  private endStroke(stroke: FreehandStroke, outcome: ChartPointerUpOutcome): boolean {
+    const anchors = stroke.anchors();
+    this.clearPlacement();
+    if (outcome !== 'released' || anchors.length < MIN_FREEHAND_ANCHORS) {
+      this.host.requestRepaint();
+      return true;
+    }
+    this.commitAnchors(this.completedAnchors(anchors));
     return true;
   }
 
@@ -539,26 +605,35 @@ export class PointDrawingTool implements ChartTool {
   }
 
   private commitPlacement(): void {
-    const anchors = this.completedAnchorsOf();
+    const anchors = this.completedAnchors(this.placement);
+    this.clearPlacement();
+    this.commitAnchors(anchors);
+  }
+
+  /** The anchors the drawing is committed with: the pressed ones, once the chart has completed or refused them. */
+  private completedAnchors(pressed: readonly GeometricAnchor[]): GeometricAnchor[] | null {
+    const complete = this.spec.completeAnchors;
+    if (complete === undefined) {
+      return [...pressed];
+    }
+    return complete(this.host, pressed);
+  }
+
+  /**
+   * One finished drawing: handed to the collection and reported to the app. A freehand placement leaves the
+   * tool picked for the next stroke, and every other placement returns to the default tool.
+   */
+  private commitAnchors(anchors: readonly GeometricAnchor[] | null): void {
     if (anchors === null) {
       this.host.requestRepaint();
       return;
     }
     const drawingId = this.addDrawing(anchors);
-    this.host.returnToDefaultTool();
+    if (this.spec.freehandPlacement === undefined) {
+      this.host.returnToDefaultTool();
+    }
     this.host.drawingPlaced(drawingId);
     this.host.requestRepaint();
-  }
-
-  /**
-   * The anchors a finished placement commits: the ones its spec completes them to, the pressed ones while
-   * it completes none, or null while it cannot place them. The placement is dropped in every case.
-   */
-  private completedAnchorsOf(): GeometricAnchor[] | null {
-    const pressed = this.placement;
-    this.clearPlacement();
-    const complete = this.spec.completeAnchors;
-    return complete === undefined ? pressed : complete(this.host, pressed);
   }
 
   private addDrawing(anchors: readonly GeometricAnchor[]): string {
@@ -578,14 +653,20 @@ export class PointDrawingTool implements ChartTool {
     return placed === undefined ? this.defaultSettings : { ...this.defaultSettings, ...placed };
   }
 
+  /** Forgets the half-placed gesture: the anchors placed, the press in hand and the stroke being drawn. */
   private clearPlacement(): void {
     this.placement = [];
+    this.stroke = null;
     this.pressed = null;
     this.hover = null;
   }
 
-  /** The anchors a preview paints: the ones already clicked, then the pointer's own, held to Shift's rule. */
-  private previewAnchors(): GeometricAnchor[] | null {
+  /** The anchors a preview paints: the stroke being drawn, or the ones clicked and the tip held to Shift's rule. */
+  private previewAnchors(): readonly GeometricAnchor[] | null {
+    const stroke = this.stroke;
+    if (stroke !== null) {
+      return stroke.anchors();
+    }
     const tip = this.pressed ?? this.hover;
     const anchors = tip === null ? [...this.placement] : [...this.placement, this.placedAnchorOf(tip)];
     if (anchors.length === 0) {

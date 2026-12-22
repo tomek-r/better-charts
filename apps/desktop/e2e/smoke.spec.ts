@@ -283,18 +283,19 @@ test('the chart paints when the webview reports the invalid language tag "C" (Li
 });
 
 test.describe('tool rail', () => {
-  test('the pointer, line, Fibonacci and Gann, forecasting, magnet and lock groups are the six entries; menus start closed', async ({
+  test('the pointer, line, Fibonacci and Gann, forecasting, shapes, magnet and lock groups are the seven entries; menus start closed', async ({
     page,
   }) => {
     const { pageErrors, consoleErrors } = await gotoWithStub(page);
     const buttons = page.locator('.tool-rail .tool-rail-btn');
-    await expect(buttons).toHaveCount(6);
+    await expect(buttons).toHaveCount(7);
     await expect(buttons.nth(0)).toHaveAttribute('aria-label', 'Pointer tools');
     await expect(buttons.nth(1)).toHaveAttribute('aria-label', 'Trend line tools');
     await expect(buttons.nth(2)).toHaveAttribute('aria-label', 'Fibonacci and Gann tools');
     await expect(buttons.nth(3)).toHaveAttribute('aria-label', 'Forecasting and measuring tools');
-    await expect(buttons.nth(4)).toHaveAttribute('aria-label', 'Magnet');
-    await expect(buttons.nth(5)).toHaveAttribute('aria-label', 'Lock');
+    await expect(buttons.nth(4)).toHaveAttribute('aria-label', 'Brushes, arrows and shapes');
+    await expect(buttons.nth(5)).toHaveAttribute('aria-label', 'Magnet');
+    await expect(buttons.nth(6)).toHaveAttribute('aria-label', 'Lock');
     // The magnet opens the rail's last section, which holds the magnet and the lock.
     await expect(page.locator('.tool-rail > :nth-last-child(3)')).toHaveClass('tool-rail-sep');
     await expect(page.locator('.tool-rail > :nth-last-child(2)')).toHaveAttribute('data-tool-group', 'magnet');

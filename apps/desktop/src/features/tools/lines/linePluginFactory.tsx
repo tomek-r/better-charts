@@ -111,6 +111,8 @@ export interface LinePluginDefinition<Id extends string> {
   readonly label: string;
   readonly icon: ChartToolIconSpec;
   readonly shortcut?: { readonly code: string; readonly key: string };
+  /** The rail group the tool sits under; omitted puts it among the trend line tools. */
+  readonly railGroup?: ChartToolPlugin['railGroup'];
   /**
    * Whether the drawing carries a label: the factory then declares the shared text inputs, the toolbar's
    * text colour button and the inline editor, so no plugin repeats them. A line tool is labelled unless
@@ -231,7 +233,7 @@ function linePluginOf<Id extends string>(
     label: definition.label,
     icon: definition.icon,
     shortcut: definition.shortcut,
-    railGroup: TREND_LINES_RAIL_GROUP,
+    railGroup: definition.railGroup ?? TREND_LINES_RAIL_GROUP,
     cursor: 'crosshair',
     placesDrawings: true,
     inputs: spec.rules.inputs,
