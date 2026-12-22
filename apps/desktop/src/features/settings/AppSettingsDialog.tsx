@@ -217,8 +217,8 @@ export function AppSettingsDialog({
                   Bridge connection
                   <button
                     type="button"
-                    className="section-info-trigger"
-                    aria-label="How to set up the bridge connection"
+                    className="section-install-button"
+                    aria-label="Install in MetaTrader 5"
                     aria-haspopup="dialog"
                     aria-expanded={guideOpen}
                     disabled={busy}
@@ -227,7 +227,7 @@ export function AppSettingsDialog({
                       onOpenGuide();
                     }}
                   >
-                    <InfoIcon />
+                    Install
                   </button>
                 </h3>
                 <SettingsTextField

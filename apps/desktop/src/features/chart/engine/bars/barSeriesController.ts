@@ -47,8 +47,9 @@ export class BarSeriesController {
     private readonly candles: ISeriesApi<'Candlestick'>,
     chart: IChartApi,
   ) {
-    // Built after the surface's series (see createChartSurface), so its series paints above them.
-    this.barStyle = new BarStyleSeries(chart);
+    // The bars take the anchor's paint order when they are added, so their place does not depend on the
+    // order the surface's own series arrive in.
+    this.barStyle = new BarStyleSeries(chart, this.candles);
   }
 
   get bars(): readonly RenderBar[] {
@@ -64,8 +65,8 @@ export class BarSeriesController {
   }
 
   /**
-   * Whether the chart builds its bars from ticks: such a bar has no MT5 series behind it, so a
-   * reading measured in bar lengths (the day change) has none.
+   * Whether the chart builds its bars from ticks: such a bar has no MT5 series behind it, so the
+   * previous day close is read from the host's daily candle rather than from the loaded bars.
    */
   get isTickBars(): boolean {
     return isTickBuiltInterval(this.period);

@@ -249,11 +249,18 @@ async fn history_reader_refusals_leave_the_live_ea_session_untouched() {
             assert!(message.contains(trading_core::protocol::history_reader_version()));
             assert!(message.contains("0.999"), "{message}");
         }
-        // Neither the session nor the status the EA published moved.
+        // The EA session stays live and connected; only the outdated reader
+        // reports itself on the status, as the update notice it needs.
         let status = harness.state.status.lock().unwrap().clone();
         assert_eq!(status.state, BridgeConnectionState::Connected, "{case:?}");
-        assert_eq!(status.message, None, "{case:?}");
         assert!(!status.history_reader_connected, "{case:?}");
+        if matches!(case, HistoryRefusal::WrongVersion) {
+            assert!(status.component_outdated, "{case:?}");
+            assert_eq!(status.message.as_deref(), Some(message), "{case:?}");
+        } else {
+            assert!(!status.component_outdated, "{case:?}");
+            assert_eq!(status.message, None, "{case:?}");
+        }
         assert_eq!(
             harness.state.current_session.lock().unwrap().as_deref(),
             Some(handshake.session.as_str()),
@@ -272,6 +279,63 @@ async fn history_reader_refusals_leave_the_live_ea_session_untouched() {
             "{case:?}: a refused history connection never reports a protocol error"
         );
     }
+}
+
+#[tokio::test]
+async fn a_bound_history_reader_clears_the_outdated_reader_refusal() {
+    let (harness, _ea, handshake) = start_ea_session().await;
+    let mut hello = history_hello(None, ServiceOffer::all());
+    HistoryRefusal::WrongVersion.apply(&mut hello);
+    let mut refused = BridgeClient::connect(harness.addr).await.unwrap();
+    refused.send(hello).await.unwrap();
+    let _ = refused.recv(FRAME_DEADLINE).await.expect("version refusal");
+    let refused_status = harness.state.status.lock().unwrap().clone();
+    assert!(refused_status.component_outdated);
+    assert!(refused_status.message.is_some());
+
+    let (_service, _ack) =
+        bind_history_reader(&harness, &handshake.session, ServiceOffer::all()).await;
+    let bound_status = harness.state.status.lock().unwrap().clone();
+    assert!(bound_status.history_reader_connected);
+    assert!(!bound_status.component_outdated);
+    assert_eq!(bound_status.message, None);
+}
+
+#[tokio::test]
+async fn a_reconnecting_outdated_history_reader_reports_itself_once() {
+    let (harness, _ea, _handshake) = start_ea_session().await;
+    for _ in 0..2 {
+        let mut hello = history_hello(None, ServiceOffer::all());
+        HistoryRefusal::WrongVersion.apply(&mut hello);
+        let mut client = BridgeClient::connect(harness.addr).await.unwrap();
+        client.send(hello).await.unwrap();
+        let _ = client.recv(FRAME_DEADLINE).await.expect("version refusal");
+    }
+    let reports = harness
+        .events
+        .events()
+        .into_iter()
+        .filter(|(event, payload)| event == "bridge-status" && payload["componentOutdated"] == true)
+        .count();
+    assert_eq!(reports, 1, "the same refusal is reported once");
+}
+
+#[tokio::test]
+async fn an_outdated_history_reader_beside_a_bound_one_changes_nothing() {
+    let attached = attach_history_reader().await;
+    let before = attached.harness.state.status.lock().unwrap().clone();
+    let mut hello = history_hello(None, ServiceOffer::all());
+    HistoryRefusal::WrongVersion.apply(&mut hello);
+    let mut old = BridgeClient::connect(attached.harness.addr).await.unwrap();
+    old.send(hello).await.unwrap();
+    let refusal = old.recv(FRAME_DEADLINE).await.expect("version refusal");
+    assert_eq!(refusal.payload["code"], "UNSUPPORTED_VERSION");
+    let after = attached.harness.state.status.lock().unwrap().clone();
+    assert_eq!(
+        after, before,
+        "an old reader beside a bound one publishes nothing"
+    );
+    assert!(after.history_reader_connected);
 }
 
 #[tokio::test]

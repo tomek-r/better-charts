@@ -31,8 +31,8 @@ export interface ChartReadoutSeams {
   readonly labels: TimeFormatSink;
   /** The bar cache: what the lines print, the columns paint from and the countdown mirrors. */
   readonly data: BarSeriesController;
-  /** The bar under the pointer and the indicator rows the chart's one status line draws. */
-  readonly indicators: Pick<ChartIndicators, 'hoveredBar' | 'setStatusLine'>;
+  /** The bar under the pointer, the indicator rows and the daily series the chart's one status line draws. */
+  readonly indicators: Pick<ChartIndicators, 'hoveredBar' | 'setStatusLine' | 'seriesSource'>;
   /** The shown symbol, which the OHLC line names and the countdown tags. */
   readonly symbol: () => string;
   /** The quote as the price axis draws it, which the countdown tag reads and sits under. */
@@ -102,7 +102,7 @@ export class ChartReadouts {
   constructor(private readonly seams: ChartReadoutSeams) {
     const { hoveredBar } = seams.indicators;
     this.timeLabels = new ChartTimeZoneDisplay(seams.chart, seams.labels, this.brokerTime);
-    this.readout = new OhlcReadout(seams.host, seams.data, hoveredBar, seams.symbol);
+    this.readout = new OhlcReadout(seams.host, seams.data, hoveredBar, seams.symbol, seams.indicators.seriesSource);
     this.marketStatus = new MarketStatusIndicator(this.readout.container());
     this.footprints = new ChartFootprintView(
       this.readout.container(),

@@ -13,6 +13,26 @@ HISTORY_READER = (ROOT / "mql5/bridge/Experts/BetterChartsHistoryReader.mq5").re
 
 
 class BridgeEaSourceGuards(unittest.TestCase):
+    def test_ea_forgets_ready_ticks_once_per_broker_link_change(self):
+        on_timer = EA.split("void OnTimer()\n", 1)[1].split("int OnInit()\n", 1)[0]
+        self.assertIn("ForgetReadyTicksOnLinkChange();", on_timer)
+        self.assertNotIn("ForgetReadyTicks();", on_timer)
+        self.assertLess(
+            on_timer.index("ForgetReadyTicksOnLinkChange();"),
+            on_timer.index("if(g_state==BRIDGE_DISCONNECTED) { TryConnect(); return; }"))
+        # Both edges clear, because the history reader can mark a symbol while the link is down.
+        forget = EA.split("void ForgetReadyTicksOnLinkChange()\n", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn("if(link_up==g_ready_ticks_link_up) return;", forget)
+        self.assertLess(
+            forget.index("if(link_up==g_ready_ticks_link_up) return;"),
+            forget.index("ForgetReadyTicks();"))
+        on_init = EA.split("int OnInit()\n", 1)[1].split("void OnDeinit(", 1)[0]
+        self.assertIn("ForgetReadyTicks();", on_init)
+        self.assertIn(
+            "g_ready_ticks_link_up=(TerminalInfoInteger(TERMINAL_CONNECTED)!=0);",
+            on_init,
+        )
+
     def test_trading_permission_is_shared_by_handshake_log_and_dispatch(self):
         helper = EA.split("bool TradingEnabled()", 1)[1].split("bool SendHello()", 1)[0]
         for flag in ("TERMINAL_CONNECTED", "TERMINAL_TRADE_ALLOWED", "MQL_TRADE_ALLOWED",
@@ -82,9 +102,28 @@ class BridgeEaSourceGuards(unittest.TestCase):
         guarded = EA[stream_start:calls[0].start()]
         self.assertIn("TERMINAL_CONNECTED", guarded)
         self.assertIn("SymbolIsSynchronized(", guarded)
+        # Both checks pass while MT5 still loads the ticks after a restart, so the
+        # stream also waits until the history reader has read the symbol's ticks.
+        self.assertIn("!GlobalVariableCheck(BRIDGE_TICKS_READY_PREFIX+symbol)", guarded)
         # The retry bookkeeping of the removed history page builder is gone with it.
         self.assertNotIn("StartTickReaderAttempt", EA)
         self.assertNotIn("g_tick_attempt_ms", EA)
+
+    def test_tick_stream_resumes_from_the_newest_sent_millisecond(self):
+        # An uncut frame resumes at the newest millisecond it sent, so a tick
+        # MT5 delivers late in that millisecond is still streamed; a cut frame
+        # resumes at to_ms, a millisecond the frame did not send.
+        stream = EA.split("bool PollTickStream(", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn("long next_from_ms=0;", stream)
+        self.assertIn("g_tick_stream_from_ms=next_from_ms;", stream)
+        self.assertNotIn("g_tick_stream_from_ms=to_ms;", stream)
+        decision = stream.split(
+            "if(fit==copied && copied<(int)g_max_ticks_per_page)", 1
+        )[1].split("if(kept==0)", 1)[0]
+        uncut, cut = decision.split("else", 1)
+        self.assertIn("to_ms=widest_to_ms;", uncut)
+        self.assertIn("next_from_ms=ticks[copied-1].time_msc;", uncut)
+        self.assertIn("next_from_ms=to_ms;", cut)
 
     def test_ea_never_calls_blocking_history_bar_api(self):
         self.assertIsNone(re.search(r"\biBarShift\s*\(", EA))
@@ -122,7 +161,7 @@ class BridgeEaSourceGuards(unittest.TestCase):
         # serves the chart's window and every page, so a history or tick history request
         # that reaches the EA's socket fails closed with a correlated error
         # naming the history reader, and the session stays up.
-        self.assertIn('#define BRIDGE_EXPERT_VERSION "1.026"', EA)
+        self.assertIn('#define BRIDGE_EXPERT_VERSION "1.030"', EA)
         # A symbol record carries the symbol's weekly quote hours (EA 1.025), which
         # the host uses to close an N-tick bar at a trading break.
         self.assertIn('\\"quote_sessions\\":"+QuoteSessionsJson(symbol)', EA)
@@ -148,6 +187,14 @@ class BridgeEaSourceGuards(unittest.TestCase):
         self.assertIn(r'\"tick_stream\":true', EA)
         self.assertNotIn("tick_price_counts", EA)
         self.assertNotIn("tick_footprint_counts", EA)
+
+    def test_unloaded_symbol_keeps_the_session(self):
+        poll = EA.split("void PollPendingSymbolInfo()", 1)[1].split("\n  }", 1)[0]
+        self.assertIn("if(!EnsureSymbol(symbol) || !HasValidSymbolMetadata(symbol)) return;", poll)
+        self.assertNotIn("unsupported symbol info request", poll)
+        timer = EA.split("void OnTimer()", 1)[1].split("int OnInit()", 1)[0]
+        self.assertIn("PollPendingSymbolInfo();", timer)
+        self.assertIn("ClearPendingSymbolSearch();\n   ClearPendingSymbolInfo();", EA)
 
     def test_ea_keeps_one_history_reader_open_from_its_own_template(self):
         # The bridge opens the reader itself from a copy of its own chart: only an
@@ -193,11 +240,11 @@ class BridgeEaSourceGuards(unittest.TestCase):
         )
         self.assertIn("if(g_reader_chart==0) return;", body)
         self.assertIn(name_check, body)
-        self.assertIn("ChartClose(g_reader_chart);", body)
+        self.assertIn("CloseOwnChart(g_reader_chart);", body)
         self.assertIn("g_reader_chart=0;", body)
         self.assertLess(
             body.index(name_check),
-            body.index("ChartClose(g_reader_chart);"),
+            body.index("CloseOwnChart(g_reader_chart);"),
         )
         on_deinit = EA.split("void OnDeinit(const int reason)\n", 1)[1].split(
             "void OnTick(", 1
@@ -208,8 +255,75 @@ class BridgeEaSourceGuards(unittest.TestCase):
             on_deinit.index("DeleteHistoryReaderTemplate();"),
         )
 
+    def test_a_leaving_copy_closes_only_a_chart_our_experts_opened(self):
+        for source in (EA, HISTORY_READER):
+            self.assertIn('#define BRIDGE_OWN_CHART_PREFIX "BetterChartsOwnChart."', source)
+            leave = source.split("void LeaveChart()\n", 1)[1].split("\n  }\n", 1)[0]
+            steps = ("ExpertRemove();", "if(!OwnChartIsEmpty()) return;", "CloseOwnChart(ChartID());")
+            for step in steps:
+                self.assertIn(step, leave)
+            for earlier, later in zip(steps, steps[1:]):
+                self.assertLess(leave.index(earlier), leave.index(later))
+            own_chart_empty = source.split("bool OwnChartIsEmpty()\n", 1)[1].split("\n  }\n", 1)[0]
+            for needle in ("GlobalVariableCheck(BRIDGE_OWN_CHART_PREFIX",
+                           "ChartIndicatorsTotal(", "CHART_WINDOWS_TOTAL", "ObjectsTotal("):
+                self.assertIn(needle, own_chart_empty)
+        self.assertEqual(EA.count("ExpertRemove();"), 1)
+        self.assertEqual(HISTORY_READER.count("ExpertRemove();"), 1)
+        accepted = EA.split("bool GiveWayToAcceptedCopy()\n", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn("LeaveChart();", accepted)
+
+    def test_ea_marks_every_chart_it_opens(self):
+        self.assertEqual(EA.count("ChartOpen(_Symbol,"), 2)
+        handoff = EA.split("bool HandOffToSavedChart()\n", 1)[1].split("\n  }\n", 1)[0]
+        reader = EA.split("bool OpenHistoryReaderChart()\n", 1)[1].split("\n  }\n", 1)[0]
+        for body in (handoff, reader):
+            self.assertIn("MarkOwnChart(chart);", body)
+            self.assertLess(body.index("ChartOpen(_Symbol,"), body.index("MarkOwnChart(chart);"))
+        self.assertIn("MarkOwnChart(ChartID());", handoff)
+        self.assertLess(handoff.index("MarkOwnChart(ChartID());"), handoff.index("LeaveChart();"))
+
+    def test_experts_leave_no_terminal_variables_behind(self):
+        # A chart mark dies with the chart it names, and the ready-tick marks die
+        # with the bridge, so no terminal variable outlives its reason to exist.
+        unmark = (
+            "if(reason==REASON_REMOVE || reason==REASON_CHARTCLOSE) "
+            "GlobalVariableDel(BRIDGE_OWN_CHART_PREFIX+IntegerToString(ChartID()));"
+        )
+        for name, source in (("ea", EA), ("reader", HISTORY_READER)):
+            with self.subTest(expert=name):
+                close = source.split("void CloseOwnChart(const long chart)\n", 1)[1].split(
+                    "\n  }\n", 1
+                )[0]
+                self.assertEqual(len(re.findall(r"\bChartClose\s*\(", source)), 1)
+                self.assertIn("ChartClose(chart);", close)
+                self.assertIn(
+                    "GlobalVariableDel(BRIDGE_OWN_CHART_PREFIX+IntegerToString(chart));",
+                    close,
+                )
+                on_deinit = source.split("void OnDeinit(const int reason)\n", 1)[1].split(
+                    "\n  }\n", 1
+                )[0]
+                self.assertIn(unmark, on_deinit)
+        ea_deinit = EA.split("void OnDeinit(const int reason)\n", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn("ForgetReadyTicks();", ea_deinit)
+
 
 class HistoryReaderSourceGuards(unittest.TestCase):
+    def test_reader_marks_a_symbol_only_after_reading_its_recent_ticks(self):
+        for source in (EA, HISTORY_READER):
+            self.assertIn('#define BRIDGE_TICKS_READY_PREFIX "BetterChartsTicksReady."', source)
+        read_tick_page = HISTORY_READER.split("bool ReadTickPage()\n", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn("MarkTicksReady(ticks,copied);", read_tick_page)
+        self.assertLess(
+            read_tick_page.index("copied=CopyTicks("),
+            read_tick_page.index("MarkTicksReady(ticks,copied);"))
+        mark = HISTORY_READER.split("void MarkTicksReady(const MqlTick &ticks[],const int copied)\n", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn("SYMBOL_TIME_MSC", mark)
+        self.assertLess(mark.index("SYMBOL_TIME_MSC"), mark.index("GlobalVariableSet("))
+        self.assertIn("ticks[copied-1].time_msc", mark)
+        self.assertNotIn("g_tick_to", mark)
+
     def test_history_reader_is_a_read_only_expert(self):
         # The bridge EA opens this program on a chart of its own, so it is an
         # expert with a timer, never a service.
@@ -230,6 +344,9 @@ class HistoryReaderSourceGuards(unittest.TestCase):
         self.assertRegex(HISTORY_READER, r"\bCopyRates\s*\(")
         self.assertIn("history_reader_version", HISTORY_READER)
         self.assertIn("history_hello", HISTORY_READER)
+        # A window of one bar is asked for by a chart that draws ticks, so the
+        # reader serves MT5's stored bar whatever the synchronized flag says.
+        self.assertIn("ready=(synchronized || bars==1);", HISTORY_READER)
 
     def test_tick_page_reads_one_tick_past_its_bound(self):
         # A page asks MT5 for one tick beyond its own bound and swaps the read
@@ -283,7 +400,7 @@ class HistoryReaderSourceGuards(unittest.TestCase):
                         on_timer.index("RunLoopTurn();"))
         give_way = HISTORY_READER.split("bool GiveWayToNewerCopy()\n", 1)[1].split("int OnInit()\n", 1)[0]
         self.assertIn("if(chart<=own_chart) continue;", give_way)
-        self.assertIn("ExpertRemove();", give_way)
+        self.assertIn("LeaveChart();", give_way)
 
     def test_page_indexes_live_only_as_long_as_their_page(self):
         # CHashMap::Clear keeps its buckets at peak size, so an index lives only

@@ -716,7 +716,7 @@ impl RangeSize {
     }
 
     /// Widest price distance one bar may cover: `high - low <= span`.
-    fn span(self) -> Decimal {
+    pub fn span(self) -> Decimal {
         self.tick_size * Decimal::from(self.ticks)
     }
 }

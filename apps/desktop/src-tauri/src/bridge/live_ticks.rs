@@ -7,6 +7,11 @@
 //! drops. The oldest instant any live reader may still ask for bounds the buffer
 //! from below, so no reader's range is trimmed away while it is reading, and a
 //! buffer no live reader follows keeps no tick at all.
+//!
+//! A frame may start at the newest millisecond already streamed and repeat that
+//! millisecond whole, because MT5 can still deliver more ticks of it later. A
+//! frame starting inside the covered span replaces the held ticks its range
+//! covers; the ticks past its end stay.
 
 use super::{chart_tick_live_edge, footprint_live_edge, profile_live_edge, BridgeState};
 use trading_core::protocol::{MarketTick, TickHistoryRequest, TickHistorySnapshot, TickStream};
@@ -31,19 +36,37 @@ pub(crate) struct LiveTickStream {
 }
 
 impl LiveTickStream {
-    /// Takes the next streamed frame. A frame that does not continue the span —
-    /// another symbol, nothing held yet, or a gap after a dropped frame —
-    /// restarts coverage at that frame; the retention bound stays, so a reader
-    /// asking from before the new span still finds its range uncovered.
+    /// Takes the next streamed frame. A continuing frame replaces the held ticks
+    /// inside `[frame.from_ms, frame.to_ms)` with the frame's own — a frame may
+    /// start at the newest millisecond already streamed and repeat that
+    /// millisecond whole, because MT5 can still deliver more ticks of it later —
+    /// and extends coverage to the later of the two ends, so the ticks past the
+    /// frame's end stay. A frame that does not continue the span — another
+    /// symbol, nothing held yet, or a gap before or after it — restarts coverage
+    /// at that frame; the retention bound stays, so a reader asking from before
+    /// the new span still finds its range uncovered.
     pub(crate) fn extend(&mut self, frame: &TickStream) {
         self.tick_size.clone_from(&frame.tick_size);
         if self.continues(frame) {
-            self.ticks.extend_from_slice(&frame.ticks);
-            self.covered_to_ms = frame.to_ms;
+            self.replace_covered_ticks(frame);
+            self.covered_to_ms = self.covered_to_ms.max(frame.to_ms);
         } else {
             self.cover(frame);
         }
         self.trim();
+    }
+
+    /// Replaces the held ticks inside `[frame.from_ms, frame.to_ms)` with the
+    /// frame's ticks, leaving the ticks past its end in place.
+    fn replace_covered_ticks(&mut self, frame: &TickStream) {
+        let replaced_from = self
+            .ticks
+            .partition_point(|tick| tick.time_ms < frame.from_ms);
+        let replaced_to = self
+            .ticks
+            .partition_point(|tick| tick.time_ms < frame.to_ms);
+        self.ticks
+            .splice(replaced_from..replaced_to, frame.ticks.iter().cloned());
     }
 
     /// The end of the span the stream covers, while it holds `symbol`.
@@ -91,9 +114,13 @@ impl LiveTickStream {
         })
     }
 
-    /// Whether `frame` carries on from the end of the span the stream covers.
+    /// Whether `frame` carries on from the span the stream covers: the same
+    /// symbol and a start inside the covered range, so a frame repeating the
+    /// newest millisecond already streamed continues it as a frame starting
+    /// exactly at its end does.
     fn continues(&self, frame: &TickStream) -> bool {
-        self.symbol.as_deref() == Some(frame.symbol.as_str()) && frame.from_ms == self.covered_to_ms
+        self.symbol.as_deref() == Some(frame.symbol.as_str())
+            && (self.covered_from_ms..=self.covered_to_ms).contains(&frame.from_ms)
     }
 
     /// Restarts coverage at `frame`, replacing the symbol, the span and the ticks.
@@ -318,6 +345,64 @@ mod tests {
         assert_eq!(answer.request_id, STREAMED_ANSWER_ID);
         assert!(answer.complete);
         assert_eq!(times(&answer), [100, 150, 200, 250]);
+    }
+
+    #[test]
+    fn a_frame_repeating_the_newest_millisecond_holds_each_tick_once_and_in_order() {
+        let mut stream = LiveTickStream::default();
+        stream.retain_from(Some(100));
+        stream.extend(&frame(SYMBOL, 100, 200, &[100, 150, 180]));
+        stream.extend(&frame(SYMBOL, 180, 300, &[180, 190, 280]));
+
+        assert_eq!(stream.covered_end(SYMBOL), Some(300));
+        let answer = stream
+            .answer(&request(SYMBOL, 100, 300, 10))
+            .expect("the repeated millisecond continues the span");
+        assert_eq!(
+            times(&answer),
+            [100, 150, 180, 190, 280],
+            "each tick is held once and in order"
+        );
+    }
+
+    #[test]
+    fn a_continuing_frame_ending_before_the_coverage_keeps_the_ticks_past_it() {
+        let mut stream = LiveTickStream::default();
+        stream.retain_from(Some(100));
+        stream.extend(&frame(SYMBOL, 100, 300, &[100, 150, 200, 250]));
+        stream.extend(&frame(SYMBOL, 150, 200, &[150, 160]));
+
+        assert_eq!(stream.covered_end(SYMBOL), Some(300));
+        let answer = stream
+            .answer(&request(SYMBOL, 100, 300, 10))
+            .expect("the ticks past the frame's end stayed covered");
+        assert_eq!(times(&answer), [100, 150, 160, 200, 250]);
+    }
+
+    #[test]
+    fn a_frame_starting_exactly_at_the_coverage_end_chains_the_span() {
+        let mut stream = LiveTickStream::default();
+        stream.retain_from(Some(100));
+        stream.extend(&frame(SYMBOL, 100, 200, &[100, 150]));
+        stream.extend(&frame(SYMBOL, 200, 300, &[250]));
+
+        let answer = stream
+            .answer(&request(SYMBOL, 100, 300, 10))
+            .expect("the frame from the coverage end on chained instead of restarting it");
+        assert_eq!(times(&answer), [100, 150, 250]);
+    }
+
+    #[test]
+    fn a_frame_starting_before_the_coverage_restarts_it() {
+        let mut stream = LiveTickStream::default();
+        stream.retain_from(Some(90));
+        stream.extend(&frame(SYMBOL, 100, 200, &[100, 150]));
+        stream.extend(&frame(SYMBOL, 90, 300, &[120, 250]));
+
+        let restarted = stream
+            .answer(&request(SYMBOL, 90, 300, 10))
+            .expect("coverage restarted at the earlier frame");
+        assert_eq!(times(&restarted), [120, 250]);
     }
 
     #[test]

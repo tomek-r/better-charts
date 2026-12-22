@@ -59,6 +59,7 @@ type BridgeMarketSession = Pick<
   | 'setLastSymbolSelection'
   | 'setSymbolLoading'
   | 'setTickPickPending'
+  | 'setOlderBarsProgress'
   | 'setHistoryWaitStartedAtMs'
   | 'setHistoryUnavailable'
   | 'targetSymbol'
@@ -100,6 +101,10 @@ export function createBridgeMarketRuntime(
   session: BridgeMarketSession,
   resources: BridgeMarketResources,
   tickBarsRef: { current: ChartTickBars | null },
+  savedWindowRestore: {
+    onWindowFailed: (symbol: string, timeframe: string) => boolean;
+    onWindowAccepted: (symbol: string | undefined, timeframe: string | undefined) => void;
+  },
 ) {
   const chartRef = resources.chart;
   const marketAdapterRef = resources.adapterRef;
@@ -114,6 +119,7 @@ export function createBridgeMarketRuntime(
     setLastSymbolSelection,
     setSymbolLoading,
     setTickPickPending,
+    setOlderBarsProgress,
     setHistoryWaitStartedAtMs,
     setHistoryUnavailable,
     targetSymbol,
@@ -161,6 +167,7 @@ export function createBridgeMarketRuntime(
     // The price the chart chose for its tick-built bars, which every read of this run is built from.
     priceBasis: () => chartPriceBasisRef.current,
     brokerNowMs,
+    onOlderBarsProgress: setOlderBarsProgress,
     // A restored tick interval of the symbol on screen has no window of its own to settle its pick: the
     // read's opening draw is what ends the loading screen, once its bars stand in place of the stale ones.
     onOpeningSettled: () => {
@@ -234,7 +241,14 @@ export function createBridgeMarketRuntime(
     candleFrame = undefined;
     const candles = [...pendingCandles.values()];
     pendingCandles.clear();
-    if (run.disposed || run.bridgeState !== 'connected' || !chartRef.current || candles.length === 0) {
+    if (
+      run.disposed ||
+      run.bridgeState !== 'connected' ||
+      !chartRef.current ||
+      // A chart that was put away shows no symbol, so a candle queued before it went is not its own.
+      !currentSymbolRef.current ||
+      candles.length === 0
+    ) {
       return;
     }
     // A tick-built interval draws quotes: a candle queued for the interval before it is not this chart's.
@@ -369,10 +383,14 @@ export function createBridgeMarketRuntime(
       }
       return;
     }
+    const askedAgain = savedWindowRestore.onWindowFailed(failure.symbol, failure.timeframe);
     if (isExpectedSelection(failure.symbol, failure.timeframe)) {
       clearLoadingTimeframe();
       endHistoryWait(historyWaitSetters);
-      setChartError(failure.kind === 'timeout' ? 'History request timed out.' : 'History request could not be sent.');
+      // The wait notice names a saved chart that is asked for again.
+      if (!(askedAgain && failure.kind === 'timeout')) {
+        setChartError(failure.kind === 'timeout' ? 'History request timed out.' : 'History request could not be sent.');
+      }
       finishPickedSymbol(failure.symbol, 'failed');
     }
   };
@@ -387,6 +405,7 @@ export function createBridgeMarketRuntime(
       return;
     }
     const { symbol, timeframe } = event.payload;
+    savedWindowRestore.onWindowFailed(symbol, timeframe);
     if (!isExpectedSelection(symbol, timeframe)) {
       return;
     }
@@ -455,6 +474,7 @@ export function createBridgeMarketRuntime(
   const readTicksInsteadOfWindow = (snapshot: MarketSnapshot, tickInterval: string) => {
     marketAdapterRef.current?.acceptSnapshot(snapshot);
     endHistoryWait(historyWaitSetters);
+    savedWindowRestore.onWindowAccepted(snapshot.symbol, snapshot.timeframe);
     clearLoadingTimeframe();
     if (!snapshot.symbol || targetSymbol.current !== snapshot.symbol) {
       return;
@@ -500,6 +520,7 @@ export function createBridgeMarketRuntime(
       return;
     }
     endHistoryWait(historyWaitSetters);
+    savedWindowRestore.onWindowAccepted(next.symbol, next.timeframe);
     finishPickedSymbol(next.symbol, 'settled');
     // An aggregated selection is shown as its own code, over the candles its base series brought.
     // An unset selection matches anything, so it keeps the snapshot's own timeframe, as before.

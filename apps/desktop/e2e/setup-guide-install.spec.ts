@@ -25,6 +25,9 @@ const INSTALL_AND_RESTART_BUTTON = 'Install and restart MT5';
 /** The target the stub's default installation resolves to, as both commands name it. */
 const PORTABLE_TARGET: Mt5InstallRequest = { terminalPath: DEFAULT_TERMINAL_PATH, mql5Path: PORTABLE_MQL5_PATH };
 
+/** The target both commands name once the user has picked the installation's user data folder. */
+const USER_DATA_TARGET: Mt5InstallRequest = { terminalPath: DEFAULT_TERMINAL_PATH, mql5Path: STANDARD_MQL5_PATH };
+
 /** The label the data-folder drop-down gives the installation's user data folder. */
 const USER_DATA_FOLDER = 'MetaTrader 5 — user data folder';
 
@@ -40,19 +43,62 @@ async function pickUserDataFolder(guide: Locator): Promise<void> {
   await chooseOption(guide.getByLabel('MetaTrader 5 data folder'), USER_DATA_FOLDER);
 }
 
+/** Opens the guide on the two data folders, picks the user data folder and moves on to the Install step. */
+async function openInstallStepWithUserDataFolder(
+  page: Page,
+  script: Pick<TauriStubOptions, 'failures' | 'installDelayMs' | 'restartDelayMs'> = {},
+): Promise<Locator> {
+  await gotoWithStub(page, { ...script, responses: TWO_FOLDER_RESPONSES });
+  const guide = await openSetupGuide(page);
+  await pickUserDataFolder(guide);
+  await guide.getByRole('button', { name: 'Next' }).click();
+  return guide;
+}
+
 /** Opens the guide on a stub with the given scripted answers, presses `button`, and returns the guide. */
 async function pressInstall(
   page: Page,
   button: string,
-  script: Pick<TauriStubOptions, 'responses' | 'failures'>,
+  script: Pick<TauriStubOptions, 'responses' | 'failures' | 'installDelayMs' | 'restartDelayMs'>,
 ): Promise<Locator> {
   await gotoWithStub(page, {
     responses: { ...CONNECTING_BRIDGE, ...(script.responses ?? {}) },
     failures: script.failures,
+    installDelayMs: script.installDelayMs,
+    restartDelayMs: script.restartDelayMs,
   });
   const guide = await openInstallStep(page);
   await guide.getByRole('button', { name: button }).click();
   return guide;
+}
+
+/** Closes the guide from its own Close button and waits until it has gone. */
+async function closeGuide(guide: Locator): Promise<void> {
+  await guide.getByRole('button', { name: 'Close setup guide' }).click();
+  await expect(guide).toBeHidden();
+}
+
+/** Opens the guide again from App settings: a run in flight or a failure leaves it where the user left it. */
+async function openGuideFromSettings(page: Page, guide: Locator): Promise<Locator> {
+  await page.getByRole('button', { name: 'Install in MetaTrader 5' }).click();
+  await expect(guide).toBeVisible();
+  return guide;
+}
+
+/** Closes the guide and opens it again from App settings, back on the Install step it left. */
+async function reopenInstallStep(page: Page, guide: Locator): Promise<Locator> {
+  await closeGuide(guide);
+  await openGuideFromSettings(page, guide);
+  await expectGuideOnStep(guide, 'Install');
+  return guide;
+}
+
+/** Both install buttons wait: the pressed one names its step, and the other keeps its label. */
+async function expectInstallButtonsBusy(guide: Locator, pressedLabel: string): Promise<void> {
+  const buttons = guide.locator('.setup-guide-action');
+  await expect(buttons.first()).toHaveText(pressedLabel);
+  await expect(buttons.first()).toBeDisabled();
+  await expect(buttons.nth(1)).toBeDisabled();
 }
 
 /** A compile result with nothing left to fix. */
@@ -188,10 +234,7 @@ test('a refused restart shows the reason and leaves no rows behind', async ({ pa
 });
 
 test('both buttons wait out the install and the restart', async ({ page }) => {
-  await gotoWithStub(page, { responses: TWO_FOLDER_RESPONSES, installDelayMs: 800, restartDelayMs: 800 });
-  const guide = await openSetupGuide(page);
-  await pickUserDataFolder(guide);
-  await guide.getByRole('button', { name: 'Next' }).click();
+  const guide = await openInstallStepWithUserDataFolder(page, { installDelayMs: 800, restartDelayMs: 800 });
   const installOnly = guide.getByRole('button', { name: INSTALL_ONLY_BUTTON });
   const installAndRestart = guide.getByRole('button', { name: INSTALL_AND_RESTART_BUTTON });
 
@@ -213,4 +256,90 @@ test('both buttons wait out the install and the restart', async ({ page }) => {
   // A clean restart hands the guide on to the connection step.
   await expectGuideOnStep(guide, 'Connect');
   await expect(setupCompleteDialog(page)).toHaveCount(0);
+});
+
+test('a run goes on when the guide closes and the reopened Install step shows it', async ({ page }) => {
+  const guide = await pressInstall(page, INSTALL_AND_RESTART_BUTTON, { installDelayMs: 2500 });
+
+  const reopened = await reopenInstallStep(page, guide);
+
+  await expectInstallButtonsBusy(reopened, 'Installing…');
+  expect(await mt5InstallRequests(page)).toEqual([PORTABLE_TARGET]);
+  // The run the closed guide started is the one that goes on: one install, and then one restart.
+  await expect.poll(async () => mt5RestartRequests(page)).toEqual([PORTABLE_TARGET]);
+  expect(await mt5InstallRequests(page)).toEqual([PORTABLE_TARGET]);
+});
+
+test('a restart held open shows on the reopened Install step as Restarting MT5…', async ({ page }) => {
+  const guide = await pressInstall(page, INSTALL_AND_RESTART_BUTTON, { restartDelayMs: 2500 });
+  await expect.poll(async () => mt5RestartRequests(page)).toEqual([PORTABLE_TARGET]);
+
+  const reopened = await reopenInstallStep(page, guide);
+
+  await expectInstallButtonsBusy(reopened, 'Restarting MT5…');
+});
+
+test('a run refused while the guide is closed keeps its error on the reopened Install step', async ({ page }) => {
+  const refusal = 'Set the bridge token in App settings first.';
+  const guide = await pressInstall(page, INSTALL_AND_RESTART_BUTTON, {
+    installDelayMs: 1000,
+    failures: { restart_mt5_with_ea: refusal },
+  });
+
+  await closeGuide(guide);
+  await expect.poll(async () => mt5RestartRequests(page)).toEqual([PORTABLE_TARGET]);
+  const reopened = await openGuideFromSettings(page, guide);
+  await expectGuideOnStep(reopened, 'Install');
+
+  await expect(reopened.getByRole('alert')).toHaveText(refusal);
+  await expect(reopened.getByRole('button', { name: INSTALL_AND_RESTART_BUTTON })).toBeEnabled();
+  await expect(reopened.getByRole('button', { name: INSTALL_ONLY_BUTTON })).toBeEnabled();
+});
+
+test('a compile error found while the guide is closed reopens on the Install step with its rows', async ({ page }) => {
+  const installDelayMs = 1000;
+  const readerMessage = "BetterChartsHistoryReader.mq5 (48,12) : error 123: 'OnTimer' - undeclared identifier";
+  const guide = await pressInstall(page, INSTALL_AND_RESTART_BUTTON, {
+    installDelayMs,
+    responses: {
+      install_to_mt5: reportWithHistoryReader({ errors: 1, warnings: 2, messages: [readerMessage] }),
+    },
+  });
+
+  await closeGuide(guide);
+  // The install finishes compiling its reader while the guide stays closed.
+  await page.waitForTimeout(installDelayMs + 100);
+  expect(await mt5InstallRequests(page)).toEqual([PORTABLE_TARGET]);
+
+  const reopened = await openGuideFromSettings(page, guide);
+  await expectGuideOnStep(reopened, 'Install');
+  await expect(reopened.locator('.setup-guide-install-file')).toHaveCount(2);
+  await expect(reopened.locator('.setup-guide-install-file').first()).toBeVisible();
+  await expect(reopened.getByRole('button', { name: INSTALL_AND_RESTART_BUTTON })).toBeEnabled();
+  await expect(reopened.getByRole('button', { name: INSTALL_ONLY_BUTTON })).toBeEnabled();
+});
+
+test('a retry after reopening installs again into the folder the user chose', async ({ page }) => {
+  const refusal = 'Set the bridge token in App settings first.';
+  const guide = await openInstallStepWithUserDataFolder(page, {
+    installDelayMs: 800,
+    failures: { restart_mt5_with_ea: refusal },
+  });
+
+  await guide.getByRole('button', { name: INSTALL_AND_RESTART_BUTTON }).click();
+  const reopened = await reopenInstallStep(page, guide);
+  await expect(reopened.getByRole('alert')).toHaveText(refusal);
+  await reopened.getByRole('button', { name: INSTALL_AND_RESTART_BUTTON }).click();
+
+  await expect.poll(async () => mt5InstallRequests(page)).toEqual([USER_DATA_TARGET, USER_DATA_TARGET]);
+});
+
+test('a reopened guide with no run and no error starts at Find MetaTrader 5', async ({ page }) => {
+  await gotoWithStub(page, { responses: CONNECTING_BRIDGE });
+  const guide = await openInstallStep(page);
+
+  await closeGuide(guide);
+  const reopened = await openGuideFromSettings(page, guide);
+
+  await expectGuideOnStep(reopened, 'Find MetaTrader 5');
 });

@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { chooseBarStyle } from './helpers/barStyleMenu';
 import {
   PRICE_PANE_GROUP,
   SMA_9_CLOSE,
@@ -7,7 +8,13 @@ import {
   paneGroupNames,
   paneIndicatorRows,
 } from './helpers/indicatorObjectTree';
-import { paintsOverBars, savedPaintOrder, seriesOrderOf } from './helpers/indicatorOrder';
+import {
+  paintsOverBarStyle,
+  paintsOverBars,
+  pricePaneSeriesIndex,
+  savedPaintOrder,
+  seriesOrderOf,
+} from './helpers/indicatorOrder';
 import { openChart } from './helpers/openChart';
 import { latestSavedIndicators, openWithSavedIndicators } from './helpers/savedIndicators';
 import { readSavedIndicators, type SavedIndicator } from '../src/features/chart/chartSettings/savedIndicators';
@@ -49,6 +56,14 @@ const BARS_ROW_KEY = 'bars';
 /** The point inside a row that drops above it, and the one that drops below it: a row is 36 CSS pixels tall. */
 const ABOVE_ROW = { x: 20, y: 2 };
 const BELOW_ROW = { x: 20, y: 30 };
+
+/** The bar styles that draw a series of their own, and the series type each draws among the price pane's series. */
+const VOLUME_FOOTPRINT_STYLE = { label: 'Volume footprint', seriesType: 'Custom' } as const;
+const BAR_STYLE_SERIES = [
+  VOLUME_FOOTPRINT_STYLE,
+  { label: 'Area', seriesType: 'Area' },
+  { label: 'Bars', seriesType: 'Bar' },
+] as const;
 
 /** The price pane's rows, topmost first: an indicator by its instance id, a drawing by its id, the bars as 'bars'. */
 function pricePaneRowKeys(page: Page): Promise<Array<string | null>> {
@@ -238,4 +253,28 @@ test('crossing the bars row leaves an indicator of a pane of its own in its grou
   expect(await paneGroupNames(page)).toEqual([PRICE_PANE_GROUP, SECOND_PANE_GROUP]);
   await expect(paneIndicatorRows(paneGroup(page, SECOND_PANE_GROUP))).toHaveCount(1);
   await expect.poll(() => savedIndicators(page)).toEqual([SAVED_SMA_AT_1, SAVED_RSI_14]);
+});
+
+for (const { label, seriesType } of BAR_STYLE_SERIES) {
+  test(`an indicator over the bars row paints over the ${label} bars, and a reload keeps it`, async ({ page }) => {
+    await openTreeWith(page, [SAVED_SMA_9]);
+    await chooseBarStyle(page, label);
+
+    // The style's own series is added in the bars' place, so the indicator over the bars row must paint over it.
+    await expect.poll(() => paintsOverBarStyle(page, SMA_INSTANCE_ID, seriesType)).toBe(true);
+
+    await page.reload();
+    await openChart(page);
+    await expect.poll(() => paintsOverBarStyle(page, SMA_INSTANCE_ID, seriesType)).toBe(true);
+  });
+}
+
+test('an indicator saved under the bars row stays under the Volume footprint bars', async ({ page }) => {
+  const { label, seriesType } = VOLUME_FOOTPRINT_STYLE;
+  await openTreeWith(page, [SAVED_SMA_UNDER_BARS]);
+  await chooseBarStyle(page, label);
+
+  // The footprint series is in the pane, so a missing series cannot be what keeps the moving average under it.
+  await expect.poll(() => pricePaneSeriesIndex(page, seriesType)).toBeGreaterThan(-1);
+  await expect.poll(() => paintsOverBarStyle(page, SMA_INSTANCE_ID, seriesType)).toBe(false);
 });

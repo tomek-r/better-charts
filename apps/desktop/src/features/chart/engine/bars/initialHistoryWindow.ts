@@ -1,3 +1,4 @@
+import { isTickBuiltInterval } from '../../../../shared/bridge/chartIntervals';
 import { HISTORY_BARS, INITIAL_HISTORY_BARS } from '../../../../shared/bridge/config';
 import { isPositiveFinite } from '../../../../shared/finiteNumber';
 import { DEFAULT_BAR_SPACING } from '../timeScale/futureTimePoints';
@@ -39,4 +40,18 @@ export interface InitialHistoryProvider {
 /** The window for the chart as it is now, or the configured default before it exists. */
 export function initialHistoryBarsFor(chart: InitialHistoryProvider | null): number {
   return chart?.initialHistoryBars() ?? INITIAL_HISTORY_BARS;
+}
+
+/**
+ * The bars a tick-built chart's window asks for: one, because the chart draws no MT5 candle and reads
+ * only that bar's volume kind, and a one-bar window needs no synchronized series to serve it.
+ */
+export const TICK_CHART_WINDOW_BARS = 1;
+
+/**
+ * The bars the first request may ask for when the chart shows `interval`: a tick-built interval asks
+ * for its one-bar window, every other interval for the pane the chart measured.
+ */
+export function windowBarsFor(chart: InitialHistoryProvider | null, interval: string | undefined): number {
+  return isTickBuiltInterval(interval) ? TICK_CHART_WINDOW_BARS : initialHistoryBarsFor(chart);
 }

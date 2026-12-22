@@ -55,7 +55,7 @@ token is required outside development builds.
 {
   "token": "example-token", "terminal_id": "installation-instance-id", "terminal_build": 5000,
   "account_login": "12345678", "broker_server": "Broker-Demo", "chart_symbol": "NAS100",
-  "expert_version": "1.026", "trading_enabled": false,
+  "expert_version": "1.030", "trading_enabled": false,
   "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
   "partial_close": true,
   "tick_stream": true,
@@ -116,7 +116,7 @@ reconnects (`trading permission changed`) when the terminal lost its broker
 connection since the hello, because the new session's window refills the bars the
 chart missed, and when the frame cannot be sent.
 
-The app requires an exact EA `expert_version` match (`1.026` for this build).
+The app requires an exact EA `expert_version` match (`1.030` for this build).
 Since EA 1.023 the EA serves no history at all: every `history_request` and
 every `tick_history_request` that reaches its socket is answered with the
 correlated error `history is served by the history reader` (see "History
@@ -137,11 +137,14 @@ EA 1.022 and earlier also sent `tick_reader_version`, the version of the
 removed `BetterChartsTickHistoryReader` indicator; the host no longer checks it
 and ignores the field, and such an EA is refused for its own version anyway.
 Other malformed handshakes include recompile/reattach instructions.
-The EA version refusal is also the only one that marks the Tauri
-`bridge-status` payload with `componentOutdated: true` (camelCase, beside
+The EA version refusal and the refusal of an outdated history reader mark the
+Tauri `bridge-status` payload with `componentOutdated: true` (camelCase, beside
 `message`); every other status carries `false`, and a successful handshake,
-disconnect or bind retry clears it. The UI acts on that flag — never on the
-message text — and offers the setup guide's automatic install for it.
+disconnect, bind retry or a history reader binding clears it. The history
+reader's refusal reports on the live session's status, whose state stays
+`connected`, and only while no reader is bound; an old reader beside a working
+one publishes nothing. The UI acts on that flag — never on the message text —
+and offers the setup guide's automatic install for it.
 A token refusal marks the same payload with `tokenMismatch: true` instead (never
 together with `componentOutdated`), so the setup screen can say the EA presented
 a different token and point at the guide's install, which hands it the current
@@ -222,7 +225,7 @@ like the EA's `hello`.
 {
   "token": "example-token", "terminal_id": "installation-instance-id",
   "terminal_build": 5000, "account_login": "12345678",
-  "broker_server": "Broker-Demo", "history_reader_version": "1.002",
+  "broker_server": "Broker-Demo", "history_reader_version": "1.005",
   "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
   "tick_price_counts": true, "tick_footprint_counts": true,
   "other_symbol_series": true
@@ -254,13 +257,16 @@ Rust accepts a `history_hello` only when a live EA session exists, when its
 the EA's handshake, and when `history_reader_version` equals
 `historyReaderVersion` from `config/mq5-versions.json` exactly. A reader of
 another terminal, account or broker therefore never attaches to the session, and
-an outdated reader is refused instead of answering pages. Payload validation
-refuses a blank token, a malformed identity field and transfer limits outside
-the valid ranges. `transfer_limits` combine the host's frame budget with the
-reader's offer as the minimum of both values, and `tick_price_counts`,
-`tick_footprint_counts` and `other_symbol_series` are echoed as offered: the
-host serves a history capability exactly when the bound reader reports it can,
-and clears all three when the binding ends.
+an outdated reader is refused instead of answering pages. That version refusal
+reports `componentOutdated: true` and the message naming the required and
+installed versions on the live session's `bridge-status`, whose state stays
+`connected`, unless a reader is already bound; a later binding clears both.
+Payload validation refuses a blank token, a malformed identity field and
+transfer limits outside the valid ranges. `transfer_limits` combine the host's
+frame budget with the reader's offer as the minimum of both values, and
+`tick_price_counts`, `tick_footprint_counts` and `other_symbol_series` are
+echoed as offered: the host serves a history capability exactly when the bound
+reader reports it can, and clears all three when the binding ends.
 
 A reader whose negotiated `transfer_limits` fall below the live session's in
 either field is refused with `INVALID_MESSAGE`
@@ -374,15 +380,18 @@ account (`terminal_id`, `account_login`, `broker_server` all equal) instead
 requests the symbol and timeframe of the last window the bridge accepted, when
 the new `hello` still advertises that timeframe, so the chart keeps what the
 user was viewing; another account starts from `chart_symbol` and the default
-timeframe as above. The reopened selection is tried once. Any correlated
-history error for it (`history synchronization timed out`, or `symbol not
-available`, which the history reader answers for a symbol the terminal does not
-have) makes the bridge request
-`chart_symbol` in its place, inside the session. Should an uncorrelated error
-end the session before the window arrives, the stored selection is dropped and
-the next `hello` starts from `chart_symbol`. Both cases emit the non-fatal
-`selection-fallback` Tauri event (`{symbol, timeframe, shownSymbol}`), which the
-UI shows as "SYMBOL is not available on this account — showing SHOWN". The wire
+timeframe as above. A correlated history error for the reopened selection
+(`history synchronization timed out`, or `symbol not available`, which the
+history reader answers for a symbol the terminal does not have) is reported with
+the non-fatal `history-unavailable` event and leaves the stored selection in
+place: the bridge requests nothing in its place, and the next session of the
+same account reopens it. Should an uncorrelated error end the session before the
+window arrives, the terminal rejected the request: the stored selection is
+dropped, the next `hello` starts from `chart_symbol`, and the bridge emits the
+non-fatal `selection-fallback` Tauri event (`{symbol, timeframe, shownSymbol}`),
+which the UI shows as "SYMBOL is not available on this account — showing
+SHOWN". `selection-fallback` therefore comes only from a rejected window, never
+from a slow terminal that could not synchronize the series in time. The wire
 format is unchanged. The desktop UI sizes its own requests
 the same way from the measured pane width and then prefetches one older page
 when idle; the history reader honours any `bars` in `1..=1000`, so this is not a wire change. Supported
@@ -436,7 +445,11 @@ EA's heartbeats, quotes and commands keep flowing on the other connection. The
 distinction that
 matters is synchronization, not depth: a synchronized series holding fewer bars
 than requested (broker history depth, `TERMINAL_MAXBARS`) is a legitimate short
-history, sent at once with `complete=false` and no error.
+history, sent at once with `complete=false` and no error. A window of one bar is
+the one exception: a chart built from ticks asks for it only to move the bridge
+to its symbol and reads just that bar's volume kind, and one bar holds no gap a
+stale cached bar could leave, so `bars: 1` is answered with the bar MT5 stores
+whatever the synchronized flag says.
 
 A series that is still not synchronized after
 `initialHistorySyncTimeoutMs` (`config/bridge.json`, currently 10,000 ms; the
@@ -447,10 +460,19 @@ ends with an `error` frame (`INTERNAL_ERROR`, `retryable: false`, message
 `history_request` id**, and no candles. The bridge treats a correlated
 `rust-history-<n>` error like a page error: it clears the awaited request,
 emits the non-fatal `history-unavailable` event (`{symbol, timeframe}`), and
-leaves the session, reconciliation and the dispatch gates untouched. An error
-whose id is stale or not issued by the bridge is ignored or fails closed as
-before. The frontend shows a wait notice during the last 5 s before the
-deadline and a "no data" notice after the event; it never retries on its own.
+leaves the session, reconciliation and the dispatch gates untouched; when the
+window was the selection a reconnect reopened, the stored selection stays and
+the host requests nothing in its place. The desktop re-asks that stored window
+at most once per `initialHistorySyncTimeoutMs` counted from its previous ask (a
+symbol-list lookup answering false is repeated on the same pace), until its
+window arrives, the user picks another window or the session ends; a user's own
+failed pick is never retried on its own. The host emits `selection-fallback`
+only when the terminal rejected the window (the session ended with a protocol
+error). An error whose id is stale or not issued by
+the bridge is ignored or fails closed as before. The frontend keeps the wait
+notice silent while a history reader is bound; during the last 5 s before the
+deadline it names the missing reader when none is bound, and after the event it
+shows a "no data" notice.
 
 A window request for a symbol the terminal does not have ends the same way, at
 once: the same correlated `error` frame (envelope `id` = the `history_request`
@@ -631,7 +653,7 @@ for a different feed.
 | --- | --- |
 | `symbol_search_request` | `query` (trimmed, 1–64 characters), `limit` (`1..=50`). |
 | `symbol_search_result` | `request_id`, exact `query`, `symbols` (unique symbols, at most requested limit). |
-| `symbol_info_request` | `symbol`. Sent alongside history requests for the active symbol. |
+| `symbol_info_request` | `symbol`. Sent alongside history requests for the active symbol. A symbol the terminal cannot describe yet (MT5 is still loading it) is answered once it can be, not with an error (EA 1.029); a newer request replaces the waiting one. |
 | `symbol_info_result` | `request_id`, `symbol_info` (one record using the symbol schema below). |
 
 **`symbol_search_result` payload:**
@@ -1280,11 +1302,14 @@ A frame certifies **every** tick of `symbol` in the half-open `[from_ms,to_ms)`:
 `from_ms < to_ms`, at most the negotiated `max_ticks_per_page` records, ordered
 oldest first with equal timestamps allowed, each inside the range and a valid
 tick record as the snapshot above carries them. A frame with no tick is valid: it
-certifies that its span holds none. Consecutive frames chain, a frame whose
-`from_ms` equals the previous frame's `to_ms` of the same symbol extending the
-covered span; any other `from_ms`, another symbol, or a gap after a frame that
-never arrived restarts coverage at that frame, and the ticks of the span before
-it are dropped. The cursor restarts on a disconnect, a new connection and a new
+certifies that its span holds none. Consecutive frames chain: a frame of the same
+symbol whose `from_ms` lies inside the covered span or at its end continues it, and
+its ticks replace the held ones of its own range. That lets a frame repeat the
+newest millisecond the frame before it sent: MT5 can deliver more ticks of a
+millisecond after the EA read it, so the newest millisecond of a frame is only
+final once a later frame repeated it. Any other `from_ms`, another symbol, or a gap
+after a frame that never arrived restarts coverage at that frame, and the ticks of
+the span before it are dropped. The cursor restarts on a disconnect, a new connection and a new
 `chart_feed_request`. A frame that does not parse or fails `TickStream::validate` is
 answered with an `error` frame (`INVALID_MESSAGE`) whose message is `invalid tick
 stream`; a frame arriving in a session that did not negotiate the capability is
@@ -1294,13 +1319,24 @@ other than the chart's is ignored.
 **EA ordering.** Once the host's `chart_feed_request` named the chart (see
 "Chart feed") and `hello_ack` echoed `tick_stream:true`, the EA copies the ticks after its cursor — anchored at the
 first quote's `time_msc` — on every changed quote and sends one `tick_stream`
-frame **before** that `quote_update`, then moves the cursor to the frame's
-`to_ms`. The EA reads that stream with `CopyTicks` only while the terminal is
-connected (`TERMINAL_CONNECTED`) and the chart symbol is synchronized
-(`SymbolIsSynchronized`), because an unsynchronized symbol is where the call can
-block its timer for up to 45 s; while either is missing it restarts the stream at
-a later quote, and the host reads the uncovered window from the history
-reader as before. A frame is bounded by `max_ticks_per_page` and by
+frame **before** that `quote_update`. Since EA 1.030 the cursor then stays on the
+newest millisecond the frame sent, so the next frame repeats that millisecond whole
+with the ticks that arrived late in it; up to 1.029 it moved to the frame's `to_ms`
+and such a tick was never streamed. After a frame its limits cut, the cursor moves
+to the frame's `to_ms`. The EA reads that stream with `CopyTicks` only while the terminal is
+connected (`TERMINAL_CONNECTED`), the chart symbol is synchronized
+(`SymbolIsSynchronized`), and — since EA 1.027 — the history reader has read the
+symbol's recent ticks: measured 2026-12-21, one second after a terminal start the
+symbol already reported itself connected and synchronized, yet `CopyTicks`
+blocked the EA's timer, and with it every order command, for about 70 s while MT5
+still loaded the ticks, and the app dropped the session after 6 s. The reader
+takes that wait on its own thread and tells the EA through the temporary terminal
+global variable `BetterChartsTicksReady.<symbol>` (no wire change), set only
+after it read a tick page ending near the symbol's last quote; the EA drops the
+marks on start and whenever the broker link drops or returns (EA 1.028; 1.027
+cleared them on every timer turn while it was down), because MT5 may load the
+ticks again. While any of the three is missing the stream restarts at a later quote,
+and the host reads the uncovered window from the history reader as before. A frame is bounded by `max_ticks_per_page` and by
 `max_frame_bytes`; a read it truncated ends the frame at the first millisecond it
 could not include whole, and the next frame continues from there. A millisecond
 holding more ticks than one frame may is logged and restarts the stream at a
@@ -1661,9 +1697,13 @@ host's cache holds no tick size for), `invalid tick chart pane bars` (`paneBars`
 below 1 or above 500), `invalid tick chart instant` (`newestMs <= 0`), `bridge is
 not connected` or `symbol is not the chart's symbol`. A new `show_chart_tick_bars`
 replaces the read in flight (latest wins);
-`request_older_chart_tick_bars(state)` reads the page before the oldest bar it
-drew, one screen of the chart's bars per call, and `stop_chart_tick_bars(state)`
-drops the read. A new session or a change of the chart symbol drops it too.
+`request_older_chart_tick_bars(state, olderBars)` names the older bars the chart
+misses as `olderBars` (absent reads the read's own pane of bars, and zero is
+refused with `invalid tick chart older bars`): a range read collects that many
+bars before it builds, while an N-tick or seconds read reads the page before the
+oldest bar it drew, one screen of the chart's bars per call;
+`stop_chart_tick_bars(state)` drops the read. A new session or a change of the
+chart symbol drops it too.
 
 **Reserved key.** The read's pages are issued on the indicator ticks route under
 the reserved key `chart-tick-bars`, and the pages of its live tail under
@@ -1727,10 +1767,13 @@ The event `chart-tick-bars` carries each draw:
 ```
 
 `phase` is `opening` for the pane a read fills, `older` for a page a scroll asked
-for, `rebuilt` for an older page of a range read, which republishes the whole
-series from the new oldest tick and replaces the chart's bars, and `live` for the
-bars a quote's ticks changed (below); `more` is false once nothing older will be
-read. Prices stay decimal strings. An opening read that ends short of a whole bar
+for, `rebuilt` for a range read, which collects the older bars the chart named and
+publishes one rebuilt series from the new oldest tick, replacing the chart's bars,
+or draws what it holds when the walk ends, and `live` for the bars a quote's ticks
+changed (below); `more` is false once nothing older will be read. Over quiet pages the
+host spaces its exact bar counts, so such a rebuild may hold up to about a quarter
+more older ticks than the bars asked for needed. Prices stay decimal strings. An
+opening read that ends short of a whole bar
 draws the ticks it found as one bar (`tickVolume` below `n` for an N-tick interval),
 which live ticks complete; an opening with no bars found no tick; an older draw with
 no bars and `more: false` ends the chart's paging.

@@ -1,6 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import type { BridgeStatus } from '../src/shared/bridge/types';
+import { readerStatus } from './helpers/bridgeStates';
 import { answerSymbolSearch, chooseSearchResult, openSymbolSearch, openTradePanel } from './helpers/panel';
+import { STUB_ACCOUNT_KEY, seedSavedSelection } from './helpers/savedSelection';
+import { invocationsOf } from './helpers/tickChartPage';
 import {
   brokerSymbolFixture,
   gotoWithStub,
@@ -10,27 +12,25 @@ import {
   windowCandles,
 } from './helpers/tauriStub';
 
-/** The EA's synchronization deadline is 10 s; the notice shows for the last 5 s of it. */
+/** The EA's synchronization deadline is 10 s; the notice speaks for the last 5 s of it only without a reader. */
 const NEVER_ANSWERED_MS = 600_000;
-const waitingText = (seconds: number) =>
-  `Loading is taking longer than usual. Waiting ${seconds} s. If no data arrives, switch to another symbol.`;
 const unavailableText = (symbol: string, timeframeLabel: string) =>
   `No data received for ${symbol} ${timeframeLabel}. Switch to another symbol or try again later.`;
 /** The app's own wording while no history reader is bound, copied so the assertion reads on its own. */
 const readerMissingText =
   'Chart history cannot load yet. Better Charts usually sets this up in MetaTrader 5 on its own. If this ' +
   'message stays, add BetterChartsHistoryReader to any chart in MetaTrader 5.';
-
-/** A live session status announcing whether its history reader is bound to it. */
-const readerStatus = (historyReaderConnected: boolean): BridgeStatus => ({
-  state: 'connected',
-  terminal: 'MetaTrader 5 (demo)',
-  account: '50123456',
-  server: 'Broker-Demo',
-  tradingEnabled: true,
-  supportedTimeframes: ['M1', 'M5', 'M15', 'H1', 'H4', 'D1', 'MN1'],
-  historyReaderConnected,
-});
+/** The app's own wording while MT5 still owes a tick-built chart its ticks, copied for the assertion. */
+const tickWaitText =
+  'MetaTrader 5 is still loading ticks for this chart. After MetaTrader 5 starts, this can take a minute or two.';
+/** The tick wait notice appears once the tick read has run this long. */
+const TICK_WAIT_REVEAL_MS = 5_000;
+/** Safely short of TICK_WAIT_REVEAL_MS, since restoring the tick chart may already have used part of it. */
+const TICK_WAIT_SILENT_MS = 3_500;
+/** The interval the restored selection reopens: bars built from a hundred raw ticks each. */
+const SAVED_TICK_INTERVAL = 'T100';
+/** How long the stub takes to answer the saved tick chart's window before the tick read takes the chart over. */
+const TICK_WINDOW_DELAY_MS = 100;
 
 const notice = (page: Page) => page.locator('.chart-wait-notice');
 
@@ -47,44 +47,96 @@ async function startWithoutHistoryReader(page: Page) {
   await pushBridgeStatus(page, readerStatus(false));
 }
 
-test('stays silent for five seconds, then counts down 5 to 1 toward the deadline', async ({ page }) => {
+/**
+ * A restored saved tick interval whose tick read never lands: the host answers the saved window, then stays
+ * silent on the raw ticks the chart's bars are built from.
+ */
+async function startWithUnansweredTickRead(page: Page): Promise<void> {
+  await seedSavedSelection(page, { [STUB_ACCOUNT_KEY]: { symbol: 'EURUSD', timeframe: SAVED_TICK_INTERVAL } });
+  await pausePageClockAhead(page);
+  await gotoWithStub(page, {
+    brokerSymbols: [brokerSymbolFixture('EURUSD', 'Euro vs US Dollar')],
+    historyDelayMs: TICK_WINDOW_DELAY_MS,
+    responses: { show_chart_tick_bars: null },
+  });
+  // Wait for the restored chart's tick read, so the test can neither pass nor fail on an unopened chart.
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(TICK_WINDOW_DELAY_MS);
+      return (await invocationsOf(page, 'show_chart_tick_bars')).length;
+    })
+    .toBe(1);
+}
+
+test('stays silent through a slow wait while the history reader is bound', async ({ page }) => {
   await startWithUnansweredHistory(page);
   await page.clock.runFor(4_650);
   await expect(notice(page)).toHaveText('');
-  // Sampled a quarter second into each second so the assertion never sits on a tick boundary.
+  // Past the five seconds a bound reader is left to answer: the notice says nothing until it gives up.
   await page.clock.runFor(600);
-  await expect(notice(page)).toHaveText(waitingText(5));
-  for (const seconds of [4, 3, 2, 1]) {
-    await page.clock.runFor(1_000);
-    await expect(notice(page)).toHaveText(waitingText(seconds));
-  }
+  await expect(notice(page)).toHaveText('');
+  await page.clock.runFor(4_750);
+  await expect(notice(page)).toHaveText('');
 });
 
-test('a missing history reader replaces the countdown with its own message', async ({ page }) => {
+test('an interval picked during a slow wait starts its own five seconds', async ({ page }) => {
+  await startWithoutHistoryReader(page);
+  await page.clock.runFor(5_250);
+  await expect(notice(page)).toHaveText(readerMissingText);
+
+  // The paused clock never fires the search debounce, so the pick is an interval on the chart header.
+  await page.getByRole('button', { name: '1m', exact: true }).click();
+  await page.clock.runFor(100);
+  await expect(notice(page)).toHaveText('');
+
+  // The picked interval's own wait holds its five seconds before the notice names the reader.
+  await page.clock.runFor(5_250);
+  await expect(notice(page)).toHaveText(readerMissingText);
+});
+
+test('a missing history reader names itself once the wait passes five seconds', async ({ page }) => {
   await startWithoutHistoryReader(page);
   await page.clock.runFor(4_650);
   await expect(notice(page)).toHaveText('');
   await page.clock.runFor(600);
   await expect(notice(page)).toHaveText(readerMissingText);
-  // It holds for the rest of the wait instead of counting down to a deadline no reader can answer.
+  // It holds for the rest of the wait instead of going empty again.
   await page.clock.runFor(4_000);
   await expect(notice(page)).toHaveText(readerMissingText);
 });
 
-test('the countdown returns once the history reader connects', async ({ page }) => {
+test('the reader-missing message clears once the history reader connects', async ({ page }) => {
   await startWithoutHistoryReader(page);
   await page.clock.runFor(5_250);
   await expect(notice(page)).toHaveText(readerMissingText);
   await pushBridgeStatus(page, readerStatus(true));
-  await expect(notice(page)).toHaveText(waitingText(5));
+  await expect(notice(page)).toHaveText('');
+});
+
+test('a tick read that never lands names itself once it passes the five second reveal', async ({ page }) => {
+  await startWithUnansweredTickRead(page);
+  await page.clock.runFor(TICK_WAIT_SILENT_MS);
+  await expect(notice(page)).toHaveText('');
+  await page.clock.runFor(TICK_WAIT_REVEAL_MS);
+  await expect(notice(page)).toHaveText(tickWaitText);
+  // Still the truth a minute later: MT5 owes the chart every tick its bars are built from.
+  await page.clock.fastForward(60_000);
+  await expect(notice(page)).toHaveText(tickWaitText);
+});
+
+test('a missing history reader replaces the tick wait with its own message', async ({ page }) => {
+  await startWithUnansweredTickRead(page);
+  await pushBridgeStatus(page, readerStatus(false));
+  await page.clock.runFor(TICK_WAIT_REVEAL_MS);
+  await expect(notice(page)).toHaveText(readerMissingText);
 });
 
 test('the notice is an accessible polite live region that leaves the top bar usable', async ({ page }) => {
-  await startWithUnansweredHistory(page);
+  await startWithoutHistoryReader(page);
   await page.clock.runFor(5_250);
   await expect(notice(page)).toHaveAttribute('role', 'status');
   await expect(notice(page)).toHaveAttribute('aria-live', 'polite');
-  await expect(notice(page)).toHaveText(waitingText(5));
+  await expect(notice(page)).toHaveText(readerMissingText);
   await openSymbolSearch(page);
   await expect(page.getByRole('dialog', { name: 'Search symbols' })).toBeVisible();
 });
@@ -119,8 +171,8 @@ test('the startup loading message is centered on the window', async ({ page }) =
   expect(offset.y).toBeLessThanOrEqual(CENTER_TOLERANCE_PX);
 });
 
-test('the notice reads over the loading screen while a slow load counts down', async ({ page }) => {
-  // No candles ever land, so the full-window loading screen holds the window while the notice counts down: the
+test('the notice reads over the loading screen while a slow load runs', async ({ page }) => {
+  // No candles ever land, so the full-window loading screen holds the window while the notice names the wait: the
   // snapshot names the series it holds no bars of, so the app asks the bridge for it and stays on the wait.
   await pausePageClockAhead(page);
   await gotoWithStub(page, {
@@ -129,22 +181,23 @@ test('the notice reads over the loading screen while a slow load counts down', a
   });
   const screen = page.getByRole('region', { name: 'Loading market data' });
   await expect(screen).toBeVisible();
+  await pushBridgeStatus(page, readerStatus(false));
   await page.clock.runFor(5_250);
-  // The screen carries the notice itself, so the countdown reads over its blur instead of sinking under it.
+  // The screen carries the notice itself, so the sentence reads over its blur instead of sinking under it.
   await expect(screen.locator('.chart-wait-notice')).toBeVisible();
-  await expect(notice(page)).toHaveText(waitingText(5));
+  await expect(notice(page)).toHaveText(readerMissingText);
 });
 
 for (const panelOpen of [false, true]) {
   const panelState = panelOpen ? 'open' : 'closed';
 
   test(`the history notice is centered on the window with the trade panel ${panelState}`, async ({ page }) => {
-    await startWithUnansweredHistory(page);
+    await startWithoutHistoryReader(page);
     if (panelOpen) {
       await openTradePanel(page);
     }
     await page.clock.runFor(5_250);
-    await expect(notice(page)).toHaveText(waitingText(5));
+    await expect(notice(page)).toHaveText(readerMissingText);
     const offset = await offsetFromWindowCenter(page, notice(page));
     expect(offset.x).toBeLessThanOrEqual(CENTER_TOLERANCE_PX);
     expect(offset.y).toBeLessThanOrEqual(CENTER_TOLERANCE_PX);
@@ -152,18 +205,18 @@ for (const panelOpen of [false, true]) {
 }
 
 test('the top bar, symbol search and timeframe buttons stay clickable while the notice is shown', async ({ page }) => {
-  await startWithUnansweredHistory(page);
+  await startWithoutHistoryReader(page);
   await page.clock.runFor(5_250);
-  await expect(notice(page)).toHaveText(waitingText(5));
+  await expect(notice(page)).toHaveText(readerMissingText);
   await page.getByRole('button', { name: '1m', exact: true }).click();
   await openSymbolSearch(page);
   await expect(page.getByRole('dialog', { name: 'Search symbols' })).toBeVisible();
 });
 
-test('a snapshot clears the countdown', async ({ page }) => {
-  await startWithUnansweredHistory(page);
+test('a snapshot clears the reader-missing notice', async ({ page }) => {
+  await startWithoutHistoryReader(page);
   await page.clock.runFor(6_250);
-  await expect(notice(page)).toHaveText(waitingText(4));
+  await expect(notice(page)).toHaveText(readerMissingText);
   await pushEvent(page, 'market-snapshot', {
     symbol: 'EURUSD',
     timeframe: 'M5',
@@ -175,10 +228,10 @@ test('a snapshot clears the countdown', async ({ page }) => {
   await expect(notice(page)).toHaveText('');
 });
 
-test('history-unavailable replaces the countdown with the no-data message', async ({ page }) => {
+test('history-unavailable shows the no-data message after a silent wait', async ({ page }) => {
   await startWithUnansweredHistory(page);
   await page.clock.runFor(9_250);
-  await expect(notice(page)).toHaveText(waitingText(1));
+  await expect(notice(page)).toHaveText('');
   await pushEvent(page, 'history-unavailable', { symbol: 'EURUSD', timeframe: 'M5' });
   await expect(notice(page)).toHaveText(unavailableText('EURUSD', '5m'));
   await page.clock.runFor(3_000);
@@ -194,10 +247,11 @@ test('history-unavailable wins over the missing-reader message', async ({ page }
 });
 
 test('history-unavailable for another selection is ignored', async ({ page }) => {
-  await startWithUnansweredHistory(page);
+  await startWithoutHistoryReader(page);
   await page.clock.runFor(6_250);
+  await expect(notice(page)).toHaveText(readerMissingText);
   await pushEvent(page, 'history-unavailable', { symbol: 'GBPUSD', timeframe: 'M5' });
-  await expect(notice(page)).toHaveText(waitingText(4));
+  await expect(notice(page)).toHaveText(readerMissingText);
 });
 
 test('a timeframe change clears the no-data message', async ({ page }) => {

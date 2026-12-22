@@ -304,8 +304,19 @@ export class ChartController {
    * filled only part of the screen leaves, or while too few bars lie there for the attached indicators to warm
    * up over. The pane answers the range its queued write will produce, so the gap is read exactly as the bars
    * just handed over lay it out.
+   * A chart type that drew no bar yet asks too: only older bars can form its first one.
    */
-  requestOlderIfNeeded = (): void => this.history.requestIfNeeded();
+  requestOlderIfNeeded = (): void =>
+    this.chartTypeBars.drewNoBars ? this.history.prefetchOlder() : this.history.requestIfNeeded();
+
+  /** Bars the pane lacks before its first visible bar for the attached indicators to warm up over. */
+  olderBarsMissing = (): number => this.history.olderBarsMissing();
+
+  /** The base bars that draw about `bars` of the chart's own: a chart type draws a bar from several of them. */
+  baseBarsFor = (bars: number): number => this.chartTypeBars.baseBarsFor(bars);
+
+  /** Calls back once the bars handed over last are on screen, which a chart type computes first. */
+  afterBarsDrawn = (callback: () => void): void => this.chartTypeBars.afterBarsDrawn(callback);
 
   /** Bars the first history request should ask for, given the pane as measured now. */
   initialHistoryBars = (): number => this.history.initialBars();

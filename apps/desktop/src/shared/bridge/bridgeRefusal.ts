@@ -7,8 +7,14 @@ export enum BridgeRefusal {
   Other = 'other',
 }
 
-/** The refusal behind a protocol error; undefined for every other bridge state. */
+/**
+ * The refusal behind a bridge status: a protocol error's cause, or an outdated
+ * history reader on a connected session; undefined otherwise.
+ */
 export function bridgeRefusal(status: BridgeStatus): BridgeRefusal | undefined {
+  if (status.state === 'connected') {
+    return status.componentOutdated === true ? BridgeRefusal.ComponentOutdated : undefined;
+  }
   if (status.state !== 'protocol_error') {
     return undefined;
   }

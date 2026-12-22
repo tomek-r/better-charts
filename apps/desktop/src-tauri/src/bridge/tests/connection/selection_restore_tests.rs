@@ -1,7 +1,9 @@
 //! A reconnect of the same terminal and account reopens the chart selection the
 //! previous session was showing, not the EA's chart symbol and the default
-//! timeframe. A selection the terminal cannot serve is replaced once, by the
-//! chart symbol, and the user is told.
+//! timeframe. A window the terminal cannot synchronize in time is reported as
+//! unavailable and kept for the next session; only a selection the terminal
+//! rejects, ending the session with a protocol error, is replaced once by the
+//! chart symbol.
 use super::*;
 
 const WAIT: Duration = Duration::from_secs(2);
@@ -182,46 +184,57 @@ async fn timeframe_the_terminal_no_longer_supports_is_not_reopened() {
     assert_eq!(selection(&fresh.window), ("EURUSD", "M1"));
 }
 
-/// The restored window fails with `message` under its own request id; the
-/// session stays up and asks for the chart symbol once, telling the user.
-async fn assert_falls_back_in_session_after(message: &str) {
+#[tokio::test]
+async fn timed_out_restored_window_is_unavailable_and_reopened_by_the_next_session() {
     let harness = harness_after_closed_user_selection().await;
 
     let mut second = open_session(&harness, valid_hello(None)).await;
     assert_eq!(selection(&second.window), ("GBPUSD", "H1"));
     let id = second.window_id.clone();
     let session = second.handshake.session.clone();
-    send_window_error(&mut second.service, &id, &session, message).await;
+    send_window_error(
+        &mut second.service,
+        &id,
+        &session,
+        "history synchronization timed out",
+    )
+    .await;
 
-    let (_, fallback) = next_window_request(&mut second.service).await;
-    assert_eq!(selection(&fallback), ("EURUSD", "M1"));
+    let reported = wait_until(WAIT, || harness.events.has_event("history-unavailable")).await;
+    assert!(reported, "the user is told the window is unavailable");
+    assert_eq!(
+        harness
+            .events
+            .events()
+            .into_iter()
+            .find(|(event, _)| event == "history-unavailable")
+            .expect("the unavailable window is reported")
+            .1,
+        serde_json::json!({"symbol": "GBPUSD", "timeframe": "H1"})
+    );
+    assert!(!harness.events.has_event("selection-fallback"));
     assert_eq!(
         harness.state.current_session.lock().unwrap().as_deref(),
         Some(session.as_str()),
         "the session is not torn down"
     );
-    let notice = harness
-        .events
-        .events()
-        .into_iter()
-        .find(|(event, _)| event == "selection-fallback")
-        .expect("the user is told")
-        .1;
-    assert_eq!(
-        notice,
-        serde_json::json!({"symbol": "GBPUSD", "timeframe": "H1", "shownSymbol": "EURUSD"})
-    );
-    assert!(!harness.events.has_event("history-unavailable"));
-}
 
-#[tokio::test]
-async fn unsynchronized_restored_series_falls_back_to_the_chart_symbol_once() {
-    assert_falls_back_in_session_after("history synchronization timed out").await;
-}
+    // Nothing is asked for in its place: the next window request is the frontend
+    // asking again for the saved window.
+    request_history_inner(
+        &harness.state,
+        "GBPUSD".into(),
+        "H1".into(),
+        trading_core::protocol::initial_history_bars(),
+    )
+    .expect("the saved window is asked for again");
+    let (_, asked_again) = next_window_request(&mut second.service).await;
+    assert_eq!(selection(&asked_again), ("GBPUSD", "H1"));
 
-#[tokio::test]
-async fn unavailable_restored_symbol_falls_back_to_the_chart_symbol_without_a_teardown() {
-    assert_falls_back_in_session_after("symbol not available").await;
+    drop_connection(&harness, second).await;
+    let third = open_session(&harness, valid_hello(None)).await;
+    assert_eq!(selection(&third.window), ("GBPUSD", "H1"));
+    assert!(!harness.events.has_event("selection-fallback"));
 }
 
 #[tokio::test]

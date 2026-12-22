@@ -1097,6 +1097,28 @@ fn the_wine_command_runs_the_editor_relative_to_the_data_folder() {
     assert_eq!(command.env, vec![("WINEPREFIX".to_string(), prefix)]);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_process_command_starts_in_its_own_process_group() {
+    let command = ProcessCommand {
+        program: PathBuf::from("sleep"),
+        args: vec!["5".to_string()],
+        working_directory: std::env::temp_dir(),
+        env: Vec::new(),
+    };
+
+    let mut child = command.command().spawn().expect("sleep starts");
+
+    assert_eq!(
+        crate::mt5_backend::tests::process_group_id(child.id()),
+        child.id(),
+        "the child leads its own process group"
+    );
+
+    child.kill().expect("the child is stopped");
+    child.wait().expect("the child is reaped");
+}
+
 #[cfg(windows)]
 #[test]
 fn the_windows_command_runs_the_editor_itself() {

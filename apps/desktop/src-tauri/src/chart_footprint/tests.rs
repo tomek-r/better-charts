@@ -3,8 +3,9 @@
 
 use super::events::{ChartFootprintEvent, CHART_FOOTPRINT_EVENT};
 use super::{
-    auto_row_size, average_true_range, footprint_settings, is_on, resolve_row_size, set_request,
-    tick_bar_settings, BarRange, ChartFootprintRequest, ChartFootprintRowSize,
+    auto_row_size, average_true_range, finished_bars, footprint_settings, is_on, resolve_row_size,
+    set_request, tick_bar_settings, AutoRowBasis, BarRange, ChartFootprintRequest,
+    ChartFootprintRowSize,
 };
 use crate::bridge::state::BridgeState;
 use rust_decimal::Decimal;
@@ -127,15 +128,15 @@ fn an_automatic_request_waits_for_the_window_to_name_its_row() {
     // footprint on a chart that has none yet.
     assert_eq!(row_width(&state), Some(1));
 
-    // A fifth of the smoothed three-point range over a tenth-point tick: 0.2 * 3 / 0.1.
+    // A fifth of the finished window's four-point range over a tenth-point tick: 0.2 * 4 / 0.1.
     resolve_row_size(&state, &four_bars(), Some(point_tenth()));
-    assert_eq!(row_width(&state), Some(6));
+    assert_eq!(row_width(&state), Some(8));
 }
 
-/// The bars of `four_bars()` as the `BarRange` values a tick read's automatic width is measured
-/// over.
+/// The finished bars of `four_bars()` as the `BarRange` values a tick read's automatic width is
+/// measured over: its newest candle is still forming, so it is left out.
 fn four_ranges() -> Vec<BarRange> {
-    four_bars()
+    finished_bars(&four_bars())
         .iter()
         .map(|candle| BarRange {
             high: dec(&candle.high),
@@ -148,17 +149,21 @@ fn four_ranges() -> Vec<BarRange> {
 #[test]
 fn a_tick_read_names_no_settings_while_the_chart_footprint_is_off() {
     let state = off_state();
+    let ranges = four_ranges();
+    let basis = AutoRowBasis::FinishedBars(&ranges);
 
-    assert!(tick_bar_settings(&state, &four_ranges(), point_tenth()).is_none());
+    assert!(tick_bar_settings(&state, basis, point_tenth()).is_none());
 }
 
 #[test]
 fn a_tick_read_carries_a_manual_width_whatever_the_ranges() {
     let state = off_state();
     set_request(&state, Some(manual(3))).expect("a manual width is valid");
+    let ranges = four_ranges();
+    let basis = AutoRowBasis::FinishedBars(&ranges);
 
-    let settings = tick_bar_settings(&state, &four_ranges(), point_tenth())
-        .expect("the chart footprint is on");
+    let settings =
+        tick_bar_settings(&state, basis, point_tenth()).expect("the chart footprint is on");
 
     assert_eq!(settings.ticks_per_row, 3);
     assert_eq!(
@@ -171,18 +176,74 @@ fn a_tick_read_carries_a_manual_width_whatever_the_ranges() {
 fn a_tick_read_resolves_its_automatic_width_without_writing_the_windows() {
     let state = off_state();
     set_request(&state, Some(automatic(2))).expect("an automatic width is valid");
+    let ranges = four_ranges();
+    let basis = AutoRowBasis::FinishedBars(&ranges);
 
-    let settings = tick_bar_settings(&state, &four_ranges(), point_tenth())
-        .expect("the chart footprint is on");
+    let settings =
+        tick_bar_settings(&state, basis, point_tenth()).expect("the chart footprint is on");
 
     assert_eq!(
         settings.ticks_per_row,
-        auto_row_size(&four_bars(), Some(point_tenth()), 2)
+        auto_row_size(finished_bars(&four_bars()), Some(point_tenth()), 2)
     );
-    assert_eq!(settings.ticks_per_row, 6);
+    assert_eq!(settings.ticks_per_row, 8);
     // The width the MT5 window resolved still stands at the narrowest row: resolving the tick
     // read's width wrote nothing.
     assert_eq!(row_width(&state), Some(1));
+}
+
+/// The ticks a range bar spans whose automatic row a range chart resolves.
+const RANGE_BAR_TICKS: u32 = 400;
+
+#[test]
+fn a_fixed_bar_span_names_a_fifth_of_it_whatever_the_atr_length() {
+    let span = point_tenth() * Decimal::from(RANGE_BAR_TICKS);
+
+    for atr_length in [2, 14] {
+        let state = off_state();
+        set_request(&state, Some(automatic(atr_length))).expect("an automatic width is valid");
+
+        let settings = tick_bar_settings(&state, AutoRowBasis::FixedBarSpan(span), point_tenth())
+            .expect("the chart footprint is on");
+
+        assert_eq!(
+            settings.ticks_per_row, 80,
+            "a fifth of 400 ticks, whatever the ATR length"
+        );
+    }
+}
+
+#[test]
+fn two_windows_that_differ_only_in_the_unfinished_candle_name_the_same_row() {
+    let first = off_state();
+    let second = off_state();
+    set_request(&first, Some(automatic(2))).expect("an automatic width is valid");
+    set_request(&second, Some(automatic(2))).expect("an automatic width is valid");
+    let mut other_window = four_bars();
+    other_window[3] = candle("200", "50", "150");
+
+    resolve_row_size(&first, &four_bars(), Some(point_tenth()));
+    resolve_row_size(&second, &other_window, Some(point_tenth()));
+
+    assert_eq!(row_width(&first), Some(8));
+    assert_eq!(
+        row_width(&first),
+        row_width(&second),
+        "the newest, still-forming candle moves no row"
+    );
+}
+
+#[test]
+fn a_window_of_two_candles_still_measures_its_whole_window() {
+    let state = off_state();
+    set_request(&state, Some(automatic(2))).expect("an automatic width is valid");
+    let two_bars = [candle("100", "100", "100"), candle("104", "100", "102")];
+
+    resolve_row_size(&state, &two_bars, Some(point_tenth()));
+
+    // Its newest candle is still forming, yet dropping it would leave one bar and no range at all:
+    // the whole window's four-point range names the row.
+    assert_eq!(row_width(&state), Some(8));
 }
 
 #[test]

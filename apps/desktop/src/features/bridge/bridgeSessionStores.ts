@@ -9,6 +9,7 @@ import type {
   QuoteSnapshot,
 } from '../../shared/bridge/types';
 import { createFieldStore } from '../../shared/store/fieldStore';
+import type { LastChartSelection } from './lastChartSelection/lastChartSelection';
 
 interface BridgeConnectionStoreState {
   status: BridgeStatus;
@@ -24,11 +25,20 @@ interface BridgeMarketStoreState {
   symbolLoading: boolean;
   /** A pick or restore whose bars a tick interval reads from raw ticks: the chart waits until they land. */
   tickPickPending: boolean;
+  /**
+   * The loaded share (0 to 1) of the older bars the chart misses; 1 means the last fill completed,
+   * undefined while no fill is loading or completed.
+   */
+  olderBarsProgress: number | undefined;
   chartError: string | undefined;
   /** When the pending initial history request of the current selection started; drives the wait notice. */
   historyWaitStartedAtMs: number | undefined;
   /** The selection whose series the EA could not synchronize in time. */
   historyUnavailable: HistoryUnavailable | undefined;
+  /** The saved chart's symbol while its restore keeps asking for it, so the notice stays steady between the asks. */
+  retriedSavedSymbol: string | undefined;
+  /** The saved chart whose timeframe the terminal does not offer; the chart stays empty until the user picks. */
+  unservedSavedChart: LastChartSelection | undefined;
 }
 
 interface BridgeQuoteStoreState {
@@ -59,9 +69,12 @@ export function createBridgeSessionStores() {
       loadingTimeframe: undefined,
       symbolLoading: false,
       tickPickPending: false,
+      olderBarsProgress: undefined,
       chartError: undefined,
       historyWaitStartedAtMs: undefined,
       historyUnavailable: undefined,
+      retriedSavedSymbol: undefined,
+      unservedSavedChart: undefined,
     }),
     quote: createFieldStore<BridgeQuoteStoreState>({ quote: undefined }),
     account: createFieldStore<BridgeAccountStoreState>({ account: undefined }),

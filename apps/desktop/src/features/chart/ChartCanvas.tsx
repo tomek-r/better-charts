@@ -1,6 +1,7 @@
 import { useBridgeConnectionSelector, useBridgeChartState } from '../bridge/bridgeSelectors';
 import type { BridgeConnection } from '../bridge/bridgeSelectors';
 import { useChartLoadingMarketData } from '../bridge/useChartCannotBeDrawn';
+import { useBridgeRefusal } from '../bridge/useBridgeRefusal';
 import { useChartResources } from './ChartWorkspaceProvider';
 import { useEffect, type ReactNode } from 'react';
 import { BridgeRefusal, bridgeRefusal } from '../../shared/bridge/bridgeRefusal';
@@ -10,6 +11,7 @@ import { useErrorNotification } from '../../shared/ui/notification/ErrorNotifica
 import { offersTextEditing } from '../../shared/ui/textEditing/textEditingTarget';
 import { LoadingMessage } from '../../shared/ui/loading/LoadingMessage';
 import { HistoryWaitNotice } from './historyWait/HistoryWaitNotice';
+import { OlderBarsProgress } from './olderBars/OlderBarsProgress';
 import { useAppPlatform } from '../settings/AppSettingsProvider';
 import { useBridgeReconnectWait } from '../settings/setup/useBridgeReconnectWait';
 import { useChartContextMenu } from './contextMenu/useChartContextMenu';
@@ -65,6 +67,7 @@ function ChartFrame({
   return (
     <div className="chart-frame" onContextMenu={onContextMenu}>
       <div ref={chartHost} className="chart-host" aria-label="Market chart" tabIndex={0} />
+      <OlderBarsProgress />
       {children}
       {menu}
       {scalesAndLinesMenu}
@@ -81,12 +84,14 @@ function ChartFrame({
 /** `children` are DOM overlays hung over the canvas (positioned against the chart frame). */
 export function ChartCanvas({ children }: { children?: ReactNode }) {
   const protocolError = useBridgeConnectionSelector(selectProtocolError);
+  const refusal = useBridgeRefusal();
   const { chartError } = useBridgeChartState();
   const loadingMarketData = useChartLoadingMarketData();
   const { loaderShown: reconnecting } = useBridgeReconnectWait();
   // Loading market data wins over reconnecting, so one message is ever on screen: the screen says it while it waits.
   const reconnectingCopy = reconnecting && !loadingMarketData ? RECONNECTING : undefined;
-  useErrorNotification(chartError);
+  // A chart error while the bridge reports a refusal is that refusal's consequence: its own notice explains it.
+  useErrorNotification(refusal === undefined ? chartError : undefined);
   useErrorNotification(protocolError);
   const { chart } = useChartResources();
   const macos = useAppPlatform() === 'macos';

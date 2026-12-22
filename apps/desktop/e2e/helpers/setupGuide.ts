@@ -94,7 +94,7 @@ export function setupScreen(page: Page): Locator {
 
 /** The blurred wait that stands in for the chart after the setup, while no chart can be drawn. */
 export function waitingScreen(page: Page): Locator {
-  return page.getByRole('region', { name: 'Waiting for MetaTrader 5' });
+  return page.getByRole('region', { name: 'Loading market data' });
 }
 
 /** The finished screen the bridge leaves behind when it connects during the guide. */
@@ -146,7 +146,7 @@ async function clickGuideOpeners(page: Page, press: OpenerPress = 'pointer'): Pr
   } else {
     await gear.click();
   }
-  await page.getByRole('button', { name: 'How to set up the bridge connection' }).click();
+  await page.getByRole('button', { name: 'Install in MetaTrader 5' }).click();
   return setupGuideDialog(page);
 }
 

@@ -203,7 +203,7 @@ test('a completed setup waits for MetaTrader 5 behind the blurred screen', async
 
   const screen = waitingScreen(page);
   await expect(screen).toBeVisible();
-  await expect(screen.locator('.loading-message strong')).toHaveText('Waiting for MetaTrader 5');
+  await expect(screen.locator('.loading-message strong')).toHaveText('Loading market data');
   // Without the blur the empty workspace would show through the wait.
   await expect(screen).toHaveCSS('backdrop-filter', /blur/);
   // The launch shows it at once, so it has no fade-in to sit through.
@@ -220,7 +220,8 @@ test('the awaiting screen fades out when the data arrives', async ({ page }) => 
     line: parseFloat(getComputedStyle(el).lineHeight),
   }));
   expect(hint.height).toBeLessThan(1.5 * hint.line);
-  // The bridge connects, and the same screen swaps its copy in place for the chart's own wait.
+  // The screen names the same loading message before and after the bridge connects.
+  await expect(screen).toHaveAttribute('aria-label', 'Loading market data');
   await pushBridgeStatus(page, CONNECTED_STATUS);
   await expect(screen).toHaveAttribute('aria-label', 'Loading market data');
   // Then the window the chart waited for lands.
@@ -244,6 +245,9 @@ test('a completed setup that waits too long hands over to a notice that opens th
   await expect(waitingScreen(page)).toHaveCount(0);
   const notice = bridgeNotice(page, 'MetaTrader 5 is not sending data');
   await expect(notice).toBeVisible();
+  await expect(notice.locator('span')).toHaveText(
+    'MetaTrader 5 is not sending data. Check that MetaTrader 5 and the BetterChartsBridge EA are running.',
+  );
 
   await notice.getByRole('button', { name: 'Open setup guide' }).click();
   await revealLazyGuide(page);

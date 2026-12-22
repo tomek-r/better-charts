@@ -266,6 +266,21 @@ fn footprint_on(state: &BridgeState, events: &Arc<dyn BridgeEvents>) {
     .expect("a valid footprint request");
 }
 
+/// Turns the chart footprint on with the automatic row over `atr_length` bars, publishing the
+/// footprints of the chart tick read's drawn bars with the row it resolves.
+fn automatic_footprint_on(state: &BridgeState, events: &Arc<dyn BridgeEvents>, atr_length: u32) {
+    chart_footprint::apply(
+        state,
+        events,
+        Some(ChartFootprintRequest {
+            row_size: ChartFootprintRowSize::Auto { atr_length },
+            va_percent: Decimal::from(VA_PERCENT),
+            imbalance_percent: Decimal::from(IMBALANCE_PERCENT),
+        }),
+    )
+    .expect("a valid footprint request");
+}
+
 /// A bridge whose chart tick read has drawn its pane out of `feed`, and the events it published.
 fn drawn_tick_chart(feed: &[MarketTick]) -> (BridgeState, Arc<RecordedEvents>) {
     let (state, recorded) = tick_chart_state();
@@ -477,6 +492,20 @@ fn a_chart_of_no_pane_of_bars_or_one_past_the_widest_is_refused() {
         );
         assert_no_tick_request(&state);
     }
+}
+
+#[test]
+fn a_scroll_of_no_older_bars_is_refused() {
+    let (state, recorded) = tick_chart_state();
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+
+    let refused = request_older_chart_tick_bars_inner(&state, &events, Some(0));
+
+    assert_eq!(
+        refused.err().as_deref(),
+        Some("invalid tick chart older bars")
+    );
+    assert_no_tick_request(&state);
 }
 
 /// The range a range chart asks for, and the one past the widest a chart offers.
@@ -761,7 +790,7 @@ fn a_quote_of_the_chart_symbol_reads_the_ticks_after_the_opening() {
     let (request_id, from_ms, to_ms) = claim_live_tail_page(&state);
     assert_eq!(
         (from_ms, to_ms),
-        (NOW_MS + 1, quote_time_ms + 1),
+        (NOW_MS, quote_time_ms + 1),
         "the ticks after the ones the opening took, as far as the quote's own millisecond"
     );
     assert_no_tick_request(&state);
@@ -800,7 +829,7 @@ fn a_quote_while_a_live_page_is_in_flight_asks_nothing_and_its_answer_reads_up_t
     let events: Arc<dyn BridgeEvents> = recorded.clone();
     let first_quote_ms = NOW_MS + QUOTE_MOVE_MS;
     assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, first_quote_ms)).is_some());
-    let (request_id, _, first_to_ms) = claim_live_tail_page(&state);
+    let (request_id, _, _) = claim_live_tail_page(&state);
 
     let second_quote_ms = first_quote_ms + QUOTE_MOVE_MS;
     assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, second_quote_ms)).is_some());
@@ -811,7 +840,7 @@ fn a_quote_while_a_live_page_is_in_flight_asks_nothing_and_its_answer_reads_up_t
     let (_, asked_from_ms, asked_to_ms) = claim_live_tail_page(&state);
     assert_eq!(
         (asked_from_ms, asked_to_ms),
-        (first_to_ms, second_quote_ms + 1),
+        (first_quote_ms, second_quote_ms + 1),
         "the tail reads on from the page it took, as far as the later quote"
     );
 }
@@ -951,7 +980,7 @@ fn a_quote_while_another_interval_loads_reads_the_ticks_of_the_interval_the_char
     let (request_id, from_ms, to_ms) = claim_live_tail_page(&state);
     assert_eq!(
         (from_ms, to_ms),
-        (NOW_MS + 1, quote_time_ms + 1),
+        (NOW_MS, quote_time_ms + 1),
         "the read whose bars are on screen reads on from the ticks its opening took"
     );
     answer_live_page(&state, &events, &request_id, &live_feed(quote_time_ms));
@@ -979,10 +1008,7 @@ fn once_the_loaded_interval_draws_a_late_answer_of_the_interval_before_it_publis
     let stale_quote_ms = NOW_MS + QUOTE_MOVE_MS;
     assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, stale_quote_ms)).is_some());
     let (stale_request, stale_from_ms, stale_to_ms) = claim_live_tail_page(&state);
-    assert_eq!(
-        (stale_from_ms, stale_to_ms),
-        (NOW_MS + 1, stale_quote_ms + 1)
-    );
+    assert_eq!((stale_from_ms, stale_to_ms), (NOW_MS, stale_quote_ms + 1));
 
     show_interval(&state, NEXT_INTERVAL, NEXT_TICKS_PER_BAR).expect("a live chart symbol");
     // The ticks route holds one page awaited at a time, so the loaded read's opening waits behind the
@@ -1010,7 +1036,7 @@ fn once_the_loaded_interval_draws_a_late_answer_of_the_interval_before_it_publis
     let (request_id, from_ms, to_ms) = claim_live_tail_page(&state);
     assert_eq!(
         (from_ms, to_ms),
-        (NOW_MS + 1, quote_ms + 1),
+        (NOW_MS, quote_ms + 1),
         "the read the chart draws asks for the ticks after its own opening"
     );
     answer_live_page(&state, &events, &request_id, &live_feed(quote_ms));
@@ -1283,6 +1309,9 @@ const LIVE_ROUND_TICKS: i64 = 25;
 /// The seconds one bar of the seconds chart groups.
 const SECONDS_PER_BAR: u32 = 5;
 
+/// A feed of chart ticks: `count` ticks one `spacing_ms` apart, the newest at `newest_ms`.
+type TickFeedFn = fn(i64, i64, i64) -> Vec<MarketTick>;
+
 /// `count` ticks of the chart symbol one `spacing_ms` apart, the newest at `newest_ms`, their price
 /// walking a triangle wave of `ZIGZAG_CLIMB_RUNGS` rungs up and as many down, one tick size per
 /// rung: two whole units up and down, so a range bar of ten ticks closes often.
@@ -1303,6 +1332,20 @@ fn zigzag_feed(newest_ms: i64, spacing_ms: i64, count: i64) -> Vec<MarketTick> {
             priced_tick(newest_ms - index * spacing_ms, &format!("{:.1}", price))
         })
         .collect()
+}
+
+/// The zigzag feed ending [`ZIGZAG_CLIMB_RUNGS`] rungs up its climb instead of at the start of its
+/// wave: the same series, at the same tick times, ending at another point of the wave.
+fn zigzag_feed_up_the_climb(newest_ms: i64, spacing_ms: i64, count: i64) -> Vec<MarketTick> {
+    let skipped = usize::try_from(ZIGZAG_CLIMB_RUNGS).expect("the skipped rungs fit a usize");
+    zigzag_feed(
+        newest_ms + ZIGZAG_CLIMB_RUNGS * spacing_ms,
+        spacing_ms,
+        count + ZIGZAG_CLIMB_RUNGS,
+    )
+    .into_iter()
+    .skip(skipped)
+    .collect()
 }
 
 /// Asserts that the forming bar the chart's newest draw reports is that draw's newest bar, and that
@@ -1355,7 +1398,7 @@ fn drawn_live_chart(
 fn drawn_live_chart_of(
     interval: &str,
     grouping: ChartTickGroupingInput,
-    feed: fn(i64, i64, i64) -> Vec<MarketTick>,
+    feed: TickFeedFn,
 ) -> (BridgeState, Arc<RecordedEvents>) {
     let (state, recorded) = tick_chart_state();
     let events: Arc<dyn BridgeEvents> = recorded.clone();
@@ -1403,6 +1446,40 @@ fn a_range_chart_s_forming_footprint_counts_only_its_own_ticks() {
             .expect("the range chart drew its bars")["phase"],
         "live",
         "the range chart kept drawing through its live rounds"
+    );
+}
+
+/// The range a range chart whose automatic row is checked spans, wide enough that a fifth of it is
+/// more than the one-tick minimum, and the ATR length its automatic row asks for, which the range
+/// span makes irrelevant.
+const AUTOMATIC_RANGE_TICKS: u32 = 40;
+const AUTOMATIC_ROW_ATR_LENGTH: u32 = 14;
+
+#[test]
+fn a_range_chart_publishes_the_same_automatic_row_whatever_point_its_feed_ends_at() {
+    let feeds: [TickFeedFn; 2] = [zigzag_feed, zigzag_feed_up_the_climb];
+    let mut rows = Vec::new();
+    for feed in feeds {
+        let (state, recorded) =
+            drawn_live_chart_of("40R", grouping_range(AUTOMATIC_RANGE_TICKS), feed);
+        let events: Arc<dyn BridgeEvents> = recorded.clone();
+        automatic_footprint_on(&state, &events, AUTOMATIC_ROW_ATR_LENGTH);
+
+        let windows = recorded.named(CHART_FOOTPRINT_EVENT);
+        let window = windows
+            .last()
+            .expect("the automatic row published a window");
+        rows.push(
+            window["ticksPerRow"]
+                .as_u64()
+                .expect("a window names its ticks per row"),
+        );
+    }
+
+    assert_eq!(
+        rows,
+        [8, 8],
+        "a fifth of the 40-tick range, whatever point of the series the feed ends at"
     );
 }
 
@@ -1760,7 +1837,8 @@ fn a_scroll_s_walk_page_goes_out_although_the_live_tail_asks_again_after_every_a
     let opening = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
     let (state, recorded) = drawn_tick_chart(&opening);
     let events: Arc<dyn BridgeEvents> = recorded.clone();
-    request_older_chart_tick_bars_inner(&state, &events).expect("the scroll queues its walk page");
+    request_older_chart_tick_bars_inner(&state, &events, None)
+        .expect("the scroll queues its walk page");
 
     let first_quote_ms = NOW_MS + QUOTE_MOVE_MS;
     assert!(
@@ -1794,7 +1872,7 @@ fn the_streamed_ticks_answer_the_live_page_a_quote_queued() {
     assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, quote_time_ms)).is_some());
 
     let live = live_feed(quote_time_ms);
-    stream_ticks(&state, NOW_MS + 1, quote_time_ms + 1, &live);
+    stream_ticks(&state, NOW_MS, quote_time_ms + 1, &live);
     answer_streamed_reads(&state, &events, SESSION);
 
     assert_no_tick_request(&state);
@@ -1820,7 +1898,8 @@ fn the_streamed_ticks_answer_the_live_page_while_a_walk_page_awaits_its_answer()
     let (state, recorded) = drawn_tick_chart(&opening);
     let events: Arc<dyn BridgeEvents> = recorded.clone();
     *state.tick_stream.lock().unwrap() = true;
-    request_older_chart_tick_bars_inner(&state, &events).expect("the scroll queues its walk page");
+    request_older_chart_tick_bars_inner(&state, &events, None)
+        .expect("the scroll queues its walk page");
     let walk = claim_next_tick_request(&state, &state.next_request_id, Instant::now())
         .expect("the walk page goes out");
     assert_eq!(walk.request.key, CHART_TICK_BARS_KEY);
@@ -1829,7 +1908,7 @@ fn the_streamed_ticks_answer_the_live_page_while_a_walk_page_awaits_its_answer()
     let quote_time_ms = NOW_MS + QUOTE_MOVE_MS;
     assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, quote_time_ms)).is_some());
     let live = live_feed(quote_time_ms);
-    stream_ticks(&state, NOW_MS + 1, quote_time_ms + 1, &live);
+    stream_ticks(&state, NOW_MS, quote_time_ms + 1, &live);
     answer_streamed_reads(&state, &events, SESSION);
 
     let published = recorded.named(CHART_TICK_BARS_EVENT);
@@ -1857,7 +1936,7 @@ fn a_live_window_the_stream_covers_only_past_its_start_goes_to_the_ea() {
     let live = live_feed(quote_time_ms);
     stream_ticks(
         &state,
-        NOW_MS + 1 + LATE_STREAM_START_MS,
+        NOW_MS + LATE_STREAM_START_MS,
         quote_time_ms + 1,
         &live,
     );
@@ -1871,7 +1950,7 @@ fn a_live_window_the_stream_covers_only_past_its_start_goes_to_the_ea() {
     let (_, from_ms, to_ms) = claim_live_tail_page(&state);
     assert_eq!(
         (from_ms, to_ms),
-        (NOW_MS + 1, quote_time_ms + 1),
+        (NOW_MS, quote_time_ms + 1),
         "the uncovered live window is the EA's to answer"
     );
 }
@@ -1889,7 +1968,7 @@ fn without_the_tick_stream_capability_the_live_page_is_the_ea_s_to_answer() {
     let (request_id, from_ms, to_ms) = claim_live_tail_page(&state);
     assert_eq!(
         (from_ms, to_ms),
-        (NOW_MS + 1, quote_time_ms + 1),
+        (NOW_MS, quote_time_ms + 1),
         "a peer that streams no tick leaves the live window to the EA"
     );
     answer_live_page(&state, &events, &request_id, &live_feed(quote_time_ms));
@@ -1897,5 +1976,60 @@ fn without_the_tick_stream_capability_the_live_page_is_the_ea_s_to_answer() {
         recorded.named(CHART_TICK_BARS_EVENT).len(),
         2,
         "the EA's answer draws the live bars"
+    );
+}
+
+/// The trades the footprint bar `bar` counts: every tick of the bar is one of them.
+fn footprint_bar_trades(bar: &serde_json::Value) -> u64 {
+    bar["buyTrades"].as_u64().expect("buy trades")
+        + bar["sellTrades"].as_u64().expect("sell trades")
+}
+
+/// The forming bar the chart's newest footprint forming event carries.
+fn newest_forming_bar(recorded: &RecordedEvents) -> serde_json::Value {
+    let forming = recorded.named(CHART_FOOTPRINT_FORMING_EVENT);
+    let event = forming.last().expect("the chart published a forming bar");
+    event["bar"].clone()
+}
+
+#[test]
+fn a_stream_frame_repeating_a_millisecond_counts_the_ticks_of_that_millisecond_once() {
+    let opening = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+    // A millisecond two of the live ticks share, and a tick one spacing after it.
+    let shared_ms = NOW_MS + 2 * TICK_SPACING_MS;
+    let later_ms = shared_ms + TICK_SPACING_MS;
+    let shared = tick(shared_ms);
+    let later = tick(later_ms);
+    let (state, recorded) = drawn_tick_chart(&opening);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    footprint_on(&state, &events);
+    *state.tick_stream.lock().unwrap() = true;
+
+    // The first frame starts at the newest tick the opening folded in and carries it along with one
+    // of the two ticks of the shared millisecond.
+    let first_frame: Vec<MarketTick> = std::iter::once(shared.clone())
+        .chain(opening.iter().cloned())
+        .collect();
+    assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, shared_ms)).is_some());
+    stream_ticks(&state, NOW_MS, shared_ms + 1, &first_frame);
+    answer_streamed_reads(&state, &events, SESSION);
+
+    // The second frame starts at the shared millisecond and repeats it whole, adding a later tick.
+    let second_frame = vec![later.clone(), shared.clone(), shared.clone()];
+    assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, later_ms)).is_some());
+    stream_ticks(&state, shared_ms, later_ms + 1, &second_frame);
+    answer_streamed_reads(&state, &events, SESSION);
+
+    let published = recorded.named(CHART_TICK_BARS_EVENT);
+    assert_eq!(
+        published.len(),
+        3,
+        "the opening keeps its one draw and the stream answers both live pages"
+    );
+
+    assert_eq!(
+        footprint_bar_trades(&newest_forming_bar(&recorded)),
+        u64::try_from(second_frame.len()).expect("the second frame's tick count"),
+        "each tick of the live forming bar is counted once"
     );
 }

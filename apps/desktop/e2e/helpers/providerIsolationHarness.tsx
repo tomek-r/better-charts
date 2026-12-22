@@ -494,7 +494,7 @@ function SettingsControls() {
 
 /** The copy the probe's screen says: the harness hides the blurred screens, so only their renders are observed. */
 const AWAITING_PROBE_COPY: WaitCopy = {
-  title: 'Waiting for MetaTrader 5',
+  title: 'Loading market data',
   hint: 'The harness bridge has not sent its data yet.',
 };
 

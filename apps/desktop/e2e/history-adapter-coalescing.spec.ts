@@ -29,6 +29,11 @@ test('coalesces same-turn history selections and suppresses requests invalidated
     const duplicateCalls = calls.splice(0);
     duplicate.resetRequests();
 
+    const tickWindow = new Mt5DataAdapter(mt5HistoryTransport);
+    await Promise.all([tickWindow.requestHistory('NZDUSD', 'M5', 1), tickWindow.requestHistory('NZDUSD', 'M5', 300)]);
+    const tickWindowCalls = calls.splice(0);
+    tickWindow.resetRequests();
+
     const resetBeforeDispatch = new Mt5DataAdapter(mt5HistoryTransport);
     const resetRequest = resetBeforeDispatch.requestHistory('GBPUSD', 'M15');
     resetBeforeDispatch.resetRequests();
@@ -43,12 +48,16 @@ test('coalesces same-turn history selections and suppresses requests invalidated
 
     selections.dispose();
     duplicate.dispose();
+    tickWindow.dispose();
 
     expect(coalescedCalls).toEqual([
       { command: 'request_history', args: { symbol: 'AUDUSD', timeframe: 'M1', bars: 30 } },
     ]);
     expect(duplicateCalls).toEqual([
       { command: 'request_history', args: { symbol: 'USDJPY', timeframe: 'M5', bars: 40 } },
+    ]);
+    expect(tickWindowCalls).toEqual([
+      { command: 'request_history', args: { symbol: 'NZDUSD', timeframe: 'M5', bars: 300 } },
     ]);
     expect(resetCalls).toEqual([]);
     expect(disposeCalls).toEqual([]);

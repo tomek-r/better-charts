@@ -67,6 +67,12 @@ export class ChartTypeBarSource {
   /** Where the base replacement put the pane, which the answer that replaces it first carries over. */
   private viewportMode: HistoryViewportMode = HistoryViewportMode.BarsFromEnd;
   private requestId = 0;
+  /** Whether the newest request is unanswered: a live candle waits for that answer instead of dropping it. */
+  private inFlight = false;
+  /** Set by a live candle that came while a request was unanswered. */
+  private liveRequestOwed = false;
+  /** Called once the bars of the newest replacement are on screen. */
+  private onBarsDrawn: (() => void) | undefined;
   private timer: number | undefined;
   private loggedFailure = false;
 
@@ -77,10 +83,38 @@ export class ChartTypeBarSource {
     return this.appearance !== null;
   }
 
+  /** Whether base candles are held but the chart type draws no bar from them yet, so only older candles can show one. */
+  get drewNoBars(): boolean {
+    return this.appearance !== null && !this.replacePending && this.base.length > 0 && this.drawn.length === 0;
+  }
+
   /** The oldest base candle in the chart's own seconds, which the paging asks its next page before. */
   oldestBarTimeSeconds(): number | undefined {
     const oldest = this.base[0];
     return oldest === undefined ? undefined : Math.floor(oldest.timeMs / MS_PER_SECOND);
+  }
+
+  /**
+   * Calls `callback` once the bars of the history handed over last are on screen: at once unless the chart type
+   * is still computing them. A later callback replaces one still waiting.
+   */
+  afterBarsDrawn(callback: () => void): void {
+    if (this.appearance === null || !this.replacePending) {
+      callback();
+      return;
+    }
+    this.onBarsDrawn = callback;
+  }
+
+  /** The base candles that draw about `bars` of the chart's bars, at the rate the ones on screen were drawn. */
+  baseBarsFor(bars: number): number {
+    if (this.appearance === null) {
+      return bars;
+    }
+    if (this.drawn.length === 0) {
+      return Math.max(bars, this.base.length);
+    }
+    return Math.ceil((bars * this.base.length) / this.drawn.length);
   }
 
   /** The chart's bar style changed; a chart type asks for its bars and a standard style brings the candles back. */
@@ -94,7 +128,7 @@ export class ChartTypeBarSource {
     this.appearance = next;
     this.cancelTimer();
     // An answer still in flight draws the style that just left.
-    this.requestId += 1;
+    this.dropRequest();
     if (next === null) {
       if (wasChartType) {
         this.showBaseCandles();
@@ -181,10 +215,11 @@ export class ChartTypeBarSource {
 
   destroy(): void {
     this.cancelTimer();
-    this.requestId += 1;
+    this.dropRequest();
     this.appearance = null;
     this.base = [];
     this.drawn = [];
+    this.onBarsDrawn = undefined;
   }
 
   /** Asks at once, which a new window, a page or a style change is worth: none of them arrives in a burst. */
@@ -193,13 +228,21 @@ export class ChartTypeBarSource {
     this.send();
   }
 
-  /** Asks once the burst of live candles is over: a request already scheduled reads the newest candles itself. */
+  /**
+   * Asks once the burst of live candles is over: a request already scheduled reads the newest candles itself.
+   * An unanswered request is waited for, because dropping it would keep every answer slower than the burst off
+   * the chart.
+   */
   private scheduleRequest(): void {
     if (this.timer !== undefined) {
       return;
     }
     this.timer = window.setTimeout(() => {
       this.timer = undefined;
+      if (this.inFlight) {
+        this.liveRequestOwed = true;
+        return;
+      }
       this.send();
     }, LIVE_REQUEST_DELAY_MS);
   }
@@ -210,21 +253,36 @@ export class ChartTypeBarSource {
     if (port === undefined || appearance === null || this.base.length === 0) {
       return;
     }
+    this.inFlight = true;
+    this.liveRequestOwed = false;
     this.requestId += 1;
     const id = this.requestId;
     // The port reads a copy, because the base moves its newest candle in place while the request is in flight.
     port.transform([...this.base], appearance).then(
       (bars) => {
         if (id === this.requestId) {
+          this.inFlight = false;
           this.applyBars(bars);
+          this.sendOwedLiveRequest();
         }
       },
       (error: unknown) => {
         if (id === this.requestId) {
+          this.inFlight = false;
           this.fail(error);
+          this.sendOwedLiveRequest();
         }
       },
     );
+  }
+
+  /** Asks for the bars of a live candle that came while the answer this request waited for was still on its way. */
+  private sendOwedLiveRequest(): void {
+    if (!this.liveRequestOwed) {
+      return;
+    }
+    this.liveRequestOwed = false;
+    this.scheduleRequest();
   }
 
   /** Draws an answer: the whole history when older bars moved or appeared, the newest bar when only it moved. */
@@ -239,6 +297,7 @@ export class ChartTypeBarSource {
     const newest = bars[bars.length - 1];
     if (wholeChart) {
       this.options.sink.replace(bars, { timeframe: this.timeframe, viewportMode: this.takeViewportMode() });
+      this.notifyBarsDrawn();
       return;
     }
     if (newest !== undefined) {
@@ -258,11 +317,13 @@ export class ChartTypeBarSource {
     this.drawn = [];
     this.replacePending = false;
     if (this.base.length === 0) {
+      this.notifyBarsDrawn();
       return;
     }
     const viewportMode = HistoryViewportMode.BarsFromEnd;
     // The chart keeps the array it is handed, so it gets a copy rather than the base a live candle moves in place.
     this.options.sink.replace([...this.base], { timeframe: this.timeframe, viewportMode });
+    this.notifyBarsDrawn();
   }
 
   /** Leaves the base candles on the chart and reports the failure once per streak, never once per request. */
@@ -272,6 +333,20 @@ export class ChartTypeBarSource {
       console.error('Chart type bars could not be computed:', error);
     }
     this.showBaseCandles();
+  }
+
+  /** Hands the callback waiting for the bars of the history last handed over its answer. */
+  private notifyBarsDrawn(): void {
+    const callback = this.onBarsDrawn;
+    this.onBarsDrawn = undefined;
+    callback?.();
+  }
+
+  /** Drops the answer in flight, which the request that follows must not be taken for. */
+  private dropRequest(): void {
+    this.requestId += 1;
+    this.inFlight = false;
+    this.liveRequestOwed = false;
   }
 
   private cancelTimer(): void {

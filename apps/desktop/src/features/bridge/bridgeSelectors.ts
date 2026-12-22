@@ -92,6 +92,27 @@ export function useTickPickPending(): boolean {
   return useStore(stores.market, (state) => state.tickPickPending);
 }
 
+/**
+ * Whether the wait notice names the saved chart instead of a wait: its restore keeps asking for its symbol,
+ * or its timeframe is one MetaTrader 5 does not offer, so the chart stays empty until a pick.
+ */
+export function useSavedChartNamed(): boolean {
+  const stores = useBridgeStoresOf('useSavedChartNamed');
+  return useStore(
+    stores.market,
+    (state) => state.retriedSavedSymbol !== undefined || state.unservedSavedChart !== undefined,
+  );
+}
+
+/**
+ * The loaded share (0 to 1) of the older bars the chart misses; 1 means the last fill completed,
+ * undefined while no fill is loading or completed.
+ */
+export function useOlderBarsProgress(): number | undefined {
+  const stores = useBridgeStoresOf('useOlderBarsProgress');
+  return useStore(stores.market, (state) => state.olderBarsProgress);
+}
+
 export function useBridgeQuoteSelector<T>(selector: (quote: QuoteSnapshot | undefined) => T): T {
   const stores = useBridgeStoresOf('useBridgeQuoteSelector');
   return useStore(stores.quote, (state) => selector(state.quote));

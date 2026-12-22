@@ -9,7 +9,8 @@ import { useTerminalProcess } from './useTerminalProcess';
 
 const TOKEN_MISMATCH_MESSAGE = 'MetaTrader 5 uses a different bridge token.';
 
-const NOT_SENDING_DATA_MESSAGE = 'MetaTrader 5 is not sending data. Check the EA and Algo Trading.';
+const NOT_SENDING_DATA_MESSAGE =
+  'MetaTrader 5 is not sending data. Check that MetaTrader 5 and the BetterChartsBridge EA are running.';
 
 /** Shown while the terminal check is unanswered, failed or inconclusive. */
 const NOT_CONNECTED_MESSAGE = 'MetaTrader 5 is not connected.';

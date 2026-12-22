@@ -10,23 +10,39 @@ export interface LastChartSelection {
 
 export const lastChartSelectionKey = 'better-charts.last-chart-selection.v1';
 
-// The session's default window is on screen before the saved one is read. Until an
-// account's restore has decided what to reopen, persisting would overwrite that
-// account's saved window with the default. Every account settles once per app run,
-// so this is page-wide state.
-let settledRestoreAccountKey: string | undefined;
+// The session's default window is on screen before the saved one is read. Only a
+// pick the user made in this session may replace an account's saved window; a
+// default, a fallback or a failed restore never does. Page-wide, because the
+// record outlives the pick's own chart window until the session starts over.
+let userPick: { accountKey: string | undefined; symbol: string } | undefined;
 
-export function settleAccountRestore(accountKey: string): void {
-  settledRestoreAccountKey = accountKey;
+type UserPickListener = () => void;
+
+const userPickListeners = new Set<UserPickListener>();
+
+export function recordUserPickForAccount(accountKey: string | undefined, symbol: string): void {
+  userPick = { accountKey, symbol };
+  for (const listener of userPickListeners) {
+    listener();
+  }
 }
 
-/** The restore starts over, so nothing is stored until it decides again. */
-export function unsettleAccountRestore(): void {
-  settledRestoreAccountKey = undefined;
+/** The session starts over: the next one records only the picks made in it. */
+export function clearUserPickAccount(): void {
+  userPick = undefined;
 }
 
-export function isAccountRestoreSettled(accountKey: string | undefined): boolean {
-  return Boolean(accountKey && settledRestoreAccountKey === accountKey);
+/** Whether the user picked `symbol` in this session: a failed pick of another symbol never vouches for the one shown. */
+export function hasUserPickedForAccount(accountKey: string | undefined, symbol: string): boolean {
+  return Boolean(accountKey && userPick?.accountKey === accountKey && userPick.symbol === symbol);
+}
+
+/** Lets the saved window's restore stop retrying the moment the user picks a window. */
+export function subscribeToUserPicks(listener: UserPickListener): () => void {
+  userPickListeners.add(listener);
+  return () => {
+    userPickListeners.delete(listener);
+  };
 }
 
 /** One entry per account identity; the identity itself is the storage key. */

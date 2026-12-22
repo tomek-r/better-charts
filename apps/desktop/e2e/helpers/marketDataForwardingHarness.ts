@@ -19,7 +19,10 @@ export async function startMarketDataForwarding() {
   const resources: BridgeMarketResources = { chart: { current: null }, adapterRef: { current: null } };
   // The runtime publishes its tick bar source into this slot; forwarding never reads it back.
   const tickBarsRef = { current: null };
-  const runtime = createBridgeMarketRuntime(run, session, resources, tickBarsRef);
+  const runtime = createBridgeMarketRuntime(run, session, resources, tickBarsRef, {
+    onWindowFailed: () => false,
+    onWindowAccepted: () => undefined,
+  });
   const releases = await Promise.all(runtime.forwardMarketDataEvents());
   return {
     received,

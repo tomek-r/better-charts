@@ -2,11 +2,12 @@
 // Selection refs reject stale events; the coordinator owns request dedupe and timeout.
 import { useCallback, useMemo, useRef } from 'react';
 import type { Candle, BrokerSymbol } from '../../shared/bridge/types';
-import { initialHistoryBarsFor } from '../chart/engine/bars/initialHistoryWindow';
+import { windowBarsFor } from '../chart/engine/bars/initialHistoryWindow';
 import { DEFAULT_TIMEFRAME } from '../../shared/bridge/timeframes';
 import { isTickBuiltInterval, seriesRequestOf } from '../../shared/bridge/chartIntervals';
 import { useFieldSetterSelector } from '../../shared/store/fieldStore';
 import type { BridgeSessionStores } from './bridgeSessionStores';
+import { accountIdentityKey, recordUserPickForAccount } from './lastChartSelection/lastChartSelection';
 import type { BridgeMarketResources } from './market/bridgeMarketRuntime';
 import type { ChartTickBars } from './market/chartTickBars';
 import type { ChartTickPriceBasis } from './market/chartTickBarsTransport';
@@ -48,9 +49,12 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
     setLoadingTimeframe,
     setSymbolLoading,
     setTickPickPending,
+    setOlderBarsProgress,
     setChartError,
     setHistoryWaitStartedAtMs,
     setHistoryUnavailable,
+    setRetriedSavedSymbol,
+    setUnservedSavedChart,
   } = useFieldSetterSelector(stores.market, (setters) => setters);
   const historyWaitSetters = useMemo(
     () => ({ setHistoryWaitStartedAtMs, setHistoryUnavailable }),
@@ -67,11 +71,23 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
       if (!adapter) {
         throw new Error('chart adapter unavailable');
       }
-      // An aggregated interval is asked for through its base series, one base bar for every block.
-      const request = seriesRequestOf(timeframe, initialHistoryBarsFor(chart.current));
+      // An aggregated interval is asked for through its base series, one base bar for every block; a
+      // tick interval shown or owed here asks for its one-bar window on the MT5 timeframe beside it.
+      const request = seriesRequestOf(
+        timeframe,
+        windowBarsFor(chart.current, requestedTickIntervalRef.current ?? timeframe),
+      );
       return adapter.requestHistory(symbol, request.timeframe, request.bars);
     },
     [adapterRef, chart],
+  );
+  // A user pick is the only thing that may replace a saved window or stop its restore from asking again.
+  const noteUserPick = useCallback(
+    (symbol: string): void => {
+      const account = stores.account.getState().account;
+      recordUserPickForAccount(accountIdentityKey(account?.accountLogin, account?.brokerServer), symbol);
+    },
+    [stores],
   );
   const requestInterval = useCallback(
     async (wire: string) => {
@@ -93,6 +109,7 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
       if (isRepeatedPick()) {
         return;
       }
+      noteUserPick(symbol);
       if (isTickBuiltInterval(wire)) {
         // A tick-built interval has no series to request: its bars are read from the chart symbol's own ticks.
         requestedTickIntervalRef.current = wire;
@@ -117,13 +134,14 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
         }
       }
     },
-    [historyWaitSetters, sendInitialHistory, setChartError, setLoadingTimeframe, stores],
+    [historyWaitSetters, noteUserPick, sendInitialHistory, setChartError, setLoadingTimeframe, stores],
   );
   const requestSymbolSelection = useCallback(
     async (symbol: string, metadata?: BrokerSymbol) => {
       if (stores.connection.getState().status.state !== 'connected') {
         return;
       }
+      noteUserPick(symbol);
       pendingMetadata.current = metadata;
       targetSymbol.current = symbol;
       setInstrument(metadata);
@@ -164,6 +182,7 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
     },
     [
       historyWaitSetters,
+      noteUserPick,
       sendInitialHistory,
       setChartError,
       setInstrument,
@@ -186,7 +205,9 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
       if (stores.connection.getState().status.state !== 'connected' || !symbol) {
         return;
       }
-      if (symbol === snapshot.symbol || symbol === targetSymbol.current) {
+      // An unserved saved chart asked for nothing, so the symbol it holds is the user's to pick.
+      const holdingEmptyChart = stores.market.getState().unservedSavedChart !== undefined;
+      if (symbol === snapshot.symbol || (!holdingEmptyChart && symbol === targetSymbol.current)) {
         return;
       }
       await requestSymbolSelection(symbol);
@@ -206,9 +227,12 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
     setPortfolio,
     setSymbolLoading,
     setTickPickPending,
+    setOlderBarsProgress,
     setChartError,
     setHistoryWaitStartedAtMs,
     setHistoryUnavailable,
+    setRetriedSavedSymbol,
+    setUnservedSavedChart,
     historyWaitSetters,
     setTauriAvailable,
     setLoadingTimeframe,

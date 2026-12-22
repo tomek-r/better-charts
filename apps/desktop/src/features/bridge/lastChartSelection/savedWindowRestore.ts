@@ -1,17 +1,18 @@
 import type { AccountSnapshot, BridgeStatus } from '../../../shared/bridge/types';
-import { initialHistoryBarsFor } from '../../chart/engine/bars/initialHistoryWindow';
 import { isTickBuiltInterval, seriesRequestOf } from '../../../shared/bridge/chartIntervals';
+import { INITIAL_HISTORY_SYNC_TIMEOUT_MS } from '../../../shared/bridge/config';
+import { windowBarsFor } from '../../chart/engine/bars/initialHistoryWindow';
 import type { BridgeSessionState } from '../useBridgeSession';
-import { brokerListsSymbol } from '../market/brokerSymbolList';
 import type { BridgeEffectRun, BridgeMarketResources } from '../market/bridgeMarketRuntime';
-import { beginHistoryWait } from '../market/historyWait';
+import { brokerListsSymbol } from '../market/brokerSymbolList';
+import { clearShownChart } from '../market/clearShownChart';
+import { beginHistoryWait, endHistoryWait } from '../market/historyWait';
 import {
   accountIdentityKey,
   isSameChartSelection,
   loadLastChartSelection,
   restorableSelection,
-  settleAccountRestore,
-  unsettleAccountRestore,
+  subscribeToUserPicks,
   type LastChartSelection,
 } from './lastChartSelection';
 
@@ -24,66 +25,57 @@ type SavedWindowSession = Pick<
   | 'loadingTimeframeRef'
   | 'currentSymbol'
   | 'currentTimeframe'
+  | 'dataKeyRef'
+  | 'latestCandleRef'
   | 'mt5TimeframeRef'
   | 'requestedTickIntervalRef'
   | 'setLoadingTimeframe'
   | 'setSymbolLoading'
   | 'setTickPickPending'
+  | 'setSnapshot'
+  | 'setLatestCandle'
   | 'setInstrument'
   | 'setQuote'
+  | 'setRetriedSavedSymbol'
+  | 'setUnservedSavedChart'
   | 'historyWaitSetters'
 >;
 
-export interface SavedWindowRestoreAttempt {
-  /** The window asked for; unset while the broker's symbol list is still being read. */
-  window: LastChartSelection | undefined;
-}
-
-/**
- * What one bootstrap run knows about the connection while it decides whether to
- * reopen the saved window. The start path and the bridge listeners both write it,
- * because the account may arrive before or after the connected status.
- */
+/** What one bootstrap run knows about the connection while it decides whether to reopen the saved window. */
 export interface SavedWindowRestoreState {
-  /**
-   * The account this app run has already decided about: each account is restored
-   * once, so a reconnect never overrides the user's own picks while another
-   * account still gets its own saved window back.
-   */
-  restoredAccountKey: string | undefined;
-  /**
-   * The restore the current session has not yet handed over to the next one: it
-   * stays until that session ends, and only a window still being opened when it
-   * does is reopened again.
-   */
-  attempt: SavedWindowRestoreAttempt | undefined;
   connectedAccount: AccountIdentity | undefined;
   supportedTimeframes: readonly string[] | undefined;
 }
 
 export const createSavedWindowRestoreState = (): SavedWindowRestoreState => ({
-  restoredAccountKey: undefined,
-  attempt: undefined,
   connectedAccount: undefined,
   supportedTimeframes: undefined,
 });
 
 /**
- * The chart window saved for this account, when the broker still lists its
- * symbol and serves its timeframe. The window the session already opened needs
- * no check: it is on screen, so there is nothing to reopen.
+ * What the current session's restore has done, so the saved window is decided once and no window is
+ * asked for twice: `undecided` until its first restore claims the session, `asked` once it asked for
+ * a window or watches one, and `waived` while it only still owes the window it starts on.
  */
-async function savedSelectionFor(
-  account: AccountIdentity | undefined,
-  supportedTimeframes: readonly string[] | undefined,
-  shownWindow: LastChartSelection | undefined,
-): Promise<LastChartSelection | undefined> {
-  const accountKey = accountIdentityKey(account?.accountLogin, account?.brokerServer);
-  const saved = restorableSelection(loadLastChartSelection(accountKey), supportedTimeframes);
-  if (!saved || isSameChartSelection(saved, shownWindow) || !(await brokerListsSymbol(saved.symbol))) {
-    return undefined;
-  }
-  return saved;
+type SessionRestoreStage = 'undecided' | 'asked' | 'waived';
+
+/** The window the last live session showed, which the host reopens when the same account comes back. */
+interface LiveSessionWindow {
+  accountKey: string;
+  window: LastChartSelection;
+}
+
+/** The saved window this session watches for the bridge's answer, and the retry a failure schedules. */
+interface SavedWindowWatch {
+  window: LastChartSelection;
+  accountKey: string;
+  epoch: number;
+  /** The series the bridge answers the window on, set once the window is asked for; a failure names it. */
+  seriesTimeframe: string | undefined;
+  /** When the window was last asked for, which its next ask waits the pace from. */
+  askedAtMs: number;
+  /** Set once a failure scheduled the next ask, so a waiting watch ignores further failures. */
+  retryTimer: ReturnType<typeof setTimeout> | undefined;
 }
 
 export function createSavedWindowRestore(
@@ -105,7 +97,28 @@ export function createSavedWindowRestore(
     setTickPickPending,
     setInstrument,
     setQuote,
+    setRetriedSavedSymbol,
+    setUnservedSavedChart,
   } = session;
+
+  /** Bumped on every session reset, user pick and dispose: an older restore never finishes in a newer session. */
+  let sessionEpoch = 0;
+  let restoreStage: SessionRestoreStage = 'undecided';
+  let skipSavedWindow = false;
+  /** Kept until the next session starts, however many states the bridge passes through before it. */
+  let savedWindowRejected = false;
+  let liveSessionWindow: LiveSessionWindow | undefined;
+  let watch: SavedWindowWatch | undefined;
+  /** True while the watched window is the host's to open, so another window arriving first means it will not come. */
+  let awaitingHostWindow = false;
+  /** True while the chart is held empty for a saved window the terminal does not offer. */
+  let emptyChartHeld = false;
+
+  /** The series the bridge answers a window on: a tick-built interval is asked through its MT5 window. */
+  const windowRequestOf = (selection: LastChartSelection) => {
+    const shown = isTickBuiltInterval(selection.timeframe) ? mt5TimeframeRef.current : selection.timeframe;
+    return seriesRequestOf(shown, windowBarsFor(resources.chart.current, selection.timeframe));
+  };
 
   /**
    * A saved tick-built interval has no series to request, so the bridge is moved
@@ -113,16 +126,16 @@ export function createSavedWindowRestore(
    * reads that symbol's ticks and draws them in place of the window's candles.
    * An aggregated interval is asked for through its base series.
    */
-  const requestWindow = (adapter: MarketAdapter, selection: LastChartSelection) => {
-    const shown = isTickBuiltInterval(selection.timeframe) ? mt5TimeframeRef.current : selection.timeframe;
-    const request = seriesRequestOf(shown, initialHistoryBarsFor(resources.chart.current));
+  const requestWindow = (adapter: MarketAdapter, selection: LastChartSelection): string => {
+    const request = windowRequestOf(selection);
     beginHistoryWait(historyWaitSetters);
     void adapter.requestHistory(selection.symbol, request.timeframe, request.bars).catch(() => undefined);
+    return request.timeframe;
   };
 
   // Reopens the saved window exactly like a user pick, so a refusal leaves the
   // session's own window on screen instead of an empty chart.
-  const openSavedWindow = (adapter: MarketAdapter, saved: LastChartSelection) => {
+  const openSavedWindow = (adapter: MarketAdapter, saved: LastChartSelection): string => {
     const tickInterval = isTickBuiltInterval(saved.timeframe);
     targetSymbol.current = saved.symbol;
     loadingTimeframeRef.current = tickInterval ? undefined : saved.timeframe;
@@ -132,7 +145,7 @@ export function createSavedWindowRestore(
     setTickPickPending(tickInterval);
     setInstrument(undefined);
     setQuote(undefined);
-    requestWindow(adapter, saved);
+    return requestWindow(adapter, saved);
   };
 
   const currentShownWindow = (): LastChartSelection | undefined =>
@@ -140,52 +153,229 @@ export function createSavedWindowRestore(
       ? { symbol: currentSymbol.current, timeframe: currentTimeframe.current }
       : undefined;
 
-  /** Claims `accountKey` and stores the attempt its restore is about to make. */
-  const claimAttempt = (accountKey: string): SavedWindowRestoreAttempt => {
-    state.restoredAccountKey = accountKey;
-    const attempt: SavedWindowRestoreAttempt = { window: undefined };
-    state.attempt = attempt;
-    return attempt;
+  /** The window the live session shows: the tick interval it reads, else the window its chart draws. */
+  const liveShownWindow = (): LastChartSelection | undefined => {
+    const tickInterval = requestedTickIntervalRef.current;
+    const symbol = currentSymbol.current;
+    if (tickInterval && symbol) {
+      return { symbol, timeframe: tickInterval };
+    }
+    return currentShownWindow();
   };
 
-  // A session that ended meanwhile took its attempt with it, so its restore is no longer ours to finish.
-  const attemptEnded = (attempt: SavedWindowRestoreAttempt | undefined): boolean =>
-    run.disposed || (attempt !== undefined && state.attempt !== attempt);
+  const savedWindowFor = (
+    accountKey: string | undefined,
+    supportedTimeframes: readonly string[] | undefined,
+  ): LastChartSelection | undefined =>
+    accountKey ? restorableSelection(loadLastChartSelection(accountKey), supportedTimeframes) : undefined;
 
-  /** Records how the attempt ended: the window it reopened, or none the next session should retry. */
-  const finishAttempt = (attempt: SavedWindowRestoreAttempt | undefined, reopened: LastChartSelection | undefined) => {
-    if (!attempt) {
-      return;
-    }
-    if (reopened) {
-      attempt.window = reopened;
-      return;
-    }
-    state.attempt = undefined;
+  const isStale = (epoch: number): boolean => run.disposed || epoch !== sessionEpoch;
+
+  /** Ends the notice's naming of the retried symbol once the retries it stood for are over. */
+  const endRetriedSymbol = (): void => setRetriedSavedSymbol(undefined);
+
+  /**
+   * Holds the chart empty for a saved window the terminal does not offer: nothing of the EA's own symbol
+   * stays on screen, the saved window stays stored, and the notice names why the chart is empty. Asking for
+   * anything would move the bridge, so the held selection refuses every window that is not the saved one.
+   */
+  const holdEmptyChart = (stored: LastChartSelection): void => {
+    liveSessionWindow = undefined;
+    clearShownChart(resources.chart, session);
+    targetSymbol.current = stored.symbol;
+    loadingTimeframeRef.current = stored.timeframe;
+    endHistoryWait(historyWaitSetters);
+    setUnservedSavedChart(stored);
+    emptyChartHeld = true;
   };
 
-  // Applied once per account: on the first connected session that account owns.
-  const restoreForAccount = async () => {
+  /** Releases the held empty chart, so the next pick reads the session's own selection. */
+  const releaseEmptyChart = (): void => {
+    if (!emptyChartHeld) {
+      return;
+    }
+    emptyChartHeld = false;
+    targetSymbol.current = undefined;
+    loadingTimeframeRef.current = undefined;
+    setUnservedSavedChart(undefined);
+  };
+
+  /** Drops the watched window and the retry it scheduled. */
+  const forgetWatch = (): void => {
+    if (watch?.retryTimer !== undefined) {
+      clearTimeout(watch.retryTimer);
+    }
+    watch = undefined;
+    awaitingHostWindow = false;
+  };
+
+  /** Watches `window` as this session's own ask, from now on the pace its next ask waits. */
+  const startWatch = (
+    window: LastChartSelection,
+    accountKey: string,
+    epoch: number,
+    seriesTimeframe: string | undefined,
+  ): SavedWindowWatch => {
+    forgetWatch();
+    watch = { window, accountKey, epoch, seriesTimeframe, askedAtMs: Date.now(), retryTimer: undefined };
+    return watch;
+  };
+
+  /** Schedules the next ask for the watched window on the pace counted from its last ask. */
+  const scheduleRetry = (target: SavedWindowWatch): void => {
+    if (target.retryTimer !== undefined) {
+      return;
+    }
+    const delayMs = Math.max(0, target.askedAtMs + INITIAL_HISTORY_SYNC_TIMEOUT_MS - Date.now());
+    target.retryTimer = setTimeout(() => {
+      target.retryTimer = undefined;
+      void retrySavedWindow(target);
+    }, delayMs);
+  };
+
+  /** True while the bridge names the series of the window this session watches, not another window's. */
+  const matchesWatchedSeries = (symbol: string | undefined, timeframe: string | undefined): boolean =>
+    watch !== undefined && watch.window.symbol === symbol && watch.seriesTimeframe === timeframe;
+
+  /** True when the live session showed the saved window: the host then reopens it on its own. */
+  const liveSessionShowed = (saved: LastChartSelection, accountKey: string): boolean =>
+    liveSessionWindow?.accountKey === accountKey && isSameChartSelection(saved, liveSessionWindow.window);
+
+  /** False once the host opened another window; a tick-built chart shows its symbol's MT5 window first. */
+  const hostMayStillReopen = (saved: LastChartSelection): boolean => {
+    const shown = currentShownWindow();
+    return !shown || (shown.symbol === saved.symbol && isTickBuiltInterval(saved.timeframe));
+  };
+
+  const attemptSavedWindow = async (
+    adapter: MarketAdapter,
+    saved: LastChartSelection,
+    accountKey: string,
+    epoch: number,
+  ): Promise<boolean> => {
+    const attempt = startWatch(saved, accountKey, epoch, undefined);
+    const listed = await brokerListsSymbol(saved.symbol);
+    if (isStale(epoch)) {
+      return false;
+    }
+    // A false answer also covers a failed or unanswered search, so it never proves the symbol gone.
+    if (!listed) {
+      setRetriedSavedSymbol(saved.symbol);
+      scheduleRetry(attempt);
+      return false;
+    }
+    attempt.askedAtMs = Date.now();
+    attempt.seriesTimeframe = openSavedWindow(adapter, saved);
+    return true;
+  };
+
+  const retrySavedWindow = async (target: SavedWindowWatch): Promise<void> => {
+    const adapter = resources.adapterRef.current;
+    if (isStale(target.epoch) || !adapter || run.bridgeState !== 'connected' || !state.connectedAccount) {
+      return;
+    }
+    if (isSameChartSelection(target.window, currentShownWindow())) {
+      return;
+    }
+    await attemptSavedWindow(adapter, target.window, target.accountKey, target.epoch);
+  };
+
+  /** Watches the window the host reopens as this session's own ask, so its failure is asked for again. */
+  const watchHostReopenedWindow = (saved: LastChartSelection, accountKey: string, epoch: number): void => {
+    startWatch(saved, accountKey, epoch, windowRequestOf(saved).timeframe);
+    awaitingHostWindow = true;
+  };
+
+  /** Returns whether the failed window is the watched one, which is asked for again. */
+  const onWindowFailed = (symbol: string | undefined, timeframe: string | undefined): boolean => {
+    const target = watch;
+    if (target === undefined || !matchesWatchedSeries(symbol, timeframe)) {
+      return false;
+    }
+    // Named for as long as the retries last: the notice keeps the words between one ask and the next.
+    setRetriedSavedSymbol(target.window.symbol);
+    scheduleRetry(target);
+    return true;
+  };
+
+  const onWindowAccepted = (symbol: string | undefined, timeframe: string | undefined): void => {
+    if (matchesWatchedSeries(symbol, timeframe)) {
+      // The retries are over, so the notice names no symbol again.
+      endRetriedSymbol();
+      forgetWatch();
+      return;
+    }
+    // Nothing failed here, so the saved window is asked for at once rather than on the retry pace.
+    if (watch !== undefined && awaitingHostWindow) {
+      void retrySavedWindow(watch);
+    }
+  };
+
+  /** Asks for the window the session starts on, which a session that waived the saved window still owes. */
+  const askStartWindow = (adapter: MarketAdapter, startWindow: LastChartSelection | undefined): void => {
+    if (startWindow) {
+      requestWindow(adapter, startWindow);
+      restoreStage = 'asked';
+    }
+  };
+
+  const restoreSessionWindow = async (
+    adapter: MarketAdapter,
+    accountKey: string,
+    supportedTimeframes: readonly string[] | undefined,
+    startWindow: LastChartSelection | undefined,
+  ): Promise<void> => {
+    if (restoreStage !== 'undecided') {
+      // A session that already decided only still owes the window it starts on.
+      if (restoreStage === 'waived') {
+        askStartWindow(adapter, startWindow);
+      }
+      return;
+    }
+    const epoch = sessionEpoch;
+    restoreStage = 'asked';
+    const stored = loadLastChartSelection(accountKey);
+    const saved = restorableSelection(stored, supportedTimeframes);
+    const shown = currentShownWindow() ?? startWindow;
+    // A saved timeframe the terminal does not offer is never asked for: the chart stays empty and stored.
+    // A window already on screen was served, so it stays.
+    if (stored && saved === undefined && !isSameChartSelection(stored, shown)) {
+      holdEmptyChart(stored);
+      return;
+    }
+    const hostReopens = saved !== undefined && liveSessionShowed(saved, accountKey) && hostMayStillReopen(saved);
+    // What the live session showed decides this session only: no later restore may watch it again.
+    liveSessionWindow = undefined;
+    if (!saved || skipSavedWindow || isSameChartSelection(saved, shown)) {
+      // The session owes no saved window, so only its own start window may still be asked for.
+      restoreStage = 'waived';
+      askStartWindow(adapter, startWindow);
+      return;
+    }
+    if (hostReopens) {
+      watchHostReopenedWindow(saved, accountKey, epoch);
+      return;
+    }
+    const opened = await attemptSavedWindow(adapter, saved, accountKey, epoch);
+    // A session that ended meanwhile took its restore with it.
+    if (isStale(epoch) || opened) {
+      return;
+    }
+    askStartWindow(adapter, startWindow);
+  };
+
+  // Applied once per session: on the first connected moment that account owns.
+  const restoreForAccount = async (): Promise<void> => {
     const adapter = resources.adapterRef.current;
     const account = state.connectedAccount;
     if (run.disposed || run.bridgeState !== 'connected' || !adapter || !account) {
       return;
     }
     const accountKey = accountIdentityKey(account.accountLogin, account.brokerServer);
-    if (!accountKey || state.restoredAccountKey === accountKey) {
+    if (!accountKey || restoreStage !== 'undecided') {
       return;
     }
-    const attempt = claimAttempt(accountKey);
-    const saved = await savedSelectionFor(account, state.supportedTimeframes, currentShownWindow());
-    if (attemptEnded(attempt)) {
-      return;
-    }
-    const reopened = saved && !isSameChartSelection(saved, currentShownWindow()) ? saved : undefined;
-    if (reopened) {
-      openSavedWindow(adapter, reopened);
-    }
-    finishAttempt(attempt, reopened);
-    settleAccountRestore(accountKey);
+    await restoreSessionWindow(adapter, accountKey, state.supportedTimeframes, undefined);
   };
 
   // The cached market snapshot has no instrument metadata. The existing
@@ -198,59 +388,82 @@ export function createSavedWindowRestore(
       account: AccountIdentity | undefined;
       supportedTimeframes: readonly string[] | undefined;
     },
-  ) => {
-    const { shownWindow } = start;
+  ): Promise<void> => {
+    if (run.disposed || run.bridgeState !== 'connected') {
+      return;
+    }
     const accountKey = accountIdentityKey(start.account?.accountLogin, start.account?.brokerServer);
-    // Another account's restore owns the app run; the start window must not reopen over it.
-    if (accountKey && state.restoredAccountKey !== accountKey) {
+    if (!accountKey) {
+      if (start.shownWindow) {
+        requestWindow(adapter, start.shownWindow);
+      }
       return;
     }
-    const attempt = accountKey ? claimAttempt(accountKey) : undefined;
-    const savedSelection =
-      run.bridgeState === 'connected'
-        ? await savedSelectionFor(start.account, start.supportedTimeframes, shownWindow)
-        : undefined;
-    if (attemptEnded(attempt)) {
-      return;
-    }
-    const reopened = run.bridgeState === 'connected' ? savedSelection : undefined;
-    if (reopened) {
-      openSavedWindow(adapter, reopened);
-    } else if (run.bridgeState === 'connected' && shownWindow) {
-      requestWindow(adapter, shownWindow);
-    }
-    finishAttempt(attempt, reopened);
-    if (accountKey && state.restoredAccountKey === accountKey) {
-      settleAccountRestore(accountKey);
-    }
+    await restoreSessionWindow(adapter, accountKey, start.supportedTimeframes, start.shownWindow);
   };
-
-  /** True while the bridge is still answering the pick for `window`, not a later one. */
-  const windowInFlight = (window: LastChartSelection): boolean =>
-    targetSymbol.current === window.symbol &&
-    (requestedTickIntervalRef.current ?? loadingTimeframeRef.current) === window.timeframe;
 
   /**
-   * Whether the next session owes the saved window this one was still opening. A
-   * plain drop says nothing about the window, so it is tried again; a session ended
-   * by a protocol error may have been ended by that window, so it is not, exactly as
-   * the Rust host treats its own reopened selection. A pick made after the window
-   * was accepted or refused is no longer that window, so it is not reopened over it.
+   * A session reset cancels this session's restore and decides what the next session
+   * owes: every new session of the account asks for a saved window it does not show,
+   * unless a protocol error ended the session that was asking for it, or the host
+   * reopens the window the live session showed itself. Returns
+   * whether the next session owes the saved window.
    */
-  const reopenInNextSession = (nextState: BridgeStatus['state']): boolean => {
-    const attempt = state.attempt;
-    state.attempt = undefined;
-    if (!attempt) {
-      return false;
+  const resetForSession = (nextState: BridgeStatus['state'], sameBridgeIdentity: boolean): boolean => {
+    const accountKey = accountIdentityKey(state.connectedAccount?.accountLogin, state.connectedAccount?.brokerServer);
+    // The reset clears what the chart shows, so the live session's window is remembered while it still holds.
+    if (run.bridgeState === 'connected') {
+      const shown = liveShownWindow();
+      liveSessionWindow = shown && accountKey ? { accountKey, window: shown } : undefined;
     }
-    const window = attempt.window;
-    if (window && (nextState === 'protocol_error' || !windowInFlight(window))) {
-      return false;
+    const saved = savedWindowFor(accountKey, state.supportedTimeframes);
+    // Only an error that ends the live session while the saved window is asked for can be about that window.
+    // A refused handshake or a busy port never reached it, so neither keeps the next session from asking.
+    if (nextState === 'protocol_error' && run.bridgeState === 'connected' && watch?.seriesTimeframe !== undefined) {
+      savedWindowRejected = true;
     }
-    state.restoredAccountKey = undefined;
-    unsettleAccountRestore();
-    return true;
+    const hostReopens = Boolean(
+      saved && accountKey && liveSessionShowed(saved, accountKey) && (nextState !== 'connected' || sameBridgeIdentity),
+    );
+    forgetWatch();
+    endRetriedSymbol();
+    releaseEmptyChart();
+    sessionEpoch += 1;
+    restoreStage = 'undecided';
+    skipSavedWindow = savedWindowRejected;
+    if (nextState === 'connected') {
+      savedWindowRejected = false;
+    }
+    return Boolean(saved && !skipSavedWindow && !hostReopens);
   };
 
-  return { restoreForAccount, openStartWindow, reopenInNextSession };
+  const onUserPick = (): void => {
+    // Released before the pick reads the session's selection, so the pick asks for its own window.
+    releaseEmptyChart();
+    forgetWatch();
+    endRetriedSymbol();
+    // A pick takes the session over: every restore in flight is stale and no restore starts after it.
+    sessionEpoch += 1;
+    restoreStage = 'asked';
+  };
+
+  const unsubscribeFromPicks = subscribeToUserPicks(onUserPick);
+
+  /** Releases the retry timer, the pick subscription and every restore still awaiting an answer. */
+  const dispose = (): void => {
+    unsubscribeFromPicks();
+    forgetWatch();
+    endRetriedSymbol();
+    releaseEmptyChart();
+    sessionEpoch += 1;
+  };
+
+  return {
+    restoreForAccount,
+    openStartWindow,
+    resetForSession,
+    onWindowFailed,
+    onWindowAccepted,
+    dispose,
+  };
 }

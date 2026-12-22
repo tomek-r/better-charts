@@ -2,17 +2,10 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { errorText } from '../../../../../shared/errorText';
 import type { Mt5InstallationView, Mt5InstallReport, Mt5RestartReport } from '../../../../../shared/bridge/types';
+import { useMt5Install } from '../../../AppSettingsProvider';
+import type { InstallButton } from '../../../useAppSettings';
 import { chooseTarget, installTargets, type InstallTarget } from './installTargets';
 import { everyFileCompiledClean } from './installText';
-
-/** The two presses the guide offers: the plain install, and the install that then restarts MT5. */
-export type InstallButton = 'install' | 'installAndRestart';
-
-/** The call in flight: which button started it, and whether it has reached the restart. */
-interface InstallRun {
-  button: InstallButton;
-  restarting: boolean;
-}
 
 /** Everything the install steps render: the folders, the step in flight and the last report. */
 export interface InstallToMt5View {
@@ -39,18 +32,19 @@ function targetArgs(target: InstallTarget): { terminalPath: string; mql5Path: st
 }
 
 /**
- * The install state, kept by the guide rather than by one of its steps so the folders,
- * the selection and the last report survive moving between them. The list, install and
- * restart commands are its only ways to reach the backend. `onCleanInstall` runs once
- * either button has left nothing to fix: the guide then asks for the connection.
+ * The install state: the list of folders belongs to the guide that shows them, while the chosen
+ * folder, the run in flight, the last report and the last error live in the settings store, so a
+ * run goes on when the guide closes, a reopened guide shows it, and a retry installs into the
+ * folder the user chose. The list, install and restart commands are its only ways to reach the
+ * backend. `onCleanInstall` runs once either button has left nothing to fix: the guide then asks
+ * for the connection.
  */
 export function useInstallToMt5(onCleanInstall: () => void): InstallToMt5View {
   const shellAvailable = isTauri();
   const [installations, setInstallations] = useState<Mt5InstallationView[]>();
-  const [selectedKey, setSelectedKey] = useState<string>();
-  const [run, setRun] = useState<InstallRun>();
-  const [report, setReport] = useState<Mt5InstallReport>();
-  const [error, setError] = useState<string>();
+  // The list is asked again on every open, so its failure belongs to the guide that asked.
+  const [listError, setListError] = useState<string>();
+  const { mt5Install, setMt5Install, readMt5Install } = useMt5Install();
 
   useEffect(() => {
     if (!shellAvailable) {
@@ -65,7 +59,7 @@ export function useInstallToMt5(onCleanInstall: () => void): InstallToMt5View {
       })
       .catch((failure: unknown) => {
         if (mounted) {
-          setError(errorText(failure));
+          setListError(errorText(failure));
         }
       });
     return () => {
@@ -74,43 +68,47 @@ export function useInstallToMt5(onCleanInstall: () => void): InstallToMt5View {
   }, [shellAvailable]);
 
   const targets = installations ? installTargets(installations) : [];
-  const selected = chooseTarget(targets, selectedKey);
+  const selected = chooseTarget(targets, mt5Install.selectedKey);
   const withoutDataFolder = (installations ?? []).filter((installation) => installation.dataFolders.length === 0);
   // A clean run says nothing and shows no rows; anything left to fix keeps the detailed rows below the buttons.
-  const results = report !== undefined && everyFileCompiledClean(report.files) ? undefined : report;
+  const results =
+    mt5Install.report !== undefined && everyFileCompiledClean(mt5Install.report.files) ? undefined : mt5Install.report;
 
-  /** A report or refusal belongs to the folder it was asked about, so choosing another one clears it. */
+  /** Another folder clears the report and refusal of the one before it; a run in flight stays. */
+  function clearResults() {
+    setListError(undefined);
+    setMt5Install({ report: undefined, error: undefined });
+  }
+
+  /** Chooses the folder both presses install into, dropping the last run's report and refusal. */
   function chooseDataFolder(key: string) {
-    setSelectedKey(key);
-    setReport(undefined);
-    setError(undefined);
+    setMt5Install({ selectedKey: key });
+    clearResults();
   }
 
   /** The list a folder pick produced: the picked installation comes first, so it is the selected one. */
   function adoptInstallations(found: Mt5InstallationView[]) {
     setInstallations(found);
-    setSelectedKey(undefined);
-    setReport(undefined);
-    setError(undefined);
+    setMt5Install({ selectedKey: undefined });
+    clearResults();
   }
 
   /**
-   * One press installs both files; the restart button adds the restart once every
-   * file compiled clean. A report with something to fix ends the run there, so the
-   * rows can say what; a refusal leaves the terminal as it was, with only the error.
-   * A clean run of either button hands the guide on to the connection step. Without
-   * a selected folder there is nothing to install into, so the press does nothing.
+   * One press installs both files; the restart button adds the restart once every file compiled
+   * clean. A report with something to fix ends the run there, so the rows can say what; a refusal
+   * leaves the terminal as it was, with only the error. A clean run of either button hands the
+   * guide on to the connection step. Without a selected folder there is nothing to install into,
+   * so the press does nothing, and the run is read from the store, so a press in one mounted copy
+   * of the guide sees the run another one started.
    */
   async function runInstall(button: InstallButton): Promise<void> {
-    if (run !== undefined || selected === undefined) {
+    if (readMt5Install().run !== undefined || selected === undefined) {
       return;
     }
-    setRun({ button, restarting: false });
-    setError(undefined);
-    setReport(undefined);
+    setMt5Install({ run: { button, restarting: false }, report: undefined, error: undefined });
     try {
       const installed = await invoke<Mt5InstallReport>('install_to_mt5', targetArgs(selected));
-      setReport(installed);
+      setMt5Install({ report: installed });
       if (!everyFileCompiledClean(installed.files)) {
         return;
       }
@@ -118,13 +116,13 @@ export function useInstallToMt5(onCleanInstall: () => void): InstallToMt5View {
         onCleanInstall();
         return;
       }
-      setRun({ button, restarting: true });
+      setMt5Install({ run: { button, restarting: true } });
       await invoke<Mt5RestartReport>('restart_mt5_with_ea', targetArgs(selected));
       onCleanInstall();
     } catch (failure) {
-      setError(errorText(failure));
+      setMt5Install({ error: errorText(failure) });
     } finally {
-      setRun(undefined);
+      setMt5Install({ run: undefined });
     }
   }
 
@@ -135,10 +133,10 @@ export function useInstallToMt5(onCleanInstall: () => void): InstallToMt5View {
     selected,
     withoutDataFolder,
     results,
-    pressed: run?.button,
-    restarting: run?.restarting ?? false,
-    busy: run !== undefined,
-    error,
+    pressed: mt5Install.run?.button,
+    restarting: mt5Install.run?.restarting ?? false,
+    busy: mt5Install.run !== undefined,
+    error: mt5Install.error ?? listError,
     chooseDataFolder,
     adoptInstallations,
     install: () => runInstall('install'),

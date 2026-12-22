@@ -1,6 +1,12 @@
 import { useEffect } from 'react';
 import type { AccountSnapshot, BridgeStatus } from '../../../shared/bridge/types';
-import { accountIdentityKey, isAccountRestoreSettled, saveLastChartSelection } from './lastChartSelection';
+import {
+  accountIdentityKey,
+  hasUserPickedForAccount,
+  isSameChartSelection,
+  loadLastChartSelection,
+  saveLastChartSelection,
+} from './lastChartSelection';
 
 /** The chart window on screen. */
 export interface ChartSelectionWindow {
@@ -26,7 +32,7 @@ export function useLastChartSelectionEffects(
   const server = account?.brokerServer;
   useEffect(() => {
     const accountKey = accountIdentityKey(login, server);
-    if (state !== 'connected' || !accountKey || !isAccountRestoreSettled(accountKey)) {
+    if (state !== 'connected' || !accountKey) {
       return;
     }
     // The window on screen belongs to the status' account; a snapshot that still
@@ -44,6 +50,13 @@ export function useLastChartSelectionEffects(
     if (pending) {
       return;
     }
-    saveLastChartSelection(accountKey, { symbol, timeframe });
+    const shownSelection = { symbol, timeframe };
+    const saved = loadLastChartSelection(accountKey);
+    // Only a pick made in this session replaces a saved window; a default, a fallback
+    // or a failed restore leaves it as it is, and a window with nothing saved is kept.
+    if (saved && !hasUserPickedForAccount(accountKey, symbol) && !isSameChartSelection(saved, shownSelection)) {
+      return;
+    }
+    saveLastChartSelection(accountKey, shownSelection);
   }, [login, server, state, statusAccount, statusServer, symbol, timeframe, pending]);
 }

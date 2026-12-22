@@ -88,8 +88,8 @@ function useExitPresence(copy: WaitCopy | undefined): ExitPresence {
 /**
  * The blurred screen over the workspace, saying whichever wait holds the window: it stands in for the chart — the
  * window covered and its top bar emptied — for as long as it is given a copy, and leaves once the copy is gone,
- * fading out so the blur lifts off the chart rather than vanishing. Which wait holds it, and what that wait says,
- * is its parent's to decide; a copy that replaces another swaps in place, so no fade plays between them.
+ * fading out so the blur lifts off the chart rather than vanishing. Which wait holds it is its parent's to decide,
+ * and every wait says the same copy, so the words on screen stay put for as long as the screen holds the window.
  *
  * The screen covers the window whole and takes the pointer events: a wait it says is a wait nothing behind it can
  * shorten, so a click on the workspace under it would only reach what the user cannot see.

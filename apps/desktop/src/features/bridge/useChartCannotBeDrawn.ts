@@ -1,4 +1,9 @@
-import { useBridgeConnectionSelector, useBridgeMarketSelector, useHasCandles } from './bridgeSelectors';
+import {
+  useBridgeConnectionSelector,
+  useBridgeMarketSelector,
+  useHasCandles,
+  useSavedChartNamed,
+} from './bridgeSelectors';
 
 /**
  * What both waits below read from the connection: without Tauri the bridge is unreachable, and only a connected
@@ -33,6 +38,12 @@ export function useChartCannotBeDrawn(): boolean {
 export function useChartLoadingMarketData(): boolean {
   const { tauriAvailable, connected } = useConnectionReach();
   const symbolLoading = useBridgeMarketSelector((market) => market.symbolLoading);
+  const savedChartNamed = useSavedChartNamed();
   const hasCandles = useHasCandles();
+  // The opaque screen would cover the symbol search, so it leaves while the notice names the saved chart: the
+  // user can then reach another symbol, whether its restore keeps asking or its timeframe is not offered.
+  if (savedChartNamed) {
+    return false;
+  }
   return symbolLoading || (tauriAvailable && connected && !hasCandles);
 }

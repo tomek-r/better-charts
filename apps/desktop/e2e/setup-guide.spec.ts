@@ -181,7 +181,8 @@ test('Escape and the close button dismiss only the guide; focus returns to the t
   await gotoWithStub(page);
   await page.getByRole('button', { name: 'App settings', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'App settings' });
-  const trigger = dialog.getByRole('button', { name: 'How to set up the bridge connection' });
+  const trigger = dialog.getByRole('button', { name: 'Install in MetaTrader 5' });
+  await expect(trigger).toHaveText('Install');
   await expect(trigger).toHaveAttribute('aria-haspopup', 'dialog');
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');
   await trigger.click();
@@ -208,7 +209,7 @@ test('a click on the guide backdrop dismisses only the guide', async ({ page }) 
   await gotoWithStub(page);
   await page.getByRole('button', { name: 'App settings', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'App settings' });
-  await dialog.getByRole('button', { name: 'How to set up the bridge connection' }).click();
+  await dialog.getByRole('button', { name: 'Install in MetaTrader 5' }).click();
   const guide = setupGuideDialog(page);
   await expect(guide).toBeVisible();
   const backdrop = await page.locator('.setup-guide-backdrop').boundingBox();

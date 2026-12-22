@@ -11,6 +11,11 @@ function brokerDay(time: number): number {
   return Math.floor(time / SECONDS_PER_DAY);
 }
 
+/** The start of the broker day `time` falls in, in seconds: the anchor of a read of older candles. */
+export function brokerDayStartSeconds(time: number): number {
+  return brokerDay(time) * SECONDS_PER_DAY;
+}
+
 function signedValue(value: number, text: string): string {
   return `${value < 0 ? MINUS_SIGN : PLUS_SIGN}${text}`;
 }

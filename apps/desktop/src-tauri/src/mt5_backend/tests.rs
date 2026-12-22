@@ -425,3 +425,102 @@ fn unknown_inspection_keeps_the_legacy_running_flag_false() {
         assert!(!status_with(&config, check).running);
     }
 }
+
+/// Process group id `ps` reports for `pid`, shared by the process-group tests.
+#[cfg(unix)]
+pub(crate) fn process_group_id(pid: u32) -> u32 {
+    let output = std::process::Command::new("ps")
+        .args(["-o", "pgid=", "-p"])
+        .arg(pid.to_string())
+        .output()
+        .expect("ps runs");
+    assert!(output.status.success(), "ps reports the group of {pid}");
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse::<u32>()
+        .expect("ps prints the process group id")
+}
+
+/// A config whose wine binary is a script, with the wine directory it lives in;
+/// the caller removes both that directory and `config.wine_prefix`.
+#[cfg(unix)]
+fn config_with_fake_wine(tag: &str, script: &str) -> (Mt5BackendConfig, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let prefix = fresh_temp_dir(&format!("{tag}-prefix"));
+    let wine_directory = fresh_temp_dir(&format!("{tag}-wine"));
+    let wine = wine_directory.join("wine");
+    std::fs::write(&wine, script).unwrap();
+    std::fs::set_permissions(&wine, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let config = Mt5BackendConfig {
+        wine_prefix: prefix,
+        wine_binary: wine,
+        terminal_exe_windows: "C:\\Program Files\\MetaTrader 5\\terminal64.exe".to_string(),
+        config_ini_windows: None,
+        enabled: true,
+    };
+    (config, wine_directory)
+}
+
+#[cfg(unix)]
+#[test]
+fn start_terminal_starts_wine_in_its_own_process_group() {
+    let (config, wine_directory) =
+        config_with_fake_wine("process-group", "#!/bin/sh\nexec sleep 5\n");
+
+    let pid =
+        start_terminal_with(&config, || ProcessCheck::NotRunning).expect("the terminal starts");
+
+    assert_eq!(
+        process_group_id(pid),
+        pid,
+        "the wine child leads its own process group"
+    );
+
+    let stopped = std::process::Command::new("kill")
+        .arg(pid.to_string())
+        .status()
+        .expect("kill runs");
+    assert!(stopped.success(), "the child is stopped by its pid");
+    std::fs::remove_dir_all(&config.wine_prefix).unwrap();
+    std::fs::remove_dir_all(wine_directory).unwrap();
+}
+
+/// How long the reaping test waits between looks at the process table.
+#[cfg(unix)]
+const REAP_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(20);
+/// How long the reaping test waits for the wine child to leave the process table.
+#[cfg(unix)]
+const REAP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Whether `ps` still lists `pid`, which a zombie child is.
+#[cfg(unix)]
+fn is_in_process_table(pid: u32) -> bool {
+    std::process::Command::new("ps")
+        .arg("-p")
+        .arg(pid.to_string())
+        .stdout(std::process::Stdio::null())
+        .status()
+        .expect("ps runs")
+        .success()
+}
+
+#[cfg(unix)]
+#[test]
+fn start_terminal_reaps_wine_once_it_exits() {
+    let (config, wine_directory) = config_with_fake_wine("reaped-child", "#!/bin/sh\nexit 0\n");
+    let pid =
+        start_terminal_with(&config, || ProcessCheck::NotRunning).expect("the terminal starts");
+
+    let deadline = std::time::Instant::now() + REAP_TIMEOUT;
+    while is_in_process_table(pid) && std::time::Instant::now() < deadline {
+        std::thread::sleep(REAP_POLL_INTERVAL);
+    }
+
+    assert!(
+        !is_in_process_table(pid),
+        "the exited wine child must not stay a zombie"
+    );
+    std::fs::remove_dir_all(&config.wine_prefix).unwrap();
+    std::fs::remove_dir_all(wine_directory).unwrap();
+}

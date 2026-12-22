@@ -77,6 +77,11 @@ export class ChartHistory {
     this.pager.append(candles, complete);
   }
 
+  /** Bars the pane lacks before its first visible bar for the attached indicators to warm up over. */
+  olderBarsMissing(): number {
+    return this.pager.olderBarsMissing();
+  }
+
   requestIfNeeded(): void {
     this.pager.requestIfNeeded();
   }

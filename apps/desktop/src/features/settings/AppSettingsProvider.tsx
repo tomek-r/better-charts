@@ -1,4 +1,4 @@
-import { createContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import { createFieldStore } from '../../shared/store/fieldStore';
@@ -9,6 +9,7 @@ import {
   type AppSettingsHandlers,
   type AppSettingsState,
   type AppSettingsStore,
+  type Mt5InstallState,
   type SetupGuideStep,
 } from './useAppSettings';
 import type { AppSettingsData } from './appSettingsData';
@@ -183,4 +184,29 @@ export function useReportBlurredScreen(shown: boolean): void {
     store.setField('blurredScreenShown', shown);
     return () => store.setField('blurredScreenShown', false);
   }, [shown, store]);
+}
+
+/** The setup guide's install state, with the ways to change it and to read it back from the store. */
+export interface Mt5InstallHandle {
+  mt5Install: Mt5InstallState;
+  /** Merges a change into the field, so a patch never drops the run another copy has in flight. */
+  setMt5Install: (patch: Partial<Mt5InstallState>) => void;
+  /** The store's current value, which a press reads instead of the run its own render saw. */
+  readMt5Install: () => Mt5InstallState;
+}
+
+/**
+ * The install state of the setup guide, held by the settings store so a run goes on when the guide
+ * closes and a reopened guide shows it. Every mounted copy of the guide reads the same field, so no
+ * second press can start a second run.
+ */
+export function useMt5Install(): Mt5InstallHandle {
+  const store = useSettingsStore('useMt5Install');
+  const mt5Install = useStore(store, (state) => state.mt5Install);
+  const setMt5Install = useCallback(
+    (patch: Partial<Mt5InstallState>) => store.setField('mt5Install', (previous) => ({ ...previous, ...patch })),
+    [store],
+  );
+  const readMt5Install = useCallback(() => store.getState().mt5Install, [store]);
+  return useMemo(() => ({ mt5Install, setMt5Install, readMt5Install }), [mt5Install, readMt5Install, setMt5Install]);
 }
