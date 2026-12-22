@@ -10,7 +10,22 @@ import { flatTopBottomPlugin } from './channels/flatTopBottomPlugin';
 import { parallelChannelPlugin } from './channels/parallelChannelPlugin';
 import { regressionTrendPlugin } from './channels/regressionTrendPlugin';
 import { crosshairPlugin } from './crosshair/crosshairPlugin';
+import { fibChannelPlugin } from './fibonacci/fibChannelPlugin';
+import { fibCirclesPlugin } from './fibonacci/fibCirclesPlugin';
+import { fibRetracementPlugin } from './fibonacci/fibRetracementPlugin';
+import { fibSpeedResistanceArcsPlugin } from './fibonacci/fibSpeedResistanceArcsPlugin';
+import { fibSpeedResistanceFanPlugin } from './fibonacci/fibSpeedResistanceFanPlugin';
+import { fibSpiralPlugin } from './fibonacci/fibSpiralPlugin';
+import { fibTimeZonePlugin } from './fibonacci/fibTimeZonePlugin';
+import { fibWedgePlugin } from './fibonacci/fibWedgePlugin';
+import { pitchfanPlugin } from './fibonacci/pitchfanPlugin';
+import { trendBasedFibExtensionPlugin } from './fibonacci/trendBasedFibExtensionPlugin';
+import { trendBasedFibTimePlugin } from './fibonacci/trendBasedFibTimePlugin';
 import { fixedRangeProfilePlugin } from './fixedRangeProfile/fixedRangeProfilePlugin';
+import { gannBoxPlugin } from './gann/gannBoxPlugin';
+import { gannFanPlugin } from './gann/gannFanPlugin';
+import { gannSquareFixedPlugin } from './gann/gannSquareFixedPlugin';
+import { gannSquarePlugin } from './gann/gannSquarePlugin';
 import { crosslinePlugin } from './lines/crosslinePlugin';
 import { extendedLinePlugin } from './lines/extendedLinePlugin';
 import { horizontalLinePlugin } from './lines/horizontalLinePlugin';
@@ -64,6 +79,21 @@ export const CHART_TOOL_PLUGINS = [
   schiffPitchforkPlugin,
   modifiedSchiffPitchforkPlugin,
   insidePitchforkPlugin,
+  fibRetracementPlugin,
+  trendBasedFibExtensionPlugin,
+  fibChannelPlugin,
+  fibTimeZonePlugin,
+  trendBasedFibTimePlugin,
+  fibSpeedResistanceFanPlugin,
+  fibCirclesPlugin,
+  fibSpiralPlugin,
+  fibSpeedResistanceArcsPlugin,
+  fibWedgePlugin,
+  pitchfanPlugin,
+  gannFanPlugin,
+  gannBoxPlugin,
+  gannSquareFixedPlugin,
+  gannSquarePlugin,
   fixedRangeProfilePlugin,
   brushPlugin,
   highlighterPlugin,

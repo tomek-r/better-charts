@@ -12,12 +12,19 @@ use std::collections::BTreeMap;
 
 /// Longest accepted id or tool id of one drawing.
 const MAX_ID_BYTES: usize = 64;
-/// Most settings one drawing may carry.
-const MAX_SETTINGS: usize = 64;
 /// Longest accepted name of one setting.
 const MAX_SETTING_KEY_BYTES: usize = 64;
 /// Longest accepted text value of one setting.
 const MAX_SETTING_STRING_BYTES: usize = 4096;
+/// The settings the earlier bound of a count let one drawing carry.
+const FORMER_SETTING_COUNT: usize = 64;
+/// Most bytes a drawing's settings may hold together: the bytes of their names and of the text
+/// they store, a number or a boolean counted as the JSON text that holds it. The size is the
+/// largest record the former count let through — 64 settings, each with the longest name and
+/// the longest text — so every drawing a user could save before still saves, while a tool that
+/// stores a setting per level is no longer refused for how many settings it has.
+const MAX_SETTINGS_BYTES_PER_DRAWING: usize =
+    FORMER_SETTING_COUNT * (MAX_SETTING_KEY_BYTES + MAX_SETTING_STRING_BYTES);
 /// Most anchor points one drawing may carry.
 pub(crate) const MAX_POINTS_PER_DRAWING: usize = 2000;
 /// Longest accepted price text: a full decimal, never an exponent.
@@ -110,25 +117,34 @@ impl ChartDrawingRecord {
     }
 
     fn validate_settings(&self) -> Result<(), ChartDrawingError> {
-        if self.settings.len() > MAX_SETTINGS {
+        let settings_bytes = self.checked_settings_bytes()?;
+        if settings_bytes > MAX_SETTINGS_BYTES_PER_DRAWING {
             return Err(ChartDrawingError::Invalid(format!(
-                "A drawing holds at most {MAX_SETTINGS} settings"
+                "A drawing holds at most {MAX_SETTINGS_BYTES_PER_DRAWING} bytes of settings"
             )));
         }
+        Ok(())
+    }
+
+    /// The bytes the settings take together, or the reason the store refuses one of them: a setting
+    /// needs a name within the longest accepted length and a value the store can keep.
+    fn checked_settings_bytes(&self) -> Result<usize, ChartDrawingError> {
+        let mut total_bytes: usize = 0;
         for (name, value) in &self.settings {
             if !is_present_within(name, MAX_SETTING_KEY_BYTES) {
                 return Err(ChartDrawingError::Invalid(format!(
                     "A drawing setting needs a name of 1 to {MAX_SETTING_KEY_BYTES} bytes"
                 )));
             }
-            if !is_storable_setting_value(value) {
+            let Some(value_bytes) = setting_value_bytes(value) else {
                 return Err(ChartDrawingError::Invalid(format!(
                     "A drawing setting holds a number, a boolean or a string of at most \
                      {MAX_SETTING_STRING_BYTES} bytes"
                 )));
-            }
+            };
+            total_bytes += name.len() + value_bytes;
         }
-        Ok(())
+        Ok(total_bytes)
     }
 
     fn validate_z_order(&self) -> Result<(), ChartDrawingError> {
@@ -183,11 +199,14 @@ fn paints_below_bars(z_order: i64) -> bool {
     z_order < BARS_Z_ORDER
 }
 
-fn is_storable_setting_value(value: &Value) -> bool {
+/// The bytes one stored setting value takes, or `None` while the store cannot keep it: a number, a
+/// boolean or text of at most the longest accepted text. A number or a boolean counts as the JSON
+/// text that holds it.
+fn setting_value_bytes(value: &Value) -> Option<usize> {
     match value {
-        Value::Number(_) | Value::Bool(_) => true,
-        Value::String(text) => text.len() <= MAX_SETTING_STRING_BYTES,
-        Value::Null | Value::Array(_) | Value::Object(_) => false,
+        Value::Number(_) | Value::Bool(_) => Some(value.to_string().len()),
+        Value::String(text) if text.len() <= MAX_SETTING_STRING_BYTES => Some(text.len()),
+        Value::String(_) | Value::Null | Value::Array(_) | Value::Object(_) => None,
     }
 }
 
@@ -241,6 +260,24 @@ mod tests {
     fn refusal(changed: ChartDrawingRecord) -> String {
         let error = changed.validate().expect_err("the record is refused");
         error.to_string()
+    }
+
+    /// A setting name of the longest accepted length, unique per `index` so one record holds it once.
+    fn longest_setting_name(index: usize) -> String {
+        format!("{index:0>width$}", width = MAX_SETTING_KEY_BYTES)
+    }
+
+    /// The settings of the largest record the former count let through: every one of them carrying
+    /// the longest name and the longest text.
+    fn largest_accepted_settings() -> BTreeMap<String, Value> {
+        (0..FORMER_SETTING_COUNT)
+            .map(|index| {
+                (
+                    longest_setting_name(index),
+                    json!("x".repeat(MAX_SETTING_STRING_BYTES)),
+                )
+            })
+            .collect()
     }
 
     #[test]
@@ -301,19 +338,32 @@ mod tests {
     }
 
     #[test]
-    fn the_number_of_settings_is_bounded() {
-        let mut crowded = record();
-        crowded.settings = (0..=MAX_SETTINGS)
-            .map(|index| (format!("setting-{index}"), json!(index)))
+    fn a_drawing_storing_a_setting_per_level_passes() {
+        let mut many_small_settings = record();
+        many_small_settings.settings = (0..200)
+            .map(|index| (format!("level{index}"), json!(index)))
             .collect();
 
-        assert!(refusal(crowded).contains("settings"));
+        assert!(many_small_settings.validate().is_ok());
+    }
 
-        let mut full = record();
-        full.settings = (0..MAX_SETTINGS)
-            .map(|index| (format!("setting-{index}"), json!(index)))
-            .collect();
-        assert!(full.validate().is_ok());
+    #[test]
+    fn the_largest_record_the_former_count_let_through_passes() {
+        let mut largest = record();
+        largest.settings = largest_accepted_settings();
+
+        assert!(largest.validate().is_ok());
+    }
+
+    #[test]
+    fn settings_past_the_total_byte_bound_are_refused() {
+        let mut over_bound = record();
+        over_bound.settings = largest_accepted_settings();
+        over_bound.settings.extend([("extra".into(), json!("x"))]);
+
+        let message = refusal(over_bound);
+        assert!(message.contains("settings"));
+        assert!(message.contains(&MAX_SETTINGS_BYTES_PER_DRAWING.to_string()));
     }
 
     #[test]

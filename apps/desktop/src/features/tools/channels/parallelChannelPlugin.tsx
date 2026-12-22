@@ -1,6 +1,6 @@
 import { palette } from '../../../shared/theme/palette';
 import type { SettingValue, SettingValues } from '../../chart/engine/settings/settingInputs';
-import { settingStyleKey, type SettingStyleLevel } from '../../chart/engine/settings/settingStyles';
+import { settingStyleKey, type SettingStyleStrokedLevel } from '../../chart/engine/settings/settingStyles';
 import type { ChartToolPlugin } from '../chartToolPlugin';
 import { levelStyleDef, type LineDrawStyle } from '../geometry/lineSettingsSchemas';
 import { LINE_ICON_FRAME } from '../lines/lineSettings';
@@ -50,7 +50,7 @@ const SECOND_EDGE_LEVEL_ID = 'level6';
  * shown. Every level sits at its coefficient times the shift between the edges, so a level may fall outside
  * the band the fill covers.
  */
-const PARALLEL_CHANNEL_LEVELS: readonly SettingStyleLevel[] = [
+const PARALLEL_CHANNEL_LEVELS: readonly SettingStyleStrokedLevel[] = [
   parallelLevel('level1', -0.25, HIDDEN_LEVEL_LINE),
   parallelLevel(FIRST_EDGE_LEVEL_ID, 0, EDGE_LEVEL_LINE),
   parallelLevel('level3', 0.25, HIDDEN_LEVEL_LINE),
@@ -88,7 +88,7 @@ export const parallelChannelPlugin: ChartToolPlugin<'parallelChannel'> = createC
 });
 
 /** One level row: the coefficient its line sits at, which its title writes, and the line it starts as. */
-function parallelLevel(id: string, coefficient: number, line: LineDrawStyle): SettingStyleLevel {
+function parallelLevel(id: string, coefficient: number, line: LineDrawStyle): SettingStyleStrokedLevel {
   return levelStyleDef(id, `Level ${coefficient}`, { ...line, value: coefficient });
 }
 

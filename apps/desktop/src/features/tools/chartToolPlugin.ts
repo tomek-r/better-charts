@@ -11,6 +11,53 @@ export interface ChartToolIconSpec {
   linejoin?: 'miter' | 'round';
 }
 
+/** One stored key of an every-line button and the type the value it holds is written in. */
+export interface EveryLineTarget {
+  readonly key: string;
+  readonly storedAs: 'number' | 'text';
+}
+
+/** The keys the line colour, width and dash buttons of one drawing edit together. */
+export interface EveryLineTargets {
+  readonly colors: readonly string[];
+  readonly widths: readonly EveryLineTarget[];
+  readonly dashes: readonly EveryLineTarget[];
+}
+
+/** The quick-style rows every drawing's toolbar may edit directly, by setting input id. */
+interface ToolbarStyleShared {
+  /** The colour row that recolours every line the drawing paints, which the line colour button edits instead. */
+  readonly oneColorStyleId?: string;
+  /** The colour row the fill colour button edits. */
+  readonly fillColorId?: string;
+  /** Whether the fill button shows only while the fill row's own `visible` value is true. */
+  readonly fillShownWhileOn?: true;
+  readonly textColorId?: string;
+  readonly textInputId?: string;
+}
+
+/** A tool whose line buttons edit one line row or one stroke colour row; it never declares `everyLine` beside them. */
+interface ToolbarStyleOneLine extends ToolbarStyleShared {
+  /** The line row whose colour, width and dash pattern the three line quick-style buttons edit. */
+  readonly lineStyleId?: string;
+  /** The colour row the line colour button edits, for a drawing whose line colour is a row of its own. */
+  readonly strokeColorId?: string;
+  /** The `int` input whose options the line width button offers and writes, for a drawing with no line row. */
+  readonly widthInputId?: string;
+  readonly everyLine?: undefined;
+}
+
+/** A tool whose line buttons edit every line of the drawing at once; it never declares a line row beside it. */
+interface ToolbarStyleEveryLine extends ToolbarStyleShared {
+  readonly everyLine: EveryLineTargets;
+  readonly lineStyleId?: undefined;
+  readonly strokeColorId?: undefined;
+  readonly widthInputId?: undefined;
+}
+
+/** The quick-style rows of one drawing's toolbar: a line row, a stroke colour row with a width input, or every line. */
+type ToolbarStyle = ToolbarStyleOneLine | ToolbarStyleEveryLine;
+
 /**
  * A chart tool as the app lists it: the engine's behavior (`ChartToolDefinition`) plus how
  * the tool rail presents it. The engine never sees the presentation part.
@@ -33,24 +80,9 @@ export type ChartToolPlugin<Id extends string = string> = ChartToolDefinition & 
    */
   readonly shortcut?: ToolShortcut;
   /**
-   * The settings the drawing toolbar edits directly, by setting input id. A tool leaves out
-   * the ids it has no input for, which is how the toolbar gets the buttons it shows. A tool
-   * declares its line as a line row or as a colour row with a width input, never as both.
+   * The quick-style settings the drawing toolbar edits directly, by setting input id. A tool leaves out
+   * the ids it has no input for, which is how the toolbar gets the buttons it shows. A tool declares its
+   * line as a line row, as a stroke colour row with a width input, or as every line, never as more than one.
    */
-  readonly toolbarStyle?: {
-    /** The line row whose colour, width and dash pattern the three line quick-style buttons edit. */
-    readonly lineStyleId?: string;
-    /** The colour row that recolours every line the drawing paints, which the line colour button edits instead. */
-    readonly oneColorStyleId?: string;
-    /** The colour row the line colour button edits, for a drawing whose line colour is a row of its own. */
-    readonly strokeColorId?: string;
-    /** The colour row the fill colour button edits. */
-    readonly fillColorId?: string;
-    /** Whether the fill button shows only while the fill row's own `visible` value is true. */
-    readonly fillShownWhileOn?: true;
-    readonly textColorId?: string;
-    readonly textInputId?: string;
-    /** The `int` input whose options the line width button offers and writes, for a drawing with no line row. */
-    readonly widthInputId?: string;
-  };
+  readonly toolbarStyle?: ToolbarStyle;
 };

@@ -39,32 +39,30 @@ export function fillButtonShown(ids: ToolbarStyleIds, settings: SettingValues): 
   return settings[settingStyleKey(ids.fillColorId, 'visible')] === true;
 }
 
-/** Whether the tool declares its line as a row, which its line colour button then edits. */
-function hasLineRow({ lineStyleId, strokeColorId }: ToolbarStyleIds): boolean {
-  return lineStyleId !== undefined || strokeColorId !== undefined;
-}
-
-/** The line buttons: a line row offers its width beside its dash pattern, a width input its width alone. */
-function lineButtons({ lineStyleId, widthInputId }: ToolbarStyleIds): DrawingToolbarButtonId[] {
-  if (lineStyleId !== undefined) {
-    return ['lineWidth', 'lineStyle'];
-  }
-  return widthInputId === undefined ? [] : ['lineWidth'];
+/** Whether a quick-style target list has anything to edit. */
+function hasTargets(targets: readonly unknown[] | undefined): boolean {
+  return targets !== undefined && targets.length > 0;
 }
 
 /** The quick-style controls one tool declares, in reading order: its colours and text size, then its line. */
 function quickStyleButtons(ids: ToolbarStyleIds, settings: SettingValues): DrawingToolbarButtonId[] {
+  const { lineStyleId, strokeColorId, widthInputId, textColorId, everyLine } = ids;
   const buttons: DrawingToolbarButtonId[] = [];
-  if (hasLineRow(ids)) {
+  if (lineStyleId !== undefined || strokeColorId !== undefined || hasTargets(everyLine?.colors)) {
     buttons.push('lineColor');
   }
   if (fillButtonShown(ids, settings)) {
     buttons.push('fillColor');
   }
-  if (ids.textColorId !== undefined) {
+  if (textColorId !== undefined) {
     buttons.push('textColor', 'textSize');
   }
-  buttons.push(...lineButtons(ids));
+  if (lineStyleId !== undefined || widthInputId !== undefined || hasTargets(everyLine?.widths)) {
+    buttons.push('lineWidth');
+  }
+  if (lineStyleId !== undefined || hasTargets(everyLine?.dashes)) {
+    buttons.push('lineStyle');
+  }
   return buttons;
 }
 

@@ -23,6 +23,7 @@ import { LEFT_END_INPUT_ID, RIGHT_END_INPUT_ID } from '../src/features/tools/lin
 import { withOpacityPercent } from '../src/shared/theme/hexColor';
 import { createPreviewToolHost } from './helpers/fakeToolHost';
 import type { PaneSpot } from './helpers/multiPointPlacement';
+import { SILENT_PATH_CALLS } from './helpers/silentCanvas';
 
 /**
  * The Brush and the Highlighter: the colour, width, background and ends their records start with, the width a
@@ -121,13 +122,7 @@ function recordingCanvas(): RecordingCanvas {
     lineWidth: 0,
     lineJoin: 'miter',
     lineCap: 'butt',
-    save: () => undefined,
-    restore: () => undefined,
-    beginPath: () => undefined,
-    moveTo: () => undefined,
-    lineTo: () => undefined,
-    closePath: () => undefined,
-    setLineDash: () => undefined,
+    ...SILENT_PATH_CALLS,
     fill: () => {
       fills += 1;
     },

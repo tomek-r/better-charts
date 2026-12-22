@@ -32,7 +32,7 @@ export interface TextHitBox {
 }
 
 /** The text a selected drawing offers while it has none of its own. */
-const ADD_TEXT_CUE = '+ Add text';
+export const ADD_TEXT_CUE = '+ Add text';
 
 /** Radius of a round handle, in pane CSS px. */
 const HANDLE_RADIUS = 4.5;
