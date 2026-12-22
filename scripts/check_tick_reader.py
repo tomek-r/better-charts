@@ -348,6 +348,19 @@ class HistoryReaderSourceGuards(unittest.TestCase):
         # reader serves MT5's stored bar whatever the synchronized flag says.
         self.assertIn("ready=(synchronized || bars==1);", HISTORY_READER)
 
+    def test_page_skips_the_anchor_bar_only_when_a_bar_opens_at_the_anchor(self):
+        # iBarShift answers the nearest older bar when none opens at the anchor;
+        # that bar belongs to the page, and only a synchronized series proves
+        # that no newer one is missing.
+        read_bars = HISTORY_READER.split("bool ReadBars(", 1)[1].split("\n  }\n", 1)[0]
+        paged = read_bars.split("if(before_ms>0)", 1)[1].split("CopyRates(symbol,timeframe,0,", 1)[0]
+        self.assertIn("const long shift_open_ms=(long)iTime(symbol,timeframe,shift)*1000;", paged)
+        self.assertIn("const bool anchor_held=(shift_open_ms>=before_ms);", paged)
+        self.assertIn("const int newest_shift=(anchor_held ? shift+1 : shift);", paged)
+        self.assertIn("CopyRates(symbol,timeframe,newest_shift,(int)bars,rates)", paged)
+        self.assertIn("if(result>=0 && shift_open_ms>0)", paged)
+        self.assertIn("ready=(synchronized || (anchor_held && copied==(int)bars));", paged)
+
     def test_tick_page_reads_one_tick_past_its_bound(self):
         # A page asks MT5 for one tick beyond its own bound and swaps the read
         # buffer in, so paging a range costs max_ticks+1 ticks per page however

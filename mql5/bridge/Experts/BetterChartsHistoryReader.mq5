@@ -3,7 +3,7 @@
 //| MT5 bridge history reader: read-only history pages.              |
 //+------------------------------------------------------------------+
 #property strict
-#define BRIDGE_HISTORY_READER_VERSION "1.005"
+#define BRIDGE_HISTORY_READER_VERSION "1.006"
 #property version BRIDGE_HISTORY_READER_VERSION
 #property description "Better Charts MT5 history reader: read-only history pages for the bridge. It never trades."
 
@@ -707,8 +707,9 @@ bool ReadBars(const string symbol,const ENUM_TIMEFRAMES timeframe,const long bar
       int read_error=0;
       if(before_ms>0)
         {
-         // The anchor is the open time of the oldest candle the caller holds, so
-         // the page starts at the bar immediately older than it.
+         // A page holds the bars strictly older than its anchor. iBarShift
+         // answers the bar opening at the anchor, which the page leaves out, or
+         // else the nearest older bar, which is the page's newest.
          ResetLastError();
          const int shift=iBarShift(symbol,timeframe,(datetime)(before_ms/1000),false);
          if(shift<0)
@@ -719,15 +720,20 @@ bool ReadBars(const string symbol,const ENUM_TIMEFRAMES timeframe,const long bar
            }
          else
            {
+            const long shift_open_ms=(long)iTime(symbol,timeframe,shift)*1000;
+            const bool anchor_held=(shift_open_ms>=before_ms);
+            const int newest_shift=(anchor_held ? shift+1 : shift);
             ArraySetAsSeries(rates,false);
             ResetLastError();
-            const int result=CopyRates(symbol,timeframe,shift+1,(int)bars,rates);
+            const int result=CopyRates(symbol,timeframe,newest_shift,(int)bars,rates);
             ArraySetAsSeries(rates,false);
-            if(result>=0)
+            if(result>=0 && shift_open_ms>0)
               {
                copied=result;
-               // A full page is valid whatever the synchronized flag says.
-               ready=(copied==(int)bars || synchronized);
+               // A full page behind a bar the terminal holds is valid whatever
+               // the flag says; without that bar, newer ones may still be
+               // missing, so the series has to be synchronized.
+               ready=(synchronized || (anchor_held && copied==(int)bars));
               }
            }
         }
