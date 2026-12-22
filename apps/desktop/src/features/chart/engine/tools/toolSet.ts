@@ -370,6 +370,7 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
       drawingShownOnTimeframe: (drawingId) => this.registry.isShownHere({ toolId, drawingId }),
       drawingPlaced: (drawingId) => this.registry.commitDrawing(toolId, drawingId, this.gesturePane),
       drawingsChanged: () => this.listeners.drawingsChanged(),
+      drawingsLocked: () => this.drawingsLocked,
       magnetPriceAt: base.magnet.priceAt(this.geometry),
       // Absent while the owner shows no editor, so a tool drops the request instead of a no-op call.
       ...(requestTextEdit === undefined ? {} : this.textEditRequest(requestTextEdit)),
@@ -377,8 +378,9 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
   }
 
   /**
-   * The app's text editor as a tool reaches it: a request is in pane coordinates, so it carries the current
-   * pane's top moved back onto the host before the app sees it.
+   * The app's text editor as a tool reaches it: a request is in pane coordinates, so its y alone carries the
+   * current pane's top moved back onto the host before the app sees it. Everything else the tool asked for —
+   * the text key an edit writes and whether it takes one line — reaches the app as it was asked.
    */
   private textEditRequest(requestTextEdit: (request: ChartDrawingTextEditRequest) => void): {
     requestTextEdit: (request: ChartDrawingTextEditRequest) => void;

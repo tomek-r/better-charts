@@ -5,6 +5,8 @@ import {
   defaultSettingStyleValues,
   isValidSettingStyleValues,
   resolveSettingStyleValues,
+  settingStyle,
+  settingStyleKeys,
 } from '../src/features/chart/engine/settings/settingStyles';
 import {
   ALL_STYLES,
@@ -40,6 +42,40 @@ test('every style kind flattens to its scalar keys', () => {
 
 test('a colour style without a visible default stores no visible key', () => {
   expect(Object.keys(defaultSettingStyleValues([ALL_STYLES[1]]))).toEqual(['histogramBox.color']);
+});
+
+/** A level drawn in the one stroke its tool shares between its levels: it stores no width or dash of its own. */
+const SHARED_STROKE_LEVEL = settingStyle('level', 'median', 'Median', {
+  defaults: { visible: true, value: 50, color: '#2962ff' },
+});
+
+/** A level that draws a stroke of its own, and so stores its width and dash pattern. */
+const OWN_STROKE_LEVEL = settingStyle('level', 'entry', 'Entry', {
+  defaults: { visible: true, value: 0, color: '#2962ff', width: 1, style: 'dashed' },
+  minValue: -10,
+  maxValue: 10,
+});
+
+test('a level without a stroke of its own stores no width or dash key', () => {
+  expect(settingStyleKeys(SHARED_STROKE_LEVEL)).toEqual(['median.visible', 'median.color', 'median.value']);
+});
+
+test('a level without a stroke of its own resolves to the defaults it declares', () => {
+  expect(resolveSettingStyleValues([SHARED_STROKE_LEVEL], {})).toEqual({
+    'median.visible': true,
+    'median.color': '#2962ff',
+    'median.value': 50,
+  });
+});
+
+test('a level with a stroke of its own stores its visible, colour, width, dash and value keys in that order', () => {
+  expect(settingStyleKeys(OWN_STROKE_LEVEL)).toEqual([
+    'entry.visible',
+    'entry.color',
+    'entry.width',
+    'entry.style',
+    'entry.value',
+  ]);
 });
 
 test('stored style values that are valid win over the defaults', () => {

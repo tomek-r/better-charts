@@ -8,7 +8,7 @@ import {
 import {
   settingStyleKey,
   type SettingStyleDefinition,
-  type SettingStyleLevel,
+  type SettingStyleStrokedLevel,
 } from '../../chart/engine/settings/settingStyles';
 import type { ChartDrawingPaintTarget, ChartToolGeometry } from '../../chart/engine/tools/toolContract';
 import type { ChartToolIconSpec, ChartToolPlugin } from '../chartToolPlugin';
@@ -183,7 +183,7 @@ export interface ChannelStyleDefaults {
   /** The band between its edges. */
   readonly fill: string;
   /** One row per level the channel strokes, each in its own style; omitted by a channel with fixed edges. */
-  readonly levels?: readonly SettingStyleLevel[];
+  readonly levels?: readonly SettingStyleStrokedLevel[];
 }
 
 /** What one band channel declares: its identity, the way its third anchor shapes it, and its defaults. */
@@ -306,7 +306,7 @@ function channelLineRowsOf(styles: ChannelStyleDefaults): ChannelLineRows {
 }
 
 /** A channel's levels as its rows, the first level it shows leading them onto the toolbar. */
-function levelLineRowsOf(levels: readonly SettingStyleLevel[]): ChannelLineRows {
+function levelLineRowsOf(levels: readonly SettingStyleStrokedLevel[]): ChannelLineRows {
   const leading = levels.find(({ defaults }) => defaults.visible) ?? levels[0];
   return {
     definitions: levels,
@@ -427,7 +427,11 @@ function priceAlongEdge(from: ChannelEnd, to: ChannelEnd, timeMs: number, barSer
  * The lines a channel with levels strokes: one edge at each coefficient it shows, in that level's own style.
  * A level the settings leave hidden, or leave without a readable coefficient, strokes nothing.
  */
-function levelLinesOf(settings: SettingValues, band: ChannelBand, levels: readonly SettingStyleLevel[]): ChannelLine[] {
+function levelLinesOf(
+  settings: SettingValues,
+  band: ChannelBand,
+  levels: readonly SettingStyleStrokedLevel[],
+): ChannelLine[] {
   return levels.flatMap(({ id }): ChannelLine[] => {
     const style = readLineStyle(settings, id);
     const coefficient = settings[settingStyleKey(id, 'value')];

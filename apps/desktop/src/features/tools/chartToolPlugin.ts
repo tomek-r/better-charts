@@ -10,6 +10,43 @@ export interface ChartToolIconSpec {
   linejoin?: 'miter' | 'round';
 }
 
+/** One stored key of an every-line button and the type the value it holds is written in. */
+export interface EveryLineTarget {
+  readonly key: string;
+  readonly storedAs: 'number' | 'text';
+}
+
+/** The keys the line colour, width and dash buttons of one drawing edit together. */
+export interface EveryLineTargets {
+  readonly colors: readonly string[];
+  readonly widths: readonly EveryLineTarget[];
+  readonly dashes: readonly EveryLineTarget[];
+}
+
+/** The quick-style rows every drawing's toolbar may edit directly, by setting input id. */
+interface ToolbarStyleShared {
+  /** The colour row that recolours every line the drawing paints, which the line colour button edits instead. */
+  readonly oneColorStyleId?: string;
+  readonly fillColorId?: string;
+  readonly textColorId?: string;
+  readonly textInputId?: string;
+}
+
+/** A tool whose line buttons edit one line row; it never declares `everyLine` beside `lineStyleId`. */
+interface ToolbarStyleOneLine extends ToolbarStyleShared {
+  readonly lineStyleId?: string;
+  readonly everyLine?: undefined;
+}
+
+/** A tool whose line buttons edit every line of the drawing at once; it never declares `lineStyleId` beside it. */
+interface ToolbarStyleEveryLine extends ToolbarStyleShared {
+  readonly everyLine: EveryLineTargets;
+  readonly lineStyleId?: undefined;
+}
+
+/** The quick-style rows of one drawing's toolbar: `lineStyleId` or `everyLine`, never both. */
+type ToolbarStyle = ToolbarStyleOneLine | ToolbarStyleEveryLine;
+
 /**
  * A chart tool as the app lists it: the engine's behavior (`ChartToolDefinition`) plus how
  * the tool rail presents it. The engine never sees the presentation part.
@@ -33,15 +70,9 @@ export type ChartToolPlugin<Id extends string = string> = ChartToolDefinition & 
    */
   readonly shortcut?: { readonly code: string; readonly key: string };
   /**
-   * The settings the drawing toolbar edits directly, by setting input id. A tool leaves out
-   * the ids it has no input for, which is how the toolbar gets the buttons it shows.
+   * The quick-style settings the drawing toolbar edits directly, by setting input id. A tool leaves out
+   * the ids it has no input for, which is how the toolbar gets the buttons it shows, and its line buttons
+   * edit either one line row (`lineStyleId`) or every line (`everyLine`), never both.
    */
-  readonly toolbarStyle?: {
-    readonly lineStyleId?: string;
-    /** The colour row that recolours every line the drawing paints, which the line colour button edits instead. */
-    readonly oneColorStyleId?: string;
-    readonly fillColorId?: string;
-    readonly textColorId?: string;
-    readonly textInputId?: string;
-  };
+  readonly toolbarStyle?: ToolbarStyle;
 };

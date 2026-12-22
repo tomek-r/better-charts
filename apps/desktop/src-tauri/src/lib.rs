@@ -12,6 +12,7 @@ mod download_resources;
 mod execution_adapter;
 mod execution_journal;
 mod footprint_feed;
+mod mouse_pointer;
 mod mt5_backend;
 mod mt5_install;
 mod runtime_config;
@@ -44,6 +45,7 @@ use chart_types::compute_chart_type_bars;
 use download_resources::save_bundled_resource;
 use execution_adapter::ExecutionAdapterState;
 use execution_journal::{app_data_dir, ExecutionSafetyState};
+use mouse_pointer::show_mouse_pointer;
 use mt5_backend::Mt5BackendState;
 use mt5_install::chosen::ChosenInstallation;
 use mt5_install::commands::{
@@ -223,7 +225,8 @@ pub fn run() {
             choose_mt5_installation,
             mt5_picker_start_folder,
             install_to_mt5,
-            restart_mt5_with_ea
+            restart_mt5_with_ea,
+            show_mouse_pointer
         ])
         .on_page_load(|webview, payload| {
             if payload.event() == PageLoadEvent::Finished && webview.label() == MAIN_WINDOW_LABEL {

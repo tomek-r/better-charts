@@ -372,6 +372,14 @@ Not implemented: break even or multiple charts.
   Alt/Option binding at the row's right edge. Every tool that places drawings carries a star in the
   menu; the starred ones float in a draggable bar over the chart, whose place is kept across runs
   (`better-charts.favorite-toolbar-pos`), and a starred tool activates on its declared `alt+key`.
+  On macOS every key the page handles asks the app to show the pointer again once the page's handlers
+  have returned, repeats included, because consuming a key hides the pointer there: the Option tool
+  bindings, invert, logarithmic and reset view, Escape, Enter, Tab, arrows and undo, in a text field or
+  not, and a Cmd+K that opens the symbol search with the Escape that closes it. Only a key that edits the
+  text of a field leaves the pointer hidden, and the rule reads the keydown itself, whose own target
+  names the field, because a focused field can lose its focus while the search closes: the key is
+  Backspace, Delete or one character typed with neither Ctrl nor Cmd (Option with a letter types a
+  character on macOS, so it counts as typing). A bare modifier asks nothing.
   Volume Profile is separate; boundaries drag, Delete/Backspace clears it,
   timeframe changes preserve selection and symbol changes clear it. The two
   clicks may come in either order (earlier time = start); the end may be dropped
@@ -715,6 +723,24 @@ The line, channel and pitchfork tools carry these options in their settings dial
   writes each anchor's price beside it.
 - A pitchfork always draws its median, even one saved hidden.
 - Drawing tools paint on every indicator pane, not only the price pane.
+
+The "Fibonacci and Gann tools" group holds Fib retracement (Alt+F), Trend-based fib extension, Fib channel, Fib time
+zone, Fib speed resistance fan, Trend-based fib time, Fib circles, Fib spiral, Fib speed resistance arcs, Fib wedge and
+Pitchfan, then Gann box, Gann square fixed, Gann square and Gann fan. They need nothing from MT5.
+
+- Every level row of the Style tab has its own switch, ratio and colour. A band is filled between neighbouring shown
+  levels in the order of their ratios, so a level switched on later splits the band around it.
+- "Fib levels based on log scale" spaces the levels by their height on the pane, so it changes nothing on a linear scale.
+- The levels of the retracement and the extension can carry a text: written in the Style tab, or on the chart by a press
+  on a level's text or on the "+ Add text" the selected drawing shows on the level under the pointer. Enter saves it.
+- The side of a Gann square fixed is five times the distance between its two presses on the screen, so its shape follows
+  the zoom. A Gann square keeps its two corners; its last press makes it square on the screen, and "Price per bar" above 0
+  puts its end corner that many price units per bar from its start.
+- The toolbar's line color, width and style buttons change every line of the drawing at once, its levels included, and
+  read "Mixed" while the widths or the styles differ. The grid of the speed resistance fan and the angle lines of a Gann
+  box take the color but keep their own width and style.
+- Not implemented: holding Shift does not snap a Gann square's height to a price-per-bar series, because a drawing tool is
+  not told which modifier keys are held.
 
 Every drawing tool also draws on an indicator's own pane (Volume, RSI, MACD): its anchors take that pane's values,
 and it is picked, dragged, hidden by the pane's timeframes and removed there like a drawing on the price pane. Its
