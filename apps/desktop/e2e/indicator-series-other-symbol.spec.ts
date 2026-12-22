@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { SERIES_ROUTE } from '../src/features/bridge/market/indicatorSeriesTransport';
-import type { RenderBar } from '../src/features/chart/engine/bars/renderBar';
+import { toRenderBar, type RenderBar } from '../src/features/chart/engine/bars/renderBar';
 import type {
   IndicatorSeriesAnswer,
   IndicatorSeriesQuery,
@@ -113,6 +113,61 @@ test.describe('sending the symbol a series read names', () => {
   test('a query that names no symbol is put on the wire for the chart symbol', () => {
     expect(SERIES_ROUTE.namedSymbol?.(QUERY)).toBeUndefined();
     expect(SERIES_ROUTE.wireArgs(QUERY, CHART_SYMBOL)).toMatchObject({ symbol: CHART_SYMBOL });
+  });
+});
+
+test.describe('normalizing indicator-series candles', () => {
+  /** The page as the Rust side answers it: MT5's snake_case candle fields, every price a decimal string. */
+  const RAW_PAGE: Parameters<typeof SERIES_ROUTE.answerOf>[0] = {
+    key: 'calculation-1',
+    symbol: OTHER_SYMBOL,
+    timeframe: TIMEFRAME,
+    complete: true,
+    beforeMs: null,
+    candles: [
+      {
+        time_ms: FIRST_CANDLE_MS,
+        open: '10.00',
+        high: '11.00',
+        low: '9.50',
+        close: '10.50',
+        tick_volume: 42,
+        spread: 2,
+        real_volume: 7,
+      },
+    ],
+  };
+  /** The same page as the bridge hands it over once normalized: camelCase candles. */
+  const BRIDGE_PAGE = { ...RAW_PAGE, candles: HELD_CANDLES };
+
+  /** The page `answer` holds, failing the case when the route could not read the series. */
+  function pageOf(answer: IndicatorSeriesAnswer) {
+    expect(answer.kind).toBe('page');
+    if (answer.kind !== 'page') {
+      throw new Error('the route should have answered with a page.');
+    }
+    return answer;
+  }
+
+  test('the snake_case fields of a MarketCandle are read as the bridge candle the chart draws', () => {
+    const page = pageOf(SERIES_ROUTE.answerOf(RAW_PAGE));
+
+    expect(page.candles[0]).toMatchObject({ timeMs: FIRST_CANDLE_MS, tickVolume: 42, realVolume: 7 });
+    expect(toRenderBar(page.candles[0])).toEqual({
+      time: FIRST_CANDLE_MS / MS_PER_SECOND,
+      open: 10,
+      high: 11,
+      low: 9.5,
+      close: 10.5,
+      volume: 42,
+    });
+  });
+
+  test('a page whose candles the bridge already normalized is read exactly as it arrived', () => {
+    const page = pageOf(SERIES_ROUTE.answerOf(BRIDGE_PAGE));
+
+    expect(page.candles).toEqual(HELD_CANDLES);
+    expect(toRenderBar(page.candles[0])).not.toBeNull();
   });
 });
 

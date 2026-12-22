@@ -4,15 +4,19 @@ import type {
   IndicatorSeriesQuery,
   IndicatorSeriesSource,
 } from '../../chart/engine/indicators/indicatorSeriesSource';
+import { normalizeCandle, type RawCandle } from '../bridgePayloadNormalizers';
 import { createKeyedReadSource, type KeyedReadRoute } from './keyedReadRoute';
 
 const UNAVAILABLE: IndicatorSeriesAnswer = { kind: 'unavailable' };
+
+/** The page as the wire carries it: its candles are MT5's snake_case fields, which the route normalizes. */
+type RawIndicatorSeriesPage = Omit<IndicatorSeriesPage, 'candles'> & { candles: readonly RawCandle[] };
 
 /**
  * The bridge's series route: any timeframe the connected EA advertises, of the chart's symbol or of the one a
  * read names, which the EA answers only when the session negotiated other-symbol series.
  */
-export const SERIES_ROUTE: KeyedReadRoute<IndicatorSeriesQuery, IndicatorSeriesPage, IndicatorSeriesAnswer> = {
+export const SERIES_ROUTE: KeyedReadRoute<IndicatorSeriesQuery, RawIndicatorSeriesPage, IndicatorSeriesAnswer> = {
   command: 'request_indicator_series',
   pageEvent: 'indicator-series',
   refusalEvent: 'indicator-series-unavailable',
@@ -24,7 +28,12 @@ export const SERIES_ROUTE: KeyedReadRoute<IndicatorSeriesQuery, IndicatorSeriesP
     bars: query.bars,
     beforeMs: query.beforeMs,
   }),
-  answerOf: (page) => ({ kind: 'page', beforeMs: page.beforeMs, complete: page.complete, candles: page.candles }),
+  answerOf: (page) => ({
+    kind: 'page',
+    beforeMs: page.beforeMs,
+    complete: page.complete,
+    candles: page.candles.map(normalizeCandle),
+  }),
   refusal: UNAVAILABLE,
 };
 

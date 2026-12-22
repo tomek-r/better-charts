@@ -430,6 +430,19 @@ export async function installTauriStub(
       }
       return out;
     };
+    /** The host sends its candles with MT5's snake_case fields, unlike the event around them. */
+    function wireCandleOf(candle: Candle): Record<string, unknown> {
+      return {
+        time_ms: candle.timeMs,
+        open: candle.open,
+        high: candle.high,
+        low: candle.low,
+        close: candle.close,
+        tick_volume: candle.tickVolume,
+        spread: candle.spread,
+        real_volume: candle.realVolume,
+      };
+    }
     /** Pages already served, per symbol+timeframe, so exhaustion is reachable. */
     const pagesServed = new Map<string, number>();
 
@@ -1605,7 +1618,7 @@ export async function installTauriStub(
             timeframe,
             complete: older.length >= want,
             beforeMs,
-            candles: older.slice(-want),
+            candles: older.slice(-want).map(wireCandleOf),
           });
         }, opts.historyDelayMs ?? 0);
         return null;
