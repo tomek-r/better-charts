@@ -716,6 +716,14 @@ The line, channel and pitchfork tools carry these options in their settings dial
 - A pitchfork always draws its median, even one saved hidden.
 - Drawing tools paint on every indicator pane, not only the price pane.
 
+The "Brushes, arrows and shapes" group holds Brush, Highlighter, Arrow marker, Arrow, Arrow mark up,
+Arrow mark down, Rectangle, Rotated rectangle, Path, Circle, Ellipse, Polyline, Triangle, Arc, Curve
+and Double curve. The Brush and Highlighter draw while the button is held and stay picked; a stroke
+of over 2000 points is thinned, never cut, and the Highlighter offers 8 to 96 px. Both brushes choose
+their width in the Inputs tab, not on the toolbar. Path and Polyline take a press per corner and end
+on a second press at the last point — the Polyline also closes on its first point — or on Escape.
+Rectangle has the shortcut Alt+Shift+R.
+
 Every drawing tool also draws on an indicator's own pane (Volume, RSI, MACD): its anchors take that pane's values,
 and it is picked, dragged, hidden by the pane's timeframes and removed there like a drawing on the price pane. Its
 price labels, stats and Coordinates tab use the pane's decimals, and pips are left out there. The record names the

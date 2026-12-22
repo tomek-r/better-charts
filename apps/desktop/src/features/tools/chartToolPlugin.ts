@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import type { ToolShortcut } from '../../shared/ui/keyboard/shortcutKeys';
 import type { ChartToolDefinition } from '../chart/engine/tools/toolContract';
 
 /** One glyph plus the stroke settings it is drawn with (they differ per icon). */
@@ -27,11 +28,10 @@ export type ChartToolPlugin<Id extends string = string> = ChartToolDefinition & 
    */
   readonly railGroup?: { id: string; label: string; section?: string };
   /**
-   * The tool's keyboard binding. `code` is the key the browser reports (`KeyboardEvent.code`,
-   * so the layout the user types on does not matter) and `key` the letter the flyout shows.
-   * Held with Alt alone: Option on macOS, Alt everywhere else.
+   * The tool's keyboard binding, which the key handler activates the tool on and the flyout badges it
+   * with: held with Alt alone, or with Alt and Shift where the binding declares Shift.
    */
-  readonly shortcut?: { readonly code: string; readonly key: string };
+  readonly shortcut?: ToolShortcut;
   /**
    * The settings the drawing toolbar edits directly, by setting input id. A tool leaves out
    * the ids it has no input for, which is how the toolbar gets the buttons it shows.

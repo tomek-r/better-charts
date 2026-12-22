@@ -281,15 +281,16 @@ test('the chart paints when the webview reports the invalid language tag "C" (Li
 });
 
 test.describe('tool rail', () => {
-  test('the pointer group, the line tools and Fixed range volume profile are the entries; group menu closed by default', async ({
+  test('the pointer group, the line tools, Fixed range volume profile and the shape tools are the entries; group menu closed by default', async ({
     page,
   }) => {
     const { pageErrors, consoleErrors } = await gotoWithStub(page);
     const buttons = page.locator('.tool-rail .tool-rail-btn');
-    await expect(buttons).toHaveCount(3);
+    await expect(buttons).toHaveCount(4);
     await expect(buttons.nth(0)).toHaveAttribute('aria-label', 'Pointer tools');
     await expect(buttons.nth(1)).toHaveAttribute('aria-label', 'Trend line tools');
     await expect(buttons.nth(2)).toHaveAttribute('aria-label', 'Fixed range volume profile');
+    await expect(buttons.nth(3)).toHaveAttribute('aria-label', 'Brushes, arrows and shapes');
     // The pointer group's head shows the active tool — the arrow pointer here.
     await expect(buttons.nth(0)).toHaveClass(/active/);
     await expect(buttons.nth(0).locator('.drawing-tool-icon')).toHaveAttribute('data-icon', 'arrow');

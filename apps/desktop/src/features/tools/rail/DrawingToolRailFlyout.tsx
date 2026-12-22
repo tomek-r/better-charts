@@ -1,6 +1,6 @@
 import { Fragment } from 'react';
 import { StarIcon } from '../../../shared/ui/icons/StarIcon';
-import { altShortcutLabel } from '../../../shared/ui/keyboard/shortcutKeys';
+import { toolShortcutLabel } from '../../../shared/ui/keyboard/shortcutKeys';
 import { useAppPlatform } from '../../settings/AppSettingsProvider';
 import { DrawingToolIcon } from './DrawingToolIcon';
 import { useFavoriteDrawingTools } from '../favorites/favoriteDrawingTools';
@@ -57,7 +57,7 @@ function FlyoutRow({ plugin, active, starred, macos, onPick, onToggleFavorite }:
       >
         <DrawingToolIcon name={id} size={FLYOUT_ROW_ICON_SIZE_PX} />
         <span className="tool-flyout-label">{label}</span>
-        {shortcut !== undefined && <kbd className="tool-flyout-shortcut">{altShortcutLabel(shortcut.key, macos)}</kbd>}
+        {shortcut !== undefined && <kbd className="tool-flyout-shortcut">{toolShortcutLabel(shortcut, macos)}</kbd>}
       </button>
       {placesDrawings && (
         <button

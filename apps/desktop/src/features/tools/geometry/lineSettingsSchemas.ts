@@ -105,22 +105,40 @@ export interface TextInputDefaults {
   readonly hAlign?: TextHorizontalAlign;
 }
 
+/** How a text starts in the five rows that say what it is and how it looks. */
+export interface TextLookDefaults {
+  readonly color?: string;
+  readonly fontSize?: number;
+  readonly bold?: boolean;
+}
+
+/** How the two rows that place a text against its anchor start; `middleLabel` renames the middle choice. */
+interface TextAlignDefaults {
+  readonly vAlign?: TextVerticalAlign;
+  readonly hAlign?: TextHorizontalAlign;
+  readonly middleLabel?: string;
+}
+
 /**
- * The Inputs of a text label: what it says, in which colour, at which size, and how it is laid out.
- * `middleLabel` renames the `textVAlign` choice a drawing calls something else, so the drop-down names the
- * middle where the drawing puts it instead of carrying a second list of choices.
+ * The five rows that say what a text is and how it looks: what it says, in which colour, at which size, and
+ * whether it is written bold or italic. A drawing whose own geometry places its text declares these rows
+ * alone, so it offers no alignment row it would ignore.
  */
-export function textSettingsInputs(
-  options?: TextInputDefaults & { readonly middleLabel?: string },
-): SettingInputDefinition[] {
+export function textLookInputs(options?: TextLookDefaults): SettingInputDefinition[] {
   return [
     { kind: 'textArea', id: 'text', title: 'Text', defaultValue: '' },
     { kind: 'color', id: 'textColor', title: 'Text Color', defaultValue: options?.color ?? palette.text },
     settingInput('int', 'fontSize', 'Font Size', options?.fontSize ?? DEFAULT_TEXT_FONT_SIZE, {
       options: TEXT_FONT_SIZE_OPTIONS.map((size) => ({ value: size, title: `${size}px` })),
     }),
-    { kind: 'bool', id: 'textBold', title: 'Bold', defaultValue: false },
+    { kind: 'bool', id: 'textBold', title: 'Bold', defaultValue: options?.bold ?? false },
     { kind: 'bool', id: 'textItalic', title: 'Italic', defaultValue: false },
+  ];
+}
+
+/** The two rows that place a text against its anchor: how far up or down it sits, and how far along it. */
+function textAlignInputs(options?: TextAlignDefaults): SettingInputDefinition[] {
+  return [
     settingInput('enum', 'textVAlign', 'Vertical Alignment', options?.vAlign ?? 'middle', {
       options: [
         { value: 'top', title: 'Top' },
@@ -136,6 +154,17 @@ export function textSettingsInputs(
       ],
     }),
   ];
+}
+
+/**
+ * The Inputs of a text label: the five rows of what it says and how it looks, then the two that place it.
+ * `middleLabel` renames the `textVAlign` choice a drawing calls something else, so the drop-down names the
+ * middle where the drawing puts it instead of carrying a second list of choices.
+ */
+export function textSettingsInputs(
+  options?: TextInputDefaults & { readonly middleLabel?: string },
+): SettingInputDefinition[] {
+  return [...textLookInputs(options), ...textAlignInputs(options)];
 }
 
 /**
