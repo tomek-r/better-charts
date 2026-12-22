@@ -1,5 +1,6 @@
 import type { IChartApi, ISeriesApi, SeriesType } from 'lightweight-charts';
 import type { RenderBar } from '../bars/renderBar';
+import { barMagnetPrices } from '../tools/magnet';
 import {
   DEFAULT_BAR_STYLE_APPEARANCE,
   sameBarStyleAppearance,
@@ -240,6 +241,14 @@ export class BarStyleSeries {
       return { bar, previous };
     }
     return this.drawnPricesAt(index, bar, previous);
+  }
+
+  /**
+   * The prices the bar at `index` offers the drawing magnet: the ones the style draws that bar with, so a
+   * Heikin Ashi chart offers its Heikin Ashi prices rather than the cached bar's.
+   */
+  magnetPrices(index: number, bar: RenderBar, previous: RenderBar | undefined): number[] {
+    return barMagnetPrices(this.legendPrices(index, bar, previous).bar, this.appearance);
   }
 
   /**

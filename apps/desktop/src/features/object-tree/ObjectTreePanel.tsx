@@ -3,6 +3,7 @@ import type { ChartDrawingRecord, ChartDrawingSelection } from '../chart/engine/
 import { useChartSettings } from '../chart/chartSettings/ChartSettingsProvider';
 import { findChartToolPlugin } from '../tools/registry';
 import { useDrawingSelection } from '../tools/drawingToolbar/useDrawingSelection';
+import { useLock } from '../tools/lock/lockSettings';
 import { ObjectTreeBarsRow } from './ObjectTreeBarsRow';
 import { ObjectTreeIndicatorRow } from './ObjectTreeIndicatorRow';
 import { ObjectTreeRow } from './ObjectTreeRow';
@@ -66,6 +67,25 @@ function isBarsRow(row: PricePaneRow): boolean {
   return row.kind === 'layer' && row.layer.kind === 'bars';
 }
 
+/** Whether a row belongs to an indicator: the rows the lock's indicators switch holds in place. */
+function isIndicatorRow(row: PricePaneRow): boolean {
+  return row.kind !== 'layer';
+}
+
+/** The rows a list holds in place: every indicator row of it while indicators are locked, and none otherwise. */
+function lockedRowIndices(rows: readonly PricePaneRow[], indicatorsLocked: boolean): ReadonlySet<number> {
+  const locked = new Set<number>();
+  if (!indicatorsLocked) {
+    return locked;
+  }
+  rows.forEach((row, rowIndex) => {
+    if (isIndicatorRow(row)) {
+      locked.add(rowIndex);
+    }
+  });
+  return locked;
+}
+
 interface ObjectTreePaneRowProps {
   readonly row: PricePaneRow;
   readonly selected: ChartDrawingSelection | null;
@@ -108,12 +128,15 @@ interface ObjectTreePaneListProps {
 
 /**
  * One pane's list of rows, shared by the price pane and every own pane: it reorders the rows within their pane
- * and gives the drawing rows the chart's drawing selection to read. A list of one row gives that row no reorder,
- * except the price pane's, whose bars row reorders also when it stands alone.
+ * and gives the drawing rows the chart's drawing selection to read. While indicators are locked an indicator
+ * row stays where it is — no drag and no Alt+Arrow moves it — while the drawing rows and the bars row still
+ * move. A list of one row gives that row no reorder, except the price pane's, whose bars row reorders also when
+ * it stands alone.
  */
 function ObjectTreePaneList({ rows, label, moveRow }: ObjectTreePaneListProps) {
   const selection = useDrawingSelection();
-  const { forRow, listRef } = useLayerReorder(rows.length, moveRow);
+  const { indicatorsLocked } = useLock();
+  const { forRow, listRef } = useLayerReorder(rows.length, moveRow, lockedRowIndices(rows, indicatorsLocked));
   return (
     /* The list takes focus itself when a removal leaves no row to hand it to, so it always renders. */
     <ul ref={listRef} className="object-tree-list" aria-label={label} tabIndex={-1}>

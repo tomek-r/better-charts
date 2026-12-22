@@ -770,6 +770,30 @@ Removing the indicator removes the drawings of its pane. Known limits:
   a click on another pane says so and places nothing.
 - A drawing stays on the pane it was placed on; it cannot be moved to another pane.
 
+The drawing magnet sits in the tool rail beside the drawing tools and is no tool itself: it starts off and weak,
+and its switch, its mode and its Snap to indicators choice are remembered. While it is on, a price placed or
+dragged on a pane snaps to the nearest price that pane offers at the bar under the pointer, and only the price
+moves — the drawing's time stays as the pointer has it. A weak magnet reaches 50 px (a price exactly 50 px away is
+left alone) and a strong one snaps across the pane. The bar offers the prices its bar style draws: the whole bar
+for candles, the high and low of a high-low bar, the high, low and close of a bar without an open, the close a
+column stands on and the one price a line, area or baseline plots; a hidden bar offers none. With Snap to
+indicators off only those prices count, and only on the price pane. With it on, the price pane also takes the
+value at that slot of every visible plot of every indicator shown there, and an indicator's own pane takes the
+values of that indicator's visible plots; a hidden indicator, a plot switched off and a plot without a value
+there offer nothing, and so do levels and fills. A held Ctrl or Cmd inverts the magnet (a strong one while it is
+off, off while it is on) and Shift switches it off, neither of them changing the saved settings. Moving a whole
+drawing moves it with the raw pointer and does not snap, and a snapped price stays a drawing's price: it never
+becomes an order's entry, stop or limit.
+
+The lock stands under the magnet. Its menu holds Lock drawings, Lock indicators and Lock all, and its padlock button
+switches the lock chosen last on and off; choosing Lock drawings or Lock indicators releases the other one, and Lock
+all holds both. The choice and its state are remembered. While drawings are locked every one of them can still be
+selected, restyled, hidden and removed, but no pointer drag moves or reshapes it, and the drag scrolls the chart as it
+does beside a drawing; the lock of a single drawing stays its own. Starting a new drawing releases the drawings lock.
+While indicators are locked their rows in the object tree neither drag nor move with Alt+Arrow, which is the only way
+the app moves an indicator; the drawing rows and the price bars' row still move. Neither lock touches orders or
+positions, so their lines on the chart drag as before.
+
 The Undo and Redo buttons stand beside the Indicators button. The keys follow the operating system: Cmd+Z and
 Cmd+Shift+Z on macOS, Ctrl+Z and Ctrl+Y or Ctrl+Shift+Z elsewhere; a text field, a dialog or an open menu keeps
 its own keys. One step is one action on the chart's drawings or its saved settings: placing, moving, editing,

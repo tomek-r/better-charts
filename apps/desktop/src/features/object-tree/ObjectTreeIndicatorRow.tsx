@@ -45,7 +45,9 @@ const stopListening = (): void => undefined;
  * which frames its legend row and draws its handles; a double click opens its settings and Delete or
  * Backspace on its name detaches it, while the three small buttons beside it open its settings, hide or
  * show it and remove it. A right press on the row, like the legend row's More button, opens its actions
- * menu. A row of the price pane also drags, and moves with Alt+Arrow, among its pane's rows.
+ * menu. A row of the price pane also drags, and moves with Alt+Arrow, among its pane's rows, unless the
+ * indicators lock holds it in place: then no drag and no Alt+Arrow moves it, and a plain arrow still walks
+ * focus off it.
  */
 export function ObjectTreeIndicatorRow({ saved, plugin, reorder }: ObjectTreeIndicatorRowProps) {
   const openIndicatorSettings = useOpenIndicatorSettings();

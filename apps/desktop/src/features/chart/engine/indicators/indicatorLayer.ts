@@ -1,12 +1,5 @@
-import {
-  type IChartApi,
-  type IPriceLine,
-  type ISeriesApi,
-  type ISeriesPrimitive,
-  type PriceFormat,
-  type SeriesType,
-  type Time,
-} from 'lightweight-charts';
+import { type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesPrimitive, type Time } from 'lightweight-charts';
+import type { DrawingPaneId } from '../drawings/drawingPaneStore';
 import type { ChartIndicatorPane } from './indicatorContract';
 import { IndicatorFillPrimitive } from './indicatorFillPrimitive';
 import type { IndicatorFill, IndicatorFrame, IndicatorLevel } from './indicatorFrame';
@@ -20,7 +13,14 @@ import {
   type IndicatorPaneHeight,
 } from './indicatorLayerState';
 import { createLevelLines, removeLevelLines, setLevelLinesHidden } from './indicatorLevels';
+import { visiblePlotValuesOn } from './indicatorMagnetValues';
 import type { IndicatorOwnPane, OwnPaneHooks } from './indicatorOwnPanes';
+import {
+  EMPTY_LAYER_ORDER,
+  applyPricePaneLayerOrder,
+  type PricePaneLayer,
+  type PricePaneLayerOrder,
+} from './indicatorPaintOrder';
 import {
   PRICE_PANE_INDEX,
   addOwnPane,
@@ -46,25 +46,10 @@ import { applyPlotScaleMargins } from './indicatorScaleFit';
 import { OwnPaneLayout, type OwnPanePlacement } from './ownPaneLayout';
 import { OPENING_OWN_PANE_SCALE, readOwnPaneScale, restoreOwnPaneScale } from './ownPaneScale';
 
+export type { PricePaneLayer, PricePaneLayerOrder };
+
 /** The height every price-pane indicator paints at, by instance id. */
 export type IndicatorZOrders = ReadonlyMap<string, number>;
-
-/**
- * One layer of the price pane's paint order: an indicator, which paints its plots, or a series the pane places
- * directly, such as an empty series the drawings paint from.
- */
-export type PricePaneLayer =
-  | { readonly kind: 'indicator'; readonly instanceId: string }
-  | { readonly kind: 'series'; readonly series: ISeriesApi<SeriesType> };
-
-/**
- * The price pane's paint order: the layers topmost first, and how many of the leading ones paint over the price bars.
- * The rest paint under the candles, which is the side the object tree's bars row gives them.
- */
-export interface PricePaneLayerOrder {
-  readonly topFirst: readonly PricePaneLayer[];
-  readonly aboveBars: number;
-}
 
 /** What a caller says about drawing a frame, beyond the frame itself. */
 export interface IndicatorShowOptions {
@@ -108,20 +93,8 @@ function hostSeriesOf(series: readonly IndicatorPlotSeries[]): IndicatorPlotSeri
   return series.find((plotSeries) => !isHistogramPlotSeries(plotSeries)) ?? series[0];
 }
 
-/**
- * The order that puts a series over every other one in its pane. The library clamps an order past the end of
- * the pane's series, so a plot never has to know how many series its pane holds.
- */
-const TOP_PAINT_ORDER = Number.MAX_SAFE_INTEGER;
-
-/** The order that puts a series under every other one in its pane, which draws it under the candles. */
-const BOTTOM_PAINT_ORDER = 0;
-
 /** The heights the layer starts on: none listed, so every plot keeps the place the chart gave it. */
 const EMPTY_Z_ORDERS: IndicatorZOrders = new Map();
-
-/** The layer order the layer starts on: no layer listed, so the pane keeps the order the chart gave it. */
-const EMPTY_LAYER_ORDER: PricePaneLayerOrder = { topFirst: [], aboveBars: 0 };
 
 /**
  * The display layer for indicator frames: one series per plot, plus the levels and fills the frame
@@ -352,6 +325,15 @@ export class IndicatorLayer {
     return shown.series.map((series) => legendValueOf(series, logicalIndex));
   }
 
+  /**
+   * The values the visible plots offer the magnet on `paneId` at the bar with `logicalIndex`: every shown
+   * price-pane indicator for the price pane, and the one indicator whose own pane that id names otherwise. A
+   * hidden indicator, a plot switched off and a plot without a value at that bar offer none.
+   */
+  visiblePlotValuesAt(paneId: DrawingPaneId, logicalIndex: number): number[] {
+    return visiblePlotValuesOn(this.shown, paneId, logicalIndex);
+  }
+
   /** The indicator whose plot the pane point lands on, topmost first; null when it lands on none. */
   indicatorAt(point: PanePoint): string | null {
     return pickIndicatorAt(this.chart, this.shown, point);
@@ -422,41 +404,9 @@ export class IndicatorLayer {
     }
   }
 
-  /**
-   * Puts the layers around the price bars: the ones under the bars drop to the pane's foot, each over the one listed
-   * after it, and then the ones over the bars rise to its top in the same way. Both passes work bottom row first, so
-   * each step leaves the series placed before it where it belongs.
-   */
+  /** Puts the stored layer order around the price bars, reading the plots of each indicator that order names. */
   private applyStoredLayerOrder(): void {
-    const { topFirst, aboveBars } = this.layerOrder;
-    for (const layer of topFirst.slice(aboveBars)) {
-      this.placeLayer(layer, BOTTOM_PAINT_ORDER, this.priceBars.options().priceFormat);
-    }
-    for (const layer of topFirst.slice(0, aboveBars).reverse()) {
-      this.placeLayer(layer, TOP_PAINT_ORDER);
-    }
-  }
-
-  /** The series a layer places: the plots of an indicator, or the one series the layer names. */
-  private seriesOf(layer: PricePaneLayer): readonly ISeriesApi<SeriesType>[] {
-    if (layer.kind === 'series') {
-      return [layer.series];
-    }
-    return this.shown.get(layer.instanceId)?.series ?? [];
-  }
-
-  /**
-   * Places every series of `layer` at `order`, at the pane's foot or at its top, and a series told a price format takes
-   * it first. The library writes the pane's price axis with the format of the series the pane lists first, so a series
-   * that goes under the candles carries their format and the axis keeps labelling prices for the candles.
-   */
-  private placeLayer(layer: PricePaneLayer, order: number, priceFormat?: PriceFormat): void {
-    for (const series of this.seriesOf(layer)) {
-      if (priceFormat !== undefined) {
-        series.applyOptions({ priceFormat });
-      }
-      series.setSeriesOrder(order);
-    }
+    applyPricePaneLayerOrder(this.layerOrder, this.shown, this.priceBars.options().priceFormat);
   }
 
   /** Rewrites the bars of a shown indicator whose look is unchanged, leaving everything it draws alone. */

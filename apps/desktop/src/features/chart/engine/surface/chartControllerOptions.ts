@@ -34,4 +34,9 @@ export type ChartControllerOptions = AppSuppliedToolHost & {
   chartTypeBars?: ChartTypeBarsPort;
   /** The tool active at start and made active again after a placement; one of `toolDefinitions`. */
   defaultToolId: string;
+  /**
+   * Called when a press by a tool that places drawings starts a new drawing while the drawings are locked, so
+   * the app can release the lock; omitted leaves the lock on.
+   */
+  newDrawingStarted?: () => void;
 };

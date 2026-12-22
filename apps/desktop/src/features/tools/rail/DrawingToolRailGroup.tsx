@@ -1,5 +1,6 @@
 import { DrawingToolIcon } from './DrawingToolIcon';
 import { DrawingToolRailFlyout } from './DrawingToolRailFlyout';
+import { RailSplitButton } from './RailSplitButton';
 import type { ChartToolId, RegisteredChartToolPlugin } from '../registry';
 
 const GROUP_ICON_SIZE_PX = 22;
@@ -8,27 +9,6 @@ export interface RailGroup {
   id: string;
   label: string;
   members: RegisteredChartToolPlugin[];
-}
-
-/** The chevron of the group's arrow tab; CSS rotates it while the menu is open. */
-function RailArrowGlyph() {
-  return (
-    <svg
-      className="tool-rail-arrow-glyph"
-      width="14"
-      height="14"
-      viewBox="0 0 14 14"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path d="M5.5 3.5 9 7l-3.5 3.5" />
-    </svg>
-  );
 }
 
 interface DrawingToolRailGroupProps {
@@ -78,37 +58,24 @@ export function DrawingToolRailGroup({
   };
   return (
     <div className="tool-rail-group" data-tool-group={group.id}>
-      <div
-        className={`tool-rail-split${revealed || flyoutOpen ? ' open' : ''}`}
-        onPointerEnter={() => onReveal(group.id)}
-        onPointerLeave={() => onReveal(null)}
-      >
-        <button
-          type="button"
-          className={`tool-rail-btn${activeMember ? ' active' : ''}`}
-          aria-label={group.label}
-          title={groupHead.label}
-          aria-haspopup={headOpensMenu ? 'menu' : undefined}
-          aria-expanded={headOpensMenu ? flyoutOpen : undefined}
-          aria-pressed={headOpensMenu ? undefined : activeMember !== undefined}
-          ref={(element) => {
-            onRegisterHead(group.id, element);
-          }}
-          onClick={activateHead}
-        >
-          <DrawingToolIcon name={groupHead.id} size={GROUP_ICON_SIZE_PX} />
-        </button>
-        <button
-          type="button"
-          className="tool-rail-arrow"
-          aria-haspopup="menu"
-          aria-expanded={flyoutOpen}
-          aria-label={`Open ${group.label.toLowerCase()}`}
-          onClick={() => onToggleFlyout(group.id)}
-        >
-          <RailArrowGlyph />
-        </button>
-      </div>
+      <RailSplitButton
+        head={{
+          label: group.label,
+          title: groupHead.label,
+          icon: <DrawingToolIcon name={groupHead.id} size={GROUP_ICON_SIZE_PX} />,
+          active: activeMember !== undefined,
+          kind: headOpensMenu ? 'menu' : 'switch',
+          onPress: activateHead,
+        }}
+        headRef={(element) => {
+          onRegisterHead(group.id, element);
+        }}
+        menuOpen={flyoutOpen}
+        revealed={revealed}
+        onPressArrow={() => onToggleFlyout(group.id)}
+        onReveal={() => onReveal(group.id)}
+        onRevealEnd={() => onReveal(null)}
+      />
       {flyoutOpen && (
         <DrawingToolRailFlyout
           label={group.label}

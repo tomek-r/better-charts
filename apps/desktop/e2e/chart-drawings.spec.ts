@@ -93,6 +93,9 @@ function commandsFor(answers: CommandAnswers, calls: CommandCall[]): ChartDrawin
     setDrawingLocked: (toolId, drawingId, locked) => {
       calls.push({ name: 'setDrawingLocked', args: [toolId, drawingId, locked] });
     },
+    setAllLocked: (locked) => {
+      calls.push({ name: 'setAllLocked', args: [locked] });
+    },
     setDrawingVisible: (toolId, drawingId, visible) => {
       calls.push({ name: 'setDrawingVisible', args: [toolId, drawingId, visible] });
     },
@@ -261,6 +264,17 @@ test('locking one drawing reaches the commands with the same arguments and repai
   drawings.setLocked('trend-line', 'line-1', true);
   expect(calls).toEqual([{ name: 'setDrawingLocked', args: ['trend-line', 'line-1', true] }]);
   expect(timeline).toEqual(['repaint']);
+});
+
+test('locking every drawing reaches the commands with the same flag and repaints nothing', () => {
+  const { drawings, calls, timeline } = buildHarness();
+  drawings.setAllLocked(true);
+  drawings.setAllLocked(false);
+  expect(calls).toEqual([
+    { name: 'setAllLocked', args: [true] },
+    { name: 'setAllLocked', args: [false] },
+  ]);
+  expect(timeline).toEqual([]);
 });
 
 test('hiding a drawing reaches the commands with the same arguments and repaints once', () => {
