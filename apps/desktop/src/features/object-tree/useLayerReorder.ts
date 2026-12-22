@@ -5,7 +5,8 @@ import { focusRowNameAt, walkRowFocus } from './objectTreeRowFocus';
 
 /** What a reorderable row spreads on its `<li>`: the HTML5 drag events, and the attributes object-tree.css selects. */
 export interface ReorderableRowItemProps {
-  readonly draggable: true;
+  /** False while the row stays put: the row a lock holds in place starts no drag. */
+  readonly draggable: boolean;
   readonly 'data-row-index': number;
   /** 'true' while this row is the dragged one, which dims it. */
   readonly 'data-dragging': 'true' | undefined;
@@ -21,7 +22,10 @@ export interface ReorderableRowItemProps {
 /** Everything one row needs to take part in the reordering. */
 export interface RowReorder {
   readonly listItemProps: ReorderableRowItemProps;
-  /** The row's name-button keys: Alt+Arrow moves the row, a plain arrow walks focus to the next one. */
+  /**
+   * The row's name-button keys: Alt+Arrow moves the row, a plain arrow walks focus to the next one. A row
+   * that stays put moves for no key, and a plain arrow still walks focus off it.
+   */
   readonly onNameKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void;
 }
 
@@ -34,15 +38,23 @@ export interface RowReorderList {
 /** Alt+Arrow moves the row one place: up the tree is toward the top of the list. */
 const MOVE_STEPS: ArrowSteps = { ArrowUp: -1, ArrowDown: 1 };
 
+/** The rows of a list whose content holds no lock: every row of it moves. */
+const NO_LOCKED_ROWS: ReadonlySet<number> = new Set<number>();
+
 /**
  * Reordering of a topmost-first row list: a row drags with HTML5 drag and drop, or moves with Alt+Arrow while
  * it holds focus. Both hand the move to `moveRow`, which owns what it does — a drawing moves through the
  * chart, an indicator through the saved settings — and a keyboard move keeps focus on the moved row. The
  * price pane's rows cross kinds, so one list holds the drawings, the price bars and its indicators together.
+ *
+ * `lockedRows` names the rows that stay put because their content holds a lock: such a row starts no drag and
+ * moves for no Alt+Arrow, while a plain arrow still walks focus off it, and every other row — the drawing
+ * rows and the bars row among them — keeps moving as it did.
  */
 export function useLayerReorder(
   rowCount: number,
   moveRow: (fromIndex: number, toIndex: number) => void,
+  lockedRows: ReadonlySet<number> = NO_LOCKED_ROWS,
 ): RowReorderList {
   const listRef = useRef<HTMLUListElement>(null);
   const [draggingIndex, setDraggingIndex] = useState<number | null>(null);
@@ -99,32 +111,37 @@ export function useLayerReorder(
     }
   };
 
-  const forRow = (rowIndex: number): RowReorder => ({
-    listItemProps: {
-      draggable: true,
-      'data-row-index': rowIndex,
-      'data-dragging': draggingIndex === rowIndex ? 'true' : undefined,
-      'data-drop-edge': dropIndicator?.index === rowIndex ? dropIndicator.edge : undefined,
-      onDragStart: (event) => {
-        event.dataTransfer.effectAllowed = 'move';
-        event.dataTransfer.setData('text/plain', String(rowIndex));
-        setDraggingIndex(rowIndex);
+  const forRow = (rowIndex: number): RowReorder => {
+    const staysPut = lockedRows.has(rowIndex);
+    return {
+      listItemProps: {
+        draggable: !staysPut,
+        'data-row-index': rowIndex,
+        'data-dragging': draggingIndex === rowIndex ? 'true' : undefined,
+        'data-drop-edge': dropIndicator?.index === rowIndex ? dropIndicator.edge : undefined,
+        onDragStart: (event) => {
+          event.dataTransfer.effectAllowed = 'move';
+          event.dataTransfer.setData('text/plain', String(rowIndex));
+          setDraggingIndex(rowIndex);
+        },
+        onDragOver: (event) => onDragOver(rowIndex, event),
+        onDragLeave: () => setDropIndicator(null),
+        onDrop: (event) => onDrop(rowIndex, event),
+        onDragEnd: endDrag,
       },
-      onDragOver: (event) => onDragOver(rowIndex, event),
-      onDragLeave: () => setDropIndicator(null),
-      onDrop: (event) => onDrop(rowIndex, event),
-      onDragEnd: endDrag,
-    },
-    onNameKeyDown: (event) => {
-      const step = arrowStep(event.key, MOVE_STEPS);
-      if (event.altKey && step !== undefined) {
-        event.preventDefault();
-        moveRowByKey(rowIndex, step);
-        return;
-      }
-      walkRowFocus(event);
-    },
-  });
+      onNameKeyDown: (event) => {
+        const step = arrowStep(event.key, MOVE_STEPS);
+        if (event.altKey && step !== undefined) {
+          event.preventDefault();
+          if (!staysPut) {
+            moveRowByKey(rowIndex, step);
+          }
+          return;
+        }
+        walkRowFocus(event);
+      },
+    };
+  };
 
   return { forRow, listRef };
 }

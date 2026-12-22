@@ -17,6 +17,9 @@ import { chartTypeCandles } from '../chartTypes/chartTypeCandles';
 import { computeChartTypeBars } from '../chartTypes/chartTypeCommands';
 import { chartTypeSpecOf } from '../chartTypes/chartTypeSpecs';
 import { useInlineTextEditStore } from '../../tools/drawingToolbar/inlineTextEditStore';
+import { useMagnet } from '../../tools/magnet/magnetSettings';
+import { useMagnetKeyHold } from '../../tools/magnet/useMagnetKeyHold';
+import { useLock } from '../../tools/lock/lockSettings';
 import type { BridgeSessionState } from '../../bridge/useBridgeSession';
 import type { BridgeSessionLifecycleState } from '../../bridge/BridgeSessionProvider';
 import type { QuoteSnapshot } from '../../../shared/bridge/types';
@@ -41,6 +44,7 @@ export function useChartWorkspaceInitEffects(
 ): void {
   const notifyError = useNotifyError();
   const inlineTextEditStore = useInlineTextEditStore();
+  const { releaseDrawings } = useLock();
   const { chartHost, chart, adapterRef, positionOverlayState, stagedOrderState, priceLinesState, selectChartTool } =
     workspace;
   const { setChartError, currentSymbol, stores, marketData } = session;
@@ -67,6 +71,8 @@ export function useChartWorkspaceInitEffects(
           currentMarket: { symbol: () => currentSymbol.current, quote: () => stores.quote.getState().quote },
           marketDataPort: marketData.port,
           notifyError,
+          // Starting a drawing while the drawings are locked switches that lock off in the lock store.
+          newDrawingStarted: releaseDrawings,
           // A drawing's `+ Add text` cue, or one of its own text boxes, opens this workspace's editor.
           requestTextEdit: (request) => inlineTextEditStore.getState().open(request),
           // A drawing whose text is being edited in place leaves it to the editor instead of painting it; a
@@ -115,6 +121,7 @@ export function useChartWorkspaceInitEffects(
     marketData,
     notifyError,
     positionOverlayState,
+    releaseDrawings,
     setChartError,
     selectChartTool,
     stagedOrderState,
@@ -175,6 +182,22 @@ export function useChartWorkspaceChartEffects(
   const { clearStagedWidget } = ticket;
   const priceLinesRef = priceLinesState;
   const currentSymbolRef = currentSymbol;
+  const magnet = useMagnet();
+  const lock = useLock();
+  // The chart is created in a layout effect, so it exists here on mount; every later settings change reaches it.
+  useEffect(() => {
+    chart.current?.magnet.configure({
+      enabled: magnet.enabled,
+      mode: magnet.mode,
+      snapToIndicators: magnet.snapToIndicators,
+    });
+  }, [chart, magnet.enabled, magnet.mode, magnet.snapToIndicators]);
+  // The chart's drawings lock follows the store, including the lock saved before the chart was built.
+  useEffect(() => {
+    chart.current?.drawings.setAllLocked(lock.drawingsLocked);
+  }, [chart, lock.drawingsLocked]);
+  // A held Ctrl or Cmd inverts the magnet and Shift switches it off until the key is released.
+  useMagnetKeyHold(chart);
   useEffect(() => {
     chart.current?.setConnectionStatus(
       status.state,

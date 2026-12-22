@@ -13,6 +13,8 @@ export interface ChartDrawingCommands {
   /** The decimals of the indicator pane a drawing sits on; undefined for a drawing on the price pane. */
   ownPaneDigits(toolId: string, drawingId: string): number | undefined;
   setDrawingLocked(toolId: string, drawingId: string, locked: boolean): void;
+  /** Locks or unlocks every drawing of every tool against pointer edits. */
+  setAllLocked(locked: boolean): void;
   setDrawingVisible(toolId: string, drawingId: string, visible: boolean): void;
   setDrawingSettings(toolId: string, drawingId: string, settings: SettingValues): void;
   previewDrawingSettings(toolId: string, drawingId: string, settings: SettingValues): void;
@@ -199,6 +201,14 @@ export class ChartDrawings {
     if (selection !== null) {
       this.setLocked(selection.toolId, selection.drawingId, locked);
     }
+  }
+
+  /**
+   * Locks or unlocks every drawing of every tool; switching the lock on cancels any edit gesture in
+   * progress. The lock changes nothing a drawing paints, so nothing is repainted.
+   */
+  setAllLocked(locked: boolean): void {
+    this.commands.setAllLocked(locked);
   }
 
   /** Hides or shows one drawing of any tool; a hidden drawing is neither painted nor hit. */

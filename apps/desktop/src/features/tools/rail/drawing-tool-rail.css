@@ -1,4 +1,4 @@
-/* Tool rail: the drawing tools, the pointer group and its menu. */
+/* Tool rail: the drawing tools, the pointer group, the magnet and their menus. */
 
 /* Staged-order chip row host: keeps the unstage (✕) button laid out cleanly. */
 /* Fixed tool rail below the topbar; the chart clears it via the dashboard's
@@ -210,6 +210,15 @@
 .tool-flyout-row:focus-visible {
   outline: none;
   border-color: var(--color-accent);
+}
+
+/* A row the menu cannot use yet, such as indicator snapping while the magnet is off: it stays
+   readable, never lights up under the pointer, and takes no clicks. */
+.tool-flyout-row:disabled {
+  color: var(--color-muted);
+  background: transparent;
+  cursor: default;
+  opacity: 0.55;
 }
 
 .tool-flyout-row.selected {

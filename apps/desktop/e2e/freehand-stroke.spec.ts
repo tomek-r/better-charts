@@ -52,6 +52,9 @@ const THREE_SPOT_STROKE: readonly PaneSpot[] = [
 /** A move one pixel to the right of the stroke's first spot: inside the reach, so it adds no anchor. */
 const ONE_PIXEL_PAST_FIRST: PaneSpot = [21, 100];
 
+/** The price a magnet offers at every bar, which no spot of the stroke above lies on. */
+const SNAPPED_PRICE = 250;
+
 /** How far a move must stand after one thinning of the stroke: twice the reach it needed before. */
 const THINNED_REACH_PX = 2 * FREEHAND_REACH_PX;
 
@@ -150,6 +153,16 @@ test('a press and the moves under the button place one drawing of the anchors th
   const tool = freehandTool();
   drawStroke(tool, THREE_SPOT_STROKE);
   expect(recordPoints(tool)).toHaveLength(THREE_SPOT_STROKE.length);
+});
+
+test('a magnet moves no anchor of a stroke, the first one included', () => {
+  const rawTool = freehandTool();
+  drawStroke(rawTool, THREE_SPOT_STROKE);
+
+  const magnetHost = { ...createPreviewToolHost(), magnetPriceAt: () => SNAPPED_PRICE };
+  const magnetTool = new (pointDrawingToolOf(FREEHAND_TOOL_SPEC))(magnetHost);
+  drawStroke(magnetTool, THREE_SPOT_STROKE);
+  expect(recordPoints(magnetTool)).toEqual(recordPoints(rawTool));
 });
 
 test('a move less than two pixels from the last anchor draws nothing', () => {
