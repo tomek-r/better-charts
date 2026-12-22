@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import type { ChartDrawingRecord } from '../chart/engine/drawings/drawingRecord';
 import type { ChartToolDefinition } from '../chart/engine/tools/toolContract';
 
 /** One glyph plus the stroke settings it is drawn with (they differ per icon). */
@@ -8,6 +9,16 @@ export interface ChartToolIconSpec {
   strokeWidth?: number;
   linecap?: 'butt' | 'round';
   linejoin?: 'miter' | 'round';
+}
+
+/**
+ * A command the drawing toolbar's more-actions menu offers besides the paint order: the words its row
+ * shows, and how it turns one record into another. It is pure: it reads nothing but the record it is given.
+ */
+export interface DrawingRecordAction {
+  readonly label: string;
+  /** The record the command turns `record` into, or undefined while this record cannot be turned. */
+  readonly apply: (record: ChartDrawingRecord) => ChartDrawingRecord | undefined;
 }
 
 /**
@@ -44,4 +55,9 @@ export type ChartToolPlugin<Id extends string = string> = ChartToolDefinition & 
     readonly textColorId?: string;
     readonly textInputId?: string;
   };
+  /**
+   * The commands the drawing toolbar's more-actions menu offers above the paint order, in the order the
+   * menu lists them. A tool without one shows the paint order and the copy command alone.
+   */
+  readonly moreActions?: readonly DrawingRecordAction[];
 };

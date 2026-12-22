@@ -10,7 +10,9 @@ import {
   TrashIcon,
 } from '../../../shared/ui/icons/drawingActionIcons';
 import { SettingsIcon } from '../../../shared/ui/icons/sharedIcons';
+import type { ChartDrawingRecord } from '../../chart/engine/drawings/drawingRecord';
 import type { SettingValues } from '../../chart/engine/settings/settingInputs';
+import type { DrawingRecordAction } from '../chartToolPlugin';
 import type { RegisteredChartToolPlugin } from '../registry';
 import type { DrawingVisualOrderDirection } from '../useDrawingCommands';
 import {
@@ -46,20 +48,24 @@ export interface DrawingToolbarProps {
   readonly gripHandlers: GripHandlers;
   /** Attaches the panel element the drag measures against the chart frame. */
   readonly panelRef: Ref<HTMLDivElement>;
+  /** The record of the drawing shown here, which its own commands are asked about; undefined while it is gone. */
+  readonly record: ChartDrawingRecord | undefined;
   readonly onOpenSettings: () => void;
   readonly onToggleLock: () => void;
   readonly onToggleVisibility: () => void;
   readonly onRemove: () => void;
   /** Applies a quick-style edit to the drawing, one settings key at a time. */
   readonly onSettingsChange: (updates: SettingValues) => void;
+  readonly onReplaceRecord: (action: DrawingRecordAction) => void;
   readonly onMoveVisualOrder: (direction: DrawingVisualOrderDirection) => void;
   readonly onClone: () => void;
 }
 
 /**
  * The floating toolbar of the selected drawing: move, the quick styles its tool declares, settings, lock,
- * visibility, remove and, for a tool with quick styles, the menu of its paint-order and copy commands. It
- * is a WAI-ARIA toolbar with one tab stop, so Tab enters on one button and the arrow keys walk the rest.
+ * visibility, remove and, for a tool with quick styles, the menu of the tool's own commands, its paint
+ * order and its copy command. It is a WAI-ARIA toolbar with one tab stop, so Tab enters on one button and
+ * the arrow keys walk the rest.
  */
 export function DrawingToolbar({
   plugin,
@@ -69,11 +75,13 @@ export function DrawingToolbar({
   visible,
   gripHandlers,
   panelRef,
+  record,
   onOpenSettings,
   onToggleLock,
   onToggleVisibility,
   onRemove,
   onSettingsChange,
+  onReplaceRecord,
   onMoveVisualOrder,
   onClone,
 }: DrawingToolbarProps) {
@@ -157,7 +165,15 @@ export function DrawingToolbar({
         <TrashIcon className={TOOLBAR_ICON_CLASS} />
       </CommandButton>
       {quickStyles === undefined ? null : (
-        <DrawingMoreActionsButton {...tabStop('more')} onMoveVisualOrder={onMoveVisualOrder} onClone={onClone} />
+        <DrawingMoreActionsButton
+          {...tabStop('more')}
+          actions={plugin.moreActions ?? []}
+          record={record}
+          locked={locked}
+          onReplaceRecord={onReplaceRecord}
+          onMoveVisualOrder={onMoveVisualOrder}
+          onClone={onClone}
+        />
       )}
     </div>
   );

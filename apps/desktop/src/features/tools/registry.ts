@@ -1,11 +1,17 @@
 import type { ChartToolPlugin } from './chartToolPlugin';
+import { anchoredVolumeProfilePlugin } from './anchoredVolumeProfile/anchoredVolumeProfilePlugin';
+import { anchoredVwapPlugin } from './anchoredVwap/anchoredVwapPlugin';
 import { arrowPlugin } from './arrow/arrowPlugin';
+import { barsPatternPlugin } from './forecast/barsPatternPlugin';
+import { ghostFeedPlugin } from './forecast/ghostFeedPlugin';
 import { disjointChannelPlugin } from './channels/disjointChannelPlugin';
 import { flatTopBottomPlugin } from './channels/flatTopBottomPlugin';
 import { parallelChannelPlugin } from './channels/parallelChannelPlugin';
 import { regressionTrendPlugin } from './channels/regressionTrendPlugin';
 import { crosshairPlugin } from './crosshair/crosshairPlugin';
 import { fixedRangeProfilePlugin } from './fixedRangeProfile/fixedRangeProfilePlugin';
+import { positionForecastPlugin } from './forecast/positionForecastPlugin';
+import { sectorPlugin } from './forecast/sectorPlugin';
 import { crosslinePlugin } from './lines/crosslinePlugin';
 import { extendedLinePlugin } from './lines/extendedLinePlugin';
 import { horizontalLinePlugin } from './lines/horizontalLinePlugin';
@@ -15,10 +21,14 @@ import { rayPlugin } from './lines/rayPlugin';
 import { trendAnglePlugin } from './lines/trendAnglePlugin';
 import { trendlinePlugin } from './lines/trendlinePlugin';
 import { verticalLinePlugin } from './lines/verticalLinePlugin';
+import { dateAndPriceRangePlugin } from './measurers/dateAndPriceRangePlugin';
+import { dateRangePlugin } from './measurers/dateRangePlugin';
+import { priceRangePlugin } from './measurers/priceRangePlugin';
 import { insidePitchforkPlugin } from './pitchforks/insidePitchforkPlugin';
 import { modifiedSchiffPitchforkPlugin } from './pitchforks/modifiedSchiffPitchforkPlugin';
 import { pitchforkPlugin } from './pitchforks/pitchforkPlugin';
 import { schiffPitchforkPlugin } from './pitchforks/schiffPitchforkPlugin';
+import { longPositionPlugin, shortPositionPlugin } from './positions/positionPlugins';
 
 /**
  * Every chart tool, pointers included, in rail order. Adding a tool is a folder
@@ -28,7 +38,11 @@ import { schiffPitchforkPlugin } from './pitchforks/schiffPitchforkPlugin';
  * The line tools, the channels and the pitchforks stay in that order because a
  * flyout lists one section after another in registry order: the members of one
  * `railGroup` must sit together for their sections to come out as Lines,
- * Channels and Pitchforks.
+ * Channels and Pitchforks. The forecasting and measuring group reads the same
+ * way, from Forecasting through Volume-based to Measurers, with the two
+ * position tools, the position forecast, the bars pattern, the ghost feed and
+ * the sector leading Forecasting before the anchored VWAP, and the anchored
+ * VWAP leading the profile.
  */
 export const CHART_TOOL_PLUGINS = [
   arrowPlugin,
@@ -50,7 +64,18 @@ export const CHART_TOOL_PLUGINS = [
   schiffPitchforkPlugin,
   modifiedSchiffPitchforkPlugin,
   insidePitchforkPlugin,
+  longPositionPlugin,
+  shortPositionPlugin,
+  positionForecastPlugin,
+  barsPatternPlugin,
+  ghostFeedPlugin,
+  sectorPlugin,
+  anchoredVwapPlugin,
+  anchoredVolumeProfilePlugin,
   fixedRangeProfilePlugin,
+  priceRangePlugin,
+  dateRangePlugin,
+  dateAndPriceRangePlugin,
 ] as const satisfies readonly ChartToolPlugin[];
 
 export type ChartToolId = (typeof CHART_TOOL_PLUGINS)[number]['id'];

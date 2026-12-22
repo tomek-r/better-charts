@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import type { ChartDrawings } from '../chart/engine/drawings/chartDrawings';
-import { newChartDrawingId } from '../chart/engine/drawings/drawingRecord';
+import { newChartDrawingId, type ChartDrawingRecord } from '../chart/engine/drawings/drawingRecord';
 import type { SettingValues } from '../chart/engine/settings/settingInputs';
 import { useChartResources } from '../chart/ChartWorkspaceProvider';
 import { useLatestSettings } from '../indicators/useIndicatorCommands';
@@ -11,6 +11,7 @@ import {
   type PricePaneVisualOrderDirection,
 } from '../object-tree/pricePaneRows';
 import { useMovePricePaneRow } from '../object-tree/useMovePricePaneRow';
+import type { DrawingRecordAction } from './chartToolPlugin';
 
 /**
  * Where a drawing moves among the rows of its own pane: to the front or the back of its own side of the pane's
@@ -36,6 +37,12 @@ export interface DrawingCommands {
   readonly moveVisualOrder: (direction: DrawingVisualOrderDirection) => void;
   /** Copies the drawing over itself and selects the copy, which the app then saves. */
   readonly clone: () => void;
+  /**
+   * Replaces the drawing with the record the action turns it into, at the drawing's own place in the
+   * list, and selects that replacement; false while the action cannot turn the drawing, which changes
+   * nothing at all.
+   */
+  readonly replaceRecord: (action: DrawingRecordAction) => boolean;
 }
 
 /** The settings one drawing is shown with; undefined while the chart holds no such drawing. */
@@ -55,6 +62,45 @@ function isDrawingRow(row: PricePaneRow, toolId: string, drawingId: string): boo
   }
   const { layer } = row;
   return layer.kind === 'drawing' && layer.record.toolId === toolId && layer.record.id === drawingId;
+}
+
+/** The one exported record that both halves of a drawing's id name: ids repeat across tools. */
+function recordOf(
+  records: readonly ChartDrawingRecord[],
+  toolId: string,
+  drawingId: string,
+): ChartDrawingRecord | undefined {
+  return records.find((record) => record.toolId === toolId && record.id === drawingId);
+}
+
+/** The chart's drawings, the records they export and the one record these commands are bound to. */
+interface BoundDrawing {
+  readonly drawings: ChartDrawings;
+  readonly records: readonly ChartDrawingRecord[];
+  readonly record: ChartDrawingRecord;
+}
+
+/** Reads the chart's drawings and the record these commands are bound to; undefined while it holds none. */
+function boundDrawingOf(
+  drawings: ChartDrawings | undefined,
+  toolId: string,
+  drawingId: string,
+): BoundDrawing | undefined {
+  const records = drawings?.exportRecords() ?? [];
+  const record = recordOf(records, toolId, drawingId);
+  if (drawings === undefined || record === undefined) {
+    return undefined;
+  }
+  return { drawings, records, record };
+}
+
+/**
+ * Stores a replaced record list and saves it once. A replace stores silently, as an import does, so a
+ * command the user gave says so itself.
+ */
+function saveRecords(drawings: ChartDrawings, records: ChartDrawingRecord[]): void {
+  drawings.replaceRecords(records);
+  drawings.drawingsChanged();
 }
 
 /** Commands for one drawing of the chart, for the floating toolbar and the object tree rows alike. */
@@ -97,18 +143,29 @@ export function useDrawingCommands(toolId: string, drawingId: string): DrawingCo
         }
       },
       clone: () => {
-        const drawings = chart.current?.drawings;
-        const records = drawings?.exportRecords() ?? [];
-        const source = records.find((record) => record.toolId === toolId && record.id === drawingId);
-        if (drawings === undefined || source === undefined) {
+        const bound = boundDrawingOf(chart.current?.drawings, toolId, drawingId);
+        if (bound === undefined) {
           return;
         }
         const cloneId = newChartDrawingId();
         // The copy keeps the source's anchors, flags and side of the bars, so it stacks over it.
-        drawings.replaceRecords([...records, { ...source, id: cloneId }]);
-        // A replace stores silently, as an import does; a clone is the user's command, so it is saved.
-        drawings.drawingsChanged();
-        drawings.select(toolId, cloneId);
+        saveRecords(bound.drawings, [...bound.records, { ...bound.record, id: cloneId }]);
+        bound.drawings.select(toolId, cloneId);
+      },
+      replaceRecord: (action) => {
+        const bound = boundDrawingOf(chart.current?.drawings, toolId, drawingId);
+        if (bound === undefined) {
+          return false;
+        }
+        const replacement = action.apply(bound.record);
+        if (replacement === undefined) {
+          return false;
+        }
+        // The replacement keeps the drawing's own place in the list, so its paint order does not change.
+        const records = bound.records.map((record) => (record === bound.record ? replacement : record));
+        saveRecords(bound.drawings, records);
+        bound.drawings.select(replacement.toolId, replacement.id);
+        return true;
       },
     }),
     [chart, toolId, drawingId, movePricePaneRow, latestSettings],

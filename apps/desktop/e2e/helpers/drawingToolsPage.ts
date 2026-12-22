@@ -3,6 +3,7 @@ import { FAVORITE_DRAWING_TOOLS_KEY } from '../../src/features/tools/favorites/f
 import { drawingToolbar, savedDrawings } from './drawingToolbarPage';
 import { position } from './fixedRangeProfilePage';
 import { openObjectTree } from './indicatorObjectTree';
+import { openRailFlyout, pickRailTool, railFlyout, railFlyoutRow, railGroup, railGroupHead } from './toolRailPage';
 
 /**
  * The trend line tools as the drawing-tools cases drive them: the rail group's sectioned flyout with its
@@ -13,6 +14,9 @@ import { openObjectTree } from './indicatorObjectTree';
 
 /** The rail group the line, channel and pitchfork tools share. */
 export const TREND_LINES_GROUP = 'trendLines';
+
+/** The trend line group as the shared rail helper names it: its id and its button and menu label. */
+const TREND_LINES_RAIL_GROUP = { id: TREND_LINES_GROUP, label: 'Trend line tools' } as const;
 
 /** The flyout's section headings, top to bottom. */
 export const FLYOUT_SECTIONS = ['Lines', 'Channels', 'Pitchforks'];
@@ -62,17 +66,17 @@ export type AnchorClick = readonly [slot: number, down: number];
 
 /** The rail group of one group of the rail. */
 export function drawingToolGroup(page: Page, groupId: string = TREND_LINES_GROUP): Locator {
-  return page.locator(`[data-tool-group="${groupId}"]`);
+  return railGroup(page, groupId);
 }
 
 /** The group's head button: it shows the icon of the tool a press would start, labelled in its title. */
 export function groupHead(page: Page): Locator {
-  return drawingToolGroup(page).locator('.tool-rail-btn');
+  return railGroupHead(page, TREND_LINES_GROUP);
 }
 
 /** The open flyout of the trend line group. */
 export function toolFlyout(page: Page): Locator {
-  return page.getByRole('menu', { name: 'Trend line tools' });
+  return railFlyout(page, TREND_LINES_RAIL_GROUP.label);
 }
 
 /** The floating bar listing the starred tools. */
@@ -86,31 +90,18 @@ export function favoriteToolButtons(page: Page): Locator {
 }
 
 /** Opens the trend line flyout from its arrow tab, which the pointer on the group reveals first. */
-export async function openToolFlyout(page: Page): Promise<Locator> {
-  const group = drawingToolGroup(page);
-  // Park the pointer off the rail: Escape hides the tab until a fresh hover reveals it again.
-  await page.mouse.move(700, 700);
-  await group.locator('.tool-rail-split').hover();
-  const arrow = group.locator('.tool-rail-arrow');
-  await expect(arrow).toBeVisible();
-  await arrow.click();
-  const flyout = toolFlyout(page);
-  await expect(flyout).toBeVisible();
-  return flyout;
+export function openToolFlyout(page: Page): Promise<Locator> {
+  return openRailFlyout(page, TREND_LINES_RAIL_GROUP);
 }
 
 /** One tool's row and star in the open flyout. */
 export function flyoutItem(page: Page, label: string): Locator {
-  return toolFlyout(page)
-    .locator('.tool-flyout-item')
-    .filter({ has: page.getByText(label, { exact: true }) });
+  return railFlyoutRow(page, toolFlyout(page), label);
 }
 
 /** Picks a tool from the flyout, which closes the menu and leaves that tool active. */
 export async function pickTool(page: Page, label: string): Promise<void> {
-  await openToolFlyout(page);
-  await flyoutItem(page, label).getByRole('menuitemradio').click();
-  await expect(toolFlyout(page)).toHaveCount(0);
+  await pickRailTool(page, TREND_LINES_RAIL_GROUP, label);
 }
 
 /** Stars or unstars a tool from its row, which the flyout keeps open so several can be starred in one visit. */

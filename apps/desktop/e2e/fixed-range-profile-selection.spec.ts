@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { createFakeMarketDataPort } from './helpers/fakeMarketDataPort';
 import { createFakeToolHost } from './helpers/fakeToolHost';
 import { FixedRangeProfileDrawing } from '../src/features/tools/fixedRangeProfile/drawing/fixedRangeProfileDrawing';
+import { fixedRangeKind } from '../src/features/tools/fixedRangeProfile/profileRangeKind';
 import type { FixedRangeProfileState } from '../src/features/tools/fixedRangeProfile/profileState';
 import { TickProfileRequestQueue } from '../src/features/tools/fixedRangeProfile/requests/tickProfileRequestQueue';
 
@@ -25,8 +26,7 @@ function drawingThatPainted(hit: FixedRangeProfileState['hit']): FixedRangeProfi
   const market = createFakeMarketDataPort();
   const { host } = createFakeToolHost(market.port);
   const drawing = FixedRangeProfileDrawing.restored(
-    host,
-    new TickProfileRequestQueue(market.port),
+    { host, queue: new TickProfileRequestQueue(market.port), kind: fixedRangeKind },
     WINDOW,
     LAST_SLOT_OPEN_MS,
   );

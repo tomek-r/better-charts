@@ -144,6 +144,30 @@ export function nearSegment(x: number, y: number, segment: PaneSegment): boolean
   return distanceToSegment(x, y, segment.x1, segment.y1, segment.x2, segment.y2) <= HIT_TOLERANCE_PX;
 }
 
+/** Whether the point lies within the hit tolerance of the line drawn through a list of points. */
+export function nearPolyline(x: number, y: number, points: readonly PanePoint[]): boolean {
+  const [first, ...rest] = points;
+  if (first === undefined) {
+    return false;
+  }
+  if (rest.length === 0) {
+    return nearSegment(x, y, segmentBetween(first, first));
+  }
+  let from = first;
+  for (const to of rest) {
+    if (nearSegment(x, y, segmentBetween(from, to))) {
+      return true;
+    }
+    from = to;
+  }
+  return false;
+}
+
+/** The segment between two neighbouring points of a line. */
+function segmentBetween(from: PanePoint, to: PanePoint): PaneSegment {
+  return { x1: from.x, y1: from.y, x2: to.x, y2: to.y };
+}
+
 /** Whether the point lies within the hit tolerance of a line, along the reach its ends have. */
 export function nearLine(
   x: number,

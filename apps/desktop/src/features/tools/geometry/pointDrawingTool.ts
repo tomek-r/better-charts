@@ -84,26 +84,63 @@ export interface GeometricDrawingContext {
   anchors: readonly GeometricAnchor[];
   settings: SettingValues;
   selected: boolean;
+  /** Whether the pointer rests on this drawing, so its paint can show what it shows while hovered. */
+  readonly hovered: boolean;
   isPreview: boolean;
   /** Whether the app's text editor is open on this drawing, so its text is painted by the editor instead. */
   readonly editingText?: boolean;
   setTextHitBox?: (box: TextHitBox | undefined) => void;
 }
 
+/** One press of a placement that takes presses until the user ends it: the anchor pressed, and those placed before. */
+export interface PlacementPress {
+  readonly anchor: GeometricAnchor;
+  readonly anchors: readonly GeometricAnchor[];
+}
+
+/**
+ * What one press does to such a placement: it goes on placing with the anchors it names, it finishes the
+ * drawing with them, or it is ignored, which leaves the placement as it was and goes on placing.
+ */
+export type PlacementStep =
+  | { readonly kind: 'placing'; readonly anchors: readonly GeometricAnchor[] }
+  | { readonly kind: 'finished'; readonly anchors: readonly GeometricAnchor[] }
+  | { readonly kind: 'ignored' };
+
 /** What one kind of geometric drawing is: its anchors, its pixels and the handles it offers. */
 export interface GeometricToolSpec {
   readonly toolId: string;
-  /** How many presses place one drawing: 1, 2 or 3. */
+  /** How many presses place one drawing: 1, 2 or 3, or the most a placement that takes presses may hold. */
   readonly pointCount: number;
+  /**
+   * When one press finishes a placement, for a tool that takes presses until the user ends the drawing: the
+   * press is told the anchor it placed and those placed before it. Omitted adds every press and commits the
+   * drawing once `pointCount` anchors are placed, as every fixed-count tool does.
+   */
+  placementPress?(host: ChartToolHost, press: PlacementPress): PlacementStep;
+  /**
+   * The settings a drawing starts with beside the rules' defaults: what a placement works out from the
+   * anchors it is placing. The committed drawing and the preview of those same anchors read them here,
+   * so finishing a drawing changes nothing it paints. Omitted starts every drawing at the defaults.
+   */
+  placedSettings?(host: ChartToolHost, anchors: readonly GeometricAnchor[]): SettingValues;
   /** What each of its anchors holds: a time, a price, or both. */
   readonly anchorKind: ChartDrawingAnchor;
   readonly rules: ChartDrawingRules;
   paint(target: ChartDrawingPaintTarget, ctx: GeometricDrawingContext): void;
   hitTest(x: number, y: number, ctx: GeometricDrawingContext): boolean;
+  /**
+   * The anchors the drawing holds once its last press is released, which may be more than the presses, or null
+   * while the chart cannot place them: the placement is then dropped and nothing is committed. Omitted commits
+   * the pressed anchors as they are.
+   */
+  completeAnchors?(host: ChartToolHost, anchors: readonly GeometricAnchor[]): GeometricAnchor[] | null;
+  /** The anchors a body drag leaves once every anchor was translated; omitted keeps the translated ones. */
+  moveBody?(startAnchors: readonly GeometricAnchor[], translated: readonly GeometricAnchor[]): GeometricAnchor[];
   /** The handles a selected drawing shows, in pane CSS px; omitted keeps the drawing handle-less. */
   handlesFor?(ctx: GeometricDrawingContext): GeometricHandle[];
   /** The anchor prices a selected drawing tags on the price axis; omitted keeps the axis clean. */
-  priceTagPrices?(anchors: readonly GeometricAnchor[], settings: SettingValues): readonly number[];
+  priceTagPrices?(anchors: readonly GeometricAnchor[], settings: SettingValues, host: ChartToolHost): readonly number[];
   /** The bars changed, for a spec whose geometry is derived from them rather than from its anchors. */
   onBarsChanged?(host: ChartToolHost, anchors: readonly GeometricAnchor[], settings: SettingValues): void;
 }
@@ -163,6 +200,7 @@ class PointDrawing implements ChartDrawingShape {
       anchors: this.currentAnchors,
       settings: this.settings,
       selected: this.selected,
+      hovered: false,
       isPreview: false,
     });
   }
@@ -219,6 +257,7 @@ export class PointDrawingTool implements ChartTool {
   private drag: DrawingDrag | null = null;
   private textCue: TextCue | null = null;
   private hoveredHandleId: string | null = null;
+  private hoveredDrawingId: string | null = null;
   /** The settings a half-placed preview paints with: the tool's own defaults. */
   private readonly defaultSettings: SettingValues;
 
@@ -253,7 +292,10 @@ export class PointDrawingTool implements ChartTool {
       this.host.requestRepaint();
       return true;
     }
-    this.trackHoveredHandle(x, y);
+    if (!this.hasGesture()) {
+      this.trackHoveredDrawing(x, y);
+      this.trackHoveredHandle(x, y);
+    }
     return false;
   }
 
@@ -264,6 +306,11 @@ export class PointDrawingTool implements ChartTool {
     }
     this.hover = anchorFromPointer(this.host, x, y, this.spec.anchorKind) ?? this.hover;
     this.host.requestRepaint();
+  }
+
+  /** The pointer left the pane: no drawing rests under it any more. */
+  pointerLeave(): void {
+    this.setHoveredDrawing(null);
   }
 
   pointerUp(outcome: ChartPointerUpOutcome): boolean {
@@ -337,11 +384,13 @@ export class PointDrawingTool implements ChartTool {
   reset(): void {
     this.cancelGesture();
     this.drawings.clear();
+    this.hoveredDrawingId = null;
   }
 
   dispose(): void {
     this.drag = null;
     this.textCue = null;
+    this.hoveredDrawingId = null;
     this.clearPlacement();
     this.drawings.clear();
   }
@@ -357,15 +406,20 @@ export class PointDrawingTool implements ChartTool {
     return true;
   }
 
-  /** A release adds its anchor to the placement and commits the drawing once every anchor is there. */
+  /** A release moves the placement on: it may be ignored, go on placing, or commit the drawing. */
   private endPlacementStep(anchor: GeometricAnchor, commit: boolean): boolean {
     if (!commit) {
       this.clearPlacement();
       this.host.requestRepaint();
       return true;
     }
-    this.placement.push(anchor);
-    if (this.placement.length >= Math.max(1, this.spec.pointCount)) {
+    const step = this.placementStepOf(anchor);
+    if (step.kind === 'ignored') {
+      // The press changed nothing: the tip the preview already paints is the one still under the pointer.
+      return true;
+    }
+    this.placement = [...step.anchors];
+    if (step.kind === 'finished') {
       this.commitPlacement();
       return true;
     }
@@ -374,20 +428,58 @@ export class PointDrawingTool implements ChartTool {
     return true;
   }
 
+  /**
+   * What one release does to the placement: the spec's own rule where it names one, and otherwise one press
+   * per anchor, committing the drawing as soon as `pointCount` of them are placed.
+   */
+  private placementStepOf(anchor: GeometricAnchor): PlacementStep {
+    const placementPress = this.spec.placementPress;
+    if (placementPress !== undefined) {
+      return placementPress(this.host, { anchor, anchors: this.placement });
+    }
+    const anchors = [...this.placement, anchor];
+    return anchors.length >= Math.max(1, this.spec.pointCount)
+      ? { kind: 'finished', anchors }
+      : { kind: 'placing', anchors };
+  }
+
   private commitPlacement(): void {
-    const anchors = this.placement;
+    const anchors = this.completedAnchors();
     this.clearPlacement();
+    if (anchors === null) {
+      this.host.requestRepaint();
+      return;
+    }
     const drawingId = this.addDrawing(anchors);
     this.host.returnToDefaultTool();
     this.host.drawingPlaced(drawingId);
     this.host.requestRepaint();
   }
 
+  /** The anchors the drawing is committed with: the pressed ones, once the chart has completed or refused them. */
+  private completedAnchors(): GeometricAnchor[] | null {
+    const complete = this.spec.completeAnchors;
+    if (complete === undefined) {
+      return [...this.placement];
+    }
+    return complete(this.host, this.placement);
+  }
+
   private addDrawing(anchors: readonly GeometricAnchor[]): string {
     const drawing = new PointDrawing(this.spec, this.host, anchors);
-    const drawingId = this.drawings.add(drawing);
+    const drawingId = this.drawings.add(drawing, { settings: this.placedSettingsFor(anchors) });
     drawing.drawingId = drawingId;
     return drawingId;
+  }
+
+  /**
+   * The settings a drawing with these anchors starts with: the rules' defaults, and what the spec works
+   * out from the anchors. The preview and the commit both read them, so a drawing finished from a preview
+   * paints exactly what the preview showed.
+   */
+  private placedSettingsFor(anchors: readonly GeometricAnchor[]): SettingValues {
+    const placed = this.spec.placedSettings?.(this.host, anchors);
+    return placed === undefined ? this.defaultSettings : { ...this.defaultSettings, ...placed };
   }
 
   private clearPlacement(): void {
@@ -418,8 +510,9 @@ export class PointDrawingTool implements ChartTool {
       host: this.host,
       drawingId: null,
       anchors,
-      settings: this.defaultSettings,
+      settings: this.placedSettingsFor(anchors),
       selected: false,
+      hovered: false,
       isPreview: true,
     });
   }
@@ -433,7 +526,7 @@ export class PointDrawingTool implements ChartTool {
     if (entry === undefined || !isDrawingOnPaintedPane(target, this.host.panes?.paneOf(entry.id))) {
       return;
     }
-    const prices = priceTagPrices(entry.drawing.anchors(), entry.settings);
+    const prices = priceTagPrices(entry.drawing.anchors(), entry.settings, this.host);
     drawPriceAxisAnchorTags(target, prices, SELECTION_COLOR, this.host.panes?.ownDigits());
   }
 
@@ -500,6 +593,32 @@ export class PointDrawingTool implements ChartTool {
     this.host.requestRepaint();
   }
 
+  /** Keeps the drawing under the pointer as the hovered one, repainting only when it changes. */
+  private trackHoveredDrawing(x: number, y: number): void {
+    this.setHoveredDrawing(this.drawingAt(x, y)?.id ?? null);
+  }
+
+  /** Sets the hovered drawing, repainting the pane when another one is now under the pointer. */
+  private setHoveredDrawing(drawingId: string | null): void {
+    if (drawingId === this.hoveredDrawingId) {
+      return;
+    }
+    this.hoveredDrawingId = drawingId;
+    this.host.requestRepaint();
+  }
+
+  /** The topmost visible drawing that catches a press at the pane point. */
+  private drawingAt(x: number, y: number): ChartDrawingEntry<PointDrawing> | undefined {
+    const entries = this.drawings.entries();
+    for (let index = entries.length - 1; index >= 0; index -= 1) {
+      const entry = entries[index];
+      if (entry !== undefined && entry.visible && entry.drawing.contains(x, y)) {
+        return entry;
+      }
+    }
+    return undefined;
+  }
+
   private startDrag(
     entry: ChartDrawingEntry<PointDrawing>,
     handle: GeometricHandle | null,
@@ -532,7 +651,7 @@ export class PointDrawingTool implements ChartTool {
     }
     const anchors =
       drag.handle === null
-        ? bodyDragAnchors(drag, target, this.host.barSeries, this.spec.anchorKind)
+        ? bodyDragAnchors(drag, target, this.host.barSeries, this.spec.anchorKind, this.spec.moveBody)
         : drag.handle.onDrag(drag.startAnchors, target, this.host.barSeries);
     const precision = storagePrecisionOf(this.host, drag.drawingId);
     if (!this.drawings.setPoints(drag.drawingId, pointsOf(anchors, this.spec.anchorKind, precision))) {
@@ -594,6 +713,7 @@ export class PointDrawingTool implements ChartTool {
       anchors: entry.drawing.anchors(),
       settings: entry.settings,
       selected: entry.selected,
+      hovered: entry.id === this.hoveredDrawingId,
       isPreview: false,
       editingText: this.host.isEditingText?.(this.spec.toolId, entry.id) === true,
       setTextHitBox,
@@ -605,20 +725,22 @@ export class PointDrawingTool implements ChartTool {
   }
 }
 
-/** The anchors of the whole drawing moved by the pointer's travel since the press. */
+/** The anchors of the whole drawing moved by the pointer's travel since the press, then the spec's own rule. */
 function bodyDragAnchors(
   drag: DrawingDrag,
   target: GeometricAnchor,
   barSeries: TimeModel,
   kind: ChartDrawingAnchor,
+  moveBody?: GeometricToolSpec['moveBody'],
 ): GeometricAnchor[] {
-  return translateAnchors(
+  const translatedAnchors = translateAnchors(
     drag.startAnchors,
     kind,
     slotOf(target, barSeries) - slotOf(drag.startPointer, barSeries),
     priceOf(target) - priceOf(drag.startPointer),
     barSeries,
   );
+  return moveBody === undefined ? translatedAnchors : moveBody(drag.startAnchors, translatedAnchors);
 }
 
 /** The fractional bar slot an anchor's time sits on; 0 while it holds no time or no bars are loaded. */

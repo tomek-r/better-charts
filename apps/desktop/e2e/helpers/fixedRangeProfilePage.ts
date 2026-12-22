@@ -1,6 +1,8 @@
 import { expect, type Page } from '@playwright/test';
+import { FORECAST_MEASURE_RAIL_GROUP } from '../../src/features/tools/forecastMeasureRailGroup';
 import { profileSelection } from './chartTest';
 import { gotoWithStub, pushEvent, STUB_M5_INTERVAL_MS, STUB_NOW, stubInvocations } from './tauriStub';
+import { pickRailTool } from './toolRailPage';
 
 /**
  * The Fixed Range Volume Profile page steps several specs share: they boot the stub app, wait for
@@ -66,7 +68,7 @@ export async function ready(page: Page) {
 
 /** Selects the profile tool and places a range from bar `first` to bar `second` with two clicks. */
 export async function select(page: Page, first = 2, second = 6) {
-  await page.getByRole('button', { name: 'Fixed range volume profile', exact: true }).click();
+  await pickRailTool(page, FORECAST_MEASURE_RAIL_GROUP, 'Fixed range volume profile');
   const from = await settledPosition(page, first);
   const to = await settledPosition(page, second);
   await page.mouse.click(from.x, from.y);

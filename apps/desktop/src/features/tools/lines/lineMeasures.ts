@@ -23,13 +23,21 @@ import {
  * TradingView writes them in, whichever switches it uses.
  */
 
-/** The ids of the switches that pick a card's measures: one id per measure, so each card names its own. */
-export interface LineMeasureSwitches {
+/** The switch ids the price change row reads: one per part of the row. */
+export interface PriceChangeSwitches {
   readonly priceRange: string;
   readonly percentRange: string;
   readonly pipsRange: string;
+}
+
+/** The switch ids the time span row reads: one per part of the row. */
+export interface TimeSpanSwitches {
   readonly barsRange: string;
   readonly dateTimeRange: string;
+}
+
+/** The ids of the switches that pick a card's measures: one id per measure, so each card names its own. */
+export interface LineMeasureSwitches extends PriceChangeSwitches, TimeSpanSwitches {
   readonly distance: string;
   readonly angle: string;
 }
@@ -46,7 +54,7 @@ export interface LineMeasureTexts {
 }
 
 /** The price change a card's first row opens with: the change and its percentage, then its pips. */
-export function priceChangeRowOf({ price, percent, pips }: LineMeasureTexts): string {
+export function priceChangeRowOf({ price, percent, pips }: PriceChangeTexts): string {
   return joinText([pairText(price, percent), pips]);
 }
 
@@ -65,10 +73,10 @@ export function lineMeasureTextsOf(
 }
 
 /** The three texts of the price change row. */
-type PriceChangeTexts = Pick<LineMeasureTexts, 'price' | 'percent' | 'pips'>;
+export type PriceChangeTexts = Pick<LineMeasureTexts, 'price' | 'percent' | 'pips'>;
 
 /** The two texts of the time span row. */
-type TimeSpanTexts = Pick<LineMeasureTexts, 'bars' | 'duration'>;
+export type TimeSpanTexts = Pick<LineMeasureTexts, 'bars' | 'duration'>;
 
 /** The decimals a price reads with while the app's quote has not arrived yet. */
 const DEFAULT_PRICE_DIGITS = 2;
@@ -94,7 +102,7 @@ interface TimeSpan {
 }
 
 /** The price change row's texts, each '' while its own switch is off. */
-function priceChangeTextsOf(context: GeometricDrawingContext, switches: LineMeasureSwitches): PriceChangeTexts {
+export function priceChangeTextsOf(context: GeometricDrawingContext, switches: PriceChangeSwitches): PriceChangeTexts {
   const change = priceChangeOf(context);
   if (change === null) {
     return NO_PRICE_CHANGE;
@@ -107,7 +115,7 @@ function priceChangeTextsOf(context: GeometricDrawingContext, switches: LineMeas
 }
 
 /** The time span row's texts, each '' while its own switch is off. */
-function timeSpanTextsOf(context: GeometricDrawingContext, switches: LineMeasureSwitches): TimeSpanTexts {
+export function timeSpanTextsOf(context: GeometricDrawingContext, switches: TimeSpanSwitches): TimeSpanTexts {
   const span = timeSpanOf(context);
   if (span === undefined) {
     return NO_TIME_SPAN;
@@ -151,7 +159,7 @@ function quoteDigitsOf(host: ChartToolHost): number | undefined {
 }
 
 /** The price part of the price change row, with the sign the user reads, and nothing while its switch is off. */
-function priceTextOf(settings: SettingValues, switches: LineMeasureSwitches, change: PriceChange): string {
+function priceTextOf(settings: SettingValues, switches: PriceChangeSwitches, change: PriceChange): string {
   if (!readSwitch(settings, switches.priceRange)) {
     return '';
   }
@@ -159,7 +167,7 @@ function priceTextOf(settings: SettingValues, switches: LineMeasureSwitches, cha
 }
 
 /** The percentage part of the price change row, and nothing while its switch is off or the first price is zero. */
-function percentTextOf(settings: SettingValues, switches: LineMeasureSwitches, change: PriceChange): string {
+function percentTextOf(settings: SettingValues, switches: PriceChangeSwitches, change: PriceChange): string {
   if (!readSwitch(settings, switches.percentRange)) {
     return '';
   }
@@ -167,7 +175,7 @@ function percentTextOf(settings: SettingValues, switches: LineMeasureSwitches, c
 }
 
 /** The pips part of the price change row, and nothing while its switch is off or the quote's decimals are unknown. */
-function pipsTextOf(settings: SettingValues, switches: LineMeasureSwitches, change: PriceChange): string {
+function pipsTextOf(settings: SettingValues, switches: PriceChangeSwitches, change: PriceChange): string {
   const digits = change.pipsDigits;
   if (!readSwitch(settings, switches.pipsRange) || digits === undefined) {
     return '';
@@ -185,7 +193,7 @@ function timeSpanOf(context: GeometricDrawingContext): TimeSpan | undefined {
 }
 
 /** How many bars the line spans: the slots between its anchors, and nothing while the bars cannot place them. */
-function barsTextOf(context: GeometricDrawingContext, switches: LineMeasureSwitches, span: TimeSpan): string {
+function barsTextOf(context: GeometricDrawingContext, switches: TimeSpanSwitches, span: TimeSpan): string {
   if (!readSwitch(context.settings, switches.barsRange)) {
     return '';
   }
@@ -198,7 +206,7 @@ function barsTextOf(context: GeometricDrawingContext, switches: LineMeasureSwitc
 }
 
 /** How long the line spans, in the duration text the chart's own labels use, and nothing while its switch is off. */
-function durationTextOf(settings: SettingValues, switches: LineMeasureSwitches, span: TimeSpan): string {
+function durationTextOf(settings: SettingValues, switches: TimeSpanSwitches, span: TimeSpan): string {
   return readSwitch(settings, switches.dateTimeRange) ? durationText(span.toMs - span.fromMs) : '';
 }
 

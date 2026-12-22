@@ -1,6 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
 import { gotoWithStub, STUB_NOW } from './helpers/tauriStub';
 import type { PointerReadout } from '../src/features/chart/engine/legend/pointerReadoutPrimitive';
+import { FORECAST_MEASURE_RAIL_GROUP } from '../src/features/tools/forecastMeasureRailGroup';
+import { pickRailTool } from './helpers/toolRailPage';
 
 /**
  * The crosshair tool: the rail's arrow reveals the tool menu (Escape closes it and
@@ -189,7 +191,7 @@ test.describe('crosshair', () => {
       if (pointer === 'crosshair') {
         await selectCrosshair(page);
       } else if (pointer === 'profile') {
-        await page.locator('.tool-rail button[aria-label="Fixed range volume profile"]').click();
+        await pickRailTool(page, FORECAST_MEASURE_RAIL_GROUP, 'Fixed range volume profile');
       }
       const host = (await page.locator('.chart-host').boundingBox())!;
       const pane = await chartGeometry(page);
@@ -270,7 +272,7 @@ test.describe('crosshair', () => {
     await expect.poll(async () => linesVisible(page)).toBe(false);
     expect((await pointerReadout(page))?.priceLabel).not.toBeNull();
     expect((await pointerReadout(page))?.timeLabel).not.toBeNull();
-    await page.locator('.tool-rail button[aria-label="Fixed range volume profile"]').click();
+    await pickRailTool(page, FORECAST_MEASURE_RAIL_GROUP, 'Fixed range volume profile');
     await page.mouse.move(host.x + point.x, host.y + point.y);
     await expect.poll(async () => (await pointerReadout(page))?.priceLabel).not.toBeNull();
     expect(await linesVisible(page)).toBe(false);
