@@ -283,13 +283,14 @@ test('the chart paints when the webview reports the invalid language tag "C" (Li
 });
 
 test.describe('tool rail', () => {
-  test('the rail shows the pointer, line and forecasting-and-measuring groups; menus closed', async ({ page }) => {
+  test('the rail shows the pointer, the line, the Fibonacci and Gann and the forecasting groups', async ({ page }) => {
     const { pageErrors, consoleErrors } = await gotoWithStub(page);
     const buttons = page.locator('.tool-rail .tool-rail-btn');
-    await expect(buttons).toHaveCount(3);
+    await expect(buttons).toHaveCount(4);
     await expect(buttons.nth(0)).toHaveAttribute('aria-label', 'Pointer tools');
     await expect(buttons.nth(1)).toHaveAttribute('aria-label', 'Trend line tools');
-    await expect(buttons.nth(2)).toHaveAttribute('aria-label', 'Forecasting and measuring tools');
+    await expect(buttons.nth(2)).toHaveAttribute('aria-label', 'Fibonacci and Gann tools');
+    await expect(buttons.nth(3)).toHaveAttribute('aria-label', 'Forecasting and measuring tools');
     // The pointer group's head shows the active tool — the arrow pointer here.
     await expect(buttons.nth(0)).toHaveClass(/active/);
     await expect(buttons.nth(0).locator('.drawing-tool-icon')).toHaveAttribute('data-icon', 'arrow');

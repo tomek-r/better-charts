@@ -22,10 +22,21 @@ export type ToolbarTabStop = Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'tabI
 /** The settings keys a tool's quick-style toolbar edits: the ids it declares for them. */
 type ToolbarStyleIds = NonNullable<ChartToolPlugin['toolbarStyle']>;
 
+/** Whether a quick-style target list has anything to edit. */
+function hasTargets(targets: readonly unknown[] | undefined): boolean {
+  return targets !== undefined && targets.length > 0;
+}
+
 /** The quick-style controls one tool declares, in reading order: its colours and text size, then its line. */
-function quickStyleButtons({ lineStyleId, fillColorId, textColorId }: ToolbarStyleIds): DrawingToolbarButtonId[] {
+function quickStyleButtons({
+  lineStyleId,
+  fillColorId,
+  textColorId,
+  everyLine,
+}: ToolbarStyleIds): DrawingToolbarButtonId[] {
   const buttons: DrawingToolbarButtonId[] = [];
-  if (lineStyleId !== undefined) {
+  const editsLineRow = lineStyleId !== undefined;
+  if (editsLineRow || hasTargets(everyLine?.colors)) {
     buttons.push('lineColor');
   }
   if (fillColorId !== undefined) {
@@ -34,8 +45,11 @@ function quickStyleButtons({ lineStyleId, fillColorId, textColorId }: ToolbarSty
   if (textColorId !== undefined) {
     buttons.push('textColor', 'textSize');
   }
-  if (lineStyleId !== undefined) {
-    buttons.push('lineWidth', 'lineStyle');
+  if (editsLineRow || hasTargets(everyLine?.widths)) {
+    buttons.push('lineWidth');
+  }
+  if (editsLineRow || hasTargets(everyLine?.dashes)) {
+    buttons.push('lineStyle');
   }
   return buttons;
 }

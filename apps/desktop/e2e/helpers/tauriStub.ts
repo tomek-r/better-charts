@@ -649,6 +649,7 @@ export async function installTauriStub(
       show_chart_tick_bars: 'reactive',
       request_older_chart_tick_bars: 'reactive',
       stop_chart_tick_bars: null,
+      show_mouse_pointer: null,
       ...opts.responses,
     };
     if (primary && primaryLast) {

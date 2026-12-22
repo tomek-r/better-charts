@@ -13,6 +13,7 @@ import type { SettingValues } from '../../chart/engine/settings/settingInputs';
 import { resolveSettingValues } from '../../chart/engine/settings/settingsSchema';
 import type {
   ChartDrawingPaintTarget,
+  ChartDrawingTextEditRequest,
   ChartDrawTarget,
   ChartPointerDownPurpose,
   ChartPointerUpOutcome,
@@ -48,8 +49,9 @@ import { routePress } from './paneBounds';
  * the pointer painted as a preview in between. The collection owns the committed drawings (ids, paint
  * order, selection, lock, visibility, settings, records); the spec owns the geometry and the pixels.
  * Editing is offered to this tool even while another one is active: a press inside the `+ Add text`
- * cue opens the app's text editor, a press on a handle of the selected unlocked drawing drags that
- * handle, and a press on its body moves the whole drawing.
+ * cue opens the app's text editor on the tool's own text, a press on one of the drawing's own text
+ * boxes (its spec's `textBoxAt`) opens it on that text, a press on a handle of the selected unlocked
+ * drawing drags that handle, and a press on its body moves the whole drawing.
  */
 
 /** How close a press must be to a handle's centre to grab it, in pane CSS px. */
@@ -89,6 +91,13 @@ export interface GeometricDrawingContext {
   isPreview: boolean;
   /** Whether the app's text editor is open on this drawing, so its text is painted by the editor instead. */
   readonly editingText?: boolean;
+  /**
+   * Whether the app's editor holds the one text `textKey` names right now, so a drawing of several texts
+   * leaves the text being edited to the editor and still paints the others.
+   */
+  isEditingTextKey?: (textKey: string) => boolean;
+  /** The part of this drawing the pointer rests on, which the paint highlights; none while it rests on no part. */
+  readonly hoveredPart?: string;
   setTextHitBox?: (box: TextHitBox | undefined) => void;
 }
 
@@ -106,6 +115,17 @@ export type PlacementStep =
   | { readonly kind: 'placing'; readonly anchors: readonly GeometricAnchor[] }
   | { readonly kind: 'finished'; readonly anchors: readonly GeometricAnchor[] }
   | { readonly kind: 'ignored' };
+
+/**
+ * One text of a drawing that a press opens the editor on, as the spec's `textBoxAt` answers it: the box the
+ * text covers in pane CSS px, the settings key an edit of it writes and what it holds right now.
+ */
+export interface GeometricTextBox extends TextHitBox {
+  /** The settings key the edit writes: the setting this text of the drawing lives under. */
+  readonly textKey: string;
+  /** The text the drawing carries now, which the editor opens with. */
+  readonly currentText: string;
+}
 
 /** What one kind of geometric drawing is: its anchors, its pixels and the handles it offers. */
 export interface GeometricToolSpec {
@@ -129,6 +149,17 @@ export interface GeometricToolSpec {
   readonly rules: ChartDrawingRules;
   paint(target: ChartDrawingPaintTarget, ctx: GeometricDrawingContext): void;
   hitTest(x: number, y: number, ctx: GeometricDrawingContext): boolean;
+  /**
+   * One text of the drawing the pointer at (x, y) is on, which a press opens the editor on: the box its
+   * editor stands at, the setting the edit writes and the text it holds now; null while the pointer is on
+   * no text of the drawing. Omitted by a spec whose drawing holds only the tool's own text.
+   */
+  textBoxAt?(x: number, y: number, ctx: GeometricDrawingContext): GeometricTextBox | null;
+  /**
+   * The part of the selected drawing the pointer at (x, y) rests on, named as the paint is told it through
+   * `GeometricDrawingContext.hoveredPart`; null while it rests on none. Omitted by a spec with no parts.
+   */
+  hoverPartAt?(x: number, y: number, ctx: GeometricDrawingContext): string | null;
   /**
    * The anchors the drawing holds once its last press is released, which may be more than the presses, or null
    * while the chart cannot place them: the placement is then dropped and nothing is committed. Omitted commits
@@ -160,6 +191,12 @@ interface DrawingDrag {
 interface TextCue {
   readonly drawingId: string;
   readonly box: TextHitBox;
+}
+
+/** The part of a drawing the pointer rests on: which drawing it belongs to and the part itself. */
+interface HoveredPart {
+  readonly drawingId: string;
+  readonly part: string;
 }
 
 /**
@@ -257,7 +294,10 @@ export class PointDrawingTool implements ChartTool {
   private drag: DrawingDrag | null = null;
   private textCue: TextCue | null = null;
   private hoveredHandleId: string | null = null;
+  /** The drawing the pointer rests on, which its next paint is told of as the hovered one. */
   private hoveredDrawingId: string | null = null;
+  /** The part of the selected drawing the pointer rests on, which its next paint highlights. */
+  private hoveredPart: HoveredPart | null = null;
   /** The settings a half-placed preview paints with: the tool's own defaults. */
   private readonly defaultSettings: SettingValues;
 
@@ -288,29 +328,34 @@ export class PointDrawingTool implements ChartTool {
       return this.moveDrag(x, y);
     }
     if (this.placement.length > 0) {
-      this.hover = anchorFromPointer(this.host, x, y, this.spec.anchorKind) ?? this.hover;
-      this.host.requestRepaint();
+      this.followPlacementWithPointer(x, y);
       return true;
     }
     if (!this.hasGesture()) {
-      this.trackHoveredDrawing(x, y);
+      this.trackHover(x, y);
       this.trackHoveredHandle(x, y);
     }
     return false;
   }
 
-  /** The pointer moves over the pane while this tool is active: the rubber band follows it. */
+  /**
+   * The pointer moves over the pane while this tool is active: the rubber band follows a placement, and a
+   * pointer with no gesture in progress keeps the drawing it rests on and the part of it highlighted.
+   */
   pointerHover(x: number, y: number): void {
-    if (this.placement.length === 0) {
+    if (this.placement.length > 0) {
+      this.followPlacementWithPointer(x, y);
       return;
     }
-    this.hover = anchorFromPointer(this.host, x, y, this.spec.anchorKind) ?? this.hover;
-    this.host.requestRepaint();
+    if (this.hasGesture()) {
+      return;
+    }
+    this.trackHover(x, y);
   }
 
-  /** The pointer left the pane: no drawing rests under it any more. */
+  /** The pointer left the pane: no drawing rests under it and no part of one stays highlighted. */
   pointerLeave(): void {
-    this.setHoveredDrawing(null);
+    this.setHover(null, null);
   }
 
   pointerUp(outcome: ChartPointerUpOutcome): boolean {
@@ -373,6 +418,10 @@ export class PointDrawingTool implements ChartTool {
     entry.drawing.markSelected(entry.selected);
     // The paint reports the cue it draws again, so one that is no longer offered is forgotten here.
     entry.drawing.rememberCue(undefined);
+    // A drawing the chart no longer selects keeps no part of the pointer that was resting on it.
+    if (!entry.selected) {
+      this.dropHoveredPartOf(entry.id);
+    }
     const context = this.contextFor(entry, (box) => this.rememberTextCue(entry, box));
     this.spec.paint(target, context);
     if (entry.selected) {
@@ -383,14 +432,16 @@ export class PointDrawingTool implements ChartTool {
   /** Every reason drops the drawings: the app re-imports the ones that outlive the instrument. */
   reset(): void {
     this.cancelGesture();
-    this.drawings.clear();
     this.hoveredDrawingId = null;
+    this.hoveredPart = null;
+    this.drawings.clear();
   }
 
   dispose(): void {
     this.drag = null;
     this.textCue = null;
     this.hoveredDrawingId = null;
+    this.hoveredPart = null;
     this.clearPlacement();
     this.drawings.clear();
   }
@@ -444,8 +495,7 @@ export class PointDrawingTool implements ChartTool {
   }
 
   private commitPlacement(): void {
-    const anchors = this.completedAnchors();
-    this.clearPlacement();
+    const anchors = this.completedAnchorsOf();
     if (anchors === null) {
       this.host.requestRepaint();
       return;
@@ -456,13 +506,15 @@ export class PointDrawingTool implements ChartTool {
     this.host.requestRepaint();
   }
 
-  /** The anchors the drawing is committed with: the pressed ones, once the chart has completed or refused them. */
-  private completedAnchors(): GeometricAnchor[] | null {
+  /**
+   * The anchors a finished placement commits: the ones its spec completes them to, the pressed ones while
+   * it completes none, or null while it cannot place them. The placement is dropped in every case.
+   */
+  private completedAnchorsOf(): GeometricAnchor[] | null {
+    const pressed = this.placement;
+    this.clearPlacement();
     const complete = this.spec.completeAnchors;
-    if (complete === undefined) {
-      return [...this.placement];
-    }
-    return complete(this.host, this.placement);
+    return complete === undefined ? pressed : complete(this.host, pressed);
   }
 
   private addDrawing(anchors: readonly GeometricAnchor[]): string {
@@ -554,14 +606,25 @@ export class PointDrawingTool implements ChartTool {
     const painted = this.textCue;
     const cue = painted !== null && painted.drawingId === entry.id ? painted.box : null;
     if (cue !== null && insideBox(cue, x, y)) {
-      this.requestTextEdit(entry, cue);
+      this.requestCueTextEdit(entry, cue);
       return true;
     }
+    // A handle under the press wins over a text box there, so a drawing's own grip stays reachable.
     const handle = this.handleAt(entry, x, y);
     if (handle !== null) {
       return this.startDrag(entry, handle, x, y);
     }
+    const textBox = this.textBoxAt(entry, x, y);
+    if (textBox !== null) {
+      this.requestPartTextEdit(entry, textBox);
+      return true;
+    }
     return entry.drawing.contains(x, y) && this.startDrag(entry, null, x, y);
+  }
+
+  /** The text box of that drawing the pointer is on, as the drawing's spec answers it. */
+  private textBoxAt(entry: ChartDrawingEntry<PointDrawing>, x: number, y: number): GeometricTextBox | null {
+    return this.spec.textBoxAt?.(x, y, this.contextFor(entry)) ?? null;
   }
 
   /** The selected drawing while it accepts edits: a locked or hidden drawing never does. */
@@ -593,17 +656,24 @@ export class PointDrawingTool implements ChartTool {
     this.host.requestRepaint();
   }
 
-  /** Keeps the drawing under the pointer as the hovered one, repainting only when it changes. */
-  private trackHoveredDrawing(x: number, y: number): void {
-    this.setHoveredDrawing(this.drawingAt(x, y)?.id ?? null);
+  /** The rubber band tip of a placement follows the pointer while the drawing is being placed. */
+  private followPlacementWithPointer(x: number, y: number): void {
+    this.hover = anchorFromPointer(this.host, x, y, this.spec.anchorKind) ?? this.hover;
+    this.host.requestRepaint();
   }
 
-  /** Sets the hovered drawing, repainting the pane when another one is now under the pointer. */
-  private setHoveredDrawing(drawingId: string | null): void {
-    if (drawingId === this.hoveredDrawingId) {
+  /** Keeps the drawing under the pointer and the part of the selected drawing it rests on in step with it. */
+  private trackHover(x: number, y: number): void {
+    this.setHover(this.drawingAt(x, y)?.id ?? null, this.hoveredPartUnderPointer(x, y));
+  }
+
+  /** Sets what the pointer rests on, repainting the pane once when the drawing or the part changed. */
+  private setHover(drawingId: string | null, part: HoveredPart | null): void {
+    if (drawingId === this.hoveredDrawingId && sameHoveredPart(part, this.hoveredPart)) {
       return;
     }
     this.hoveredDrawingId = drawingId;
+    this.hoveredPart = part;
     this.host.requestRepaint();
   }
 
@@ -617,6 +687,26 @@ export class PointDrawingTool implements ChartTool {
       }
     }
     return undefined;
+  }
+
+  /**
+   * The part the pointer at (x, y) rests on now: none off the selected editable drawing, nor on a spec
+   * without parts.
+   */
+  private hoveredPartUnderPointer(x: number, y: number): HoveredPart | null {
+    const entry = this.selectedEditableEntry();
+    if (entry === undefined) {
+      return null;
+    }
+    const part = this.spec.hoverPartAt?.(x, y, this.contextFor(entry)) ?? null;
+    return part === null ? null : { drawingId: entry.id, part };
+  }
+
+  /** Forgets the part of that drawing the pointer rested on: a drawing the chart does not select has none. */
+  private dropHoveredPartOf(drawingId: string): void {
+    if (this.hoveredPart?.drawingId === drawingId) {
+      this.hoveredPart = null;
+    }
   }
 
   private startDrag(
@@ -679,16 +769,40 @@ export class PointDrawingTool implements ChartTool {
     }
   }
 
-  private requestTextEdit(entry: ChartDrawingEntry<PointDrawing>, cue: TextHitBox): void {
+  /** Asks the app to edit the drawing's own text, the one the tool's text input holds, at the cue's box. */
+  private requestCueTextEdit(entry: ChartDrawingEntry<PointDrawing>, cue: TextHitBox): void {
     this.host.requestTextEdit?.({
+      ...this.textEditAt(entry, cue),
+      currentText: readText(entry.settings),
+    });
+  }
+
+  /**
+   * Asks the app to edit one text of the drawing at its own box: the edit writes the setting that text lives
+   * under and types one line, on the text the drawing holds there now.
+   */
+  private requestPartTextEdit(entry: ChartDrawingEntry<PointDrawing>, textBox: GeometricTextBox): void {
+    this.host.requestTextEdit?.({
+      ...this.textEditAt(entry, textBox),
+      currentText: textBox.currentText,
+      textKey: textBox.textKey,
+      singleLine: true,
+    });
+  }
+
+  /** Which text of which drawing an edit opens on, and where the editor stands: the box's centre and its paint. */
+  private textEditAt(
+    entry: ChartDrawingEntry<PointDrawing>,
+    box: TextHitBox,
+  ): Omit<ChartDrawingTextEditRequest, 'currentText'> {
+    return {
       toolId: this.spec.toolId,
       drawingId: entry.id,
-      x: cue.x + cue.width / 2,
-      y: cue.y + cue.height / 2,
-      currentText: readText(entry.settings),
-      angle: cue.angle,
-      fontSize: cue.fontSize,
-    });
+      x: box.x + box.width / 2,
+      y: box.y + box.height / 2,
+      angle: box.angle,
+      fontSize: box.fontSize,
+    };
   }
 
   /** Keeps the cue of the drawing that painted it, and forgets one that painted the cue no more. */
@@ -716,8 +830,21 @@ export class PointDrawingTool implements ChartTool {
       hovered: entry.id === this.hoveredDrawingId,
       isPreview: false,
       editingText: this.host.isEditingText?.(this.spec.toolId, entry.id) === true,
+      isEditingTextKey: this.isEditingTextKeyOf(entry.id),
+      hoveredPart: this.hoveredPartOf(entry),
       setTextHitBox,
     };
+  }
+
+  /** Whether the app's editor holds the one text of that drawing the key names right now. */
+  private isEditingTextKeyOf(drawingId: string): (textKey: string) => boolean {
+    return (textKey) => this.host.isEditingText?.(this.spec.toolId, drawingId, textKey) === true;
+  }
+
+  /** The part of that drawing the pointer rests on, which its paint highlights; none while it rests elsewhere. */
+  private hoveredPartOf(entry: ChartDrawingEntry<PointDrawing>): string | undefined {
+    const hovered = this.hoveredPart;
+    return hovered !== null && hovered.drawingId === entry.id ? hovered.part : undefined;
   }
 
   private entryOf(drawingId: string): ChartDrawingEntry<PointDrawing> | undefined {
@@ -795,6 +922,11 @@ function insideBox(box: TextHitBox, x: number, y: number): boolean {
   const localX = (x - cx) * Math.cos(angle) - (y - cy) * Math.sin(angle);
   const localY = (x - cx) * Math.sin(angle) + (y - cy) * Math.cos(angle);
   return Math.abs(localX) <= box.width / 2 && Math.abs(localY) <= box.height / 2;
+}
+
+/** Whether both name the same part of the same drawing, both possibly none at all. */
+function sameHoveredPart(a: HoveredPart | null, b: HoveredPart | null): boolean {
+  return a?.drawingId === b?.drawingId && a?.part === b?.part;
 }
 
 /**

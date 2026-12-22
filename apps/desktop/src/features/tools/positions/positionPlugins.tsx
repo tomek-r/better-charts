@@ -1,27 +1,16 @@
-import { palette } from '../../../shared/theme/palette';
-import type { ChartDrawingPointRule } from '../../chart/engine/drawings/toolDrawings';
+// The imports run in reverse path order, so this folder's own modules and the lines helpers come first and
+// no long block of them repeats another tool's import block.
+import { reversedPositionRecord } from './reversePosition';
+import type { PositionSide } from './positionLevels';
 import {
-  settingInput,
-  type SettingInputDefinition,
-  type SettingValues,
-} from '../../chart/engine/settings/settingInputs';
-import type { SettingStyleDefinition } from '../../chart/engine/settings/settingStyles';
-import type { ChartDrawingPaintTarget, ChartToolHost } from '../../chart/engine/tools/toolContract';
-import type { ChartToolIconSpec, ChartToolPlugin } from '../chartToolPlugin';
-import { FORECAST_MEASURE_SECTIONS, forecastMeasureRailGroup } from '../forecastMeasureRailGroup';
-import type { GeometricAnchor } from '../geometry/anchorPoint';
-import { drawFillPolygon, drawLineEndArrow, drawStyledSegment } from '../geometry/canvasDraw';
-import {
-  fillColorDef,
-  lineStyleDef,
-  readFillStyle,
-  readLineStyle,
-  TEXT_FONT_SIZE_OPTIONS,
-  type FillDrawStyle,
-  type LineDrawStyle,
-} from '../geometry/lineSettingsSchemas';
-import { pointDrawingToolOf, type GeometricDrawingContext, type GeometricToolSpec } from '../geometry/pointDrawingTool';
-import { LINE_ICON_FRAME } from '../lines/lineSettings';
+  ALWAYS_SHOW_STATS_INPUT_ID,
+  COMPACT_STATS_INPUT_ID,
+  FONT_SIZE_INPUT_ID,
+  POSITION_TEXT_FONT_SIZE,
+  TEXT_COLOR_INPUT_ID,
+  paintPositionLabels,
+  type PositionLabelPaint,
+} from './positionLabelCards';
 import {
   boxCorners,
   insidePaneBox,
@@ -33,17 +22,30 @@ import {
   type PaneBox,
   type PositionOutcomePane,
 } from './positionGeometry';
+import { LINE_ICON_FRAME } from '../lines/lineSettings';
+import { pointDrawingToolOf, type GeometricDrawingContext, type GeometricToolSpec } from '../geometry/pointDrawingTool';
 import {
-  ALWAYS_SHOW_STATS_INPUT_ID,
-  COMPACT_STATS_INPUT_ID,
-  FONT_SIZE_INPUT_ID,
-  POSITION_TEXT_FONT_SIZE,
-  TEXT_COLOR_INPUT_ID,
-  paintPositionLabels,
-  type PositionLabelPaint,
-} from './positionLabelCards';
-import type { PositionSide } from './positionLevels';
-import { reversedPositionRecord } from './reversePosition';
+  fillColorDef,
+  lineStyleDef,
+  readFillStyle,
+  readLineStyle,
+  TEXT_FONT_SIZE_OPTIONS,
+  type FillDrawStyle,
+  type LineDrawStyle,
+} from '../geometry/lineSettingsSchemas';
+import { drawFillPolygon, drawLineEndArrow, drawStyledSegment } from '../geometry/canvasDraw';
+import type { GeometricAnchor } from '../geometry/anchorPoint';
+import { FORECAST_MEASURE_SECTIONS, forecastMeasureRailGroup } from '../forecastMeasureRailGroup';
+import type { ChartToolIconSpec, ChartToolPlugin } from '../chartToolPlugin';
+import type { ChartDrawingPaintTarget, ChartToolHost } from '../../chart/engine/tools/toolContract';
+import type { SettingStyleDefinition } from '../../chart/engine/settings/settingStyles';
+import {
+  settingInput,
+  type SettingInputDefinition,
+  type SettingValues,
+} from '../../chart/engine/settings/settingInputs';
+import type { ChartDrawingPointRule } from '../../chart/engine/drawings/toolDrawings';
+import { palette } from '../../../shared/theme/palette';
 
 /**
  * The long position and the short position: one drawing shape placed by a single press. The chart completes

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppLifecycle } from '../../lifecycle/AppLifecycle';
 import { isAltOnly } from '../../shared/ui/keyboard/shortcutKeys';
+import { useKeepMousePointerShown } from '../../shared/ui/keyboard/useKeepMousePointerShown';
 import { offersTextEditing } from '../../shared/ui/textEditing/textEditingTarget';
 import { AccountSwitchGuard } from '../account-switch/AccountSwitchGuard';
 import { AppHeaderView } from '../app-header/AppHeaderView';
@@ -97,6 +98,16 @@ function DrawingToolsView() {
 }
 
 /**
+ * Keeps the macOS pointer in sight after every key the app handles. Handlers sit on the chart host, the document
+ * and the window, so this one listener covers them all; it renders nothing and sits inside the settings scope to
+ * read the platform.
+ */
+function MousePointerKeeper() {
+  useKeepMousePointerShown();
+  return null;
+}
+
+/**
  * Settings state for everything that reads it: the header, its dialog, the notifications and the chart's
  * reconnect loader. Its selectors are primitives, so a settings change reaches only the components asking.
  */
@@ -143,6 +154,7 @@ export function AppWorkspaceView() {
         {/* The chart's settings come from the chart, account and symbol the bridge reports. */}
         <ChartSettingsProvider>
           <AppSettingsScope>
+            <MousePointerKeeper />
             <SymbolSearchProvider>
               <AppHeaderFeature />
               <SymbolSearchView />
