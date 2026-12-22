@@ -52,13 +52,14 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
     setOlderBarsProgress,
     setChartError,
     setHistoryWaitStartedAtMs,
+    setHistoryWaitSymbol,
     setHistoryUnavailable,
     setRetriedSavedSymbol,
     setUnservedSavedChart,
   } = useFieldSetterSelector(stores.market, (setters) => setters);
   const historyWaitSetters = useMemo(
-    () => ({ setHistoryWaitStartedAtMs, setHistoryUnavailable }),
-    [setHistoryWaitStartedAtMs, setHistoryUnavailable],
+    () => ({ setHistoryWaitStartedAtMs, setHistoryUnavailable, setHistoryWaitSymbol }),
+    [setHistoryWaitStartedAtMs, setHistoryUnavailable, setHistoryWaitSymbol],
   );
   const { setQuote } = useFieldSetterSelector(stores.quote, (setters) => setters);
   const { setAccount } = useFieldSetterSelector(stores.account, (setters) => setters);
@@ -122,7 +123,7 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
       const generation = ++requestGeneration.current;
       loadingTimeframeRef.current = wire;
       setLoadingTimeframe(wire);
-      beginHistoryWait(historyWaitSetters);
+      beginHistoryWait(historyWaitSetters, symbol);
       try {
         await sendInitialHistory(symbol, wire);
       } catch {
@@ -151,7 +152,7 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
       // left behind away and waits like it does at startup until the picked symbol's own bars land.
       setTickPickPending(requestedTickIntervalRef.current !== null);
       setChartError(undefined);
-      beginHistoryWait(historyWaitSetters);
+      beginHistoryWait(historyWaitSetters, symbol);
       const generation = ++requestGeneration.current;
       // A tick interval is owed by the chart, so the read of the symbol left behind must go with the pick:
       // its late opening draw would otherwise put that symbol's bars — and its selection — back on the chart
@@ -230,6 +231,7 @@ export function useBridgeSession({ stores, marketData, chart, adapterRef }: Brid
     setOlderBarsProgress,
     setChartError,
     setHistoryWaitStartedAtMs,
+    setHistoryWaitSymbol,
     setHistoryUnavailable,
     setRetriedSavedSymbol,
     setUnservedSavedChart,

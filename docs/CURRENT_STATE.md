@@ -442,11 +442,13 @@ Not implemented: break even or multiple charts.
   one exception: a tick-built chart draws no MT5 candles and asks for one bar only
   to move the bridge to its symbol, reading just that bar's volume kind, and one
   bar holds no gap a stale bar could leave, so the history reader answers it with
-  the bar MT5 stores whatever the synchronized flag says. Once the shared deadline
-  (`initialHistorySyncTimeoutMs`, 10 s, in `config/bridge.json`) has 5 s left the
-  notice stays empty while a history reader is bound; with none bound it names the
-  missing reader and keeps saying it, with no countdown, until the wait ends;
-  a newly picked symbol starts its own 5 s. A series that
+  the bar MT5 stores whatever the synchronized flag says. The wait has a shared
+  deadline (`initialHistorySyncTimeoutMs`, 10 s, in `config/bridge.json`), and
+  the notice stays empty while a history reader is bound. A reader that has been
+  missing for 15 s, longer than its longest reconnect delay of 10 s, is named by
+  the notice for as long as a wait runs, with no countdown; a reader between two
+  connection attempts is never named, and picking another symbol does not
+  restart the 15 s. A series that
   never synchronizes ends with a correlated error, the non-fatal
   `history-unavailable` event and "No data received for {symbol} {timeframe}.
   Switch to another symbol or try again later." While the saved window's restore
@@ -458,15 +460,16 @@ Not implemented: break even or multiple charts.
   {symbol} {timeframe}, cannot be opened: MetaTrader 5 does not offer this timeframe. Choose a symbol to open a
   chart.", with the search in reach the same way; while the saved chart is retried and no chart is drawn yet, the top
   bar shows its search button, and only that one. The notice and the "Loading
-  market data" message, whose hint reads "Waiting for data from MetaTrader 5."
-  for both waits the screen says (the bridge's own and the chart's own), are
-  centered on the window (a
-  pointer-transparent fixed layer), not on the chart frame. A tick-built chart
-  keeps waiting after that
-  window lands, because MT5 still owes it the raw ticks: once the tick read has
-  run 5 s the notice says "MetaTrader 5 is still loading ticks for this chart.
-  After MetaTrader 5 starts, this can take a minute or two." instead of going
-  silent, and a missing history reader replaces that message as it replaces the
+  market data" message are centered on the window (a
+  pointer-transparent fixed layer), not on the chart frame. The message's hint
+  names the stage: "Connecting to MetaTrader 5…", "Connected to MetaTrader 5.
+  Waiting for its history reader…", "Loading {symbol} ticks…" and "Loading
+  {symbol} data…", with "chart" for an unknown symbol. A tick-built chart keeps
+  waiting after that window lands, because MT5 still owes it the raw ticks: once
+  the tick read has run 5 s the notice says "MetaTrader 5 is still loading ticks
+  for this chart. After MetaTrader 5 starts, this can take a minute or two."
+  instead of going silent; it stays silent while the reader is missing and not
+  yet named, and a named missing reader replaces that message as it replaces the
   wait notice. The session, reconciliation and
   dispatch gates are untouched, and the app never retries a user's own pick on
   its own; the saved window's restore is the one exception, asking again at most

@@ -128,7 +128,7 @@ export function createSavedWindowRestore(
    */
   const requestWindow = (adapter: MarketAdapter, selection: LastChartSelection): string => {
     const request = windowRequestOf(selection);
-    beginHistoryWait(historyWaitSetters);
+    beginHistoryWait(historyWaitSetters, selection.symbol);
     void adapter.requestHistory(selection.symbol, request.timeframe, request.bars).catch(() => undefined);
     return request.timeframe;
   };

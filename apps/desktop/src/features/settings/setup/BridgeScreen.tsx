@@ -3,6 +3,7 @@ import { BridgeAwaitingScreen, useAwaitingBridgeData } from './BridgeAwaitingScr
 import type { WaitCopy } from './BridgeAwaitingScreen';
 import { BridgeNotices } from './BridgeNotices';
 import { useChartCannotBeDrawn, useChartLoadingMarketData } from '../../bridge/useChartCannotBeDrawn';
+import { useLoadingStageText } from '../../bridge/useLoadingStage';
 import { HistoryWaitNotice } from '../../chart/historyWait/HistoryWaitNotice';
 import {
   useBlurHeldWhileGuideFinishes,
@@ -11,11 +12,14 @@ import {
   useStandaloneGuideOpen,
 } from '../AppSettingsProvider';
 
-/** The one wait copy: MetaTrader 5's own wait and the chart's own wait say the same words. */
-const LOADING_COPY: WaitCopy = {
-  title: 'Loading market data',
-  hint: 'Waiting for data from MetaTrader 5.',
-};
+/** The title both waits say, which is also the screen's aria-label: it never changes while the screen stands. */
+const LOADING_TITLE = 'Loading market data';
+
+/** The one wait copy: both waits share its title while its hint names the stage the app is in. */
+function useLoadingCopy(): WaitCopy {
+  const hint = useLoadingStageText();
+  return { title: LOADING_TITLE, hint };
+}
 
 const BridgeSetupScreenChunk = lazy(() =>
   import('./BridgeSetupScreen').then((module) => ({ default: module.BridgeSetupScreen })),
@@ -35,23 +39,20 @@ function LazyBridgeSetupScreen() {
 }
 
 /**
- * The chart's own wait, which only the full-window screen says: the chart frame draws no copy of it, so it has to
- * cover the window wherever the setup left it uncovered — on a device past its setup, and on one that never
- * finished. It answers with the one copy constant, so a repeated render asks for no change of words.
- */
-function useChartLoadingCopy(): WaitCopy | undefined {
-  const loadingMarketData = useChartLoadingMarketData();
-  return loadingMarketData ? LOADING_COPY : undefined;
-}
-
-/**
- * The chart's own wait alone: the first-run screen says why nothing can be drawn, and this says the chart is
- * loading once something can be. The screen says the chart's own wait, so it carries the notice that reports the
- * load running slow: the blur would hide the chart frame's copy of it.
+ * The chart's own wait, which only the full-window screen says: the chart frame draws no copy of it, so the screen
+ * has to cover the window wherever the setup left it uncovered — on a device past its setup, and on one that never
+ * finished. It says the chart's own wait alone: the first-run screen says why nothing can be drawn, and this says
+ * the chart is loading once something can be. It carries the notice that reports the load running slow, which the
+ * blur would hide where the chart frame draws it.
  */
 function ChartLoadingScreen() {
-  const copy = useChartLoadingCopy();
-  return <BridgeAwaitingScreen copy={copy}>{copy !== undefined && <HistoryWaitNotice />}</BridgeAwaitingScreen>;
+  const loadingMarketData = useChartLoadingMarketData();
+  const copy = useLoadingCopy();
+  return (
+    <BridgeAwaitingScreen copy={loadingMarketData ? copy : undefined}>
+      {loadingMarketData && <HistoryWaitNotice />}
+    </BridgeAwaitingScreen>
+  );
 }
 
 /** The first-run setup screen, reporting the blur it puts on the window for as long as it stands. */
@@ -91,13 +92,15 @@ function FirstRunBridge() {
 function CompletedSetupBridge() {
   const { screenShown, waitingTooLong } = useAwaitingBridgeData();
   const blurHeldWhileGuideFinishes = useBlurHeldWhileGuideFinishes();
-  const loadingCopy = useChartLoadingCopy();
+  const loadingMarketData = useChartLoadingMarketData();
+  const loadingCopy = useLoadingCopy();
   // The bridge's wait comes first, and its limit is the only one that retires the screen early: a slow chart load
   // is the history-wait notice's to report, over the screen, so the loading copy holds it as long as the load lasts.
   const awaitingBridge = screenShown || blurHeldWhileGuideFinishes;
-  // One copy for both waits, so the screen never changes its words while it holds the window: once the bridge's
-  // wait no longer holds it, the chart's own wait is what keeps it up.
-  const copy = awaitingBridge || loadingCopy !== undefined ? LOADING_COPY : undefined;
+  // One copy for both waits: its title stays put and its hint names the stage the app is in, so the screen keeps
+  // its words while the stage does not change. Once the bridge's wait no longer holds it, the chart's own wait
+  // is what keeps it up.
+  const copy = awaitingBridge || loadingMarketData ? loadingCopy : undefined;
   // The screen says the chart's own wait once the bridge's wait no longer holds it, so it carries the notice then.
   const chartWaitOnScreen = !awaitingBridge && copy !== undefined;
   return (
