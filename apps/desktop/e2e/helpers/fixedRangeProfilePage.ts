@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import { profileSelection } from './chartTest';
+import { scrollToRangeAndWait, WINDOW_MARGIN_RANGE } from './rangeChart';
 import { gotoWithStub, pushEvent, STUB_M5_INTERVAL_MS, STUB_NOW, stubInvocations } from './tauriStub';
 
 /**
@@ -61,7 +62,7 @@ async function settledPosition(page: Page, index: number) {
 /** Waits for the window and keeps every real candle visible for real pointer interactions. */
 export async function ready(page: Page) {
   await expect.poll(async () => (await data(page)).length).toBe(10);
-  await page.evaluate(() => window.__chartTest?.scrollToRange({ from: -2, to: 14 }));
+  await scrollToRangeAndWait(page, WINDOW_MARGIN_RANGE);
 }
 
 /** Selects the profile tool and places a range from bar `first` to bar `second` with two clicks. */
