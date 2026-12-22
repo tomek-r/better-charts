@@ -48,6 +48,7 @@ import { fibToolPluginOf } from '../fibonacci/fibToolPlugin';
 import { LINE_ICON_FRAME } from '../lines/lineSettings';
 import { gannBoxAngles, gannBoxLevelLinesOf, gannBoxPriceBands, gannBoxTimeBands } from './gannBoxGeometry';
 import { GANN_RAIL_GROUP, GannIconAnchors } from './gannFanPlugin';
+import { gannBoxSnappedAnchor } from './gannProportions';
 
 /**
  * The Gann box: two anchors A and B whose box is divided by seven price levels and seven time levels, each
@@ -262,11 +263,58 @@ function gannBoxHandlesOf(context: GeometricDrawingContext): GeometricHandle[] {
   const pointA = anchorA.point;
   const pointB = anchorB.point;
   return [
-    anchorDragHandle(HANDLE_ANCHOR_A_ID, 0, pointA),
-    anchorDragHandle(HANDLE_ANCHOR_B_ID, 1, pointB),
-    handleOf(HANDLE_CORNER_A_TIME_B_PRICE_ID, { x: pointA.x, y: pointB.y }, 'square', cornerDragOf(0, 1)),
-    handleOf(HANDLE_CORNER_B_TIME_A_PRICE_ID, { x: pointB.x, y: pointA.y }, 'square', cornerDragOf(1, 0)),
+    withBoxShiftSnap(anchorDragHandle(HANDLE_ANCHOR_A_ID, 0, pointA), 0, 0),
+    withBoxShiftSnap(anchorDragHandle(HANDLE_ANCHOR_B_ID, 1, pointB), 1, 1),
+    withBoxShiftSnap(
+      handleOf(HANDLE_CORNER_A_TIME_B_PRICE_ID, { x: pointA.x, y: pointB.y }, 'square', cornerDragOf(0, 1)),
+      0,
+      1,
+    ),
+    withBoxShiftSnap(
+      handleOf(HANDLE_CORNER_B_TIME_A_PRICE_ID, { x: pointB.x, y: pointA.y }, 'square', cornerDragOf(1, 0)),
+      1,
+      0,
+    ),
   ];
+}
+
+/** One box handle with its Shift rule: the pointer's anchor snapped against the corner the handle leaves. */
+function withBoxShiftSnap(handle: GeometricHandle, timeIndex: number, priceIndex: number): GeometricHandle {
+  return {
+    ...handle,
+    shiftDragTarget: (pointer, startAnchors, host) => {
+      const corner = gannBoxFixedCorner(startAnchors, timeIndex, priceIndex);
+      return corner === null ? null : gannBoxSnappedAnchor(pointer, corner, host);
+    },
+  };
+}
+
+/**
+ * The corner a box handle snaps against: the time of the anchor that is not `timeIndex` and the price of the
+ * anchor that is not `priceIndex`, which for an anchor's own handle is the other anchor. Null while the drag
+ * holds no other anchor to stand against.
+ */
+function gannBoxFixedCorner(
+  startAnchors: readonly GeometricAnchor[],
+  timeIndex: number,
+  priceIndex: number,
+): GeometricAnchor | null {
+  const timed = anchorOtherThan(startAnchors, timeIndex);
+  const priced = anchorOtherThan(startAnchors, priceIndex);
+  if (timed === null || priced === null) {
+    return null;
+  }
+  const timedAnchor = timePriceOf(timed);
+  const pricedAnchor = timePriceOf(priced);
+  if (timedAnchor === undefined || pricedAnchor === undefined) {
+    return null;
+  }
+  return { timeMs: timedAnchor.timeMs, price: pricedAnchor.price };
+}
+
+/** The anchor of a drag's anchors that is not at `index`, or null while the drag holds no other. */
+function anchorOtherThan(startAnchors: readonly GeometricAnchor[], index: number): GeometricAnchor | null {
+  return startAnchors.find((_, position) => position !== index) ?? null;
 }
 
 /** The drag of a corner handle: the anchor at `timeIndex` moves its time, the one at `priceIndex` its price. */
@@ -298,6 +346,19 @@ function cornerDragAnchorsOf(
   });
 }
 
+/**
+ * The box's Shift rule while it is placed: the anchor a press adds snaps against the anchor placed first. The
+ * first press stands alone, so it has no corner to snap against and keeps its own anchor.
+ */
+const shiftGannBoxPlacementAnchor: NonNullable<GeometricToolSpec['shiftPlacementAnchor']> = (
+  anchor,
+  placedAnchors,
+  host,
+) => {
+  const corner = placedAnchors[0];
+  return corner === undefined ? null : gannBoxSnappedAnchor(anchor, corner, host);
+};
+
 /** The rail glyph: the box of two anchors with a level line each way and the diagonal between its corners. */
 const GANN_BOX_ICON: ChartToolIconSpec = {
   node: (
@@ -312,7 +373,7 @@ const GANN_BOX_ICON: ChartToolIconSpec = {
   ...LINE_ICON_FRAME,
 };
 
-/** The geometric drawing spec of the box: its rules, its paint, its hit test and its four handles. */
+/** The geometric drawing spec of the box: its rules, paint, hit test, Shift placement rule and handles. */
 const GANN_BOX_SPEC: GeometricToolSpec = {
   toolId: PLUGIN_ID,
   anchorKind: FIB_ANCHOR_KIND,
@@ -324,6 +385,7 @@ const GANN_BOX_SPEC: GeometricToolSpec = {
   },
   paint: paintGannBoxTool,
   hitTest: hitGannBoxTool,
+  shiftPlacementAnchor: shiftGannBoxPlacementAnchor,
   handlesFor: gannBoxHandlesOf,
 };
 

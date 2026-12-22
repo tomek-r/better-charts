@@ -205,6 +205,31 @@ test.describe('a drawing that holds several texts', () => {
     expect(paintedLast(drawing)).toBeUndefined();
   });
 
+  test('a pointer move onto the part paints it hovered, with no pointer hover', () => {
+    const drawing = selectedTestDrawing();
+    const before = drawing.repaintCount();
+    expect(drawing.tool.pointerMove(PART_POINT.x, PART_POINT.y)).toBe(false);
+    expect(drawing.repaintCount()).toBe(before + 1);
+    drawing.tool.drawDrawing(TEST_PAINT_TARGET, drawing.drawingId);
+    expect(paintedLast(drawing)).toBe(SECOND_TEXT_KEY);
+    // A move that changes nothing the pointer rests on asks for no repaint.
+    expect(drawing.tool.pointerMove(PART_POINT.x, PART_POINT.y)).toBe(false);
+    expect(drawing.repaintCount()).toBe(before + 1);
+  });
+
+  test('the pointer leaving the pane drops a hovered handle and part, repainting once', () => {
+    const drawing = selectedTestDrawing(PART_POINT);
+    drawing.tool.pointerMove(PART_POINT.x, PART_POINT.y);
+    const hovered = drawing.repaintCount();
+    drawing.tool.pointerLeave();
+    expect(drawing.repaintCount()).toBe(hovered + 1);
+    drawing.tool.drawDrawing(TEST_PAINT_TARGET, drawing.drawingId);
+    expect(paintedLast(drawing)).toBeUndefined();
+    // The handle went with the part: a second leave has nothing left to paint away.
+    drawing.tool.pointerLeave();
+    expect(drawing.repaintCount()).toBe(hovered + 1);
+  });
+
   test('the pointer leaving the pane drops the part it rested on', () => {
     const drawing = selectedTestDrawing();
     drawing.tool.pointerHover(PART_POINT.x, PART_POINT.y);

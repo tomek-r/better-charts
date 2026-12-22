@@ -72,6 +72,16 @@ export interface GeometricHandle {
     targetAnchor: GeometricAnchor,
     barSeries: TimeModel,
   ) => GeometricAnchor[];
+  /**
+   * The anchor a drag through this handle uses in place of the pointer's while Shift is held, asked only
+   * then: `pointer` is the anchor the pointer names, `startAnchors` the anchors the drag began with, and a
+   * null answer keeps the pointer's own anchor. Omitted: Shift adds nothing.
+   */
+  shiftDragTarget?(
+    pointer: GeometricAnchor,
+    startAnchors: readonly GeometricAnchor[],
+    host: ChartToolHost,
+  ): GeometricAnchor | null;
 }
 
 /**
@@ -137,6 +147,16 @@ export interface GeometricToolSpec {
    * the pressed anchors as they are.
    */
   completeAnchors?(host: ChartToolHost, anchors: readonly GeometricAnchor[]): GeometricAnchor[] | null;
+  /**
+   * The anchor a placement keeps in place of the one its press adds while Shift is held, asked only then:
+   * `anchor` is the anchor the press added, `placedAnchors` the ones already placed, and a null answer keeps
+   * the added anchor as it is. Omitted: Shift adds nothing.
+   */
+  shiftPlacementAnchor?(
+    anchor: GeometricAnchor,
+    placedAnchors: readonly GeometricAnchor[],
+    host: ChartToolHost,
+  ): GeometricAnchor | null;
   /** The handles a selected drawing shows, in pane CSS px; omitted keeps the drawing handle-less. */
   handlesFor?(ctx: GeometricDrawingContext): GeometricHandle[];
   /** The anchor prices a selected drawing tags on the price axis; omitted keeps the axis clean. */
@@ -289,6 +309,10 @@ export class PointDrawingTool implements ChartTool {
     });
   }
 
+  /**
+   * A move drives the gesture it belongs to; with no gesture in progress it tracks what the pointer rests
+   * on, which every tool hears, so a drawing of a tool that is not active keeps its own highlight.
+   */
   pointerMove(x: number, y: number): boolean {
     if (this.drag !== null) {
       return this.moveDrag(x, y);
@@ -298,7 +322,10 @@ export class PointDrawingTool implements ChartTool {
       this.host.requestRepaint();
       return true;
     }
-    this.trackHoveredHandle(x, y);
+    if (!this.hasGesture()) {
+      this.trackHoveredHandle(x, y);
+      this.trackHoveredPart(x, y);
+    }
     return false;
   }
 
@@ -318,9 +345,14 @@ export class PointDrawingTool implements ChartTool {
     this.trackHoveredPart(x, y);
   }
 
-  /** The pointer left the pane: the part it rested on is no longer hovered. */
+  /** The pointer left the pane: neither the handle nor the part it rested on stays hovered, painted at most once. */
   pointerLeave(): void {
-    this.dropHoveredPart();
+    const hovered = this.hoveredHandleId !== null || this.hoveredPart !== null;
+    this.hoveredHandleId = null;
+    this.hoveredPart = null;
+    if (hovered) {
+      this.host.requestRepaint();
+    }
   }
 
   pointerUp(outcome: ChartPointerUpOutcome): boolean {
@@ -427,14 +459,27 @@ export class PointDrawingTool implements ChartTool {
       this.host.requestRepaint();
       return true;
     }
-    this.placement.push(anchor);
+    const placed = this.placedAnchorOf(anchor);
+    this.placement.push(placed);
     if (this.placement.length >= Math.max(1, this.spec.pointCount)) {
       this.commitPlacement();
       return true;
     }
-    this.hover = anchor;
+    this.hover = placed;
     this.host.requestRepaint();
     return true;
+  }
+
+  /**
+   * The anchor a press adds to the placement: the anchor the pointer names, turned by the spec's Shift hook
+   * while Shift is held, given the anchors already placed.
+   */
+  private placedAnchorOf(anchor: GeometricAnchor): GeometricAnchor {
+    const shiftPlacementAnchor = this.spec.shiftPlacementAnchor;
+    if (shiftPlacementAnchor === undefined || !this.host.isShiftHeld()) {
+      return anchor;
+    }
+    return shiftPlacementAnchor(anchor, this.placement, this.host) ?? anchor;
   }
 
   private commitPlacement(): void {
@@ -473,10 +518,10 @@ export class PointDrawingTool implements ChartTool {
     this.hover = null;
   }
 
-  /** The anchors a preview paints: the ones already clicked, then the pointer's own. */
+  /** The anchors a preview paints: the ones already clicked, then the pointer's own, held to Shift's rule. */
   private previewAnchors(): GeometricAnchor[] | null {
     const tip = this.pressed ?? this.hover;
-    const anchors = tip === null ? [...this.placement] : [...this.placement, tip];
+    const anchors = tip === null ? [...this.placement] : [...this.placement, this.placedAnchorOf(tip)];
     if (anchors.length === 0) {
       return null;
     }
@@ -608,15 +653,6 @@ export class PointDrawingTool implements ChartTool {
     return part === null ? null : { drawingId: entry.id, part };
   }
 
-  /** Forgets the part the pointer rested on, repainting away the highlight it left on the drawing. */
-  private dropHoveredPart(): void {
-    if (this.hoveredPart === null) {
-      return;
-    }
-    this.hoveredPart = null;
-    this.host.requestRepaint();
-  }
-
   /** Forgets the part of that drawing the pointer rested on: a drawing the chart does not select has none. */
   private dropHoveredPartOf(drawingId: string): void {
     if (this.hoveredPart?.drawingId === drawingId) {
@@ -657,13 +693,39 @@ export class PointDrawingTool implements ChartTool {
     const anchors =
       drag.handle === null
         ? bodyDragAnchors(drag, target, this.host.barSeries, this.spec.anchorKind)
-        : drag.handle.onDrag(drag.startAnchors, target, this.host.barSeries);
+        : this.handleDragAnchors(drag, drag.handle, target);
     const precision = storagePrecisionOf(this.host, drag.drawingId);
     if (!this.drawings.setPoints(drag.drawingId, pointsOf(anchors, this.spec.anchorKind, precision))) {
       return false;
     }
     drag.changed = true;
     return true;
+  }
+
+  /**
+   * The anchors a handle drag holds: the handle's own drag, given the pointer's anchor turned by the handle's
+   * Shift hook while Shift is held, so only what that handle drives moves.
+   */
+  private handleDragAnchors(
+    drag: DrawingDrag,
+    handle: GeometricHandle,
+    pointer: GeometricAnchor,
+  ): readonly GeometricAnchor[] {
+    const target = this.shiftDragTargetOf(handle, pointer, drag.startAnchors);
+    return handle.onDrag(drag.startAnchors, target, this.host.barSeries);
+  }
+
+  /** The anchor a handle drag uses: the pointer's own, turned by the handle's Shift hook while Shift is held. */
+  private shiftDragTargetOf(
+    handle: GeometricHandle,
+    pointer: GeometricAnchor,
+    startAnchors: readonly GeometricAnchor[],
+  ): GeometricAnchor {
+    const shiftDragTarget = handle.shiftDragTarget;
+    if (shiftDragTarget === undefined || !this.host.isShiftHeld()) {
+      return pointer;
+    }
+    return shiftDragTarget(pointer, startAnchors, this.host) ?? pointer;
   }
 
   private finishDrag(drag: DrawingDrag, commit: boolean): void {
