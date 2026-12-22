@@ -6,6 +6,7 @@ import type { DrawingRef, DrawingStackEntry, DrawingZOrder } from '../drawings/d
 import type { DrawingTimeframeVisibility } from '../drawings/timeframeVisibility';
 import type { SettingValues } from '../settings/settingInputs';
 import { PaneScopedGeometry, type IndicatorPanes } from './paneGeometry';
+import { resolveTool, type ResolvedChartTool } from './resolvedTool';
 import type {
   ChartDrawingPaintTarget,
   ChartDrawingTextEditRequest,
@@ -17,7 +18,7 @@ import type {
   ChartToolPanes,
   ChartToolResetReason,
 } from './toolContract';
-import { resolveTool, type ResolvedChartTool, type ToolEntry } from './toolEntries';
+import type { ToolEntry } from './toolEntries';
 import { ChartToolPainter } from './toolSetPainter';
 
 /** What the owner of the set hears about: the pane cursor, the selected drawing and the drawn state. */
@@ -41,10 +42,12 @@ export interface ChartToolSetListeners {
   readonly panes?: IndicatorPanes;
 }
 
-/** The pointer and selection commands the chart's input routing sends to the active tool. */
+/** The pointer and selection commands the chart's input routing sends to the tool set. */
 export interface ChartToolInput {
   isPlacementToolActive(): boolean;
   selectTool(id: string): void;
+  /** Whether Shift is held: the routing reports it on every press and move, before it routes them. */
+  setShiftHeld(held: boolean): void;
   pointerDown(x: number, y: number): boolean;
   pointerMove(x: number, y: number): boolean;
   pointerUp(outcome: ChartPointerUpOutcome): boolean;
@@ -82,6 +85,8 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
   private drawingsLocked = false;
   /** Paints this set's tools and drawings, with the geometry and the height order this set resolved. */
   private readonly painter: ChartToolPainter;
+  /** Whether Shift is held: the pointer routing reports it before each press and move it routes. */
+  private shiftHeld = false;
 
   constructor(
     definitions: readonly ChartToolDefinition[],
@@ -123,6 +128,11 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
   /** Whether a tool that places drawings (not a pointer tool) is active. */
   isPlacementToolActive(): boolean {
     return this.activeEntry.definition.placesDrawings;
+  }
+
+  /** Whether Shift is held right now, which every tool's host answers its gesture from. */
+  setShiftHeld(held: boolean): void {
+    this.shiftHeld = held;
   }
 
   /** Makes a tool the active one after dropping any half-placed drawing; picking the active tool again is a no-op. */
@@ -181,9 +191,13 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
     this.onPointer(PRICE_PANE, x, y, (localX, localY) => this.activeEntry.tool.pointerHover(localX, localY));
   }
 
+  /**
+   * The pointer left the pane: every tool hears it, so a highlight a drawing of a tool that is not active
+   * holds drops too, and the hover point a tool becoming active replays is forgotten.
+   */
   pointerLeave(): void {
     this.hoverPoint = null;
-    this.activeEntry.tool.pointerLeave();
+    this.tools().forEach((tool) => tool.pointerLeave());
   }
 
   /**
@@ -372,6 +386,7 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
       drawingsChanged: () => this.listeners.drawingsChanged(),
       drawingsLocked: () => this.drawingsLocked,
       magnetPriceAt: base.magnet.priceAt(this.geometry),
+      isShiftHeld: () => this.shiftHeld,
       // Absent while the owner shows no editor, so a tool drops the request instead of a no-op call.
       ...(requestTextEdit === undefined ? {} : this.textEditRequest(requestTextEdit)),
     };
