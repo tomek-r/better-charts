@@ -3,7 +3,7 @@ import { fakePane, newPaneCalls, type PaneCalls } from './fakePane';
 
 /** The channel specs' steps on a tool built on the preview host, which maps a pointer to a time and a price. */
 
-/** Places one channel with its three presses, each a press and a release where a user would click. */
+/** Places one drawing with its three presses, each a press and a release where a user would click. */
 export function placeChannelWith(tool: ChartTool, presses: ReadonlyArray<readonly [number, number]>): void {
   for (const [x, y] of presses) {
     tool.pointerDown?.(x, y, 'startNewDrawing');

@@ -10,6 +10,9 @@ import { useDrawingSelection } from './useDrawingSelection';
 /** The settings key a drawing's text lives under when its tool names no other one, as `textSettingsInputs` does. */
 const DEFAULT_TEXT_INPUT_ID = 'text';
 
+/** What a line break pasted into an edit of one line becomes, since that edit holds no second line. */
+const SINGLE_LINE_BREAK = ' ';
+
 /** Where the editor stands in the chart frame, in the frame's own CSS px. */
 interface EditorPlacement {
   readonly left: number;
@@ -38,6 +41,30 @@ function textInputIdOf(toolId: string): string {
   return findChartToolPlugin(toolId)?.toolbarStyle?.textInputId ?? DEFAULT_TEXT_INPUT_ID;
 }
 
+/** The settings key the edit writes: the text it names, or the tool's own text input while it names none. */
+function textSettingKeyOf(request: ChartDrawingTextEditRequest): string {
+  return request.textKey ?? textInputIdOf(request.toolId);
+}
+
+/**
+ * The identity of one open edit: one text of one drawing, so an editor opened on another text of the same
+ * drawing starts anew instead of carrying the text of the one before.
+ */
+function editKeyOf(request: ChartDrawingTextEditRequest): string {
+  const drawing = `${request.toolId}:${request.drawingId}`;
+  return request.textKey === undefined ? drawing : `${drawing}:${request.textKey}`;
+}
+
+/** The text as the drawing stores it: plain `\n` newlines, as the browser lays them out in the editor. */
+function storedTextOf(editor: HTMLDivElement): string {
+  return (editor.textContent ?? '').replace(/\r\n/g, '\n');
+}
+
+/** One line of text: a line break an edit of one line cannot hold reads as one space. */
+function oneLine(text: string): string {
+  return text.replace(/\n/g, SINGLE_LINE_BREAK);
+}
+
 interface InlineTextInputProps {
   readonly request: ChartDrawingTextEditRequest;
   /** Closes the editor without saving, which Escape and a press elsewhere ask. */
@@ -48,7 +75,8 @@ interface InlineTextInputProps {
  * One drawing's text editor: an editable line of text centred on the cue that opened it, turned with the text
  * it edits and kept inside the chart frame. The browser lays the text out itself, so every line typed is seen
  * at the drawing's own size while it is edited. Command-Enter (or Control-Enter) saves the text on the drawing,
- * a press elsewhere saves it too, and Escape drops the edit.
+ * a press elsewhere saves it too, and Escape drops the edit. An edit of a single line saves on Enter alone and
+ * holds one line, so a line break pasted into it reads as one space.
  */
 function InlineTextInput({ request, onClose }: InlineTextInputProps) {
   const commands = useDrawingCommands(request.toolId, request.drawingId);
@@ -59,6 +87,7 @@ function InlineTextInput({ request, onClose }: InlineTextInputProps) {
   // The edit ends once: a blur that follows a save or an Escape must not close it a second time, nor save.
   const settledRef = useRef(false);
   const [placement, setPlacement] = useState<EditorPlacement>({ left: request.x, top: request.y });
+  const singleLine = request.singleLine === true;
 
   // The editor takes the keyboard as it opens, its text selected, so typing replaces the old one.
   useLayoutEffect(() => {
@@ -86,7 +115,7 @@ function InlineTextInput({ request, onClose }: InlineTextInputProps) {
       return;
     }
     settledRef.current = true;
-    commands.setSettings({ [textInputIdOf(request.toolId)]: textRef.current });
+    commands.setSettings({ [textSettingKeyOf(request)]: textRef.current });
     onClose();
   };
 
@@ -117,7 +146,7 @@ function InlineTextInput({ request, onClose }: InlineTextInputProps) {
     <div
       ref={editorRef}
       role="textbox"
-      aria-multiline="true"
+      aria-multiline={singleLine ? 'false' : 'true'}
       aria-label="Drawing text"
       contentEditable="plaintext-only"
       suppressContentEditableWarning
@@ -131,7 +160,8 @@ function InlineTextInput({ request, onClose }: InlineTextInputProps) {
       }}
       onInput={(event) => {
         const editor = event.currentTarget;
-        textRef.current = (editor.textContent ?? '').replace(/\r\n/g, '\n');
+        const text = storedTextOf(editor);
+        textRef.current = singleLine ? oneLine(text) : text;
         // The editor grew or shrank with what was typed, so it is re-centred on the cue again.
         const next = placementOf(editor, request.x, request.y);
         if (next !== null) {
@@ -139,14 +169,18 @@ function InlineTextInput({ request, onClose }: InlineTextInputProps) {
         }
       }}
       onKeyDown={(event) => {
-        // Enter types a newline, as in any text box; the chord that saves is the one the drawing menus use.
-        if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-          event.preventDefault();
-          save();
-        } else if (event.key === 'Escape') {
+        if (event.key === 'Escape') {
           event.preventDefault();
           cancel();
+          return;
         }
+        // A single line saves on Enter; a multi-line text types a newline there, as in any text box, and
+        // saves on the chord the drawing menus use.
+        if (event.key !== 'Enter' || (!singleLine && !(event.metaKey || event.ctrlKey))) {
+          return;
+        }
+        event.preventDefault();
+        save();
       }}
       onBlur={save}
     />
@@ -154,9 +188,9 @@ function InlineTextInput({ request, onClose }: InlineTextInputProps) {
 }
 
 /**
- * The inline editor a drawing's `+ Add text` cue asks for, mounted over the chart frame. It reads the open
- * request from this workspace's scoped store and edits that drawing's text in place; a workspace with no such
- * cue open shows nothing, and a chart with no editor drops the request. The editor only stands while its
+ * The inline editor a drawing's text asks for, mounted over the chart frame. It reads the open request from
+ * this workspace's scoped store and edits that one text of the drawing in place; a workspace with no such
+ * request open shows nothing, and a chart with no editor drops the request. The editor only stands while its
  * drawing is the chart's selection: one left over another selection, or on a deleted drawing, is dropped.
  */
 export function InlineDrawingTextEditor() {
@@ -185,5 +219,5 @@ export function InlineDrawingTextEditor() {
   if (request === null || !editing) {
     return null;
   }
-  return <InlineTextInput key={`${request.toolId}:${request.drawingId}`} request={request} onClose={close} />;
+  return <InlineTextInput key={editKeyOf(request)} request={request} onClose={close} />;
 }

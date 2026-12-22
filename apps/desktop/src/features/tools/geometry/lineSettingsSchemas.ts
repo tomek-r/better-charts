@@ -15,6 +15,7 @@ import {
   settingStyleKey,
   type SettingStyleColor,
   type SettingStyleLevel,
+  type SettingStyleLevelOf,
   type SettingStyleLine,
 } from '../../chart/engine/settings/settingStyles';
 
@@ -79,15 +80,25 @@ export function fillColorDef(id: string, title: string, defaultColor: string, vi
 /** The bounds and the step a `level` row offers; each is optional, so a row may sit at any number. */
 type LevelBounds = Pick<SettingStyleLevel, 'minValue' | 'maxValue' | 'step'>;
 
-/** A level row: a line's checkbox, colour, width and dash pattern, plus the value its line sits at. */
-export function levelStyleDef(
+/**
+ * A level row: a line's checkbox, colour, width and dash pattern, plus the value its line sits at. The row
+ * keeps the kind of level its defaults declare, so a level given a width and a dash pattern is known to
+ * draw a stroke of its own.
+ */
+export function levelStyleDef<Defaults extends SettingStyleLevel['defaults']>(
   id: string,
   title: string,
-  defaults: SettingStyleLevel['defaults'],
+  defaults: Defaults,
   bounds?: LevelBounds,
-): SettingStyleLevel {
+): SettingStyleLevelOf<Defaults> {
   return { kind: 'level', id, title, ...bounds, defaults };
 }
+
+/** The id of the choice row that stores the thickness every level shares. */
+export const LEVELS_WIDTH_ID = 'levelsWidth';
+
+/** The id of the choice row that stores the dash pattern every level shares. */
+export const LEVELS_LINE_STYLE_ID = 'levelsLineStyle';
 
 /** The Extend Left and Extend Right switches, in that order, off unless the tool says otherwise. */
 export function extendInputs(leftDefault = false, rightDefault = false): SettingInputBool[] {

@@ -401,8 +401,9 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
   }
 
   /**
-   * The app's text editor as a tool reaches it: a request is in pane coordinates, so it carries the current
-   * pane's top moved back onto the host before the app sees it.
+   * The app's text editor as a tool reaches it: a request is in pane coordinates, so its y alone carries the
+   * current pane's top moved back onto the host before the app sees it. Everything else the tool asked for —
+   * the text key an edit writes and whether it takes one line — reaches the app as it was asked.
    */
   private textEditRequest(requestTextEdit: (request: ChartDrawingTextEditRequest) => void): {
     requestTextEdit: (request: ChartDrawingTextEditRequest) => void;
