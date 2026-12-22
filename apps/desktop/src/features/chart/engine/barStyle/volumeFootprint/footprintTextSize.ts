@@ -37,6 +37,12 @@ export interface FootprintTextStyle extends DevicePixelRatios {
   readonly textWidth: FootprintTextWidth;
 }
 
+/** One text a bar may write in a column, with the width in device pixels the column lets it use. */
+export interface FootprintColumnText {
+  readonly text: string;
+  readonly width: number;
+}
+
 /** How much shorter every length the style writes is at `size` than at FOOTPRINT_FONT_SIZE. */
 export function footprintTextScale(size: number): number {
   return size / FOOTPRINT_FONT_SIZE;
@@ -65,8 +71,9 @@ export function footprintTextSize(rowHeight: number): number | null {
 }
 
 /**
- * The one size a whole bar writes its numbers in: the largest that fits the shortest of its cells' boxes,
- * `cellHeights` device pixels tall, or null while the bar holds no cell or no row tall enough for the smallest size.
+ * The largest whole size a bar's rows hold its numbers at, before its columns narrow it: the largest that fits the
+ * shortest of its cells' boxes, `cellHeights` device pixels tall, or null while the bar holds no cell or no row tall
+ * enough for the smallest size.
  */
 export function footprintBarTextSize(cellHeights: readonly number[], verticalPixelRatio: number): number | null {
   if (cellHeights.length === 0) {
@@ -88,6 +95,12 @@ export function footprintTextWidthAt(
   return style.textWidth(text, weight) * footprintTextScale(style.size);
 }
 
+/** Whether `text`, with the padding it keeps from its edge, fits a box `width` device pixels wide at `style`'s size. */
+function footprintTextFitsWidth(text: string, width: number, style: FootprintTextStyle): boolean {
+  const room = footprintTextWidthAt(text, style) + footprintTextPadding(style.size);
+  return room <= width / style.horizontalPixelRatio;
+}
+
 /**
  * Whether `text` fits a box `width` by `height` device pixels while written at `style`'s size: a line of that size no
  * taller than the box's media height, and the text with the padding it keeps from its edge no wider than its media
@@ -101,8 +114,27 @@ export function footprintTextFits(
   if (box.height / style.verticalPixelRatio < footprintLineHeight(style.size)) {
     return false;
   }
-  const room = footprintTextWidthAt(text, style) + footprintTextPadding(style.size);
-  return room <= box.width / style.horizontalPixelRatio;
+  return footprintTextFitsWidth(text, box.width, style);
+}
+
+/**
+ * The largest whole css px size from `style`'s size down to MIN_FOOTPRINT_FONT_SIZE at which every text fits the
+ * width its column lets it use. A text even the smallest size cannot hold is left out at any size, so it is ignored;
+ * with no other text the size stays `style`'s own.
+ */
+export function footprintFittedTextSize(texts: readonly FootprintColumnText[], style: FootprintTextStyle): number {
+  const smallest: FootprintTextStyle = { ...style, size: MIN_FOOTPRINT_FONT_SIZE };
+  const held = texts.filter(({ text, width }) => footprintTextFitsWidth(text, width, smallest));
+  if (held.length === 0) {
+    return style.size;
+  }
+  for (let size = Math.floor(style.size); size > MIN_FOOTPRINT_FONT_SIZE; size -= 1) {
+    const atSize: FootprintTextStyle = { ...style, size };
+    if (held.every(({ text, width }) => footprintTextFitsWidth(text, width, atSize))) {
+      return size;
+    }
+  }
+  return Math.min(MIN_FOOTPRINT_FONT_SIZE, style.size);
 }
 
 /**

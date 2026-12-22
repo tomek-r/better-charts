@@ -29,12 +29,14 @@ import {
 } from './footprintRenderCache';
 import type { FootprintSide } from './footprintShades';
 import type { FootprintStackedZone } from './footprintStackedZones';
-import { footprintSummaryLayout, paintFootprintSummaryBox } from './footprintSummary';
+import { footprintSummaryLayout, footprintTotalsColumnTexts, paintFootprintSummaryBox } from './footprintSummary';
 import {
   FOOTPRINT_FONT_SIZE,
   footprintBarTextSize,
   footprintCellShowsText,
+  footprintFittedTextSize,
   footprintTextX,
+  type FootprintColumnText,
   type FootprintTextStyle,
   type FootprintTextWeight,
   type FootprintTextWidth,
@@ -229,23 +231,34 @@ function placedCells(paint: FootprintPaint, footprint: BarFootprint, columns: Fo
 }
 
 /**
- * What one bar writes its numbers in: the largest size the shortest of its cells holds a line of, or none while the
- * bar has no cell or no row tall enough for the smallest size.
+ * What one bar writes its numbers in: the largest size the shortest of its cells holds a line of, narrowed to the
+ * largest whole size at which every cell number and side total fits its column, or none while the bar has no cell or
+ * no row tall enough for the smallest size.
  */
-function barTextStyle(paint: FootprintPaint, placed: readonly PlacedCell[]): FootprintTextStyle | null {
-  const size = footprintBarTextSize(
+function barTextStyle(
+  paint: FootprintPaint,
+  placed: readonly PlacedCell[],
+  footprint: BarFootprint,
+  columns: FootprintBarColumns,
+): FootprintTextStyle | null {
+  const rowSize = footprintBarTextSize(
     placed.map(({ boxes }) => boxes.cell.height),
     paint.verticalPixelRatio,
   );
-  if (size === null) {
+  if (rowSize === null) {
     return null;
   }
-  return {
-    size,
+  const style: FootprintTextStyle = {
+    size: rowSize,
     textWidth: paint.textWidth,
     horizontalPixelRatio: paint.horizontalPixelRatio,
     verticalPixelRatio: paint.verticalPixelRatio,
   };
+  const texts: FootprintColumnText[] = [
+    ...placed.map(({ cell, boxes }) => ({ text: cell.text, width: boxes.column.width })),
+    ...footprintTotalsColumnTexts(footprint, columns, paint.barSpacing, paint.options.values, style),
+  ];
+  return { ...style, size: footprintFittedTextSize(texts, style) };
 }
 
 /**
@@ -422,7 +435,7 @@ function paintFootprintBar(paint: FootprintPaint, bar: FootprintBar, marks: Foot
     return;
   }
   const placed = placedCells(paint, footprint, columns);
-  const textStyle = barTextStyle(paint, placed);
+  const textStyle = barTextStyle(paint, placed, footprint, columns);
   for (const placedCell of placed) {
     paintCell(paint, placedCell, textStyle, marks);
   }
@@ -438,10 +451,11 @@ function paintFootprintBar(paint: FootprintPaint, bar: FootprintBar, marks: Foot
  * the bar's own x with the one column right of it — a mark in the gap at each imbalanced cell's inner edge and its
  * value area dashed. Under the columns it writes each side's total against its own column, or both in one line in
  * the single-column layout, and, while the summary is on, the bar's delta and total in a box. Every number of one
- * bar is written at the one size its shortest row holds, which its cells, its totals and the box's lines share. A bar
- * the host holds no footprint for paints the thin candle alone, on that same candle column, and no cells, totals or
- * summary of its own. The stacked imbalance zones are painted first, so every bar's own paint stands over them. The
- * cells are device pixels; only the text and the markers are written, in media pixels.
+ * bar is written at one size, the largest that fits both its shortest row and its columns, which its cells, its
+ * totals and the box's lines share. A bar the host holds no footprint for paints the thin candle alone, on that same
+ * candle column, and no cells, totals or summary of its own. The stacked imbalance zones are painted first, so every
+ * bar's own paint stands over them. The cells are device pixels; only the text and the markers are written, in media
+ * pixels.
  */
 export class VolumeFootprintRenderer extends CustomBarRenderer<VolumeFootprintPoint, VolumeFootprintOptions> {
   protected override options: VolumeFootprintOptions = VOLUME_FOOTPRINT_DEFAULT_OPTIONS;

@@ -606,10 +606,11 @@ value area and its percentage, the imbalance percentage and highlight colours, s
 levels, POC and the summary. Changing the row size, value area or imbalance percentage
 sends a new request; the rest only redraws. The point of control and value area always
 come from the host's volume rows, even in Trade count mode. Entering the style zooms to
-120 px per bar and leaving it restores the previous spacing. A cell writes its number only
-when the measured text fits. Stacked levels mark every run of at least N consecutive rows
-imbalanced on one side as a band reaching right until a later bar's range touches it. The
-legend warns about the bars before the first complete read.
+120 px per bar and leaving it restores the previous spacing. A bar writes all its numbers
+at one size, 14 px or the largest down to 8 px that fits both its row height and its
+columns; only a number too wide at 8 px is left out. Stacked levels mark every run of at
+least N consecutive rows imbalanced on one side as a band reaching right until a later
+bar's range touches it. The legend warns about the bars before the first complete read.
 
 The time zone is one of these settings: the footer clock and the dialog edit the same
 value. The old per-symbol saved time zones were not carried over.

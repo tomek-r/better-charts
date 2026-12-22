@@ -5,6 +5,7 @@ import { footprintBarColumns } from '../src/features/chart/engine/barStyle/volum
 import { IMBALANCE_MARK_SPACE } from '../src/features/chart/engine/barStyle/volumeFootprint/footprintImbalance';
 import { FOOTPRINT_NEUTRAL_COLOR } from '../src/features/chart/engine/barStyle/volumeFootprint/footprintShades';
 import { VALUE_AREA_OVERHANG } from '../src/features/chart/engine/barStyle/volumeFootprint/footprintValueArea';
+import { footprintVolumeText } from '../src/features/chart/engine/barStyle/volumeFootprint/footprintVolumeText';
 import type {
   ChartFootprintEvent,
   ChartFootprintFormingEvent,
@@ -14,6 +15,7 @@ import type {
 } from '../src/shared/bridge/types';
 import { palette } from '../src/shared/theme/palette';
 import { waitTwoAnimationFrames } from './helpers/animationFrames';
+import { observeFillText } from './helpers/canvasText';
 import { openChartSettingsTab } from './helpers/chartSettingsDialog';
 import { chooseOption } from './helpers/select';
 import { chartBars, chooseInterval, tickAt } from './helpers/tickChartPage';
@@ -800,6 +802,59 @@ test('a bar writes each side total under its column and the delta box below them
   expect(horizontalRunsPainting(image, SUMMARY_BOX_BORDER, below, MIN_SUMMARY_BOX_RUN).length).toBeGreaterThan(0);
   expect(sitesTintedToward(image, SELL_TOTAL, PANE_BACKGROUND, above)).toEqual([]);
   expect(sitesTintedToward(image, BUY_TOTAL, PANE_BACKGROUND, above)).toEqual([]);
+  expectNoErrors(collected);
+});
+
+/** Records every canvas text the pane paints from navigation on, so a test can read what the bar wrote. */
+async function recordPaintedTexts(page: Page): Promise<void> {
+  await observeFillText(page, () => {
+    const texts: string[] = [];
+    (window as unknown as { __footprintPaintedTexts: string[] }).__footprintPaintedTexts = texts;
+    return (_context, text) => {
+      texts.push(String(text));
+    };
+  });
+}
+
+/** Every canvas text recorded so far. */
+function paintedTexts(page: Page): Promise<string[]> {
+  return page.evaluate(() => (window as unknown as { __footprintPaintedTexts: string[] }).__footprintPaintedTexts);
+}
+
+test('a bar writes every cell number and side total, however wide', async ({ page }) => {
+  // Written at the size the row height alone allows, these numbers are wider than their columns.
+  const wideRowVolumes = [
+    { sell: 24682, buy: 28462 },
+    { sell: 28462, buy: 128462 },
+  ];
+  const rows = fixtureRows().map((row, index) => ({
+    ...row,
+    sellVolume: wideRowVolumes[index].sell.toFixed(2),
+    buyVolume: wideRowVolumes[index].buy.toFixed(2),
+  }));
+  const buyVolume = wideRowVolumes.reduce((sum, row) => sum + row.buy, 0);
+  const sellVolume = wideRowVolumes.reduce((sum, row) => sum + row.sell, 0);
+  const wideEvent: ChartFootprintEvent = {
+    ...FOOTPRINT_EVENT,
+    bars: [
+      {
+        ...FOOTPRINT_EVENT.bars[0],
+        rows,
+        buyVolume: buyVolume.toFixed(2),
+        sellVolume: sellVolume.toFixed(2),
+      },
+    ],
+  };
+  await recordPaintedTexts(page);
+
+  const { collected } = await openFootprintCells(page, wideEvent);
+  const painted = await paintedTexts(page);
+  for (const { sell, buy } of wideRowVolumes) {
+    expect(painted).toContain(footprintVolumeText(sell));
+    expect(painted).toContain(footprintVolumeText(buy));
+  }
+  expect(painted).toContain(footprintVolumeText(sellVolume));
+  expect(painted).toContain(footprintVolumeText(buyVolume));
   expectNoErrors(collected);
 });
 

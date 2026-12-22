@@ -16,6 +16,7 @@ import {
   footprintTextScale,
   footprintTextWidthAt,
   footprintTextX,
+  type FootprintColumnText,
   type FootprintTextStyle,
   type FootprintTextWeight,
 } from './footprintTextSize';
@@ -195,6 +196,18 @@ function summarySpan(columns: FootprintBarColumns): FootprintColumn {
 }
 
 /**
+ * The strip a bar's summary reports on, or null while the strip is narrower than MIN_SUMMARY_BAR_WIDTH in css px and
+ * the bar writes neither its totals nor its box.
+ */
+function summaryStrip(columns: FootprintBarColumns, style: FootprintTextStyle): FootprintColumn | null {
+  const span = summarySpan(columns);
+  if (span.width / style.horizontalPixelRatio < MIN_SUMMARY_BAR_WIDTH) {
+    return null;
+  }
+  return span;
+}
+
+/**
  * The room one bar's summary has, in device pixels, from the strip's own left edge: the slot the bar stands in, less
  * SUMMARY_NEIGHBOUR_GAP css px, so the box of the bar beside it — which starts the same room right of its own strip —
  * never touches this one's. The room never falls under the strip itself, which the box always covers, however narrow
@@ -249,13 +262,28 @@ function totalMark(
   return { x: footprintTextX(column, align, style), y: totalsY, text, color, align, size: style.size };
 }
 
+/** The text the sell side's total is written as. */
+function sellTotalText({ sell }: FootprintBarSides): string {
+  return footprintVolumeText(sell);
+}
+
+/** The text the buy side's total is written as. */
+function buyTotalText({ buy }: FootprintBarSides): string {
+  return footprintVolumeText(buy);
+}
+
 /** The runs of a one-column bar's totals line: the sell total, the separator and the buy total. */
-function singleColumnTotalRuns({ buy, sell }: FootprintBarSides): FootprintTotalRun[] {
+function singleColumnTotalRuns(sides: FootprintBarSides): FootprintTotalRun[] {
   return [
-    { text: footprintVolumeText(sell), color: SELL_TOTAL_COLOR },
+    { text: sellTotalText(sides), color: SELL_TOTAL_COLOR },
     { text: TOTALS_SEPARATOR, color: TOTAL_TEXT_COLOR },
-    { text: footprintVolumeText(buy), color: BUY_TOTAL_COLOR },
+    { text: buyTotalText(sides), color: BUY_TOTAL_COLOR },
   ];
+}
+
+/** The one line a one-column bar writes its totals in: the runs written one after another. */
+function totalsLineText(runs: readonly FootprintTotalRun[]): string {
+  return runs.map((run) => run.text).join('');
 }
 
 /**
@@ -271,7 +299,7 @@ function singleColumnTotals(
   room: number,
 ): FootprintTextMark[] {
   const runs = singleColumnTotalRuns(sides);
-  const line = runs.map((run) => run.text).join('');
+  const line = totalsLineText(runs);
   if (!footprintTextFits(totalsLineBox(room, style), line, style)) {
     return [];
   }
@@ -297,10 +325,36 @@ function totalsTexts(
     return singleColumnTotals(sides, columns, totalsY, style, room);
   }
   const marks = [
-    totalMark(columns.sell, 'sell', footprintVolumeText(sides.sell), SELL_TOTAL_COLOR, totalsY, style),
-    totalMark(columns.buy, 'buy', footprintVolumeText(sides.buy), BUY_TOTAL_COLOR, totalsY, style),
+    totalMark(columns.sell, 'sell', sellTotalText(sides), SELL_TOTAL_COLOR, totalsY, style),
+    totalMark(columns.buy, 'buy', buyTotalText(sides), BUY_TOTAL_COLOR, totalsY, style),
   ];
   return marks.filter((mark): mark is FootprintTextMark => mark !== null);
+}
+
+/**
+ * The totals a bar writes under its columns, each with the width in device pixels it may use: each side's total under
+ * its own column in the two-column layout, or the one joined line fitted against the room the bar's slot leaves in the
+ * single-column layout, and none while the strip is narrower than MIN_SUMMARY_BAR_WIDTH.
+ */
+export function footprintTotalsColumnTexts(
+  footprint: BarFootprint,
+  columns: FootprintBarColumns,
+  barSpacing: number,
+  values: FootprintValues,
+  style: FootprintTextStyle,
+): FootprintColumnText[] {
+  const span = summaryStrip(columns, style);
+  if (span === null) {
+    return [];
+  }
+  const sides = footprintBarSides(footprint, values);
+  if (layoutOfColumns(columns) === 'single-column') {
+    return [{ text: totalsLineText(singleColumnTotalRuns(sides)), width: summaryRoom(span, barSpacing, style) }];
+  }
+  return [
+    { text: sellTotalText(sides), width: columns.sell.width },
+    { text: buyTotalText(sides), width: columns.buy.width },
+  ];
 }
 
 /**
@@ -436,8 +490,8 @@ export function footprintSummaryLayout(
   settings: FootprintSummarySettings,
   style: FootprintTextStyle,
 ): FootprintSummaryLayout | null {
-  const span = summarySpan(columns);
-  if (span.width / style.horizontalPixelRatio < MIN_SUMMARY_BAR_WIDTH) {
+  const span = summaryStrip(columns, style);
+  if (span === null) {
     return null;
   }
   const room = summaryRoom(span, barSpacing, style);
