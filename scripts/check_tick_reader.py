@@ -408,12 +408,27 @@ class HistoryReaderSourceGuards(unittest.TestCase):
         # Two copies on two charts would both hold the host's history connection,
         # so the older chart removes itself and the highest chart id never gives way.
         on_timer = HISTORY_READER.split("void OnTimer()\n", 1)[1].split("void OnDeinit(", 1)[0]
-        self.assertIn("if(GiveWayToNewerCopy()) return;", on_timer)
-        self.assertLess(on_timer.index("if(GiveWayToNewerCopy()) return;"),
+        self.assertIn("if(GiveWayToNewerCopy(now)) return;", on_timer)
+        self.assertLess(on_timer.index("RefreshAliveMark(now);"),
+                        on_timer.index("if(GiveWayToNewerCopy(now)) return;"))
+        self.assertLess(on_timer.index("if(GiveWayToNewerCopy(now)) return;"),
                         on_timer.index("RunLoopTurn();"))
-        give_way = HISTORY_READER.split("bool GiveWayToNewerCopy()\n", 1)[1].split("int OnInit()\n", 1)[0]
+        give_way = HISTORY_READER.split("bool GiveWayToNewerCopy(const ulong now)\n", 1)[1].split(
+            "int OnInit()\n", 1
+        )[0]
         self.assertIn("if(chart<=own_chart) continue;", give_way)
+        self.assertIn("if(now>(ulong)alive_ms+BRIDGE_READER_ALIVE_MAX_AGE_MS) continue;", give_way)
         self.assertIn("LeaveChart();", give_way)
+        on_deinit = HISTORY_READER.split("void OnDeinit(const int reason)\n", 1)[1]
+        self.assertIn("GlobalVariableDel(AliveMark(ChartID()));", on_deinit)
+
+    def test_history_reader_never_queries_another_chart(self):
+        # A chart function on another chart runs on that chart's queue and never
+        # returns while the chart is closing, which would freeze the reader for good;
+        # the reader finds another copy through the mark it keeps instead.
+        self.assertNotIn("ChartGetString(", HISTORY_READER)
+        self.assertNotIn("ChartFirst(", HISTORY_READER)
+        self.assertNotIn("ChartNext(", HISTORY_READER)
 
     def test_page_indexes_live_only_as_long_as_their_page(self):
         # CHashMap::Clear keeps its buckets at peak size, so an index lives only

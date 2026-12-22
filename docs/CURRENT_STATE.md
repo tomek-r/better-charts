@@ -114,7 +114,7 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   restarting at a later quote otherwise: the one deliberate exception to the rule
   that the EA reads no ticks itself, since every tick read is the history reader's.
 - History needs the running history reader: the read-only
-  `BetterChartsHistoryReader` (an expert advisor, version 1.006, on a chart of its
+  `BetterChartsHistoryReader` (an expert advisor, version 1.007, on a chart of its
   own because MT5 runs one expert per chart) opens its own connection to the bridge
   port and is the only program that serves history — the chart's window,
   older-history pages for any symbol, indicator series, every tick read (those
@@ -162,7 +162,10 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   start after a long pause, when MT5 has many ticks to fetch, is not measured yet.
   The reader 1.006, which no longer skips a bar when no bar opens at a page's
   anchor, has not been compiled in MetaEditor or run on a real terminal yet, and
-  neither has 1.005. EA 1.029, which waits for a symbol MT5 has not loaded
+  neither has 1.005. The reader 1.007, which no longer asks other charts for their
+  program (a call that can block for good while a chart closes: the likely cause of
+  a reader that stopped answering right after an MT5 start), has not been compiled in
+  MetaEditor or run on a real terminal yet either. EA 1.029, which waits for a symbol MT5 has not loaded
   instead of ending the session, has not been compiled in MetaEditor or run on a
   real terminal yet; nor has EA 1.030, which repeats the newest millisecond of
   each live tick frame. The mock's four modes (`smoke`, `reconcile`, `search`,

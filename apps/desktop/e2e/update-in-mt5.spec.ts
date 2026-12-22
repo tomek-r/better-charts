@@ -8,7 +8,7 @@ const OUTDATED_BRIDGE_MESSAGE =
 
 /** The history reader version refusal, worded as the Rust handshake words it. */
 const OUTDATED_HISTORY_READER_MESSAGE =
-  'App requires MT5 history reader version 1.006, but installed history reader version is 1.005. Update and reattach the history reader in MT5.';
+  'App requires MT5 history reader version 1.007, but installed history reader version is 1.006. Update and reattach the history reader in MT5.';
 
 /** A history request never answered, so the adapter hits its 12 s timeout under the paused clock. */
 const NEVER_ANSWERED_HISTORY_MS = 600_000;
