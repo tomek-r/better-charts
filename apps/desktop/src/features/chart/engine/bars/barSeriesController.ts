@@ -97,6 +97,18 @@ export class BarSeriesController {
   }
 
   /**
+   * The prices the bar at `index` offers the drawing magnet: none while the bars are hidden and none for
+   * an index without a bar.
+   */
+  magnetPrices(index: number): readonly number[] | undefined {
+    const bar = this.cache[index];
+    if (bar === undefined || this.barsHidden) {
+      return undefined;
+    }
+    return this.barStyle.magnetPrices(index, bar, this.cache[index - 1]);
+  }
+
+  /**
    * The colour the current bar style gives a rising or a falling bar, which the last day change takes; null
    * for a style with no up and down colours, whose legend then keeps its own label colour.
    */

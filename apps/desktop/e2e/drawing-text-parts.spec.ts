@@ -124,15 +124,17 @@ function pressAt(tool: PointDrawingTool, { x, y }: PanePoint): void {
 
 /**
  * Places one test drawing with two presses, selects it and paints it, so its cue and its text box are the ones
- * on offer: the handle sits on its first anchor unless the test puts it somewhere else.
+ * on offer: the handle sits on its first anchor unless the test puts it somewhere else, and the host locks every
+ * drawing only when the test says so.
  */
-function selectedTestDrawing(handleAt: PanePoint = FIRST_ANCHOR_POINT): TestDrawing {
+function selectedTestDrawing(handleAt: PanePoint = FIRST_ANCHOR_POINT, drawingsLocked?: () => boolean): TestDrawing {
   const requests: ChartDrawingTextEditRequest[] = [];
   const paintedParts: Array<string | undefined> = [];
   let repaints = 0;
   let changes = 0;
   const host: ChartToolHost = {
     ...createPreviewToolHost(),
+    ...(drawingsLocked === undefined ? {} : { drawingsLocked }),
     requestRepaint: () => {
       repaints += 1;
     },
@@ -236,6 +238,15 @@ test.describe('a drawing that holds several texts', () => {
     const before = drawing.repaintCount();
     drawing.tool.pointerLeave();
     expect(drawing.repaintCount()).toBe(before + 1);
+    drawing.tool.drawDrawing(TEST_PAINT_TARGET, drawing.drawingId);
+    expect(paintedLast(drawing)).toBeUndefined();
+  });
+
+  test('a host that locks every drawing paints no hovered part', () => {
+    const drawing = selectedTestDrawing(FIRST_ANCHOR_POINT, () => true);
+    const before = drawing.repaintCount();
+    drawing.tool.pointerHover(PART_POINT.x, PART_POINT.y);
+    expect(drawing.repaintCount()).toBe(before);
     drawing.tool.drawDrawing(TEST_PAINT_TARGET, drawing.drawingId);
     expect(paintedLast(drawing)).toBeUndefined();
   });

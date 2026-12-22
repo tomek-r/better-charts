@@ -7,6 +7,7 @@ import type { SettingInputDefinition } from '../settings/settingInputs';
 import type { SettingStyleDefinition } from '../settings/settingStyles';
 import type { DrawingPaneId } from '../drawings/drawingPaneStore';
 import type { ChartDrawingPointRule, ChartDrawingRules, ChartToolDrawings } from '../drawings/toolDrawings';
+import type { DrawingMagnet } from './drawingMagnet';
 
 /** The viewport geometry a tool hit-tests against, in pane CSS pixels. */
 export interface ChartToolGeometry {
@@ -261,6 +262,11 @@ export interface ChartToolHost {
   /** A user edit changed a committed drawing; reported for saving. Never called from reset or import. */
   drawingsChanged(): void;
   /**
+   * Whether every drawing is locked against pointer edits, which leaves no drawing editable or hoverable.
+   * Omitted by a host that never locks every drawing, whose tools then treat each drawing's own lock alone.
+   */
+  drawingsLocked?(): boolean;
+  /**
    * Asks the app to edit one drawing's text in place: the request stands on the pane point the text, or
    * the `+ Add text` cue, was painted at, and names the setting the edit writes. Omitted on a chart whose
    * app shows no editor, which then drops the request.
@@ -280,6 +286,12 @@ export interface ChartToolHost {
    */
   formatTimeLabel?: (timeMs: number) => string;
   /**
+   * The price the drawing magnet snaps `price` to at pane x, unchanged while the magnet is off, the call
+   * runs on another pane or no bar lies under x. Omitted by a host without a magnet, whose tools place the
+   * pointer's own price.
+   */
+  magnetPriceAt?: (x: number, price: number) => number;
+  /**
    * The panes the drawings live on. Omitted by a host with only a price pane, whose tools then place,
    * select and edit every drawing on it.
    */
@@ -289,8 +301,17 @@ export interface ChartToolHost {
 /** What the owner of a tool set supplies; the set adds the drawing callbacks, the timeframe check and Shift. */
 export type ChartToolHostBase = Omit<
   ChartToolHost,
-  'drawingShownOnTimeframe' | 'drawingPlaced' | 'drawingsChanged' | 'panes' | 'isShiftHeld'
->;
+  | 'drawingShownOnTimeframe'
+  | 'drawingPlaced'
+  | 'drawingsChanged'
+  | 'drawingsLocked'
+  | 'panes'
+  | 'magnetPriceAt'
+  | 'isShiftHeld'
+> & {
+  /** The chart's drawing magnet, which the set asks for the pane each tool call runs on. */
+  readonly magnet: DrawingMagnet;
+};
 
 /** Why the host resets its tools. */
 export type ChartToolResetReason = 'symbol' | 'disconnect' | 'session';

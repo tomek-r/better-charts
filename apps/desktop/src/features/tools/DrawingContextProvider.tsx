@@ -1,6 +1,8 @@
 import { createContext, useMemo, useState, type ReactNode } from 'react';
 import { useRequiredContext } from '../../shared/context/useRequiredContext';
 import { FavoriteToolsContext, createFavoriteDrawingToolsStore } from './favorites/favoriteDrawingTools';
+import { MagnetContext, createMagnetStore } from './magnet/magnetSettings';
+import { LockContext, createLockStore } from './lock/lockSettings';
 import type { ChartToolId } from './registry';
 import { InlineTextEditContext, createInlineTextEditStore } from './drawingToolbar/inlineTextEditStore';
 
@@ -18,11 +20,10 @@ const DrawingContext = createContext<DrawingState | null>(null);
  * its consumers re-render only when the active tool changes — not on every
  * chart tick that updates the workspace.
  *
- * It also creates the two stores the drawing tools share with the app: the
- * starred tools and the requests for an inline text editor. Both are created by
- * this provider's own lazy initializer, so each mounted workspace starts from
- * storage instead of from another workspace's state, and nothing here is a
- * module global.
+ * It also creates the stores the drawing tools share with the app: the starred tools, the requests for an
+ * inline text editor, the magnet's settings and the chart lock's settings. Each is created by this provider's
+ * own lazy initializer, so every mounted workspace starts from storage instead of from another workspace's
+ * state, and nothing here is a module global.
  */
 export function DrawingContextProvider({
   activeChartToolId,
@@ -35,12 +36,18 @@ export function DrawingContextProvider({
   );
   const [favoriteStore] = useState(() => createFavoriteDrawingToolsStore());
   const [inlineTextEditStore] = useState(() => createInlineTextEditStore());
+  const [magnetStore] = useState(() => createMagnetStore());
+  const [lockStore] = useState(() => createLockStore());
 
   return (
     <FavoriteToolsContext value={favoriteStore}>
-      <InlineTextEditContext value={inlineTextEditStore}>
-        <DrawingContext value={value}>{children}</DrawingContext>
-      </InlineTextEditContext>
+      <MagnetContext value={magnetStore}>
+        <LockContext value={lockStore}>
+          <InlineTextEditContext value={inlineTextEditStore}>
+            <DrawingContext value={value}>{children}</DrawingContext>
+          </InlineTextEditContext>
+        </LockContext>
+      </MagnetContext>
     </FavoriteToolsContext>
   );
 }

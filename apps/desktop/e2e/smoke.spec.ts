@@ -281,16 +281,22 @@ test('the chart paints when the webview reports the invalid language tag "C" (Li
 });
 
 test.describe('tool rail', () => {
-  test('the pointer group, the line tools, Fibonacci and Gann tools and Fixed range volume profile are the entries; group menu closed by default', async ({
+  test('the pointer group, the line tools, Fibonacci and Gann tools, the profile, magnet and lock are the six entries; group menu closed by default', async ({
     page,
   }) => {
     const { pageErrors, consoleErrors } = await gotoWithStub(page);
     const buttons = page.locator('.tool-rail .tool-rail-btn');
-    await expect(buttons).toHaveCount(4);
+    await expect(buttons).toHaveCount(6);
     await expect(buttons.nth(0)).toHaveAttribute('aria-label', 'Pointer tools');
     await expect(buttons.nth(1)).toHaveAttribute('aria-label', 'Trend line tools');
     await expect(buttons.nth(2)).toHaveAttribute('aria-label', 'Fibonacci and Gann tools');
     await expect(buttons.nth(3)).toHaveAttribute('aria-label', 'Fixed range volume profile');
+    await expect(buttons.nth(4)).toHaveAttribute('aria-label', 'Magnet');
+    await expect(buttons.nth(5)).toHaveAttribute('aria-label', 'Lock');
+    // The magnet opens the rail's last section, which holds the magnet and the lock.
+    await expect(page.locator('.tool-rail > :nth-last-child(3)')).toHaveClass('tool-rail-sep');
+    await expect(page.locator('.tool-rail > :nth-last-child(2)')).toHaveAttribute('data-tool-group', 'magnet');
+    await expect(page.locator('.tool-rail > :last-child')).toHaveAttribute('data-tool-group', 'lock');
     // The pointer group's head shows the active tool — the arrow pointer here.
     await expect(buttons.nth(0)).toHaveClass(/active/);
     await expect(buttons.nth(0).locator('.drawing-tool-icon')).toHaveAttribute('data-icon', 'arrow');

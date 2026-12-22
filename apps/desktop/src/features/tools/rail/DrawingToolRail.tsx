@@ -2,6 +2,9 @@ import { Fragment, useRef, useState } from 'react';
 import { CHART_TOOL_PLUGINS, type ChartToolId, type RegisteredChartToolPlugin } from '../registry';
 import { DrawingToolIcon } from './DrawingToolIcon';
 import { DrawingToolRailGroup, type RailGroup } from './DrawingToolRailGroup';
+import { MagnetRailControl, MAGNET_RAIL_ID } from '../magnet/MagnetRailControl';
+import { LockRailControl, LOCK_RAIL_ID } from '../lock/LockRailControl';
+import type { RailMenuProps } from './RailMenuEntry';
 import { useRailFlyout } from './useRailFlyout';
 import { useChartDrawn } from '../../chart/useChartDrawn';
 
@@ -57,6 +60,22 @@ const GROUP_OF_TOOL = new Map<ChartToolId, string>(
 const FIRST_DRAWING_INDEX = RAIL_LAYOUT.findIndex(placesDrawings);
 const SEPARATOR_INDEX = FIRST_DRAWING_INDEX < 0 ? RAIL_LAYOUT.length : FIRST_DRAWING_INDEX;
 
+/**
+ * The seven menu props the rail hands one entry that switches something of its own: only one menu stands
+ * open at a time, and only the arrow tab the pointer reveals shows beside its head.
+ */
+function railMenuProps(id: string, rail: ReturnType<typeof useRailFlyout>): RailMenuProps {
+  return {
+    menuOpen: rail.openGroupId === id,
+    revealed: rail.revealedGroupId === id,
+    onToggleMenu: () => rail.toggleFlyout(id),
+    onCloseMenu: rail.closeFlyout,
+    onReveal: () => rail.setRevealedGroupId(id),
+    onRevealEnd: () => rail.setRevealedGroupId(null),
+    onRegisterHead: (element) => rail.registerHead(id, element),
+  };
+}
+
 /** A tool with no group: one rail button that activates it. */
 function DirectRailButton({
   plugin,
@@ -94,6 +113,10 @@ function DirectRailButton({
  * active. Escape closes the menu — and only the menu — returning focus to the group's icon and
  * taking the chevron away with it; a click outside closes it too. The tab is revealed by the
  * pointer, so it reappears on the next hover.
+ *
+ * The magnet and the lock close the rail behind a separator of their own. The magnet's head switches the
+ * magnet on and off and the lock's head switches the lock its mode names, each with its own menu behind the
+ * arrow tab beside it; neither is a drawing tool, so the active tool stays put.
  */
 export function DrawingToolRail({
   activeChartToolId,
@@ -105,8 +128,8 @@ export function DrawingToolRail({
   /** Hidden while no chart is drawn: the tools would have nothing to act on. */
   const chartDrawn = useChartDrawn();
   const railRef = useRef<HTMLElement>(null);
-  const { openGroupId, revealedGroupId, setRevealedGroupId, closeFlyout, toggleFlyout, registerHead } =
-    useRailFlyout(railRef);
+  const rail = useRailFlyout(railRef);
+  const { openGroupId, revealedGroupId, setRevealedGroupId, closeFlyout, toggleFlyout, registerHead } = rail;
   /** The member each group picked last: the head names it whenever no member of that group is active. */
   const [lastPickedByGroup, setLastPickedByGroup] = useState<Record<string, ChartToolId>>({});
   const pick = (tool: ChartToolId) => {
@@ -139,6 +162,9 @@ export function DrawingToolRail({
           )}
         </Fragment>
       ))}
+      <span className="tool-rail-sep" aria-hidden="true" />
+      <MagnetRailControl {...railMenuProps(MAGNET_RAIL_ID, rail)} />
+      <LockRailControl {...railMenuProps(LOCK_RAIL_ID, rail)} />
     </nav>
   );
 }

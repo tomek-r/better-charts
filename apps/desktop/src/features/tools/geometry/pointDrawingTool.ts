@@ -23,6 +23,7 @@ import type {
 import {
   anchorFromPointer,
   fromDrawingPoint,
+  magnetAnchorFromPointer,
   slotOrZeroOf,
   timePriceOf,
   toDrawingPoint,
@@ -318,7 +319,7 @@ export class PointDrawingTool implements ChartTool {
       return this.moveDrag(x, y);
     }
     if (this.placement.length > 0) {
-      this.hover = anchorFromPointer(this.host, x, y, this.spec.anchorKind) ?? this.hover;
+      this.hover = magnetAnchorFromPointer(this.host, x, y, this.spec.anchorKind) ?? this.hover;
       this.host.requestRepaint();
       return true;
     }
@@ -335,7 +336,7 @@ export class PointDrawingTool implements ChartTool {
    */
   pointerHover(x: number, y: number): void {
     if (this.placement.length > 0) {
-      this.hover = anchorFromPointer(this.host, x, y, this.spec.anchorKind) ?? this.hover;
+      this.hover = magnetAnchorFromPointer(this.host, x, y, this.spec.anchorKind) ?? this.hover;
       this.host.requestRepaint();
       return;
     }
@@ -443,7 +444,7 @@ export class PointDrawingTool implements ChartTool {
 
   /** The first press of a drawing: inside the pane the placement tool consumes it, anchored or not. */
   private beginPlacement(x: number, y: number): boolean {
-    const anchor = anchorFromPointer(this.host, x, y, this.spec.anchorKind);
+    const anchor = magnetAnchorFromPointer(this.host, x, y, this.spec.anchorKind);
     if (anchor !== null) {
       this.pressed = anchor;
       this.hover = anchor;
@@ -604,8 +605,14 @@ export class PointDrawingTool implements ChartTool {
     return this.spec.textBoxAt?.(x, y, this.contextFor(entry)) ?? null;
   }
 
-  /** The selected drawing while it accepts edits: a locked or hidden drawing never does. */
+  /**
+   * The selected drawing while it accepts edits: none while the host locks every drawing, nor one that is
+   * locked or hidden itself.
+   */
   private selectedEditableEntry(): ChartDrawingEntry<PointDrawing> | undefined {
+    if (this.host.drawingsLocked?.() === true) {
+      return undefined;
+    }
     return this.drawings.entries().find((entry) => entry.selected && entry.visible && !entry.locked);
   }
 
@@ -686,7 +693,10 @@ export class PointDrawingTool implements ChartTool {
     if (drag === null) {
       return false;
     }
-    const target = anchorFromPointer(this.host, x, y, this.spec.anchorKind);
+    const target =
+      drag.handle === null
+        ? anchorFromPointer(this.host, x, y, this.spec.anchorKind)
+        : magnetAnchorFromPointer(this.host, x, y, this.spec.anchorKind);
     if (target === null) {
       return false;
     }

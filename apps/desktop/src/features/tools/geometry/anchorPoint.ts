@@ -42,9 +42,34 @@ export function anchorFromPointer(
   y: number,
   kind: ChartDrawingAnchor,
 ): GeometricAnchor | null {
+  return pointerAnchor(host, x, y, kind, (price) => price);
+}
+
+/**
+ * The anchor a pointer at (x, y) names with its price snapped by the drawing magnet, the time part
+ * staying the pointer's own. The same as `anchorFromPointer` while the host has no magnet, the magnet is
+ * off, the call runs on another pane or no bar lies under x.
+ */
+export function magnetAnchorFromPointer(
+  host: ChartToolHost,
+  x: number,
+  y: number,
+  kind: ChartDrawingAnchor,
+): GeometricAnchor | null {
+  return pointerAnchor(host, x, y, kind, (price) => host.magnetPriceAt?.(x, price) ?? price);
+}
+
+/** The anchor a pointer names, its price passed through `priceFor`, which a time-only anchor skips. */
+function pointerAnchor(
+  host: ChartToolHost,
+  x: number,
+  y: number,
+  kind: ChartDrawingAnchor,
+  priceFor: (price: number) => number,
+): GeometricAnchor | null {
   if (kind === 'price') {
     const price = priceUnder(host, y);
-    return price === undefined ? null : { price };
+    return price === undefined ? null : { price: priceFor(price) };
   }
   const timeMs = timeUnderX(host, x);
   if (timeMs === undefined) {
@@ -54,7 +79,7 @@ export function anchorFromPointer(
     return { timeMs };
   }
   const price = priceUnder(host, y);
-  return price === undefined ? null : { timeMs, price };
+  return price === undefined ? null : { timeMs, price: priceFor(price) };
 }
 
 /**
