@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { LinePreview } from '../../../shared/ui/colorPicker/LinePreview';
 import { palette } from '../../../shared/theme/palette';
-import type { SettingValues } from '../../chart/engine/settings/settingInputs';
+import type { SettingInputDefinition, SettingValues } from '../../chart/engine/settings/settingInputs';
 import {
   SETTING_STYLE_LINE_STYLES,
   SETTING_STYLE_LINE_WIDTHS,
@@ -25,7 +25,7 @@ import {
   DrawingToolbarPopupRow,
   type CloseToolbarPopup,
 } from './DrawingToolbarPopup';
-import type { DrawingToolbarButtonId, ToolbarTabStop } from './drawingToolbarButtons';
+import { fillButtonShown, type DrawingToolbarButtonId, type ToolbarTabStop } from './drawingToolbarButtons';
 import { FillColorIcon, LineColorIcon, TextColorIcon } from './drawingToolbarIcons';
 
 /** The quick-style settings a tool's toolbar edits, by the ids it declares for them. */
@@ -44,17 +44,11 @@ const LINE_STYLE_LABELS: Readonly<Record<SettingStyleLineStyle, string>> = {
   dotted: 'Dotted',
 };
 
-/** The widths the quick-style menu offers, as plain numbers the drawing's own width compares against. */
+/** The widths the line-style row offers, as plain numbers the drawing's own width compares against. */
 const LINE_WIDTH_OPTIONS: readonly number[] = SETTING_STYLE_LINE_WIDTHS;
 
 /** The dash patterns the quick-style menu offers. */
 const LINE_STYLE_OPTIONS: readonly SettingStyleLineStyle[] = SETTING_STYLE_LINE_STYLES;
-
-/** The settings key the text size is stored under: the id of the text label's font-size input. */
-const TEXT_SIZE_INPUT_ID = 'fontSize';
-
-/** The text the width and dash buttons show while the rows they edit disagree. */
-const MIXED_LABEL = 'Mixed';
 
 /** How thick the dash previews are drawn, in pane CSS px. */
 const PREVIEW_DASH_WIDTH = 2;
@@ -65,14 +59,26 @@ const MENU_PREVIEW_PIXELS = 24;
 /** How wide the dash button's own preview is drawn, in pane CSS px. */
 const DASH_FACE_PIXELS = 20;
 
+/** The widest stroke a menu row samples in full, in px: a wider one would stretch the row it sits in. */
+const SAMPLE_WIDTH_LIMIT_PX = 4;
+
+/** The settings key the text size is stored under: the id of the text label's font-size input. */
+const TEXT_SIZE_INPUT_ID = 'fontSize';
+
+/** The text the width and dash buttons show while the rows they edit disagree. */
+const MIXED_LABEL = 'Mixed';
+
 /** A colour the settings store under one key; a key that holds none falls back to the chart's label colour. */
 function colorAt(settings: SettingValues, key: string): string {
   const color = settings[key];
   return typeof color === 'string' ? color : palette.text;
 }
 
-/** One width choice as the quick-style menu samples it. */
-function widthMenuPreview(width: number): ReactNode {
+/** A sample of one width beside its name: a width the row has no room for shows its name alone. */
+function widthPreviewOf(width: number): ReactNode {
+  if (width > SAMPLE_WIDTH_LIMIT_PX) {
+    return null;
+  }
   return <LinePreview color="currentColor" width={width} dash="solid" pixelWidth={MENU_PREVIEW_PIXELS} />;
 }
 
@@ -96,12 +102,12 @@ function dashOptionLabel(dash: SettingStyleLineStyle): string {
 
 /** The width button's face: the width it shows, or Mixed while the widths it edits disagree. */
 function lineWidthFaceText(width: number | undefined): string {
-  return width === undefined ? MIXED_LABEL : `— ${width}px`;
+  return width === undefined ? MIXED_LABEL : `— ${pixelLabelOf(width)}`;
 }
 
-/** What one width choice is called in the width menu. */
-function widthOptionLabel(width: number): string {
-  return `${width}px`;
+/** What one pixel size is called in a quick-style menu or on its button. */
+function pixelLabelOf(pixels: number): string {
+  return `${pixels}px`;
 }
 
 /** One every-line width target as the width it holds, or undefined while it holds none. */
@@ -207,11 +213,62 @@ function QuickChoiceButton<Value extends string | number>({
   );
 }
 
+/** What the line width button shows and writes. */
+interface WidthControl {
+  readonly widths: readonly number[];
+  readonly current: number;
+  readonly updatesOf: (picked: number) => SettingValues;
+}
+
+/** What the line style button shows and writes. */
+interface StyleControl {
+  readonly current: SettingStyleLineStyle;
+  readonly updatesOf: (picked: SettingStyleLineStyle) => SettingValues;
+}
+
 /**
- * What the line colour button shows and writes. A tool with a one-colour row paints every line from that
+ * The line colour button of one drawing, or null for a tool whose lines carry no colour of their own. A tool
+ * with every-line colours edits them all, a tool with a line row edits that row, and a tool whose line is a
+ * colour row of its own edits that row's colour.
+ */
+function lineColorControlOf(ids: QuickStyleIds, settings: SettingValues): LineColorControl | null {
+  if (ids.everyLine !== undefined && ids.everyLine.colors.length > 0) {
+    return everyLineColorControl(settings, ids.everyLine.colors);
+  }
+  if (ids.strokeColorId !== undefined) {
+    return strokeColorRowControl(settings, ids.strokeColorId);
+  }
+  if (ids.lineStyleId === undefined) {
+    return null;
+  }
+  return lineRowColorControl(settings, ids.lineStyleId, ids.oneColorStyleId);
+}
+
+/**
+ * The line colour button of a drawing whose colour paints every line at once: it shows the first
+ * colour row's colour, and a pick writes every row's colour without switching the one-colour row.
+ */
+function everyLineColorControl(settings: SettingValues, colors: readonly string[]): LineColorControl {
+  const firstColorKey = colors[0];
+  return {
+    activeColor: colorAt(settings, firstColorKey),
+    updatesOf: (picked) => everyLineColorUpdatesOf(colors, picked),
+  };
+}
+
+/** The line colour button of a drawing whose line colour is a colour row of its own. */
+function strokeColorRowControl(settings: SettingValues, strokeColorId: string): LineColorControl {
+  const strokeColorKey = settingStyleKey(strokeColorId, 'color');
+  return {
+    activeColor: colorAt(settings, strokeColorKey),
+    updatesOf: (picked) => ({ [strokeColorKey]: picked }),
+  };
+}
+
+/**
+ * The line colour button of a tool with a line row. A tool with a one-colour row paints every line from that
  * row, so the button reads its colour while the row is on and a pick turns the row on and sets it, which
- * carries the chosen colour and its alpha to the median, the tines and the bands alike. A tool without one
- * edits the line's own colour row.
+ * carries the chosen colour and its alpha to the median, the tines and the bands alike.
  */
 function lineRowColorControl(
   settings: SettingValues,
@@ -234,45 +291,76 @@ function lineRowColorControl(
   };
 }
 
+/** The colour key the fill button edits, or null for a tool that shows no fill button now. */
+function fillColorKeyOf(ids: QuickStyleIds, settings: SettingValues): string | null {
+  if (ids.fillColorId === undefined || !fillButtonShown(ids, settings)) {
+    return null;
+  }
+  return settingStyleKey(ids.fillColorId, 'color');
+}
+
 /**
- * The line colour button of a drawing whose colour paints every line at once: it shows the first
- * colour row's colour, and a pick writes every row's colour without switching the one-colour row.
+ * What the line width button shows and writes, or null for a tool whose line carries no width. A tool with a
+ * line row picks one of the widths that row offers; a tool whose width is an input of its own picks one of the
+ * widths that input declares, so the widths are listed in one place only.
  */
-function everyLineColorControl(settings: SettingValues, colors: readonly string[]): LineColorControl {
-  const firstColorKey = colors[0];
+function lineWidthControl(
+  ids: QuickStyleIds,
+  inputs: readonly SettingInputDefinition[],
+  settings: SettingValues,
+): WidthControl | null {
+  const { lineStyleId, widthInputId } = ids;
+  if (lineStyleId !== undefined) {
+    return {
+      widths: LINE_WIDTH_OPTIONS,
+      current: readLineStyle(settings, lineStyleId).width,
+      updatesOf: (picked) => ({ [settingStyleKey(lineStyleId, 'width')]: picked }),
+    };
+  }
+  if (widthInputId === undefined) {
+    return null;
+  }
+  const widthInput = inputs.find((input) => input.id === widthInputId);
+  if (widthInput === undefined || widthInput.kind !== 'int') {
+    return null;
+  }
+  const stored = settings[widthInputId];
   return {
-    activeColor: colorAt(settings, firstColorKey),
-    updatesOf: (picked) => everyLineColorUpdatesOf(colors, picked),
+    widths: (widthInput.options ?? []).map((option) => option.value),
+    current: typeof stored === 'number' ? stored : widthInput.defaultValue,
+    updatesOf: (picked) => ({ [widthInputId]: picked }),
   };
 }
 
-/** The line colour button of one drawing, from its every-line colours or its single line row. */
-function lineColorControlOf(ids: QuickStyleIds, settings: SettingValues): LineColorControl | null {
-  if (ids.everyLine !== undefined && ids.everyLine.colors.length > 0) {
-    return everyLineColorControl(settings, ids.everyLine.colors);
-  }
-  if (ids.lineStyleId === undefined) {
+/** What the line style button shows and writes, or null for a tool whose lines are always solid. */
+function lineStyleControl(ids: QuickStyleIds, settings: SettingValues): StyleControl | null {
+  const { lineStyleId } = ids;
+  if (lineStyleId === undefined) {
     return null;
   }
-  return lineRowColorControl(settings, ids.lineStyleId, ids.oneColorStyleId);
+  return {
+    current: readLineStyle(settings, lineStyleId).style,
+    updatesOf: (picked) => ({ [settingStyleKey(lineStyleId, 'style')]: picked }),
+  };
 }
 
 interface LineWidthButtonProps {
+  readonly widths: readonly number[];
   readonly width: number | undefined;
   readonly onPick: (width: number) => void;
   readonly tabStop: ToolbarTabStop;
 }
 
 /** The width menu button of a line: its face reads the width, or Mixed while its rows disagree. */
-function LineWidthButton({ width, onPick, tabStop }: LineWidthButtonProps) {
+function LineWidthButton({ widths, width, onPick, tabStop }: LineWidthButtonProps) {
   return (
     <QuickChoiceButton
       label={LINE_WIDTH_LABEL}
       face={<span className="drawing-toolbar-line-width">{lineWidthFaceText(width)}</span>}
-      options={LINE_WIDTH_OPTIONS}
+      options={widths}
       current={width}
-      labelOf={widthOptionLabel}
-      previewOf={widthMenuPreview}
+      labelOf={pixelLabelOf}
+      previewOf={widthPreviewOf}
       onPick={onPick}
       {...tabStop}
     />
@@ -316,6 +404,7 @@ function EveryLineLineButtons({ everyLine, settings, onChange, tabStop }: EveryL
     <>
       {everyLine.widths.length === 0 ? null : (
         <LineWidthButton
+          widths={LINE_WIDTH_OPTIONS}
           width={commonWidth}
           onPick={(picked) => onChange(everyLineUpdatesOf(everyLine.widths, picked))}
           tabStop={tabStop('lineWidth')}
@@ -335,6 +424,8 @@ function EveryLineLineButtons({ everyLine, settings, onChange, tabStop }: EveryL
 export interface QuickStyleControlsProps {
   /** The quick styles the drawing's tool declares; only the ids it names get a button. */
   readonly ids: QuickStyleIds;
+  /** The inputs the drawing's tool declares, which the line width button takes the widths it offers from. */
+  readonly inputs: readonly SettingInputDefinition[];
   /** The settings the drawing is shown with, resolved against the tool's schema. */
   readonly settings: SettingValues;
   /** Applies one setting change to the drawing. */
@@ -344,15 +435,17 @@ export interface QuickStyleControlsProps {
 }
 
 /**
- * The quick-style buttons of one drawing, between the toolbar's grip and its settings button: the line,
- * fill and text colours on the colour picker, and the text's size together with the line's width and dash
- * pattern on small menus.
+ * The quick-style buttons of one drawing, between the toolbar's grip and its settings button: the line, fill
+ * and text colours on the colour picker, and the text's size together with the line's width and dash pattern
+ * on small menus. Each button is there only for the ids its tool declares, and only while the styles it
+ * depends on are on.
  */
-export function QuickStyleControls({ ids, settings, onChange, tabStop }: QuickStyleControlsProps) {
-  const { lineStyleId, fillColorId, textColorId, everyLine } = ids;
+export function QuickStyleControls({ ids, inputs, settings, onChange, tabStop }: QuickStyleControlsProps) {
+  const { textColorId, everyLine } = ids;
   const lineColor = lineColorControlOf(ids, settings);
-  const fillColorKey = fillColorId === undefined ? null : settingStyleKey(fillColorId, 'color');
-  const lineStyle = lineStyleId === undefined ? null : readLineStyle(settings, lineStyleId);
+  const fillColorKey = fillColorKeyOf(ids, settings);
+  const lineWidth = lineWidthControl(ids, inputs, settings);
+  const lineStyle = lineStyleControl(ids, settings);
   const rawTextSize = settings[TEXT_SIZE_INPUT_ID];
   const textSize = typeof rawTextSize === 'number' ? rawTextSize : DEFAULT_TEXT_FONT_SIZE;
   return (
@@ -389,32 +482,33 @@ export function QuickStyleControls({ ids, settings, onChange, tabStop }: QuickSt
           </DrawingToolbarColorButton>
           <QuickChoiceButton
             label={TEXT_SIZE_LABEL}
-            face={<span className="drawing-toolbar-line-width">{textSize + 'px'}</span>}
+            face={<span className="drawing-toolbar-line-width">{pixelLabelOf(textSize)}</span>}
             options={TEXT_FONT_SIZE_OPTIONS}
             current={textSize}
-            labelOf={(option) => option + 'px'}
+            labelOf={pixelLabelOf}
             previewOf={() => null}
             onPick={(picked) => onChange({ [TEXT_SIZE_INPUT_ID]: picked })}
             {...tabStop('textSize')}
           />
         </>
       )}
+      {lineWidth === null ? null : (
+        <LineWidthButton
+          widths={lineWidth.widths}
+          width={lineWidth.current}
+          onPick={(picked) => onChange(lineWidth.updatesOf(picked))}
+          tabStop={tabStop('lineWidth')}
+        />
+      )}
+      {lineStyle === null ? null : (
+        <LineDashButton
+          dash={lineStyle.current}
+          onPick={(picked) => onChange(lineStyle.updatesOf(picked))}
+          tabStop={tabStop('lineStyle')}
+        />
+      )}
       {everyLine === undefined ? null : (
         <EveryLineLineButtons everyLine={everyLine} settings={settings} onChange={onChange} tabStop={tabStop} />
-      )}
-      {lineStyle === null || lineStyleId === undefined ? null : (
-        <>
-          <LineWidthButton
-            width={lineStyle.width}
-            onPick={(picked) => onChange({ [settingStyleKey(lineStyleId, 'width')]: picked })}
-            tabStop={tabStop('lineWidth')}
-          />
-          <LineDashButton
-            dash={lineStyle.style}
-            onPick={(picked) => onChange({ [settingStyleKey(lineStyleId, 'style')]: picked })}
-            tabStop={tabStop('lineStyle')}
-          />
-        </>
       )}
     </>
   );

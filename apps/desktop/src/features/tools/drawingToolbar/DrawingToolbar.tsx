@@ -10,7 +10,7 @@ import {
   TrashIcon,
 } from '../../../shared/ui/icons/drawingActionIcons';
 import { SettingsIcon } from '../../../shared/ui/icons/sharedIcons';
-import type { SettingValues } from '../../chart/engine/settings/settingInputs';
+import type { SettingInputDefinition, SettingValues } from '../../chart/engine/settings/settingInputs';
 import type { RegisteredChartToolPlugin } from '../registry';
 import type { DrawingVisualOrderDirection } from '../useDrawingCommands';
 import {
@@ -28,6 +28,8 @@ import { framePanelStyle, type DrawingToolbarPosition, type GripHandlers } from 
 
 /** Distance of the default position from the frame's top edge, in CSS px. */
 const DEFAULT_TOP_INSET_PX = 12;
+/** The inputs of a tool that declares no Inputs tab, which the quick-style controls then find no width in. */
+const NO_TOOL_INPUTS: readonly SettingInputDefinition[] = [];
 /** Arrow keys walk the buttons in reading order: right and left, with up and down as their vertical twins. */
 const FOCUS_STEPS: ArrowSteps = {
   ArrowRight: 1,
@@ -77,7 +79,7 @@ export function DrawingToolbar({
   onMoveVisualOrder,
   onClone,
 }: DrawingToolbarProps) {
-  const buttonOrder = drawingToolbarButtonOrder(plugin.toolbarStyle);
+  const buttonOrder = drawingToolbarButtonOrder(plugin.toolbarStyle, settings);
   const [tabStopIndex, setTabStopIndex] = useState(0);
   /** 0 for the one button Tab reaches; every other button is reached with the arrow keys. */
   const tabStop = (button: DrawingToolbarButtonId): ToolbarTabStop => {
@@ -120,7 +122,13 @@ export function DrawingToolbar({
         <GripIcon />
       </CommandButton>
       {quickStyles === undefined ? null : (
-        <QuickStyleControls ids={quickStyles} settings={settings} onChange={onSettingsChange} tabStop={tabStop} />
+        <QuickStyleControls
+          ids={quickStyles}
+          inputs={plugin.inputs ?? NO_TOOL_INPUTS}
+          settings={settings}
+          onChange={onSettingsChange}
+          tabStop={tabStop}
+        />
       )}
       <CommandButton
         label={DRAWING_SETTINGS_LABEL}

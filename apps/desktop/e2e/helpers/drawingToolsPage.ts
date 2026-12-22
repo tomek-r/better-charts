@@ -23,6 +23,12 @@ export const FIB_GANN_GROUP = 'fibGann';
 /** The flyout menu the Fibonacci and Gann group opens, named by its heading. */
 export const FIB_GANN_MENU = 'Fibonacci and Gann tools';
 
+/** The rail group the brushes, arrows and shapes share. */
+export const SHAPES_GROUP = 'shapes';
+
+/** The flyout menu the shapes group opens, named by its heading. */
+export const SHAPES_MENU = 'Brushes, arrows and shapes';
+
 /** The flyout's section headings, top to bottom. */
 export const FLYOUT_SECTIONS = ['Lines', 'Channels', 'Pitchforks'];
 

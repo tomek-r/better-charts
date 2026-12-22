@@ -743,6 +743,15 @@ Pitchfan, then Gann box, Gann square fixed, Gann square and Gann fan. They need 
   next value of the series 4.5, 9, 11.25, 18, 22.5, 36, 45 and its tenfolds. Holding it while a corner of a Gann square is
   dragged keeps the square's price per bar.
 
+The "Brushes, arrows and shapes" group holds Brush, Highlighter, Arrow marker, Arrow, Arrow mark up,
+Arrow mark down, Rectangle, Rotated rectangle, Path, Circle, Ellipse, Polyline, Triangle, Arc, Curve
+and Double curve. The Brush and Highlighter draw while the button is held and stay picked; a stroke
+of over 2000 points is thinned, never cut, and the Highlighter offers 8 to 96 px. The
+toolbar of both brushes sets their line color and width, and the Brush's background color while its background
+is on. Path and Polyline take a press per corner and end
+on a second press at the last point — the Polyline also closes on its first point — or on Escape.
+Rectangle has the shortcut Alt+Shift+R.
+
 Every drawing tool also draws on an indicator's own pane (Volume, RSI, MACD): its anchors take that pane's values,
 and it is picked, dragged, hidden by the pane's timeframes and removed there like a drawing on the price pane. Its
 price labels, stats and Coordinates tab use the pane's decimals, and pips are left out there. The record names the
@@ -765,7 +774,8 @@ values of that indicator's visible plots; a hidden indicator, a plot switched of
 there offer nothing, and so do levels and fills. A held Ctrl or Cmd inverts the magnet (a strong one while it is
 off, off while it is on) and Shift switches it off, neither of them changing the saved settings. Moving a whole
 drawing moves it with the raw pointer and does not snap, and a snapped price stays a drawing's price: it never
-becomes an order's entry, stop or limit.
+becomes an order's entry, stop or limit. A Brush or Highlighter stroke follows the raw pointer too, its first point
+included.
 
 The lock stands under the magnet. Its menu holds Lock drawings, Lock indicators and Lock all, and its padlock button
 switches the lock chosen last on and off; choosing Lock drawings or Lock indicators releases the other one, and Lock

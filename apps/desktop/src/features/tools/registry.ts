@@ -1,5 +1,10 @@
 import type { ChartToolPlugin } from './chartToolPlugin';
 import { arrowPlugin } from './arrow/arrowPlugin';
+import { arrowLinePlugin } from './arrows/arrowLinePlugin';
+import { arrowMarkerPlugin } from './arrows/arrowMarkerPlugin';
+import { arrowMarkDownPlugin, arrowMarkUpPlugin } from './arrows/arrowMarkPlugin';
+import { brushPlugin } from './brushes/brushPlugin';
+import { highlighterPlugin } from './brushes/highlighterPlugin';
 import { disjointChannelPlugin } from './channels/disjointChannelPlugin';
 import { flatTopBottomPlugin } from './channels/flatTopBottomPlugin';
 import { parallelChannelPlugin } from './channels/parallelChannelPlugin';
@@ -34,16 +39,25 @@ import { insidePitchforkPlugin } from './pitchforks/insidePitchforkPlugin';
 import { modifiedSchiffPitchforkPlugin } from './pitchforks/modifiedSchiffPitchforkPlugin';
 import { pitchforkPlugin } from './pitchforks/pitchforkPlugin';
 import { schiffPitchforkPlugin } from './pitchforks/schiffPitchforkPlugin';
+import { arcPlugin } from './shapes/arcPlugin';
+import { circlePlugin } from './shapes/circlePlugin';
+import { curvePlugin, doubleCurvePlugin } from './shapes/curvePlugin';
+import { ellipsePlugin } from './shapes/ellipsePlugin';
+import { pathPlugin } from './shapes/pathPlugin';
+import { polylinePlugin } from './shapes/polylinePlugin';
+import { rectanglePlugin } from './shapes/rectanglePlugin';
+import { rotatedRectanglePlugin } from './shapes/rotatedRectanglePlugin';
+import { trianglePlugin } from './shapes/trianglePlugin';
 
 /**
  * Every chart tool, pointers included, in rail order. Adding a tool is a folder
  * under `features/tools/` and one entry here; the controller, rail, icon and
  * lifecycle iterate this list.
  *
- * The line tools, the channels and the pitchforks stay in that order because a
- * flyout lists one section after another in registry order: the members of one
- * `railGroup` must sit together for their sections to come out as Lines,
- * Channels and Pitchforks.
+ * The line tools, the channels, the pitchforks and the shapes stay in that order
+ * because a flyout lists one section after another in registry order: the members
+ * of one `railGroup` must sit together for their sections to come out as Lines,
+ * Channels, Pitchforks, Brushes, Arrows and Shapes.
  */
 export const CHART_TOOL_PLUGINS = [
   arrowPlugin,
@@ -81,6 +95,22 @@ export const CHART_TOOL_PLUGINS = [
   gannSquareFixedPlugin,
   gannSquarePlugin,
   fixedRangeProfilePlugin,
+  brushPlugin,
+  highlighterPlugin,
+  arrowMarkerPlugin,
+  arrowLinePlugin,
+  arrowMarkUpPlugin,
+  arrowMarkDownPlugin,
+  rectanglePlugin,
+  rotatedRectanglePlugin,
+  pathPlugin,
+  circlePlugin,
+  ellipsePlugin,
+  polylinePlugin,
+  trianglePlugin,
+  arcPlugin,
+  curvePlugin,
+  doubleCurvePlugin,
 ] as const satisfies readonly ChartToolPlugin[];
 
 export type ChartToolId = (typeof CHART_TOOL_PLUGINS)[number]['id'];
