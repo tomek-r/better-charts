@@ -21,7 +21,7 @@ import {
   paintStrokePath,
   readStrokeInk,
   readStrokeWidth,
-  STROKE_COLOR_STYLE_ID,
+  STROKE_TOOLBAR_STYLE,
   strokeColorStyle,
   strokeLineStyle,
   strokeWidthInput,
@@ -70,7 +70,11 @@ export const brushPlugin: ChartToolPlugin<'brush'> = createBrushPlugin(
     },
     inputs: BRUSH_INPUTS,
     styles: BRUSH_STYLES,
-    toolbarStyle: { fillColorId: STROKE_COLOR_STYLE_ID },
+    toolbarStyle: {
+      ...STROKE_TOOLBAR_STYLE,
+      fillColorId: BRUSH_BACKGROUND_STYLE_ID,
+      fillShownWhileOn: true,
+    },
   },
   { paint: paintBrush, hitTest: hitsBrush },
 );

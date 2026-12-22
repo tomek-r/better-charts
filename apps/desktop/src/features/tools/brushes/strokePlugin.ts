@@ -40,11 +40,20 @@ import { smoothStrokePoints } from './strokeSmoothing';
 /** The rail section the brush tools sit in: the group's first section, before its arrows and shapes. */
 export const BRUSH_RAIL_GROUP = { ...SHAPE_RAIL_GROUP, section: 'Brushes' } as const;
 
-/** The style id a stroke stores its colour under; the toolbar's colour button edits it. */
+/** The style id a stroke stores its colour under; the toolbar's line colour button edits it. */
 export const STROKE_COLOR_STYLE_ID = 'strokeColor';
 
 /** The input id a stroke stores its width under, since neither pen offers a dash to choose. */
 export const STROKE_WIDTH_INPUT_ID = 'strokeWidth';
+
+/**
+ * The toolbar both pens declare: the colour row and the width input their stroke is set with, and none of the
+ * line row buttons, since a pen's line is always solid.
+ */
+export const STROKE_TOOLBAR_STYLE: NonNullable<ChartToolPlugin['toolbarStyle']> = {
+  strokeColorId: STROKE_COLOR_STYLE_ID,
+  widthInputId: STROKE_WIDTH_INPUT_ID,
+};
 
 /** What every anchor of a stroke holds: a time and a price, so the pane places it anywhere on the chart. */
 const STROKE_ANCHOR_KIND = 'timePrice';

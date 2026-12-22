@@ -11,7 +11,7 @@ import {
   paintStrokePath,
   readStrokeInk,
   readStrokeWidth,
-  STROKE_COLOR_STYLE_ID,
+  STROKE_TOOLBAR_STYLE,
   strokeColorStyle,
   strokeWidthInput,
   type BrushDrawing,
@@ -53,7 +53,7 @@ export const highlighterPlugin: ChartToolPlugin<'highlighter'> = createBrushPlug
     },
     inputs: HIGHLIGHTER_INPUTS,
     styles: HIGHLIGHTER_STYLES,
-    toolbarStyle: { fillColorId: STROKE_COLOR_STYLE_ID },
+    toolbarStyle: STROKE_TOOLBAR_STYLE,
   },
   { paint: paintHighlighter, hitTest: hitsHighlighter },
 );
