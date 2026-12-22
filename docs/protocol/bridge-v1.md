@@ -225,7 +225,7 @@ like the EA's `hello`.
 {
   "token": "example-token", "terminal_id": "installation-instance-id",
   "terminal_build": 5000, "account_login": "12345678",
-  "broker_server": "Broker-Demo", "history_reader_version": "1.005",
+  "broker_server": "Broker-Demo", "history_reader_version": "1.007",
   "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
   "tick_price_counts": true, "tick_footprint_counts": true,
   "other_symbol_series": true
@@ -517,9 +517,12 @@ is read — so it simply waits for the series: it places the anchor with
 `iBarShift`, reads the bars with `CopyRates` itself, re-reads an unready series
 100 ms later and gives up only at its 60 s read deadline
 (`BRIDGE_HISTORY_READ_DEADLINE_MS`; the host tolerates the silent connection
-that long while it awaits the answer, so the answer always arrives first). There
-is no pending-page list and no 4-page limit: a page is never kept across a
-disconnect, and a change of the active symbol has nothing to discard.
+that long while it awaits the answer, so the answer always arrives first).
+Since reader 1.006 an anchor at which no bar opens keeps the nearest older bar
+in the page (earlier readers skipped it), and such a page waits for a
+synchronized series even when it is full. There is no pending-page list and no
+4-page limit: a page is never kept across a disconnect, and a change of the
+active symbol has nothing to discard.
 When the deadline passes it sends an `error` frame (`INTERNAL_ERROR`,
 `retryable: false`, message `history page synchronization timed out`) whose
 **envelope `id` equals the page's request id**. That correlated id is what lets

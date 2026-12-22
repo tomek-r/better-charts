@@ -9,7 +9,10 @@ import { LoadingMessage } from '../../../shared/ui/loading/LoadingMessage';
 /** How long the bridge's own wait keeps the window before the notices beside it take the problem over. */
 const AWAITING_DATA_LIMIT_MS = 15_000;
 
-/** What the screen says: the name it is labelled with — the title of its message too — and the hint under it. */
+/**
+ * What the screen says: the name it is labelled with — the title of its message too — and the hint under it.
+ * Every wait keeps the same title, so that name never changes; the hint follows the stage the app is in.
+ */
 export interface WaitCopy {
   title: string;
   hint: string;
@@ -89,7 +92,8 @@ function useExitPresence(copy: WaitCopy | undefined): ExitPresence {
  * The blurred screen over the workspace, saying whichever wait holds the window: it stands in for the chart — the
  * window covered and its top bar emptied — for as long as it is given a copy, and leaves once the copy is gone,
  * fading out so the blur lifts off the chart rather than vanishing. Which wait holds it is its parent's to decide,
- * and every wait says the same copy, so the words on screen stay put for as long as the screen holds the window.
+ * and the copy keeps its title while its hint follows the app's stage, so the screen never changes its name while
+ * it holds the window.
  *
  * The screen covers the window whole and takes the pointer events: a wait it says is a wait nothing behind it can
  * shorten, so a click on the workspace under it would only reach what the user cannot see.

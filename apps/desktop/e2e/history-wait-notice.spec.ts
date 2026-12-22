@@ -12,7 +12,7 @@ import {
   windowCandles,
 } from './helpers/tauriStub';
 
-/** The EA's synchronization deadline is 10 s; the notice speaks for the last 5 s of it only without a reader. */
+/** A history answer far past every deadline the notice waits for, so the wait stays open for the whole test. */
 const NEVER_ANSWERED_MS = 600_000;
 const unavailableText = (symbol: string, timeframeLabel: string) =>
   `No data received for ${symbol} ${timeframeLabel}. Switch to another symbol or try again later.`;
@@ -20,6 +20,10 @@ const unavailableText = (symbol: string, timeframeLabel: string) =>
 const readerMissingText =
   'Chart history cannot load yet. Better Charts usually sets this up in MetaTrader 5 on its own. If this ' +
   'message stays, add BetterChartsHistoryReader to any chart in MetaTrader 5.';
+/** How long a missing reader stays silent: short of its longest 10 s reconnect delay. */
+const READER_BETWEEN_ATTEMPTS_MS = 10_000;
+/** How long a missing reader stays missing before the notice names it: past that 10 s delay. */
+const READER_MISSING_REVEAL_MS = 15_250;
 /** The app's own wording while MT5 still owes a tick-built chart its ticks, copied for the assertion. */
 const tickWaitText =
   'MetaTrader 5 is still loading ticks for this chart. After MetaTrader 5 starts, this can take a minute or two.';
@@ -72,42 +76,48 @@ test('stays silent through a slow wait while the history reader is bound', async
   await startWithUnansweredHistory(page);
   await page.clock.runFor(4_650);
   await expect(notice(page)).toHaveText('');
-  // Past the five seconds a bound reader is left to answer: the notice says nothing until it gives up.
+  // A bound reader keeps the notice empty for the whole wait, however long the bridge takes to answer.
   await page.clock.runFor(600);
   await expect(notice(page)).toHaveText('');
   await page.clock.runFor(4_750);
   await expect(notice(page)).toHaveText('');
 });
 
-test('an interval picked during a slow wait starts its own five seconds', async ({ page }) => {
+test('an interval picked while the reader is missing keeps the notice', async ({ page }) => {
   await startWithoutHistoryReader(page);
-  await page.clock.runFor(5_250);
+  await page.clock.runFor(READER_MISSING_REVEAL_MS);
   await expect(notice(page)).toHaveText(readerMissingText);
 
   // The paused clock never fires the search debounce, so the pick is an interval on the chart header.
   await page.getByRole('button', { name: '1m', exact: true }).click();
   await page.clock.runFor(100);
-  await expect(notice(page)).toHaveText('');
-
-  // The picked interval's own wait holds its five seconds before the notice names the reader.
-  await page.clock.runFor(5_250);
+  // The reader is still missing across the picked interval's own wait, so the notice stays with it.
   await expect(notice(page)).toHaveText(readerMissingText);
 });
 
-test('a missing history reader names itself once the wait passes five seconds', async ({ page }) => {
+test('a missing history reader names itself once it has been missing for fifteen seconds', async ({ page }) => {
   await startWithoutHistoryReader(page);
-  await page.clock.runFor(4_650);
+  await page.clock.runFor(READER_BETWEEN_ATTEMPTS_MS);
   await expect(notice(page)).toHaveText('');
-  await page.clock.runFor(600);
+  await page.clock.runFor(READER_MISSING_REVEAL_MS - READER_BETWEEN_ATTEMPTS_MS);
   await expect(notice(page)).toHaveText(readerMissingText);
   // It holds for the rest of the wait instead of going empty again.
   await page.clock.runFor(4_000);
   await expect(notice(page)).toHaveText(readerMissingText);
 });
 
+test('a reader that reconnects within ten seconds is never reported missing', async ({ page }) => {
+  await startWithoutHistoryReader(page);
+  await page.clock.runFor(READER_BETWEEN_ATTEMPTS_MS);
+  await expect(notice(page)).toHaveText('');
+  await pushBridgeStatus(page, readerStatus(true));
+  await page.clock.runFor(6_000);
+  await expect(notice(page)).toHaveText('');
+});
+
 test('the reader-missing message clears once the history reader connects', async ({ page }) => {
   await startWithoutHistoryReader(page);
-  await page.clock.runFor(5_250);
+  await page.clock.runFor(READER_MISSING_REVEAL_MS);
   await expect(notice(page)).toHaveText(readerMissingText);
   await pushBridgeStatus(page, readerStatus(true));
   await expect(notice(page)).toHaveText('');
@@ -127,13 +137,16 @@ test('a tick read that never lands names itself once it passes the five second r
 test('a missing history reader replaces the tick wait with its own message', async ({ page }) => {
   await startWithUnansweredTickRead(page);
   await pushBridgeStatus(page, readerStatus(false));
+  // The tick read is due its notice, but a reader missing and not yet named keeps the notice silent.
   await page.clock.runFor(TICK_WAIT_REVEAL_MS);
+  await expect(notice(page)).toHaveText('');
+  await page.clock.runFor(READER_MISSING_REVEAL_MS - TICK_WAIT_REVEAL_MS);
   await expect(notice(page)).toHaveText(readerMissingText);
 });
 
 test('the notice is an accessible polite live region that leaves the top bar usable', async ({ page }) => {
   await startWithoutHistoryReader(page);
-  await page.clock.runFor(5_250);
+  await page.clock.runFor(READER_MISSING_REVEAL_MS);
   await expect(notice(page)).toHaveAttribute('role', 'status');
   await expect(notice(page)).toHaveAttribute('aria-live', 'polite');
   await expect(notice(page)).toHaveText(readerMissingText);
@@ -182,7 +195,7 @@ test('the notice reads over the loading screen while a slow load runs', async ({
   const screen = page.getByRole('region', { name: 'Loading market data' });
   await expect(screen).toBeVisible();
   await pushBridgeStatus(page, readerStatus(false));
-  await page.clock.runFor(5_250);
+  await page.clock.runFor(READER_MISSING_REVEAL_MS);
   // The screen carries the notice itself, so the sentence reads over its blur instead of sinking under it.
   await expect(screen.locator('.chart-wait-notice')).toBeVisible();
   await expect(notice(page)).toHaveText(readerMissingText);
@@ -196,7 +209,7 @@ for (const panelOpen of [false, true]) {
     if (panelOpen) {
       await openTradePanel(page);
     }
-    await page.clock.runFor(5_250);
+    await page.clock.runFor(READER_MISSING_REVEAL_MS);
     await expect(notice(page)).toHaveText(readerMissingText);
     const offset = await offsetFromWindowCenter(page, notice(page));
     expect(offset.x).toBeLessThanOrEqual(CENTER_TOLERANCE_PX);
@@ -206,7 +219,7 @@ for (const panelOpen of [false, true]) {
 
 test('the top bar, symbol search and timeframe buttons stay clickable while the notice is shown', async ({ page }) => {
   await startWithoutHistoryReader(page);
-  await page.clock.runFor(5_250);
+  await page.clock.runFor(READER_MISSING_REVEAL_MS);
   await expect(notice(page)).toHaveText(readerMissingText);
   await page.getByRole('button', { name: '1m', exact: true }).click();
   await openSymbolSearch(page);
@@ -215,7 +228,7 @@ test('the top bar, symbol search and timeframe buttons stay clickable while the 
 
 test('a snapshot clears the reader-missing notice', async ({ page }) => {
   await startWithoutHistoryReader(page);
-  await page.clock.runFor(6_250);
+  await page.clock.runFor(READER_MISSING_REVEAL_MS);
   await expect(notice(page)).toHaveText(readerMissingText);
   await pushEvent(page, 'market-snapshot', {
     symbol: 'EURUSD',
@@ -240,7 +253,7 @@ test('history-unavailable shows the no-data message after a silent wait', async 
 
 test('history-unavailable wins over the missing-reader message', async ({ page }) => {
   await startWithoutHistoryReader(page);
-  await page.clock.runFor(5_250);
+  await page.clock.runFor(READER_MISSING_REVEAL_MS);
   await expect(notice(page)).toHaveText(readerMissingText);
   await pushEvent(page, 'history-unavailable', { symbol: 'EURUSD', timeframe: 'M5' });
   await expect(notice(page)).toHaveText(unavailableText('EURUSD', '5m'));
@@ -248,7 +261,7 @@ test('history-unavailable wins over the missing-reader message', async ({ page }
 
 test('history-unavailable for another selection is ignored', async ({ page }) => {
   await startWithoutHistoryReader(page);
-  await page.clock.runFor(6_250);
+  await page.clock.runFor(READER_MISSING_REVEAL_MS);
   await expect(notice(page)).toHaveText(readerMissingText);
   await pushEvent(page, 'history-unavailable', { symbol: 'GBPUSD', timeframe: 'M5' });
   await expect(notice(page)).toHaveText(readerMissingText);

@@ -109,9 +109,9 @@ async function barCount(page: Page): Promise<number> {
 }
 
 /**
- * The app's loading screen itself, which a pick or restore stays on — unchanged — from its own start until the bars
- * it waits for land: the full-window screen saying it loads the market data, and no second loading message drawn
- * inside the chart frame below it.
+ * The app's loading screen itself, which a pick or restore stays on from its own start until the bars it waits
+ * for land: the full-window screen whose title stays "Loading market data" while its hint follows the stage, and
+ * no second loading message drawn inside the chart frame below it.
  */
 async function expectStartupWait(page: Page): Promise<void> {
   await expect(chartSection(page)).toHaveClass(/chart-section-waiting/);
@@ -119,7 +119,7 @@ async function expectStartupWait(page: Page): Promise<void> {
   const screen = loadingScreen(page);
   await expect(screen).toBeVisible();
   await expect(screen).toContainText('Loading market data');
-  await expect(screen).toContainText('Waiting for data from MetaTrader 5.');
+  await expect(screen).toContainText(/Loading \S+ (data|ticks)…/);
   await expect(screen.locator('.loading-message')).toHaveCount(1);
   await expect(loadingMessage(page)).toHaveCount(1);
   // The screen covers the window in the window's own colour, so nothing behind it — a chart still switching, or

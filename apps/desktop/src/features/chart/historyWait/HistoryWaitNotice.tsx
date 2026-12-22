@@ -1,15 +1,13 @@
-import { useEffect, useState } from 'react';
 import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import { useDelayedReveal } from '../../../shared/ui/animation/useDelayedReveal';
 import { BridgeRefusal } from '../../../shared/bridge/bridgeRefusal';
-import { INITIAL_HISTORY_SYNC_TIMEOUT_MS } from '../../../shared/bridge/config';
 import { timeframeLabel } from '../../../shared/bridge/timeframes';
 import { useBridgeSessionStores } from '../../bridge/BridgeSessionProvider';
 import type { LastChartSelection } from '../../bridge/lastChartSelection/lastChartSelection';
 import { useBridgeRefusal } from '../../bridge/useBridgeRefusal';
 
-/** The notice shown while no history reader is bound to the live session, so no history can reach the chart. */
+/** The notice shown once no history reader has stayed bound to the live session, so no history can reach the chart. */
 export const HISTORY_READER_MISSING_TEXT =
   'Chart history cannot load yet. Better Charts usually sets this up in MetaTrader 5 on its own. If this ' +
   'message stays, add BetterChartsHistoryReader to any chart in MetaTrader 5.';
@@ -21,11 +19,11 @@ const TICK_WAIT_TEXT =
 /** A tick read silent for this long is named in the notice; a read that settles at once never shows it. */
 const TICK_WAIT_NOTICE_DELAY_MS = 5_000;
 
-/** A wait this long before the EA's synchronization deadline starts naming the missing history reader. */
-const WAIT_NOTICE_LEAD_MS = 5_000;
-
-/** How long into a wait the notice stays quiet: the deadline minus the lead it shows from. */
-const HISTORY_WAIT_NOTICE_DELAY_MS = INITIAL_HISTORY_SYNC_TIMEOUT_MS - WAIT_NOTICE_LEAD_MS;
+/**
+ * How long a missing history reader must stay missing before the notice names it: longer than the reader's
+ * longest reconnect delay of 10 s, so a reader that is only between two connection attempts is never named.
+ */
+const READER_MISSING_NOTICE_DELAY_MS = 15_000;
 
 /** The message shown while the saved chart's symbol is asked for again, ahead of every other wait's. */
 function savedSymbolRetryText(symbol: string): string {
@@ -43,28 +41,9 @@ function unservedSavedChartText(saved: LastChartSelection): string {
   );
 }
 
-/** A wait's own words, unless the session has no reader to answer it and the reader is then what it names. */
-function waitNoticeText(reason: string, readerMissing: boolean): string {
-  return readerMissing ? HISTORY_READER_MISSING_TEXT : reason;
-}
-
-/**
- * Whether the wait that started at `startedAtMs` has held for the slow-wait delay: the reveal records the
- * startedAtMs its timer fired for, so a wait that replaced another — a newly picked symbol — starts its own five
- * seconds instead of inheriting the one it replaced.
- */
-function useSlowWaitRevealed(startedAtMs: number | undefined): boolean {
-  const [revealedAtMs, setRevealedAtMs] = useState<number | undefined>(undefined);
-  useEffect(() => {
-    if (startedAtMs === undefined) {
-      return;
-    }
-    const timer = setTimeout(() => setRevealedAtMs(startedAtMs), HISTORY_WAIT_NOTICE_DELAY_MS);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [startedAtMs]);
-  return startedAtMs !== undefined && revealedAtMs === startedAtMs;
+/** A wait's own words, unless the missing reader has been named already and its message takes their place. */
+function waitNoticeText(reason: string, readerMissingRevealed: boolean): string {
+  return readerMissingRevealed ? HISTORY_READER_MISSING_TEXT : reason;
 }
 
 /**
@@ -72,15 +51,17 @@ function useSlowWaitRevealed(startedAtMs: number | undefined): boolean {
  * up. One live region reports the wait at a time: the chart frame reads it over the chart, from a window-sized
  * pointer-transparent layer, and the full-window screen carries it inside its own content, where that layer's
  * blur would hide it. Either way the top bar, symbol search and timeframe buttons stay usable. A wait stays
- * silent while a history reader is bound; five seconds in, the notice speaks only when no reader has bound,
- * naming the reader as the missing piece, because without one no candle can reach the chart. A tick-built
- * chart waits on after its first window lands, because MT5 still owes it raw ticks: a tick read silent for
- * five seconds is named in the notice, and the message naming the reader stands in for that one too. A saved
- * chart whose timeframe MetaTrader 5 does not offer is named ahead of every other wait, while the chart stays
- * empty until the user picks a symbol. While the saved window's restore keeps asking for its symbol, the notice
- * names that symbol ahead of every other wait, so it stays steady between the asks. An outdated history
- * reader's refusal keeps the notice empty: its update notice names the cause, and telling the user to add the
- * reader would be wrong.
+ * silent while a history reader is bound; a reader missing for fifteen seconds — longer than its longest
+ * reconnect delay, so a reader between two attempts is never named — is named as the missing piece while a wait
+ * runs, because without one no candle can reach the chart. A tick-built chart waits on after its first window
+ * lands, because MT5 still owes it raw ticks: a tick read silent for five seconds is named in the notice, unless
+ * the reader is missing and not yet named — the loading screen already says it waits for the reader — and once
+ * the reader is named its message stands in for that one too. A saved chart whose timeframe MetaTrader 5
+ * does not offer is named ahead of every other wait, while the chart stays empty until the user picks a symbol.
+ * While the saved window's restore keeps asking for its symbol, the notice names that symbol ahead of every
+ * other wait, so it stays steady between the asks; once the reader is named, its message stands in for that
+ * symbol too. An outdated history reader's refusal keeps the notice empty: its update notice names the cause,
+ * and telling the user to add the reader would be wrong.
  */
 export function HistoryWaitNotice() {
   const stores = useBridgeSessionStores();
@@ -102,22 +83,23 @@ export function HistoryWaitNotice() {
       readerMissing: state.status.state === 'connected' && state.status.historyReaderConnected === false,
     })),
   );
-  const slowWaitRevealed = useSlowWaitRevealed(startedAtMs);
+  const readerMissingRevealed = useDelayedReveal(readerMissing, READER_MISSING_NOTICE_DELAY_MS);
   const tickWaitRevealed = useDelayedReveal(tickPickPending, TICK_WAIT_NOTICE_DELAY_MS);
   // No history wait is running once its window landed, so only the tick read still holds the chart empty.
-  const tickWaitNoticeDue = tickWaitRevealed && connected && startedAtMs === undefined;
+  const tickWaitNoticeDue =
+    tickWaitRevealed && connected && startedAtMs === undefined && (!readerMissing || readerMissingRevealed);
   let text: string | undefined;
   if (refusal !== BridgeRefusal.ComponentOutdated) {
     if (unservedSavedChart !== undefined) {
       text = unservedSavedChartText(unservedSavedChart);
     } else if (retriedSavedSymbol !== undefined) {
-      text = waitNoticeText(savedSymbolRetryText(retriedSavedSymbol), readerMissing);
+      text = waitNoticeText(savedSymbolRetryText(retriedSavedSymbol), readerMissingRevealed);
     } else if (unavailable) {
       text = `No data received for ${unavailable.symbol} ${timeframeLabel(unavailable.timeframe)}. Switch to another symbol or try again later.`;
-    } else if (slowWaitRevealed && readerMissing) {
+    } else if (readerMissingRevealed && startedAtMs !== undefined) {
       text = HISTORY_READER_MISSING_TEXT;
     } else if (tickWaitNoticeDue) {
-      text = waitNoticeText(TICK_WAIT_TEXT, readerMissing);
+      text = waitNoticeText(TICK_WAIT_TEXT, readerMissingRevealed);
     }
   }
   return (

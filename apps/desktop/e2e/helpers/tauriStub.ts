@@ -430,6 +430,19 @@ export async function installTauriStub(
       }
       return out;
     };
+    /** The host sends its candles with MT5's snake_case fields, unlike the event around them. */
+    function wireCandleOf(candle: Candle): Record<string, unknown> {
+      return {
+        time_ms: candle.timeMs,
+        open: candle.open,
+        high: candle.high,
+        low: candle.low,
+        close: candle.close,
+        tick_volume: candle.tickVolume,
+        spread: candle.spread,
+        real_volume: candle.realVolume,
+      };
+    }
     /** Pages already served, per symbol+timeframe, so exhaustion is reachable. */
     const pagesServed = new Map<string, number>();
 
@@ -1588,9 +1601,11 @@ export async function installTauriStub(
         const older = (recorded(args.symbol, timeframe)?.candles ?? []).filter(
           (candle) => beforeMs === null || candle.timeMs < beforeMs,
         );
+        // Read here, not in the delayed answer, so a refusal the test switches off after the request still refuses it.
+        const refused = indicatorSeriesUnavailable;
         // Async emit, like the other history answers: the request resolves before its page lands.
         setTimeout(() => {
-          if (indicatorSeriesUnavailable) {
+          if (refused) {
             emit('indicator-series-unavailable', {
               key: args.key,
               symbol: args.symbol,
@@ -1605,7 +1620,7 @@ export async function installTauriStub(
             timeframe,
             complete: older.length >= want,
             beforeMs,
-            candles: older.slice(-want),
+            candles: older.slice(-want).map(wireCandleOf),
           });
         }, opts.historyDelayMs ?? 0);
         return null;
@@ -1617,9 +1632,11 @@ export async function installTauriStub(
         const maxTicks = Math.max(1, Math.floor(Number(args.maxTicks)) || 1);
         const recordedTicks = opts.recordedTicks?.find((record) => record.symbol === args.symbol)?.ticks ?? [];
         const insideRange = recordedTicks.filter((tick) => tick.timeMs >= fromMs && tick.timeMs < toMs);
+        // Read here, not in the delayed answer, so a refusal the test switches off after the request still refuses it.
+        const refused = indicatorTicksUnavailable;
         // Async emit, like the other history answers: the request resolves before its page lands.
         setTimeout(() => {
-          if (indicatorTicksUnavailable) {
+          if (refused) {
             emit('indicator-ticks-unavailable', {
               key: args.key,
               symbol: args.symbol,

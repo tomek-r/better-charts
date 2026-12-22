@@ -33,6 +33,11 @@ interface BridgeMarketStoreState {
   chartError: string | undefined;
   /** When the pending initial history request of the current selection started; drives the wait notice. */
   historyWaitStartedAtMs: number | undefined;
+  /**
+   * The symbol the last history request asked for; kept after its window lands, because a tick-built chart
+   * still waits for that symbol's ticks.
+   */
+  historyWaitSymbol: string | undefined;
   /** The selection whose series the EA could not synchronize in time. */
   historyUnavailable: HistoryUnavailable | undefined;
   /** The saved chart's symbol while its restore keeps asking for it, so the notice stays steady between the asks. */
@@ -72,6 +77,7 @@ export function createBridgeSessionStores() {
       olderBarsProgress: undefined,
       chartError: undefined,
       historyWaitStartedAtMs: undefined,
+      historyWaitSymbol: undefined,
       historyUnavailable: undefined,
       retriedSavedSymbol: undefined,
       unservedSavedChart: undefined,

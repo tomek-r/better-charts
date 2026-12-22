@@ -348,6 +348,19 @@ class HistoryReaderSourceGuards(unittest.TestCase):
         # reader serves MT5's stored bar whatever the synchronized flag says.
         self.assertIn("ready=(synchronized || bars==1);", HISTORY_READER)
 
+    def test_page_skips_the_anchor_bar_only_when_a_bar_opens_at_the_anchor(self):
+        # iBarShift answers the nearest older bar when none opens at the anchor;
+        # that bar belongs to the page, and only a synchronized series proves
+        # that no newer one is missing.
+        read_bars = HISTORY_READER.split("bool ReadBars(", 1)[1].split("\n  }\n", 1)[0]
+        paged = read_bars.split("if(before_ms>0)", 1)[1].split("CopyRates(symbol,timeframe,0,", 1)[0]
+        self.assertIn("const long shift_open_ms=(long)iTime(symbol,timeframe,shift)*1000;", paged)
+        self.assertIn("const bool anchor_held=(shift_open_ms>=before_ms);", paged)
+        self.assertIn("const int newest_shift=(anchor_held ? shift+1 : shift);", paged)
+        self.assertIn("CopyRates(symbol,timeframe,newest_shift,(int)bars,rates)", paged)
+        self.assertIn("if(result>=0 && shift_open_ms>0)", paged)
+        self.assertIn("ready=(synchronized || (anchor_held && copied==(int)bars));", paged)
+
     def test_tick_page_reads_one_tick_past_its_bound(self):
         # A page asks MT5 for one tick beyond its own bound and swaps the read
         # buffer in, so paging a range costs max_ticks+1 ticks per page however
@@ -395,12 +408,27 @@ class HistoryReaderSourceGuards(unittest.TestCase):
         # Two copies on two charts would both hold the host's history connection,
         # so the older chart removes itself and the highest chart id never gives way.
         on_timer = HISTORY_READER.split("void OnTimer()\n", 1)[1].split("void OnDeinit(", 1)[0]
-        self.assertIn("if(GiveWayToNewerCopy()) return;", on_timer)
-        self.assertLess(on_timer.index("if(GiveWayToNewerCopy()) return;"),
+        self.assertIn("if(GiveWayToNewerCopy(now)) return;", on_timer)
+        self.assertLess(on_timer.index("RefreshAliveMark(now);"),
+                        on_timer.index("if(GiveWayToNewerCopy(now)) return;"))
+        self.assertLess(on_timer.index("if(GiveWayToNewerCopy(now)) return;"),
                         on_timer.index("RunLoopTurn();"))
-        give_way = HISTORY_READER.split("bool GiveWayToNewerCopy()\n", 1)[1].split("int OnInit()\n", 1)[0]
+        give_way = HISTORY_READER.split("bool GiveWayToNewerCopy(const ulong now)\n", 1)[1].split(
+            "int OnInit()\n", 1
+        )[0]
         self.assertIn("if(chart<=own_chart) continue;", give_way)
+        self.assertIn("if(now>(ulong)alive_ms+BRIDGE_READER_ALIVE_MAX_AGE_MS) continue;", give_way)
         self.assertIn("LeaveChart();", give_way)
+        on_deinit = HISTORY_READER.split("void OnDeinit(const int reason)\n", 1)[1]
+        self.assertIn("GlobalVariableDel(AliveMark(ChartID()));", on_deinit)
+
+    def test_history_reader_never_queries_another_chart(self):
+        # A chart function on another chart runs on that chart's queue and never
+        # returns while the chart is closing, which would freeze the reader for good;
+        # the reader finds another copy through the mark it keeps instead.
+        self.assertNotIn("ChartGetString(", HISTORY_READER)
+        self.assertNotIn("ChartFirst(", HISTORY_READER)
+        self.assertNotIn("ChartNext(", HISTORY_READER)
 
     def test_page_indexes_live_only_as_long_as_their_page(self):
         # CHashMap::Clear keeps its buckets at peak size, so an index lives only

@@ -3,7 +3,7 @@
 //| MT5 bridge history reader: read-only history pages.              |
 //+------------------------------------------------------------------+
 #property strict
-#define BRIDGE_HISTORY_READER_VERSION "1.005"
+#define BRIDGE_HISTORY_READER_VERSION "1.007"
 #property version BRIDGE_HISTORY_READER_VERSION
 #property description "Better Charts MT5 history reader: read-only history pages for the bridge. It never trades."
 
@@ -30,6 +30,12 @@ input uint InpBridgeMaxTicksPerPage = 262144;
 #define BRIDGE_IDLE_MS          10
 // A second reader would replace this one's history connection, so look for one every second.
 #define BRIDGE_DUPLICATE_CHECK_MS 1000
+// A copy finds another by the temporary terminal global variable every copy refreshes
+// every second; a chart function on another chart runs on that chart's queue and never
+// returns when the chart is closing. A mark older than this belongs to a copy that is
+// stuck or gone, so nobody gives way to it.
+#define BRIDGE_READER_ALIVE_PREFIX "BetterChartsHistoryReader.alive."
+#define BRIDGE_READER_ALIVE_MAX_AGE_MS 5000
 // A blocking read runs on this program's own thread and stops the service
 // heartbeating, which the host tolerates while it awaits the answer it asked for
 // (150 s). Giving up after 60 s always answers before the host gives up.
@@ -707,8 +713,9 @@ bool ReadBars(const string symbol,const ENUM_TIMEFRAMES timeframe,const long bar
       int read_error=0;
       if(before_ms>0)
         {
-         // The anchor is the open time of the oldest candle the caller holds, so
-         // the page starts at the bar immediately older than it.
+         // A page holds the bars strictly older than its anchor. iBarShift
+         // answers the bar opening at the anchor, which the page leaves out, or
+         // else the nearest older bar, which is the page's newest.
          ResetLastError();
          const int shift=iBarShift(symbol,timeframe,(datetime)(before_ms/1000),false);
          if(shift<0)
@@ -719,15 +726,20 @@ bool ReadBars(const string symbol,const ENUM_TIMEFRAMES timeframe,const long bar
            }
          else
            {
+            const long shift_open_ms=(long)iTime(symbol,timeframe,shift)*1000;
+            const bool anchor_held=(shift_open_ms>=before_ms);
+            const int newest_shift=(anchor_held ? shift+1 : shift);
             ArraySetAsSeries(rates,false);
             ResetLastError();
-            const int result=CopyRates(symbol,timeframe,shift+1,(int)bars,rates);
+            const int result=CopyRates(symbol,timeframe,newest_shift,(int)bars,rates);
             ArraySetAsSeries(rates,false);
-            if(result>=0)
+            if(result>=0 && shift_open_ms>0)
               {
                copied=result;
-               // A full page is valid whatever the synchronized flag says.
-               ready=(copied==(int)bars || synchronized);
+               // A full page behind a bar the terminal holds is valid whatever
+               // the flag says; without that bar, newer ones may still be
+               // missing, so the series has to be synchronized.
+               ready=(synchronized || (anchor_held && copied==(int)bars));
               }
            }
         }
@@ -1863,20 +1875,42 @@ void LeaveChart()
    CloseOwnChart(ChartID());
   }
 
+// The mark a copy on `chart` keeps in the terminal: a temporary global variable, so
+// it vanishes when the terminal closes.
+string AliveMark(const long chart)
+  {
+   return BRIDGE_READER_ALIVE_PREFIX+IntegerToString(chart);
+  }
+
+// Creates the copy's own mark as a temporary variable, so it never outlives the
+// terminal, and stamps it with `now`.
+void RefreshAliveMark(const ulong now)
+  {
+   const string mark=AliveMark(ChartID());
+   GlobalVariableTemp(mark);
+   GlobalVariableSet(mark,(double)now);
+  }
+
 // MT5 runs one reader per chart, so of two copies the newer chart keeps the
 // history connection and the older copy stops: the highest chart id never gives
-// way, so two copies can never both leave.
-bool GiveWayToNewerCopy()
+// way, so two copies can never both leave. The copies are found by the marks they
+// refresh every second, never by asking another chart: a chart function on another
+// chart waits for that chart's queue, and never returns when the chart is closing.
+bool GiveWayToNewerCopy(const ulong now)
   {
    const long own_chart=ChartID();
-   const string own_name=MQLInfoString(MQL_PROGRAM_NAME);
    long newer=-1;
-   for(long chart=ChartFirst();chart>=0;chart=ChartNext(chart))
+   for(int index=0;index<GlobalVariablesTotal();index++)
      {
+      const string name=GlobalVariableName(index);
+      if(StringFind(name,BRIDGE_READER_ALIVE_PREFIX)!=0) continue;
+      const long chart=StringToInteger(StringSubstr(name,StringLen(BRIDGE_READER_ALIVE_PREFIX)));
       if(chart<=own_chart) continue;
-      if(ChartGetString(chart,CHART_EXPERT_NAME)!=own_name) continue;
+      double alive_ms=0;
+      if(!GlobalVariableGet(name,alive_ms)) continue;
+      // A copy that stopped refreshing its mark is stuck in a read or gone.
+      if(now>(ulong)alive_ms+BRIDGE_READER_ALIVE_MAX_AGE_MS) continue;
       newer=chart;
-      break;
      }
    if(newer<0) return false;
    PrintFormat("BetterChartsHistoryReader on chart %I64d gives way to the newer copy on chart %I64d",own_chart,newer);
@@ -1910,7 +1944,8 @@ void OnTimer()
    if(now-g_last_duplicate_check_ms>=BRIDGE_DUPLICATE_CHECK_MS)
      {
       g_last_duplicate_check_ms=now;
-      if(GiveWayToNewerCopy()) return;
+      RefreshAliveMark(now);
+      if(GiveWayToNewerCopy(now)) return;
      }
    RunLoopTurn();
   }
@@ -1921,6 +1956,8 @@ void OnDeinit(const int reason)
    CloseConnection();
    // The chart is the user's from the moment the EA leaves it, so its mark goes.
    if(reason==REASON_REMOVE || reason==REASON_CHARTCLOSE) GlobalVariableDel(BRIDGE_OWN_CHART_PREFIX+IntegerToString(ChartID()));
+   // A stopped copy serves nobody, so no other copy may give way to it.
+   GlobalVariableDel(AliveMark(ChartID()));
    Print("BetterChartsHistoryReader stopped");
   }
 //+------------------------------------------------------------------+

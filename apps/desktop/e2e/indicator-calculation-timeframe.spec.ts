@@ -454,6 +454,11 @@ test.describe('reading another timeframe through the host', () => {
   const NEWEST_PAGE = [candleAt(THIRD_MINUTE_MS, 30), candleAt(FOURTH_MINUTE_MS, 40)];
   const OLDER_PAGE = [candleAt(OLDEST_CHART_MS, 10), candleAt(SECOND_MINUTE_MS, 20)];
 
+  /** A flat chart bar opening at `timeSeconds`, as the chart's live update carries it. */
+  function chartBarAt(timeSeconds: number, close: number, volume: number): RenderBar {
+    return { time: timeSeconds, open: close, high: close, low: close, close, volume };
+  }
+
   test('a read asks for its pages newest first, walking back until a page reaches the oldest chart bar', () => {
     const source = new AnsweringSeriesSource();
     const read = new IndicatorSeriesRead(source, () => undefined);
@@ -482,6 +487,42 @@ test.describe('reading another timeframe through the host', () => {
 
     expect(source.queries).toHaveLength(2);
     expect(read.bars.map((bar) => bar.close)).toEqual([30, 40]);
+  });
+
+  test('a live tick moves the forming lower bar the newest page already holds', () => {
+    const source = new AnsweringSeriesSource();
+    const read = new IndicatorSeriesRead(source, () => undefined);
+    read.start({ kind: 'newest', timeframe: 'M1', pages: [2] });
+    source.answer(pageAnswer([candleAt(OLDEST_CHART_MS - MS_PER_MINUTE, 10), candleAt(OLDEST_CHART_MS, 20)], null));
+    const heldVolume = read.bars.at(-1)?.volume ?? 0;
+    const previous = chartBarAt(FIRST_BAR_SECONDS, 20, 5);
+    const live = chartBarAt(FIRST_BAR_SECONDS, 25, 7);
+
+    read.followLowerBars([live], previous);
+
+    expect(read.bars.map((bar) => bar.close)).toEqual([10, 25]);
+    expect(read.bars.at(-1)).toMatchObject({ open: 20, high: 25, low: 20, volume: heldVolume + 2 });
+  });
+
+  test('a newest page that brings the forming lower bar keeps it live', () => {
+    const source = new AnsweringSeriesSource();
+    const read = new IndicatorSeriesRead(source, () => undefined);
+    const openedSeconds = FIRST_BAR_SECONDS + SECONDS_PER_M5;
+    const openedMs = OLDEST_CHART_MS + MILLISECONDS_PER_M5;
+    read.start({ kind: 'newest', timeframe: 'M1', pages: [2] });
+    source.answer(pageAnswer([candleAt(OLDEST_CHART_MS - MS_PER_MINUTE, 10), candleAt(OLDEST_CHART_MS, 20)], null));
+    const closed = chartBarAt(FIRST_BAR_SECONDS, 20, 5);
+    const opened = chartBarAt(openedSeconds, 30, 1);
+
+    read.followLowerBars([closed, opened], closed);
+    expect(source.queries.at(-1)).toMatchObject({ bars: 2, beforeMs: null });
+
+    source.answer(pageAnswer([candleAt(openedMs - MS_PER_MINUTE, 28), candleAt(openedMs, 29)], null));
+    const tick = chartBarAt(openedSeconds, 33, 3);
+    read.followLowerBars([tick], opened);
+
+    expect(read.bars.at(-1)).toMatchObject({ open: 29, high: 33, low: 29, close: 33 });
+    expect(read.bars.filter((bar) => bar.time === openedSeconds)).toHaveLength(1);
   });
 });
 

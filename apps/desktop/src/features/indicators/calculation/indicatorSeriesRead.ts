@@ -72,12 +72,12 @@ function volumeGrowthOf(chartBar: RenderBar, folded: RenderBar | null): number {
  * while the candles it holds still end short of the chart's oldest one, and then keeps them current from the
  * chart's own bars: a higher timeframe's forming bucket is grouped from them, so a live tick and a bucket close
  * both ask the host for nothing. A lower timeframe's forming bar takes the chart's newest price, so a live tick
- * asks for nothing either, and the bar it closes asks once for the two newest candles, which replace the one
- * built here with the broker's own. A read that names another symbol builds no bar from the chart's own, which
- * belong to another instrument: it holds the candles it read and asks for the newest two once the chart opens a
- * bar of its timeframe, as does a higher timeframe's read whose buckets the chart's own bars straddle, such as
- * `M15`'s on an `M7` or tick chart. A read the bridge cannot answer keeps the candles it already holds and asks
- * for nothing more.
+ * asks for nothing either, and the bar it closes asks once for the two newest candles; when one of those opens
+ * the forming bar, the broker's candle takes it over, so later ticks extend it. A read that names another
+ * symbol builds no bar from the chart's own, which belong to another instrument: it holds the candles it read
+ * and asks for the newest two once the chart opens a bar of its timeframe, as does a higher timeframe's read
+ * whose buckets the chart's own bars straddle, such as `M15`'s on an `M7` or tick chart. A read the bridge
+ * cannot answer keeps the candles it already holds and asks for nothing more.
  */
 export class IndicatorSeriesRead extends LiveKeyedRead<IndicatorSeriesQuery, IndicatorSeriesAnswer> {
   private plan: SeriesReadPlan | null = null;
@@ -106,12 +106,21 @@ export class IndicatorSeriesRead extends LiveKeyedRead<IndicatorSeriesQuery, Ind
     return this.plan?.timeframe ?? null;
   }
 
-  /** The candles read so far, oldest first; the lower bar the chart's live bars build follows them. */
+  /**
+   * The candles read so far, oldest first; the lower bar the chart's live bars build replaces the held candle
+   * of its own time, or follows them when it is newer.
+   */
   get bars(): readonly RenderBar[] {
     const forming = this.formingLowerBar;
-    const newestHeld = this.heldBars.at(-1);
-    if (forming === null || (newestHeld !== undefined && newestHeld.time >= forming.time)) {
+    if (forming === null) {
       return this.heldBars;
+    }
+    const newestHeld = this.heldBars.at(-1);
+    if (newestHeld !== undefined && newestHeld.time > forming.time) {
+      return this.heldBars;
+    }
+    if (newestHeld !== undefined && newestHeld.time === forming.time) {
+      return [...this.heldBars.slice(0, -1), forming];
     }
     return [...this.heldBars, forming];
   }
@@ -166,12 +175,7 @@ export class IndicatorSeriesRead extends LiveKeyedRead<IndicatorSeriesQuery, Ind
       this.foldedChartBar = null;
       this.requestPage(CLOSED_BAR_CANDLES, null);
     }
-    const forming = this.formingLowerBar;
-    const volumeGrowth = volumeGrowthOf(chartBar, this.foldedChartBar);
-    this.formingLowerBar =
-      forming === null || forming.time !== start
-        ? openingLowerBar(start, chartBar, volumeGrowth)
-        : extendedLowerBar(forming, chartBar, volumeGrowth);
+    this.formingLowerBar = this.formingLowerBarFor(start, chartBar, previous);
     this.foldedChartBar = chartBar;
   }
 
@@ -227,6 +231,7 @@ export class IndicatorSeriesRead extends LiveKeyedRead<IndicatorSeriesQuery, Ind
     const isNewestPage = answer.beforeMs === null;
     this.heldBars = isNewestPage ? withNewestPage(this.heldBars, page) : withOlderPage(this.heldBars, page);
     if (isNewestPage) {
+      this.continueFromBrokerBar();
       this.markNewestBar(page);
     } else {
       // The older page asked for arrived; the next page, if any, starts a new walk from here.
@@ -234,6 +239,20 @@ export class IndicatorSeriesRead extends LiveKeyedRead<IndicatorSeriesQuery, Ind
     }
     this.arrived();
     this.walkBack();
+  }
+
+  /**
+   * Re-seats the forming lower bar on the broker's candle once a newest page holds it: the broker's candle holds
+   * the ticks this read never saw, so later ticks extend it, and the chart bar its volume was last counted on
+   * stays, so only the volume gained after it is added.
+   */
+  private continueFromBrokerBar(): void {
+    const forming = this.formingLowerBar;
+    const newestHeld = this.heldBars.at(-1);
+    if (forming === null || newestHeld === undefined || newestHeld.time !== forming.time) {
+      return;
+    }
+    this.formingLowerBar = newestHeld;
   }
 
   /** Records the bar the newest candle read belongs to, so only a bar after it asks the host for candles again. */
@@ -247,6 +266,23 @@ export class IndicatorSeriesRead extends LiveKeyedRead<IndicatorSeriesQuery, Ind
     if (this.requestedBarStart === null || newestStart > this.requestedBarStart) {
       this.requestedBarStart = newestStart;
     }
+  }
+
+  /**
+   * The forming lower bar after `chartBar`: the one already forming, the broker's bar opening at `start`, or a
+   * new bar priced at the chart bar's newest price.
+   */
+  private formingLowerBarFor(start: number, chartBar: RenderBar, previous: RenderBar): RenderBar {
+    const forming = this.formingLowerBar;
+    if (forming !== null && forming.time === start) {
+      return extendedLowerBar(forming, chartBar, volumeGrowthOf(chartBar, this.foldedChartBar));
+    }
+    const newestHeld = this.heldBars.at(-1);
+    if (newestHeld !== undefined && newestHeld.time === start) {
+      // The broker's bar already holds the older ticks, so only the volume since `previous` is added.
+      return extendedLowerBar(newestHeld, chartBar, volumeGrowthOf(chartBar, previous));
+    }
+    return openingLowerBar(start, chartBar, volumeGrowthOf(chartBar, this.foldedChartBar));
   }
 
   /** Asks once for the newest two candles when `chartBarTimeSeconds` enters a new bar of this read's timeframe. */

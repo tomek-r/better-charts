@@ -119,6 +119,8 @@ export function createBridgeSessionHandlers({
 
     // The host reopens the MT5 window behind the tick chart; the chart reads ticks again in its place.
     targetSymbol.current = carried.symbol;
+    // The loading screen names the symbol the reopened chart loads until a request names one of its own.
+    historyWaitSetters.setHistoryWaitSymbol(carried.symbol);
     requestedTickIntervalRef.current = carried.interval;
     setSymbolLoading(true);
     setTickPickPending(true);
@@ -166,7 +168,7 @@ export function createBridgeSessionHandlers({
     brokerServerRef.current = undefined;
     // A fresh connection makes the bridge request the initial history itself.
     if (nextState === 'connected') {
-      beginHistoryWait(historyWaitSetters);
+      beginHistoryWait(historyWaitSetters, undefined);
     } else {
       endHistoryWait(historyWaitSetters);
     }

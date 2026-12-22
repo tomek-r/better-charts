@@ -38,6 +38,7 @@ import {
 import {
   footprintSummaryLayout,
   footprintSummaryLines,
+  footprintTotalsColumnTexts,
   MIN_SUMMARY_BAR_WIDTH,
   type FootprintSummaryLayout,
   type FootprintSummarySettings,
@@ -47,6 +48,7 @@ import {
   FOOTPRINT_FONT_SIZE,
   footprintBarTextSize,
   footprintCellShowsText,
+  footprintFittedTextSize,
   footprintTextPadding,
   footprintTextWidthAt,
   footprintTextX,
@@ -219,6 +221,50 @@ test('a bar writes every one of its numbers at the largest whole size its shorte
   expect(footprintBarTextSize([], NO_SCALING)).toBeNull();
   // Twenty device pixels are ten css px.
   expect(footprintBarTextSize([20], 2)).toBe(10);
+});
+
+test('a bar keeps the largest size at which every one of its texts fits its column', () => {
+  // At the maximum size a two-character number needs 2 × 5 + 8 = 18 px, and a five-character one 5 × 5 + 8 = 33 px.
+  // Both fit a forty-px column, so the bar keeps its size.
+  const fitsAtMaximum = [
+    { text: '47', width: 40 },
+    { text: '12846', width: 40 },
+  ];
+  expect(footprintFittedTextSize(fitsAtMaximum, textStyleOf(FOOTPRINT_FONT_SIZE))).toBe(FOOTPRINT_FONT_SIZE);
+
+  // A twenty-four-px column holds the five-character number at ten px — 33 × 10/14 = 23.57 px, its padding scaled
+  // with it — but not at eleven, where 33 × 11/14 = 25.93 px. The widest text decides for the whole bar, though the
+  // two-character one fits at every size.
+  const widestDecides = [
+    { text: '47', width: 40 },
+    { text: '12846', width: 24 },
+  ];
+  expect(footprintFittedTextSize(widestDecides, textStyleOf(FOOTPRINT_FONT_SIZE))).toBe(10);
+
+  // The bar never grows past the size its row height gave it, however much room its columns leave.
+  expect(footprintFittedTextSize([{ text: '47', width: 100 }], textStyleOf(10))).toBe(10);
+});
+
+test('a text too wide even at the smallest size leaves the other texts at their own size', () => {
+  // At eight px the five-character number still needs 33 × 8/14 = 18.86 px, more than a ten-px column holds, so it
+  // is left out at any size. The two-character number fits its forty-px column at the maximum size, so it keeps the
+  // bar at fourteen; with no other text the ignored one leaves the size alone too.
+  const tooWide = { text: '12846', width: 10 };
+  const fits = { text: '47', width: 40 };
+
+  expect(footprintFittedTextSize([tooWide, fits], textStyleOf(FOOTPRINT_FONT_SIZE))).toBe(FOOTPRINT_FONT_SIZE);
+  expect(footprintFittedTextSize([tooWide], textStyleOf(FOOTPRINT_FONT_SIZE))).toBe(FOOTPRINT_FONT_SIZE);
+});
+
+test('a column width is counted in device pixels at the screen ratio', () => {
+  // Fifty-six device pixels are fifty-six css px on a one-to-one screen, where the five-character number needs 33 px
+  // and keeps the bar at fourteen. On a screen of two device pixels per css px they are twenty-eight css px, which
+  // hold it at eleven — 33 × 11/14 = 25.93 px — and not at twelve, where it needs 33 × 12/14 = 28.29 px.
+  const dense = { ...textStyleOf(FOOTPRINT_FONT_SIZE), horizontalPixelRatio: 2 };
+  expect(footprintFittedTextSize([{ text: '12846', width: 56 }], textStyleOf(FOOTPRINT_FONT_SIZE))).toBe(
+    FOOTPRINT_FONT_SIZE,
+  );
+  expect(footprintFittedTextSize([{ text: '12846', width: 56 }], dense)).toBe(11);
 });
 
 test('a text keeps its padding and its width in proportion to the size it is written at', () => {
@@ -749,6 +795,45 @@ test('a bar writes each side total under its own column, against the edge neares
       { x: 31, y: 215, text: '1K', color: '#089981', align: 'left', size: 14 },
     ],
   });
+});
+
+test('a bar knows the width each of its totals may use before it writes them', () => {
+  const twoColumns = footprintTotalsColumnTexts(
+    { ...FOOTPRINT, buyVolume: 1000, sellVolume: 600 },
+    SUMMARY_COLUMNS,
+    SUMMARY_BAR_SPACING,
+    SUMMARY_SETTINGS.values,
+    textStyleOf(FOOTPRINT_FONT_SIZE),
+  );
+  // Each side's total is judged against its own column's width in the two-column layout.
+  expect(twoColumns).toEqual([
+    { text: '600', width: SUMMARY_COLUMNS.sell.width },
+    { text: '1K', width: SUMMARY_COLUMNS.buy.width },
+  ]);
+
+  // The one-column bar writes both totals in one joined line, judged against the room its slot leaves: the capped
+  // seventy-two-px column inside a hundred-and-twenty-px slot leaves a hundred and sixteen css px.
+  const columns = footprintBarColumns(10, 100, NO_SCALING, 'single-column');
+  const oneColumn = footprintTotalsColumnTexts(
+    { ...FOOTPRINT, buyVolume: 2180, sellVolume: 600 },
+    columns,
+    SUMMARY_BAR_SPACING,
+    SUMMARY_SETTINGS.values,
+    textStyleOf(FOOTPRINT_FONT_SIZE),
+  );
+  expect(oneColumn).toEqual([{ text: '600 × 2.18K', width: 116 }]);
+
+  // A strip narrower than MIN_SUMMARY_BAR_WIDTH writes no totals at all.
+  const narrow = footprintBarColumns(10, MIN_SUMMARY_BAR_WIDTH - 1, NO_SCALING, 'two-columns');
+  expect(
+    footprintTotalsColumnTexts(
+      FOOTPRINT,
+      narrow,
+      SUMMARY_BAR_SPACING,
+      SUMMARY_SETTINGS.values,
+      textStyleOf(FOOTPRINT_FONT_SIZE),
+    ),
+  ).toEqual([]);
 });
 
 test('a one-column bar writes both totals in one coloured line under its own column', () => {

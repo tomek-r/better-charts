@@ -114,7 +114,7 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   restarting at a later quote otherwise: the one deliberate exception to the rule
   that the EA reads no ticks itself, since every tick read is the history reader's.
 - History needs the running history reader: the read-only
-  `BetterChartsHistoryReader` (an expert advisor, version 1.005, on a chart of its
+  `BetterChartsHistoryReader` (an expert advisor, version 1.007, on a chart of its
   own because MT5 runs one expert per chart) opens its own connection to the bridge
   port and is the only program that serves history — the chart's window,
   older-history pages for any symbol, indicator series, every tick read (those
@@ -160,10 +160,15 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   (confirmed 2026-12-18). EA 1.027 and the reader 1.004 compile
   through the in-app install and work on the owner's terminal (2026-12-21); a first
   start after a long pause, when MT5 has many ticks to fetch, is not measured yet.
-  The reader 1.005 has not run on a real terminal yet. EA 1.029, which
-  waits for a symbol MT5 has not loaded instead of ending the session, has not been
-  compiled in MetaEditor or run on a real terminal yet; nor has EA 1.030, which repeats the newest
-  millisecond of each live tick frame. The mock's four modes (`smoke`, `reconcile`, `search`,
+  The reader 1.006, which no longer skips a bar when no bar opens at a page's
+  anchor, has not been compiled in MetaEditor or run on a real terminal yet, and
+  neither has 1.005. The reader 1.007, which no longer asks other charts for their
+  program (a call that can block for good while a chart closes: the likely cause of
+  a reader that stopped answering right after an MT5 start), has not been compiled in
+  MetaEditor or run on a real terminal yet either. EA 1.029, which waits for a symbol MT5 has not loaded
+  instead of ending the session, has not been compiled in MetaEditor or run on a
+  real terminal yet; nor has EA 1.030, which repeats the newest millisecond of
+  each live tick frame. The mock's four modes (`smoke`, `reconcile`, `search`,
   `ordercheck`) passed against the running desktop app on Linux the same day.
 - A tick interval reads time to the second: the time axis shows `HH:MM:SS` (the
   library is asked to show seconds only while a tick interval is drawn, and in
@@ -440,11 +445,13 @@ Not implemented: break even or multiple charts.
   one exception: a tick-built chart draws no MT5 candles and asks for one bar only
   to move the bridge to its symbol, reading just that bar's volume kind, and one
   bar holds no gap a stale bar could leave, so the history reader answers it with
-  the bar MT5 stores whatever the synchronized flag says. Once the shared deadline
-  (`initialHistorySyncTimeoutMs`, 10 s, in `config/bridge.json`) has 5 s left the
-  notice stays empty while a history reader is bound; with none bound it names the
-  missing reader and keeps saying it, with no countdown, until the wait ends;
-  a newly picked symbol starts its own 5 s. A series that
+  the bar MT5 stores whatever the synchronized flag says. The wait has a shared
+  deadline (`initialHistorySyncTimeoutMs`, 10 s, in `config/bridge.json`), and
+  the notice stays empty while a history reader is bound. A reader that has been
+  missing for 15 s, longer than its longest reconnect delay of 10 s, is named by
+  the notice for as long as a wait runs, with no countdown; a reader between two
+  connection attempts is never named, and picking another symbol does not
+  restart the 15 s. A series that
   never synchronizes ends with a correlated error, the non-fatal
   `history-unavailable` event and "No data received for {symbol} {timeframe}.
   Switch to another symbol or try again later." While the saved window's restore
@@ -456,15 +463,16 @@ Not implemented: break even or multiple charts.
   {symbol} {timeframe}, cannot be opened: MetaTrader 5 does not offer this timeframe. Choose a symbol to open a
   chart.", with the search in reach the same way; while the saved chart is retried and no chart is drawn yet, the top
   bar shows its search button, and only that one. The notice and the "Loading
-  market data" message, whose hint reads "Waiting for data from MetaTrader 5."
-  for both waits the screen says (the bridge's own and the chart's own), are
-  centered on the window (a
-  pointer-transparent fixed layer), not on the chart frame. A tick-built chart
-  keeps waiting after that
-  window lands, because MT5 still owes it the raw ticks: once the tick read has
-  run 5 s the notice says "MetaTrader 5 is still loading ticks for this chart.
-  After MetaTrader 5 starts, this can take a minute or two." instead of going
-  silent, and a missing history reader replaces that message as it replaces the
+  market data" message are centered on the window (a
+  pointer-transparent fixed layer), not on the chart frame. The message's hint
+  names the stage: "Connecting to MetaTrader 5…", "Connected to MetaTrader 5.
+  Waiting for its history reader…", "Loading {symbol} ticks…" and "Loading
+  {symbol} data…", with "chart" for an unknown symbol. A tick-built chart keeps
+  waiting after that window lands, because MT5 still owes it the raw ticks: once
+  the tick read has run 5 s the notice says "MetaTrader 5 is still loading ticks
+  for this chart. After MetaTrader 5 starts, this can take a minute or two."
+  instead of going silent; it stays silent while the reader is missing and not
+  yet named, and a named missing reader replaces that message as it replaces the
   wait notice. The session, reconciliation and
   dispatch gates are untouched, and the app never retries a user's own pick on
   its own; the saved window's restore is the one exception, asking again at most
@@ -606,10 +614,11 @@ value area and its percentage, the imbalance percentage and highlight colours, s
 levels, POC and the summary. Changing the row size, value area or imbalance percentage
 sends a new request; the rest only redraws. The point of control and value area always
 come from the host's volume rows, even in Trade count mode. Entering the style zooms to
-120 px per bar and leaving it restores the previous spacing. A cell writes its number only
-when the measured text fits. Stacked levels mark every run of at least N consecutive rows
-imbalanced on one side as a band reaching right until a later bar's range touches it. The
-legend warns about the bars before the first complete read.
+120 px per bar and leaving it restores the previous spacing. A bar writes all its numbers
+at one size, 14 px or the largest down to 8 px that fits both its row height and its
+columns; only a number too wide at 8 px is left out. Stacked levels mark every run of at
+least N consecutive rows imbalanced on one side as a band reaching right until a later
+bar's range touches it. The legend warns about the bars before the first complete read.
 
 The time zone is one of these settings: the footer clock and the dialog edit the same
 value. The old per-symbol saved time zones were not carried over.
