@@ -367,6 +367,11 @@ function hitGannSquareTool(x: number, y: number, context: GeometricDrawingContex
   return layout !== null && nearGannSquareFigure(x, y, layout.figure);
 }
 
+/** One anchor handle of the square: it drags its anchor and keeps the square's price per bar under Shift. */
+function squareHandleOf(id: string, index: number, at: { readonly x: number; readonly y: number }): GeometricHandle {
+  return { ...anchorDragHandle(id, index, at), shiftDragTarget: shiftSquareDragTarget(index) };
+}
+
 /** One handle per anchor, each sitting where the price-per-bar rule puts its anchor. */
 function gannSquareHandlesOf(context: GeometricDrawingContext): GeometricHandle[] {
   const settings = readGannSquarePluginSettings(context.settings);
@@ -374,7 +379,7 @@ function gannSquareHandlesOf(context: GeometricDrawingContext): GeometricHandle[
   if (layout === null) {
     return [];
   }
-  return [anchorDragHandle(HANDLE_A_ID, 0, layout.pointA), anchorDragHandle(HANDLE_B_ID, 1, layout.pointB)];
+  return [squareHandleOf(HANDLE_A_ID, 0, layout.pointA), squareHandleOf(HANDLE_B_ID, 1, layout.pointB)];
 }
 
 /**
@@ -406,6 +411,31 @@ function completeGannSquareAnchors(host: ChartToolHost, anchors: readonly Geomet
     return null;
   }
   return [anchors[0], { ...anchorB, price }];
+}
+
+/**
+ * The Shift rule of the square's handle at `anchorIndex`: the pointer's bar, at the other anchor's price plus
+ * or minus the bars between them times the price per bar the drag began with, on the side the pointer sits
+ * of that anchor. Null while the drag began on one bar, which has no price per bar to keep.
+ */
+function shiftSquareDragTarget(anchorIndex: number): NonNullable<GeometricHandle['shiftDragTarget']> {
+  return (pointer, startAnchors, host) => {
+    const otherIndex = anchorIndex === 0 ? 1 : 0;
+    const pointed = timePriceOf(pointer);
+    const draggedStart = timePriceOf(startAnchors[anchorIndex]);
+    const otherStart = timePriceOf(startAnchors[otherIndex]);
+    if (pointed === undefined || draggedStart === undefined || otherStart === undefined) {
+      return null;
+    }
+    const pressedBars = gannSquareBarsOf(host.barSeries, draggedStart.timeMs, otherStart.timeMs);
+    if (pressedBars === 0) {
+      return null;
+    }
+    const pricePerBar = Math.abs(otherStart.price - draggedStart.price) / pressedBars;
+    const bars = gannSquareBarsOf(host.barSeries, pointed.timeMs, otherStart.timeMs);
+    const side = pointed.price >= otherStart.price ? 1 : -1;
+    return { timeMs: pointed.timeMs, price: otherStart.price + side * bars * pricePerBar };
+  };
 }
 
 /** The rail glyph: the square its two anchors span, with its grid and the diagonal between the corners. */

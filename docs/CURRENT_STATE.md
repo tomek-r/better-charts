@@ -739,8 +739,9 @@ Pitchfan, then Gann box, Gann square fixed, Gann square and Gann fan. They need 
 - The toolbar's line color, width and style buttons change every line of the drawing at once, its levels included, and
   read "Mixed" while the widths or the styles differ. The grid of the speed resistance fan and the angle lines of a Gann
   box take the color but keep their own width and style.
-- Not implemented: holding Shift does not snap a Gann square's height to a price-per-bar series, because a drawing tool is
-  not told which modifier keys are held.
+- Holding Shift while a Gann box is placed or a corner of it is dragged grows its bar count and its price height to the
+  next value of the series 4.5, 9, 11.25, 18, 22.5, 36, 45 and its tenfolds. Holding it while a corner of a Gann square is
+  dragged keeps the square's price per bar.
 
 The "Brushes, arrows and shapes" group holds Brush, Highlighter, Arrow marker, Arrow, Arrow mark up,
 Arrow mark down, Rectangle, Rotated rectangle, Path, Circle, Ellipse, Polyline, Triangle, Arc, Curve
