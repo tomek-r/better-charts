@@ -185,6 +185,7 @@ export function createChartPointerRouter(host: HTMLElement, deps: ChartPointerRo
   };
 
   const onPointerDown = (event: PointerEvent) => {
+    chart.current?.toolInput.setShiftHeld(event.shiftKey);
     invalidateRect(); // a press starts a drag: measure before any hover-cached frame is reused
     const { x, y } = localPoint(event);
     host.focus({ preventScroll: true });
@@ -234,6 +235,7 @@ export function createChartPointerRouter(host: HTMLElement, deps: ChartPointerRo
   };
   const onPointerMove = (event: PointerEvent) => {
     const { x, y } = localPoint(event);
+    chart.current?.toolInput.setShiftHeld(event.shiftKey);
     // Pointer labels follow every tool without consuming events or taking
     // ownership from the gesture paths below.
     chart.current?.movePointerReadout(x, y);

@@ -6,7 +6,7 @@ import { openObjectTree } from './indicatorObjectTree';
 import { openRailFlyout, pickRailTool, railFlyout, railFlyoutRow, railGroup, railGroupHead } from './toolRailPage';
 
 /**
- * The trend line tools as the drawing-tools cases drive them: the rail group's sectioned flyout with its
+ * The drawing tools as the drawing-tools cases drive them: each rail group's sectioned flyout with its
  * shortcut badges and stars, the floating favorites bar those stars fill, and the anchors of one drawing
  * placed with real pointer events. The locators and the click sequences live here once, so each case reads
  * as the flow it covers.
@@ -15,8 +15,14 @@ import { openRailFlyout, pickRailTool, railFlyout, railFlyoutRow, railGroup, rai
 /** The rail group the line, channel and pitchfork tools share. */
 export const TREND_LINES_GROUP = 'trendLines';
 
-/** The trend line group as the shared rail helper names it: its id and its button and menu label. */
-const TREND_LINES_RAIL_GROUP = { id: TREND_LINES_GROUP, label: 'Trend line tools' } as const;
+/** The flyout menu the trend line group opens, named by its heading. */
+export const TREND_LINES_MENU = 'Trend line tools';
+
+/** The rail group the Fibonacci and Gann tools share. */
+export const FIB_GANN_GROUP = 'fibGann';
+
+/** The flyout menu the Fibonacci and Gann group opens, named by its heading. */
+export const FIB_GANN_MENU = 'Fibonacci and Gann tools';
 
 /** The flyout's section headings, top to bottom. */
 export const FLYOUT_SECTIONS = ['Lines', 'Channels', 'Pitchforks'];
@@ -74,9 +80,9 @@ export function groupHead(page: Page): Locator {
   return railGroupHead(page, TREND_LINES_GROUP);
 }
 
-/** The open flyout of the trend line group. */
-export function toolFlyout(page: Page): Locator {
-  return railFlyout(page, TREND_LINES_RAIL_GROUP.label);
+/** The open flyout of the group whose menu `menuName` names. */
+export function toolFlyout(page: Page, menuName: string = TREND_LINES_MENU): Locator {
+  return railFlyout(page, menuName);
 }
 
 /** The floating bar listing the starred tools. */
@@ -89,19 +95,28 @@ export function favoriteToolButtons(page: Page): Locator {
   return favoritesBar(page).locator('.favorite-tools-button');
 }
 
-/** Opens the trend line flyout from its arrow tab, which the pointer on the group reveals first. */
-export function openToolFlyout(page: Page): Promise<Locator> {
-  return openRailFlyout(page, TREND_LINES_RAIL_GROUP);
+/** Opens the named group's flyout from its arrow tab, which the pointer on the group reveals first. */
+export function openToolFlyout(
+  page: Page,
+  groupId: string = TREND_LINES_GROUP,
+  menuName: string = TREND_LINES_MENU,
+): Promise<Locator> {
+  return openRailFlyout(page, { id: groupId, label: menuName });
 }
 
 /** One tool's row and star in the open flyout. */
-export function flyoutItem(page: Page, label: string): Locator {
-  return railFlyoutRow(page, toolFlyout(page), label);
+export function flyoutItem(page: Page, label: string, flyout: Locator = toolFlyout(page)): Locator {
+  return railFlyoutRow(page, flyout, label);
 }
 
 /** Picks a tool from the flyout, which closes the menu and leaves that tool active. */
-export async function pickTool(page: Page, label: string): Promise<void> {
-  await pickRailTool(page, TREND_LINES_RAIL_GROUP, label);
+export async function pickTool(
+  page: Page,
+  label: string,
+  groupId: string = TREND_LINES_GROUP,
+  menuName: string = TREND_LINES_MENU,
+): Promise<void> {
+  await pickRailTool(page, { id: groupId, label: menuName }, label);
 }
 
 /** Stars or unstars a tool from its row, which the flyout keeps open so several can be starred in one visit. */

@@ -106,9 +106,58 @@ export const REBUILT_LIVE_FEED: RecordedTicks[] = [
 /** Bars the opening draw is capped at, so the load fills the rest of the pane a page at a time. */
 export const SHORT_OPENING_BARS = 10;
 
-/** Scrolls the pane to the bars before its oldest one, which is what asks the host for an older page. */
+/** A logical range of bars the chart shows. */
+export interface ChartVisibleRange {
+  readonly from: number;
+  readonly to: number;
+}
+
+/** How far an end of the shown range may sit from the range asked for, in bars. */
+const RANGE_TOLERANCE_BARS = 0.01;
+
+/** Reads in a row that have to agree before a range counts as held. */
+const HELD_RANGE_READS = 2;
+
+/** The range that keeps a bar window on screen with margin either side. */
+export const WINDOW_MARGIN_RANGE: ChartVisibleRange = { from: -2, to: 14 };
+
+/** Whether both ends of `shown` sit within the bar tolerance of `wanted`. */
+function rangeHolds(shown: ChartVisibleRange, wanted: ChartVisibleRange): boolean {
+  return (
+    Math.abs(shown.from - wanted.from) <= RANGE_TOLERANCE_BARS && Math.abs(shown.to - wanted.to) <= RANGE_TOLERANCE_BARS
+  );
+}
+
+/** Asks the chart to show `range`; it applies the request on a later frame. */
+async function requestRange(page: Page, range: ChartVisibleRange): Promise<void> {
+  await page.evaluate((requested) => window.__chartTest?.scrollToRange(requested), range);
+}
+
+/**
+ * Scrolls the chart to `range` and waits until two reads in a row show it: the chart applies a range on a
+ * later frame, and the app's own first scroll may still replace it after this one lands.
+ */
+export async function scrollToRangeAndWait(page: Page, range: ChartVisibleRange): Promise<void> {
+  await requestRange(page, range);
+  let matchingReads = 0;
+  await expect
+    .poll(async () => {
+      const shown = await paneVisibleRange(page);
+      if (shown === null || !rangeHolds(shown, range)) {
+        matchingReads = 0;
+        await requestRange(page, range);
+        return false;
+      }
+      matchingReads += 1;
+      return matchingReads >= HELD_RANGE_READS;
+    })
+    .toBe(true);
+}
+
+/** Asks the pane to scroll to the bars before its oldest one, which is what asks the host for an older page. */
 export async function scrollToOldestBar(page: Page): Promise<void> {
-  await page.evaluate(() => window.__chartTest?.scrollToRange({ from: -2, to: 14 }));
+  // The bars that load then move the shown range again, so waiting for the range to hold cannot settle here.
+  await requestRange(page, WINDOW_MARGIN_RANGE);
 }
 
 /** The price the feed's tick at `barSeconds` quoted, which the first bar of a rebuilt series opens on. */
