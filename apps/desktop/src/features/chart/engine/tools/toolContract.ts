@@ -94,6 +94,13 @@ export interface ChartDrawingTextEditRequest {
   readonly x: number;
   readonly y: number;
   readonly currentText: string;
+  /**
+   * The settings key the edit writes: a drawing that holds several texts names the one being edited, and the
+   * tool's own text input is written while it is omitted.
+   */
+  readonly textKey?: string;
+  /** The edit takes one line only: Enter saves it and no line break pasted into it is kept. */
+  readonly singleLine?: true;
   /** The rotation the drawing's text is painted at, in radians; omitted when it is painted upright. */
   readonly angle?: number;
   /** The size the drawing's text is painted at, in pane CSS px; omitted leaves the editor its own size. */
@@ -249,16 +256,18 @@ export interface ChartToolHost {
   /** A user edit changed a committed drawing; reported for saving. Never called from reset or import. */
   drawingsChanged(): void;
   /**
-   * Asks the app to edit one drawing's text in place, at the pane point the drawing's `+ Add text`
-   * cue sits on. Omitted on a chart whose app shows no editor, which then drops the request.
+   * Asks the app to edit one drawing's text in place: the request stands on the pane point the text, or
+   * the `+ Add text` cue, was painted at, and names the setting the edit writes. Omitted on a chart whose
+   * app shows no editor, which then drops the request.
    */
   requestTextEdit?: (request: ChartDrawingTextEditRequest) => void;
   /**
    * Whether the app's editor is open on that drawing's text right now. A tool paints the text itself while
    * this is false and leaves it to the editor while it is true, so the same text is never drawn twice.
-   * Omitted on a chart whose app shows no editor, which then always paints the text.
+   * Without a `textKey` it answers whether any text of the drawing is edited, and with one whether that very
+   * text is. Omitted on a chart whose app shows no editor, which then always paints the text.
    */
-  isEditingText?: (toolId: string, drawingId: string) => boolean;
+  isEditingText?: (toolId: string, drawingId: string, textKey?: string) => boolean;
   /**
    * Writes an instant the way the time axis writes it, so a drawing's label on the time axis reads like the
    * axis' own and follows its time zone, format and precision. Omitted by a host with no chart behind it,

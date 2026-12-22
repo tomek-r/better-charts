@@ -362,6 +362,13 @@
   min-width: 0;
 }
 
+/* A level's own text follows its value on the same line, taking the rest of the title's cell. */
+.drawing-settings-style-level-text {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+}
+
 /* An opacity's slider fills the control column, so the whole percentage is dragged on one track. */
 .drawing-settings-style-opacity {
   width: 100%;

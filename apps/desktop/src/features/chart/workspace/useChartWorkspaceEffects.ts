@@ -67,12 +67,16 @@ export function useChartWorkspaceInitEffects(
           currentMarket: { symbol: () => currentSymbol.current, quote: () => stores.quote.getState().quote },
           marketDataPort: marketData.port,
           notifyError,
-          // A drawing's `+ Add text` cue opens this workspace's editor through its scoped store.
+          // A drawing's `+ Add text` cue, or one of its own text boxes, opens this workspace's editor.
           requestTextEdit: (request) => inlineTextEditStore.getState().open(request),
-          // A drawing whose text is being edited in place leaves it to the editor instead of painting it.
-          isEditingText: (toolId, drawingId) => {
+          // A drawing whose text is being edited in place leaves it to the editor instead of painting it; a
+          // drawing of several texts answers for the one text the tool names.
+          isEditingText: (toolId, drawingId, textKey) => {
             const req = inlineTextEditStore.getState().request;
-            return req !== null && req.toolId === toolId && req.drawingId === drawingId;
+            if (req === null || req.toolId !== toolId || req.drawingId !== drawingId) {
+              return false;
+            }
+            return textKey === undefined || req.textKey === textKey;
           },
           toolDefinitions: CHART_TOOL_PLUGINS,
           indicatorDefinitions: CHART_INDICATOR_PLUGINS,

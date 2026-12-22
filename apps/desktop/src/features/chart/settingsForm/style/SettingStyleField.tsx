@@ -126,16 +126,40 @@ function LineStyleField({ definition, values, onChange, disabled }: SettingStyle
   );
 }
 
+interface LevelTextInputProps {
+  readonly title: string;
+  readonly value: string;
+  readonly disabled: boolean;
+  readonly onChange: (text: string) => void;
+}
+
+/** A level's own text: one single-line input after its value, blank until written. */
+function LevelTextInput({ title, value, disabled, onChange }: LevelTextInputProps) {
+  return (
+    <input
+      type="text"
+      className="drawing-settings-control drawing-settings-style-level-text"
+      aria-label={`${title} text`}
+      placeholder="Add text"
+      value={value}
+      disabled={disabled}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  );
+}
+
 /**
- * A level: its visible checkbox beside the value its line sits at, then the colour picker with the thickness
- * and dash pattern of that line.
+ * A level: its visible checkbox beside the value its line sits at and the text it carries, then the colour
+ * picker — with the thickness and dash pattern of a stroke of its own, when it draws one.
  */
 function LevelStyleField({ definition, values, onChange, disabled }: SettingStyleFieldProps<'level'>) {
   const visibleKey = settingStyleKey(definition.id, 'visible');
   const valueKey = settingStyleKey(definition.id, 'value');
+  const textKey = settingStyleKey(definition.id, 'text');
   const visible = values[visibleKey] === true;
   const value = values[valueKey];
   const invalid = typeof value !== 'number' || !Number.isFinite(value);
+  const line = definition.defaults.width === undefined ? undefined : lineOptionsOf(definition.id, values, onChange);
   return (
     <>
       <span className="drawing-settings-style-title">
@@ -159,13 +183,21 @@ function LevelStyleField({ definition, values, onChange, disabled }: SettingStyl
           aria-invalid={invalid}
           onChange={(e) => onChange(valueKey, numberFromInput(e.target.value))}
         />
+        {definition.defaults.text === undefined ? null : (
+          <LevelTextInput
+            title={definition.title}
+            value={stringText(values[textKey])}
+            disabled={disabled || !visible}
+            onChange={(text) => onChange(textKey, text)}
+          />
+        )}
       </span>
       <ColorPickerButton
         label={`${definition.title} colour`}
         color={stringText(values[settingStyleKey(definition.id, 'color')])}
         disabled={disabled || !visible}
         onColorChange={(color) => onChange(settingStyleKey(definition.id, 'color'), color)}
-        line={lineOptionsOf(definition.id, values, onChange)}
+        line={line}
       />
     </>
   );

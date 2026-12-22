@@ -51,22 +51,48 @@ export interface SettingStyleLine extends SettingStyleCommon<'line'> {
   };
 }
 
+/** The keys every level stores: its checkbox, the value its line sits at, and the colour of that line. */
+interface SettingStyleLevelSharedDefaults {
+  readonly visible: boolean;
+  readonly value: number;
+  readonly color: string;
+  /** The text its line carries, stored only by a level that declares text of its own. */
+  readonly text?: string;
+}
+
 /**
- * A level: a checkbox, a colour, a width and a dash pattern like a line's, plus the value the line sits at.
- * Its value is bounded and stepped like an `int` input.
+ * The keys a level that draws a stroke of its own stores: the width and the dash pattern of that stroke, on
+ * top of the keys every level stores.
  */
-export interface SettingStyleLevel extends SettingStyleCommon<'level'> {
-  readonly defaults: {
-    readonly visible: boolean;
-    readonly value: number;
-    readonly color: string;
-    readonly width: number;
-    readonly style: SettingStyleLineStyle;
-  };
+export interface SettingStyleStrokedLevelDefaults extends SettingStyleLevelSharedDefaults {
+  readonly width: number;
+  readonly style: SettingStyleLineStyle;
+}
+
+/**
+ * The keys a level stores. A level that leaves out its width and dash pattern draws no stroke of its own: it
+ * is drawn in the one its tool shares between its levels, so it stores neither key, and a width without a
+ * dash pattern does not compile.
+ */
+type SettingStyleLevelDefaults = SettingStyleLevelSharedDefaults &
+  (SettingStyleStrokedLevelDefaults | { readonly width?: undefined; readonly style?: undefined });
+
+/** A level holding the defaults `Defaults` names, bounded and stepped like an `int` input. */
+export interface SettingStyleLevelOf<Defaults extends SettingStyleLevelDefaults> extends SettingStyleCommon<'level'> {
+  readonly defaults: Defaults;
   readonly minValue?: number;
   readonly maxValue?: number;
   readonly step?: number;
 }
+
+/** A level that draws a stroke of its own: its defaults are known to hold that stroke's width and pattern. */
+export type SettingStyleStrokedLevel = SettingStyleLevelOf<SettingStyleStrokedLevelDefaults>;
+
+/**
+ * A level: a checkbox, a colour and the value its line sits at, plus the width and dash pattern of a stroke
+ * of its own when it draws one. Its value is bounded and stepped like an `int` input.
+ */
+export type SettingStyleLevel = SettingStyleLevelOf<SettingStyleLevelDefaults>;
 
 /** An opacity: a checkbox, and how solid the drawn fill is, in whole percent. */
 export interface SettingStyleOpacity extends SettingStyleCommon<'opacity'> {
@@ -144,7 +170,7 @@ export function settingStyle<K extends SettingStyleDefinition['kind']>(
 }
 
 /** The part of a style one stored key holds; a number or choice style is the key `id` itself. */
-export type SettingStyleField = 'visible' | 'color' | 'width' | 'style' | 'value' | 'opacity';
+export type SettingStyleField = 'visible' | 'color' | 'width' | 'style' | 'value' | 'text' | 'opacity';
 
 /** The stored key of one part of a style: `${id}.${field}`. */
 export function settingStyleKey(id: string, field: SettingStyleField): string {
@@ -160,6 +186,8 @@ interface SettingStyleSlot {
 
 const isBoolean = (value: unknown): boolean => typeof value === 'boolean';
 
+const isText = (value: unknown): boolean => typeof value === 'string';
+
 function visibleSlot(id: string, defaultValue: boolean): SettingStyleSlot {
   return { key: settingStyleKey(id, 'visible'), defaultValue, isValid: isBoolean };
 }
@@ -168,17 +196,20 @@ function colorSlot(id: string, defaultValue: string): SettingStyleSlot {
   return { key: settingStyleKey(id, 'color'), defaultValue, isValid: isColorText };
 }
 
-/** What a stroke carries: whether it draws, and how its line is coloured, weighted and dashed. */
-type SettingStyleStrokeDefaults = SettingStyleLine['defaults'] | SettingStyleLevel['defaults'];
+/** Whether a stroke draws, and the colour of its line: the two keys every stroke stores first. */
+type SettingStyleStrokeDefaults = Pick<SettingStyleLine['defaults'], 'visible' | 'color'>;
 
-/**
- * The keys a stroke stores, in the order it declares them: the checkbox, the colour, then the width and the
- * dash pattern. A line and a level both draw with one, so they share this.
- */
-function strokeSlots(id: string, defaults: SettingStyleStrokeDefaults): SettingStyleSlot[] {
+/** How thick a stroke's line is, and how it is dashed; a level stores these only for a stroke of its own. */
+type SettingStyleStrokePatternDefaults = Pick<SettingStyleLine['defaults'], 'width' | 'style'>;
+
+/** The checkbox and colour keys a stroke stores, in the order it declares them. */
+function visibleColorSlots(id: string, defaults: SettingStyleStrokeDefaults): SettingStyleSlot[] {
+  return [visibleSlot(id, defaults.visible), colorSlot(id, defaults.color)];
+}
+
+/** The width and dash pattern keys a stroke stores, in the order it declares them. */
+function strokePatternSlots(id: string, defaults: SettingStyleStrokePatternDefaults): SettingStyleSlot[] {
   return [
-    visibleSlot(id, defaults.visible),
-    colorSlot(id, defaults.color),
     {
       key: settingStyleKey(id, 'width'),
       defaultValue: defaults.width,
@@ -192,19 +223,47 @@ function strokeSlots(id: string, defaults: SettingStyleStrokeDefaults): SettingS
   ];
 }
 
+/**
+ * The keys a line's stroke stores, in the order it declares them: the checkbox, the colour, then the width
+ * and the dash pattern.
+ */
+function strokeSlots(id: string, defaults: SettingStyleLine['defaults']): SettingStyleSlot[] {
+  return [...visibleColorSlots(id, defaults), ...strokePatternSlots(id, defaults)];
+}
+
 function lineSlots({ id, defaults }: SettingStyleLine): SettingStyleSlot[] {
   return strokeSlots(id, defaults);
 }
 
-/** A level: the stroke it draws, then the value it sits at, bounded as its definition says. */
+/** Whether a level draws a stroke of its own and so stores the width and dash pattern of that stroke. */
+function storesOwnStroke(defaults: SettingStyleLevel['defaults']): defaults is SettingStyleStrokedLevelDefaults {
+  return defaults.width !== undefined && defaults.style !== undefined;
+}
+
+/** The text key a level stores after its value, when its defaults declare text. */
+function levelTextSlots(id: string, text: string | undefined): SettingStyleSlot[] {
+  if (text === undefined) {
+    return [];
+  }
+  return [{ key: settingStyleKey(id, 'text'), defaultValue: text, isValid: isText }];
+}
+
+/**
+ * A level: the stroke it draws — the one its tool shares between its levels, or its own when it stores a
+ * width and dash pattern — then the value it sits at, bounded as its definition says, and its own text
+ * when it declares one.
+ */
 function levelSlots(definition: SettingStyleLevel): SettingStyleSlot[] {
+  const { id, defaults } = definition;
+  const stroke = storesOwnStroke(defaults) ? strokeSlots(id, defaults) : visibleColorSlots(id, defaults);
   return [
-    ...strokeSlots(definition.id, definition.defaults),
+    ...stroke,
     {
-      key: settingStyleKey(definition.id, 'value'),
-      defaultValue: definition.defaults.value,
+      key: settingStyleKey(id, 'value'),
+      defaultValue: defaults.value,
       isValid: (value) => isNumberInBounds(definition, value),
     },
+    ...levelTextSlots(id, defaults.text),
   ];
 }
 
