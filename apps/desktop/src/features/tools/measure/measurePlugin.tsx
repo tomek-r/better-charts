@@ -13,10 +13,11 @@ export const measurePlugin: ChartToolPlugin<'measure'> = {
   icon: {
     node: (
       <>
-        <path d="M4.4 16.4L16.4 4.4L19.6 7.6L7.6 19.6z" />
-        <path d="M6.5 14.3l1.8 1.8M9.5 11.3l1.8 1.8M12.5 8.3l1.8 1.8" />
+        <path d="M2.5 16.5L16.5 2.5L23.5 9.5L9.5 23.5z" />
+        <path d="M6 13l3.5 3.5M9.5 9.5l2 2M13 6l3.5 3.5" />
       </>
     ),
+    viewBox: '0 0 26 26',
     strokeWidth: 1.2,
   },
   cursor: 'crosshair',

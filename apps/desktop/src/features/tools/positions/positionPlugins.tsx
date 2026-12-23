@@ -93,27 +93,30 @@ const DEFAULT_LEVERAGE = 10000;
 /** How wide the dashed arrow from a position's fill to where it played out is drawn, in pane CSS px. */
 const OUTCOME_ARROW_WIDTH_PX = 1;
 
-/** The long position's rail icon: an entry line with the box its levels span above it, in the rail's icon frame. */
-const LONG_POSITION_ICON: ChartToolIconSpec = {
-  node: (
-    <>
-      <path d="M3 16 L23 16" />
-      <path d="M7 16 L7 7 L19 7 L19 16 Z" />
-    </>
-  ),
-  ...LINE_ICON_FRAME,
-};
+/** A position's rail icon: its target and stop lines with their handles, the entry line between them and the side's letter. */
+function positionIcon(entryLineY: number, letterPath: string): ChartToolIconSpec {
+  return {
+    node: (
+      <>
+        <circle cx="4.5" cy="4.5" r="2" />
+        <circle cx="4.5" cy="21.5" r="2" />
+        <path d="M6.5 4.5H23M6.5 21.5H23" />
+        <path d={`M4 ${entryLineY}H23`} />
+        <path d={letterPath} />
+      </>
+    ),
+    ...LINE_ICON_FRAME,
+  };
+}
 
-/** The short position's rail icon: the long icon mirrored about the middle of that same icon frame. */
-const SHORT_POSITION_ICON: ChartToolIconSpec = {
-  node: (
-    <>
-      <path d="M3 10 L23 10" />
-      <path d="M7 10 L7 19 L19 19 L19 10 Z" />
-    </>
-  ),
-  ...LINE_ICON_FRAME,
-};
+/** The long position's rail icon: an L above an entry line that lies near the stop. */
+const LONG_POSITION_ICON: ChartToolIconSpec = positionIcon(17, 'M12 8v6h3.5');
+
+/** The short position's rail icon: an S below an entry line that lies near the stop. */
+const SHORT_POSITION_ICON: ChartToolIconSpec = positionIcon(
+  9,
+  'M15.8 13.1C15.3 12.3 14.5 12 13.6 12C12.4 12 11.5 12.6 11.5 13.5C11.5 15.6 15.9 14.4 15.9 16.6C15.9 17.6 14.9 18.2 13.7 18.2C12.6 18.2 11.7 17.7 11.3 16.8',
+);
 
 /** What one position tool is given: the id its drawings are stored under, its label, icon and side. */
 interface PositionPluginOptions<Id extends string> {
