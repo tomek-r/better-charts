@@ -34,7 +34,7 @@ pub(crate) async fn tick_stream(inbound: &Inbound<'_>, message: Envelope) -> Inb
         // from before a chart symbol change and has nowhere to go.
         let chart_symbol = inbound
             .state
-            .market
+            .active_market()
             .lock()
             .expect("market mutex poisoned")
             .symbol

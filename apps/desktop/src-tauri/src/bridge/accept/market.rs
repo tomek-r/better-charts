@@ -113,13 +113,17 @@ pub(crate) fn accept_bar_update(
     if !state.is_current_session(session_id) {
         return BarUpdateAcceptance::Stale;
     }
-    let mut market = state.market.lock().expect("market mutex poisoned");
-    let (Some(symbol), Some(timeframe)) = (market.symbol.as_deref(), market.timeframe.as_deref())
-    else {
-        return BarUpdateAcceptance::Stale;
-    };
-    if update.validate(symbol, timeframe).is_err() {
+    if update.validate(&update.symbol, &update.timeframe).is_err() {
         return BarUpdateAcceptance::Invalid;
+    }
+    let active_market = state.active_market();
+    let mut market = active_market.lock().expect("market mutex poisoned");
+    // After a symbol or chart change the EA sends bars of the old feed until it
+    // reads the new chart_feed_request.
+    if market.symbol.as_deref() != Some(update.symbol.as_str())
+        || market.timeframe.as_deref() != Some(update.timeframe.as_str())
+    {
+        return BarUpdateAcceptance::Stale;
     }
 
     // Set when the accepted bar lands before the newest one: it changed the
@@ -172,7 +176,11 @@ pub(crate) fn read_footprint_ticks(state: &BridgeState) {
 
 /// Reads the stored window's ticks; the caller already holds `session_work`.
 pub(crate) fn read_stored_window(state: &BridgeState) {
-    let market = state.market.lock().expect("market mutex poisoned").clone();
+    let market = state
+        .active_market()
+        .lock()
+        .expect("market mutex poisoned")
+        .clone();
     read_footprint(state, &market);
 }
 
@@ -208,7 +216,8 @@ pub(crate) fn accept_quote(
     if !state.is_current_session(session_id) {
         return None;
     }
-    let market = state.market.lock().expect("market mutex poisoned");
+    let active_market = state.active_market();
+    let market = active_market.lock().expect("market mutex poisoned");
     let symbol = market.symbol.as_deref()?;
     if quote.validate(symbol).is_err() {
         return None;

@@ -307,3 +307,26 @@ async fn an_answer_for_a_chart_closed_meanwhile_is_dropped() {
         .is_none());
     assert_ea_session_alive(&mut attached, "hb-window", 1).await;
 }
+
+#[tokio::test]
+async fn a_bar_of_another_symbol_leaves_the_ea_session_alive() {
+    let mut attached = attach_reader_with_answered_window().await;
+    let bar = BridgeClient::envelope(
+        MessageType::BarUpdate,
+        "bar-other-symbol",
+        Some(&attached.handshake.session),
+        serde_json::json!({
+            "symbol": "GBPUSD",
+            "timeframe": "M1",
+            "candle": candle_json(1_000),
+        }),
+    );
+    attached.ea.send(bar).await.unwrap();
+
+    assert_ea_session_alive(&mut attached, "hb-other-bar", 1).await;
+
+    assert!(
+        !attached.harness.events.has_event("bar-update"),
+        "a bar of another symbol is dropped, not published"
+    );
+}

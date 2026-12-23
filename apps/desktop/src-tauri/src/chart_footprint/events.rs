@@ -105,10 +105,10 @@ impl ChartFootprintFormingEvent {
 /// mirror holds no tick size for the symbol: without one a row has no width, so no footprint is
 /// published.
 pub(crate) fn footprint_chart(state: &BridgeState) -> Option<FootprintChart> {
-    let (symbol, timeframe) = {
-        let market = state.market.lock().expect("market mutex poisoned");
-        (market.symbol.clone()?, market.timeframe.clone()?)
-    };
+    let active_market = state.active_market();
+    let market = active_market.lock().expect("market mutex poisoned");
+    let (symbol, timeframe) = (market.symbol.clone()?, market.timeframe.clone()?);
+    drop(market);
     let mintick = mintick_of(state, &symbol)?;
     Some(FootprintChart {
         symbol,

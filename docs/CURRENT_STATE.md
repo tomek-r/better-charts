@@ -126,6 +126,10 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   window's snapshot it sends the EA `chart_feed_request {symbol, timeframe}`, and
   only then does the EA stream quotes, `bar_update` and `tick_stream` for it; its
   one bar read, the current bar, is skipped while the series is not synchronized.
+  Frames of the previous feed can still arrive after a new `chart_feed_request`:
+  the host drops those of another symbol, and a `bar_update` of another
+  timeframe, without ending the session, while a malformed `bar_update` still
+  fails closed.
   The `BetterChartsTickHistoryReader` indicator, its version probe and the
   handshake's `tick_reader_version` are gone; an older EA's field is ignored. There
   is no EA fallback (owner decision 2026-12-15): without a bound reader the history

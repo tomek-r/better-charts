@@ -40,10 +40,10 @@ fn require_supported_timeframe(state: &BridgeState, timeframe: &str) -> Result<(
     Err("timeframe is not supported by the connected EA".into())
 }
 
-/// Whether `symbol` is the symbol of the chart the market snapshot shows.
+/// Whether `symbol` is the symbol the active chart shows.
 fn chart_symbol_is(state: &BridgeState, symbol: &str) -> bool {
     state
-        .market
+        .active_market()
         .lock()
         .expect("market mutex poisoned")
         .symbol

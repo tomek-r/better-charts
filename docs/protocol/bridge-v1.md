@@ -347,7 +347,11 @@ Market Watch and from then on streams that symbol and timeframe; an unsupported
 timeframe is refused with `INVALID_MESSAGE` (`unsupported timeframe`), and a
 symbol the terminal does not have leaves the feed stopped with a journal line.
 Only the latest request counts, and a session reset clears an unsent one. Until
-the first `chart_feed_request` the EA streams nothing.
+the first `chart_feed_request` the EA streams nothing. Frames of the previous
+feed can still arrive after a new `chart_feed_request` was written. The host
+drops a `quote_update`, `bar_update` or `tick_stream` frame of another symbol,
+and a `bar_update` of another timeframe, without ending the session, while a
+malformed `bar_update` still fails closed.
 
 ### Market session
 

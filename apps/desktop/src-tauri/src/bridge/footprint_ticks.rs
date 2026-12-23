@@ -581,7 +581,8 @@ fn queue_counts_page(state: &BridgeState, key: &str, symbol: &str, page: CountsP
 /// holds them, read as far as [`quote_read_end_ms`] reaches.
 fn chart_forming_bars(state: &BridgeState, quote_time_ms: i64) -> Option<(String, FormingBars)> {
     let read_end_ms = quote_read_end_ms(state, quote_time_ms);
-    let market = state.market.lock().expect("market mutex poisoned");
+    let active_market = state.active_market();
+    let market = active_market.lock().expect("market mutex poisoned");
     let symbol = market.symbol.clone()?;
     let forming = forming_bars(&market.candles, read_end_ms)?;
     Some((symbol, forming))
@@ -627,8 +628,12 @@ fn streamed_end_past_quote(state: &BridgeState, quote_time_ms: i64) -> Option<i6
 
 /// The symbol the chart shows: the live reads follow no other.
 fn market_symbol(state: &BridgeState) -> Option<String> {
-    let market = state.market.lock().expect("market mutex poisoned");
-    market.symbol.clone()
+    state
+        .active_market()
+        .lock()
+        .expect("market mutex poisoned")
+        .symbol
+        .clone()
 }
 
 /// The largest tick page the connected EA accepts.

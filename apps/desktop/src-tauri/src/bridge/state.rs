@@ -442,6 +442,15 @@ impl BridgeState {
         self.on_chart(chart_id, chart)
     }
 
+    /// The market slot the shared live reads and the order ticket follow: the
+    /// active chart's market, whichever chart this handle works on.
+    pub(crate) fn active_market(&self) -> Arc<Mutex<MarketSnapshot>> {
+        self.read_charts(|charts| {
+            let (_, chart) = charts.active_chart();
+            chart.market.clone()
+        })
+    }
+
     /// The handle of an open chart: `None` asks for the active chart, and an id
     /// no open chart carries is refused.
     pub(crate) fn for_chart(&self, chart_id: Option<&str>) -> Result<Self, String> {

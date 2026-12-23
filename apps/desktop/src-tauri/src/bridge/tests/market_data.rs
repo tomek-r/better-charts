@@ -101,7 +101,7 @@ fn bar_updates_mutate_history_in_place_and_keep_the_bound() {
                 ..next.clone()
             }
         ),
-        BarUpdateAcceptance::Invalid
+        BarUpdateAcceptance::Stale
     );
     assert_eq!(
         accept_bar_update(&state, "old-session", &next),

@@ -314,9 +314,8 @@ pub(crate) fn queue_submit_order(
     let _gate = session_gate(bridge)?;
     let session_id = require_active_session_account(bridge, &account_login, &broker_server)?;
     // only the active chart trades, whichever chart this handle works on.
-    let active_chart = bridge.active_chart();
-    let active_symbol = active_chart
-        .market
+    let active_symbol = bridge
+        .active_market()
         .lock()
         .map_err(|_| "market snapshot unavailable".to_string())?
         .symbol

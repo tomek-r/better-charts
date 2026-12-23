@@ -15,7 +15,7 @@ use trading_core::protocol::{ErrorCode, HistorySnapshot};
 /// list the symbol answers every page of it with no candle.
 fn is_other_symbol(state: &BridgeState, symbol: &str) -> bool {
     state
-        .market
+        .active_market()
         .lock()
         .expect("market mutex poisoned")
         .symbol

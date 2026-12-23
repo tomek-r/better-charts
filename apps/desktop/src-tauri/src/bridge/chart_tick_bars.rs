@@ -350,14 +350,7 @@ pub(crate) fn show_chart_tick_bars_inner(
     if !state.has_session() {
         return Err("bridge is not connected".into());
     }
-    if state
-        .market
-        .lock()
-        .expect("market mutex poisoned")
-        .symbol
-        .as_deref()
-        != Some(symbol.as_str())
-    {
+    if chart_symbol(state).as_deref() != Some(symbol.as_str()) {
         return Err("symbol is not the chart's symbol".into());
     }
     let basis = price_basis.unwrap_or_else(|| cached_price_basis(state, &symbol));
@@ -703,7 +696,7 @@ fn queue_page(state: &BridgeState, key: &str, page: ChartTickPage, page_bound: u
 /// The symbol the chart shows: the tick read follows no other.
 fn chart_symbol(state: &BridgeState) -> Option<String> {
     state
-        .market
+        .active_market()
         .lock()
         .expect("market mutex poisoned")
         .symbol
@@ -728,7 +721,7 @@ fn chart_priced_ticks(
 /// leaves only the ticks' own count to weigh them by.
 fn tick_trade_weighting(state: &BridgeState) -> TradeWeighting {
     let reports_real_volume = state
-        .market
+        .active_market()
         .lock()
         .expect("market mutex poisoned")
         .candles
