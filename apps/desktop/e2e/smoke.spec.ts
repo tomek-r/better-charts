@@ -313,7 +313,11 @@ test.describe('tool rail', () => {
     await expect(page.locator('.tool-rail > :nth-last-child(3)')).toHaveAttribute('data-tool-group', 'hide');
     await expect(page.locator('.tool-rail > :nth-last-child(2)')).toHaveClass('tool-rail-sep');
     await expect(page.locator('.tool-rail > :last-child')).toHaveAttribute('data-tool-group', 'remove');
-    await expect(page.locator('.tool-rail > .tool-rail-sep')).toHaveCount(3);
+    await expect(page.locator('.tool-rail > .tool-rail-sep')).toHaveCount(4);
+    // Measure and the zoom place no drawing, so a separator parts them from the drawing groups above.
+    const measureSeparator = page.locator('.tool-rail > [data-tool-group="text-notes"] + .tool-rail-sep');
+    await expect(measureSeparator).toHaveCount(1);
+    await expect(page.locator('.tool-rail > .tool-rail-sep + [aria-label="Measure"]')).toHaveCount(1);
     // The pointer group's head shows the active tool — the arrow pointer here.
     await expect(buttons.nth(0)).toHaveClass(/active/);
     await expect(buttons.nth(0).locator('.drawing-tool-icon')).toHaveAttribute('data-icon', 'arrow');
