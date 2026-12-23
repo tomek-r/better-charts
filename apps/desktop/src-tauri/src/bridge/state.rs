@@ -317,6 +317,10 @@ pub(crate) struct BridgeState {
     pub(crate) tick_stream: Arc<Mutex<bool>>,
     /// The chart symbol's ticks the EA pushed as `tick_stream` frames; see `live_ticks`.
     pub(crate) live_ticks: Arc<Mutex<super::live_ticks::LiveTickStream>>,
+    /// Every open chart and the active one, shared by all handles.
+    pub(crate) charts: Arc<Mutex<super::chart_registry::ChartRegistry>>,
+    /// The id of the chart this handle works on.
+    pub(crate) chart_id: super::chart_registry::ChartId,
     /// The state of the chart this handle works on.
     pub(crate) chart: super::chart_slots::ChartSlots,
     /// The trades the chart's bars hold: the chart symbol's raw ticks, read over the indicator ticks
@@ -417,6 +421,53 @@ impl BridgeState {
     /// so the wire ids stay the same and keep their order.
     pub(crate) fn next_id(&self) -> u64 {
         self.next_request_id.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// One handle per open chart, the active chart's first and the rest in the
+    /// order they are shown, so the active chart's history goes out first.
+    pub(crate) fn open_charts(&self) -> Vec<Self> {
+        let (active, open) = self.read_charts(|charts| (charts.active().clone(), charts.charts()));
+        let mut handles: Vec<Self> = open
+            .into_iter()
+            .map(|(chart_id, chart)| self.on_chart(chart_id, chart))
+            .collect();
+        handles.sort_by_key(|handle| handle.chart_id != active);
+        handles
+    }
+
+    /// The handle of an open chart: `None` asks for the active chart, and an id
+    /// no open chart carries is refused.
+    pub(crate) fn for_chart(&self, chart_id: Option<&str>) -> Result<Self, String> {
+        let Some(text) = chart_id else {
+            let (chart_id, chart) = self.read_charts(|charts| charts.active_chart());
+            return Ok(self.on_chart(chart_id, chart));
+        };
+        let wanted = super::chart_registry::ChartId::parse(text)?;
+        let Some(chart) = self.read_charts(|charts| charts.slots_of(&wanted)) else {
+            return Err("chart is not open".to_string());
+        };
+        Ok(self.on_chart(wanted, chart))
+    }
+
+    /// This handle's state on one chart: every shared slot and the registry stay
+    /// the same, only the chart worked on changes.
+    fn on_chart(
+        &self,
+        chart_id: super::chart_registry::ChartId,
+        chart: super::chart_slots::ChartSlots,
+    ) -> Self {
+        Self {
+            chart_id,
+            chart,
+            ..self.clone()
+        }
+    }
+
+    /// Reads the chart registry and releases it before returning: the registry
+    /// lock is a leaf, so it is never held while another lock is taken.
+    fn read_charts<T>(&self, read: impl FnOnce(&super::chart_registry::ChartRegistry) -> T) -> T {
+        let charts = self.charts.lock().expect("chart registry mutex poisoned");
+        read(&charts)
     }
 }
 
@@ -632,3 +683,64 @@ pub(crate) const COARSEST_RETRY_TIMEFRAME: &str = "D1";
 /// History starts remembered between profile requests (symbol and timeframe
 /// each): a few bytes apiece, so many more than series are kept.
 pub(crate) const MAX_REMEMBERED_HISTORY_STARTS: usize = 64;
+
+#[cfg(test)]
+mod tests {
+    use super::super::chart_registry::ChartId;
+    use super::BridgeState;
+
+    const SECOND_CHART_ID: &str = "second-chart";
+
+    fn chart_id(text: &str) -> ChartId {
+        ChartId::parse(text).expect("chart id should be valid")
+    }
+
+    /// The state with the default chart and a second one open, the second one
+    /// active.
+    fn state_with_second_chart_active() -> BridgeState {
+        let state = BridgeState::default();
+        let second = chart_id(SECOND_CHART_ID);
+        state
+            .charts
+            .lock()
+            .expect("chart registry mutex poisoned")
+            .show(vec![ChartId::default(), second.clone()], second)
+            .expect("showing two charts should succeed");
+        state
+    }
+
+    #[test]
+    fn for_chart_with_no_id_is_the_active_chart() {
+        let state = state_with_second_chart_active();
+
+        let chart = state
+            .for_chart(None)
+            .expect("the active chart should be open");
+
+        assert_eq!(chart.chart_id, chart_id(SECOND_CHART_ID));
+    }
+
+    #[test]
+    fn for_chart_refuses_an_id_that_is_not_open() {
+        let state = state_with_second_chart_active();
+
+        let chart = state.for_chart(Some("closed-chart"));
+
+        assert_eq!(chart.err(), Some("chart is not open".to_string()));
+    }
+
+    #[test]
+    fn the_default_handle_shares_the_slots_of_the_active_chart() {
+        let state = BridgeState::default();
+
+        let chart = state
+            .for_chart(None)
+            .expect("the active chart should be open");
+        chart.market.lock().unwrap().symbol = Some("EURUSD".to_string());
+
+        assert_eq!(
+            state.market.lock().unwrap().symbol.as_deref(),
+            Some("EURUSD")
+        );
+    }
+}

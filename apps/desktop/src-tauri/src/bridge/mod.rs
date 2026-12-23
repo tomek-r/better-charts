@@ -4,6 +4,7 @@
 //! The whole module is `pub(crate)`; the only public crate API is `run()`.
 
 pub(crate) mod accept;
+pub(crate) mod chart_registry;
 pub(crate) mod chart_selection;
 pub(crate) mod chart_slots;
 pub(crate) mod chart_tick_bars;

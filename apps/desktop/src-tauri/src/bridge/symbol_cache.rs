@@ -168,6 +168,8 @@ impl BridgeState {
     pub(crate) fn with_symbol_cache_path(cache_path: Option<PathBuf>) -> Self {
         let cache = load_symbol_cache(cache_path.as_deref());
         let (outbound_signal, _) = watch::channel(0);
+        let charts = super::chart_registry::ChartRegistry::default();
+        let (chart_id, chart) = charts.active_chart();
         Self {
             status: Arc::new(Mutex::new(BridgeStatus::default())),
             current_session: Arc::new(Mutex::new(None)),
@@ -178,7 +180,9 @@ impl BridgeState {
             tick_footprint_counts: Arc::new(Mutex::new(false)),
             tick_stream: Arc::new(Mutex::new(false)),
             live_ticks: Arc::new(Mutex::new(Default::default())),
-            chart: Default::default(),
+            charts: Arc::new(Mutex::new(charts)),
+            chart_id,
+            chart,
             footprint_feed: Arc::new(Mutex::new(FootprintFeed::default())),
             chart_footprint: Arc::new(Mutex::new(
                 crate::chart_footprint::ChartFootprintState::default(),

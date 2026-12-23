@@ -490,17 +490,20 @@ pub(crate) fn end_current_session(
 }
 
 /// Forgets every request in flight that belongs to the session: the history
-/// window, the queued chart feed, the profile requests, the symbol lookups, and
-/// the account, portfolio and risk snapshots. The caller holds `session_work`.
+/// window of every open chart, the queued chart feed, the profile requests, the
+/// symbol lookups, and the account, portfolio and risk snapshots. The caller
+/// holds `session_work`.
 pub(crate) fn clear_request_slots(state: &BridgeState) {
-    *state
-        .pending_history
-        .lock()
-        .expect("history mutex poisoned") = None;
-    *state
-        .expected_history
-        .lock()
-        .expect("history mutex poisoned") = None;
+    for chart in state.open_charts() {
+        *chart
+            .pending_history
+            .lock()
+            .expect("history mutex poisoned") = None;
+        *chart
+            .expected_history
+            .lock()
+            .expect("history mutex poisoned") = None;
+    }
     *state
         .pending_chart_feed
         .lock()

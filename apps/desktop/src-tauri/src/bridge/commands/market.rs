@@ -58,8 +58,13 @@ pub(crate) fn get_bridge_status(state: State<'_, BridgeState>) -> BridgeStatus {
 }
 
 #[tauri::command]
-pub(crate) fn get_market_snapshot(state: State<'_, BridgeState>) -> MarketSnapshot {
-    state.market.lock().expect("market mutex poisoned").clone()
+pub(crate) fn get_market_snapshot(
+    state: State<'_, BridgeState>,
+    chart_id: Option<String>,
+) -> Result<MarketSnapshot, String> {
+    let chart = state.for_chart(chart_id.as_deref())?;
+    let snapshot = chart.market.lock().expect("market mutex poisoned").clone();
+    Ok(snapshot)
 }
 
 #[tauri::command]
@@ -89,11 +94,13 @@ pub(crate) fn get_portfolio_snapshot(state: State<'_, BridgeState>) -> Option<Po
 pub(crate) fn request_history(
     app: tauri::AppHandle,
     state: State<'_, BridgeState>,
+    chart_id: Option<String>,
     symbol: String,
     timeframe: String,
     bars: u16,
 ) -> Result<(), String> {
-    if let Some(cancelled) = request_history_inner(&state, symbol, timeframe, bars)? {
+    let chart = state.for_chart(chart_id.as_deref())?;
+    if let Some(cancelled) = request_history_inner(&chart, symbol, timeframe, bars)? {
         let _ = app.emit("tick-profile-cancelled", cancelled);
     }
     Ok(())
@@ -170,11 +177,13 @@ pub(crate) fn request_history_inner(
 #[tauri::command]
 pub(crate) fn request_history_page(
     state: State<'_, BridgeState>,
+    chart_id: Option<String>,
     symbol: String,
     timeframe: String,
     bars: u16,
     before_ms: i64,
 ) -> Result<(), String> {
+    let chart = state.for_chart(chart_id.as_deref())?;
     let request = HistoryRequest {
         symbol,
         timeframe,
@@ -182,20 +191,20 @@ pub(crate) fn request_history_page(
         before_ms: Some(before_ms),
     };
     request.validate().map_err(str::to_owned)?;
-    let _gate = session_gate(&state)?;
-    require_connected(&state)?;
-    require_supported_timeframe(&state, &request.timeframe)?;
+    let _gate = session_gate(&chart)?;
+    require_connected(&chart)?;
+    require_supported_timeframe(&chart, &request.timeframe)?;
     // Latest page wins: replacing the expected slot also drops a page whose
     // response is still on the wire, so nothing stale can be prepended.
-    *state
+    *chart
         .pending_history_page
         .lock()
         .expect("history page mutex poisoned") = Some(request);
-    *state
+    *chart
         .expected_history_page
         .lock()
         .expect("history page mutex poisoned") = None;
-    state.wake_outbound();
+    chart.wake_outbound();
     Ok(())
 }
 
