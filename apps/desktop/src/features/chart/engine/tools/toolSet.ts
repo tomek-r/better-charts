@@ -16,7 +16,7 @@ import type {
   ChartToolResetReason,
 } from './toolContract';
 import { ownsPresses } from './toolContract';
-import type { ToolEntry } from './toolEntries';
+import { pressMayEdit, type ToolEntry } from './toolEntries';
 import { toolHost, type ToolHostScope } from './toolHosts';
 import { ChartToolPainter } from './toolSetPainter';
 
@@ -191,8 +191,7 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
   /**
    * Routes a press to the pane under the pointer, then to the active tool first, which may start a new
    * drawing, and then to every tool so an existing drawing stays editable. A press that selects a drawing
-   * only selects it: editing needs a press on an already selected drawing, because its edit handles show
-   * only then.
+   * only selects it, because its edit handles show only then, unless its tool sets dragsOnSelectingPress.
    */
   pointerDown(x: number, y: number): boolean {
     const pane = this.pointerDownPane(y);
@@ -503,7 +502,8 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
   private pressOnPane(pane: DrawingPaneId, x: number, localY: number): boolean {
     const selectionBefore = this.registry.selectedDrawing();
     this.selectDrawingAt(x, localY);
-    const mayEdit = this.registry.selectedDrawing() === selectionBefore && this.selectedPane() === pane;
+    const mayEdit =
+      pressMayEdit(this.entries, selectionBefore, this.registry.selectedDrawing()) && this.selectedPane() === pane;
     const active = this.activeEntry.tool;
     const startsNew = active.pointerDown(x, localY, 'startNewDrawing');
     if (startsNew) {

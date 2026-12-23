@@ -430,6 +430,11 @@ export interface ChartToolDefinition {
    */
   readonly priceBarsOnly?: boolean;
   /**
+   * The press that selects one of this tool's drawings also starts dragging it. Omitted by a tool whose
+   * drawings are selected by one press and edited by the next.
+   */
+  readonly dragsOnSelectingPress?: true;
+  /**
    * The settings every drawing of this tool carries, in the setting input kinds;
    * omitted means the tool's drawings have no settings.
    */

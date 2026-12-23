@@ -39,7 +39,7 @@ type RailItem =
   | { readonly kind: 'group'; readonly group: RailGroup }
   | { readonly kind: 'direct'; readonly plugin: RegisteredChartToolPlugin };
 
-/** Whether the entry belongs after the separator: every entry that places a drawing does. */
+/** Whether the entry places a drawing, which the pointers, Measure and the zoom do not. */
 function placesDrawings(item: RailItem): boolean {
   const head = item.kind === 'group' ? item.group.members[0] : item.plugin;
   return head.placesDrawings;
@@ -80,9 +80,10 @@ const GROUP_OF_TOOL = new Map<ChartToolId, string>(
   }),
 );
 
-/** The separator stands between the pointer entries and the ones that place drawings. */
-const FIRST_DRAWING_INDEX = RAIL_LAYOUT.findIndex(placesDrawings);
-const SEPARATOR_INDEX = FIRST_DRAWING_INDEX < 0 ? RAIL_LAYOUT.length : FIRST_DRAWING_INDEX;
+/** Whether a separator stands before the entry: one parts the entries that place drawings from those that do not. */
+function startsRailSection(index: number): boolean {
+  return index > 0 && placesDrawings(RAIL_LAYOUT[index]) !== placesDrawings(RAIL_LAYOUT[index - 1]);
+}
 
 /**
  * The seven menu props the rail hands one entry that switches something of its own: only one menu stands
@@ -103,8 +104,8 @@ function railMenuProps(id: string, rail: ReturnType<typeof useRailFlyout>): Rail
 /**
  * Compact tool rail built from the tool registry (`CHART_TOOL_PLUGINS`): plugins sharing a
  * `railGroup` sit behind one button with a flyout; every other plugin gets a direct button.
- * Both keep the registry order, with a separator between the pointers and the tools that
- * place drawings.
+ * Both keep the registry order, with a separator on either side of the tools that place
+ * drawings.
  *
  * A group's button shows the active member; while none of its members is active it shows the
  * one the group picked last, and before the first pick its first member. The arrow tab beside
@@ -149,7 +150,7 @@ export function DrawingToolRail({
     <nav className={`tool-rail${chartDrawn ? '' : ' tool-rail-waiting'}`} aria-label="Drawing tools" ref={railRef}>
       {RAIL_LAYOUT.map((item, index) => (
         <Fragment key={item.kind === 'group' ? `group-${item.group.id}` : `tool-${item.plugin.id}`}>
-          {index === SEPARATOR_INDEX && <span className="tool-rail-sep" aria-hidden="true" />}
+          {startsRailSection(index) && <span className="tool-rail-sep" aria-hidden="true" />}
           {item.kind === 'group' ? (
             <DrawingToolRailGroup
               group={item.group}
