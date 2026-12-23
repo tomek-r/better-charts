@@ -6,6 +6,7 @@ import { everyLineSettingsOf } from '../geometry/everyLineSettings';
 import { clipLineToRect, type PanePoint, type PaneSegment, type PaneSize } from '../geometry/lineGeometry';
 import { extendInputs } from '../geometry/lineSettingsSchemas';
 import { pointDrawingToolOf, type GeometricDrawingContext, type GeometricToolSpec } from '../geometry/pointDrawingTool';
+import { priceDigitsOf } from '../geometry/priceDigits';
 import { EXTEND_LEFT_INPUT_ID, EXTEND_RIGHT_INPUT_ID, LINE_ICON_FRAME, readSwitch } from '../lines/lineSettings';
 import {
   nearFibLevelSegments,
@@ -22,7 +23,6 @@ import {
   FIB_RAIL_GROUP,
   fibAnchorHandlesOf,
   pointsRuleOf,
-  priceDigitsOf,
   type FibAnchor,
 } from './fibLevelToolFactory';
 import {

@@ -45,6 +45,8 @@ import { measurePlugin } from './measure/measurePlugin';
 import { dateAndPriceRangePlugin } from './measurers/dateAndPriceRangePlugin';
 import { dateRangePlugin } from './measurers/dateRangePlugin';
 import { priceRangePlugin } from './measurers/priceRangePlugin';
+import { flagMarkPlugin } from './notes/flagMarkPlugin';
+import { priceLabelPlugin } from './notes/priceLabelPlugin';
 import { insidePitchforkPlugin } from './pitchforks/insidePitchforkPlugin';
 import { modifiedSchiffPitchforkPlugin } from './pitchforks/modifiedSchiffPitchforkPlugin';
 import { pitchforkPlugin } from './pitchforks/pitchforkPlugin';
@@ -74,7 +76,7 @@ import { zoomInPlugin } from './zoom/zoomInPlugin';
  * position tools, the position forecast, the bars pattern, the ghost feed and
  * the sector leading Forecasting before the anchored VWAP, and the anchored
  * VWAP leading the profile. The shapes group follows it, as Brushes, Arrows and
- * Shapes.
+ * Shapes. The text and notes group follows the shapes.
  */
 export const CHART_TOOL_PLUGINS = [
   arrowPlugin,
@@ -139,6 +141,8 @@ export const CHART_TOOL_PLUGINS = [
   arcPlugin,
   curvePlugin,
   doubleCurvePlugin,
+  priceLabelPlugin,
+  flagMarkPlugin,
   measurePlugin,
   zoomInPlugin,
 ] as const satisfies readonly ChartToolPlugin[];

@@ -1,5 +1,4 @@
 import { expect, test } from '@playwright/test';
-import type { SettingInputDefinition } from '../src/features/chart/engine/settings/settingInputs';
 import type { ChartTool } from '../src/features/chart/engine/tools/toolContract';
 import { arrowLinePlugin } from '../src/features/tools/arrows/arrowLinePlugin';
 import { ARROW_COLOR_STYLE_ID, arrowMarkerPlugin } from '../src/features/tools/arrows/arrowMarkerPlugin';
@@ -17,6 +16,16 @@ import {
 } from '../src/features/tools/lines/lineSettings';
 import { trendlinePlugin } from '../src/features/tools/lines/trendlinePlugin';
 import { createPreviewToolHost } from './helpers/fakeToolHost';
+import {
+  clickPane,
+  drawingsOf,
+  exportedRecordOf,
+  inputIdsOf,
+  inputRowOf,
+  soleDrawingId,
+  type ExportedRecord,
+  type PaneSpot,
+} from './helpers/onePointTool';
 
 /**
  * The arrow tools: the presses that place one drawing of each, the presses that select them, the drags that
@@ -24,15 +33,6 @@ import { createPreviewToolHost } from './helpers/fakeToolHost';
  * line's right end starts with. Pure Node, no browser: every press and drag goes straight to the tool class on
  * the host that maps a pointer to a time and a price.
  */
-
-/** A pane point in CSS px on the preview host. */
-type PaneSpot = readonly [number, number];
-
-/** The drawings surface a tool holds the drawings it placed on. */
-type DrawingsSurface = NonNullable<ChartTool['drawings']>;
-
-/** One drawing as the drawings surface exports it. */
-type ExportedRecord = ReturnType<DrawingsSurface['exportRecords']>[number];
 
 /** One exported anchor with the time and the price the host resolved, so a test reads both as plain values. */
 type KnownAnchor = ExportedRecord['points'][number] & { readonly timeMs: number; readonly price: string };
@@ -127,36 +127,6 @@ const ARROW_LINE_PRESSES: readonly PaneSpot[] = [
 const ON_ARROW_LINE: PaneSpot = [150, 100];
 const BESIDE_ARROW_LINE: PaneSpot = [150, 130];
 
-/** One click on the pane: the pointer down and back up on the same spot. */
-function clickPane(tool: ChartTool, spot: PaneSpot): void {
-  const [x, y] = spot;
-  tool.pointerDown?.(x, y, 'startNewDrawing');
-  tool.pointerUp?.('released');
-}
-
-/** The drawings a tool holds what it placed on. */
-function drawingsOf(tool: ChartTool): DrawingsSurface {
-  const drawings = tool.drawings;
-  if (drawings === undefined) {
-    throw new Error('the arrow tool holds no drawings');
-  }
-  return drawings;
-}
-
-/** The id the one drawing a tool holds is kept under. */
-function soleDrawingId(tool: ChartTool): string {
-  const drawingIds = drawingsOf(tool).drawingIds();
-  expect(drawingIds).toHaveLength(1);
-  return drawingIds[0];
-}
-
-/** The one drawing a tool holds, as the collection exports it now. */
-function exportedRecordOf(tool: ChartTool): ExportedRecord {
-  const records = drawingsOf(tool).exportRecords();
-  expect(records).toHaveLength(1);
-  return records[0];
-}
-
 /** One arrow drawing placed with its own presses, its record already exported for the test to read. */
 function placeArrow(plugin: ChartToolPlugin, presses: readonly PaneSpot[]): PlacedArrow {
   const tool = new plugin.toolClass(createPreviewToolHost());
@@ -169,16 +139,6 @@ function placeArrow(plugin: ChartToolPlugin, presses: readonly PaneSpot[]): Plac
 /** Whether a press at a pane point lands on the placed drawing. */
 function selects(placed: PlacedArrow, spot: PaneSpot): boolean {
   return drawingsOf(placed.tool).hits(placed.drawingId, ...spot);
-}
-
-/** The ids a plugin's Inputs declare, in the order its dialog lists them. */
-function inputIdsOf(plugin: ChartToolPlugin): readonly string[] {
-  return (plugin.inputs ?? []).map((input) => input.id);
-}
-
-/** The row a plugin's Inputs declare under one id, or undefined while it declares none. */
-function inputRowOf(plugin: ChartToolPlugin, inputId: string): SettingInputDefinition | undefined {
-  return (plugin.inputs ?? []).find((input) => input.id === inputId);
 }
 
 /** The anchors a record exports, with the time and the price the host resolved for each. */

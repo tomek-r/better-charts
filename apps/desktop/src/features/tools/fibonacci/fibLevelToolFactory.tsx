@@ -20,6 +20,7 @@ import {
   type GeometricTextBox,
   type GeometricToolSpec,
 } from '../geometry/pointDrawingTool';
+import { priceDigitsOf } from '../geometry/priceDigits';
 import { EXTEND_LEFT_INPUT_ID, EXTEND_RIGHT_INPUT_ID, readSwitch } from '../lines/lineSettings';
 import {
   fibLevelTextParts,
@@ -486,9 +487,4 @@ function fibInputsOf(settings: SettingValues): FibInputs {
     reverse: readSwitch(settings, REVERSE_INPUT_ID),
     logLevels: readSwitch(settings, LOG_LEVELS_INPUT_ID),
   };
-}
-
-/** The decimals the labels write prices at: the pane's own digits, or the price scale's. */
-export function priceDigitsOf(host: ChartToolHost): number | undefined {
-  return host.panes?.ownDigits() ?? host.barSeries.pricePrecision;
 }

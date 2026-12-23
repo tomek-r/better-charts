@@ -770,6 +770,9 @@ is on. Path and Polyline take a press per corner and end
 on a second press at the last point — the Polyline also closes on its first point — or on Escape.
 Rectangle has the shortcut Alt+Shift+R.
 
+The "Text and notes" group holds Price label, which writes the price of its point in a bubble beside the point
+and follows that point while it is dragged, and Flag mark, a colored flag on its point.
+
 Every drawing tool also draws on an indicator's own pane (Volume, RSI, MACD): its anchors take that pane's values,
 and it is picked, dragged, hidden by the pane's timeframes and removed there like a drawing on the price pane. Its
 price labels, stats and Coordinates tab use the pane's decimals, and pips are left out there. The record names the

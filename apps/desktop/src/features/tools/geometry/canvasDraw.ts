@@ -72,7 +72,7 @@ const QUARTER_TURN_RADIANS = HALF_TURN_RADIANS / 2;
 const UPRIGHT_TEXT_ANGLE = 0;
 
 /** The canvas font of a drawing's text, at the size, weight and slant its settings ask for. */
-function textFont(fontSize: number, bold: boolean, italic: boolean): string {
+export function textFont(fontSize: number, bold: boolean, italic: boolean): string {
   return `${italic ? 'italic ' : ''}${bold ? '700' : '400'} ${fontSize}px system-ui, sans-serif`;
 }
 
@@ -93,6 +93,11 @@ const AXIS_TAG_FONT = tagFontOf(AXIS_TAG_FONT_SIZE);
 /** Whether every coordinate the caller handed in can be painted; an off-scale price is NaN. */
 function allFinite(...values: number[]): boolean {
   return values.every(Number.isFinite);
+}
+
+/** The point halfway between two pane points, in pane CSS px. */
+export function midpointOf(from: PanePoint, to: PanePoint): PanePoint {
+  return { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
 }
 
 /** Strokes and dashes in the colour, width and pattern one `line` style stores. */

@@ -10,6 +10,8 @@ export const TEXT_CHAR_WIDTH_PX = 10;
 
 /** The 2D context the stand-in document hands out: it measures text and paints nothing. */
 interface MeasuringCanvasContext {
+  /** The font a drawing sets to measure in at, which this context reads no glyph from. */
+  font: string;
   measureText(text: string): { readonly width: number };
 }
 
@@ -20,7 +22,10 @@ interface MeasuringDocument {
 
 /** A measure of `text` at the fixed width per character the specs' canvases measure. */
 function measuringContext(): MeasuringCanvasContext {
-  return { measureText: (text) => ({ width: text.length * TEXT_CHAR_WIDTH_PX }) };
+  return {
+    font: '',
+    measureText: (text) => ({ width: text.length * TEXT_CHAR_WIDTH_PX }),
+  };
 }
 
 /** The stand-in document, which answers a canvas for every element it is asked for. */

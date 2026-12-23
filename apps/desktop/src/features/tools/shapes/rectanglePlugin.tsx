@@ -8,7 +8,7 @@ import type { ChartDrawingPaintTarget } from '../../chart/engine/tools/toolContr
 import type { ToolShortcut } from '../../../shared/ui/keyboard/shortcutKeys';
 import type { ChartToolPlugin } from '../chartToolPlugin';
 import { timePriceOf, type GeometricAnchor, type TimePriceAnchor } from '../geometry/anchorPoint';
-import { drawFillPolygon, drawStyledSegment } from '../geometry/canvasDraw';
+import { drawFillPolygon, drawStyledSegment, midpointOf } from '../geometry/canvasDraw';
 import { paintDrawingText } from '../geometry/drawingText';
 import { nearSegment, pointInPolygon, type PanePoint, type PaneSegment, type PaneSize } from '../geometry/lineGeometry';
 import { lineStyleDef, readLineStyle, textSettingsInputs } from '../geometry/lineSettingsSchemas';
@@ -252,11 +252,6 @@ function rectangleHandles(corners: readonly PanePoint[]): GeometricHandle[] {
     handleOf('sideCD', midpointOf(third, fourth), 'square', priceDrag(1)),
     handleOf('sideDA', midpointOf(fourth, first), 'square', timeDrag(0)),
   ];
-}
-
-/** The point halfway between two pane points. */
-function midpointOf(from: PanePoint, to: PanePoint): PanePoint {
-  return { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
 }
 
 /** The anchors a corner drag leaves behind: one anchor's time and one anchor's price, both moved. */
