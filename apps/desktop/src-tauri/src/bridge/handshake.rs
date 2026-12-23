@@ -310,5 +310,7 @@ pub(crate) async fn run_handshake(
         return None;
     }
     drop(session_work);
+    // A history reader that connected first waits for this session.
+    state.wake_outbound();
     Some(session_id)
 }

@@ -292,6 +292,30 @@ async fn complete_handshake_with_hello(client: &mut BridgeClient, hello: Envelop
 /// hanging the run; pass/fail comes from the awaited event, never from it.
 const HANG_GUARD: Duration = Duration::from_secs(60);
 
+/// Tokio's clock, moved only by the test. A merely paused clock jumps to the next
+/// timer whenever the runtime is idle, even with bytes on the way through a real
+/// socket. A running blocking task stops those jumps; it ends with this value, or
+/// after [`HANG_GUARD`] so that a wedged test fails instead of hanging.
+struct ManualClock {
+    _running: std::sync::mpsc::Sender<()>,
+}
+
+impl ManualClock {
+    fn start() -> Self {
+        tokio::time::pause();
+        let (running, ended) = std::sync::mpsc::channel();
+        tokio::task::spawn_blocking(move || {
+            let _ = ended.recv_timeout(HANG_GUARD);
+        });
+        Self { _running: running }
+    }
+
+    async fn advance(&self, duration: Duration) {
+        // Tokio's timers fire on whole milliseconds, rounded up.
+        tokio::time::advance(duration + Duration::from_millis(1)).await;
+    }
+}
+
 /// The bridge server runs in a spawned task on the single-threaded test
 /// runtime, so it only makes progress while the test awaits. Poll the
 /// predicate while yielding until it holds or the deadline passes; this keeps

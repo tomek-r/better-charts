@@ -14,7 +14,7 @@ use super::transport::{
 };
 use super::{
     bind_history_link, claim_for_session, configured_transfer_limits, footprint_counts_snapshot,
-    history_link_is, history_snapshot, log_warn, publish, read_one, refuse_hello,
+    history_link_is, history_snapshot, log_info, log_warn, publish, read_one, refuse_hello,
     release_history_link, reported_component_version, send, send_error, tick_history,
     tick_history_error, tick_price_history, token_matches, BridgeEvents, BridgeState,
     ExecutionAdapterState, FrameSource, HistoryLink, PeerConnection, HEARTBEAT_TIMEOUT,
@@ -22,6 +22,7 @@ use super::{
 use crate::bridge::endpoint::BridgeEndpoint;
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::net::TcpStream;
 use trading_core::protocol::{
     Envelope, ErrorCode, HeartbeatAckPayload, HeartbeatPayload, HistoryHelloAckPayload,
@@ -34,6 +35,11 @@ const HEARTBEAT_INTERVAL_MS: u64 = 2000;
 /// Silence on a history connection after which the host drops it: the same six
 /// seconds the EA's handshake advertises and `HEARTBEAT_TIMEOUT` enforces.
 const HEARTBEAT_TIMEOUT_MS: u64 = 6000;
+/// How long a history reader that connects before the EA is held for the EA's
+/// session. Both programs reconnect on their own timers, so either can come
+/// first. The reader gives up an unanswered handshake after 3 s
+/// (`BRIDGE_HANDSHAKE_TIMEOUT_MS`), so the refusal must reach it before that.
+pub(crate) const LIVE_SESSION_WAIT: Duration = Duration::from_millis(2500);
 
 /// Serves one history reader connection: the handshake that binds it to the
 /// live EA session, then the loop that serves the history reads until that
@@ -112,6 +118,33 @@ fn live_session_identity(state: &BridgeState) -> Option<LiveSessionIdentity> {
         account: status.account.clone()?,
         server: status.server.clone()?,
     })
+}
+
+/// The live EA session, waited for up to [`LIVE_SESSION_WAIT`].
+async fn wait_for_live_session(state: &BridgeState) -> Option<LiveSessionIdentity> {
+    // Subscribed before the first look, so no session start is missed.
+    let mut session_changes = state.outbound_signal.subscribe();
+    let live_session = async {
+        loop {
+            if let Some(live) = live_session_identity(state) {
+                return Some(live);
+            }
+            session_changes.changed().await.ok()?;
+        }
+    };
+    tokio::time::timeout(LIVE_SESSION_WAIT, live_session)
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Refuses a history reader no EA session is live for. It retries until the EA
+/// connects and the bridge status already reports the missing EA, so the line
+/// is a diagnostic, not a warning.
+async fn refuse_without_live_session(stream: &mut TcpStream) {
+    let message = "no live bridge session";
+    refuse_hello(stream, ErrorCode::HandshakeRequired, message).await;
+    log_info(&format!("history reader connection refused: {message}"));
 }
 
 /// The refusal of a history reader whose own module version is not the one
@@ -242,13 +275,8 @@ async fn accept_history_reader(
             }
         };
     source.set_max_frame_size(transfer_limits.max_frame_bytes as usize);
-    let Some(live) = live_session_identity(state) else {
-        refuse_history_connection(
-            stream,
-            ErrorCode::HandshakeRequired,
-            "no live bridge session",
-        )
-        .await;
+    let Some(live) = wait_for_live_session(state).await else {
+        refuse_without_live_session(stream).await;
         return None;
     };
     if !payload.binds_to(&live.terminal, &live.account, &live.server) {
@@ -287,12 +315,7 @@ async fn accept_history_reader(
     })
     .is_err()
     {
-        refuse_history_connection(
-            stream,
-            ErrorCode::HandshakeRequired,
-            "no live bridge session",
-        )
-        .await;
+        refuse_without_live_session(stream).await;
         return None;
     }
     if send(
