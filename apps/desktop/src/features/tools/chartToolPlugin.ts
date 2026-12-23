@@ -32,6 +32,8 @@ interface ToolbarStyleShared {
   readonly oneColorStyleId?: string;
   /** The colour row the fill colour button edits. */
   readonly fillColorId?: string;
+  /** The two colour rows the profit and the stop background buttons edit, for a drawing with a fill on each side. */
+  readonly levelFillColorIds?: { readonly profit: string; readonly stop: string };
   /** Whether the fill button shows only while the fill row's own `visible` value is true. */
   readonly fillShownWhileOn?: true;
   readonly textColorId?: string;

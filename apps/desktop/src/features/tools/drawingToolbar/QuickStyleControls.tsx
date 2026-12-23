@@ -16,6 +16,8 @@ import {
   LINE_COLOR_LABEL,
   LINE_STYLE_LABEL,
   LINE_WIDTH_LABEL,
+  PROFIT_FILL_COLOR_LABEL,
+  STOP_FILL_COLOR_LABEL,
   TEXT_COLOR_LABEL,
   TEXT_SIZE_LABEL,
 } from './drawingCommandLabels';
@@ -389,6 +391,28 @@ function LineDashButton({ dash, onPick, tabStop }: LineDashButtonProps) {
   );
 }
 
+interface FillColorButtonProps {
+  readonly label: string;
+  readonly colorKey: string;
+  readonly settings: SettingValues;
+  readonly onChange: (updates: SettingValues) => void;
+  readonly tabStop: ToolbarTabStop;
+}
+
+/** One background button of a drawing: its face shows the colour its key holds. */
+function FillColorButton({ label, colorKey, settings, onChange, tabStop }: FillColorButtonProps) {
+  return (
+    <DrawingToolbarColorButton
+      label={label}
+      color={colorAt(settings, colorKey)}
+      onColorChange={(picked) => onChange({ [colorKey]: picked })}
+      {...tabStop}
+    >
+      <FillColorIcon />
+    </DrawingToolbarColorButton>
+  );
+}
+
 interface EveryLineLineButtonsProps {
   readonly everyLine: EveryLineTargets;
   readonly settings: SettingValues;
@@ -461,14 +485,31 @@ export function QuickStyleControls({ ids, inputs, settings, onChange, tabStop }:
         </DrawingToolbarColorButton>
       )}
       {fillColorKey === null ? null : (
-        <DrawingToolbarColorButton
+        <FillColorButton
           label={FILL_COLOR_LABEL}
-          color={colorAt(settings, fillColorKey)}
-          onColorChange={(picked) => onChange({ [fillColorKey]: picked })}
-          {...tabStop('fillColor')}
-        >
-          <FillColorIcon />
-        </DrawingToolbarColorButton>
+          colorKey={fillColorKey}
+          settings={settings}
+          onChange={onChange}
+          tabStop={tabStop('fillColor')}
+        />
+      )}
+      {ids.levelFillColorIds === undefined ? null : (
+        <>
+          <FillColorButton
+            label={PROFIT_FILL_COLOR_LABEL}
+            colorKey={settingStyleKey(ids.levelFillColorIds.profit, 'color')}
+            settings={settings}
+            onChange={onChange}
+            tabStop={tabStop('profitFillColor')}
+          />
+          <FillColorButton
+            label={STOP_FILL_COLOR_LABEL}
+            colorKey={settingStyleKey(ids.levelFillColorIds.stop, 'color')}
+            settings={settings}
+            onChange={onChange}
+            tabStop={tabStop('stopFillColor')}
+          />
+        </>
       )}
       {textColorId === undefined ? null : (
         <>

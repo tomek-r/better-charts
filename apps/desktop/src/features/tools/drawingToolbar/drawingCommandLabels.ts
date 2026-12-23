@@ -17,6 +17,8 @@ export const REMOVE_DRAWING_LABEL = 'Remove drawing';
 /** The quick-style buttons a tool that declares them gets, between the grip and the settings button. */
 export const LINE_COLOR_LABEL = 'Line color';
 export const FILL_COLOR_LABEL = 'Fill color';
+export const PROFIT_FILL_COLOR_LABEL = 'Profit background color';
+export const STOP_FILL_COLOR_LABEL = 'Stop background color';
 export const TEXT_COLOR_LABEL = 'Text color';
 export const TEXT_SIZE_LABEL = 'Font size';
 export const LINE_WIDTH_LABEL = 'Line width';
