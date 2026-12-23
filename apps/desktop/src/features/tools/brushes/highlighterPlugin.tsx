@@ -48,7 +48,14 @@ export const highlighterPlugin: ChartToolPlugin<'highlighter'> = createBrushPlug
     id: 'highlighter',
     label: 'Highlighter',
     icon: {
-      node: <path d="M4 12h16" />,
+      node: (
+        <>
+          <path d="m17.5 3.5 5 5-8.5 8.5-5-5Z" />
+          <path d="M9 12v3.2l1.8 1.8H14" />
+          <path d="M9 15.2 6 19h3.6l1.2-2" />
+          <path d="M4 22.5h18" />
+        </>
+      ),
       ...LINE_ICON_FRAME,
     },
     inputs: HIGHLIGHTER_INPUTS,

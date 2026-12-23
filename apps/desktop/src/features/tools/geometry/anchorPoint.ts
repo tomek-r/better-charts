@@ -28,21 +28,29 @@ export interface PriceOnlyAnchor {
   price: number;
 }
 
+/**
+ * The instants a pointer may name: only the loaded bars and the future past them, or also the slots
+ * before the oldest loaded bar, continued at the timeframe's step.
+ */
+export type PointerTimeReach = 'loadedBars' | 'beforeHistory';
+
 /** One anchor in its own terms: the parts the drawing's anchor kind says it holds. */
 export type GeometricAnchor = TimePriceAnchor | TimeOnlyAnchor | PriceOnlyAnchor;
 
 /**
  * The anchor a pointer at (x, y) names for a drawing of this anchor kind: the instant under x, through
  * `timeUnderX`, and the price under y, keeping the parts the kind holds. Null when the chart cannot
- * place what the kind needs, e.g. a point left of the loaded history or a scale with no price range.
+ * place what the kind needs, e.g. a point left of the loaded history while `timeReach` is
+ * 'loadedBars', or a scale with no price range.
  */
 export function anchorFromPointer(
   host: ChartToolHost,
   x: number,
   y: number,
   kind: ChartDrawingAnchor,
+  timeReach: PointerTimeReach = 'loadedBars',
 ): GeometricAnchor | null {
-  return pointerAnchor(host, x, y, kind, (price) => price);
+  return pointerAnchor(host, x, y, kind, (price) => price, timeReach);
 }
 
 /**
@@ -55,23 +63,28 @@ export function magnetAnchorFromPointer(
   x: number,
   y: number,
   kind: ChartDrawingAnchor,
+  timeReach: PointerTimeReach,
 ): GeometricAnchor | null {
-  return pointerAnchor(host, x, y, kind, (price) => host.magnetPriceAt?.(x, price) ?? price);
+  return pointerAnchor(host, x, y, kind, (price) => host.magnetPriceAt?.(x, price) ?? price, timeReach);
 }
 
-/** The anchor a pointer names, its price passed through `priceFor`, which a time-only anchor skips. */
+/**
+ * The anchor a pointer names, its price passed through `priceFor`, which a time-only anchor skips, and
+ * its time read under `timeReach`, which says whether a slot before the loaded history may be named.
+ */
 function pointerAnchor(
   host: ChartToolHost,
   x: number,
   y: number,
   kind: ChartDrawingAnchor,
   priceFor: (price: number) => number,
+  timeReach: PointerTimeReach,
 ): GeometricAnchor | null {
   if (kind === 'price') {
     const price = priceUnder(host, y);
     return price === undefined ? null : { price: priceFor(price) };
   }
-  const timeMs = timeUnderX(host, x);
+  const timeMs = timeUnderX(host, x, timeReach);
   if (timeMs === undefined) {
     return null;
   }
@@ -194,14 +207,14 @@ function priceUnder(host: ChartToolHost, y: number): number | undefined {
  * The instant a pane x names: the fractional slot under x read back as a time, so a press between two
  * bars anchors between them instead of snapping to the nearer one. A chart that exposes no fractional
  * slot falls back to the whole-slot anchor `anchorAtX` names. Undefined when the x is before the loaded
- * history, no bars are loaded, or the chart cannot place the slot.
+ * history and `timeReach` is 'loadedBars', no bars are loaded, or the chart cannot place the slot.
  */
-function timeUnderX(host: ChartToolHost, x: number): number | undefined {
+function timeUnderX(host: ChartToolHost, x: number, timeReach: PointerTimeReach): number | undefined {
   if (host.geometry.fractionalSlotAt === undefined) {
     return anchorAtX(host, x)?.timeMs;
   }
   const slot = host.geometry.fractionalSlotAt(x);
-  if (slot === null || slot < 0 || host.barSeries.bars.length === 0) {
+  if (slot === null || host.barSeries.bars.length === 0 || (slot < 0 && timeReach === 'loadedBars')) {
     return undefined;
   }
   const timeMs = slotToTimeMs(host.barSeries, slot);
