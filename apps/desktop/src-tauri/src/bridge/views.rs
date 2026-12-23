@@ -89,6 +89,8 @@ pub(crate) struct IndicatorSeriesUnavailableView {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct IndicatorTicksView {
+    /// The open chart the event belongs to.
+    pub(crate) chart_id: String,
     pub(crate) key: String,
     pub(crate) symbol: String,
     pub(crate) from_ms: i64,
@@ -130,6 +132,8 @@ impl From<&MarketTick> for IndicatorTickView {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct IndicatorTicksUnavailableView {
+    /// The open chart the event belongs to.
+    pub(crate) chart_id: String,
     pub(crate) key: String,
     pub(crate) symbol: String,
     pub(crate) message: String,

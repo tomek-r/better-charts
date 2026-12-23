@@ -1611,12 +1611,15 @@ instead of stalling one turn.
 An indicator calculated on N-tick bars ("1 tick", "10 ticks", "100 ticks",
 "1000 ticks" calculation timeframes) needs the raw ticks of a range of the chart
 symbol while the tick profile may be loading a range of its own. The desktop
-command `request_indicator_ticks(state, key, symbol, from_ms, to_ms, max_ticks)`
-reads such a range with the `tick_history_request` message above, so the EA needs
-no change; the answer is published on its own event instead of `tick-profile`.
+command `request_indicator_ticks(state, chart_id, key, symbol, from_ms, to_ms,
+max_ticks)` reads such a range for the open chart `chart_id` names — absent or
+`null` asks for the active chart, and an id no open chart carries is refused with
+`chart is not open` — with the `tick_history_request` message above, so the EA
+needs no change; the answer is published on its own event instead of
+`tick-profile`.
 
 The command is read-only and refused unless the bridge is connected (`bridge is
-not connected`), `symbol` equals the session's active chart symbol (`symbol is
+not connected`), `symbol` equals that chart's symbol (`symbol is
 not the chart's symbol`), `key` is 1–64 characters of `[A-Za-z0-9_:-]` (the
 indicator series key rule; anything else is `invalid indicator ticks key`) and the
 half-open range and page pass the message's own bounds (`from_ms < to_ms`,
@@ -1624,37 +1627,49 @@ half-open range and page pass the message's own bounds (`from_ms < to_ms`,
 tick history request`). `price_counts` is never requested, so the answer is
 always the raw `tick_history_snapshot` format.
 
-Requests are kept in slots of their own — apart from the tick profile's request,
-its tick and bar caches and its events — so an indicator read can neither
-displace a profile page nor be consumed as one, and vice versa. At most 8 keys
-are kept (queued or awaited); a request for a new key beyond that drops the
+Every open chart keeps slots of its own for the route — apart from the tick
+profile's request, its tick and bar caches and its events — so an indicator read
+can neither displace a profile page nor be consumed as one, and vice versa, and
+two charts can queue a read under the same key without either answering the
+other's. The host's own reads (the reserved keys below) are the active chart's
+reads, so they queue on the active chart. At most 8 keys are kept per chart
+(queued or awaited); a request for a new key beyond that drops the
 oldest one, and a newer request for a key replaces the older one together with
 the response it still awaited (latest per key wins). Each queued request is
 written as one `tick_history_request` under the id `rust-indicator-ticks-<n>`;
 the id it was given is recorded per key, so a response for a replaced or unknown
 id is ignored like a stale page and the tick profile's own ids stay untouched. A
-new session or a change of the chart symbol drops every queued and awaited
-indicator ticks request.
+new session drops every queued and awaited indicator ticks request of every open
+chart, and a change of a chart's symbol drops that chart's own queued and awaited
+tick requests, leaving the other charts' alone; the reserved reads go with the
+symbol change too, forgotten on every open chart, so a late answer can never
+reach the read that follows it.
 
 The history reader serves one `tick_history_request` at a time: a newer one
 silently cancels the request it was serving, and a cancelled id is never
 answered. The host therefore keeps at most one tick history request in flight at
-once, across this route and the tick profile together. A flush writes at most one queued
-indicator ticks request, and only while neither route awaits an answer. It is the
-oldest queued request, except that a read following the live feed — the reserved
-keys `chart-tick-bars-live`, `chart-footprint-live` and `profile-live`, which ask
-again after every quote — goes before the older ones, though never twice in a row
-while another request waits: the chart's forming bar then waits for at most one
-history page, and a live read that re-queues after every answer starves no
-history page. Beyond that order: the tick
-profile's own page stays pending (not taken) while an indicator ticks request is
-awaited, and no indicator ticks request is claimed while the tick profile's page
-is awaited. The rest wait in the ordered per-key queue, so a request queued
-behind the awaited one goes out only once that one is answered; a newer request
-for the awaited key replaces it and frees the wire slot at once, because its
-answer, if it still comes, is stale and ignored like any other. A request the
-history reader has not answered after 150 s (the reader itself fails a read
-after 120 s) counts as failed for its id: it is handled exactly like a
+once, across every open chart and the tick profile together. A flush writes at
+most one queued indicator ticks request, and only while neither the tick profile
+nor any open chart awaits an answer. The chart it writes for is the first one
+with work in the turn order: the active chart goes first unless it took the last
+turn, and the background charts follow the one served last, in rotation — so the
+active chart takes every second turn while another chart waits, and no chart
+starves. Within one chart it is the oldest queued request, except that a read
+following the live feed — the reserved keys `chart-tick-bars-live`,
+`chart-footprint-live` and `profile-live`, which ask again after every quote —
+goes before the older ones, though never twice in a row while another request
+waits: the chart's forming bar then waits for at most one history page, and a
+live read that re-queues after every answer starves no history page. Beyond that
+order: the tick profile's own page stays pending (not taken) while any open
+chart's indicator ticks request is awaited, and no indicator ticks request is
+claimed while the tick profile's page is awaited. The rest wait in the ordered
+per-key queue, so a request queued behind the awaited one goes out only once that
+one is answered; a newer request for the awaited key replaces it and frees the
+wire slot at once, because its answer, if it still comes, is stale and ignored
+like any other. An answer is matched against every open chart's slots, one chart
+at a time, and names the chart that asked. A request the history reader has not
+answered after 150 s (the reader itself fails a read after 120 s) counts as
+failed for its id in whichever open chart awaits it: it is handled exactly like a
 correlated `error` below, with the message `the terminal did not answer the tick
 history request`, which frees the slot for the next queued request.
 
@@ -1662,15 +1677,18 @@ history request`, which frees the slot for the next queued request.
 
 ```json
 {
-  "key": "volume-bars-100", "symbol": "NAS100", "fromMs": 1769999400000,
-  "toMs": 1770000000000, "complete": true, "ticks": [
+  "chartId": "main", "key": "volume-bars-100", "symbol": "NAS100",
+  "fromMs": 1769999400000, "toMs": 1770000000000, "complete": true,
+  "ticks": [
     {"timeMs": 1769999400123, "bid": "25000.1", "ask": "25000.3", "last": "0",
      "volume": 0, "flags": 6}
   ]
 }
 ```
 
-Prices and the last price stay the decimal strings the wire carries — the
+`chartId` is the open chart the event belongs to: the chart the read was asked
+for, or the active chart for the host's own reads. Prices and the last price stay
+the decimal strings the wire carries — the
 desktop never converts them to floats — and `volume` is the integer tick volume.
 `flags` is the tick's raw MT5 flags (u32): its `TICK_FLAG_*` bits, which name
 the side a deal traded on, so a tick chart can tell a buy from a sell. The field
@@ -1678,10 +1696,10 @@ is additive: a frontend that reads no flags ignores it. `complete` has the page
 meaning above, and `ticks` is the oldest continuous prefix of the range, never a
 sample. A correlated `error` frame whose envelope
 `id` is one of these `rust-indicator-ticks-<n>` ids ends only that request and
-publishes `indicator-ticks-unavailable`:
+publishes `indicator-ticks-unavailable`, named with the same chart:
 
 ```json
-{"key": "volume-bars-100", "symbol": "NAS100", "message": "tick history synchronization timed out"}
+{"chartId": "main", "key": "volume-bars-100", "symbol": "NAS100", "message": "tick history synchronization timed out"}
 ```
 
 That event is non-fatal, like `indicator-series-unavailable`: the session, the

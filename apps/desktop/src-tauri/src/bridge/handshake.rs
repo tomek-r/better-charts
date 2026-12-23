@@ -1,6 +1,6 @@
 use super::{
     bridge_emit, clear_history_link, clear_indicator_series, clear_indicator_ticks,
-    clear_request_slots, clear_unavailable_other_symbols, disconnect,
+    clear_request_slots, clear_unavailable_other_symbols, disconnect, drop_active_tick_reads,
     invalidate_validated_order_check, now_ms, protocol_error, protocol_error_component_outdated,
     protocol_error_session, protocol_error_token_mismatch, publish, publish_market,
     queue_reconciliation, reset_reconciliation, send, send_error, BridgeConnectionState,
@@ -200,20 +200,22 @@ pub(crate) async fn run_handshake(
         &hello_payload.account_login,
         &hello_payload.broker_server,
     );
-    // Pages and indicator series belong to the session that asked for them, on
-    // every open chart.
+    // Pages, indicator series and indicator ticks belong to the session that
+    // asked for them, on every open chart.
     for chart in state.open_charts() {
         chart.clear_history_page_slots();
         clear_indicator_series(&chart);
+        clear_indicator_ticks(&chart);
     }
-    // The indicator ticks read belongs to the session that asked for it too,
-    // and so do the symbols the previous broker had no history for: another
-    // account or broker may list them.
+    // The reads the host queues on the active chart and the reserved keys every
+    // chart still awaited belong to the session that asked for them too, and so
+    // do the symbols the previous broker had no history for: another account or
+    // broker may list them.
     clear_unavailable_other_symbols(state);
     // Symbols and broker metadata belong to one `login@server`: rebind the
     // mirror so another account or broker never sees them.
     state.bind_symbol_cache_account(&hello_payload.account_login, &hello_payload.broker_server);
-    clear_indicator_ticks(state);
+    drop_active_tick_reads(state);
     clear_request_slots(state);
     state
         .tick_controller

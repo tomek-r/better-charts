@@ -1,6 +1,6 @@
 use super::{
-    claim_next_tick_request, mark_order_check_sent, series_slots, ticks_slots, BridgeState,
-    ExpectedReconciliation,
+    claim_next_tick_request, mark_order_check_sent, series_slots, tick_read_awaited, ticks_slots,
+    BridgeState, ExpectedReconciliation,
 };
 use crate::execution_adapter::{ExecutionAdapterError, ExecutionAdapterState};
 use std::{
@@ -430,8 +430,9 @@ async fn flush_series_pages(
 /// The indicator ticks, one page each: the raw ticks, or the counted trades of a
 /// footprint read once the bound history reader negotiated
 /// `tick_footprint_counts`. They never touch the tick profile's own request. MT5
-/// serves one tick history request at a time, so only the oldest waiting one goes
-/// out, and only while nothing this route shares its slot with awaits an answer.
+/// serves one tick history request at a time, so only one waiting chart's request
+/// goes out, chosen by the tick turns, and only while nothing this route shares
+/// its slot with awaits an answer.
 async fn flush_tick_request(
     stream: &mut TcpStream,
     state: &BridgeState,
@@ -510,8 +511,8 @@ async fn flush_profile_bar_page(
 }
 
 /// The tick profile's own tick pages. The profile's page shares the one tick
-/// history slot with the indicator ticks route: it stays pending while that slot
-/// is awaited, and a later flush writes it.
+/// history slot with the indicator ticks route: it stays pending while any open
+/// chart awaits a tick answer, and a later flush writes it.
 async fn flush_tick_profile_page(
     stream: &mut TcpStream,
     state: &BridgeState,
@@ -519,7 +520,7 @@ async fn flush_tick_profile_page(
     written: &mut Vec<String>,
 ) -> Result<(), ()> {
     let pending_profile = claim_for_session(state, session_id, || {
-        if ticks_slots(state).is_awaited() {
+        if tick_read_awaited(state) {
             return None;
         }
         state
@@ -571,9 +572,10 @@ async fn flush_tick_profile_page(
 
 /// Hands every request the history connection wrote and still awaits back to
 /// waiting, so the next service connection to bind writes it again. The window
-/// and the older page are handed back to each open chart's own slots. Nothing is
-/// handed back once `session_id` is no longer live: the session reset already
-/// cleared every slot.
+/// and the older page are handed back to each open chart's own slots, and so are
+/// the series and the tick reads every chart's slots await. Nothing is handed
+/// back once `session_id` is no longer live: the session reset already cleared
+/// every slot.
 pub(crate) fn hand_back_history_requests(
     state: &BridgeState,
     session_id: &str,
@@ -591,10 +593,10 @@ pub(crate) fn hand_back_history_requests(
             hand_back_history_window(chart, request_id);
             hand_back_history_page(chart, request_id);
             series_slots(chart).release_awaited(request_id);
+            ticks_slots(chart).release_awaited(request_id);
         }
         hand_back_profile_bar_page(state, request_id);
         hand_back_tick_profile_page(state, request_id);
-        ticks_slots(state).release_awaited(request_id);
     }
     state.wake_outbound();
 }
@@ -726,7 +728,9 @@ pub(crate) fn prune_written_history_ids(state: &BridgeState, written: &mut HashS
 fn request_is_awaited(state: &BridgeState, request_id: &str) -> bool {
     let charts = state.open_charts();
     if charts.iter().any(|chart| {
-        chart_awaits_history(chart, request_id) || series_slots(chart).awaits(request_id)
+        chart_awaits_history(chart, request_id)
+            || series_slots(chart).awaits(request_id)
+            || ticks_slots(chart).awaits(request_id)
     }) {
         return true;
     }
@@ -739,13 +743,12 @@ fn request_is_awaited(state: &BridgeState, request_id: &str) -> bool {
     if profile_bars {
         return true;
     }
-    let tick_profile = state
+    state
         .expected_tick_profile
         .lock()
         .expect("tick profile mutex poisoned")
         .as_ref()
-        .is_some_and(|(_, id, _)| id == request_id);
-    tick_profile || ticks_slots(state).awaits(request_id)
+        .is_some_and(|(_, id, _)| id == request_id)
 }
 
 /// Whether the chart's window or its older page is still awaited under

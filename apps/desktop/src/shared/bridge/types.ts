@@ -226,6 +226,8 @@ export interface IndicatorTick {
  * `request_indicator_ticks` and routed by the caller's key.
  */
 export interface IndicatorTicksPage {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   /** The caller's routing id, echoed so parallel reads keep their own answers. */
   key: string;
   symbol: string;
@@ -238,6 +240,8 @@ export interface IndicatorTicksPage {
 
 /** Payload of the `indicator-ticks-unavailable` event: the bridge could not read that range's ticks. */
 export interface IndicatorTicksUnavailable {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   key: string;
   symbol: string;
   message: string;

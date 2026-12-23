@@ -1,6 +1,6 @@
 use super::{
-    AccountView, ChartSelectionMemory, HeldChartTickRead, IndicatorTicksState, MarketCandle,
-    PortfolioView, QuoteView, SymbolCacheState, TickCacheController,
+    AccountView, ChartSelectionMemory, HeldChartTickRead, MarketCandle, PortfolioView, QuoteView,
+    SymbolCacheState, TickCacheController,
 };
 use crate::footprint_feed::FootprintFeed;
 use serde::{Deserialize, Serialize};
@@ -318,6 +318,9 @@ pub(crate) struct BridgeState {
     pub(crate) live_ticks: Arc<Mutex<super::live_ticks::LiveTickStream>>,
     /// Every open chart and the active one, shared by all handles.
     pub(crate) charts: Arc<Mutex<super::chart_registry::ChartRegistry>>,
+    /// The turn order of the tick reads, shared by every open chart: which one
+    /// puts its read on the wire next.
+    pub(crate) tick_turns: Arc<Mutex<super::tick_turns::TickTurns>>,
     /// The id of the chart this handle works on.
     pub(crate) chart_id: super::chart_registry::ChartId,
     /// The state of the chart this handle works on.
@@ -347,11 +350,6 @@ pub(crate) struct BridgeState {
     /// with no candle. Bounded to `indicator_series::MAX_UNAVAILABLE_OTHER_SYMBOLS`
     /// entries; a new session clears it, another chart symbol does not.
     pub(crate) unavailable_other_symbols: Arc<Mutex<HashSet<String>>>,
-    /// The desktop's indicator ticks route: queued and awaited raw tick pages,
-    /// one per caller key, apart from the tick profile's own request, cache and
-    /// events, so a read can neither displace a profile page nor be consumed as
-    /// one.
-    pub(crate) indicator_ticks: Arc<Mutex<IndicatorTicksState>>,
     pub(crate) pending_tick_profile: Arc<Mutex<Option<TickProfileRequest>>>,
     pub(crate) expected_tick_profile: Arc<Mutex<Option<(u64, String, TickProfileRequest)>>>,
     pub(crate) tick_controller: Arc<Mutex<TickCacheController>>,

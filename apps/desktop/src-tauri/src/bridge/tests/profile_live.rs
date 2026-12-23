@@ -8,7 +8,7 @@ use crate::bridge::commands::{
     ProfileStart,
 };
 use crate::bridge::inbound_market::{tick_history, tick_history_error, tick_price_history};
-use crate::bridge::indicator_ticks::clear_indicator_ticks;
+use crate::bridge::indicator_ticks::drop_active_tick_reads;
 use crate::bridge::profile_live::{release_live_window, replace_live_window};
 use crate::execution_adapter::ExecutionAdapterState;
 use crate::execution_journal::ExecutionSafetyState;
@@ -144,7 +144,7 @@ fn a_new_session_or_chart_symbol_drops_the_live_window() {
     start_live_window(&state, WINDOW_KEY, LIVE_UNTIL_MS);
     // The chart moved to another symbol, so the window of the symbol it left is gone.
     state.market.lock().unwrap().symbol = Some(OTHER_SYMBOL.into());
-    clear_indicator_ticks(&state);
+    drop_active_tick_reads(&state);
     assert!(!wants_live_profile(&state, &window_request()));
 }
 

@@ -29,6 +29,7 @@ pub(crate) mod profile_live;
 pub(crate) mod state;
 pub(crate) mod symbol_cache;
 pub(crate) mod tick_profile;
+pub(crate) mod tick_turns;
 pub(crate) mod transport;
 pub(crate) mod views;
 

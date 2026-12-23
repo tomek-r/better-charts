@@ -1,10 +1,10 @@
 use super::super::views::MarketSnapshotView;
 use super::super::{
     bridge_emit, clear_indicator_series, clear_indicator_ticks, clear_profile_bar_slots,
-    follow_chart_tick_quote, follow_footprint_quote, follow_profile_bars_quote,
-    follow_profile_quote, footprint_needed, invalidate_validated_order_check, retain_live_reads,
-    start_footprint_read, AccountSnapshot, AccountView, BarUpdate, BridgeEvents, BridgeState,
-    MarketSnapshot, QuoteUpdate, QuoteView,
+    drop_active_tick_reads, follow_chart_tick_quote, follow_footprint_quote,
+    follow_profile_bars_quote, follow_profile_quote, footprint_needed,
+    invalidate_validated_order_check, retain_live_reads, start_footprint_read, AccountSnapshot,
+    AccountView, BarUpdate, BridgeEvents, BridgeState, MarketSnapshot, QuoteUpdate, QuoteView,
 };
 use crate::chart_footprint;
 use std::sync::Arc;
@@ -45,9 +45,10 @@ pub(crate) fn publish_market_inner(
         // the expectation makes the bridge ignore its response instead of
         // emitting a `history-page` for a series the chart no longer shows.
         state.clear_history_page_slots();
-        // The chart's series belongs to the symbol being replaced, whichever
-        // chart it is.
+        // The chart's series and its own tick reads belong to the symbol being
+        // replaced, whichever chart it is.
         clear_indicator_series(state);
+        clear_indicator_ticks(state);
         // Everything else the symbol change resets is shared by every chart and
         // read for the active chart's symbol, so another chart's symbol change
         // leaves it alone.
@@ -73,13 +74,14 @@ pub(crate) fn publish_market_inner(
 }
 
 /// Drops what the bridge shares across charts and read for the active chart's
-/// previous symbol: the checked order request, the indicator ticks read, the
-/// pending profile bar request and the quote.
+/// previous symbol: the checked order request, the reads the host queues on the
+/// active chart, the pending profile bar request and the quote.
 pub(crate) fn clear_active_symbol_state(state: &BridgeState, symbol: Option<&str>) {
     invalidate_validated_order_check(state);
-    // An indicator ticks read belongs to the symbol being replaced; its data
-    // must not reach the new one under a key that is still in use.
-    clear_indicator_ticks(state);
+    // A tick read the host queues on the active chart belongs to the symbol
+    // being replaced; its data must not reach the new one under a key that is
+    // still in use, on any open chart.
+    drop_active_tick_reads(state);
     // A profile bar request for the old symbol must not paint the new one.
     let dropped = state
         .tick_controller

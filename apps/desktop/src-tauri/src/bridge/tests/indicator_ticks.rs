@@ -309,6 +309,7 @@ fn a_request_the_ea_never_answered_is_failed_after_the_timeout() {
 #[test]
 fn the_published_page_keeps_the_decimal_strings_of_the_wire() {
     let view = IndicatorTicksView {
+        chart_id: "main".to_owned(),
         key: "volume-100".into(),
         symbol: "NAS100".into(),
         from_ms: 1_000,

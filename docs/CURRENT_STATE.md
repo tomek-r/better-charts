@@ -178,7 +178,17 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   each live tick frame. The mock's four modes (`smoke`, `reconcile`, `search`,
   `ordercheck`) passed against the running desktop app on Linux the same day.
   Indicator candle reads are kept per open chart: another chart's symbol change
-  or a switch of the active chart does not drop them.
+  or a switch of the active chart does not drop them. Indicator tick reads are
+  kept per open chart too, so two charts may queue the same key and a switch of
+  the active chart keeps both charts' reads, while the host's own reserved tick
+  reads (tick bars, chart footprint, live profile) go with the symbol change and
+  the switch. The wire still carries one tick history request at a time, across
+  every open chart and the tick profile: the turn order sends the active chart
+  first unless it took the last turn, and the background charts after the one
+  served last, so the active chart takes every second turn while another chart
+  waits and no chart starves. Both tick events (`indicator-ticks` and
+  `indicator-ticks-unavailable`) carry the `chartId` of the chart they belong
+  to.
 - A tick interval reads time to the second: the time axis shows `HH:MM:SS` (the
   library is asked to show seconds only while a tick interval is drawn, and in
   broker time the axis writes its marks as the broker's own wall clock rather than

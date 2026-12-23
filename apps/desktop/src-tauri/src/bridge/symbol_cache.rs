@@ -1,6 +1,6 @@
 use super::{
-    app_data_dir, BridgeState, BridgeStatus, ChartSelectionMemory, IndicatorTicksState,
-    ReconciliationStatus, TickCacheController,
+    app_data_dir, BridgeState, BridgeStatus, ChartSelectionMemory, ReconciliationStatus,
+    TickCacheController,
 };
 use crate::footprint_feed::FootprintFeed;
 use std::{
@@ -181,6 +181,7 @@ impl BridgeState {
             tick_stream: Arc::new(Mutex::new(false)),
             live_ticks: Arc::new(Mutex::new(Default::default())),
             charts: Arc::new(Mutex::new(charts)),
+            tick_turns: Arc::new(Mutex::new(super::tick_turns::TickTurns::default())),
             chart_id,
             chart,
             footprint_feed: Arc::new(Mutex::new(FootprintFeed::default())),
@@ -192,7 +193,6 @@ impl BridgeState {
             chart_selection: Arc::new(Mutex::new(ChartSelectionMemory::default())),
             pending_chart_feed: Arc::new(Mutex::new(None)),
             unavailable_other_symbols: Arc::new(Mutex::new(HashSet::new())),
-            indicator_ticks: Arc::new(Mutex::new(IndicatorTicksState::default())),
             pending_tick_profile: Arc::new(Mutex::new(None)),
             expected_tick_profile: Arc::new(Mutex::new(None)),
             tick_controller: Arc::new(Mutex::new(TickCacheController::default())),

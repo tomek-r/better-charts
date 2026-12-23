@@ -2,6 +2,7 @@
 //! reserved key, and publishes only the bars they build, so the frontend never takes the raw ticks.
 use super::common::{broker_symbol, RecordedEvents};
 use super::*;
+use crate::bridge::indicator_ticks::drop_active_tick_reads;
 use crate::chart_footprint::events::{CHART_FOOTPRINT_EVENT, CHART_FOOTPRINT_FORMING_EVENT};
 use crate::chart_footprint::{self, ChartFootprintRequest, ChartFootprintRowSize};
 use crate::chart_tick_read::{CHART_READ_PAGE_TICKS, MAX_PANE_BARS, MILLISECONDS_PER_SECOND};
@@ -718,7 +719,7 @@ fn an_answer_after_the_read_was_cleared_publishes_nothing() {
         .expect("the claimed page is awaited");
 
     // Another chart symbol or session makes the read stale.
-    clear_indicator_ticks(&state);
+    drop_active_tick_reads(&state);
 
     let answered = page(
         request.page.from_ms,

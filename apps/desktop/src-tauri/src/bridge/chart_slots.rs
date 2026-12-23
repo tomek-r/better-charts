@@ -1,10 +1,11 @@
 //! The state one chart owns inside the bridge: its market snapshot, the
-//! history window it asked for, the older-history page it paged back and the
-//! indicator series it awaits.
+//! history window it asked for, the older-history page it paged back, the
+//! indicator series it awaits and the indicator ticks it reads.
 //! A bridge function works on one chart at a time and reads these slots
 //! through [`super::state::BridgeState`]'s deref.
 
 use super::indicator_series::IndicatorSeriesState;
+use super::indicator_ticks::IndicatorTicksState;
 use super::state::MarketSnapshot;
 use std::sync::{Arc, Mutex};
 use trading_core::protocol::HistoryRequest;
@@ -22,4 +23,9 @@ pub(crate) struct ChartSlots {
     /// caller key, apart from every chart slot so a series read can neither
     /// displace a page nor be consumed as one.
     pub(crate) indicator_series: Arc<Mutex<IndicatorSeriesState>>,
+    /// The desktop's indicator ticks route: queued and awaited raw tick pages,
+    /// one per caller key, apart from the tick profile's own request, cache and
+    /// events, so a read can neither displace a profile page nor be consumed as
+    /// one.
+    pub(crate) indicator_ticks: Arc<Mutex<IndicatorTicksState>>,
 }

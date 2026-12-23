@@ -291,41 +291,44 @@ pub(crate) fn request_indicator_series_inner(
 /// `key`, so several reads can be in flight at once. Kept apart from the tick
 /// profile because it must not displace its request, cache or events, and it
 /// never asks for price counts; it reuses the tick history message, so the wire
-/// is unchanged.
+/// is unchanged. `chart_id` names the open chart the read belongs to; `None`
+/// asks for the active one.
 #[tauri::command]
 pub(crate) fn request_indicator_ticks(
     state: State<'_, BridgeState>,
+    chart_id: Option<String>,
     key: String,
     symbol: String,
     from_ms: i64,
     to_ms: i64,
     max_ticks: u32,
 ) -> Result<(), String> {
-    request_indicator_ticks_inner(&state, key, symbol, from_ms, to_ms, max_ticks)
+    let chart = state.for_chart(chart_id.as_deref())?;
+    request_indicator_ticks_inner(&chart, key, symbol, from_ms, to_ms, max_ticks)
 }
 
 pub(crate) fn request_indicator_ticks_inner(
-    state: &BridgeState,
+    chart: &BridgeState,
     key: String,
     symbol: String,
     from_ms: i64,
     to_ms: i64,
     max_ticks: u32,
 ) -> Result<(), String> {
-    let page_ticks_limit = state
+    let page_ticks_limit = chart
         .transfer_limits
         .lock()
         .expect("transfer limits mutex poisoned")
         .max_ticks_per_page;
     let request =
         IndicatorTicksRequest::build(key, symbol, from_ms, to_ms, max_ticks, page_ticks_limit)?;
-    let _gate = session_gate(state)?;
-    require_connected(state)?;
-    if !chart_symbol_is(state, &request.page.symbol) {
+    let _gate = session_gate(chart)?;
+    require_connected(chart)?;
+    if !super::shows_symbol(chart, &request.page.symbol) {
         return Err("symbol is not the chart's symbol".into());
     }
-    ticks_slots(state).queue(request);
-    state.wake_outbound();
+    ticks_slots(chart).queue(request);
+    chart.wake_outbound();
     Ok(())
 }
 
