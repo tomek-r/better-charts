@@ -118,7 +118,9 @@
 /* The inline text editor of one drawing, over the chart frame (InlineDrawingTextEditor). One editable line of
    text that sizes itself to what it holds, so it grows with every line typed; it paints the panel colour of its
    own, so the words read as the drawing's own text while they are edited, and it is turned with the text. It
-   starts at the drawing's own text size (`DEFAULT_TEXT_FONT_SIZE`), so the words do not jump as typing starts. */
+   starts at the drawing's own text size (`DEFAULT_TEXT_FONT_SIZE`), so the words do not jump as typing starts.
+   A drawing that paints a look of its own sets that look inline: the editor is then transparent and shows the
+   text, the caret and the selection alone, over the box the drawing paints. */
 .drawing-text-editor {
   position: absolute;
   z-index: 6;
@@ -145,6 +147,14 @@
   border: none;
   outline: none;
   box-shadow: none;
+}
+
+/* The placeholder of a text its drawing paints a look for: it shows, muted against the colour the drawing
+   paints the text in, while the edited text is empty. */
+.drawing-text-editor[data-placeholder]:empty::before {
+  content: attr(data-placeholder);
+  color: currentColor;
+  opacity: 0.5;
 }
 
 @media (prefers-reduced-motion: reduce) {

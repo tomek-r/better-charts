@@ -45,6 +45,16 @@ import { measurePlugin } from './measure/measurePlugin';
 import { dateAndPriceRangePlugin } from './measurers/dateAndPriceRangePlugin';
 import { dateRangePlugin } from './measurers/dateRangePlugin';
 import { priceRangePlugin } from './measurers/priceRangePlugin';
+import { calloutPlugin } from './notes/calloutPlugin';
+import { commentPlugin } from './notes/commentPlugin';
+import { flagMarkPlugin } from './notes/flagMarkPlugin';
+import { notePlugin } from './notes/notePlugin';
+import { pinPlugin } from './notes/pinPlugin';
+import { priceLabelPlugin } from './notes/priceLabelPlugin';
+import { priceNotePlugin } from './notes/priceNotePlugin';
+import { signpostPlugin } from './notes/signpostPlugin';
+import { tablePlugin } from './notes/tablePlugin';
+import { textPlugin } from './notes/textPlugin';
 import { insidePitchforkPlugin } from './pitchforks/insidePitchforkPlugin';
 import { modifiedSchiffPitchforkPlugin } from './pitchforks/modifiedSchiffPitchforkPlugin';
 import { pitchforkPlugin } from './pitchforks/pitchforkPlugin';
@@ -74,7 +84,7 @@ import { zoomInPlugin } from './zoom/zoomInPlugin';
  * position tools, the position forecast, the bars pattern, the ghost feed and
  * the sector leading Forecasting before the anchored VWAP, and the anchored
  * VWAP leading the profile. The shapes group follows it, as Brushes, Arrows and
- * Shapes.
+ * Shapes. The text and notes group follows the shapes.
  */
 export const CHART_TOOL_PLUGINS = [
   arrowPlugin,
@@ -139,6 +149,16 @@ export const CHART_TOOL_PLUGINS = [
   arcPlugin,
   curvePlugin,
   doubleCurvePlugin,
+  textPlugin,
+  notePlugin,
+  priceNotePlugin,
+  pinPlugin,
+  tablePlugin,
+  calloutPlugin,
+  commentPlugin,
+  priceLabelPlugin,
+  signpostPlugin,
+  flagMarkPlugin,
   measurePlugin,
   zoomInPlugin,
 ] as const satisfies readonly ChartToolPlugin[];

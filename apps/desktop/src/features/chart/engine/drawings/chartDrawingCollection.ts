@@ -130,6 +130,12 @@ export class ChartDrawingCollection<Drawing extends ChartDrawingShape> implement
     return this.find(drawingId)?.visible ?? false;
   }
 
+  /** Whether that drawing has nothing to show yet, read from its stored settings; false for an unknown id. */
+  isEmpty(drawingId: string): boolean {
+    const entry = this.find(drawingId);
+    return entry !== undefined && this.rules.isEmptyDrawing?.(entry.settings) === true;
+  }
+
   /** The settings one drawing is shown with, preview included; undefined when the collection holds no such id. */
   settingsShown(drawingId: string): SettingValues | undefined {
     const entry = this.find(drawingId);

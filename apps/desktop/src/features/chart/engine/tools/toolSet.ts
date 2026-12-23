@@ -304,6 +304,10 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
     return this.registry.deleteDrawing(toolId, drawingId);
   }
 
+  dropDrawingIfEmpty(toolId: string, drawingId: string): boolean {
+    return this.registry.dropDrawingIfEmpty(toolId, drawingId);
+  }
+
   setDrawingLocked(toolId: string, drawingId: string, locked: boolean): void {
     this.registry.setDrawingLocked(toolId, drawingId, locked);
   }
@@ -318,6 +322,10 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
 
   setDrawingSettings(toolId: string, drawingId: string, settings: SettingValues): void {
     this.registry.setDrawingSettings(toolId, drawingId, settings);
+  }
+
+  editNextText(toolId: string, drawingId: string, textKey: string, step: 1 | -1): void {
+    this.findEntry(toolId)?.tool.editNextText(drawingId, textKey, step);
   }
 
   previewDrawingSettings(toolId: string, drawingId: string, settings: SettingValues): void {

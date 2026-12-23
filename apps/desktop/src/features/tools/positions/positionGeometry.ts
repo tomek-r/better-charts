@@ -3,7 +3,7 @@ import type { RenderBar } from '../../chart/engine/bars/renderBar';
 import type { TimeModel } from '../../chart/engine/bars/timeModel';
 import type { ChartToolHost } from '../../chart/engine/tools/toolContract';
 import { fractionalSlotOf, slotToTimeMs, timePriceOf, type GeometricAnchor } from '../geometry/anchorPoint';
-import type { PanePoint, PaneSegment } from '../geometry/lineGeometry';
+import { HIT_TOLERANCE_PX, type PanePoint, type PaneSegment } from '../geometry/lineGeometry';
 import { handleOf, type GeometricDrawingContext, type GeometricHandle } from '../geometry/pointDrawingTool';
 import {
   holdEntry,
@@ -249,6 +249,36 @@ export function positionHandles(context: GeometricDrawingContext, side: Position
     stopHandleOf(pane, drag),
     targetHandleOf(pane, drag),
   ];
+}
+
+/**
+ * The level grip a press at (x, y) grabs along a position's upper or lower edge: the stop's or the target's own
+ * drag, held anywhere between the entry and the right edge. A press nearer the entry line than the edge grabs none,
+ * so a position with a level close to its entry can still be moved by its middle.
+ */
+export function positionEdgeGripAt(
+  x: number,
+  y: number,
+  context: GeometricDrawingContext,
+  side: PositionSide,
+): GeometricHandle | null {
+  const pane = positionPaneOf(context.host, side, context.anchors);
+  if (pane === undefined) {
+    return null;
+  }
+  if (x < pane.stopBox.left || x > pane.stopBox.right) {
+    return null;
+  }
+
+  const stopDistance = Math.abs(y - pane.stopY);
+  const targetDistance = Math.abs(y - pane.targetY);
+  const edgeDistance = Math.min(stopDistance, targetDistance);
+  if (edgeDistance > HIT_TOLERANCE_PX || edgeDistance >= Math.abs(y - pane.entryY)) {
+    return null;
+  }
+
+  const drag: PositionDrag = { side, tickSize: tickSizeOf(context.host) };
+  return stopDistance < targetDistance ? stopHandleOf(pane, drag) : targetHandleOf(pane, drag);
 }
 
 /** The handle that drags a position's entry along the time scale and the price scale at once. */

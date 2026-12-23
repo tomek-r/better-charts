@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { ToolShortcut } from '../../shared/ui/keyboard/shortcutKeys';
 import type { ChartDrawingRecord } from '../chart/engine/drawings/drawingRecord';
+import type { SettingValues } from '../chart/engine/settings/settingInputs';
 import type { ChartToolDefinition } from '../chart/engine/tools/toolContract';
 
 /** One glyph plus the stroke settings it is drawn with (they differ per icon). */
@@ -31,6 +32,8 @@ interface ToolbarStyleShared {
   readonly oneColorStyleId?: string;
   /** The colour row the fill colour button edits. */
   readonly fillColorId?: string;
+  /** The two colour rows the profit and the stop background buttons edit, for a drawing with a fill on each side. */
+  readonly levelFillColorIds?: { readonly profit: string; readonly stop: string };
   /** Whether the fill button shows only while the fill row's own `visible` value is true. */
   readonly fillShownWhileOn?: true;
   readonly textColorId?: string;
@@ -101,4 +104,33 @@ export type ChartToolPlugin<Id extends string = string> = ChartToolDefinition & 
    * menu lists them. A tool without one shows the paint order and the copy command alone.
    */
   readonly moreActions?: readonly DrawingRecordAction[];
+  /**
+   * The commands the drawing toolbar's More menu offers for this tool's own model, listed above the
+   * paint-order commands. Each one is a settings change, so what the command does to the drawing stays a
+   * setting the app saves and the tool reads back, and the menu needs to know nothing of the model.
+   */
+  readonly menuCommands?: readonly DrawingMenuCommand[];
+  /**
+   * The settings that hold one of the drawing's texts, for a tool that keeps its texts inside another
+   * setting, as a table keeps the text of every cell in its own one. A tool without it writes its text
+   * under the text's own key. `settings` are the ones the drawing is shown with.
+   */
+  readonly textSettings?: (textKey: string, text: string, settings: SettingValues) => SettingValues;
 };
+
+/**
+ * One command of the drawing toolbar's More menu that a tool offers for its own model, as a table offers
+ * the command that adds a column beside the cell edited last.
+ */
+export interface DrawingMenuCommand {
+  /** The words the menu row draws, which name the command for assistive tech too. */
+  readonly label: string;
+  /**
+   * The settings the drawing has once the command ran, from the settings it shows and the text key an
+   * inline edit last worked on, or null while no edit of this drawing is known. The tool falls back to
+   * the last column or row of its own model when the key names no text it holds.
+   */
+  settingsAfter: (settings: SettingValues, textKey: string | null) => SettingValues;
+  /** Whether the command can run on these settings now; a command that leaves this out always can. */
+  isAvailable?: (settings: SettingValues) => boolean;
+}

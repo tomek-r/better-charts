@@ -7,12 +7,9 @@ import {
   sameTimeframeVisibility,
   type DrawingTimeframeVisibility,
 } from '../engine/drawings/timeframeVisibility';
-import {
-  areSettingValuesValid,
-  defaultSettingValues,
-  withStoredValuesForInvalidInactiveInputs,
-} from '../engine/settings/settingsSchema';
+import { areSettingValuesValid, withStoredValuesForInvalidInactiveInputs } from '../engine/settings/settingsSchema';
 import { ModalDialogButton } from '../../../shared/ui/dialog/ModalDialog';
+import { buildResetSettingValues } from './resetSettingValues';
 import { SettingsDefaultsMenu } from './SettingsDefaultsMenu';
 import { SettingsTabs } from './SettingsTabs';
 import { buildSettingsTabs, COORDINATES_TAB_ID, type SettingsFormSchema } from './settingsTabModel';
@@ -128,7 +125,8 @@ export function SettingsForm({
     setValues((current) => ({ ...current, [key]: value }));
   };
   // The menu rebuilds the draft only: the anchors and the timeframe setting, and the save itself, are untouched.
-  const resetToDefaults = () => setValues(defaultSettingValues(settings));
+  // A hidden input keeps its draft value, since the dialog offers no field that could set it back.
+  const resetToDefaults = () => setValues((current) => buildResetSettingValues(settings, current));
   const tabs = buildSettingsTabs(settings);
   const valid = areSettingValuesValid(settings, values) && coordinates.valid;
   const submit = (event: SubmitEvent) => {

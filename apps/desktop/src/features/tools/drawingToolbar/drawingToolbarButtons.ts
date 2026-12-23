@@ -8,6 +8,8 @@ export type DrawingToolbarButtonId =
   | 'grip'
   | 'lineColor'
   | 'fillColor'
+  | 'profitFillColor'
+  | 'stopFillColor'
   | 'textColor'
   | 'textSize'
   | 'lineWidth'
@@ -53,6 +55,9 @@ function quickStyleButtons(ids: ToolbarStyleIds, settings: SettingValues): Drawi
   }
   if (fillButtonShown(ids, settings)) {
     buttons.push('fillColor');
+  }
+  if (ids.levelFillColorIds !== undefined) {
+    buttons.push('profitFillColor', 'stopFillColor');
   }
   if (textColorId !== undefined) {
     buttons.push('textColor', 'textSize');

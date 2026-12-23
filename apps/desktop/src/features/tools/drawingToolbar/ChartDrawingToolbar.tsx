@@ -1,4 +1,5 @@
-import { useMemo, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useState, type RefObject } from 'react';
+import { useStore } from 'zustand';
 import type { ChartLayerEntry } from '../../chart/engine/drawings/chartDrawings';
 import type { ChartDrawingRecord, ChartDrawingSelection } from '../../chart/engine/drawings/drawingRecord';
 import type { SettingValues } from '../../chart/engine/settings/settingInputs';
@@ -9,6 +10,7 @@ import { useOpenDrawingSettings } from '../drawingSettings/DrawingSettingsProvid
 import { findChartToolPlugin, type RegisteredChartToolPlugin } from '../registry';
 import { useDrawingCommands } from '../useDrawingCommands';
 import { DrawingToolbar, type DrawingToolbarProps } from './DrawingToolbar';
+import { commandTextKey, useInlineTextEditStore } from './inlineTextEditStore';
 import { InlineDrawingTextEditor } from './InlineDrawingTextEditor';
 import { useDrawingToolbarPosition } from './useDrawingToolbarPosition';
 import { useDrawingSelection } from './useDrawingSelection';
@@ -55,6 +57,8 @@ function SelectedDrawingToolbar({
   const { chartHost } = useChartResources();
   const openDrawingSettings = useOpenDrawingSettings();
   const commands = useDrawingCommands(selection.toolId, selection.drawingId);
+  const textEditStore = useInlineTextEditStore();
+  const lastEdit = useStore(textEditStore, (state) => state.lastEdit);
   const openSettings = () => openDrawingSettings(selection.toolId, selection.drawingId);
   const toggleLock = () => {
     commands.setLocked(!selection.locked);
@@ -87,6 +91,7 @@ function SelectedDrawingToolbar({
       onRemove={removeDrawing}
       onSettingsChange={commands.setSettings}
       onReplaceRecord={commands.replaceRecord}
+      lastEditTextKey={commandTextKey(lastEdit, selection)}
       onMoveVisualOrder={commands.moveVisualOrder}
       onClone={commands.clone}
     />
@@ -105,12 +110,17 @@ export function ChartDrawingToolbar() {
   const layers = useLayerList();
   const [panel, setPanel] = useState<HTMLDivElement | null>(null);
   const { position, gripHandlers } = useDrawingToolbarPosition(panel);
+  const textEditStore = useInlineTextEditStore();
   const plugin = selection === null ? undefined : findChartToolPlugin(selection.toolId);
   const record = selection === null ? undefined : storedRecordOf(layers, selection.toolId, selection.drawingId);
   const settings = useMemo(
     () => (plugin === undefined ? undefined : resolveSettingValues(plugin, record?.settings)),
     [plugin, record],
   );
+
+  useEffect(() => {
+    textEditStore.getState().dropDeselectedLastEdit(selection);
+  }, [selection, textEditStore]);
 
   return (
     <>

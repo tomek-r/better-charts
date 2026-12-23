@@ -1,5 +1,6 @@
 import type { ChartDrawingRecord } from '../../chart/engine/drawings/drawingRecord';
-import type { DrawingRecordAction } from '../chartToolPlugin';
+import type { SettingValues } from '../../chart/engine/settings/settingInputs';
+import type { DrawingMenuCommand, DrawingRecordAction } from '../chartToolPlugin';
 import type { DrawingVisualOrderDirection } from '../useDrawingCommands';
 import {
   BRING_FORWARD_LABEL,
@@ -40,16 +41,31 @@ interface DrawingMoreActionsButtonProps extends ToolbarTabStop {
   /** A locked drawing offers none of its own tool's commands; its paint order and its copy still run. */
   readonly locked: boolean;
   readonly onReplaceRecord: (action: DrawingRecordAction) => void;
+  /** The settings commands the drawing's tool offers for its own model, listed after `actions`. */
+  readonly menuCommands: readonly DrawingMenuCommand[];
+  /** The settings the drawing is shown with, which each command is offered and runs from. */
+  readonly settings: SettingValues;
+  /** The text an inline edit last worked on, which the tool's own commands act from; null while none is known. */
+  readonly textKey: string | null;
+  /** Writes the settings a chosen command leaves behind, which the toolbar applies to the drawing. */
+  readonly onApplySettings: (updates: SettingValues) => void;
   readonly onMoveVisualOrder: (direction: DrawingVisualOrderDirection) => void;
   readonly onClone: () => void;
 }
 
-/** The toolbar's last button: the drawing's own commands, its paint order and the command that copies it. */
+/**
+ * The toolbar's last button: the commands the drawing's tool offers for its own model, then its paint order,
+ * and the command that copies it.
+ */
 export function DrawingMoreActionsButton({
   actions,
   record,
   locked,
   onReplaceRecord,
+  menuCommands,
+  settings,
+  textKey,
+  onApplySettings,
   onMoveVisualOrder,
   onClone,
   ...tabStop
@@ -67,6 +83,17 @@ export function DrawingMoreActionsButton({
               disabled={!actionOffered(action, record, locked)}
               onSelect={() => {
                 onReplaceRecord(action);
+                close(true);
+              }}
+            />
+          ))}
+          {menuCommands.map((command) => (
+            <DrawingToolbarPopupRow
+              key={command.label}
+              label={command.label}
+              disabled={command.isAvailable?.(settings) === false}
+              onSelect={() => {
+                onApplySettings(command.settingsAfter(settings, textKey));
                 close(true);
               }}
             />

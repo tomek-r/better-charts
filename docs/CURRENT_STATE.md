@@ -751,6 +751,10 @@ Date range and Date and price range. Everything these tools compute is display o
   toolbar's More actions menu turns it into the opposite position with the same entry, right edge, settings and place
   in the paint order; the stop and the target keep their distances and change sides. The row is off while the drawing
   is locked and while a level would fall to zero or below.
+- A selected position's stop and target drag from anywhere along the box's upper and lower edge, not only from their
+  handles; a drag inside the box still moves the whole position.
+- A position has two background settings, Profit background color and Stop background color, and its toolbar has a button
+  for each.
 - Bars pattern copies the bars between its two presses; the drawing stores the two source bars beside the copy's own two
   points, so a pattern whose source bars are not loaded shows a message instead of bars. Mirrored, Flipped and the bar
   or line mode are settings.
@@ -769,6 +773,99 @@ toolbar of both brushes sets their line color and width, and the Brush's backgro
 is on. Path and Polyline take a press per corner and end
 on a second press at the last point — the Polyline also closes on its first point — or on Escape.
 Rectangle has the shortcut Alt+Shift+R.
+
+The "Text and notes" group holds Text, Note, Price note, Pin, Table, Callout, Comment, Price label, which writes the price of its
+point in a bubble beside the point and follows that point while it is dragged, Signpost, a label on a pole that stands
+on a bar, and Flag mark, a colored flag on its point. Text places a block
+whose top left corner is its point and opens the editor there, so the text is typed in place: the block is padded by a
+sixth of its font size, its size follows the text it holds (or the placeholder "Add text" while it is empty), and it
+starts in the selection blue at 14 px, upright, unwrapped, with its background and its border off. Text wrap, off by
+default, wraps the text at a width of 200 px, never below 100 px; a wrapped selected block shows a square handle at
+the middle of its right edge, which drags that width. A selected or edited block is outlined 1.5 px in the selection
+blue at 40% opacity. A text with nothing written in it is a draft: Escape on an empty text leaves no drawing and
+nothing to undo, and clearing a saved text and pressing elsewhere removes the drawing, which undo brings back.
+Note places a point and a label joined by a line, the label typed in place: a 2 px dot marks the point, the line is
+1 px in the palette's text colour, and the label pads its text 8 px at the sides and 6 px above and below, its corners
+round at 4 px, its text in that colour at 14 px, upright, left aligned and unwrapped, over a raised background and a
+strong border, both on. The label stands on the side the line leaves the point by: to the right of a line within 45
+degrees of horizontal, to the left of one within 45 degrees of the other way, centred above a line running up and
+centred below one running down, a line at exactly 45 degrees taking the horizontal side. A press places the point and
+a second press places the label and opens the editor there, the label staying hidden while the line follows the
+pointer. A drag that starts on the label moves the label alone and one that starts anywhere else on the note moves
+both its point and its label; the selected note shows a handle on each of them, and a held Shift snaps the anchor the
+second press or a handle drag moves around the other one, 45 degrees at a time and at the length the pointer holds it
+at. A note with nothing written in it is a draft, as a text is.
+Price note takes the same two presses and Shift snap as a note and opens no editor: the label writes the price of
+the first point with the pane's digits and follows it. The line is 1 px in the selection blue with a 2 px dot on
+the point, and the label pads its price 8 px at the sides and 6 px above and below, its corners round at 4 px, the
+price at 12 px in the bright text colour over a selection-blue background and border, both on; its text colour and
+size are rows of their own. The drawing's own text runs along the line in the selection blue at 14 px, bottom
+aligned and centred, showing the "+ Add text" cue while the drawing is selected and its text is empty, and the
+toolbar holds the line, the label's fill, the text colour and the input of that text. A drag that starts on the
+label moves the label point alone and one that starts on the line moves both; the selected drawing shows a handle on
+each point, and the first point's price is tagged on the price axis. The label stays hidden while the line follows
+the pointer.
+Comment places a speech bubble whose bottom left corner is its point and opens the editor there too: the bubble
+centres its unwrapped text, padding it 12 px at the sides and a 1.3rd of its font size above and below, its corners
+round at half the height of a one-line bubble with the bottom left corner 2 px, its text bright at 16 px, upright,
+over a selection-blue background and a 2 px selection-blue border, both on. An empty comment is no draft: it stays
+and shows the placeholder "Comment".
+Pin marks its point with a map pin whose tip is that point, 19 px wide and 26 px high, in the marker colour (the
+selection blue by default) with a light round hole, and it opens the editor when it is placed too. Its text lives in a
+card that shows only while the pointer rests on the pin, while the pin is selected or while the editor holds it: 236 px
+wide, or the pane's width less 20 px when that is smaller, padded 12 px, its lines wrapped at the inner width and left
+aligned, with the placeholder "Add text", the text in the palette's text colour at 14 px, upright, over a
+raised background that is on and a strong border that is on. The card stands 13 px above the marker, bridged
+by a caret 12 px wide and 10 px high whose fill reaches one border width into the card so the border runs not across
+its base and whose two slanted sides alone are stroked, or below the tip when the pane has no room above, and it
+slides in to keep 10 px
+from the pane's sides while the caret stays on the point. The pointer on an open card counts as on the pin, and an
+empty pin is no draft either: it stays, and shows no card unless it is edited. Callout takes the same two presses
+as a note: the point the wedge touches, then the centre of its rounded box, whose editor opens on that centre. The
+box stays centred on its point, its corners round at 8 px, its text centred and padded 10 px on every side, in the
+bright text colour at 14 px, upright, wrapping as a text does, over a background of the selection blue at 70%
+opacity and a 2 px selection-blue border, both on, and its placeholder is "Add text"; until the second press a 1 px
+line in the border's colour follows the pointer. A wrapped selected callout shows the wrap grip of a text at the
+middle of its right edge, whose drag sets the wrap width to twice the pointer's distance from the centre less both
+paddings, never below 100 px. A press on the box moves its centre alone and a press on the wedge moves both its
+point and its box, a still click on the box opens the editor, a selected callout shows a circle handle on the point
+its wedge touches, and a callout with nothing written in it is a draft, as a text is. The chart tells a drawing whether the
+pointer rests on it for a tool that asks for it: on every pointer move it keeps the topmost visible drawing of the
+tool the pointer hits, locked ones included, and repaints only when that drawing changes.
+
+Signpost places a label on a pole that stands on a bar: one press sets the time it stands at and opens the editor there,
+and its Position row, -100 to 100 per cent in steps of 1 and 50 by default, sets how high the label stands. The pole
+stands on the high of the bar under that time while the position is at or above zero and on its low below zero, and on
+the middle of the pane where no bar lies under that time or the drawing is on an indicator's own pane; the label's
+outer edge stands as far from that price as the position names of the room between that price and the pane's edge on its
+side, the side swapping on an inverted price scale, and the label hangs from that edge toward its bar. That edge is kept
+2 px inside the pane's top and bottom, and a label whose inner edge would reach over the pole's foot is pushed outward
+until that inner edge stands on the foot. The pole is 1 px in the muted colour from 3 px off the bar's price to the
+label's inner edge. The label is centred on the time and leaves the pane with its bar, as wide as its longest line and
+wrapping at 134 px, padded 8 px at the sides and 6 px above and below, its corners round at 4 px, its text centred, in
+the palette's text colour at 12 px, upright, over a raised background and a strong border, both on, with the
+placeholder "Add text". A press on the label opens the editor, which stands on the middle of that outer edge, a press
+within 3 px of the pole selects the drawing too, and the selected drawing's round handle at the middle of the outer
+edge moves its time and its height: a spot on the pane, read as that middle, names the position of the bar there, at
+or over whose high the spot stands above it. An empty signpost is a draft like an empty text: Escape on it leaves no
+drawing and nothing to undo. A signpost carries no picture plate, because the icon set is not part of the app yet.
+
+Table places a grid of text cells whose top left corner is its point: three columns of 120 px and three rows, each as
+high as its text needs, over a raised background with 1 px borders, both on, in the palette's text colour at 14 px,
+aligned left, centre or right for the whole table. A placement opens no editor, and an empty table stays. A still click
+on a cell of the selected table edits that cell, outlined 2 px in the selection blue, its text wrapping at the column's
+width and its row growing with it; Tab saves it and steps to the next cell, Shift+Tab to the previous one, going round
+at either end. While the table is selected its empty cells show "Add text" at half opacity. A drag on an inner, right or
+bottom edge, highlighted under the pointer, sets that column's width or that row's least height, never below one
+character or one line. A drag on a corner scales the columns and the rows, each on its own axis, and keeps the opposite
+corner in place; a left corner stands on a bar, so at the least width the right edge may move by part of a bar. The
+toolbar's More menu adds a column to the right, adds a row below and removes a column or a row, at the cell edited last
+while the table stayed selected and at the end otherwise; the last column and the last row cannot be removed. The cells
+and the sizes are kept in one stored setting the dialog does not show, and its Defaults leave them as they are.
+
+A drawing's settings dialog offers exactly the text rows its tool declares: a tool with a text of its own has them on
+the Text tab, with an alignment menu only where the tool places its text by it, and a tool that only styles the text
+it writes itself, as Price label and Gann square do, has them on the Inputs tab.
 
 Every drawing tool also draws on an indicator's own pane (Volume, RSI, MACD): its anchors take that pane's values,
 and it is picked, dragged, hidden by the pane's timeframes and removed there like a drawing on the price pane. Its

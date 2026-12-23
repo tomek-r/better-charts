@@ -16,6 +16,9 @@ export interface ChartDrawingCommands {
   clearSelection(): void;
   deleteDrawing(toolId: string, drawingId: string): boolean;
   deleteDrawings(options: DeleteDrawingsOptions): boolean;
+  /** Removes one drawing when it has nothing to show yet; false when it has something to show or does not exist. */
+  dropDrawingIfEmpty(toolId: string, drawingId: string): boolean;
+
   deleteDrawingsOn(paneId: string): boolean;
   /** The decimals of the indicator pane a drawing sits on; undefined for a drawing on the price pane. */
   ownPaneDigits(toolId: string, drawingId: string): number | undefined;
@@ -29,6 +32,8 @@ export interface ChartDrawingCommands {
   setAllHidden(hidden: boolean): void;
   setDrawingVisible(toolId: string, drawingId: string, visible: boolean): void;
   setDrawingSettings(toolId: string, drawingId: string, settings: SettingValues): void;
+  /** Asks a tool to open the editor on the text block one step after the one `textKey` names. */
+  editNextText(toolId: string, drawingId: string, textKey: string, step: 1 | -1): void;
   previewDrawingSettings(toolId: string, drawingId: string, settings: SettingValues): void;
   endDrawingSettingsPreview(toolId: string, drawingId: string): void;
   /**
@@ -157,11 +162,12 @@ export class ChartDrawings {
 
   /** Removes one drawing of any tool, even when it is locked; false when it removed nothing. */
   delete(toolId: string, drawingId: string): boolean {
-    if (!this.commands.deleteDrawing(toolId, drawingId)) {
-      return false;
-    }
-    this.repaint();
-    return true;
+    return this.repaintIfRemoved(this.commands.deleteDrawing(toolId, drawingId));
+  }
+
+  /** Removes one drawing of any tool when it has nothing to show yet; false when it kept it. */
+  dropIfEmpty(toolId: string, drawingId: string): boolean {
+    return this.repaintIfRemoved(this.commands.dropDrawingIfEmpty(toolId, drawingId));
   }
 
   /** Removes every drawing of one indicator's own pane, as removing that indicator does. */
@@ -234,6 +240,14 @@ export class ChartDrawings {
   setSettings(toolId: string, drawingId: string, settings: SettingValues): void {
     this.commands.setDrawingSettings(toolId, drawingId, settings);
     this.repaint();
+  }
+
+  /**
+   * Asks the tool of that drawing to edit the text block one step after the one `textKey` names, 1 for the
+   * next block and -1 for the previous one; the tool drops it for an unknown, hidden or locked drawing.
+   */
+  editNextText(toolId: string, drawingId: string, textKey: string, step: 1 | -1): void {
+    this.commands.editNextText(toolId, drawingId, textKey, step);
   }
 
   /**
@@ -330,5 +344,14 @@ export class ChartDrawings {
   private invalidateLayerList(): void {
     this.cachedLayerList = null;
     this.layerListeners.emit();
+  }
+
+  /** Repaints when the command removed a drawing, and answers whether it did. */
+  private repaintIfRemoved(removed: boolean): boolean {
+    if (!removed) {
+      return false;
+    }
+    this.repaint();
+    return true;
   }
 }

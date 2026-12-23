@@ -23,6 +23,7 @@ export function resolveTool(tool: ChartTool): ResolvedChartTool {
     drawings: tool.drawings,
     draw: (target) => tool.draw?.(target),
     drawDrawing: (target, drawingId) => tool.drawDrawing?.(target, drawingId),
+    editNextText: (drawingId, textKey, step) => tool.editNextText?.(drawingId, textKey, step),
     barsChanged: () => tool.barsChanged?.(),
     reset: (reason) => tool.reset?.(reason),
     dispose: () => tool.dispose?.(),

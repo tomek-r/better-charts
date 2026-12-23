@@ -12,7 +12,7 @@ import {
 import { SettingsIcon } from '../../../shared/ui/icons/sharedIcons';
 import type { ChartDrawingRecord } from '../../chart/engine/drawings/drawingRecord';
 import type { SettingInputDefinition, SettingValues } from '../../chart/engine/settings/settingInputs';
-import type { DrawingRecordAction } from '../chartToolPlugin';
+import type { DrawingMenuCommand, DrawingRecordAction } from '../chartToolPlugin';
 import type { RegisteredChartToolPlugin } from '../registry';
 import type { DrawingVisualOrderDirection } from '../useDrawingCommands';
 import {
@@ -32,6 +32,8 @@ import { framePanelStyle, type DrawingToolbarPosition, type GripHandlers } from 
 const DEFAULT_TOP_INSET_PX = 12;
 /** The inputs of a tool that declares no Inputs tab, which the quick-style controls then find no width in. */
 const NO_TOOL_INPUTS: readonly SettingInputDefinition[] = [];
+/** The commands of a tool that declares none of its own, which leave the More menu its paint-order commands. */
+const NO_MENU_COMMANDS: readonly DrawingMenuCommand[] = [];
 /** Arrow keys walk the buttons in reading order: right and left, with up and down as their vertical twins. */
 const FOCUS_STEPS: ArrowSteps = {
   ArrowRight: 1,
@@ -56,18 +58,20 @@ export interface DrawingToolbarProps {
   readonly onToggleLock: () => void;
   readonly onToggleVisibility: () => void;
   readonly onRemove: () => void;
-  /** Applies a quick-style edit to the drawing, one settings key at a time. */
+  /** Applies a settings edit to the drawing, one settings key at a time: a quick style or a menu command. */
   readonly onSettingsChange: (updates: SettingValues) => void;
   readonly onReplaceRecord: (action: DrawingRecordAction) => void;
+  /** The text an inline edit last worked on, which the tool's own commands act from; null while none is known. */
+  readonly lastEditTextKey: string | null;
   readonly onMoveVisualOrder: (direction: DrawingVisualOrderDirection) => void;
   readonly onClone: () => void;
 }
 
 /**
  * The floating toolbar of the selected drawing: move, the quick styles its tool declares, settings, lock,
- * visibility, remove and, for a tool with quick styles, the menu of the tool's own commands, its paint
- * order and its copy command. It is a WAI-ARIA toolbar with one tab stop, so Tab enters on one button and
- * the arrow keys walk the rest.
+ * visibility, remove and, for a tool with quick styles, the menu of the tool's own commands, its paint-order
+ * commands and its copy command. It is a WAI-ARIA toolbar with one tab stop, so Tab enters on one button
+ * and the arrow keys walk the rest.
  */
 export function DrawingToolbar({
   plugin,
@@ -84,6 +88,7 @@ export function DrawingToolbar({
   onRemove,
   onSettingsChange,
   onReplaceRecord,
+  lastEditTextKey,
   onMoveVisualOrder,
   onClone,
 }: DrawingToolbarProps) {
@@ -179,6 +184,10 @@ export function DrawingToolbar({
           record={record}
           locked={locked}
           onReplaceRecord={onReplaceRecord}
+          menuCommands={plugin.menuCommands ?? NO_MENU_COMMANDS}
+          settings={settings}
+          textKey={lastEditTextKey}
+          onApplySettings={onSettingsChange}
           onMoveVisualOrder={onMoveVisualOrder}
           onClone={onClone}
         />

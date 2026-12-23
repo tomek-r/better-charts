@@ -11,7 +11,7 @@ import {
   DEFAULT_TIMEFRAME_VISIBILITY,
   type DrawingTimeframeVisibility,
 } from '../src/features/chart/engine/drawings/timeframeVisibility';
-import type { ChartDrawingPointRule } from '../src/features/chart/engine/drawings/toolDrawings';
+import type { ChartDrawingPointRule, ChartDrawingRules } from '../src/features/chart/engine/drawings/toolDrawings';
 import type { SettingInputDefinition, SettingValues } from '../src/features/chart/engine/settings/settingInputs';
 import type {
   ChartDrawingPaintTarget,
@@ -114,6 +114,8 @@ interface ToolKinds {
   readonly toolIds?: readonly string[];
   readonly placementToolIds?: readonly string[];
   readonly shiftPressToolIds?: readonly string[];
+  /** Decides when a fake tool's drawing has nothing to show yet; omitted leaves every drawing shown. */
+  readonly isEmptyDrawing?: (settings: SettingValues) => boolean;
 }
 
 /** The selection one drawing is expected to report, with the flags the test watches. */
@@ -180,6 +182,7 @@ function buildToolSet({
   toolIds = ['a', 'b', 'c'],
   placementToolIds = [],
   shiftPressToolIds = [],
+  isEmptyDrawing,
 }: ToolKinds = {}): Harness {
   const log: string[] = [];
   const cursors: Array<string | undefined> = [];
@@ -191,9 +194,13 @@ function buildToolSet({
   const drawActions = new Map<string, (context: CanvasRenderingContext2D) => void>();
   const drawings = new Map<string, FakeDrawings>();
   const barSeries = { timeframe: START_TIMEFRAME };
+  const rules: ChartDrawingRules = {
+    ...FAKE_DRAWING_RULES,
+    ...(isEmptyDrawing === undefined ? {} : { isEmptyDrawing }),
+  };
   const definitions: ChartToolDefinition[] = toolIds.map((id) => {
     const shapes = new ChartDrawingCollection<FakeDrawingShape>(
-      FAKE_DRAWING_RULES,
+      rules,
       { restore: (points) => new FakeDrawingShape(0, points) },
       () => undefined,
     );
@@ -204,7 +211,7 @@ function buildToolSet({
       cursor: `cursor-${id}`,
       placesDrawings,
       ...(shiftPressToolIds.includes(id) ? { startsOnShiftPress: true } : {}),
-      ...FAKE_DRAWING_RULES,
+      ...rules,
       toolClass: class implements ChartTool {
         private pressingAtX: number | null = null;
 
@@ -227,6 +234,9 @@ function buildToolSet({
         drawDrawing = ({ context }: ChartDrawingPaintTarget, drawingId: string) => {
           log.push(`${id}:drawDrawing:${drawingId}`);
           drawActions.get(id)?.(context);
+        };
+        editNextText = (drawingId: string, textKey: string, step: 1 | -1) => {
+          log.push(`${id}:editNextText(${drawingId},${textKey},${step})`);
         };
         reset = () => this.drawings.clear();
 
@@ -285,12 +295,13 @@ function buildToolSet({
 }
 
 /** Seeds one committed, unlocked drawing on a fake tool, hittable at pane x, and answers its id. */
-function seedDrawing(harness: Harness, toolId: string, x: number): string {
+function seedDrawing(harness: Harness, toolId: string, x: number, settings?: SettingValues): string {
   const shapes = harness.drawings.get(toolId);
   if (shapes === undefined) {
     throw new Error(`No fake tool "${toolId}"`);
   }
-  const drawingId = shapes.add(new FakeDrawingShape(x, [ORIGIN_POINT]));
+  const drawing = new FakeDrawingShape(x, [ORIGIN_POINT]);
+  const drawingId = shapes.add(drawing, settings === undefined ? {} : { settings });
   // Reading the order heals it, as the next paint would, so a drawing seeded later sits on top.
   harness.tools.drawingStack();
   return drawingId;
@@ -466,6 +477,94 @@ test('deleting an unknown drawing or an unknown tool reports false and reports n
       ?.exportRecords()
       .map(({ id }) => id),
   ).toEqual([drawingId]);
+});
+
+test('a text edit request reaches the tool of that id alone, with its arguments', () => {
+  const { tools, log } = buildToolSet();
+
+  tools.editNextText('b', 'line-1', 'text-2', 1);
+  tools.editNextText('c', 'line-2', 'text-1', -1);
+  tools.editNextText('missing', 'line-1', 'text-2', 1);
+
+  expect(log).toEqual(['b:editNextText(line-1,text-2,1)', 'c:editNextText(line-2,text-1,-1)']);
+});
+
+/** The period that leaves a fake tool's drawing with nothing to show yet, as a drawing with no text has. */
+const EMPTY_PERIOD = 1;
+/** The period that gives a fake tool's drawing something to show. */
+const SHOWN_PERIOD = 20;
+
+/** Whether a fake tool's drawing settings leave it with nothing to show yet. */
+function isEmptyPeriod(settings: SettingValues): boolean {
+  return settings.period === EMPTY_PERIOD;
+}
+
+/** A fake tool holding one empty draft and one drawing with text, neither selected, with nothing reported yet. */
+function harnessWithDraftAndShown(): { harness: Harness; draft: string; kept: string } {
+  const harness = buildToolSet({ toolIds: ['a'], isEmptyDrawing: isEmptyPeriod });
+  const draft = seedDrawing(harness, 'a', 5, { period: EMPTY_PERIOD });
+  const kept = seedDrawing(harness, 'a', 20);
+  harness.reports.drawingsChanged = 0;
+  return { harness, draft, kept };
+}
+
+test('an empty drawing is not exported and is exported once it has text', () => {
+  const harness = buildToolSet({ toolIds: ['a'], isEmptyDrawing: isEmptyPeriod });
+  const draft = seedDrawing(harness, 'a', 5, { period: EMPTY_PERIOD });
+
+  expect(harness.tools.exportDrawings()).toEqual([]);
+  expect(shownSettingsOf(harness, 'a', draft)).toEqual({ period: EMPTY_PERIOD });
+
+  harness.tools.setDrawingSettings('a', draft, { period: SHOWN_PERIOD });
+
+  expect(harness.tools.exportDrawings().map(({ id }) => id)).toEqual([draft]);
+});
+
+test('selecting another drawing removes an empty one and keeps one with text', () => {
+  const { harness, draft, kept } = harnessWithDraftAndShown();
+  harness.tools.selectDrawing('a', kept);
+
+  harness.tools.selectDrawing('a', draft);
+  expect(harness.drawings.get('a')?.drawingIds()).toEqual([draft, kept]);
+
+  harness.tools.selectDrawing('a', kept);
+
+  expect(harness.tools.selectedDrawing()).toEqual(selectionOf('a', kept, false, true));
+  expect(harness.drawings.get('a')?.drawingIds()).toEqual([kept]);
+  expect(harness.reports.drawingsChanged).toBe(1);
+});
+
+test('clearing the selection removes an empty one and keeps one with text', () => {
+  const { harness, draft, kept } = harnessWithDraftAndShown();
+  harness.tools.selectDrawing('a', draft);
+
+  harness.tools.clearSelection();
+
+  expect(harness.tools.selectedDrawing()).toBeNull();
+  expect(harness.drawings.get('a')?.drawingIds()).toEqual([kept]);
+  expect(harness.reports.drawingsChanged).toBe(1);
+});
+
+test('dropping an empty drawing removes it and keeps one with text', () => {
+  const { harness, draft, kept } = harnessWithDraftAndShown();
+
+  expect(harness.tools.dropDrawingIfEmpty('a', kept)).toBe(false);
+  expect(harness.tools.dropDrawingIfEmpty('a', 'missing')).toBe(false);
+  expect(harness.tools.dropDrawingIfEmpty('a', draft)).toBe(true);
+
+  expect(harness.drawings.get('a')?.drawingIds()).toEqual([kept]);
+  expect(harness.reports.drawingsChanged).toBe(1);
+});
+
+test('deleting the selected empty drawing removes it once and reports the change once', () => {
+  const { harness, draft, kept } = harnessWithDraftAndShown();
+  harness.tools.selectDrawing('a', draft);
+
+  expect(harness.tools.deleteDrawing('a', draft)).toBe(true);
+
+  expect(harness.tools.selectedDrawing()).toBeNull();
+  expect(harness.drawings.get('a')?.drawingIds()).toEqual([kept]);
+  expect(harness.reports.drawingsChanged).toBe(1);
 });
 
 test('selecting a drawing of another tool by id selects and highlights it', () => {

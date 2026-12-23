@@ -13,6 +13,7 @@ import {
   type GeometricToolSpec,
   type PointDrawingTool,
 } from '../src/features/tools/geometry/pointDrawingTool';
+import { boxHolds } from '../src/features/tools/notes/textBlock';
 import { createPreviewToolHost } from './helpers/fakeToolHost';
 
 /** The id the test drawing's tool is registered under. */
@@ -85,11 +86,6 @@ interface TestDrawing {
   changeCount(): number;
 }
 
-/** Whether the pane point lies in the box, as the tool's own hit test reads a box painted upright. */
-function inBox(box: TextHitBox, x: number, y: number): boolean {
-  return x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height;
-}
-
 /**
  * The spec of the test drawing: two anchors, one handle, a `+ Add text` cue and a second text of its own.
  * Its paint draws nothing; it reports the cue it offers and records the part the pointer rests on.
@@ -111,8 +107,8 @@ function textPartsSpec(paintedParts: Array<string | undefined>, handleAt: PanePo
     },
     hitTest: () => true,
     handlesFor: () => [anchorDragHandle(HANDLE_ID, 0, handleAt)],
-    textBoxAt: (x, y) => (inBox(SECOND_TEXT_BOX, x, y) ? SECOND_TEXT : null),
-    hoverPartAt: (x, y) => (inBox(PART_BOX, x, y) ? SECOND_TEXT_KEY : null),
+    textBoxAt: (x, y) => (boxHolds(SECOND_TEXT_BOX, x, y) ? SECOND_TEXT : null),
+    hoverPartAt: (x, y) => (boxHolds(PART_BOX, x, y) ? SECOND_TEXT_KEY : null),
   };
 }
 

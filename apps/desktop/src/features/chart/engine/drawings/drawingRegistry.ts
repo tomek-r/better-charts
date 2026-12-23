@@ -87,6 +87,13 @@ function isSameSelection(current: ChartDrawingSelection | null, next: ChartDrawi
   return samePlainValue(current, next);
 }
 
+/** Whether the selection still names the drawing the registry highlighted before it. */
+function namesHighlighted(selection: ChartDrawingSelection | null, highlight: DrawingHighlight): boolean {
+  return (
+    selection !== null && selection.toolId === highlight.source.toolId && selection.drawingId === highlight.drawingId
+  );
+}
+
 /** The pane field a stored record carries: only a drawing off the price pane names one, never an empty field. */
 function paneField(paneId: DrawingPaneId): { readonly paneId?: string } {
   return paneId === PRICE_PANE ? {} : { paneId };
@@ -97,11 +104,11 @@ function paneField(paneId: DrawingPaneId): { readonly paneId?: string } {
  * stacking order, the timeframes each drawing paints on, and the records the app saves. It knows the
  * tools only through their drawing operations; which tool is active and how pointers route stay with
  * the tool set. The decimals of a pane stay there too: it holds each drawing's pane but no pane's scale,
- * so `ownPaneDigits` is the tool set's answer, not this one's; locking every drawing at once stays with
- * the tool set too, while hiding every drawing at once is this set's own switch, which leaves each
- * drawing's own visible flag as it was and saves nothing.
+ * so `ownPaneDigits` is the tool set's answer, not this one's; locking every drawing at once and the text
+ * edit a tool walks stay with the tool set too, while hiding every drawing at once is this set's own
+ * switch, which leaves each drawing's own visible flag as it was and saves nothing.
  */
-export class DrawingRegistry implements Omit<ChartDrawingCommands, 'ownPaneDigits' | 'setAllLocked'> {
+export class DrawingRegistry implements Omit<ChartDrawingCommands, 'ownPaneDigits' | 'setAllLocked' | 'editNextText'> {
   /** The chart's single stacking order, shared by every tool's drawings. */
   private readonly stack = new DrawingStack();
   /** The selected drawing; the state decides whether a new selection really differs. */
@@ -170,11 +177,18 @@ export class DrawingRegistry implements Omit<ChartDrawingCommands, 'ownPaneDigit
 
   /** Removes one drawing of any tool, even when it is locked; false when there is no such drawing. */
   deleteDrawing(toolId: string, drawingId: string): boolean {
-    if (!this.removeDrawing(toolId, drawingId)) {
+    return this.removeAndReport(toolId, drawingId);
+  }
+
+  /**
+   * Removes one drawing of any tool when it has nothing to show yet, with everything the registry keeps
+   * for it, and reports the change; false when it has something to show or does not exist.
+   */
+  dropDrawingIfEmpty(toolId: string, drawingId: string): boolean {
+    if (!this.isEmptyDrawing({ toolId, drawingId })) {
       return false;
     }
-    this.listeners.drawingsChanged();
-    return true;
+    return this.removeAndReport(toolId, drawingId);
   }
 
   /**
@@ -311,9 +325,15 @@ export class DrawingRegistry implements Omit<ChartDrawingCommands, 'ownPaneDigit
     this.listeners.drawingsChanged();
   }
 
-  /** Every drawing in the chart's stacking order, bottom first, stamped with its tool, its height and its side. */
+  /**
+   * Every drawing in the chart's stacking order, bottom first, stamped with its tool, its height and its
+   * side. A drawing with nothing to show yet is a draft and is never saved, so it is left out.
+   */
   exportDrawings(): ChartDrawingRecord[] {
     return drawingRefs(this.drawingStack()).flatMap<ChartDrawingRecord>((ref) => {
+      if (this.isEmptyDrawing(ref)) {
+        return [];
+      }
       const record = this.exportedRecord(ref);
       const zOrder = this.stack.zOrderOf(ref);
       return record === undefined || zOrder === undefined ? [] : [{ ...record, zOrder, belowBars: zOrder < 0 }];
@@ -333,7 +353,6 @@ export class DrawingRegistry implements Omit<ChartDrawingCommands, 'ownPaneDigit
 
   /** Replaces every tool's drawings and the order they stack in; records of unknown tool ids are dropped. */
   replaceDrawings(records: readonly ChartDrawingRecord[]): void {
-    this.selectionState.set(null);
     for (const { toolId, drawings } of this.sources) {
       drawings?.importRecords(records.filter((record) => record.toolId === toolId));
     }
@@ -348,6 +367,8 @@ export class DrawingRegistry implements Omit<ChartDrawingCommands, 'ownPaneDigit
           zOrder: record.zOrder,
         })),
     );
+    // The selection clears once the new set is in place, so a draft it held is replaced rather than dropped.
+    this.selectionState.set(null);
   }
 
   /**
@@ -461,9 +482,23 @@ export class DrawingRegistry implements Omit<ChartDrawingCommands, 'ownPaneDigit
     return true;
   }
 
+  /** Drops one drawing from the registry and reports the change; false when the tool has no such drawing. */
+  private removeAndReport(toolId: string, drawingId: string): boolean {
+    if (!this.removeDrawing(toolId, drawingId)) {
+      return false;
+    }
+    this.listeners.drawingsChanged();
+    return true;
+  }
+
   /** Whether one drawing is locked, which keeps it out of a remove that leaves locked drawings. */
   private isLocked(ref: DrawingRef): boolean {
     return this.recordOf(ref.toolId, ref.drawingId)?.locked === true;
+  }
+
+  /** Whether one drawing has nothing to show yet, so it is never saved. */
+  private isEmptyDrawing(ref: DrawingRef): boolean {
+    return this.drawingsOf(ref.toolId)?.isEmpty(ref.drawingId) === true;
   }
 
   /** One drawing as its tool exports it; undefined when the tool is unknown or has no such drawing. */
@@ -507,6 +542,7 @@ export class DrawingRegistry implements Omit<ChartDrawingCommands, 'ownPaneDigit
 
   /** Clears the highlight on the previous drawing, paints the new one and tells the owner. */
   private paintSelection(selection: ChartDrawingSelection | null): void {
+    const previous = this.highlight;
     this.highlight?.source.drawings?.select(null);
     const highlight =
       selection === null ? null : { source: this.sourceOf(selection.toolId), drawingId: selection.drawingId };
@@ -515,6 +551,18 @@ export class DrawingRegistry implements Omit<ChartDrawingCommands, 'ownPaneDigit
       highlight.source.drawings?.select(highlight.drawingId);
     }
     this.listeners.selectionChanged(selection);
+    this.dropLeftEmptyDrawing(previous, selection);
+  }
+
+  /**
+   * A drawing the selection just left goes when it has nothing to show yet: a draft is kept only while it
+   * stays selected. Changing only its flags keeps it, because the selection never left the drawing.
+   */
+  private dropLeftEmptyDrawing(previous: DrawingHighlight | null, selection: ChartDrawingSelection | null): void {
+    if (previous === null || namesHighlighted(selection, previous)) {
+      return;
+    }
+    this.dropDrawingIfEmpty(previous.source.toolId, previous.drawingId);
   }
 
   /** The drawing operations of one tool; undefined when no such tool is registered or it places no drawings. */

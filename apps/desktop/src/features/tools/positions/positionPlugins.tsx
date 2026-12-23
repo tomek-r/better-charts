@@ -16,6 +16,7 @@ import {
   insidePaneBox,
   newPositionPlacement,
   positionAnchorsOf,
+  positionEdgeGripAt,
   positionHandles,
   positionOutcomePaneOf,
   positionPaneOf,
@@ -137,7 +138,7 @@ function createPositionPlugin<Id extends string>(options: PositionPluginOptions<
     priceBarsOnly: true,
     toolbarStyle: {
       lineStyleId: LINE_STYLE_ID,
-      fillColorId: STOP_COLOR_STYLE_ID,
+      levelFillColorIds: { profit: TARGET_COLOR_STYLE_ID, stop: STOP_COLOR_STYLE_ID },
       textColorId: TEXT_COLOR_INPUT_ID,
     },
     inputs: spec.rules.inputs,
@@ -178,8 +179,10 @@ function positionSpecOf(options: PositionPluginOptions<string>): GeometricToolSp
     rules: { inputs: positionInputs(), styles: positionStyleRows(), points: POSITION_POINTS },
     paint: (target, context) => paintPosition(target, context, side),
     hitTest: (x, y, context) => nearPosition(x, y, context, side),
+    tracksHover: true,
     completeAnchors: (host, anchors) => completedAnchors(host, side, anchors),
     handlesFor: (context) => positionHandles(context, side),
+    gripAt: (x, y, context) => positionEdgeGripAt(x, y, context, side),
     priceTagPrices: (anchors) => positionTagPrices(anchors, side),
   };
 }
@@ -233,8 +236,8 @@ function positionInputs(): SettingInputDefinition[] {
 function positionStyleRows(): SettingStyleDefinition[] {
   return [
     lineStyleDef(LINE_STYLE_ID, 'Lines', { visible: true, color: LINE_COLOR, width: LINE_WIDTH, style: 'solid' }),
-    fillColorDef(STOP_COLOR_STYLE_ID, 'Stop color', STOP_COLOR),
-    fillColorDef(TARGET_COLOR_STYLE_ID, 'Target color', TARGET_COLOR),
+    fillColorDef(TARGET_COLOR_STYLE_ID, 'Profit background color', TARGET_COLOR),
+    fillColorDef(STOP_COLOR_STYLE_ID, 'Stop background color', STOP_COLOR),
   ];
 }
 

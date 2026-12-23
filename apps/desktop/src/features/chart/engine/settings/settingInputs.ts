@@ -53,6 +53,11 @@ export type SettingInputBool = SettingInputCommon<'bool', boolean>;
 /** `string`: a text field, or a drop-down when `options` is given. */
 export interface SettingInputString extends SettingInputCommon<'string', string> {
   readonly options?: readonly string[];
+  /**
+   * The input is stored and checked like any other text, but the dialog offers no field for it: it earns no
+   * tab and no row, and a reset to defaults keeps the value the draft holds.
+   */
+  readonly hidden?: true;
 }
 
 /** `textArea`: a multi-line text field. */
