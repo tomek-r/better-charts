@@ -7,7 +7,7 @@ use super::super::{
     TickProfileProgress, TickProfileRequest, TickProfileResult, INDICATOR_SERIES_ID_PREFIX,
     INDICATOR_TICKS_ID_PREFIX,
 };
-use super::{Inbound, InboundOutcome};
+use super::{awaiting_page, awaiting_window, Inbound, InboundOutcome};
 use rust_decimal::Decimal;
 use trading_core::protocol::{
     Envelope, ErrorCode, ErrorPayload, TickHistorySnapshot, TickPriceHistorySnapshot,
@@ -422,18 +422,17 @@ fn history_page_error(inbound: &Inbound<'_>, request_id: &str, code: ErrorCode) 
     let Some(_session_work) = session_claim(inbound.state, inbound.session_id) else {
         return InboundOutcome::Continue;
     };
-    let mut slot = inbound
-        .state
+    let Some((chart, request)) = awaiting_page(inbound.state, request_id) else {
+        return InboundOutcome::Continue;
+    };
+    *chart
         .expected_history_page
         .lock()
-        .expect("history page mutex poisoned");
-    if slot.as_ref().is_some_and(|(id, _)| id == request_id) {
-        let (_, request) = slot.take().expect("checked above");
-        log_warn(&format!(
-            "history page {} {} before_ms={:?} failed: {code:?}",
-            request.symbol, request.timeframe, request.before_ms
-        ));
-    }
+        .expect("history page mutex poisoned") = None;
+    log_warn(&format!(
+        "history page {} {} before_ms={:?} failed: {code:?}",
+        request.symbol, request.timeframe, request.before_ms
+    ));
     InboundOutcome::Continue
 }
 
@@ -450,16 +449,13 @@ fn history_window_error(inbound: &Inbound<'_>, request_id: &str) -> InboundOutco
     let Some(_session_work) = session_claim(inbound.state, inbound.session_id) else {
         return InboundOutcome::Continue;
     };
-    let mut slot = inbound
-        .state
+    let Some((chart, request)) = awaiting_window(inbound.state, request_id) else {
+        return InboundOutcome::Continue;
+    };
+    *chart
         .expected_history
         .lock()
-        .expect("history mutex poisoned");
-    if !slot.as_ref().is_some_and(|(id, _)| id == request_id) {
-        return InboundOutcome::Continue;
-    }
-    let (_, request) = slot.take().expect("checked above");
-    drop(slot);
+        .expect("history mutex poisoned") = None;
     log_warn(&format!(
         "history {} {} was not synchronized in time",
         request.symbol, request.timeframe
@@ -468,6 +464,7 @@ fn history_window_error(inbound: &Inbound<'_>, request_id: &str) -> InboundOutco
         inbound.events,
         "history-unavailable",
         HistoryUnavailableView {
+            chart_id: chart.chart_id.as_str().to_owned(),
             symbol: request.symbol,
             timeframe: request.timeframe,
         },

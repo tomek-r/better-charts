@@ -29,10 +29,6 @@ impl ChartId {
         }
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the command that opens charts comes next")
-    )]
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }

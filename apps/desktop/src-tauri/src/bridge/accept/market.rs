@@ -1,3 +1,4 @@
+use super::super::views::MarketSnapshotView;
 use super::super::{
     bridge_emit, clear_indicator_series, clear_indicator_ticks, clear_profile_bar_slots,
     follow_chart_tick_quote, follow_footprint_quote, follow_profile_bars_quote,
@@ -32,6 +33,7 @@ pub(crate) fn publish_market_inner(
     if !state.is_current_session(session_id) {
         return;
     }
+    let active_chart = state.is_active_chart();
     let symbol_changed = {
         let mut market = state.market.lock().expect("market mutex poisoned");
         let changed = market.symbol != snapshot.symbol;
@@ -39,39 +41,54 @@ pub(crate) fn publish_market_inner(
         changed
     };
     if symbol_changed {
-        invalidate_validated_order_check(state);
         // A page still in flight belongs to the symbol being replaced; dropping
         // the expectation makes the bridge ignore its response instead of
         // emitting a `history-page` for a series the chart no longer shows.
-        *state
-            .pending_history_page
-            .lock()
-            .expect("history page mutex poisoned") = None;
-        *state
-            .expected_history_page
-            .lock()
-            .expect("history page mutex poisoned") = None;
-        // A series read and an indicator ticks read belong to the symbol being
-        // replaced; their data must not reach the new one under a key that is
-        // still in use.
-        clear_indicator_series(state);
-        clear_indicator_ticks(state);
-        // A profile bar request for the old symbol must not paint the new one.
-        let dropped = state
-            .tick_controller
-            .lock()
-            .expect("tick controller mutex poisoned")
-            .drop_bar_job_for_other_symbol(snapshot.symbol.as_deref());
-        if dropped {
-            clear_profile_bar_slots(state);
+        state.clear_history_page_slots();
+        // Everything else the symbol change resets is shared by every chart and
+        // read for the active chart's symbol, so another chart's symbol change
+        // leaves it alone.
+        if active_chart {
+            clear_active_symbol_state(state, snapshot.symbol.as_deref());
         }
-        *state.quote.lock().expect("quote mutex poisoned") = None;
     }
-    // The chart footprint computes over the window the bridge just accepted for this session. A
-    // snapshot without a symbol or timeframe (the handshake's empty reset) has no chart to compute
-    // over, so it reads nothing.
-    read_footprint(state, &snapshot);
-    bridge_emit(events, "market-snapshot", snapshot);
+    // The chart footprint computes over the window the bridge just accepted for this session, and
+    // the footprint is one shared state that follows the active chart: a background chart's window
+    // must not restart the active chart's read. A snapshot without a symbol or timeframe (the
+    // handshake's empty reset) has no chart to compute over, so it reads nothing.
+    if active_chart {
+        read_footprint(state, &snapshot);
+    }
+    bridge_emit(
+        events,
+        "market-snapshot",
+        MarketSnapshotView {
+            chart_id: state.chart_id.as_str().to_owned(),
+            snapshot,
+        },
+    );
+}
+
+/// Drops what the bridge shares across charts and read for the active chart's
+/// previous symbol: the checked order request, the indicator series and ticks
+/// reads, the pending profile bar request and the quote.
+fn clear_active_symbol_state(state: &BridgeState, symbol: Option<&str>) {
+    invalidate_validated_order_check(state);
+    // A series read and an indicator ticks read belong to the symbol being
+    // replaced; their data must not reach the new one under a key that is
+    // still in use.
+    clear_indicator_series(state);
+    clear_indicator_ticks(state);
+    // A profile bar request for the old symbol must not paint the new one.
+    let dropped = state
+        .tick_controller
+        .lock()
+        .expect("tick controller mutex poisoned")
+        .drop_bar_job_for_other_symbol(symbol);
+    if dropped {
+        clear_profile_bar_slots(state);
+    }
+    *state.quote.lock().expect("quote mutex poisoned") = None;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

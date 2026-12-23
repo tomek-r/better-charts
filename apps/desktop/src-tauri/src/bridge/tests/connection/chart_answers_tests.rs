@@ -1,0 +1,309 @@
+//! Every history answer reaches the open chart that asked for it, and the event
+//! naming the answer names that chart. The bridge holds two charts, the first of
+//! them active: an answer for the second chart touches only that chart's slots
+//! and queues no feed for the EA, and an answer whose chart is gone is dropped.
+use super::*;
+use crate::bridge::chart_registry::ChartId;
+use crate::bridge::views::QuoteView;
+
+/// The second open chart of these tests; the default chart stays active.
+const SECOND_CHART: &str = "second-chart";
+
+/// The window the second chart awaits.
+const SECOND_WINDOW_ID: &str = "rust-history-second";
+
+/// The older-history page the second chart awaits.
+const SECOND_PAGE_ID: &str = "rust-history-page-second";
+
+/// What the history reader says about a window it could not synchronize.
+const WINDOW_SYNC_TIMEOUT: &str = "history synchronization timed out";
+
+/// The symbol the active chart's quote names, another than the second chart's window.
+const ACTIVE_QUOTE_SYMBOL: &str = "EURUSD";
+
+fn second_chart_id() -> ChartId {
+    ChartId::parse(SECOND_CHART).expect("chart id should be valid")
+}
+
+/// The bridge state with a second chart open beside its default one, the
+/// default one still active.
+fn two_open_charts() -> BridgeState {
+    let state = BridgeState::default();
+    state
+        .charts
+        .lock()
+        .expect("chart registry mutex poisoned")
+        .show(
+            vec![ChartId::default(), second_chart_id()],
+            ChartId::default(),
+        )
+        .expect("showing two charts should succeed");
+    state
+}
+
+/// A bridge over two open charts with a history reader bound to its live EA
+/// session, and the handle of the second chart.
+async fn attach_two_chart_reader() -> (Attached, BridgeState) {
+    let state = two_open_charts();
+    let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
+    let harness = start_bridge_accepting(state.clone(), adapter).await;
+    let hello = valid_hello(None);
+    let attached = attach_history_reader_to(harness, hello, ServiceOffer::raw()).await;
+    let second = state
+        .for_chart(Some(SECOND_CHART))
+        .expect("the second chart is open");
+    (attached, second)
+}
+
+/// Expects the second chart's window, `SECOND_WINDOW_ID`, to be answered.
+fn expect_second_window(second: &BridgeState) {
+    let request = HistoryRequest {
+        symbol: "GBPUSD".into(),
+        timeframe: "M5".into(),
+        bars: trading_core::protocol::initial_history_bars(),
+        before_ms: None,
+    };
+    *second
+        .expected_history
+        .lock()
+        .expect("history mutex poisoned") = Some((SECOND_WINDOW_ID.to_owned(), request));
+}
+
+/// The quote the active chart holds while another chart's window is answered.
+fn active_chart_quote() -> QuoteView {
+    QuoteView {
+        symbol: ACTIVE_QUOTE_SYMBOL.into(),
+        time_ms: 1_000,
+        bid: "1.10000".into(),
+        ask: "1.10020".into(),
+        last: "1.10010".into(),
+        volume: 1,
+        volume_real: "1".into(),
+        flags: 0,
+    }
+}
+
+/// Answers the window `request_id` on the history connection with two candles
+/// of `symbol` `timeframe`.
+async fn answer_window(attached: &mut Attached, request_id: &str, symbol: &str, timeframe: &str) {
+    let answer = BridgeClient::envelope(
+        MessageType::HistorySnapshot,
+        "snap-window",
+        Some(&attached.handshake.session),
+        serde_json::json!({
+            "request_id": request_id,
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "complete": true,
+            "candles": [candle_json(1_000), candle_json(2_000)],
+        }),
+    );
+    attached.service.send(answer).await.unwrap();
+}
+
+/// The `market-snapshot` payload the bridge published for `symbol`, if any.
+fn market_snapshot_for(attached: &Attached, symbol: &str) -> Option<serde_json::Value> {
+    attached
+        .harness
+        .events
+        .events()
+        .into_iter()
+        .filter(|(event, _)| event == "market-snapshot")
+        .map(|(_, payload)| payload)
+        .find(|payload| payload["symbol"] == symbol)
+}
+
+/// Waits for the `market-snapshot` of `symbol` and returns its payload.
+async fn published_market_snapshot(attached: &Attached, symbol: &str) -> serde_json::Value {
+    assert!(
+        wait_until(FRAME_DEADLINE, || market_snapshot_for(attached, symbol)
+            .is_some())
+        .await,
+        "the snapshot of {symbol} is published"
+    );
+    market_snapshot_for(attached, symbol).expect("the snapshot is published")
+}
+
+/// Waits for `event` and returns its payload.
+async fn published_event(attached: &Attached, event: &str) -> serde_json::Value {
+    assert!(
+        wait_until(FRAME_DEADLINE, || attached.harness.events.has_event(event)).await,
+        "the {event} event is published"
+    );
+    emitted(&attached.harness, event)
+}
+
+#[tokio::test]
+async fn a_window_answer_fills_only_the_chart_that_asked_for_it() {
+    let (mut attached, second) = attach_two_chart_reader().await;
+    expect_second_window(&second);
+    *attached
+        .harness
+        .state
+        .quote
+        .lock()
+        .expect("quote mutex poisoned") = Some(active_chart_quote());
+
+    answer_window(&mut attached, SECOND_WINDOW_ID, "GBPUSD", "M5").await;
+
+    let published = published_market_snapshot(&attached, "GBPUSD").await;
+    assert_eq!(published["chartId"], SECOND_CHART);
+    assert_eq!(published["symbol"], "GBPUSD");
+    assert_eq!(published["timeframe"], "M5");
+    assert_eq!(published["complete"], true);
+    assert_eq!(published["candles"].as_array().expect("array").len(), 2);
+    // The active chart keeps its own quote.
+    let quote = attached
+        .harness
+        .state
+        .quote
+        .lock()
+        .expect("quote mutex poisoned")
+        .clone();
+    let kept = quote.expect("the active chart's quote is kept");
+    assert_eq!(kept.symbol, ACTIVE_QUOTE_SYMBOL);
+    // Only the chart that asked for the window holds it.
+    assert!(
+        attached
+            .harness
+            .state
+            .market
+            .lock()
+            .expect("market mutex poisoned")
+            .symbol
+            .is_none(),
+        "the active chart's market stays untouched"
+    );
+    assert!(second
+        .expected_history
+        .lock()
+        .expect("history mutex poisoned")
+        .is_none());
+    // The EA follows one feed, the active chart's: this answer queues none.
+    assert!(attached
+        .harness
+        .state
+        .pending_chart_feed
+        .lock()
+        .expect("chart feed mutex poisoned")
+        .is_none());
+    assert!(
+        attached.ea.recv(QUIET_DEADLINE).await.is_none(),
+        "no chart feed is sent for another chart's window"
+    );
+    assert_ea_session_alive(&mut attached, "hb-window", 1).await;
+}
+
+#[tokio::test]
+async fn a_page_answer_is_published_with_the_chart_that_asked_for_it() {
+    let (mut attached, second) = attach_two_chart_reader().await;
+    let page = HistoryRequest {
+        symbol: "GBPUSD".into(),
+        timeframe: "M5".into(),
+        bars: 1000,
+        before_ms: Some(1_000),
+    };
+    *second
+        .expected_history_page
+        .lock()
+        .expect("history page mutex poisoned") = Some((SECOND_PAGE_ID.to_owned(), page));
+
+    let answer = BridgeClient::envelope(
+        MessageType::HistorySnapshot,
+        "snap-page",
+        Some(&attached.handshake.session),
+        serde_json::json!({
+            "request_id": SECOND_PAGE_ID,
+            "symbol": "GBPUSD",
+            "timeframe": "M5",
+            "complete": false,
+            "before_ms": 1_000,
+            "candles": [candle_json(-1_000), candle_json(0)],
+        }),
+    );
+    attached.service.send(answer).await.unwrap();
+
+    let published = published_event(&attached, "history-page").await;
+    assert_eq!(published["chartId"], SECOND_CHART);
+    assert_eq!(published["symbol"], "GBPUSD");
+    assert_eq!(published["timeframe"], "M5");
+    assert_eq!(published["beforeMs"], 1_000);
+    assert_eq!(published["complete"], false);
+    assert_eq!(published["candles"].as_array().expect("array").len(), 2);
+    assert!(second
+        .expected_history_page
+        .lock()
+        .expect("history page mutex poisoned")
+        .is_none());
+    // A page never replaces the market snapshot the chart shows.
+    assert!(market_snapshot_for(&attached, "GBPUSD").is_none());
+}
+
+#[tokio::test]
+async fn a_failed_window_names_the_chart_that_awaited_it_and_spares_the_others() {
+    let (mut attached, second) = attach_two_chart_reader().await;
+    expect_second_window(&second);
+    let session = attached.handshake.session.clone();
+
+    send_history_error(
+        &mut attached,
+        SECOND_WINDOW_ID,
+        &session,
+        WINDOW_SYNC_TIMEOUT,
+    )
+    .await;
+
+    let published = published_event(&attached, "history-unavailable").await;
+    assert_eq!(published["chartId"], SECOND_CHART);
+    assert_eq!(published["symbol"], "GBPUSD");
+    assert_eq!(published["timeframe"], "M5");
+    assert!(second
+        .expected_history
+        .lock()
+        .expect("history mutex poisoned")
+        .is_none());
+    // The active chart still awaits its own window.
+    let awaited = attached
+        .harness
+        .state
+        .expected_history
+        .lock()
+        .expect("history mutex poisoned")
+        .clone();
+    assert_eq!(awaited.map(|(id, _)| id), Some(attached.window_id.clone()));
+    assert_ea_session_alive(&mut attached, "hb-window", 1).await;
+}
+
+#[tokio::test]
+async fn an_answer_for_a_chart_closed_meanwhile_is_dropped() {
+    let (mut attached, second) = attach_two_chart_reader().await;
+    expect_second_window(&second);
+    attached
+        .harness
+        .state
+        .charts
+        .lock()
+        .expect("chart registry mutex poisoned")
+        .show(vec![ChartId::default()], ChartId::default())
+        .expect("closing the second chart should succeed");
+
+    answer_window(&mut attached, SECOND_WINDOW_ID, "GBPUSD", "M5").await;
+    // The history connection is in-order, so this ack proves the answer was
+    // dispatched before the assertions below.
+    ack_history_heartbeat(&mut attached, "hb-closed", 1).await;
+
+    assert!(
+        market_snapshot_for(&attached, "GBPUSD").is_none(),
+        "an answer for a closed chart is dropped"
+    );
+    assert!(!attached.harness.events.has_event("history-page"));
+    assert!(attached
+        .harness
+        .state
+        .market
+        .lock()
+        .expect("market mutex poisoned")
+        .symbol
+        .is_none());
+    assert_ea_session_alive(&mut attached, "hb-window", 1).await;
+}

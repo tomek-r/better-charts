@@ -435,18 +435,42 @@ impl BridgeState {
         handles
     }
 
+    /// The handle of the active chart: the registry always holds one, so
+    /// unlike `for_chart` this cannot fail.
+    pub(crate) fn active_chart(&self) -> Self {
+        let (chart_id, chart) = self.read_charts(|charts| charts.active_chart());
+        self.on_chart(chart_id, chart)
+    }
+
     /// The handle of an open chart: `None` asks for the active chart, and an id
     /// no open chart carries is refused.
     pub(crate) fn for_chart(&self, chart_id: Option<&str>) -> Result<Self, String> {
         let Some(text) = chart_id else {
-            let (chart_id, chart) = self.read_charts(|charts| charts.active_chart());
-            return Ok(self.on_chart(chart_id, chart));
+            return Ok(self.active_chart());
         };
         let wanted = super::chart_registry::ChartId::parse(text)?;
         let Some(chart) = self.read_charts(|charts| charts.slots_of(&wanted)) else {
             return Err("chart is not open".to_string());
         };
         Ok(self.on_chart(wanted, chart))
+    }
+
+    /// Whether this handle works on the active chart.
+    pub(crate) fn is_active_chart(&self) -> bool {
+        self.read_charts(|charts| charts.active().eq(&self.chart_id))
+    }
+
+    /// Drops the page this chart has not sent yet and the page it awaits: a
+    /// page arriving for either afterwards answers nothing.
+    pub(crate) fn clear_history_page_slots(&self) {
+        *self
+            .pending_history_page
+            .lock()
+            .expect("history page mutex poisoned") = None;
+        *self
+            .expected_history_page
+            .lock()
+            .expect("history page mutex poisoned") = None;
     }
 
     /// This handle's state on one chart: every shared slot and the registry stay

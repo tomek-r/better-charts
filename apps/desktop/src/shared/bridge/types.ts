@@ -139,6 +139,8 @@ export interface Candle {
 }
 
 export interface MarketSnapshot {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   symbol?: string;
   timeframe?: string;
   complete: boolean;
@@ -151,6 +153,8 @@ export interface MarketSnapshot {
  * old bars can never replace the live market snapshot.
  */
 export interface HistoryPage {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   symbol: string;
   timeframe: string;
   /** False when the broker had fewer candles left than the page asked for. */
@@ -165,6 +169,8 @@ export interface HistoryPage {
  * requested series before its deadline, so no candles will arrive for it.
  */
 export interface HistoryUnavailable {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   symbol: string;
   timeframe: string;
 }

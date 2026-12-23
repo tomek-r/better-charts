@@ -1,4 +1,4 @@
-use super::ExecutionSafetyStatus;
+use super::{ExecutionSafetyStatus, MarketSnapshot};
 use serde::Serialize;
 use trading_core::{
     execution::RecoveryEntry,
@@ -10,6 +10,18 @@ use trading_core::{
     },
 };
 
+/// The `market-snapshot` payload: the snapshot the chart shows plus the id of
+/// the open chart it belongs to. The snapshot's own fields stay where they
+/// were, so a reader that ignores the id reads the payload as before.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MarketSnapshotView {
+    /// The open chart whose market the snapshot replaced.
+    pub(crate) chart_id: String,
+    #[serde(flatten)]
+    pub(crate) snapshot: MarketSnapshot,
+}
+
 /// One page of older candles. Published on its own event rather than as a market
 /// snapshot: the market snapshot is what the order ticket reads and what
 /// `bar_update` staleness is judged against, so a page of old bars must never
@@ -17,6 +29,8 @@ use trading_core::{
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HistoryPageView {
+    /// The open chart that asked for the page.
+    pub(crate) chart_id: String,
     pub(crate) symbol: String,
     pub(crate) timeframe: String,
     /// False when the broker had fewer candles left than the page asked for,
@@ -34,6 +48,8 @@ pub(crate) struct HistoryPageView {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HistoryUnavailableView {
+    /// The open chart whose window the EA could not synchronize.
+    pub(crate) chart_id: String,
     pub(crate) symbol: String,
     pub(crate) timeframe: String,
 }

@@ -200,15 +200,10 @@ pub(crate) async fn run_handshake(
         &hello_payload.account_login,
         &hello_payload.broker_server,
     );
-    // Pages belong to the session that asked for them.
-    *state
-        .pending_history_page
-        .lock()
-        .expect("history page mutex poisoned") = None;
-    *state
-        .expected_history_page
-        .lock()
-        .expect("history page mutex poisoned") = None;
+    // Pages belong to the session that asked for them, on every open chart.
+    for chart in state.open_charts() {
+        chart.clear_history_page_slots();
+    }
     // Indicator series and ticks reads belong to the session that asked for them
     // too, and so do the symbols the previous broker had no history for: another
     // account or broker may list them.
@@ -231,8 +226,9 @@ pub(crate) async fn run_handshake(
         symbol: requested_history.symbol.clone(),
     });
     // The chart's window travels the history connection, which writes it once a
-    // history reader is bound.
-    *state
+    // history reader is bound: the reopened window is the active chart's.
+    let active = state.active_chart();
+    *active
         .pending_history
         .lock()
         .expect("history mutex poisoned") = Some(requested_history.clone());
@@ -253,7 +249,9 @@ pub(crate) async fn run_handshake(
         status.trading_enabled = hello_payload.trading_enabled;
     });
     drop(session_work);
-    publish_market(events, state, &session_id, MarketSnapshot::default());
+    for chart in state.open_charts() {
+        publish_market(events, &chart, &session_id, MarketSnapshot::default());
+    }
     if let Some(notice) = session_start.rejected {
         bridge_emit(events, "selection-fallback", notice);
     }

@@ -210,7 +210,7 @@ async fn timed_out_restored_window_is_unavailable_and_reopened_by_the_next_sessi
             .find(|(event, _)| event == "history-unavailable")
             .expect("the unavailable window is reported")
             .1,
-        serde_json::json!({"symbol": "GBPUSD", "timeframe": "H1"})
+        serde_json::json!({"chartId": "main", "symbol": "GBPUSD", "timeframe": "H1"})
     );
     assert!(!harness.events.has_event("selection-fallback"));
     assert_eq!(

@@ -23,13 +23,59 @@ pub(crate) use ticks::{answer_streamed_reads, expire_awaited_ticks, footprint_co
 use super::{
     accept_account, accept_bar_update, accept_quote, accept_symbol_info,
     accept_symbol_search_result, bridge_emit, claim_for_session, publish_market_inner,
-    remember_shown_window, BarUpdateAcceptance, HistoryPageView, Inbound, InboundOutcome,
-    MarketSnapshot, PortfolioView, SymbolSearchOutcome,
+    remember_shown_window, BarUpdateAcceptance, BridgeState, HistoryPageView, Inbound,
+    InboundOutcome, MarketSnapshot, PortfolioView, SymbolSearchOutcome,
 };
 use trading_core::protocol::{
-    AccountSnapshot, BarUpdate, ChartFeedRequest, Envelope, ErrorCode, HistorySnapshot,
-    PortfolioSnapshot, QuoteUpdate, SymbolInfoResult, SymbolSearchResult,
+    AccountSnapshot, BarUpdate, ChartFeedRequest, Envelope, ErrorCode, HistoryRequest,
+    HistorySnapshot, PortfolioSnapshot, QuoteUpdate, SymbolInfoResult, SymbolSearchResult,
 };
+
+/// The open chart whose older-history page slot awaits `request_id`, with the
+/// request it expects that page to answer. No open chart awaiting the id leaves
+/// it ignored, exactly as an id that was never sent.
+pub(super) fn awaiting_page(
+    state: &BridgeState,
+    request_id: &str,
+) -> Option<(BridgeState, HistoryRequest)> {
+    awaiting(state, request_id, |chart| {
+        chart
+            .expected_history_page
+            .lock()
+            .expect("history page mutex poisoned")
+            .clone()
+    })
+}
+
+/// The open chart whose window slot awaits `request_id`, with the request it
+/// expects that window to answer.
+pub(super) fn awaiting_window(
+    state: &BridgeState,
+    request_id: &str,
+) -> Option<(BridgeState, HistoryRequest)> {
+    awaiting(state, request_id, |chart| {
+        chart
+            .expected_history
+            .lock()
+            .expect("history mutex poisoned")
+            .clone()
+    })
+}
+
+/// The open chart one of the history slots awaits `request_id` in.
+fn awaiting(
+    state: &BridgeState,
+    request_id: &str,
+    awaited: impl Fn(&BridgeState) -> Option<(String, HistoryRequest)>,
+) -> Option<(BridgeState, HistoryRequest)> {
+    state
+        .open_charts()
+        .into_iter()
+        .find_map(|chart| match awaited(&chart) {
+            Some((expected_id, request)) if expected_id == request_id => Some((chart, request)),
+            _ => None,
+        })
+}
 
 /// `history_snapshot`: publish the market snapshot for the chart the history reader
 /// answered, and queue the chart feed the EA follows once that snapshot is out.
@@ -47,93 +93,20 @@ pub(crate) async fn history_snapshot(inbound: &Inbound<'_>, message: Envelope) -
         // A page is claimed before the window and never replaces the market
         // snapshot, so lazy loading cannot re-point the order ticket's last
         // price or the `bar_update` staleness bound at an old bar.
-        let page = inbound
-            .state
-            .expected_history_page
-            .lock()
-            .expect("history page mutex poisoned")
-            .clone();
-        if let Some((expected_id, expected_request)) = page {
-            if snapshot.request_id == expected_id {
-                if snapshot.validate(&expected_request).is_err() {
-                    return InboundOutcome::ErrorFrame(
-                        ErrorCode::InvalidMessage,
-                        "invalid history snapshot",
-                    );
-                }
-                // The page slot is written only by `request_history_page`, which
-                // always carries an anchor, and an older peer omits the echo, so
-                // the request is the authority here. A request without one cannot
-                // be answered as a page: drop it rather than invent an anchor.
-                *inbound
-                    .state
-                    .expected_history_page
-                    .lock()
-                    .expect("history page mutex poisoned") = None;
-                let Some(before_ms) = expected_request.before_ms else {
-                    return InboundOutcome::Continue;
-                };
-                bridge_emit(
-                    inbound.events,
-                    "history-page",
-                    HistoryPageView {
-                        symbol: snapshot.symbol,
-                        timeframe: snapshot.timeframe,
-                        complete: snapshot.complete,
-                        before_ms,
-                        candles: snapshot.candles,
-                    },
-                );
-                return InboundOutcome::Continue;
-            }
+        if let Some((chart, expected)) = awaiting_page(inbound.state, &snapshot.request_id) {
+            return answer_history_page(inbound, snapshot, &chart, &expected);
         }
         // The desktop's indicator series answer under their own ids too, and
         // never touch the market snapshot the chart shows.
         if let Some(outcome) = series::series_snapshot(inbound, &snapshot) {
             return outcome;
         }
-        let expected = inbound
-            .state
-            .expected_history
-            .lock()
-            .expect("history mutex poisoned")
-            .clone();
-        let Some((expected_id, expected_request)) = expected else {
+        let Some((chart, expected)) = awaiting_window(inbound.state, &snapshot.request_id) else {
             return InboundOutcome::Continue;
         };
-        if snapshot.request_id != expected_id {
-            return InboundOutcome::Continue;
-        }
-        if snapshot.validate(&expected_request).is_err() {
-            return InboundOutcome::ErrorFrame(
-                ErrorCode::InvalidMessage,
-                "invalid history snapshot",
-            );
-        }
-        remember_shown_window(inbound.state, &snapshot.symbol, &snapshot.timeframe);
-        let chart_feed = ChartFeedRequest {
-            symbol: snapshot.symbol.clone(),
-            timeframe: snapshot.timeframe.clone(),
-        };
-        let market = MarketSnapshot {
-            symbol: Some(snapshot.symbol),
-            timeframe: Some(snapshot.timeframe),
-            complete: snapshot.complete,
-            candles: snapshot.candles,
-        };
-        publish_market_inner(inbound.events, inbound.state, inbound.session_id, market);
-        *inbound
-            .state
-            .pending_chart_feed
-            .lock()
-            .expect("chart feed mutex poisoned") = Some(chart_feed);
-        *inbound
-            .state
-            .expected_history
-            .lock()
-            .expect("history mutex poisoned") = None;
-        chart_feed_queued = true;
-        InboundOutcome::Continue
+        let (outcome, queued) = answer_history_window(inbound, snapshot, &chart, &expected);
+        chart_feed_queued = queued;
+        outcome
     })
     .unwrap_or(InboundOutcome::Continue);
     if chart_feed_queued {
@@ -141,6 +114,89 @@ pub(crate) async fn history_snapshot(inbound: &Inbound<'_>, message: Envelope) -
         inbound.state.wake_outbound();
     }
     outcome
+}
+
+/// Answers the older-history page the chart awaits with `snapshot`: the page is
+/// published naming that chart, and a snapshot that does not match what the
+/// chart asked for is refused.
+fn answer_history_page(
+    inbound: &Inbound<'_>,
+    snapshot: HistorySnapshot,
+    chart: &BridgeState,
+    expected: &HistoryRequest,
+) -> InboundOutcome {
+    if snapshot.validate(expected).is_err() {
+        return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, "invalid history snapshot");
+    }
+    // The page slot is written only by `request_history_page`, which
+    // always carries an anchor, and an older peer omits the echo, so
+    // the request is the authority here. A request without one cannot
+    // be answered as a page: drop it rather than invent an anchor.
+    *chart
+        .expected_history_page
+        .lock()
+        .expect("history page mutex poisoned") = None;
+    let Some(before_ms) = expected.before_ms else {
+        return InboundOutcome::Continue;
+    };
+    bridge_emit(
+        inbound.events,
+        "history-page",
+        HistoryPageView {
+            chart_id: chart.chart_id.as_str().to_owned(),
+            symbol: snapshot.symbol,
+            timeframe: snapshot.timeframe,
+            complete: snapshot.complete,
+            before_ms,
+            candles: snapshot.candles,
+        },
+    );
+    InboundOutcome::Continue
+}
+
+/// Answers the window the chart awaits with `snapshot`, and says whether the EA
+/// must be woken for a queued chart feed.
+fn answer_history_window(
+    inbound: &Inbound<'_>,
+    snapshot: HistorySnapshot,
+    chart: &BridgeState,
+    expected: &HistoryRequest,
+) -> (InboundOutcome, bool) {
+    if snapshot.validate(expected).is_err() {
+        return (
+            InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, "invalid history snapshot"),
+            false,
+        );
+    }
+    // The EA follows one feed, the active chart's: only an answer for the active
+    // chart remembers its window and queues that feed.
+    let active = chart.is_active_chart();
+    if active {
+        remember_shown_window(chart, &snapshot.symbol, &snapshot.timeframe);
+    }
+    let chart_feed = active.then(|| ChartFeedRequest {
+        symbol: snapshot.symbol.clone(),
+        timeframe: snapshot.timeframe.clone(),
+    });
+    let market = MarketSnapshot {
+        symbol: Some(snapshot.symbol),
+        timeframe: Some(snapshot.timeframe),
+        complete: snapshot.complete,
+        candles: snapshot.candles,
+    };
+    publish_market_inner(inbound.events, chart, inbound.session_id, market);
+    if let Some(chart_feed) = chart_feed {
+        *inbound
+            .state
+            .pending_chart_feed
+            .lock()
+            .expect("chart feed mutex poisoned") = Some(chart_feed);
+    }
+    *chart
+        .expected_history
+        .lock()
+        .expect("history mutex poisoned") = None;
+    (InboundOutcome::Continue, active)
 }
 
 /// `bar_update`: fold accepted live bars into the market snapshot.

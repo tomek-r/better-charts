@@ -3,6 +3,7 @@
 //! while the chart footprint is off.
 use super::common::{broker_symbol, RecordedEvents};
 use super::*;
+use crate::bridge::chart_registry::ChartId;
 use crate::chart_footprint;
 use crate::chart_footprint::events::{CHART_FOOTPRINT_EVENT, CHART_FOOTPRINT_FORMING_EVENT};
 use crate::chart_footprint::{ChartFootprintRequest, ChartFootprintRowSize};
@@ -23,6 +24,8 @@ const MINUTE_MS: i64 = 60_000;
 const HALF_MINUTE_MS: i64 = MINUTE_MS / 2;
 /// The row width these tests ask for: ten tenths of a point, so one row spans one point.
 const TICKS_PER_ROW: u32 = 10;
+/// The second open chart: the one that stays in the background.
+const SECOND_CHART: &str = "second-chart";
 
 /// The decimal `value` names.
 fn dec(value: &str) -> Decimal {
@@ -526,6 +529,42 @@ fn an_observer_keeps_the_ticks_coming_while_the_chart_footprint_is_off() {
 
     assert_eq!(observer.bars(), vec![0, MINUTE_MS]);
     assert!(recorded.named(CHART_FOOTPRINT_EVENT).is_empty());
+}
+
+#[test]
+fn a_background_chart_s_window_starts_no_footprint_read() {
+    let window = [candle(0, "100"), candle(MINUTE_MS, "100")];
+    let (state, recorded) = chart_state(&window);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    let observer = Arc::new(RecordingObserver::default());
+    assert!(state.footprint_observer.set(observer).is_ok());
+    state
+        .charts
+        .lock()
+        .expect("chart registry mutex poisoned")
+        .show(
+            vec![
+                ChartId::default(),
+                ChartId::parse(SECOND_CHART).expect("a valid chart id"),
+            ],
+            ChartId::default(),
+        )
+        .expect("showing two charts should succeed");
+    let background = state
+        .for_chart(Some(SECOND_CHART))
+        .expect("the second chart is open");
+
+    publish_market(&events, &background, SESSION, snapshot(&window));
+    assert!(
+        claim_next_tick_request(&state, &state.next_request_id, Instant::now()).is_none(),
+        "a background chart's window starts no footprint read"
+    );
+
+    // The same window on the active chart starts the one feed: the read follows the active chart.
+    publish_market(&events, &state, SESSION, snapshot(&window));
+    let queued = claim_next_tick_request(&state, &state.next_request_id, Instant::now())
+        .expect("the active chart's window starts its footprint read");
+    assert_eq!(queued.request.key, CHART_FOOTPRINT_KEY);
 }
 
 #[test]
