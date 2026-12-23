@@ -313,7 +313,7 @@ function paintSettingsOf(settings: SettingValues, axis: RangeAxis): RangePaintSe
 }
 
 /** One range on the pane: its band, its borders, its arrows and its measures, in that order. */
-function paintRange(target: ChartDrawingPaintTarget, context: GeometricDrawingContext, axis: RangeAxis): void {
+export function paintRange(target: ChartDrawingPaintTarget, context: GeometricDrawingContext, axis: RangeAxis): void {
   const range = paneRangeOf(context, axis);
   if (range === null) {
     return;

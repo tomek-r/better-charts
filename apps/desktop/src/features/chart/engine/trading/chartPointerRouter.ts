@@ -6,6 +6,9 @@ import { orderOverlayId } from './overlayIds';
 import { TRADING_GRAB, type PositionLineHit, type PositionOverlayState } from './positionOverlayTypes';
 import { DEFAULT_TRADING_DISPLAY_OPTIONS } from './tradingDisplayOptions';
 
+/** The `button` a pointer press reports for the primary button: left on a mouse, contact on a touch or pen. */
+const PRIMARY_POINTER_BUTTON = 0;
+
 /** Whether a pane point falls inside a painted label's rectangle. */
 function containsLabel(row: TradingLabelHit, x: number, y: number): boolean {
   return x >= row.x && x <= row.x + row.w && y >= row.y && y <= row.y + row.h;
@@ -177,6 +180,14 @@ export function createChartPointerRouter(host: HTMLElement, deps: ChartPointerRo
     }
     return { target: null, overlay };
   };
+  /**
+   * Whether a press at that point lands on a staged order or a trading overlay, whose levels a Shift drag
+   * moves. Only a Shift press asks, so a plain press pays nothing new for the answer.
+   */
+  const landsOnOrderOverlay = (x: number, y: number): boolean => {
+    const { target, overlay } = locateGrab(x, y);
+    return target !== null || overlay !== null;
+  };
   /** Ends the staged drag, the line drag and the chip press; only a release dispatches. */
   const finishAllGestures = (event: { pointerId?: number }, dispatch: boolean) => {
     staged.endDrag(event);
@@ -185,9 +196,13 @@ export function createChartPointerRouter(host: HTMLElement, deps: ChartPointerRo
   };
 
   const onPointerDown = (event: PointerEvent) => {
-    chart.current?.toolInput.setShiftHeld(event.shiftKey);
     invalidateRect(); // a press starts a drag: measure before any hover-cached frame is reused
     const { x, y } = localPoint(event);
+    chart.current?.toolInput.beginPress(x, y, {
+      shiftHeld: event.shiftKey,
+      primaryButton: event.button === PRIMARY_POINTER_BUTTON,
+      onOrderOverlay: event.shiftKey && landsOnOrderOverlay(x, y),
+    });
     host.focus({ preventScroll: true });
     if (chart.current?.toolInput.isPlacementToolActive() && chart.current.toolInput.pointerDown(x, y)) {
       toolGesture = true;

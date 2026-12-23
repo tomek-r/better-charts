@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect } from 'react';
 import { ChartController } from '../engine/surface/chartController';
-import { CHART_TOOL_PLUGINS, DEFAULT_CHART_TOOL_ID } from '../../tools/registry';
+import { CHART_TOOL_PLUGINS, DEFAULT_CHART_TOOL_ID, findChartToolPlugin } from '../../tools/registry';
 import { CHART_INDICATOR_PLUGINS } from '../../indicators/registry';
 import { indicatorStatusLineWords } from '../../indicators/indicatorLegendTitle';
 import { Mt5DataAdapter } from '../engine/bars/mt5DataAdapter';
@@ -113,6 +113,13 @@ export function useChartWorkspaceInitEffects(
       );
       chartRef.current = instance;
       instance.onToolRelease = () => selectChartTool(DEFAULT_CHART_TOOL_ID);
+      instance.onToolStart = (toolId) => {
+        const plugin = findChartToolPlugin(toolId);
+        if (plugin === undefined) {
+          return;
+        }
+        selectChartTool(plugin.id);
+      };
       const repaintToolOverlays = () => instance?.refreshOverlays();
       // Opening or closing the editor changes what the chart paints of that drawing's text, so each
       // move of the request repaints the canvas itself rather than waiting for the next pointer event.

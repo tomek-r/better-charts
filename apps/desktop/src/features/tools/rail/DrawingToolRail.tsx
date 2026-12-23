@@ -21,6 +21,7 @@ const ZOOM_IN_TOOL_ID: ChartToolId = 'zoom-in';
 
 /** The rail control glyph a direct button draws in place of its own tool icon, by tool id. */
 const DIRECT_BUTTON_CONTROL_GLYPH: Partial<Record<ChartToolId, RailControlIconName>> = {
+  measure: 'ruler',
   'zoom-in': 'zoom-in',
 };
 

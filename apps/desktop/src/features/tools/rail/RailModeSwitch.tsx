@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { RailFlyout } from './RailFlyout';
 import { RailMenuEntry, type RailMenuProps } from './RailMenuEntry';
 
 /**
@@ -48,7 +49,7 @@ interface ModeMenuProps<Mode extends string> {
 /** The switch's menu: one row per mode, checked while that mode is the one the switch shows and it is on. */
 function ModeMenu<Mode extends string>({ label, options, mode, active, onChooseMode }: ModeMenuProps<Mode>) {
   return (
-    <div className="tool-flyout" role="menu" aria-label={label}>
+    <RailFlyout label={label}>
       {options.map((option) => {
         // A row is checked while its mode is the one on: with the switch off, none of the rows holds.
         const checked = active && option.mode === mode;
@@ -65,7 +66,7 @@ function ModeMenu<Mode extends string>({ label, options, mode, active, onChooseM
           </button>
         );
       })}
-    </div>
+    </RailFlyout>
   );
 }
 

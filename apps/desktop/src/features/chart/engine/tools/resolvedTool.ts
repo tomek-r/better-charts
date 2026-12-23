@@ -10,8 +10,10 @@ export type ResolvedChartTool = Required<Omit<ChartTool, 'drawings'>> & Pick<Cha
 export function resolveTool(tool: ChartTool): ResolvedChartTool {
   return {
     hasGesture: () => tool.hasGesture?.() ?? false,
+    holdsResult: () => tool.holdsResult?.() ?? false,
     activate: () => tool.activate?.(),
     deactivate: () => tool.deactivate?.(),
+    pressStarting: () => tool.pressStarting?.(),
     pointerDown: (x, y, purpose) => tool.pointerDown?.(x, y, purpose) ?? false,
     pointerMove: (x, y) => tool.pointerMove?.(x, y) ?? false,
     pointerUp: (outcome) => tool.pointerUp?.(outcome) ?? false,

@@ -9,17 +9,15 @@ import { PaneScopedGeometry, type IndicatorPanes } from './paneGeometry';
 import { resolveTool, type ResolvedChartTool } from './resolvedTool';
 import type {
   ChartDrawingPaintTarget,
-  ChartDrawingTextEditRequest,
   ChartDrawTarget,
   ChartPointerUpOutcome,
   ChartToolDefinition,
-  ChartToolHost,
   ChartToolHostBase,
-  ChartToolPanes,
   ChartToolResetReason,
 } from './toolContract';
 import { ownsPresses } from './toolContract';
 import type { ToolEntry } from './toolEntries';
+import { toolHost, type ToolHostScope } from './toolHosts';
 import { ChartToolPainter } from './toolSetPainter';
 
 /** What the owner of the set hears about: the pane cursor, the selected drawing and the drawn state. */
@@ -32,6 +30,11 @@ export interface ChartToolSetListeners {
    * can release the lock; without it the lock stays on.
    */
   readonly newDrawingStarted?: () => void;
+  /**
+   * A Shift press started the tool that asks for one, so the owner can show it as the active tool; without it
+   * the rail keeps showing the tool that was active before.
+   */
+  readonly toolStarted?: (id: string) => void;
   /** Whether an indicator plot paints over a drawing's height at a point; without it nothing covers a drawing. */
   readonly coveredAt?: DrawingCoverage;
   /**
@@ -43,12 +46,31 @@ export interface ChartToolSetListeners {
   readonly panes?: IndicatorPanes;
 }
 
+/**
+ * What the routing reports about the press that begins: whether Shift is held, whether the primary button
+ * went down, and whether the press landed on a staged order or a trading overlay, whose levels a Shift drag
+ * moves.
+ */
+export interface ChartPressState {
+  readonly shiftHeld: boolean;
+  readonly primaryButton: boolean;
+  /** Whether the press landed on a staged order or a trading overlay: no tool starts there, its levels drag. */
+  readonly onOrderOverlay: boolean;
+}
+
 /** The pointer and selection commands the chart's input routing sends to the tool set. */
 export interface ChartToolInput {
   isPlacementToolActive(): boolean;
   selectTool(id: string): void;
   /** Whether Shift is held: the routing reports it on every press and move, before it routes them. */
   setShiftHeld(held: boolean): void;
+  /**
+   * A press on the chart begins at a point: the routing reports Shift, the primary button and whether the press
+   * landed on a staged order or a trading overlay, and every tool hears the press before it routes it, so a
+   * tool can drop a finished result it still holds. A Shift press by the primary button starts the tool that
+   * asks for one while the active tool owns none of its presses and the press lands on no overlay.
+   */
+  beginPress(x: number, y: number, press: ChartPressState): void;
   pointerDown(x: number, y: number): boolean;
   pointerMove(x: number, y: number): boolean;
   pointerUp(outcome: ChartPointerUpOutcome): boolean;
@@ -107,9 +129,10 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
     }
     this.lastTimeframe = host.barSeries.timeframe;
     this.geometry = new PaneScopedGeometry(host.geometry, listeners.panes);
+    const hostScope = this.toolHostScope();
     this.entries = definitions.map((definition) => ({
       definition,
-      tool: resolveTool(new definition.toolClass(this.hostFor(definition.id, host))),
+      tool: resolveTool(new definition.toolClass(toolHost(definition.id, host, hostScope))),
     }));
     this.registry = new DrawingRegistry(
       this.entries.map(({ definition, tool }) => ({ toolId: definition.id, drawings: tool.drawings })),
@@ -134,6 +157,18 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
   /** Whether Shift is held right now, which every tool's host answers its gesture from. */
   setShiftHeld(held: boolean): void {
     this.shiftHeld = held;
+  }
+
+  /**
+   * Stores Shift and tells every tool a press begins, ahead of the press any tool takes on its pane. A
+   * Shift press with the primary button starts the tool that asks for one, while the active tool owns
+   * none of its presses, the press lands on no staged order or trading overlay and no drawing lies under
+   * the pointer or none is selected: the selection is cleared and the owner hears the tool started.
+   */
+  beginPress(x: number, y: number, press: ChartPressState): void {
+    this.setShiftHeld(press.shiftHeld);
+    this.tools().forEach((tool) => tool.pressStarting());
+    this.startShiftPressTool(x, y, press);
   }
 
   /** Makes a tool the active one after dropping any half-placed drawing; picking the active tool again is a no-op. */
@@ -211,8 +246,8 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
   }
 
   /**
-   * One own pane's layer pass: the preview of the gesture running on that pane, from the tools that own
-   * their presses. A gesture belongs to one pane, so a tool with none running here paints nothing.
+   * One own pane's layer pass, from the tools that own their presses: the preview of the gesture running there
+   * and the finished result a tool holds.
    */
   drawOnOwnPane(target: ChartDrawTarget, paneId: string): void {
     this.painter.drawOnOwnPane(target, paneId);
@@ -390,50 +425,15 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
     return this.entries.find(({ definition }) => definition.id === id)?.tool.testApi();
   }
 
-  /**
-   * The tool's host: what the owner supplies plus the drawing callbacks of this set, its pane-scoped
-   * geometry and the pane answers. The geometry is the one instance this set scopes, never the owner's,
-   * so a tool's answers follow the pane the set has open around the call.
-   */
-  private hostFor(toolId: string, base: ChartToolHostBase): ChartToolHost {
-    const requestTextEdit = base.requestTextEdit;
+  /** What a tool's host answers from: this set's scoped geometry, its registry and the state its gestures read. */
+  private toolHostScope(): ToolHostScope {
     return {
-      ...base,
       geometry: this.geometry,
-      panes: this.paneAnswers(toolId),
-      drawingShownOnTimeframe: (drawingId) => this.registry.isShownHere({ toolId, drawingId }),
-      drawingPlaced: (drawingId) => this.registry.commitDrawing(toolId, drawingId, this.gesturePane),
+      registry: () => this.registry,
       drawingsChanged: () => this.listeners.drawingsChanged(),
       drawingsLocked: () => this.drawingsLocked,
-      magnetPriceAt: base.magnet.priceAt(this.geometry),
-      isShiftHeld: () => this.shiftHeld,
-      // Absent while the owner shows no editor, so a tool drops the request instead of a no-op call.
-      ...(requestTextEdit === undefined ? {} : this.textEditRequest(requestTextEdit)),
-    };
-  }
-
-  /**
-   * The app's text editor as a tool reaches it: a request is in pane coordinates, so its y alone carries the
-   * current pane's top moved back onto the host before the app sees it. Everything else the tool asked for —
-   * the text key an edit writes and whether it takes one line — reaches the app as it was asked.
-   */
-  private textEditRequest(requestTextEdit: (request: ChartDrawingTextEditRequest) => void): {
-    requestTextEdit: (request: ChartDrawingTextEditRequest) => void;
-  } {
-    return {
-      requestTextEdit: (request) => requestTextEdit({ ...request, y: request.y + this.geometry.top() }),
-    };
-  }
-
-  /**
-   * What one tool asks about the panes: where its own drawing lives, where the gesture runs and its
-   * pane's decimals. Each tool asks about its own drawings, whichever tool is active.
-   */
-  private paneAnswers(toolId: string): ChartToolPanes {
-    return {
-      paneOf: (drawingId) => this.registry.paneOf({ toolId, drawingId }),
+      shiftHeld: () => this.shiftHeld,
       gesturePane: () => this.gesturePane,
-      ownDigits: () => this.geometry.ownDigits(),
     };
   }
 
@@ -521,6 +521,36 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
     if (this.activeEntry.definition.placesDrawings && this.drawingsIgnoreEdits()) {
       this.listeners.newDrawingStarted?.();
     }
+  }
+
+  /**
+   * Starts the tool that asks for a Shift press when the press is the primary button with Shift held, the
+   * active tool owns none of its presses, the press lands on no staged order or trading overlay and no
+   * drawing lies under the pointer or none is selected. The selection is cleared so the tool starts with
+   * nothing selected, and the owner hears the tool started.
+   */
+  private startShiftPressTool(x: number, y: number, press: ChartPressState): void {
+    // A press on a staged order or a trading overlay drags its levels, so no tool starts there.
+    if (!press.shiftHeld || !press.primaryButton || press.onOrderOverlay || ownsPresses(this.activeEntry.definition)) {
+      return;
+    }
+    const shiftEntry = this.entries.find(({ definition }) => definition.startsOnShiftPress === true);
+    if (shiftEntry === undefined || shiftEntry === this.activeEntry) {
+      return;
+    }
+    if (this.drawingUnderPointer(x, y) !== null && this.registry.selectedDrawing() !== null) {
+      return;
+    }
+    const id = shiftEntry.definition.id;
+    this.registry.clearSelection();
+    this.switchToTool(id);
+    this.listeners.toolStarted?.(id);
+  }
+
+  /** The topmost drawing under a point of the pane the press lands on, or null when none lies there. */
+  private drawingUnderPointer(x: number, hostY: number): ChartDrawingSelection | null {
+    const pane = this.pointerDownPane(hostY);
+    return this.onPointer(pane, x, hostY, (localX, localY) => this.registry.drawingAt(localX, localY, pane));
   }
 
   /**

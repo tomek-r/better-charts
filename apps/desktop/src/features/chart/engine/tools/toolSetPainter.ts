@@ -29,15 +29,17 @@ export class ChartToolPainter {
   }
 
   /**
-   * One own pane's layer pass: the preview of the gesture running on that pane, from the tools that
-   * own their presses. A gesture belongs to one pane, so a tool with none running here paints nothing.
+   * One own pane's layer pass: the preview of the gesture running on that pane, and the finished result a
+   * tool holds, from the tools that own their presses. A gesture belongs to one pane, so a tool running none
+   * here paints only a result it holds.
    */
   drawOnOwnPane(target: ChartDrawTarget, paneId: string): void {
     this.geometry.within(paneId, () => {
       for (const entry of this.entries) {
-        if (entry.tool.hasGesture()) {
-          this.paintOwnPaneTool(target, paneId, entry);
+        if (!entry.tool.hasGesture() && !entry.tool.holdsResult()) {
+          continue;
         }
+        this.paintOwnPaneTool(target, paneId, entry);
       }
     });
   }

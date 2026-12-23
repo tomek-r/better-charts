@@ -61,6 +61,8 @@ export interface ChartPresentationInput {
   readonly newDrawingStarted: () => void;
   /** The tools released a placement gesture, so the owner can drop whatever holds it. */
   readonly toolReleased: () => void;
+  /** A Shift press started a chart tool, so the owner can show it as the active one. */
+  readonly toolStarted: (toolId: string) => void;
   /** Whether a finished drawing keeps its tool active instead of returning to the pointer. */
   readonly staysInDrawingMode: () => boolean;
   readonly panesChanged: () => void;
@@ -202,6 +204,8 @@ function createToolLayer(
         }
         returnToDefault();
       },
+      // A tool holding a finished result needs no further press, so the pointer takes over regardless of the switch.
+      returnToPointer: returnToDefault,
       // Zooming always returns to the pointer, whatever the stay-in-drawing switch says.
       zoomToFrame: (frame) => {
         zoomSteps().zoomTo(frame);
@@ -217,6 +221,7 @@ function createToolLayer(
       },
       drawingsChanged: () => drawings.drawingsChanged(),
       newDrawingStarted: input.newDrawingStarted,
+      toolStarted: input.toolStarted,
       panes: indicatorPanes,
       ...indicatorDrawingSeams(input.indicatorLayer),
     },

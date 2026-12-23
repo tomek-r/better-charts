@@ -19,6 +19,7 @@ import type {
   ChartPointerUpOutcome,
   ChartTool,
   ChartToolDefinition,
+  ChartToolGeometry,
   ChartToolHost,
   ChartToolHostBase,
 } from '../src/features/chart/engine/tools/toolContract';
@@ -58,9 +59,13 @@ interface Harness {
   cursors: Array<string | undefined>;
   /** Every selection the set reported, in order; a null entry is a cleared selection. */
   selections: Array<ChartDrawingSelection | null>;
+  /** Ids of the tools the set reported as started by a press, in order. */
+  startedTools: string[];
   reports: ChangeReports;
   /** Ids of the tools that report a gesture in progress. */
   gesturing: Set<string>;
+  /** Ids of the tools that hold a finished result, which their own pane paints. */
+  holdingResult: Set<string>;
   /** Extra `draw` behavior per tool id, to prove draw isolation. */
   drawActions: Map<string, (context: CanvasRenderingContext2D) => void>;
   /** Each fake tool's drawings, keyed by tool id. */
@@ -79,15 +84,36 @@ function hostMagnet(): DrawingMagnet {
   return magnet;
 }
 
-/** The parts of the owner's host the set reads here: the bar series and its timeframe, and the magnet it requires. */
-function hostOn(barSeries: { timeframe: string }): ChartToolHostBase {
-  return { barSeries, magnet: hostMagnet() } as unknown as ChartToolHostBase;
+/** The price pane box every host here answers with, in pane CSS pixels. */
+const HOST_PANE_BOX = { x: 0, y: 0, width: 600, height: 400 };
+
+/**
+ * The pane geometry every host here carries: the price pane's box, which the own-pane passes read, and no
+ * scale or slot mapping, which no tool in this spec reads.
+ */
+function hostGeometry(): ChartToolGeometry {
+  return {
+    viewport: () => ({ chartRect: HOST_PANE_BOX }) as ChartDrawTarget['viewport'],
+    timeToX: () => Number.NaN,
+    priceToY: () => Number.NaN,
+    yToPrice: () => Number.NaN,
+    slotAt: () => null,
+  };
 }
 
-/** The tool ids a harness builds tools for, and the ones that place drawings. */
+/**
+ * The parts of the owner's host the set reads here: the bar series and its timeframe, the pane geometry and
+ * the magnet it requires.
+ */
+function hostOn(barSeries: { timeframe: string }): ChartToolHostBase {
+  return { barSeries, geometry: hostGeometry(), magnet: hostMagnet() } as unknown as ChartToolHostBase;
+}
+
+/** The tool ids a harness builds tools for, the ones that place drawings and the ones that ask for a Shift press. */
 interface ToolKinds {
   readonly toolIds?: readonly string[];
   readonly placementToolIds?: readonly string[];
+  readonly shiftPressToolIds?: readonly string[];
 }
 
 /** The selection one drawing is expected to report, with the flags the test watches. */
@@ -150,12 +176,18 @@ function toolSetPreviewingOneDrawing(): { harness: Harness; drawingId: string } 
   return { harness, drawingId };
 }
 
-function buildToolSet({ toolIds = ['a', 'b', 'c'], placementToolIds = [] }: ToolKinds = {}): Harness {
+function buildToolSet({
+  toolIds = ['a', 'b', 'c'],
+  placementToolIds = [],
+  shiftPressToolIds = [],
+}: ToolKinds = {}): Harness {
   const log: string[] = [];
   const cursors: Array<string | undefined> = [];
   const selections: Array<ChartDrawingSelection | null> = [];
+  const startedTools: string[] = [];
   const reports: ChangeReports = { drawingsChanged: 0, newDrawingStarted: 0 };
   const gesturing = new Set<string>();
+  const holdingResult = new Set<string>();
   const drawActions = new Map<string, (context: CanvasRenderingContext2D) => void>();
   const drawings = new Map<string, FakeDrawings>();
   const barSeries = { timeframe: START_TIMEFRAME };
@@ -171,6 +203,7 @@ function buildToolSet({ toolIds = ['a', 'b', 'c'], placementToolIds = [] }: Tool
       id,
       cursor: `cursor-${id}`,
       placesDrawings,
+      ...(shiftPressToolIds.includes(id) ? { startsOnShiftPress: true } : {}),
       ...FAKE_DRAWING_RULES,
       toolClass: class implements ChartTool {
         private pressingAtX: number | null = null;
@@ -180,6 +213,8 @@ function buildToolSet({ toolIds = ['a', 'b', 'c'], placementToolIds = [] }: Tool
         readonly drawings = shapes;
 
         hasGesture = () => gesturing.has(id);
+        holdsResult = () => holdingResult.has(id);
+        pressStarting = () => log.push(`${id}:pressStarting`);
         cancelGesture = () => log.push(`${id}:cancelGesture`);
         activate = () => log.push(`${id}:activate`);
         deactivate = () => log.push(`${id}:deactivate`);
@@ -229,11 +264,24 @@ function buildToolSet({ toolIds = ['a', 'b', 'c'], placementToolIds = [] }: Tool
     newDrawingStarted: () => {
       reports.newDrawingStarted += 1;
     },
+    toolStarted: (id) => startedTools.push(id),
   });
   tools.activateDefaultTool();
   log.length = 0;
   cursors.length = 0;
-  return { tools, log, cursors, selections, reports, gesturing, drawActions, drawings, barSeries };
+  return {
+    tools,
+    log,
+    cursors,
+    selections,
+    startedTools,
+    reports,
+    gesturing,
+    holdingResult,
+    drawActions,
+    drawings,
+    barSeries,
+  };
 }
 
 /** Seeds one committed, unlocked drawing on a fake tool, hittable at pane x, and answers its id. */
@@ -1102,4 +1150,118 @@ test('canvas state is restored even when a tool throws while drawing', () => {
   });
   expect(() => tools.draw(paneTarget(context))).toThrow('draw failed');
   expect(context.lineWidth).toBe(1);
+});
+
+/** A Shift press by the primary button, which starts the tool that declares `startsOnShiftPress`. */
+const SHIFT_PRESS = { shiftHeld: true, primaryButton: true, onOrderOverlay: false };
+
+/** A press by the primary button without Shift, which starts no tool. */
+const PLAIN_PRESS = { shiftHeld: false, primaryButton: true, onOrderOverlay: false };
+
+/** A Shift press by a secondary button, which starts no tool. */
+const SECONDARY_SHIFT_PRESS = { shiftHeld: true, primaryButton: false, onOrderOverlay: false };
+
+/** A Shift press on a staged order or a trading overlay: the drag moves its levels, so no tool starts. */
+const ORDER_OVERLAY_PRESS = { shiftHeld: true, primaryButton: true, onOrderOverlay: true };
+
+/** The id of the tool declaring `startsOnShiftPress` in the harnesses below; the default tool is 'a'. */
+const SHIFT_TOOL_ID = 'c';
+
+/** The id of the indicator pane the tools that own their presses paint on. */
+const INDICATOR_PANE_ID = 'indicator-1';
+
+/** Presses that never start the tool asking for Shift, named by what keeps it off. */
+const PRESSES_WITHOUT_SHIFT_START = [
+  { name: 'without Shift', press: PLAIN_PRESS },
+  { name: 'with a secondary button', press: SECONDARY_SHIFT_PRESS },
+  { name: 'on an order overlay', press: ORDER_OVERLAY_PRESS },
+];
+
+/** A harness of 'a', 'b' and 'c' where 'c' asks for a Shift press; the listed tools place drawings. */
+function shiftPressHarness(placementToolIds: readonly string[] = []): Harness {
+  return buildToolSet({
+    toolIds: ['a', 'b', SHIFT_TOOL_ID],
+    placementToolIds,
+    shiftPressToolIds: [SHIFT_TOOL_ID],
+  });
+}
+
+test('every tool hears pressStarting on a press, the inactive ones included', () => {
+  const harness = buildToolSet();
+  harness.tools.selectTool('b');
+  harness.log.length = 0;
+
+  harness.tools.beginPress(10, 1, PLAIN_PRESS);
+
+  expect(harness.log).toEqual(['a:pressStarting', 'b:pressStarting', 'c:pressStarting']);
+});
+
+test('a Shift press on empty space starts the Shift tool, clears the selection and reports the tool started', () => {
+  const harness = shiftPressHarness();
+  seedSelectedDrawing(harness);
+
+  harness.tools.beginPress(50, 1, SHIFT_PRESS);
+
+  expect(harness.startedTools).toEqual([SHIFT_TOOL_ID]);
+  expect(harness.tools.selectedDrawing()).toBeNull();
+  expect(harness.selections).toEqual([null]);
+  expect(harness.log).toEqual([
+    'a:pressStarting',
+    'b:pressStarting',
+    'c:pressStarting',
+    'a:pointerLeave',
+    'a:deactivate',
+    'c:activate',
+  ]);
+});
+
+test('a Shift press over a drawing starts the Shift tool while none is selected', () => {
+  const harness = shiftPressHarness();
+  seedDrawing(harness, 'a', 5);
+
+  harness.tools.beginPress(5, 1, SHIFT_PRESS);
+
+  expect(harness.startedTools).toEqual([SHIFT_TOOL_ID]);
+  expect(harness.tools.selectedDrawing()).toBeNull();
+});
+
+test('a Shift press over a drawing while one is selected leaves the Shift tool off', () => {
+  const harness = shiftPressHarness();
+  const drawingId = seedSelectedDrawing(harness);
+
+  harness.tools.beginPress(5, 1, SHIFT_PRESS);
+
+  expect(harness.startedTools).toEqual([]);
+  expect(harness.tools.selectedDrawing()).toEqual(selectionOf('a', drawingId, false, true));
+  expect(harness.cursors).toEqual([]);
+});
+
+for (const { name, press } of PRESSES_WITHOUT_SHIFT_START) {
+  test(`the Shift tool stays off on a press ${name}`, () => {
+    const harness = shiftPressHarness();
+
+    harness.tools.beginPress(50, 1, press);
+
+    expect(harness.startedTools).toEqual([]);
+    expect(harness.cursors).toEqual([]);
+  });
+}
+
+test('a Shift press leaves the Shift tool off while the active tool owns its presses', () => {
+  const harness = shiftPressHarness(['a']);
+
+  harness.tools.beginPress(50, 1, SHIFT_PRESS);
+
+  expect(harness.startedTools).toEqual([]);
+  expect(harness.cursors).toEqual([]);
+});
+
+test('an own pane paints a tool that owns its presses and holds a result, and no tool that holds none', () => {
+  const harness = buildToolSet({ toolIds: ['a', 'b'], placementToolIds: ['a', 'b'] });
+  harness.holdingResult.add('b');
+  harness.log.length = 0;
+
+  harness.tools.drawOnOwnPane(paneTarget(createStateContext()), INDICATOR_PANE_ID);
+
+  expect(paintLog(harness)).toEqual(['b:draw']);
 });

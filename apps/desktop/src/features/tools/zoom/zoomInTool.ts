@@ -1,22 +1,16 @@
-import { PRICE_PANE, type DrawingPaneId } from '../../chart/engine/drawings/drawingPaneStore';
 import type {
   ChartBitmapSpace,
   ChartDrawTarget,
-  ChartPointerDownPurpose,
   ChartPointerUpOutcome,
-  ChartTool,
   ChartToolHost,
 } from '../../chart/engine/tools/toolContract';
 import type { ChartZoomFrame } from '../../chart/engine/viewport/chartZoom';
 import { withOpacityPercent } from '../../../shared/theme/hexColor';
 import { palette } from '../../../shared/theme/palette';
-import {
-  anchorFromPointer,
-  fractionalSlotOf,
-  screenPointOf,
-  timePriceOf,
-  type TimePriceAnchor,
-} from '../geometry/anchorPoint';
+import { anchorFromPointer, fractionalSlotOf } from '../geometry/anchorPoint';
+import { paintsPlotOf } from '../geometry/paintsPlotOf';
+import type { CornerAnchors, PlacedCorners } from '../geometry/twoCornerGesture';
+import { TwoCornerTool } from '../geometry/twoCornerTool';
 
 /** Opacity of the frame's interior, in percent: faint enough to read the bars through it. */
 const FRAME_FILL_OPACITY_PERCENT = 12;
@@ -32,21 +26,6 @@ const FRAME_EDGE_COLOR = withOpacityPercent(palette.selection, FRAME_EDGE_OPACIT
 
 /** The edge of the frame, in device pixels: one whole pixel at every pixel ratio. */
 const FRAME_EDGE_PIXELS = 1;
-
-/** The span, in pane CSS px, two corners must exceed on an axis for the frame to zoom into an area. */
-const MIN_FRAME_SPAN_PX = 3;
-
-/** A point on a pane, in its CSS px. */
-interface PanePoint {
-  readonly x: number;
-  readonly y: number;
-}
-
-/** The two corners of the frame as the pane places them at this moment, in the order they were placed. */
-interface PlacedCorners {
-  readonly from: PanePoint;
-  readonly to: PanePoint;
-}
 
 /** The box a frame covers on its pane, in pane CSS px. */
 interface FrameBox {
@@ -64,58 +43,9 @@ interface FrameBox {
  * with a crisp one-pixel edge, on the pane it started on, and the zoom it asks for returns the chart
  * to the pointer.
  */
-export class ZoomInTool implements ChartTool {
-  /** The corner the first press placed, waiting for its second; null while no frame is drawn. */
-  private anchor: TimePriceAnchor | null = null;
-  /** The corner under the pointer now: the anchor itself until the pointer moves off it. */
-  private corner: TimePriceAnchor | null = null;
-  /** Whether a press is running, the only time a release or a cancel acts on the frame. */
-  private pressing = false;
-  /** The pane the frame started on, which its box, its zoom and its preview all belong to. */
-  private pane: DrawingPaneId = PRICE_PANE;
-
-  constructor(private readonly host: ChartToolHost) {}
-
-  /** A frame is waiting for its second corner or following the pointer to it. */
-  hasGesture(): boolean {
-    return this.anchor !== null;
-  }
-
-  /** Another tool was picked or the pointer was asked for, so the half-drawn frame goes with it. */
-  deactivate(): void {
-    this.dropFrame();
-  }
-
-  cancelGesture(): void {
-    this.dropFrame();
-  }
-
-  pointerDown(x: number, y: number, purpose: ChartPointerDownPurpose): boolean {
-    if (purpose !== 'startNewDrawing') {
-      return false;
-    }
-    const corner = cornerAt(this.host, x, y);
-    if (corner === null) {
-      return false;
-    }
-    if (this.anchor === null) {
-      // A frame belongs to the pane its first corner was pressed on, which the set keeps the gesture on.
-      this.pane = this.host.panes?.gesturePane() ?? PRICE_PANE;
-      this.anchor = corner;
-    }
-    this.corner = corner;
-    this.pressing = true;
-    this.host.requestRepaint();
-    return true;
-  }
-
-  pointerMove(x: number, y: number): boolean {
-    return this.trackCorner(x, y);
-  }
-
-  /** The pointer moving while no press runs still drags the frame's second corner over the pane. */
-  pointerHover(x: number, y: number): void {
-    this.trackCorner(x, y);
+export class ZoomInTool extends TwoCornerTool {
+  constructor(host: ChartToolHost) {
+    super(host, anchorFromPointer);
   }
 
   /**
@@ -123,23 +53,16 @@ export class ZoomInTool implements ChartTool {
    * sends after every release arrives as a cancel and leaves the waiting corner alone.
    */
   pointerUp(outcome: ChartPointerUpOutcome): boolean {
-    if (!this.pressing) {
-      return false;
-    }
-    this.pressing = false;
-    const { anchor, corner } = this;
-    if (anchor === null || corner === null) {
-      return false;
-    }
     if (outcome === 'cancelled') {
-      this.dropFrame();
-      return true;
+      return this.gesture.cancel();
     }
-    if (!this.framesArea()) {
-      // One corner alone frames no area: a still press places it and keeps waiting for the other.
-      return true;
+    const answer = this.gesture.release();
+    if (answer === 'ignored') {
+      return false;
     }
-    this.zoomInto(anchor, corner);
+    if (answer === 'framed') {
+      this.zoomIntoFrame();
+    }
     return true;
   }
 
@@ -153,112 +76,46 @@ export class ZoomInTool implements ChartTool {
 
   /** The box this pass paints: the frame drawn so far, over the plot of the pane it started on. */
   private paintedBox(target: ChartDrawTarget): FrameBox | null {
-    const placed = this.placedCorners();
-    if (placed === null || !paintsPlotOf(target, this.pane)) {
+    if (!paintsPlotOf(target, this.gesture.paneId)) {
       return null;
     }
-    return boxOf(placed.from, placed.to);
-  }
-
-  /** Follows the pointer with the second corner; answers whether a frame is being drawn here. */
-  private trackCorner(x: number, y: number): boolean {
-    if (this.anchor === null) {
-      return false;
-    }
-    const corner = cornerAt(this.host, x, y);
-    if (corner === null) {
-      return true;
-    }
-    this.corner = corner;
-    this.host.requestRepaint();
-    return true;
-  }
-
-  /** The two corners as the pane places them now, or null while the frame or a corner's pixel is missing. */
-  private placedCorners(): PlacedCorners | null {
-    const { anchor, corner } = this;
-    if (anchor === null || corner === null) {
-      return null;
-    }
-    const from = screenPointOf(this.host.geometry, anchor, 'timePrice');
-    const to = screenPointOf(this.host.geometry, corner, 'timePrice');
-    if (from === null || to === null) {
-      return null;
-    }
-    return { from, to };
-  }
-
-  /** Whether the corners lie apart now: within 3 px on both axes frames nothing. */
-  private framesArea(): boolean {
-    const placed = this.placedCorners();
+    const placed = this.gesture.placedCorners();
     if (placed === null) {
-      return false;
+      return null;
     }
-    return spansArea(placed.from, placed.to);
+    return boxOf(placed);
   }
 
   /** Hands the frame to the chart, dropping it first so none of it paints under the view the zoom shows. */
-  private zoomInto(anchor: TimePriceAnchor, corner: TimePriceAnchor): void {
-    const frame = this.frameOf(anchor, corner);
-    this.dropFrame();
+  private zoomIntoFrame(): void {
+    const corners = this.gesture.anchors();
+    if (corners === null) {
+      return;
+    }
+    const frame = this.frameOf(corners);
+    this.gesture.drop();
     this.host.zoomToFrame?.(frame);
   }
 
   /** The zoom a frame asks for: its pane, and the slots and prices its two corners read. */
-  private frameOf(anchor: TimePriceAnchor, corner: TimePriceAnchor): ChartZoomFrame {
+  private frameOf(corners: CornerAnchors): ChartZoomFrame {
     return {
-      paneId: this.pane,
-      fromSlot: fractionalSlotOf(this.host.barSeries, anchor.timeMs),
-      toSlot: fractionalSlotOf(this.host.barSeries, corner.timeMs),
-      fromPrice: anchor.price,
-      toPrice: corner.price,
+      paneId: this.gesture.paneId,
+      fromSlot: fractionalSlotOf(this.host.barSeries, corners.from.timeMs),
+      toSlot: fractionalSlotOf(this.host.barSeries, corners.to.timeMs),
+      fromPrice: corners.from.price,
+      toPrice: corners.to.price,
     };
   }
-
-  private dropFrame(): void {
-    this.pressing = false;
-    if (this.anchor === null) {
-      return;
-    }
-    this.anchor = null;
-    this.corner = null;
-    this.host.requestRepaint();
-  }
-}
-
-/**
- * The corner a pointer names: the time under x and the price under y as one anchor, or null while no
- * bar or no price lies under it. A frame needs both, so a corner keeps neither half alone.
- */
-function cornerAt(host: ChartToolHost, x: number, y: number): TimePriceAnchor | null {
-  const anchor = anchorFromPointer(host, x, y, 'timePrice');
-  if (anchor === null) {
-    return null;
-  }
-  return timePriceOf(anchor) ?? null;
-}
-
-/** Whether a layer pass paints the plot of that pane, over everything the pane holds. */
-function paintsPlotOf(target: ChartDrawTarget, pane: DrawingPaneId): boolean {
-  const { surface, depth } = target.layer;
-  if (depth !== 'aboveTradingOverlays' || (surface !== 'pane' && surface !== 'otherPane')) {
-    return false;
-  }
-  return (target.paneId ?? PRICE_PANE) === pane;
-}
-
-/** Whether two pane points lie far enough apart on either axis to frame an area. */
-function spansArea(from: PanePoint, to: PanePoint): boolean {
-  return Math.abs(from.x - to.x) > MIN_FRAME_SPAN_PX || Math.abs(from.y - to.y) > MIN_FRAME_SPAN_PX;
 }
 
 /** The box the two corners span on the pane, in pane CSS px. */
-function boxOf(anchor: PanePoint, corner: PanePoint): FrameBox {
+function boxOf(corners: PlacedCorners): FrameBox {
   return {
-    left: Math.min(anchor.x, corner.x),
-    right: Math.max(anchor.x, corner.x),
-    top: Math.min(anchor.y, corner.y),
-    bottom: Math.max(anchor.y, corner.y),
+    left: Math.min(corners.from.x, corners.to.x),
+    right: Math.max(corners.from.x, corners.to.x),
+    top: Math.min(corners.from.y, corners.to.y),
+    bottom: Math.max(corners.from.y, corners.to.y),
   };
 }
 

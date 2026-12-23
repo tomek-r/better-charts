@@ -1,6 +1,7 @@
 import { MagnetIcon } from './MagnetIcon';
 import { useMagnet } from './magnetSettings';
 import { RAIL_CONTROL_ICON_SIZE_PX } from '../rail/RailControlIcon';
+import { RailFlyout } from '../rail/RailFlyout';
 import { RailMenuEntry, type RailMenuProps } from '../rail/RailMenuEntry';
 import type { MagnetMode } from '../../chart/engine/tools/magnet';
 
@@ -31,7 +32,7 @@ interface MagnetMenuProps {
 /** The magnet's menu: its two modes, then whether indicator plots offer prices. */
 function MagnetMenu({ enabled, mode, snapToIndicators, onChooseMode, onToggleSnap }: MagnetMenuProps) {
   return (
-    <div className="tool-flyout" role="menu" aria-label={MAGNET_LABEL}>
+    <RailFlyout label={MAGNET_LABEL}>
       {MAGNET_MODES.map((option) => {
         // A mode is the magnet's only while the magnet is on: off, neither of them holds the magnet.
         const checked = enabled && option === mode;
@@ -60,7 +61,7 @@ function MagnetMenu({ enabled, mode, snapToIndicators, onChooseMode, onToggleSna
       >
         <span className="tool-flyout-label">{SNAP_LABEL}</span>
       </button>
-    </div>
+    </RailFlyout>
   );
 }
 

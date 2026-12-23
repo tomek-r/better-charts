@@ -108,6 +108,8 @@ export class ChartController {
   /** The layer, the runtime and the legend above, owned and torn down as one unit. */
   private readonly chartIndicators: ChartIndicators;
   onToolRelease?: () => void;
+  /** A Shift press started a chart tool, so the app shows it as the active one. */
+  onToolStart?: (toolId: string) => void;
   /** Whether a finished drawing keeps its tool active instead of returning to the pointer. */
   private staysInDrawingMode = false;
 
@@ -174,6 +176,7 @@ export class ChartController {
       crosshairStyle: () => this.crosshairStyle(),
       newDrawingStarted: () => options.newDrawingStarted?.(),
       toolReleased: () => this.onToolRelease?.(),
+      toolStarted: (toolId) => this.onToolStart?.(toolId),
       staysInDrawingMode: () => this.staysInDrawingMode,
       panesChanged: () => this.ownPanesChanged(),
       resetView: () => this.resetView(),
