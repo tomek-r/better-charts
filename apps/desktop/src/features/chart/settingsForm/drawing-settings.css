@@ -486,40 +486,6 @@
   background: var(--color-border);
 }
 
-/* The Current value line switch: a pill track whose round thumb sits right and turns accent while the line is on. */
-.drawing-settings-plot-type-switch {
-  box-sizing: border-box;
-  flex: 0 0 auto;
-  width: 28px;
-  height: 16px;
-  margin-left: auto;
-  padding: 2px;
-  border-radius: 999px;
-  background: var(--color-border);
-}
-
-.drawing-settings-plot-type-switch > span {
-  display: block;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--color-muted-strong);
-  transition:
-    transform 120ms ease-out,
-    background-color 120ms ease-out;
-}
-
-.drawing-settings-plot-type-row[aria-checked='true'] .drawing-settings-plot-type-switch > span {
-  transform: translateX(12px);
-  background: var(--color-accent);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .drawing-settings-plot-type-switch > span {
-    transition: none;
-  }
-}
-
 /* Coordinates tab: one row per anchor, its label on the left and its fields side by side on the right. */
 .drawing-settings-coordinate-list {
   display: flex;

@@ -1,4 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
+import { expectMenuSwitch } from './helpers/menuSwitchPage';
 import { gotoWithStub } from './helpers/tauriStub';
 
 /**
@@ -129,4 +130,14 @@ test('holding Shift, then releasing it, does not change the rail button', async 
   await page.keyboard.up('Shift');
   await expect(magnet).toHaveAttribute('aria-pressed', 'true');
   await expect(magnet).toHaveClass(/active/);
+});
+
+test('the indicator snapping row shows a switch that follows its state', async ({ page }) => {
+  await gotoWithStub(page);
+  await magnetButton(page).click();
+  const menu = await openMagnetMenu(page);
+  const snap = menu.getByRole('menuitemcheckbox', { name: 'Snap to indicators' });
+  await expectMenuSwitch(snap, 'off');
+  await snap.click();
+  await expectMenuSwitch(snap, 'on');
 });

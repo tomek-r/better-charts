@@ -3,6 +3,7 @@ import { useMagnet } from './magnetSettings';
 import { RAIL_CONTROL_ICON_SIZE_PX } from '../rail/RailControlIcon';
 import { RailFlyout } from '../rail/RailFlyout';
 import { RailMenuEntry, type RailMenuProps } from '../rail/RailMenuEntry';
+import { MenuSwitch } from '../../../shared/ui/popup/MenuSwitch';
 import type { MagnetMode } from '../../chart/engine/tools/magnet';
 
 const ROW_ICON_SIZE_PX = 20;
@@ -56,10 +57,11 @@ function MagnetMenu({ enabled, mode, snapToIndicators, onChooseMode, onToggleSna
         role="menuitemcheckbox"
         aria-checked={snapToIndicators}
         disabled={!enabled}
-        className={`tool-flyout-row${snapToIndicators ? ' selected' : ''}`}
+        className="tool-flyout-row"
         onClick={onToggleSnap}
       >
         <span className="tool-flyout-label">{SNAP_LABEL}</span>
+        <MenuSwitch />
       </button>
     </RailFlyout>
   );

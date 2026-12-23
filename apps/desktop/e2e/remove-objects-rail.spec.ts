@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { chartDrawings } from './helpers/drawingToolbarPage';
 import { attachedDefinitions } from './helpers/indicatorsDialog';
+import { expectMenuSwitch, menuSwitchTrackColor } from './helpers/menuSwitchPage';
 import { openChart } from './helpers/openChart';
 import {
   PRICE_DRAWING_ID,
@@ -186,4 +187,17 @@ test('the always-remove-locked switch survives a page reload', async ({ page }) 
   await expect(removeHead(page)).toBeVisible();
   const reopened = await openRemoveMenu(page);
   await expect(alwaysRemoveLockedSwitch(reopened)).toHaveAttribute('aria-checked', 'true');
+});
+
+test('the always-remove-locked row shows a switch that slides over and lights up while it is on', async ({ page }) => {
+  await openDeskOnChart(page);
+  const menu = await openRemoveMenu(page);
+  const toggle = alwaysRemoveLockedSwitch(menu);
+  await expectMenuSwitch(toggle, 'off');
+  const offTrackColor = await menuSwitchTrackColor(toggle);
+  await toggle.click();
+  await expectMenuSwitch(toggle, 'on');
+  expect(await menuSwitchTrackColor(toggle)).not.toBe(offTrackColor);
+  await toggle.click();
+  await expectMenuSwitch(toggle, 'off');
 });

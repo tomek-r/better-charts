@@ -1,0 +1,39 @@
+/* The on/off mark of a menu row: a pill track whose round thumb sits right and turns accent while the row is on. */
+.menu-switch {
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 16px;
+  margin-left: auto;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--color-border);
+  transition: background-color 120ms ease-out;
+}
+
+.menu-switch > span {
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--color-muted-strong);
+  transition:
+    transform 120ms ease-out,
+    background-color 120ms ease-out;
+}
+
+[aria-checked='true'] > .menu-switch {
+  background: var(--color-accent-border);
+}
+
+[aria-checked='true'] > .menu-switch > span {
+  transform: translateX(12px);
+  background: var(--color-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menu-switch,
+  .menu-switch > span {
+    transition: none;
+  }
+}

@@ -9,6 +9,7 @@ import {
 import { focusCheckedRow, handleMenuKey } from '../../../../shared/ui/popup/popupMenuKeys';
 import { useOutsidePress } from '../../../../shared/ui/popup/useOutsidePress';
 import { usePopupPlacement } from '../../../../shared/ui/popup/usePopupPlacement';
+import { MenuSwitch } from '../../../../shared/ui/popup/MenuSwitch';
 import { stringText } from '../inputs/settingInputFields';
 import type { SettingStyleFieldProps } from './settingStyleFieldProps';
 import { plotTypeIcon } from './plotTypeIcons';
@@ -71,9 +72,7 @@ function PriceLineRow({ checked, onToggle }: { readonly checked: boolean; readon
       onClick={onToggle}
     >
       <span className="drawing-settings-plot-type-label">{CURRENT_VALUE_LINE_LABEL}</span>
-      <span className="drawing-settings-plot-type-switch" aria-hidden="true">
-        <span />
-      </span>
+      <MenuSwitch />
     </button>
   );
 }
