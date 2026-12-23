@@ -779,6 +779,17 @@ Removing the indicator removes the drawings of its pane. Known limits:
   a click on another pane says so and places nothing.
 - A drawing stays on the pane it was placed on; it cannot be moved to another pane.
 
+The Zoom in tool closes the drawing tools of the rail and draws nothing that is kept: two clicks, or one drag, frame
+an area of a pane, and the chart then shows the framed bars and that pane shows the framed prices. The frame stays on
+its bars while the chart moves between the two clicks, corners within 3 px of each other frame nothing, and a press
+on a drawing or an order line starts the frame instead of moving either. Zooming returns to the pointer whatever the
+stay-in-drawing switch says.
+
+The Zoom out button stands right after the Zoom in tool and is no tool itself: it shows only while the chart can
+step a zoom back, and each press takes one step back, putting the view and the price scale that zoom replaced back
+as they were. It leaves the rail again once no step is left to take back. Resetting the view, another symbol and
+another timeframe drop the steps.
+
 The drawing magnet sits in the tool rail beside the drawing tools and is no tool itself: it starts off and weak,
 and its switch, its mode and its Snap to indicators choice are remembered. While it is on, a price placed or
 dragged on a pane snaps to the nearest price that pane offers at the bar under the pointer, and only the price

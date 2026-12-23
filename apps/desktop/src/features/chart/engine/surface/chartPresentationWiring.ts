@@ -1,7 +1,8 @@
-import type { IChartApi, ISeriesApi } from 'lightweight-charts';
+import type { IChartApi, ISeriesApi, SeriesType } from 'lightweight-charts';
 import type { BarSeriesController } from '../bars/barSeriesController';
 import type { ChartTypeBarSource } from '../bars/chartTypeBars';
 import { ChartDrawings } from '../drawings/chartDrawings';
+import { PRICE_PANE, type DrawingPaneId } from '../drawings/drawingPaneStore';
 import type { ChartIndicators } from '../indicators/chartIndicators';
 import type { IndicatorLayer } from '../indicators/indicatorLayer';
 import { IndicatorOwnPanes } from '../indicators/indicatorOwnPanes';
@@ -12,6 +13,8 @@ import type { PriceAxisTagsPrimitive } from '../quotes/priceAxisTagsPrimitive';
 import type { PriceLineController } from '../quotes/priceLineController';
 import type { DrawingMagnet } from '../tools/drawingMagnet';
 import { ChartToolSet } from '../tools/toolSet';
+import { ChartZoom } from '../viewport/chartZoom';
+import { ChartZoomViewport } from '../viewport/chartZoomViewport';
 import type { ViewportController } from '../viewport/viewportController';
 import type { ChartSizedLineAppearance } from './chartAppearance';
 import { ChartAppearanceController } from './chartAppearanceController';
@@ -87,6 +90,7 @@ export interface ChartPresentation extends ChartToolLayer {
   readonly scales: ChartScalesPresenter;
   readonly appearance: ChartAppearanceController;
   readonly liveBars: ChartLiveBars;
+  readonly zoom: ChartZoom;
 }
 
 /**
@@ -98,12 +102,35 @@ export interface ChartPresentation extends ChartToolLayer {
 export function createChartPresentation(input: ChartPresentationInput): ChartPresentation {
   const readouts = createReadouts(input);
   const history = createHistory(input, readouts);
-  const toolLayer = createToolLayer(input, readouts);
+  const toolLayer = createToolLayer(input, readouts, () => zoom);
   const scaleControls = new PriceScaleController(input.host, input.chart, input.candles);
   const scales = createScales(input, readouts, scaleControls);
   const appearance = new ChartAppearanceController(input.chart, input.view, scaleControls);
   const liveBars = createLiveBars(input);
-  return { ...toolLayer, history, readouts, scaleControls, scales, appearance, liveBars };
+  const zoom = createZoom(input, scaleControls);
+  return { ...toolLayer, history, readouts, scaleControls, scales, appearance, liveBars, zoom };
+}
+
+/**
+ * The zoom steps the chart's zoom commands take: they frame their slots through the viewport that owns the time
+ * scale and hold their prices on the pane's own series. A price scale they wrote leaves the `A` button showing
+ * the scale as it is now, and the chart repainting what it draws from it.
+ */
+function createZoom(input: ChartPresentationInput, scaleControls: PriceScaleController): ChartZoom {
+  return new ChartZoom(new ChartZoomViewport(input.view, input.data), seriesOnPane(input), () => {
+    scaleControls.sync();
+    input.repaint();
+  });
+}
+
+/** The series a frame's prices are held on: the candles on the price pane, an own pane's own series. */
+function seriesOnPane(input: ChartPresentationInput): (paneId: DrawingPaneId) => ISeriesApi<SeriesType> | undefined {
+  return (paneId) => {
+    if (paneId === PRICE_PANE) {
+      return input.candles;
+    }
+    return input.indicatorLayer.ownPanes().find((own) => own.instanceId === paneId)?.series[0];
+  };
 }
 
 /** The bar history the chart scrolls back through, re-anchored as pages of older bars arrive. */
@@ -143,12 +170,21 @@ function createReadouts(input: ChartPresentationInput): ChartReadouts {
 
 /**
  * The tools, the drawings they place and the pane stacking that places each host series among the
- * pane's own. The set and the drawings reach each other through closures: neither asks the other
- * anything until a gesture or a command arrives, long after this layer is complete.
+ * pane's own. The set, the drawings and the chart's zoom steps reach each other through closures:
+ * none asks another anything until a gesture or a command arrives, long after this layer is complete.
  */
-function createToolLayer(input: ChartPresentationInput, readouts: ChartReadouts): ChartToolLayer {
+function createToolLayer(
+  input: ChartPresentationInput,
+  readouts: ChartReadouts,
+  zoomSteps: () => ChartZoom,
+): ChartToolLayer {
   const indicatorPanes = new IndicatorOwnPanes(input.indicatorLayer, input.host);
   const viewport = (): RenderViewport => input.view.viewport();
+  /** Makes the default tool active again and tells the app, which the stay-in-drawing switch may skip. */
+  const returnToDefault = (): void => {
+    tools.returnToDefaultTool();
+    input.toolReleased();
+  };
   const tools = new ChartToolSet(
     input.indicatorWiring.toolDefinitions,
     input.indicatorWiring.defaultToolId,
@@ -164,8 +200,12 @@ function createToolLayer(input: ChartPresentationInput, readouts: ChartReadouts)
         if (input.staysInDrawingMode()) {
           return;
         }
-        tools.returnToDefaultTool();
-        input.toolReleased();
+        returnToDefault();
+      },
+      // Zooming always returns to the pointer, whatever the stay-in-drawing switch says.
+      zoomToFrame: (frame) => {
+        zoomSteps().zoomTo(frame);
+        returnToDefault();
       },
       formatTimeLabel: (timeMs) => readouts.timeLabels.timeLabel(timeMs),
     },

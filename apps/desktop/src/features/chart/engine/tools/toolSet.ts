@@ -18,6 +18,7 @@ import type {
   ChartToolPanes,
   ChartToolResetReason,
 } from './toolContract';
+import { ownsPresses } from './toolContract';
 import type { ToolEntry } from './toolEntries';
 import { ChartToolPainter } from './toolSetPainter';
 
@@ -125,9 +126,9 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
     this.listeners.cursorChanged(this.activeEntry.definition.cursor);
   }
 
-  /** Whether a tool that places drawings (not a pointer tool) is active. */
+  /** Whether the active tool owns its presses: it places drawings, or claims presses without placing one. */
   isPlacementToolActive(): boolean {
-    return this.activeEntry.definition.placesDrawings;
+    return ownsPresses(this.activeEntry.definition);
   }
 
   /** Whether Shift is held right now, which every tool's host answers its gesture from. */
@@ -210,14 +211,14 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
   }
 
   /**
-   * One own pane's layer pass: the preview of the gesture running on that pane, from the tools that
-   * place drawings. A gesture belongs to one pane, so a tool with none running here paints nothing.
+   * One own pane's layer pass: the preview of the gesture running on that pane, from the tools that own
+   * their presses. A gesture belongs to one pane, so a tool with none running here paints nothing.
    */
   drawOnOwnPane(target: ChartDrawTarget, paneId: string): void {
     this.painter.drawOnOwnPane(target, paneId);
   }
 
-  /** One own pane's axis pass: every tool that places drawings paints it in that pane's own scale. */
+  /** One own pane's axis pass: every tool that owns its presses paints it in that pane's own scale. */
   drawOwnPaneAxis(target: ChartDrawTarget, paneId: string): void {
     this.painter.drawOwnPaneAxis(target, paneId);
   }
@@ -523,12 +524,12 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
   }
 
   /**
-   * A press with no placement tool active picks the topmost drawing under the pointer, or
-   * clears the selection on a miss. While a placement tool is active a press belongs to it,
-   * so the selection stays as it was.
+   * A press with no tool owning its presses picks the topmost drawing under the pointer, or clears the
+   * selection on a miss. While a tool owns the press it belongs to that tool, so the selection stays as
+   * it was.
    */
   private selectDrawingAt(x: number, y: number): void {
-    if (this.activeEntry.definition.placesDrawings) {
+    if (ownsPresses(this.activeEntry.definition)) {
       return;
     }
     this.registry.selectDrawingAt(x, y, this.geometry.currentPane());

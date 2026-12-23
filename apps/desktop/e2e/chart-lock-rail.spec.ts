@@ -7,13 +7,13 @@ import {
   LOCK_SWITCH,
   anchorPoint,
   chooseRailRow,
+  dragBetween,
   openDeskOnChart,
   openDeskWithTrendLine,
   openRailMenu,
   placeTrendLine,
   railHead,
   savedLineAnchors,
-  type PagePoint,
 } from './helpers/railModeSwitchPage';
 import { gotoWithStub } from './helpers/tauriStub';
 
@@ -61,17 +61,6 @@ const LINE_END_LOCKED_DRAG: AnchorClick = [6, 0.6];
  * than the end was placed at, so the drag would move it whichever side the lock failed to hold.
  */
 const LINE_END_MOVED: AnchorClick = [6, 0.25];
-
-/** The pointer steps one drag takes, so the chart sees a drag and not one jump. */
-const DRAG_STEPS = 8;
-
-/** Presses at `from` and drags to `to`, as dragging a drawing's point does. */
-async function dragBetween(page: Page, from: PagePoint, to: PagePoint): Promise<void> {
-  await page.mouse.move(from.x, from.y);
-  await page.mouse.down();
-  await page.mouse.move(to.x, to.y, { steps: DRAG_STEPS });
-  await page.mouse.up();
-}
 
 /** The arrow key that has a row to step to from a row standing at `index`: up from any row but the topmost. */
 function stepKey(index: number): string {

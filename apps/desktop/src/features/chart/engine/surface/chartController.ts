@@ -23,6 +23,7 @@ import {
   sameTradingDisplayOptions,
   type TradingDisplayOptions,
 } from '../trading/tradingDisplayOptions';
+import type { ChartZoom } from '../viewport/chartZoom';
 import { ViewportController, type DiagnosticViewport } from '../viewport/viewportController';
 import type { ChartDrawTarget, ChartToolResetReason } from '../tools/toolContract';
 import { DrawingMagnet } from '../tools/drawingMagnet';
@@ -94,6 +95,8 @@ export class ChartController {
   private readonly history: ChartHistory;
   /** Selection, user commands and saved records of the chart's drawings. */
   readonly drawings: ChartDrawings;
+  /** The zoom steps the user took, which the zoom commands walk back newest first. */
+  readonly zoom: ChartZoom;
   /** The drawings on the indicators' own panes. */
   readonly ownPanes: OwnPanePainter;
   /** The indicator the user has selected, if any: the chart selects one object at a time. */
@@ -189,6 +192,7 @@ export class ChartController {
     this.scales = parts.scales;
     this.appearance = parts.appearance;
     this.liveBars = parts.liveBars;
+    this.zoom = parts.zoom;
     this.primitive = new WorkspacePrimitive(this, this.overlayState);
     this.candles.attachPrimitive(this.primitive);
     [this.priceTags, this.pointer.labels].forEach((primitive) => this.candles.attachPrimitive(primitive));
@@ -228,6 +232,10 @@ export class ChartController {
    */
   replaceHistory(candles: readonly Candle[], options: ReplaceHistoryOptions = {}): boolean {
     const viewportMode = options.viewportMode ?? HistoryViewportMode.Reset;
+    // Steps taken over the bars of one timeframe frame slots of that timeframe; another one's are gone with it.
+    if (options.timeframe !== undefined && options.timeframe !== this.data.timeframe) {
+      this.zoom.clear();
+    }
     if (this.chartTypeBars.replace(candles, { timeframe: options.timeframe, viewportMode })) {
       return false;
     }
@@ -242,6 +250,8 @@ export class ChartController {
     if (!this.bars.length || this.removed) {
       return;
     }
+    // A reset is the view the user asked for as the new starting point, so no step may lead back past it.
+    this.zoom.clear();
     this.resetPaneToEnd();
     // A reset returns the default zoom, which leaves the footprint style's columns too narrow to read.
     this.readouts.ensureFootprintRoom();
@@ -298,6 +308,8 @@ export class ChartController {
   setSymbol(symbol: string): void {
     if (symbol !== this.symbol) {
       this.scales.changeSymbolTag(symbol);
+      // The other instrument's bars are another set of slots: the steps taken over these stay behind.
+      this.zoom.clear();
     }
     this.symbol = symbol;
     this.readouts.refresh();

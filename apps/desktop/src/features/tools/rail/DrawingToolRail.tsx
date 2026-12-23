@@ -9,10 +9,29 @@ import { LockRailControl, LOCK_RAIL_ID } from '../lock/LockRailControl';
 import { HideRailControl, HIDE_RAIL_ID } from '../hide/HideRailControl';
 import { RemoveRailControl, REMOVE_RAIL_ID } from '../remove/RemoveRailControl';
 import type { RailMenuProps } from './RailMenuEntry';
+import { RailControlIcon, type RailControlIconName } from './RailControlIcon';
 import { useRailFlyout } from './useRailFlyout';
 import { useChartDrawn } from '../../chart/useChartDrawn';
+import { ZoomOutRailButton } from '../zoom/ZoomOutRailButton';
 
 const DIRECT_BUTTON_ICON_SIZE_PX = 26;
+
+/** The Zoom in tool: the Zoom out control stands right after that tool's entry, where the registry puts it. */
+const ZOOM_IN_TOOL_ID: ChartToolId = 'zoom-in';
+
+/** The rail control glyph a direct button draws in place of its own tool icon, by tool id. */
+const DIRECT_BUTTON_CONTROL_GLYPH: Partial<Record<ChartToolId, RailControlIconName>> = {
+  'zoom-in': 'zoom-in',
+};
+
+/** A direct button's glyph: the rail control it shares a command with, or the tool's own icon. */
+function DirectButtonIcon({ id }: { id: ChartToolId }) {
+  const glyph = DIRECT_BUTTON_CONTROL_GLYPH[id];
+  if (glyph !== undefined) {
+    return <RailControlIcon name={glyph} size={DIRECT_BUTTON_ICON_SIZE_PX} />;
+  }
+  return <DrawingToolIcon name={id} size={DIRECT_BUTTON_ICON_SIZE_PX} />;
+}
 
 /** One rail entry: a flyout group, standing where its first member stands, or a lone button. */
 type RailItem =
@@ -94,6 +113,8 @@ function railMenuProps(id: string, rail: ReturnType<typeof useRailFlyout>): Rail
  * taking the chevron away with it; a click outside closes it too. The tab is revealed by the
  * pointer, so it reappears on the next hover.
  *
+ * The Zoom out control follows the Zoom in tool and stands only while the chart can step a zoom back; it is a
+ * control and no tool, so the active tool stays put, as with the switches below.
  * The magnet, the stay-in-drawing switch, the lock and the hide close the rail behind a separator of their own, and
  * the remove objects entry follows behind another. The magnet's head switches the magnet on and off, the lock's
  * head switches the lock its mode names, and the hide's head hides or shows the part its mode names, each with its
@@ -141,13 +162,16 @@ export function DrawingToolRail({
               onPick={pick}
             />
           ) : (
-            <RailButton
-              label={item.plugin.label}
-              active={activeChartToolId === item.plugin.id}
-              onPress={() => pick(item.plugin.id)}
-            >
-              <DrawingToolIcon name={item.plugin.id} size={DIRECT_BUTTON_ICON_SIZE_PX} />
-            </RailButton>
+            <>
+              <RailButton
+                label={item.plugin.label}
+                active={activeChartToolId === item.plugin.id}
+                onPress={() => pick(item.plugin.id)}
+              >
+                <DirectButtonIcon id={item.plugin.id} />
+              </RailButton>
+              {item.plugin.id === ZOOM_IN_TOOL_ID && <ZoomOutRailButton />}
+            </>
           )}
         </Fragment>
       ))}

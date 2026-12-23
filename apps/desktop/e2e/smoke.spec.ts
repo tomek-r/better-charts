@@ -283,20 +283,25 @@ test('the chart paints when the webview reports the invalid language tag "C" (Li
 });
 
 test.describe('tool rail', () => {
-  test('the rail keeps its ten entries, ending with remove; menus start closed', async ({ page }) => {
+  test('the rail keeps its eleven entries, ending with remove; menus start closed', async ({ page }) => {
     const { pageErrors, consoleErrors } = await gotoWithStub(page);
     const buttons = page.locator('.tool-rail .tool-rail-btn');
-    await expect(buttons).toHaveCount(10);
+    await expect(buttons).toHaveCount(11);
     await expect(buttons.nth(0)).toHaveAttribute('aria-label', 'Pointer tools');
     await expect(buttons.nth(1)).toHaveAttribute('aria-label', 'Trend line tools');
     await expect(buttons.nth(2)).toHaveAttribute('aria-label', 'Fibonacci and Gann tools');
     await expect(buttons.nth(3)).toHaveAttribute('aria-label', 'Forecasting and measuring tools');
     await expect(buttons.nth(4)).toHaveAttribute('aria-label', 'Brushes, arrows and shapes');
-    await expect(buttons.nth(5)).toHaveAttribute('aria-label', 'Magnet');
-    await expect(buttons.nth(6)).toHaveAttribute('aria-label', 'Stay in drawing mode');
-    await expect(buttons.nth(7)).toHaveAttribute('aria-label', 'Lock');
-    await expect(buttons.nth(8)).toHaveAttribute('aria-label', 'Hide');
-    await expect(buttons.nth(9)).toHaveAttribute('aria-label', 'Remove objects');
+    await expect(buttons.nth(5)).toHaveAttribute('aria-label', 'Zoom in');
+    await expect(buttons.nth(6)).toHaveAttribute('aria-label', 'Magnet');
+    await expect(buttons.nth(7)).toHaveAttribute('aria-label', 'Stay in drawing mode');
+    await expect(buttons.nth(8)).toHaveAttribute('aria-label', 'Lock');
+    await expect(buttons.nth(9)).toHaveAttribute('aria-label', 'Hide');
+    await expect(buttons.nth(10)).toHaveAttribute('aria-label', 'Remove objects');
+    // The Zoom out control follows the Zoom in tool and stands only while the chart can step a zoom back,
+    // so before any zoom the eleven buttons above are all the rail holds.
+    const zoomOut = page.locator('.tool-rail').getByRole('button', { name: 'Zoom out', exact: true });
+    await expect(zoomOut).toHaveCount(0);
     // The magnet opens the rail's section of non-tool entries: the magnet, the stay-in-drawing switch, the lock
     // and the hide. The remove objects entry stands behind a separator of its own at the rail's end.
     await expect(page.locator('.tool-rail > :nth-last-child(7)')).toHaveClass('tool-rail-sep');

@@ -2,6 +2,7 @@ import type { ChartDrawingPoint, ChartDrawingRecord, ChartDrawingSelection } fro
 import type { DrawingTimeframeVisibility } from './timeframeVisibility';
 import type { DrawingStackEntry, DrawingZOrder } from './drawingStack';
 import type { SettingValues } from '../settings/settingInputs';
+import { Listeners } from '../surface/listeners';
 
 /** What removing every drawing of the chart asks: whether the locked ones go too. */
 export interface DeleteDrawingsOptions {
@@ -64,25 +65,6 @@ export type ChartLayerEntry =
 
 /** The bars row, shared: it carries no state, so one object serves every list. */
 const BARS_LAYER_ENTRY: ChartLayerEntry = { kind: 'bars' };
-
-/** The listeners of one event: adding one answers the function that removes it again. */
-class Listeners<Args extends unknown[]> {
-  private readonly listeners = new Set<(...args: Args) => void>();
-
-  add(listener: (...args: Args) => void): () => void {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  }
-
-  emit(...args: Args): void {
-    // A listener may unsubscribe while it runs, so the loop runs over the listeners as they were.
-    for (const listener of [...this.listeners]) {
-      listener(...args);
-    }
-  }
-}
 
 /**
  * The chart's drawings as the app sees them: the selection, the user's commands on it, the layering

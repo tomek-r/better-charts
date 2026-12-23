@@ -37,6 +37,11 @@ export function railHead(page: Page, railSwitch: RailSwitch): Locator {
   return railEntry(page, railSwitch).getByRole('button', { name: railSwitch.label, exact: true });
 }
 
+/** The rail's own button carrying one label: the tools are picked there, never on the chart's controls. */
+export function railButton(page: Page, label: string): Locator {
+  return page.locator('.tool-rail').getByRole('button', { name: label, exact: true });
+}
+
 /** Opens the switch's menu from the arrow tab, which the pointer reveals, and answers the menu. */
 export async function openRailMenu(page: Page, railSwitch: RailSwitch): Promise<Locator> {
   const entry = railEntry(page, railSwitch);
@@ -52,6 +57,17 @@ export async function chooseRailRow(page: Page, railSwitch: RailSwitch, row: str
   const menu = await openRailMenu(page, railSwitch);
   await menu.getByRole('menuitemradio', { name: row }).click();
   await expect(menu).toHaveCount(0);
+}
+
+/** The pointer steps one drag takes, so the chart sees a drag and not one jump. */
+const DRAG_STEPS = 8;
+
+/** Presses at `from` and drags to `to`, as dragging a drawing's point or framing with the pointer does. */
+export async function dragBetween(page: Page, from: PagePoint, to: PagePoint): Promise<void> {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: DRAG_STEPS });
+  await page.mouse.up();
 }
 
 /** The trend line tool's row in the drawing flyout. */
