@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { formatPointPrice } from '../src/features/chart/engine/drawings/drawingRecord';
+import type { SettingValues } from '../src/features/chart/engine/settings/settingInputs';
 import { resolveSettingValues } from '../src/features/chart/engine/settings/settingsSchema';
 import type { ChartDrawingPaintTarget, ChartTool } from '../src/features/chart/engine/tools/toolContract';
 import type { ChartToolPlugin } from '../src/features/tools/chartToolPlugin';
@@ -9,10 +10,21 @@ import {
   TEXT_BOLD_INPUT_ID,
   TEXT_COLOR_INPUT_ID,
   TEXT_FONT_SIZE_INPUT_ID,
+  TEXT_INPUT_ID,
   TEXT_ITALIC_INPUT_ID,
 } from '../src/features/tools/lines/lineSettings';
 import { flagMarkPlugin } from '../src/features/tools/notes/flagMarkPlugin';
 import { priceLabelPlugin } from '../src/features/tools/notes/priceLabelPlugin';
+import { TEXT_LINE_HEIGHT } from '../src/features/tools/notes/textBlock';
+import {
+  MIN_TEXT_NOTE_WRAP_WIDTH,
+  TEXT_NOTE_BACKGROUND_STYLE_ID,
+  TEXT_NOTE_BORDER_STYLE_ID,
+  TEXT_NOTE_WRAP_INPUT_ID,
+  TEXT_NOTE_WRAP_WIDTH_INPUT_ID,
+} from '../src/features/tools/notes/textNoteSettings';
+import { textPlugin } from '../src/features/tools/notes/textPlugin';
+import { withOpacityPercent } from '../src/shared/theme/hexColor';
 import { palette } from '../src/shared/theme/palette';
 import { createPreviewToolHost } from './helpers/fakeToolHost';
 import { TEXT_CHAR_WIDTH_PX, withMeasuringDocument } from './helpers/measuringDocument';
@@ -29,11 +41,11 @@ import {
 } from './helpers/onePointTool';
 
 /**
- * The two note tools: the drawing each places with one press and the rail group it sits in, the boxes a
- * press selects a Flag mark and a Price label on, and the price text a Price label writes and rewrites as
- * its anchor moves. Pure Node, no browser: every press goes straight to the tool class on the preview host,
- * and a label that measures its text runs inside a document whose canvases measure every character at one
- * width.
+ * The note tools: the drawing each places with one press and the rail group it sits in, the boxes a press
+ * selects a Flag mark and a Price label on, the price text a Price label writes and rewrites as its anchor
+ * moves, and the block a Text note lays its text out in, outlines and resizes. Pure Node, no browser: every
+ * press goes straight to the tool class on the preview host, and a note that measures its text runs inside a
+ * document whose canvases measure every character at one width.
  */
 
 /** The host a case drives a note tool on. */
@@ -87,8 +99,46 @@ const ANCHOR_DRAG_TO: PaneSpot = [140, 180];
 /** The Style tab rows a price label declares: its bubble's background and its border colours. */
 const PRICE_LABEL_STYLE_IDS: readonly string[] = ['background', 'border'];
 
+/** The pane spot a Text note is pressed on, in pane CSS px: the top left corner of its block. */
+const TEXT_PRESS: PaneSpot = [100, 150];
+
+/** The text size a Text note starts at, and the padding its block holds around its text on every side. */
+const TEXT_NOTE_FONT_SIZE_PX = 14;
+const TEXT_BLOCK_PADDING_PX = TEXT_NOTE_FONT_SIZE_PX / 6;
+
+/** The text a Text note case writes: one short enough for one line, and one wider than the wrap width. */
+const NOTE_TEXT = 'Note';
+const WRAPPED_TEXT = 'ABCDEFGHIJKLMNOPQRSTUVWXY';
+
+/** The width a Text note wraps its text at, and how many characters of it fit one line at the measured width. */
+const TEXT_NOTE_WRAP_WIDTH_PX = 200;
+const WRAPPED_LINE_LENGTH = TEXT_NOTE_WRAP_WIDTH_PX / TEXT_CHAR_WIDTH_PX;
+
+/** The lines the wrapped text breaks into at the wrap width, which the wrap cases measure their block at. */
+const WRAPPED_LINE_COUNT = 2;
+
+/** How far right of its grip a wrap handle drag case moves the pointer, in pane CSS px. */
+const WRAP_DRAG_PX = 40;
+
+/** The opacities the selection blue is drawn at in a Text note's outline and in its background, in percent. */
+const TEXT_NOTE_OUTLINE_OPACITY_PERCENT = 40;
+const TEXT_NOTE_BACKGROUND_OPACITY_PERCENT = 30;
+
+/** The outline a selected Text note wears: the selection blue at 40% opacity. */
+const TEXT_NOTE_OUTLINE_COLOR = withOpacityPercent(palette.selection, TEXT_NOTE_OUTLINE_OPACITY_PERCENT);
+
+/** The background a Text note starts with: the selection blue at 30% opacity, behind its text alone. */
+const TEXT_NOTE_BACKGROUND_COLOR = withOpacityPercent(palette.selection, TEXT_NOTE_BACKGROUND_OPACITY_PERCENT);
+
+/** The settings of a Text note that wraps its text, which every wrap case places. */
+const WRAPPED_NOTE_SETTINGS: SettingValues = {
+  [TEXT_INPUT_ID]: WRAPPED_TEXT,
+  [TEXT_NOTE_WRAP_INPUT_ID]: true,
+};
+
 /** Each note tool, in rail order, with the pane spot its one press lands on. */
 const NOTE_PLACEMENTS: readonly { readonly plugin: ChartToolPlugin; readonly press: PaneSpot }[] = [
+  { plugin: textPlugin, press: TEXT_PRESS },
   { plugin: priceLabelPlugin, press: PRICE_LABEL_PRESS },
   { plugin: flagMarkPlugin, press: FLAG_PRESS },
 ];
@@ -101,16 +151,31 @@ interface BubbleBox {
   readonly bottom: number;
 }
 
+/** The block one Text note covers from its press spot, in pane CSS px. */
+interface TextNoteBlock {
+  readonly right: number;
+  readonly middleY: number;
+}
+
+/** A Text note placed on its own preview host, with the drawing it made. */
+interface PlacedTextNote {
+  readonly tool: ChartTool;
+  readonly drawingId: string;
+}
+
 /** The anchor point a price label stands on, and the price its anchor holds. */
 interface AnchorPlace {
   readonly point: PanePoint;
   readonly price: number;
 }
 
-/** One note placed with its one press on the host a case drives it on. */
+/**
+ * One note placed with its one press on the host a case drives it on: a note that lays its text out while
+ * it is placed measures inside a document whose canvas measures text.
+ */
 function placeNote(plugin: ChartToolPlugin, press: PaneSpot, host: NoteHost): ChartTool {
   const tool = new plugin.toolClass(host);
-  clickPane(tool, press);
+  withMeasuringDocument(() => clickPane(tool, press));
   return tool;
 }
 
@@ -156,13 +221,70 @@ function flagEdgeSpots(inset: number): readonly PaneSpot[] {
   ];
 }
 
-/** The texts a paint of one drawing writes, on a recording canvas that answers the arc joins a bubble traces. */
-function paintedTextsOf(tool: ChartTool, drawingId: string): readonly string[] {
+/**
+ * Every paint op of one drawing, on a recording canvas that answers the arc joins a bubble traces. The
+ * paint draws through that recording canvas itself, so every op records the style it painted in.
+ */
+function paintedOpsOf(tool: ChartTool, drawingId: string): readonly PaintOp[] {
   const ops: PaintOp[] = [];
-  const context = createRecordingCtx((op) => ops.push(op));
-  const target = { context: { ...context, arcTo: () => undefined } } as unknown as ChartDrawingPaintTarget;
+  const context = Object.assign(
+    createRecordingCtx((op) => ops.push(op)),
+    { arcTo: () => undefined },
+  );
+  const target = { context } as unknown as ChartDrawingPaintTarget;
   tool.drawDrawing?.(target, drawingId);
-  return ops.flatMap((op) => (op.kind === 'fillText' && op.text !== undefined ? [op.text] : []));
+  return ops;
+}
+
+/** The texts a paint of one drawing writes. */
+function paintedTextsOf(tool: ChartTool, drawingId: string): readonly string[] {
+  const texts: string[] = [];
+  for (const op of paintedOpsOf(tool, drawingId)) {
+    if (op.kind === 'fillText' && op.text !== undefined) {
+      texts.push(op.text);
+    }
+  }
+  return texts;
+}
+
+/** The ops of one drawing that painted in one kind and one colour. */
+function opsOf(tool: ChartTool, drawingId: string, kind: PaintOp['kind'], color: string): readonly PaintOp[] {
+  return paintedOpsOf(tool, drawingId).filter((op) => op.kind === kind && op.style === color);
+}
+
+/** The strokes of one drawing painted in the outline colour a selected Text note wears. */
+function outlineOpsOf(tool: ChartTool, drawingId: string): readonly PaintOp[] {
+  return opsOf(tool, drawingId, 'stroke', TEXT_NOTE_OUTLINE_COLOR);
+}
+
+/** The block a Text note covers from its press spot: its lines at one line height each, padded on every side. */
+function textNoteBlockOf(lines: number, lineWidth: number): TextNoteBlock {
+  const width = lineWidth + 2 * TEXT_BLOCK_PADDING_PX;
+  const height = lines * TEXT_NOTE_FONT_SIZE_PX * TEXT_LINE_HEIGHT + 2 * TEXT_BLOCK_PADDING_PX;
+  return { right: TEXT_PRESS[0] + width, middleY: TEXT_PRESS[1] + height / 2 };
+}
+
+/** Checks that a press a pixel inside the block's right edge selects the note, and one past it misses. */
+function expectBlockRightEdge(tool: ChartTool, drawingId: string, box: TextNoteBlock): void {
+  expect(drawingsOf(tool).hits(drawingId, box.right - INSIDE_EDGE_PX, box.middleY)).toBe(true);
+  expect(drawingsOf(tool).hits(drawingId, box.right + OUTSIDE_EDGE_PX, box.middleY)).toBe(false);
+}
+
+/** A Text note placed on the host with the settings the case gives it, resolved against the tool's own. */
+function placeTextNote(settings: SettingValues = {}, host: NoteHost = createPreviewToolHost()): PlacedTextNote {
+  const tool = placeNote(textPlugin, TEXT_PRESS, host);
+  const drawingId = soleDrawingId(tool);
+  drawingsOf(tool).setSettings(drawingId, resolveSettingValues(textPlugin, settings));
+  return { tool, drawingId };
+}
+
+/** Selects a wrapped Text note and grabs its wrap handle, answering the pane point the handle stood on. */
+function grabWrapHandle(tool: ChartTool, drawingId: string): PanePoint {
+  drawingsOf(tool).select(drawingId);
+  const box = textNoteBlockOf(WRAPPED_LINE_COUNT, TEXT_NOTE_WRAP_WIDTH_PX);
+  const handle = { x: box.right, y: box.middleY };
+  expect(tool.pointerDown?.(handle.x, handle.y, 'editExistingDrawing')).toBe(true);
+  return handle;
 }
 
 /** Drags a note's anchor: selects the drawing, presses its anchor dot and moves the pointer to another spot. */
@@ -174,8 +296,8 @@ function dragAnchor(tool: ChartTool, drawingId: string, from: PanePoint, to: Pan
   tool.pointerUp?.('released');
 }
 
-test('the two note tools sit in the text and notes rail group', () => {
-  expect(NOTE_PLACEMENTS.map(({ plugin }) => plugin.id)).toEqual(['priceLabel', 'flagMark']);
+test('the three note tools sit in the text and notes rail group', () => {
+  expect(NOTE_PLACEMENTS.map(({ plugin }) => plugin.id)).toEqual(['text', 'priceLabel', 'flagMark']);
   for (const { plugin } of NOTE_PLACEMENTS) {
     expect(plugin.railGroup).toEqual(NOTES_SECTION);
   }
@@ -183,8 +305,7 @@ test('the two note tools sit in the text and notes rail group', () => {
 
 test('each note tool places one drawing with one press', () => {
   for (const { plugin, press } of NOTE_PLACEMENTS) {
-    const tool = new plugin.toolClass(createPreviewToolHost());
-    clickPane(tool, press);
+    const tool = placeNote(plugin, press, createPreviewToolHost());
     expect(drawingsOf(tool).drawingIds()).toHaveLength(1);
   }
 });
@@ -297,4 +418,129 @@ test('dragging the anchor of a Price label writes its new price', () => {
     expect(movedPrice).not.toBe(anchor.price);
     expect(paintedTextsOf(tool, drawingId)).toEqual([formatPointPrice(movedPrice, PRICE_DIGITS)]);
   });
+});
+
+test('a Text note offers the text look rows, then its wrap rows, and its background and border styles', () => {
+  expect(inputIdsOf(textPlugin)).toEqual([
+    TEXT_INPUT_ID,
+    TEXT_COLOR_INPUT_ID,
+    TEXT_FONT_SIZE_INPUT_ID,
+    TEXT_BOLD_INPUT_ID,
+    TEXT_ITALIC_INPUT_ID,
+    TEXT_NOTE_WRAP_INPUT_ID,
+    TEXT_NOTE_WRAP_WIDTH_INPUT_ID,
+  ]);
+  expect((textPlugin.styles ?? []).map((style) => style.id)).toEqual([
+    TEXT_NOTE_BACKGROUND_STYLE_ID,
+    TEXT_NOTE_BORDER_STYLE_ID,
+  ]);
+});
+
+test('a Text note starts in the selection blue at 14 px, upright and unwrapped, its block unpainted', () => {
+  const tool = placeNote(textPlugin, TEXT_PRESS, createPreviewToolHost());
+  const { settings } = exportedRecordOf(tool);
+  expect(settings[TEXT_COLOR_INPUT_ID]).toBe(palette.selection);
+  expect(settings[TEXT_FONT_SIZE_INPUT_ID]).toBe(TEXT_NOTE_FONT_SIZE_PX);
+  expect(settings[TEXT_BOLD_INPUT_ID]).toBe(false);
+  expect(settings[TEXT_ITALIC_INPUT_ID]).toBe(false);
+  expect(settings[TEXT_NOTE_WRAP_INPUT_ID]).toBe(false);
+  expect(settings[TEXT_NOTE_WRAP_WIDTH_INPUT_ID]).toBe(TEXT_NOTE_WRAP_WIDTH_PX);
+  expect(inputRowOf(textPlugin, TEXT_NOTE_WRAP_WIDTH_INPUT_ID)).toMatchObject({
+    minValue: MIN_TEXT_NOTE_WRAP_WIDTH,
+  });
+  expect(readFillStyle(settings, TEXT_NOTE_BACKGROUND_STYLE_ID)).toEqual({
+    visible: false,
+    color: TEXT_NOTE_BACKGROUND_COLOR,
+  });
+  expect(readFillStyle(settings, TEXT_NOTE_BORDER_STYLE_ID)).toEqual({ visible: false, color: palette.muted });
+});
+
+test('a Text note block is padded by a sixth of its size around the one line of text it holds', () => {
+  withMeasuringDocument(() => {
+    const { tool, drawingId } = placeTextNote({ [TEXT_INPUT_ID]: NOTE_TEXT });
+    expectBlockRightEdge(tool, drawingId, textNoteBlockOf(1, NOTE_TEXT.length * TEXT_CHAR_WIDTH_PX));
+    expect(paintedTextsOf(tool, drawingId)).toEqual([NOTE_TEXT]);
+  });
+});
+
+test('a wrapped Text note is the wrap width wide and breaks its text over two lines', () => {
+  withMeasuringDocument(() => {
+    const { tool, drawingId } = placeTextNote(WRAPPED_NOTE_SETTINGS);
+    expectBlockRightEdge(tool, drawingId, textNoteBlockOf(WRAPPED_LINE_COUNT, TEXT_NOTE_WRAP_WIDTH_PX));
+    expect(paintedTextsOf(tool, drawingId)).toEqual([
+      WRAPPED_TEXT.slice(0, WRAPPED_LINE_LENGTH),
+      WRAPPED_TEXT.slice(WRAPPED_LINE_LENGTH),
+    ]);
+  });
+});
+
+test('a selected Text note wears an outline in the selection blue at 40% opacity and no wrap handle', () => {
+  withMeasuringDocument(() => {
+    const { tool, drawingId } = placeTextNote({ [TEXT_INPUT_ID]: NOTE_TEXT });
+    expect(outlineOpsOf(tool, drawingId)).toHaveLength(0);
+    drawingsOf(tool).select(drawingId);
+    const [outline] = outlineOpsOf(tool, drawingId);
+    const box = textNoteBlockOf(1, NOTE_TEXT.length * TEXT_CHAR_WIDTH_PX);
+    expect(outline.minX).toBeCloseTo(TEXT_PRESS[0], 5);
+    expect(outline.maxX).toBeCloseTo(box.right, 5);
+    // A note that does not wrap shows no handle of its own.
+    expect(opsOf(tool, drawingId, 'fill', palette.panel)).toHaveLength(0);
+  });
+});
+
+test('a Text note paints its block and outline but no text while the editor holds it', () => {
+  const editingHost: NoteHost = { ...createPreviewToolHost(), isEditingText: () => true };
+  withMeasuringDocument(() => {
+    const { tool, drawingId } = placeTextNote(
+      { [TEXT_INPUT_ID]: NOTE_TEXT, [`${TEXT_NOTE_BACKGROUND_STYLE_ID}.visible`]: true },
+      editingHost,
+    );
+    drawingsOf(tool).select(drawingId);
+    expect(paintedTextsOf(tool, drawingId)).toEqual([]);
+    expect(opsOf(tool, drawingId, 'fill', TEXT_NOTE_BACKGROUND_COLOR)).toHaveLength(1);
+    expect(outlineOpsOf(tool, drawingId)).toHaveLength(1);
+  });
+});
+
+test('a wrapped Text note shows a square wrap handle at the middle of its right edge', () => {
+  withMeasuringDocument(() => {
+    const { tool, drawingId } = placeTextNote(WRAPPED_NOTE_SETTINGS);
+    drawingsOf(tool).select(drawingId);
+    const box = textNoteBlockOf(WRAPPED_LINE_COUNT, TEXT_NOTE_WRAP_WIDTH_PX);
+    const [handle] = opsOf(tool, drawingId, 'fill', palette.panel);
+    expect(handle.maxX - handle.minX).toBe(handle.maxY - handle.minY);
+    expect((handle.minX + handle.maxX) / 2).toBeCloseTo(box.right, 5);
+    expect((handle.minY + handle.maxY) / 2).toBeCloseTo(box.middleY, 5);
+  });
+});
+
+test('dragging the wrap handle moves the block right edge with the pointer', () => {
+  withMeasuringDocument(() => {
+    const { tool, drawingId } = placeTextNote(WRAPPED_NOTE_SETTINGS);
+    const handle = grabWrapHandle(tool, drawingId);
+    tool.pointerMove?.(handle.x + WRAP_DRAG_PX, handle.y);
+    tool.pointerUp?.('released');
+    const wrapWidth = TEXT_NOTE_WRAP_WIDTH_PX + WRAP_DRAG_PX;
+    expect(exportedRecordOf(tool).settings[TEXT_NOTE_WRAP_WIDTH_INPUT_ID]).toBe(wrapWidth);
+  });
+});
+
+test('dragging the wrap handle far left keeps the wrap width at its floor of 100', () => {
+  withMeasuringDocument(() => {
+    const { tool, drawingId } = placeTextNote(WRAPPED_NOTE_SETTINGS);
+    const handle = grabWrapHandle(tool, drawingId);
+    tool.pointerMove?.(TEXT_PRESS[0] + OUTSIDE_EDGE_PX, handle.y);
+    tool.pointerUp?.('released');
+    expect(exportedRecordOf(tool).settings[TEXT_NOTE_WRAP_WIDTH_INPUT_ID]).toBe(MIN_TEXT_NOTE_WRAP_WIDTH);
+  });
+});
+
+test('a Text note whose text is blank is empty', () => {
+  const tool = placeNote(textPlugin, TEXT_PRESS, createPreviewToolHost());
+  const drawingId = soleDrawingId(tool);
+  expect(drawingsOf(tool).isEmpty(drawingId)).toBe(true);
+  drawingsOf(tool).setSettings(drawingId, resolveSettingValues(textPlugin, { [TEXT_INPUT_ID]: '   ' }));
+  expect(drawingsOf(tool).isEmpty(drawingId)).toBe(true);
+  drawingsOf(tool).setSettings(drawingId, resolveSettingValues(textPlugin, { [TEXT_INPUT_ID]: NOTE_TEXT }));
+  expect(drawingsOf(tool).isEmpty(drawingId)).toBe(false);
 });

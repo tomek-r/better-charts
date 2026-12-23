@@ -28,6 +28,12 @@ export interface DrawingCommands {
   readonly remove: () => boolean;
   /** Merges new settings into the ones the drawing is shown with, as a quick-style button edits them. */
   readonly setSettings: (updates: SettingValues) => void;
+  /** Shows new settings on the drawing without saving them, as the inline text editor previews every key. */
+  readonly previewSettings: (updates: SettingValues) => void;
+  /** Drops the preview of the drawing's settings, so it shows the stored ones again. */
+  readonly endSettingsPreview: () => void;
+  /** Drops the drawing when it has nothing to show yet, as the end of a text edit does; false when it kept it. */
+  readonly dropIfEmpty: () => boolean;
   /** The settings the drawing is shown with; undefined while the chart holds no such drawing. */
   readonly currentSettings: () => SettingValues | undefined;
   /**
@@ -53,6 +59,23 @@ function shownSettingsOf(
 ): SettingValues | undefined {
   const shown = drawings?.shownDrawingSettings() ?? [];
   return shown.find((candidate) => candidate.toolId === toolId && candidate.id === drawingId)?.settings;
+}
+
+/**
+ * Applies new settings to one drawing through `apply`, merged into the settings the drawing is shown with, as
+ * a quick-style button writes them and the inline text editor previews them.
+ */
+function applyShownSettings(
+  drawings: ChartDrawings | undefined,
+  toolId: string,
+  drawingId: string,
+  updates: SettingValues,
+  apply: (drawings: ChartDrawings, settings: SettingValues) => void,
+): void {
+  if (drawings === undefined) {
+    return;
+  }
+  apply(drawings, { ...(shownSettingsOf(drawings, toolId, drawingId) ?? {}), ...updates });
 }
 
 /** Whether a row of a pane holds that drawing: ids repeat across tools, so both halves must match. */
@@ -121,10 +144,19 @@ export function useDrawingCommands(toolId: string, drawingId: string): DrawingCo
       },
       remove: () => chart.current?.drawings.delete(toolId, drawingId) ?? false,
       setSettings: (updates) => {
-        const drawings = chart.current?.drawings;
-        const current = shownSettingsOf(drawings, toolId, drawingId) ?? {};
-        drawings?.setSettings(toolId, drawingId, { ...current, ...updates });
+        applyShownSettings(chart.current?.drawings, toolId, drawingId, updates, (drawings, settings) => {
+          drawings.setSettings(toolId, drawingId, settings);
+        });
       },
+      previewSettings: (updates) => {
+        applyShownSettings(chart.current?.drawings, toolId, drawingId, updates, (drawings, settings) => {
+          drawings.previewSettings(toolId, drawingId, settings);
+        });
+      },
+      endSettingsPreview: () => {
+        chart.current?.drawings.endSettingsPreview(toolId, drawingId);
+      },
+      dropIfEmpty: () => chart.current?.drawings.dropIfEmpty(toolId, drawingId) ?? false,
       currentSettings: () => shownSettingsOf(chart.current?.drawings, toolId, drawingId),
       moveVisualOrder: (direction) => {
         const layers = chart.current?.drawings.layerList() ?? [];

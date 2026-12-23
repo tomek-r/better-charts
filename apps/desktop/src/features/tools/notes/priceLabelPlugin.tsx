@@ -19,6 +19,7 @@ import {
   TEXT_COLOR_INPUT_ID,
 } from '../lines/lineSettings';
 import { noteAnchorOf, notePluginOf } from './noteDrawing';
+import { boxHolds, type TextBlockBox } from './textBlock';
 
 /**
  * The Price label tool: one anchor whose price is written in a bubble beside it. The bubble's text,
@@ -96,18 +97,10 @@ interface PriceLabelText {
   readonly color: string;
 }
 
-/** The bubble's box in pane CSS px. */
-interface PriceLabelBox {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-}
-
 /** Where one bubble sits, how big it is and what it writes: the geometry paint and hit test share. */
 interface PriceLabelLayout {
   readonly point: PanePoint;
-  readonly box: PriceLabelBox;
+  readonly box: TextBlockBox;
   readonly text: PriceLabelText;
   readonly font: string;
 }
@@ -235,11 +228,6 @@ function hitPriceLabel(x: number, y: number, context: GeometricDrawingContext): 
     return false;
   }
   return boxHolds(layout.box, x, y) || nearPointerTip(x, y, layout);
-}
-
-/** Whether a pane point lies inside the bubble's box. */
-function boxHolds(box: PriceLabelBox, x: number, y: number): boolean {
-  return x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height;
 }
 
 /** Whether a pane point lies within the pointer tolerance of either edge of the bubble's tail. */

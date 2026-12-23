@@ -68,6 +68,11 @@ export interface ChartDrawingRules {
    */
   readonly upgradeSettings?: (stored: SettingValues) => SettingValues;
   readonly points: ChartDrawingPointRule;
+  /**
+   * Whether settings leave a drawing with nothing to show yet: an empty drawing is a draft that is never
+   * saved and goes away when it loses the selection. Omitted: no drawing of the tool is ever empty.
+   */
+  readonly isEmptyDrawing?: (settings: SettingValues) => boolean;
 }
 
 /**
@@ -96,6 +101,11 @@ export interface ChartToolDrawings {
   setVisible(drawingId: string, visible: boolean): boolean;
   /** Whether the drawing is painted; false when the tool has no drawing with that id. */
   isVisible(drawingId: string): boolean;
+  /**
+   * Whether the drawing has nothing to show yet, as its tool reads its stored settings; false when the
+   * tool has no drawing with that id. An empty drawing is a draft: never saved, gone when deselected.
+   */
+  isEmpty(drawingId: string): boolean;
   /**
    * The settings this drawing is shown with, which is what a paint pass reads: the ones a settings dialog
    * previews while it edits, else the stored ones. Undefined when the tool has no drawing with that id.

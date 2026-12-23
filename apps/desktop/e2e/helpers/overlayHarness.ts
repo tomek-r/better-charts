@@ -96,6 +96,11 @@ export function createRecordingCtx(
     dash: dashed ? [...dash] : [],
     font: ctx.font,
   });
+  /** Extends the recorded path with the four corners of a rectangle, shared by `rect` and `roundRect`. */
+  const extendPathWithRect = (px: number, py: number, w: number, h: number) => {
+    pathXs.push(px, px + w);
+    pathYs.push(py, py + h);
+  };
   const ctx = {
     fillStyle: '#000000',
     strokeStyle: '#000000',
@@ -112,10 +117,8 @@ export function createRecordingCtx(
       pathXs = [];
       pathYs = [];
     },
-    rect(px: number, py: number, w: number, h: number) {
-      pathXs.push(px, px + w);
-      pathYs.push(py, py + h);
-    },
+    rect: extendPathWithRect,
+    roundRect: extendPathWithRect,
     clip() {
       if (options.recordClip) {
         record({ ...paint('clip', false), style: '', font: '', ...extent() });

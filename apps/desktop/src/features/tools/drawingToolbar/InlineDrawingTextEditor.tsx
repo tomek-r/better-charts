@@ -1,7 +1,8 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { useStore } from 'zustand';
 import { useChartResources } from '../../chart/ChartWorkspaceProvider';
-import type { ChartDrawingTextEditRequest } from '../../chart/engine/tools/toolContract';
+import type { ChartDrawingTextEditRequest, ChartDrawingTextLook } from '../../chart/engine/tools/toolContract';
 import { findChartToolPlugin } from '../registry';
 import { useInlineTextEditStore } from './inlineTextEditStore';
 import { useDrawingCommands } from '../useDrawingCommands';
@@ -12,6 +13,9 @@ const DEFAULT_TEXT_INPUT_ID = 'text';
 
 /** What a line break pasted into an edit of one line becomes, since that edit holds no second line. */
 const SINGLE_LINE_BREAK = ' ';
+
+/** The part of its own box the editor stands on the cue with while a request names no origin: its centre. */
+const CENTRE_ORIGIN = { x: 0.5, y: 0.5 };
 
 /** Where the editor stands in the chart frame, in the frame's own CSS px. */
 interface EditorPlacement {
@@ -24,16 +28,75 @@ function insideFrame(offset: number, size: number, frameSize: number): number {
   return Math.min(Math.max(offset, 0), Math.max(frameSize - size, 0));
 }
 
-/** Where the editor stands once centred on the cue at `x`, `y`: `null` when it has no frame to be kept inside. */
-function placementOf(editor: HTMLDivElement, x: number, y: number): EditorPlacement | null {
+/**
+ * Where the editor stands once the part of its box the request names as its origin, its centre while it names
+ * none, sits on the cue at `x`, `y`: `null` when it has no frame to be kept inside.
+ */
+function placementOf(editor: HTMLDivElement, request: ChartDrawingTextEditRequest): EditorPlacement | null {
   const frame = editor.offsetParent;
   if (!(frame instanceof HTMLElement)) {
     return null;
   }
+  const origin = request.origin ?? CENTRE_ORIGIN;
   return {
-    left: insideFrame(x - editor.offsetWidth / 2, editor.offsetWidth, frame.clientWidth),
-    top: insideFrame(y - editor.offsetHeight / 2, editor.offsetHeight, frame.clientHeight),
+    left: insideFrame(request.x - editor.offsetWidth * origin.x, editor.offsetWidth, frame.clientWidth),
+    top: insideFrame(request.y - editor.offsetHeight * origin.y, editor.offsetHeight, frame.clientHeight),
   };
+}
+
+/**
+ * The width and the wrapping of a looked text: a wrap width holds the text alone, its padding outside it, and
+ * wraps it as the canvas wraps the drawing's text, at its spaces and inside a word wider than the width;
+ * without one the text breaks only at its line breaks.
+ */
+function wrappedStyleOf(look: ChartDrawingTextLook): CSSProperties {
+  if (look.wrapWidth === undefined) {
+    return { whiteSpace: 'pre' };
+  }
+  return {
+    width: look.wrapWidth + look.paddingX * 2,
+    whiteSpace: 'pre-wrap',
+    overflowWrap: 'break-word',
+  };
+}
+
+/** The look the drawing paints its text with, which the editor copies to stand exactly over that text block. */
+function lookStyleOf(look: ChartDrawingTextLook): CSSProperties {
+  return {
+    fontSize: look.fontSize,
+    fontWeight: look.bold ? 'bold' : 'normal',
+    fontStyle: look.italic ? 'italic' : 'normal',
+    color: look.color,
+    padding: `${look.paddingY}px ${look.paddingX}px`,
+    textAlign: look.align,
+    background: 'transparent',
+    minWidth: 0,
+    ...wrappedStyleOf(look),
+  };
+}
+
+/**
+ * The editor's own styles: where it stands in the frame, the rotation the drawing's text is painted at, and
+ * the look the drawing paints that text with; a request without a look leaves the editor its css look.
+ */
+function editorStyleOf(request: ChartDrawingTextEditRequest, placement: EditorPlacement): CSSProperties {
+  return {
+    left: placement.left,
+    top: placement.top,
+    transform: request.angle ? `rotate(${request.angle}rad)` : undefined,
+    ...(request.look === undefined ? { fontSize: request.fontSize } : lookStyleOf(request.look)),
+  };
+}
+
+/**
+ * Clears the nodes the browser leaves behind when the last character goes: the css shows the look's
+ * placeholder only while the editor holds no node at all, and a line break left there would stand as a line
+ * the drawing does not have.
+ */
+function dropLeftoverNodes(editor: HTMLDivElement, text: string): void {
+  if (text === '' && editor.childNodes.length > 0) {
+    editor.replaceChildren();
+  }
 }
 
 /** The settings key the drawing's text is stored under: the tool's own text input, or the shared one. */
@@ -72,11 +135,13 @@ interface InlineTextInputProps {
 }
 
 /**
- * One drawing's text editor: an editable line of text centred on the cue that opened it, turned with the text
- * it edits and kept inside the chart frame. The browser lays the text out itself, so every line typed is seen
- * at the drawing's own size while it is edited. Command-Enter (or Control-Enter) saves the text on the drawing,
- * a press elsewhere saves it too, and Escape drops the edit. An edit of a single line saves on Enter alone and
- * holds one line, so a line break pasted into it reads as one space.
+ * One drawing's text editor: an editable line of text standing with its origin on the cue that opened it,
+ * turned with the text it edits and kept inside the chart frame. A request that carries the drawing's look
+ * gives the editor that look, so the editor shows the text, the caret and the selection alone over the box the
+ * drawing paints, and every key typed previews on the drawing itself. Command-Enter (or Control-Enter) saves
+ * the text on the drawing, a press elsewhere saves it too, and Escape drops the edit and its preview. An edit
+ * of a single line saves on Enter alone and holds one line, so a line break pasted into it reads as one space.
+ * The drawing is dropped when the edit ends and it has nothing to show.
  */
 function InlineTextInput({ request, onClose }: InlineTextInputProps) {
   const commands = useDrawingCommands(request.toolId, request.drawingId);
@@ -88,6 +153,7 @@ function InlineTextInput({ request, onClose }: InlineTextInputProps) {
   const settledRef = useRef(false);
   const [placement, setPlacement] = useState<EditorPlacement>({ left: request.x, top: request.y });
   const singleLine = request.singleLine === true;
+  const look = request.look;
 
   // The editor takes the keyboard as it opens, its text selected, so typing replaces the old one.
   useLayoutEffect(() => {
@@ -102,13 +168,27 @@ function InlineTextInput({ request, onClose }: InlineTextInputProps) {
     const selection = window.getSelection();
     selection?.removeAllRanges();
     selection?.addRange(range);
-    // The editor grows and shrinks with the text, so it is re-centred on the cue after every change: placed
+    // The editor grows and shrinks with the text, so it is re-placed on the cue after every change: placed
     // before the paint, it never shows off the cue it edits, nor at a spot the frame would clip.
-    const next = placementOf(editor, request.x, request.y);
+    const next = placementOf(editor, request);
     if (next !== null) {
       setPlacement(next);
     }
   }, [request]);
+
+  /** Shows the text on the drawing itself while it is typed, which only a drawing with a look can preview. */
+  const previewText = (text: string) => {
+    if (look !== undefined) {
+      commands.previewSettings({ [textSettingKeyOf(request)]: text });
+    }
+  };
+
+  /** Drops the preview of the text, so the drawing paints the text it holds again. */
+  const endPreview = () => {
+    if (look !== undefined) {
+      commands.endSettingsPreview();
+    }
+  };
 
   const save = () => {
     if (settledRef.current) {
@@ -116,6 +196,7 @@ function InlineTextInput({ request, onClose }: InlineTextInputProps) {
     }
     settledRef.current = true;
     commands.setSettings({ [textSettingKeyOf(request)]: textRef.current });
+    commands.dropIfEmpty();
     onClose();
   };
 
@@ -124,6 +205,8 @@ function InlineTextInput({ request, onClose }: InlineTextInputProps) {
       return;
     }
     settledRef.current = true;
+    endPreview();
+    commands.dropIfEmpty();
     onClose();
   };
 
@@ -152,18 +235,18 @@ function InlineTextInput({ request, onClose }: InlineTextInputProps) {
       suppressContentEditableWarning
       spellCheck={false}
       className="drawing-text-editor"
-      style={{
-        left: placement.left,
-        top: placement.top,
-        transform: request.angle ? `rotate(${request.angle}rad)` : undefined,
-        fontSize: request.fontSize,
-      }}
+      data-placeholder={look?.placeholder}
+      aria-placeholder={look?.placeholder}
+      style={editorStyleOf(request, placement)}
       onInput={(event) => {
         const editor = event.currentTarget;
         const text = storedTextOf(editor);
+        dropLeftoverNodes(editor, text);
         textRef.current = singleLine ? oneLine(text) : text;
-        // The editor grew or shrank with what was typed, so it is re-centred on the cue again.
-        const next = placementOf(editor, request.x, request.y);
+        // Every key shows on the drawing, which paints the text the editor previews while it is typed.
+        previewText(textRef.current);
+        // The editor grew or shrank with what was typed, so it is re-placed on the cue again.
+        const next = placementOf(editor, request);
         if (next !== null) {
           setPlacement(next);
         }

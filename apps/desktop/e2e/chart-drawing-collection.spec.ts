@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { ChartDrawingCollection } from '../src/features/chart/engine/drawings/chartDrawingCollection';
 import type { ChartDrawingPoint, ChartToolDrawingRecord } from '../src/features/chart/engine/drawings/drawingRecord';
 import type { ChartDrawingPointRule, ChartDrawingRules } from '../src/features/chart/engine/drawings/toolDrawings';
-import type { SettingInputDefinition } from '../src/features/chart/engine/settings/settingInputs';
+import type { SettingInputDefinition, SettingValues } from '../src/features/chart/engine/settings/settingInputs';
 import { FakeDrawingShape } from './helpers/fakeDrawingShape';
 
 /**
@@ -47,12 +47,14 @@ function buildCollection(
   points: ChartDrawingPointRule = TWO_TIME_POINTS,
   inputs: readonly SettingInputDefinition[] = [PERIOD_INPUT],
   upgradeSettings?: SettingsUpgrade,
+  isEmptyDrawing?: (settings: SettingValues) => boolean,
 ): Harness {
   let repaintCount = 0;
   const rules: ChartDrawingRules = {
     inputs,
     points,
     ...(upgradeSettings === undefined ? {} : { upgradeSettings }),
+    ...(isEmptyDrawing === undefined ? {} : { isEmptyDrawing }),
   };
   const collection = new ChartDrawingCollection<FakeDrawingShape>(
     rules,
@@ -91,6 +93,57 @@ test('a drawing added without state starts unlocked, visible, with the tool defa
   const { collection } = buildCollection();
   const id = collection.add(new FakeDrawingShape(10, [TIME_POINT, TIME_POINT]));
   expect(collection.exportRecords()).toEqual([defaultRecord(id)]);
+});
+
+/** The period a drawing of a tool with no text yet starts at: its settings leave it empty. */
+const EMPTY_PERIOD = 0;
+/** A period that gives the drawing something to show. */
+const SHOWN_PERIOD = 30;
+
+/** The one input of a tool whose drawings start with nothing to show. */
+const BLANK_PERIOD_INPUT = {
+  kind: 'int',
+  id: 'period',
+  title: 'Period',
+  defaultValue: EMPTY_PERIOD,
+  minValue: EMPTY_PERIOD,
+  maxValue: 200,
+} satisfies SettingInputDefinition;
+
+/** A collection whose drawings are empty while their period is zero, as a drawing with no text yet is. */
+function buildBlankCollection(): Harness {
+  return buildCollection(TWO_TIME_POINTS, [BLANK_PERIOD_INPUT], undefined, (settings) => {
+    return settings.period === EMPTY_PERIOD;
+  });
+}
+
+test('a drawing is empty while its stored settings leave nothing to show', () => {
+  const { collection } = buildBlankCollection();
+  const empty = collection.add(new FakeDrawingShape(10, [TIME_POINT, TIME_POINT]));
+  const shown = collection.add(new FakeDrawingShape(11, [TIME_POINT, TIME_POINT]), {
+    settings: { period: SHOWN_PERIOD },
+  });
+
+  expect(collection.isEmpty(empty)).toBe(true);
+  expect(collection.isEmpty(shown)).toBe(false);
+  expect(collection.isEmpty('missing')).toBe(false);
+  expect(collection.exportRecords()).toHaveLength(2);
+});
+
+test('a settings preview never makes an empty drawing look shown', () => {
+  const { collection } = buildBlankCollection();
+  const id = collection.add(new FakeDrawingShape(10, [TIME_POINT, TIME_POINT]));
+
+  collection.previewSettings(id, { period: SHOWN_PERIOD });
+
+  expect(collection.isEmpty(id)).toBe(true);
+});
+
+test('a tool with no emptiness rule holds no empty drawing', () => {
+  const { collection } = buildCollection();
+  const id = collection.add(new FakeDrawingShape(10, [TIME_POINT, TIME_POINT]));
+
+  expect(collection.isEmpty(id)).toBe(false);
 });
 
 /** One rule kind: the anchor lists it keeps, and the ones it drops. */

@@ -770,8 +770,15 @@ is on. Path and Polyline take a press per corner and end
 on a second press at the last point — the Polyline also closes on its first point — or on Escape.
 Rectangle has the shortcut Alt+Shift+R.
 
-The "Text and notes" group holds Price label, which writes the price of its point in a bubble beside the point
-and follows that point while it is dragged, and Flag mark, a colored flag on its point.
+The "Text and notes" group holds Text, Price label, which writes the price of its point in a bubble beside the point
+and follows that point while it is dragged, and Flag mark, a colored flag on its point. Text places a block whose
+top left corner is its point and opens the editor there, so the text is typed in place: the block is padded by a sixth
+of its font size, its size follows the text it holds (or the placeholder "Add text" while it is empty), and it starts
+in the selection blue at 14 px, upright, unwrapped, with its background and its border off. Text wrap, off by default,
+wraps the text at a width of 200 px, never below 100 px; a wrapped selected block shows a square handle at the middle
+of its right edge, which drags that width. A selected or edited block is outlined 1.5 px in the selection blue at 40%
+opacity. A text with nothing written in it is a draft: Escape on an empty text leaves no drawing and nothing to undo,
+and clearing a saved text and pressing elsewhere removes the drawing, which undo brings back.
 
 Every drawing tool also draws on an indicator's own pane (Volume, RSI, MACD): its anchors take that pane's values,
 and it is picked, dragged, hidden by the pane's timeframes and removed there like a drawing on the price pane. Its

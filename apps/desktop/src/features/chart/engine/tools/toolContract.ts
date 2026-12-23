@@ -89,6 +89,25 @@ export interface ChartBitmapSpace {
   withContext(paint: (context: CanvasRenderingContext2D) => void): void;
 }
 
+/**
+ * The look of a drawing's text as the drawing paints it, with which the app's editor shows that text alone
+ * over the drawing and the drawing follows every key. A text given no wrap width breaks only at its line
+ * breaks.
+ */
+export interface ChartDrawingTextLook {
+  readonly fontSize: number;
+  readonly bold: boolean;
+  readonly italic: boolean;
+  readonly color: string;
+  readonly paddingX: number;
+  readonly paddingY: number;
+  readonly align: 'left' | 'center' | 'right';
+  /** The width the text alone wraps at, padding excluded; omitted breaks only at its line breaks. */
+  readonly wrapWidth?: number;
+  /** The text shown while the drawing's own text is empty. */
+  readonly placeholder: string;
+}
+
 /** What the app needs to open an inline editor on one drawing's text, in pane CSS px. */
 export interface ChartDrawingTextEditRequest {
   readonly toolId: string;
@@ -107,6 +126,16 @@ export interface ChartDrawingTextEditRequest {
   readonly angle?: number;
   /** The size the drawing's text is painted at, in pane CSS px; omitted leaves the editor its own size. */
   readonly fontSize?: number;
+  /**
+   * The fraction of the editor's own width and height that stays on (x, y), so the editor stays on the
+   * pane point the drawing anchors it to; omitted keeps the editor's centre on (x, y).
+   */
+  readonly origin?: { readonly x: number; readonly y: number };
+  /**
+   * The look of the text as the drawing paints it, which the editor shows the text alone over the drawing
+   * with; omitted leaves the editor its own look.
+   */
+  readonly look?: ChartDrawingTextLook;
 }
 
 /**

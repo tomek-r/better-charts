@@ -304,6 +304,10 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
     return this.registry.deleteDrawing(toolId, drawingId);
   }
 
+  dropDrawingIfEmpty(toolId: string, drawingId: string): boolean {
+    return this.registry.dropDrawingIfEmpty(toolId, drawingId);
+  }
+
   setDrawingLocked(toolId: string, drawingId: string, locked: boolean): void {
     this.registry.setDrawingLocked(toolId, drawingId, locked);
   }

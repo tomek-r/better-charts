@@ -16,7 +16,8 @@ import { linePoints } from '../lines/lineSettings';
 /**
  * What the note tools share: the rail group they sit in, the one anchor they place and the drag handle
  * that moves it, and the plugin shape a note tool declares itself through. A note tool names its own
- * rows, toolbar style, paint and hit test; the anchor, its handle and the plugin shape stay here.
+ * rows, toolbar style, paint, hit test, text block, emptiness and handles; the anchor, the default handle
+ * on it and the plugin shape stay here.
  */
 
 /** The rail group the note tools share: the text labels and marks, in their own section. */
@@ -46,6 +47,12 @@ export interface NoteToolSpec<Id extends string = string> {
   readonly styles: readonly SettingStyleDefinition[];
   readonly paint: GeometricToolSpec['paint'];
   readonly hitTest: GeometricToolSpec['hitTest'];
+  /** The text block a press edits and a placement opens the editor on; omitted opens no editor. */
+  readonly textBlockOf?: GeometricToolSpec['textBlockOf'];
+  /** The settings that leave a note with nothing to show yet; omitted makes every note never empty. */
+  readonly isEmptyDrawing?: ChartDrawingRules['isEmptyDrawing'];
+  /** The handles the selected note shows; omitted keeps the one handle on the note's anchor. */
+  readonly handlesFor?: GeometricToolSpec['handlesFor'];
 }
 
 /** The price and pane point of the note's anchor, or null while the anchor is missing or off the pane. */
@@ -71,7 +78,7 @@ export function noteAnchorHandles(context: GeometricDrawingContext): GeometricHa
 
 /** The plugin of one note tool: the shared rail group and anchor, with what the tool declares itself. */
 export function notePluginOf<Id extends string>(spec: NoteToolSpec<Id>): ChartToolPlugin<Id> {
-  const rules = noteRulesOf(spec.inputs, spec.styles);
+  const rules = noteRulesOf(spec);
   return {
     id: spec.id,
     label: spec.label,
@@ -90,15 +97,18 @@ export function notePluginOf<Id extends string>(spec: NoteToolSpec<Id>): ChartTo
       rules,
       paint: spec.paint,
       hitTest: spec.hitTest,
-      handlesFor: noteAnchorHandles,
+      handlesFor: spec.handlesFor ?? noteAnchorHandles,
+      ...(spec.textBlockOf === undefined ? {} : { textBlockOf: spec.textBlockOf }),
     }),
   };
 }
 
-/** The rules of a note tool: its rows and the one anchor it places. */
-function noteRulesOf(
-  inputs: readonly SettingInputDefinition[],
-  styles: readonly SettingStyleDefinition[],
-): ChartDrawingRules {
-  return { inputs, styles, points: linePoints(NOTE_POINT_COUNT, NOTE_ANCHOR_KIND) };
+/** The rules of a note tool: its rows, the one anchor it places and the emptiness it declares. */
+function noteRulesOf<Id extends string>(spec: NoteToolSpec<Id>): ChartDrawingRules {
+  return {
+    inputs: spec.inputs,
+    styles: spec.styles,
+    points: linePoints(NOTE_POINT_COUNT, NOTE_ANCHOR_KIND),
+    ...(spec.isEmptyDrawing === undefined ? {} : { isEmptyDrawing: spec.isEmptyDrawing }),
+  };
 }

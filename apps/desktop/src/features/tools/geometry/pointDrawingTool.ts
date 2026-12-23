@@ -14,12 +14,14 @@ import { resolveSettingValues } from '../../chart/engine/settings/settingsSchema
 import type {
   ChartDrawingPaintTarget,
   ChartDrawingTextEditRequest,
+  ChartDrawingTextLook,
   ChartDrawTarget,
   ChartPointerDownPurpose,
   ChartPointerUpOutcome,
   ChartTool,
   ChartToolHost,
 } from '../../chart/engine/tools/toolContract';
+import { boxHolds, type TextBlockBox } from '../notes/textBlock';
 import {
   anchorFromPointer,
   fromDrawingPoint,
@@ -38,6 +40,7 @@ import {
   type TextHitBox,
 } from './canvasDraw';
 import { MIN_FREEHAND_ANCHORS, type FreehandStroke } from './freehandStroke';
+import type { PanePoint } from './lineGeometry';
 import type { LineDrawStyle } from './lineSettingsSchemas';
 import { routePress } from './paneBounds';
 
@@ -53,11 +56,14 @@ import { routePress } from './paneBounds';
  * Editing is offered to this tool even while another one is active: a press inside the `+ Add text`
  * cue opens the app's text editor on the tool's own text, a press on one of the drawing's own text
  * boxes (its spec's `textBoxAt`) opens it on that text, a press on a handle of the selected unlocked
- * drawing drags that handle, and a press on its body moves the whole drawing.
+ * drawing drags that handle, a press on the text block its spec reports drags the drawing or opens
+ * the editor on a still click, and a press on its body moves the whole drawing.
  */
 
 /** How close a press must be to a handle's centre to grab it, in pane CSS px. */
 const HANDLE_HIT_RADIUS_PX = 7;
+/** How far a press on a text block may travel in pane CSS px before it moves the drawing instead of editing it. */
+const TEXT_BLOCK_CLICK_TRAVEL_PX = 3;
 /** The colour the handles and the price-axis tags of a selected drawing are drawn in. */
 const SELECTION_COLOR = palette.selection;
 /** The settings key of a drawing's text, the id `textSettingsInputs` gives it. */
@@ -75,6 +81,12 @@ export interface GeometricHandle {
     barSeries: TimeModel,
   ) => GeometricAnchor[];
   /**
+   * The settings a drag through this handle sets, merged into the settings the drag began with instead of
+   * moving anchors; omitted moves the drawing's anchors through `onDrag`. A cancelled drag puts the
+   * starting settings back.
+   */
+  settingsDrag?(pointer: PanePoint): SettingValues;
+  /**
    * The anchor a drag through this handle uses in place of the pointer's while Shift is held, asked only
    * then: `pointer` is the anchor the pointer names, `startAnchors` the anchors the drag began with, and a
    * null answer keeps the pointer's own anchor. Omitted: Shift adds nothing.
@@ -84,6 +96,24 @@ export interface GeometricHandle {
     startAnchors: readonly GeometricAnchor[],
     host: ChartToolHost,
   ): GeometricAnchor | null;
+}
+
+/** One text block a drawing paints: where it sits, what the editor shows it as, and the text it holds now. */
+export interface GeometricTextBlock {
+  /** The box the block covers in pane CSS px, which a press inside moves the drawing by or edits. */
+  readonly box: TextBlockBox;
+  /** The pane point the editor stands on, which the edit request names as its (x, y). */
+  readonly pivot: PanePoint;
+  /** The fraction of the editor's own width and height that stays on `pivot`. */
+  readonly origin: { readonly x: number; readonly y: number };
+  /** The look of the text as the drawing paints it. */
+  readonly look: ChartDrawingTextLook;
+  /** The text the drawing holds now, which the editor opens with. */
+  readonly text: string;
+  /** The settings key the edit writes; omitted writes the tool's own text setting. */
+  readonly textKey?: string;
+  /** The rotation the block is painted at, in radians; omitted while it is painted upright. */
+  readonly angle?: number;
 }
 
 /**
@@ -175,6 +205,13 @@ export interface GeometricToolSpec {
    */
   textBoxAt?(x: number, y: number, ctx: GeometricDrawingContext): GeometricTextBox | null;
   /**
+   * The text block of the drawing the pointer edits, which a press inside it drags the whole drawing by and
+   * a still click opens the editor on: the block's box, pivot, origin, look and text; null while the
+   * drawing holds no block. Omitted by a spec whose drawing opens no editor on its body, and then a placement
+   * asks for no editor either.
+   */
+  textBlockOf?(ctx: GeometricDrawingContext): GeometricTextBlock | null;
+  /**
    * The part of the selected drawing the pointer at (x, y) rests on, named as the paint is told it through
    * `GeometricDrawingContext.hoveredPart`; null while it rests on none. Omitted by a spec with no parts.
    */
@@ -210,9 +247,15 @@ interface DrawingDrag {
   readonly drawingId: string;
   readonly startAnchors: readonly GeometricAnchor[];
   readonly startPointer: GeometricAnchor;
+  /** The settings the drag started with, which a cancelled settings drag puts back. */
+  readonly startSettings: SettingValues;
+  /** Where the press landed in pane CSS px, which a text block click measures its travel from. */
+  readonly press: PanePoint;
   /** The handle the press grabbed, or null while the whole drawing moves. */
   readonly handle: GeometricHandle | null;
-  /** Whether a move already replaced the anchors, so a release has an edit to report. */
+  /** The text block under the press, which a still click opens the editor on; cleared once the press travels. */
+  textBlock: GeometricTextBlock | null;
+  /** Whether a move already applied the drag's change, so a release has an edit to report. */
   changed: boolean;
 }
 
@@ -633,6 +676,7 @@ export class PointDrawingTool implements ChartTool {
       this.host.returnToDefaultTool();
     }
     this.host.drawingPlaced(drawingId);
+    this.openTextBlockEditorOf(drawingId);
     this.host.requestRepaint();
   }
 
@@ -719,32 +763,53 @@ export class PointDrawingTool implements ChartTool {
   }
 
   /**
-   * A press that edits an existing drawing: on the text box of the selected drawing (the `+ Add text` cue,
-   * or the text it already carries) it opens the app's editor and consumes the press without dragging, on
-   * a handle it drags that handle, and anywhere else on the drawing's body it moves the whole drawing.
+   * A press that edits an existing drawing: on the `+ Add text` cue it opens the app's editor where the drawing
+   * paints the cue, on a handle it drags that handle, on the drawing's text block it drags the drawing or opens
+   * its editor on a still click, on one of the drawing's own text boxes it opens the app's editor without
+   * dragging, and anywhere else on the drawing's body it moves the whole drawing. That is the order every press
+   * asks the drawing's parts in.
    */
   private beginEdit(x: number, y: number): boolean {
     const entry = this.selectedEditableEntry();
     if (entry === undefined) {
       return false;
     }
-    const painted = this.textCue;
-    const cue = painted !== null && painted.drawingId === entry.id ? painted.box : null;
-    if (cue !== null && insideBox(cue, x, y)) {
+    // The cue is asked first, so a press on it opens the editor where the drawing paints the cue.
+    const cue = this.textCueAt(entry, x, y);
+    if (cue !== null) {
       this.requestCueTextEdit(entry, cue);
       return true;
     }
-    // A handle under the press wins over a text box there, so a drawing's own grip stays reachable.
+    // A handle under the press wins over any text block or text box there, so a drawing's own grip stays reachable.
     const handle = this.handleAt(entry, x, y);
     if (handle !== null) {
-      return this.startDrag(entry, handle, x, y);
+      return this.startDrag(entry, handle, x, y, null);
+    }
+    const textBlock = this.textBlockAt(entry, x, y);
+    if (textBlock !== null) {
+      return this.startDrag(entry, null, x, y, textBlock);
     }
     const textBox = this.textBoxAt(entry, x, y);
     if (textBox !== null) {
       this.requestPartTextEdit(entry, textBox);
       return true;
     }
-    return entry.drawing.contains(x, y) && this.startDrag(entry, null, x, y);
+    return entry.drawing.contains(x, y) && this.startDrag(entry, null, x, y, null);
+  }
+
+  /** The `+ Add text` cue of that drawing the pointer at (x, y) rests on, as the drawing painted the cue. */
+  private textCueAt(entry: ChartDrawingEntry<PointDrawing>, x: number, y: number): TextHitBox | null {
+    const painted = this.textCue;
+    if (painted === null || painted.drawingId !== entry.id) {
+      return null;
+    }
+    return insideBox(painted.box, x, y) ? painted.box : null;
+  }
+
+  /** The text block of that drawing the pointer at (x, y) rests on, as the drawing's spec reports it. */
+  private textBlockAt(entry: ChartDrawingEntry<PointDrawing>, x: number, y: number): GeometricTextBlock | null {
+    const block = this.spec.textBlockOf?.(this.contextFor(entry)) ?? null;
+    return block !== null && boxHolds(block.box, x, y) ? block : null;
   }
 
   /** The text box of that drawing the pointer is on, as the drawing's spec answers it. */
@@ -845,6 +910,7 @@ export class PointDrawingTool implements ChartTool {
     handle: GeometricHandle | null,
     x: number,
     y: number,
+    textBlock: GeometricTextBlock | null,
   ): boolean {
     const target = anchorFromPointer(this.host, x, y, this.spec.anchorKind);
     if (target === null) {
@@ -854,29 +920,49 @@ export class PointDrawingTool implements ChartTool {
       drawingId: entry.id,
       startAnchors: entry.drawing.anchors(),
       startPointer: target,
+      startSettings: { ...entry.settings },
+      press: { x, y },
       handle,
+      textBlock,
       changed: false,
     };
     return true;
   }
 
-  /** A handle drag asks the handle where its anchor goes; a body drag moves every anchor by the same travel. */
+  /**
+   * A settings handle sets its settings from the pointer, a body drag moves every anchor by the same
+   * travel, and a handle drag asks the handle where its anchor goes. A press on a text block moves nothing
+   * until it travels past the click threshold.
+   */
   private moveDrag(x: number, y: number): boolean {
     const drag = this.drag;
     if (drag === null) {
       return false;
     }
+    const handle = drag.handle;
+    if (handle?.settingsDrag !== undefined) {
+      const merged = { ...drag.startSettings, ...handle.settingsDrag({ x, y }) };
+      this.drawings.setSettings(drag.drawingId, merged);
+      drag.changed = true;
+      return true;
+    }
+    if (drag.textBlock !== null) {
+      if (distanceBetween(drag.press, { x, y }) <= TEXT_BLOCK_CLICK_TRAVEL_PX) {
+        return true;
+      }
+      drag.textBlock = null;
+    }
     const target =
-      drag.handle === null
+      handle === null
         ? anchorFromPointer(this.host, x, y, this.spec.anchorKind)
         : magnetAnchorFromPointer(this.host, x, y, this.spec.anchorKind);
     if (target === null) {
       return false;
     }
     const anchors =
-      drag.handle === null
+      handle === null
         ? bodyDragAnchors(drag, target, this.host.barSeries, this.spec.anchorKind, this.spec.moveBody)
-        : this.handleDragAnchors(drag, drag.handle, target);
+        : this.handleDragAnchors(drag, handle, target);
     const precision = storagePrecisionOf(this.host, drag.drawingId);
     if (!this.drawings.setPoints(drag.drawingId, pointsOf(anchors, this.spec.anchorKind, precision))) {
       return false;
@@ -918,15 +1004,54 @@ export class PointDrawingTool implements ChartTool {
     }
     if (drag.changed) {
       this.host.drawingsChanged();
+      return;
+    }
+    if (drag.textBlock !== null) {
+      this.requestTextBlockEdit(drag.drawingId, drag.textBlock);
     }
   }
 
   /** A cancelled drag puts the drawing back where the press found it and reports nothing. */
   private restoreDrag(drag: DrawingDrag): void {
-    if (drag.changed) {
-      const precision = storagePrecisionOf(this.host, drag.drawingId);
-      this.drawings.setPoints(drag.drawingId, pointsOf(drag.startAnchors, this.spec.anchorKind, precision));
+    if (!drag.changed) {
+      return;
     }
+    if (drag.handle?.settingsDrag !== undefined) {
+      this.drawings.setSettings(drag.drawingId, drag.startSettings);
+      return;
+    }
+    const precision = storagePrecisionOf(this.host, drag.drawingId);
+    this.drawings.setPoints(drag.drawingId, pointsOf(drag.startAnchors, this.spec.anchorKind, precision));
+  }
+
+  /** Opens the app's editor on the text block a drawing that reports one was just placed with. */
+  private openTextBlockEditorOf(drawingId: string): void {
+    if (this.spec.textBlockOf === undefined) {
+      return;
+    }
+    const entry = this.entryOf(drawingId);
+    if (entry === undefined) {
+      return;
+    }
+    const block = this.spec.textBlockOf(this.contextFor(entry));
+    if (block !== null) {
+      this.requestTextBlockEdit(drawingId, block);
+    }
+  }
+
+  /** Asks the app to edit one text block at its pivot, with the look the drawing paints it in. */
+  private requestTextBlockEdit(drawingId: string, block: GeometricTextBlock): void {
+    this.host.requestTextEdit?.({
+      toolId: this.spec.toolId,
+      drawingId,
+      x: block.pivot.x,
+      y: block.pivot.y,
+      currentText: block.text,
+      ...(block.textKey === undefined ? {} : { textKey: block.textKey }),
+      ...(block.angle === undefined ? {} : { angle: block.angle }),
+      origin: block.origin,
+      look: block.look,
+    });
   }
 
   /** Asks the app to edit the drawing's own text, the one the tool's text input holds, at the cue's box. */
@@ -1028,6 +1153,11 @@ function bodyDragAnchors(
     barSeries,
   );
   return moveBody === undefined ? translatedAnchors : moveBody(drag.startAnchors, translatedAnchors);
+}
+
+/** The pane CSS px distance between two pane points. */
+function distanceBetween(a: PanePoint, b: PanePoint): number {
+  return Math.hypot(b.x - a.x, b.y - a.y);
 }
 
 /** The fractional bar slot an anchor's time sits on; 0 while it holds no time or no bars are loaded. */

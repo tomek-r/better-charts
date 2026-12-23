@@ -39,7 +39,7 @@ interface CommandAnswers {
   records: ChartDrawingRecord[];
   /** The chart's stacking order, bottom first. */
   stack: readonly DrawingStackEntry[];
-  /** Whether deleting finds a drawing to remove. */
+  /** Whether deleting or dropping finds a drawing to remove. */
   removes: boolean;
   /** Whether the tool accepts the anchors it is given. */
   acceptsPoints: boolean;
@@ -84,6 +84,10 @@ function commandsFor(answers: CommandAnswers, calls: CommandCall[]): ChartDrawin
     },
     deleteDrawings: (options) => {
       calls.push({ name: 'deleteDrawings', args: [options] });
+      return answers.removes;
+    },
+    dropDrawingIfEmpty: (toolId, drawingId) => {
+      calls.push({ name: 'dropDrawingIfEmpty', args: [toolId, drawingId] });
       return answers.removes;
     },
     deleteDrawingsOn: (paneId) => {
@@ -252,6 +256,17 @@ test('deleting one drawing asks the commands to remove it and repaints only when
 
   harness.answers.removes = true;
   expect(harness.drawings.delete('trend-line', 'line-1')).toBe(true);
+  expect(harness.timeline).toEqual(['repaint']);
+});
+
+test('dropping an empty drawing asks the commands to remove it and repaints only when it did', () => {
+  const harness = buildHarness();
+  expect(harness.drawings.dropIfEmpty('trend-line', 'line-1')).toBe(false);
+  expect(harness.calls).toEqual([{ name: 'dropDrawingIfEmpty', args: ['trend-line', 'line-1'] }]);
+  expect(harness.timeline).toEqual([]);
+
+  harness.answers.removes = true;
+  expect(harness.drawings.dropIfEmpty('trend-line', 'line-1')).toBe(true);
   expect(harness.timeline).toEqual(['repaint']);
 });
 
