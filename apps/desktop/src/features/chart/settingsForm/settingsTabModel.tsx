@@ -41,10 +41,11 @@ export interface SettingsTab {
 }
 
 /**
- * The input ids the Text tab edits itself: a tool declaring any of them gets a Text tab, and the Inputs
- * tab leaves them out so the same setting is not offered twice.
+ * The input ids the Text tab edits itself. A tool declaring the `text` input earns that tab, and only
+ * then does the Inputs tab leave these out so the same setting is not offered twice; a tool without a
+ * Text tab keeps them in its Inputs tab.
  */
-const TEXT_TAB_INPUT_IDS = new Set([
+export const TEXT_TAB_INPUT_IDS: ReadonlySet<string> = new Set([
   'text',
   'textColor',
   'fontSize',
@@ -55,18 +56,18 @@ const TEXT_TAB_INPUT_IDS = new Set([
   'textOrientation',
 ]);
 
-function isTextTabInput(definition: SettingInputDefinition): boolean {
-  return TEXT_TAB_INPUT_IDS.has(definition.id);
+/** Whether a tool declares the `text` input that earns it a Text tab. */
+function hasTextTab(inputs: readonly SettingInputDefinition[]): boolean {
+  return inputs.some((definition) => definition.id === 'text');
+}
+
+/** The inputs the Inputs tab shows: all of them, less the Text tab's own when the tool has one. */
+function inputsTabDefinitions(inputs: readonly SettingInputDefinition[]): readonly SettingInputDefinition[] {
+  return hasTextTab(inputs) ? inputs.filter((definition) => !TEXT_TAB_INPUT_IDS.has(definition.id)) : inputs;
 }
 
 function InputsPanel({ settings: { inputs = [] }, values, onChange }: SettingsPanelProps) {
-  return (
-    <InputsTab
-      definitions={inputs.filter((definition) => !isTextTabInput(definition))}
-      values={values}
-      onChange={onChange}
-    />
-  );
+  return <InputsTab definitions={inputsTabDefinitions(inputs)} values={values} onChange={onChange} />;
 }
 
 function StylePanel({ settings: { styles = [] }, values, onChange }: SettingsPanelProps) {
@@ -93,15 +94,13 @@ export function buildSettingsTabs({
   timeframeVisibility,
 }: SettingsFormSchema): SettingsTab[] {
   const tabs: SettingsTab[] = [];
-  const nonTextInputs = inputs.filter((definition) => !isTextTabInput(definition));
-  const hasTextTab = inputs.some((definition) => definition.id === 'text');
-  if (nonTextInputs.length > 0) {
+  if (inputsTabDefinitions(inputs).length > 0) {
     tabs.push({ id: 'inputs', title: 'Inputs', Panel: InputsPanel });
   }
   if (styles.length > 0) {
     tabs.push({ id: 'style', title: 'Style', Panel: StylePanel });
   }
-  if (hasTextTab) {
+  if (hasTextTab(inputs)) {
     tabs.push({ id: 'text', title: 'Text', Panel: TextPanel });
   }
   if (points !== undefined && points.coordinates !== 'hidden') {

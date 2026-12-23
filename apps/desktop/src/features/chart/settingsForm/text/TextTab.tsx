@@ -42,7 +42,10 @@ function labelledOptions<Value extends string>(
   return values.map((value) => ({ value, label: labels[value] }));
 }
 
-/** The vertical choices when the tool declares none: the shared three, named as the schema names them. */
+/**
+ * The vertical choices when the tool declares no choices of its own: the shared three, named as the
+ * schema names them.
+ */
 const V_ALIGN_OPTIONS: readonly SelectOption[] = labelledOptions(TEXT_VERTICAL_ALIGNMENTS, V_ALIGN_LABELS);
 
 const H_ALIGN_OPTIONS: readonly SelectOption[] = labelledOptions(TEXT_HORIZONTAL_ALIGNMENTS, H_ALIGN_LABELS);
@@ -59,6 +62,31 @@ function enumOptionsOf(
   return definition?.kind === 'enum'
     ? definition.options.map(({ value, title }) => ({ value, label: title }))
     : undefined;
+}
+
+/** Whether the tool declares an input with one id, which decides whether the Text tab offers its row. */
+function declaresInput(definitions: readonly SettingInputDefinition[] | undefined, id: string): boolean {
+  return definitions?.some((definition) => definition.id === id) ?? false;
+}
+
+interface AlignmentMenuProps {
+  readonly id: string;
+  readonly label: string;
+  readonly options: readonly SelectOption[];
+  readonly value: string;
+  readonly onChange: (next: string) => void;
+}
+
+/** One alignment drop-down with the label a screen reader announces it by. */
+function AlignmentMenu({ id, label, options, value, onChange }: AlignmentMenuProps) {
+  return (
+    <>
+      <label className="visually-hidden" htmlFor={id}>
+        {label}
+      </label>
+      <Select id={id} listClassName={SETTINGS_SELECT_LIST_CLASS} options={options} value={value} onChange={onChange} />
+    </>
+  );
 }
 
 interface TextTabProps {
@@ -87,8 +115,10 @@ export function TextTab({ definitions, values, onChange }: TextTabProps) {
   const bold = readTextBold(values);
   const italic = readTextItalic(values);
   // The tool's own vertical choices when it declares them, so a drawing that renames its middle is listed
-  // as it names it, and the shared three otherwise.
+  // as it names it, and the shared three when the declaration gives no choices.
   const vAlignOptions = enumOptionsOf(definitions, 'textVAlign') ?? V_ALIGN_OPTIONS;
+  const showsVAlign = declaresInput(definitions, 'textVAlign');
+  const showsHAlign = declaresInput(definitions, 'textHAlign');
   return (
     <div className="drawing-settings-text-tab">
       <div className="drawing-settings-text-toolbar">
@@ -134,29 +164,29 @@ export function TextTab({ definitions, values, onChange }: TextTabProps) {
         value={text}
         onChange={(event) => onChange('text', event.target.value)}
       />
-      <div className="drawing-settings-text-align">
-        <span className="drawing-settings-label">Text alignment</span>
-        <label className="visually-hidden" htmlFor={vAlignId}>
-          Vertical Alignment
-        </label>
-        <Select
-          id={vAlignId}
-          listClassName={SETTINGS_SELECT_LIST_CLASS}
-          options={vAlignOptions}
-          value={readTextVAlign(values)}
-          onChange={(next) => onChange('textVAlign', next)}
-        />
-        <label className="visually-hidden" htmlFor={hAlignId}>
-          Horizontal Alignment
-        </label>
-        <Select
-          id={hAlignId}
-          listClassName={SETTINGS_SELECT_LIST_CLASS}
-          options={H_ALIGN_OPTIONS}
-          value={readTextHAlign(values)}
-          onChange={(next) => onChange('textHAlign', next)}
-        />
-      </div>
+      {(showsVAlign || showsHAlign) && (
+        <div className="drawing-settings-text-align">
+          <span className="drawing-settings-label">Text alignment</span>
+          {showsVAlign && (
+            <AlignmentMenu
+              id={vAlignId}
+              label="Vertical Alignment"
+              options={vAlignOptions}
+              value={readTextVAlign(values)}
+              onChange={(next) => onChange('textVAlign', next)}
+            />
+          )}
+          {showsHAlign && (
+            <AlignmentMenu
+              id={hAlignId}
+              label="Horizontal Alignment"
+              options={H_ALIGN_OPTIONS}
+              value={readTextHAlign(values)}
+              onChange={(next) => onChange('textHAlign', next)}
+            />
+          )}
+        </div>
+      )}
       {orientationOptions.length > 0 && (
         <div className="drawing-settings-text-align">
           <label className="drawing-settings-label" htmlFor={orientationId}>

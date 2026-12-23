@@ -846,6 +846,10 @@ edge moves its time and its height: a spot on the pane, read as that middle, nam
 or over whose high the spot stands above it. An empty signpost is a draft like an empty text: Escape on it leaves no
 drawing and nothing to undo. A signpost carries no picture plate, because the icon set is not part of the app yet.
 
+A drawing's settings dialog offers exactly the text rows its tool declares: a tool with a text of its own has them on
+the Text tab, with an alignment menu only where the tool places its text by it, and a tool that only styles the text
+it writes itself, as Price label and Gann square do, has them on the Inputs tab.
+
 Every drawing tool also draws on an indicator's own pane (Volume, RSI, MACD): its anchors take that pane's values,
 and it is picked, dragged, hidden by the pane's timeframes and removed there like a drawing on the price pane. Its
 price labels, stats and Coordinates tab use the pane's decimals, and pips are left out there. The record names the
