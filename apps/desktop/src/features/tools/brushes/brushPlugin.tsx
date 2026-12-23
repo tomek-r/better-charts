@@ -65,7 +65,12 @@ export const brushPlugin: ChartToolPlugin<'brush'> = createBrushPlugin(
     id: 'brush',
     label: 'Brush',
     icon: {
-      node: <path d="M4 18C7 7 12 20 20 6" />,
+      node: (
+        <>
+          <path d="M10.2 13 18 4.8c1-1 2.6-1.1 3.5-.2s.8 2.5-.2 3.5L13 15.8Z" />
+          <path d="M10.2 13c-2.4 0-3.7 1.5-3.9 3.6-.1 1.9-.8 3-2.3 3.8 3.7 1.4 8.8.5 9-4.6" />
+        </>
+      ),
       ...LINE_ICON_FRAME,
     },
     inputs: BRUSH_INPUTS,

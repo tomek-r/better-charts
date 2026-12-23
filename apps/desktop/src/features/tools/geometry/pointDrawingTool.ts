@@ -31,6 +31,7 @@ import {
   toDrawingPoint,
   translateAnchors,
   type GeometricAnchor,
+  type PointerTimeReach,
 } from './anchorPoint';
 import {
   drawHandleCircle,
@@ -671,7 +672,7 @@ export class PointDrawingTool implements ChartTool {
 
   /** The pointer moves while a drawing is placed: the rubber band and the preview's settings follow it. */
   private followPlacementPointer(x: number, y: number): boolean {
-    this.hover = magnetAnchorFromPointer(this.host, x, y, this.spec.anchorKind) ?? this.hover;
+    this.hover = magnetAnchorFromPointer(this.host, x, y, this.spec.anchorKind, this.pointerTimeReach()) ?? this.hover;
     this.pointerSpot = { x, y };
     this.host.requestRepaint();
     return true;
@@ -683,7 +684,15 @@ export class PointDrawingTool implements ChartTool {
    */
   private pressAnchorAt(x: number, y: number): GeometricAnchor | null {
     const anchorAt = this.spec.freehandPlacement === undefined ? magnetAnchorFromPointer : anchorFromPointer;
-    return anchorAt(this.host, x, y, this.spec.anchorKind);
+    return anchorAt(this.host, x, y, this.spec.anchorKind, this.pointerTimeReach());
+  }
+
+  /**
+   * The instants this tool's pointer may name: a freehand stroke follows the hand anywhere on the pane, so
+   * it must not lose the part drawn before the loaded history, while every other tool names loaded bars alone.
+   */
+  private pointerTimeReach(): PointerTimeReach {
+    return this.spec.freehandPlacement === undefined ? 'loadedBars' : 'beforeHistory';
   }
 
   /**
@@ -702,7 +711,7 @@ export class PointDrawingTool implements ChartTool {
 
   /** A pointer travel under the button grows the freehand stroke once it stands far enough past the last anchor. */
   private growStroke(stroke: FreehandStroke, x: number, y: number): boolean {
-    const anchor = anchorFromPointer(this.host, x, y, this.spec.anchorKind);
+    const anchor = anchorFromPointer(this.host, x, y, this.spec.anchorKind, this.pointerTimeReach());
     if (anchor !== null && stroke.add({ x, y }, anchor)) {
       this.host.requestRepaint();
     }
@@ -1091,7 +1100,7 @@ export class PointDrawingTool implements ChartTool {
     y: number,
     textBlock: GeometricTextBlock | null,
   ): boolean {
-    const target = anchorFromPointer(this.host, x, y, this.spec.anchorKind);
+    const target = anchorFromPointer(this.host, x, y, this.spec.anchorKind, this.pointerTimeReach());
     if (target === null) {
       return false;
     }
@@ -1160,8 +1169,8 @@ export class PointDrawingTool implements ChartTool {
     }
     const target =
       handle === null
-        ? anchorFromPointer(this.host, x, y, this.spec.anchorKind)
-        : magnetAnchorFromPointer(this.host, x, y, this.spec.anchorKind);
+        ? anchorFromPointer(this.host, x, y, this.spec.anchorKind, this.pointerTimeReach())
+        : magnetAnchorFromPointer(this.host, x, y, this.spec.anchorKind, this.pointerTimeReach());
     if (target === null) {
       return false;
     }

@@ -6,6 +6,7 @@ import { RailControlIcon } from '../rail/RailControlIcon';
 import { RailFlyout } from '../rail/RailFlyout';
 import { RailMenuEntry, type RailMenuProps } from '../rail/RailMenuEntry';
 import { useChartDrawingsSnapshot } from '../useChartDrawingsSnapshot';
+import { MenuSwitch } from '../../../shared/ui/popup/MenuSwitch';
 import { useRemoveObjects } from './removeSettings';
 
 /** The rail's id for the remove entry, which the one-open-menu state keys on and its wrapper goes by. */
@@ -130,10 +131,11 @@ function RemoveMenu({ onCloseMenu }: RemoveMenuProps) {
         type="button"
         role="menuitemcheckbox"
         aria-checked={alwaysRemoveLocked}
-        className={`tool-flyout-row${alwaysRemoveLocked ? ' selected' : ''}`}
+        className="tool-flyout-row"
         onClick={toggleAlwaysRemoveLocked}
       >
         <span className="tool-flyout-label">{ALWAYS_REMOVE_LOCKED_LABEL}</span>
+        <MenuSwitch />
       </button>
     </RailFlyout>
   );

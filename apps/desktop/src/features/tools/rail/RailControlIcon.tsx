@@ -96,8 +96,8 @@ const RAIL_CONTROL_GLYPHS: Record<RailControlIconName, ReactNode> = {
   ),
   ruler: (
     <>
-      <path d="M4.9 17.9L17.9 4.9L21.1 8.1L8.1 21.1z" />
-      <path d="M7 15.8l2 2M10 12.8l2 2M13 9.8l2 2" />
+      <path d="M2.5 16.5L16.5 2.5L23.5 9.5L9.5 23.5z" />
+      <path d="M6 13l3.5 3.5M9.5 9.5l2 2M13 6l3.5 3.5" />
     </>
   ),
   'zoom-in': (

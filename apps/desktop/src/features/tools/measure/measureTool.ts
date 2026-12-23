@@ -176,7 +176,7 @@ function measureAnchorFromPointer(
   y: number,
   kind: ChartDrawingAnchor,
 ): GeometricAnchor | null {
-  const anchor = magnetAnchorFromPointer(host, x, y, kind);
+  const anchor = magnetAnchorFromPointer(host, x, y, kind, 'loadedBars');
   if (anchor === null || !('timeMs' in anchor)) {
     return anchor;
   }

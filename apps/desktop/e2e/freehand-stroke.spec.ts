@@ -58,6 +58,24 @@ const SNAPPED_PRICE = 250;
 /** How far a move must stand after one thinning of the stroke: twice the reach it needed before. */
 const THINNED_REACH_PX = 2 * FREEHAND_REACH_PX;
 
+/** The pane width of one bar slot on the preview host, in CSS px. */
+const PREVIEW_SLOT_PX = 20;
+
+/** The slots the scrolled preview host stands past its history: its oldest bar sits this far into the pane. */
+const SLOTS_BEFORE_HISTORY = 5;
+
+/** A press two whole slots before the oldest loaded bar, from a pane whose every spot lies inside it. */
+const PRESS_LEFT_OF_HISTORY: PaneSpot = [60, 100];
+
+/** A stroke over the slots before the oldest bar and onto the first slot after it. */
+const STROKE_LEFT_OF_HISTORY: readonly PaneSpot[] = [[40, 100], PRESS_LEFT_OF_HISTORY, [80, 100], [120, 100]];
+
+/** The instants those four anchors name on the four M1 bars the preview host holds from 1020 s. */
+const TIMES_LEFT_OF_HISTORY = [840_000, 900_000, 960_000, 1_080_000];
+
+/** The same tool with no freehand collector, so every press places one anchor of its own. */
+const PRESS_ONLY_TOOL_SPEC: GeometricToolSpec = { ...FREEHAND_TOOL_SPEC, freehandPlacement: undefined };
+
 /** The preview host, recording the two reports a stroke makes to the app. */
 function recordingHost(): RecordedHost {
   const placedIds: string[] = [];
@@ -77,6 +95,18 @@ function recordingHost(): RecordedHost {
 /** The freehand tool under test, built on the preview host. */
 function freehandTool(): ChartTool {
   return new (pointDrawingToolOf(FREEHAND_TOOL_SPEC))(createPreviewToolHost());
+}
+
+/**
+ * The preview host scrolled past its history, so the oldest loaded bar stands SLOTS_BEFORE_HISTORY slots in from
+ * the pane's left edge and a press inside the pane can name the slots before that bar.
+ */
+function previewHostScrolledPastHistory(): ChartToolHost {
+  const base = createPreviewToolHost();
+  return {
+    ...base,
+    geometry: { ...base.geometry, fractionalSlotAt: (x: number) => x / PREVIEW_SLOT_PX - SLOTS_BEFORE_HISTORY },
+  };
 }
 
 /** One freehand gesture: the press on the first spot, a move across each of the rest and the release. */
@@ -208,4 +238,16 @@ test('a stroke that fills the record drops every second inner anchor, keeps both
   const lastSpot = (FREEHAND_POINT_BOUND - 1) * FREEHAND_REACH_PX;
   expect(stroke.add({ x: lastSpot + FREEHAND_REACH_PX, y: 0 }, anchorAt(FREEHAND_POINT_BOUND))).toBe(false);
   expect(stroke.add({ x: lastSpot + THINNED_REACH_PX, y: 0 }, anchorAt(FREEHAND_POINT_BOUND))).toBe(true);
+});
+
+test('a stroke drawn left of the oldest bar keeps every anchor, on the slots before the loaded history', () => {
+  const tool = new (pointDrawingToolOf(FREEHAND_TOOL_SPEC))(previewHostScrolledPastHistory());
+  drawStroke(tool, STROKE_LEFT_OF_HISTORY);
+  expect(recordPoints(tool).map((point) => point.timeMs)).toEqual(TIMES_LEFT_OF_HISTORY);
+});
+
+test('a tool that places one anchor per press still refuses a press left of the oldest bar', () => {
+  const tool = new (pointDrawingToolOf(PRESS_ONLY_TOOL_SPEC))(previewHostScrolledPastHistory());
+  pressAt(tool, PRESS_LEFT_OF_HISTORY);
+  expect(drawingsOn(tool).drawingIds()).toEqual([]);
 });
