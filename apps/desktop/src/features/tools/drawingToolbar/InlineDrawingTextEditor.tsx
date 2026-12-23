@@ -45,19 +45,21 @@ function placementOf(editor: HTMLDivElement, request: ChartDrawingTextEditReques
 }
 
 /**
- * The width and the wrapping of a looked text: a wrap width holds the text alone, its padding outside it, and
- * wraps it as the canvas wraps the drawing's text, at its spaces and inside a word wider than the width;
- * without one the text breaks only at its line breaks.
+ * The width and the wrapping of a looked text: a wrap width and a max width both hold the text alone, their
+ * padding outside them, and wrap it as the canvas wraps the drawing's text, at its spaces and inside a word
+ * wider than the width. The box of a wrap width takes that width and the box of a max width the longest
+ * line's; without either the text breaks only at its line breaks.
  */
 function wrappedStyleOf(look: ChartDrawingTextLook): CSSProperties {
-  if (look.wrapWidth === undefined) {
+  const textWidth = look.wrapWidth ?? look.maxWidth;
+  if (textWidth === undefined) {
     return { whiteSpace: 'pre' };
   }
-  return {
-    width: look.wrapWidth + look.paddingX * 2,
-    whiteSpace: 'pre-wrap',
-    overflowWrap: 'break-word',
-  };
+  const wrapping: CSSProperties = { whiteSpace: 'pre-wrap', overflowWrap: 'break-word' };
+  if (look.maxWidth !== undefined) {
+    return { ...wrapping, width: 'max-content', maxWidth: textWidth + look.paddingX * 2 };
+  }
+  return { ...wrapping, width: textWidth + look.paddingX * 2 };
 }
 
 /** The look the drawing paints its text with, which the editor copies to stand exactly over that text block. */

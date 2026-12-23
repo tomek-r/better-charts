@@ -25,9 +25,9 @@ const FONT_SIZE_PX = 20;
 const PADDING_X_PX = 6;
 const PADDING_Y_PX = 4;
 
-/** The width a wrapped block wraps at, in characters and in pane CSS px. */
+/** The max width a block lays its lines out to, in characters and in pane CSS px. */
 const WRAP_CHARS = 5;
-const WRAP_WIDTH_PX = WRAP_CHARS * TEXT_CHAR_WIDTH_PX;
+const MAX_WIDTH_PX = WRAP_CHARS * TEXT_CHAR_WIDTH_PX;
 
 /** The text colour a block is painted in. */
 const TEXT_COLOR = '#abcdef';
@@ -45,7 +45,7 @@ const FILL_COLOR = '#112233';
 const BORDER_COLOR = '#445566';
 const BORDER_WIDTH_PX = 2;
 
-/** The look every case starts from: one size, padded, left aligned and unwrapped. */
+/** The look every case starts from: one size, padded, left aligned and with no max width. */
 const BASE_LOOK: TextBlockLook = {
   fontSize: FONT_SIZE_PX,
   bold: false,
@@ -116,30 +116,27 @@ test('an empty text is one empty line, as tall as any other line of the block', 
   expect(layout.height).toBe(layout.lineHeight + PADDING_Y_PX * 2);
 });
 
-test('a text wraps at a space once the next word would leave the wrap width', () => {
-  const look = lookOf({ wrapWidth: WRAP_WIDTH_PX });
+test('a text wraps at a space once the next word would leave its max width', () => {
+  const look = lookOf({ maxWidth: MAX_WIDTH_PX });
   // The space the line wraps at ends the upper line, so the lower one starts at its first word.
   expect(layoutOf('aa bb cc', look).lines).toEqual(['aa bb', 'cc']);
 });
 
-test('a word wider than the wrap width breaks between its characters', () => {
-  const look = lookOf({ wrapWidth: textWidthOf('abc'.length) });
+test('a word wider than the max width breaks between its characters', () => {
+  const look = lookOf({ maxWidth: textWidthOf('abc'.length) });
   expect(layoutOf('abcdef', look).lines).toEqual(['abc', 'def']);
 });
 
-test('a line break beside a wrap keeps its own line between the two', () => {
-  const look = lookOf({ wrapWidth: WRAP_WIDTH_PX });
+test('a line break beside a max width keeps its own line between the two', () => {
+  const look = lookOf({ maxWidth: MAX_WIDTH_PX });
   expect(layoutOf('aa bb cc\ndd', look).lines).toEqual(['aa bb', 'cc', 'dd']);
   expect(layoutOf('dd\naa bb cc', look).lines).toEqual(['dd', 'aa bb', 'cc']);
 });
 
-test('a wrapped block is as wide as its wrap width and an unwrapped one as its widest line, padding included', () => {
-  const text = 'aa\nbbbb';
-  const wrapped = layoutOf(text, lookOf({ wrapWidth: WRAP_WIDTH_PX }));
-  expect(wrapped.lines).toEqual(['aa', 'bbbb']);
-  expect(wrapped.width).toBe(WRAP_WIDTH_PX + PADDING_X_PX * 2);
-  const unwrapped = layoutOf(text, BASE_LOOK);
-  expect(unwrapped.width).toBe(textWidthOf('bbbb'.length) + PADDING_X_PX * 2);
+test('a look with a max width wraps at it and is as wide as its longest line, padding included', () => {
+  const layout = layoutOf('aaa bb', lookOf({ maxWidth: MAX_WIDTH_PX }));
+  expect(layout.lines).toEqual(['aaa', 'bb']);
+  expect(layout.width).toBe(textWidthOf('aaa'.length) + PADDING_X_PX * 2);
 });
 
 test('each alignment writes its lines at its own x inside the block', () => {

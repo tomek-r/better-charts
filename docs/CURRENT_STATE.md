@@ -771,11 +771,11 @@ on a second press at the last point — the Polyline also closes on its first po
 Rectangle has the shortcut Alt+Shift+R.
 
 The "Text and notes" group holds Text, Note, Price note, Pin, Comment, Price label, which writes the price of its
-point in a bubble beside the point and follows that point while it is dragged, and Flag mark, a colored flag on its
-point. Text places a
-block whose top left corner is its point and opens the editor there, so the text is typed in place: the block is padded
-by a sixth of its font size, its size follows the text it holds (or the placeholder "Add text" while it is empty), and
-it starts in the selection blue at 14 px, upright, unwrapped, with its background and its border off. Text wrap, off by
+point in a bubble beside the point and follows that point while it is dragged, Signpost, a label on a pole that stands
+on a bar, and Flag mark, a colored flag on its point. Text places a block
+whose top left corner is its point and opens the editor there, so the text is typed in place: the block is padded by a
+sixth of its font size, its size follows the text it holds (or the placeholder "Add text" while it is empty), and it
+starts in the selection blue at 14 px, upright, unwrapped, with its background and its border off. Text wrap, off by
 default, wraps the text at a width of 200 px, never below 100 px; a wrapped selected block shows a square handle at
 the middle of its right edge, which drags that width. A selected or edited block is outlined 1.5 px in the selection
 blue at 40% opacity. A text with nothing written in it is a draft: Escape on an empty text leaves no drawing and
@@ -819,6 +819,23 @@ from the pane's sides while the caret stays on the point. The pointer on an open
 empty pin is no draft either: it stays, and shows no card unless it is edited. The chart tells a drawing whether the
 pointer rests on it for a tool that asks for it: on every pointer move it keeps the topmost visible drawing of the
 tool the pointer hits, locked ones included, and repaints only when that drawing changes.
+
+Signpost places a label on a pole that stands on a bar: one press sets the time it stands at and opens the editor there,
+and its Position row, -100 to 100 per cent in steps of 1 and 50 by default, sets how high the label stands. The pole
+stands on the high of the bar under that time while the position is at or above zero and on its low below zero, and on
+the middle of the pane where no bar lies under that time or the drawing is on an indicator's own pane; the label's
+outer edge stands as far from that price as the position names of the room between that price and the pane's edge on its
+side, the side swapping on an inverted price scale, and the label hangs from that edge toward its bar. That edge is kept
+2 px inside the pane's top and bottom, and a label whose inner edge would reach over the pole's foot is pushed outward
+until that inner edge stands on the foot. The pole is 1 px in the muted colour from 3 px off the bar's price to the
+label's inner edge. The label is centred on the time and leaves the pane with its bar, as wide as its longest line and
+wrapping at 134 px, padded 8 px at the sides and 6 px above and below, its corners round at 4 px, its text centred, in
+the palette's text colour at 12 px, upright, over a raised background and a strong border, both on, with the
+placeholder "Add text". A press on the label opens the editor, which stands on the middle of that outer edge, a press
+within 3 px of the pole selects the drawing too, and the selected drawing's round handle at the middle of the outer
+edge moves its time and its height: a spot on the pane, read as that middle, names the position of the bar there, at
+or over whose high the spot stands above it. An empty signpost is a draft like an empty text: Escape on it leaves no
+drawing and nothing to undo. A signpost carries no picture plate, because the icon set is not part of the app yet.
 
 Every drawing tool also draws on an indicator's own pane (Volume, RSI, MACD): its anchors take that pane's values,
 and it is picked, dragged, hidden by the pane's timeframes and removed there like a drawing on the price pane. Its

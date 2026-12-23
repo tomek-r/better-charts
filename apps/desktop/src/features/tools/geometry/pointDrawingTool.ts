@@ -215,6 +215,12 @@ export interface GeometricToolSpec {
    */
   textBlockOf?(ctx: GeometricDrawingContext): GeometricTextBlock | null;
   /**
+   * The settings that put the drawing's text block pivot on that spot, given the anchors the drawing holds
+   * there: a half-placed preview paints with them at the pointer, a placed drawing is given them for the spot
+   * of its last press, and a drag sets them beside the anchors it moves. Omitted: nothing follows the pointer.
+   */
+  settingsAtSpot?(spot: PanePoint, anchors: readonly GeometricAnchor[], host: ChartToolHost): SettingValues;
+  /**
    * The part of the selected drawing the pointer at (x, y) rests on, named as the paint is told it through
    * `GeometricDrawingContext.hoveredPart`; null while it rests on none. Omitted by a spec with no parts.
    */
@@ -266,6 +272,8 @@ interface DrawingDrag {
   readonly startSettings: SettingValues;
   /** Where the press landed in pane CSS px, which a text block click measures its travel from. */
   readonly press: PanePoint;
+  /** The pivot the drawing's text block stood on at the press, which a body drag's spot travels from. */
+  readonly startPivot: PanePoint | null;
   /** The handle the press grabbed, or null while the whole drawing moves. */
   readonly handle: GeometricHandle | null;
   /** The anchors a body drag moves, which the spec named for the press spot, or null while every anchor moves. */
@@ -386,6 +394,10 @@ export class PointDrawingTool implements ChartTool {
   private pressed: GeometricAnchor | null = null;
   /** Where the pointer is while a drawing is placed, for the rubber band. */
   private hover: GeometricAnchor | null = null;
+  /** Where the pointer stands while a drawing is placed, which the preview's settings follow. */
+  private pointerSpot: PanePoint | null = null;
+  /** Where the pointer stood at the placement's last press, which a placed drawing's settings are taken at. */
+  private pressSpot: PanePoint | null = null;
   /** The stroke a freehand press opened, which lives while the button it was pressed with stays down. */
   private stroke: FreehandStroke | null = null;
   private drag: DrawingDrag | null = null;
@@ -433,8 +445,7 @@ export class PointDrawingTool implements ChartTool {
       return this.growStroke(stroke, x, y);
     }
     if (this.placement.length > 0) {
-      this.followPlacementWithPointer(x, y);
-      return true;
+      return this.followPlacementPointer(x, y);
     }
     if (!this.hasGesture()) {
       this.trackHoveredHandle(x, y);
@@ -449,7 +460,7 @@ export class PointDrawingTool implements ChartTool {
    */
   pointerHover(x: number, y: number): void {
     if (this.placement.length > 0) {
-      this.followPlacementWithPointer(x, y);
+      this.followPlacementPointer(x, y);
       return;
     }
     if (this.hasGesture()) {
@@ -567,8 +578,18 @@ export class PointDrawingTool implements ChartTool {
     if (anchor !== null) {
       this.pressed = anchor;
       this.hover = anchor;
+      this.pointerSpot = { x, y };
+      this.pressSpot = { x, y };
       this.startStroke(anchor, x, y);
     }
+    this.host.requestRepaint();
+    return true;
+  }
+
+  /** The pointer moves while a drawing is placed: the rubber band and the preview's settings follow it. */
+  private followPlacementPointer(x: number, y: number): boolean {
+    this.hover = magnetAnchorFromPointer(this.host, x, y, this.spec.anchorKind) ?? this.hover;
+    this.pointerSpot = { x, y };
     this.host.requestRepaint();
     return true;
   }
@@ -695,12 +716,21 @@ export class PointDrawingTool implements ChartTool {
       return;
     }
     const drawingId = this.addDrawing(anchors);
+    this.applySpotSettings(drawingId, anchors);
     if (this.spec.freehandPlacement === undefined) {
       this.host.returnToDefaultTool();
     }
     this.host.drawingPlaced(drawingId);
     this.openTextBlockEditorOf(drawingId);
     this.host.requestRepaint();
+  }
+
+  /** Gives a just-placed drawing the settings its spec puts at the spot of the placement's last press. */
+  private applySpotSettings(drawingId: string, anchors: readonly GeometricAnchor[]): void {
+    const settings = this.spotSettings(this.pressSpot, anchors);
+    if (settings !== null) {
+      this.drawings.setSettings(drawingId, settings);
+    }
   }
 
   private addDrawing(anchors: readonly GeometricAnchor[]): string {
@@ -726,6 +756,7 @@ export class PointDrawingTool implements ChartTool {
     this.stroke = null;
     this.pressed = null;
     this.hover = null;
+    this.pointerSpot = null;
   }
 
   /** The anchors a preview paints: the stroke being drawn, or the ones clicked and the tip held to Shift's rule. */
@@ -754,11 +785,23 @@ export class PointDrawingTool implements ChartTool {
       host: this.host,
       drawingId: null,
       anchors,
-      settings: this.placedSettingsFor(anchors),
+      settings: this.spotSettings(this.pointerSpot, anchors) ?? this.placedSettingsFor(anchors),
       selected: false,
       hovered: false,
       isPreview: true,
     });
+  }
+
+  /**
+   * The settings that put a drawing's text block pivot on that spot, merged into the values a fresh drawing
+   * starts with; null while the spec names no such settings or no spot is known at all.
+   */
+  private spotSettings(spot: PanePoint | null, anchors: readonly GeometricAnchor[]): SettingValues | null {
+    const settingsAtSpot = this.spec.settingsAtSpot;
+    if (settingsAtSpot === undefined || spot === null) {
+      return null;
+    }
+    return { ...this.placedSettingsFor(anchors), ...settingsAtSpot(spot, anchors, this.host) };
   }
 
   private drawAnchorTags(target: ChartDrawTarget): void {
@@ -875,12 +918,6 @@ export class PointDrawingTool implements ChartTool {
     this.host.requestRepaint();
   }
 
-  /** The rubber band tip of a placement follows the pointer while the drawing is being placed. */
-  private followPlacementWithPointer(x: number, y: number): void {
-    this.hover = magnetAnchorFromPointer(this.host, x, y, this.spec.anchorKind) ?? this.hover;
-    this.host.requestRepaint();
-  }
-
   /**
    * Keeps the drawing under the pointer and the part of the selected drawing it rests on in step with it; only
    * a spec that tracks the hover has its drawings walked.
@@ -960,6 +997,7 @@ export class PointDrawingTool implements ChartTool {
       startPointer: target,
       startSettings: { ...entry.settings },
       press: { x, y },
+      startPivot: this.pressPivotOf(entry, handle),
       handle,
       movedAnchorIndices: handle === null ? this.bodyDragIndicesAt(entry, x, y) : null,
       textBlock,
@@ -975,6 +1013,17 @@ export class PointDrawingTool implements ChartTool {
       return null;
     }
     return bodyDragAnchors(x, y, this.contextFor(entry));
+  }
+
+  /**
+   * The text block pivot a body drag's spot travels from, which a handle drag has no use for and a spec
+   * without `settingsAtSpot` never reads: null while there is none.
+   */
+  private pressPivotOf(entry: ChartDrawingEntry<PointDrawing>, handle: GeometricHandle | null): PanePoint | null {
+    if (handle !== null || this.spec.settingsAtSpot === undefined) {
+      return null;
+    }
+    return this.spec.textBlockOf?.(this.contextFor(entry))?.pivot ?? null;
   }
 
   /**
@@ -1010,7 +1059,11 @@ export class PointDrawingTool implements ChartTool {
     const anchors =
       handle === null ? this.bodyDragAnchorsOf(drag, target) : this.handleDragAnchors(drag, handle, target);
     const precision = storagePrecisionOf(this.host, drag.drawingId);
-    if (!this.drawings.setPoints(drag.drawingId, pointsOf(anchors, this.spec.anchorKind, precision))) {
+    const moved = this.drawings.setPoints(drag.drawingId, pointsOf(anchors, this.spec.anchorKind, precision));
+    const settings = this.dragSettingsAt(drag, handle, { x, y }, anchors);
+    const retuned = settings !== null && this.drawings.setSettings(drag.drawingId, settings);
+    // A drag that retuned the drawing's setting while its anchors stayed put is a change all the same.
+    if (!moved && !retuned) {
       return false;
     }
     drag.changed = true;
@@ -1029,6 +1082,37 @@ export class PointDrawingTool implements ChartTool {
       return travelled;
     }
     return drag.startAnchors.map((anchor, index) => (moved.includes(index) ? travelled[index] : anchor));
+  }
+
+  /**
+   * The settings a drag sets beside the anchors it moves, merged into the ones it began with: the pivot the
+   * drawing's text block stood on at the press travelled by the pointer for a body drag, and the pointer
+   * itself for a handle drag. Null while the spec names no such settings, or a body drag holds no pivot.
+   */
+  private dragSettingsAt(
+    drag: DrawingDrag,
+    handle: GeometricHandle | null,
+    pointer: PanePoint,
+    anchors: readonly GeometricAnchor[],
+  ): SettingValues | null {
+    const settingsAtSpot = this.spec.settingsAtSpot;
+    if (settingsAtSpot === undefined) {
+      return null;
+    }
+    const spot = handle === null ? this.bodyDragSpot(drag, pointer) : pointer;
+    if (spot === null) {
+      return null;
+    }
+    return { ...drag.startSettings, ...settingsAtSpot(spot, anchors, this.host) };
+  }
+
+  /** The spot a body drag sets settings at: the pivot the press found, travelled by the pointer since. */
+  private bodyDragSpot(drag: DrawingDrag, pointer: PanePoint): PanePoint | null {
+    const pivot = drag.startPivot;
+    if (pivot === null) {
+      return null;
+    }
+    return { x: pivot.x + pointer.x - drag.press.x, y: pivot.y + pointer.y - drag.press.y };
   }
 
   /**
@@ -1076,8 +1160,11 @@ export class PointDrawingTool implements ChartTool {
     if (!drag.changed) {
       return;
     }
-    if (drag.handle?.settingsDrag !== undefined) {
+    const settingsOnly = drag.handle?.settingsDrag !== undefined;
+    if (settingsOnly || this.spec.settingsAtSpot !== undefined) {
       this.drawings.setSettings(drag.drawingId, drag.startSettings);
+    }
+    if (settingsOnly) {
       return;
     }
     const precision = storagePrecisionOf(this.host, drag.drawingId);

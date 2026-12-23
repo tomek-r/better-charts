@@ -1,20 +1,14 @@
 import { expect, test } from '@playwright/test';
 import { settingInput, type SettingValues } from '../src/features/chart/engine/settings/settingInputs';
-import type {
-  ChartDrawingTextEditRequest,
-  ChartDrawingTextLook,
-  ChartToolHost,
-} from '../src/features/chart/engine/tools/toolContract';
 import type { PanePoint } from '../src/features/tools/geometry/lineGeometry';
 import {
-  pointDrawingToolOf,
   type GeometricHandle,
   type GeometricTextBlock,
   type GeometricToolSpec,
   type PointDrawingTool,
 } from '../src/features/tools/geometry/pointDrawingTool';
 import type { TextBlockBox } from '../src/features/tools/notes/textBlock';
-import { createPreviewToolHost } from './helpers/fakeToolHost';
+import { blockToolRun, blockToolSpec, placeAnchorAt, pressDrawingAt, TEXT_BLOCK_LOOK } from './helpers/blockTool';
 
 /** The id the block test tool is registered under. */
 const TOOL_ID = 'drawing-text-block-test';
@@ -38,17 +32,6 @@ const BLOCK_BOX: TextBlockBox = { x: 0, y: 60, width: 40, height: 24 };
 const BLOCK_PIVOT: PanePoint = { x: 20, y: 72 };
 /** The fraction of the editor's own width and height that stays on the pivot. */
 const BLOCK_ORIGIN = { x: 0.25, y: 0.5 };
-/** The look the test drawing paints its text block in. */
-const BLOCK_LOOK: ChartDrawingTextLook = {
-  fontSize: 14,
-  bold: false,
-  italic: false,
-  color: '#ffffff',
-  paddingX: 4,
-  paddingY: 2,
-  align: 'center',
-  placeholder: 'Note',
-};
 /** The text the test drawing retrieves through its block. */
 const BLOCK_TEXT = 'Note';
 /** The text block every block test drawing reports. */
@@ -56,7 +39,7 @@ const TEXT_BLOCK: GeometricTextBlock = {
   box: BLOCK_BOX,
   pivot: BLOCK_PIVOT,
   origin: BLOCK_ORIGIN,
-  look: BLOCK_LOOK,
+  look: TEXT_BLOCK_LOOK,
   text: BLOCK_TEXT,
 };
 /** The pane point of the settings handle, inside the block so its grip wins over the block. */
@@ -78,56 +61,16 @@ const HOVER_HIT_RIGHT_PX = 60;
 const HOVER_POINT: PanePoint = { x: 40, y: 200 };
 const CLEAR_POINT: PanePoint = { x: 120, y: 200 };
 
-/** One placed block tool and everything its host recorded. */
-interface BlockToolRun {
-  readonly tool: PointDrawingTool;
-  readonly requests: readonly ChartDrawingTextEditRequest[];
-  changeCount(): number;
-  repaintCount(): number;
-}
-
-/** Builds a block tool on the preview host, selecting every drawing it places and recording edits and changes. */
-function blockToolRun(spec: GeometricToolSpec): BlockToolRun {
-  const requests: ChartDrawingTextEditRequest[] = [];
-  let changes = 0;
-  let repaints = 0;
-  let tool: PointDrawingTool | null = null;
-  const host: ChartToolHost = {
-    ...createPreviewToolHost(),
-    drawingPlaced: (drawingId) => {
-      tool?.drawings.select(drawingId);
-    },
-    requestTextEdit: (request) => {
-      requests.push(request);
-    },
-    drawingsChanged: () => {
-      changes += 1;
-    },
-    requestRepaint: () => {
-      repaints += 1;
-    },
-  };
-  const Tool = pointDrawingToolOf(spec);
-  const created = new Tool(host);
-  tool = created;
-  return { tool: created, requests, changeCount: () => changes, repaintCount: () => repaints };
-}
-
 /** The test spec: one anchor, both settings inputs and, when asked for, the block and the settings handle. */
 function testSpec(textBlockOf?: GeometricToolSpec['textBlockOf'], handle?: GeometricHandle): GeometricToolSpec {
-  return {
+  return blockToolSpec({
     toolId: TOOL_ID,
-    pointCount: ANCHOR_COUNT,
+    anchorCount: ANCHOR_COUNT,
     anchorKind: ANCHOR_KIND,
-    rules: {
-      inputs: [TEXT_INPUT, SETTING_INPUT],
-      points: { min: ANCHOR_COUNT, max: ANCHOR_COUNT, anchor: ANCHOR_KIND },
-    },
-    paint: () => undefined,
-    hitTest: () => true,
+    inputs: [TEXT_INPUT, SETTING_INPUT],
     ...(textBlockOf === undefined ? {} : { textBlockOf }),
     ...(handle === undefined ? {} : { handlesFor: () => [handle] }),
-  };
+  });
 }
 
 /** The text block every block test drawing reports. */
@@ -154,17 +97,6 @@ function hoverTrackingSpec(told: Array<boolean | undefined>): GeometricToolSpec 
   return { ...hitRecordingSpec(told), tracksHover: true };
 }
 
-/** Places one test drawing with a single press at the placement point. */
-function placeDrawing(tool: PointDrawingTool): void {
-  expect(tool.pointerDown(PLACEMENT_POINT.x, PLACEMENT_POINT.y, 'startNewDrawing')).toBe(true);
-  tool.pointerUp('released');
-}
-
-/** Presses the point on the already selected drawing to edit it. */
-function pressDrawing(tool: PointDrawingTool, point: PanePoint): void {
-  expect(tool.pointerDown(point.x, point.y, 'editExistingDrawing')).toBe(true);
-}
-
 /** The value the test setting holds on the one drawing the tool placed. */
 function settingOf(tool: PointDrawingTool): unknown {
   const [entry] = tool.drawings.entries();
@@ -174,12 +106,12 @@ function settingOf(tool: PointDrawingTool): unknown {
 test.describe('a drawing with a text block', () => {
   test('placement asks the editor once with the block origin, look, text and pivot', () => {
     const run = blockToolRun(testSpec(textBlockOf));
-    placeDrawing(run.tool);
-    expect(run.requests).toHaveLength(1);
-    const [request] = run.requests;
+    placeAnchorAt(run.tool, PLACEMENT_POINT);
+    expect(run.textEdits).toHaveLength(1);
+    const [request] = run.textEdits;
     expect(request.toolId).toBe(TOOL_ID);
     expect(request.origin).toEqual(BLOCK_ORIGIN);
-    expect(request.look).toEqual(BLOCK_LOOK);
+    expect(request.look).toEqual(TEXT_BLOCK_LOOK);
     expect(request.currentText).toBe(BLOCK_TEXT);
     expect(request.x).toBe(BLOCK_PIVOT.x);
     expect(request.y).toBe(BLOCK_PIVOT.y);
@@ -187,48 +119,48 @@ test.describe('a drawing with a text block', () => {
 
   test('a still click inside the block asks the editor again', () => {
     const run = blockToolRun(testSpec(textBlockOf));
-    placeDrawing(run.tool);
-    pressDrawing(run.tool, BLOCK_PIVOT);
+    placeAnchorAt(run.tool, PLACEMENT_POINT);
+    pressDrawingAt(run.tool, BLOCK_PIVOT);
     run.tool.pointerUp('released');
-    expect(run.requests).toHaveLength(2);
-    expect(run.requests[1]).toEqual(run.requests[0]);
+    expect(run.textEdits).toHaveLength(2);
+    expect(run.textEdits[1]).toEqual(run.textEdits[0]);
   });
 
   test('a press that travels moves the drawing and asks nothing', () => {
     const run = blockToolRun(testSpec(textBlockOf));
-    placeDrawing(run.tool);
+    placeAnchorAt(run.tool, PLACEMENT_POINT);
     const before = JSON.stringify(run.tool.drawings.exportRecords());
-    pressDrawing(run.tool, BLOCK_PIVOT);
+    pressDrawingAt(run.tool, BLOCK_PIVOT);
     expect(run.tool.pointerMove(BLOCK_PIVOT.x + 20, BLOCK_PIVOT.y)).toBe(true);
     run.tool.pointerUp('released');
     expect(JSON.stringify(run.tool.drawings.exportRecords())).not.toBe(before);
-    expect(run.requests).toHaveLength(1);
+    expect(run.textEdits).toHaveLength(1);
     expect(run.changeCount()).toBe(1);
   });
 
   test('a tool without a block asks nothing on placement', () => {
     const run = blockToolRun(testSpec());
-    placeDrawing(run.tool);
-    expect(run.requests).toHaveLength(0);
+    placeAnchorAt(run.tool, PLACEMENT_POINT);
+    expect(run.textEdits).toHaveLength(0);
   });
 
   test('a settings handle sets the setting and reports the change once', () => {
     const run = blockToolRun(testSpec(textBlockOf, SETTINGS_HANDLE));
-    placeDrawing(run.tool);
-    pressDrawing(run.tool, SETTINGS_HANDLE_POINT);
+    placeAnchorAt(run.tool, PLACEMENT_POINT);
+    pressDrawingAt(run.tool, SETTINGS_HANDLE_POINT);
     expect(run.tool.pointerMove(SETTINGS_HANDLE_POINT.x, SETTINGS_HANDLE_POINT.y + 20)).toBe(true);
     expect(run.changeCount()).toBe(0);
     run.tool.pointerUp('released');
     expect(settingOf(run.tool)).toBe(CHANGED_SETTINGS[SETTING_KEY]);
     expect(run.changeCount()).toBe(1);
-    expect(run.requests).toHaveLength(1);
+    expect(run.textEdits).toHaveLength(1);
   });
 
   test('a cancelled settings drag puts the starting setting back', () => {
     const run = blockToolRun(testSpec(textBlockOf, SETTINGS_HANDLE));
-    placeDrawing(run.tool);
+    placeAnchorAt(run.tool, PLACEMENT_POINT);
     const start = settingOf(run.tool);
-    pressDrawing(run.tool, SETTINGS_HANDLE_POINT);
+    pressDrawingAt(run.tool, SETTINGS_HANDLE_POINT);
     expect(run.tool.pointerMove(SETTINGS_HANDLE_POINT.x, SETTINGS_HANDLE_POINT.y + 20)).toBe(true);
     expect(settingOf(run.tool)).toBe(CHANGED_SETTINGS[SETTING_KEY]);
     run.tool.pointerUp('cancelled');
@@ -238,12 +170,12 @@ test.describe('a drawing with a text block', () => {
 
   test('a locked drawing opens no editor on a click', () => {
     const run = blockToolRun(testSpec(textBlockOf));
-    placeDrawing(run.tool);
+    placeAnchorAt(run.tool, PLACEMENT_POINT);
     const [drawingId] = run.tool.drawings.drawingIds();
     run.tool.drawings.setLocked(drawingId, true);
     expect(run.tool.pointerDown(BLOCK_PIVOT.x, BLOCK_PIVOT.y, 'editExistingDrawing')).toBe(false);
     run.tool.pointerUp('released');
-    expect(run.requests).toHaveLength(1);
+    expect(run.textEdits).toHaveLength(1);
   });
 });
 
@@ -251,7 +183,7 @@ test.describe('a drawing whose tool keeps which of its drawings the pointer rest
   test('the pointer resting on a drawing is told to it as hovered, and off it once it leaves', () => {
     const told: Array<boolean | undefined> = [];
     const run = blockToolRun(hoverTrackingSpec(told));
-    placeDrawing(run.tool);
+    placeAnchorAt(run.tool, PLACEMENT_POINT);
 
     run.tool.pointerMove(HOVER_POINT.x, HOVER_POINT.y);
     run.tool.pointerMove(HOVER_POINT.x, HOVER_POINT.y);
@@ -262,7 +194,7 @@ test.describe('a drawing whose tool keeps which of its drawings the pointer rest
 
   test('the tool repaints when the drawing the pointer rests on changes, and not while it stays', () => {
     const run = blockToolRun(hoverTrackingSpec([]));
-    placeDrawing(run.tool);
+    placeAnchorAt(run.tool, PLACEMENT_POINT);
     const repaints = run.repaintCount();
 
     run.tool.pointerMove(HOVER_POINT.x, HOVER_POINT.y);
@@ -276,7 +208,7 @@ test.describe('a drawing whose tool keeps which of its drawings the pointer rest
   test('a locked drawing still answers the pointer resting on it', () => {
     const told: Array<boolean | undefined> = [];
     const run = blockToolRun(hoverTrackingSpec(told));
-    placeDrawing(run.tool);
+    placeAnchorAt(run.tool, PLACEMENT_POINT);
     const [drawingId] = run.tool.drawings.drawingIds();
     expect(run.tool.drawings.setLocked(drawingId, true)).toBe(true);
 
@@ -289,7 +221,7 @@ test.describe('a drawing whose tool keeps which of its drawings the pointer rest
   test('a tool that asks for no hover tracking asks its hit test nothing on a move', () => {
     const told: Array<boolean | undefined> = [];
     const run = blockToolRun(hitRecordingSpec(told));
-    placeDrawing(run.tool);
+    placeAnchorAt(run.tool, PLACEMENT_POINT);
 
     run.tool.pointerMove(HOVER_POINT.x, HOVER_POINT.y);
 

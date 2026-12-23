@@ -7,7 +7,8 @@ import type { TextHorizontalAlign } from '../geometry/lineSettingsSchemas';
  * The pure text block the note tools share: the lines a text wraps into at the width it is given, the size
  * of the padded box that holds them, the paint of that text inside the box and of the rounded box behind
  * it, and the press test on the box. A text is broken at its line breaks, and wrapped greedily at its
- * spaces when a wrap width is given, a word wider than that width broken between its characters.
+ * spaces when a look names a wrap width or a max width, a word wider than that width broken between its
+ * characters.
  */
 
 /**
@@ -16,7 +17,7 @@ import type { TextHorizontalAlign } from '../geometry/lineSettingsSchemas';
  */
 export const TEXT_LINE_HEIGHT = 1.25;
 
-/** How a block of text looks: the font it is written in, its padding, its alignment and its wrap width. */
+/** How a block of text looks: the font it is written in, its padding, its alignment and the width it wraps at. */
 export interface TextBlockLook {
   readonly fontSize: number;
   readonly bold: boolean;
@@ -24,8 +25,16 @@ export interface TextBlockLook {
   readonly paddingX: number;
   readonly paddingY: number;
   readonly align: TextHorizontalAlign;
-  /** The width the text alone wraps at, without the padding; a text given none breaks only at its line breaks. */
+  /**
+   * The width the text alone wraps at, without the padding, which the box around it takes too; a look that
+   * names neither this nor a max width breaks the text only at its line breaks.
+   */
   readonly wrapWidth?: number;
+  /**
+   * The width the text alone wraps at, without the padding, while the box around it is as wide as its
+   * longest line; a look names a wrap width or a max width, never both.
+   */
+  readonly maxWidth?: number;
 }
 
 /** A text block laid out: its lines, the padded box that holds them and the height one line takes. */
@@ -61,7 +70,7 @@ export interface TextBlockBoxPaint {
 /** The outline width of a box whose border names no width of its own. */
 const DEFAULT_BORDER_WIDTH = 1;
 
-/** The lines a text lays out as, at the size, the padding and the wrap width its look gives. */
+/** The lines a text lays out as, at the size, the padding and the width its look wraps at. */
 export function layoutTextBlock(text: string, look: TextBlockLook): TextBlockLayout {
   const font = textFont(look.fontSize, look.bold, look.italic);
   const lines = text.split('\n').flatMap((paragraph) => paragraphLinesOf(paragraph, font, look));
@@ -74,12 +83,18 @@ export function layoutTextBlock(text: string, look: TextBlockLook): TextBlockLay
   };
 }
 
-/** The lines one paragraph of a text takes: itself, or its wrapped lines at the look's wrap width. */
+/** The lines one paragraph of a text takes: itself, or its wrapped lines at the width the look wraps at. */
 function paragraphLinesOf(paragraph: string, font: string, look: TextBlockLook): readonly string[] {
-  if (look.wrapWidth === undefined) {
+  const wrapWidth = wrappingWidthOf(look);
+  if (wrapWidth === undefined) {
     return [paragraph];
   }
-  return wrapParagraph(paragraph, font, look.wrapWidth);
+  return wrapParagraph(paragraph, font, wrapWidth);
+}
+
+/** The width a look wraps its text at: its wrap width, or its max width while it names no wrap width. */
+function wrappingWidthOf(look: TextBlockLook): number | undefined {
+  return look.wrapWidth ?? look.maxWidth;
 }
 
 /**
@@ -125,7 +140,10 @@ function fittingLengthOf(text: string, font: string, wrapWidth: number): number 
   return length;
 }
 
-/** The width of the box around the lines, padding included: the wrap width, or the widest line. */
+/**
+ * The width of the box around the lines, padding included: the wrap width while one is given, the widest
+ * line otherwise.
+ */
 function layoutWidthOf(lines: readonly string[], font: string, look: TextBlockLook): number {
   const textWidth = look.wrapWidth ?? Math.max(...lines.map((line) => measureTextWidth(line, font)));
   return textWidth + look.paddingX * 2;

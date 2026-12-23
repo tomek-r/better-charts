@@ -19,12 +19,16 @@ export type TextNoteCorner = 'topLeft' | 'bottomLeft';
 /** A text note's look, with the placeholder its block shows while its text is empty. */
 export type TextNoteLook = ChartDrawingTextLook & { readonly placeholder: string };
 
-/** The part of a note's look its own tool sets: its padding, its alignment, its wrap width and its placeholder. */
+/**
+ * The part of a note's look its own tool sets: its padding, its alignment, the width it wraps at and its
+ * placeholder. A frame names a wrap width or a max width, never both.
+ */
 export interface TextNoteFrame {
   readonly paddingX: number;
   readonly paddingY: number;
   readonly align: TextHorizontalAlign;
   readonly wrapWidth?: number;
+  readonly maxWidth?: number;
   readonly placeholder: string;
 }
 
@@ -56,8 +60,16 @@ export function readTextNoteLook(settings: SettingValues, frame: TextNoteFrame):
     paddingY: frame.paddingY,
     align: frame.align,
     placeholder: frame.placeholder,
-    ...(frame.wrapWidth === undefined ? {} : { wrapWidth: frame.wrapWidth }),
+    ...wrappedWidthOf(frame),
   };
+}
+
+/** The width a note's frame wraps its text at, named the way the frame names it: a wrap or a max width. */
+function wrappedWidthOf(frame: TextNoteFrame): Pick<TextNoteLook, 'wrapWidth' | 'maxWidth'> {
+  if (frame.maxWidth !== undefined) {
+    return { maxWidth: frame.maxWidth };
+  }
+  return frame.wrapWidth === undefined ? {} : { wrapWidth: frame.wrapWidth };
 }
 
 /**

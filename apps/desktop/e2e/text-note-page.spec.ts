@@ -18,14 +18,15 @@ import { gotoWithStub } from './helpers/tauriStub';
 const NOTES_GROUP = 'text-notes';
 const NOTES_MENU = 'Text and notes';
 
-/** The rows of the Text, Pin, Comment and Note tools in the menu their group opens. */
+/** The rows of the Text, Pin, Comment, Note and Signpost tools in the menu their group opens. */
 const TEXT_TOOL_LABEL = 'Text';
 const PIN_TOOL_LABEL = 'Pin';
 const COMMENT_TOOL_LABEL = 'Comment';
 const NOTE_TOOL_LABEL = 'Note';
+const SIGNPOST_TOOL_LABEL = 'Signpost';
 
 /** The tools a case places, types into and saves with one press elsewhere. */
-const SAVED_TOOLS = [TEXT_TOOL_LABEL, NOTE_TOOL_LABEL, PIN_TOOL_LABEL, COMMENT_TOOL_LABEL];
+const SAVED_TOOLS = [TEXT_TOOL_LABEL, NOTE_TOOL_LABEL, PIN_TOOL_LABEL, COMMENT_TOOL_LABEL, SIGNPOST_TOOL_LABEL];
 
 /** The tools whose empty note Escape drops, leaving no drawing behind and nothing to undo. */
 const EMPTY_ESCAPE_TOOLS = [TEXT_TOOL_LABEL, NOTE_TOOL_LABEL];

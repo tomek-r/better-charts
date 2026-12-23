@@ -2,7 +2,7 @@ import type { ChartDrawingRules } from '../../chart/engine/drawings/toolDrawings
 import type { SettingInputDefinition } from '../../chart/engine/settings/settingInputs';
 import type { SettingStyleDefinition } from '../../chart/engine/settings/settingStyles';
 import type { ChartToolIconSpec, ChartToolPlugin } from '../chartToolPlugin';
-import { screenPointOf, timePriceOf } from '../geometry/anchorPoint';
+import { screenPointOf, timePriceOf, type GeometricAnchor } from '../geometry/anchorPoint';
 import type { PanePoint } from '../geometry/lineGeometry';
 import {
   anchorDragHandle,
@@ -23,11 +23,15 @@ import { linePoints } from '../lines/lineSettings';
 /** The rail group the note tools share: the text labels and marks, in their own section. */
 export const NOTES_RAIL_GROUP = { id: 'text-notes', label: 'Text and notes' } as const;
 
-/** A note places one anchor unless it names more, each holding one time and one price on a bar slot. */
+/**
+ * A note places one anchor on a bar slot unless it names more, each holding a time and a price unless its tool
+ * says otherwise.
+ */
 const NOTE_POINT_COUNT = 1;
-/** The anchor kind every note's anchors hold: one time and one price, on a bar slot. */
 export const NOTE_ANCHOR_KIND = 'timePrice' as const;
-const NOTE_ANCHOR_INDEX = 0;
+
+/** The index of a note's first anchor, the only one most notes place. */
+export const NOTE_ANCHOR_INDEX = 0;
 
 /** The handle id of the note's one anchor. */
 const NOTE_ANCHOR_HANDLE_ID = 'anchor';
@@ -56,6 +60,13 @@ export interface NoteToolSpec<Id extends string = string> {
   readonly bodyDragAnchors?: GeometricToolSpec['bodyDragAnchors'];
   /** The anchor a placement keeps in place of its pressed one while Shift is held; omitted keeps it as it is. */
   readonly shiftPlacementAnchor?: GeometricToolSpec['shiftPlacementAnchor'];
+  /** What each anchor of the note holds; omitted holds both a time and a price, as every note but Signpost does. */
+  readonly anchorKind?: GeometricToolSpec['anchorKind'];
+  /**
+   * The settings that put the note's pivot on that spot, given the anchors the note holds there; omitted
+   * keeps the note's settings as they are.
+   */
+  readonly settingsAtSpot?: GeometricToolSpec['settingsAtSpot'];
   /** The text block a press edits and a placement opens the editor on; omitted opens no editor. */
   readonly textBlockOf?: GeometricToolSpec['textBlockOf'];
   /** The settings that leave a note with nothing to show yet; omitted makes every note never empty. */
@@ -86,6 +97,12 @@ export function noteAnchorPoint(context: GeometricDrawingContext): PanePoint | n
   return noteAnchorOf(context)?.point ?? null;
 }
 
+/** The time the note's anchor holds, or null while the drawing holds no anchor or an anchor without a time. */
+export function noteAnchorTime(anchors: readonly GeometricAnchor[]): number | null {
+  const anchor = anchors[NOTE_ANCHOR_INDEX];
+  return anchor !== undefined && 'timeMs' in anchor ? anchor.timeMs : null;
+}
+
 /** The one drag handle on the note's anchor, which moves that anchor alone. */
 export function noteAnchorHandles(context: GeometricDrawingContext): GeometricHandle[] {
   const point = noteAnchorPoint(context);
@@ -95,7 +112,8 @@ export function noteAnchorHandles(context: GeometricDrawingContext): GeometricHa
 /** The plugin of one note tool: the shared rail group and anchors, with what the tool declares itself. */
 export function notePluginOf<Id extends string>(spec: NoteToolSpec<Id>): ChartToolPlugin<Id> {
   const pointCount = spec.pointCount ?? NOTE_POINT_COUNT;
-  const rules = noteRulesOf(spec, pointCount);
+  const anchorKind = spec.anchorKind ?? NOTE_ANCHOR_KIND;
+  const rules = noteRulesOf(spec, linePoints(pointCount, anchorKind));
   return {
     id: spec.id,
     label: spec.label,
@@ -110,7 +128,7 @@ export function notePluginOf<Id extends string>(spec: NoteToolSpec<Id>): ChartTo
     toolClass: pointDrawingToolOf({
       toolId: spec.id,
       pointCount,
-      anchorKind: NOTE_ANCHOR_KIND,
+      anchorKind,
       rules,
       paint: spec.paint,
       hitTest: spec.hitTest,
@@ -118,6 +136,7 @@ export function notePluginOf<Id extends string>(spec: NoteToolSpec<Id>): ChartTo
       handlesFor: spec.handlesFor ?? noteAnchorHandles,
       ...(spec.bodyDragAnchors === undefined ? {} : { bodyDragAnchors: spec.bodyDragAnchors }),
       ...(spec.shiftPlacementAnchor === undefined ? {} : { shiftPlacementAnchor: spec.shiftPlacementAnchor }),
+      ...(spec.settingsAtSpot === undefined ? {} : { settingsAtSpot: spec.settingsAtSpot }),
       ...(spec.textBlockOf === undefined ? {} : { textBlockOf: spec.textBlockOf }),
       ...(spec.tracksHover === undefined ? {} : { tracksHover: spec.tracksHover }),
     }),
@@ -125,11 +144,14 @@ export function notePluginOf<Id extends string>(spec: NoteToolSpec<Id>): ChartTo
 }
 
 /** The rules of a note tool: its rows, the anchors it places and the emptiness it declares. */
-function noteRulesOf<Id extends string>(spec: NoteToolSpec<Id>, pointCount: number): ChartDrawingRules {
+function noteRulesOf<Id extends string>(
+  spec: NoteToolSpec<Id>,
+  points: ChartDrawingRules['points'],
+): ChartDrawingRules {
   return {
     inputs: spec.inputs,
     styles: spec.styles,
-    points: linePoints(pointCount, NOTE_ANCHOR_KIND),
+    points,
     ...(spec.isEmptyDrawing === undefined ? {} : { isEmptyDrawing: spec.isEmptyDrawing }),
   };
 }

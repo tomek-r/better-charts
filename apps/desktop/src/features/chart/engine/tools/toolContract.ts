@@ -91,8 +91,8 @@ export interface ChartBitmapSpace {
 
 /**
  * The look of a drawing's text as the drawing paints it, with which the app's editor shows that text alone
- * over the drawing and the drawing follows every key. A text given no wrap width breaks only at its line
- * breaks.
+ * over the drawing and the drawing follows every key. A text given neither a wrap width nor a max width
+ * breaks only at its line breaks.
  */
 export interface ChartDrawingTextLook {
   readonly fontSize: number;
@@ -104,6 +104,11 @@ export interface ChartDrawingTextLook {
   readonly align: 'left' | 'center' | 'right';
   /** The width the text alone wraps at, padding excluded; omitted breaks only at its line breaks. */
   readonly wrapWidth?: number;
+  /**
+   * The width the text alone wraps at, padding excluded, its box as wide as its longest line instead of
+   * that width; a look names a wrap width or a max width, never both.
+   */
+  readonly maxWidth?: number;
   /** The text shown while the drawing's own text is empty. */
   readonly placeholder: string;
 }
