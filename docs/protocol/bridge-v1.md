@@ -251,6 +251,12 @@ The ack's envelope `session_id` is the **live EA session** the connection is
 bound to — the reader never gets a session of its own. A refusal is an `error`
 frame whose envelope `session_id` stays `null`.
 
+The reader and the EA reconnect on their own timers, so the reader can connect
+first. Rust then holds its otherwise valid `history_hello` for up to 2.5 s and
+answers it as soon as an EA session goes live. Without one it refuses the reader
+with `HANDSHAKE_REQUIRED` (`no live bridge session`), before the reader's own 3 s
+handshake timeout, and the reader retries on its reconnect delay.
+
 Rust accepts a `history_hello` only when a live EA session exists, when its
 `terminal_id`, `account_login` and `broker_server` all equal that session's
 (checked by `HistoryHelloPayload::binds_to`), when it carries the same token as

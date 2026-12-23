@@ -154,7 +154,10 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   removes itself, closing its chart when our experts opened it and it holds no
   indicator, extra window or object; an empty chart left by an earlier version
   carries no mark and must be closed by hand. While a live session has no reader
-  bound, the chart's wait notice says so instead of counting down. The template rewrite relies on MT5 saving a template
+  bound, the chart's wait notice says so instead of counting down. A reader that connects before the
+  EA is held for up to 2.5 s and attaches once the EA's session is live. Known limit: an EA that comes
+  later finds the reader refused and waiting out its own reconnect delay of up to 10 s, because the
+  reader gives up an unanswered handshake after 3 s; history starts only after that delay. The template rewrite relies on MT5 saving a template
   to `\Files\` and on the `<expert>` block's `name=`/`path=` lines. EA 1.022 to
   1.025 and the reader 1.002 compile in MetaEditor and work on the owner's terminal
   (confirmed 2026-12-18). EA 1.027 and the reader 1.004 compile

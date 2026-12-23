@@ -162,14 +162,47 @@ async fn history_reader_attaches_to_the_live_ea_session() {
     );
 }
 
-#[tokio::test]
-async fn history_reader_without_a_live_ea_session_is_refused() {
+/// A bridge without an EA session that holds a history reader waiting for one.
+async fn start_bridge_holding_a_reader() -> (BridgeHarness, BridgeClient) {
     let harness = start_bridge_for_both_peers().await;
     let mut service = BridgeClient::connect(harness.addr).await.unwrap();
     service
         .send(history_hello(None, ServiceOffer::all()))
         .await
         .expect("send the history hello");
+    // Only a held reader listens for the session while no EA is connected.
+    let held = wait_until(HANG_GUARD, || {
+        harness.state.outbound_signal.receiver_count() > 0
+    })
+    .await;
+    assert!(held, "a reader that comes before the EA is held");
+    (harness, service)
+}
+
+#[tokio::test]
+async fn a_history_reader_that_connects_before_the_ea_attaches_to_its_session() {
+    let _clock = ManualClock::start();
+    let (harness, mut service) = start_bridge_holding_a_reader().await;
+
+    let mut ea = BridgeClient::connect(harness.addr).await.unwrap();
+    let handshake = complete_handshake(&mut ea, &harness).await;
+
+    let ack = service
+        .recv(FRAME_DEADLINE)
+        .await
+        .expect("history hello ack");
+    assert_eq!(ack.message_type, MessageType::HistoryHelloAck);
+    assert_eq!(ack.session_id.as_deref(), Some(handshake.session.as_str()));
+    let _ = read_window_request(&mut service).await;
+}
+
+#[tokio::test]
+async fn history_reader_without_a_live_ea_session_is_refused() {
+    let clock = ManualClock::start();
+    let (harness, mut service) = start_bridge_holding_a_reader().await;
+
+    clock.advance(LIVE_SESSION_WAIT).await;
+
     let refusal = service.recv(FRAME_DEADLINE).await.expect("refusal frame");
     assert_eq!(refusal.message_type, MessageType::Error);
     assert_eq!(refusal.id, "rust-error");
