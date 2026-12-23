@@ -751,6 +751,8 @@ Date range and Date and price range. Everything these tools compute is display o
   toolbar's More actions menu turns it into the opposite position with the same entry, right edge, settings and place
   in the paint order; the stop and the target keep their distances and change sides. The row is off while the drawing
   is locked and while a level would fall to zero or below.
+- A selected position's stop and target drag from anywhere along the box's upper and lower edge, not only from their
+  handles; a drag inside the box still moves the whole position.
 - Bars pattern copies the bars between its two presses; the drawing stores the two source bars beside the copy's own two
   points, so a pattern whose source bars are not loaded shows a message instead of bars. Mirrored, Flipped and the bar
   or line mode are settings.

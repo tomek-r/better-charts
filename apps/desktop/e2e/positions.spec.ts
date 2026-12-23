@@ -216,6 +216,21 @@ const INSIDE_TARGET_BOX: PanePoint = { x: 90, y: 160 };
 const BODY_PRESS: PanePoint = INSIDE_STOP_BOX;
 const BODY_MOVE: PanePoint = { x: BODY_PRESS.x, y: BODY_PRESS.y - BODY_PRICE_TRAVEL };
 
+/** The middle of a position's box, clear of the handles at its left and right ends. */
+const EDGE_PRESS_X = 90;
+
+/** Pane points on the upper edge, just inside and just outside the box, and the same on the lower edge. */
+const INSIDE_UPPER_EDGE: PanePoint = { x: EDGE_PRESS_X, y: 123 };
+const OUTSIDE_UPPER_EDGE: PanePoint = { x: EDGE_PRESS_X, y: 117 };
+const INSIDE_LOWER_EDGE: PanePoint = { x: EDGE_PRESS_X, y: 277 };
+const OUTSIDE_LOWER_EDGE: PanePoint = { x: EDGE_PRESS_X, y: 283 };
+
+/** Where an edge drag leaves the upper and the lower edge, and the prices at those points. */
+const RAISED_UPPER_EDGE: PanePoint = { x: EDGE_PRESS_X, y: 100 };
+const LOWERED_LOWER_EDGE: PanePoint = { x: EDGE_PRESS_X, y: 320 };
+const RAISED_UPPER_PRICE = 300;
+const LOWERED_LOWER_PRICE = 80;
+
 /** A pane point right of the position's right edge, and one left of its entry, both level with its target box. */
 const RIGHT_OF_EDGE: PanePoint = { x: 180, y: 160 };
 const LEFT_OF_ENTRY: PanePoint = { x: 20, y: 160 };
@@ -505,6 +520,52 @@ test('a body drag moves every price of a position alike', () => {
     expect(travel).toBeCloseTo(BODY_PRICE_TRAVEL, 6);
   }
   expect(timeOf(moved[ENTRY_ANCHOR])).toBe(ENTRY_TIME_MS);
+});
+
+/** Drags a placed position off a point on one edge and asserts only the level that edge stands on moved. */
+function expectEdgeDragMovesOneLevel(
+  position: PositionToolPlugin,
+  press: PanePoint,
+  move: PanePoint,
+  movedAnchor: number,
+  expectedPrice: number,
+) {
+  const placed = placedPositionOf(position, PRESS_POINT);
+  const anchors = dragBody(placed, press, move);
+
+  expect(priceOf(anchors[movedAnchor])).toBeCloseTo(expectedPrice, 6);
+  expect(anchors.filter((_, index) => index !== movedAnchor)).toEqual(
+    placed.anchors.filter((_, index) => index !== movedAnchor),
+  );
+}
+
+test('a drag of the upper edge moves the level it stands on alone', () => {
+  for (const press of [INSIDE_UPPER_EDGE, OUTSIDE_UPPER_EDGE]) {
+    expectEdgeDragMovesOneLevel(LONG_POSITION, press, RAISED_UPPER_EDGE, TARGET_ANCHOR, RAISED_UPPER_PRICE);
+    expectEdgeDragMovesOneLevel(SHORT_POSITION, press, RAISED_UPPER_EDGE, STOP_ANCHOR, RAISED_UPPER_PRICE);
+  }
+});
+
+test('a drag of the lower edge moves the level it stands on alone', () => {
+  for (const press of [INSIDE_LOWER_EDGE, OUTSIDE_LOWER_EDGE]) {
+    expectEdgeDragMovesOneLevel(LONG_POSITION, press, LOWERED_LOWER_EDGE, STOP_ANCHOR, LOWERED_LOWER_PRICE);
+    expectEdgeDragMovesOneLevel(SHORT_POSITION, press, LOWERED_LOWER_EDGE, TARGET_ANCHOR, LOWERED_LOWER_PRICE);
+  }
+});
+
+test('an edge drag stops one tick from the entry', () => {
+  const placed = placedPositionOf(LONG_POSITION, PRESS_POINT);
+  const anchors = dragBody(placed, INSIDE_UPPER_EDGE, LOWERED_LOWER_EDGE);
+
+  expect(priceOf(anchors[TARGET_ANCHOR])).toBeCloseTo(ENTRY_PRICE + TICK_SIZE, 6);
+});
+
+test('a press just outside an edge misses a position that is not selected', () => {
+  const placed = placedPositionOf(LONG_POSITION, PRESS_POINT);
+  const drawings = drawingsAfterPlacement(placed.tool);
+  drawings.select(null);
+
+  expect(drawings.hits(placed.drawingId, OUTSIDE_UPPER_EDGE.x, OUTSIDE_UPPER_EDGE.y)).toBe(false);
 });
 
 test('a position keeps a decimal account size and a decimal risk', () => {

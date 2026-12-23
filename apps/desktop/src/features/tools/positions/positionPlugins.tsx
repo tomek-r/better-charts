@@ -16,6 +16,7 @@ import {
   insidePaneBox,
   newPositionPlacement,
   positionAnchorsOf,
+  positionEdgeGripAt,
   positionHandles,
   positionOutcomePaneOf,
   positionPaneOf,
@@ -181,6 +182,7 @@ function positionSpecOf(options: PositionPluginOptions<string>): GeometricToolSp
     tracksHover: true,
     completeAnchors: (host, anchors) => completedAnchors(host, side, anchors),
     handlesFor: (context) => positionHandles(context, side),
+    gripAt: (x, y, context) => positionEdgeGripAt(x, y, context, side),
     priceTagPrices: (anchors) => positionTagPrices(anchors, side),
   };
 }
