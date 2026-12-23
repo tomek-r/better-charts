@@ -243,6 +243,12 @@ export interface GeometricToolSpec {
     placedAnchors: readonly GeometricAnchor[],
     host: ChartToolHost,
   ): GeometricAnchor | null;
+  /**
+   * The anchors a body drag that starts at (x, y) in pane CSS px moves, named by index into the drawing's
+   * anchors, so a drawing whose parts travel apart moves only the anchors the press names. A null answer, and
+   * no hook at all, moves every anchor by the same travel.
+   */
+  bodyDragAnchors?(x: number, y: number, ctx: GeometricDrawingContext): readonly number[] | null;
   /** The handles a selected drawing shows, in pane CSS px; omitted keeps the drawing handle-less. */
   handlesFor?(ctx: GeometricDrawingContext): GeometricHandle[];
   /** The anchor prices a selected drawing tags on the price axis; omitted keeps the axis clean. */
@@ -262,6 +268,8 @@ interface DrawingDrag {
   readonly press: PanePoint;
   /** The handle the press grabbed, or null while the whole drawing moves. */
   readonly handle: GeometricHandle | null;
+  /** The anchors a body drag moves, which the spec named for the press spot, or null while every anchor moves. */
+  readonly movedAnchorIndices: readonly number[] | null;
   /** The text block under the press, which a still click opens the editor on; cleared once the press travels. */
   textBlock: GeometricTextBlock | null;
   /** Whether a move already applied the drag's change, so a release has an edit to report. */
@@ -953,16 +961,26 @@ export class PointDrawingTool implements ChartTool {
       startSettings: { ...entry.settings },
       press: { x, y },
       handle,
+      movedAnchorIndices: handle === null ? this.bodyDragIndicesAt(entry, x, y) : null,
       textBlock,
       changed: false,
     };
     return true;
   }
 
+  /** The anchors a body drag moves for the spot its press lands on, or null while the spec moves every one. */
+  private bodyDragIndicesAt(entry: ChartDrawingEntry<PointDrawing>, x: number, y: number): readonly number[] | null {
+    const bodyDragAnchors = this.spec.bodyDragAnchors;
+    if (bodyDragAnchors === undefined) {
+      return null;
+    }
+    return bodyDragAnchors(x, y, this.contextFor(entry));
+  }
+
   /**
-   * A settings handle sets its settings from the pointer, a body drag moves every anchor by the same
-   * travel, and a handle drag asks the handle where its anchor goes. A press on a text block moves nothing
-   * until it travels past the click threshold.
+   * A settings handle sets its settings from the pointer, a body drag moves the anchors the spec names for the
+   * spot it started on by the same travel, and a handle drag asks the handle where its anchor goes. A press on
+   * a text block moves nothing until it travels past the click threshold.
    */
   private moveDrag(x: number, y: number): boolean {
     const drag = this.drag;
@@ -990,15 +1008,27 @@ export class PointDrawingTool implements ChartTool {
       return false;
     }
     const anchors =
-      handle === null
-        ? bodyDragAnchors(drag, target, this.host.barSeries, this.spec.anchorKind, this.spec.moveBody)
-        : this.handleDragAnchors(drag, handle, target);
+      handle === null ? this.bodyDragAnchorsOf(drag, target) : this.handleDragAnchors(drag, handle, target);
     const precision = storagePrecisionOf(this.host, drag.drawingId);
     if (!this.drawings.setPoints(drag.drawingId, pointsOf(anchors, this.spec.anchorKind, precision))) {
       return false;
     }
     drag.changed = true;
     return true;
+  }
+
+  /**
+   * The anchors a body drag holds: the anchors the spec names for the spot the press landed on, travelled by
+   * the pointer since the press, with the rest left where the press found them; every anchor while the spec
+   * names none.
+   */
+  private bodyDragAnchorsOf(drag: DrawingDrag, target: GeometricAnchor): readonly GeometricAnchor[] {
+    const travelled = bodyDragAnchors(drag, target, this.host.barSeries, this.spec.anchorKind, this.spec.moveBody);
+    const moved = drag.movedAnchorIndices;
+    if (moved === null) {
+      return travelled;
+    }
+    return drag.startAnchors.map((anchor, index) => (moved.includes(index) ? travelled[index] : anchor));
   }
 
   /**

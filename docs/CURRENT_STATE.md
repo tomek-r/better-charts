@@ -770,15 +770,37 @@ is on. Path and Polyline take a press per corner and end
 on a second press at the last point — the Polyline also closes on its first point — or on Escape.
 Rectangle has the shortcut Alt+Shift+R.
 
-The "Text and notes" group holds Text, Pin, Comment, Price label, which writes the price of its point in a bubble beside
-the point and follows that point while it is dragged, and Flag mark, a colored flag on its point. Text places a block
-whose top left corner is its point and opens the editor there, so the text is typed in place: the block is padded by a
-sixth of its font size, its size follows the text it holds (or the placeholder "Add text" while it is empty), and it
-starts in the selection blue at 14 px, upright, unwrapped, with its background and its border off. Text wrap, off by
+The "Text and notes" group holds Text, Note, Price note, Pin, Comment, Price label, which writes the price of its
+point in a bubble beside the point and follows that point while it is dragged, and Flag mark, a colored flag on its
+point. Text places a
+block whose top left corner is its point and opens the editor there, so the text is typed in place: the block is padded
+by a sixth of its font size, its size follows the text it holds (or the placeholder "Add text" while it is empty), and
+it starts in the selection blue at 14 px, upright, unwrapped, with its background and its border off. Text wrap, off by
 default, wraps the text at a width of 200 px, never below 100 px; a wrapped selected block shows a square handle at
 the middle of its right edge, which drags that width. A selected or edited block is outlined 1.5 px in the selection
 blue at 40% opacity. A text with nothing written in it is a draft: Escape on an empty text leaves no drawing and
 nothing to undo, and clearing a saved text and pressing elsewhere removes the drawing, which undo brings back.
+Note places a point and a label joined by a line, the label typed in place: a 2 px dot marks the point, the line is
+1 px in the palette's text colour, and the label pads its text 8 px at the sides and 6 px above and below, its corners
+round at 4 px, its text in that colour at 14 px, upright, left aligned and unwrapped, over a raised background and a
+strong border, both on. The label stands on the side the line leaves the point by: to the right of a line within 45
+degrees of horizontal, to the left of one within 45 degrees of the other way, centred above a line running up and
+centred below one running down, a line at exactly 45 degrees taking the horizontal side. A press places the point and
+a second press places the label and opens the editor there, the label staying hidden while the line follows the
+pointer. A drag that starts on the label moves the label alone and one that starts anywhere else on the note moves
+both its point and its label; the selected note shows a handle on each of them, and a held Shift snaps the anchor the
+second press or a handle drag moves around the other one, 45 degrees at a time and at the length the pointer holds it
+at. A note with nothing written in it is a draft, as a text is.
+Price note takes the same two presses and Shift snap as a note and opens no editor: the label writes the price of
+the first point with the pane's digits and follows it. The line is 1 px in the selection blue with a 2 px dot on
+the point, and the label pads its price 8 px at the sides and 6 px above and below, its corners round at 4 px, the
+price at 12 px in the bright text colour over a selection-blue background and border, both on; its text colour and
+size are rows of their own. The drawing's own text runs along the line in the selection blue at 14 px, bottom
+aligned and centred, showing the "+ Add text" cue while the drawing is selected and its text is empty, and the
+toolbar holds the line, the label's fill, the text colour and the input of that text. A drag that starts on the
+label moves the label point alone and one that starts on the line moves both; the selected drawing shows a handle on
+each point, and the first point's price is tagged on the price axis. The label stays hidden while the line follows
+the pointer.
 Comment places a speech bubble whose bottom left corner is its point and opens the editor there too: the bubble
 centres its unwrapped text, padding it 12 px at the sides and a 1.3rd of its font size above and below, its corners
 round at half the height of a one-line bubble with the bottom left corner 2 px, its text bright at 16 px, upright,

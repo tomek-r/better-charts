@@ -18,17 +18,30 @@ import { gotoWithStub } from './helpers/tauriStub';
 const NOTES_GROUP = 'text-notes';
 const NOTES_MENU = 'Text and notes';
 
-/** The rows of the Text, Pin and Comment tools in the menu their group opens. */
+/** The rows of the Text, Pin, Comment and Note tools in the menu their group opens. */
 const TEXT_TOOL_LABEL = 'Text';
 const PIN_TOOL_LABEL = 'Pin';
 const COMMENT_TOOL_LABEL = 'Comment';
+const NOTE_TOOL_LABEL = 'Note';
 
 /** The tools a case places, types into and saves with one press elsewhere. */
-const SAVED_TOOLS = [TEXT_TOOL_LABEL, PIN_TOOL_LABEL, COMMENT_TOOL_LABEL];
+const SAVED_TOOLS = [TEXT_TOOL_LABEL, NOTE_TOOL_LABEL, PIN_TOOL_LABEL, COMMENT_TOOL_LABEL];
+
+/** The tools whose empty note Escape drops, leaving no drawing behind and nothing to undo. */
+const EMPTY_ESCAPE_TOOLS = [TEXT_TOOL_LABEL, NOTE_TOOL_LABEL];
 
 /** The bar slot and the share of the chart host a Text note is placed at, in the block's top left corner. */
 const PLACEMENT_SLOT = 3;
 const PLACEMENT_DOWN = 0.35;
+
+/** The bar slot and the height the Note tool's first press lands on, two slots left of the placement and lower. */
+const NOTE_FIRST_SLOT = PLACEMENT_SLOT - 2;
+const NOTE_FIRST_DOWN = 0.6;
+
+/** The tools that take a pane point before the press that opens their editor, and where that point lands. */
+const FIRST_PRESS_SPOTS: Partial<Record<string, { slot: number; down: number }>> = {
+  [NOTE_TOOL_LABEL]: { slot: NOTE_FIRST_SLOT, down: NOTE_FIRST_DOWN },
+};
 
 /** How far inside the block's corner a press lands, clear of the corner and its padding, in pane CSS px. */
 const INSIDE_BLOCK_PX = 6;
@@ -68,11 +81,20 @@ async function savedCount(page: Page): Promise<number> {
   return (await savedDrawings(page)).length;
 }
 
-/** Picks a note tool, presses one pane spot and waits for the editor the press opens. */
+/** Presses the pane spot at one bar slot and height share of the chart host. */
+async function pressSpot(page: Page, slot: number, down: number): Promise<void> {
+  const point = await panePoint(page, slot, down);
+  await page.mouse.click(point.x, point.y);
+}
+
+/** Picks a note tool, presses the point it takes first and then its placement, and waits for the editor. */
 async function placeNote(page: Page, toolLabel: string): Promise<Locator> {
   await pickTool(page, toolLabel, NOTES_GROUP, NOTES_MENU);
-  const corner = await panePoint(page, PLACEMENT_SLOT, PLACEMENT_DOWN);
-  await page.mouse.click(corner.x, corner.y);
+  const firstPress = FIRST_PRESS_SPOTS[toolLabel];
+  if (firstPress !== undefined) {
+    await pressSpot(page, firstPress.slot, firstPress.down);
+  }
+  await pressSpot(page, PLACEMENT_SLOT, PLACEMENT_DOWN);
   const editor = textEditor(page);
   await expect(editor).toBeVisible();
   return editor;
@@ -91,8 +113,7 @@ async function insideBlock(page: Page): Promise<{ x: number; y: number }> {
 
 /** Presses a pane spot clear of the block, which settles the text the editor holds. */
 async function pressElsewhere(page: Page): Promise<void> {
-  const spot = await panePoint(page, ELSEWHERE_SLOT, ELSEWHERE_DOWN);
-  await page.mouse.click(spot.x, spot.y);
+  await pressSpot(page, ELSEWHERE_SLOT, ELSEWHERE_DOWN);
 }
 
 /** Places a note tool, types its text and presses elsewhere, waiting until the backend holds that text. */
@@ -135,17 +156,19 @@ for (const toolLabel of SAVED_TOOLS) {
   });
 }
 
-test('Escape on an empty text leaves no drawing and nothing to undo', async ({ page }) => {
-  await gotoWithStub(page);
-  await ready(page);
-  const editor = await placeTextNote(page);
+for (const toolLabel of EMPTY_ESCAPE_TOOLS) {
+  test(`Escape on an empty ${toolLabel.toLowerCase()} leaves no drawing and nothing to undo`, async ({ page }) => {
+    await gotoWithStub(page);
+    await ready(page);
+    const editor = await placeNote(page, toolLabel);
 
-  await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
 
-  await expect(editor).toBeHidden();
-  await expect.poll(() => savedCount(page)).toBe(0);
-  await expect(undoButton(page)).toBeDisabled();
-});
+    await expect(editor).toBeHidden();
+    await expect.poll(() => savedCount(page)).toBe(0);
+    await expect(undoButton(page)).toBeDisabled();
+  });
+}
 
 test('Escape on a fresh Comment keeps the comment', async ({ page }) => {
   await gotoWithStub(page);

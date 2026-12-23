@@ -47,8 +47,10 @@ import { dateRangePlugin } from './measurers/dateRangePlugin';
 import { priceRangePlugin } from './measurers/priceRangePlugin';
 import { commentPlugin } from './notes/commentPlugin';
 import { flagMarkPlugin } from './notes/flagMarkPlugin';
+import { notePlugin } from './notes/notePlugin';
 import { pinPlugin } from './notes/pinPlugin';
 import { priceLabelPlugin } from './notes/priceLabelPlugin';
+import { priceNotePlugin } from './notes/priceNotePlugin';
 import { textPlugin } from './notes/textPlugin';
 import { insidePitchforkPlugin } from './pitchforks/insidePitchforkPlugin';
 import { modifiedSchiffPitchforkPlugin } from './pitchforks/modifiedSchiffPitchforkPlugin';
@@ -145,6 +147,8 @@ export const CHART_TOOL_PLUGINS = [
   curvePlugin,
   doubleCurvePlugin,
   textPlugin,
+  notePlugin,
+  priceNotePlugin,
   pinPlugin,
   commentPlugin,
   priceLabelPlugin,
