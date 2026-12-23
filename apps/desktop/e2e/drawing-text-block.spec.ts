@@ -72,18 +72,25 @@ const SETTINGS_HANDLE: GeometricHandle = {
   onDrag: (startAnchors) => [...startAnchors],
   settingsDrag: () => CHANGED_SETTINGS,
 };
+/** The pane x up to which a hover-tracking test drawing answers the pointer. */
+const HOVER_HIT_RIGHT_PX = 60;
+/** A pane point on that drawing, and one clear of it. */
+const HOVER_POINT: PanePoint = { x: 40, y: 200 };
+const CLEAR_POINT: PanePoint = { x: 120, y: 200 };
 
 /** One placed block tool and everything its host recorded. */
 interface BlockToolRun {
   readonly tool: PointDrawingTool;
   readonly requests: readonly ChartDrawingTextEditRequest[];
   changeCount(): number;
+  repaintCount(): number;
 }
 
 /** Builds a block tool on the preview host, selecting every drawing it places and recording edits and changes. */
 function blockToolRun(spec: GeometricToolSpec): BlockToolRun {
   const requests: ChartDrawingTextEditRequest[] = [];
   let changes = 0;
+  let repaints = 0;
   let tool: PointDrawingTool | null = null;
   const host: ChartToolHost = {
     ...createPreviewToolHost(),
@@ -96,11 +103,14 @@ function blockToolRun(spec: GeometricToolSpec): BlockToolRun {
     drawingsChanged: () => {
       changes += 1;
     },
+    requestRepaint: () => {
+      repaints += 1;
+    },
   };
   const Tool = pointDrawingToolOf(spec);
   const created = new Tool(host);
   tool = created;
-  return { tool: created, requests, changeCount: () => changes };
+  return { tool: created, requests, changeCount: () => changes, repaintCount: () => repaints };
 }
 
 /** The test spec: one anchor, both settings inputs and, when asked for, the block and the settings handle. */
@@ -123,6 +133,25 @@ function testSpec(textBlockOf?: GeometricToolSpec['textBlockOf'], handle?: Geome
 /** The text block every block test drawing reports. */
 function textBlockOf(): GeometricTextBlock {
   return TEXT_BLOCK;
+}
+
+/**
+ * A spec whose hit test records the hovered flag it is told, and whose drawing answers the pointer up to
+ * `HOVER_HIT_RIGHT_PX`.
+ */
+function hitRecordingSpec(told: Array<boolean | undefined>): GeometricToolSpec {
+  return {
+    ...testSpec(),
+    hitTest: (x, _y, context) => {
+      told.push(context.hovered);
+      return x <= HOVER_HIT_RIGHT_PX;
+    },
+  };
+}
+
+/** That spec asking the tool to keep which of its drawings the pointer rests on. */
+function hoverTrackingSpec(told: Array<boolean | undefined>): GeometricToolSpec {
+  return { ...hitRecordingSpec(told), tracksHover: true };
 }
 
 /** Places one test drawing with a single press at the placement point. */
@@ -215,5 +244,55 @@ test.describe('a drawing with a text block', () => {
     expect(run.tool.pointerDown(BLOCK_PIVOT.x, BLOCK_PIVOT.y, 'editExistingDrawing')).toBe(false);
     run.tool.pointerUp('released');
     expect(run.requests).toHaveLength(1);
+  });
+});
+
+test.describe('a drawing whose tool keeps which of its drawings the pointer rests on', () => {
+  test('the pointer resting on a drawing is told to it as hovered, and off it once it leaves', () => {
+    const told: Array<boolean | undefined> = [];
+    const run = blockToolRun(hoverTrackingSpec(told));
+    placeDrawing(run.tool);
+
+    run.tool.pointerMove(HOVER_POINT.x, HOVER_POINT.y);
+    run.tool.pointerMove(HOVER_POINT.x, HOVER_POINT.y);
+    run.tool.pointerMove(CLEAR_POINT.x, CLEAR_POINT.y);
+
+    expect(told).toEqual([false, true, true]);
+  });
+
+  test('the tool repaints when the drawing the pointer rests on changes, and not while it stays', () => {
+    const run = blockToolRun(hoverTrackingSpec([]));
+    placeDrawing(run.tool);
+    const repaints = run.repaintCount();
+
+    run.tool.pointerMove(HOVER_POINT.x, HOVER_POINT.y);
+    expect(run.repaintCount()).toBe(repaints + 1);
+    run.tool.pointerMove(HOVER_POINT.x + 1, HOVER_POINT.y);
+    expect(run.repaintCount()).toBe(repaints + 1);
+    run.tool.pointerMove(CLEAR_POINT.x, CLEAR_POINT.y);
+    expect(run.repaintCount()).toBe(repaints + 2);
+  });
+
+  test('a locked drawing still answers the pointer resting on it', () => {
+    const told: Array<boolean | undefined> = [];
+    const run = blockToolRun(hoverTrackingSpec(told));
+    placeDrawing(run.tool);
+    const [drawingId] = run.tool.drawings.drawingIds();
+    expect(run.tool.drawings.setLocked(drawingId, true)).toBe(true);
+
+    run.tool.pointerMove(HOVER_POINT.x, HOVER_POINT.y);
+    run.tool.pointerMove(HOVER_POINT.x, HOVER_POINT.y);
+
+    expect(told).toEqual([false, true]);
+  });
+
+  test('a tool that asks for no hover tracking asks its hit test nothing on a move', () => {
+    const told: Array<boolean | undefined> = [];
+    const run = blockToolRun(hitRecordingSpec(told));
+    placeDrawing(run.tool);
+
+    run.tool.pointerMove(HOVER_POINT.x, HOVER_POINT.y);
+
+    expect(told).toEqual([]);
   });
 });

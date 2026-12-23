@@ -1,28 +1,26 @@
 import { palette } from '../../../shared/theme/palette';
 import type { SettingInputDefinition, SettingValues } from '../../chart/engine/settings/settingInputs';
-import type { ChartDrawingPaintTarget, ChartDrawingTextLook } from '../../chart/engine/tools/toolContract';
+import type { ChartDrawingPaintTarget } from '../../chart/engine/tools/toolContract';
 import type { ChartToolIconSpec } from '../chartToolPlugin';
 import { textLookInputs } from '../geometry/lineSettingsSchemas';
 import type { GeometricDrawingContext, GeometricHandle, GeometricTextBlock } from '../geometry/pointDrawingTool';
 import {
   LINE_ICON_FRAME,
   readLineText,
-  readTextBold,
-  readTextColor,
   readTextFontSize,
-  readTextItalic,
   TEXT_COLOR_INPUT_ID,
   TEXT_INPUT_ID,
 } from '../lines/lineSettings';
-import { noteAnchorPoint, notePluginOf } from './noteDrawing';
+import { notePluginOf } from './noteDrawing';
+import { boxHolds, paintBlockBox } from './textBlock';
 import {
-  boxHolds,
-  layoutTextBlock,
-  paintBlockBox,
-  paintTextBlock,
-  type TextBlockBox,
-  type TextBlockLayout,
-} from './textBlock';
+  paintNoteText,
+  readTextNoteLook,
+  textNoteEditorBlock,
+  textNoteLayoutOf,
+  type TextNoteLayout,
+  type TextNoteLook,
+} from './textNoteLayout';
 import {
   MIN_TEXT_NOTE_WRAP_WIDTH,
   paintTextNoteOutline,
@@ -48,9 +46,6 @@ const TEXT_NOTE_PADDING_DIVISOR = 6;
 
 /** The handle id of the grip that sets a wrapped text note's wrap width. */
 const WRAP_HANDLE_ID = 'wrapWidth';
-
-/** The part of the editor's own box that stays on the block's corner: its top left end, so the two coincide. */
-const EDITOR_ORIGIN: GeometricTextBlock['origin'] = { x: 0, y: 0 };
 
 /** The Inputs tab: the five rows of the text look in the selection blue, then the rows of its wrap. */
 const TEXT_NOTE_INPUTS: readonly SettingInputDefinition[] = [
@@ -88,14 +83,17 @@ export const textPlugin = notePluginOf({
   handlesFor: textNoteHandles,
 });
 
-/** One text note as its paint, hit test, editor and wrap handle read it: the block it fills and the text in it. */
-interface TextNoteLayout {
-  readonly box: TextBlockBox;
-  readonly layout: TextBlockLayout;
-  readonly look: ChartDrawingTextLook;
-  readonly text: string;
-  /** The padding the block holds around its text on every side, in pane CSS px. */
-  readonly padding: number;
+/** The look of a text note: its text rows, left aligned in its padding, wrapped while the wrap switch is on. */
+function textNoteLookOf(settings: SettingValues): TextNoteLook {
+  const padding = textNotePaddingOf(readTextFontSize(settings));
+  const wrapWidth = readTextNoteWrap(settings);
+  return readTextNoteLook(settings, {
+    paddingX: padding,
+    paddingY: padding,
+    align: 'left',
+    placeholder: TEXT_NOTE_PLACEHOLDER,
+    ...(wrapWidth === undefined ? {} : { wrapWidth }),
+  });
 }
 
 /**
@@ -103,36 +101,8 @@ interface TextNoteLayout {
  * paint, the hit test, the editor and the wrap handle all measure here, so the box a press tests is the
  * box that is painted.
  */
-function textNoteLayoutOf(context: GeometricDrawingContext): TextNoteLayout | null {
-  const corner = noteAnchorPoint(context);
-  if (corner === null) {
-    return null;
-  }
-  const settings = context.settings;
-  const fontSize = readTextFontSize(settings);
-  const padding = textNotePaddingOf(fontSize);
-  const wrapWidth = readTextNoteWrap(settings);
-  const text = readLineText(settings);
-  const look: ChartDrawingTextLook = {
-    fontSize,
-    bold: readTextBold(settings),
-    italic: readTextItalic(settings),
-    color: readTextColor(settings),
-    paddingX: padding,
-    paddingY: padding,
-    align: 'left',
-    ...(wrapWidth === undefined ? {} : { wrapWidth }),
-    placeholder: TEXT_NOTE_PLACEHOLDER,
-  };
-  // The block is sized by the text it holds, or by the placeholder while it holds none.
-  const layout = layoutTextBlock(text === '' ? TEXT_NOTE_PLACEHOLDER : text, look);
-  return {
-    box: { x: corner.x, y: corner.y, width: layout.width, height: layout.height },
-    layout,
-    look,
-    text,
-    padding,
-  };
+function noteLayoutOf(context: GeometricDrawingContext): TextNoteLayout | null {
+  return textNoteLayoutOf(context, 'topLeft', textNoteLookOf);
 }
 
 /** The padding a text note's block holds around its text at that size, in pane CSS px. */
@@ -142,39 +112,26 @@ function textNotePaddingOf(fontSize: number): number {
 
 /** Paints one text note: its block, the outline while it is selected or edited, and the text no editor holds. */
 function paintTextNote(target: ChartDrawingPaintTarget, context: GeometricDrawingContext): void {
-  const note = textNoteLayoutOf(context);
+  const note = noteLayoutOf(context);
   if (note === null) {
     return;
   }
   const canvas = target.context;
   paintBlockBox(canvas, note.box, readTextNoteBoxPaint(context.settings));
   paintTextNoteOutline(canvas, note.box, context);
-  // The app's editor writes the text while it is open on this drawing, so the drawing paints none of it.
-  if (context.editingText === true) {
-    return;
-  }
-  paintTextBlock(canvas, note.layout, note.look, note.box, note.look.color);
+  paintNoteText(canvas, context, note);
 }
 
 /** Whether a press selects a text note: inside the block it paints, its edges included. */
 function hitTextNote(x: number, y: number, context: GeometricDrawingContext): boolean {
-  const note = textNoteLayoutOf(context);
+  const note = noteLayoutOf(context);
   return note !== null && boxHolds(note.box, x, y);
 }
 
 /** The block a press edits: the editor stands on the block's top left corner with the look it paints. */
 function textNoteBlockOf(context: GeometricDrawingContext): GeometricTextBlock | null {
-  const note = textNoteLayoutOf(context);
-  if (note === null) {
-    return null;
-  }
-  return {
-    box: note.box,
-    pivot: { x: note.box.x, y: note.box.y },
-    origin: EDITOR_ORIGIN,
-    look: note.look,
-    text: note.text,
-  };
+  const note = noteLayoutOf(context);
+  return note === null ? null : textNoteEditorBlock(note, 'topLeft');
 }
 
 /** Whether a text note has nothing written yet, which makes it a draft the app drops. */
@@ -187,7 +144,7 @@ function isEmptyTextNote(settings: SettingValues): boolean {
  * the wrap width and moves no anchor. A note that does not wrap shows no handle of its own.
  */
 function textNoteHandles(context: GeometricDrawingContext): GeometricHandle[] {
-  const note = textNoteLayoutOf(context);
+  const note = noteLayoutOf(context);
   if (note === null || note.look.wrapWidth === undefined) {
     return [];
   }
@@ -211,5 +168,5 @@ function textNoteHandles(context: GeometricDrawingContext): GeometricHandle[] {
  * note wraps at.
  */
 function textNoteWrapWidthAt(pointerX: number, note: TextNoteLayout): number {
-  return Math.max(MIN_TEXT_NOTE_WRAP_WIDTH, Math.round(pointerX - note.box.x - 2 * note.padding));
+  return Math.max(MIN_TEXT_NOTE_WRAP_WIDTH, Math.round(pointerX - note.box.x - 2 * note.look.paddingX));
 }

@@ -178,6 +178,7 @@ function positionSpecOf(options: PositionPluginOptions<string>): GeometricToolSp
     rules: { inputs: positionInputs(), styles: positionStyleRows(), points: POSITION_POINTS },
     paint: (target, context) => paintPosition(target, context, side),
     hitTest: (x, y, context) => nearPosition(x, y, context, side),
+    tracksHover: true,
     completeAnchors: (host, anchors) => completedAnchors(host, side, anchors),
     handlesFor: (context) => positionHandles(context, side),
     priceTagPrices: (anchors) => positionTagPrices(anchors, side),

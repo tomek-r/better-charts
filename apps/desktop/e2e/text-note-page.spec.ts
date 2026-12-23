@@ -1,22 +1,30 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { waitTwoAnimationFrames } from './helpers/animationFrames';
+import { canvasPaints, clearCanvasPaints, recordCanvasText } from './helpers/canvasText';
 import { savedDrawings } from './helpers/drawingToolbarPage';
 import { panePoint, pickTool, savedSettings } from './helpers/drawingToolsPage';
 import { ready } from './helpers/fixedRangeProfilePage';
 import { gotoWithStub } from './helpers/tauriStub';
 
 /**
- * The Text tool on the chart: a press opens its editor on the block it placed, the text typed there is saved
- * by a press elsewhere, Escape on an empty text leaves nothing behind, clearing a saved text removes the
- * drawing and undo brings it back, and a click on the selected block reopens its editor with the text it
- * holds.
+ * The note tools on the chart: a press opens the editor on the block or bubble it placed, the text typed
+ * there is saved by a press elsewhere, Escape on an empty text leaves nothing behind while an empty comment
+ * stays, clearing a saved text removes the drawing and undo brings it back, a click on the selected block
+ * reopens its editor with the text it holds, and a saved pin shows its card again while the pointer rests
+ * on it.
  */
 
-/** The rail group the Text tool sits in, and the menu that group opens. */
+/** The rail group the note tools sit in, and the menu that group opens. */
 const NOTES_GROUP = 'text-notes';
 const NOTES_MENU = 'Text and notes';
 
-/** The Text tool's row in the menu its group opens. */
+/** The rows of the Text, Pin and Comment tools in the menu their group opens. */
 const TEXT_TOOL_LABEL = 'Text';
+const PIN_TOOL_LABEL = 'Pin';
+const COMMENT_TOOL_LABEL = 'Comment';
+
+/** The tools a case places, types into and saves with one press elsewhere. */
+const SAVED_TOOLS = [TEXT_TOOL_LABEL, PIN_TOOL_LABEL, COMMENT_TOOL_LABEL];
 
 /** The bar slot and the share of the chart host a Text note is placed at, in the block's top left corner. */
 const PLACEMENT_SLOT = 3;
@@ -60,14 +68,19 @@ async function savedCount(page: Page): Promise<number> {
   return (await savedDrawings(page)).length;
 }
 
-/** Picks the Text tool, presses one pane spot and waits for the editor the press opens. */
-async function placeTextNote(page: Page): Promise<Locator> {
-  await pickTool(page, TEXT_TOOL_LABEL, NOTES_GROUP, NOTES_MENU);
+/** Picks a note tool, presses one pane spot and waits for the editor the press opens. */
+async function placeNote(page: Page, toolLabel: string): Promise<Locator> {
+  await pickTool(page, toolLabel, NOTES_GROUP, NOTES_MENU);
   const corner = await panePoint(page, PLACEMENT_SLOT, PLACEMENT_DOWN);
   await page.mouse.click(corner.x, corner.y);
   const editor = textEditor(page);
   await expect(editor).toBeVisible();
   return editor;
+}
+
+/** Picks the Text tool, presses one pane spot and waits for the editor the press opens. */
+async function placeTextNote(page: Page): Promise<Locator> {
+  return placeNote(page, TEXT_TOOL_LABEL);
 }
 
 /** A pane point inside the block a press placed, past its corner and its padding. */
@@ -80,6 +93,17 @@ async function insideBlock(page: Page): Promise<{ x: number; y: number }> {
 async function pressElsewhere(page: Page): Promise<void> {
   const spot = await panePoint(page, ELSEWHERE_SLOT, ELSEWHERE_DOWN);
   await page.mouse.click(spot.x, spot.y);
+}
+
+/** Places a note tool, types its text and presses elsewhere, waiting until the backend holds that text. */
+async function placeAndSaveNote(page: Page, toolLabel: string): Promise<void> {
+  await gotoWithStub(page);
+  await ready(page);
+  const editor = await placeNote(page, toolLabel);
+  await page.keyboard.type(TYPED_TEXT);
+  await pressElsewhere(page);
+  await expect(editor).toBeHidden();
+  await expect.poll(() => savedText(page)).toBe(TYPED_TEXT);
 }
 
 /** Places a Text note, types its text and saves it with the chord the block keeps selected. */
@@ -100,17 +124,16 @@ async function openSavedTextNoteEditor(page: Page): Promise<Locator> {
   return textEditor(page);
 }
 
-test('placing a Text note opens its editor, and a press elsewhere saves the text typed in it', async ({ page }) => {
-  await gotoWithStub(page);
-  await ready(page);
-  const editor = await placeTextNote(page);
+/** Whether the chart's canvases have painted the text a saved pin's card holds since the last clear. */
+async function pinCardShown(page: Page): Promise<boolean> {
+  return (await canvasPaints(page)).some((paint) => paint.text === TYPED_TEXT);
+}
 
-  await page.keyboard.type(TYPED_TEXT);
-  await pressElsewhere(page);
-
-  await expect(editor).toBeHidden();
-  await expect.poll(() => savedText(page)).toBe(TYPED_TEXT);
-});
+for (const toolLabel of SAVED_TOOLS) {
+  test(`placing a ${toolLabel} tool opens its editor, and a press elsewhere saves its text`, async ({ page }) => {
+    await placeAndSaveNote(page, toolLabel);
+  });
+}
 
 test('Escape on an empty text leaves no drawing and nothing to undo', async ({ page }) => {
   await gotoWithStub(page);
@@ -122,6 +145,17 @@ test('Escape on an empty text leaves no drawing and nothing to undo', async ({ p
   await expect(editor).toBeHidden();
   await expect.poll(() => savedCount(page)).toBe(0);
   await expect(undoButton(page)).toBeDisabled();
+});
+
+test('Escape on a fresh Comment keeps the comment', async ({ page }) => {
+  await gotoWithStub(page);
+  await ready(page);
+  const editor = await placeNote(page, COMMENT_TOOL_LABEL);
+
+  await page.keyboard.press('Escape');
+
+  await expect(editor).toBeHidden();
+  await expect.poll(() => savedCount(page)).toBe(1);
 });
 
 test('a click on the selected text opens its editor with the text it holds', async ({ page }) => {
@@ -140,4 +174,18 @@ test('clearing a saved text and pressing elsewhere removes the drawing, and undo
   await expect.poll(() => savedCount(page)).toBe(0);
   await undoButton(page).click();
   await expect.poll(() => savedText(page)).toBe(TYPED_TEXT);
+});
+
+test('a saved Pin shows its card again while the pointer rests on it', async ({ page }) => {
+  await recordCanvasText(page);
+  await placeAndSaveNote(page, PIN_TOOL_LABEL);
+
+  // The press that saved the text left the pointer clear of the pin, where its card stays hidden.
+  await clearCanvasPaints(page);
+  await waitTwoAnimationFrames(page);
+  expect(await pinCardShown(page)).toBe(false);
+
+  const tip = await panePoint(page, PLACEMENT_SLOT, PLACEMENT_DOWN);
+  await page.mouse.move(tip.x, tip.y);
+  await expect.poll(() => pinCardShown(page)).toBe(true);
 });

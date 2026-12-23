@@ -46,9 +46,13 @@ export interface TextBlockBox {
   readonly height: number;
 }
 
+/** Four corner radii of a box, in pane CSS px, from its top left corner clockwise. */
+export type TextBlockCornerRadii = readonly [number, number, number, number];
+
 /** What a block's rounded box is painted as; a box given no colour is neither filled nor outlined. */
 export interface TextBlockBoxPaint {
-  readonly radius: number;
+  /** One radius for every corner, or its four corners from the top left corner clockwise. */
+  readonly radius: number | TextBlockCornerRadii;
   readonly fill?: string;
   readonly border?: string;
   readonly borderWidth?: number;
@@ -174,7 +178,7 @@ export function paintBlockBox(ctx: CanvasRenderingContext2D, box: TextBlockBox, 
   }
   ctx.save();
   ctx.beginPath();
-  ctx.roundRect(box.x, box.y, box.width, box.height, paint.radius);
+  ctx.roundRect(box.x, box.y, box.width, box.height, cornerRadiiOf(paint.radius));
   if (paint.fill !== undefined) {
     ctx.fillStyle = paint.fill;
     ctx.fill();
@@ -185,4 +189,9 @@ export function paintBlockBox(ctx: CanvasRenderingContext2D, box: TextBlockBox, 
     ctx.stroke();
   }
   ctx.restore();
+}
+
+/** The radii a round rect takes: one radius for every corner, or the four corners from the top left clockwise. */
+function cornerRadiiOf(radius: number | TextBlockCornerRadii): number | number[] {
+  return typeof radius === 'number' ? radius : [...radius];
 }

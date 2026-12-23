@@ -770,15 +770,33 @@ is on. Path and Polyline take a press per corner and end
 on a second press at the last point — the Polyline also closes on its first point — or on Escape.
 Rectangle has the shortcut Alt+Shift+R.
 
-The "Text and notes" group holds Text, Price label, which writes the price of its point in a bubble beside the point
-and follows that point while it is dragged, and Flag mark, a colored flag on its point. Text places a block whose
-top left corner is its point and opens the editor there, so the text is typed in place: the block is padded by a sixth
-of its font size, its size follows the text it holds (or the placeholder "Add text" while it is empty), and it starts
-in the selection blue at 14 px, upright, unwrapped, with its background and its border off. Text wrap, off by default,
-wraps the text at a width of 200 px, never below 100 px; a wrapped selected block shows a square handle at the middle
-of its right edge, which drags that width. A selected or edited block is outlined 1.5 px in the selection blue at 40%
-opacity. A text with nothing written in it is a draft: Escape on an empty text leaves no drawing and nothing to undo,
-and clearing a saved text and pressing elsewhere removes the drawing, which undo brings back.
+The "Text and notes" group holds Text, Pin, Comment, Price label, which writes the price of its point in a bubble beside
+the point and follows that point while it is dragged, and Flag mark, a colored flag on its point. Text places a block
+whose top left corner is its point and opens the editor there, so the text is typed in place: the block is padded by a
+sixth of its font size, its size follows the text it holds (or the placeholder "Add text" while it is empty), and it
+starts in the selection blue at 14 px, upright, unwrapped, with its background and its border off. Text wrap, off by
+default, wraps the text at a width of 200 px, never below 100 px; a wrapped selected block shows a square handle at
+the middle of its right edge, which drags that width. A selected or edited block is outlined 1.5 px in the selection
+blue at 40% opacity. A text with nothing written in it is a draft: Escape on an empty text leaves no drawing and
+nothing to undo, and clearing a saved text and pressing elsewhere removes the drawing, which undo brings back.
+Comment places a speech bubble whose bottom left corner is its point and opens the editor there too: the bubble
+centres its unwrapped text, padding it 12 px at the sides and a 1.3rd of its font size above and below, its corners
+round at half the height of a one-line bubble with the bottom left corner 2 px, its text bright at 16 px, upright,
+over a selection-blue background and a 2 px selection-blue border, both on. An empty comment is no draft: it stays
+and shows the placeholder "Comment".
+Pin marks its point with a map pin whose tip is that point, 19 px wide and 26 px high, in the marker colour (the
+selection blue by default) with a light round hole, and it opens the editor when it is placed too. Its text lives in a
+card that shows only while the pointer rests on the pin, while the pin is selected or while the editor holds it: 236 px
+wide, or the pane's width less 20 px when that is smaller, padded 12 px, its lines wrapped at the inner width and left
+aligned, with the placeholder "Add text", the text in the palette's text colour at 14 px, upright, over a
+raised background that is on and a strong border that is on. The card stands 13 px above the marker, bridged
+by a caret 12 px wide and 10 px high whose fill reaches one border width into the card so the border runs not across
+its base and whose two slanted sides alone are stroked, or below the tip when the pane has no room above, and it
+slides in to keep 10 px
+from the pane's sides while the caret stays on the point. The pointer on an open card counts as on the pin, and an
+empty pin is no draft either: it stays, and shows no card unless it is edited. The chart tells a drawing whether the
+pointer rests on it for a tool that asks for it: on every pointer move it keeps the topmost visible drawing of the
+tool the pointer hits, locked ones included, and repaints only when that drawing changes.
 
 Every drawing tool also draws on an indicator's own pane (Volume, RSI, MACD): its anchors take that pane's values,
 and it is picked, dragged, hidden by the pane's timeframes and removed there like a drawing on the price pane. Its

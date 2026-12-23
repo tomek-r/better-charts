@@ -128,7 +128,10 @@ export interface GeometricDrawingContext {
   anchors: readonly GeometricAnchor[];
   settings: SettingValues;
   selected: boolean;
-  /** Whether the pointer rests on this drawing, so its paint can show what it shows while hovered. */
+  /**
+   * Whether the pointer rests on this drawing, so its paint can show what it shows while hovered; always false
+   * for a tool whose spec does not ask for it through `GeometricToolSpec.tracksHover`.
+   */
   readonly hovered: boolean;
   isPreview: boolean;
   /** Whether the app's text editor is open on this drawing, so its text is painted by the editor instead. */
@@ -217,6 +220,12 @@ export interface GeometricToolSpec {
    */
   hoverPartAt?(x: number, y: number, ctx: GeometricDrawingContext): string | null;
   /**
+   * Whether the tool keeps which of its visible drawings the pointer rests on, which it answers by the spec's
+   * `hitTest` topmost first and tells the drawing through `GeometricDrawingContext.hovered`, repainting only
+   * when that drawing changes; a locked drawing counts too. Omitted: no pointer move walks the drawings.
+   */
+  readonly tracksHover?: true;
+  /**
    * The anchors the drawing holds once its last press is released, which may be more than the presses, or null
    * while the chart cannot place them: the placement is then dropped and nothing is committed. Omitted commits
    * the pressed anchors as they are.
@@ -280,6 +289,7 @@ class PointDrawing implements ChartDrawingShape {
   /** The id the collection keeps this drawing under; known once it has been added. */
   drawingId: string | null = null;
   private selected = false;
+  private hovered = false;
   private settings: SettingValues = {};
   /** The text box the last paint drew, which a press anywhere in it also selects the drawing by. */
   private cue: TextHitBox | null = null;
@@ -309,7 +319,7 @@ class PointDrawing implements ChartDrawingShape {
       anchors: this.currentAnchors,
       settings: this.settings,
       selected: this.selected,
-      hovered: false,
+      hovered: this.hovered,
       isPreview: false,
     });
   }
@@ -325,6 +335,11 @@ class PointDrawing implements ChartDrawingShape {
   /** Keeps the state a hit test sees in step with the collection's selection. */
   markSelected(selected: boolean): void {
     this.selected = selected;
+  }
+
+  /** Keeps the state a hit test sees in step with the pointer resting on this drawing. */
+  markHovered(hovered: boolean): void {
+    this.hovered = hovered;
   }
 
   /** The cue this drawing's last paint reported, or null when it painted none. */
@@ -439,8 +454,8 @@ export class PointDrawingTool implements ChartTool {
   pointerLeave(): void {
     const hovered = this.hoveredHandleId !== null || this.hoveredDrawingId !== null || this.hoveredPart !== null;
     this.hoveredHandleId = null;
-    this.hoveredDrawingId = null;
     this.hoveredPart = null;
+    this.setHoveredDrawing(null);
     if (hovered) {
       this.host.requestRepaint();
     }
@@ -524,16 +539,16 @@ export class PointDrawingTool implements ChartTool {
   /** Every reason drops the drawings: the app re-imports the ones that outlive the instrument. */
   reset(): void {
     this.cancelGesture();
-    this.hoveredDrawingId = null;
     this.hoveredPart = null;
+    this.setHoveredDrawing(null);
     this.drawings.clear();
   }
 
   dispose(): void {
     this.drag = null;
     this.textCue = null;
-    this.hoveredDrawingId = null;
     this.hoveredPart = null;
+    this.setHoveredDrawing(null);
     this.clearPlacement();
     this.drawings.clear();
   }
@@ -858,9 +873,13 @@ export class PointDrawingTool implements ChartTool {
     this.host.requestRepaint();
   }
 
-  /** Keeps the drawing under the pointer and the part of the selected drawing it rests on in step with it. */
+  /**
+   * Keeps the drawing under the pointer and the part of the selected drawing it rests on in step with it; only
+   * a spec that tracks the hover has its drawings walked.
+   */
   private trackHover(x: number, y: number): void {
-    this.setHover(this.drawingAt(x, y)?.id ?? null, this.hoveredPartUnderPointer(x, y));
+    const drawing = this.spec.tracksHover === true ? this.drawingAt(x, y) : undefined;
+    this.setHover(drawing?.id ?? null, this.hoveredPartUnderPointer(x, y));
   }
 
   /** Sets what the pointer rests on, repainting the pane once when the drawing or the part changed. */
@@ -868,7 +887,7 @@ export class PointDrawingTool implements ChartTool {
     if (drawingId === this.hoveredDrawingId && sameHoveredPart(part, this.hoveredPart)) {
       return;
     }
-    this.hoveredDrawingId = drawingId;
+    this.setHoveredDrawing(drawingId);
     this.hoveredPart = part;
     this.host.requestRepaint();
   }
@@ -902,6 +921,17 @@ export class PointDrawingTool implements ChartTool {
   private dropHoveredPartOf(drawingId: string): void {
     if (this.hoveredPart?.drawingId === drawingId) {
       this.hoveredPart = null;
+    }
+  }
+
+  /** Points the hover at that drawing, telling the one it left and the one it rests on now which they are. */
+  private setHoveredDrawing(drawingId: string | null): void {
+    if (this.hoveredDrawingId !== null) {
+      this.entryOf(this.hoveredDrawingId)?.drawing.markHovered(false);
+    }
+    this.hoveredDrawingId = drawingId;
+    if (drawingId !== null) {
+      this.entryOf(drawingId)?.drawing.markHovered(true);
     }
   }
 

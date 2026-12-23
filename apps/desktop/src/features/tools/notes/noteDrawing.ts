@@ -53,6 +53,8 @@ export interface NoteToolSpec<Id extends string = string> {
   readonly isEmptyDrawing?: ChartDrawingRules['isEmptyDrawing'];
   /** The handles the selected note shows; omitted keeps the one handle on the note's anchor. */
   readonly handlesFor?: GeometricToolSpec['handlesFor'];
+  /** Whether the note keeps which of its drawings the pointer rests on; omitted leaves it unaware. */
+  readonly tracksHover?: GeometricToolSpec['tracksHover'];
 }
 
 /** The price and pane point of the note's anchor, or null while the anchor is missing or off the pane. */
@@ -99,6 +101,7 @@ export function notePluginOf<Id extends string>(spec: NoteToolSpec<Id>): ChartTo
       hitTest: spec.hitTest,
       handlesFor: spec.handlesFor ?? noteAnchorHandles,
       ...(spec.textBlockOf === undefined ? {} : { textBlockOf: spec.textBlockOf }),
+      ...(spec.tracksHover === undefined ? {} : { tracksHover: spec.tracksHover }),
     }),
   };
 }
