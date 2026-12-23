@@ -102,10 +102,6 @@ impl ChartRegistry {
 
     /// Replaces the open charts and the active one. Every check runs before
     /// anything changes, so a refusal leaves the registry as it was.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the command that opens charts comes next")
-    )]
     pub(crate) fn show(&mut self, ids: Vec<ChartId>, active: ChartId) -> Result<(), String> {
         if ids.is_empty() || ids.len() > MAX_OPEN_CHARTS {
             return Err(CHART_COUNT_OUT_OF_RANGE.to_string());

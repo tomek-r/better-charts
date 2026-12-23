@@ -9,14 +9,6 @@ use crate::bridge::chart_registry::ChartId;
 /// stays a handle of the first chart, like the app's managed state.
 const SECOND_CHART: &str = "second-chart";
 
-/// A connected bridge whose validated draft is a valid limit order for `symbol`.
-fn ready_bridge_for(symbol: &str) -> BridgeState {
-    ready_state_with_result(OrderCheckResult {
-        symbol: symbol.into(),
-        ..order_check_result_for_test()
-    })
-}
-
 /// Opens a second chart as the active one, showing `symbol` (`None`: the chart
 /// has no symbol until its first tick).
 fn open_active_second_chart(bridge: &BridgeState, symbol: Option<&str>) {
@@ -34,41 +26,6 @@ fn open_active_second_chart(bridge: &BridgeState, symbol: Option<&str>) {
         .lock()
         .unwrap()
         .symbol = symbol.map(str::to_owned);
-}
-
-/// Reports the market session the EA last observed for `symbol`.
-fn report_market_session(bridge: &BridgeState, symbol: &str, is_open: bool) {
-    bridge.status.lock().unwrap().market_session = Some(MarketSessionView {
-        symbol: symbol.into(),
-        is_open,
-        trade_mode: 4,
-        server_time_ms: crate::test_clock::broker_morning_ms(),
-    });
-}
-
-/// Submits a valid buy limit order for `symbol` through the path that reaches
-/// the queue once every gate passes.
-fn submit_valid_order(
-    bridge: &BridgeState,
-    adapter: &ExecutionAdapterState,
-    symbol: &str,
-) -> Result<(), String> {
-    queue_submit_order(
-        bridge,
-        adapter,
-        "draft-7-1".into(),
-        "123".into(),
-        "Demo".into(),
-        symbol.into(),
-        "buy".into(),
-        "limit".into(),
-        "0.1".into(),
-        "100".into(),
-        Some("90".into()),
-        None,
-        None,
-        None,
-    )
 }
 
 #[test]

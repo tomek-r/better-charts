@@ -29,7 +29,7 @@ use bridge::commands::{
     get_market_snapshot, get_mt5_backend_status, get_portfolio_snapshot, get_quote_snapshot,
     get_reconciliation_status, modify_order, project_risk_preview, release_live_tick_profile,
     request_history, request_history_page, request_indicator_series, request_indicator_ticks,
-    request_order_check, request_risk_preview, request_tick_profile, search_symbols,
+    request_order_check, request_risk_preview, request_tick_profile, search_symbols, show_charts,
     start_mt5_backend, stop_mt5_backend, submit_order,
 };
 use bridge::connection::run_server;
@@ -207,6 +207,7 @@ pub fn run() {
             request_risk_preview,
             request_order_check,
             request_history,
+            show_charts,
             request_history_page,
             request_indicator_series,
             request_indicator_ticks,

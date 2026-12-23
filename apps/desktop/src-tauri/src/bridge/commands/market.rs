@@ -108,6 +108,8 @@ pub(crate) fn request_history(
 
 /// Queues a new chart window. Returns the tick-profile load it had to drop
 /// (a different symbol), so the caller can tell the frontend it was cancelled.
+/// A background chart's request changes only its own window and page slots;
+/// the active chart's live reads and metadata are left alone.
 pub(crate) fn request_history_inner(
     state: &BridgeState,
     symbol: String,
@@ -124,7 +126,10 @@ pub(crate) fn request_history_inner(
     let _gate = session_gate(state)?;
     require_connected(state)?;
     require_supported_timeframe(state, &request.timeframe)?;
-    invalidate_validated_order_check(state);
+    let active_chart = state.is_active_chart();
+    if active_chart {
+        invalidate_validated_order_check(state);
+    }
     *state
         .pending_history
         .lock()
@@ -139,9 +144,25 @@ pub(crate) fn request_history_inner(
         .expected_history_page
         .lock()
         .expect("history page mutex poisoned") = None;
+    let cancelled = if active_chart {
+        apply_active_window_selection(state, &request.symbol)
+    } else {
+        None
+    };
+    state.wake_outbound();
+    Ok(cancelled)
+}
+
+/// Applies a selected window's symbol to the active chart's shared reads:
+/// live windows follow it, a tick profile load of another symbol is cancelled
+/// (returned for the frontend), and the symbol metadata lookup is queued.
+pub(crate) fn apply_active_window_selection(
+    state: &BridgeState,
+    symbol: &str,
+) -> Option<TickProfileCancelledView> {
     // Live windows follow the chart symbol: a window keyed to another symbol
     // must not keep following once the selection moved on.
-    keep_live_windows_of(state, &request.symbol);
+    keep_live_windows_of(state, symbol);
     // Profile data is timeframe-independent, so a same-symbol window request
     // (a timeframe switch) leaves the load running. A different symbol drops
     // it, and the awaiting frontend must hear about that like any cancel.
@@ -150,7 +171,7 @@ pub(crate) fn request_history_inner(
         .lock()
         .expect("tick controller mutex poisoned")
         .cancelled_view()
-        .is_some_and(|active| active.symbol == request.symbol);
+        .is_some_and(|active| active.symbol.as_str() == symbol);
     let cancelled = if keeps_profile {
         None
     } else {
@@ -160,14 +181,13 @@ pub(crate) fn request_history_inner(
         .pending_symbol_info
         .lock()
         .expect("symbol info mutex poisoned") = Some(SymbolInfoRequest {
-        symbol: request.symbol,
+        symbol: symbol.to_owned(),
     });
     *state
         .expected_symbol_info
         .lock()
         .expect("symbol info mutex poisoned") = None;
-    state.wake_outbound();
-    Ok(cancelled)
+    cancelled
 }
 
 /// One older-history page, anchored strictly before `before_ms`. Kept separate

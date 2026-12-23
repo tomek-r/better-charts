@@ -72,7 +72,7 @@ pub(crate) fn publish_market_inner(
 /// Drops what the bridge shares across charts and read for the active chart's
 /// previous symbol: the checked order request, the indicator series and ticks
 /// reads, the pending profile bar request and the quote.
-fn clear_active_symbol_state(state: &BridgeState, symbol: Option<&str>) {
+pub(crate) fn clear_active_symbol_state(state: &BridgeState, symbol: Option<&str>) {
     invalidate_validated_order_check(state);
     // A series read and an indicator ticks read belong to the symbol being
     // replaced; their data must not reach the new one under a key that is
@@ -171,7 +171,7 @@ pub(crate) fn read_footprint_ticks(state: &BridgeState) {
 }
 
 /// Reads the stored window's ticks; the caller already holds `session_work`.
-fn read_stored_window(state: &BridgeState) {
+pub(crate) fn read_stored_window(state: &BridgeState) {
     let market = state.market.lock().expect("market mutex poisoned").clone();
     read_footprint(state, &market);
 }

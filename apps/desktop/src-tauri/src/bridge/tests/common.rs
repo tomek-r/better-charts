@@ -117,6 +117,49 @@ pub(super) fn ready_state_with_result(result: OrderCheckResult) -> BridgeState {
     state
 }
 
+/// A connected bridge whose validated draft is a valid limit order for `symbol`.
+pub(super) fn ready_bridge_for(symbol: &str) -> BridgeState {
+    ready_state_with_result(OrderCheckResult {
+        symbol: symbol.into(),
+        ..order_check_result_for_test()
+    })
+}
+
+/// Reports the market session the EA last observed for `symbol`.
+pub(super) fn report_market_session(bridge: &BridgeState, symbol: &str, is_open: bool) {
+    bridge.status.lock().unwrap().market_session = Some(MarketSessionView {
+        symbol: symbol.into(),
+        is_open,
+        trade_mode: 4,
+        server_time_ms: crate::test_clock::broker_morning_ms(),
+    });
+}
+
+/// Submits a valid buy limit order for `symbol` through the path that reaches
+/// the queue once every gate passes.
+pub(super) fn submit_valid_order(
+    bridge: &BridgeState,
+    adapter: &ExecutionAdapterState,
+    symbol: &str,
+) -> Result<(), String> {
+    queue_submit_order(
+        bridge,
+        adapter,
+        "draft-7-1".into(),
+        "123".into(),
+        "Demo".into(),
+        symbol.into(),
+        "buy".into(),
+        "limit".into(),
+        "0.1".into(),
+        "100".into(),
+        Some("90".into()),
+        None,
+        None,
+        None,
+    )
+}
+
 /// Records every event the bridge would emit to the frontend, in emission order.
 #[derive(Default)]
 pub(super) struct RecordedEvents {

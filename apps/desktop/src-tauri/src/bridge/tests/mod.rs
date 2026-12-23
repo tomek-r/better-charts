@@ -25,6 +25,7 @@ mod profile_bars;
 mod profile_live;
 mod reconciliation;
 mod risk_sizing;
+mod show_charts;
 mod symbol_cache;
 pub(super) mod tick_cache;
 mod tick_profile;
