@@ -4,6 +4,7 @@
 //! (this file re-imports them privately) and shared fixtures through
 //! `use super::common::*`.
 
+mod active_chart_orders;
 mod chart_footprint;
 mod chart_tick_bars;
 mod common;
