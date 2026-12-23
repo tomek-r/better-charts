@@ -39,6 +39,8 @@ interface AttachedIndicator {
 
 export class IndicatorRuntime {
   private readonly attached = new Map<string, AttachedIndicator>();
+  /** Whether every attached indicator is hidden at once, on top of each indicator's own hidden flag. */
+  private allHidden = false;
 
   constructor(
     private readonly layer: IndicatorLayer,
@@ -75,6 +77,10 @@ export class IndicatorRuntime {
     };
     this.attached.set(instanceId, entry);
     entry.indicator.connect?.(this.outletOf(instanceId, entry));
+    if (this.isOffChart(entry)) {
+      // An indicator attached while every indicator is hidden at once starts off the chart.
+      entry.indicator.setHidden?.(true);
+    }
     this.reload(instanceId, entry);
     this.changed();
     return true;
@@ -104,15 +110,41 @@ export class IndicatorRuntime {
     this.changed();
   }
 
-  /** Hides or shows `instanceId` without reloading it; an unknown id or an unchanged state does nothing. */
+  /**
+   * Hides or shows `instanceId` without reloading it; an unknown id or an unchanged state does nothing.
+   * The indicator's own flag is stored either way, while the chart-wide switch keeps it off the chart.
+   */
   setHidden(instanceId: string, hidden: boolean): void {
     const entry = this.attached.get(instanceId);
     if (!entry || entry.hidden === hidden) {
       return;
     }
+    const wasOffChart = this.isOffChart(entry);
     entry.hidden = hidden;
-    entry.indicator.setHidden?.(hidden);
-    this.layer.setHidden(instanceId, hidden);
+    if (this.isOffChart(entry) !== wasOffChart) {
+      entry.indicator.setHidden?.(hidden);
+      this.layer.setHidden(instanceId, hidden);
+    }
+    this.changed();
+  }
+
+  /**
+   * Hides or shows every attached indicator at once, on top of each indicator's own hidden flag, which
+   * stays as it was; an unchanged switch does nothing.
+   */
+  setAllHidden(hidden: boolean): void {
+    if (this.allHidden === hidden) {
+      return;
+    }
+    this.allHidden = hidden;
+    for (const [instanceId, entry] of this.attached) {
+      // An indicator its own flag hides was off the chart already, so neither it nor its layer is told.
+      if (entry.hidden) {
+        continue;
+      }
+      entry.indicator.setHidden?.(hidden);
+      this.layer.setHidden(instanceId, hidden);
+    }
     this.changed();
   }
 
@@ -179,8 +211,10 @@ export class IndicatorRuntime {
 
   /**
    * The warm-up the first history request must add to the pane's own window: the deepest lookback among the
-   * attached indicators, each read with the settings it holds. A hidden indicator draws nothing, so it needs
-   * no bars of its own, and an indicator whose lookback the host cannot know warms up the host default.
+   * attached indicators, each read with the settings it holds. An indicator hidden by its own flag draws
+   * nothing, so it needs no bars of its own; one the chart-wide switch hides keeps its warm-up, so showing
+   * every indicator again needs no reload. An indicator whose lookback the host cannot know warms up the
+   * host default.
    */
   warmupBars(): number {
     let warmup = 0;
@@ -196,7 +230,10 @@ export class IndicatorRuntime {
     return warmup;
   }
 
-  /** Every attached indicator in attach order, with its resolved settings, as plain copies. */
+  /**
+   * Every attached indicator in attach order, with its resolved settings, as plain copies; `hidden` is the
+   * indicator's own flag, whatever the chart-wide switch says.
+   */
   attachedState(): AttachedIndicatorState[] {
     return [...this.attached].map(([instanceId, entry]) => ({
       instanceId,
@@ -248,9 +285,14 @@ export class IndicatorRuntime {
       priceLabelsVisible: indicatorDisplayOf(entry.settings).labelsOnPriceScale,
       paneHeight: entry.paneHeight,
     });
-    if (entry.hidden) {
-      // A new frame is drawn visible, so a hidden indicator has to be hidden again after every reload.
+    if (this.isOffChart(entry)) {
+      // A new frame is drawn visible, so an indicator off the chart has to be hidden again after every reload.
       this.layer.setHidden(instanceId, true);
     }
+  }
+
+  /** Whether the indicator is off the chart: hidden by its own flag, or every indicator hidden at once. */
+  private isOffChart(entry: AttachedIndicator): boolean {
+    return entry.hidden || this.allHidden;
   }
 }

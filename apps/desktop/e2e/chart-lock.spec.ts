@@ -9,37 +9,30 @@ import {
   type LockSettings,
   type LockSettingsState,
 } from '../src/features/tools/lock/lockSettings';
-
-/** A memory storage for one test; `seed` is written under the lock settings key before the first read. */
-function lockStorage(seed?: unknown): Pick<Storage, 'getItem' | 'setItem'> {
-  const entries: Array<[string, string]> = seed === undefined ? [] : [[LOCK_SETTINGS_KEY, JSON.stringify(seed)]];
-  return {
-    getItem: (key) => entries.find(([storedKey]) => storedKey === key)?.[1] ?? null,
-    setItem: (key, value) => {
-      const index = entries.findIndex(([storedKey]) => storedKey === key);
-      if (index >= 0) {
-        entries[index] = [key, value];
-      } else {
-        entries.push([key, value]);
-      }
-    },
-  };
-}
+import { settingsStorage } from './helpers/settingsStorage';
 
 test('the lock starts on mode all with both locks off', () => {
   expect(DEFAULT_LOCK_SETTINGS).toEqual({ mode: 'all', drawingsLocked: false, indicatorsLocked: false });
-  expect(loadLockSettings(lockStorage())).toEqual(DEFAULT_LOCK_SETTINGS);
+  expect(loadLockSettings(settingsStorage(LOCK_SETTINGS_KEY))).toEqual(DEFAULT_LOCK_SETTINGS);
 });
 
 test('each malformed lock field falls back to its own default', () => {
-  const withMalformedMode = lockStorage({ mode: 'everything', drawingsLocked: true, indicatorsLocked: true });
+  const withMalformedMode = settingsStorage(LOCK_SETTINGS_KEY, {
+    mode: 'everything',
+    drawingsLocked: true,
+    indicatorsLocked: true,
+  });
   expect(loadLockSettings(withMalformedMode)).toEqual({
     mode: 'all',
     drawingsLocked: true,
     indicatorsLocked: true,
   });
 
-  const withMalformedSwitches = lockStorage({ mode: 'drawings', drawingsLocked: 'yes', indicatorsLocked: 1 });
+  const withMalformedSwitches = settingsStorage(LOCK_SETTINGS_KEY, {
+    mode: 'drawings',
+    drawingsLocked: 'yes',
+    indicatorsLocked: 1,
+  });
   expect(loadLockSettings(withMalformedSwitches)).toEqual({
     mode: 'drawings',
     drawingsLocked: false,
@@ -48,7 +41,7 @@ test('each malformed lock field falls back to its own default', () => {
 });
 
 test('lock settings that cannot be read back read as the defaults', () => {
-  const unreadable = lockStorage();
+  const unreadable = settingsStorage(LOCK_SETTINGS_KEY);
   unreadable.setItem(LOCK_SETTINGS_KEY, '{');
   expect(loadLockSettings(unreadable)).toEqual(DEFAULT_LOCK_SETTINGS);
 });
@@ -146,7 +139,7 @@ type SwitchCommand = (lockState: LockSettingsState) => void;
  * that both the store and the settings it saved end on the mode and the switches the case expects.
  */
 function expectSwitchedTo({ transition, storedMode }: ModeSwitchRun, switchLock: SwitchCommand): void {
-  const storage = lockStorage({ mode: storedMode, ...transition.before });
+  const storage = settingsStorage(LOCK_SETTINGS_KEY, { mode: storedMode, ...transition.before });
   const store = createLockStore(storage);
   switchLock(store.getState());
 
@@ -170,7 +163,7 @@ test('toggling switches the stored mode as choosing it again would', () => {
 });
 
 test('releasing the drawings lock switches only the drawings lock off', () => {
-  const storage = lockStorage({ mode: 'all', drawingsLocked: true, indicatorsLocked: true });
+  const storage = settingsStorage(LOCK_SETTINGS_KEY, { mode: 'all', drawingsLocked: true, indicatorsLocked: true });
   const store = createLockStore(storage);
 
   store.getState().releaseDrawings();
@@ -192,7 +185,7 @@ test('the stored mode is active only when the locks it names are on', () => {
 });
 
 test('a reload reads back the lock settings that were saved', () => {
-  const storage = lockStorage();
+  const storage = settingsStorage(LOCK_SETTINGS_KEY);
   const store = createLockStore(storage);
   store.getState().chooseMode('all');
   store.getState().releaseDrawings();

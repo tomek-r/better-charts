@@ -238,6 +238,20 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
     }
   }
 
+  /**
+   * Hides or shows every drawing at once, on top of each drawing's own visible flag, which never changes;
+   * switching them hidden cancels every gesture in progress first.
+   */
+  setAllHidden(hidden: boolean): void {
+    if (this.registry.allDrawingsHidden() === hidden) {
+      return;
+    }
+    if (hidden) {
+      this.cancelRunningGestures();
+    }
+    this.registry.setAllHidden(hidden);
+  }
+
   selectedDrawing(): ChartDrawingSelection | null {
     return this.registry.selectedDrawing();
   }
@@ -469,8 +483,8 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
   /**
    * A press, already inside the pressed pane's scope: the selection it makes is that pane's, and an
    * existing drawing is offered for editing only when the selected one is on the pressed pane, so no
-   * drawing is ever edited through another pane's scale. While the drawings are locked the press still
-   * selects, but it never offers an edit.
+   * drawing is ever edited through another pane's scale. While the drawings are locked or hidden at once
+   * the press still selects, but it never offers an edit.
    */
   private pressOnPane(pane: DrawingPaneId, x: number, localY: number): boolean {
     const selectionBefore = this.registry.selectedDrawing();
@@ -482,15 +496,23 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
       this.reportNewDrawingStarted();
       return true;
     }
-    if (this.drawingsLocked || !mayEdit) {
+    if (this.drawingsIgnoreEdits() || !mayEdit) {
       return false;
     }
     return this.tools().some((tool) => tool !== active && tool.pointerDown(x, localY, 'editExistingDrawing'));
   }
 
-  /** Tells the owner a press started a new drawing while the drawings are locked, so it can release the lock. */
+  /** Whether the drawings ignore pointer edits: the chart-wide lock is on, or every drawing is hidden at once. */
+  private drawingsIgnoreEdits(): boolean {
+    return this.drawingsLocked || this.registry.allDrawingsHidden();
+  }
+
+  /**
+   * Tells the owner a press started a new drawing while the drawings ignore edits, so it can release the
+   * lock or show every drawing again.
+   */
   private reportNewDrawingStarted(): void {
-    if (this.drawingsLocked && this.activeEntry.definition.placesDrawings) {
+    if (this.activeEntry.definition.placesDrawings && this.drawingsIgnoreEdits()) {
       this.listeners.newDrawingStarted?.();
     }
   }

@@ -804,6 +804,13 @@ While indicators are locked their rows in the object tree neither drag nor move 
 the app moves an indicator; the drawing rows and the price bars' row still move. Neither lock touches orders or
 positions, so their lines on the chart drag as before.
 
+The hide stands after the lock, the rail's last entry. Its menu holds Hide drawings, Hide indicators,
+Hide positions and orders and Hide all, and its eye button switches the part chosen last on and off, drawing a
+crossed eye while it is on. Starting a drawing while the drawings are hidden shows everything again. The mode is remembered between runs, the
+hidden state is not. A staged order stays visible, and releasing a position or order line that was hidden during
+the drag changes nothing. Ctrl+Alt+H switches the hide on every platform, and a text field, a dialog or an open
+menu keeps its keys.
+
 The Undo and Redo buttons stand beside the Indicators button. The keys follow the operating system: Cmd+Z and
 Cmd+Shift+Z on macOS, Ctrl+Z and Ctrl+Y or Ctrl+Shift+Z elsewhere; a text field, a dialog or an open menu keeps
 its own keys. One step is one action on the chart's drawings or its saved settings: placing, moving, editing,

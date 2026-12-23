@@ -4,6 +4,7 @@ import { DrawingToolIcon } from './DrawingToolIcon';
 import { DrawingToolRailGroup, type RailGroup } from './DrawingToolRailGroup';
 import { MagnetRailControl, MAGNET_RAIL_ID } from '../magnet/MagnetRailControl';
 import { LockRailControl, LOCK_RAIL_ID } from '../lock/LockRailControl';
+import { HideRailControl, HIDE_RAIL_ID } from '../hide/HideRailControl';
 import type { RailMenuProps } from './RailMenuEntry';
 import { useRailFlyout } from './useRailFlyout';
 import { useChartDrawn } from '../../chart/useChartDrawn';
@@ -114,9 +115,10 @@ function DirectRailButton({
  * taking the chevron away with it; a click outside closes it too. The tab is revealed by the
  * pointer, so it reappears on the next hover.
  *
- * The magnet and the lock close the rail behind a separator of their own. The magnet's head switches the
- * magnet on and off and the lock's head switches the lock its mode names, each with its own menu behind the
- * arrow tab beside it; neither is a drawing tool, so the active tool stays put.
+ * The magnet, the lock and the hide close the rail behind a separator of their own. The magnet's head
+ * switches the magnet on and off, the lock's head switches the lock its mode names, and the hide's head hides
+ * or shows the part its mode names, each with its own menu behind the arrow tab beside it; none is a drawing
+ * tool, so the active tool stays put.
  */
 export function DrawingToolRail({
   activeChartToolId,
@@ -165,6 +167,7 @@ export function DrawingToolRail({
       <span className="tool-rail-sep" aria-hidden="true" />
       <MagnetRailControl {...railMenuProps(MAGNET_RAIL_ID, rail)} />
       <LockRailControl {...railMenuProps(LOCK_RAIL_ID, rail)} />
+      <HideRailControl {...railMenuProps(HIDE_RAIL_ID, rail)} />
     </nav>
   );
 }

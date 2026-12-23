@@ -15,6 +15,11 @@ export interface ChartDrawingCommands {
   setDrawingLocked(toolId: string, drawingId: string, locked: boolean): void;
   /** Locks or unlocks every drawing of every tool against pointer edits. */
   setAllLocked(locked: boolean): void;
+  /**
+   * Hides or shows every drawing of every tool from paint and pointer at once, leaving each drawing's own
+   * visible flag as it was.
+   */
+  setAllHidden(hidden: boolean): void;
   setDrawingVisible(toolId: string, drawingId: string, visible: boolean): void;
   setDrawingSettings(toolId: string, drawingId: string, settings: SettingValues): void;
   previewDrawingSettings(toolId: string, drawingId: string, settings: SettingValues): void;
@@ -209,6 +214,15 @@ export class ChartDrawings {
    */
   setAllLocked(locked: boolean): void {
     this.commands.setAllLocked(locked);
+  }
+
+  /**
+   * Hides or shows every drawing of every tool at once, from paint and pointer, leaving each drawing's own
+   * visible flag as it was; the chart repaints, since what it draws may have changed.
+   */
+  setAllHidden(hidden: boolean): void {
+    this.commands.setAllHidden(hidden);
+    this.repaint();
   }
 
   /** Hides or shows one drawing of any tool; a hidden drawing is neither painted nor hit. */

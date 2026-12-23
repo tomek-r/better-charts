@@ -288,6 +288,8 @@ export function createTradingOverlayGestures(host: HTMLElement, workspace: Tradi
       lineDrag = { line: overlay.line, id: overlay.id, startY: y, started: false, price: undefined };
     }
   };
+  /** Whether the painter draws the position and order marks this frame; an unset option means shown. */
+  const marksShown = () => positionOverlayState.current.displayOptions?.positionsAndOrders !== false;
   // Ends an overlay line drag. Clear the preview FIRST (repaint to snapshot),
   // then dispatch the flow — same handlers the chart events used, so the
   // draft/auto-dispatch semantics are byte-identical. `dispatch=false` on a
@@ -300,7 +302,9 @@ export function createTradingOverlayGestures(host: HTMLElement, workspace: Tradi
     lineDrag = null;
     const state = positionOverlayState.current;
     const hadPreview = state.drag !== null;
-    if (!dispatch) {
+    // Hidden marks abort the drag whatever `dispatch` says: the user cannot see what the release would change.
+    const aborted = !dispatch || !marksShown();
+    if (aborted) {
       // Aborted gesture: revert to the snapshot immediately.
       state.drag = null;
       if (hadPreview) {
@@ -312,7 +316,7 @@ export function createTradingOverlayGestures(host: HTMLElement, workspace: Tradi
     // dragged one) or the modify is rejected. Clearing it here snapped the
     // line back to its pre-drag price for a few frames = the release flicker.
     releaseCapture(host, event);
-    if (!dispatch || !current.started || current.price === undefined || current.price <= 0) {
+    if (aborted || !current.started || current.price === undefined || current.price <= 0) {
       return;
     }
     const lineOverlayId = parseOverlayId(current.id);
@@ -373,7 +377,8 @@ export function createTradingOverlayGestures(host: HTMLElement, workspace: Tradi
     }
     chipPress = null;
     releaseCapture(host, event);
-    if (!dispatch || current.moved) {
+    // Hidden marks abort the press whatever `dispatch` says: the user cannot see what the release would change.
+    if (!dispatch || !marksShown() || current.moved) {
       return;
     }
     if (current.kind === 'posPartial') {

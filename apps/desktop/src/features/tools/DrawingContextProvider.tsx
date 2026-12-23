@@ -3,6 +3,7 @@ import { useRequiredContext } from '../../shared/context/useRequiredContext';
 import { FavoriteToolsContext, createFavoriteDrawingToolsStore } from './favorites/favoriteDrawingTools';
 import { MagnetContext, createMagnetStore } from './magnet/magnetSettings';
 import { LockContext, createLockStore } from './lock/lockSettings';
+import { HideContext, createHideStore } from './hide/hideSettings';
 import type { ChartToolId } from './registry';
 import { InlineTextEditContext, createInlineTextEditStore } from './drawingToolbar/inlineTextEditStore';
 
@@ -21,9 +22,9 @@ const DrawingContext = createContext<DrawingState | null>(null);
  * chart tick that updates the workspace.
  *
  * It also creates the stores the drawing tools share with the app: the starred tools, the requests for an
- * inline text editor, the magnet's settings and the chart lock's settings. Each is created by this provider's
- * own lazy initializer, so every mounted workspace starts from storage instead of from another workspace's
- * state, and nothing here is a module global.
+ * inline text editor, the magnet's settings, the chart lock's settings and the chart hide's settings. Each
+ * is created by this provider's own lazy initializer, so every mounted workspace starts from storage instead
+ * of from another workspace's state, and nothing here is a module global.
  */
 export function DrawingContextProvider({
   activeChartToolId,
@@ -38,14 +39,17 @@ export function DrawingContextProvider({
   const [inlineTextEditStore] = useState(() => createInlineTextEditStore());
   const [magnetStore] = useState(() => createMagnetStore());
   const [lockStore] = useState(() => createLockStore());
+  const [hideStore] = useState(() => createHideStore());
 
   return (
     <FavoriteToolsContext value={favoriteStore}>
       <MagnetContext value={magnetStore}>
         <LockContext value={lockStore}>
-          <InlineTextEditContext value={inlineTextEditStore}>
-            <DrawingContext value={value}>{children}</DrawingContext>
-          </InlineTextEditContext>
+          <HideContext value={hideStore}>
+            <InlineTextEditContext value={inlineTextEditStore}>
+              <DrawingContext value={value}>{children}</DrawingContext>
+            </InlineTextEditContext>
+          </HideContext>
         </LockContext>
       </MagnetContext>
     </FavoriteToolsContext>

@@ -96,6 +96,9 @@ function commandsFor(answers: CommandAnswers, calls: CommandCall[]): ChartDrawin
     setAllLocked: (locked) => {
       calls.push({ name: 'setAllLocked', args: [locked] });
     },
+    setAllHidden: (hidden) => {
+      calls.push({ name: 'setAllHidden', args: [hidden] });
+    },
     setDrawingVisible: (toolId, drawingId, visible) => {
       calls.push({ name: 'setDrawingVisible', args: [toolId, drawingId, visible] });
     },
