@@ -5,6 +5,7 @@
 
 pub(crate) mod accept;
 pub(crate) mod chart_selection;
+pub(crate) mod chart_slots;
 pub(crate) mod chart_tick_bars;
 pub(crate) mod commands;
 pub(crate) mod connection;

@@ -317,7 +317,8 @@ pub(crate) struct BridgeState {
     pub(crate) tick_stream: Arc<Mutex<bool>>,
     /// The chart symbol's ticks the EA pushed as `tick_stream` frames; see `live_ticks`.
     pub(crate) live_ticks: Arc<Mutex<super::live_ticks::LiveTickStream>>,
-    pub(crate) market: Arc<Mutex<MarketSnapshot>>,
+    /// The state of the chart this handle works on.
+    pub(crate) chart: super::chart_slots::ChartSlots,
     /// The trades the chart's bars hold: the chart symbol's raw ticks, read over the indicator ticks
     /// route under reserved keys, plus the forming bar's live ticks.
     pub(crate) footprint_feed: Arc<Mutex<FootprintFeed>>,
@@ -333,16 +334,10 @@ pub(crate) struct BridgeState {
     pub(crate) footprint_observer: Arc<OnceLock<Arc<dyn FootprintObserver>>>,
     /// Outlives every session: what a reconnect of the same account reopens.
     pub(crate) chart_selection: Arc<Mutex<ChartSelectionMemory>>,
-    pub(crate) pending_history: Arc<Mutex<Option<HistoryRequest>>>,
-    pub(crate) expected_history: Arc<Mutex<Option<(String, HistoryRequest)>>>,
     /// The feed the EA is asked to follow: the chart window the history
     /// connection delivered, queued when that snapshot is accepted and written
     /// once on the EA's socket.
     pub(crate) pending_chart_feed: Arc<Mutex<Option<ChartFeedRequest>>>,
-    /// One older-history page, kept apart from [`Self::pending_history`] so lazy
-    /// loading can never displace the in-flight window request (and vice versa).
-    pub(crate) pending_history_page: Arc<Mutex<Option<HistoryRequest>>>,
-    pub(crate) expected_history_page: Arc<Mutex<Option<(String, HistoryRequest)>>>,
     /// The desktop's indicator series route: queued and awaited pages, one per
     /// caller key, apart from every chart slot so a series read can neither
     /// displace a page nor be consumed as one.
@@ -422,6 +417,16 @@ impl BridgeState {
     /// so the wire ids stay the same and keep their order.
     pub(crate) fn next_id(&self) -> u64 {
         self.next_request_id.fetch_add(1, Ordering::Relaxed)
+    }
+}
+
+/// A bridge function works on one chart at a time, so it reads that chart's
+/// slots as its own.
+impl std::ops::Deref for BridgeState {
+    type Target = super::chart_slots::ChartSlots;
+
+    fn deref(&self) -> &Self::Target {
+        &self.chart
     }
 }
 
