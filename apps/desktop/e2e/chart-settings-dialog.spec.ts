@@ -529,7 +529,7 @@ test('choosing Hidden for Bid and ask then OK stores the mode with both colours'
 
   await dialog.getByRole('button', { name: 'Bid and ask display', exact: true }).click();
   await page.getByRole('option', { name: 'Hidden', exact: true }).click();
-  const bidAsk = { mode: 'hidden', bid: palette.sell, ask: palette.buy };
+  const bidAsk = { mode: 'hidden', bid: palette.down, ask: palette.up };
   await expectKeptOverrides(page, dialog, { scales: { bidAsk } });
   expectNoErrors(collected);
 });

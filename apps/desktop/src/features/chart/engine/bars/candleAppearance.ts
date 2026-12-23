@@ -28,7 +28,7 @@ export interface CandlePointColors {
 const HIDDEN_PART_COLOR = 'transparent';
 
 const PART_COLOR_UP = palette.up;
-const PART_COLOR_DOWN = palette.sell;
+const PART_COLOR_DOWN = palette.down;
 
 /**
  * Today's candles: a solid body, no borders and a wick, so the chart looks the same

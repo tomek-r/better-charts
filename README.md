@@ -34,10 +34,8 @@ required and are not bundled.
 - Account/session binding, reconciliation and durable execution journals.
   Commands are never retried automatically.
 
-This is an early release tested with a demo account. Real-money trading has
-not been validated. Some chart gestures submit modifications directly when
-trading is enabled. Start with a demo account. Partial close, Break Even
-and multiple charts are not yet available.
+Some chart gestures submit modifications directly when trading is enabled.
+Partial close, Break Even and multiple charts are not yet available.
 
 ## Build
 
@@ -78,7 +76,7 @@ remain the fallback, for example when MT5 is not found.
    into `MQL5/Experts/Advisors/`.
 2. Compile both in MetaEditor with **0 errors and 0 warnings**.
 3. Allow the local address `127.0.0.1` in **Tools → Options → Expert Advisors**.
-   DLL imports are not needed. Use a demo account.
+   DLL imports are not needed.
 4. Launch Better Charts. In **App settings → Connection**, choose a private
    token and keep `127.0.0.1:8765`. Save and restart the app.
 5. Attach `BetterChartsBridge` to an MT5 chart and set `InpBridgeToken` to the

@@ -449,7 +449,7 @@ test('the Labels submenu boxes save the labels, the quote and the countdown', as
   await countdown.getByRole('menuitemcheckbox', { name: 'Countdown to bar close' }).click();
   await expect.poll(async () => (await chartScalesState(page)).countdownVisible).toBe(false);
 
-  const labelLines = { mode: 'line', bid: palette.sell, ask: palette.buy } as const;
+  const labelLines = { mode: 'line', bid: palette.down, ask: palette.up } as const;
   expect(await savedOverrides(page)).toEqual([
     { scales: { symbolNameLabel: true } },
     { scales: { symbolNameLabel: true, bidAsk: labelLines } },
@@ -472,7 +472,7 @@ test('the Lines submenu saves the labels-only quote', async ({ page }) => {
   await expect(submenu).toHaveCount(0);
   await expect(menu).toHaveCount(0);
   await expect.poll(async () => (await chartScalesState(page)).bidAsk.linesVisible).toBe(false);
-  const bidAsk = { mode: 'label', bid: palette.sell, ask: palette.buy };
+  const bidAsk = { mode: 'label', bid: palette.down, ask: palette.up };
   expect(await savedOverrides(page)).toEqual([{ scales: { bidAsk } }]);
   expectNoErrors(collected);
 });

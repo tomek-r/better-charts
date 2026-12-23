@@ -131,7 +131,7 @@ jobs:
 
           These builds have no verified publisher signature. macOS uses a certificate-free ad-hoc signature and is not notarized. Operating-system security prompts may appear.
 
-          MQL5 sources and third-party license notices are bundled. MetaTrader 5 is installed separately. Start with a demo account; real-money trading has not been validated.
+          MQL5 sources and third-party license notices are bundled. MetaTrader 5 is installed separately.
 
           Verify downloads against SHA256SUMS.txt. Review and smoke-test all packages before publishing this draft.
           EOF

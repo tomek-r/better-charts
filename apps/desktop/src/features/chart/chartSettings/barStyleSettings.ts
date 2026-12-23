@@ -20,24 +20,24 @@ const COLOR_BY_PREVIOUS_CLOSE_FIELD = settingField(
   false,
 );
 
-const COLORS_FIELD = settingField('colorPair', 'colors', 'Colors', { up: palette.up, down: palette.sell });
+const COLORS_FIELD = settingField('colorPair', 'colors', 'Colors', { up: palette.up, down: palette.down });
 
 const BODY_FIELD = settingField('toggledColorPair', 'body', 'Body', {
   visible: true,
   up: palette.up,
-  down: palette.sell,
+  down: palette.down,
 });
 
 const BORDERS_FIELD = settingField('toggledColorPair', 'borders', 'Borders', {
   visible: false,
   up: palette.up,
-  down: palette.sell,
+  down: palette.down,
 });
 
 const WICK_FIELD = settingField('toggledColorPair', 'wick', 'Wick', {
   visible: true,
   up: palette.up,
-  down: palette.sell,
+  down: palette.down,
 });
 
 /**
@@ -108,7 +108,7 @@ const BASELINE_FIELDS: readonly ChartSettingField[] = [
   settingField('percent', 'baseLevel', 'Base level', 50),
   settingField('color', 'topLine', 'Top line', palette.up),
   settingField('color', 'topFill', 'Top fill', palette.upWash),
-  settingField('color', 'bottomLine', 'Bottom line', palette.sell),
+  settingField('color', 'bottomLine', 'Bottom line', palette.down),
   settingField('color', 'bottomFill', 'Bottom fill', palette.sellWashStrong),
   LINE_WIDTH_FIELD,
 ];

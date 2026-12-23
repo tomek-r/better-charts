@@ -45,7 +45,7 @@ export interface ChartScalesAppearance {
 export const DEFAULT_CHART_SCALES_APPEARANCE: ChartScalesAppearance = {
   scaleModeButtons: 'mouseOver',
   countdown: true,
-  bidAsk: { mode: 'lineAndLabel', bid: palette.sell, ask: palette.buy },
+  bidAsk: { mode: 'lineAndLabel', bid: palette.down, ask: palette.up },
   timeLabels: DEFAULT_CHART_TIME_LABELS,
   invertScale: false,
   priceScaleMode: 'regular',

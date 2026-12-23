@@ -99,7 +99,7 @@ test('the Style tab lists the colours, the three level lines, the width and the 
   await expect(label(page, 'Up Volume').locator('.color-face-fill')).toHaveCSS('background-color', rgbText(palette.up));
   await expect(label(page, 'Down Volume').locator('.color-face-fill')).toHaveCSS(
     'background-color',
-    rgbText(palette.sell),
+    rgbText(palette.down),
   );
   await expect(label(page, 'Width (% of range)')).toHaveValue('20');
   await expect(label(page, 'Placement')).toHaveText('Left');
@@ -219,7 +219,7 @@ test('saving without a change hands back the defaults that reproduce the current
       valueAreaPercent: 70,
       extendRight: true,
       'upVolume.color': palette.up,
-      'downVolume.color': palette.sell,
+      'downVolume.color': palette.down,
       'values.visible': false,
       'values.color': palette.text,
       valuesPosition: 'Center',

@@ -32,7 +32,7 @@ export interface LoaderColors {
 
 /** The palette's loader colours: the bid bars red, the ask bars teal, the centre line bright. */
 export const DEFAULT_LOADER_COLORS: LoaderColors = {
-  bid: palette.sell,
+  bid: palette.down,
   ask: palette.up,
   line: palette.textBright,
 };
