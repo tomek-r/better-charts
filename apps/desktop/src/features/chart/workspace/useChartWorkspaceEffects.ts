@@ -20,6 +20,7 @@ import { useInlineTextEditStore } from '../../tools/drawingToolbar/inlineTextEdi
 import { useMagnet } from '../../tools/magnet/magnetSettings';
 import { useMagnetKeyHold } from '../../tools/magnet/useMagnetKeyHold';
 import { useHide } from '../../tools/hide/hideSettings';
+import { useKeepDrawing } from '../../tools/keepDrawing/keepDrawingSettings';
 import { useLock } from '../../tools/lock/lockSettings';
 import type { BridgeSessionState } from '../../bridge/useBridgeSession';
 import type { BridgeSessionLifecycleState } from '../../bridge/BridgeSessionProvider';
@@ -205,6 +206,7 @@ export function useChartWorkspaceChartEffects(
   const priceLinesRef = priceLinesState;
   const currentSymbolRef = currentSymbol;
   const magnet = useMagnet();
+  const keepDrawing = useKeepDrawing();
   const lock = useLock();
   const hide = useHide();
   // The chart is created in a layout effect, so it exists here on mount; every later settings change reaches it.
@@ -219,6 +221,10 @@ export function useChartWorkspaceChartEffects(
   useEffect(() => {
     chart.current?.drawings.setAllLocked(lock.drawingsLocked);
   }, [chart, lock.drawingsLocked]);
+  // A finished drawing keeps its tool active while the stay-in-drawing switch is on, as the store says.
+  useEffect(() => {
+    chart.current?.setStaysInDrawingMode(keepDrawing.enabled);
+  }, [chart, keepDrawing.enabled]);
   // The chart's three hide switches follow the store, one effect per switch, so each change reaches only its part.
   useEffect(() => {
     chart.current?.drawings.setAllHidden(hide.drawingsHidden);

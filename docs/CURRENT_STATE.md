@@ -795,6 +795,10 @@ drawing moves it with the raw pointer and does not snap, and a snapped price sta
 becomes an order's entry, stop or limit. A Brush or Highlighter stroke follows the raw pointer too, its first point
 included.
 
+The stay-in-drawing switch stands between the magnet and the lock. While it is on, a finished drawing keeps its
+tool active instead of returning to the pointer, so the next press starts another drawing of that tool; a cancelled
+placement and Escape still return to the pointer, and the switch is remembered between runs.
+
 The lock stands under the magnet. Its menu holds Lock drawings, Lock indicators and Lock all, and its padlock button
 switches the lock chosen last on and off; choosing Lock drawings or Lock indicators releases the other one, and Lock
 all holds both. The choice and its state are remembered. While drawings are locked every one of them can still be

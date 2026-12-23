@@ -58,6 +58,8 @@ export interface ChartPresentationInput {
   readonly newDrawingStarted: () => void;
   /** The tools released a placement gesture, so the owner can drop whatever holds it. */
   readonly toolReleased: () => void;
+  /** Whether a finished drawing keeps its tool active instead of returning to the pointer. */
+  readonly staysInDrawingMode: () => boolean;
   readonly panesChanged: () => void;
   readonly resetView: () => void;
   /** The bars on screen changed, so the live bar's owner re-reads them. */
@@ -158,6 +160,10 @@ function createToolLayer(input: ChartPresentationInput, readouts: ChartReadouts)
       requestRepaint: input.repaint,
       crosshairStyle: input.crosshairStyle,
       returnToDefaultTool: () => {
+        // The stay-in-drawing switch keeps the tool the drawing was made with active, so nothing returns.
+        if (input.staysInDrawingMode()) {
+          return;
+        }
         tools.returnToDefaultTool();
         input.toolReleased();
       },

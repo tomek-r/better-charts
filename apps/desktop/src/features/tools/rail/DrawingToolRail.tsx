@@ -2,7 +2,9 @@ import { Fragment, useRef, useState } from 'react';
 import { CHART_TOOL_PLUGINS, type ChartToolId, type RegisteredChartToolPlugin } from '../registry';
 import { DrawingToolIcon } from './DrawingToolIcon';
 import { DrawingToolRailGroup, type RailGroup } from './DrawingToolRailGroup';
+import { RailButton } from './RailButton';
 import { MagnetRailControl, MAGNET_RAIL_ID } from '../magnet/MagnetRailControl';
+import { KeepDrawingRailButton } from '../keepDrawing/KeepDrawingRailButton';
 import { LockRailControl, LOCK_RAIL_ID } from '../lock/LockRailControl';
 import { HideRailControl, HIDE_RAIL_ID } from '../hide/HideRailControl';
 import type { RailMenuProps } from './RailMenuEntry';
@@ -77,30 +79,6 @@ function railMenuProps(id: string, rail: ReturnType<typeof useRailFlyout>): Rail
   };
 }
 
-/** A tool with no group: one rail button that activates it. */
-function DirectRailButton({
-  plugin,
-  active,
-  onPick,
-}: {
-  plugin: RegisteredChartToolPlugin;
-  active: boolean;
-  onPick: (tool: ChartToolId) => void;
-}) {
-  return (
-    <button
-      type="button"
-      className={`tool-rail-btn${active ? ' active' : ''}`}
-      aria-label={plugin.label}
-      title={plugin.label}
-      aria-pressed={active}
-      onClick={() => onPick(plugin.id)}
-    >
-      <DrawingToolIcon name={plugin.id} size={DIRECT_BUTTON_ICON_SIZE_PX} />
-    </button>
-  );
-}
-
 /**
  * Compact tool rail built from the tool registry (`CHART_TOOL_PLUGINS`): plugins sharing a
  * `railGroup` sit behind one button with a flyout; every other plugin gets a direct button.
@@ -115,10 +93,11 @@ function DirectRailButton({
  * taking the chevron away with it; a click outside closes it too. The tab is revealed by the
  * pointer, so it reappears on the next hover.
  *
- * The magnet, the lock and the hide close the rail behind a separator of their own. The magnet's head
- * switches the magnet on and off, the lock's head switches the lock its mode names, and the hide's head hides
- * or shows the part its mode names, each with its own menu behind the arrow tab beside it; none is a drawing
- * tool, so the active tool stays put.
+ * The magnet, the stay-in-drawing switch, the lock and the hide close the rail behind a separator of their own.
+ * The magnet's head switches the magnet on and off, the lock's head switches the lock its mode names, and the
+ * hide's head hides or shows the part its mode names, each with its own menu behind the arrow tab beside it; none
+ * is a drawing tool, so the active tool stays put. The stay-in-drawing switch has no menu: pressed, a finished
+ * drawing keeps its tool active instead of returning to the pointer.
  */
 export function DrawingToolRail({
   activeChartToolId,
@@ -160,12 +139,19 @@ export function DrawingToolRail({
               onPick={pick}
             />
           ) : (
-            <DirectRailButton plugin={item.plugin} active={activeChartToolId === item.plugin.id} onPick={pick} />
+            <RailButton
+              label={item.plugin.label}
+              active={activeChartToolId === item.plugin.id}
+              onPress={() => pick(item.plugin.id)}
+            >
+              <DrawingToolIcon name={item.plugin.id} size={DIRECT_BUTTON_ICON_SIZE_PX} />
+            </RailButton>
           )}
         </Fragment>
       ))}
       <span className="tool-rail-sep" aria-hidden="true" />
       <MagnetRailControl {...railMenuProps(MAGNET_RAIL_ID, rail)} />
+      <KeepDrawingRailButton />
       <LockRailControl {...railMenuProps(LOCK_RAIL_ID, rail)} />
       <HideRailControl {...railMenuProps(HIDE_RAIL_ID, rail)} />
     </nav>

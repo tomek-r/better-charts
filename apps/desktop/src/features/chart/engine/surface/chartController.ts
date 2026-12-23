@@ -105,6 +105,8 @@ export class ChartController {
   /** The layer, the runtime and the legend above, owned and torn down as one unit. */
   private readonly chartIndicators: ChartIndicators;
   onToolRelease?: () => void;
+  /** Whether a finished drawing keeps its tool active instead of returning to the pointer. */
+  private staysInDrawingMode = false;
 
   /** The app's commands for the legend's row buttons; null while none is mounted. */
   setIndicatorCommands = (commands: IndicatorLegendCommands | null): void => this.chartIndicators.setCommands(commands);
@@ -169,6 +171,7 @@ export class ChartController {
       crosshairStyle: () => this.crosshairStyle(),
       newDrawingStarted: () => options.newDrawingStarted?.(),
       toolReleased: () => this.onToolRelease?.(),
+      staysInDrawingMode: () => this.staysInDrawingMode,
       panesChanged: () => this.ownPanesChanged(),
       resetView: () => this.resetView(),
       barsChanged: () => this.afterBarsChanged(),
@@ -446,6 +449,13 @@ export class ChartController {
   drawTools = (target: ChartDrawTarget): void => this.tools.draw(target);
   /** The drawings each host series paints, bottom first, and the place the pane gives that series. */
   drawingHostOrders = (): readonly DrawingHostOrder[] => this.stacking.drawingHostOrders();
+  /**
+   * Whether a finished drawing keeps its tool active instead of returning to the pointer, as the rail's
+   * stay-in-drawing switch asks: while it is on, the host's return to the default tool does nothing.
+   */
+  setStaysInDrawingMode(stays: boolean): void {
+    this.staysInDrawingMode = stays;
+  }
   resetTools(reason: ChartToolResetReason): void {
     this.tools.resetTools(reason);
     // The reset removes every drawing from the chart without a save, so only the list readers hear it.
