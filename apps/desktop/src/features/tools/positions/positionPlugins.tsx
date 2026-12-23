@@ -139,6 +139,7 @@ function createPositionPlugin<Id extends string>(options: PositionPluginOptions<
     cursor: 'crosshair',
     placesDrawings: true,
     priceBarsOnly: true,
+    dragsOnSelectingPress: true,
     toolbarStyle: {
       lineStyleId: LINE_STYLE_ID,
       levelFillColorIds: { profit: TARGET_COLOR_STYLE_ID, stop: STOP_COLOR_STYLE_ID },

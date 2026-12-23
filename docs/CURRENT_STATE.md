@@ -756,6 +756,8 @@ Date range and Date and price range. Everything these tools compute is display o
   is locked and while a level would fall to zero or below.
 - A selected position's stop and target drag from anywhere along the box's upper and lower edge, not only from their
   handles; a drag inside the box still moves the whole position.
+- The first press on a position that is not selected selects it and drags it in the same gesture, from its body or an
+  edge. Other drawings are still selected by one press and dragged by the next.
 - A position has two background settings, Profit background color and Stop background color, and its toolbar has a button
   for each.
 - Bars pattern copies the bars between its two presses; the drawing stores the two source bars beside the copy's own two

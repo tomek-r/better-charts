@@ -104,18 +104,23 @@ async function plottedPoint(page: Page, instanceId: string, pointIndex: number):
   return point;
 }
 
+/** The page point where the chart draws `timeMs` at `price`; fails while the time has no bar coordinate. */
+export async function chartPagePoint(page: Page, timeMs: number, price: number): Promise<PagePoint> {
+  const host = await chartHostBox(page);
+  const x = await page.evaluate((when) => {
+    const barX = window.__chartTest?.timeToX(when);
+    if (barX === undefined || Number.isNaN(barX)) {
+      throw new Error('The chart point has no bar coordinate');
+    }
+    return barX;
+  }, timeMs);
+  return { x: host.x + x, y: host.y + (await paneYOfPrice(page, host, price)) };
+}
+
 /** The page point where `instanceId`'s first plot draws its `pointIndex`-th point. */
 export async function plotLinePoint(page: Page, instanceId: string, pointIndex: number): Promise<PagePoint> {
   const point = await plottedPoint(page, instanceId, pointIndex);
-  const host = await chartHostBox(page);
-  const x = await page.evaluate((timeMs) => {
-    const x = window.__chartTest?.timeToX(timeMs);
-    if (x === undefined || Number.isNaN(x)) {
-      throw new Error('The plot point has no bar coordinate');
-    }
-    return x;
-  }, point.time * MS_PER_SECOND);
-  return { x: host.x + x, y: host.y + (await paneYOfPrice(page, host, point.value)) };
+  return chartPagePoint(page, point.time * MS_PER_SECOND, point.value);
 }
 
 /** A page point the scale's top margin leaves empty, so a click there picks no plot. */
