@@ -1,8 +1,16 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { waitTwoAnimationFrames } from './helpers/animationFrames';
 import { canvasPaints, clearCanvasPaints, recordCanvasText } from './helpers/canvasText';
+import {
+  pickDrawingTool,
+  pressElsewhere,
+  pressSpot,
+  savedDrawingSetting,
+  textEditor,
+  undoButton,
+} from './helpers/chartDrawingPage';
 import { savedDrawings } from './helpers/drawingToolbarPage';
-import { panePoint, pickTool, savedSettings } from './helpers/drawingToolsPage';
+import { panePoint } from './helpers/drawingToolsPage';
 import { ready } from './helpers/fixedRangeProfilePage';
 import { gotoWithStub } from './helpers/tauriStub';
 
@@ -14,11 +22,7 @@ import { gotoWithStub } from './helpers/tauriStub';
  * on it.
  */
 
-/** The rail group the note tools sit in, and the menu that group opens. */
-const NOTES_GROUP = 'text-notes';
-const NOTES_MENU = 'Text and notes';
-
-/** The rows of the Text, Pin, Comment, Note, Signpost and Callout tools in the menu their group opens. */
+/** The rows of the Text, Pin, Comment, Note, Signpost and Callout tools in the Text and notes menu. */
 const TEXT_TOOL_LABEL = 'Text';
 const PIN_TOOL_LABEL = 'Pin';
 const COMMENT_TOOL_LABEL = 'Comment';
@@ -59,34 +63,15 @@ const FIRST_PRESS_SPOTS: Partial<Record<string, { slot: number; down: number }>>
 /** How far inside the block's corner a press lands, clear of the corner and its padding, in pane CSS px. */
 const INSIDE_BLOCK_PX = 6;
 
-/** A bar slot and the height a press elsewhere lands on, clear of the block a case placed. */
-const ELSEWHERE_SLOT = 8;
-const ELSEWHERE_DOWN = 0.8;
-
 /** The text the cases type into the editor. */
 const TYPED_TEXT = 'Note';
 
-/** The editor the pane opens over the block, named as the app names it. */
-const EDITOR_NAME = 'Drawing text';
-
-/** The setting a text note stores its text under, and the Undo button of the chart header. */
+/** The setting a text note stores its text under. */
 const TEXT_SETTING_KEY = 'text';
-const UNDO_BUTTON_NAME = 'Undo';
-
-/** The inline editor one drawing's text is typed in. */
-function textEditor(page: Page): Locator {
-  return page.getByRole('textbox', { name: EDITOR_NAME });
-}
-
-/** The Undo button of the chart header. */
-function undoButton(page: Page): Locator {
-  return page.locator('.chart-header-tools').getByRole('button', { name: UNDO_BUTTON_NAME, exact: true });
-}
 
 /** The text the saved drawing holds, undefined while the backend holds no drawing at all. */
 async function savedText(page: Page): Promise<unknown> {
-  const [record] = await savedDrawings(page);
-  return record === undefined ? undefined : savedSettings(record)[TEXT_SETTING_KEY];
+  return savedDrawingSetting(page, TEXT_SETTING_KEY);
 }
 
 /** How many drawings the backend holds. */
@@ -94,15 +79,9 @@ async function savedCount(page: Page): Promise<number> {
   return (await savedDrawings(page)).length;
 }
 
-/** Presses the pane spot at one bar slot and height share of the chart host. */
-async function pressSpot(page: Page, slot: number, down: number): Promise<void> {
-  const point = await panePoint(page, slot, down);
-  await page.mouse.click(point.x, point.y);
-}
-
 /** Picks a note tool, presses the point it takes first and then its placement, and waits for the editor. */
 async function placeNote(page: Page, toolLabel: string): Promise<Locator> {
-  await pickTool(page, toolLabel, NOTES_GROUP, NOTES_MENU);
+  await pickDrawingTool(page, toolLabel);
   const firstPress = FIRST_PRESS_SPOTS[toolLabel];
   if (firstPress !== undefined) {
     await pressSpot(page, firstPress.slot, firstPress.down);
@@ -122,11 +101,6 @@ async function placeTextNote(page: Page): Promise<Locator> {
 async function insideBlock(page: Page): Promise<{ x: number; y: number }> {
   const corner = await panePoint(page, PLACEMENT_SLOT, PLACEMENT_DOWN);
   return { x: corner.x + INSIDE_BLOCK_PX, y: corner.y + INSIDE_BLOCK_PX };
-}
-
-/** Presses a pane spot clear of the block, which settles the text the editor holds. */
-async function pressElsewhere(page: Page): Promise<void> {
-  await pressSpot(page, ELSEWHERE_SLOT, ELSEWHERE_DOWN);
 }
 
 /** Places a note tool, types its text and presses elsewhere, waiting until the backend holds that text. */

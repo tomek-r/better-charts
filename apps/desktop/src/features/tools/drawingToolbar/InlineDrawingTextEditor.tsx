@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 're
 import type { CSSProperties } from 'react';
 import { useStore } from 'zustand';
 import { useChartResources } from '../../chart/ChartWorkspaceProvider';
+import type { SettingValues } from '../../chart/engine/settings/settingInputs';
 import type { ChartDrawingTextEditRequest, ChartDrawingTextLook } from '../../chart/engine/tools/toolContract';
 import { findChartToolPlugin } from '../registry';
 import { useInlineTextEditStore } from './inlineTextEditStore';
@@ -13,6 +14,10 @@ const DEFAULT_TEXT_INPUT_ID = 'text';
 
 /** What a line break pasted into an edit of one line becomes, since that edit holds no second line. */
 const SINGLE_LINE_BREAK = ' ';
+
+/** The step from a text to the next one, and to the one before it, which Tab and Shift-Tab take. */
+const NEXT_TEXT_STEP = 1;
+const PREVIOUS_TEXT_STEP = -1;
 
 /** The part of its own box the editor stands on the cue with while a request names no origin: its centre. */
 const CENTRE_ORIGIN = { x: 0.5, y: 0.5 };
@@ -106,9 +111,26 @@ function textInputIdOf(toolId: string): string {
   return findChartToolPlugin(toolId)?.toolbarStyle?.textInputId ?? DEFAULT_TEXT_INPUT_ID;
 }
 
-/** The settings key the edit writes: the text it names, or the tool's own text input while it names none. */
-function textSettingKeyOf(request: ChartDrawingTextEditRequest): string {
+/** The key the text stands under: the one the edit names, or the tool's own text input while it names none. */
+function textKeyOf(request: ChartDrawingTextEditRequest): string {
   return request.textKey ?? textInputIdOf(request.toolId);
+}
+
+/**
+ * The settings that write one text of the drawing, given the settings the drawing is shown with: the tool's
+ * own holder while it keeps its texts inside another setting, or the text's own key while it does not.
+ */
+function textSettingsOf(
+  request: ChartDrawingTextEditRequest,
+  text: string,
+  shown: SettingValues | undefined,
+): SettingValues {
+  const textKey = textKeyOf(request);
+  const textSettings = findChartToolPlugin(request.toolId)?.textSettings;
+  if (textSettings === undefined) {
+    return { [textKey]: text };
+  }
+  return textSettings(textKey, text, shown ?? {});
 }
 
 /**
@@ -143,7 +165,8 @@ interface InlineTextInputProps {
  * drawing paints, and every key typed previews on the drawing itself. Command-Enter (or Control-Enter) saves
  * the text on the drawing, a press elsewhere saves it too, and Escape drops the edit and its preview. An edit
  * of a single line saves on Enter alone and holds one line, so a line break pasted into it reads as one space.
- * The drawing is dropped when the edit ends and it has nothing to show.
+ * A tool that keeps its texts inside another setting steps to the next text on Tab and to the previous one on
+ * Shift-Tab, saving this one first. The drawing is dropped when the edit ends and it has nothing to show.
  */
 function InlineTextInput({ request, onClose }: InlineTextInputProps) {
   const commands = useDrawingCommands(request.toolId, request.drawingId);
@@ -156,6 +179,8 @@ function InlineTextInput({ request, onClose }: InlineTextInputProps) {
   const [placement, setPlacement] = useState<EditorPlacement>({ left: request.x, top: request.y });
   const singleLine = request.singleLine === true;
   const look = request.look;
+  // Only a tool that keeps its texts inside another setting has more than one text to step between.
+  const keepsTexts = findChartToolPlugin(request.toolId)?.textSettings !== undefined;
 
   // The editor takes the keyboard as it opens, its text selected, so typing replaces the old one.
   useLayoutEffect(() => {
@@ -178,10 +203,13 @@ function InlineTextInput({ request, onClose }: InlineTextInputProps) {
     }
   }, [request]);
 
+  /** The settings that write one text of this drawing, given the settings the drawing is shown with. */
+  const textSettingsFor = (text: string): SettingValues => textSettingsOf(request, text, commands.currentSettings());
+
   /** Shows the text on the drawing itself while it is typed, which only a drawing with a look can preview. */
   const previewText = (text: string) => {
     if (look !== undefined) {
-      commands.previewSettings({ [textSettingKeyOf(request)]: text });
+      commands.previewSettings(textSettingsFor(text));
     }
   };
 
@@ -197,9 +225,18 @@ function InlineTextInput({ request, onClose }: InlineTextInputProps) {
       return;
     }
     settledRef.current = true;
-    commands.setSettings({ [textSettingKeyOf(request)]: textRef.current });
+    commands.setSettings(textSettingsFor(textRef.current));
     commands.dropIfEmpty();
     onClose();
+  };
+
+  /**
+   * Opens the editor on the drawing's next or previous text: this one is saved first, so the new request
+   * reaches the store only once this edit has let the keyboard go.
+   */
+  const stepToText = (step: 1 | -1) => {
+    save();
+    commands.editNextText(textKeyOf(request), step);
   };
 
   const cancel = () => {
@@ -259,6 +296,13 @@ function InlineTextInput({ request, onClose }: InlineTextInputProps) {
           cancel();
           return;
         }
+        // Tab steps to the drawing's next text, and Shift-Tab to its previous one, for a tool that has
+        // several; every other drawing leaves Tab to the browser.
+        if (event.key === 'Tab' && keepsTexts) {
+          event.preventDefault();
+          stepToText(event.shiftKey ? PREVIOUS_TEXT_STEP : NEXT_TEXT_STEP);
+          return;
+        }
         // A single line saves on Enter; a multi-line text types a newline there, as in any text box, and
         // saves on the chord the drawing menus use.
         if (event.key !== 'Enter' || (!singleLine && !(event.metaKey || event.ctrlKey))) {
@@ -300,6 +344,10 @@ export function InlineDrawingTextEditor() {
       closeDeselected();
     }
   }, [editing, request]);
+  // The text edited last goes with its drawing, so a command of the toolbar never acts on one left behind.
+  useEffect(() => {
+    store.getState().dropDeselectedLastEdit(selection);
+  }, [selection, store]);
 
   if (request === null || !editing) {
     return null;

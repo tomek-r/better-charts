@@ -235,6 +235,9 @@ function buildToolSet({
           log.push(`${id}:drawDrawing:${drawingId}`);
           drawActions.get(id)?.(context);
         };
+        editNextText = (drawingId: string, textKey: string, step: 1 | -1) => {
+          log.push(`${id}:editNextText(${drawingId},${textKey},${step})`);
+        };
         reset = () => this.drawings.clear();
 
         pointerDown = (x: number, _y: number, purpose?: string) => {
@@ -474,6 +477,16 @@ test('deleting an unknown drawing or an unknown tool reports false and reports n
       ?.exportRecords()
       .map(({ id }) => id),
   ).toEqual([drawingId]);
+});
+
+test('a text edit request reaches the tool of that id alone, with its arguments', () => {
+  const { tools, log } = buildToolSet();
+
+  tools.editNextText('b', 'line-1', 'text-2', 1);
+  tools.editNextText('c', 'line-2', 'text-1', -1);
+  tools.editNextText('missing', 'line-1', 'text-2', 1);
+
+  expect(log).toEqual(['b:editNextText(line-1,text-2,1)', 'c:editNextText(line-2,text-1,-1)']);
 });
 
 /** The period that leaves a fake tool's drawing with nothing to show yet, as a drawing with no text has. */

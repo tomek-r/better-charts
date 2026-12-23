@@ -119,6 +119,9 @@ function commandsFor(answers: CommandAnswers, calls: CommandCall[]): ChartDrawin
     endDrawingSettingsPreview: (toolId, drawingId) => {
       calls.push({ name: 'endDrawingSettingsPreview', args: [toolId, drawingId] });
     },
+    editNextText: (toolId, drawingId, textKey, step) => {
+      calls.push({ name: 'editNextText', args: [toolId, drawingId, textKey, step] });
+    },
     setDrawingTimeframeVisibility: (toolId, drawingId, visibility) => {
       calls.push({ name: 'setDrawingTimeframeVisibility', args: [toolId, drawingId, visibility] });
     },

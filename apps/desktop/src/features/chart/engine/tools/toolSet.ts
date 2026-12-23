@@ -324,6 +324,10 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
     this.registry.setDrawingSettings(toolId, drawingId, settings);
   }
 
+  editNextText(toolId: string, drawingId: string, textKey: string, step: 1 | -1): void {
+    this.findEntry(toolId)?.tool.editNextText(drawingId, textKey, step);
+  }
+
   previewDrawingSettings(toolId: string, drawingId: string, settings: SettingValues): void {
     this.registry.previewDrawingSettings(toolId, drawingId, settings);
   }

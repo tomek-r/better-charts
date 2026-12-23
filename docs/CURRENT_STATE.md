@@ -770,7 +770,7 @@ is on. Path and Polyline take a press per corner and end
 on a second press at the last point — the Polyline also closes on its first point — or on Escape.
 Rectangle has the shortcut Alt+Shift+R.
 
-The "Text and notes" group holds Text, Note, Price note, Pin, Callout, Comment, Price label, which writes the price of its
+The "Text and notes" group holds Text, Note, Price note, Pin, Table, Callout, Comment, Price label, which writes the price of its
 point in a bubble beside the point and follows that point while it is dragged, Signpost, a label on a pole that stands
 on a bar, and Flag mark, a colored flag on its point. Text places a block
 whose top left corner is its point and opens the editor there, so the text is typed in place: the block is padded by a
@@ -845,6 +845,19 @@ within 3 px of the pole selects the drawing too, and the selected drawing's roun
 edge moves its time and its height: a spot on the pane, read as that middle, names the position of the bar there, at
 or over whose high the spot stands above it. An empty signpost is a draft like an empty text: Escape on it leaves no
 drawing and nothing to undo. A signpost carries no picture plate, because the icon set is not part of the app yet.
+
+Table places a grid of text cells whose top left corner is its point: three columns of 120 px and three rows, each as
+high as its text needs, over a raised background with 1 px borders, both on, in the palette's text colour at 14 px,
+aligned left, centre or right for the whole table. A placement opens no editor, and an empty table stays. A still click
+on a cell of the selected table edits that cell, outlined 2 px in the selection blue, its text wrapping at the column's
+width and its row growing with it; Tab saves it and steps to the next cell, Shift+Tab to the previous one, going round
+at either end. While the table is selected its empty cells show "Add text" at half opacity. A drag on an inner, right or
+bottom edge, highlighted under the pointer, sets that column's width or that row's least height, never below one
+character or one line. A drag on a corner scales the columns and the rows, each on its own axis, and keeps the opposite
+corner in place; a left corner stands on a bar, so at the least width the right edge may move by part of a bar. The
+toolbar's More menu adds a column to the right, adds a row below and removes a column or a row, at the cell edited last
+while the table stayed selected and at the end otherwise; the last column and the last row cannot be removed. The cells
+and the sizes are kept in one stored setting the dialog does not show, and its Defaults leave them as they are.
 
 A drawing's settings dialog offers exactly the text rows its tool declares: a tool with a text of its own has them on
 the Text tab, with an alignment menu only where the tool places its text by it, and a tool that only styles the text

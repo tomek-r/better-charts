@@ -49,6 +49,12 @@ export interface BlockToolParts {
   readonly textBlockOf?: GeometricToolSpec['textBlockOf'];
   /** The handles a selected drawing shows; omitted keeps it handle-less. */
   readonly handlesFor?: GeometricToolSpec['handlesFor'];
+  /** The grip a press grabs where no painted handle lies; omitted grabs painted handles only. */
+  readonly gripAt?: GeometricToolSpec['gripAt'];
+  /** The block a press at a spot opens the editor on; omitted asks `textBlockOf` instead. */
+  readonly textBlockAt?: GeometricToolSpec['textBlockAt'];
+  /** The block one step after the named one of a drawing that holds several; omitted walks none. */
+  readonly nextTextBlock?: GeometricToolSpec['nextTextBlock'];
   /** The settings a spot puts a drawing's block at; omitted sets no setting from the pointer. */
   readonly settingsAtSpot?: GeometricToolSpec['settingsAtSpot'];
 }
@@ -76,7 +82,10 @@ export function blockToolSpec(parts: BlockToolParts): GeometricToolSpec {
     paint: parts.paint ?? paintNothing,
     hitTest: parts.hitTest ?? hitEveryPoint,
     ...(parts.textBlockOf === undefined ? {} : { textBlockOf: parts.textBlockOf }),
+    ...(parts.textBlockAt === undefined ? {} : { textBlockAt: parts.textBlockAt }),
+    ...(parts.nextTextBlock === undefined ? {} : { nextTextBlock: parts.nextTextBlock }),
     ...(parts.handlesFor === undefined ? {} : { handlesFor: parts.handlesFor }),
+    ...(parts.gripAt === undefined ? {} : { gripAt: parts.gripAt }),
     ...(parts.settingsAtSpot === undefined ? {} : { settingsAtSpot: parts.settingsAtSpot }),
   };
 }

@@ -32,6 +32,8 @@ export interface ChartDrawingCommands {
   setAllHidden(hidden: boolean): void;
   setDrawingVisible(toolId: string, drawingId: string, visible: boolean): void;
   setDrawingSettings(toolId: string, drawingId: string, settings: SettingValues): void;
+  /** Asks a tool to open the editor on the text block one step after the one `textKey` names. */
+  editNextText(toolId: string, drawingId: string, textKey: string, step: 1 | -1): void;
   previewDrawingSettings(toolId: string, drawingId: string, settings: SettingValues): void;
   endDrawingSettingsPreview(toolId: string, drawingId: string): void;
   /**
@@ -238,6 +240,14 @@ export class ChartDrawings {
   setSettings(toolId: string, drawingId: string, settings: SettingValues): void {
     this.commands.setDrawingSettings(toolId, drawingId, settings);
     this.repaint();
+  }
+
+  /**
+   * Asks the tool of that drawing to edit the text block one step after the one `textKey` names, 1 for the
+   * next block and -1 for the previous one; the tool drops it for an unknown, hidden or locked drawing.
+   */
+  editNextText(toolId: string, drawingId: string, textKey: string, step: 1 | -1): void {
+    this.commands.editNextText(toolId, drawingId, textKey, step);
   }
 
   /**

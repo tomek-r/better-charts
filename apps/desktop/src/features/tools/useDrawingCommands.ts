@@ -37,6 +37,11 @@ export interface DrawingCommands {
   /** The settings the drawing is shown with; undefined while the chart holds no such drawing. */
   readonly currentSettings: () => SettingValues | undefined;
   /**
+   * Opens the editor on the drawing's next text, or on its previous one for a step of -1, after the text
+   * `textKey` names; a drawing that holds one text alone ignores it.
+   */
+  readonly editNextText: (textKey: string, step: 1 | -1) => void;
+  /**
    * Moves the drawing among all its pane's rows on its own side of the bars, past the indicators and the other
    * drawings alike; a command that cannot move it does nothing.
    */
@@ -158,6 +163,9 @@ export function useDrawingCommands(toolId: string, drawingId: string): DrawingCo
       },
       dropIfEmpty: () => chart.current?.drawings.dropIfEmpty(toolId, drawingId) ?? false,
       currentSettings: () => shownSettingsOf(chart.current?.drawings, toolId, drawingId),
+      editNextText: (textKey, step) => {
+        chart.current?.drawings.editNextText(toolId, drawingId, textKey, step);
+      },
       moveVisualOrder: (direction) => {
         const layers = chart.current?.drawings.layerList() ?? [];
         const layer = layers.find(

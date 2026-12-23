@@ -53,6 +53,7 @@ import { pinPlugin } from './notes/pinPlugin';
 import { priceLabelPlugin } from './notes/priceLabelPlugin';
 import { priceNotePlugin } from './notes/priceNotePlugin';
 import { signpostPlugin } from './notes/signpostPlugin';
+import { tablePlugin } from './notes/tablePlugin';
 import { textPlugin } from './notes/textPlugin';
 import { insidePitchforkPlugin } from './pitchforks/insidePitchforkPlugin';
 import { modifiedSchiffPitchforkPlugin } from './pitchforks/modifiedSchiffPitchforkPlugin';
@@ -152,6 +153,7 @@ export const CHART_TOOL_PLUGINS = [
   notePlugin,
   priceNotePlugin,
   pinPlugin,
+  tablePlugin,
   calloutPlugin,
   commentPlugin,
   priceLabelPlugin,

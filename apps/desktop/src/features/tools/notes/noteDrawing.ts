@@ -48,6 +48,10 @@ export interface NoteToolSpec<Id extends string = string> {
   readonly label: string;
   readonly icon: ChartToolIconSpec;
   readonly toolbarStyle: ChartToolPlugin['toolbarStyle'];
+  /** The commands the note's More menu offers for its own model, as the plugin declares them. */
+  readonly menuCommands?: ChartToolPlugin['menuCommands'];
+  /** How the note writes its text into its settings, as the plugin declares it. */
+  readonly textSettings?: ChartToolPlugin['textSettings'];
   readonly inputs: readonly SettingInputDefinition[];
   readonly styles: readonly SettingStyleDefinition[];
   readonly paint: GeometricToolSpec['paint'];
@@ -69,6 +73,14 @@ export interface NoteToolSpec<Id extends string = string> {
   readonly settingsAtSpot?: GeometricToolSpec['settingsAtSpot'];
   /** The text block a press edits and a placement opens the editor on; omitted opens no editor. */
   readonly textBlockOf?: GeometricToolSpec['textBlockOf'];
+  /** The text block that holds the text at a point; omitted keeps the geometric tool's own. */
+  readonly textBlockAt?: GeometricToolSpec['textBlockAt'];
+  /** The next or previous text a step moves to; omitted keeps the geometric tool's own. */
+  readonly nextTextBlock?: GeometricToolSpec['nextTextBlock'];
+  /** The handle a press grabs at a point; omitted keeps the geometric tool's own. */
+  readonly gripAt?: GeometricToolSpec['gripAt'];
+  /** The part of the note the pointer rests on at a point; omitted keeps the geometric tool's own. */
+  readonly hoverPartAt?: GeometricToolSpec['hoverPartAt'];
   /** The settings that leave a note with nothing to show yet; omitted makes every note never empty. */
   readonly isEmptyDrawing?: ChartDrawingRules['isEmptyDrawing'];
   /** The handles the selected note shows; omitted keeps the default handles on the note's own anchors. */
@@ -122,6 +134,8 @@ export function notePluginOf<Id extends string>(spec: NoteToolSpec<Id>): ChartTo
     cursor: 'crosshair',
     placesDrawings: true,
     toolbarStyle: spec.toolbarStyle,
+    ...(spec.menuCommands === undefined ? {} : { menuCommands: spec.menuCommands }),
+    ...(spec.textSettings === undefined ? {} : { textSettings: spec.textSettings }),
     inputs: rules.inputs,
     styles: rules.styles,
     points: rules.points,
@@ -138,6 +152,10 @@ export function notePluginOf<Id extends string>(spec: NoteToolSpec<Id>): ChartTo
       ...(spec.shiftPlacementAnchor === undefined ? {} : { shiftPlacementAnchor: spec.shiftPlacementAnchor }),
       ...(spec.settingsAtSpot === undefined ? {} : { settingsAtSpot: spec.settingsAtSpot }),
       ...(spec.textBlockOf === undefined ? {} : { textBlockOf: spec.textBlockOf }),
+      ...(spec.textBlockAt === undefined ? {} : { textBlockAt: spec.textBlockAt }),
+      ...(spec.nextTextBlock === undefined ? {} : { nextTextBlock: spec.nextTextBlock }),
+      ...(spec.gripAt === undefined ? {} : { gripAt: spec.gripAt }),
+      ...(spec.hoverPartAt === undefined ? {} : { hoverPartAt: spec.hoverPartAt }),
       ...(spec.tracksHover === undefined ? {} : { tracksHover: spec.tracksHover }),
     }),
   };

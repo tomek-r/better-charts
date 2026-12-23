@@ -236,6 +236,12 @@ export interface ChartTool {
    * them. A tool never paints a preview here; those stay in `draw`.
    */
   drawDrawing?(target: ChartDrawingPaintTarget, drawingId: string): void;
+  /**
+   * Asks the app to edit the text block one step after the one `textKey` names: 1 for the next block of the
+   * drawing, -1 for the previous one. Nothing for an unknown, hidden or locked drawing, nor on a tool whose
+   * drawing holds no such walk.
+   */
+  editNextText?(drawingId: string, textKey: string, step: 1 | -1): void;
   /** The bar series changed: a live bar update, a new bar or a replaced history. */
   barsChanged?(): void;
   /**

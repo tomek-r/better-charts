@@ -61,9 +61,15 @@ function hasTextTab(inputs: readonly SettingInputDefinition[]): boolean {
   return inputs.some((definition) => definition.id === 'text');
 }
 
-/** The inputs the Inputs tab shows: all of them, less the Text tab's own when the tool has one. */
+/** A hidden input is stored like any other but edited nowhere, so the dialog offers it no tab and no row. */
+function isOfferedByDialog(definition: SettingInputDefinition): boolean {
+  return definition.kind !== 'string' || definition.hidden !== true;
+}
+
+/** The inputs the Inputs tab shows: every offered one, less the Text tab's own when the tool has that tab. */
 function inputsTabDefinitions(inputs: readonly SettingInputDefinition[]): readonly SettingInputDefinition[] {
-  return hasTextTab(inputs) ? inputs.filter((definition) => !TEXT_TAB_INPUT_IDS.has(definition.id)) : inputs;
+  const offered = inputs.filter(isOfferedByDialog);
+  return hasTextTab(inputs) ? offered.filter((definition) => !TEXT_TAB_INPUT_IDS.has(definition.id)) : offered;
 }
 
 function InputsPanel({ settings: { inputs = [] }, values, onChange }: SettingsPanelProps) {

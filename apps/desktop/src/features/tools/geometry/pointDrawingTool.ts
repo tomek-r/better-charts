@@ -56,8 +56,9 @@ import { routePress } from './paneBounds';
  * Editing is offered to this tool even while another one is active: a press inside the `+ Add text`
  * cue opens the app's text editor on the tool's own text, a press on one of the drawing's own text
  * boxes (its spec's `textBoxAt`) opens it on that text, a press on a handle of the selected unlocked
- * drawing drags that handle, a press on the text block its spec reports drags the drawing or opens
- * the editor on a still click, and a press on its body moves the whole drawing.
+ * drawing drags that handle — a painted one, or the grip its spec offers where no painted handle lies —
+ * a press on the text block its spec reports drags the drawing or opens the editor on a still click,
+ * and a press on its body moves the whole drawing.
  */
 
 /** How close a press must be to a handle's centre to grab it, in pane CSS px. */
@@ -68,6 +69,12 @@ const TEXT_BLOCK_CLICK_TRAVEL_PX = 3;
 const SELECTION_COLOR = palette.selection;
 /** The settings key of a drawing's text, the id `textSettingsInputs` gives it. */
 const TEXT_SETTING_KEY = 'text';
+
+/** What a grip's drag puts on its drawing at once: the anchors it holds from then on and the settings beside them. */
+export interface GeometricGripResize {
+  readonly anchors: readonly GeometricAnchor[];
+  readonly settings: SettingValues;
+}
 
 /** One handle of a selected drawing: where it sits now and how a drag through it moves the anchors. */
 export interface GeometricHandle {
@@ -86,6 +93,12 @@ export interface GeometricHandle {
    * starting settings back.
    */
   settingsDrag?(pointer: PanePoint): SettingValues;
+  /**
+   * One drag through a grip, a handle the drawing offers without painting it: the anchors the drawing holds
+   * from then on and the settings it is shown with, merged into the settings the drag began with. A
+   * cancelled drag puts both back. Omitted: a drag moves anchors through `onDrag`.
+   */
+  resizeDrag?(pointer: PanePoint): GeometricGripResize;
   /**
    * The anchor a drag through this handle uses in place of the pointer's while Shift is held, asked only
    * then: `pointer` is the anchor the pointer names, `startAnchors` the anchors the drag began with, and a
@@ -215,6 +228,17 @@ export interface GeometricToolSpec {
    */
   textBlockOf?(ctx: GeometricDrawingContext): GeometricTextBlock | null;
   /**
+   * The block of that drawing under the spot (x, y) in pane CSS px, which a press asks instead of
+   * `textBlockOf`: null while the spot lies on no block. Omitted asks `textBlockOf` and tests its box.
+   */
+  textBlockAt?(x: number, y: number, ctx: GeometricDrawingContext): GeometricTextBlock | null;
+  /**
+   * The text block one step after the block the key names, which the host opens the editor on as the user
+   * walks a drawing's texts: `step` is 1 for the next block and -1 for the previous one, and null answers
+   * while there is none. Omitted: the drawing's texts are never walked.
+   */
+  nextTextBlock?(ctx: GeometricDrawingContext, textKey: string, step: 1 | -1): GeometricTextBlock | null;
+  /**
    * The settings that put the drawing's text block pivot on that spot, given the anchors the drawing holds
    * there: a half-placed preview paints with them at the pointer, a placed drawing is given them for the spot
    * of its last press, and a drag sets them beside the anchors it moves. Omitted: nothing follows the pointer.
@@ -257,6 +281,12 @@ export interface GeometricToolSpec {
   bodyDragAnchors?(x: number, y: number, ctx: GeometricDrawingContext): readonly number[] | null;
   /** The handles a selected drawing shows, in pane CSS px; omitted keeps the drawing handle-less. */
   handlesFor?(ctx: GeometricDrawingContext): GeometricHandle[];
+  /**
+   * The grip a press at (x, y) grabs while no painted handle lies under it: a handle the drawing offers
+   * without painting one, asked only on the selected unlocked drawing; null while it grabs no grip.
+   * Omitted: only the painted handles are grabbable.
+   */
+  gripAt?(x: number, y: number, ctx: GeometricDrawingContext): GeometricHandle | null;
   /** The anchor prices a selected drawing tags on the price axis; omitted keeps the axis clean. */
   priceTagPrices?(anchors: readonly GeometricAnchor[], settings: SettingValues, host: ChartToolHost): readonly number[];
   /** The bars changed, for a spec whose geometry is derived from them rather than from its anchors. */
@@ -296,6 +326,9 @@ interface HoveredPart {
   readonly part: string;
 }
 
+/** The handle or grip a press at (x, y) grabs on one drawing of the tool, null while it grabs none. */
+type DrawingGrabAt = (drawing: PointDrawing, x: number, y: number) => GeometricHandle | null;
+
 /**
  * One drawing of the tool: its anchors and the settings it is shown with. Everything the collection
  * owns (the id, the lock, the visibility, the settings and the stored record) stays with the
@@ -314,6 +347,7 @@ class PointDrawing implements ChartDrawingShape {
     private readonly spec: GeometricToolSpec,
     private readonly host: ChartToolHost,
     private readonly currentAnchors: readonly GeometricAnchor[],
+    private readonly grabAt: DrawingGrabAt,
   ) {}
 
   /** The anchors as the pane reads them, which is what the spec paints and hit-tests. */
@@ -325,10 +359,22 @@ class PointDrawing implements ChartDrawingShape {
     return pointsOf(this.currentAnchors, this.spec.anchorKind, storagePrecisionOf(this.host, this.drawingId));
   }
 
+  /**
+   * Whether the drawing contains the spot: its painted text cue, a handle or grip it offers while selected and
+   * unlocked, or its body itself.
+   */
   contains(x: number, y: number): boolean {
     if (this.cue !== null && insideBox(this.cue, x, y)) {
       return true;
     }
+    if (this.grabAt(this, x, y) !== null) {
+      return true;
+    }
+    return this.bodyContains(x, y);
+  }
+
+  /** Whether the spot lies on the drawing's body itself, which a press anywhere there moves the whole drawing. */
+  bodyContains(x: number, y: number): boolean {
     return this.spec.hitTest(x, y, {
       host: this.host,
       drawingId: this.drawingId,
@@ -369,7 +415,11 @@ class PointDrawing implements ChartDrawingShape {
 }
 
 /** Turns stored anchors back into one of the tool's drawings; a point the anchor kind cannot carry refuses it. */
-function drawingFactory(spec: GeometricToolSpec, host: ChartToolHost): ChartDrawingFactory<PointDrawing> {
+function drawingFactory(
+  spec: GeometricToolSpec,
+  host: ChartToolHost,
+  grabAt: DrawingGrabAt,
+): ChartDrawingFactory<PointDrawing> {
   return {
     restore: (points) => {
       const anchors: GeometricAnchor[] = [];
@@ -380,7 +430,7 @@ function drawingFactory(spec: GeometricToolSpec, host: ChartToolHost): ChartDraw
         }
         anchors.push(anchor);
       }
-      return new PointDrawing(spec, host, anchors);
+      return new PointDrawing(spec, host, anchors, grabAt);
     },
   };
 }
@@ -409,14 +459,27 @@ export class PointDrawingTool implements ChartTool {
   private hoveredPart: HoveredPart | null = null;
   /** The settings a half-placed preview paints with: the tool's own defaults. */
   private readonly defaultSettings: SettingValues;
+  /**
+   * The handle or grip a press at (x, y) grabs on one drawing while it offers its handles, which the drawing's
+   * `contains` shares with an editing press.
+   */
+  private readonly drawingGrabAt = (drawing: PointDrawing, x: number, y: number): GeometricHandle | null => {
+    const entry = this.entryOfDrawing(drawing);
+    if (entry === undefined || !this.offersHandles(entry)) {
+      return null;
+    }
+    return this.grabAt(entry, x, y);
+  };
 
   constructor(
     private readonly host: ChartToolHost,
     private readonly spec: GeometricToolSpec,
   ) {
     this.defaultSettings = resolveSettingValues(spec.rules, undefined);
-    this.drawings = new ChartDrawingCollection<PointDrawing>(spec.rules, drawingFactory(spec, host), () =>
-      host.requestRepaint(),
+    this.drawings = new ChartDrawingCollection<PointDrawing>(
+      spec.rules,
+      drawingFactory(spec, host, this.drawingGrabAt),
+      () => host.requestRepaint(),
     );
   }
 
@@ -561,6 +624,26 @@ export class PointDrawingTool implements ChartTool {
     this.hoveredPart = null;
     this.setHoveredDrawing(null);
     this.drawings.clear();
+  }
+
+  /**
+   * Asks the app to edit the text block one step after the one `textKey` names, which walks the texts of a
+   * drawing that holds several: nothing for an unknown, hidden or locked drawing, nor while the spec names
+   * no such walk.
+   */
+  editNextText(drawingId: string, textKey: string, step: 1 | -1): void {
+    const nextTextBlock = this.spec.nextTextBlock;
+    if (nextTextBlock === undefined || this.host.drawingsLocked?.() === true) {
+      return;
+    }
+    const entry = this.entryOf(drawingId);
+    if (entry === undefined || !entry.visible || entry.locked) {
+      return;
+    }
+    const block = nextTextBlock(this.contextFor(entry), textKey, step);
+    if (block !== null) {
+      this.requestTextBlockEdit(drawingId, block);
+    }
   }
 
   dispose(): void {
@@ -734,7 +817,7 @@ export class PointDrawingTool implements ChartTool {
   }
 
   private addDrawing(anchors: readonly GeometricAnchor[]): string {
-    const drawing = new PointDrawing(this.spec, this.host, anchors);
+    const drawing = new PointDrawing(this.spec, this.host, anchors, this.drawingGrabAt);
     const drawingId = this.drawings.add(drawing, { settings: this.placedSettingsFor(anchors) });
     drawing.drawingId = drawingId;
     return drawingId;
@@ -830,10 +913,10 @@ export class PointDrawingTool implements ChartTool {
 
   /**
    * A press that edits an existing drawing: on the `+ Add text` cue it opens the app's editor where the drawing
-   * paints the cue, on a handle it drags that handle, on the drawing's text block it drags the drawing or opens
-   * its editor on a still click, on one of the drawing's own text boxes it opens the app's editor without
-   * dragging, and anywhere else on the drawing's body it moves the whole drawing. That is the order every press
-   * asks the drawing's parts in.
+   * paints the cue, on a handle — a painted one, or the grip the spec offers where no painted handle lies — it
+   * drags that handle, on the drawing's text block it drags the drawing or opens its editor on a still click,
+   * on one of the drawing's own text boxes it opens the app's editor without dragging, and anywhere else on
+   * the drawing's body it moves the whole drawing. That is the order every press asks the drawing's parts in.
    */
   private beginEdit(x: number, y: number): boolean {
     const entry = this.selectedEditableEntry();
@@ -846,12 +929,13 @@ export class PointDrawingTool implements ChartTool {
       this.requestCueTextEdit(entry, cue);
       return true;
     }
-    // A handle under the press wins over any text block or text box there, so a drawing's own grip stays reachable.
-    const handle = this.handleAt(entry, x, y);
+    // A painted handle under the press wins over any grip, text block or text box there, so a drawing's own
+    // grip stays reachable; a grip, a handle the drawing paints no dot for, is asked next.
+    const handle = this.grabAt(entry, x, y);
     if (handle !== null) {
       return this.startDrag(entry, handle, x, y, null);
     }
-    const textBlock = this.textBlockAt(entry, x, y);
+    const textBlock = this.textBlockUnderPress(entry, x, y);
     if (textBlock !== null) {
       return this.startDrag(entry, null, x, y, textBlock);
     }
@@ -860,7 +944,7 @@ export class PointDrawingTool implements ChartTool {
       this.requestPartTextEdit(entry, textBox);
       return true;
     }
-    return entry.drawing.contains(x, y) && this.startDrag(entry, null, x, y, null);
+    return entry.drawing.bodyContains(x, y) && this.startDrag(entry, null, x, y, null);
   }
 
   /** The `+ Add text` cue of that drawing the pointer at (x, y) rests on, as the drawing painted the cue. */
@@ -872,9 +956,17 @@ export class PointDrawingTool implements ChartTool {
     return insideBox(painted.box, x, y) ? painted.box : null;
   }
 
-  /** The text block of that drawing the pointer at (x, y) rests on, as the drawing's spec reports it. */
-  private textBlockAt(entry: ChartDrawingEntry<PointDrawing>, x: number, y: number): GeometricTextBlock | null {
-    const block = this.spec.textBlockOf?.(this.contextFor(entry)) ?? null;
+  /**
+   * The text block of that drawing the pointer at (x, y) rests on: the spec's own `textBlockAt` where it
+   * names one, and otherwise its `textBlockOf` tested against the spot.
+   */
+  private textBlockUnderPress(entry: ChartDrawingEntry<PointDrawing>, x: number, y: number): GeometricTextBlock | null {
+    const context = this.contextFor(entry);
+    const textBlockAt = this.spec.textBlockAt;
+    if (textBlockAt !== undefined) {
+      return textBlockAt(x, y, context);
+    }
+    const block = this.spec.textBlockOf?.(context) ?? null;
     return block !== null && boxHolds(block.box, x, y) ? block : null;
   }
 
@@ -883,20 +975,32 @@ export class PointDrawingTool implements ChartTool {
     return this.spec.textBoxAt?.(x, y, this.contextFor(entry)) ?? null;
   }
 
+  /** Whether that drawing offers its handles to a press: selected and visible, and neither it nor the host locked. */
+  private offersHandles(entry: ChartDrawingEntry<PointDrawing>): boolean {
+    return this.host.drawingsLocked?.() !== true && entry.selected && entry.visible && !entry.locked;
+  }
+
   /**
    * The selected drawing while it accepts edits: none while the host locks every drawing, nor one that is
    * locked or hidden itself.
    */
   private selectedEditableEntry(): ChartDrawingEntry<PointDrawing> | undefined {
-    if (this.host.drawingsLocked?.() === true) {
-      return undefined;
-    }
-    return this.drawings.entries().find((entry) => entry.selected && entry.visible && !entry.locked);
+    return this.drawings.entries().find((entry) => this.offersHandles(entry));
+  }
+
+  /** The handle or grip a press at (x, y) grabs on that drawing, a painted handle winning over the spec's grip. */
+  private grabAt(entry: ChartDrawingEntry<PointDrawing>, x: number, y: number): GeometricHandle | null {
+    return this.handleAt(entry, x, y) ?? this.gripAt(entry, x, y);
   }
 
   private handleAt(entry: ChartDrawingEntry<PointDrawing>, x: number, y: number): GeometricHandle | null {
     const handles = this.spec.handlesFor?.(this.contextFor(entry)) ?? [];
     return handles.find((handle) => Math.hypot(handle.x - x, handle.y - y) <= HANDLE_HIT_RADIUS_PX) ?? null;
+  }
+
+  /** The grip of that drawing the pointer at (x, y) grabs, asked once no painted handle lies under it. */
+  private gripAt(entry: ChartDrawingEntry<PointDrawing>, x: number, y: number): GeometricHandle | null {
+    return this.spec.gripAt?.(x, y, this.contextFor(entry)) ?? null;
   }
 
   /** The handle the pointer rests on, so the next paint can halo it; a handle-less tool never has one. */
@@ -1027,9 +1131,10 @@ export class PointDrawingTool implements ChartTool {
   }
 
   /**
-   * A settings handle sets its settings from the pointer, a body drag moves the anchors the spec names for the
-   * spot it started on by the same travel, and a handle drag asks the handle where its anchor goes. A press on
-   * a text block moves nothing until it travels past the click threshold.
+   * A grip sets its anchors and settings at once, a settings handle sets its settings from the pointer, a
+   * body drag moves the anchors the spec names for the spot it started on by the same travel, and a handle
+   * drag asks the handle where its anchor goes. A press on a text block moves nothing until it travels past
+   * the click threshold.
    */
   private moveDrag(x: number, y: number): boolean {
     const drag = this.drag;
@@ -1037,6 +1142,10 @@ export class PointDrawingTool implements ChartTool {
       return false;
     }
     const handle = drag.handle;
+    if (handle?.resizeDrag !== undefined) {
+      this.resizeThroughGrip(drag, handle.resizeDrag({ x, y }));
+      return true;
+    }
     if (handle?.settingsDrag !== undefined) {
       const merged = { ...drag.startSettings, ...handle.settingsDrag({ x, y }) };
       this.drawings.setSettings(drag.drawingId, merged);
@@ -1068,6 +1177,14 @@ export class PointDrawingTool implements ChartTool {
     }
     drag.changed = true;
     return true;
+  }
+
+  /** Sets both the anchors and the settings a grip's drag names, the settings merged into the drag's own. */
+  private resizeThroughGrip(drag: DrawingDrag, resized: GeometricGripResize): void {
+    const precision = storagePrecisionOf(this.host, drag.drawingId);
+    this.drawings.setPoints(drag.drawingId, pointsOf(resized.anchors, this.spec.anchorKind, precision));
+    this.drawings.setSettings(drag.drawingId, { ...drag.startSettings, ...resized.settings });
+    drag.changed = true;
   }
 
   /**
@@ -1160,8 +1277,10 @@ export class PointDrawingTool implements ChartTool {
     if (!drag.changed) {
       return;
     }
-    const settingsOnly = drag.handle?.settingsDrag !== undefined;
-    if (settingsOnly || this.spec.settingsAtSpot !== undefined) {
+    const handle = drag.handle;
+    const resized = handle?.resizeDrag !== undefined;
+    const settingsOnly = !resized && handle?.settingsDrag !== undefined;
+    if (resized || settingsOnly || this.spec.settingsAtSpot !== undefined) {
       this.drawings.setSettings(drag.drawingId, drag.startSettings);
     }
     if (settingsOnly) {
@@ -1281,6 +1400,11 @@ export class PointDrawingTool implements ChartTool {
 
   private entryOf(drawingId: string): ChartDrawingEntry<PointDrawing> | undefined {
     return this.drawings.entries().find((entry) => entry.id === drawingId);
+  }
+
+  /** The entry that holds that drawing, or undefined while the collection holds none. */
+  private entryOfDrawing(drawing: PointDrawing): ChartDrawingEntry<PointDrawing> | undefined {
+    return this.drawings.entries().find((entry) => entry.drawing === drawing);
   }
 }
 
