@@ -5,6 +5,7 @@ import { MagnetContext, createMagnetStore } from './magnet/magnetSettings';
 import { KeepDrawingContext, createKeepDrawingStore } from './keepDrawing/keepDrawingSettings';
 import { LockContext, createLockStore } from './lock/lockSettings';
 import { HideContext, createHideStore } from './hide/hideSettings';
+import { RemoveObjectsContext, createRemoveObjectsStore } from './remove/removeSettings';
 import type { ChartToolId } from './registry';
 import { InlineTextEditContext, createInlineTextEditStore } from './drawingToolbar/inlineTextEditStore';
 
@@ -23,9 +24,10 @@ const DrawingContext = createContext<DrawingState | null>(null);
  * chart tick that updates the workspace.
  *
  * It also creates the stores the drawing tools share with the app: the starred tools, the requests for an
- * inline text editor, the magnet's settings, the stay-in-drawing switch, the chart lock's settings and the chart
- * hide's settings. Each is created by this provider's own lazy initializer, so every mounted workspace starts
- * from storage instead of from another workspace's state, and nothing here is a module global.
+ * inline text editor, the magnet's settings, the stay-in-drawing switch, the chart lock's settings, the chart
+ * hide's settings and the remove objects switch. Each is created by this provider's own lazy initializer, so
+ * every mounted workspace starts from storage instead of from another workspace's state, and nothing here is a
+ * module global.
  */
 export function DrawingContextProvider({
   activeChartToolId,
@@ -42,6 +44,7 @@ export function DrawingContextProvider({
   const [keepDrawingStore] = useState(() => createKeepDrawingStore());
   const [lockStore] = useState(() => createLockStore());
   const [hideStore] = useState(() => createHideStore());
+  const [removeObjectsStore] = useState(() => createRemoveObjectsStore());
 
   return (
     <FavoriteToolsContext value={favoriteStore}>
@@ -49,9 +52,11 @@ export function DrawingContextProvider({
         <KeepDrawingContext value={keepDrawingStore}>
           <LockContext value={lockStore}>
             <HideContext value={hideStore}>
-              <InlineTextEditContext value={inlineTextEditStore}>
-                <DrawingContext value={value}>{children}</DrawingContext>
-              </InlineTextEditContext>
+              <RemoveObjectsContext value={removeObjectsStore}>
+                <InlineTextEditContext value={inlineTextEditStore}>
+                  <DrawingContext value={value}>{children}</DrawingContext>
+                </InlineTextEditContext>
+              </RemoveObjectsContext>
             </HideContext>
           </LockContext>
         </KeepDrawingContext>

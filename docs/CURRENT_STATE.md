@@ -808,12 +808,19 @@ While indicators are locked their rows in the object tree neither drag nor move 
 the app moves an indicator; the drawing rows and the price bars' row still move. Neither lock touches orders or
 positions, so their lines on the chart drag as before.
 
-The hide stands after the lock, the rail's last entry. Its menu holds Hide drawings, Hide indicators,
-Hide positions and orders and Hide all, and its eye button switches the part chosen last on and off, drawing a
-crossed eye while it is on. Starting a drawing while the drawings are hidden shows everything again. The mode is remembered between runs, the
-hidden state is not. A staged order stays visible, and releasing a position or order line that was hidden during
-the drag changes nothing. Ctrl+Alt+H switches the hide on every platform, and a text field, a dialog or an open
-menu keeps its keys.
+The hide stands after the lock. Its menu holds Hide drawings, Hide indicators, Hide positions and orders and Hide all,
+and its eye button switches the part chosen last on and off, drawing a crossed eye while it is on. Starting a drawing
+while the drawings are hidden shows everything again. The mode is remembered between runs, the hidden state is not. A
+staged order stays visible, and releasing a position or order line that was hidden during the drag changes nothing.
+Ctrl+Alt+H switches the hide on every platform, and a text field, a dialog or an open menu keeps its keys.
+
+The remove objects entry stands behind a separator of its own at the rail's end. Its head and arrow tab open a menu
+holding Remove drawings, Remove indicators and Remove drawings and indicators, each naming the count it takes
+(singular or plural) and disabled while it has nothing to remove; the counts follow the drawings on the chart and
+the saved indicators while the menu is open. A locked drawing stays out of the drawing count unless the remembered
+Always remove locked drawings switch is on, which keeps the menu open. A remove row closes the menu; removing
+indicators also removes the drawings on their panes, and removing the drawings, the indicators or both is one undo
+step.
 
 The Undo and Redo buttons stand beside the Indicators button. The keys follow the operating system: Cmd+Z and
 Cmd+Shift+Z on macOS, Ctrl+Z and Ctrl+Y or Ctrl+Shift+Z elsewhere; a text field, a dialog or an open menu keeps

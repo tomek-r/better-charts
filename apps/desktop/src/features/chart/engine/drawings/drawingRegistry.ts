@@ -1,5 +1,5 @@
 import { samePlainValue } from '../../../../shared/samePlainValue';
-import type { ChartDrawingCommands, ShownDrawingSettings } from './chartDrawings';
+import type { ChartDrawingCommands, DeleteDrawingsOptions, ShownDrawingSettings } from './chartDrawings';
 import type {
   ChartDrawingPoint,
   ChartDrawingRecord,
@@ -177,13 +177,15 @@ export class DrawingRegistry implements Omit<ChartDrawingCommands, 'ownPaneDigit
    * a pane the user closed takes the drawings it held with it; false when it held none.
    */
   deleteDrawingsOn(paneId: string): boolean {
-    const onPane = this.existingRefs().filter((ref) => this.panes.of(ref) === paneId);
-    const removed = onPane.filter(({ toolId, drawingId }) => this.removeDrawing(toolId, drawingId));
-    if (removed.length === 0) {
-      return false;
-    }
-    this.listeners.drawingsChanged();
-    return true;
+    return this.removeDrawingsOf(this.existingRefs().filter((ref) => this.panes.of(ref) === paneId));
+  }
+
+  /**
+   * Removes every drawing of the chart, locked ones too when asked, and reports them as one change;
+   * false when it removed nothing.
+   */
+  deleteDrawings({ includeLocked }: DeleteDrawingsOptions): boolean {
+    return this.removeDrawingsOf(this.existingRefs().filter((ref) => includeLocked || !this.isLocked(ref)));
   }
 
   /** Locks or unlocks one drawing of any tool, which then ignores edit gestures or accepts them again. */
@@ -442,6 +444,21 @@ export class DrawingRegistry implements Omit<ChartDrawingCommands, 'ownPaneDigit
     this.timeframeVisibility.remove(ref);
     this.panes.remove(ref);
     return true;
+  }
+
+  /** Removes the given drawings and reports them as one change; false when none of them went. */
+  private removeDrawingsOf(refs: readonly DrawingRef[]): boolean {
+    const removed = refs.filter(({ toolId, drawingId }) => this.removeDrawing(toolId, drawingId));
+    if (removed.length === 0) {
+      return false;
+    }
+    this.listeners.drawingsChanged();
+    return true;
+  }
+
+  /** Whether one drawing is locked, which keeps it out of a remove that leaves locked drawings. */
+  private isLocked(ref: DrawingRef): boolean {
+    return this.recordOf(ref.toolId, ref.drawingId)?.locked === true;
   }
 
   /** One drawing as its tool exports it; undefined when the tool is unknown or has no such drawing. */

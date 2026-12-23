@@ -7,6 +7,7 @@ import { MagnetRailControl, MAGNET_RAIL_ID } from '../magnet/MagnetRailControl';
 import { KeepDrawingRailButton } from '../keepDrawing/KeepDrawingRailButton';
 import { LockRailControl, LOCK_RAIL_ID } from '../lock/LockRailControl';
 import { HideRailControl, HIDE_RAIL_ID } from '../hide/HideRailControl';
+import { RemoveRailControl, REMOVE_RAIL_ID } from '../remove/RemoveRailControl';
 import type { RailMenuProps } from './RailMenuEntry';
 import { useRailFlyout } from './useRailFlyout';
 import { useChartDrawn } from '../../chart/useChartDrawn';
@@ -93,11 +94,12 @@ function railMenuProps(id: string, rail: ReturnType<typeof useRailFlyout>): Rail
  * taking the chevron away with it; a click outside closes it too. The tab is revealed by the
  * pointer, so it reappears on the next hover.
  *
- * The magnet, the stay-in-drawing switch, the lock and the hide close the rail behind a separator of their own.
- * The magnet's head switches the magnet on and off, the lock's head switches the lock its mode names, and the
- * hide's head hides or shows the part its mode names, each with its own menu behind the arrow tab beside it; none
- * is a drawing tool, so the active tool stays put. The stay-in-drawing switch has no menu: pressed, a finished
- * drawing keeps its tool active instead of returning to the pointer.
+ * The magnet, the stay-in-drawing switch, the lock and the hide close the rail behind a separator of their own, and
+ * the remove objects entry follows behind another. The magnet's head switches the magnet on and off, the lock's
+ * head switches the lock its mode names, and the hide's head hides or shows the part its mode names, each with its
+ * own menu behind the arrow tab beside it; none is a drawing tool, so the active tool stays put. The
+ * stay-in-drawing switch has no menu: pressed, a finished drawing keeps its tool active instead of returning to the
+ * pointer. The remove objects entry's head and arrow tab open its menu of removals.
  */
 export function DrawingToolRail({
   activeChartToolId,
@@ -154,6 +156,8 @@ export function DrawingToolRail({
       <KeepDrawingRailButton />
       <LockRailControl {...railMenuProps(LOCK_RAIL_ID, rail)} />
       <HideRailControl {...railMenuProps(HIDE_RAIL_ID, rail)} />
+      <span className="tool-rail-sep" aria-hidden="true" />
+      <RemoveRailControl {...railMenuProps(REMOVE_RAIL_ID, rail)} />
     </nav>
   );
 }

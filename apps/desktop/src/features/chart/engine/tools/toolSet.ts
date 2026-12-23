@@ -1,4 +1,4 @@
-import type { ChartDrawingCommands, ShownDrawingSettings } from '../drawings/chartDrawings';
+import type { ChartDrawingCommands, DeleteDrawingsOptions, ShownDrawingSettings } from '../drawings/chartDrawings';
 import type { ChartDrawingPoint, ChartDrawingRecord, ChartDrawingSelection } from '../drawings/drawingRecord';
 import { PRICE_PANE, type DrawingPaneId } from '../drawings/drawingPaneStore';
 import { DrawingRegistry, type DrawingCoverage } from '../drawings/drawingRegistry';
@@ -337,6 +337,11 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
   /** Deletes every drawing that pane holds; whether one went is the answer. */
   deleteDrawingsOn(paneId: string): boolean {
     return this.registry.deleteDrawingsOn(paneId);
+  }
+
+  /** Deletes every drawing of the chart, locked ones too when asked; whether one went is the answer. */
+  deleteDrawings(options: DeleteDrawingsOptions): boolean {
+    return this.registry.deleteDrawings(options);
   }
 
   /** The pane one drawing sits on: the price pane unless an indicator's own pane took it. */

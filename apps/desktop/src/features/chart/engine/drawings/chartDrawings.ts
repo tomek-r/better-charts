@@ -3,12 +3,18 @@ import type { DrawingTimeframeVisibility } from './timeframeVisibility';
 import type { DrawingStackEntry, DrawingZOrder } from './drawingStack';
 import type { SettingValues } from '../settings/settingInputs';
 
+/** What removing every drawing of the chart asks: whether the locked ones go too. */
+export interface DeleteDrawingsOptions {
+  readonly includeLocked: boolean;
+}
+
 /** The drawing commands the class needs; the tool set implements them, so drawings never import the tool set. */
 export interface ChartDrawingCommands {
   selectedDrawing(): ChartDrawingSelection | null;
   selectDrawing(toolId: string, drawingId: string): void;
   clearSelection(): void;
   deleteDrawing(toolId: string, drawingId: string): boolean;
+  deleteDrawings(options: DeleteDrawingsOptions): boolean;
   deleteDrawingsOn(paneId: string): boolean;
   /** The decimals of the indicator pane a drawing sits on; undefined for a drawing on the price pane. */
   ownPaneDigits(toolId: string, drawingId: string): number | undefined;
@@ -181,6 +187,18 @@ export class ChartDrawings {
     if (this.commands.deleteDrawingsOn(paneId)) {
       this.repaint();
     }
+  }
+
+  /**
+   * Removes every drawing of the chart, leaving the locked ones unless asked; false when it removed nothing.
+   * The chart repaints, since what it draws may have changed.
+   */
+  deleteAll(options: DeleteDrawingsOptions): boolean {
+    if (!this.commands.deleteDrawings(options)) {
+      return false;
+    }
+    this.repaint();
+    return true;
   }
 
   /** The decimals of the indicator pane a drawing sits on; undefined for a drawing on the price pane. */
