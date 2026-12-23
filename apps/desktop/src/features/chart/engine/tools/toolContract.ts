@@ -141,9 +141,10 @@ export type ChartDrawingPaintTarget = Omit<ChartDrawTarget, 'layer'>;
  *
  * Every member is optional; a tool implements what it uses. The tool set treats a
  * missing member as a no-op: a missing `pointerDown`/`pointerMove`/`pointerUp`
- * means the event was not consumed, a missing `hasGesture` means false, a missing
- * `drawings` means the tool places no drawings, a missing `drawDrawing` means its
- * drawings paint nothing, and every other missing member is skipped.
+ * means the event was not consumed, a missing `hasGesture` or `holdsResult` means
+ * false, a missing `drawings` means the tool places no drawings, a missing
+ * `drawDrawing` means its drawings paint nothing, and every other missing member is
+ * skipped.
  *
  * Each pointer method returns whether the tool consumed the event; a consumed
  * press makes the caller capture the pointer and keep the library from panning.
@@ -151,10 +152,20 @@ export type ChartDrawingPaintTarget = Omit<ChartDrawTarget, 'layer'>;
 export interface ChartTool {
   /** A press, drag or half-placed drawing is in progress. */
   hasGesture?(): boolean;
+  /**
+   * A finished gesture's result stays painted while no gesture runs, so its own pane keeps painting what the
+   * gesture drew. Omitted keeps the pane painting only while a gesture runs.
+   */
+  holdsResult?(): boolean;
   /** The tool just became the active one. */
   activate?(): void;
   /** The tool stopped being the active one (another was picked, or the default tool was restored). */
   deactivate?(): void;
+  /**
+   * A press on the chart begins. Told to every tool before anything takes the press, so a tool can drop the
+   * finished result it still holds or whatever an earlier press left behind.
+   */
+  pressStarting?(): void;
   /**
    * `startNewDrawing`: the tool is the active one and may begin a new drawing.
    * `editExistingDrawing`: offered to every other tool so a committed drawing stays
@@ -246,6 +257,12 @@ export interface ChartToolHost {
   crosshairStyle(): ChartSizedLineAppearance;
   /** The tool finished placing its drawing; the controller makes the default tool active again. */
   returnToDefaultTool: () => void;
+  /**
+   * Makes the default tool active again, whatever the stay-in-drawing switch says: a tool whose result needs
+   * no further press returns the chart to the pointer. Omitted by a host whose chart has no stay-in-drawing
+   * switch.
+   */
+  returnToPointer?: () => void;
   /**
    * Zooms the chart into the frame the user drew around an area, then makes the default tool active
    * again, whatever the stay-in-drawing switch says: zooming always returns to the pointer. Omitted by a
@@ -361,6 +378,12 @@ export interface ChartToolDefinition {
    * Omitted by a tool that has no press of its own, whose presses take the chart's normal route.
    */
   readonly claimsPresses?: boolean;
+  /**
+   * The tool starts when the pointer is pressed with Shift held and the primary button, while the active
+   * tool owns none of its presses and no drawing lies under the pointer or none is selected: the selection
+   * is cleared and the app is told the tool started. Omitted by a tool that claims no Shift press.
+   */
+  readonly startsOnShiftPress?: true;
   /**
    * The drawing is computed from the price bars, so it is placed on the price pane only: a press on another
    * pane is refused instead of placing those bars' values on a scale that is not theirs.

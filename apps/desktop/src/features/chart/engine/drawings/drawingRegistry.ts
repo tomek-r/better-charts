@@ -140,12 +140,17 @@ export class DrawingRegistry implements Omit<ChartDrawingCommands, 'ownPaneDigit
     this.selectionState.set(null);
   }
 
+  /** The topmost drawing of one pane under a point of it; null when none is hit or an indicator plot covers it. */
+  drawingAt(x: number, y: number, paneId: DrawingPaneId = PRICE_PANE): ChartDrawingSelection | null {
+    return this.hitTestDrawings(x, y, paneId);
+  }
+
   /**
    * Picks the topmost drawing of one pane under a point of it, or clears the selection on a miss. A drawing an
    * indicator plot paints over at that point is a miss too, so the press goes on to pick the plot on top.
    */
   selectDrawingAt(x: number, y: number, paneId: DrawingPaneId = PRICE_PANE): void {
-    this.selectionState.set(this.hitTestDrawings(x, y, paneId));
+    this.selectionState.set(this.drawingAt(x, y, paneId));
   }
 
   /**

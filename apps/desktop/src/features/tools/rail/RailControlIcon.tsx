@@ -11,6 +11,7 @@ export type RailControlIconName =
   | 'magnet-weak'
   | 'magnet-strong'
   | 'keep-drawing'
+  | 'ruler'
   | 'zoom-in'
   | 'zoom-out'
   | 'remove';
@@ -91,6 +92,12 @@ const RAIL_CONTROL_GLYPHS: Record<RailControlIconName, ReactNode> = {
       <path d="M4.5 18.5v-3l9-9 3 3-9 9zM11.5 8.5l3 3" />
       <rect x="14.5" y="17.5" width="8" height="5" rx="0.5" />
       <path d="M16.5 17.5v-1.5a2 2 0 0 1 4 0v1.5" />
+    </>
+  ),
+  ruler: (
+    <>
+      <path d="M4.9 17.9L17.9 4.9L21.1 8.1L8.1 21.1z" />
+      <path d="M7 15.8l2 2M10 12.8l2 2M13 9.8l2 2" />
     </>
   ),
   'zoom-in': (

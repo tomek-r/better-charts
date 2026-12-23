@@ -779,6 +779,19 @@ Removing the indicator removes the drawings of its pane. Known limits:
   a click on another pane says so and places nothing.
 - A drawing stays on the pane it was placed on; it cannot be moved to another pane.
 
+The Measure tool stands as a direct button before Zoom in and draws nothing that is kept: two clicks place a
+temporary measurement between two corners, and so does a press dragged and released, with the measurement
+following the pointer from the first corner to the second. Both corners sit on bars, their prices snapped by the
+magnet, and the card lists their price range, percent range, bars range and date and time range, with pips range
+and volume only on the price pane. The measurement paints in the selection colour while its second price is at
+or above its first and in the sell colour otherwise, its box filled at 20 percent, its card solid in the same
+colour and its arrows one pane pixel wide. Shift with a press on the chart starts the tool while the pointer tool
+is active, on empty space or while no drawing is selected, and never on an order or position line. A press on the
+pane, a cancel, a reset and the bars of another timeframe clear it, and it is never saved.
+
+The rail's buttons are 40 px high, 34 px in a window at most 760 px high and 28 px at most 640 px, and a rail menu
+that would run off the bottom of the window opens higher, so every entry stays reachable.
+
 The Zoom in tool closes the drawing tools of the rail and draws nothing that is kept: two clicks, or one drag, frame
 an area of a pane, and the chart then shows the framed bars and that pane shows the framed prices. The frame stays on
 its bars while the chart moves between the two clicks, corners within 3 px of each other frame nothing, and a press

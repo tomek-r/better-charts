@@ -41,6 +41,7 @@ import { rayPlugin } from './lines/rayPlugin';
 import { trendAnglePlugin } from './lines/trendAnglePlugin';
 import { trendlinePlugin } from './lines/trendlinePlugin';
 import { verticalLinePlugin } from './lines/verticalLinePlugin';
+import { measurePlugin } from './measure/measurePlugin';
 import { dateAndPriceRangePlugin } from './measurers/dateAndPriceRangePlugin';
 import { dateRangePlugin } from './measurers/dateRangePlugin';
 import { priceRangePlugin } from './measurers/priceRangePlugin';
@@ -138,6 +139,7 @@ export const CHART_TOOL_PLUGINS = [
   arcPlugin,
   curvePlugin,
   doubleCurvePlugin,
+  measurePlugin,
   zoomInPlugin,
 ] as const satisfies readonly ChartToolPlugin[];
 

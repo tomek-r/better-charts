@@ -4,6 +4,8 @@
 /* Fixed tool rail below the topbar; the chart clears it via the dashboard's
    left padding. */
 .tool-rail {
+  /* Every rail button and its arrow tab shares this height; low windows shrink it so all fourteen fit. */
+  --tool-rail-button-height: 40px;
   position: fixed;
   /* 68px topbar + 8px: the rail top edge sits on the chart card's top line,
      same distance from the topbar as the card. */
@@ -22,6 +24,19 @@
   background: var(--color-panel);
 }
 
+/* A window no taller than 760px steps the buttons down so the whole tool list still fits above the bottom. */
+@media (max-height: 760px) {
+  .tool-rail {
+    --tool-rail-button-height: 34px;
+  }
+}
+
+@media (max-height: 640px) {
+  .tool-rail {
+    --tool-rail-button-height: 28px;
+  }
+}
+
 /* No chart to draw on yet: visibility hides the tools without shifting the layout or leaving them tabbable. */
 .tool-rail-waiting {
   visibility: hidden;
@@ -31,7 +46,8 @@
   display: grid;
   place-items: center;
   width: 40px;
-  height: 40px;
+  /* Outside the rail the height variable is unset; the drawer strip keeps the full 40px button. */
+  height: var(--tool-rail-button-height, 40px);
   border: 1px solid transparent;
   border-radius: var(--border-radius);
   padding: 0;
@@ -95,7 +111,7 @@
   align-items: center;
   justify-content: center;
   width: 20px;
-  height: 40px;
+  height: var(--tool-rail-button-height);
   border: 1px solid var(--color-border);
   border-left: 0;
   border-radius: 0 var(--border-radius) var(--border-radius) 0;

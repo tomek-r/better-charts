@@ -3,6 +3,7 @@ import { StarIcon } from '../../../shared/ui/icons/StarIcon';
 import { toolShortcutLabel } from '../../../shared/ui/keyboard/shortcutKeys';
 import { useAppPlatform } from '../../settings/AppSettingsProvider';
 import { DrawingToolIcon } from './DrawingToolIcon';
+import { RailFlyout } from './RailFlyout';
 import { useFavoriteDrawingTools } from '../favorites/favoriteDrawingTools';
 import type { ChartToolId, RegisteredChartToolPlugin } from '../registry';
 
@@ -91,7 +92,7 @@ export function DrawingToolRailFlyout({ label, members, activeChartToolId, onPic
   const macos = useAppPlatform() === 'macos';
   const { favorites, toggleFavorite } = useFavoriteDrawingTools();
   return (
-    <div className="tool-flyout" role="menu" aria-label={label}>
+    <RailFlyout label={label}>
       {sectionRuns(members).map((section, index) => (
         <Fragment key={section.title ?? index}>
           {index > 0 && <div className="tool-flyout-divider" role="separator" />}
@@ -113,6 +114,6 @@ export function DrawingToolRailFlyout({ label, members, activeChartToolId, onPic
           ))}
         </Fragment>
       ))}
-    </div>
+    </RailFlyout>
   );
 }

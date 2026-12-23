@@ -22,10 +22,12 @@ import type { ChartDrawLayer, ChartDrawTarget } from '../tools/toolContract';
  * its price label fills the price axis and its time label prints the axis tick
  * formatter's text, neither of which is the shape this chart wants, and the
  * overlay stack below the pointer is ours anyway. Both labels are therefore
- * painted here, from the same coordinates the chart uses. Each canvas first
- * runs the tools' above-trading-overlays layer (`drawToolLayer`, e.g. the crosshair
- * lines); the axis canvases then get the labels over it. Nothing pointer-related
- * is painted in the pane itself except that tool layer (owner decision):
+ * painted here, from the same coordinates the chart uses. The pane runs the
+ * tools' above-trading-overlays layer (`drawToolLayer`, e.g. the crosshair
+ * lines) with or without a pointer, so a tool's own content stays painted after
+ * the pointer leaves; the axis canvases run that layer only while a pointer
+ * rests on the pane and then get the labels over it. Nothing pointer-related is
+ * painted in the pane itself except that tool layer (owner decision):
  *
  *  - the time label is centred on the pointer x ON the time axis, as tall as the
  *    axis canvas, covering the tick labels under it while hovering, with the app
@@ -129,14 +131,18 @@ export class PointerReadoutPrimitive extends ChartSeriesPrimitive {
     private readonly drawToolLayer: (target: ChartDrawTarget) => void,
   ) {
     super();
-    // One renderer per canvas; each draws only once a position exists, so the
-    // views are stable references and the hidden state costs nothing.
+    // One renderer per canvas; the views are stable references, so the hidden axis state costs nothing.
     this.pane = [this.view({ draw: (target) => this.drawPane(target) })];
-    this.timeAxis = [this.view({ draw: (target) => this.drawTimeAxis(target) })];
-    this.priceAxis = [this.view({ draw: (target) => this.drawPriceAxis(target) })];
+    this.timeAxis = [this.pointerView({ draw: (target) => this.drawTimeAxis(target) })];
+    this.priceAxis = [this.pointerView({ draw: (target) => this.drawPriceAxis(target) })];
   }
 
   private view(renderer: IPrimitivePaneRenderer): IPrimitivePaneView {
+    return { zOrder: () => 'top', renderer: () => renderer };
+  }
+
+  /** Axis passes paint only while a position exists, so no readout label lingers without a pointer. */
+  private pointerView(renderer: IPrimitivePaneRenderer): IPrimitivePaneView {
     return { zOrder: () => 'top', renderer: () => (this.point === null ? null : renderer) };
   }
 
@@ -215,6 +221,15 @@ export class PointerReadoutPrimitive extends ChartSeriesPrimitive {
     this.paintTopLayer(target, PANE_ABOVE_TRADING_OVERLAYS);
   }
 
+  /** Hands the active tool one canvas of its above-trading-overlays layer. */
+  private paintTopLayer(target: RenderTarget, layer: ChartDrawLayer): void {
+    target.useMediaCoordinateSpace(({ context }) => {
+      context.save();
+      this.drawToolLayer(createDrawTarget(target, context, this.viewport(), layer));
+      context.restore();
+    });
+  }
+
   private drawTimeAxis(target: RenderTarget): void {
     this.paintTopLayer(target, TIME_AXIS_ABOVE_TRADING_OVERLAYS);
     const point = this.point;
@@ -245,15 +260,6 @@ export class PointerReadoutPrimitive extends ChartSeriesPrimitive {
       const box = priceLabelBox(point.y, mediaSize, this.labelFontSize());
       context.save();
       this.drawLabel(context, box, price.text, font, 'left');
-      context.restore();
-    });
-  }
-
-  /** Hands the active tool this canvas. Only called while a pointer is over the pane. */
-  private paintTopLayer(target: RenderTarget, layer: ChartDrawLayer): void {
-    target.useMediaCoordinateSpace(({ context }) => {
-      context.save();
-      this.drawToolLayer(createDrawTarget(target, context, this.viewport(), layer));
       context.restore();
     });
   }

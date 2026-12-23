@@ -3,6 +3,7 @@ import { useChartResources } from '../../chart/ChartWorkspaceProvider';
 import type { ChartDrawings, ChartLayerEntry } from '../../chart/engine/drawings/chartDrawings';
 import { useIndicatorRowCommands } from '../../indicators/useIndicatorCommands';
 import { RailControlIcon } from '../rail/RailControlIcon';
+import { RailFlyout } from '../rail/RailFlyout';
 import { RailMenuEntry, type RailMenuProps } from '../rail/RailMenuEntry';
 import { useChartDrawingsSnapshot } from '../useChartDrawingsSnapshot';
 import { useRemoveObjects } from './removeSettings';
@@ -112,7 +113,7 @@ function RemoveMenu({ onCloseMenu }: RemoveMenuProps) {
     onCloseMenu();
   };
   return (
-    <div className="tool-flyout" role="menu" aria-label={REMOVE_LABEL}>
+    <RailFlyout label={REMOVE_LABEL}>
       <RemoveRow label={removeDrawingsLabel(drawingCount)} disabled={drawingCount === 0} onRemove={removeDrawings} />
       <RemoveRow
         label={removeIndicatorsLabel(indicatorCount)}
@@ -134,7 +135,7 @@ function RemoveMenu({ onCloseMenu }: RemoveMenuProps) {
       >
         <span className="tool-flyout-label">{ALWAYS_REMOVE_LOCKED_LABEL}</span>
       </button>
-    </div>
+    </RailFlyout>
   );
 }
 
