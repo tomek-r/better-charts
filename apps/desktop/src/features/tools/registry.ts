@@ -45,6 +45,7 @@ import { measurePlugin } from './measure/measurePlugin';
 import { dateAndPriceRangePlugin } from './measurers/dateAndPriceRangePlugin';
 import { dateRangePlugin } from './measurers/dateRangePlugin';
 import { priceRangePlugin } from './measurers/priceRangePlugin';
+import { calloutPlugin } from './notes/calloutPlugin';
 import { commentPlugin } from './notes/commentPlugin';
 import { flagMarkPlugin } from './notes/flagMarkPlugin';
 import { notePlugin } from './notes/notePlugin';
@@ -151,6 +152,7 @@ export const CHART_TOOL_PLUGINS = [
   notePlugin,
   priceNotePlugin,
   pinPlugin,
+  calloutPlugin,
   commentPlugin,
   priceLabelPlugin,
   signpostPlugin,

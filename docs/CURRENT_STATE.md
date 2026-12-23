@@ -770,7 +770,7 @@ is on. Path and Polyline take a press per corner and end
 on a second press at the last point — the Polyline also closes on its first point — or on Escape.
 Rectangle has the shortcut Alt+Shift+R.
 
-The "Text and notes" group holds Text, Note, Price note, Pin, Comment, Price label, which writes the price of its
+The "Text and notes" group holds Text, Note, Price note, Pin, Callout, Comment, Price label, which writes the price of its
 point in a bubble beside the point and follows that point while it is dragged, Signpost, a label on a pole that stands
 on a bar, and Flag mark, a colored flag on its point. Text places a block
 whose top left corner is its point and opens the editor there, so the text is typed in place: the block is padded by a
@@ -816,7 +816,16 @@ by a caret 12 px wide and 10 px high whose fill reaches one border width into th
 its base and whose two slanted sides alone are stroked, or below the tip when the pane has no room above, and it
 slides in to keep 10 px
 from the pane's sides while the caret stays on the point. The pointer on an open card counts as on the pin, and an
-empty pin is no draft either: it stays, and shows no card unless it is edited. The chart tells a drawing whether the
+empty pin is no draft either: it stays, and shows no card unless it is edited. Callout takes the same two presses
+as a note: the point the wedge touches, then the centre of its rounded box, whose editor opens on that centre. The
+box stays centred on its point, its corners round at 8 px, its text centred and padded 10 px on every side, in the
+bright text colour at 14 px, upright, wrapping as a text does, over a background of the selection blue at 70%
+opacity and a 2 px selection-blue border, both on, and its placeholder is "Add text"; until the second press a 1 px
+line in the border's colour follows the pointer. A wrapped selected callout shows the wrap grip of a text at the
+middle of its right edge, whose drag sets the wrap width to twice the pointer's distance from the centre less both
+paddings, never below 100 px. A press on the box moves its centre alone and a press on the wedge moves both its
+point and its box, a still click on the box opens the editor, a selected callout shows a circle handle on the point
+its wedge touches, and a callout with nothing written in it is a draft, as a text is. The chart tells a drawing whether the
 pointer rests on it for a tool that asks for it: on every pointer move it keeps the topmost visible drawing of the
 tool the pointer hits, locked ones included, and repaints only when that drawing changes.
 

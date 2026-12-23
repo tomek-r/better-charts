@@ -18,30 +18,42 @@ import { gotoWithStub } from './helpers/tauriStub';
 const NOTES_GROUP = 'text-notes';
 const NOTES_MENU = 'Text and notes';
 
-/** The rows of the Text, Pin, Comment, Note and Signpost tools in the menu their group opens. */
+/** The rows of the Text, Pin, Comment, Note, Signpost and Callout tools in the menu their group opens. */
 const TEXT_TOOL_LABEL = 'Text';
 const PIN_TOOL_LABEL = 'Pin';
 const COMMENT_TOOL_LABEL = 'Comment';
 const NOTE_TOOL_LABEL = 'Note';
 const SIGNPOST_TOOL_LABEL = 'Signpost';
+const CALLOUT_TOOL_LABEL = 'Callout';
 
 /** The tools a case places, types into and saves with one press elsewhere. */
-const SAVED_TOOLS = [TEXT_TOOL_LABEL, NOTE_TOOL_LABEL, PIN_TOOL_LABEL, COMMENT_TOOL_LABEL, SIGNPOST_TOOL_LABEL];
+const SAVED_TOOLS = [
+  TEXT_TOOL_LABEL,
+  NOTE_TOOL_LABEL,
+  CALLOUT_TOOL_LABEL,
+  PIN_TOOL_LABEL,
+  COMMENT_TOOL_LABEL,
+  SIGNPOST_TOOL_LABEL,
+];
 
 /** The tools whose empty note Escape drops, leaving no drawing behind and nothing to undo. */
-const EMPTY_ESCAPE_TOOLS = [TEXT_TOOL_LABEL, NOTE_TOOL_LABEL];
+const EMPTY_ESCAPE_TOOLS = [TEXT_TOOL_LABEL, NOTE_TOOL_LABEL, CALLOUT_TOOL_LABEL];
 
 /** The bar slot and the share of the chart host a Text note is placed at, in the block's top left corner. */
 const PLACEMENT_SLOT = 3;
 const PLACEMENT_DOWN = 0.35;
 
-/** The bar slot and the height the Note tool's first press lands on, two slots left of the placement and lower. */
-const NOTE_FIRST_SLOT = PLACEMENT_SLOT - 2;
-const NOTE_FIRST_DOWN = 0.6;
+/** The bar slot and the height the first press of Note and Callout lands on, left of the placement and lower. */
+const FIRST_POINT_SLOT = PLACEMENT_SLOT - 2;
+const FIRST_POINT_DOWN = 0.6;
+
+/** The first press a note that takes a point before its placement makes, in pane slots and height share. */
+const FIRST_POINT_PRESS = { slot: FIRST_POINT_SLOT, down: FIRST_POINT_DOWN };
 
 /** The tools that take a pane point before the press that opens their editor, and where that point lands. */
 const FIRST_PRESS_SPOTS: Partial<Record<string, { slot: number; down: number }>> = {
-  [NOTE_TOOL_LABEL]: { slot: NOTE_FIRST_SLOT, down: NOTE_FIRST_DOWN },
+  [NOTE_TOOL_LABEL]: FIRST_POINT_PRESS,
+  [CALLOUT_TOOL_LABEL]: FIRST_POINT_PRESS,
 };
 
 /** How far inside the block's corner a press lands, clear of the corner and its padding, in pane CSS px. */

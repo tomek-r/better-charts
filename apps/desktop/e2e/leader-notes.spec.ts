@@ -1,11 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { formatPointPrice } from '../src/features/chart/engine/drawings/drawingRecord';
 import { resolveSettingValues } from '../src/features/chart/engine/settings/settingsSchema';
-import type {
-  ChartDrawTarget,
-  ChartDrawingPaintTarget,
-  ChartDrawingTextEditRequest,
-} from '../src/features/chart/engine/tools/toolContract';
+import type { ChartDrawTarget, ChartDrawingPaintTarget } from '../src/features/chart/engine/tools/toolContract';
 import type { PanePoint } from '../src/features/tools/geometry/lineGeometry';
 import { readFillStyle, readLineStyle } from '../src/features/tools/geometry/lineSettingsSchemas';
 import {
@@ -24,13 +20,23 @@ import { palette } from '../src/shared/theme/palette';
 import { createPreviewToolHost } from './helpers/fakeToolHost';
 import { TEXT_CHAR_WIDTH_PX, withMeasuringDocument } from './helpers/measuringDocument';
 import {
-  clickPane,
-  drawingsOf,
-  exportedRecordOf,
-  inputIdsOf,
-  soleDrawingId,
-  type PaneSpot,
-} from './helpers/onePointTool';
+  addSpots,
+  BAR_SPACING_PX,
+  DRAG_TRAVEL,
+  dragNote,
+  expectNotePointsAt,
+  expectNoteTextLook,
+  noteToolOn,
+  PANE_HEIGHT_PX,
+  placeNote,
+  placeSelectedNote,
+  priceAtY,
+  recordingNoteOn,
+  stillPressNote,
+  type NoteTool,
+  type PreviewHost,
+} from './helpers/noteDesk';
+import { drawingsOf, exportedRecordOf, inputIdsOf, soleDrawingId, type PaneSpot } from './helpers/onePointTool';
 
 /**
  * The Note tool: the side its label stands on from the direction its line leaves its point in, the box the
@@ -112,9 +118,6 @@ const LINE_MIDDLE_SPOT: PaneSpot = [
   (NOTE_POINT_SPOT[1] + NOTE_LABEL_SPOT[1]) / 2,
 ];
 
-/** The travel a case drags a pressed note by, on whole bar slots, in pane CSS px. */
-const DRAG_TRAVEL: PaneSpot = [40, 60];
-
 /** How far into a label's box from the edge its point holds a case presses, in pane CSS px. */
 const LABEL_PRESS_INSET_PX = 20;
 
@@ -132,10 +135,6 @@ const ABOVE_LABEL_INSIDE_SPOT: PaneSpot = [
   NOTE_LABEL_ABOVE_SPOT[1] - ABOVE_LABEL_PRESS_RISE_PX,
 ];
 
-/** The press phase a press on a drawing already made edits it in, and the phase that ends a press. */
-const EDIT_EXISTING_PHASE = 'editExistingDrawing';
-const RELEASED_PHASE = 'released';
-
 /** The text an empty note's label shows, and the padding its box adds around it, in pane CSS px. */
 const NOTE_PLACEHOLDER_TEXT = 'Add text';
 const LABEL_PADDING_PX = 16;
@@ -145,13 +144,6 @@ const PLACEHOLDER_LABEL_WIDTH_PX = NOTE_PLACEHOLDER_TEXT.length * TEXT_CHAR_WIDT
 
 /** How far off the edge of a label box a case probes it, inside it and past it, in pane CSS px. */
 const HIT_PROBE_INSET_PX = 1;
-
-/** How the preview host lays its pane out: its height, the pane px a bar slot spans and the time it holds. */
-const PANE_HEIGHT_PX = 400;
-const BAR_SPACING_PX = 20;
-const SECONDS_PER_BAR = 60;
-const FIRST_BAR_SECONDS = 1020;
-const MS_PER_SECOND = 1000;
 
 /** The travel that carries a note's label past the whole of its own box, on whole bar slots. */
 const LABEL_OVERSHOOT_TRAVEL: PaneSpot = [
@@ -237,103 +229,14 @@ function labelPointOf(dx: number, dy: number): PanePoint {
 /** The box a label covers with its corner at (x, y), sized by the width and height its text lays out to. */
 const sizedLabelBoxAt = (x: number, y: number) => ({ x, y, width: LABEL_WIDTH_PX, height: LABEL_HEIGHT_PX });
 
-/** The preview host a case drives a note on: its pane, its Shift key and the editor it asks for text. */
-type PreviewHost = ReturnType<typeof createPreviewToolHost>;
-
-/** The tool a case presses, in the shape the one-point helpers read it. */
-type NoteTool = Parameters<typeof clickPane>[0];
-
-/** The plugin a case builds its tool from: the Note, or the Price note whose label writes prices. */
-type NotePlugin = typeof notePlugin | typeof priceNotePlugin;
-
-/** The tool a note plugin builds on a preview host, which every case presses and reads. */
-function noteToolOn(plugin: NotePlugin, host: PreviewHost): NoteTool {
-  return new plugin.toolClass(host);
-}
-
-/** A preview host that records every text edit the note asks the app's editor for. */
-function recordingHost(requests: ChartDrawingTextEditRequest[]): PreviewHost {
-  return {
-    ...createPreviewToolHost(),
-    requestTextEdit: (request) => {
-      requests.push(request);
-    },
-  };
-}
-
-/** Places a note with its point at `point` and its label at `label`, and returns the drawing it made. */
-function placeNote(tool: NoteTool, point: PaneSpot, label: PaneSpot): string {
-  clickPane(tool, point);
-  clickPane(tool, label);
-  return soleDrawingId(tool);
-}
-
-/** Places a note and selects it, so a press on it edits it rather than placing another point. */
-function placeSelectedNote(tool: NoteTool, point: PaneSpot, label: PaneSpot): string {
-  const id = placeNote(tool, point, label);
-  drawingsOf(tool).select(id);
-  return id;
-}
-
-/**
- * A note placed and selected on a host that records the editor requests made of it. Placing a note may ask
- * for the editor itself, so the requests a case reads start empty.
- */
-function recordingNoteOn(
-  plugin: NotePlugin,
-  point: PaneSpot,
-  label: PaneSpot,
-): { tool: NoteTool; requests: ChartDrawingTextEditRequest[] } {
-  const requests: ChartDrawingTextEditRequest[] = [];
-  const tool = noteToolOn(plugin, recordingHost(requests));
-  placeSelectedNote(tool, point, label);
-  requests.length = 0;
-  return { tool, requests };
-}
-
-/** Presses a selected note at `from`, drags the pointer to `to` and releases it there. */
-function dragNote(tool: NoteTool, from: PaneSpot, to: PaneSpot): void {
-  tool.pointerDown?.(...from, EDIT_EXISTING_PHASE);
-  tool.pointerMove?.(...to);
-  tool.pointerUp?.(RELEASED_PHASE);
-}
-
-/** Presses a selected note at `spot` and releases it there without moving, which asks for its editor. */
-function stillPressNote(tool: NoteTool, spot: PaneSpot): void {
-  dragNote(tool, spot, spot);
-}
-
-/** The spot a travel of `travel` reaches from `spot`, in pane CSS px. */
-function addSpots(spot: PaneSpot, travel: PaneSpot): PaneSpot {
-  return [spot[0] + travel[0], spot[1] + travel[1]];
-}
-
 /** The nearest bar slot at or past a distance, in pane CSS px. */
 function wholeBarsAtLeast(distancePx: number): number {
   return Math.ceil(distancePx / BAR_SPACING_PX) * BAR_SPACING_PX;
 }
 
-/** The time a pane x stands for on the preview host. */
-function timeMsAtX(x: number): number {
-  return (FIRST_BAR_SECONDS + (x / BAR_SPACING_PX) * SECONDS_PER_BAR) * MS_PER_SECOND;
-}
-
-/** The price a pane y stands for on the preview host. */
-function priceAtY(y: number): number {
-  return PANE_HEIGHT_PX - y;
-}
-
 /** The pane y the preview host's price axis puts a price at, in pane CSS px, the mirror of priceAtY. */
 function priceAxisYOf(price: number): number {
   return PANE_HEIGHT_PX - price;
-}
-
-/** Checks the note a tool exports holds a point on each of `spots`, in the order it holds them. */
-function expectNotePointsAt(tool: NoteTool, spots: readonly PaneSpot[]): void {
-  const { points } = exportedRecordOf(tool);
-  expect(points).toHaveLength(spots.length);
-  expect(points.map((point) => point.timeMs)).toEqual(spots.map(([x]) => timeMsAtX(x)));
-  expect(points.map((point) => Number(point.price))).toEqual(spots.map(([, y]) => priceAtY(y)));
 }
 
 /** One shape an icon paints: the tag it paints and the attributes it paints it with. */
@@ -649,17 +552,7 @@ test('a Price note offers the shared text rows, its label rows and the Note styl
 
 test('a Price note starts its own text in the selection colour at 14 px and its label bright at 12 px', () => {
   const settings = resolveSettingValues(priceNotePlugin, {});
-  expect({
-    color: settings[TEXT_COLOR_INPUT_ID],
-    size: settings[TEXT_FONT_SIZE_INPUT_ID],
-    bold: settings[TEXT_BOLD_INPUT_ID],
-    italic: settings[TEXT_ITALIC_INPUT_ID],
-  }).toEqual({
-    color: PRICE_NOTE_START_COLOR,
-    size: PRICE_NOTE_OWN_TEXT_SIZE_PX,
-    bold: false,
-    italic: false,
-  });
+  expectNoteTextLook(settings, PRICE_NOTE_START_COLOR, PRICE_NOTE_OWN_TEXT_SIZE_PX);
   expect(settings[PRICE_NOTE_LABEL_TEXT_COLOR_INPUT_ID]).toBe(PRICE_NOTE_LABEL_TEXT_COLOR);
   expect(settings[PRICE_NOTE_LABEL_SIZE_INPUT_ID]).toBe(PRICE_NOTE_LABEL_SIZE_PX);
   expect(readLineStyle(settings, NOTE_LINE_STYLE_ID)).toEqual({
