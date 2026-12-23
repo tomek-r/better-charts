@@ -233,42 +233,55 @@ export class FixedRangeProfileRequester {
   }
 
   private acceptProfileResult(profile: ProfileResult): void {
+    const expected = this.expected;
     if (
-      this.isAwaitedRequest(profile) &&
-      profile.symbol === this.host.currentMarket.symbol() &&
-      profile.complete !== undefined
+      expected === undefined ||
+      !this.isAwaitedRequest(profile) ||
+      profile.symbol !== this.host.currentMarket.symbol() ||
+      profile.complete === undefined
     ) {
-      this.state.profile = profile;
-      if (this.expected) {
-        this.expected.settled = true;
-      }
-      this.hideSpinner();
-      this.host.requestRepaint();
+      return;
     }
+    const painted = this.state.profile;
+    // A live result painted while the reload waited or ran may end past its result: the newer painted profile stays,
+    // and the settled request ends where the profile now painted ends.
+    const paintedEndMs = painted !== undefined && painted.endMs > profile.endMs ? painted.endMs : undefined;
+    if (paintedEndMs === undefined) {
+      this.state.profile = profile;
+    }
+    this.expected = { ...expected, endMs: paintedEndMs ?? profile.endMs, settled: true };
+    this.hideSpinner();
+    this.host.requestRepaint();
   }
 
   /**
    * A live result continues the window the host holds open: it names the newest tick instant the host folded, so it
-   * replaces the painted profile at once. Only the settled request it extends may paint, and only inside the
-   * committed range that requested the live window.
+   * replaces the painted profile at once. A request that must not show the old profile clears it, so a painted
+   * profile is one the live window keeps painting, also while a reload of that window waits or loads; the result must
+   * belong to the awaited request's window and stay inside the committed range that requested the live window.
+   * Only a settled request's end moves with the paint, so an unsettled reload keeps its own end to match its result.
    */
   private acceptLiveResult(profile: ProfileResult): void {
     const expected = this.expected;
     const range = this.committedRange();
-    if (expected === undefined || !expected.settled || range === null) {
+    const painted = this.state.profile;
+    if (expected === undefined || painted === undefined || range === null) {
       return;
     }
     if (profile.symbol !== expected.symbol || profile.symbol !== this.host.currentMarket.symbol()) {
       return;
     }
-    if (profile.fromMs !== expected.fromMs || profile.endMs <= expected.endMs || profile.endMs > range.endMs) {
+    if (profile.fromMs !== expected.fromMs || profile.endMs <= painted.endMs || profile.endMs > range.endMs) {
       return;
     }
     this.state.profile = profile;
     this.state.range = { fromMs: profile.fromMs, toMs: profile.endMs };
     this.host.requestRepaint();
-    // The awaited end moves with the paint, so the full result of the older window is stale from here on.
-    this.expected = { ...expected, endMs: profile.endMs };
+    // A settled request's end moves with the paint, so the full result of the older window is stale from here on;
+    // an unsettled reload keeps its own end, or its result would no longer match.
+    if (expected.settled) {
+      this.expected = { ...expected, endMs: profile.endMs };
+    }
     this.lastLiveResultAtMs = Date.now();
   }
 

@@ -71,6 +71,15 @@ function createSettledRequester(committed: FixedRangeProfileRange | null = RANGE
   return { ...created, request };
 }
 
+/** A settled requester whose same-window reload is still awaited while a live result painted its window. */
+function createRequesterAwaitingReload() {
+  const settled = createSettledRequester();
+  settled.requester.requestProfile(RANGE, { keepProfile: true });
+  const live = liveResultOf(settled.request);
+  settled.market.publisher.publishTickProfileLive(live);
+  return { ...settled, live };
+}
+
 test('the request end is clipped to the quote time and the live window keeps running to the range end', () =>
   withFakeClock(() => {
     const { requester, market, state } = createRequester();
@@ -147,6 +156,31 @@ test('a live result for a window that has not settled yet is ignored', () =>
     const { requester, market, state } = createRequester();
     requester.requestProfile(RANGE);
     market.publisher.publishTickProfileLive(liveResultOf(market.requests[0]));
+    expect(state.profile).toBeUndefined();
+  }));
+
+test('live results keep painting while a reload of the same window is awaited', () =>
+  withFakeClock(() => {
+    const { state, request, live } = createRequesterAwaitingReload();
+    expect(state.profile).toBe(live);
+    expect(state.range).toEqual({ fromMs: request.fromMs, toMs: live.endMs });
+  }));
+
+test('a reload that ends before the painted live result settles without taking the profile back', () =>
+  withFakeClock(() => {
+    const { market, state, request, live } = createRequesterAwaitingReload();
+    market.publisher.publishTickProfile(resultFor(market.requests[1]));
+    expect(state.profile).toBe(live);
+    const newer = liveResultFor({ fromMs: request.fromMs, endMs: live.endMs + LIVE_STEP_MS });
+    market.publisher.publishTickProfileLive(newer);
+    expect(state.profile).toBe(newer);
+  }));
+
+test('a live result is ignored while a request that cleared the profile is awaited', () =>
+  withFakeClock(() => {
+    const { requester, market, state, request } = createSettledRequester();
+    requester.requestProfile(RANGE);
+    market.publisher.publishTickProfileLive(liveResultOf(request));
     expect(state.profile).toBeUndefined();
   }));
 
