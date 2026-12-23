@@ -74,6 +74,7 @@ function drawingContextOf({ prices, settings }: PaintedLine): GeometricDrawingCo
     anchors: [anchorAt(ANCHOR_TIME_MS, firstPrice), anchorAt(ANCHOR_TIME_MS, secondPrice)],
     settings,
     selected: false,
+    hovered: false,
     isPreview: false,
   };
 }

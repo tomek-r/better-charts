@@ -3,25 +3,34 @@ import { withFakeClock } from './helpers/fakeClock';
 import { createFakeMarketDataPort, profileResultFor } from './helpers/fakeMarketDataPort';
 import { createFakeToolHost } from './helpers/fakeToolHost';
 import type { ChartToolResetReason } from '../src/features/chart/engine/tools/toolContract';
-import { FixedRangeProfileTool } from '../src/features/tools/fixedRangeProfile/fixedRangeProfileTool';
+import { fixedRangeKind } from '../src/features/tools/fixedRangeProfile/profileRangeKind';
+import {
+  fixedRangeProfileToolClass,
+  type FixedRangeProfileTool,
+} from '../src/features/tools/fixedRangeProfile/fixedRangeProfileTool';
 
 /**
  * What a reset does to the Fixed Range Volume Profile tool and its backend request:
- * only a symbol change that finds a placed range cancels the backend work.
+ * only a symbol change that finds a placed range cancels the backend work. A tool with no drawing
+ * leaves the queue its port shares with the other tools alone.
  */
 
 const BAR_SECONDS = 60;
+/** The tool class the fixed range profile plugin hands the engine. */
+const FixedRangeTool = fixedRangeProfileToolClass(fixedRangeKind);
+
+function placeRangeAt(tool: FixedRangeProfileTool): void {
+  for (const x of [25, 65]) {
+    tool.pointerDown(x, 50, 'startNewDrawing');
+    tool.pointerUp('released');
+  }
+}
 
 function createToolWithPlacedRange() {
   const market = createFakeMarketDataPort();
   const fakeHost = createFakeToolHost(market.port);
-  const tool = new FixedRangeProfileTool(fakeHost.host);
-  const placeRange = () => {
-    for (const x of [25, 65]) {
-      tool.pointerDown(x, 50, 'startNewDrawing');
-      tool.pointerUp('released');
-    }
-  };
+  const tool = new FixedRangeTool(fakeHost.host);
+  const placeRange = () => placeRangeAt(tool);
   return { tool, market, placeRange, barSeries: fakeHost.barSeries, setQuoteTime: fakeHost.setQuoteTime };
 }
 
@@ -43,6 +52,21 @@ for (const [reason, placed, expectedCancels] of [
     expect(tool.testApi().boundaries()).toBeNull();
   });
 }
+
+test('a reset without drawings leaves the load of the other tool of its port to be cancelled once', () => {
+  const market = createFakeMarketDataPort();
+  const fakeHost = createFakeToolHost(market.port);
+  const loading = new FixedRangeTool(fakeHost.host);
+  const idle = new FixedRangeTool(fakeHost.host);
+  placeRangeAt(loading);
+  expect(market.requests).toHaveLength(1);
+
+  // The idle tool has nothing to drop, so the load in flight is still there for its owner to cancel.
+  idle.reset('symbol');
+  expect(market.cancelCount()).toBe(0);
+  loading.reset('symbol');
+  expect(market.cancelCount()).toBe(1);
+});
 
 /** A quote inside the placed range keeps its end in the future, so the request opens a live window. */
 const OPEN_RANGE_QUOTE_MS = 1_300_000;

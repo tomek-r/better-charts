@@ -1,7 +1,9 @@
 import { test, expect } from '@playwright/test';
-import { createFakeMarketDataPort, profileResultFor } from './helpers/fakeMarketDataPort';
-import { createFakeToolHost, oneMinuteBars, SLOT_WIDTH_PX, FAKE_SYMBOL } from './helpers/fakeToolHost';
+import { profileResultFor } from './helpers/fakeMarketDataPort';
+import { SLOT_WIDTH_PX, FAKE_SYMBOL } from './helpers/fakeToolHost';
+import { createProfileToolSession, importRecordsBeforeBars } from './helpers/profileToolSession';
 import { FixedRangeProfileTool } from '../src/features/tools/fixedRangeProfile/fixedRangeProfileTool';
+import { fixedRangeKind } from '../src/features/tools/fixedRangeProfile/profileRangeKind';
 import { readFixedRangeProfilePoints } from '../src/features/tools/fixedRangeProfile/drawing/fixedRangeProfilePoints';
 import type { ChartDrawingPaintTarget, ChartDrawTarget } from '../src/features/chart/engine/tools/toolContract';
 
@@ -26,16 +28,14 @@ const SECOND_FROM_X = 80;
 const GAP_X = 70;
 
 function createSession() {
-  const market = createFakeMarketDataPort();
-  const fakeHost = createFakeToolHost(market.port);
-  const tool = new FixedRangeProfileTool(fakeHost.host);
+  const session = createProfileToolSession(fixedRangeKind);
   const place = (clicks: readonly number[]) => {
     for (const x of clicks) {
-      tool.pointerDown(x, PANE_Y, 'startNewDrawing');
-      tool.pointerUp('released');
+      session.tool.pointerDown(x, PANE_Y, 'startNewDrawing');
+      session.tool.pointerUp('released');
     }
   };
-  return { market, fakeHost, tool, place };
+  return { ...session, place };
 }
 
 type Session = ReturnType<typeof createSession>;
@@ -337,10 +337,5 @@ test('an import before the series has bars asks for its profiles on the first ba
   const source = createSession();
   source.place(FIRST_CLICKS);
   const target = createSession();
-  target.fakeHost.barSeries.bars = [];
-  target.tool.drawings.importRecords(source.tool.drawings.exportRecords());
-  expect(target.market.requests).toEqual([]);
-  target.fakeHost.barSeries.bars = oneMinuteBars();
-  target.tool.barsChanged();
-  expect(target.market.requests).toHaveLength(1);
+  importRecordsBeforeBars(target, source.tool.drawings.exportRecords());
 });

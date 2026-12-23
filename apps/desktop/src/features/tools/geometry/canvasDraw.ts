@@ -2,7 +2,7 @@ import { dashPatternOf } from '../../../shared/canvas/dashPatterns';
 import { palette } from '../../../shared/theme/palette';
 import { formatPointPrice } from '../../chart/engine/drawings/drawingRecord';
 import type { ChartDrawingPaintTarget, ChartDrawTarget } from '../../chart/engine/tools/toolContract';
-import { clipLineToRect, type PaneSegment } from './lineGeometry';
+import { clipLineToRect, type PanePoint, type PaneSegment } from './lineGeometry';
 import type { LineDrawStyle, TextHorizontalAlign, TextVerticalAlign } from './lineSettingsSchemas';
 
 /**
@@ -122,6 +122,74 @@ export function drawStyledSegment(
   ctx.lineTo(x2, y2);
   ctx.stroke();
   ctx.restore();
+}
+
+/**
+ * A polyline in its stored style, with every off-scale price breaking the line there rather than
+ * dragging it to NaN: each unbroken stretch on the pane strokes on its own.
+ */
+export function strokePolyline(
+  ctx: CanvasRenderingContext2D,
+  points: readonly PanePoint[],
+  style: LineDrawStyle,
+): void {
+  if (!style.visible) {
+    return;
+  }
+  for (const stretch of paneStretchesOf(points)) {
+    if (stretch.length > 1) {
+      strokeConnectedPoints(ctx, stretch, style);
+    }
+  }
+}
+
+/**
+ * Points stroked in the given style with every point joined to the one after it, so a run of them reads as one
+ * line; no points paints nothing.
+ */
+export function strokeConnectedPoints(
+  ctx: CanvasRenderingContext2D,
+  points: readonly PanePoint[],
+  style: LineDrawStyle,
+): void {
+  const [first, ...rest] = points;
+  if (first === undefined) {
+    return;
+  }
+  ctx.save();
+  applyLineStyle(ctx, style);
+  ctx.beginPath();
+  ctx.moveTo(first.x, first.y);
+  for (const point of rest) {
+    ctx.lineTo(point.x, point.y);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** Every stretch of a polyline whose points all sit on the pane. */
+function paneStretchesOf(points: readonly PanePoint[]): PanePoint[][] {
+  const stretches: PanePoint[][] = [];
+  let stretch: PanePoint[] = [];
+  for (const point of points) {
+    if (isOnPane(point)) {
+      stretch.push(point);
+      continue;
+    }
+    if (stretch.length > 0) {
+      stretches.push(stretch);
+    }
+    stretch = [];
+  }
+  if (stretch.length > 0) {
+    stretches.push(stretch);
+  }
+  return stretches;
+}
+
+/** Whether a point has a pixel to paint: an off-scale price has none. */
+function isOnPane(point: PanePoint): boolean {
+  return allFinite(point.x, point.y);
 }
 
 /**

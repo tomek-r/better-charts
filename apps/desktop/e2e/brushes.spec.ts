@@ -210,7 +210,7 @@ function drawingContextOf(
   settings: SettingValues,
   anchors: readonly GeometricAnchor[] = [],
 ): GeometricDrawingContext {
-  return { host, drawingId: null, anchors, settings, selected: false, isPreview: false };
+  return { host, drawingId: null, anchors, settings, selected: false, hovered: false, isPreview: false };
 }
 
 /** A Brush's settings with its background off, which is where its record starts, plus what one case adds. */

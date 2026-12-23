@@ -2,7 +2,9 @@ import { test, expect, type Page } from '@playwright/test';
 import { profileSelection } from './helpers/chartTest';
 import { openTradePanel } from './helpers/panel';
 import { chooseOption, expectOptionLabels } from './helpers/select';
+import { pickRailTool, railGroupHead } from './helpers/toolRailPage';
 import type { RenderBar } from '../src/features/chart/engine/bars/renderBar';
+import { FORECAST_MEASURE_RAIL_GROUP } from '../src/features/tools/forecastMeasureRailGroup';
 import {
   gotoWithStub,
   pausePageClockAhead,
@@ -1206,9 +1208,9 @@ test('fixed range volume profile survives a timeframe switch and clears on a sym
   // Stub series ON the chart before selecting the drawing tool.
   await expect.poll(async () => (await chartData(page)).length, { timeout: 10_000 }).toBe(10);
   // Select the fixed range volume profile tool and select two real candle centers.
-  const profileToolButton = page.locator('.tool-rail button[aria-label="Fixed range volume profile"]');
-  await profileToolButton.click();
-  await expect(profileToolButton).toHaveClass(/active/);
+  await pickRailTool(page, FORECAST_MEASURE_RAIL_GROUP, 'Fixed range volume profile');
+  const forecastGroupHead = railGroupHead(page, FORECAST_MEASURE_RAIL_GROUP.id);
+  await expect(forecastGroupHead).toHaveClass(/active/);
   const host = (await page.locator('.chart-host').boundingBox())!;
   await page.mouse.click(host.x + (await candleX(page, STUB_NOW - 8 * 300_000)), host.y + host.height * 0.35);
   await page.mouse.click(host.x + (await candleX(page, STUB_NOW - 3 * 300_000)), host.y + host.height * 0.35);

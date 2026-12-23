@@ -1,10 +1,14 @@
 import type { ChartToolPlugin } from './chartToolPlugin';
+import { anchoredVolumeProfilePlugin } from './anchoredVolumeProfile/anchoredVolumeProfilePlugin';
+import { anchoredVwapPlugin } from './anchoredVwap/anchoredVwapPlugin';
 import { arrowPlugin } from './arrow/arrowPlugin';
 import { arrowLinePlugin } from './arrows/arrowLinePlugin';
 import { arrowMarkerPlugin } from './arrows/arrowMarkerPlugin';
 import { arrowMarkDownPlugin, arrowMarkUpPlugin } from './arrows/arrowMarkPlugin';
 import { brushPlugin } from './brushes/brushPlugin';
 import { highlighterPlugin } from './brushes/highlighterPlugin';
+import { barsPatternPlugin } from './forecast/barsPatternPlugin';
+import { ghostFeedPlugin } from './forecast/ghostFeedPlugin';
 import { disjointChannelPlugin } from './channels/disjointChannelPlugin';
 import { flatTopBottomPlugin } from './channels/flatTopBottomPlugin';
 import { parallelChannelPlugin } from './channels/parallelChannelPlugin';
@@ -22,6 +26,8 @@ import { pitchfanPlugin } from './fibonacci/pitchfanPlugin';
 import { trendBasedFibExtensionPlugin } from './fibonacci/trendBasedFibExtensionPlugin';
 import { trendBasedFibTimePlugin } from './fibonacci/trendBasedFibTimePlugin';
 import { fixedRangeProfilePlugin } from './fixedRangeProfile/fixedRangeProfilePlugin';
+import { positionForecastPlugin } from './forecast/positionForecastPlugin';
+import { sectorPlugin } from './forecast/sectorPlugin';
 import { gannBoxPlugin } from './gann/gannBoxPlugin';
 import { gannFanPlugin } from './gann/gannFanPlugin';
 import { gannSquareFixedPlugin } from './gann/gannSquareFixedPlugin';
@@ -35,10 +41,14 @@ import { rayPlugin } from './lines/rayPlugin';
 import { trendAnglePlugin } from './lines/trendAnglePlugin';
 import { trendlinePlugin } from './lines/trendlinePlugin';
 import { verticalLinePlugin } from './lines/verticalLinePlugin';
+import { dateAndPriceRangePlugin } from './measurers/dateAndPriceRangePlugin';
+import { dateRangePlugin } from './measurers/dateRangePlugin';
+import { priceRangePlugin } from './measurers/priceRangePlugin';
 import { insidePitchforkPlugin } from './pitchforks/insidePitchforkPlugin';
 import { modifiedSchiffPitchforkPlugin } from './pitchforks/modifiedSchiffPitchforkPlugin';
 import { pitchforkPlugin } from './pitchforks/pitchforkPlugin';
 import { schiffPitchforkPlugin } from './pitchforks/schiffPitchforkPlugin';
+import { longPositionPlugin, shortPositionPlugin } from './positions/positionPlugins';
 import { arcPlugin } from './shapes/arcPlugin';
 import { circlePlugin } from './shapes/circlePlugin';
 import { curvePlugin, doubleCurvePlugin } from './shapes/curvePlugin';
@@ -54,10 +64,15 @@ import { trianglePlugin } from './shapes/trianglePlugin';
  * under `features/tools/` and one entry here; the controller, rail, icon and
  * lifecycle iterate this list.
  *
- * The line tools, the channels, the pitchforks and the shapes stay in that order
- * because a flyout lists one section after another in registry order: the members
- * of one `railGroup` must sit together for their sections to come out as Lines,
- * Channels, Pitchforks, Brushes, Arrows and Shapes.
+ * The line tools, the channels and the pitchforks stay in that order because a
+ * flyout lists one section after another in registry order: the members of one
+ * `railGroup` must sit together for their sections to come out as Lines,
+ * Channels and Pitchforks. The forecasting and measuring group reads the same
+ * way, from Forecasting through Volume-based to Measurers, with the two
+ * position tools, the position forecast, the bars pattern, the ghost feed and
+ * the sector leading Forecasting before the anchored VWAP, and the anchored
+ * VWAP leading the profile. The shapes group follows it, as Brushes, Arrows and
+ * Shapes.
  */
 export const CHART_TOOL_PLUGINS = [
   arrowPlugin,
@@ -94,7 +109,18 @@ export const CHART_TOOL_PLUGINS = [
   gannBoxPlugin,
   gannSquareFixedPlugin,
   gannSquarePlugin,
+  longPositionPlugin,
+  shortPositionPlugin,
+  positionForecastPlugin,
+  barsPatternPlugin,
+  ghostFeedPlugin,
+  sectorPlugin,
+  anchoredVwapPlugin,
+  anchoredVolumeProfilePlugin,
   fixedRangeProfilePlugin,
+  priceRangePlugin,
+  dateRangePlugin,
+  dateAndPriceRangePlugin,
   brushPlugin,
   highlighterPlugin,
   arrowMarkerPlugin,

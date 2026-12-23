@@ -743,6 +743,24 @@ Pitchfan, then Gann box, Gann square fixed, Gann square and Gann fan. They need 
   next value of the series 4.5, 9, 11.25, 18, 22.5, 36, 45 and its tenfolds. Holding it while a corner of a Gann square is
   dragged keeps the square's price per bar.
 
+The "Forecasting and measuring tools" group holds Long position, Short position, Position forecast, Bars pattern,
+Ghost feed and Sector; Anchored VWAP and Anchored volume profile beside the fixed range profile; and Price range,
+Date range and Date and price range. Everything these tools compute is display only and never becomes an order input.
+
+- One press places a position: its right edge, stop and target are completed from the visible chart. "Reverse" in the
+  toolbar's More actions menu turns it into the opposite position with the same entry, right edge, settings and place
+  in the paint order; the stop and the target keep their distances and change sides. The row is off while the drawing
+  is locked and while a level would fall to zero or below.
+- Bars pattern copies the bars between its two presses; the drawing stores the two source bars beside the copy's own two
+  points, so a pattern whose source bars are not loaded shows a message instead of bars. Mirrored, Flipped and the bar
+  or line mode are settings.
+- Ghost feed invents its candles from its settings and its points alone, so a repaint, a move or a restart shows the same
+  ones. Average high-low is taken from the loaded bars when the drawing is placed and stays a setting afterwards. A
+  second press at the last point ends the drawing.
+- Anchored VWAP weights prices with tick volume, because that is the volume MT5 provides for these symbols. An anchor
+  before the loaded history shows a message until those bars arrive.
+- An anchored volume profile reaches from its anchor to the newest bar and follows it.
+
 The "Brushes, arrows and shapes" group holds Brush, Highlighter, Arrow marker, Arrow, Arrow mark up,
 Arrow mark down, Rectangle, Rotated rectangle, Path, Circle, Ellipse, Polyline, Triangle, Arc, Curve
 and Double curve. The Brush and Highlighter draw while the button is held and stay picked; a stroke

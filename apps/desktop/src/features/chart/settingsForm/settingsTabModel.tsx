@@ -104,7 +104,7 @@ export function buildSettingsTabs({
   if (hasTextTab) {
     tabs.push({ id: 'text', title: 'Text', Panel: TextPanel });
   }
-  if (points !== undefined) {
+  if (points !== undefined && points.coordinates !== 'hidden') {
     tabs.push({ id: COORDINATES_TAB_ID, title: 'Coordinates', Panel: CoordinatesPanel });
   }
   // A tool that anchors drawings places them, and every placed drawing can be hidden per timeframe; an

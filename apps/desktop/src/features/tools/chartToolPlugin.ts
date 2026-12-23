@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { ToolShortcut } from '../../shared/ui/keyboard/shortcutKeys';
+import type { ChartDrawingRecord } from '../chart/engine/drawings/drawingRecord';
 import type { ChartToolDefinition } from '../chart/engine/tools/toolContract';
 
 /** One glyph plus the stroke settings it is drawn with (they differ per icon). */
@@ -59,6 +60,16 @@ interface ToolbarStyleEveryLine extends ToolbarStyleShared {
 type ToolbarStyle = ToolbarStyleOneLine | ToolbarStyleEveryLine;
 
 /**
+ * A command the drawing toolbar's more-actions menu offers besides the paint order: the words its row
+ * shows, and how it turns one record into another. It is pure: it reads nothing but the record it is given.
+ */
+export interface DrawingRecordAction {
+  readonly label: string;
+  /** The record the command turns `record` into, or undefined while this record cannot be turned. */
+  readonly apply: (record: ChartDrawingRecord) => ChartDrawingRecord | undefined;
+}
+
+/**
  * A chart tool as the app lists it: the engine's behavior (`ChartToolDefinition`) plus how
  * the tool rail presents it. The engine never sees the presentation part.
  */
@@ -85,4 +96,9 @@ export type ChartToolPlugin<Id extends string = string> = ChartToolDefinition & 
    * line as a line row, as a stroke colour row with a width input, or as every line, never as more than one.
    */
   readonly toolbarStyle?: ToolbarStyle;
+  /**
+   * The commands the drawing toolbar's more-actions menu offers above the paint order, in the order the
+   * menu lists them. A tool without one shows the paint order and the copy command alone.
+   */
+  readonly moreActions?: readonly DrawingRecordAction[];
 };

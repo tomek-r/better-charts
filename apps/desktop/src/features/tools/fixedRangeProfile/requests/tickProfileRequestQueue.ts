@@ -23,6 +23,9 @@ interface InFlightTickProfile extends WaitingTickProfile {
  * Every request sent names the live window of the drawing that asked, so the host's live results reach
  * that drawing alone. The queue remembers which drawings the host still holds a live window for, and
  * releases each of those windows exactly once, when the drawing lets it go.
+ *
+ * Every tool of one market data port asks through the same queue: two queues would cancel one another's
+ * loads, so the port's queue is shared and lives while at least one tool holds it.
  */
 export class TickProfileRequestQueue {
   private inFlight: InFlightTickProfile | null = null;
@@ -73,6 +76,19 @@ export class TickProfileRequestQueue {
   release(ownerId: string): void {
     this.dropWaiting(ownerId);
     this.releaseLiveWindow(ownerId);
+  }
+
+  /**
+   * A drawing left the tool that asked for it: its waiting request and its live window go, and the load it
+   * had in flight is forgotten rather than cancelled, so a tool that goes away cannot stop another tool's
+   * load. The next waiting request takes the backend over.
+   */
+  abandon(ownerId: string): void {
+    this.releaseLiveWindow(ownerId);
+    this.dropWaiting(ownerId);
+    if (this.forgetLoadOf(ownerId)) {
+      this.sendNext();
+    }
   }
 
   /**
@@ -170,16 +186,24 @@ export class TickProfileRequestQueue {
    */
   private cancel(ownerId: string): void {
     this.releaseLiveWindow(ownerId);
-    if (this.inFlight?.ownerId !== ownerId) {
+    if (!this.forgetLoadOf(ownerId)) {
       this.dropWaiting(ownerId);
       return;
     }
-    this.inFlight = null;
     if (this.waiting.length === 0) {
       this.port.cancelTickProfile();
       return;
     }
     this.sendNext();
+  }
+
+  /** Frees the backend from that drawing's load in flight, which the caller then cancels or replaces. */
+  private forgetLoadOf(ownerId: string): boolean {
+    if (this.inFlight?.ownerId !== ownerId) {
+      return false;
+    }
+    this.inFlight = null;
+    return true;
   }
 
   /** A terminal event for the load in flight frees the backend for the next waiting request. */

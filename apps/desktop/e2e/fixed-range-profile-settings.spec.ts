@@ -9,6 +9,7 @@ import { FixedRangeProfileDrawing } from '../src/features/tools/fixedRangeProfil
 import { FIXED_RANGE_PROFILE_POINTS } from '../src/features/tools/fixedRangeProfile/drawing/fixedRangeProfilePoints';
 import { TickProfileRequestQueue } from '../src/features/tools/fixedRangeProfile/requests/tickProfileRequestQueue';
 import { readFixedRangeProfileSettings } from '../src/features/tools/fixedRangeProfile/fixedRangeProfileSettings';
+import { fixedRangeKind } from '../src/features/tools/fixedRangeProfile/profileRangeKind';
 import {
   FIXED_RANGE_PROFILE_INPUTS,
   FIXED_RANGE_PROFILE_STYLES,
@@ -43,7 +44,11 @@ function holdOneDrawing(storedSettings: SettingValues = {}) {
     { restore: () => undefined },
     () => undefined,
   );
-  const drawing = FixedRangeProfileDrawing.restored(host, queue, { fromMs: FROM_MS, endMs: END_MS }, FROM_MS);
+  const drawing = FixedRangeProfileDrawing.restored(
+    { host, queue, kind: fixedRangeKind },
+    { fromMs: FROM_MS, endMs: END_MS },
+    FROM_MS,
+  );
   const id = collection.add(drawing, { settings: storedSettings });
   const rowsAndValueArea = () =>
     market.requests.map(({ rowsLayout, valueAreaPercent }) => ({ rowsLayout, valueAreaPercent }));

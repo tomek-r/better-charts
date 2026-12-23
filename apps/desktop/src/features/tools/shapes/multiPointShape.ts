@@ -2,7 +2,7 @@ import type { ChartDrawingPointRule, ChartDrawingRules } from '../../chart/engin
 import type { ChartDrawingPaintTarget, ChartToolHost } from '../../chart/engine/tools/toolContract';
 import type { ChartToolIconSpec, ChartToolPlugin } from '../chartToolPlugin';
 import { screenPointOf, timePriceOf, type GeometricAnchor } from '../geometry/anchorPoint';
-import { applyLineStyle } from '../geometry/canvasDraw';
+import { strokeConnectedPoints } from '../geometry/canvasDraw';
 import { nearSegment, pointInPolygon, type PanePoint, type PaneSegment } from '../geometry/lineGeometry';
 import type { LineDrawStyle } from '../geometry/lineSettingsSchemas';
 import {
@@ -256,16 +256,7 @@ export function strokeOutline(
   if (!border.visible || points.length < MIN_DRAWING_POINTS) {
     return;
   }
-  const [first, ...rest] = points;
-  ctx.save();
-  applyLineStyle(ctx, border);
-  ctx.beginPath();
-  ctx.moveTo(first.x, first.y);
-  for (const point of rest) {
-    ctx.lineTo(point.x, point.y);
-  }
-  ctx.stroke();
-  ctx.restore();
+  strokeConnectedPoints(ctx, points, border);
 }
 
 /**

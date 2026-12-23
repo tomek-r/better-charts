@@ -1,6 +1,6 @@
 import { useMemo, useState, type RefObject } from 'react';
 import type { ChartLayerEntry } from '../../chart/engine/drawings/chartDrawings';
-import type { ChartDrawingSelection } from '../../chart/engine/drawings/drawingRecord';
+import type { ChartDrawingRecord, ChartDrawingSelection } from '../../chart/engine/drawings/drawingRecord';
 import type { SettingValues } from '../../chart/engine/settings/settingInputs';
 import { resolveSettingValues } from '../../chart/engine/settings/settingsSchema';
 import { useChartResources } from '../../chart/ChartWorkspaceProvider';
@@ -18,21 +18,24 @@ function focusChartHost(chartHost: RefObject<HTMLDivElement | null>): void {
   chartHost.current?.focus();
 }
 
-/** The stored settings of one drawing, read from the chart's cached layer list. */
-function storedSettingsOf(
+/** The stored record of one drawing, read from the chart's cached layer list. */
+function storedRecordOf(
   layers: readonly ChartLayerEntry[],
   toolId: string,
   drawingId: string,
-): SettingValues | undefined {
+): ChartDrawingRecord | undefined {
   for (const entry of layers) {
     if (entry.kind === 'drawing' && entry.record.toolId === toolId && entry.record.id === drawingId) {
-      return entry.record.settings;
+      return entry.record;
     }
   }
   return undefined;
 }
 
-interface SelectedDrawingToolbarProps extends Pick<DrawingToolbarProps, 'position' | 'gripHandlers' | 'panelRef'> {
+interface SelectedDrawingToolbarProps extends Pick<
+  DrawingToolbarProps,
+  'position' | 'gripHandlers' | 'panelRef' | 'record'
+> {
   readonly plugin: RegisteredChartToolPlugin;
   readonly selection: ChartDrawingSelection;
   /** The settings the drawing is shown with, resolved against the tool's schema. */
@@ -47,6 +50,7 @@ function SelectedDrawingToolbar({
   position,
   gripHandlers,
   panelRef,
+  record,
 }: SelectedDrawingToolbarProps) {
   const { chartHost } = useChartResources();
   const openDrawingSettings = useOpenDrawingSettings();
@@ -76,11 +80,13 @@ function SelectedDrawingToolbar({
       visible={selection.visible}
       gripHandlers={gripHandlers}
       panelRef={panelRef}
+      record={record}
       onOpenSettings={openSettings}
       onToggleLock={toggleLock}
       onToggleVisibility={toggleVisibility}
       onRemove={removeDrawing}
       onSettingsChange={commands.setSettings}
+      onReplaceRecord={commands.replaceRecord}
       onMoveVisualOrder={commands.moveVisualOrder}
       onClone={commands.clone}
     />
@@ -100,10 +106,10 @@ export function ChartDrawingToolbar() {
   const [panel, setPanel] = useState<HTMLDivElement | null>(null);
   const { position, gripHandlers } = useDrawingToolbarPosition(panel);
   const plugin = selection === null ? undefined : findChartToolPlugin(selection.toolId);
-  const stored = selection === null ? undefined : storedSettingsOf(layers, selection.toolId, selection.drawingId);
+  const record = selection === null ? undefined : storedRecordOf(layers, selection.toolId, selection.drawingId);
   const settings = useMemo(
-    () => (plugin === undefined ? undefined : resolveSettingValues(plugin, stored)),
-    [plugin, stored],
+    () => (plugin === undefined ? undefined : resolveSettingValues(plugin, record?.settings)),
+    [plugin, record],
   );
 
   return (
@@ -116,6 +122,7 @@ export function ChartDrawingToolbar() {
           position={position}
           gripHandlers={gripHandlers}
           panelRef={setPanel}
+          record={record}
         />
       )}
       <InlineDrawingTextEditor />

@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { createFakeMarketDataPort, liveProfileResultFor, profileResultFor } from './helpers/fakeMarketDataPort';
 import type { TickProfileRequest } from '../src/features/bridge/marketDataPort';
 import { DEFAULT_PROFILE_REQUEST_PARAMS } from '../src/features/tools/fixedRangeProfile/requests/fixedRangeProfileRequester';
+import { holdSharedTickProfileQueue } from '../src/features/tools/fixedRangeProfile/requests/sharedTickProfileQueue';
 import { TickProfileRequestQueue } from '../src/features/tools/fixedRangeProfile/requests/tickProfileRequestQueue';
 
 /**
@@ -9,6 +10,7 @@ import { TickProfileRequestQueue } from '../src/features/tools/fixedRangeProfile
  * one request, holds the others in their arrival order, and frees the backend when the load in flight
  * ends. The windows are told apart by their end, so every assertion names one request exactly, and each
  * request carries the live key of the drawing that asked, which is what its live results are named by.
+ * Every tool of one market data port holds the same queue, because two queues would cancel one another.
  */
 
 const SYMBOL = 'DEMO.TEST';
@@ -259,4 +261,39 @@ test('dispose unsubscribes, so a later event sends nothing', () => {
   session.queue.dispose();
   publishResult(session.market, FIRST);
   expect(session.market.requests).toEqual([sentBy('first', FIRST)]);
+});
+
+test('two tools of one port share a queue, and it lives until both let go', () => {
+  const market = createFakeMarketDataPort();
+  const firstHold = holdSharedTickProfileQueue(market.port);
+  const secondHold = holdSharedTickProfileQueue(market.port);
+  expect(secondHold.queue).toBe(firstHold.queue);
+
+  firstHold.queue.portFor('first').requestTickProfile(LIVE_FIRST);
+  secondHold.queue.portFor('second').requestTickProfile(SECOND);
+  expect(market.requests).toEqual([sentBy('first', LIVE_FIRST)]);
+
+  // Letting go of one tool leaves the queue to the other one, whose request still waits its turn.
+  firstHold.release();
+  publishResult(market, LIVE_FIRST);
+  expect(market.requests).toEqual([sentBy('first', LIVE_FIRST), sentBy('second', SECOND)]);
+
+  // The last tool to let go disposes the queue: its live windows go and a later event sends nothing.
+  secondHold.release();
+  secondHold.release();
+  expect(market.releasedLiveKeys).toEqual(['first']);
+  publishResult(market, SECOND);
+  expect(market.requests).toEqual([sentBy('first', LIVE_FIRST), sentBy('second', SECOND)]);
+});
+
+test('a tool that arrives after every holder let go starts on a queue of its own', () => {
+  const market = createFakeMarketDataPort();
+  const firstHold = holdSharedTickProfileQueue(market.port);
+  firstHold.release();
+  const secondHold = holdSharedTickProfileQueue(market.port);
+  expect(secondHold.queue).not.toBe(firstHold.queue);
+  secondHold.queue.portFor('first').requestTickProfile(FIRST);
+  expect(market.requests).toEqual([sentBy('first', FIRST)]);
+  secondHold.release();
+  expect(market.cancelCount()).toBe(0);
 });

@@ -244,6 +244,8 @@ test.describe('a drawing that holds several texts', () => {
 
   test('a host that locks every drawing paints no hovered part', () => {
     const drawing = selectedTestDrawing(FIRST_ANCHOR_POINT, () => true);
+    // A locked drawing still reads as hovered as a whole, so the pointer rests on it before it reaches the part.
+    drawing.tool.pointerHover(OFF_PART_POINT.x, OFF_PART_POINT.y);
     const before = drawing.repaintCount();
     drawing.tool.pointerHover(PART_POINT.x, PART_POINT.y);
     expect(drawing.repaintCount()).toBe(before);

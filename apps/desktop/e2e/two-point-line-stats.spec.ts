@@ -209,6 +209,7 @@ function contextOf(settings: SettingValues, shown: 'selected' | 'quiet'): Geomet
     anchors: [anchorAt(FIRST_ANCHOR_MS, FIRST_PRICE), anchorAt(SECOND_ANCHOR_MS, SECOND_PRICE)],
     settings,
     selected: shown === 'selected',
+    hovered: false,
     isPreview: false,
   };
 }

@@ -2,6 +2,8 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import { longIndexPortfolioSnapshot, openTradePanel } from './helpers/panel';
 import { setupScreen } from './helpers/setupGuide';
 import { gotoCollectingErrors, gotoWithStub, pushEvent, STUB_NOW } from './helpers/tauriStub';
+import { openRailFlyout, pickRailTool, railGroupHead } from './helpers/toolRailPage';
+import { FORECAST_MEASURE_RAIL_GROUP } from '../src/features/tools/forecastMeasureRailGroup';
 
 // Without the Tauri shell, every `invoke()` call fails (window.__TAURI_INTERNALS__
 // is missing). The app swallows those failures into its `tauriAvailable=false`
@@ -281,7 +283,7 @@ test('the chart paints when the webview reports the invalid language tag "C" (Li
 });
 
 test.describe('tool rail', () => {
-  test('the pointer, line, Fibonacci and Gann, profile, shapes, magnet and lock groups are the seven entries; menus start closed', async ({
+  test('the pointer, line, Fibonacci and Gann, forecasting, shapes, magnet and lock groups are the seven entries; menus start closed', async ({
     page,
   }) => {
     const { pageErrors, consoleErrors } = await gotoWithStub(page);
@@ -290,7 +292,7 @@ test.describe('tool rail', () => {
     await expect(buttons.nth(0)).toHaveAttribute('aria-label', 'Pointer tools');
     await expect(buttons.nth(1)).toHaveAttribute('aria-label', 'Trend line tools');
     await expect(buttons.nth(2)).toHaveAttribute('aria-label', 'Fibonacci and Gann tools');
-    await expect(buttons.nth(3)).toHaveAttribute('aria-label', 'Fixed range volume profile');
+    await expect(buttons.nth(3)).toHaveAttribute('aria-label', 'Forecasting and measuring tools');
     await expect(buttons.nth(4)).toHaveAttribute('aria-label', 'Brushes, arrows and shapes');
     await expect(buttons.nth(5)).toHaveAttribute('aria-label', 'Magnet');
     await expect(buttons.nth(6)).toHaveAttribute('aria-label', 'Lock');
@@ -309,14 +311,40 @@ test.describe('tool rail', () => {
     expect(unexpectedConsoleErrors(consoleErrors)).toEqual([]);
   });
 
+  test('the forecasting and measuring flyout shows its three sections and its tools in order', async ({ page }) => {
+    const { pageErrors, consoleErrors } = await gotoWithStub(page);
+    const flyout = await openRailFlyout(page, FORECAST_MEASURE_RAIL_GROUP);
+    await expect(flyout.locator('.tool-flyout-section-header')).toHaveText([
+      'Forecasting',
+      'Volume-based',
+      'Measurers',
+    ]);
+    await expect(flyout.locator('.tool-flyout-label')).toHaveText([
+      'Long position',
+      'Short position',
+      'Position forecast',
+      'Bars pattern',
+      'Ghost feed',
+      'Sector',
+      'Anchored VWAP',
+      'Anchored volume profile',
+      'Fixed range volume profile',
+      'Price range',
+      'Date range',
+      'Date and price range',
+    ]);
+    expect(pageErrors).toEqual([]);
+    expect(unexpectedConsoleErrors(consoleErrors)).toEqual([]);
+  });
+
   test('Escape cancels the active profile tool and keyboard focus stays accessible', async ({ page }) => {
     const { pageErrors } = await gotoWithStub(page);
-    const profile = page.getByRole('button', { name: 'Fixed range volume profile', exact: true });
     const pointer = page.getByRole('button', { name: 'Pointer tools', exact: true });
-    await profile.focus();
-    await page.keyboard.press('Enter');
-    await expect(profile).toHaveClass(/active/);
+    await pickRailTool(page, FORECAST_MEASURE_RAIL_GROUP, 'Fixed range volume profile');
+    const forecastGroupHead = railGroupHead(page, FORECAST_MEASURE_RAIL_GROUP.id);
+    await expect(forecastGroupHead).toHaveClass(/active/);
     await expect(pointer).not.toHaveClass(/active/);
+    await forecastGroupHead.focus();
     await page.keyboard.press('Escape');
     await expect(pointer).toHaveClass(/active/);
     expect(pageErrors).toEqual([]);

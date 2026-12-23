@@ -1,4 +1,4 @@
-import type { QuoteSnapshot } from '../../../../shared/bridge/types';
+import type { BrokerSymbol, QuoteSnapshot } from '../../../../shared/bridge/types';
 import type { MarketDataPort } from '../../../bridge/marketDataPort';
 import type { TimeModel } from '../bars/timeModel';
 import type { RenderViewport } from '../surface/overlayRenderer';
@@ -222,14 +222,20 @@ export interface ChartToolPanes {
 /** Why a press is offered to a tool. */
 export type ChartPointerDownPurpose = 'startNewDrawing' | 'editExistingDrawing';
 
+/** The account money a tool displays: the account's currency and the digits its money is written with. */
+export interface ChartToolAccountMoney {
+  currency: string;
+  currencyDigits: number | undefined;
+}
+
 /** How a press ended. */
 export type ChartPointerUpOutcome = 'released' | 'cancelled';
 
 /**
  * Everything a tool may reach on the chart: the bars, the geometry and a repaint,
- * plus the app's market state. Market data comes only through the read-only
- * `marketDataPort`: a tool has no access to Tauri `invoke`/`listen`, so it
- * cannot reach execution commands.
+ * plus the shown symbol's market readings on `currentMarket`. Market data comes
+ * only through the read-only `marketDataPort`: a tool has no access to Tauri
+ * `invoke`/`listen`, so it cannot reach execution commands.
  */
 export interface ChartToolHost {
   barSeries: TimeModel;
@@ -243,6 +249,18 @@ export interface ChartToolHost {
   currentMarket: {
     symbol(): string | undefined;
     quote(): QuoteSnapshot | undefined;
+    /**
+     * The broker's description of the symbol on screen. Read-only and display-only: what a tool paints and
+     * sizes by, never an order input. Undefined until the market store holds the shown symbol's own
+     * instrument. Omitted by a host that holds no symbol metadata.
+     */
+    instrument?(): BrokerSymbol | undefined;
+    /**
+     * The account's currency and the digits it is written with. Read-only and display-only: what a tool
+     * writes money with, never an order input. Undefined until an account snapshot arrives. Omitted by a
+     * host that shows no account money.
+     */
+    accountMoney?(): ChartToolAccountMoney | undefined;
   };
   marketDataPort: MarketDataPort;
   /** Surfaces a failure to the user. */

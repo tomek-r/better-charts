@@ -24,6 +24,7 @@ import type { BridgeSessionState } from '../../bridge/useBridgeSession';
 import type { BridgeSessionLifecycleState } from '../../bridge/BridgeSessionProvider';
 import type { QuoteSnapshot } from '../../../shared/bridge/types';
 import type { OrderTicketStores } from '../../order-ticket/draft/orderTicketStores';
+import { createToolMarketState } from './toolMarketState';
 import type { ChartWorkspaceState } from './useChartWorkspace';
 
 /**
@@ -56,8 +57,12 @@ export function useChartWorkspaceInitEffects(
     }
     const adapter = new Mt5DataAdapter(mt5HistoryTransport);
     adapterRef.current = adapter;
+    // The symbol's details and the account's money are read live from the session's stores, so a tool
+    // never paints a stale instrument or a currency the account no longer has.
+    const toolMarket = createToolMarketState(stores, () => currentSymbol.current);
     let instance: ChartController | undefined;
     let stopWatchingTextEdits: (() => void) | undefined;
+    let stopWatchingMarket: (() => void) | undefined;
     try {
       instance = new ChartController(
         host,
@@ -68,7 +73,12 @@ export function useChartWorkspaceInitEffects(
         },
         {
           // Tools read the app's accepted selection and talk to market data only through this port.
-          currentMarket: { symbol: () => currentSymbol.current, quote: () => stores.quote.getState().quote },
+          currentMarket: {
+            symbol: () => currentSymbol.current,
+            quote: () => stores.quote.getState().quote,
+            instrument: toolMarket.instrument,
+            accountMoney: toolMarket.accountMoney,
+          },
           marketDataPort: marketData.port,
           notifyError,
           // Starting a drawing while the drawings are locked switches that lock off in the lock store.
@@ -95,14 +105,19 @@ export function useChartWorkspaceInitEffects(
       );
       chartRef.current = instance;
       instance.onToolRelease = () => selectChartTool(DEFAULT_CHART_TOOL_ID);
+      const repaintToolOverlays = () => instance?.refreshOverlays();
       // Opening or closing the editor changes what the chart paints of that drawing's text, so each
       // move of the request repaints the canvas itself rather than waiting for the next pointer event.
-      stopWatchingTextEdits = inlineTextEditStore.subscribe(() => instance?.refreshOverlays());
+      stopWatchingTextEdits = inlineTextEditStore.subscribe(repaintToolOverlays);
+      // A tool paints the symbol's details and the account's money, so a change of either repaints the
+      // canvas even while no quote arrives on a closed market.
+      stopWatchingMarket = toolMarket.watch(repaintToolOverlays);
     } catch {
       setChartError('Chart renderer could not be initialized.');
     }
     return () => {
       stopWatchingTextEdits?.();
+      stopWatchingMarket?.();
       instance?.destroy();
       adapter.dispose();
       if (chartRef.current === instance) {

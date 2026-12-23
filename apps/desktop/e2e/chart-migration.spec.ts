@@ -13,10 +13,12 @@ import {
   select,
 } from './helpers/fixedRangeProfilePage';
 import { openTradePanel } from './helpers/panel';
+import { pickRailTool } from './helpers/toolRailPage';
 import {
   DEFAULT_PROFILE_REQUEST_PARAMS,
   SLOW_PROFILE_SPINNER_DELAY_MS,
 } from '../src/features/tools/fixedRangeProfile/requests/fixedRangeProfileRequester';
+import { FORECAST_MEASURE_RAIL_GROUP } from '../src/features/tools/forecastMeasureRailGroup';
 import {
   eurusdFormingBar,
   eurusdQuote,
@@ -66,7 +68,7 @@ for (const higher of [
     await expect.poll(async () => (await data(page)).length).toBe(11);
     await page.evaluate(() => window.__chartTest?.scrollToRange({ from: -2, to: 14 }));
     const host = (await page.locator('.chart-host').boundingBox())!;
-    await page.getByRole('button', { name: 'Fixed range volume profile', exact: true }).click();
+    await pickRailTool(page, FORECAST_MEASURE_RAIL_GROUP, 'Fixed range volume profile');
     for (const index of [2, 6]) {
       const x = await page.evaluate(
         (timeMs) => window.__chartTest?.timeToX(timeMs) ?? Number.NaN,
@@ -141,7 +143,7 @@ test('switching tools mid-gesture cancels the pending profile selection', async 
   await gotoWithStub(page);
   await ready(page);
   // One click starts the two-click gesture, so the first boundary is pending.
-  await page.getByRole('button', { name: 'Fixed range volume profile', exact: true }).click();
+  await pickRailTool(page, FORECAST_MEASURE_RAIL_GROUP, 'Fixed range volume profile');
   const first = await position(page, 2);
   await page.mouse.click(first.x, first.y);
   // Switching tools must cancel that pending gesture rather than leave it behind.
@@ -151,7 +153,7 @@ test('switching tools mid-gesture cancels the pending profile selection', async 
   // A cancelled gesture starts over, so one further click cannot commit a range.
   // If the pending boundary had survived, this click would commit it and ask the
   // bridge for a profile.
-  await page.getByRole('button', { name: 'Fixed range volume profile', exact: true }).click();
+  await pickRailTool(page, FORECAST_MEASURE_RAIL_GROUP, 'Fixed range volume profile');
   const second = await position(page, 6);
   await page.mouse.click(second.x, second.y);
   expect(await requests(page)).toHaveLength(0);
@@ -163,7 +165,7 @@ test('fixed range volume profile: Escape cancels a new preview while preserving 
 }) => {
   await commitProfile(page);
   const committed = await profileState(page);
-  await page.getByRole('button', { name: 'Fixed range volume profile', exact: true }).click();
+  await pickRailTool(page, FORECAST_MEASURE_RAIL_GROUP, 'Fixed range volume profile');
   const first = await position(page, 0);
   await page.mouse.click(first.x, first.y);
   await page.keyboard.press('Escape');
@@ -1031,7 +1033,7 @@ test('fixed range volume profile: keeps a pending first click and a future end o
 }) => {
   await gotoWithStub(page);
   await ready(page);
-  await page.getByRole('button', { name: 'Fixed range volume profile', exact: true }).click();
+  await pickRailTool(page, FORECAST_MEASURE_RAIL_GROUP, 'Fixed range volume profile');
   const first = await position(page, 2);
   await page.mouse.click(first.x, first.y);
 

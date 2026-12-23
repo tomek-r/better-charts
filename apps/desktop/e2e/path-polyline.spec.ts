@@ -228,6 +228,7 @@ function placedPolylineHandles(presses: readonly PaneSpot[]): readonly Geometric
     settings: recordSettings(tool),
     drawingId: drawingsOn(tool).drawingIds()[0],
     selected: true,
+    hovered: false,
     isPreview: false,
   };
   return polylineHandles(context);

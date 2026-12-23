@@ -69,19 +69,22 @@ interface DrawingToolbarPopupRowProps {
   readonly label: string;
   /** The state of a row that picks one of a few values; a command row leaves it out. */
   readonly checked?: boolean;
+  /** A row whose command cannot run from here: it stays listed and takes neither a press nor the focus. */
+  readonly disabled?: boolean;
   readonly onSelect: () => void;
   /** The row's face, e.g. a sample of the line it sets; undefined draws the words alone. */
   readonly children?: ReactNode;
 }
 
 /** One row of a toolbar popup: a command, or one of the values a quick-style button offers. */
-export function DrawingToolbarPopupRow({ label, checked, onSelect, children }: DrawingToolbarPopupRowProps) {
+export function DrawingToolbarPopupRow({ label, checked, disabled, onSelect, children }: DrawingToolbarPopupRowProps) {
   return (
     <button
       type="button"
       role={checked === undefined ? 'menuitem' : 'menuitemradio'}
       aria-checked={checked}
       aria-label={label}
+      disabled={disabled ?? false}
       className="popup-menu-row drawing-toolbar-popup-row"
       onClick={onSelect}
     >

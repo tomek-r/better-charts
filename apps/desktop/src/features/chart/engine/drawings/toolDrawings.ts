@@ -51,6 +51,8 @@ export interface ChartDrawingPointRule {
    * clock the chart's time axis and the drawings placed before this choice share.
    */
   readonly timeCoordinate?: 'dateTime' | 'bar';
+  /** Set to `'hidden'` when the settings dialog shows no Coordinates tab; omitted shows it. */
+  readonly coordinates?: 'hidden';
 }
 
 /** What a tool declares about its drawings: the settings each one carries and the anchors it holds. */

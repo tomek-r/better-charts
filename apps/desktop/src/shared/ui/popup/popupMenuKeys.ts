@@ -6,9 +6,22 @@ const ROW_SELECTOR = '[role="menuitem"], [role="menuitemradio"], [role="menuitem
 /** The row a menu opens on: the radio it has checked, never a switch row, which names no choice. */
 const CHECKED_ROW_SELECTOR = '[role="menuitemradio"][aria-checked="true"]';
 
-/** The menu's rows, in the order they are drawn. */
+/** Whether a row can take the focus: a disabled row cannot, so it never receives it and the keys step over it. */
+function isEnabledRow(row: HTMLElement): boolean {
+  if (row.hasAttribute('disabled')) {
+    return false;
+  }
+  return row.getAttribute('aria-disabled') !== 'true';
+}
+
+/** The menu's rows that a selector picks out, in the order they are drawn. */
+function matchingRows(menu: HTMLElement | null, selector: string): HTMLElement[] {
+  return menu === null ? [] : Array.from(menu.querySelectorAll<HTMLElement>(selector));
+}
+
+/** The rows a key may land on, in the order they are drawn; a menu of disabled rows leaves the focus alone. */
 function menuRows(menu: HTMLElement | null): HTMLElement[] {
-  return menu === null ? [] : Array.from(menu.querySelectorAll<HTMLElement>(ROW_SELECTOR));
+  return matchingRows(menu, ROW_SELECTOR).filter(isEnabledRow);
 }
 
 /** Which row a key moves the focus to: the one beside the focused row, or the menu's first or last. */
@@ -39,7 +52,7 @@ function focusRow(menu: HTMLElement | null, target: RowTarget): void {
 
 /** Takes the focus as a menu opens, on the row it has chosen, so the keys walk on from there. */
 export function focusCheckedRow(menu: HTMLElement | null): void {
-  menu?.querySelector<HTMLElement>(CHECKED_ROW_SELECTOR)?.focus();
+  matchingRows(menu, CHECKED_ROW_SELECTOR).find(isEnabledRow)?.focus();
 }
 
 /** Takes the focus as a menu of commands opens, on its first row, so the keys walk it straight away. */

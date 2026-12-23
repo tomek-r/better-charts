@@ -8,9 +8,9 @@ import { currentQuoteTimeMs } from '../currentQuoteTimeMs';
 import { drawFixedRangeProfile } from '../fixedRangeProfileOverlay';
 import { drawFixedRangeProfileLoadingWash, drawFixedRangeProfileSpinner } from '../loadingIndicator';
 import type { FixedRangeProfileState } from '../profileState';
+import type { ProfileRangeKind } from '../profileRangeKind';
 import {
   isRangeOpen,
-  lastSlotOpenBefore,
   type FixedRangeProfileRange,
   type PlacedFixedRangeProfile,
   type RangeBoundary,
@@ -23,7 +23,6 @@ import {
   type FixedRangeProfileSettings,
 } from '../fixedRangeProfileSettings';
 import type { TickProfileRequestQueue } from '../requests/tickProfileRequestQueue';
-import { fixedRangeProfilePoints } from './fixedRangeProfilePoints';
 import { boundaryAtX, drawHandles, handleXsFor, type HandleEdges } from './handles';
 import { MS_PER_SECOND } from '../../../../shared/time/units';
 
@@ -82,6 +81,13 @@ export interface FixedRangeProfilePaintOptions {
   preview?: PlacedFixedRangeProfile;
 }
 
+/** What one tool hands every drawing it builds: its chart, the queue of the port and the kind of range to draw. */
+export interface FixedRangeProfileDrawingContext {
+  readonly host: ChartToolHost;
+  readonly queue: TickProfileRequestQueue;
+  readonly kind: ProfileRangeKind;
+}
+
 /** What one drawing reports about itself: its window and whether its computed profile is painted. */
 export interface FixedRangeProfileDrawingSummary {
   range: { fromMs: number; endMs: number };
@@ -89,10 +95,9 @@ export interface FixedRangeProfileDrawingSummary {
 }
 
 /**
- * One placed fixed-range volume profile: its window, the slot its right-hand handle sits on, its
- * overlay state and the request behind it. The tool's collection owns its id, lock, visibility and
- * settings; a drawing owns everything about what it shows, so two drawings never share a request, a
- * result or a paint.
+ * One placed volume profile range: its window, the slot its right-hand handle sits on, its overlay state
+ * and the request behind it. The tool's collection owns its id, lock, visibility and settings; a drawing
+ * owns everything about what it shows, so two drawings never share a request, a result or a paint.
  *
  * The two factories are the only ways in: `placed` for a range the user just committed, `restored`
  * for one the app read back from storage. A restored window the loaded bars cannot place yet (they
@@ -104,8 +109,13 @@ export class FixedRangeProfileDrawing implements ChartDrawingShape {
   readonly state: FixedRangeProfileState = { range: null, hit: {} };
 
   private window: FixedRangeProfileRange;
-  /** Open time of the window's last slot; undefined while the loaded bars do not place the window. */
-  private lastSlotOpenMs: number | undefined;
+  /** Open time of the slot kept at placement; the kind answers the right edge for the present bars. */
+  private keptSlotOpenMs: number | undefined;
+  /** Whether the loaded bars held the window's right edge at the last bar change. */
+  private placedOnBars = false;
+  private readonly host: ChartToolHost;
+  private readonly queue: TickProfileRequestQueue;
+  private readonly kind: ProfileRangeKind;
   private readonly requester: FixedRangeProfileRequester;
   /** The shared queue tells drawings apart by a key of their own; the stored id belongs to the collection. */
   private readonly queueKey = crypto.randomUUID();
@@ -121,16 +131,18 @@ export class FixedRangeProfileDrawing implements ChartDrawingShape {
   private handlesPainted = false;
 
   private constructor(
-    private readonly host: ChartToolHost,
-    private readonly queue: TickProfileRequestQueue,
+    context: FixedRangeProfileDrawingContext,
     window: FixedRangeProfileRange,
-    lastSlotOpenMs: number | undefined,
+    keptSlotOpenMs: number | undefined,
   ) {
+    this.host = context.host;
+    this.queue = context.queue;
+    this.kind = context.kind;
     this.window = { fromMs: window.fromMs, endMs: window.endMs };
-    this.lastSlotOpenMs = lastSlotOpenMs;
+    this.keptSlotOpenMs = keptSlotOpenMs;
     this.requester = new FixedRangeProfileRequester(
-      host,
-      queue.portFor(this.queueKey),
+      this.host,
+      this.queue.portFor(this.queueKey),
       this.state,
       () => this.window,
       () => this.settings.requestParams,
@@ -139,39 +151,34 @@ export class FixedRangeProfileDrawing implements ChartDrawingShape {
   }
 
   /** A drawing the user just placed: its handle sits on the slot the gesture anchored to. */
-  static placed(
-    host: ChartToolHost,
-    queue: TickProfileRequestQueue,
-    range: PlacedFixedRangeProfile,
-  ): FixedRangeProfileDrawing {
-    return new FixedRangeProfileDrawing(host, queue, range, range.lastSlotOpenMs);
+  static placed(context: FixedRangeProfileDrawingContext, range: PlacedFixedRangeProfile): FixedRangeProfileDrawing {
+    return new FixedRangeProfileDrawing(context, range, range.lastSlotOpenMs);
   }
 
   /** A drawing read back from the app's storage, already validated by the collection and the factory. */
   static restored(
-    host: ChartToolHost,
-    queue: TickProfileRequestQueue,
+    context: FixedRangeProfileDrawingContext,
     window: FixedRangeProfileRange,
-    lastSlotOpenMs: number | undefined,
+    keptSlotOpenMs: number | undefined,
   ): FixedRangeProfileDrawing {
-    return new FixedRangeProfileDrawing(host, queue, window, lastSlotOpenMs);
+    return new FixedRangeProfileDrawing(context, window, keptSlotOpenMs);
   }
 
-  /** The window the profile is requested for: the two anchors the app stores are its edges. */
+  /** The anchors the app stores for this drawing's window. */
   points(): ChartDrawingPoint[] {
-    return fixedRangeProfilePoints(this.window);
+    return this.kind.windowPoints(this.window);
   }
 
   /** The committed window and where its right-hand handle sits; null until the loaded bars place it. */
   placedRange(): PlacedFixedRangeProfile | null {
-    const { lastSlotOpenMs } = this;
+    const lastSlotOpenMs = this.rightEdgeSlotOpenMs();
     return lastSlotOpenMs === undefined ? null : { ...this.window, lastSlotOpenMs };
   }
 
   /** Commits a new range: it becomes this drawing's window and its profile is requested again. */
   commitRange(range: PlacedFixedRangeProfile): void {
     this.window = { fromMs: range.fromMs, endMs: range.endMs };
-    this.lastSlotOpenMs = range.lastSlotOpenMs;
+    this.keptSlotOpenMs = range.lastSlotOpenMs;
     this.markPlaced();
     this.requestProfile();
   }
@@ -184,7 +191,7 @@ export class FixedRangeProfileDrawing implements ChartDrawingShape {
   /** Which boundary a press at pane x would drag, null when x is not on a handle or the window is unplaced. */
   handleAt(x: number): RangeBoundary | null {
     const placed = this.placedRange();
-    return placed === null ? null : boundaryAtX(this.handleXs(placed), x);
+    return placed === null ? null : boundaryAtX(this.handleXs(placed), x, this.kind.handledBoundaries);
   }
 
   /**
@@ -230,8 +237,7 @@ export class FixedRangeProfileDrawing implements ChartDrawingShape {
    * once they do, because a request needs the slot its window ends in.
    */
   requestProfile(): void {
-    if (this.lastSlotOpenMs === undefined) {
-      this.placeOnBars();
+    if (this.rightEdgeSlotOpenMs() === undefined) {
       return;
     }
     this.requester.requestProfile(this.window);
@@ -248,8 +254,12 @@ export class FixedRangeProfileDrawing implements ChartDrawingShape {
     if (this.host.barSeries.bars.length === 0) {
       return;
     }
-    if (this.lastSlotOpenMs === undefined) {
+    if (this.placedRange() === null) {
+      return;
+    }
+    if (!this.placedOnBars) {
       // The bars that place a stored drawing are also the ones it was waiting for.
+      this.markPlaced();
       this.requestProfile();
       return;
     }
@@ -285,7 +295,7 @@ export class FixedRangeProfileDrawing implements ChartDrawingShape {
     drawFixedRangeProfileLoadingWash(ctx, viewport, this.state, handles);
     this.handlesPainted = options.selected;
     if (options.selected) {
-      drawHandles(ctx, viewport, handles);
+      drawHandles(ctx, viewport, handles, this.kind.handledBoundaries);
     }
     drawFixedRangeProfileSpinner(ctx, viewport, this.state, Date.now(), handles);
   }
@@ -314,6 +324,11 @@ export class FixedRangeProfileDrawing implements ChartDrawingShape {
     }
   }
 
+  /** The tool goes away: this drawing gives up its place in the shared queue without a backend cancel. */
+  abandonQueuedWork(): void {
+    this.queue.abandon(this.queueKey);
+  }
+
   /** The drawing goes away: abandon its request, stop the backend load behind it and stop listening. */
   dispose(): void {
     this.requester.cancelRequest();
@@ -326,27 +341,16 @@ export class FixedRangeProfileDrawing implements ChartDrawingShape {
     return newestBar === undefined ? undefined : this.host.geometry.timeToX(newestBar.time * MS_PER_SECOND);
   }
 
-  /** Records the window and the timeframe whose bars judge whether it may still gain ticks. */
+  /** Records the window's placement on the loaded bars and the timeframe whose bars judge its open state. */
   private markPlaced(): void {
+    this.placedOnBars = this.placedRange() !== null;
     this.lastTimeframe = this.host.barSeries.timeframe;
     this.wasOpenAtLastBarsChange = this.isOpen();
   }
 
-  /**
-   * Places a stored window on the bars loaded now: its right-hand handle needs the slot that holds
-   * the window's last instant. Nothing is painted, hit or requested while no bar reaches it.
-   */
-  private placeOnBars(): void {
-    if (this.host.barSeries.bars.length === 0) {
-      return;
-    }
-    const lastSlotOpenMs = lastSlotOpenBefore(this.host.barSeries, this.window.endMs);
-    if (lastSlotOpenMs === undefined) {
-      return;
-    }
-    this.lastSlotOpenMs = lastSlotOpenMs;
-    this.markPlaced();
-    this.requestProfile();
+  /** Asks the kind where the right edge sits for the bars loaded now, from the window and the kept slot. */
+  private rightEdgeSlotOpenMs(): number | undefined {
+    return this.kind.rightEdgeSlotOpenMs(this.host.barSeries, this.window, this.keptSlotOpenMs);
   }
 
   /** Whether the window may still gain ticks, judged by the newest bar and by the feed's newest quote. */
