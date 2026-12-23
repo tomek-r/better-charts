@@ -58,6 +58,7 @@ import { polylinePlugin } from './shapes/polylinePlugin';
 import { rectanglePlugin } from './shapes/rectanglePlugin';
 import { rotatedRectanglePlugin } from './shapes/rotatedRectanglePlugin';
 import { trianglePlugin } from './shapes/trianglePlugin';
+import { zoomInPlugin } from './zoom/zoomInPlugin';
 
 /**
  * Every chart tool, pointers included, in rail order. Adding a tool is a folder
@@ -137,6 +138,7 @@ export const CHART_TOOL_PLUGINS = [
   arcPlugin,
   curvePlugin,
   doubleCurvePlugin,
+  zoomInPlugin,
 ] as const satisfies readonly ChartToolPlugin[];
 
 export type ChartToolId = (typeof CHART_TOOL_PLUGINS)[number]['id'];

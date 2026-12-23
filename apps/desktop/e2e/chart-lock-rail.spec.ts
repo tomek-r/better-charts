@@ -1,9 +1,20 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { savedDrawings } from './helpers/drawingToolbarPage';
-import { panePoint, placeDrawing, type AnchorClick } from './helpers/drawingToolsPage';
+import type { AnchorClick } from './helpers/drawingToolsPage';
 import { openObjectTree } from './helpers/indicatorObjectTree';
 import { attachSma } from './helpers/indicatorsDialog';
-import { openChart } from './helpers/openChart';
+import {
+  LINE_END,
+  LOCK_SWITCH,
+  anchorPoint,
+  chooseRailRow,
+  dragBetween,
+  openDeskOnChart,
+  openDeskWithTrendLine,
+  openRailMenu,
+  placeTrendLine,
+  railHead,
+  savedLineAnchors,
+} from './helpers/railModeSwitchPage';
 import { gotoWithStub } from './helpers/tauriStub';
 
 /**
@@ -12,14 +23,19 @@ import { gotoWithStub } from './helpers/tauriStub';
  * stop moving while indicators are locked.
  */
 
-/** The lock's entry in the rail: its head, its arrow tab and, while open, its menu. */
-function lockEntry(page: Page): Locator {
-  return page.locator('[data-tool-group="lock"]');
+/** The lock's head button. */
+function lockHead(page: Page): Locator {
+  return railHead(page, LOCK_SWITCH);
 }
 
-/** The lock's head button, looked for inside its rail entry; its arrow tab has a name of its own. */
-function lockHead(page: Page): Locator {
-  return lockEntry(page).getByRole('button', { name: 'Lock', exact: true });
+/** Opens the lock's menu from the arrow tab and answers the menu. */
+function openLockMenu(page: Page): Promise<Locator> {
+  return openRailMenu(page, LOCK_SWITCH);
+}
+
+/** Picks one of the lock's rows, which switches the lock it names and leaves the menu closed behind it. */
+function chooseLockRow(page: Page, row: string): Promise<void> {
+  return chooseRailRow(page, LOCK_SWITCH, row);
 }
 
 /** The rail's pointer group head: the lock is no tool, so it keeps naming the active tool. */
@@ -34,38 +50,6 @@ const LOCK_ROWS: readonly { readonly row: string; readonly unlockTitle: string }
   { row: 'Lock all', unlockTitle: 'Unlock all' },
 ];
 
-/** Opens the lock's menu from the arrow tab, which the pointer reveals, and answers the menu. */
-async function openLockMenu(page: Page): Promise<Locator> {
-  const entry = lockEntry(page);
-  await entry.locator('.tool-rail-btn').hover();
-  await entry.locator('.tool-rail-arrow').click();
-  const menu = page.getByRole('menu', { name: 'Lock' });
-  await expect(menu).toBeVisible();
-  return menu;
-}
-
-/** Picks one of the lock's rows, which switches the lock it names and leaves the menu closed behind it. */
-async function chooseLockRow(page: Page, row: string): Promise<void> {
-  const menu = await openLockMenu(page);
-  await menu.getByRole('menuitemradio', { name: row }).click();
-  await expect(page.getByRole('menu', { name: 'Lock' })).toHaveCount(0);
-}
-
-/** A spot on the page, in pixels. */
-interface PagePoint {
-  readonly x: number;
-  readonly y: number;
-}
-
-/** The trend line tool's row in the drawing flyout and the id its saved drawing carries. */
-const TREND_LINE_TOOL = 'Trendline';
-const TREND_LINE_TOOL_ID = 'trendline';
-
-/** Where the line's two anchors are placed: a bar slot of the stub's ten, and how far down the host each sits. */
-const LINE_START: AnchorClick = [3, 0.4];
-const LINE_END: AnchorClick = [7, 0.6];
-const LINE_ANCHORS: readonly AnchorClick[] = [LINE_START, LINE_END];
-
 /**
  * Where the drag of the end point tries to take it while drawings are locked: one bar slot to the left at the
  * same height, so a lock that let the drag through would move the end's time.
@@ -77,54 +61,6 @@ const LINE_END_LOCKED_DRAG: AnchorClick = [6, 0.6];
  * than the end was placed at, so the drag would move it whichever side the lock failed to hold.
  */
 const LINE_END_MOVED: AnchorClick = [6, 0.25];
-
-/** The pointer steps one drag takes, so the chart sees a drag and not one jump. */
-const DRAG_STEPS = 8;
-
-/** Places a trend line with two anchor clicks, which leaves the line selected. */
-async function placeTrendLine(page: Page): Promise<void> {
-  await placeDrawing(page, TREND_LINE_TOOL, LINE_ANCHORS);
-}
-
-/** Boots the desk and waits for its chart to be drawn, so a click on a bar slot lands on a bar. */
-async function openDeskOnChart(page: Page): Promise<void> {
-  await gotoWithStub(page);
-  await openChart(page);
-}
-
-/** Boots the desk, waits for its chart and places the trend line on it, leaving the line selected. */
-async function openDeskWithTrendLine(page: Page): Promise<void> {
-  await openDeskOnChart(page);
-  await placeTrendLine(page);
-}
-
-/** Where one anchor click falls on the page. */
-async function anchorPoint(page: Page, anchor: AnchorClick): Promise<PagePoint> {
-  const [slot, down] = anchor;
-  return panePoint(page, slot, down);
-}
-
-/** Presses at `from` and drags to `to`, as dragging a drawing's point does. */
-async function dragBetween(page: Page, from: PagePoint, to: PagePoint): Promise<void> {
-  await page.mouse.move(from.x, from.y);
-  await page.mouse.down();
-  await page.mouse.move(to.x, to.y, { steps: DRAG_STEPS });
-  await page.mouse.up();
-}
-
-/** The stored anchors of the trend line the case placed, as the backend saved them. */
-async function savedLineAnchors(page: Page): Promise<unknown> {
-  const saved = await savedDrawings(page);
-  const line = saved.find((drawing) => drawing.toolId === TREND_LINE_TOOL_ID);
-  if (line === undefined) {
-    throw new Error('The trend line the case placed is not among the saved drawings.');
-  }
-  const { points } = line;
-  if (points === undefined) {
-    throw new Error('The saved trend line holds no anchors.');
-  }
-  return points;
-}
 
 /** The arrow key that has a row to step to from a row standing at `index`: up from any row but the topmost. */
 function stepKey(index: number): string {

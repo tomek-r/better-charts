@@ -1,4 +1,4 @@
-import type { ChartDrawingCommands, ShownDrawingSettings } from '../drawings/chartDrawings';
+import type { ChartDrawingCommands, DeleteDrawingsOptions, ShownDrawingSettings } from '../drawings/chartDrawings';
 import type { ChartDrawingPoint, ChartDrawingRecord, ChartDrawingSelection } from '../drawings/drawingRecord';
 import { PRICE_PANE, type DrawingPaneId } from '../drawings/drawingPaneStore';
 import { DrawingRegistry, type DrawingCoverage } from '../drawings/drawingRegistry';
@@ -18,6 +18,7 @@ import type {
   ChartToolPanes,
   ChartToolResetReason,
 } from './toolContract';
+import { ownsPresses } from './toolContract';
 import type { ToolEntry } from './toolEntries';
 import { ChartToolPainter } from './toolSetPainter';
 
@@ -125,9 +126,9 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
     this.listeners.cursorChanged(this.activeEntry.definition.cursor);
   }
 
-  /** Whether a tool that places drawings (not a pointer tool) is active. */
+  /** Whether the active tool owns its presses: it places drawings, or claims presses without placing one. */
   isPlacementToolActive(): boolean {
-    return this.activeEntry.definition.placesDrawings;
+    return ownsPresses(this.activeEntry.definition);
   }
 
   /** Whether Shift is held right now, which every tool's host answers its gesture from. */
@@ -210,14 +211,14 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
   }
 
   /**
-   * One own pane's layer pass: the preview of the gesture running on that pane, from the tools that
-   * place drawings. A gesture belongs to one pane, so a tool with none running here paints nothing.
+   * One own pane's layer pass: the preview of the gesture running on that pane, from the tools that own
+   * their presses. A gesture belongs to one pane, so a tool with none running here paints nothing.
    */
   drawOnOwnPane(target: ChartDrawTarget, paneId: string): void {
     this.painter.drawOnOwnPane(target, paneId);
   }
 
-  /** One own pane's axis pass: every tool that places drawings paints it in that pane's own scale. */
+  /** One own pane's axis pass: every tool that owns its presses paints it in that pane's own scale. */
   drawOwnPaneAxis(target: ChartDrawTarget, paneId: string): void {
     this.painter.drawOwnPaneAxis(target, paneId);
   }
@@ -236,6 +237,20 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
     if (locked) {
       this.cancelRunningGestures();
     }
+  }
+
+  /**
+   * Hides or shows every drawing at once, on top of each drawing's own visible flag, which never changes;
+   * switching them hidden cancels every gesture in progress first.
+   */
+  setAllHidden(hidden: boolean): void {
+    if (this.registry.allDrawingsHidden() === hidden) {
+      return;
+    }
+    if (hidden) {
+      this.cancelRunningGestures();
+    }
+    this.registry.setAllHidden(hidden);
   }
 
   selectedDrawing(): ChartDrawingSelection | null {
@@ -323,6 +338,11 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
   /** Deletes every drawing that pane holds; whether one went is the answer. */
   deleteDrawingsOn(paneId: string): boolean {
     return this.registry.deleteDrawingsOn(paneId);
+  }
+
+  /** Deletes every drawing of the chart, locked ones too when asked; whether one went is the answer. */
+  deleteDrawings(options: DeleteDrawingsOptions): boolean {
+    return this.registry.deleteDrawings(options);
   }
 
   /** The pane one drawing sits on: the price pane unless an indicator's own pane took it. */
@@ -469,8 +489,8 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
   /**
    * A press, already inside the pressed pane's scope: the selection it makes is that pane's, and an
    * existing drawing is offered for editing only when the selected one is on the pressed pane, so no
-   * drawing is ever edited through another pane's scale. While the drawings are locked the press still
-   * selects, but it never offers an edit.
+   * drawing is ever edited through another pane's scale. While the drawings are locked or hidden at once
+   * the press still selects, but it never offers an edit.
    */
   private pressOnPane(pane: DrawingPaneId, x: number, localY: number): boolean {
     const selectionBefore = this.registry.selectedDrawing();
@@ -482,26 +502,34 @@ export class ChartToolSet implements ChartDrawingCommands, ChartToolInput {
       this.reportNewDrawingStarted();
       return true;
     }
-    if (this.drawingsLocked || !mayEdit) {
+    if (this.drawingsIgnoreEdits() || !mayEdit) {
       return false;
     }
     return this.tools().some((tool) => tool !== active && tool.pointerDown(x, localY, 'editExistingDrawing'));
   }
 
-  /** Tells the owner a press started a new drawing while the drawings are locked, so it can release the lock. */
+  /** Whether the drawings ignore pointer edits: the chart-wide lock is on, or every drawing is hidden at once. */
+  private drawingsIgnoreEdits(): boolean {
+    return this.drawingsLocked || this.registry.allDrawingsHidden();
+  }
+
+  /**
+   * Tells the owner a press started a new drawing while the drawings ignore edits, so it can release the
+   * lock or show every drawing again.
+   */
   private reportNewDrawingStarted(): void {
-    if (this.drawingsLocked && this.activeEntry.definition.placesDrawings) {
+    if (this.activeEntry.definition.placesDrawings && this.drawingsIgnoreEdits()) {
       this.listeners.newDrawingStarted?.();
     }
   }
 
   /**
-   * A press with no placement tool active picks the topmost drawing under the pointer, or
-   * clears the selection on a miss. While a placement tool is active a press belongs to it,
-   * so the selection stays as it was.
+   * A press with no tool owning its presses picks the topmost drawing under the pointer, or clears the
+   * selection on a miss. While a tool owns the press it belongs to that tool, so the selection stays as
+   * it was.
    */
   private selectDrawingAt(x: number, y: number): void {
-    if (this.activeEntry.definition.placesDrawings) {
+    if (ownsPresses(this.activeEntry.definition)) {
       return;
     }
     this.registry.selectDrawingAt(x, y, this.geometry.currentPane());

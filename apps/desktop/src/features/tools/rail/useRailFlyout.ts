@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 
-const MENU_ITEM_SELECTOR = '[role="menuitemradio"]';
-const CHECKED_MENU_ITEM_SELECTOR = `${MENU_ITEM_SELECTOR}[aria-checked="true"]`;
+const MENU_ITEM_SELECTOR =
+  '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled), [role="menuitemcheckbox"]:not(:disabled)';
+const CHECKED_MENU_ITEM_SELECTOR = '[role="menuitemradio"][aria-checked="true"]:not(:disabled)';
 
 /**
  * The open/close behavior of the tool rail's flyouts. Opening a flyout moves focus into it (the checked

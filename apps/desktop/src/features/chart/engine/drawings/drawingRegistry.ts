@@ -1,5 +1,5 @@
 import { samePlainValue } from '../../../../shared/samePlainValue';
-import type { ChartDrawingCommands, ShownDrawingSettings } from './chartDrawings';
+import type { ChartDrawingCommands, DeleteDrawingsOptions, ShownDrawingSettings } from './chartDrawings';
 import type {
   ChartDrawingPoint,
   ChartDrawingRecord,
@@ -98,7 +98,8 @@ function paneField(paneId: DrawingPaneId): { readonly paneId?: string } {
  * tools only through their drawing operations; which tool is active and how pointers route stay with
  * the tool set. The decimals of a pane stay there too: it holds each drawing's pane but no pane's scale,
  * so `ownPaneDigits` is the tool set's answer, not this one's; locking every drawing at once stays with
- * the tool set too.
+ * the tool set too, while hiding every drawing at once is this set's own switch, which leaves each
+ * drawing's own visible flag as it was and saves nothing.
  */
 export class DrawingRegistry implements Omit<ChartDrawingCommands, 'ownPaneDigits' | 'setAllLocked'> {
   /** The chart's single stacking order, shared by every tool's drawings. */
@@ -110,6 +111,8 @@ export class DrawingRegistry implements Omit<ChartDrawingCommands, 'ownPaneDigit
   private readonly timeframeVisibility = new TimeframeVisibilityStore();
   /** On which pane each drawing sits, which the tools never see either: only routing and painting will. */
   private readonly panes = new DrawingPaneStore();
+  /** Whether every drawing is hidden at once, on top of each drawing's own visible flag; nothing saved. */
+  private allHidden = false;
 
   constructor(
     private readonly sources: readonly DrawingSource[],
@@ -174,13 +177,15 @@ export class DrawingRegistry implements Omit<ChartDrawingCommands, 'ownPaneDigit
    * a pane the user closed takes the drawings it held with it; false when it held none.
    */
   deleteDrawingsOn(paneId: string): boolean {
-    const onPane = this.existingRefs().filter((ref) => this.panes.of(ref) === paneId);
-    const removed = onPane.filter(({ toolId, drawingId }) => this.removeDrawing(toolId, drawingId));
-    if (removed.length === 0) {
-      return false;
-    }
-    this.listeners.drawingsChanged();
-    return true;
+    return this.removeDrawingsOf(this.existingRefs().filter((ref) => this.panes.of(ref) === paneId));
+  }
+
+  /**
+   * Removes every drawing of the chart, locked ones too when asked, and reports them as one change;
+   * false when it removed nothing.
+   */
+  deleteDrawings({ includeLocked }: DeleteDrawingsOptions): boolean {
+    return this.removeDrawingsOf(this.existingRefs().filter((ref) => includeLocked || !this.isLocked(ref)));
   }
 
   /** Locks or unlocks one drawing of any tool, which then ignores edit gestures or accepts them again. */
@@ -203,6 +208,15 @@ export class DrawingRegistry implements Omit<ChartDrawingCommands, 'ownPaneDigit
     // A shown drawing can still be the selection, so its flags are re-read for the toolbar.
     this.refreshSelectionOf(toolId, drawingId);
     this.listeners.drawingsChanged();
+  }
+
+  /**
+   * Hides or shows every drawing of every tool at once, on top of each drawing's own visible flag, which
+   * never changes. Nothing is saved, so no change is reported; a selection hidden here is dropped.
+   */
+  setAllHidden(hidden: boolean): void {
+    this.allHidden = hidden;
+    this.dropSelectionIfHiddenHere();
   }
 
   /**
@@ -341,12 +355,21 @@ export class DrawingRegistry implements Omit<ChartDrawingCommands, 'ownPaneDigit
     this.panes.clear();
   }
 
+  /** Whether every drawing of every tool is hidden at once, whatever each drawing's own visible flag says. */
+  allDrawingsHidden(): boolean {
+    return this.allHidden;
+  }
+
   /**
-   * Whether the drawing paints and is hit here: false while the indicator pane it sits on is off the chart,
+   * Whether the drawing paints and is hit here: false while every drawing is hidden at once, which comes
+   * before the pane and the timeframe rules, false while the indicator pane it sits on is off the chart,
    * which comes before the timeframe rule, and otherwise what its timeframe setting says on the current
    * timeframe.
    */
   isShownHere(ref: DrawingRef): boolean {
+    if (this.allHidden) {
+      return false;
+    }
     const paneId = this.panes.of(ref);
     // The price pane is always on the chart, so the owner is asked about an indicator's own pane alone.
     if (paneId !== PRICE_PANE && this.listeners.isPaneShown?.(paneId) === false) {
@@ -421,6 +444,21 @@ export class DrawingRegistry implements Omit<ChartDrawingCommands, 'ownPaneDigit
     this.timeframeVisibility.remove(ref);
     this.panes.remove(ref);
     return true;
+  }
+
+  /** Removes the given drawings and reports them as one change; false when none of them went. */
+  private removeDrawingsOf(refs: readonly DrawingRef[]): boolean {
+    const removed = refs.filter(({ toolId, drawingId }) => this.removeDrawing(toolId, drawingId));
+    if (removed.length === 0) {
+      return false;
+    }
+    this.listeners.drawingsChanged();
+    return true;
+  }
+
+  /** Whether one drawing is locked, which keeps it out of a remove that leaves locked drawings. */
+  private isLocked(ref: DrawingRef): boolean {
+    return this.recordOf(ref.toolId, ref.drawingId)?.locked === true;
   }
 
   /** One drawing as its tool exports it; undefined when the tool is unknown or has no such drawing. */

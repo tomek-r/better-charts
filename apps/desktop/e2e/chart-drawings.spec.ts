@@ -82,6 +82,10 @@ function commandsFor(answers: CommandAnswers, calls: CommandCall[]): ChartDrawin
       calls.push({ name: 'deleteDrawing', args: [toolId, drawingId] });
       return answers.removes;
     },
+    deleteDrawings: (options) => {
+      calls.push({ name: 'deleteDrawings', args: [options] });
+      return answers.removes;
+    },
     deleteDrawingsOn: (paneId) => {
       calls.push({ name: 'deleteDrawingsOn', args: [paneId] });
       return answers.removes;
@@ -95,6 +99,9 @@ function commandsFor(answers: CommandAnswers, calls: CommandCall[]): ChartDrawin
     },
     setAllLocked: (locked) => {
       calls.push({ name: 'setAllLocked', args: [locked] });
+    },
+    setAllHidden: (hidden) => {
+      calls.push({ name: 'setAllHidden', args: [hidden] });
     },
     setDrawingVisible: (toolId, drawingId, visible) => {
       calls.push({ name: 'setDrawingVisible', args: [toolId, drawingId, visible] });
@@ -256,6 +263,21 @@ test('deleting every drawing of a pane hands the pane on and repaints only when 
 
   harness.answers.removes = true;
   harness.drawings.deleteOnPane('indicator-pane-1');
+  expect(harness.timeline).toEqual(['repaint']);
+});
+
+test('deleting every drawing hands whether locked ones go too and repaints only when it removed one', () => {
+  const harness = buildHarness();
+  expect(harness.drawings.deleteAll({ includeLocked: true })).toBe(false);
+  expect(harness.calls).toEqual([{ name: 'deleteDrawings', args: [{ includeLocked: true }] }]);
+  expect(harness.timeline).toEqual([]);
+
+  harness.answers.removes = true;
+  expect(harness.drawings.deleteAll({ includeLocked: false })).toBe(true);
+  expect(harness.calls).toEqual([
+    { name: 'deleteDrawings', args: [{ includeLocked: true }] },
+    { name: 'deleteDrawings', args: [{ includeLocked: false }] },
+  ]);
   expect(harness.timeline).toEqual(['repaint']);
 });
 

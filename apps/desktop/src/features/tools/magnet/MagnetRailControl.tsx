@@ -1,9 +1,9 @@
 import { MagnetIcon } from './MagnetIcon';
 import { useMagnet } from './magnetSettings';
+import { RAIL_CONTROL_ICON_SIZE_PX } from '../rail/RailControlIcon';
 import { RailMenuEntry, type RailMenuProps } from '../rail/RailMenuEntry';
 import type { MagnetMode } from '../../chart/engine/tools/magnet';
 
-const HEAD_ICON_SIZE_PX = 24;
 const ROW_ICON_SIZE_PX = 20;
 
 /** The rail's id for the magnet's entry, which the one-open-menu state keys on and its wrapper goes by. */
@@ -83,7 +83,7 @@ export function MagnetRailControl({ menuOpen, onCloseMenu, ...rail }: RailMenuPr
       head={{
         label: MAGNET_LABEL,
         title: MODE_LABELS[mode],
-        icon: <MagnetIcon mode={mode} size={HEAD_ICON_SIZE_PX} />,
+        icon: <MagnetIcon mode={mode} size={RAIL_CONTROL_ICON_SIZE_PX} />,
         active: enabled,
         kind: 'switch',
         onPress: () => setEnabled(!enabled),

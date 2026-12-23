@@ -23,6 +23,7 @@ import {
   sameTradingDisplayOptions,
   type TradingDisplayOptions,
 } from '../trading/tradingDisplayOptions';
+import type { ChartZoom } from '../viewport/chartZoom';
 import { ViewportController, type DiagnosticViewport } from '../viewport/viewportController';
 import type { ChartDrawTarget, ChartToolResetReason } from '../tools/toolContract';
 import { DrawingMagnet } from '../tools/drawingMagnet';
@@ -94,6 +95,8 @@ export class ChartController {
   private readonly history: ChartHistory;
   /** Selection, user commands and saved records of the chart's drawings. */
   readonly drawings: ChartDrawings;
+  /** The zoom steps the user took, which the zoom commands walk back newest first. */
+  readonly zoom: ChartZoom;
   /** The drawings on the indicators' own panes. */
   readonly ownPanes: OwnPanePainter;
   /** The indicator the user has selected, if any: the chart selects one object at a time. */
@@ -105,6 +108,8 @@ export class ChartController {
   /** The layer, the runtime and the legend above, owned and torn down as one unit. */
   private readonly chartIndicators: ChartIndicators;
   onToolRelease?: () => void;
+  /** Whether a finished drawing keeps its tool active instead of returning to the pointer. */
+  private staysInDrawingMode = false;
 
   /** The app's commands for the legend's row buttons; null while none is mounted. */
   setIndicatorCommands = (commands: IndicatorLegendCommands | null): void => this.chartIndicators.setCommands(commands);
@@ -169,6 +174,7 @@ export class ChartController {
       crosshairStyle: () => this.crosshairStyle(),
       newDrawingStarted: () => options.newDrawingStarted?.(),
       toolReleased: () => this.onToolRelease?.(),
+      staysInDrawingMode: () => this.staysInDrawingMode,
       panesChanged: () => this.ownPanesChanged(),
       resetView: () => this.resetView(),
       barsChanged: () => this.afterBarsChanged(),
@@ -186,6 +192,7 @@ export class ChartController {
     this.scales = parts.scales;
     this.appearance = parts.appearance;
     this.liveBars = parts.liveBars;
+    this.zoom = parts.zoom;
     this.primitive = new WorkspacePrimitive(this, this.overlayState);
     this.candles.attachPrimitive(this.primitive);
     [this.priceTags, this.pointer.labels].forEach((primitive) => this.candles.attachPrimitive(primitive));
@@ -225,6 +232,10 @@ export class ChartController {
    */
   replaceHistory(candles: readonly Candle[], options: ReplaceHistoryOptions = {}): boolean {
     const viewportMode = options.viewportMode ?? HistoryViewportMode.Reset;
+    // Steps taken over the bars of one timeframe frame slots of that timeframe; another one's are gone with it.
+    if (options.timeframe !== undefined && options.timeframe !== this.data.timeframe) {
+      this.zoom.clear();
+    }
     if (this.chartTypeBars.replace(candles, { timeframe: options.timeframe, viewportMode })) {
       return false;
     }
@@ -239,6 +250,8 @@ export class ChartController {
     if (!this.bars.length || this.removed) {
       return;
     }
+    // A reset is the view the user asked for as the new starting point, so no step may lead back past it.
+    this.zoom.clear();
     this.resetPaneToEnd();
     // A reset returns the default zoom, which leaves the footprint style's columns too narrow to read.
     this.readouts.ensureFootprintRoom();
@@ -295,6 +308,8 @@ export class ChartController {
   setSymbol(symbol: string): void {
     if (symbol !== this.symbol) {
       this.scales.changeSymbolTag(symbol);
+      // The other instrument's bars are another set of slots: the steps taken over these stay behind.
+      this.zoom.clear();
     }
     this.symbol = symbol;
     this.readouts.refresh();
@@ -353,18 +368,39 @@ export class ChartController {
    * how the axis, the pointer and the footer write time.
    */
   setScalesAppearance = (appearance: ChartScalesAppearance): void => this.scales.applyAppearance(appearance);
+  /** The trading display options the settings asked for; hiding every mark keeps them for showing it again. */
+  private tradingDisplayOptions: TradingDisplayOptions = DEFAULT_TRADING_DISPLAY_OPTIONS;
+  /** Whether every trading mark is hidden at once; the settings' own positions and orders switch stays as it was. */
+  private tradingMarksHidden = false;
   /**
    * Sets what the chart shows of the account's trading: the position and order groups, the controls they
    * reveal, the P&L they label and the price lines' width, which the Trading tab of the settings chooses.
-   * The staged draft's rows follow the same settings, so the draft reads like the positions beside it.
+   * The staged draft's rows follow the same settings, so the draft reads like the positions beside it; the
+   * options are kept so `setTradingMarksHidden` can hide the marks without losing them.
    */
   setTradingDisplayOptions(options: TradingDisplayOptions): void {
+    this.tradingDisplayOptions = options;
+    this.applyTradingDisplayOptions();
+  }
+  /**
+   * Hides or shows every trading mark at once, on top of the settings' own `positionsAndOrders` switch,
+   * which is left untouched: the chart draws no position or order while they are hidden, while a staged
+   * draft order does not read that switch and stays visible.
+   */
+  setTradingMarksHidden(hidden: boolean): void {
+    this.tradingMarksHidden = hidden;
+    this.applyTradingDisplayOptions();
+  }
+  /** Shows the asked options on the positions and the staged draft, with the marks hidden while they are. */
+  private applyTradingDisplayOptions(): void {
+    const asked = this.tradingDisplayOptions;
+    const shown = this.tradingMarksHidden ? { ...asked, positionsAndOrders: false } : asked;
     const current = this.overlayState.positions.displayOptions ?? DEFAULT_TRADING_DISPLAY_OPTIONS;
-    if (this.removed || sameTradingDisplayOptions(current, options)) {
+    if (this.removed || sameTradingDisplayOptions(current, shown)) {
       return;
     }
-    this.overlayState.positions.displayOptions = options;
-    this.overlayState.staged.displayOptions = options;
+    this.overlayState.positions.displayOptions = shown;
+    this.overlayState.staged.displayOptions = asked;
     this.priceLines.sync();
     this.refreshOverlays();
   }
@@ -425,6 +461,13 @@ export class ChartController {
   drawTools = (target: ChartDrawTarget): void => this.tools.draw(target);
   /** The drawings each host series paints, bottom first, and the place the pane gives that series. */
   drawingHostOrders = (): readonly DrawingHostOrder[] => this.stacking.drawingHostOrders();
+  /**
+   * Whether a finished drawing keeps its tool active instead of returning to the pointer, as the rail's
+   * stay-in-drawing switch asks: while it is on, the host's return to the default tool does nothing.
+   */
+  setStaysInDrawingMode(stays: boolean): void {
+    this.staysInDrawingMode = stays;
+  }
   resetTools(reason: ChartToolResetReason): void {
     this.tools.resetTools(reason);
     // The reset removes every drawing from the chart without a save, so only the list readers hear it.

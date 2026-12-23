@@ -69,3 +69,20 @@ export function isCommandHeld(press: ShortcutKeyPress, macos: boolean): boolean 
   const commandKeyHeld = macos ? press.metaKey : press.ctrlKey;
   return commandKeyHeld && !otherKeyHeld && !press.altKey;
 }
+
+/**
+ * Ctrl and Alt held with nothing else: the hide shortcut's modifiers. A layout's AltGr key types a
+ * character, and the system reports that press as Ctrl plus Alt, so a press holding AltGraph is no
+ * shortcut of ours.
+ */
+export function isControlAltOnly(event: KeyboardEvent): boolean {
+  if (!event.ctrlKey || !event.altKey || event.metaKey || event.shiftKey) {
+    return false;
+  }
+  return !event.getModifierState('AltGraph');
+}
+
+/** The Ctrl+Alt shortcut as the platform writes it: ⌃⌥ on macOS, Ctrl+Alt+ elsewhere. */
+export function controlAltShortcutLabel(key: string, macos: boolean): string {
+  return macos ? '⌃⌥' + key : 'Ctrl+Alt+' + key;
+}

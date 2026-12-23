@@ -32,6 +32,7 @@ import type { IndicatorLayer } from '../indicators/indicatorLayer';
 import type { IndicatorLayerState } from '../indicators/indicatorLayerState';
 import type { AttachedIndicatorState, IndicatorRuntime } from '../indicators/indicatorRuntime';
 import type { IndicatorSelection } from '../indicators/indicatorSelection';
+import type { ChartZoom, ChartZoomFrame } from '../viewport/chartZoom';
 import { clearViewportChangeLog, viewportChangeLog, type ViewportChangeRecord } from '../viewport/viewportDiagnostics';
 
 /** One candle's time with the colours it overrides the series with, as a plain copy. */
@@ -101,6 +102,12 @@ export interface DevTestApi {
   barStyle(): BarStyleSeriesState;
   visibleRange(): { from: number; to: number } | null;
   scrollToRange(range: { from: number; to: number }): void;
+  /** Frames the pane's slot edges and holds the frame's prices on the frame's own pane. */
+  zoomTo(frame: ChartZoomFrame): void;
+  /** Puts the last zoom step back: its time view and its price scale. */
+  zoomOut(): void;
+  /** Whether a zoom step is left to put back. */
+  canZoomOut(): boolean;
   /** Every recent write to the time scale with the view before and after it, oldest first. */
   viewportChanges(): ViewportChangeRecord[];
   clearViewportChanges(): void;
@@ -226,6 +233,7 @@ interface DevTestReadings {
   readonly indicatorLayer: IndicatorLayer;
   readonly indicatorSelection: IndicatorSelection;
   readonly indicators: IndicatorRuntime;
+  readonly zoom: ChartZoom;
   getData(): readonly RenderBar[];
   visibleRange(): { from: number; to: number } | null;
   timeToX(timeMs: number): number;
@@ -317,6 +325,9 @@ export function installChartDevTestApi(
     barStyle: () => barStyle.barStyleState(),
     visibleRange: () => readings.visibleRange(),
     scrollToRange: (range) => chart.timeScale().setVisibleLogicalRange(range),
+    zoomTo: (frame) => readings.zoom.zoomTo(frame),
+    zoomOut: () => readings.zoom.zoomOut(),
+    canZoomOut: () => readings.zoom.canZoomOut(),
     viewportChanges: viewportChangeLog,
     clearViewportChanges: clearViewportChangeLog,
     timeToX: (timeMs) => readings.timeToX(timeMs),

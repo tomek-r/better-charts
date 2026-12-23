@@ -2,7 +2,7 @@ import { PRICE_PANE } from '../drawings/drawingPaneStore';
 import type { DrawingRegistry } from '../drawings/drawingRegistry';
 import type { DrawingRef } from '../drawings/drawingStack';
 import type { PaneScopedGeometry } from './paneGeometry';
-import type { ChartDrawingPaintTarget, ChartDrawTarget } from './toolContract';
+import { ownsPresses, type ChartDrawingPaintTarget, type ChartDrawTarget } from './toolContract';
 import type { ToolEntry } from './toolEntries';
 
 /**
@@ -30,7 +30,7 @@ export class ChartToolPainter {
 
   /**
    * One own pane's layer pass: the preview of the gesture running on that pane, from the tools that
-   * place drawings. A gesture belongs to one pane, so a tool with none running here paints nothing.
+   * own their presses. A gesture belongs to one pane, so a tool with none running here paints nothing.
    */
   drawOnOwnPane(target: ChartDrawTarget, paneId: string): void {
     this.geometry.within(paneId, () => {
@@ -42,7 +42,7 @@ export class ChartToolPainter {
     });
   }
 
-  /** One own pane's axis pass: every tool that places drawings paints it in that pane's own scale. */
+  /** One own pane's axis pass: every tool that owns its presses paints it in that pane's own scale. */
   drawOwnPaneAxis(target: ChartDrawTarget, paneId: string): void {
     this.geometry.within(paneId, () => {
       for (const entry of this.entries) {
@@ -71,9 +71,9 @@ export class ChartToolPainter {
     }
   }
 
-  /** One tool's own pane paint, isolated, and only for a tool whose definition places drawings. */
+  /** One tool's own pane paint, isolated, and only for a tool that owns its presses there. */
   private paintOwnPaneTool(target: ChartDrawTarget, paneId: string, entry: ToolEntry): void {
-    if (!entry.definition.placesDrawings) {
+    if (!ownsPresses(entry.definition)) {
       return;
     }
     this.paintIsolated(target.context, () =>

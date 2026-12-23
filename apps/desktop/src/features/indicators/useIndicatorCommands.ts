@@ -43,6 +43,8 @@ export interface IndicatorRowCommands {
   readonly setHidden: (instanceId: string, hidden: boolean) => void;
   /** Detaches the indicator; the drawings on its own pane go with it. */
   readonly remove: (instanceId: string) => void;
+  /** Detaches every saved indicator in one save; the drawings on their own panes go with them. */
+  readonly removeAll: () => void;
   /** Saves the heights the user dragged the pane separators to, relative to the price pane. */
   readonly setPaneHeights: (heights: readonly IndicatorPaneHeight[]) => void;
   /** Saves whether the legend's rows are collapsed to their count, which the legend's chevron edits. */
@@ -85,6 +87,12 @@ export function useIndicatorRowCommands(): IndicatorRowCommands {
       remove: (instanceId) => {
         chart.current?.drawings.deleteOnPane(instanceId);
         keep(withEditedIndicators(latestSettings.current, (saved) => withoutIndicator(saved, instanceId)));
+      },
+      removeAll: () => {
+        for (const { instanceId } of latestSettings.current.indicators) {
+          chart.current?.drawings.deleteOnPane(instanceId);
+        }
+        keep(withEditedIndicators(latestSettings.current, () => []));
       },
       setPaneHeights: (heights) =>
         keep(withEditedIndicators(latestSettings.current, (saved) => withIndicatorPaneHeights(saved, heights))),

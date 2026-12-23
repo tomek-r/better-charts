@@ -779,6 +779,17 @@ Removing the indicator removes the drawings of its pane. Known limits:
   a click on another pane says so and places nothing.
 - A drawing stays on the pane it was placed on; it cannot be moved to another pane.
 
+The Zoom in tool closes the drawing tools of the rail and draws nothing that is kept: two clicks, or one drag, frame
+an area of a pane, and the chart then shows the framed bars and that pane shows the framed prices. The frame stays on
+its bars while the chart moves between the two clicks, corners within 3 px of each other frame nothing, and a press
+on a drawing or an order line starts the frame instead of moving either. Zooming returns to the pointer whatever the
+stay-in-drawing switch says.
+
+The Zoom out button stands right after the Zoom in tool and is no tool itself: it shows only while the chart can
+step a zoom back, and each press takes one step back, putting the view and the price scale that zoom replaced back
+as they were. It leaves the rail again once no step is left to take back. Resetting the view, another symbol and
+another timeframe drop the steps.
+
 The drawing magnet sits in the tool rail beside the drawing tools and is no tool itself: it starts off and weak,
 and its switch, its mode and its Snap to indicators choice are remembered. While it is on, a price placed or
 dragged on a pane snaps to the nearest price that pane offers at the bar under the pointer, and only the price
@@ -795,6 +806,10 @@ drawing moves it with the raw pointer and does not snap, and a snapped price sta
 becomes an order's entry, stop or limit. A Brush or Highlighter stroke follows the raw pointer too, its first point
 included.
 
+The stay-in-drawing switch stands between the magnet and the lock. While it is on, a finished drawing keeps its
+tool active instead of returning to the pointer, so the next press starts another drawing of that tool; a cancelled
+placement and Escape still return to the pointer, and the switch is remembered between runs.
+
 The lock stands under the magnet. Its menu holds Lock drawings, Lock indicators and Lock all, and its padlock button
 switches the lock chosen last on and off; choosing Lock drawings or Lock indicators releases the other one, and Lock
 all holds both. The choice and its state are remembered. While drawings are locked every one of them can still be
@@ -803,6 +818,20 @@ does beside a drawing; the lock of a single drawing stays its own. Starting a ne
 While indicators are locked their rows in the object tree neither drag nor move with Alt+Arrow, which is the only way
 the app moves an indicator; the drawing rows and the price bars' row still move. Neither lock touches orders or
 positions, so their lines on the chart drag as before.
+
+The hide stands after the lock. Its menu holds Hide drawings, Hide indicators, Hide positions and orders and Hide all,
+and its eye button switches the part chosen last on and off, drawing a crossed eye while it is on. Starting a drawing
+while the drawings are hidden shows everything again. The mode is remembered between runs, the hidden state is not. A
+staged order stays visible, and releasing a position or order line that was hidden during the drag changes nothing.
+Ctrl+Alt+H switches the hide on every platform, and a text field, a dialog or an open menu keeps its keys.
+
+The remove objects entry stands behind a separator of its own at the rail's end. Its head and arrow tab open a menu
+holding Remove drawings, Remove indicators and Remove drawings and indicators, each naming the count it takes
+(singular or plural) and disabled while it has nothing to remove; the counts follow the drawings on the chart and
+the saved indicators while the menu is open. A locked drawing stays out of the drawing count unless the remembered
+Always remove locked drawings switch is on, which keeps the menu open. A remove row closes the menu; removing
+indicators also removes the drawings on their panes, and removing the drawings, the indicators or both is one undo
+step.
 
 The Undo and Redo buttons stand beside the Indicators button. The keys follow the operating system: Cmd+Z and
 Cmd+Shift+Z on macOS, Ctrl+Z and Ctrl+Y or Ctrl+Shift+Z elsewhere; a text field, a dialog or an open menu keeps

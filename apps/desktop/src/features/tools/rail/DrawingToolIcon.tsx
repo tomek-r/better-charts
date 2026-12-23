@@ -1,4 +1,4 @@
-import type { ChartToolIconSpec } from '../chartToolPlugin';
+import { RailIconFrame } from './RailIconFrame';
 import { findChartToolPlugin, type ChartToolId } from '../registry';
 
 export function DrawingToolIcon({
@@ -10,23 +10,6 @@ export function DrawingToolIcon({
   size?: number;
   className?: string;
 }) {
-  const spec: ChartToolIconSpec = findChartToolPlugin(name)!.icon;
-  return (
-    <svg
-      className={`drawing-tool-icon${className ? ` ${className}` : ''}`}
-      data-icon={name}
-      width={size}
-      height={size}
-      viewBox={spec.viewBox ?? '0 0 24 24'}
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={spec.strokeWidth ?? 2.2}
-      strokeLinecap={spec.linecap ?? 'round'}
-      strokeLinejoin={spec.linejoin ?? 'round'}
-      aria-hidden="true"
-      focusable="false"
-    >
-      {spec.node}
-    </svg>
-  );
+  const icon = findChartToolPlugin(name)!.icon;
+  return <RailIconFrame name={name} size={size} className={className} spec={icon} />;
 }

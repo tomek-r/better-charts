@@ -1,9 +1,15 @@
 import { expect, test, type Page } from '@playwright/test';
-import { brokerSymbolFixture, gotoWithStub, stubInvocations } from './helpers/tauriStub';
-import { tradingPortfolio } from './helpers/tradingPortfolio';
 import { gotoRiskBandStub } from './helpers/riskBandStub';
 import { fillExitPrice, openTradePanel } from './helpers/panel';
 import { seedOneClickTradingOn } from './helpers/oneClickTrading';
+import {
+  expectNoOrderCommand,
+  readyWithTradingLines,
+  sentOrderCommands,
+  slLinePoint,
+  slLineY,
+  tradingLineGeometry,
+} from './helpers/tradingLinesDesk';
 
 /**
  * Pins how the chart host routes pointer, touch and key events to the trading gestures: aborting events
@@ -11,50 +17,9 @@ import { seedOneClickTradingOn } from './helpers/oneClickTrading';
  * execution command, and a release (pointerup, touchend) must send exactly one.
  */
 
-interface RoutedGeometry {
-  posCloses: Array<{ id: string; x: number; y: number; r: number }>;
-  orderCancels: Array<{ id: string; x: number; y: number; r: number }>;
-  slLines: Array<{ id: string; y: number }>;
-}
+/** The digits two readings of the stop loss line's height must agree on for the line to read as restored. */
+const LINE_HEIGHT_DIGITS = 5;
 
-async function geometry(page: Page): Promise<RoutedGeometry> {
-  return page.evaluate(() => {
-    const w = window as unknown as { __stagedWidgetTest: { realTrading(): RoutedGeometry } };
-    return w.__stagedWidgetTest.realTrading();
-  });
-}
-async function readyWithTradingLines(page: Page) {
-  await gotoWithStub(page, {
-    responses: {
-      get_portfolio_snapshot: tradingPortfolio,
-      get_execution_safety_status: {
-        journalState: 'ready',
-        commandCount: 0,
-        dispatchEnabled: true,
-        message: 'Stub execution gate',
-      },
-      get_execution_queue_status: { pending: 0, inFlight: null, dispatchEnabled: true },
-    },
-    symbolInfo: brokerSymbolFixture('EURUSD', 'Euro vs US Dollar', { digits: 4, tickSize: '0.0001' }),
-  });
-  await expect.poll(async () => (await geometry(page)).slLines.length).toBe(1);
-  await expect.poll(async () => (await geometry(page)).posCloses.length).toBe(1);
-  await expect.poll(async () => (await geometry(page)).orderCancels.length).toBe(1);
-}
-const orderCommands = ['modify_order', 'close_position', 'cancel_order'];
-async function sentOrderCommands(page: Page) {
-  return (await stubInvocations(page)).filter((entry) => orderCommands.includes(entry.cmd)).map((entry) => entry.cmd);
-}
-async function expectNoOrderCommand(page: Page) {
-  // Give any (wrong) asynchronous dispatch a chance to land before asserting its absence.
-  await page.waitForTimeout(200);
-  expect(await sentOrderCommands(page)).toEqual([]);
-}
-async function slLinePoint(page: Page) {
-  const y = (await geometry(page)).slLines[0].y;
-  const host = (await page.locator('.chart-host').boundingBox())!;
-  return { x: host.x + host.width * 0.65, y };
-}
 /** Presses on the SL line and drags it down, leaving the button held. */
 async function holdSlLineDrag(page: Page) {
   const { x, y } = await slLinePoint(page);
@@ -111,12 +76,12 @@ test.describe('trading line drag', () => {
   for (const abort of ['pointercancel', 'lostpointercapture'] as const) {
     test(`${abort} during a drag sends no command and restores the line`, async ({ page }) => {
       await readyWithTradingLines(page);
-      const before = (await geometry(page)).slLines[0].y;
+      const before = await slLineY(page);
       await holdSlLineDrag(page);
       await dispatchOnHost(page, abort);
       await page.mouse.up();
       await expectNoOrderCommand(page);
-      await expect.poll(async () => (await geometry(page)).slLines[0].y).toBeCloseTo(before, 5);
+      await expect.poll(() => slLineY(page)).toBeCloseTo(before, LINE_HEIGHT_DIGITS);
     });
   }
 
@@ -138,11 +103,11 @@ test.describe('trading line drag', () => {
 
   test('touchcancel during a drag sends no command and restores the line', async ({ page }) => {
     await readyWithTradingLines(page);
-    const before = (await geometry(page)).slLines[0].y;
+    const before = await slLineY(page);
     const { x, y } = await dragSlLineByTouch(page);
     await dispatchTouch(page, 'touchcancel', x, y + 24);
     await expectNoOrderCommand(page);
-    await expect.poll(async () => (await geometry(page)).slLines[0].y).toBeCloseTo(before, 5);
+    await expect.poll(() => slLineY(page)).toBeCloseTo(before, LINE_HEIGHT_DIGITS);
   });
 
   test('Escape during a touch drag sends no command', async ({ page }) => {
@@ -157,7 +122,8 @@ test.describe('trading line drag', () => {
 
 for (const action of ['close', 'cancel'] as const) {
   const command = action === 'close' ? 'close_position' : 'cancel_order';
-  const chipOf = async (page: Page) => (await geometry(page))[action === 'close' ? 'posCloses' : 'orderCancels'][0];
+  const chipOf = async (page: Page) =>
+    (await tradingLineGeometry(page))[action === 'close' ? 'posCloses' : 'orderCancels'][0];
 
   test.describe(`${action} chip press`, () => {
     // The close chip asks for confirmation while one-click trading is off, so this suite

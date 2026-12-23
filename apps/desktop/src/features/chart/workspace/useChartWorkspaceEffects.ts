@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect } from 'react';
+import { useCallback, useEffect, useLayoutEffect } from 'react';
 import { ChartController } from '../engine/surface/chartController';
 import { CHART_TOOL_PLUGINS, DEFAULT_CHART_TOOL_ID } from '../../tools/registry';
 import { CHART_INDICATOR_PLUGINS } from '../../indicators/registry';
@@ -19,6 +19,8 @@ import { chartTypeSpecOf } from '../chartTypes/chartTypeSpecs';
 import { useInlineTextEditStore } from '../../tools/drawingToolbar/inlineTextEditStore';
 import { useMagnet } from '../../tools/magnet/magnetSettings';
 import { useMagnetKeyHold } from '../../tools/magnet/useMagnetKeyHold';
+import { useHide } from '../../tools/hide/hideSettings';
+import { useKeepDrawing } from '../../tools/keepDrawing/keepDrawingSettings';
 import { useLock } from '../../tools/lock/lockSettings';
 import type { BridgeSessionState } from '../../bridge/useBridgeSession';
 import type { BridgeSessionLifecycleState } from '../../bridge/BridgeSessionProvider';
@@ -46,10 +48,16 @@ export function useChartWorkspaceInitEffects(
   const notifyError = useNotifyError();
   const inlineTextEditStore = useInlineTextEditStore();
   const { releaseDrawings } = useLock();
+  const { showAllForNewDrawing } = useHide();
   const { chartHost, chart, adapterRef, positionOverlayState, stagedOrderState, priceLinesState, selectChartTool } =
     workspace;
   const { setChartError, currentSymbol, stores, marketData } = session;
   const chartRef = chart;
+  // Both commands are stable, so the chart the layout effect builds is never rebuilt for a new drawing.
+  const newDrawingStarted = useCallback(() => {
+    releaseDrawings();
+    showAllForNewDrawing();
+  }, [releaseDrawings, showAllForNewDrawing]);
   useLayoutEffect(() => {
     const host = chartHost.current;
     if (!host) {
@@ -81,8 +89,8 @@ export function useChartWorkspaceInitEffects(
           },
           marketDataPort: marketData.port,
           notifyError,
-          // Starting a drawing while the drawings are locked switches that lock off in the lock store.
-          newDrawingStarted: releaseDrawings,
+          // Starting a drawing while the drawings are locked or hidden releases the lock and shows them again.
+          newDrawingStarted,
           // A drawing's `+ Add text` cue, or one of its own text boxes, opens this workspace's editor.
           requestTextEdit: (request) => inlineTextEditStore.getState().open(request),
           // A drawing whose text is being edited in place leaves it to the editor instead of painting it; a
@@ -134,9 +142,9 @@ export function useChartWorkspaceInitEffects(
     currentSymbol,
     inlineTextEditStore,
     marketData,
+    newDrawingStarted,
     notifyError,
     positionOverlayState,
-    releaseDrawings,
     setChartError,
     selectChartTool,
     stagedOrderState,
@@ -198,7 +206,9 @@ export function useChartWorkspaceChartEffects(
   const priceLinesRef = priceLinesState;
   const currentSymbolRef = currentSymbol;
   const magnet = useMagnet();
+  const keepDrawing = useKeepDrawing();
   const lock = useLock();
+  const hide = useHide();
   // The chart is created in a layout effect, so it exists here on mount; every later settings change reaches it.
   useEffect(() => {
     chart.current?.magnet.configure({
@@ -211,6 +221,20 @@ export function useChartWorkspaceChartEffects(
   useEffect(() => {
     chart.current?.drawings.setAllLocked(lock.drawingsLocked);
   }, [chart, lock.drawingsLocked]);
+  // A finished drawing keeps its tool active while the stay-in-drawing switch is on, as the store says.
+  useEffect(() => {
+    chart.current?.setStaysInDrawingMode(keepDrawing.enabled);
+  }, [chart, keepDrawing.enabled]);
+  // The chart's three hide switches follow the store, one effect per switch, so each change reaches only its part.
+  useEffect(() => {
+    chart.current?.drawings.setAllHidden(hide.drawingsHidden);
+  }, [chart, hide.drawingsHidden]);
+  useEffect(() => {
+    chart.current?.indicators.setAllHidden(hide.indicatorsHidden);
+  }, [chart, hide.indicatorsHidden]);
+  useEffect(() => {
+    chart.current?.setTradingMarksHidden(hide.positionsHidden);
+  }, [chart, hide.positionsHidden]);
   // A held Ctrl or Cmd inverts the magnet and Shift switches it off until the key is released.
   useMagnetKeyHold(chart);
   useEffect(() => {

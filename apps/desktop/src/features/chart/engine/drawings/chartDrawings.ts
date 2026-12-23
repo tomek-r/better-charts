@@ -2,6 +2,12 @@ import type { ChartDrawingPoint, ChartDrawingRecord, ChartDrawingSelection } fro
 import type { DrawingTimeframeVisibility } from './timeframeVisibility';
 import type { DrawingStackEntry, DrawingZOrder } from './drawingStack';
 import type { SettingValues } from '../settings/settingInputs';
+import { Listeners } from '../surface/listeners';
+
+/** What removing every drawing of the chart asks: whether the locked ones go too. */
+export interface DeleteDrawingsOptions {
+  readonly includeLocked: boolean;
+}
 
 /** The drawing commands the class needs; the tool set implements them, so drawings never import the tool set. */
 export interface ChartDrawingCommands {
@@ -9,12 +15,18 @@ export interface ChartDrawingCommands {
   selectDrawing(toolId: string, drawingId: string): void;
   clearSelection(): void;
   deleteDrawing(toolId: string, drawingId: string): boolean;
+  deleteDrawings(options: DeleteDrawingsOptions): boolean;
   deleteDrawingsOn(paneId: string): boolean;
   /** The decimals of the indicator pane a drawing sits on; undefined for a drawing on the price pane. */
   ownPaneDigits(toolId: string, drawingId: string): number | undefined;
   setDrawingLocked(toolId: string, drawingId: string, locked: boolean): void;
   /** Locks or unlocks every drawing of every tool against pointer edits. */
   setAllLocked(locked: boolean): void;
+  /**
+   * Hides or shows every drawing of every tool from paint and pointer at once, leaving each drawing's own
+   * visible flag as it was.
+   */
+  setAllHidden(hidden: boolean): void;
   setDrawingVisible(toolId: string, drawingId: string, visible: boolean): void;
   setDrawingSettings(toolId: string, drawingId: string, settings: SettingValues): void;
   previewDrawingSettings(toolId: string, drawingId: string, settings: SettingValues): void;
@@ -53,25 +65,6 @@ export type ChartLayerEntry =
 
 /** The bars row, shared: it carries no state, so one object serves every list. */
 const BARS_LAYER_ENTRY: ChartLayerEntry = { kind: 'bars' };
-
-/** The listeners of one event: adding one answers the function that removes it again. */
-class Listeners<Args extends unknown[]> {
-  private readonly listeners = new Set<(...args: Args) => void>();
-
-  add(listener: (...args: Args) => void): () => void {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  }
-
-  emit(...args: Args): void {
-    // A listener may unsubscribe while it runs, so the loop runs over the listeners as they were.
-    for (const listener of [...this.listeners]) {
-      listener(...args);
-    }
-  }
-}
 
 /**
  * The chart's drawings as the app sees them: the selection, the user's commands on it, the layering
@@ -178,6 +171,18 @@ export class ChartDrawings {
     }
   }
 
+  /**
+   * Removes every drawing of the chart, leaving the locked ones unless asked; false when it removed nothing.
+   * The chart repaints, since what it draws may have changed.
+   */
+  deleteAll(options: DeleteDrawingsOptions): boolean {
+    if (!this.commands.deleteDrawings(options)) {
+      return false;
+    }
+    this.repaint();
+    return true;
+  }
+
   /** The decimals of the indicator pane a drawing sits on; undefined for a drawing on the price pane. */
   ownPaneDigits(toolId: string, drawingId: string): number | undefined {
     return this.commands.ownPaneDigits(toolId, drawingId);
@@ -209,6 +214,15 @@ export class ChartDrawings {
    */
   setAllLocked(locked: boolean): void {
     this.commands.setAllLocked(locked);
+  }
+
+  /**
+   * Hides or shows every drawing of every tool at once, from paint and pointer, leaving each drawing's own
+   * visible flag as it was; the chart repaints, since what it draws may have changed.
+   */
+  setAllHidden(hidden: boolean): void {
+    this.commands.setAllHidden(hidden);
+    this.repaint();
   }
 
   /** Hides or shows one drawing of any tool; a hidden drawing is neither painted nor hit. */

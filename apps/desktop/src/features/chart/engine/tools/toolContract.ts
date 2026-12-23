@@ -7,6 +7,7 @@ import type { SettingInputDefinition } from '../settings/settingInputs';
 import type { SettingStyleDefinition } from '../settings/settingStyles';
 import type { DrawingPaneId } from '../drawings/drawingPaneStore';
 import type { ChartDrawingPointRule, ChartDrawingRules, ChartToolDrawings } from '../drawings/toolDrawings';
+import type { ChartZoomFrame } from '../viewport/chartZoom';
 import type { DrawingMagnet } from './drawingMagnet';
 
 /** The viewport geometry a tool hit-tests against, in pane CSS pixels. */
@@ -245,6 +246,12 @@ export interface ChartToolHost {
   crosshairStyle(): ChartSizedLineAppearance;
   /** The tool finished placing its drawing; the controller makes the default tool active again. */
   returnToDefaultTool: () => void;
+  /**
+   * Zooms the chart into the frame the user drew around an area, then makes the default tool active
+   * again, whatever the stay-in-drawing switch says: zooming always returns to the pointer. Omitted by a
+   * host whose chart cannot zoom, whose tools then drop the frame.
+   */
+  zoomToFrame?: (frame: ChartZoomFrame) => void;
   /** The chart's current selection, as the app has accepted it. */
   currentMarket: {
     symbol(): string | undefined;
@@ -349,6 +356,12 @@ export interface ChartToolDefinition {
    */
   readonly placesDrawings: boolean;
   /**
+   * The tool's presses are its own although it places no drawing: its press goes ahead of the chart's other
+   * overlays, selects no drawing, and a gesture it runs on an indicator's own pane paints its preview there.
+   * Omitted by a tool that has no press of its own, whose presses take the chart's normal route.
+   */
+  readonly claimsPresses?: boolean;
+  /**
    * The drawing is computed from the price bars, so it is placed on the price pane only: a press on another
    * pane is refused instead of placing those bars' values on a scale that is not theirs.
    */
@@ -374,4 +387,13 @@ export interface ChartToolDefinition {
   readonly points?: ChartDrawingPointRule;
   /** The engine builds the tool once per chart with `new toolClass(host)`. */
   readonly toolClass: new (host: ChartToolHost) => ChartTool;
+}
+
+/**
+ * Whether a tool owns every press it hears: it places drawings, or its definition claims its presses
+ * without placing one. A press by a tool that owns it goes ahead of the chart's other overlays, selects
+ * no drawing, and a gesture it runs on an indicator's own pane paints its preview there.
+ */
+export function ownsPresses(definition: ChartToolDefinition): boolean {
+  return definition.placesDrawings || definition.claimsPresses === true;
 }

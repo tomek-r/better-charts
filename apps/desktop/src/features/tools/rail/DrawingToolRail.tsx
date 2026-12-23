@@ -2,13 +2,36 @@ import { Fragment, useRef, useState } from 'react';
 import { CHART_TOOL_PLUGINS, type ChartToolId, type RegisteredChartToolPlugin } from '../registry';
 import { DrawingToolIcon } from './DrawingToolIcon';
 import { DrawingToolRailGroup, type RailGroup } from './DrawingToolRailGroup';
+import { RailButton } from './RailButton';
 import { MagnetRailControl, MAGNET_RAIL_ID } from '../magnet/MagnetRailControl';
+import { KeepDrawingRailButton } from '../keepDrawing/KeepDrawingRailButton';
 import { LockRailControl, LOCK_RAIL_ID } from '../lock/LockRailControl';
+import { HideRailControl, HIDE_RAIL_ID } from '../hide/HideRailControl';
+import { RemoveRailControl, REMOVE_RAIL_ID } from '../remove/RemoveRailControl';
 import type { RailMenuProps } from './RailMenuEntry';
+import { RailControlIcon, type RailControlIconName } from './RailControlIcon';
 import { useRailFlyout } from './useRailFlyout';
 import { useChartDrawn } from '../../chart/useChartDrawn';
+import { ZoomOutRailButton } from '../zoom/ZoomOutRailButton';
 
 const DIRECT_BUTTON_ICON_SIZE_PX = 26;
+
+/** The Zoom in tool: the Zoom out control stands right after that tool's entry, where the registry puts it. */
+const ZOOM_IN_TOOL_ID: ChartToolId = 'zoom-in';
+
+/** The rail control glyph a direct button draws in place of its own tool icon, by tool id. */
+const DIRECT_BUTTON_CONTROL_GLYPH: Partial<Record<ChartToolId, RailControlIconName>> = {
+  'zoom-in': 'zoom-in',
+};
+
+/** A direct button's glyph: the rail control it shares a command with, or the tool's own icon. */
+function DirectButtonIcon({ id }: { id: ChartToolId }) {
+  const glyph = DIRECT_BUTTON_CONTROL_GLYPH[id];
+  if (glyph !== undefined) {
+    return <RailControlIcon name={glyph} size={DIRECT_BUTTON_ICON_SIZE_PX} />;
+  }
+  return <DrawingToolIcon name={id} size={DIRECT_BUTTON_ICON_SIZE_PX} />;
+}
 
 /** One rail entry: a flyout group, standing where its first member stands, or a lone button. */
 type RailItem =
@@ -76,30 +99,6 @@ function railMenuProps(id: string, rail: ReturnType<typeof useRailFlyout>): Rail
   };
 }
 
-/** A tool with no group: one rail button that activates it. */
-function DirectRailButton({
-  plugin,
-  active,
-  onPick,
-}: {
-  plugin: RegisteredChartToolPlugin;
-  active: boolean;
-  onPick: (tool: ChartToolId) => void;
-}) {
-  return (
-    <button
-      type="button"
-      className={`tool-rail-btn${active ? ' active' : ''}`}
-      aria-label={plugin.label}
-      title={plugin.label}
-      aria-pressed={active}
-      onClick={() => onPick(plugin.id)}
-    >
-      <DrawingToolIcon name={plugin.id} size={DIRECT_BUTTON_ICON_SIZE_PX} />
-    </button>
-  );
-}
-
 /**
  * Compact tool rail built from the tool registry (`CHART_TOOL_PLUGINS`): plugins sharing a
  * `railGroup` sit behind one button with a flyout; every other plugin gets a direct button.
@@ -114,9 +113,14 @@ function DirectRailButton({
  * taking the chevron away with it; a click outside closes it too. The tab is revealed by the
  * pointer, so it reappears on the next hover.
  *
- * The magnet and the lock close the rail behind a separator of their own. The magnet's head switches the
- * magnet on and off and the lock's head switches the lock its mode names, each with its own menu behind the
- * arrow tab beside it; neither is a drawing tool, so the active tool stays put.
+ * The Zoom out control follows the Zoom in tool and stands only while the chart can step a zoom back; it is a
+ * control and no tool, so the active tool stays put, as with the switches below.
+ * The magnet, the stay-in-drawing switch, the lock and the hide close the rail behind a separator of their own, and
+ * the remove objects entry follows behind another. The magnet's head switches the magnet on and off, the lock's
+ * head switches the lock its mode names, and the hide's head hides or shows the part its mode names, each with its
+ * own menu behind the arrow tab beside it; none is a drawing tool, so the active tool stays put. The
+ * stay-in-drawing switch has no menu: pressed, a finished drawing keeps its tool active instead of returning to the
+ * pointer. The remove objects entry's head and arrow tab open its menu of removals.
  */
 export function DrawingToolRail({
   activeChartToolId,
@@ -158,13 +162,26 @@ export function DrawingToolRail({
               onPick={pick}
             />
           ) : (
-            <DirectRailButton plugin={item.plugin} active={activeChartToolId === item.plugin.id} onPick={pick} />
+            <>
+              <RailButton
+                label={item.plugin.label}
+                active={activeChartToolId === item.plugin.id}
+                onPress={() => pick(item.plugin.id)}
+              >
+                <DirectButtonIcon id={item.plugin.id} />
+              </RailButton>
+              {item.plugin.id === ZOOM_IN_TOOL_ID && <ZoomOutRailButton />}
+            </>
           )}
         </Fragment>
       ))}
       <span className="tool-rail-sep" aria-hidden="true" />
       <MagnetRailControl {...railMenuProps(MAGNET_RAIL_ID, rail)} />
+      <KeepDrawingRailButton />
       <LockRailControl {...railMenuProps(LOCK_RAIL_ID, rail)} />
+      <HideRailControl {...railMenuProps(HIDE_RAIL_ID, rail)} />
+      <span className="tool-rail-sep" aria-hidden="true" />
+      <RemoveRailControl {...railMenuProps(REMOVE_RAIL_ID, rail)} />
     </nav>
   );
 }

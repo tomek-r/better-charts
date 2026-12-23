@@ -525,28 +525,87 @@ test('switching the drawings lock on during a drag cancels it', () => {
   expect(harness.log).toEqual(['a:cancelGesture']);
 });
 
-test('a locked set starts a new drawing and reports the lock release once', () => {
+/** The states in which the tool set ignores pointer edits: the chart-wide lock, and every drawing hidden. */
+interface EditsIgnoredCase {
+  readonly name: string;
+  readonly ignoreEdits: (tools: ChartToolSet) => void;
+}
+
+const EDITS_IGNORED_CASES: readonly EditsIgnoredCase[] = [
+  { name: 'a locked set', ignoreEdits: (tools) => tools.setAllLocked(true) },
+  { name: 'a set with every drawing hidden', ignoreEdits: (tools) => tools.setAllHidden(true) },
+];
+
+/** A tool set of "a" and "b" with the placement tool "b" active and its new-drawing reports cleared. */
+function harnessPlacingDrawing(): Harness {
   const harness = buildToolSet({ toolIds: ['a', 'b'], placementToolIds: ['b'] });
-  harness.tools.setAllLocked(true);
   harness.tools.selectTool('b');
   harness.reports.newDrawingStarted = 0;
+  return harness;
+}
 
+/** One press and release at pane x 20, which places a drawing with the active placement tool. */
+function placeDrawing(harness: Harness): void {
   harness.tools.pointerDown(20, 0);
   harness.tools.pointerUp('released');
+}
 
-  expect(harness.reports.newDrawingStarted).toBe(1);
-  expect(harness.tools.exportDrawings()).toHaveLength(1);
-});
+/**
+ * A press that starts a drawing while edits are ignored still places it, and the set reports the new drawing
+ * once, so its owner can release the lock or show the drawings again.
+ */
+for (const ignored of EDITS_IGNORED_CASES) {
+  test(`${ignored.name} starts a new drawing and reports the new drawing once`, () => {
+    const harness = harnessPlacingDrawing();
+    ignored.ignoreEdits(harness.tools);
+
+    placeDrawing(harness);
+
+    expect(harness.reports.newDrawingStarted).toBe(1);
+    expect(harness.tools.exportDrawings()).toHaveLength(1);
+  });
+}
 
 test('a new drawing started while unlocked reports no lock release', () => {
-  const harness = buildToolSet({ toolIds: ['a', 'b'], placementToolIds: ['b'] });
-  harness.tools.selectTool('b');
+  const harness = harnessPlacingDrawing();
 
-  harness.tools.pointerDown(20, 0);
-  harness.tools.pointerUp('released');
+  placeDrawing(harness);
 
   expect(harness.reports.newDrawingStarted).toBe(0);
   expect(harness.tools.exportDrawings()).toHaveLength(1);
+});
+
+test('hiding every drawing cancels a gesture in progress', () => {
+  const harness = buildToolSet();
+  harness.gesturing.add('a');
+
+  harness.tools.setAllHidden(true);
+
+  expect(harness.log).toEqual(['a:cancelGesture']);
+});
+
+test('a press on a drawing while every drawing is hidden selects nothing and offers no edit', () => {
+  const harness = buildToolSet();
+  seedDrawing(harness, 'a', 5);
+  harness.tools.setAllHidden(true);
+
+  const pressHandled = harness.tools.pointerDown(5, 1);
+
+  expect(pressHandled).toBe(false);
+  expect(harness.tools.selectedDrawing()).toBeNull();
+  expect(harness.log).toEqual([]);
+});
+
+test('showing every drawing again lets the same press select it', () => {
+  const harness = buildToolSet();
+  const drawingId = seedDrawing(harness, 'a', 5);
+  harness.tools.setAllHidden(true);
+  harness.tools.pointerDown(5, 1);
+  harness.tools.setAllHidden(false);
+
+  harness.tools.pointerDown(5, 1);
+
+  expect(harness.tools.selectedDrawing()).toEqual(selectionOf('a', drawingId, false, true));
 });
 
 test('hiding the selected drawing clears the selection and reports the change once', () => {
