@@ -3,13 +3,13 @@
 //! correlated error and the symbol guard.
 use super::*;
 
-const WAIT: Duration = Duration::from_secs(2);
+pub(super) const WAIT: Duration = Duration::from_secs(2);
 
 /// What the history reader says about a series page it could not synchronize.
-const SERIES_SYNC_TIMEOUT: &str = "history page synchronization timed out";
+pub(super) const SERIES_SYNC_TIMEOUT: &str = "history page synchronization timed out";
 
 /// Every `indicator-series` payload emitted so far, in emission order.
-fn series_events(harness: &BridgeHarness) -> Vec<serde_json::Value> {
+pub(super) fn series_events(harness: &BridgeHarness) -> Vec<serde_json::Value> {
     harness
         .events
         .events()
@@ -41,8 +41,21 @@ async fn write_symbol_series_page(
     timeframe: &str,
     before_ms: Option<i64>,
 ) -> (String, HistoryRequest) {
+    write_chart_series_page(&harness.state, service, key, symbol, timeframe, before_ms).await
+}
+
+/// Queues one series read on `chart` through the command and reads the page
+/// the history connection wrote for it.
+pub(super) async fn write_chart_series_page(
+    chart: &BridgeState,
+    service: &mut BridgeClient,
+    key: &str,
+    symbol: &str,
+    timeframe: &str,
+    before_ms: Option<i64>,
+) -> (String, HistoryRequest) {
     request_indicator_series_inner(
-        &harness.state,
+        chart,
         key.to_owned(),
         symbol.to_owned(),
         timeframe.to_owned(),
@@ -58,7 +71,7 @@ async fn write_symbol_series_page(
 }
 
 /// Answers a series page the way the history reader does.
-async fn send_series_snapshot(
+pub(super) async fn send_series_snapshot(
     service: &mut BridgeClient,
     session: &str,
     request_id: &str,

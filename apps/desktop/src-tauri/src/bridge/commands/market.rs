@@ -238,13 +238,15 @@ pub(crate) fn request_history_page(
 #[tauri::command]
 pub(crate) fn request_indicator_series(
     state: State<'_, BridgeState>,
+    chart_id: Option<String>,
     key: String,
     symbol: String,
     timeframe: String,
     bars: u16,
     before_ms: Option<i64>,
 ) -> Result<(), String> {
-    request_indicator_series_inner(&state, key, symbol, timeframe, bars, before_ms)
+    let chart = state.for_chart(chart_id.as_deref())?;
+    request_indicator_series_inner(&chart, key, symbol, timeframe, bars, before_ms)
 }
 
 pub(crate) fn request_indicator_series_inner(
@@ -261,7 +263,7 @@ pub(crate) fn request_indicator_series_inner(
     let request = IndicatorSeriesRequest::build(key, symbol, timeframe, bars, before_ms, now_ms())?;
     let _gate = session_gate(state)?;
     require_connected(state)?;
-    let chart_symbol_is_requested = chart_symbol_is(state, &request.page.symbol);
+    let chart_symbol_is_requested = super::shows_symbol(state, &request.page.symbol);
     // Another symbol is read only when the EA negotiated `other_symbol_series`
     // for this session; without it the chart symbol is the only one served.
     let other_symbol_negotiated = state

@@ -181,6 +181,8 @@ export interface HistoryUnavailable {
  * another timeframe can never stand in for a page of the chart's own series.
  */
 export interface IndicatorSeriesPage {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   /** The caller's routing id, echoed so parallel reads keep their own answers. */
   key: string;
   symbol: string;
@@ -194,6 +196,8 @@ export interface IndicatorSeriesPage {
 
 /** Payload of the `indicator-series-unavailable` event: the bridge could not read that series. */
 export interface IndicatorSeriesUnavailable {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   key: string;
   symbol: string;
   timeframe: string;

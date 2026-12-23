@@ -50,10 +50,16 @@ pub(crate) fn keep_live_windows_of(state: &BridgeState, symbol: &str) {
     live_bar_slot(state).keep_symbol(symbol);
 }
 
-/// Drops every live profile and its target: nothing stays live.
+/// Drops every live profile and its target: nothing stays live. The live bar
+/// read is forgotten on every open chart too, after both live locks are
+/// released: it stays awaited on the chart that queued it, and its late answer
+/// or error could otherwise reach the next chart's profile.
 pub(crate) fn drop_live_profile(state: &BridgeState) {
     *live_slot(state) = LiveProfileSlot::default();
     *live_bar_slot(state) = LiveBarSlot::default();
+    for chart in state.open_charts() {
+        series_slots(&chart).forget(PROFILE_BARS_LIVE_KEY);
+    }
 }
 
 /// Gives up the read in flight and ends the windows waiting on it, until a full

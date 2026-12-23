@@ -10,7 +10,7 @@ use crate::bridge::views::QuoteView;
 const SECOND_CHART: &str = "second-chart";
 
 /// The window the second chart awaits.
-const SECOND_WINDOW_ID: &str = "rust-history-second";
+pub(super) const SECOND_WINDOW_ID: &str = "rust-history-second";
 
 /// The older-history page the second chart awaits.
 const SECOND_PAGE_ID: &str = "rust-history-page-second";
@@ -43,7 +43,7 @@ fn two_open_charts() -> BridgeState {
 
 /// A bridge over two open charts with a history reader bound to its live EA
 /// session, and the handle of the second chart.
-async fn attach_two_chart_reader() -> (Attached, BridgeState) {
+pub(super) async fn attach_two_chart_reader() -> (Attached, BridgeState) {
     let state = two_open_charts();
     let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
     let harness = start_bridge_accepting(state.clone(), adapter).await;
@@ -56,7 +56,7 @@ async fn attach_two_chart_reader() -> (Attached, BridgeState) {
 }
 
 /// Expects the second chart's window, `SECOND_WINDOW_ID`, to be answered.
-fn expect_second_window(second: &BridgeState) {
+pub(super) fn expect_second_window(second: &BridgeState) {
     let request = HistoryRequest {
         symbol: "GBPUSD".into(),
         timeframe: "M5".into(),
@@ -85,7 +85,12 @@ fn active_chart_quote() -> QuoteView {
 
 /// Answers the window `request_id` on the history connection with two candles
 /// of `symbol` `timeframe`.
-async fn answer_window(attached: &mut Attached, request_id: &str, symbol: &str, timeframe: &str) {
+pub(super) async fn answer_window(
+    attached: &mut Attached,
+    request_id: &str,
+    symbol: &str,
+    timeframe: &str,
+) {
     let answer = BridgeClient::envelope(
         MessageType::HistorySnapshot,
         "snap-window",

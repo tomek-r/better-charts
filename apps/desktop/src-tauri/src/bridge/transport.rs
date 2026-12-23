@@ -324,7 +324,9 @@ pub(crate) async fn flush_history_requests(
     for chart in state.open_charts() {
         flush_history_page(stream, &chart, session_id, &mut written).await?;
     }
-    flush_series_pages(stream, state, session_id, &mut written).await?;
+    for chart in state.open_charts() {
+        flush_series_pages(stream, &chart, session_id, &mut written).await?;
+    }
     flush_tick_request(stream, state, session_id, &mut written).await?;
     flush_profile_bar_page(stream, state, session_id, &mut written).await?;
     flush_tick_profile_page(stream, state, session_id, &mut written).await?;
@@ -588,10 +590,10 @@ pub(crate) fn hand_back_history_requests(
         for chart in &charts {
             hand_back_history_window(chart, request_id);
             hand_back_history_page(chart, request_id);
+            series_slots(chart).release_awaited(request_id);
         }
         hand_back_profile_bar_page(state, request_id);
         hand_back_tick_profile_page(state, request_id);
-        series_slots(state).release_awaited(request_id);
         ticks_slots(state).release_awaited(request_id);
     }
     state.wake_outbound();
@@ -722,11 +724,10 @@ pub(crate) fn prune_written_history_ids(state: &BridgeState, written: &mut HashS
 
 /// Whether any slot of the session still awaits `request_id`.
 fn request_is_awaited(state: &BridgeState, request_id: &str) -> bool {
-    let history_awaited = state
-        .open_charts()
-        .iter()
-        .any(|chart| chart_awaits_history(chart, request_id));
-    if history_awaited {
+    let charts = state.open_charts();
+    if charts.iter().any(|chart| {
+        chart_awaits_history(chart, request_id) || series_slots(chart).awaits(request_id)
+    }) {
         return true;
     }
     let profile_bars = state
@@ -744,7 +745,7 @@ fn request_is_awaited(state: &BridgeState, request_id: &str) -> bool {
         .expect("tick profile mutex poisoned")
         .as_ref()
         .is_some_and(|(_, id, _)| id == request_id);
-    tick_profile || series_slots(state).awaits(request_id) || ticks_slots(state).awaits(request_id)
+    tick_profile || ticks_slots(state).awaits(request_id)
 }
 
 /// Whether the chart's window or its older page is still awaited under

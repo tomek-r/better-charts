@@ -10,12 +10,20 @@ use super::super::{
 };
 use trading_core::protocol::{ErrorCode, HistorySnapshot};
 
+/// The open chart that awaits the series `request_id`, if any.
+fn awaiting_series_chart(state: &BridgeState, request_id: &str) -> Option<BridgeState> {
+    state
+        .open_charts()
+        .into_iter()
+        .find(|chart| series_slots(chart).awaits(request_id))
+}
+
 /// Whether `symbol` is one the chart is not showing. The route serves those only
 /// through the EA's `other_symbol_series` capability, so a broker that does not
 /// list the symbol answers every page of it with no candle.
-fn is_other_symbol(state: &BridgeState, symbol: &str) -> bool {
-    state
-        .active_market()
+fn is_other_symbol(chart: &BridgeState, symbol: &str) -> bool {
+    chart
+        .market
         .lock()
         .expect("market mutex poisoned")
         .symbol
@@ -29,27 +37,29 @@ pub(super) fn series_snapshot(
     inbound: &Inbound<'_>,
     snapshot: &HistorySnapshot,
 ) -> Option<InboundOutcome> {
-    let request = series_slots(inbound.state).take_awaited(&snapshot.request_id)?;
+    let chart = awaiting_series_chart(inbound.state, &snapshot.request_id)?;
+    let request = series_slots(&chart).take_awaited(&snapshot.request_id)?;
     if snapshot.validate(&request.page).is_err() {
         return Some(InboundOutcome::ErrorFrame(
             ErrorCode::InvalidMessage,
             "invalid history snapshot",
         ));
     }
-    if accept_profile_bars_page(inbound.state, inbound.events, &request.key, snapshot) {
+    if accept_profile_bars_page(&chart, inbound.events, &request.key, snapshot) {
         return Some(InboundOutcome::Continue);
     }
     // The newest page of another symbol came back empty: the broker holds no
     // history for it at all, so the read ends here and the session stops asking.
     if request.before_ms.is_none()
         && snapshot.candles.is_empty()
-        && is_other_symbol(inbound.state, &snapshot.symbol)
+        && is_other_symbol(&chart, &snapshot.symbol)
     {
-        mark_unavailable_other_symbol(inbound.state, &snapshot.symbol);
+        mark_unavailable_other_symbol(&chart, &snapshot.symbol);
         bridge_emit(
             inbound.events,
             "indicator-series-unavailable",
             IndicatorSeriesUnavailableView {
+                chart_id: chart.chart_id.as_str().to_owned(),
                 key: request.key,
                 symbol: snapshot.symbol.clone(),
                 timeframe: snapshot.timeframe.clone(),
@@ -62,6 +72,7 @@ pub(super) fn series_snapshot(
         inbound.events,
         "indicator-series",
         IndicatorSeriesView {
+            chart_id: chart.chart_id.as_str().to_owned(),
             key: request.key,
             symbol: snapshot.symbol.clone(),
             timeframe: snapshot.timeframe.clone(),
@@ -83,7 +94,10 @@ pub(super) fn series_error(
     message: String,
 ) -> InboundOutcome {
     let _ = claim_for_session(inbound.state, inbound.session_id, || {
-        let Some(request) = series_slots(inbound.state).take_awaited(request_id) else {
+        let Some(chart) = awaiting_series_chart(inbound.state, request_id) else {
+            return;
+        };
+        let Some(request) = series_slots(&chart).take_awaited(request_id) else {
             return;
         };
         log_warn(&format!(
@@ -91,18 +105,19 @@ pub(super) fn series_error(
             request.key, request.page.symbol, request.page.timeframe
         ));
         // The host's own live bar read never reaches the frontend.
-        if end_profile_bars_read(inbound.state, &request.key) {
+        if end_profile_bars_read(&chart, &request.key) {
             return;
         }
         // A broker that cannot serve another symbol will not serve it on the next
         // try either: the read that just failed is its last one this session.
-        if is_other_symbol(inbound.state, &request.page.symbol) {
-            mark_unavailable_other_symbol(inbound.state, &request.page.symbol);
+        if is_other_symbol(&chart, &request.page.symbol) {
+            mark_unavailable_other_symbol(&chart, &request.page.symbol);
         }
         bridge_emit(
             inbound.events,
             "indicator-series-unavailable",
             IndicatorSeriesUnavailableView {
+                chart_id: chart.chart_id.as_str().to_owned(),
                 key: request.key,
                 symbol: request.page.symbol,
                 timeframe: request.page.timeframe,

@@ -1,7 +1,6 @@
 use super::{
-    AccountView, ChartSelectionMemory, HeldChartTickRead, IndicatorSeriesState,
-    IndicatorTicksState, MarketCandle, PortfolioView, QuoteView, SymbolCacheState,
-    TickCacheController,
+    AccountView, ChartSelectionMemory, HeldChartTickRead, IndicatorTicksState, MarketCandle,
+    PortfolioView, QuoteView, SymbolCacheState, TickCacheController,
 };
 use crate::footprint_feed::FootprintFeed;
 use serde::{Deserialize, Serialize};
@@ -342,10 +341,6 @@ pub(crate) struct BridgeState {
     /// connection delivered, queued when that snapshot is accepted and written
     /// once on the EA's socket.
     pub(crate) pending_chart_feed: Arc<Mutex<Option<ChartFeedRequest>>>,
-    /// The desktop's indicator series route: queued and awaited pages, one per
-    /// caller key, apart from every chart slot so a series read can neither
-    /// displace a page nor be consumed as one.
-    pub(crate) indicator_series: Arc<Mutex<IndicatorSeriesState>>,
     /// Other symbols this session's broker already answered with no history: the
     /// series route stops asking for them until the session ends, because a
     /// broker that does not list a symbol keeps answering every request for it

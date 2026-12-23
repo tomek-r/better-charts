@@ -59,6 +59,8 @@ pub(crate) struct HistoryUnavailableView {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct IndicatorSeriesView {
+    /// The open chart the event belongs to.
+    pub(crate) chart_id: String,
     pub(crate) key: String,
     pub(crate) symbol: String,
     pub(crate) timeframe: String,
@@ -73,6 +75,8 @@ pub(crate) struct IndicatorSeriesView {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct IndicatorSeriesUnavailableView {
+    /// The open chart the event belongs to.
+    pub(crate) chart_id: String,
     pub(crate) key: String,
     pub(crate) symbol: String,
     pub(crate) timeframe: String,

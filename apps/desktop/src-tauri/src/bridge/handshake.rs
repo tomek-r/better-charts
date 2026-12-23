@@ -200,14 +200,15 @@ pub(crate) async fn run_handshake(
         &hello_payload.account_login,
         &hello_payload.broker_server,
     );
-    // Pages belong to the session that asked for them, on every open chart.
+    // Pages and indicator series belong to the session that asked for them, on
+    // every open chart.
     for chart in state.open_charts() {
         chart.clear_history_page_slots();
+        clear_indicator_series(&chart);
     }
-    // Indicator series and ticks reads belong to the session that asked for them
-    // too, and so do the symbols the previous broker had no history for: another
+    // The indicator ticks read belongs to the session that asked for it too,
+    // and so do the symbols the previous broker had no history for: another
     // account or broker may list them.
-    clear_indicator_series(state);
     clear_unavailable_other_symbols(state);
     // Symbols and broker metadata belong to one `login@server`: rebind the
     // mirror so another account or broker never sees them.

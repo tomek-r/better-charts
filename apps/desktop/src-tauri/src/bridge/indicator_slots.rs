@@ -105,8 +105,7 @@ impl<Request: KeyedRoute> LatestPerKeySlots<Request> {
     /// route's bound, the oldest key. Replacing the awaited request frees the
     /// route's wire slot, because that answer can no longer be asked for.
     pub(crate) fn queue(&mut self, request: Request) {
-        self.entries
-            .retain(|entry| entry.request.key() != request.key());
+        self.forget(request.key());
         if self.entries.len() >= Request::MAX_KEYS {
             self.entries.remove(0);
         }
@@ -115,6 +114,12 @@ impl<Request: KeyedRoute> LatestPerKeySlots<Request> {
             request_id: None,
             claimed_at: None,
         });
+    }
+
+    /// Drops the queued or awaited request of `key`; an unknown key changes
+    /// nothing.
+    pub(crate) fn forget(&mut self, key: &str) {
+        self.entries.retain(|entry| entry.request.key() != key);
     }
 
     /// Assigns an id to every queued request and returns them for the wire. The

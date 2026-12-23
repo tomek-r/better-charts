@@ -579,13 +579,15 @@ the session stays up.
 An indicator may need candles of a timeframe the chart does not show (for a
 multi-timeframe reading) while the chart keeps showing its own. The desktop
 command `request_indicator_series(state, key, symbol, timeframe, bars,
-before_ms)` reads such a series with the page message above, so the EA needs no
-change: a page never resets the active feed and the desktop publishes it on its
-own event instead of `market-snapshot`.
+before_ms, chart_id)` reads such a series with the page message above, so the EA
+needs no change: a page never resets the active feed and the desktop publishes
+it on its own event instead of `market-snapshot`. The optional `chart_id`
+(frontend `chartId`) names the open chart, defaulting to the active chart when
+absent.
 
 The command is read-only and refused unless the bridge is connected (`bridge is
-not connected`), `symbol` equals the session's active chart symbol (`symbol is
-not the chart's symbol`), `timeframe` is one the connected EA advertised
+not connected`), `symbol` equals that chart's symbol (`symbol is not the
+chart's symbol`), `timeframe` is one the connected EA advertised
 (`timeframe is not supported by the connected EA`, as for `request_history_page`)
 and `bars` is inside the history page bound. Once the history connection
 negotiated `other_symbol_series` (see "History connection"), any non-empty
@@ -602,21 +604,22 @@ anchored one year past the wall clock, comfortably past any bar a broker holds.
 Requests are kept in slots of their own — apart from the chart's window, its lazy
 pages and the profile bar pages — so a series read can neither displace lazy
 loading nor be consumed as a page, and it never touches the live feed, the tick
-profile or the profile-bars requests. At most 16 caller keys, plus one for
-the host's own `profile-bars-live`, are kept (queued or
-awaited); a request for a new key beyond that drops the oldest one, and a newer
-request for a key replaces the older one together with the response it still
-awaited (latest per key wins). Each queued request is written as a
-`history_request` page under the id `rust-series-<n>`; the id it was given is
-recorded per key, so a response for a replaced or unknown id is ignored like a
-stale page. A new session or a change of the chart symbol drops every queued and
-awaited series.
+profile or the profile-bars requests. Every open chart keeps its own slots and
+keys (16 keys per chart): at most 16 caller keys, plus one for the host's own
+`profile-bars-live`, are kept (queued or awaited); a request for a new key beyond
+that drops the oldest one, and a newer request for a key replaces the older one
+together with the response it still awaited (latest per key wins). Each queued
+request is written as a `history_request` page under the id `rust-series-<n>`;
+the id it was given is recorded per key, so a response for a replaced or unknown
+id is ignored like a stale page. A symbol change drops only that chart's series,
+a switch of the active chart drops none of the frontend's reads, and a new
+session drops all queued and awaited series.
 
 `indicator-series` event payload (camelCase, as emitted to the frontend):
 
 ```json
 {
-  "key": "macd-h1", "symbol": "NAS100", "timeframe": "H1", "complete": true,
+  "chartId": "main", "key": "macd-h1", "symbol": "NAS100", "timeframe": "H1", "complete": true,
   "beforeMs": null, "candles": [
     {
       "time_ms": 1769996400000, "open": "25000.1", "high": "25002.4", "low": "24999.8",
@@ -634,7 +637,7 @@ is one of these `rust-series-<n>` ids ends only that request and publishes
 `indicator-series-unavailable`:
 
 ```json
-{"key": "macd-h1", "symbol": "NAS100", "timeframe": "H1", "message": "history page synchronization timed out"}
+{"chartId": "main", "key": "macd-h1", "symbol": "NAS100", "timeframe": "H1", "message": "history page synchronization timed out"}
 ```
 
 That event is non-fatal, like `history-unavailable`: the session, the
@@ -2160,7 +2163,8 @@ page form. The request travels on the indicator series route under the reserved
 key `profile-bars-live`: its answers are never published as `indicator-series`,
 and a frontend request for that key is refused. One read is in flight at a time
 and serves every open window of its timeframe, with the same pause between reads
-as the tick windows. The fetched bars replace the held ones from their first open
+as the tick windows. The read is dropped with the live profile when the active
+chart changes. The fetched bars replace the held ones from their first open
 time on, and each window is published as `tick-profile-live` with
 `source: "bars"`, its `barTimeframe` and its `coveredFromMs`. A window ends until
 the next full load starts it again when the fetched bars do not join the held

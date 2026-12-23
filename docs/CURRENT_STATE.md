@@ -177,6 +177,8 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   real terminal yet; nor has EA 1.030, which repeats the newest millisecond of
   each live tick frame. The mock's four modes (`smoke`, `reconcile`, `search`,
   `ordercheck`) passed against the running desktop app on Linux the same day.
+  Indicator candle reads are kept per open chart: another chart's symbol change
+  or a switch of the active chart does not drop them.
 - A tick interval reads time to the second: the time axis shows `HH:MM:SS` (the
   library is asked to show seconds only while a tick interval is drawn, and in
   broker time the axis writes its marks as the broker's own wall clock rather than

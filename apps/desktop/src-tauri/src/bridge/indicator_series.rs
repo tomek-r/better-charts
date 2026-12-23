@@ -109,8 +109,9 @@ impl KeyedRoute for IndicatorSeriesRequest {
 /// wins.
 pub(crate) type IndicatorSeriesState = LatestPerKeySlots<IndicatorSeriesRequest>;
 
-/// The series slots of `state`: the single place naming the poisoned-mutex
-/// expectation shared by the command, the outbound flush and the handlers.
+/// The series slots of `state`'s chart: the single place naming the
+/// poisoned-mutex expectation shared by the command, the outbound flush and the
+/// handlers.
 pub(crate) fn series_slots(state: &BridgeState) -> MutexGuard<'_, IndicatorSeriesState> {
     state
         .indicator_series
@@ -118,8 +119,8 @@ pub(crate) fn series_slots(state: &BridgeState) -> MutexGuard<'_, IndicatorSerie
         .expect("indicator series mutex poisoned")
 }
 
-/// Forgets every queued and awaited series of `state`: a new session or another
-/// chart symbol makes all of them stale.
+/// Forgets every queued and awaited series of `state`'s chart: a new session or
+/// the chart's symbol change makes all of them stale.
 pub(crate) fn clear_indicator_series(state: &BridgeState) {
     series_slots(state).clear();
 }

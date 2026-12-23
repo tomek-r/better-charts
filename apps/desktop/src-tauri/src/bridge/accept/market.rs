@@ -45,6 +45,9 @@ pub(crate) fn publish_market_inner(
         // the expectation makes the bridge ignore its response instead of
         // emitting a `history-page` for a series the chart no longer shows.
         state.clear_history_page_slots();
+        // The chart's series belongs to the symbol being replaced, whichever
+        // chart it is.
+        clear_indicator_series(state);
         // Everything else the symbol change resets is shared by every chart and
         // read for the active chart's symbol, so another chart's symbol change
         // leaves it alone.
@@ -70,14 +73,12 @@ pub(crate) fn publish_market_inner(
 }
 
 /// Drops what the bridge shares across charts and read for the active chart's
-/// previous symbol: the checked order request, the indicator series and ticks
-/// reads, the pending profile bar request and the quote.
+/// previous symbol: the checked order request, the indicator ticks read, the
+/// pending profile bar request and the quote.
 pub(crate) fn clear_active_symbol_state(state: &BridgeState, symbol: Option<&str>) {
     invalidate_validated_order_check(state);
-    // A series read and an indicator ticks read belong to the symbol being
-    // replaced; their data must not reach the new one under a key that is
-    // still in use.
-    clear_indicator_series(state);
+    // An indicator ticks read belongs to the symbol being replaced; its data
+    // must not reach the new one under a key that is still in use.
     clear_indicator_ticks(state);
     // A profile bar request for the old symbol must not paint the new one.
     let dropped = state
@@ -216,8 +217,9 @@ pub(crate) fn accept_quote(
     if !state.is_current_session(session_id) {
         return None;
     }
-    let active_market = state.active_market();
-    let market = active_market.lock().expect("market mutex poisoned");
+    // The shared live reads queue on the active chart.
+    let chart = state.active_chart();
+    let market = chart.market.lock().expect("market mutex poisoned");
     let symbol = market.symbol.as_deref()?;
     if quote.validate(symbol).is_err() {
         return None;
@@ -225,19 +227,19 @@ pub(crate) fn accept_quote(
     drop(market);
     // The quote only says the chart symbol traded: the forming bar's footprint comes from MT5's tick
     // history, which the quote makes the host read again, as far as the quote's own millisecond.
-    follow_footprint_quote(state, events, quote.time_ms);
+    follow_footprint_quote(&chart, events, quote.time_ms);
     // The tick chart's live bars come from MT5's tick history too, as far as the quote's own
     // millisecond.
-    follow_chart_tick_quote(state, quote.time_ms);
+    follow_chart_tick_quote(&chart, quote.time_ms);
     // The open price profile's ticks come from MT5's tick history too, so the quote asks for them.
-    follow_profile_quote(state, quote.time_ms);
+    follow_profile_quote(&chart, quote.time_ms);
     // The open profile's live bar windows read their newest bars from that history too.
-    follow_profile_bars_quote(state, quote.time_ms);
+    follow_profile_bars_quote(&chart, quote.time_ms);
     // The live reads just followed are the only bound on the streamed ticks: the buffer keeps what
     // they may still ask for and nothing else.
-    retain_live_reads(state);
+    retain_live_reads(&chart);
     let view = QuoteView::from(quote);
-    *state.quote.lock().expect("quote mutex poisoned") = Some(view.clone());
+    *chart.quote.lock().expect("quote mutex poisoned") = Some(view.clone());
     Some(view)
 }
 
