@@ -233,7 +233,7 @@ test('a width sensitivity stored out of range or in the wrong shape falls back t
 test('a high-low colour stored in the wrong shape falls back to the default of its own field', () => {
   const highLow = barStyleAppearanceOf('highLow', {
     body: { visible: true, color: 'not-a-colour' },
-    borders: { up: palette.up, down: palette.sell },
+    borders: { up: palette.up, down: palette.down },
     labels: 42,
   });
 

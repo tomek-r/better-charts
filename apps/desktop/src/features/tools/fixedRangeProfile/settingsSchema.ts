@@ -61,7 +61,7 @@ const TRANSPARENT_BOX_DEFAULT_COLOR = withOpacityPercent(palette.raised, 0);
 /** The settings that only change how the computed profile is painted: changing one repaints. */
 export const FIXED_RANGE_PROFILE_STYLES: readonly SettingStyleDefinition[] = [
   { kind: 'color', id: 'upVolume', title: 'Up Volume', defaults: { color: palette.up } },
-  { kind: 'color', id: 'downVolume', title: 'Down Volume', defaults: { color: palette.sell } },
+  { kind: 'color', id: 'downVolume', title: 'Down Volume', defaults: { color: palette.down } },
   // Off by default so drawings saved before the labels existed look unchanged.
   { kind: 'color', id: 'values', title: 'Values', defaults: { visible: false, color: palette.text } },
   settingStyle('choice', 'valuesPosition', 'Values Position', {

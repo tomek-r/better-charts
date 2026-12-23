@@ -93,7 +93,7 @@ test('a default chart keeps the scale modes, the countdown, the quote and the la
     .toEqual({
       scaleModeButtons: 'mouseOver',
       countdownVisible: true,
-      bidAsk: { linesVisible: true, labelsVisible: true, bid: palette.sell, ask: palette.buy },
+      bidAsk: { linesVisible: true, labelsVisible: true, bid: palette.down, ask: palette.up },
       timeLabels: { dayOfWeek: true, dateFormat: 'dayMonthYear', hourFormat: 'h24' },
       invertScale: false,
       priceScaleMode: 'regular',
@@ -147,15 +147,15 @@ test('a chart whose countdown is off draws no bar countdown tag', async ({ page 
 });
 
 test('a chart whose Bid and ask are hidden draws neither quote line nor quote tag', async ({ page }) => {
-  const collected = await openChartWithQuotes(page, { mode: 'hidden', bid: palette.sell, ask: palette.buy });
+  const collected = await openChartWithQuotes(page, { mode: 'hidden', bid: palette.down, ask: palette.up });
 
   await expect
     .poll(async () => (await scales(page)).bidAsk)
     .toEqual({
       linesVisible: false,
       labelsVisible: false,
-      bid: palette.sell,
-      ask: palette.buy,
+      bid: palette.down,
+      ask: palette.up,
     });
   expectNoErrors(collected);
 });

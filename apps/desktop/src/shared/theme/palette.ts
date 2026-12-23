@@ -10,8 +10,8 @@
  *
  * Palette rules:
  * - A colour earns a token only if no other token is within dE00 6 / dE76 12
- *   of it, except for deliberate aliases (buy == profile ask, sell == profile
- *   bid, buy == up, accent-soft == contest badge).
+ *   of it, except for deliberate aliases (down == sell, accent-soft == contest
+ *   badge).
  * - Keep alpha variants (washes, rings, scrims) as separate entries and keep
  *   surface/border contrast.
  * - index.html's pre-paint background must match `root`.
@@ -86,9 +86,10 @@ export const palette = {
   warnWash: '#ff98001c',
   warnWashFaint: '#ff980008',
 
-  // Up / candle: teal
+  // Up / down candles: teal & red
   up: '#26a69a',
   upWash: '#26a69a55',
+  down: '#f7525f',
 
   // Analysis overlays (TradingView-parity values, asserted by e2e)
   profilePoc: '#ffd200',

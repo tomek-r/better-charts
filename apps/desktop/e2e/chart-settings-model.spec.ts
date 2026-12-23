@@ -291,7 +291,7 @@ test('a crosshair thickness edit round-trips through one sparse layer', () => {
 const SCALES_DEFAULTS: Readonly<Record<string, unknown>> = {
   scaleModeButtons: 'mouseOver',
   countdown: true,
-  bidAsk: { mode: 'lineAndLabel', bid: palette.sell, ask: palette.buy },
+  bidAsk: { mode: 'lineAndLabel', bid: palette.down, ask: palette.up },
   dayOfWeek: true,
   dateFormat: 'dayMonthYear',
   hourFormat: 'h24',
@@ -301,7 +301,7 @@ const SCALES_DEFAULTS: Readonly<Record<string, unknown>> = {
 };
 
 /** The bid and ask with nothing drawn of them, as the dialog's Hidden option writes them. */
-const HIDDEN_QUOTES: QuoteLinesValue = { mode: 'hidden', bid: palette.sell, ask: palette.buy };
+const HIDDEN_QUOTES: QuoteLinesValue = { mode: 'hidden', bid: palette.down, ask: palette.up };
 
 test('every scales field defaults to the way the chart behaves today', () => {
   expect(DEFAULT_CHART_SETTINGS.scales).toEqual(SCALES_DEFAULTS);
@@ -345,7 +345,7 @@ test('a stored scales layer keeps the fields it can read and drops the rest', ()
     scales: {
       scaleModeButtons: 'sometimes',
       countdown: false,
-      bidAsk: { mode: 'blink', bid: palette.sell, ask: palette.buy },
+      bidAsk: { mode: 'blink', bid: palette.down, ask: palette.up },
       dayOfWeek: true,
       dateFormat: 'julian',
       hourFormat: 'h36',
@@ -360,7 +360,7 @@ test('a stored scales layer keeps the fields it can read and drops the rest', ()
 });
 
 test('a stored bid and ask whose colour is not a colour is dropped whole', () => {
-  const layer = readChartSettingsLayer({ scales: { bidAsk: { mode: 'line', bid: 'nope', ask: palette.buy } } });
+  const layer = readChartSettingsLayer({ scales: { bidAsk: { mode: 'line', bid: 'nope', ask: palette.up } } });
 
   expect(layer).toEqual({});
 });

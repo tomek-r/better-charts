@@ -15,7 +15,7 @@ import { palette } from '../src/shared/theme/palette';
 const DEFAULTS = {
   scaleModeButtons: 'mouseOver',
   countdown: true,
-  bidAsk: { mode: 'lineAndLabel', bid: palette.sell, ask: palette.buy },
+  bidAsk: { mode: 'lineAndLabel', bid: palette.down, ask: palette.up },
   timeLabels: { dayOfWeek: true, dateFormat: 'dayMonthYear', hourFormat: 'h24' },
   invertScale: false,
   priceScaleMode: 'regular',

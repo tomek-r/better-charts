@@ -27,11 +27,11 @@ const SCALE_MODE_BUTTONS_FIELD = settingField('choice', 'scaleModeButtons', 'Sca
 
 const COUNTDOWN_FIELD = settingField('checkbox', 'countdown', 'Countdown to bar close', true);
 
-// The bid line is the red the trading rows draw a sell in, and the ask line the teal they draw a buy in.
+// The bid line matches down candles (red) and the ask line matches up candles (teal).
 const BID_ASK_FIELD = settingField('quoteLines', 'bidAsk', 'Bid and ask', {
   mode: 'lineAndLabel',
-  bid: palette.sell,
-  ask: palette.buy,
+  bid: palette.down,
+  ask: palette.up,
 });
 
 // The pointer label writes the weekday today, so the labels the app writes start with it on.
