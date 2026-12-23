@@ -30,8 +30,8 @@ import {
 import { withOpacityPercent } from '../src/shared/theme/hexColor';
 import { MS_PER_SECOND } from '../src/shared/time/units';
 import { createBarToolSession, paneSeriesOf, placeDrawingOnSlots, type PlacedDrawing } from './helpers/barToolSession';
-import { fakePane, newPaneCalls } from './helpers/fakePane';
 import { createPreviewToolHost, expectEachPluginBuildsItsTool } from './helpers/fakeToolHost';
+import { withMeasuringDocument } from './helpers/measuringDocument';
 import {
   PANE_HEIGHT_PX,
   SLOT_WIDTH_PX,
@@ -295,19 +295,6 @@ function expectBoxes(paint: RecordedPaint, expected: readonly ExpectedBox[]): vo
       expect(shape?.points[cornerIndex]?.y).toBeCloseTo(corner.y, COORDINATE_DIGITS);
     });
   });
-}
-
-/** Runs a check under a stand-in document whose canvas measures a fixed width per character, then takes it away. */
-function withMeasuringDocument(check: () => void): void {
-  const measuringContext = fakePane(newPaneCalls());
-  const canvas = { getContext: () => measuringContext };
-  const globals = globalThis as { document?: unknown };
-  globals.document = { createElement: () => canvas };
-  try {
-    check();
-  } finally {
-    delete globals.document;
-  }
 }
 
 test('the bars pattern plugin builds its tool from a bare chart host', () => {
