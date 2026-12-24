@@ -8,6 +8,7 @@ import { DEFAULT_TRADING_DISPLAY_OPTIONS } from '../engine/trading/tradingDispla
 import type { PartialCloseChipPort } from '../engine/trading/partialCloseChipPort';
 import type { PriceLinesState } from '../engine/quotes/priceLinesOverlay';
 import type { PendingModification } from '../../../shared/bridge/types';
+import { createChartBridge } from '../../bridge/chartBridge';
 import { useChartModificationDrafts } from './useChartModificationDrafts';
 
 export function useChartWorkspace() {
@@ -58,6 +59,8 @@ export function useChartWorkspace() {
   const chartHost = useRef<HTMLDivElement>(null);
   const chart = useRef<ChartController | null>(null);
   const adapterRef = useRef<Mt5DataAdapter | null>(null);
+  // The app draws one chart, which the host treats as its active one, so the bridge names no chart yet.
+  const [chartBridge] = useState(() => createChartBridge());
   const modifications = useChartModificationDrafts(dragModifyRef);
   const [activeChartToolId, selectChartTool] = useState<ChartToolId>(DEFAULT_CHART_TOOL_ID);
   return {
@@ -73,6 +76,7 @@ export function useChartWorkspace() {
     chartHost,
     chart,
     adapterRef,
+    chartBridge,
     activeChartToolId,
     selectChartTool,
   };

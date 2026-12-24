@@ -6,11 +6,9 @@
  * `chart-tick-bars` event. Listen before showing: the opening draw can be published before the command
  * resolves.
  */
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
-
 import type { TickGrouping } from '../../../shared/bridge/chartIntervals';
 import type { ChartTickBarsEvent } from '../../../shared/bridge/types';
+import type { ChartBridge } from '../chartBridge';
 
 export const CHART_TICK_BARS_EVENT = 'chart-tick-bars';
 
@@ -66,7 +64,7 @@ function groupingPayloadOf(grouping: TickGrouping): { kind: TickGrouping['kind']
 }
 
 /** The chart's own tick read of the host's bars. */
-export function createChartTickBarsPort(): ChartTickBarsPort {
+export function createChartTickBarsPort(bridge: ChartBridge): ChartTickBarsPort {
   /** Ends the live subscription; unset while the chart is not listening. */
   let endSubscription: (() => void) | undefined;
   /** Settles once the latest subscription's listener is registered, which a read waits for before it starts. */
@@ -76,7 +74,7 @@ export function createChartTickBarsPort(): ChartTickBarsPort {
     async show(request) {
       // The opening draw can land before the command resolves, so the listener must already be in place.
       await listenerRegistered;
-      await invoke('show_chart_tick_bars', {
+      await bridge.invoke('show_chart_tick_bars', {
         symbol: request.symbol,
         interval: request.interval,
         grouping: groupingPayloadOf(request.grouping),
@@ -87,19 +85,19 @@ export function createChartTickBarsPort(): ChartTickBarsPort {
     },
 
     async requestOlder(olderBars) {
-      await invoke('request_older_chart_tick_bars', { olderBars });
+      await bridge.invoke('request_older_chart_tick_bars', { olderBars });
     },
 
     async stop() {
-      await invoke('stop_chart_tick_bars');
+      await bridge.invoke('stop_chart_tick_bars');
     },
 
     subscribe(onDraw) {
       endSubscription?.();
       let listening = true;
-      const registration = listen<ChartTickBarsEvent>(CHART_TICK_BARS_EVENT, (event) => {
+      const registration = bridge.listen<ChartTickBarsEvent>(CHART_TICK_BARS_EVENT, (draw) => {
         if (listening) {
-          onDraw(event.payload);
+          onDraw(draw);
         }
       });
       // A subscription dropped before `listen` resolved still drops its listener once it can.

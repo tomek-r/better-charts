@@ -201,11 +201,12 @@ export function LifecycleBootstrapAndGestures({
   ticketControls: OrderTicketChartControls;
   bridgeTicket: BridgeTicketResponsePort;
 }) {
-  const { chart, adapterRef } = workspace;
+  const { chart, adapterRef, chartBridge } = workspace;
   const { accountLoginRef, brokerServerRef } = accountRefs;
   useBridgeBootstrapEffects(session, {
     chart,
     adapterRef,
+    chartBridge,
     accountLoginRef,
     brokerServerRef,
     ticket: bridgeTicket,

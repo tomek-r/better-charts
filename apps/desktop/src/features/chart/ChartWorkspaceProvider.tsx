@@ -8,6 +8,7 @@ export type ChartWorkspaceResources = Pick<
   | 'chartHost'
   | 'chart'
   | 'adapterRef'
+  | 'chartBridge'
   | 'stagedOrderState'
   | 'positionOverlayState'
   | 'priceLinesState'
@@ -29,6 +30,7 @@ export function ChartWorkspaceProvider({ children }: { children: ReactNode }) {
       chartHost: workspace.chartHost,
       chart: workspace.chart,
       adapterRef: workspace.adapterRef,
+      chartBridge: workspace.chartBridge,
       stagedOrderState: workspace.stagedOrderState,
       positionOverlayState: workspace.positionOverlayState,
       priceLinesState: workspace.priceLinesState,
@@ -43,6 +45,7 @@ export function ChartWorkspaceProvider({ children }: { children: ReactNode }) {
       workspace.chartHost,
       workspace.chart,
       workspace.adapterRef,
+      workspace.chartBridge,
       workspace.stagedOrderState,
       workspace.positionOverlayState,
       workspace.priceLinesState,

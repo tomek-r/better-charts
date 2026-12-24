@@ -1,7 +1,7 @@
 import type { ChartController } from '../../chart/engine/surface/chartController';
 import type { Mt5DataAdapter, Mt5HistoryError } from '../../chart/engine/bars/mt5DataAdapter';
 import { aggregatedBlockStartMs } from '../../chart/engine/bars/aggregatedBars';
-import { listen } from '@tauri-apps/api/event';
+import type { ChartBridge } from '../chartBridge';
 import type {
   BridgeStatus,
   BarUpdate,
@@ -78,6 +78,8 @@ type BridgeMarketSession = Pick<
 export type BridgeMarketResources = {
   chart: { current: ChartController | null };
   adapterRef: { current: Mt5DataAdapter | null };
+  /** The chart's door to the bridge: the runtime hears its live events and sends its reads through it. */
+  chartBridge: ChartBridge;
 };
 
 interface PageState {
@@ -108,6 +110,7 @@ export function createBridgeMarketRuntime(
 ) {
   const chartRef = resources.chart;
   const marketAdapterRef = resources.adapterRef;
+  const chartBridge = resources.chartBridge;
   const {
     loadingTimeframeRef,
     setLoadingTimeframe,
@@ -163,7 +166,7 @@ export function createBridgeMarketRuntime(
   const tickBars = new ChartTickBars({
     chart: chartRef,
     session,
-    bars: createChartTickBarsPort(),
+    bars: createChartTickBarsPort(chartBridge),
     // The price the chart chose for its tick-built bars, which every read of this run is built from.
     priceBasis: () => chartPriceBasisRef.current,
     brokerNowMs,
@@ -596,9 +599,9 @@ export function createBridgeMarketRuntime(
 
   /** One `listen` per event; what this run accepts goes to the port's feed, and a disposed run forwards nothing. */
   const forward = <T>(eventName: string, publish: (payload: T) => void) =>
-    listen<T>(eventName, (event) => {
+    chartBridge.listen<T>(eventName, (payload) => {
       if (!run.disposed) {
-        publish(event.payload);
+        publish(payload);
       }
     });
 

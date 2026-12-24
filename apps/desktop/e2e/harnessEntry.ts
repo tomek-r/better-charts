@@ -9,6 +9,7 @@ const harnessLoaders = {
   liveCandle: () => import('./helpers/liveCandleHarness'),
   defaultTool: () => import('./helpers/defaultToolHarness'),
   marketDataForwarding: () => import('./helpers/marketDataForwardingHarness'),
+  chartBridge: () => import('./helpers/chartBridgeHarness'),
 } as const;
 
 export type E2EHarnessMap = {

@@ -39,7 +39,7 @@ const RuntimeContext = createContext<BridgeRuntimeInjection | null>(null);
 export function BridgeSessionProvider({ children }: { children: ReactNode }) {
   const resources = useChartResources();
   const [stores] = useState(createBridgeSessionStores);
-  const [marketData] = useState(createMarketDataConnection);
+  const [marketData] = useState(() => createMarketDataConnection(resources.chartBridge));
   const session = useBridgeSession({
     stores,
     marketData,

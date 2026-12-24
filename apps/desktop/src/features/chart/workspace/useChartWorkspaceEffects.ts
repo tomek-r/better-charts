@@ -9,7 +9,7 @@ import { marketStatusLabel, marketStatusOf } from '../engine/legend/marketStatus
 import { quoteDigits } from '../../../shared/format';
 import { useNotifyError } from '../../../shared/ui/notification/ErrorNotifications';
 import { popupOwnsKeyboard, toolFlyoutOpen } from '../../../shared/ui/popup/popupKeyboardOwnership';
-import { mt5HistoryTransport } from '../../bridge/market/mt5HistoryTransport';
+import { createMt5HistoryTransport } from '../../bridge/market/mt5HistoryTransport';
 import { createIndicatorSeriesSource } from '../../bridge/market/indicatorSeriesTransport';
 import { createIndicatorTickSource } from '../../bridge/market/indicatorTicksTransport';
 import type { ChartTypeBarsPort } from '../engine/bars/chartTypeBars';
@@ -49,8 +49,16 @@ export function useChartWorkspaceInitEffects(
   const inlineTextEditStore = useInlineTextEditStore();
   const { releaseDrawings } = useLock();
   const { showAllForNewDrawing } = useHide();
-  const { chartHost, chart, adapterRef, positionOverlayState, stagedOrderState, priceLinesState, selectChartTool } =
-    workspace;
+  const {
+    chartHost,
+    chart,
+    adapterRef,
+    chartBridge,
+    positionOverlayState,
+    stagedOrderState,
+    priceLinesState,
+    selectChartTool,
+  } = workspace;
   const { setChartError, currentSymbol, stores, marketData } = session;
   const chartRef = chart;
   // Both commands are stable, so the chart the layout effect builds is never rebuilt for a new drawing.
@@ -63,7 +71,7 @@ export function useChartWorkspaceInitEffects(
     if (!host) {
       return;
     }
-    const adapter = new Mt5DataAdapter(mt5HistoryTransport);
+    const adapter = new Mt5DataAdapter(createMt5HistoryTransport(chartBridge));
     adapterRef.current = adapter;
     // The symbol's details and the account's money are read live from the session's stores, so a tool
     // never paints a stale instrument or a currency the account no longer has.
@@ -105,8 +113,8 @@ export function useChartWorkspaceInitEffects(
           toolDefinitions: CHART_TOOL_PLUGINS,
           indicatorDefinitions: CHART_INDICATOR_PLUGINS,
           indicatorLegendWords: indicatorStatusLineWords,
-          indicatorSeriesSource: createIndicatorSeriesSource(() => currentSymbol.current),
-          indicatorTickSource: createIndicatorTickSource(() => currentSymbol.current),
+          indicatorSeriesSource: createIndicatorSeriesSource(() => currentSymbol.current, chartBridge),
+          indicatorTickSource: createIndicatorTickSource(() => currentSymbol.current, chartBridge),
           chartTypeBars: createChartTypeBarsPort(),
           defaultToolId: DEFAULT_CHART_TOOL_ID,
         },
@@ -144,6 +152,7 @@ export function useChartWorkspaceInitEffects(
     };
   }, [
     adapterRef,
+    chartBridge,
     chartHost,
     chartRef,
     currentSymbol,

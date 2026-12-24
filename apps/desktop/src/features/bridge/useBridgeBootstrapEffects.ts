@@ -6,12 +6,7 @@ import { SubscriptionScope } from '../../shared/bridge/subscriptionScope';
 import type {
   BridgeStatus,
   AccountSnapshot,
-  BarUpdate,
   BrokerSymbol,
-  Candle,
-  HistoryPage,
-  HistoryUnavailable,
-  MarketSnapshot,
   OrderCheckError,
   OrderCheckResult,
   PortfolioSnapshot,
@@ -60,6 +55,7 @@ export function useBridgeBootstrapEffects(
   {
     chart,
     adapterRef,
+    chartBridge,
     accountLoginRef,
     brokerServerRef,
     ticket,
@@ -69,7 +65,7 @@ export function useBridgeBootstrapEffects(
     },
 ): void {
   useEffect(() => {
-    const resources = { chart, adapterRef };
+    const resources = { chart, adapterRef, chartBridge };
     const run: BridgeEffectRun = { disposed: false, bridgeState: 'disconnected' };
     const subscriptions = new SubscriptionScope();
     let runtimeAvailable = false;
@@ -101,6 +97,14 @@ export function useBridgeBootstrapEffects(
         }
         eventsBeforeInitialState.push(() => handle(event));
       };
+    /**
+     * Registers one chart event the market runtime handles, held until the first state is on screen. The
+     * bridge hands its listener the payload alone, so the handler reads it off the event shape it names.
+     */
+    const onChartEvent = <Payload>(eventName: string, handle: (event: PayloadEvent<Payload>) => void) => {
+      const heldUntilState = afterInitialState(handle);
+      return chartBridge.listen<Payload>(eventName, (payload) => heldUntilState({ payload }));
+    };
     const handleHeldEvents = (): void => {
       initialStateApplied = true;
       for (const handleEvent of eventsBeforeInitialState.splice(0)) {
@@ -115,9 +119,9 @@ export function useBridgeBootstrapEffects(
         // The EA sends an unchanged account snapshot only once, so the listeners are ready before the state is read.
         const registration = subscriptions.register([
           listen<BridgeStatus>('bridge-status', afterInitialState(sessionHandlers.onBridgeStatus)),
-          listen<MarketSnapshot>('market-snapshot', afterInitialState(marketRuntime.onMarketSnapshot)),
-          listen<HistoryPage>('history-page', afterInitialState(marketRuntime.onHistoryPage)),
-          listen<HistoryUnavailable>('history-unavailable', afterInitialState(marketRuntime.onHistoryUnavailable)),
+          onChartEvent('market-snapshot', marketRuntime.onMarketSnapshot),
+          onChartEvent('history-page', marketRuntime.onHistoryPage),
+          onChartEvent('history-unavailable', marketRuntime.onHistoryUnavailable),
           listen<SelectionFallback>('selection-fallback', afterInitialState(marketRuntime.onSelectionFallback)),
           ...marketRuntime.forwardMarketDataEvents(),
           listen<BrokerSymbol>('symbol-info', afterInitialState(marketRuntime.onSymbolInfo)),
@@ -129,7 +133,7 @@ export function useBridgeBootstrapEffects(
           listen<OrderCheckResult>('order-check-result', afterInitialState(ticketHandlers.onOrderCheckResult)),
           listen<OrderCheckError>('order-check-error', afterInitialState(ticketHandlers.onOrderCheckError)),
           // Coalesce same-bar ticks before paint; retain every distinct new bar.
-          listen<BarUpdate | Candle>('bar-update', afterInitialState(marketRuntime.onBarUpdate)),
+          onChartEvent('bar-update', marketRuntime.onBarUpdate),
         ]);
         await Promise.allSettled([registration]);
         const initial = await fetchInitialBridgeState();
@@ -188,5 +192,5 @@ export function useBridgeBootstrapEffects(
       subscriptions.dispose();
     };
     // The app-level listeners are the sole source for history and realtime chart updates.
-  }, [session, ticket, accountLoginRef, brokerServerRef, chart, adapterRef]);
+  }, [session, ticket, accountLoginRef, brokerServerRef, chart, adapterRef, chartBridge]);
 }

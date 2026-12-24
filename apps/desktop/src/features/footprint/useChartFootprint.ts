@@ -6,12 +6,12 @@
  * while it is off. Listen before enabling: the window's read can finish before the command resolves.
  */
 import { useEffect, type RefObject } from 'react';
-import { invoke } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import type { UnlistenFn } from '@tauri-apps/api/event';
 import { SubscriptionScope } from '../../shared/bridge/subscriptionScope';
 import type { ChartFootprintEvent, ChartFootprintFormingEvent, ChartFootprintRequest } from '../../shared/bridge/types';
 import { errorText } from '../../shared/errorText';
 import { useNotifyError } from '../../shared/ui/notification/ErrorNotifications';
+import type { ChartBridge } from '../bridge/chartBridge';
 import type { VolumeFootprintAppearance } from '../chart/engine/barStyle/barStyleAppearance';
 import type { BarFootprint } from '../chart/engine/barStyle/volumeFootprint/footprintData';
 import { NO_FOOTPRINT_NOTICES } from '../chart/engine/legend/footprintNotice';
@@ -27,26 +27,33 @@ const CHART_FOOTPRINT_FORMING_EVENT = 'chart-footprint-forming';
  * Turns the chart footprint on with `request`, or off with `null`. A request the host cannot publish
  * rejects with its reason, so the chart never draws rows the host would not compute.
  */
-async function setChartFootprint(request: ChartFootprintRequest | null): Promise<void> {
-  await invoke('set_chart_footprint', { settings: request });
+async function setChartFootprint(bridge: ChartBridge, request: ChartFootprintRequest | null): Promise<void> {
+  await bridge.invoke('set_chart_footprint', { settings: request });
 }
 
 /** Listens for one footprint event kind, handing the handler its payload. */
 function listenFootprintPayload<Payload>(
+  bridge: ChartBridge,
   eventName: string,
   onPayload: (payload: Payload) => void,
 ): Promise<UnlistenFn> {
-  return listen<Payload>(eventName, (event) => onPayload(event.payload));
+  return bridge.listen<Payload>(eventName, onPayload);
 }
 
 /** Listens for the loaded window's footprints: one payload per finished read, complete bars only. */
-function listenChartFootprint(onFootprint: (footprint: ChartFootprintEvent) => void): Promise<UnlistenFn> {
-  return listenFootprintPayload(CHART_FOOTPRINT_EVENT, onFootprint);
+function listenChartFootprint(
+  bridge: ChartBridge,
+  onFootprint: (footprint: ChartFootprintEvent) => void,
+): Promise<UnlistenFn> {
+  return listenFootprintPayload(bridge, CHART_FOOTPRINT_EVENT, onFootprint);
 }
 
 /** Listens for the forming bar's footprint, after each whole re-read of its ticks. */
-function listenChartFootprintForming(onForming: (forming: ChartFootprintFormingEvent) => void): Promise<UnlistenFn> {
-  return listenFootprintPayload(CHART_FOOTPRINT_FORMING_EVENT, onForming);
+function listenChartFootprintForming(
+  bridge: ChartBridge,
+  onForming: (forming: ChartFootprintFormingEvent) => void,
+): Promise<UnlistenFn> {
+  return listenFootprintPayload(bridge, CHART_FOOTPRINT_FORMING_EVENT, onForming);
 }
 
 /** The chart the footprint bars are drawn on, how it draws them and which symbol it shows them for. */
@@ -56,6 +63,8 @@ export interface ChartFootprintSource {
   readonly appearance: VolumeFootprintAppearance | null;
   readonly symbol: string | undefined;
   readonly timeframe: string | undefined;
+  /** The chart's own bridge, which carries the footprint command and both footprint events. */
+  readonly bridge: ChartBridge;
 }
 
 /**
@@ -87,7 +96,7 @@ function formingFootprintOf(
  * hands every footprint it publishes to the bar style series. A report the host makes for another symbol or
  * timeframe describes a chart that is not this one, so it is dropped.
  */
-export function useChartFootprint({ chart, appearance, symbol, timeframe }: ChartFootprintSource): void {
+export function useChartFootprint({ chart, appearance, symbol, timeframe, bridge }: ChartFootprintSource): void {
   const notifyError = useNotifyError();
   // Whether the columns are painted at all: the style draws the bars and the chart knows which symbol it shows.
   const drawn = appearance !== null && symbol !== undefined && timeframe !== undefined;
@@ -151,16 +160,16 @@ export function useChartFootprint({ chart, appearance, symbol, timeframe }: Char
       }
     };
     // Subscribe first: the host's own read can finish before the command that starts it answers.
-    void listenChartFootprint(acceptFootprint).then((unlisten) => subscriptions.add(unlisten), report);
-    void listenChartFootprintForming(acceptForming).then((unlisten) => subscriptions.add(unlisten), report);
-    void setChartFootprint(request).catch(report);
+    void listenChartFootprint(bridge, acceptFootprint).then((unlisten) => subscriptions.add(unlisten), report);
+    void listenChartFootprintForming(bridge, acceptForming).then((unlisten) => subscriptions.add(unlisten), report);
+    void setChartFootprint(bridge, request).catch(report);
     return () => {
       live = false;
       subscriptions.dispose();
       // The host publishes nothing while the footprint is off, so the style cannot keep costing it reads.
-      void setChartFootprint(null).catch(() => undefined);
+      void setChartFootprint(bridge, null).catch(() => undefined);
     };
-  }, [appearance, chart, notifyError, symbol, timeframe]);
+  }, [appearance, bridge, chart, notifyError, symbol, timeframe]);
   // Rows of another symbol, of another chart or of a style that left must not stay painted on these bars. A
   // re-run that keeps the chart, the symbol and the timeframe keeps the paint: the host's next window replaces
   // the columns where they stand, where clearing them first would blank them for a frame.

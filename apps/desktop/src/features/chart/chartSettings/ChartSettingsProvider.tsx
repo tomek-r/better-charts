@@ -119,7 +119,7 @@ function useStoredChartId(store: ChartSettingsStore): string | undefined {
 
 /** The settings of the scope the chart shows, kept for the account and symbol they were chosen on. */
 function useChartSettingsChoice(store: ChartSettingsStore): ChartSettingsChoice {
-  const { chart } = useChartResources();
+  const { chart, chartBridge } = useChartResources();
   const brokerUtcOffsetMinutes = useBridgeConnectionSelector(({ status }) => status.brokerUtcOffsetMinutes) ?? null;
   const { symbol, timeframe } = useBridgeChartState();
   const scope = useChartScope();
@@ -237,7 +237,7 @@ function useChartSettingsChoice(store: ChartSettingsStore): ChartSettingsChoice 
     () => (barStyle === 'volumeFootprint' ? volumeFootprintAppearance(barStyleValues) : null),
     [barStyle, barStyleValues],
   );
-  useChartFootprint({ chart, appearance: footprintAppearance, symbol, timeframe });
+  useChartFootprint({ chart, appearance: footprintAppearance, symbol, timeframe, bridge: chartBridge });
 
   // The engine draws the price bars while the object tree's bars row shows them. Hiding stops the bars
   // and the last price they label; the drawings and indicators keep drawing on the chart.

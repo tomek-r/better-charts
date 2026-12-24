@@ -14,7 +14,7 @@ import type { ChartTickPriceBasis } from './market/chartTickBarsTransport';
 import { beginHistoryWait, endHistoryWait } from './market/historyWait';
 import type { MarketDataConnection } from './marketDataPort';
 
-type BridgeSessionParams = BridgeMarketResources & {
+type BridgeSessionParams = Pick<BridgeMarketResources, 'chart' | 'adapterRef'> & {
   stores: BridgeSessionStores;
   marketData: MarketDataConnection;
 };
