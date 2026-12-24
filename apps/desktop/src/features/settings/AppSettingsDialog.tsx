@@ -10,6 +10,7 @@ import { saveAppSettings } from './appSettingsCommands';
 import { bridgeSettingsIssue } from './bridgeSettingsValidation';
 import { OneClickTradingSection } from './OneClickTradingSection';
 import { SettingsCheckboxField, SettingsTextField } from './SettingsTextField';
+import { StoredTicksSection } from './StoredTicksSection';
 import { AboutSettingsPanel } from './about/AboutSettingsPanel';
 import { FRAME_BYTES } from '../../shared/bridge/config';
 import type { MT5BridgeSettings } from '../../shared/bridge/types';
@@ -302,6 +303,7 @@ export function AppSettingsDialog({
                     {detected !== null && <DetectedHint detected={detectedFields} field={detected} />}
                   </SettingsTextField>
                 ))}
+                <StoredTicksSection />
               </>
             )}
             {settings && settings.overriddenKeys.length > 0 && (

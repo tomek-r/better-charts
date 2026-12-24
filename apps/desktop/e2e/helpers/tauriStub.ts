@@ -578,6 +578,8 @@ export async function installTauriStub(
         configurationError: null,
       },
       save_app_settings: 'reactive',
+      get_tick_store_size: 0,
+      clear_tick_store: 'reactive',
       get_bridge_status: {
         state: 'connected',
         protocolVersion: '2.1',
@@ -2473,6 +2475,10 @@ export async function installTauriStub(
         };
         responses.get_app_settings = next;
         return next;
+      }
+      if (cmd === 'clear_tick_store' && responses[cmd] === 'reactive') {
+        responses.get_tick_store_size = 0;
+        return null;
       }
       const scripted = responses[cmd];
       if (scripted === 'reactive') {
