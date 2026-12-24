@@ -45,7 +45,7 @@ function isFirstSavedChart(groups: readonly ChartGroup[], chart: SavedChart): bo
  * The chart the window opens on among the ones its layout shows: the group's active chart when the
  * layout shows it, else the first chart the layout shows.
  */
-function openingChartOf(group: ChartGroup, shown: readonly SavedChart[]): SavedChart {
+export function openingChartOf(group: ChartGroup, shown: readonly SavedChart[]): SavedChart {
   const opening = shown.find((chart) => chart.chartId === group.activeChartId) ?? shown[0];
   if (opening === undefined) {
     throw new Error('The active group holds no chart the window shows.');
@@ -54,7 +54,7 @@ function openingChartOf(group: ChartGroup, shown: readonly SavedChart[]): SavedC
 }
 
 /** One chart of the active group, opening on the chart it draws and keeping its own saved selections. */
-function openSavedChart(shared: SharedBridge, saved: SavedChartGroups, chart: SavedChart): OpenChart {
+export function openSavedChart(shared: SharedBridge, saved: SavedChartGroups, chart: SavedChart): OpenChart {
   return createOpenChart({
     shared,
     key: chart.chartId,

@@ -1,26 +1,36 @@
-import type { ChartGroup } from '../chart-groups/chartGroups';
+import type { ChartGroup, SavedChart } from '../chart-groups/chartGroups';
 import type { ChartGroupsBackend } from '../chart-groups/chartGroupsBackend';
+import { evenLayoutSizes } from '../chart/layout/chartLayoutSizes';
+import type { ChartLayout } from '../chart/layout/chartLayouts';
+import { chartsForLayout } from './chartsForLayout';
 import { handOverChart } from './handOverChart';
-import { activeChartOf, openChartOfKey, type OpenChartsStore } from './openChartsStore';
+import type { OpenChart } from './openChart';
+import {
+  activeChartOf,
+  openChartOfKey,
+  openingChartOf,
+  type OpenChartsFields,
+  type OpenChartsStore,
+} from './openChartsStore';
 
-/** What a window can change about its open charts: which of them is its active chart. */
+/** What a window can change about its open charts: which of them is active, and the layout they take. */
 export interface OpenChartActions {
   /** Makes the open chart `key` names the active one; a key no chart has throws. */
   activateChart(key: string): void;
+  /**
+   * Draws the window's charts in `layout`: the charts the layout needs are created and shown, the ones it
+   * has no pane for leave the window. A window with no group, or one already showing `layout`, sends nothing.
+   */
+  changeLayout(layout: ChartLayout): void;
 }
 
-/** What changing the active chart takes: the store it changes, the backend it tells, where a refusal goes. */
+/** What changing the open charts takes: the store, the backend, where a new chart is opened, refusals. */
 export interface OpenChartActionsOptions {
   readonly store: OpenChartsStore;
   readonly backend: ChartGroupsBackend;
+  /** Opens one saved chart of `groups`, which the store reads to recognise the window's first chart. */
+  readonly openChart: (groups: readonly ChartGroup[], chart: SavedChart) => OpenChart;
   readonly onFailed: (error: unknown) => void;
-}
-
-/** One activation on its way to the backend: the charts to show and the group to save. */
-interface Activation {
-  readonly chartIds: readonly string[];
-  readonly activeKey: string;
-  readonly group: ChartGroup;
 }
 
 /** The group `group` with `activeChartId` as the chart it shows. */
@@ -28,11 +38,53 @@ function groupShowing(group: ChartGroup, activeChartId: string): ChartGroup {
   return { ...group, activeChartId };
 }
 
+/** Whether the window has the chart `key` open: a chart that left the window answers no command of its own. */
+function chartsHoldKey(charts: readonly OpenChart[], key: string): boolean {
+  return charts.some((chart) => chart.key === key);
+}
+
+/** The keys the open charts `charts` are known by, in position order. */
+function keysOf(charts: readonly OpenChart[]): string[] {
+  return charts.map((chart) => chart.key);
+}
+
+/** The ids the saved charts `charts` are drawn under, in position order. */
+function chartIdsOf(charts: readonly SavedChart[]): string[] {
+  return charts.map((chart) => chart.chartId);
+}
+
+/** The saved group `groupId` names; a group the saved list no longer holds is an error naming it. */
+function savedGroupById(groups: readonly ChartGroup[], groupId: string): ChartGroup {
+  const group = groups.find((entry) => entry.groupId === groupId);
+  if (group === undefined) {
+    throw new Error(`The saved chart groups hold no group "${groupId}".`);
+  }
+  return group;
+}
+
+/** What a layout change takes to the backend before the window moves: its charts, and whose chart is shown. */
+interface LayoutPlan {
+  /** The saved groups the charts the window opens anew come from. */
+  readonly groups: readonly ChartGroup[];
+  /** The saved group the layout is drawn over, showing the chart the window has active. */
+  readonly target: ChartGroup;
+  readonly shownCharts: readonly SavedChart[];
+  readonly groupCharts: readonly SavedChart[];
+  /** The chart the backend was told the window shows. */
+  readonly toldKey: string;
+}
+
 /**
- * How a window changes its active chart: the store moves at once, then the backend hears which charts
- * are open, then the group is saved. Sends run one after another, so the backend keeps the last choice.
+ * How a window changes its active chart and its layout: the store moves at once, then the backend hears
+ * which charts are open, then the group is saved. Sends run one after another, so the backend keeps the
+ * last choice.
  */
-export function createOpenChartActions({ store, backend, onFailed }: OpenChartActionsOptions): OpenChartActions {
+export function createOpenChartActions({
+  store,
+  backend,
+  openChart,
+  onFailed,
+}: OpenChartActionsOptions): OpenChartActions {
   let sends: Promise<void> = Promise.resolve();
   /** The chart the backend last accepted, which a refused show goes back to. */
   let acceptedKey = store.getState().activeKey;
@@ -45,27 +97,85 @@ export function createOpenChartActions({ store, backend, onFailed }: OpenChartAc
   };
 
   /** Puts the store back on the chart the backend last accepted, unless another chart became active since. */
-  const goBack = (activation: Activation): void => {
+  const goBack = (askedKey: string): void => {
     const state = store.getState();
-    if (state.activeKey !== activation.activeKey) {
+    if (state.activeKey !== askedKey) {
       return;
     }
     const group = state.group;
     showActiveChart(acceptedKey, group === undefined ? undefined : groupShowing(group, acceptedKey));
   };
 
-  /** Shows the activation's charts and then saves its group; a refused show sends no save. */
-  const send = async (activation: Activation): Promise<void> => {
+  /** Shows the charts the window has open and then saves its group; a refused show sends no save. */
+  const sendActivation = async (askedKey: string): Promise<void> => {
+    const state = store.getState();
+    const group = state.group;
+    if (group === undefined || !chartsHoldKey(state.charts, askedKey)) {
+      return;
+    }
     try {
-      await backend.showCharts(activation.chartIds, activation.activeKey);
+      await backend.showCharts(keysOf(state.charts), askedKey);
     } catch (error: unknown) {
-      goBack(activation);
+      goBack(askedKey);
       onFailed(error);
       return;
     }
-    acceptedKey = activation.activeKey;
+    acceptedKey = askedKey;
     try {
-      await backend.saveGroup(activation.group);
+      await backend.saveGroup(groupShowing(group, askedKey));
+    } catch (error: unknown) {
+      onFailed(error);
+    }
+  };
+
+  /** The window's open charts after a layout change: the ones already open kept, the others opened anew. */
+  const openShownCharts = (openCharts: readonly OpenChart[], plan: LayoutPlan): OpenChart[] =>
+    plan.shownCharts.map(
+      (chart) => openCharts.find((open) => open.key === chart.chartId) ?? openChart(plan.groups, chart),
+    );
+
+  /** Creates and seeds the charts `layout` needs and shows them, answering what the window then moves to. */
+  const showLayoutCharts = async (group: ChartGroup, layout: ChartLayout): Promise<LayoutPlan> => {
+    const groups = await backend.loadGroups();
+    const target = groupShowing(savedGroupById(groups, group.groupId), store.getState().activeKey);
+    const { shownCharts, groupCharts } = await chartsForLayout(backend, target, layout);
+    const toldKey = openingChartOf(target, shownCharts).chartId;
+    await backend.showCharts(chartIdsOf(shownCharts), toldKey);
+    return { groups, target, shownCharts, groupCharts, toldKey };
+  };
+
+  /** Moves the window onto the plan's charts in one store change, handing the tool over, then saves it. */
+  const moveOntoLayout = async (plan: LayoutPlan, layout: ChartLayout): Promise<void> => {
+    acceptedKey = plan.toldKey;
+    const state = store.getState();
+    const stillShown = plan.shownCharts.some((chart) => chart.chartId === state.activeKey);
+    const activeChartId = stillShown ? state.activeKey : plan.toldKey;
+    const nextGroup: ChartGroup = {
+      ...plan.target,
+      layout,
+      sizes: evenLayoutSizes(layout),
+      charts: plan.groupCharts,
+      activeChartId,
+    };
+    const next: OpenChartsFields = {
+      charts: openShownCharts(state.charts, plan),
+      activeKey: activeChartId,
+      group: nextGroup,
+    };
+    handOverChart(activeChartOf(state), openChartOfKey(next, activeChartId));
+    store.setState(next);
+    await backend.saveGroup(nextGroup);
+  };
+
+  /** One layout change's turn: nothing for a window with no group, or one already showing `layout`. */
+  const changeLayoutTurn = async (layout: ChartLayout): Promise<void> => {
+    const group = store.getState().group;
+    if (group === undefined || group.layout.id === layout.id) {
+      return;
+    }
+    try {
+      const plan = await showLayoutCharts(group, layout);
+      await moveOntoLayout(plan, layout);
     } catch (error: unknown) {
       onFailed(error);
     }
@@ -78,14 +188,13 @@ export function createOpenChartActions({ store, backend, onFailed }: OpenChartAc
     if (key === state.activeKey || group === undefined) {
       return;
     }
-    const activation: Activation = {
-      chartIds: state.charts.map((chart) => chart.key),
-      activeKey: key,
-      group: groupShowing(group, key),
-    };
-    showActiveChart(key, activation.group);
-    sends = sends.then(() => send(activation));
+    showActiveChart(key, groupShowing(group, key));
+    sends = sends.then(() => sendActivation(key));
   };
 
-  return { activateChart };
+  const changeLayout = (layout: ChartLayout): void => {
+    sends = sends.then(() => changeLayoutTurn(layout));
+  };
+
+  return { activateChart, changeLayout };
 }

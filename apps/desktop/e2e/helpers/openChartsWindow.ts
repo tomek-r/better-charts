@@ -1,0 +1,196 @@
+import type { ChartGroup } from '../../src/features/chart-groups/chartGroups';
+import type { ChartGroupsBackend } from '../../src/features/chart-groups/chartGroupsBackend';
+import type { ChartWorkspace, ChartWorkspaceFields } from '../../src/features/chart/workspace/chartWorkspace';
+import type { OpenChart } from '../../src/features/open-charts/openChart';
+import { createOpenChartActions } from '../../src/features/open-charts/openChartActions';
+import {
+  openChartOfKey,
+  type OpenChartsFields,
+  type OpenChartsStore,
+} from '../../src/features/open-charts/openChartsStore';
+import { DEFAULT_CHART_TOOL_ID, type ChartToolId } from '../../src/features/tools/registry';
+import { createFieldStore } from '../../src/shared/store/fieldStore';
+import { savedGroupOf } from './savedChartGroups';
+import { STUB_CHART_ID, type StubChartGroup } from './tauriStub';
+
+/** The layout the window draws two charts of, as `single` draws one. */
+export const TWO_PANE_LAYOUT_ID = 'columns-1-1';
+/** The id the stub's own backend gives the second chart of a seeded group. */
+export const SECOND_CHART_ID = `${STUB_CHART_ID}-2`;
+/** The group a window's saved tab is kept under, as the stub's own backend names it. */
+export const GROUP_ID = 'stub-group';
+/** A tool other than the pointer, to see it move with the active chart. */
+export const PICKED_TOOL: ChartToolId = 'trendline';
+
+/** The template the charts a test backend creates start on. */
+const DEFAULT_TEMPLATE_ID = 'default';
+
+/** The id a test backend gives the `number`th chart its `createChart` answers. */
+export function createdChartId(number: number): string {
+  return `created-chart-${number}`;
+}
+
+/** One send the actions made, in the order they made it. */
+export type Sent =
+  | { readonly cmd: 'createChart'; readonly groupId: string; readonly chartId: string }
+  | {
+      readonly cmd: 'saveSelection';
+      readonly chartId: string;
+      readonly accountKey: string;
+      readonly symbol: string;
+      readonly timeframe: string;
+    }
+  | { readonly cmd: 'showCharts'; readonly chartIds: readonly string[]; readonly activeChartId: string }
+  | { readonly cmd: 'saveGroup'; readonly activeChartId: string };
+
+export interface BackendProbe {
+  readonly backend: ChartGroupsBackend;
+  /** Every send the backend answered, oldest first. */
+  readonly sends: Sent[];
+}
+
+/** A backend answering the chart group calls, recording the sends the actions make. */
+export function recordingBackend(overrides: Partial<ChartGroupsBackend> = {}): BackendProbe {
+  const sends: Sent[] = [];
+  let created = 0;
+  const backend: ChartGroupsBackend = {
+    loadGroups: async () => [],
+    showCharts: async (chartIds, activeChartId) => {
+      sends.push({ cmd: 'showCharts', chartIds, activeChartId });
+    },
+    saveGroup: async (group) => {
+      sends.push({ cmd: 'saveGroup', activeChartId: group.activeChartId });
+    },
+    createChart: async (groupId) => {
+      created += 1;
+      const chartId = createdChartId(created);
+      sends.push({ cmd: 'createChart', groupId, chartId });
+      return { chartId, templateId: DEFAULT_TEMPLATE_ID, selections: new Map() };
+    },
+    saveSelection: async ({ chartId, accountKey }, { symbol, timeframe }) => {
+      sends.push({ cmd: 'saveSelection', chartId, accountKey, symbol, timeframe });
+    },
+    ...overrides,
+  };
+  return { backend, sends };
+}
+
+/** The smallest workspace the hand-over reads: its picked tool, its setter and the renderer, if any. */
+function workspaceFor(renderer: unknown = null): ChartWorkspace {
+  const fieldStore = createFieldStore<ChartWorkspaceFields>({
+    activeChartToolId: DEFAULT_CHART_TOOL_ID,
+    pendingModification: undefined,
+    tradingSyncTick: 0,
+  });
+  return {
+    fieldStore,
+    selectChartTool: fieldStore.setters.setActiveChartToolId,
+    chart: { current: renderer },
+  } as unknown as ChartWorkspace;
+}
+
+/** One chart of the minimal store the hand-over reads names `key`, with a renderer when it has one. */
+export function minimalChart(key: string, renderer: unknown = null): OpenChart {
+  return { key, workspace: workspaceFor(renderer) } as OpenChart;
+}
+
+/** The group shell a window's actions read the active chart of, with no other field a test needs. */
+function stubGroup(activeChartId: string): ChartGroup {
+  return { groupId: GROUP_ID, activeChartId } as ChartGroup;
+}
+
+/** One window's open charts: `charts` in position order, `activeChartId` active, over `group`. */
+function windowStore(charts: readonly OpenChart[], activeChartId: string, group: ChartGroup): OpenChartsStore {
+  return createFieldStore<OpenChartsFields>({ charts, activeKey: activeChartId, group });
+}
+
+/** Lets the sends the actions chained answer, as the turns they wait on settle. */
+export async function settleSends(): Promise<void> {
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
+/** A saved group the layout shows two charts of, the second of them active. */
+export function twoPaneGroups(): StubChartGroup[] {
+  return [
+    savedGroupOf({
+      layoutId: TWO_PANE_LAYOUT_ID,
+      charts: [STUB_CHART_ID, SECOND_CHART_ID],
+      activeChartId: SECOND_CHART_ID,
+    }),
+  ];
+}
+
+/** The backend answers of a window whose backend refuses every chart id it is asked to show. */
+export function refusingShows(refusal: Error): Partial<ChartGroupsBackend> {
+  return {
+    showCharts: async () => {
+      throw refusal;
+    },
+  };
+}
+
+/** The sends activating the given chart makes: the open charts shown, then the group saved. */
+export function shownThenSaved(chartIds: readonly string[], activeChartId: string): Sent[] {
+  return [
+    { cmd: 'showCharts', chartIds, activeChartId },
+    { cmd: 'saveGroup', activeChartId },
+  ];
+}
+
+/** The charts a window has open, the chart it has active, the group they belong to, the backend answers. */
+export interface WindowOptions {
+  readonly charts: readonly string[];
+  readonly active: string;
+  /** The saved group the window shows; absent for the hand-over tests, which read its active chart alone. */
+  readonly group?: ChartGroup;
+  readonly overrides?: Partial<ChartGroupsBackend>;
+}
+
+/** A window over a saved group: its store, its sends, its reported failures, and its actions. */
+export interface OpenedWindow {
+  readonly store: OpenChartsStore;
+  readonly sends: Sent[];
+  readonly failures: unknown[];
+  readonly actions: ReturnType<typeof createOpenChartActions>;
+}
+
+/** A window over a saved group, recording the sends its actions make and the failures they report. */
+export function openWindow({ charts, active, group, overrides }: WindowOptions): OpenedWindow {
+  const { backend, sends } = recordingBackend(overrides);
+  const store = windowStore(
+    charts.map((key) => minimalChart(key)),
+    active,
+    group ?? stubGroup(active),
+  );
+  const failures: unknown[] = [];
+  const actions = createOpenChartActions({
+    store,
+    backend,
+    openChart: (_groups, chart) => minimalChart(chart.chartId),
+    onFailed: (error) => {
+      failures.push(error);
+    },
+  });
+  return { store, sends, failures, actions };
+}
+
+/** A window of the two hand-over charts, the first active with the picked tool, and a reader of their tools. */
+export interface HandOverWindow {
+  readonly actions: ReturnType<typeof createOpenChartActions>;
+  /** The tool the open chart with `key` has picked. */
+  readonly pickedToolOf: (key: string) => ChartToolId;
+}
+
+/**
+ * The window the tool hand-over tests start from: `chart-1` active with the picked tool, `chart-2` on the
+ * pointer, over the backend answers `overrides` replaces.
+ */
+export function openHandOverWindow(overrides: Partial<ChartGroupsBackend> = {}): HandOverWindow {
+  const { store, actions } = openWindow({ charts: ['chart-1', 'chart-2'], active: 'chart-1', overrides });
+  openChartOfKey(store.getState(), 'chart-1').workspace.selectChartTool(PICKED_TOOL);
+  const pickedToolOf = (key: string): ChartToolId =>
+    openChartOfKey(store.getState(), key).workspace.fieldStore.getState().activeChartToolId;
+  return { actions, pickedToolOf };
+}
