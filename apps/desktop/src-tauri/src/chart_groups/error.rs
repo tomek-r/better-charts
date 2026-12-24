@@ -35,6 +35,13 @@ pub(crate) enum ChartGroupError {
     /// A group or a selection breached one of the limits the store enforces.
     #[error("{0}")]
     Invalid(String),
+    /// The tab the window shows cannot be closed: the window has to show another tab first, so
+    /// the last open group always stays open.
+    #[error("The tab on screen cannot be closed")]
+    ActiveGroupStaysOpen,
+    /// The order named groups other than the ones the window lists, so nothing was written.
+    #[error("The tabs changed meanwhile, so their order was not saved")]
+    GroupOrderMismatch,
 }
 
 impl ChartGroupError {

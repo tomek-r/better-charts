@@ -4,11 +4,17 @@
 //! account. The frontend owns the layouts and what their sizes mean, so this side stores them
 //! and only checks their form.
 
+mod closed_work;
 mod error;
+mod group_tabs;
 mod sqlite_group_store;
 mod store;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_closed_work;
+#[cfg(test)]
+mod tests_tabs;
 
 use crate::chart_database::{run_blocking, ChartScope};
 use serde_json::Value;
@@ -93,6 +99,49 @@ pub(crate) async fn save_chart_group(
     run_blocking(UNAVAILABLE_MESSAGE, move || store.save_group(&update)).await
 }
 
+/// Appends a new tab after every other one, with one chart on the default template, and makes
+/// it the tab the window shows.
+#[tauri::command]
+pub(crate) async fn create_chart_group(
+    state: tauri::State<'_, ChartGroupState>,
+) -> Result<ChartGroup, String> {
+    let store = state.store();
+    run_blocking(UNAVAILABLE_MESSAGE, move || store.create_group()).await
+}
+
+/// Makes one listed tab the one the window shows.
+#[tauri::command]
+pub(crate) async fn activate_chart_group(
+    state: tauri::State<'_, ChartGroupState>,
+    group_id: String,
+) -> Result<(), String> {
+    let store = state.store();
+    run_blocking(UNAVAILABLE_MESSAGE, move || store.activate_group(&group_id)).await
+}
+
+/// Saves the order the tabs are listed in.
+#[tauri::command]
+pub(crate) async fn reorder_chart_groups(
+    state: tauri::State<'_, ChartGroupState>,
+    group_ids: Vec<String>,
+) -> Result<(), String> {
+    let store = state.store();
+    run_blocking(UNAVAILABLE_MESSAGE, move || {
+        store.reorder_groups(&group_ids)
+    })
+    .await
+}
+
+/// Closes one tab the window is not showing, keeping everything its charts saved.
+#[tauri::command]
+pub(crate) async fn close_chart_group(
+    state: tauri::State<'_, ChartGroupState>,
+    group_id: String,
+) -> Result<(), String> {
+    let store = state.store();
+    run_blocking(UNAVAILABLE_MESSAGE, move || store.close_group(&group_id)).await
+}
+
 /// Appends a chart on the default template to one open group and answers with it.
 #[tauri::command]
 pub(crate) async fn create_chart(
@@ -116,6 +165,23 @@ pub(crate) async fn save_chart_selection(
     let scope = ChartScope::new(chart_id, account_key, symbol)?;
     run_blocking(UNAVAILABLE_MESSAGE, move || {
         store.save_selection(&scope, &timeframe)
+    })
+    .await
+}
+
+/// Moves the drawings and settings one closed chart saved for one account and symbol to
+/// `chart_id` when it holds none for them, and answers whether anything moved.
+#[tauri::command]
+pub(crate) async fn take_over_closed_chart_work(
+    state: tauri::State<'_, ChartGroupState>,
+    chart_id: String,
+    account_key: String,
+    symbol: String,
+) -> Result<bool, String> {
+    let store = state.store();
+    let scope = ChartScope::new(chart_id, account_key, symbol)?;
+    run_blocking(UNAVAILABLE_MESSAGE, move || {
+        store.take_over_closed_work(&scope)
     })
     .await
 }

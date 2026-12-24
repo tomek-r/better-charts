@@ -3,7 +3,9 @@
 //! mean is the frontend's business, so this store only ever checks their form.
 
 use super::{
+    closed_work::{self, TakeOverOutcome},
     error::ChartGroupError,
+    group_tabs::{self, CloseGroupOutcome},
     store::{ChartGroup, ChartGroupStore, ChartGroupUpdate, ChartSelection, ChartSync, GroupChart},
 };
 use crate::bridge::chart_registry::MAX_OPEN_CHARTS;
@@ -111,6 +113,53 @@ impl ChartGroupStore for SqliteGroupStore {
         into_chart_groups(stored)
     }
 
+    fn create_group(&self) -> Result<ChartGroup, ChartGroupError> {
+        let group_id = self
+            .database
+            .write(group_tabs::create_group)
+            .map_err(ChartGroupError::while_writing)?;
+        self.load_groups()?
+            .into_iter()
+            .find(|group| group.group_id == group_id)
+            .ok_or(ChartGroupError::Unreadable)
+    }
+
+    fn activate_group(&self, group_id: &str) -> Result<(), ChartGroupError> {
+        let activated = self
+            .database
+            .write(|connection| group_tabs::activate_group(connection, group_id))
+            .map_err(ChartGroupError::while_writing)?;
+        if activated {
+            Ok(())
+        } else {
+            Err(ChartGroupError::UnknownGroup)
+        }
+    }
+
+    fn reorder_groups(&self, group_ids: &[String]) -> Result<(), ChartGroupError> {
+        let saved = self
+            .database
+            .write(|connection| group_tabs::reorder_groups(connection, group_ids))
+            .map_err(ChartGroupError::while_writing)?;
+        if saved {
+            Ok(())
+        } else {
+            Err(ChartGroupError::GroupOrderMismatch)
+        }
+    }
+
+    fn close_group(&self, group_id: &str) -> Result<(), ChartGroupError> {
+        let outcome = self
+            .database
+            .write(|connection| group_tabs::close_group(connection, group_id))
+            .map_err(ChartGroupError::while_writing)?;
+        match outcome {
+            CloseGroupOutcome::Closed => Ok(()),
+            CloseGroupOutcome::UnknownGroup => Err(ChartGroupError::UnknownGroup),
+            CloseGroupOutcome::ActiveGroupStaysOpen => Err(ChartGroupError::ActiveGroupStaysOpen),
+        }
+    }
+
     fn save_group(&self, update: &ChartGroupUpdate) -> Result<(), ChartGroupError> {
         let layout_sizes = validate_group_update(update)?;
         let outcome = self
@@ -146,6 +195,18 @@ impl ChartGroupStore for SqliteGroupStore {
             Ok(())
         } else {
             Err(ChartGroupError::UnknownChart)
+        }
+    }
+
+    fn take_over_closed_work(&self, scope: &ChartScope) -> Result<bool, ChartGroupError> {
+        let outcome = self
+            .database
+            .write(|connection| closed_work::take_over_closed_work(connection, scope))
+            .map_err(ChartGroupError::while_writing)?;
+        match outcome {
+            TakeOverOutcome::Moved => Ok(true),
+            TakeOverOutcome::NothingToMove => Ok(false),
+            TakeOverOutcome::UnknownChart => Err(ChartGroupError::UnknownChart),
         }
     }
 }
@@ -435,12 +496,16 @@ fn append_chart(connection: &Connection, group_id: &str) -> Outcome<AppendChartO
     if !group_is_open(connection, group_id)? {
         return Ok(AppendChartOutcome::UnknownGroup);
     }
-    let stored_count: i64 =
-        connection.query_row(SELECT_CHART_COUNT, params![group_id], |row| row.get(0))?;
-    let chart_count = usize::try_from(stored_count).unwrap_or(usize::MAX);
-    if chart_count >= MAX_OPEN_CHARTS {
+    if chart_count(connection, group_id)? >= MAX_OPEN_CHARTS {
         return Ok(AppendChartOutcome::LimitReached);
     }
+    let chart = insert_chart(connection, group_id)?;
+    Ok(AppendChartOutcome::Created(chart))
+}
+
+/// Inserts one chart on the default template after every chart of the group and answers with
+/// it.
+pub(super) fn insert_chart(connection: &Connection, group_id: &str) -> Outcome<GroupChart> {
     connection.execute(INSERT_CHART, params![group_id, DEFAULT_TEMPLATE_ID])?;
     let chart = connection.query_row(SELECT_APPENDED_CHART, params![group_id], |row| {
         Ok(GroupChart {
@@ -449,7 +514,13 @@ fn append_chart(connection: &Connection, group_id: &str) -> Outcome<AppendChartO
             selections: BTreeMap::new(),
         })
     })?;
-    Ok(AppendChartOutcome::Created(chart))
+    Ok(chart)
+}
+
+fn chart_count(connection: &Connection, group_id: &str) -> Outcome<usize> {
+    let stored_count: i64 =
+        connection.query_row(SELECT_CHART_COUNT, params![group_id], |row| row.get(0))?;
+    Ok(usize::try_from(stored_count).unwrap_or(usize::MAX))
 }
 
 fn upsert_selection(connection: &Connection, scope: &ChartScope, timeframe: &str) -> Outcome<bool> {

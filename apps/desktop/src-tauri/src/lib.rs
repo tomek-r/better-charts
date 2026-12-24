@@ -41,7 +41,9 @@ use chart_database::open_chart_database;
 use chart_drawings::{load_chart_drawings, save_chart_drawings, ChartDrawingsState};
 use chart_footprint::set_chart_footprint;
 use chart_groups::{
-    create_chart, load_chart_groups, save_chart_group, save_chart_selection, ChartGroupState,
+    activate_chart_group, close_chart_group, create_chart, create_chart_group, load_chart_groups,
+    reorder_chart_groups, save_chart_group, save_chart_selection, take_over_closed_chart_work,
+    ChartGroupState,
 };
 use chart_settings::{
     load_chart_layout, load_chart_settings, save_chart_setting_overrides, ChartSettingsState,
@@ -214,6 +216,11 @@ pub fn run() {
             save_chart_group,
             create_chart,
             save_chart_selection,
+            create_chart_group,
+            activate_chart_group,
+            reorder_chart_groups,
+            close_chart_group,
+            take_over_closed_chart_work,
             load_chart_settings,
             save_chart_setting_overrides,
             set_chart_footprint,

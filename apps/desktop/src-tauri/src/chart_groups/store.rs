@@ -95,6 +95,19 @@ pub(crate) trait ChartGroupStore: Send + Sync {
     /// empty, because an open group holding no chart has nothing to draw and no active chart —
     /// gets one group and one chart seeded for it, because the app always draws a chart.
     fn load_groups(&self) -> Result<Vec<ChartGroup>, ChartGroupError>;
+    /// Appends a new open group after every other position with one chart on the default
+    /// template, the default layout and the default sync switches, and makes it the only active
+    /// group; answers with it as [`ChartGroupStore::load_groups`] lists it.
+    fn create_group(&self) -> Result<ChartGroup, ChartGroupError>;
+    /// Makes one open group holding a chart the only active one; a group that is unknown, closed
+    /// or holding no chart is refused and nothing changes.
+    fn activate_group(&self, group_id: &str) -> Result<(), ChartGroupError>;
+    /// Saves the order `group_ids` gives every listed open group, each once, in the order the
+    /// tabs take; any other list is refused and the order stays as it was.
+    fn reorder_groups(&self, group_ids: &[String]) -> Result<(), ChartGroupError>;
+    /// Closes one open group holding a chart that the window does not show, keeping every row its
+    /// charts saved; the active group is refused, unknown and closed groups too.
+    fn close_group(&self, group_id: &str) -> Result<(), ChartGroupError>;
     /// Replaces the layout, name, sizes, switches and active chart of one open group; a group
     /// that is unknown, closed or given another group's chart is refused and keeps its row.
     fn save_group(&self, update: &ChartGroupUpdate) -> Result<(), ChartGroupError>;
@@ -104,6 +117,11 @@ pub(crate) trait ChartGroupStore: Send + Sync {
     /// Saves the symbol and timeframe one chart shows one account; a chart the database no
     /// longer holds is refused.
     fn save_selection(&self, scope: &ChartScope, timeframe: &str) -> Result<(), ChartGroupError>;
+    /// Moves every drawing and setting override one closed chart saved for `scope`'s account
+    /// and symbol to `scope`'s chart when that chart is open and holds none for the scope,
+    /// answering whether anything moved. A chart the database no longer holds, or one whose own
+    /// group is closed, is refused with [`ChartGroupError::UnknownChart`].
+    fn take_over_closed_work(&self, scope: &ChartScope) -> Result<bool, ChartGroupError>;
 }
 
 /// The store of a machine whose chart database could not be opened: every call fails with the
@@ -124,6 +142,22 @@ impl ChartGroupStore for UnavailableChartGroupStore {
         Err(ChartGroupError::while_reading(self.failure.clone()))
     }
 
+    fn create_group(&self) -> Result<ChartGroup, ChartGroupError> {
+        Err(ChartGroupError::while_writing(self.failure.clone()))
+    }
+
+    fn activate_group(&self, _group_id: &str) -> Result<(), ChartGroupError> {
+        Err(ChartGroupError::while_writing(self.failure.clone()))
+    }
+
+    fn reorder_groups(&self, _group_ids: &[String]) -> Result<(), ChartGroupError> {
+        Err(ChartGroupError::while_writing(self.failure.clone()))
+    }
+
+    fn close_group(&self, _group_id: &str) -> Result<(), ChartGroupError> {
+        Err(ChartGroupError::while_writing(self.failure.clone()))
+    }
+
     fn save_group(&self, _update: &ChartGroupUpdate) -> Result<(), ChartGroupError> {
         Err(ChartGroupError::while_writing(self.failure.clone()))
     }
@@ -133,6 +167,10 @@ impl ChartGroupStore for UnavailableChartGroupStore {
     }
 
     fn save_selection(&self, _scope: &ChartScope, _timeframe: &str) -> Result<(), ChartGroupError> {
+        Err(ChartGroupError::while_writing(self.failure.clone()))
+    }
+
+    fn take_over_closed_work(&self, _scope: &ChartScope) -> Result<bool, ChartGroupError> {
         Err(ChartGroupError::while_writing(self.failure.clone()))
     }
 }

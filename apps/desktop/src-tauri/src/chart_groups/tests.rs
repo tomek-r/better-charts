@@ -20,26 +20,26 @@ use sqlite_store::{
 use std::sync::Arc;
 
 /// The account one bridge reports, spelled the way the frontend scopes it.
-const ACCOUNT_KEY: &str = "50123456@Broker-Demo";
+pub(super) const ACCOUNT_KEY: &str = "50123456@Broker-Demo";
 /// A second account the bridge reports.
 const OTHER_ACCOUNT_KEY: &str = "50123457@Broker-Demo";
 
 /// A database of its own in memory: the tests never touch the user's chart database.
-fn database() -> Arc<SqliteDatabase> {
+pub(super) fn database() -> Arc<SqliteDatabase> {
     chart_database::in_memory().expect("the in-memory database opens")
 }
 
 /// A store over a database of its own.
-fn store() -> SqliteGroupStore {
+pub(super) fn store() -> SqliteGroupStore {
     SqliteGroupStore::from_database(database())
 }
 
 /// A store over `database`, so a test can also save rows the commands do not.
-fn store_on(database: &Arc<SqliteDatabase>) -> SqliteGroupStore {
+pub(super) fn store_on(database: &Arc<SqliteDatabase>) -> SqliteGroupStore {
     SqliteGroupStore::from_database(Arc::clone(database))
 }
 
-fn scope(chart_id: &str, account_key: &str, symbol: &str) -> ChartScope {
+pub(super) fn scope(chart_id: &str, account_key: &str, symbol: &str) -> ChartScope {
     ChartScope::new(
         chart_id.to_owned(),
         account_key.to_owned(),
@@ -60,11 +60,11 @@ fn update_for(group: &ChartGroup) -> ChartGroupUpdate {
     }
 }
 
-fn seeded_group(store: &SqliteGroupStore) -> ChartGroup {
+pub(super) fn seeded_group(store: &SqliteGroupStore) -> ChartGroup {
     store.load_groups().expect("the groups load")[0].clone()
 }
 
-fn seeded_group_id(store: &SqliteGroupStore) -> String {
+pub(super) fn seeded_group_id(store: &SqliteGroupStore) -> String {
     seeded_group(store).group_id
 }
 
@@ -90,7 +90,7 @@ fn insert_group_with_chart(
         .expect("the group and its chart are inserted");
 }
 
-fn insert_empty_group(database: &SqliteDatabase, group_id: &str, position: i64) {
+pub(super) fn insert_empty_group(database: &SqliteDatabase, group_id: &str, position: i64) {
     database
         .write(|connection| -> Outcome<()> {
             connection.execute(
@@ -149,7 +149,7 @@ fn set_group_active(database: &SqliteDatabase, group_id: &str, is_active: bool) 
 
 /// One group row exactly as the database keeps it, for the refusal snapshots.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct GroupRow {
+pub(super) struct GroupRow {
     name: Option<String>,
     layout_id: String,
     layout_sizes: Option<String>,
@@ -162,7 +162,7 @@ struct GroupRow {
     is_active: bool,
 }
 
-fn group_row(database: &SqliteDatabase, group_id: &str) -> Option<GroupRow> {
+pub(super) fn group_row(database: &SqliteDatabase, group_id: &str) -> Option<GroupRow> {
     database
         .read(|connection| -> Outcome<Option<GroupRow>> {
             let row = connection
@@ -192,7 +192,7 @@ fn group_row(database: &SqliteDatabase, group_id: &str) -> Option<GroupRow> {
         .expect("the group row reads")
 }
 
-fn chart_count(database: &SqliteDatabase, group_id: &str) -> usize {
+pub(super) fn chart_count(database: &SqliteDatabase, group_id: &str) -> usize {
     let count: i64 = database
         .read(|connection| -> Outcome<i64> {
             let count = connection.query_row(
@@ -206,7 +206,10 @@ fn chart_count(database: &SqliteDatabase, group_id: &str) -> usize {
     usize::try_from(count).expect("the chart count fits")
 }
 
-fn selection_rows(database: &SqliteDatabase, chart_id: &str) -> Vec<(String, String, String)> {
+pub(super) fn selection_rows(
+    database: &SqliteDatabase,
+    chart_id: &str,
+) -> Vec<(String, String, String)> {
     database
         .read(|connection| -> Outcome<Vec<(String, String, String)>> {
             let mut statement = connection.prepare(
@@ -738,11 +741,31 @@ impl ChartGroupStore for StubGroupStore {
         Err(ChartGroupError::Unreadable)
     }
 
+    fn create_group(&self) -> Result<ChartGroup, ChartGroupError> {
+        Err(ChartGroupError::Unreadable)
+    }
+
+    fn activate_group(&self, _group_id: &str) -> Result<(), ChartGroupError> {
+        Err(ChartGroupError::Unreadable)
+    }
+
+    fn reorder_groups(&self, _group_ids: &[String]) -> Result<(), ChartGroupError> {
+        Err(ChartGroupError::Unreadable)
+    }
+
+    fn close_group(&self, _group_id: &str) -> Result<(), ChartGroupError> {
+        Err(ChartGroupError::Unreadable)
+    }
+
     fn create_chart(&self, _group_id: &str) -> Result<GroupChart, ChartGroupError> {
         Err(ChartGroupError::Unreadable)
     }
 
     fn save_selection(&self, _scope: &ChartScope, _timeframe: &str) -> Result<(), ChartGroupError> {
+        Err(ChartGroupError::Unreadable)
+    }
+
+    fn take_over_closed_work(&self, _scope: &ChartScope) -> Result<bool, ChartGroupError> {
         Err(ChartGroupError::Unreadable)
     }
 }
