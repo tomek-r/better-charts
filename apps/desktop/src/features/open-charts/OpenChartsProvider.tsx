@@ -1,0 +1,57 @@
+import { createContext, useState, type ReactNode } from 'react';
+import { useStore } from 'zustand';
+import { useRequiredContext } from '../../shared/context/useRequiredContext';
+import { BridgeSessionScope } from '../bridge/BridgeSessionProvider';
+import { useSharedBridge } from '../bridge/SharedBridgeProvider';
+import { ChartWorkspaceScope } from '../chart/ChartWorkspaceProvider';
+import { ChartSettingsScope } from '../chart/chartSettings/ChartSettingsProvider';
+import { ChartHistoryScope } from '../chart/history/ChartHistoryProvider';
+import type { OpenChart } from './openChart';
+import { activeChartOf, createOpenChartsStore, type OpenChartsStore } from './openChartsStore';
+
+const OpenChartsContext = createContext<OpenChartsStore | null>(null);
+
+/** Holds the window's open charts for its lifetime, so the surfaces they share read the one active chart. */
+export function OpenChartsProvider({ children }: { children: ReactNode }) {
+  const shared = useSharedBridge();
+  // One store for the lifetime of the window: the charts it holds outlive every surface that shows them.
+  const [store] = useState<OpenChartsStore>(() => createOpenChartsStore(shared));
+  return <OpenChartsContext value={store}>{children}</OpenChartsContext>;
+}
+
+function useOpenChartsStore(): OpenChartsStore {
+  return useRequiredContext(OpenChartsContext, 'useOpenCharts must be used inside OpenChartsProvider.');
+}
+
+/** Every chart the window has open, the active one among them. */
+export function useOpenCharts(): readonly OpenChart[] {
+  const store = useOpenChartsStore();
+  return useStore(store, (state) => state.charts);
+}
+
+/** The chart the window's shared surfaces follow. */
+export function useActiveChart(): OpenChart {
+  const store = useOpenChartsStore();
+  return useStore(store, activeChartOf);
+}
+
+/** Nests one chart's four records, so its pane and the surfaces that follow it read that chart alone. */
+export function OpenChartScope({ chart, children }: { chart: OpenChart; children: ReactNode }) {
+  return (
+    <ChartWorkspaceScope workspace={chart.workspace}>
+      <BridgeSessionScope session={chart.session}>
+        <ChartSettingsScope record={chart.settings}>
+          <ChartHistoryScope record={chart.history}>{children}</ChartHistoryScope>
+        </ChartSettingsScope>
+      </BridgeSessionScope>
+    </ChartWorkspaceScope>
+  );
+}
+
+/**
+ * The chart the window's shared surfaces follow. It carries no key, so another chart becoming active
+ * hands those surfaces the other chart's records without remounting them.
+ */
+export function ActiveChartScope({ children }: { children: ReactNode }) {
+  return <OpenChartScope chart={useActiveChart()}>{children}</OpenChartScope>;
+}

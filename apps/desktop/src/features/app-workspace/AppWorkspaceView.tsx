@@ -6,12 +6,11 @@ import { offersTextEditing } from '../../shared/ui/textEditing/textEditingTarget
 import { AccountSwitchGuard } from '../account-switch/AccountSwitchGuard';
 import { AppHeaderView } from '../app-header/AppHeaderView';
 import { AppNotificationsView } from '../app-header/AppNotificationsView';
-import { BridgeSessionProvider } from '../bridge/BridgeSessionProvider';
 import { SharedBridgeProvider } from '../bridge/SharedBridgeProvider';
 import { useBridgeMarketSelector, useTauriAvailable } from '../bridge/bridgeSelectors';
-import { ChartWorkspaceProvider } from '../chart/ChartWorkspaceProvider';
 import { ChartWorkspaceView } from '../chart/ChartWorkspaceView';
-import { ChartSettingsProvider } from '../chart/chartSettings/ChartSettingsProvider';
+import { ChartSettingsEffects } from '../chart/chartSettings/ChartSettingsEffects';
+import { ActiveChartScope, OpenChartScope, OpenChartsProvider, useOpenCharts } from '../open-charts/OpenChartsProvider';
 import { DrawingSettingsProvider } from '../tools/drawingSettings/DrawingSettingsProvider';
 import { DrawingToolRail } from '../tools/rail/DrawingToolRail';
 import { useActivateChartTool } from '../tools/rail/useActivateChartTool';
@@ -150,45 +149,60 @@ function OrderTicketPanel() {
   );
 }
 
+/**
+ * The settings effects of every open chart, each inside its own chart's scope and after the app's shared
+ * surfaces, so they still run once per chart and after the lifecycle has run.
+ */
+function OpenChartSettingsEffects() {
+  const charts = useOpenCharts();
+  return (
+    <>
+      {charts.map((chart) => (
+        <OpenChartScope key={chart.key} chart={chart}>
+          <ChartSettingsEffects record={chart.settings} />
+        </OpenChartScope>
+      ))}
+    </>
+  );
+}
+
 export function AppWorkspaceView() {
   return (
     <SharedBridgeProvider>
       <DrawingToolSettingsProvider>
-        <ChartWorkspaceProvider>
-          <BridgeSessionProvider>
-            {/* The chart's settings come from the chart, account and symbol the bridge reports. */}
-            <ChartSettingsProvider>
-              <AppSettingsScope>
-                <MousePointerKeeper />
-                <SymbolSearchProvider>
-                  <AppHeaderFeature />
-                  <SymbolSearchView />
-                </SymbolSearchProvider>
-                <DrawingToolsView />
-                <SideDrawerStrip />
-                <ExecutionProvider>
-                  <main className="dashboard">
-                    {/* One settings dialog each for the chart's drawings and its indicators, shared the same way. */}
-                    <DrawingSettingsProvider>
-                      <IndicatorSettingsProvider>
-                        <IndicatorActionsMenuProvider>
-                          <ChartWorkspaceView />
-                          <ObjectTreeDrawer />
-                        </IndicatorActionsMenuProvider>
-                      </IndicatorSettingsProvider>
-                    </DrawingSettingsProvider>
-                    <OrderTicketProvider>
-                      <OrderTicketPanel />
-                      <AppLifecycle />
-                      <AccountSwitchGuard />
-                      <SymbolChangeTicketReset />
-                    </OrderTicketProvider>
-                  </main>
-                </ExecutionProvider>
-              </AppSettingsScope>
-            </ChartSettingsProvider>
-          </BridgeSessionProvider>
-        </ChartWorkspaceProvider>
+        <OpenChartsProvider>
+          <ActiveChartScope>
+            <AppSettingsScope>
+              <MousePointerKeeper />
+              <SymbolSearchProvider>
+                <AppHeaderFeature />
+                <SymbolSearchView />
+              </SymbolSearchProvider>
+              <DrawingToolsView />
+              <SideDrawerStrip />
+              <ExecutionProvider>
+                <main className="dashboard">
+                  {/* One settings dialog each for the chart's drawings and its indicators, shared the same way. */}
+                  <DrawingSettingsProvider>
+                    <IndicatorSettingsProvider>
+                      <IndicatorActionsMenuProvider>
+                        <ChartWorkspaceView />
+                        <ObjectTreeDrawer />
+                      </IndicatorActionsMenuProvider>
+                    </IndicatorSettingsProvider>
+                  </DrawingSettingsProvider>
+                  <OrderTicketProvider>
+                    <OrderTicketPanel />
+                    <AppLifecycle />
+                    <AccountSwitchGuard />
+                    <SymbolChangeTicketReset />
+                  </OrderTicketProvider>
+                </main>
+              </ExecutionProvider>
+            </AppSettingsScope>
+            <OpenChartSettingsEffects />
+          </ActiveChartScope>
+        </OpenChartsProvider>
       </DrawingToolSettingsProvider>
     </SharedBridgeProvider>
   );

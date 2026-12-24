@@ -1,11 +1,11 @@
-import { createContext, useCallback, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useCallback, useMemo, useSyncExternalStore, type ReactNode } from 'react';
 import { useRequiredContext } from '../../../shared/context/useRequiredContext';
 import { samePlainValue } from '../../../shared/samePlainValue';
 import type { ChartDrawingRecord } from '../engine/drawings/drawingRecord';
 import { useChartResources } from '../ChartWorkspaceProvider';
 import { useChartSettings } from '../chartSettings/ChartSettingsProvider';
 import { type ChartHistories, type ChartHistoryState, type ChartHistorySteps } from './chartHistory';
-import { createChartHistoryRecord, type ChartHistoryRecord } from './chartHistoryRecord';
+import type { ChartHistoryRecord } from './chartHistoryRecord';
 
 /** What the history offers the chart: the ways to move through its steps. */
 export interface ChartHistoryCommands {
@@ -97,21 +97,11 @@ export function ChartHistoryScope({ record, children }: { record: ChartHistoryRe
   return <ChartHistoryContext value={store}>{children}</ChartHistoryContext>;
 }
 
-/**
- * The chart's undo history: every change of its drawings and of the settings it keeps is one step,
- * and undo or redo puts one step back on the chart. The steps live as long as the chart does.
- */
-export function ChartHistoryProvider({ children }: { children: ReactNode }) {
-  // One record for the lifetime of the chart, so its steps outlive the scope on screen.
-  const [record] = useState<ChartHistoryRecord>(createChartHistoryRecord);
-  return <ChartHistoryScope record={record}>{children}</ChartHistoryScope>;
-}
-
 /** The undo and redo commands of the chart's history. */
 export function useChartHistoryCommands(): ChartHistoryCommands {
   const { undo, redo } = useRequiredContext(
     ChartHistoryContext,
-    'useChartHistoryCommands must be used inside ChartHistoryProvider.',
+    'useChartHistoryCommands must be used inside ChartHistoryScope.',
   );
   return useMemo<ChartHistoryCommands>(() => ({ undo, redo }), [redo, undo]);
 }
@@ -120,7 +110,7 @@ export function useChartHistoryCommands(): ChartHistoryCommands {
 export function useChartHistorySteps(): ChartHistorySteps {
   const { histories } = useRequiredContext(
     ChartHistoryContext,
-    'useChartHistorySteps must be used inside ChartHistoryProvider.',
+    'useChartHistorySteps must be used inside ChartHistoryScope.',
   );
   const { subscribe, snapshot } = useMemo(() => historyStepsStore(histories), [histories]);
   return useSyncExternalStore(subscribe, snapshot);
@@ -130,7 +120,7 @@ export function useChartHistorySteps(): ChartHistorySteps {
 export function useChartHistoryRecording(): ChartHistoryRecording {
   const { histories, restoringRef } = useRequiredContext(
     ChartHistoryContext,
-    'useChartHistoryRecording must be used inside ChartHistoryProvider.',
+    'useChartHistoryRecording must be used inside ChartHistoryScope.',
   );
   return useMemo<ChartHistoryRecording>(() => ({ histories, restoringRef }), [histories, restoringRef]);
 }

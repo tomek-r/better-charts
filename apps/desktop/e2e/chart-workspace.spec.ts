@@ -6,8 +6,12 @@ import { DEFAULT_TIMEFRAME } from '../src/shared/bridge/timeframes';
  * One chart's workspace, created outside React: two workspaces share nothing, a level drag records its draft
  * and raises the trading sync tick by one, and the drag dispatches only through an open execution gate. Bridge
  * sessions on one shared part keep their own refs, stores and history requests. Settings and history records
- * keep their own chart id, loaded state and steps, and start on the chart id their caller names.
+ * keep their own chart id, loaded state and steps, and start on the chart id their caller names. Open charts on
+ * one shared part keep their own workspace, session, settings and history, and the window's open charts start
+ * on one chart that is active and follow the active key.
  */
+
+const UNKNOWN_CHART_KEY = 'open-chart-missing';
 
 test('two workspaces keep their own active tool and pending modification', async ({ page }) => {
   await gotoHarness(page, {});
@@ -121,4 +125,43 @@ test('two history records keep their own steps', async ({ page }) => {
   });
   expect(isolation.secondSteps).toEqual(isolation.freshSteps);
   expect(isolation.firstSteps).not.toEqual(isolation.freshSteps);
+});
+
+test('the open charts start on one chart, which is the active one', async ({ page }) => {
+  await gotoHarness(page, {});
+  const startup = await page.evaluate(async () => {
+    const chartWorkspace = await (window as unknown as HarnessWindow).__E2E_HARNESS__.chartWorkspace();
+    return chartWorkspace.readOpenChartsStartup();
+  });
+  expect(startup).toEqual({
+    chartCount: 1,
+    activeKeyNamesItsChart: true,
+    activeChartIsTheOnlyChart: true,
+  });
+});
+
+test('two open charts on one shared part share only its connection store', async ({ page }) => {
+  await gotoHarness(page, {});
+  const isolation = await page.evaluate(async () => {
+    const chartWorkspace = await (window as unknown as HarnessWindow).__E2E_HARNESS__.chartWorkspace();
+    return chartWorkspace.readOpenChartIsolation();
+  });
+  expect(isolation).toEqual({
+    distinctWorkspaces: true,
+    distinctSessions: true,
+    distinctSettings: true,
+    distinctHistories: true,
+    distinctMarketStores: true,
+    sharedConnectionStore: true,
+  });
+});
+
+test('the active chart follows the active key and an unknown key is refused by name', async ({ page }) => {
+  await gotoHarness(page, {});
+  const selection = await page.evaluate(async () => {
+    const chartWorkspace = await (window as unknown as HarnessWindow).__E2E_HARNESS__.chartWorkspace();
+    return chartWorkspace.readActiveChartSelection();
+  });
+  expect(selection.followedSecondChart).toBe(true);
+  expect(selection.unknownKeyError).toContain(UNKNOWN_CHART_KEY);
 });

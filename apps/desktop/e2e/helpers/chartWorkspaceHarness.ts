@@ -9,6 +9,8 @@ import { createSharedBridgeStores } from '../../src/features/bridge/bridgeSessio
 import { createBridgeStartup } from '../../src/features/bridge/bridgeStartup';
 import type { SharedBridge } from '../../src/features/bridge/SharedBridgeProvider';
 import { CHART_TOOL_PLUGINS, DEFAULT_CHART_TOOL_ID } from '../../src/features/tools/registry';
+import { createOpenChart } from '../../src/features/open-charts/openChart';
+import { activeChartOf, createOpenChartsStore } from '../../src/features/open-charts/openChartsStore';
 import { DEFAULT_TIMEFRAME } from '../../src/shared/bridge/timeframes';
 import type { PendingModification } from '../../src/shared/bridge/types';
 
@@ -20,6 +22,9 @@ const SESSION_CHART_ERROR = 'history unavailable';
 const RECORD_CHART_ID = 'chart-one';
 const RECORD_SCOPE_KEY = `${RECORD_CHART_ID}\naccount-one\nEURUSD`;
 const TIME_ZONE_ALTERNATIVES = ['Asia/Tokyo', 'Europe/Berlin'] as const;
+const FIRST_OPEN_CHART_KEY = 'open-chart-one';
+const SECOND_OPEN_CHART_KEY = 'open-chart-two';
+const UNKNOWN_CHART_KEY = 'open-chart-missing';
 
 const HELD_DRAFT: PendingModification = {
   kind: 'positionModify',
@@ -228,4 +233,55 @@ export function readChartHistoryRecordIsolation() {
     secondSteps: secondRecord.histories.steps(),
     freshSteps,
   };
+}
+
+/** A window's open charts start on the one chart it opens, and that chart is the active one. */
+export function readOpenChartsStartup() {
+  const store = createOpenChartsStore(createSharedPart());
+  const { charts, activeKey } = store.getState();
+  const activeChart = activeChartOf(store.getState());
+  return {
+    chartCount: charts.length,
+    activeKeyNamesItsChart: activeChart.key === activeKey,
+    activeChartIsTheOnlyChart: charts.length === 1 && charts[0] === activeChart,
+  };
+}
+
+/** Two open charts on one shared bridge part keep their own four records and share the connection store. */
+export function readOpenChartIsolation() {
+  const shared = createSharedPart();
+  const firstChart = createOpenChart({ shared, key: FIRST_OPEN_CHART_KEY });
+  const secondChart = createOpenChart({ shared, key: SECOND_OPEN_CHART_KEY });
+
+  return {
+    distinctWorkspaces: firstChart.workspace !== secondChart.workspace,
+    distinctSessions: firstChart.session !== secondChart.session,
+    distinctSettings: firstChart.settings !== secondChart.settings,
+    distinctHistories: firstChart.history !== secondChart.history,
+    distinctMarketStores: firstChart.session.stores.market !== secondChart.session.stores.market,
+    sharedConnectionStore: firstChart.session.stores.connection === secondChart.session.stores.connection,
+  };
+}
+
+/** With two charts open the active chart follows the active key, and an unknown key is refused by name. */
+export function readActiveChartSelection() {
+  const shared = createSharedPart();
+  const store = createOpenChartsStore(shared);
+  const [firstChart] = store.getState().charts;
+  if (firstChart === undefined) {
+    throw new Error('the open charts store opened no chart to select');
+  }
+  const secondChart = createOpenChart({ shared, key: SECOND_OPEN_CHART_KEY });
+  store.setters.setCharts([firstChart, secondChart]);
+  store.setters.setActiveKey(secondChart.key);
+  const followedSecondChart = activeChartOf(store.getState()) === secondChart;
+
+  store.setters.setActiveKey(UNKNOWN_CHART_KEY);
+  let unknownKeyError = 'no error';
+  try {
+    activeChartOf(store.getState());
+  } catch (error: unknown) {
+    unknownKeyError = error instanceof Error ? error.message : 'not an error';
+  }
+  return { followedSecondChart, unknownKeyError };
 }
