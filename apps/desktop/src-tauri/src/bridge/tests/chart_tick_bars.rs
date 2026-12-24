@@ -2112,7 +2112,7 @@ fn a_background_chart_draws_its_own_tick_bars() {
 }
 
 #[test]
-fn a_switch_keeps_both_reads_and_the_live_tail_follows_the_new_active_chart() {
+fn a_switch_keeps_both_reads_and_each_live_tail_follows_its_own_chart() {
     let feed = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
     let (state, recorded, second) = drawn_chart_pair(&feed);
     let events: Arc<dyn BridgeEvents> = recorded.clone();
@@ -2124,7 +2124,7 @@ fn a_switch_keeps_both_reads_and_the_live_tail_follows_the_new_active_chart() {
 
     let quote_time_ms = NOW_MS + QUOTE_MOVE_MS;
     assert!(
-        accept_quote(&events, &state, SESSION, quote_at(SYMBOL, quote_time_ms)).is_some(),
+        accept_quote(&events, &second, SESSION, quote_at(SYMBOL, quote_time_ms)).is_some(),
         "the active chart's own quote is accepted"
     );
     let (request_id, _, _) = claim_live_tail_page(&state);

@@ -1,10 +1,12 @@
 //! Handler for the EA's `tick_stream` frames: the chart symbol's ticks, pushed
-//! as the EA reads them, extend the host's live tick stream.
+//! as the EA reads them, extend the live tick stream of every open chart
+//! showing that symbol.
 
-use super::{claim_for_session, Inbound, InboundOutcome};
+use super::{claim_for_session, BridgeState, Inbound, InboundOutcome};
 use trading_core::protocol::{Envelope, ErrorCode, TickStream};
 
-/// `tick_stream`: keep the chart symbol's pushed ticks for the live tick reads.
+/// `tick_stream`: keep the pushed ticks for the live tick reads of every open
+/// chart that shows the frame's symbol.
 pub(crate) async fn tick_stream(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
     let Ok(frame) = serde_json::from_value::<TickStream>(message.payload) else {
         return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, "invalid tick stream");
@@ -30,25 +32,30 @@ pub(crate) async fn tick_stream(inbound: &Inbound<'_>, message: Envelope) -> Inb
         if frame.validate(max_ticks).is_err() {
             return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, "invalid tick stream");
         }
-        // The stream holds the chart symbol alone: a frame of another symbol is
-        // from before a chart symbol change and has nowhere to go.
-        let chart_symbol = inbound
-            .state
-            .active_market()
-            .lock()
-            .expect("market mutex poisoned")
-            .symbol
-            .clone();
-        if chart_symbol.as_deref() != Some(frame.symbol.as_str()) {
-            return InboundOutcome::Continue;
+        for chart in inbound.state.open_charts() {
+            extend_live_ticks_of_symbol(&chart, &frame);
         }
-        inbound
-            .state
-            .live_ticks
-            .lock()
-            .expect("live ticks mutex poisoned")
-            .extend(&frame);
         InboundOutcome::Continue
     })
     .unwrap_or(InboundOutcome::Continue)
+}
+
+/// Extends the live ticks of `chart` with `frame` when the chart shows the frame's
+/// symbol; a chart's stream holds its own symbol alone, so a frame of another
+/// symbol has nowhere to go there.
+fn extend_live_ticks_of_symbol(chart: &BridgeState, frame: &TickStream) {
+    let chart_symbol = chart
+        .market
+        .lock()
+        .expect("market mutex poisoned")
+        .symbol
+        .clone();
+    if chart_symbol.as_deref() != Some(frame.symbol.as_str()) {
+        return;
+    }
+    chart
+        .live_ticks
+        .lock()
+        .expect("live ticks mutex poisoned")
+        .extend(frame);
 }

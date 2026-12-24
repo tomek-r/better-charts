@@ -634,10 +634,10 @@ fn streamed_end_past_quote(state: &BridgeState, quote_time_ms: i64) -> Option<i6
     (end_ms > quote_time_ms).then_some(end_ms)
 }
 
-/// The symbol the chart shows: the live reads follow no other.
+/// The symbol the chart the handle works on shows: the live reads follow no other.
 fn market_symbol(state: &BridgeState) -> Option<String> {
     state
-        .active_market()
+        .market
         .lock()
         .expect("market mutex poisoned")
         .symbol

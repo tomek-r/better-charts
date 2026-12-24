@@ -304,7 +304,10 @@ pub(crate) fn preflight_stop_distance(
     request: &OrderCheckRequest,
 ) -> Result<(), String> {
     let metadata = with_cached_symbol(state, &request.symbol, |entry| Some(entry.clone()));
-    let quote = state.quote.lock().expect("quote mutex poisoned").clone();
+    // The order ticket works on the active chart, so the quote the stop distance
+    // is checked against is the active chart's, whichever chart the handle names.
+    let active = state.active_chart();
+    let quote = active.quote.lock().expect("quote mutex poisoned").clone();
     let (Some(metadata), Some(quote)) = (metadata, quote) else {
         return Ok(());
     };

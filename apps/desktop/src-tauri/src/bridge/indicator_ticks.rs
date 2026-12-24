@@ -264,10 +264,10 @@ pub(crate) fn clear_indicator_ticks(chart: &BridgeState) {
     ticks_slots(chart).clear();
 }
 
-/// Drops the streamed live ticks the host shares across charts, which a new session or another chart
-/// symbol makes stale. Every chart's own reads, its live profile windows and the frontend's reads
-/// stay: the caller drops a chart's live profile, footprint feed and tick reads on the chart whose
-/// symbol changed or on every chart of a new session.
+/// Drops the streamed live ticks of the chart the handle works on, which a new session or another
+/// chart symbol makes stale. Every chart's own reads, its live profile windows and the frontend's
+/// reads stay: the caller drops a chart's live profile, footprint feed and tick reads on the chart
+/// whose symbol changed, and holds a handle on every open chart for a new session.
 pub(crate) fn reset_live_ticks(state: &BridgeState) {
     state
         .live_ticks

@@ -152,11 +152,15 @@ fn holds_profile_load(chart: &BridgeState) -> bool {
 }
 
 #[test]
-fn switching_to_another_symbol_clears_the_order_check_risk_and_quote() {
+fn switching_to_another_symbol_clears_the_order_check_risk_and_the_newly_active_charts_quote() {
     let bridge = ready_bridge_for("NAS");
     open_background_chart(&bridge, Some("EURUSD"), Some("M5"));
     populate_risk_state(&bridge, "NAS");
+    let second = bridge
+        .for_chart(Some(SECOND_CHART))
+        .expect("the second chart should be open");
     *bridge.quote.lock().unwrap() = Some(quote_view("NAS"));
+    *second.quote.lock().unwrap() = Some(quote_view("EURUSD"));
 
     show_both_charts(&bridge, SECOND_CHART).unwrap();
 
@@ -164,7 +168,20 @@ fn switching_to_another_symbol_clears_the_order_check_risk_and_quote() {
     assert!(bridge.pending_risk.lock().unwrap().is_none());
     assert!(bridge.expected_risk.lock().unwrap().is_none());
     assert!(bridge.last_risk_quote.lock().unwrap().is_none());
-    assert!(bridge.quote.lock().unwrap().is_none());
+    assert!(
+        second.quote.lock().unwrap().is_none(),
+        "the newly active chart's quote is cleared"
+    );
+    assert_eq!(
+        bridge
+            .quote
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|quote| quote.symbol.clone()),
+        Some("NAS".to_owned()),
+        "the chart the switch leaves keeps its own quote"
+    );
 }
 
 #[test]

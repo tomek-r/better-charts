@@ -640,12 +640,20 @@ fn end_session(
     invalidate_validated_order_check(state);
     clear_request_slots(state);
     end_chart_profiles(state);
-    *state.quote.lock().expect("quote mutex poisoned") = None;
+    clear_open_chart_quotes(state);
     if matches!(ending, SessionEnding::Disconnected) {
         // Session close (F-1) for a lost connection: the in-flight command is
         // journaled `unknown` (never retried automatically) and every queued
         // command is dropped with a `QueueDropped` journal event — never
         // replayed into a future session.
         adapter.session_closed();
+    }
+}
+
+/// Drops the quote every open chart holds: a quote of the ended session says
+/// nothing about the next one.
+fn clear_open_chart_quotes(state: &BridgeState) {
+    for chart in state.open_charts() {
+        *chart.quote.lock().expect("quote mutex poisoned") = None;
     }
 }

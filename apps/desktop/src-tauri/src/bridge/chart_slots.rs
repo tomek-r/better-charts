@@ -1,15 +1,15 @@
-//! The state one chart owns inside the bridge: its market snapshot, the
-//! history window it asked for, the older-history page it paged back, the
-//! indicator series it awaits, the indicator ticks it reads, the tick bars
-//! read it draws, the trades its bars hold, the footprint it publishes and the
-//! tick profile it loads and keeps live. A bridge function works on one chart
-//! at a time and reads these slots through [`super::state::BridgeState`]'s
-//! deref.
+//! The state one chart owns inside the bridge: its market snapshot, the latest
+//! quote of its symbol, the ticks the EA streamed for it, the history window it
+//! asked for, the older-history page it paged back, the indicator series it
+//! awaits, the indicator ticks it reads, the tick bars read it draws, the trades
+//! its bars hold, the footprint it publishes and the tick profile it loads and
+//! keeps live. A bridge function works on one chart at a time and reads these
+//! slots through [`super::state::BridgeState`]'s deref.
 
 use super::indicator_series::IndicatorSeriesState;
 use super::indicator_ticks::IndicatorTicksState;
 use super::state::{ChartTickReads, MarketSnapshot, TickProfileRequest};
-use super::TickCacheController;
+use super::{QuoteView, TickCacheController};
 use crate::chart_footprint::ChartFootprintState;
 use crate::footprint_feed::FootprintFeed;
 use std::sync::{Arc, Mutex};
@@ -18,6 +18,11 @@ use trading_core::protocol::HistoryRequest;
 #[derive(Clone, Default)]
 pub(crate) struct ChartSlots {
     pub(crate) market: Arc<Mutex<MarketSnapshot>>,
+    /// The latest quote of the chart's symbol.
+    pub(crate) quote: Arc<Mutex<Option<QuoteView>>>,
+    /// The chart symbol's ticks the EA pushed as `tick_stream` frames, as far back as this chart's
+    /// live reads may ask; see `live_ticks`.
+    pub(crate) live_ticks: Arc<Mutex<super::live_ticks::LiveTickStream>>,
     pub(crate) pending_history: Arc<Mutex<Option<HistoryRequest>>>,
     pub(crate) expected_history: Arc<Mutex<Option<(String, HistoryRequest)>>>,
     /// One older-history page, kept apart from [`Self::pending_history`] so lazy

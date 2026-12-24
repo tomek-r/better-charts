@@ -199,29 +199,31 @@ fn answer_history_window(
     (InboundOutcome::Continue, active)
 }
 
-/// `bar_update`: fold accepted live bars into the market snapshot.
+/// `bar_update`: fold accepted live bars into the market snapshot of every open
+/// chart showing the bar's symbol and timeframe.
 pub(crate) async fn bar_update(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
     let Ok(update) = serde_json::from_value::<BarUpdate>(message.payload) else {
         return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, "invalid bar update");
     };
-    match accept_bar_update(inbound.state, inbound.session_id, &update) {
-        BarUpdateAcceptance::Applied => {
-            let _ = claim_for_session(inbound.state, inbound.session_id, || {
-                emit_bar_update(inbound, &update);
-            });
-        }
-        BarUpdateAcceptance::Stale => {}
-        BarUpdateAcceptance::Invalid => {
-            return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, "invalid bar update");
+    for chart in inbound.state.open_charts() {
+        match accept_bar_update(&chart, inbound.session_id, &update) {
+            BarUpdateAcceptance::Applied => {
+                let _ = claim_for_session(inbound.state, inbound.session_id, || {
+                    emit_bar_update(inbound, &chart, &update);
+                });
+            }
+            BarUpdateAcceptance::Stale => {}
+            BarUpdateAcceptance::Invalid => {
+                return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, "invalid bar update");
+            }
         }
     }
     InboundOutcome::Continue
 }
 
-/// Emits the accepted `update` of the active chart, tagged with that chart's id.
-fn emit_bar_update(inbound: &Inbound<'_>, update: &BarUpdate) {
-    let chart = inbound.state.active_chart();
-    super::state::bridge_emit_for_chart(inbound.events, &chart, "bar-update", update);
+/// Emits the accepted `update` of `chart`, tagged with that chart's id.
+fn emit_bar_update(inbound: &Inbound<'_>, chart: &BridgeState, update: &BarUpdate) {
+    super::state::bridge_emit_for_chart(inbound.events, chart, "bar-update", update);
 }
 
 /// `portfolio_snapshot`: accept only snapshots bound to the current account.
@@ -276,13 +278,21 @@ pub(crate) async fn account_snapshot(inbound: &Inbound<'_>, message: Envelope) -
     InboundOutcome::Continue
 }
 
-/// `quote_update`: accept a fresh quote for the active chart; malformed
-/// quotes are dropped silently, exactly as before.
+/// `quote_update`: offer a fresh quote to every open chart; malformed quotes
+/// are dropped silently, exactly as before, and one `quote-update` goes out when
+/// at least one chart took it.
 pub(crate) async fn quote_update(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
     let Ok(quote) = serde_json::from_value::<QuoteUpdate>(message.payload) else {
         return InboundOutcome::Continue;
     };
-    if let Some(view) = accept_quote(inbound.events, inbound.state, inbound.session_id, quote) {
+    let mut accepted = None;
+    for chart in inbound.state.open_charts() {
+        let view = accept_quote(inbound.events, &chart, inbound.session_id, quote.clone());
+        if accepted.is_none() {
+            accepted = view;
+        }
+    }
+    if let Some(view) = accepted {
         let _ = claim_for_session(inbound.state, inbound.session_id, || {
             bridge_emit(inbound.events, "quote-update", view);
         });

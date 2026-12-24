@@ -68,8 +68,13 @@ pub(crate) fn get_market_snapshot(
 }
 
 #[tauri::command]
-pub(crate) fn get_quote_snapshot(state: State<'_, BridgeState>) -> Option<QuoteView> {
-    state.quote.lock().expect("quote mutex poisoned").clone()
+pub(crate) fn get_quote_snapshot(
+    state: State<'_, BridgeState>,
+    chart_id: Option<String>,
+) -> Result<Option<QuoteView>, String> {
+    let chart = state.for_chart(chart_id.as_deref())?;
+    let quote = chart.quote.lock().expect("quote mutex poisoned").clone();
+    Ok(quote)
 }
 
 #[tauri::command]

@@ -173,6 +173,132 @@ pub(super) async fn published_event(attached: &Attached, event: &str) -> serde_j
     emitted(&attached.harness, event)
 }
 
+/// The symbol and timeframe both open charts show in the bar and quote test.
+const SHOWN_SYMBOL: &str = "EURUSD";
+const SHOWN_TIMEFRAME: &str = "M5";
+
+/// The payloads of every `event` the harness has emitted.
+fn event_payloads(attached: &Attached, event: &str) -> Vec<serde_json::Value> {
+    attached
+        .harness
+        .events
+        .events()
+        .into_iter()
+        .filter(|(name, _)| name == event)
+        .map(|(_, payload)| payload)
+        .collect()
+}
+
+/// Makes both open charts show `symbol` and `timeframe`.
+fn show_on_both_charts(attached: &Attached, second: &BridgeState, symbol: &str, timeframe: &str) {
+    for chart in [&attached.harness.state, second] {
+        let mut market = chart.market.lock().expect("market mutex poisoned");
+        market.symbol = Some(symbol.into());
+        market.timeframe = Some(timeframe.into());
+    }
+}
+
+#[tokio::test]
+async fn bar_and_quote_updates_are_published_for_the_charts_that_show_them() {
+    let (mut attached, second) = attach_two_chart_reader().await;
+    show_on_both_charts(&attached, &second, SHOWN_SYMBOL, SHOWN_TIMEFRAME);
+
+    let bar = BridgeClient::envelope(
+        MessageType::BarUpdate,
+        "bar-shown",
+        Some(&attached.handshake.session),
+        serde_json::json!({
+            "symbol": SHOWN_SYMBOL,
+            "timeframe": SHOWN_TIMEFRAME,
+            "candle": candle_json(1_000),
+        }),
+    );
+    attached.ea.send(bar).await.unwrap();
+    let quote = BridgeClient::envelope(
+        MessageType::QuoteUpdate,
+        "quote-shown",
+        Some(&attached.handshake.session),
+        serde_json::json!({
+            "symbol": SHOWN_SYMBOL,
+            "time_ms": 1_000,
+            "bid": "1.10000",
+            "ask": "1.10020",
+            "last": "1.10010",
+            "volume": 1,
+            "volume_real": "1",
+            "flags": 0,
+        }),
+    );
+    attached.ea.send(quote).await.unwrap();
+
+    let _ = published_event(&attached, "bar-update").await;
+    let _ = published_event(&attached, "quote-update").await;
+    assert!(
+        wait_until(FRAME_DEADLINE, || {
+            event_payloads(&attached, "bar-update").len() == 2
+                && event_payloads(&attached, "quote-update").len() == 1
+        })
+        .await,
+        "the shown bar and quote are published"
+    );
+    let bar_events = event_payloads(&attached, "bar-update");
+    let mut chart_ids: Vec<&str> = bar_events
+        .iter()
+        .map(|payload| {
+            payload["chartId"]
+                .as_str()
+                .expect("a bar update names its chart")
+        })
+        .collect();
+    chart_ids.sort();
+    assert_eq!(chart_ids, vec!["main", SECOND_CHART]);
+    assert_eq!(
+        event_payloads(&attached, "quote-update").len(),
+        1,
+        "a quote update is published once"
+    );
+
+    let unshown_bar = BridgeClient::envelope(
+        MessageType::BarUpdate,
+        "bar-unshown",
+        Some(&attached.handshake.session),
+        serde_json::json!({
+            "symbol": "GBPUSD",
+            "timeframe": "M1",
+            "candle": candle_json(1_000),
+        }),
+    );
+    attached.ea.send(unshown_bar).await.unwrap();
+    let unshown_quote = BridgeClient::envelope(
+        MessageType::QuoteUpdate,
+        "quote-unshown",
+        Some(&attached.handshake.session),
+        serde_json::json!({
+            "symbol": "GBPUSD",
+            "time_ms": 1_000,
+            "bid": "1.30000",
+            "ask": "1.30020",
+            "last": "1.30010",
+            "volume": 1,
+            "volume_real": "1",
+            "flags": 0,
+        }),
+    );
+    attached.ea.send(unshown_quote).await.unwrap();
+    assert_ea_session_alive(&mut attached, "hb-unshown", 1).await;
+
+    assert_eq!(
+        event_payloads(&attached, "bar-update").len(),
+        2,
+        "a bar no chart shows emits no bar-update"
+    );
+    assert_eq!(
+        event_payloads(&attached, "quote-update").len(),
+        1,
+        "a quote no chart shows emits no quote-update"
+    );
+}
+
 #[tokio::test]
 async fn a_window_answer_fills_only_the_chart_that_asked_for_it() {
     let (mut attached, second) = attach_two_chart_reader().await;

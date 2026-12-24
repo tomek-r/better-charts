@@ -19,13 +19,13 @@ export async function fetchSharedBridgeState() {
 }
 
 /**
- * The chart's share of what the bridge holds at startup: the market snapshot through the chart's bridge,
- * since each chart owns its market, and the quote of the symbol it shows.
+ * The chart's share of what the bridge holds at startup: the market snapshot and the quote of the
+ * symbol it shows, both through the chart's bridge, since each chart owns its market and its quote.
  */
 export async function fetchChartBridgeState(chartBridge: ChartBridge) {
   const [market, quote] = await Promise.all([
     chartBridge.invoke<MarketSnapshot>('get_market_snapshot'),
-    invoke<QuoteSnapshot | null>('get_quote_snapshot'),
+    chartBridge.invoke<QuoteSnapshot | null>('get_quote_snapshot'),
   ]);
   return { market, quote };
 }

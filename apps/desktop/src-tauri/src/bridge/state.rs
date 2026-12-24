@@ -1,5 +1,5 @@
 use super::{
-    AccountView, ChartSelectionMemory, HeldChartTickRead, MarketCandle, PortfolioView, QuoteView,
+    AccountView, ChartSelectionMemory, HeldChartTickRead, MarketCandle, PortfolioView,
     SymbolCacheState,
 };
 use serde::{Deserialize, Serialize};
@@ -324,8 +324,6 @@ pub(crate) struct BridgeState {
     /// Whether the EA pushes the chart symbol's ticks as `tick_stream` frames. Both peers negotiate
     /// it in the handshake, so it is off until the connected EA reports it.
     pub(crate) tick_stream: Arc<Mutex<bool>>,
-    /// The chart symbol's ticks the EA pushed as `tick_stream` frames; see `live_ticks`.
-    pub(crate) live_ticks: Arc<Mutex<super::live_ticks::LiveTickStream>>,
     /// Every open chart and the active one, shared by all handles.
     pub(crate) charts: Arc<Mutex<super::chart_registry::ChartRegistry>>,
     /// The turn order of the tick reads, shared by every open chart: which one
@@ -355,7 +353,6 @@ pub(crate) struct BridgeState {
     pub(crate) pending_symbol_info: Arc<Mutex<Option<SymbolInfoRequest>>>,
     pub(crate) expected_symbol_info: Arc<Mutex<Option<(String, SymbolInfoRequest)>>>,
     pub(crate) symbol_cache: Arc<Mutex<SymbolCacheState>>,
-    pub(crate) quote: Arc<Mutex<Option<QuoteView>>>,
     pub(crate) account: Arc<Mutex<Option<AccountView>>>,
     pub(crate) portfolio: Arc<Mutex<Option<PortfolioView>>>,
     /// Latest broker quote, bound to its originating session; display projection only.

@@ -217,15 +217,17 @@ pub(crate) async fn run_handshake(
             .expect("tick controller mutex poisoned")
             .clear();
     }
-    // The streamed ticks, the profile requests and the reserved keys every chart
-    // still awaited belong to the session that asked for them too, and so do the
-    // symbols the previous broker had no history for: another account or broker
-    // may list them.
+    // The streamed ticks of every open chart, the profile requests and the
+    // reserved keys every chart still awaited belong to the session that asked
+    // for them too, and so do the symbols the previous broker had no history
+    // for: another account or broker may list them.
     clear_unavailable_other_symbols(state);
     // Symbols and broker metadata belong to one `login@server`: rebind the
     // mirror so another account or broker never sees them.
     state.bind_symbol_cache_account(&hello_payload.account_login, &hello_payload.broker_server);
-    reset_live_ticks(state);
+    for chart in state.open_charts() {
+        reset_live_ticks(&chart);
+    }
     clear_request_slots(state);
     *state
         .pending_symbol_info
