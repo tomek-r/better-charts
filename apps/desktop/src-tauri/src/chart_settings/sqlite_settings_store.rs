@@ -5,7 +5,7 @@
 use super::{
     error::ChartSettingsError,
     settings_document::SettingsDocument,
-    store::{ChartLayoutEntry, ChartSettings, ChartSettingsStore},
+    store::{ChartSettings, ChartSettingsStore},
 };
 use crate::chart_database::ChartScope;
 use sqlite_store::{
@@ -17,13 +17,6 @@ use std::sync::Arc;
 /// The template a chart created by this store starts on. The migration that introduced the charts
 /// seeds the same id, so every chart names a template the frontend can look up.
 pub(crate) const DEFAULT_TEMPLATE_ID: &str = "default";
-
-const SELECT_LAYOUT: &str = "\
-SELECT charts.chart_id, charts.group_id, charts.template_id
-FROM charts
-JOIN chart_groups AS groups ON groups.group_id = charts.group_id
-WHERE groups.closed_order IS NULL
-ORDER BY groups.position, charts.position";
 
 const INSERT_GROUP: &str = "\
 INSERT INTO chart_groups (group_id, position)
@@ -83,12 +76,6 @@ impl SqliteChartSettingsStore {
 }
 
 impl ChartSettingsStore for SqliteChartSettingsStore {
-    fn load_layout(&self) -> Result<Vec<ChartLayoutEntry>, ChartSettingsError> {
-        self.database
-            .write(read_or_seed_layout)
-            .map_err(ChartSettingsError::while_reading)
-    }
-
     fn load_settings(&self, scope: &ChartScope) -> Result<ChartSettings, ChartSettingsError> {
         let stored = self
             .database
@@ -117,32 +104,6 @@ impl ChartSettingsStore for SqliteChartSettingsStore {
             .write(|connection| write_overrides(connection, scope, overrides))
             .map_err(ChartSettingsError::while_writing)
     }
-}
-
-/// The saved layout; a database that holds no chart at all gets one group and one chart on the
-/// default template inside the same write, so two windows never seed two charts and the app
-/// always has a chart to draw.
-fn read_or_seed_layout(connection: &Connection) -> Outcome<Vec<ChartLayoutEntry>> {
-    let saved = read_layout(connection)?;
-    if !saved.is_empty() {
-        return Ok(saved);
-    }
-    seed_first_chart(connection)?;
-    read_layout(connection)
-}
-
-fn read_layout(connection: &Connection) -> Outcome<Vec<ChartLayoutEntry>> {
-    let mut statement = connection.prepare(SELECT_LAYOUT)?;
-    let mut rows = statement.query(params![])?;
-    let mut layout = Vec::new();
-    while let Some(row) = rows.next()? {
-        layout.push(ChartLayoutEntry {
-            chart_id: row.get(0)?,
-            group_id: row.get(1)?,
-            template_id: row.get(2)?,
-        });
-    }
-    Ok(layout)
 }
 
 /// One group and one chart, the chart at the first position of the group that was just created.

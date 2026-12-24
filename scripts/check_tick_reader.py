@@ -244,7 +244,7 @@ class BridgeEaSourceGuards(unittest.TestCase):
             poll,
         )
 
-    def test_the_heartbeat_carries_the_active_symbol_quote_hours(self):
+    def test_the_heartbeat_carries_the_market_sessions_of_every_followed_symbol(self):
         # The quote hours of the active symbol ride beside those of every followed
         # feed in the same heartbeat payload.
         at = EA.index("MarketSessionJson(g_active_symbol)")

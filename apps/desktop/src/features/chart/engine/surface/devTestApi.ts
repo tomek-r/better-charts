@@ -387,7 +387,7 @@ function installViewportLog(api: DevTestApi): void {
  * Takes one chart's own API out of the dev hooks: `__chartTest` stays on the newest chart still
  * alive, and goes with the list when none is left.
  */
-export function removeDevTestApi(api: DevTestApi): void {
+function removeDevTestApi(api: DevTestApi): void {
   const devWindow = window as unknown as DevWindow;
   const live = (devWindow.__chartTests ?? []).filter((installed) => installed !== api);
   const newest = live[live.length - 1];

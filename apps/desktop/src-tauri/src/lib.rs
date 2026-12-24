@@ -47,9 +47,7 @@ use chart_groups::{
     reorder_chart_groups, save_chart_group, save_chart_selection, take_over_closed_chart_work,
     ChartGroupState,
 };
-use chart_settings::{
-    load_chart_layout, load_chart_settings, save_chart_setting_overrides, ChartSettingsState,
-};
+use chart_settings::{load_chart_settings, save_chart_setting_overrides, ChartSettingsState};
 use chart_types::compute_chart_type_bars;
 use download_resources::save_bundled_resource;
 use execution_adapter::ExecutionAdapterState;
@@ -216,7 +214,6 @@ pub fn run() {
             save_app_settings,
             load_chart_drawings,
             save_chart_drawings,
-            load_chart_layout,
             load_chart_groups,
             save_chart_group,
             create_chart,

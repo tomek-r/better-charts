@@ -10,18 +10,6 @@ use crate::chart_database::ChartScope;
 use serde::Serialize;
 use sqlite_store::StoreError;
 
-/// One chart of the layout the frontend draws: which group it sits in, on which template.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ChartLayoutEntry {
-    /// The chart's own identity, the same id its drawings and settings are saved under.
-    pub(crate) chart_id: String,
-    /// The group the chart is laid out in; group positions order the groups themselves.
-    pub(crate) group_id: String,
-    /// The settings template the chart starts from.
-    pub(crate) template_id: String,
-}
-
 /// What one chart is drawn with: the settings of its template and the overrides of one account
 /// and symbol, both as the frontend left them.
 #[derive(Debug, Serialize)]
@@ -38,9 +26,6 @@ pub(crate) struct ChartSettings {
 
 /// The charts the app has saved and the settings each one keeps.
 pub(crate) trait ChartSettingsStore: Send + Sync {
-    /// Every saved chart in layout order. A database that holds no chart at all answers with one
-    /// chart on the default template, created for it, because the app always draws a chart.
-    fn load_layout(&self) -> Result<Vec<ChartLayoutEntry>, ChartSettingsError>;
     /// The template and overrides of the chart `scope` names; a chart the database no longer
     /// holds is an error, never a chart of defaults.
     fn load_settings(&self, scope: &ChartScope) -> Result<ChartSettings, ChartSettingsError>;
@@ -67,10 +52,6 @@ impl UnavailableChartSettingsStore {
 }
 
 impl ChartSettingsStore for UnavailableChartSettingsStore {
-    fn load_layout(&self) -> Result<Vec<ChartLayoutEntry>, ChartSettingsError> {
-        Err(ChartSettingsError::while_reading(self.failure.clone()))
-    }
-
     fn load_settings(&self, _scope: &ChartScope) -> Result<ChartSettings, ChartSettingsError> {
         Err(ChartSettingsError::while_reading(self.failure.clone()))
     }

@@ -46,7 +46,7 @@ class ChartCursor {
 }
 
 /** What the pointer reads from the chart: its view, its tools, its appearance and its symbol. */
-export interface ChartPointerDependencies {
+interface ChartPointerDependencies {
   readonly view: () => ViewportController;
   readonly tools: () => ChartToolSet;
   readonly repaintOtherPanes: () => void;
