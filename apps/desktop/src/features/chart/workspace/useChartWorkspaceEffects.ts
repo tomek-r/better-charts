@@ -57,6 +57,7 @@ export function useChartWorkspaceInitEffects(
     rangeShownRef,
     adapterRef,
     chartBridge,
+    fieldStore,
     positionOverlayState,
     stagedOrderState,
     priceLinesState,
@@ -134,6 +135,9 @@ export function useChartWorkspaceInitEffects(
         }
         selectChartTool(plugin.id);
       };
+      // The new renderer starts on the default tool, so it takes the tool the store already picked;
+      // reading the store here, not through a dependency, keeps a later pick from rebuilding the chart.
+      instance.toolInput.selectTool(fieldStore.getState().activeChartToolId);
       const repaintToolOverlays = () => instance?.refreshOverlays();
       // Opening or closing the editor changes what the chart paints of that drawing's text, so each
       // move of the request repaints the canvas itself rather than waiting for the next pointer event.
@@ -162,6 +166,7 @@ export function useChartWorkspaceInitEffects(
     chartHost,
     chartRef,
     currentSymbol,
+    fieldStore,
     inlineTextEditStore,
     marketData,
     momentPickedRef,

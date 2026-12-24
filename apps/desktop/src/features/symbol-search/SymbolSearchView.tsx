@@ -3,12 +3,13 @@ import { SymbolSearchDialog } from './SymbolSearchDialog';
 import { useSymbolSearch } from './useSymbolSearch';
 import type { BrokerSymbol } from '../../shared/bridge/types';
 import { useChartPicks } from '../open-charts/chartPicks';
+import { useAddSymbolTab } from '../open-charts/chartTabs';
 import {
   useBridgeAccountSelector,
   useBridgeConnectionSelector,
   useLastSymbolSelection,
 } from '../bridge/bridgeSelectors';
-import { useSymbolSearchControls, useSymbolSearchOpen } from './SymbolSearchProvider';
+import { useSymbolSearchControls, useSymbolSearchOpen, useSymbolSearchTarget } from './SymbolSearchProvider';
 import { accountIdentityKey } from '../bridge/lastChartSelection/lastChartSelection';
 import { useRecentSymbols, useSymbolListPersistence } from './useSymbolLists';
 import { useSymbolSearchHotkeys } from './useSymbolSearchHotkeys';
@@ -16,12 +17,14 @@ import { useSymbolSearchResults } from './useSymbolSearchResults';
 
 export function SymbolSearchView() {
   const searchOpen = useSymbolSearchOpen();
-  const { setSearchOpen } = useSymbolSearchControls();
+  const target = useSymbolSearchTarget();
+  const { openSearch, closeSearch } = useSymbolSearchControls();
+  const addSymbolTab = useAddSymbolTab();
   const [searchClosing, setSearchClosing] = useState(false);
   const finishClose = useCallback(() => {
-    setSearchOpen(false);
+    closeSearch();
     setSearchClosing(false);
-  }, [setSearchOpen]);
+  }, [closeSearch]);
   // Fade the panel out like the settings modal, then unmount: the dialog reports the end of its
   // backdrop animation, so the CSS alone decides how long the fade lasts. Escape reaches this even
   // with the dialog unmounted, so a closed search has nothing to fade.
@@ -86,9 +89,9 @@ export function SymbolSearchView() {
     }
   }, [connected, setSearchLoading]);
 
-  useSymbolSearchHotkeys(requestClose, setSearchOpen);
+  useSymbolSearchHotkeys(requestClose, openSearch);
 
-  const chooseConnectedSymbol = async (item: BrokerSymbol) => {
+  const chooseConnectedSymbol = async (picked: BrokerSymbol) => {
     if (!connected) {
       return;
     }
@@ -96,7 +99,13 @@ export function SymbolSearchView() {
     requestClose();
     setSearchQuery('');
     setSearchResults([]);
-    await chooseSymbol(item);
+    // A pick for a new tab belongs to the account the search listed its symbols for: the tab's chart
+    // takes it and the chart on screen is given no pick of its own.
+    if (target === 'newTab') {
+      addSymbolTab(picked.symbol, accountKey);
+      return;
+    }
+    await chooseSymbol(picked);
   };
 
   if (!searchOpen) {

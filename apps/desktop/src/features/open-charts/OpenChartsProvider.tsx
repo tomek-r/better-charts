@@ -6,13 +6,14 @@ import { errorText } from '../../shared/errorText';
 import { useNotifyError } from '../../shared/ui/notification/ErrorNotifications';
 import { BridgeSessionScope } from '../bridge/BridgeSessionProvider';
 import { useSharedBridge } from '../bridge/SharedBridgeProvider';
-import type { ChartGroup, ChartSync } from '../chart-groups/chartGroups';
+import type { ChartGroup, ChartSync, SavedChart } from '../chart-groups/chartGroups';
 import { createTauriChartGroupsBackend, type ChartGroupsBackend } from '../chart-groups/chartGroupsBackend';
 import { ChartWorkspaceScope } from '../chart/ChartWorkspaceProvider';
 import { ChartSettingsScope } from '../chart/chartSettings/ChartSettingsProvider';
 import { ChartHistoryScope } from '../chart/history/ChartHistoryProvider';
 import type { ChartLayoutSizes } from '../chart/layout/chartLayoutSizes';
 import type { ChartLayout } from '../chart/layout/chartLayouts';
+import { createChartTabActions, type ChartTabActions } from './chartTabActions';
 import { chartsForLayout } from './chartsForLayout';
 import type { OpenChart } from './openChart';
 import { createOpenChartActions, type OpenChartActions } from './openChartActions';
@@ -23,10 +24,15 @@ import {
   type OpenChartsStore,
   type SavedChartGroups,
 } from './openChartsStore';
+import { createWindowSends } from './windowSends';
 
-/** What a window's open charts are provided as: their store, and how another chart, layout or size takes over. */
+/**
+ * What a window's open charts are provided as: their store, the tabs they are saved as, and how another
+ * chart, layout or size takes over.
+ */
 interface OpenChartsValue {
   readonly store: OpenChartsStore;
+  readonly tabActions: ChartTabActions;
   readonly activateChart: (key: string) => void;
   readonly changeLayout: (layout: ChartLayout) => void;
   readonly resizeLayout: (layoutId: string, sizes: ChartLayoutSizes) => void;
@@ -50,6 +56,18 @@ const NO_SAVE_SIZES = (): void => undefined;
 
 /** A caller that provides a store alone stores no sync switch of its window. */
 const NO_SYNC = (): void => undefined;
+
+/** Does nothing, for a caller that provides a store alone and so changes no tab of its window. */
+const NO_TAB_ACTION = (): void => undefined;
+
+/** A caller that provides a store alone changes no tab of its window. */
+const NO_TAB_ACTIONS: ChartTabActions = {
+  showTab: NO_TAB_ACTION,
+  addTab: NO_TAB_ACTION,
+  closeTab: NO_TAB_ACTION,
+  renameTab: NO_TAB_ACTION,
+  reorderTabs: NO_TAB_ACTION,
+};
 
 /**
  * The saved groups with the charts the active group's layout has panes for and does not hold yet: the
@@ -95,15 +113,18 @@ export function OpenChartsProvider({ children }: { children: ReactNode }) {
     // in one synchronous step; without flushSync the window is on screen before its listeners listen
     // and a key pressed in between is lost.
     const mountCharts = (next: OpenChartsStore) => {
-      const actions = createOpenChartActions({
-        store: next,
-        backend,
-        openChart: (groups, chart) => openSavedChart(shared, savedGroups(groups), chart),
-        onFailed: reportFailure,
-      });
+      // One queue for the window: a layout change and a tab change take their turns in it, so neither
+      // overtakes the other.
+      const sends = createWindowSends(next.getState().activeKey);
+      /** Opens one saved chart of `groups`, which the charts a tab move opens come from. */
+      const openChart = (groups: readonly ChartGroup[], chart: SavedChart): OpenChart =>
+        openSavedChart(shared, savedGroups(groups), chart);
+      const actions = createOpenChartActions({ store: next, backend, openChart, onFailed: reportFailure, sends });
+      const tabActions = createChartTabActions({ store: next, backend, openChart, onFailed: reportFailure, sends });
       flushSync(() =>
         setOpenCharts({
           store: next,
+          tabActions,
           activateChart: actions.activateChart,
           changeLayout: actions.changeLayout,
           resizeLayout: actions.resizeLayout,
@@ -169,10 +190,11 @@ export function OpenChartsProvider({ children }: { children: ReactNode }) {
 /**
  * Provides the open charts a caller already holds, so every surface reads the one store it was given.
  * The actions are the caller's own, so a scope given only a store makes no chart active, changes no layout,
- * moves no divider and stores no sync switch.
+ * moves no divider, stores no sync switch and changes no tab.
  */
 export function OpenChartsScope({
   store,
+  tabActions = NO_TAB_ACTIONS,
   activateChart = NO_ACTIVATION,
   changeLayout = NO_LAYOUT_CHANGE,
   resizeLayout = NO_RESIZE,
@@ -181,6 +203,7 @@ export function OpenChartsScope({
   children,
 }: {
   store: OpenChartsStore;
+  tabActions?: ChartTabActions;
   activateChart?: (key: string) => void;
   changeLayout?: (layout: ChartLayout) => void;
   resizeLayout?: (layoutId: string, sizes: ChartLayoutSizes) => void;
@@ -189,17 +212,19 @@ export function OpenChartsScope({
   children: ReactNode;
 }) {
   const value = useMemo<OpenChartsValue>(
-    () => ({ store, activateChart, changeLayout, resizeLayout, saveLayoutSizes, setSync }),
-    [store, activateChart, changeLayout, resizeLayout, saveLayoutSizes, setSync],
+    () => ({ store, tabActions, activateChart, changeLayout, resizeLayout, saveLayoutSizes, setSync }),
+    [store, tabActions, activateChart, changeLayout, resizeLayout, saveLayoutSizes, setSync],
   );
   return <OpenChartsContext value={value}>{children}</OpenChartsContext>;
 }
 
-function useOpenChartsValue(): OpenChartsValue {
+/** What the window's open charts are provided as to the surfaces that read them. */
+export function useOpenChartsValue(): OpenChartsValue {
   return useRequiredContext(OpenChartsContext, 'useOpenCharts must be used inside OpenChartsProvider.');
 }
 
-function useOpenChartsStore(): OpenChartsStore {
+/** The store holding the window's open charts, which the hooks of the window's charts read. */
+export function useOpenChartsStore(): OpenChartsStore {
   return useOpenChartsValue().store;
 }
 

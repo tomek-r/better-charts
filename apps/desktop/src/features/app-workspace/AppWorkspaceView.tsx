@@ -33,6 +33,7 @@ import { AppSettingsProvider } from '../settings/AppSettingsProvider';
 import { AppSettingsView } from '../settings/AppSettingsView';
 import { BridgeScreen } from '../settings/setup/BridgeScreen';
 import { SetupCompleteScreen } from '../settings/setup/SetupCompleteScreen';
+import { ChartTabBar } from '../chart-tabs/ChartTabBar';
 import { SymbolSearchProvider } from '../symbol-search/SymbolSearchProvider';
 import { SymbolSearchView } from '../symbol-search/SymbolSearchView';
 
@@ -157,6 +158,8 @@ export function AppWorkspaceView() {
             <AppSettingsScope>
               <MousePointerKeeper />
               <SymbolSearchProvider>
+                {/* The bar of saved chart groups, above the header and inside the search it opens. */}
+                <ChartTabBar />
                 <AppHeaderFeature />
                 <SymbolSearchView />
               </SymbolSearchProvider>

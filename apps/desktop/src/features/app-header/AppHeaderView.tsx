@@ -13,7 +13,7 @@ function searchShortcutLabel(platform: AppSettingsData['platform']): string {
 export function AppHeaderView() {
   const panelOpen = useSideDrawerOpen('tradePanel');
   const { toggleDrawer } = useSideDrawerActions();
-  const { setSearchOpen } = useSymbolSearchControls();
+  const { openSearch } = useSymbolSearchControls();
   const { openSettings } = useAppSettingsActions();
   const platform = useAppPlatform();
 
@@ -22,7 +22,7 @@ export function AppHeaderView() {
       panelOpen={panelOpen}
       searchShortcut={platform && searchShortcutLabel(platform)}
       onTogglePanel={() => toggleDrawer('tradePanel')}
-      onOpenSearch={() => setSearchOpen(true)}
+      onOpenSearch={() => openSearch('activeChart')}
       onOpenSettings={openSettings}
     />
   );

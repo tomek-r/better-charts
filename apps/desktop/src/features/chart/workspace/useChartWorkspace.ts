@@ -25,6 +25,7 @@ export function useChartWorkspace(workspace: ChartWorkspace) {
     rangeShownRef: workspace.rangeShownRef,
     adapterRef: workspace.adapterRef,
     chartBridge: workspace.chartBridge,
+    fieldStore: workspace.fieldStore,
     pendingModification,
     setPendingModification: workspace.setPendingModification,
     tradingSyncTick,

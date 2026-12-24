@@ -1,0 +1,156 @@
+/* Chart tabs: one tab per saved chart group, drawn above the header. */
+
+.chart-tab-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  /* Exactly the token's height: the strip, both drawers and the tool rail all clear it by the same offset. */
+  height: var(--tab-bar-height);
+  padding: 0 6px;
+  /* The hairline is a shadow, so it costs no height and the bar stays exactly --tab-bar-height tall. */
+  box-shadow: inset 0 -1px 0 var(--color-border);
+}
+
+/* The list takes only the width of its tabs, so the add button stands right after the last one; it still shrinks
+   and scrolls sideways when the tabs outgrow the bar, and the scrollbar is not drawn, so the bar keeps its height. */
+.chart-tab-list {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.chart-tab-list::-webkit-scrollbar {
+  height: 0;
+}
+
+/* The tab's box: it spans the tab element and the close button beside it, which is what a drag carries. */
+.chart-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  max-width: 210px;
+  padding: 0 5px 0 0;
+  border: 1px solid transparent;
+  border-radius: var(--border-radius) var(--border-radius) 0 0;
+  color: var(--color-muted-strong);
+  background: transparent;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.chart-tab:hover {
+  color: var(--color-text);
+  background: var(--color-raised);
+}
+
+/* The tab the window draws: it takes the panel's own colour, so it reads as the open page of the bar. */
+.chart-tab-shown {
+  border-color: var(--color-border);
+  color: var(--color-text-bright);
+  background: var(--color-panel);
+}
+
+/* What the tab reads as: assistive tech reads no child of a tab, so the close button stands beside this
+   element, and its padding is the tab's own hit area. */
+.chart-tab-element {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  min-width: 0;
+  padding: 0 0 0 10px;
+}
+
+.chart-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The name comes over the label while it is typed, the field staying inside the tab's box. */
+.chart-tab-name-field {
+  min-width: 0;
+  width: 130px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--border-radius);
+  padding: 1px 4px;
+  color: var(--color-text);
+  background: var(--color-surface);
+  font-family: inherit;
+  font-size: 12px;
+}
+
+/* The close button and the button that adds a tab: bare glyph buttons of the bar. */
+.chart-tab-close,
+.chart-tab-add {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border: 1px solid transparent;
+  border-radius: var(--border-radius);
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  font-family: inherit;
+  line-height: 1;
+}
+
+.chart-tab-close {
+  width: 18px;
+  height: 18px;
+  color: var(--color-muted);
+  font-size: 14px;
+}
+
+.chart-tab-add {
+  width: 26px;
+  height: 24px;
+  color: var(--color-muted-strong);
+  font-size: 16px;
+}
+
+.chart-tab-close:hover {
+  color: var(--color-text-bright);
+  background: var(--color-raised);
+}
+
+.chart-tab-add:hover {
+  border-color: var(--color-border);
+  color: var(--color-text);
+  background: var(--color-raised);
+}
+
+/* One focus look for everything the bar holds: the border lights up instead of a ring outside the box. */
+.chart-tab-name-field:focus,
+.chart-tab-close:focus-visible,
+.chart-tab-add:focus-visible {
+  outline: none;
+  border-color: var(--color-muted-strong);
+}
+
+/* The tab element holds the focus itself, so the box around it is what lights up. */
+.chart-tab:has(.chart-tab-element:focus-visible) {
+  border-color: var(--color-muted-strong);
+}
+
+.chart-tab-element:focus-visible {
+  outline: none;
+}
+
+/* Where a dragged tab will land: a hairline standing in the gap between two tabs. */
+.chart-tab-landing {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--color-text-bright);
+  pointer-events: none;
+}
