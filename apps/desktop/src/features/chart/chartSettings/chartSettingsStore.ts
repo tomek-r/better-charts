@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { isFilledText, isRecord } from '../../../shared/wire/unknownValues';
 import type { ChartScope } from '../useChartScope';
 import { readChartSettingsLayer, type ChartSettingsLayer } from './chartSettings';
 
@@ -40,14 +41,6 @@ const UNREADABLE_LAYOUT_MESSAGE = 'The chart layout could not be read';
 
 /** Raised when the backend answered with settings this build cannot read; the file stays untouched. */
 const UNREADABLE_SETTINGS_MESSAGE = 'Saved chart settings could not be read';
-
-function isRecord(raw: unknown): raw is Readonly<Record<string, unknown>> {
-  return typeof raw === 'object' && raw !== null && !Array.isArray(raw);
-}
-
-function isFilledText(raw: unknown): raw is string {
-  return typeof raw === 'string' && raw !== '';
-}
 
 /** One layout entry, or undefined for an entry that names no chart, group or template. */
 function readLayoutEntry(raw: unknown): ChartLayoutEntry | undefined {

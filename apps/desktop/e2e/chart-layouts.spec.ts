@@ -18,6 +18,7 @@ import {
   layoutDividers,
   type LayoutDivider,
 } from '../src/features/chart/layout/layoutDividers';
+import { layoutOf, ROWS_2_1 } from './helpers/chartLayoutFixtures';
 
 const EXPECTED_LAYOUT_IDS = [
   'single',
@@ -57,15 +58,6 @@ const ICON_LAYOUT_NUMBERS = [
 
 const GEOMETRY_EPSILON = 1e-9;
 
-function layoutOf(id: string): ChartLayout {
-  const layout = findChartLayout(id);
-  if (layout === undefined) {
-    throw new Error(`unknown layout: ${id}`);
-  }
-  return layout;
-}
-
-const ROWS_2_1 = layoutOf('rows-2-1');
 const UNEVEN_SIZES: ChartLayoutSizes = { groups: [0.4, 0.6], panes: [[0.25, 0.75], [1]] };
 
 function expectWithinUnitSquare(rect: ChartPaneRect): void {
