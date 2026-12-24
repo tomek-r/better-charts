@@ -171,17 +171,13 @@ impl TickStore {
         Ok(u64::try_from(bytes).unwrap_or_default())
     }
 
-    /// Deletes every stored block.
-    ///
-    /// The file keeps its size until SQLite reuses its pages: the store only deletes,
-    /// because `SqliteDatabase` runs every statement inside a transaction and VACUUM
-    /// cannot run there.
+    /// Deletes every stored block and reclaims the disk space they used.
     pub(super) fn clear(&self) -> Result<(), StoreError> {
         self.database.write(|connection| {
             connection.execute(DELETE_ALL_BLOCKS_SQL, [])?;
             Ok(())
         })?;
-        Ok(())
+        self.database.reclaim_space()
     }
 
     fn scan(

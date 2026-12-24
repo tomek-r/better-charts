@@ -37,6 +37,7 @@ mod profile_bars_tests;
 mod reconciliation_execution_tests;
 mod restart_status_tests;
 mod selection_restore_tests;
+mod stored_ticks_tests;
 mod trading_permission_tests;
 mod transfer_profile_tests;
 
@@ -691,18 +692,19 @@ struct Attached {
 }
 
 /// Completes an EA handshake with `ea_hello` on `harness` and attaches one
-/// history reader offering `offer` to the session it established, asserting
-/// nothing about the ack beyond its being one.
-async fn attach_history_reader_to(
+/// history reader that bound with `service_hello` to the session it
+/// established, asserting nothing about the ack beyond its being one.
+async fn attach_history_reader_with_hello(
     harness: BridgeHarness,
     ea_hello: Envelope,
-    offer: ServiceOffer,
+    service_hello: Envelope,
 ) -> Attached {
     let mut ea = BridgeClient::connect(harness.addr)
         .await
         .expect("connect the EA");
     let handshake = complete_handshake_with_hello(&mut ea, ea_hello).await;
-    let (mut service, frame) = bind_history_reader(&harness, &handshake.session, offer).await;
+    let (mut service, frame) =
+        bind_history_reader_with_hello(&harness, &handshake.session, service_hello).await;
     let (window_id, window) = read_window_request(&mut service).await;
     let ack = serde_json::from_value(frame.payload).expect("history hello ack payload");
     Attached {
@@ -714,6 +716,16 @@ async fn attach_history_reader_to(
         window_id,
         window,
     }
+}
+
+/// Completes an EA handshake with `ea_hello` on `harness` and attaches one
+/// history reader offering `offer` to the session it established.
+async fn attach_history_reader_to(
+    harness: BridgeHarness,
+    ea_hello: Envelope,
+    offer: ServiceOffer,
+) -> Attached {
+    attach_history_reader_with_hello(harness, ea_hello, history_hello(None, offer)).await
 }
 
 /// A bridge with the default EA handshake and one history reader bound to the

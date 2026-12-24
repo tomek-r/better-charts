@@ -1,13 +1,17 @@
 //! The open database behind one mutex and the lock of this app instance.
 
 use super::{
-    connection::{open_database, open_in_memory},
+    connection::{open_database, open_in_memory, WAL_JOURNAL_MODE},
     error::{Fault, Outcome, StoreError},
     file::{acquire_exclusive_lock, create_parent_directory, ExclusiveLock},
     schema::Migration,
 };
 use rusqlite::{Connection, TransactionBehavior};
 use std::{path::Path, sync::Mutex};
+
+const VACUUM_SQL: &str = "VACUUM";
+const WAL_CHECKPOINT_SQL: &str = "PRAGMA wal_checkpoint(TRUNCATE)";
+const JOURNAL_MODE_PRAGMA: &str = "journal_mode";
 
 /// One database file, opened and migrated, with one writer at a time.
 pub struct SqliteDatabase {
@@ -59,10 +63,36 @@ impl SqliteDatabase {
         Ok(value)
     }
 
+    /// Rewrites the file into the smallest size its rows need. Deleting rows alone keeps the
+    /// file as large as it was, because SQLite reuses the freed pages.
+    pub fn reclaim_space(&self) -> Result<(), StoreError> {
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| StoreError::WriteFailed)?;
+        reclaim_file(&connection).map_err(|fault| fault.into_error(StoreError::WriteFailed))
+    }
+
     fn holding(connection: Connection, lock: Option<ExclusiveLock>) -> Self {
         Self {
             connection: Mutex::new(connection),
             _lock: lock,
         }
     }
+}
+
+/// VACUUM cannot run inside a transaction, so it is issued directly on the connection.
+/// A write-ahead log also keeps every page it has ever written until it is truncated.
+fn reclaim_file(connection: &Connection) -> Outcome<()> {
+    connection.execute_batch(VACUUM_SQL)?;
+    if is_write_ahead_log(connection)? {
+        let _: i64 = connection.query_row(WAL_CHECKPOINT_SQL, [], |row| row.get(0))?;
+    }
+    Ok(())
+}
+
+fn is_write_ahead_log(connection: &Connection) -> Outcome<bool> {
+    let mode: String =
+        connection.pragma_query_value(None, JOURNAL_MODE_PRAGMA, |row| row.get(0))?;
+    Ok(mode.eq_ignore_ascii_case(WAL_JOURNAL_MODE))
 }

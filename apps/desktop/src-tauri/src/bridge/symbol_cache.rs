@@ -1,5 +1,6 @@
 use super::chart_registry::{ChartId, ChartRegistry};
 use super::{app_data_dir, BridgeState, BridgeStatus, ChartSelectionMemory, ReconciliationStatus};
+use crate::tick_store::TickStoreState;
 use std::{
     collections::HashSet,
     fs,
@@ -163,20 +164,24 @@ impl BridgeState {
     /// Builds the state, loading the persistent symbol mirror from
     /// `cache_path`; any load failure fails open to an empty cache.
     pub(crate) fn with_symbol_cache_path(cache_path: Option<PathBuf>) -> Self {
-        Self::from_symbol_cache(cache_path, ChartId::default())
+        Self::from_symbol_cache(cache_path, ChartId::default(), TickStoreState::default())
     }
 
     /// Builds the state whose one open chart is `first_chart`, loading the
-    /// persistent symbol mirror from the shared app data directory; any load
-    /// failure fails open to an empty cache.
-    pub(crate) fn with_first_chart(first_chart: ChartId) -> Self {
-        Self::from_symbol_cache(symbol_cache_path(), first_chart)
+    /// persistent symbol mirror from the shared app data directory and keeping
+    /// raw ticks in `tick_store`; any load failure fails open to an empty cache.
+    pub(crate) fn with_first_chart(first_chart: ChartId, tick_store: TickStoreState) -> Self {
+        Self::from_symbol_cache(symbol_cache_path(), first_chart, tick_store)
     }
 
-    /// Builds the state with `cache_path` as its symbol mirror and `first_chart`
-    /// as the one chart open and active; any load failure fails open to an empty
-    /// cache.
-    fn from_symbol_cache(cache_path: Option<PathBuf>, first_chart: ChartId) -> Self {
+    /// Builds the state with `cache_path` as its symbol mirror, `first_chart`
+    /// as the one chart open and active and `tick_store` as its tick store; any
+    /// load failure fails open to an empty cache.
+    fn from_symbol_cache(
+        cache_path: Option<PathBuf>,
+        first_chart: ChartId,
+        tick_store: TickStoreState,
+    ) -> Self {
         let cache = load_symbol_cache(cache_path.as_deref());
         let (outbound_signal, _) = watch::channel(0);
         let charts = ChartRegistry::with_first_chart(first_chart);
@@ -222,12 +227,23 @@ impl BridgeState {
                 account_key: None,
                 cache,
             })),
+            tick_store,
         }
     }
 
     pub(crate) fn wake_outbound(&self) {
         self.outbound_signal
             .send_modify(|generation| *generation = generation.wrapping_add(1));
+    }
+
+    /// The `login@server` key the symbol mirror is bound to while a session
+    /// bound one.
+    pub(crate) fn bound_account_key(&self) -> Option<String> {
+        self.symbol_cache
+            .lock()
+            .expect("symbol cache mutex poisoned")
+            .account_key
+            .clone()
     }
 
     /// Pins the symbol mirror to `login@server`, so symbols and broker metadata

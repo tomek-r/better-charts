@@ -34,13 +34,14 @@ const UNANSWERED_TICK_MESSAGE: &str = "the terminal did not answer the tick hist
 /// request — of every open chart, and of every read that awaits its id, also two
 /// of one chart; `None` when no read awaits it, so the caller keeps routing it to
 /// the tick profile. The caller holds the session gate.
-pub(super) fn ticks_snapshot(
-    inbound: &Inbound<'_>,
+pub(crate) fn ticks_snapshot(
+    state: &BridgeState,
+    events: &Arc<dyn BridgeEvents>,
     snapshot: &TickHistorySnapshot,
 ) -> Option<InboundOutcome> {
     answer_every_read(
-        take_awaited_reads(inbound.state, &snapshot.request_id, ticks_slots),
-        |chart, request| answer_ticks_read(&chart, inbound.events, request, snapshot),
+        take_awaited_reads(state, &snapshot.request_id, ticks_slots),
+        |chart, request| answer_ticks_read(&chart, events, request, snapshot),
     )
 }
 

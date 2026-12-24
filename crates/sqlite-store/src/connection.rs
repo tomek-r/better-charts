@@ -12,7 +12,7 @@ use std::{path::Path, time::Duration};
 const BUSY_TIMEOUT: Duration = Duration::from_millis(5_000);
 const INTEGRITY_CHECK_PASSED: &str = "ok";
 const QUICK_INTEGRITY_CHECK: &str = "quick_check";
-const WAL_JOURNAL_MODE: &str = "wal";
+pub(crate) const WAL_JOURNAL_MODE: &str = "wal";
 
 /// What the header of an existing file says about it.
 struct Header {

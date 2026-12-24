@@ -21,7 +21,6 @@ mod mt5_install;
 mod runtime_config;
 #[cfg(test)]
 mod test_clock;
-#[cfg(test)]
 mod tick_store;
 
 use app_settings::{get_app_settings, save_app_settings, AppSettingsState};
@@ -65,6 +64,7 @@ use mt5_install::commands::{
 use std::time::Duration;
 use tauri::webview::PageLoadEvent;
 use tauri::{Manager, Runtime, WebviewWindow};
+use tick_store::{clear_tick_store, get_tick_store_size, TickStoreState};
 
 /// Label of the window declared in `tauri.conf.json`; the config creates it hidden.
 const MAIN_WINDOW_LABEL: &str = "main";
@@ -195,8 +195,9 @@ pub fn run() {
     let chart_settings = ChartSettingsState::from_database(chart_database);
     let bar_cache = BarCacheState::open(app_data_dir());
     bar_cache.keep_open_charts(chart_groups.open_chart_ids());
+    let tick_store = TickStoreState::open(app_data_dir());
     let first_chart_id = first_chart_id_or_default(chart_groups.first_chart_id());
-    let bridge_state = BridgeState::with_first_chart(first_chart_id);
+    let bridge_state = BridgeState::with_first_chart(first_chart_id, tick_store.clone());
     let mt5_backend = Mt5BackendState::new(app_settings.backend_config());
     let bridge_endpoint = BridgeEndpointControl::new(app_settings.bridge_endpoint());
     let bridge_endpoint_changes = bridge_endpoint.subscribe();
@@ -208,6 +209,7 @@ pub fn run() {
         .manage(chart_drawings)
         .manage(chart_groups)
         .manage(bar_cache)
+        .manage(tick_store)
         .manage(chart_settings)
         .manage(ChosenInstallation::default())
         .manage(bridge_state.clone())
@@ -228,6 +230,8 @@ pub fn run() {
             take_over_closed_chart_work,
             load_cached_bars,
             save_cached_bars,
+            get_tick_store_size,
+            clear_tick_store,
             load_chart_settings,
             save_chart_setting_overrides,
             set_chart_footprint,

@@ -239,3 +239,43 @@ fn count_first_rows(database: &SqliteDatabase) -> i64 {
         })
         .expect("the rows are countable")
 }
+
+/// Large enough that the blob needs many pages of its own.
+const LARGE_BLOB_BYTES: usize = 1 << 20;
+
+#[test]
+fn reclaiming_space_shrinks_a_file_whose_rows_were_deleted() {
+    let directory = tempfile::tempdir().expect("the test folder is created");
+    let path = database_path(&directory);
+    let database = open(&path, APPLICATION_ID, 1).expect("the file opens");
+    let blob = vec![b'x'; LARGE_BLOB_BYTES];
+    database
+        .write(|connection| {
+            connection.execute("INSERT INTO first (id) VALUES (?1)", [blob.as_slice()])?;
+            Ok(())
+        })
+        .expect("the blob is stored");
+    database
+        .write(|connection| {
+            connection.execute("DELETE FROM first", [])?;
+            Ok(())
+        })
+        .expect("the blob is deleted");
+    let before = disk_bytes(&path);
+    database.reclaim_space().expect("space is reclaimed");
+    assert!(
+        disk_bytes(&path) < before,
+        "the file shrank from {before} bytes"
+    );
+}
+
+/// Bytes the database occupies on disk, its write-ahead log included.
+fn disk_bytes(path: &Path) -> u64 {
+    let mut write_ahead_log = path.as_os_str().to_owned();
+    write_ahead_log.push("-wal");
+    [path.to_path_buf(), PathBuf::from(write_ahead_log)]
+        .iter()
+        .filter_map(|file| fs::metadata(file).ok())
+        .map(|metadata| metadata.len())
+        .sum()
+}
