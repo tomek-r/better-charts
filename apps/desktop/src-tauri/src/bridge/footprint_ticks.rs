@@ -539,7 +539,8 @@ fn footprint_feed(state: &BridgeState) -> MutexGuard<'_, FootprintFeed> {
         .expect("footprint feed mutex poisoned")
 }
 
-/// Queues one page of a reserved read on the indicator ticks route.
+/// Queues one page of a reserved read on the indicator ticks route. The footprint is one shared
+/// state that follows the active chart, so the page queues on the active chart's slots.
 fn queue_footprint_page(
     state: &BridgeState,
     key: &str,
@@ -548,7 +549,7 @@ fn queue_footprint_page(
     page_bound: u32,
 ) {
     queue_tick_page(
-        state,
+        &state.active_chart(),
         key,
         symbol.to_owned(),
         page.from_ms..page.to_ms,
@@ -558,7 +559,8 @@ fn queue_footprint_page(
     );
 }
 
-/// Queues one counted page of a reserved read on the indicator ticks route.
+/// Queues one counted page of a reserved read on the indicator ticks route. The footprint is one
+/// shared state that follows the active chart, so the page queues on the active chart's slots.
 fn queue_counts_page(state: &BridgeState, key: &str, symbol: &str, page: CountsPage) {
     let page_bound = page_bound(state);
     let request = IndicatorTicksRequest::build_footprint_counts(
@@ -567,7 +569,7 @@ fn queue_counts_page(state: &BridgeState, key: &str, symbol: &str, page: CountsP
         page_bound,
     );
     match request {
-        Ok(request) => queue_indicator_ticks(state, request),
+        Ok(request) => queue_indicator_ticks(&state.active_chart(), request),
         Err(error) => log_warn(&format!(
             "footprint counts {symbol} bars={} {}..{} were not asked for: {error}",
             page.bars.len(),

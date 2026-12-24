@@ -1,7 +1,7 @@
 use super::super::views::MarketSnapshotView;
 use super::super::{
     bridge_emit, clear_indicator_series, clear_indicator_ticks, clear_profile_bar_slots,
-    drop_active_tick_reads, follow_chart_tick_quote, follow_footprint_quote,
+    drop_active_tick_reads, drop_chart_tick_read, follow_chart_tick_quote, follow_footprint_quote,
     follow_profile_bars_quote, follow_profile_quote, footprint_needed,
     invalidate_validated_order_check, retain_live_reads, start_footprint_read, AccountSnapshot,
     AccountView, BarUpdate, BridgeEvents, BridgeState, MarketSnapshot, QuoteUpdate, QuoteView,
@@ -49,6 +49,7 @@ pub(crate) fn publish_market_inner(
         // replaced, whichever chart it is.
         clear_indicator_series(state);
         clear_indicator_ticks(state);
+        drop_chart_tick_read(state);
         // Everything else the symbol change resets is shared by every chart and
         // read for the active chart's symbol, so another chart's symbol change
         // leaves it alone.

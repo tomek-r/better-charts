@@ -188,7 +188,6 @@ impl BridgeState {
             chart_footprint: Arc::new(Mutex::new(
                 crate::chart_footprint::ChartFootprintState::default(),
             )),
-            chart_tick_read: Arc::new(Mutex::new(None)),
             footprint_observer: Arc::new(OnceLock::new()),
             chart_selection: Arc::new(Mutex::new(ChartSelectionMemory::default())),
             pending_chart_feed: Arc::new(Mutex::new(None)),

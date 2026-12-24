@@ -268,6 +268,8 @@ export interface ChartTickBar {
  * bars of the page a scroll past the oldest bar asked for).
  */
 export interface ChartTickBarsEvent {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   symbol: string;
   interval: string;
   /**

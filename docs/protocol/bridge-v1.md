@@ -1631,8 +1631,10 @@ Every open chart keeps slots of its own for the route — apart from the tick
 profile's request, its tick and bar caches and its events — so an indicator read
 can neither displace a profile page nor be consumed as one, and vice versa, and
 two charts can queue a read under the same key without either answering the
-other's. The host's own reads (the reserved keys below) are the active chart's
-reads, so they queue on the active chart. At most 8 keys are kept per chart
+other's. The host's tick bars reads (`chart-tick-bars` and
+`chart-tick-bars-live`) belong to the chart that draws them and queue on that
+chart; its footprint and live profile reads are shared and follow the active
+chart, so they queue on the active chart. At most 8 keys are kept per chart
 (queued or awaited); a request for a new key beyond that drops the
 oldest one, and a newer request for a key replaces the older one together with
 the response it still awaited (latest per key wins). Each queued request is
@@ -1641,9 +1643,10 @@ the id it was given is recorded per key, so a response for a replaced or unknown
 id is ignored like a stale page and the tick profile's own ids stay untouched. A
 new session drops every queued and awaited indicator ticks request of every open
 chart, and a change of a chart's symbol drops that chart's own queued and awaited
-tick requests, leaving the other charts' alone; the reserved reads go with the
-symbol change too, forgotten on every open chart, so a late answer can never
-reach the read that follows it.
+tick requests, its tick bars read among them, leaving the other charts' alone. A
+symbol change of the active chart and a switch of the active chart also forget
+the shared footprint and live profile reads on every open chart, so a late answer
+can never reach the read that follows it.
 
 The history reader serves one `tick_history_request` at a time: a newer one
 silently cancels the request it was serving, and a cancelled id is never
@@ -1711,8 +1714,10 @@ as before.
 
 A tick-built interval (`T<n>`, `S<n>`) draws bars the host builds from the chart
 symbol's raw ticks, so the frontend never receives the ticks themselves. The
-read-only desktop command `show_chart_tick_bars(state, symbol, interval,
-grouping, priceBasis, paneBars, newestMs)` starts a read, where `grouping` is
+read-only desktop command `show_chart_tick_bars(state, chartId, symbol, interval,
+grouping, priceBasis, paneBars, newestMs)` starts a read for the open chart
+`chartId` names — absent or `null` asks for the active chart, and an id no open
+chart carries is refused with `chart is not open` — where `grouping` is
 `{"kind": "ticks", "count": n}` (`n` in `1..=100000`),
 `{"kind": "seconds", "count": n}` (`n` in `1..=86400`) or
 `{"kind": "range", "count": n}` (`n` in `1..=10000`, a bar spanning at most `n` of
@@ -1729,15 +1734,17 @@ never reprices the bars on screen. It is refused, changing nothing, with `invali
 tick chart interval`, `range tick size unknown` (a range grouping whose symbol the
 host's cache holds no tick size for), `invalid tick chart pane bars` (`paneBars`
 below 1 or above 500), `invalid tick chart instant` (`newestMs <= 0`), `bridge is
-not connected` or `symbol is not the chart's symbol`. A new `show_chart_tick_bars`
-replaces the read in flight (latest wins);
-`request_older_chart_tick_bars(state, olderBars)` names the older bars the chart
-misses as `olderBars` (absent reads the read's own pane of bars, and zero is
+not connected` or `symbol is not the chart's symbol`. Every open chart keeps a read
+of its own: a new `show_chart_tick_bars` replaces that chart's read in flight
+(latest wins) and no other chart's;
+`request_older_chart_tick_bars(state, chartId, olderBars)` names the older bars the
+chart misses as `olderBars` (absent reads the read's own pane of bars, and zero is
 refused with `invalid tick chart older bars`): a range read collects that many
 bars before it builds, while an N-tick or seconds read reads the page before the
 oldest bar it drew, one screen of the chart's bars per call;
-`stop_chart_tick_bars(state)` drops the read. A new session or a change of the
-chart symbol drops it too.
+`stop_chart_tick_bars(state, chartId)` drops that chart's read. A change of the
+chart's symbol drops it too, and a new session drops every chart's; a switch of the
+active chart drops none, so a background chart keeps drawing the pages it asked for.
 
 **Reserved key.** The read's pages are issued on the indicator ticks route under
 the reserved key `chart-tick-bars`, and the pages of its live tail under
@@ -1792,7 +1799,8 @@ The event `chart-tick-bars` carries each draw:
 
 ```json
 {
-  "symbol": "NAS100", "interval": "T1000", "phase": "opening", "more": true,
+  "chartId": "main", "symbol": "NAS100", "interval": "T1000", "phase": "opening",
+  "more": true,
   "bars": [
     {"timeMs": 1769999400000, "open": "25000.1", "high": "25003.4", "low": "24999.8",
      "close": "25002.0", "tickVolume": 1000}
@@ -1800,8 +1808,8 @@ The event `chart-tick-bars` carries each draw:
 }
 ```
 
-`phase` is `opening` for the pane a read fills, `older` for a page a scroll asked
-for, `rebuilt` for a range read, which collects the older bars the chart named and
+`chartId` is the open chart the draw belongs to. `phase` is `opening` for the pane
+a read fills, `older` for a page a scroll asked for, `rebuilt` for a range read, which collects the older bars the chart named and
 publishes one rebuilt series from the new oldest tick, replacing the chart's bars,
 or draws what it holds when the walk ends, and `live` for the bars a quote's ticks
 changed (below); `more` is false once nothing older will be read. Over quiet pages the
@@ -1812,9 +1820,10 @@ draws the ticks it found as one bar (`tickVolume` below `n` for an N-tick interv
 which live ticks complete; an opening with no bars found no tick; an older draw with
 no bars and `more: false` ends the chart's paging.
 
-**Live tail.** Once the opening has drawn, the chart's tick bars follow the feed:
-every accepted quote of the chart symbol asks the read for the ticks after the ones
-it took, in the half-open window from that end to the later of the broker clock and
+**Live tail.** Once the opening has drawn, the active chart's tick bars follow the
+feed (a background chart has none, and catches up from its last tick once it is
+active again): every accepted quote of the chart symbol asks the read for the ticks
+after the ones it took, in the half-open window from that end to the later of the broker clock and
 the quote's own `time_ms + 1` — the read end the chart footprint's forming bar uses
 — and the ticks those pages bring extend the chart's newest bar, rather than the
 frontend folding quotes into bars. Its pages travel the same route under their own

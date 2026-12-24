@@ -2,8 +2,8 @@
 
 use super::super::chart_registry::ChartId;
 use super::super::{
-    clear_active_symbol_state, drop_chart_tick_read, read_stored_window, remember_shown_window,
-    session_gate, BridgeState, TickProfileCancelledView,
+    clear_active_symbol_state, read_stored_window, remember_shown_window, session_gate,
+    BridgeState, TickProfileCancelledView,
 };
 use super::apply_active_window_selection;
 use tauri::{Emitter, State};
@@ -59,7 +59,6 @@ pub(crate) fn show_charts_inner(
     let selected_symbol = selected_symbol(&chart);
     clear_active_symbol_state(&chart, selected_symbol.as_deref());
     clear_active_risk_state(&chart);
-    drop_chart_tick_read(&chart);
     let session_live = chart.has_session();
     let feed = if session_live {
         chart_feed(&chart)

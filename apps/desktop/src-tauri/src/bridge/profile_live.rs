@@ -112,7 +112,8 @@ pub(crate) fn start_live_bars(
 }
 
 /// Asks for the ticks a new quote brought when a live profile is due for
-/// them.
+/// them. The profile is one shared state that follows the active chart, so the
+/// read queues on the active chart's slots.
 pub(crate) fn follow_profile_quote(state: &BridgeState, quote_time_ms: i64) {
     let Some(read) = next_live_read(state, quote_time_ms) else {
         return;
@@ -127,7 +128,7 @@ pub(crate) fn follow_profile_quote(state: &BridgeState, quote_time_ms: i64) {
         bound,
     );
     match request {
-        Ok(request) => queue_indicator_ticks(state, request),
+        Ok(request) => queue_indicator_ticks(&state.active_chart(), request),
         Err(reason) => {
             log_warn(&format!("live profile read rejected: {reason}"));
             end_profile_live_read(state);

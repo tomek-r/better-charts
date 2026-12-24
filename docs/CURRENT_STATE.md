@@ -180,9 +180,15 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   Indicator candle reads are kept per open chart: another chart's symbol change
   or a switch of the active chart does not drop them. Indicator tick reads are
   kept per open chart too, so two charts may queue the same key and a switch of
-  the active chart keeps both charts' reads, while the host's own reserved tick
-  reads (tick bars, chart footprint, live profile) go with the symbol change and
-  the switch. The wire still carries one tick history request at a time, across
+  the active chart keeps both charts' reads. Tick bars reads are per open chart as
+  well: a background chart draws the interval it asked for, its `chart-tick-bars`
+  events name it, and only its own symbol change or a new session drops its read.
+  The chart footprint and the live profile are still shared reads that follow the
+  active chart and go with its symbol change and the switch. Known gap until the
+  footprint is per chart: a background chart's tick bars publish no footprint, and
+  a switch to a chart whose tick bars are already drawn does not publish theirs
+  until its next draw. The app opens one chart and never switches, so nobody meets
+  it yet. The wire still carries one tick history request at a time, across
   every open chart and the tick profile: the turn order sends the active chart
   first unless it took the last turn, and the background charts after the one
   served last, so the active chart takes every second turn while another chart

@@ -16,6 +16,9 @@
 //! same event. The interval the chart showed before keeps that live tail while its bars stay on
 //! screen, until the read that replaced it draws its own opening.
 //!
+//! Every open chart owns its reads, and every event names the chart it is drawn for: a chart in the
+//! background keeps drawing its own tick interval, and a switch of the active chart drops nothing.
+//!
 //! Everything here expects the caller to hold `session_work`, which every caller already does: both
 //! commands and the ticks answer all run inside that gate.
 
@@ -159,14 +162,15 @@ pub(crate) struct HeldChartTickRead {
 }
 
 impl HeldChartTickRead {
-    /// The bars a step publishes, named with the symbol and interval the read draws, the footprint
-    /// events of the draw it holds, and the page it asks next. Every draw feeds the footprints first,
-    /// even while the chart footprint is off, so turning it on later finds the bars already drawn.
+    /// The bars a step publishes, named with the open chart, the symbol and the interval the read
+    /// draws, the footprint events of the draw it holds, and the page it asks next. Every draw feeds
+    /// the footprints first, even while the chart footprint is off, so turning it on later finds the
+    /// bars already drawn.
     fn take_step(&mut self, state: &BridgeState, step: ReadStep) -> ChartTickStep {
         let (published, footprints) = match &step.draw {
             Some(draw) => {
                 let footprints = self.footprint_events(state, draw);
-                (step.draw.map(|draw| self.view_of(draw)), footprints)
+                (step.draw.map(|draw| self.view_of(state, draw)), footprints)
             }
             None => (None, TickBarFootprintEvents::default()),
         };
@@ -182,7 +186,8 @@ impl HeldChartTickRead {
 
     /// Folds `draw` into the footprints and names the events to publish for it: the closed bars'
     /// window when the draw changed them, and the forming bar when the draw holds bars. Nothing while
-    /// the footprint is off, the symbol has no tick size, or no settings stand.
+    /// the footprint is off, the symbol has no tick size, no settings stand, or the chart is in the
+    /// background.
     fn footprint_events(
         &mut self,
         state: &BridgeState,
@@ -201,13 +206,15 @@ impl HeldChartTickRead {
 
     /// The chart the footprint events name — this read's symbol, its interval as the timeframe, and
     /// the symbol's tick size — with the settings over the finished bars drawn so far, or over the
-    /// read's own range span while it draws range bars; `None` while the chart footprint is off or
-    /// either is unknown.
+    /// read's own range span while it draws range bars; `None` while the chart footprint is off,
+    /// either is unknown, or the chart is not the active one: the footprint is one shared state
+    /// that follows the active chart and its events name no chart, so a background chart's bars
+    /// never paint it.
     fn footprint_chart_settings(
         &self,
         state: &BridgeState,
     ) -> Option<(FootprintChart, FootprintSettings)> {
-        if !crate::chart_footprint::is_on(state) {
+        if !state.is_active_chart() || !crate::chart_footprint::is_on(state) {
             return None;
         }
         let mintick = crate::chart_footprint::mintick_of(state, &self.symbol)?;
@@ -230,8 +237,9 @@ impl HeldChartTickRead {
     }
 
     /// The payload one draw publishes.
-    fn view_of(&self, draw: TickBarsDraw) -> ChartTickBarsView {
+    fn view_of(&self, state: &BridgeState, draw: TickBarsDraw) -> ChartTickBarsView {
         ChartTickBarsView {
+            chart_id: state.chart_id.as_str().to_owned(),
             symbol: self.symbol.clone(),
             interval: self.interval.clone(),
             phase: draw.phase.as_str(),
@@ -259,6 +267,8 @@ struct ChartTickPage {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChartTickBarsView {
+    /// The open chart the event belongs to.
+    pub(crate) chart_id: String,
     pub(crate) symbol: String,
     pub(crate) interval: String,
     /// `opening` for the pane the read filled, `older` for the page a scroll asked for, `rebuilt`
@@ -301,7 +311,7 @@ impl From<TickBar> for ChartTickBarView {
 /// until then. `price_basis` is the chart's own choice of the price those bars and their footprint
 /// trades are built from; `None` follows the price MT5 builds the mirrored symbol's bars from.
 /// `pane_bars` is the bars the chart shows at once, which its opening reads and draws; `None` reads a
-/// pane's worth.
+/// pane's worth. `chart_id` names the open chart the read belongs to; `None` asks for the active one.
 ///
 /// Nothing is published here: an opening read draws no bar until its first page answers, so it only
 /// queues that window and returns, and every draw of its bars comes from a page's own answer.
@@ -309,8 +319,10 @@ impl From<TickBar> for ChartTickBarView {
 /// Async, like the other commands that take the session gate, so the gate is never taken on the
 /// thread that draws the window.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn show_chart_tick_bars(
     state: State<'_, BridgeState>,
+    chart_id: Option<String>,
     symbol: String,
     interval: String,
     grouping: ChartTickGroupingInput,
@@ -318,8 +330,9 @@ pub(crate) async fn show_chart_tick_bars(
     pane_bars: Option<u32>,
     newest_ms: i64,
 ) -> Result<(), String> {
+    let chart = state.for_chart(chart_id.as_deref())?;
     show_chart_tick_bars_inner(
-        &state,
+        &chart,
         symbol,
         interval,
         grouping,
@@ -379,14 +392,17 @@ pub(crate) fn show_chart_tick_bars_inner(
 
 /// Reads the ticks older than the ones the chart holds, which is what a scroll past its oldest bar
 /// asks for: `older_bars` names the bars the chart misses before the ones it draws, and `None` reads
-/// the read's own pane of bars.
+/// the read's own pane of bars. `chart_id` names the open chart that scrolled; `None` asks for the
+/// active one.
 #[tauri::command]
 pub(crate) async fn request_older_chart_tick_bars(
     app: tauri::AppHandle,
     state: State<'_, BridgeState>,
+    chart_id: Option<String>,
     older_bars: Option<u32>,
 ) -> Result<(), String> {
-    request_older_chart_tick_bars_inner(&state, &tauri_events(&app), older_bars)
+    let chart = state.for_chart(chart_id.as_deref())?;
+    request_older_chart_tick_bars_inner(&chart, &tauri_events(&app), older_bars)
 }
 
 /// The body of [`request_older_chart_tick_bars`]: refuses a scroll of no older bars, then queues the
@@ -416,10 +432,16 @@ pub(crate) fn request_older_chart_tick_bars_inner(
     Ok(())
 }
 
-/// Drops the chart's tick read: the chart stopped showing the tick interval it drew.
+/// Drops the chart's tick read: the chart stopped showing the tick interval it drew. `chart_id`
+/// names the open chart that stopped; `None` asks for the active one, and the other open charts keep
+/// their reads.
 #[tauri::command]
-pub(crate) async fn stop_chart_tick_bars(state: State<'_, BridgeState>) -> Result<(), String> {
-    stop_chart_tick_bars_inner(&state)
+pub(crate) async fn stop_chart_tick_bars(
+    state: State<'_, BridgeState>,
+    chart_id: Option<String>,
+) -> Result<(), String> {
+    let chart = state.for_chart(chart_id.as_deref())?;
+    stop_chart_tick_bars_inner(&chart)
 }
 
 /// The body of [`stop_chart_tick_bars`].
@@ -429,9 +451,10 @@ pub(crate) fn stop_chart_tick_bars_inner(state: &BridgeState) -> Result<(), Stri
     Ok(())
 }
 
-/// Asks the read whose bars the chart draws for the ticks after the ones it took, because a quote of
-/// the chart symbol says the feed reached `quote_time_ms`: the window is queued under the live tail's
-/// key, with no read locked. Nothing publishes here — the live draw comes with the page's answer.
+/// Asks the chart's read for the ticks after the ones it took, because a quote of its symbol says
+/// the feed reached `quote_time_ms`: the window is queued under the live tail's key, with no read
+/// locked. Nothing publishes here — the live draw comes with the page's answer. The caller names the
+/// chart whose quote it accepted, which is the active chart.
 pub(crate) fn follow_chart_tick_quote(state: &BridgeState, quote_time_ms: i64) {
     let Some(symbol) = chart_symbol(state) else {
         return;
@@ -613,7 +636,8 @@ fn forget_live_page(state: &BridgeState) {
     live_read(reads).read.abandon_live();
 }
 
-/// Forgets the chart's tick reads: another session or chart symbol computes from here.
+/// Forgets the tick reads of the chart the handle works on: another session or another symbol of
+/// that chart computes from here, and the other open charts keep their reads.
 pub(crate) fn drop_chart_tick_read(state: &BridgeState) {
     *chart_tick_reads(state) = None;
 }
@@ -696,7 +720,7 @@ fn queue_page(state: &BridgeState, key: &str, page: ChartTickPage, page_bound: u
 /// The symbol the chart shows: the tick read follows no other.
 fn chart_symbol(state: &BridgeState) -> Option<String> {
     state
-        .active_market()
+        .market
         .lock()
         .expect("market mutex poisoned")
         .symbol
@@ -721,7 +745,7 @@ fn chart_priced_ticks(
 /// leaves only the ticks' own count to weigh them by.
 fn tick_trade_weighting(state: &BridgeState) -> TradeWeighting {
     let reports_real_volume = state
-        .active_market()
+        .market
         .lock()
         .expect("market mutex poisoned")
         .candles

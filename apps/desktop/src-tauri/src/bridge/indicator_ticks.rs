@@ -17,9 +17,8 @@
 //! raw page for one that did not.
 
 use super::{
-    drop_chart_tick_read, drop_footprint_feed, drop_live_profile,
-    indicator_series::is_valid_series_key, log_warn, BridgeState, KeyedRoute, LatestPerKeySlots,
-    OutboundSlot,
+    drop_footprint_feed, drop_live_profile, indicator_series::is_valid_series_key, log_warn,
+    BridgeState, KeyedRoute, LatestPerKeySlots, OutboundSlot,
 };
 use serde::Serialize;
 use std::{
@@ -49,14 +48,12 @@ const FEED_FOLLOWING_KEYS: [&str; 3] = [
     super::footprint_ticks::CHART_FOOTPRINT_LIVE_KEY,
     super::profile_live::PROFILE_LIVE_KEY,
 ];
-/// The keys the host's own reads travel under: the chart's tick bars walk and its
-/// live tail, the chart footprint's window and its forming bar, and the open price
-/// profile's live read. They are forgotten on every open chart whenever the reads
-/// behind them are dropped, so a late answer to one never reaches the read that
-/// follows it.
-const RESERVED_TICK_KEYS: [&str; 5] = [
-    super::chart_tick_bars::CHART_TICK_BARS_KEY,
-    super::chart_tick_bars::CHART_TICK_BARS_LIVE_KEY,
+/// The keys the host's own shared reads travel under: the chart footprint's window and its forming
+/// bar, and the open price profile's live read. They are forgotten on every open chart whenever the
+/// reads behind them are dropped, so a late answer to one never reaches the read that follows it. A
+/// chart's tick bars keys are not among them: each chart's tick bars are its own and go with its
+/// symbol.
+const SHARED_TICK_KEYS: [&str; 3] = [
     super::footprint_ticks::CHART_FOOTPRINT_KEY,
     super::footprint_ticks::CHART_FOOTPRINT_LIVE_KEY,
     super::profile_live::PROFILE_LIVE_KEY,
@@ -231,14 +228,13 @@ fn tick_profile_awaits(state: &BridgeState) -> bool {
         .is_some()
 }
 
-/// Queues `request` for the outbound flush. The caller holds `session_work` and has already refused
-/// anything the route does not serve; the host's own footprint, tick bars and live profile reads
-/// queue through here too. They are the active chart's reads — the shared build they feed follows
-/// the active chart — so they queue on `state.active_chart()`, whichever chart the caller's handle
-/// works on.
+/// Queues `request` for the outbound flush on the chart the handle works on: the caller names the
+/// chart whose read this is by passing that chart's handle. It holds `session_work` and has already
+/// refused anything the route does not serve; a chart's tick bars read queues through here with the
+/// handle of the chart whose bars it draws, while the shared footprint and live profile reads queue
+/// through here with the active chart, whose symbol they follow.
 pub(crate) fn queue_indicator_ticks(state: &BridgeState, request: IndicatorTicksRequest) {
-    let chart = state.active_chart();
-    ticks_slots(&chart).queue(request);
+    ticks_slots(state).queue(request);
     state.wake_outbound();
 }
 
@@ -277,15 +273,13 @@ pub(crate) fn clear_indicator_ticks(chart: &BridgeState) {
     ticks_slots(chart).clear();
 }
 
-/// Drops the reads the host shares across charts and queues on the active one: the
-/// chart's footprint feed, the chart's tick bars read and the live profile following
-/// that symbol, and the streamed live ticks, which a new session or another chart
-/// symbol makes stale. The reserved keys go with them on every open chart, so a late
-/// answer to a read queued before can never reach the read that follows it; the
-/// frontend's own reads stay.
+/// Drops the reads the host shares across charts and queues on the active one: the chart's footprint
+/// feed and the live profile following that symbol, and the streamed live ticks, which a new session
+/// or another chart symbol makes stale. The shared keys go with them on every open chart, so a late
+/// answer to a read queued before can never reach the read that follows it; the frontend's own reads
+/// and each chart's tick bars read stay.
 pub(crate) fn drop_active_tick_reads(state: &BridgeState) {
     drop_footprint_feed(state);
-    drop_chart_tick_read(state);
     drop_live_profile(state);
     state
         .live_ticks
@@ -293,15 +287,15 @@ pub(crate) fn drop_active_tick_reads(state: &BridgeState) {
         .expect("live ticks mutex poisoned")
         .reset();
     for chart in state.open_charts() {
-        forget_reserved_tick_reads(&chart);
+        forget_shared_tick_reads(&chart);
     }
 }
 
-/// Forgets the host's reserved reads of `chart`; a frontend read under a key of its
-/// own stays.
-fn forget_reserved_tick_reads(chart: &BridgeState) {
+/// Forgets the host's shared reads of `chart`; a frontend read under a key of its own and the chart's
+/// tick bars read stay.
+fn forget_shared_tick_reads(chart: &BridgeState) {
     let mut slots = ticks_slots(chart);
-    for key in RESERVED_TICK_KEYS {
+    for key in SHARED_TICK_KEYS {
         slots.forget(key);
     }
 }

@@ -318,7 +318,8 @@ pub(crate) fn set_request(
 
 /// Turns the chart footprint on with `request`, or off with `None`, and reads the window's ticks when
 /// it turned on. Turning it on also publishes the footprints of the bars a drawn tick interval
-/// holds, which the window's ticks alone could never name.
+/// holds, which the window's ticks alone could never name: the footprint is one shared state that
+/// follows the active chart, so the active chart's tick bars are the ones published.
 pub(crate) fn apply(
     state: &BridgeState,
     events: &Arc<dyn BridgeEvents>,
@@ -327,7 +328,7 @@ pub(crate) fn apply(
     let enabled = set_request(state, request).map_err(str::to_owned)?;
     if enabled {
         read_footprint_ticks(state);
-        crate::bridge::chart_tick_bars::publish_tick_bar_footprints(state, events);
+        crate::bridge::chart_tick_bars::publish_tick_bar_footprints(&state.active_chart(), events);
     }
     Ok(())
 }

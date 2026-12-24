@@ -4,6 +4,7 @@
 //! and queues no feed for the EA, and an answer whose chart is gone is dropped.
 use super::*;
 use crate::bridge::chart_registry::ChartId;
+use crate::bridge::chart_tick_bars::{show_chart_tick_bars_inner, ChartTickGroupingInput};
 use crate::bridge::views::QuoteView;
 
 /// The second open chart of these tests; the default chart stays active.
@@ -20,6 +21,18 @@ const WINDOW_SYNC_TIMEOUT: &str = "history synchronization timed out";
 
 /// The symbol the active chart's quote names, another than the second chart's window.
 const ACTIVE_QUOTE_SYMBOL: &str = "EURUSD";
+
+/// The session the charts of the tick bars test held before the reader's session attached.
+const OLD_SESSION: &str = "session-before-the-reader";
+
+/// The symbol the charts of the tick bars test show, the tick interval they draw and the ticks each
+/// of its bars groups.
+const TICK_SYMBOL: &str = "EURUSD";
+const TICK_INTERVAL: &str = "10T";
+const TICK_BAR_TICKS: u32 = 10;
+
+/// The newest instant the charts of the tick bars test read back from.
+const TICK_NEWEST_MS: i64 = 1_715_680_800_000;
 
 fn second_chart_id() -> ChartId {
     ChartId::parse(SECOND_CHART).expect("chart id should be valid")
@@ -45,14 +58,19 @@ fn two_open_charts() -> BridgeState {
 /// session, and the handle of the second chart.
 pub(super) async fn attach_two_chart_reader() -> (Attached, BridgeState) {
     let state = two_open_charts();
-    let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
-    let harness = start_bridge_accepting(state.clone(), adapter).await;
-    let hello = valid_hello(None);
-    let attached = attach_history_reader_to(harness, hello, ServiceOffer::raw()).await;
+    let attached = attach_reader(state.clone()).await;
     let second = state
         .for_chart(Some(SECOND_CHART))
         .expect("the second chart is open");
     (attached, second)
+}
+
+/// A bridge over `state` with a history reader bound to its live EA session.
+async fn attach_reader(state: BridgeState) -> Attached {
+    let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
+    let harness = start_bridge_accepting(state, adapter).await;
+    let hello = valid_hello(None);
+    attach_history_reader_to(harness, hello, ServiceOffer::raw()).await
 }
 
 /// Expects the second chart's window, `SECOND_WINDOW_ID`, to be answered.
@@ -334,4 +352,64 @@ async fn a_bar_of_another_symbol_leaves_the_ea_session_alive() {
         !attached.harness.events.has_event("bar-update"),
         "a bar of another symbol is dropped, not published"
     );
+}
+
+#[tokio::test]
+async fn a_new_session_drops_the_tick_bars_read_of_every_chart() {
+    let state = two_open_charts();
+    let second = state
+        .for_chart(Some(SECOND_CHART))
+        .expect("the second chart is open");
+    *state
+        .current_session
+        .lock()
+        .expect("session mutex poisoned") = Some(OLD_SESSION.into());
+    for chart in [&state, &second] {
+        chart.market.lock().expect("market mutex poisoned").symbol = Some(TICK_SYMBOL.into());
+        start_tick_read(chart).expect("the chart shows its tick interval");
+    }
+    assert!(
+        holds_tick_read(&state),
+        "the default chart holds its tick bars read"
+    );
+    assert!(
+        holds_tick_read(&second),
+        "the second chart holds its tick bars read"
+    );
+
+    attach_reader(state.clone()).await;
+
+    assert!(
+        !holds_tick_read(&state),
+        "the new session drops the default chart's read"
+    );
+    assert!(
+        !holds_tick_read(&second),
+        "the new session drops the second chart's read"
+    );
+}
+
+/// Starts the tick bars read of `chart`'s tick interval, the newest instant the bridge knows.
+fn start_tick_read(chart: &BridgeState) -> Result<(), String> {
+    let grouping = ChartTickGroupingInput::Ticks {
+        count: TICK_BAR_TICKS,
+    };
+    show_chart_tick_bars_inner(
+        chart,
+        TICK_SYMBOL.into(),
+        TICK_INTERVAL.into(),
+        grouping,
+        None,
+        None,
+        TICK_NEWEST_MS,
+    )
+}
+
+/// Whether `chart` holds a tick bars read.
+fn holds_tick_read(chart: &BridgeState) -> bool {
+    chart
+        .chart_tick_read
+        .lock()
+        .expect("chart tick read mutex poisoned")
+        .is_some()
 }

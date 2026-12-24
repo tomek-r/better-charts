@@ -2,7 +2,6 @@
 //! reserved key, and publishes only the bars they build, so the frontend never takes the raw ticks.
 use super::common::{broker_symbol, RecordedEvents};
 use super::*;
-use crate::bridge::indicator_ticks::drop_active_tick_reads;
 use crate::chart_footprint::events::{CHART_FOOTPRINT_EVENT, CHART_FOOTPRINT_FORMING_EVENT};
 use crate::chart_footprint::{self, ChartFootprintRequest, ChartFootprintRowSize};
 use crate::chart_tick_read::{CHART_READ_PAGE_TICKS, MAX_PANE_BARS, MILLISECONDS_PER_SECOND};
@@ -719,7 +718,7 @@ fn an_answer_after_the_read_was_cleared_publishes_nothing() {
         .expect("the claimed page is awaited");
 
     // Another chart symbol or session makes the read stale.
-    drop_active_tick_reads(&state);
+    drop_chart_tick_read(&state);
 
     let answered = page(
         request.page.from_ms,
@@ -2032,5 +2031,235 @@ fn a_stream_frame_repeating_a_millisecond_counts_the_ticks_of_that_millisecond_o
         footprint_bar_trades(&newest_forming_bar(&recorded)),
         u64::try_from(second_frame.len()).expect("the second frame's tick count"),
         "each tick of the live forming bar is counted once"
+    );
+}
+
+/// The second chart the background tests open beside the default one.
+const SECOND_CHART: &str = "second-chart";
+
+/// The id of the default chart, which the background tests keep active until they switch.
+const FIRST_CHART: &str = "main";
+
+/// Shows both charts of the background tests, making `active` the active one.
+fn show_both_charts(state: &BridgeState, active: &str) {
+    let _ = show_charts_inner(
+        state,
+        vec![FIRST_CHART.into(), SECOND_CHART.into()],
+        active.into(),
+    )
+    .expect("showing two charts should succeed");
+}
+
+/// Opens the background chart `SECOND_CHART` showing SYMBOL beside the chart `state` handles, that
+/// chart still active, and returns the handle of the background chart.
+fn background_chart(state: &BridgeState) -> BridgeState {
+    show_both_charts(state, FIRST_CHART);
+    let chart = state
+        .for_chart(Some(SECOND_CHART))
+        .expect("the second chart is open");
+    chart.market.lock().unwrap().symbol = Some(SYMBOL.into());
+    chart
+}
+
+/// Opens the background chart `SECOND_CHART` showing SYMBOL with its `NEXT_INTERVAL` tick bars drawn
+/// out of a feed a whole pane of those bars fills.
+fn drawn_background_chart(state: &BridgeState, events: &Arc<dyn BridgeEvents>) -> BridgeState {
+    let chart = background_chart(state);
+    let feed = ticks_back(NOW_MS, TICK_SPACING_MS, background_pane_ticks());
+    show_interval(&chart, NEXT_INTERVAL, NEXT_TICKS_PER_BAR).expect("a live chart symbol");
+    answer_first_page(&chart, events, &feed);
+    answer_remaining_pages(&chart, events, &feed);
+    chart
+}
+
+/// The ticks a pane of the background chart's `NEXT_INTERVAL` bars holds: `PANE_BARS` bars of
+/// `NEXT_TICKS_PER_BAR` ticks each.
+fn background_pane_ticks() -> i64 {
+    let bars = i64::try_from(PANE_BARS).expect("a pane's bars fit an i64");
+    bars * i64::from(NEXT_TICKS_PER_BAR)
+}
+
+/// The default chart drawing its pane out of `feed`, and the background chart `SECOND_CHART` drawing
+/// its own pane beside it.
+fn drawn_chart_pair(feed: &[MarketTick]) -> (BridgeState, Arc<RecordedEvents>, BridgeState) {
+    let (state, recorded) = drawn_tick_chart(feed);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    let second = drawn_background_chart(&state, &events);
+    (state, recorded, second)
+}
+
+/// Whether `chart` holds a tick bars read.
+fn holds_read(chart: &BridgeState) -> bool {
+    chart.chart_tick_read.lock().unwrap().is_some()
+}
+
+#[test]
+fn a_background_chart_draws_its_own_tick_bars() {
+    let feed = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+    let (state, recorded, second) = drawn_chart_pair(&feed);
+
+    let published = recorded.named(CHART_TICK_BARS_EVENT);
+    let first = published.first().expect("the active chart drew its pane");
+    assert_eq!(first["chartId"], FIRST_CHART);
+    assert_eq!(first["interval"], INTERVAL);
+    let last = published
+        .last()
+        .expect("the background chart drew its pane");
+    assert_eq!(last["chartId"], SECOND_CHART);
+    assert_eq!(last["interval"], NEXT_INTERVAL);
+    assert!(holds_read(&state), "the active chart keeps its read");
+    assert!(holds_read(&second), "the background chart keeps its read");
+}
+
+#[test]
+fn a_switch_keeps_both_reads_and_the_live_tail_follows_the_new_active_chart() {
+    let feed = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+    let (state, recorded, second) = drawn_chart_pair(&feed);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+
+    show_both_charts(&state, SECOND_CHART);
+
+    assert!(holds_read(&state), "the background chart keeps its read");
+    assert!(holds_read(&second), "the active chart keeps its read");
+
+    let quote_time_ms = NOW_MS + QUOTE_MOVE_MS;
+    assert!(
+        accept_quote(&events, &state, SESSION, quote_at(SYMBOL, quote_time_ms)).is_some(),
+        "the active chart's own quote is accepted"
+    );
+    let (request_id, _, _) = claim_live_tail_page(&state);
+    assert!(
+        ticks_slots(&second).is_awaited(),
+        "the active chart awaits it"
+    );
+    assert!(
+        !ticks_slots(&state).is_awaited(),
+        "the background chart awaits nothing"
+    );
+    answer_live_page(&second, &events, &request_id, &live_feed(quote_time_ms));
+
+    let published = recorded.named(CHART_TICK_BARS_EVENT);
+    let live = published.last().expect("the live page drew its bars");
+    assert_eq!(live["chartId"], SECOND_CHART);
+    assert_eq!(live["phase"], "live");
+
+    show_both_charts(&state, FIRST_CHART);
+    let later_quote_ms = quote_time_ms + QUOTE_MOVE_MS;
+    assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, later_quote_ms)).is_some());
+    let (main_page, _, _) = claim_live_tail_page(&state);
+    assert!(
+        ticks_slots(&state).is_awaited(),
+        "the active chart awaits it again"
+    );
+    assert!(
+        !ticks_slots(&second).is_awaited(),
+        "the background chart awaits nothing"
+    );
+    answer_live_page(&state, &events, &main_page, &live_feed(later_quote_ms));
+    let drawn = recorded.named(CHART_TICK_BARS_EVENT);
+    assert_eq!(
+        drawn.last().expect("the live page drew its bars")["chartId"],
+        FIRST_CHART
+    );
+}
+
+#[test]
+fn a_walk_page_answered_after_a_switch_still_draws_its_own_chart() {
+    let feed = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+    let (state, recorded) = tick_chart_state();
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    background_chart(&state);
+    show(&state).expect("a live chart symbol");
+    let queued = claim_next_tick_request(&state, &state.next_request_id, Instant::now())
+        .expect("the read queued its newest window");
+    assert_eq!(queued.request.key, CHART_TICK_BARS_KEY);
+
+    show_both_charts(&state, SECOND_CHART);
+
+    answer_awaited_page(&state, &events, &queued.request_id, &feed);
+    answer_remaining_pages(&state, &events, &feed);
+
+    let published = recorded.named(CHART_TICK_BARS_EVENT);
+    let opening = published.first().expect("the read drew its opening");
+    assert_eq!(opening["chartId"], FIRST_CHART);
+    assert_eq!(opening["phase"], "opening");
+}
+
+#[test]
+fn stopping_one_chart_keeps_the_others_read() {
+    let feed = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+    let (state, _, second) = drawn_chart_pair(&feed);
+
+    stop_chart_tick_bars_inner(&second).expect("the session holds the chart's reads");
+
+    assert!(
+        !holds_read(&second),
+        "the stopped chart drops the read it drew"
+    );
+    assert!(holds_read(&state), "the other chart keeps its read");
+}
+
+#[test]
+fn a_symbol_change_drops_only_that_charts_read() {
+    let feed = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+    let (state, recorded, second) = drawn_chart_pair(&feed);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+
+    publish_market(
+        &events,
+        &second,
+        SESSION,
+        MarketSnapshot {
+            symbol: Some(SWITCHED_SYMBOL.into()),
+            ..MarketSnapshot::default()
+        },
+    );
+
+    assert!(
+        !holds_read(&second),
+        "the chart that changed symbol drops its read"
+    );
+    assert!(holds_read(&state), "the other chart keeps its read");
+}
+
+#[test]
+fn a_background_charts_bars_publish_no_footprint() {
+    let feed = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+    let (state, recorded) = tick_chart_state();
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    footprint_on(&state, &events);
+    show(&state).expect("a live chart symbol");
+    answer_first_page(&state, &events, &feed);
+    answer_remaining_pages(&state, &events, &feed);
+    let windows = recorded.named(CHART_FOOTPRINT_EVENT).len();
+    let forming = recorded.named(CHART_FOOTPRINT_FORMING_EVENT).len();
+    assert_eq!(
+        windows, 1,
+        "the active chart's opening publishes its window"
+    );
+    assert_eq!(
+        forming, 1,
+        "the active chart's opening publishes its forming bar"
+    );
+
+    drawn_background_chart(&state, &events);
+
+    let published = recorded.named(CHART_TICK_BARS_EVENT);
+    assert_eq!(
+        published
+            .last()
+            .expect("the background chart drew its bars")["chartId"],
+        SECOND_CHART,
+        "the background chart draws its own bars"
+    );
+    assert_eq!(
+        recorded.named(CHART_FOOTPRINT_EVENT).len(),
+        windows,
+        "a background chart's bars paint no footprint"
+    );
+    assert_eq!(
+        recorded.named(CHART_FOOTPRINT_FORMING_EVENT).len(),
+        forming,
+        "a background chart's forming bar paints no footprint"
     );
 }
