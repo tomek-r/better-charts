@@ -11,6 +11,7 @@ const harnessLoaders = {
   marketDataForwarding: () => import('./helpers/marketDataForwardingHarness'),
   sharedBridge: () => import('./helpers/sharedBridgeHarness'),
   chartBridge: () => import('./helpers/chartBridgeHarness'),
+  chartWorkspace: () => import('./helpers/chartWorkspaceHarness'),
 } as const;
 
 export type E2EHarnessMap = {

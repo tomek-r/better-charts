@@ -7,7 +7,7 @@ import type { SavedWindowRestoreState } from './lastChartSelection/savedWindowRe
 import { clearUserPickAccount } from './lastChartSelection/lastChartSelection';
 import type { BridgeEffectRun, BridgeMarketResources, createBridgeMarketRuntime } from './market/bridgeMarketRuntime';
 import { beginHistoryWait, endHistoryWait } from './market/historyWait';
-import type { BridgeSessionState } from './useBridgeSession';
+import type { BridgeSessionState } from './bridgeSession';
 
 type ChartSessionHandlersSession = Pick<
   BridgeSessionState,

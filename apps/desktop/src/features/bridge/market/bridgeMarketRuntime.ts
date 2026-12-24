@@ -34,7 +34,7 @@ import {
   seriesBarsOf,
   seriesTimeframeOf,
 } from '../../../shared/bridge/chartIntervals';
-import type { BridgeSessionState } from '../useBridgeSession';
+import type { BridgeSessionState } from '../bridgeSession';
 import { applyAcceptedSnapshot, recordMt5Timeframe, snapshotViewportMode } from './applyAcceptedSnapshot';
 import { AggregatedSeries } from './aggregatedSeries';
 import { ChartTickBars, newestKnownInstantMs, showTickBarsWindow } from './chartTickBars';

@@ -4,7 +4,7 @@ import type { StagedSlBand } from '../engine/trading/stopLossClamp';
 import type { StagedOrderLevels } from '../engine/trading/stagedOrderOverlay';
 import { quoteDigits } from '../../../shared/format';
 import { samePlainValue } from '../../../shared/samePlainValue';
-import type { BridgeSessionState } from '../../bridge/useBridgeSession';
+import type { BridgeSessionState } from '../../bridge/bridgeSession';
 import type { OrderTicketCoordination, OrderTicketDraftStore } from '../../order-ticket/draft/orderTicketStores';
 import type { TicketDerivation } from '../../order-ticket/derivation/deriveOrderTicket';
 import type { deriveStagedOrderDisplay } from '../../order-ticket/stagedOrder/stagedOrderDisplay';

@@ -15,7 +15,7 @@ import type { SavedWindowRestoreState } from './lastChartSelection/savedWindowRe
 import { applyAcceptedSnapshot } from './market/applyAcceptedSnapshot';
 import type { BridgeEffectRun, BridgeMarketResources } from './market/bridgeMarketRuntime';
 import type { SharedBridgeRun } from './sharedBridgeHandlers';
-import type { BridgeSessionState } from './useBridgeSession';
+import type { BridgeSessionState } from './bridgeSession';
 
 type ChartStateSession = Pick<
   BridgeSessionState,

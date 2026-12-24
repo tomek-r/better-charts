@@ -9,7 +9,7 @@ import type {
 import { initialHistoryBarsFor } from '../../chart/engine/bars/initialHistoryWindow';
 import { toRenderBar, type RenderBar } from '../../chart/engine/bars/renderBar';
 import type { ChartController } from '../../chart/engine/surface/chartController';
-import type { BridgeSessionState } from '../useBridgeSession';
+import type { BridgeSessionState } from '../bridgeSession';
 import { applyAcceptedSnapshot, snapshotViewportMode } from './applyAcceptedSnapshot';
 import type { ChartTickBarsPort, ChartTickPriceBasis } from './chartTickBarsTransport';
 import { MS_PER_SECOND } from '../../../shared/time/units';

@@ -2,7 +2,7 @@ import type { AccountSnapshot, BridgeStatus } from '../../../shared/bridge/types
 import { isTickBuiltInterval, seriesRequestOf } from '../../../shared/bridge/chartIntervals';
 import { INITIAL_HISTORY_SYNC_TIMEOUT_MS } from '../../../shared/bridge/config';
 import { windowBarsFor } from '../../chart/engine/bars/initialHistoryWindow';
-import type { BridgeSessionState } from '../useBridgeSession';
+import type { BridgeSessionState } from '../bridgeSession';
 import type { BridgeEffectRun, BridgeMarketResources } from '../market/bridgeMarketRuntime';
 import { brokerListsSymbol } from '../market/brokerSymbolList';
 import { clearShownChart } from '../market/clearShownChart';

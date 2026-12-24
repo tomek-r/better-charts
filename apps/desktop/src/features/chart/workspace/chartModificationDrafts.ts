@@ -1,14 +1,24 @@
-import { useState, type RefObject } from 'react';
+import type { RefObject, SetStateAction } from 'react';
 import type { PendingModification } from '../../../shared/bridge/types';
 import { draftLevel } from '../../../shared/format';
 import { parseOverlayId } from '../engine/trading/overlayIds';
 
+/** The execution gate the overlay drag handlers read through a ref: they bind once at mount. */
+export type DragModifyGate = { enabled: boolean; dispatch: (draft: PendingModification) => void };
+
+/** Where one chart's drafts land: its pending modification, its trading sync tick and the dispatch gate ref. */
+export interface ChartModificationDraftTargets {
+  dragModifyRef: RefObject<DragModifyGate | undefined>;
+  setPendingModification: (action: SetStateAction<PendingModification | undefined>) => void;
+  setTradingSyncTick: (action: SetStateAction<number>) => void;
+}
+
 /** Builds drag/clear drafts and dispatches only through the latest execution gate. */
-export function useChartModificationDrafts(
-  dragModifyRef: RefObject<{ enabled: boolean; dispatch: (draft: PendingModification) => void } | undefined>,
-) {
-  const [pendingModification, setPendingModification] = useState<PendingModification>();
-  const [tradingSyncTick, setTradingSyncTick] = useState(0);
+export function createChartModificationDrafts({
+  dragModifyRef,
+  setPendingModification,
+  setTradingSyncTick,
+}: ChartModificationDraftTargets) {
   // Flows for real-position/order drags — hoisted so the SAME functions
   // serve the chart's trading events (positionModify/orderModify) and OUR
   // capture-phase line drags on the custom overlay (features/chart/engine/trading/positionOverlay.ts).
@@ -91,9 +101,6 @@ export function useChartModificationDrafts(
     recordAndDispatch(draft, true);
   };
   return {
-    pendingModification,
-    setPendingModification,
-    tradingSyncTick,
     recordDraft,
     applyPositionModify,
     applyOrderModify,
@@ -101,3 +108,5 @@ export function useChartModificationDrafts(
     applyLevelClear,
   };
 }
+
+export type ChartModificationDrafts = ReturnType<typeof createChartModificationDrafts>;

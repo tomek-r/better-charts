@@ -7,6 +7,7 @@ import { ChartWorkspaceProvider, useChartWorkspaceRuntime } from '../../src/feat
 import { ChartCanvas } from '../../src/features/chart/ChartCanvas';
 import { ChartSettingsProvider } from '../../src/features/chart/chartSettings/ChartSettingsProvider';
 import { ChartSettingsDialogHost } from '../../src/features/chart/chartSettings/dialog/ChartSettingsDialogHost';
+import { DrawingToolSettingsProvider } from '../../src/features/tools/DrawingContextProvider';
 import { AppSettingsProvider } from '../../src/features/settings/AppSettingsProvider';
 import { ExecutionProvider } from '../../src/features/execution/ExecutionProvider';
 import { OrderTicketProvider } from '../../src/features/order-ticket/OrderTicketProvider';
@@ -49,23 +50,25 @@ export function mountLiveCandleHarness(container: HTMLElement) {
   createRoot(container).render(
     <ErrorNotificationsProvider>
       <SharedBridgeProvider>
-        <ChartWorkspaceProvider>
-          <BridgeSessionProvider>
-            <ExecutionProvider>
-              <AppSettingsProvider tauriAvailable>
-                <ChartSettingsProvider>
-                  <ChartSettingsDialogHost>
-                    <ChartCanvas />
-                  </ChartSettingsDialogHost>
-                </ChartSettingsProvider>
-              </AppSettingsProvider>
-              <OrderTicketProvider>
-                <AppLifecycle />
-                <LiveProbe />
-              </OrderTicketProvider>
-            </ExecutionProvider>
-          </BridgeSessionProvider>
-        </ChartWorkspaceProvider>
+        <DrawingToolSettingsProvider>
+          <ChartWorkspaceProvider>
+            <BridgeSessionProvider>
+              <ExecutionProvider>
+                <AppSettingsProvider tauriAvailable>
+                  <ChartSettingsProvider>
+                    <ChartSettingsDialogHost>
+                      <ChartCanvas />
+                    </ChartSettingsDialogHost>
+                  </ChartSettingsProvider>
+                </AppSettingsProvider>
+                <OrderTicketProvider>
+                  <AppLifecycle />
+                  <LiveProbe />
+                </OrderTicketProvider>
+              </ExecutionProvider>
+            </BridgeSessionProvider>
+          </ChartWorkspaceProvider>
+        </DrawingToolSettingsProvider>
       </SharedBridgeProvider>
     </ErrorNotificationsProvider>,
   );

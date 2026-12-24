@@ -1,6 +1,6 @@
 import type { MarketSnapshot } from '../../../shared/bridge/types';
 import { HistoryViewportMode } from '../../chart/engine/bars/historyViewportMode';
-import type { BridgeSessionState } from '../useBridgeSession';
+import type { BridgeSessionState } from '../bridgeSession';
 import type { BridgeMarketResources } from './bridgeMarketRuntime';
 
 /** The window of a chart that shows no symbol: no selection and no candle. */

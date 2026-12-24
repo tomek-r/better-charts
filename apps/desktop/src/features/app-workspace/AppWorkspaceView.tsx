@@ -15,7 +15,7 @@ import { ChartSettingsProvider } from '../chart/chartSettings/ChartSettingsProvi
 import { DrawingSettingsProvider } from '../tools/drawingSettings/DrawingSettingsProvider';
 import { DrawingToolRail } from '../tools/rail/DrawingToolRail';
 import { useActivateChartTool } from '../tools/rail/useActivateChartTool';
-import { useChartDrawing } from '../tools/DrawingContextProvider';
+import { DrawingToolSettingsProvider, useChartDrawing } from '../tools/DrawingContextProvider';
 import { CHART_TOOL_PLUGINS } from '../tools/registry';
 import { ExecutionProvider } from '../execution/ExecutionProvider';
 import { IndicatorSettingsProvider } from '../indicators/IndicatorSettingsProvider';
@@ -153,41 +153,43 @@ function OrderTicketPanel() {
 export function AppWorkspaceView() {
   return (
     <SharedBridgeProvider>
-      <ChartWorkspaceProvider>
-        <BridgeSessionProvider>
-          {/* The chart's settings come from the chart, account and symbol the bridge reports. */}
-          <ChartSettingsProvider>
-            <AppSettingsScope>
-              <MousePointerKeeper />
-              <SymbolSearchProvider>
-                <AppHeaderFeature />
-                <SymbolSearchView />
-              </SymbolSearchProvider>
-              <DrawingToolsView />
-              <SideDrawerStrip />
-              <ExecutionProvider>
-                <main className="dashboard">
-                  {/* One settings dialog each for the chart's drawings and its indicators, shared the same way. */}
-                  <DrawingSettingsProvider>
-                    <IndicatorSettingsProvider>
-                      <IndicatorActionsMenuProvider>
-                        <ChartWorkspaceView />
-                        <ObjectTreeDrawer />
-                      </IndicatorActionsMenuProvider>
-                    </IndicatorSettingsProvider>
-                  </DrawingSettingsProvider>
-                  <OrderTicketProvider>
-                    <OrderTicketPanel />
-                    <AppLifecycle />
-                    <AccountSwitchGuard />
-                    <SymbolChangeTicketReset />
-                  </OrderTicketProvider>
-                </main>
-              </ExecutionProvider>
-            </AppSettingsScope>
-          </ChartSettingsProvider>
-        </BridgeSessionProvider>
-      </ChartWorkspaceProvider>
+      <DrawingToolSettingsProvider>
+        <ChartWorkspaceProvider>
+          <BridgeSessionProvider>
+            {/* The chart's settings come from the chart, account and symbol the bridge reports. */}
+            <ChartSettingsProvider>
+              <AppSettingsScope>
+                <MousePointerKeeper />
+                <SymbolSearchProvider>
+                  <AppHeaderFeature />
+                  <SymbolSearchView />
+                </SymbolSearchProvider>
+                <DrawingToolsView />
+                <SideDrawerStrip />
+                <ExecutionProvider>
+                  <main className="dashboard">
+                    {/* One settings dialog each for the chart's drawings and its indicators, shared the same way. */}
+                    <DrawingSettingsProvider>
+                      <IndicatorSettingsProvider>
+                        <IndicatorActionsMenuProvider>
+                          <ChartWorkspaceView />
+                          <ObjectTreeDrawer />
+                        </IndicatorActionsMenuProvider>
+                      </IndicatorSettingsProvider>
+                    </DrawingSettingsProvider>
+                    <OrderTicketProvider>
+                      <OrderTicketPanel />
+                      <AppLifecycle />
+                      <AccountSwitchGuard />
+                      <SymbolChangeTicketReset />
+                    </OrderTicketProvider>
+                  </main>
+                </ExecutionProvider>
+              </AppSettingsScope>
+            </ChartSettingsProvider>
+          </BridgeSessionProvider>
+        </ChartWorkspaceProvider>
+      </DrawingToolSettingsProvider>
     </SharedBridgeProvider>
   );
 }

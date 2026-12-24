@@ -22,7 +22,7 @@ import { useMagnetKeyHold } from '../../tools/magnet/useMagnetKeyHold';
 import { useHide } from '../../tools/hide/hideSettings';
 import { useKeepDrawing } from '../../tools/keepDrawing/keepDrawingSettings';
 import { useLock } from '../../tools/lock/lockSettings';
-import type { BridgeSessionState } from '../../bridge/useBridgeSession';
+import type { BridgeSessionState } from '../../bridge/bridgeSession';
 import type { BridgeSessionLifecycleState } from '../../bridge/BridgeSessionProvider';
 import type { QuoteSnapshot } from '../../../shared/bridge/types';
 import type { OrderTicketStores } from '../../order-ticket/draft/orderTicketStores';

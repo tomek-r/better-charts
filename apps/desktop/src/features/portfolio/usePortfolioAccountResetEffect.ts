@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import type { BridgeSessionState } from '../bridge/useBridgeSession';
+import type { BridgeSessionState } from '../bridge/bridgeSession';
 
 /** The account a portfolio belongs to; a login alone is shared by different brokers. */
 interface PortfolioAccountIdentity {
