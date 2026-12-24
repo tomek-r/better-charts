@@ -1,6 +1,16 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
-import { FIRST_CHART_ID, openTwoSymbolCharts, SECOND_CHART_ID, TWO_PANE_LAYOUT_ID } from './helpers/chartGridPage';
-import { TREND_LINES_GROUP, TREND_LINES_MENU } from './helpers/drawingToolsPage';
+import { expect, test, type Page } from '@playwright/test';
+import {
+  chartDrawingCounts,
+  clickTrendLinePoint,
+  expectChartsDrawn,
+  FIRST_CHART_ID,
+  openTwoSymbolCharts,
+  openWithTrendLineOnFirst,
+  SECOND_CHART_ID,
+  TREND_LINE_GROUP,
+  TREND_LINE_LABEL,
+  TWO_PANE_LAYOUT_ID,
+} from './helpers/chartGridPage';
 import { savedGroupOf, savedSelections, type SavedChartOptions } from './helpers/savedChartGroups';
 import {
   brokerSymbolFixture,
@@ -13,7 +23,7 @@ import {
   stubInvocations,
   type StubChartGroup,
 } from './helpers/tauriStub';
-import { openRailFlyout, pickRailTool, railFlyoutRow, type RailGroupRef } from './helpers/toolRailPage';
+import { openRailFlyout, railFlyoutRow } from './helpers/toolRailPage';
 
 /** The layout the window draws four charts in, two by two. */
 const FOUR_PANE_LAYOUT_ID = 'rows-2-2';
@@ -21,9 +31,6 @@ const FOUR_PANE_LAYOUT_ID = 'rows-2-2';
 const EIGHT_PANE_LAYOUT_ID = 'rows-4-4';
 /** The layout the window draws one chart alone in. */
 const SINGLE_PANE_LAYOUT_ID = 'single';
-/** The rail group that holds the trend line, and the label its row carries in the group's flyout. */
-const TREND_LINE_GROUP: RailGroupRef = { id: TREND_LINES_GROUP, label: TREND_LINES_MENU };
-const TREND_LINE_LABEL = 'Trendline';
 /** The command the window sends to show its open charts, the chart it follows named with them. */
 const SHOW_CHARTS = 'show_charts';
 /** The command the window sends to save its group, once it has shown the open charts. */
@@ -53,69 +60,6 @@ function openSymbolCharts(page: Page): Promise<void> {
 function eightChartGroup(): StubChartGroup {
   const charts = Array.from({ length: 8 }, (_, index) => `${STUB_CHART_ID}-${index + 1}`);
   return savedGroupOf({ layoutId: EIGHT_PANE_LAYOUT_ID, charts, activeChartId: FIRST_CHART_ID });
-}
-
-/** One live chart's test API, as the page exposes the chart's data and drawings through it. */
-type ChartProbe = { data: () => unknown; drawings: () => readonly unknown[] };
-
-/** The bars each live chart has drawn, in the order the window created the charts. */
-async function chartBarCounts(page: Page): Promise<number[]> {
-  return page.evaluate(() => {
-    const countOf = (data: unknown): number => {
-      if (Array.isArray(data)) {
-        return data.length;
-      }
-      const bars = (data as { bars?: unknown } | null)?.bars;
-      return Array.isArray(bars) ? bars.length : 0;
-    };
-    const probes = (window as unknown as { __chartTests?: ChartProbe[] }).__chartTests ?? [];
-    return probes.map((probe) => countOf(probe.data()));
-  });
-}
-
-/** Waits until the window has drawn bars for `count` live charts, and no other chart has any. */
-async function expectChartsDrawn(page: Page, count: number): Promise<void> {
-  await expect.poll(async () => (await chartBarCounts(page)).filter((bars) => bars > 0).length).toBe(count);
-}
-
-/** How many drawings each live chart holds, in the order the window created the charts. */
-async function chartDrawingCounts(page: Page): Promise<number[]> {
-  return page.evaluate(() => {
-    const probes = (window as unknown as { __chartTests?: ChartProbe[] }).__chartTests ?? [];
-    return probes.map((probe) => probe.drawings().length);
-  });
-}
-
-/**
- * Shares of the pane's width where the stub bars sit: a tool anchors its point on a bar, so each end is clicked over
- * the first bar (left) or the last one (right) instead of over the empty space left of the first bar.
- */
-const TREND_LINE_LEFT_X_SHARE = 0.65;
-const TREND_LINE_RIGHT_X_SHARE = 0.74;
-
-/** Shares of the pane's height that keep the two ends of the line apart. */
-const TREND_LINE_LEFT_Y_SHARE = 0.35;
-const TREND_LINE_RIGHT_Y_SHARE = 0.65;
-
-/** Clicks one end of a trend line across `pane`, over the first bar of the left end and the last bar of the right. */
-async function clickTrendLinePoint(pane: Locator, end: 'left' | 'right'): Promise<void> {
-  const box = await pane.boundingBox();
-  if (box === null) {
-    throw new Error('The chart pane has no box to click a trend line point in.');
-  }
-  const left = end === 'left';
-  const x = box.width * (left ? TREND_LINE_LEFT_X_SHARE : TREND_LINE_RIGHT_X_SHARE);
-  const y = box.height * (left ? TREND_LINE_LEFT_Y_SHARE : TREND_LINE_RIGHT_Y_SHARE);
-  await pane.click({ position: { x, y } });
-}
-
-/** Opens two symbol charts with EURUSD active and the trend line picked, and returns the other pane. */
-async function openWithTrendLineOnFirst(page: Page): Promise<Locator> {
-  await openTwoSymbolCharts(page, { activeChartId: STUB_CHART_ID });
-  await expectChartsDrawn(page, 2);
-  const otherPane = page.locator('.chart-pane').nth(1);
-  await pickRailTool(page, TREND_LINE_GROUP, TREND_LINE_LABEL);
-  return otherPane;
 }
 
 /** The symbol and timeframe one chart last asked the host's history for, or null while it has asked none. */

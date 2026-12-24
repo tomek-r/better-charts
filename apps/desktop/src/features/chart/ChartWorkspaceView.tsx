@@ -8,6 +8,7 @@ import { ChartTimeZoneControl } from './timeZone/ChartTimeZoneControl';
 import { useNoOpenChartDrawn } from './useChartDrawn';
 import { ChartHistoryButtons } from './history/ChartHistoryButtons';
 import { ChartGrid } from '../open-charts/chart-grid/ChartGrid';
+import { ChartLayoutMenu } from '../open-charts/layoutMenu/ChartLayoutMenu';
 import { ChartSettingsDialogHost, useOpenChartSettings } from './chartSettings/dialog/ChartSettingsDialogHost';
 
 /** The chart's settings, in the dialog the chart's own menu and its scales menu open. */
@@ -26,10 +27,11 @@ function ChartSettingsHeaderButton() {
   );
 }
 
-/** The buttons at the far right of the chart header: the chart's settings dialog. */
+/** The buttons at the far right of the chart header: the layout menu and the chart's settings dialog. */
 function ChartHeaderEndButtons() {
   return (
     <div className="chart-header-end">
+      <ChartLayoutMenu />
       <ChartSettingsHeaderButton />
     </div>
   );

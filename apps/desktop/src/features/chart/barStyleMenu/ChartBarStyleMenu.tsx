@@ -1,9 +1,9 @@
-import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { Fragment } from 'react';
 import { CaretIcon } from '../../../shared/ui/icons/CaretIcon';
 import { CheckIcon } from '../../../shared/ui/icons/sharedIcons';
-import { focusCheckedRow, handleMenuKey } from '../../../shared/ui/popup/popupMenuKeys';
-import { useOutsidePress } from '../../../shared/ui/popup/useOutsidePress';
-import { usePopupPlacement } from '../../../shared/ui/popup/usePopupPlacement';
+import { PopupMenuPanel } from '../../../shared/ui/popup/PopupMenuPanel';
+import { handleMenuKey } from '../../../shared/ui/popup/popupMenuKeys';
+import { useMenuTrigger } from '../../../shared/ui/popup/useMenuTrigger';
 import { useChartSettings } from '../chartSettings/ChartSettingsProvider';
 import { withBarStyle } from '../chartSettings/chartSettings';
 import { BAR_STYLE_GROUPS, barStyleLabel, type BarStyle, type BarStyleOption } from '../engine/barStyle/barStyles';
@@ -62,57 +62,13 @@ function BarStyleMenuGroups({
   );
 }
 
-/** The open menu: it hangs under its trigger, takes the focus on the drawn bar type, and closes on a choice. */
-function BarStyleMenuPanel({
-  triggerRef,
-  current,
-  onChoose,
-  onClose,
-  onDismiss,
-}: {
-  readonly triggerRef: RefObject<HTMLButtonElement | null>;
-  readonly current: BarStyle;
-  readonly onChoose: (style: BarStyle) => void;
-  /** Closes the menu and hands the focus back to the trigger. */
-  readonly onClose: () => void;
-  /** Closes the menu for a press elsewhere on the page. */
-  readonly onDismiss: () => void;
-}) {
-  const menuRef = useRef<HTMLDivElement>(null);
-  usePopupPlacement(triggerRef, menuRef);
-  useOutsidePress(menuRef, triggerRef, onDismiss);
-  // The focus lands on the bar type the chart draws as the menu opens, so the keys walk the list straight away.
-  useLayoutEffect(() => {
-    focusCheckedRow(menuRef.current);
-  }, []);
-  return (
-    <div
-      ref={menuRef}
-      className="popup-surface bar-style-menu"
-      role="menu"
-      aria-label="Bar type"
-      onKeyDown={(event) => handleMenuKey(event, menuRef.current, onClose)}
-    >
-      <BarStyleMenuGroups current={current} onChoose={onChoose} />
-    </div>
-  );
-}
-
 /**
  * The bar type button beside the timeframes: it shows the icon of the bar type the chart draws and opens the
  * list of the twelve in their groups. Choosing one saves it with the chart's settings.
  */
 export function ChartBarStyleMenu() {
   const { settings, keep } = useChartSettings();
-  const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const close = () => {
-    setOpen(false);
-    triggerRef.current?.focus();
-  };
-  const toggle = () => setOpen((current) => !current);
-  // A press elsewhere on the page leaves the focus where the press put it, so only Escape and a choice refocus.
-  const dismiss = () => setOpen(false);
+  const { open, triggerRef, close, toggle, dismiss } = useMenuTrigger();
   const current = settings.barStyle;
   const choose = (style: BarStyle) => {
     close();
@@ -134,13 +90,16 @@ export function ChartBarStyleMenu() {
         <CaretIcon className="bar-style-trigger-caret" />
       </button>
       {open ? (
-        <BarStyleMenuPanel
+        <PopupMenuPanel
           triggerRef={triggerRef}
-          current={current}
-          onChoose={choose}
+          className="bar-style-menu"
+          label="Bar type"
+          onKeyDown={handleMenuKey}
           onClose={close}
           onDismiss={dismiss}
-        />
+        >
+          <BarStyleMenuGroups current={current} onChoose={choose} />
+        </PopupMenuPanel>
       ) : null}
     </>
   );
