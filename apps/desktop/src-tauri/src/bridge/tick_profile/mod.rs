@@ -74,6 +74,7 @@ impl TickCacheController {
                     to_ms: clipped_range.end_ms,
                     tick_size: item.snapshot.tick_size.clone(),
                     complete: item.snapshot.complete,
+                    synchronized: false,
                     ticks: item.snapshot.ticks[start..end].to_vec(),
                 };
                 CachedTickRange {
@@ -243,6 +244,7 @@ impl TickCacheController {
             to_ms: request.wire.to_ms,
             tick_size,
             complete,
+            synchronized: false,
             ticks,
         })
     }

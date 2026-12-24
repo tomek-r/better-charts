@@ -157,6 +157,7 @@ impl TickStore {
                 to_ms: request.to_ms,
                 tick_size: collected.tick_size,
                 complete: collected.complete,
+                synchronized: true,
                 ticks: collected.ticks,
             })),
         }
@@ -275,9 +276,14 @@ fn create_tick_schema(transaction: &rusqlite::Transaction<'_>) -> rusqlite::Resu
 
 /// Returns the half-open span the page certifies, cut at the settled time.
 ///
-/// A page without ticks certifies nothing, complete or not: it may come from a
-/// terminal that has not loaded that history yet.
+/// A page that was not synchronized certifies nothing: MT5 may have returned
+/// only part of what the history holds. A page without ticks certifies nothing,
+/// complete or not: it may come from a terminal that has not loaded that
+/// history yet.
 fn certified_range(page: &TickHistorySnapshot, settled_before_ms: i64) -> Option<(i64, i64)> {
+    if !page.synchronized {
+        return None;
+    }
     let last_tick = page.ticks.last()?;
     let certified_to_ms = if page.complete {
         page.to_ms

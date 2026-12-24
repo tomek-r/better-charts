@@ -126,6 +126,7 @@ fn page(from_ms: i64, to_ms: i64, complete: bool, ticks: &[MarketTick]) -> TickH
         to_ms,
         tick_size: "0.1".into(),
         complete,
+        synchronized: true,
         ticks: ticks.to_vec(),
     }
 }

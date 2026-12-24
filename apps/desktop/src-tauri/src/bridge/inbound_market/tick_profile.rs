@@ -641,6 +641,7 @@ mod tests {
                 to_ms: 2_000,
                 tick_size: "0.00001".into(),
                 complete: true,
+                synchronized: true,
                 ticks: vec![MarketTick {
                     time_ms: 1_500,
                     bid: "1.10000".into(),
@@ -790,6 +791,7 @@ mod tests {
             to_ms,
             tick_size: "0.00001".into(),
             complete: true,
+            synchronized: true,
             ticks,
         }
     }

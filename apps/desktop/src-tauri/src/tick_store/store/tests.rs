@@ -49,6 +49,7 @@ fn page(times: &[i64], range: (i64, i64)) -> TickHistorySnapshot {
         to_ms: range.1,
         tick_size: TICK_SIZE.to_owned(),
         complete: true,
+        synchronized: true,
         ticks: times.iter().copied().map(tick).collect(),
     }
 }
@@ -188,6 +189,16 @@ fn page_without_ticks_saves_nothing() {
         assert!(answer(&store, (1_000, 3_000), MAX_TICKS).is_none());
         assert_eq!(store.stored_bytes().expect("stored bytes"), 0);
     }
+}
+
+#[test]
+fn unsynchronized_page_saves_nothing() {
+    let store = in_memory_store();
+    let mut saved = page(&[1_000, 2_000], (1_000, 3_000));
+    saved.synchronized = false;
+    save(&store, &saved, SETTLED_BEFORE_MS);
+    assert!(answer(&store, (1_000, 3_000), MAX_TICKS).is_none());
+    assert_eq!(store.stored_bytes().expect("stored bytes"), 0);
 }
 
 #[test]

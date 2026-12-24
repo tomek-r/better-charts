@@ -65,6 +65,7 @@ fn tick_snapshot(
         to_ms,
         tick_size: "0.1".into(),
         complete,
+        synchronized: true,
         ticks,
     }
 }

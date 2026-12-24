@@ -60,6 +60,7 @@ pub(super) fn snapshot(
         to_ms: range.end_ms,
         tick_size: "0.5".to_owned(),
         complete,
+        synchronized: true,
         ticks,
     }
 }
