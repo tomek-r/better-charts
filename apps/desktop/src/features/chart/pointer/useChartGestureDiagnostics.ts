@@ -125,9 +125,13 @@ export function useChartGestureDiagnostics(workspace: ChartWorkspaceState): void
         return Number.isFinite(price) && price > 0 ? ticketPrice(price, stagedOrderState.current.digits) : null;
       },
     };
-    (window as unknown as { __stagedWidgetTest?: Api }).__stagedWidgetTest = api;
+    const devWindow = window as unknown as { __stagedWidgetTest?: Api };
+    devWindow.__stagedWidgetTest = api;
     return () => {
-      delete (window as unknown as { __stagedWidgetTest?: Api }).__stagedWidgetTest;
+      // A later chart's hook takes the name over, so only this chart's own copy is taken away here.
+      if (devWindow.__stagedWidgetTest === api) {
+        delete devWindow.__stagedWidgetTest;
+      }
     };
   }, [chartHost, positionOverlayState, stagedOrderState, chart, priceLinesState]);
 }

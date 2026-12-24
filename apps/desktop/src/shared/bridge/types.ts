@@ -20,6 +20,8 @@ export interface BridgeStatus {
   message?: string;
   /** Absent until the first heartbeat carrying an observation (fail closed). */
   marketSession?: MarketSessionStatus;
+  /** One session per followed symbol; absent from an older backend, empty until the first heartbeat. */
+  marketSessions?: MarketSessionStatus[];
   /** Broker UTC offset in minutes from the latest heartbeat; absent or null = unknown (display only). */
   brokerUtcOffsetMinutes?: number | null;
   /** Periods advertised by the connected EA. */

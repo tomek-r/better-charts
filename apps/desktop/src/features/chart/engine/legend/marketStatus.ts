@@ -1,4 +1,4 @@
-import type { BridgeState, MarketSessionStatus } from '../../../../shared/bridge/types';
+import type { BridgeState, BridgeStatus, MarketSessionStatus } from '../../../../shared/bridge/types';
 
 /** Whether the market of the symbol on screen is open, as far as the bridge can tell. */
 export type MarketStatus = 'open' | 'closed' | 'unknown';
@@ -31,6 +31,19 @@ const UNKNOWN_LABELS: Record<BridgeState, string> = {
   connecting: 'Market status unknown: MT5 connecting',
   protocol_error: 'Market status unknown: MT5 connection error',
 };
+
+/**
+ * The session that describes `symbol`, which is the one the dot reports. The EA reports one session per
+ * followed symbol, so the shown symbol's own entry describes it; an older backend reports only its active
+ * symbol, and that one report is the fallback.
+ */
+export function sessionOfSymbol(
+  status: Pick<BridgeStatus, 'marketSession' | 'marketSessions'>,
+  symbol: string | undefined,
+): MarketSessionStatus | undefined {
+  const sessions = status.marketSessions ?? [];
+  return sessions.find((session) => session.symbol === symbol) ?? status.marketSession;
+}
 
 /**
  * The market status of the symbol on screen. The EA reports the session of its own active

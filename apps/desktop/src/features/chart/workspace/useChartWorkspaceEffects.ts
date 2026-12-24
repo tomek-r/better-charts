@@ -5,7 +5,7 @@ import { CHART_INDICATOR_PLUGINS } from '../../indicators/registry';
 import { indicatorStatusLineWords } from '../../indicators/indicatorLegendTitle';
 import { Mt5DataAdapter } from '../engine/bars/mt5DataAdapter';
 import { bridgeIdentityKey } from '../../../shared/bridge/bridgeIdentity';
-import { marketStatusLabel, marketStatusOf } from '../engine/legend/marketStatus';
+import { marketStatusLabel, marketStatusOf, sessionOfSymbol } from '../engine/legend/marketStatus';
 import { quoteDigits } from '../../../shared/format';
 import { useNotifyError } from '../../../shared/ui/notification/ErrorNotifications';
 import { popupOwnsKeyboard, toolFlyoutOpen } from '../../../shared/ui/popup/popupKeyboardOwnership';
@@ -257,17 +257,18 @@ export function useChartWorkspaceChartEffects(
       bridgeIdentityKey({ terminal: status.terminal, account: status.account, server: status.server }),
     );
   }, [chart, status.state, status.terminal, status.account, status.server]);
-  // The legend's dot describes the symbol on screen, so a report the EA made for another symbol
-  // reads as unknown until the next heartbeat names this one.
+  // The legend's dot describes the symbol on screen: its own session from the ones the EA follows, so a
+  // report the EA made for another symbol reads as unknown until the next heartbeat names this one.
+  const marketSession = sessionOfSymbol(status, snapshot.symbol);
   useEffect(() => {
     const marketStatus = marketStatusOf({
       bridgeState: status.state,
-      session: status.marketSession,
+      session: marketSession,
       shownSymbol: snapshot.symbol,
     });
     const label = marketStatusLabel({ status: marketStatus, bridgeState: status.state });
     chart.current?.setMarketStatus(marketStatus, label);
-  }, [chart, snapshot.symbol, status.marketSession, status.state]);
+  }, [chart, marketSession, snapshot.symbol, status.state]);
   // The title names the instrument on screen: metadata of another symbol describes nothing here.
   useEffect(() => {
     const description = instrument?.symbol === snapshot.symbol ? instrument?.description : undefined;

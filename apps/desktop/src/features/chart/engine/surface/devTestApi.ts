@@ -170,7 +170,7 @@ export interface DevTestApi {
   candleUpdateCount(): number;
 }
 
-type DevWindow = { __chartTest?: DevTestApi; __viewportLog?: () => void };
+type DevWindow = { __chartTest?: DevTestApi; __chartTests?: DevTestApi[]; __viewportLog?: () => void };
 
 function describeChange({ caller, atMs, before, after }: ViewportChangeRecord) {
   const edge = (range: ViewportChangeRecord['before']['range']) => (range ? `${range.from}..${range.to}` : 'none');
@@ -308,7 +308,9 @@ function appearanceState({ chart, rightMarginBars, crosshairStyle }: AppearanceS
 
 /**
  * Installs the dev hook from the surface's own handles, so the controller's constructor keeps one
- * call instead of the source wiring. DEV-gated at that call site.
+ * call instead of the source wiring. DEV-gated at that call site. `__chartTests` lists the live
+ * charts' APIs in creation order, `__chartTest` is the newest of them, and the returned function
+ * takes this chart's own API away again.
  */
 export function installChartDevTestApi(
   chart: IChartApi,
@@ -318,7 +320,7 @@ export function installChartDevTestApi(
   pane: DevTestPaneMargins,
   readings: DevTestReadings,
   barStyle: DevTestBarStyle,
-): void {
+): () => void {
   const api: DevTestApi = {
     data: () => readings.getData().map((bar) => ({ ...bar })),
     candles: () => readCandleSeriesState(candles),
@@ -370,13 +372,32 @@ export function installChartDevTestApi(
     candleUpdateCount: () => readings.candleUpdateCount(),
   };
   const devWindow = window as unknown as DevWindow;
+  devWindow.__chartTests = [...(devWindow.__chartTests ?? []), api];
   devWindow.__chartTest = api;
-  // Console helper for diagnosing a view that moved on its own: __viewportLog().
-  devWindow.__viewportLog = () => console.table(api.viewportChanges().map(describeChange));
+  installViewportLog(api);
+  return () => removeDevTestApi(api);
 }
 
-export function removeDevTestApi(): void {
+/** Console helper for diagnosing a view that moved on its own: __viewportLog(). */
+function installViewportLog(api: DevTestApi): void {
+  (window as unknown as DevWindow).__viewportLog = () => console.table(api.viewportChanges().map(describeChange));
+}
+
+/**
+ * Takes one chart's own API out of the dev hooks: `__chartTest` stays on the newest chart still
+ * alive, and goes with the list when none is left.
+ */
+export function removeDevTestApi(api: DevTestApi): void {
   const devWindow = window as unknown as DevWindow;
-  delete devWindow.__chartTest;
-  delete devWindow.__viewportLog;
+  const live = (devWindow.__chartTests ?? []).filter((installed) => installed !== api);
+  const newest = live[live.length - 1];
+  if (newest === undefined) {
+    delete devWindow.__chartTests;
+    delete devWindow.__chartTest;
+    delete devWindow.__viewportLog;
+    return;
+  }
+  devWindow.__chartTests = live;
+  devWindow.__chartTest = newest;
+  installViewportLog(newest);
 }

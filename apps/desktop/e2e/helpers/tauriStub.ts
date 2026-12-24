@@ -924,6 +924,20 @@ export async function installTauriStub(
       return `${String(args.chartId)}\n${String(args.accountKey)}\n${String(args.symbol)}`;
     }
 
+    /** The chart a chart command names, or undefined when it names none. */
+    function chartIdValueOf(rawChartId: unknown): string | undefined {
+      if (rawChartId === undefined || rawChartId === null || rawChartId === '') {
+        return undefined;
+      }
+      return String(rawChartId);
+    }
+
+    /** The chart an answer belongs to: absent when its command named none, so that answer stays as it was. */
+    function chartIdOf(rawChartId: unknown): { chartId?: string } {
+      const chartId = chartIdValueOf(rawChartId);
+      return chartId === undefined ? {} : { chartId };
+    }
+
     /** Candle deliveries (snapshots and older pages), for harnesses that verify data volume. */
     const deliveries: Array<{ event: string; symbol: unknown; timeframe: unknown; candles: number }> = [];
 
@@ -999,6 +1013,8 @@ export async function installTauriStub(
 
     /** The chart's tick read, as the host holds it: a later show keeps it while its bars stay, and stop forgets it. */
     type HeldChartTickRead = {
+      /** The chart that asked for the read, when it named one: every answer it draws carries it back. */
+      chartId?: string;
       symbol: unknown;
       interval: unknown;
       /** The price basis the read started on, which every page it reads is priced on. */
@@ -1026,36 +1042,67 @@ export async function installTauriStub(
       openingEmitted: boolean;
     };
 
-    /** The chart's tick read the host holds; unset until a show starts one. */
-    let chartTickRead: HeldChartTickRead | null = null;
+    /** One chart's tick reads: the read it shows and, while that one opens, the read of the interval before. */
+    type ChartTickReads = {
+      read: HeldChartTickRead;
+      /** The read of the interval the chart showed before, kept while its bars are still the ones on screen. */
+      outgoing: HeldChartTickRead | null;
+    };
 
     /**
-     * The read of the interval the chart showed before, held while its bars are still the ones on screen: a show
-     * of another interval keeps it until the new read's opening lands, and it keeps following the feed until then.
+     * The tick reads the host holds, per chart: a show keeps the read of the chart that asked, so two charts
+     * reading their own bars keep one each. A read no chart named sits under the empty key.
      */
-    let outgoingChartTickRead: HeldChartTickRead | null = null;
+    const chartTickReads = new Map<string, ChartTickReads>();
 
-    /** The chart shows `read`'s interval from now on, keeping the read of the interval it still draws as outgoing. */
-    function showChartTickRead(read: HeldChartTickRead): void {
-      outgoingChartTickRead = outgoingReadBefore(read);
-      chartTickRead = read;
+    /** The key a chart's reads sit under: the chart its command named, or the empty one when it named none. */
+    function chartReadKeyOf(args: Record<string, unknown>): string {
+      return chartIdValueOf(args.chartId) ?? '';
+    }
+
+    /** The read `key` shows now, or undefined while its chart has asked for none. */
+    function chartTickReadOf(key: string): HeldChartTickRead | undefined {
+      return chartTickReads.get(key)?.read;
+    }
+
+    /** Shows `read` as `key`'s tick read from now on, keeping the read of the interval it still draws as outgoing. */
+    function showChartTickRead(key: string, read: HeldChartTickRead): void {
+      chartTickReads.set(key, { read, outgoing: outgoingReadBefore(key, read) });
+    }
+
+    /** Replaces `key`'s read as a page of its ticks lands, leaving the outgoing read it follows as it was. */
+    function keepChartTickRead(key: string, read: HeldChartTickRead): void {
+      chartTickReads.set(key, { read, outgoing: chartTickReads.get(key)?.outgoing ?? null });
+    }
+
+    /** Replaces `key`'s outgoing read as a live draw extends the bars its chart still draws. */
+    function keepOutgoingChartTickRead(key: string, read: HeldChartTickRead): void {
+      const shown = chartTickReadOf(key);
+      if (shown === undefined) {
+        return;
+      }
+      chartTickReads.set(key, { read: shown, outgoing: read });
     }
 
     /** The read the chart may keep drawing while `read` opens: the one on screen, once it emitted its opening. */
-    function outgoingReadBefore(read: HeldChartTickRead): HeldChartTickRead | null {
-      const shown = chartTickRead;
-      if (shown === null || !shown.openingEmitted || shown.symbol !== read.symbol) {
+    function outgoingReadBefore(key: string, read: HeldChartTickRead): HeldChartTickRead | null {
+      const shown = chartTickReadOf(key);
+      if (shown === undefined || !shown.openingEmitted || shown.symbol !== read.symbol) {
         return null;
       }
       return shown;
     }
 
-    /** Drops the outgoing read once the read on screen has emitted its opening: its bars and live tail are its own. */
-    function forgetOutgoingOnceOpened(): void {
-      if (chartTickRead?.openingEmitted !== true) {
+    /**
+     * Drops `key`'s outgoing read once the read on screen has emitted its opening: its bars and live tail are
+     * its own then.
+     */
+    function forgetOutgoingOnceOpened(key: string): void {
+      const held = chartTickReads.get(key);
+      if (held === undefined || !held.read.openingEmitted) {
         return;
       }
-      outgoingChartTickRead = null;
+      chartTickReads.set(key, { read: held.read, outgoing: null });
     }
 
     /** The price basis a read may be asked for: `null` follows the symbol's MT5 chart mode. */
@@ -1271,7 +1318,7 @@ export async function installTauriStub(
       bars: StubChartTickBar[],
       more: boolean,
     ): Record<string, unknown> {
-      return { symbol: read.symbol, interval: read.interval, phase, bars, more };
+      return { ...chartIdOf(read.chartId), symbol: read.symbol, interval: read.interval, phase, bars, more };
     }
 
     // ---- a range read's bars: bars of price, grouped from the recorded ticks the way the host groups them ----
@@ -1433,6 +1480,7 @@ export async function installTauriStub(
       const series = rangeSeriesOf(ticks, range);
       const newestMs = Number(request.newestMs ?? 0);
       const read: HeldChartTickRead = {
+        chartId: chartIdValueOf(request.chartId),
         symbol: request.symbol,
         interval: request.interval,
         priceBasis: basis,
@@ -1448,7 +1496,7 @@ export async function installTauriStub(
         coveredTicks: ticks,
         openingEmitted: false,
       };
-      showChartTickRead(read);
+      showChartTickRead(chartReadKeyOf(request), read);
       return { read, bars: series.bars.slice(-openingBars).map(wireBarOfRange) };
     }
 
@@ -1458,7 +1506,12 @@ export async function installTauriStub(
      * It steps back by the ticks still wanted at a time until the series holds `olderBars` bars more than the ticks
      * already covered, and the read ends once none is left.
      */
-    function rebuiltRangeDrawOf(read: HeldChartTickRead, range: StubRange, olderBars: number): Record<string, unknown> {
+    function rebuiltRangeDrawOf(
+      key: string,
+      read: HeldChartTickRead,
+      range: StubRange,
+      olderBars: number,
+    ): Record<string, unknown> {
       const priced = pricedTicksOf(read.symbol, read.priceBasis);
       const olderTicks = priced.filter((tick) => tick.timeMs < read.cursor);
       let cursor = read.cursor;
@@ -1474,7 +1527,7 @@ export async function installTauriStub(
         series = rangeSeriesOf(covered, range);
       }
       const newestBarMs = series.bars[series.bars.length - 1]?.timeMs ?? read.newestBarMs;
-      chartTickRead = { ...read, cursor, heldTicks: [], coveredTicks: covered, newestBarMs };
+      keepChartTickRead(key, { ...read, cursor, heldTicks: [], coveredTicks: covered, newestBarMs });
       const bars = series.bars.map(wireBarOfRange);
       return chartTickBarsEventOf(read, 'rebuilt', bars, hasOlderTicks(read.symbol, cursor, read.priceBasis));
     }
@@ -1577,26 +1630,38 @@ export async function installTauriStub(
     }
 
     /** Publishes a read's opening draw, from which on the read takes the ticks each later quote brings. */
-    function publishOpeningDraw(read: HeldChartTickRead, bars: StubChartTickBar[]): void {
+    function publishOpeningDraw(key: string, read: HeldChartTickRead, bars: StubChartTickBar[]): void {
       const more = hasOlderTicks(read.symbol, read.cursor, read.priceBasis);
       const draw = chartTickBarsEventOf(read, 'opening', bars, more);
       // Async emit, like the host's own read: the command resolves before its bars land.
       setTimeout(() => {
         read.openingEmitted = true;
-        forgetOutgoingOnceOpened();
+        forgetOutgoingOnceOpened(key);
         emit('chart-tick-bars', draw);
       }, opts.historyDelayMs ?? 0);
     }
 
     /**
-     * Publishes what the ticks behind a quote changed, as the host does once it accepts a quote: the read whose
-     * bars the chart draws takes the ticks MT5 recorded since its last read, and draws the bars from its newest one
-     * on. That read is the outgoing one while the chart still draws the bars of the interval before.
+     * Publishes what the ticks behind a quote changed, as the host does once it accepts a quote: every read a
+     * chart holds takes the ticks MT5 recorded since its last read, and draws the bars from its newest one on.
+     * A read whose interval the chart no longer draws is its outgoing one, which keeps following until the new
+     * read's opening lands.
      */
     function publishLiveDrawOf(payload: unknown): void {
-      const liveIsOutgoing = outgoingChartTickRead !== null;
-      const read = liveIsOutgoing ? outgoingChartTickRead : chartTickRead;
-      if (read === null || !read.openingEmitted) {
+      for (const key of [...chartTickReads.keys()]) {
+        publishLiveDrawOfChart(key, payload);
+      }
+    }
+
+    /** Publishes the live draw one chart's read makes of `payload`, if the quote's ticks move any bar of it. */
+    function publishLiveDrawOfChart(key: string, payload: unknown): void {
+      const held = chartTickReads.get(key);
+      if (held === undefined) {
+        return;
+      }
+      const liveIsOutgoing = held.outgoing !== null;
+      const read = held.outgoing ?? held.read;
+      if (!read.openingEmitted) {
         return;
       }
       const quote = payload as { symbol?: unknown; timeMs?: unknown };
@@ -1613,9 +1678,9 @@ export async function installTauriStub(
         return;
       }
       if (liveIsOutgoing) {
-        outgoingChartTickRead = draw.read;
+        keepOutgoingChartTickRead(key, draw.read);
       } else {
-        chartTickRead = draw.read;
+        keepChartTickRead(key, draw.read);
       }
       const more = hasOlderTicks(draw.read.symbol, draw.read.cursor, draw.read.priceBasis);
       const live = chartTickBarsEventOf(draw.read, 'live', draw.bars, more);
@@ -1730,6 +1795,7 @@ export async function installTauriStub(
           if (opts.historyUnavailable) {
             // The EA could not synchronize the series: a correlated error, no candles.
             emit('history-unavailable', {
+              ...chartIdOf(args.chartId),
               symbol: args.symbol ?? market.symbol,
               timeframe: args.timeframe ?? market.timeframe,
             });
@@ -1737,6 +1803,7 @@ export async function installTauriStub(
           }
           const rec = recorded(args.symbol ?? market.symbol, args.timeframe ?? market.timeframe);
           emit('market-snapshot', {
+            ...chartIdOf(args.chartId),
             symbol: args.symbol ?? market.symbol,
             timeframe: args.timeframe ?? market.timeframe,
             complete: true,
@@ -1761,6 +1828,7 @@ export async function installTauriStub(
           setTimeout(
             () => {
               emit('history-page', {
+                ...chartIdOf(args.chartId),
                 symbol: args.symbol,
                 timeframe: args.timeframe,
                 complete: older.length > 0,
@@ -1782,6 +1850,7 @@ export async function installTauriStub(
         setTimeout(
           () => {
             emit('history-page', {
+              ...chartIdOf(args.chartId),
               symbol: args.symbol,
               timeframe: args.timeframe,
               complete: !exhausted,
@@ -1807,6 +1876,7 @@ export async function installTauriStub(
         setTimeout(() => {
           if (refused) {
             emit('indicator-series-unavailable', {
+              ...chartIdOf(args.chartId),
               key: args.key,
               symbol: args.symbol,
               timeframe,
@@ -1815,6 +1885,7 @@ export async function installTauriStub(
             return;
           }
           emit('indicator-series', {
+            ...chartIdOf(args.chartId),
             key: args.key,
             symbol: args.symbol,
             timeframe,
@@ -1838,6 +1909,7 @@ export async function installTauriStub(
         setTimeout(() => {
           if (refused) {
             emit('indicator-ticks-unavailable', {
+              ...chartIdOf(args.chartId),
               key: args.key,
               symbol: args.symbol,
               message: 'tick history synchronization timed out',
@@ -1845,6 +1917,7 @@ export async function installTauriStub(
             return;
           }
           emit('indicator-ticks', {
+            ...chartIdOf(args.chartId),
             key: args.key,
             symbol: args.symbol,
             fromMs,
@@ -1856,6 +1929,7 @@ export async function installTauriStub(
         return null;
       }
       if (cmd === 'show_chart_tick_bars') {
+        const key = chartReadKeyOf(args);
         const grouping = chartGroupingOf(args.grouping);
         const newestMs = Number(args.newestMs ?? 0);
         const basis = priceBasisOf(args.priceBasis);
@@ -1871,7 +1945,7 @@ export async function installTauriStub(
           }
           const range = { rangeTicks: grouping.count, tickSize };
           const { read, bars } = openingRangeReadOf(args, grouping, priced, range, basis, paneBars, openingBars);
-          publishOpeningDraw(read, bars);
+          publishOpeningDraw(key, read, bars);
           return null;
         }
         const window = openingWindowOf(priced, grouping, openingBars);
@@ -1884,6 +1958,7 @@ export async function installTauriStub(
           grouping.kind === 'seconds' ? blockStartOf(firstHeldSecond, grouping.count) : firstHeldSecond;
         const bars = drawsHeldTicks ? [chartBarOf(heldTicks, heldBarSecond)] : window.bars;
         const read: HeldChartTickRead = {
+          chartId: chartIdValueOf(args.chartId),
           symbol: args.symbol,
           interval: args.interval,
           priceBasis: basis,
@@ -1899,13 +1974,14 @@ export async function installTauriStub(
           coveredTicks: [],
           openingEmitted: false,
         };
-        showChartTickRead(read);
-        publishOpeningDraw(read, bars);
+        showChartTickRead(key, read);
+        publishOpeningDraw(key, read, bars);
         return null;
       }
       if (cmd === 'request_older_chart_tick_bars') {
-        const read = chartTickRead;
-        if (read === null) {
+        const key = chartReadKeyOf(args);
+        const read = chartTickReadOf(key);
+        if (read === undefined) {
           return null;
         }
         if (read.grouping.kind === 'range') {
@@ -1915,7 +1991,7 @@ export async function installTauriStub(
           }
           // The rebuilt series replaces the chart's bars, so it answers every older ask with the whole series.
           const olderBars = Math.max(1, Math.floor(Number(args.olderBars)) || 1);
-          const draw = rebuiltRangeDrawOf(read, { rangeTicks: read.grouping.count, tickSize }, olderBars);
+          const draw = rebuiltRangeDrawOf(key, read, { rangeTicks: read.grouping.count, tickSize }, olderBars);
           setTimeout(() => emit('chart-tick-bars', draw), opts.historyDelayMs ?? 0);
           return null;
         }
@@ -1926,7 +2002,7 @@ export async function installTauriStub(
         const bars = barsBefore(window.bars, read.oldestSecond);
         const cursor = joined[0]?.timeMs ?? read.cursor;
         const oldestSecond = bars[0] === undefined ? read.oldestSecond : bars[0].timeMs / MILLISECONDS_PER_SECOND;
-        chartTickRead = { ...read, cursor, heldTicks: window.heldTicks, oldestSecond };
+        keepChartTickRead(key, { ...read, cursor, heldTicks: window.heldTicks, oldestSecond });
         // An empty draw ends the chart's paging: it has nothing older left to read.
         const more = bars.length > 0 && hasOlderTicks(read.symbol, cursor, read.priceBasis);
         const draw = chartTickBarsEventOf(read, 'older', bars, more);
@@ -2023,8 +2099,7 @@ export async function installTauriStub(
       }
       // The chart's tick reads: stopping them publishes nothing, as the host's own stop answers nothing.
       if (cmd === 'stop_chart_tick_bars') {
-        chartTickRead = null;
-        outgoingChartTickRead = null;
+        chartTickReads.delete(chartReadKeyOf(args));
       }
       // The folder pick's chosen terminal, recorded for assertions.
       if (cmd === 'choose_mt5_installation') {

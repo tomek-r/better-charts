@@ -32,7 +32,7 @@ import { ChartDrawings } from '../drawings/chartDrawings';
 import { WorkspacePrimitive } from './workspacePrimitive';
 import type { DrawingHostOrder, PricePaneStacking } from './pricePaneStacking';
 import type { OwnPanePainter } from './ownPanePainting';
-import { installChartDevTestApi, removeDevTestApi } from './devTestApi';
+import { installChartDevTestApi } from './devTestApi';
 import type { ChartControllerOptions } from './chartControllerOptions';
 import { ChartHistory, type ReplaceHistoryOptions } from './chartHistory';
 import type { ChartFootprintView } from './chartFootprintView';
@@ -112,6 +112,8 @@ export class ChartController {
   onToolStart?: (toolId: string) => void;
   /** Whether a finished drawing keeps its tool active instead of returning to the pointer. */
   private staysInDrawingMode = false;
+  /** Takes this chart's own dev test API out of the window's hooks; unset outside a DEV build. */
+  private removeDevTestApi: (() => void) | undefined;
 
   /** The app's commands for the legend's row buttons; null while none is mounted. */
   setIndicatorCommands = (commands: IndicatorLegendCommands | null): void => this.chartIndicators.setCommands(commands);
@@ -208,7 +210,15 @@ export class ChartController {
     // primitives and controllers built above.
     this.tools.activateDefaultTool();
     if (import.meta.env.DEV) {
-      installChartDevTestApi(this.chart, this.candles, this.tools, this.pointer.labels, this.view, this, this.data);
+      this.removeDevTestApi = installChartDevTestApi(
+        this.chart,
+        this.candles,
+        this.tools,
+        this.pointer.labels,
+        this.view,
+        this,
+        this.data,
+      );
     }
   }
 
@@ -501,9 +511,7 @@ export class ChartController {
     this.chartTypeBars.destroy();
     this.data.destroy();
     this.chart.remove();
-    if (import.meta.env.DEV) {
-      removeDevTestApi();
-    }
+    this.removeDevTestApi?.();
   }
 
   /** Tells the tools that a pane holding drawings came or went, and repaints what the chart shows of them. */
