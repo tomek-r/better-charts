@@ -52,6 +52,7 @@ export function useChartWorkspaceInitEffects(
   const {
     chartHost,
     chart,
+    pointerMovedRef,
     adapterRef,
     chartBridge,
     positionOverlayState,
@@ -120,6 +121,7 @@ export function useChartWorkspaceInitEffects(
         },
       );
       chartRef.current = instance;
+      instance.pointer.onMoved = (position) => pointerMovedRef.current?.(position);
       instance.onToolRelease = () => selectChartTool(DEFAULT_CHART_TOOL_ID);
       instance.onToolStart = (toolId) => {
         const plugin = findChartToolPlugin(toolId);
@@ -160,6 +162,7 @@ export function useChartWorkspaceInitEffects(
     marketData,
     newDrawingStarted,
     notifyError,
+    pointerMovedRef,
     positionOverlayState,
     setChartError,
     selectChartTool,

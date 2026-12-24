@@ -253,7 +253,7 @@ export function createChartPointerRouter(host: HTMLElement, deps: ChartPointerRo
     chart.current?.toolInput.setShiftHeld(event.shiftKey);
     // Pointer labels follow every tool without consuming events or taking
     // ownership from the gesture paths below.
-    chart.current?.movePointerReadout(x, y);
+    chart.current?.pointer.move(x, y);
     if (chart.current?.toolInput.pointerMove(x, y)) {
       event.stopPropagation();
       return;
@@ -286,7 +286,7 @@ export function createChartPointerRouter(host: HTMLElement, deps: ChartPointerRo
   // Leaving the chart drops the pointer readout (and the active tool's hover): they
   // have no meaning once there is no pointer over the pane to point at.
   const onPointerLeave = () => {
-    chart.current?.hidePointerReadout();
+    chart.current?.pointer.hide();
     if (positionOverlayState.current.hoveredGroupId != null) {
       positionOverlayState.current.hoveredGroupId = null;
       chart.current?.refreshOverlays();

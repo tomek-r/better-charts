@@ -3,6 +3,7 @@ import type { ChartController } from '../engine/surface/chartController';
 import { DEFAULT_CHART_TOOL_ID, type ChartToolId } from '../../tools/registry';
 import { createInlineTextEditStore } from '../../tools/drawingToolbar/inlineTextEditStore';
 import type { Mt5DataAdapter } from '../engine/bars/mt5DataAdapter';
+import type { ChartPointerPosition } from '../engine/legend/pointerPosition';
 import type { StagedOrderState } from '../engine/trading/stagedOrderOverlay';
 import type { PositionOverlayState } from '../engine/trading/positionOverlayTypes';
 import { DEFAULT_TRADING_DISPLAY_OPTIONS } from '../engine/trading/tradingDisplayOptions';
@@ -47,6 +48,8 @@ export type ChartWorkspace = ChartModificationDrafts & {
   stagedActiveRef: RefObject<boolean>;
   chartHost: RefObject<HTMLDivElement | null>;
   chart: RefObject<ChartController | null>;
+  /** Who listens to this chart's own pointer, told every position it moves to. */
+  pointerMovedRef: RefObject<((position: ChartPointerPosition | null) => void) | undefined>;
   adapterRef: RefObject<Mt5DataAdapter | null>;
   chartBridge: ReturnType<typeof createChartBridge>;
   fieldStore: FieldStore<ChartWorkspaceFields>;
@@ -97,6 +100,10 @@ export function createChartWorkspace(chartId?: string): ChartWorkspace {
   const stagedActiveRef: RefObject<boolean> = { current: false };
   const chartHost: RefObject<HTMLDivElement | null> = { current: null };
   const chart: RefObject<ChartController | null> = { current: null };
+  // Who listens to this chart's own pointer: the linked crosshairs hand its positions to the other charts.
+  const pointerMovedRef: RefObject<((position: ChartPointerPosition | null) => void) | undefined> = {
+    current: undefined,
+  };
   const adapterRef: RefObject<Mt5DataAdapter | null> = { current: null };
   // A workspace created without a chart id keeps the single-chart bridge, which names no chart yet.
   const chartBridge = createChartBridge(chartId);
@@ -125,6 +132,7 @@ export function createChartWorkspace(chartId?: string): ChartWorkspace {
     stagedActiveRef,
     chartHost,
     chart,
+    pointerMovedRef,
     adapterRef,
     chartBridge,
     fieldStore,

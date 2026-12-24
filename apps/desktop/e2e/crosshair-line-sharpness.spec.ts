@@ -1,7 +1,7 @@
 import { test, expect, chromium, devices, type Page } from '@playwright/test';
-import { waitTwoAnimationFrames } from './helpers/animationFrames';
+import { changedPixelPositions, parseHexColor } from './helpers/pngPixels';
+import { screenshotClip, type Clip } from './helpers/screenshotClip';
 import { gotoWithStub } from './helpers/tauriStub';
-import { decodePng, parseHexColor, pixelAt, type DecodedPng } from './helpers/pngPixels';
 import { palette } from '../src/shared/theme/palette';
 
 /**
@@ -22,18 +22,6 @@ const CLIP_LENGTH = 40;
 /** Below the OHLC legend line in the pane's top-left corner. */
 const LEGEND_CLEARANCE = 50;
 
-interface Clip {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-async function screenshotClip(page: Page, clip: Clip): Promise<DecodedPng> {
-  await waitTwoAnimationFrames(page);
-  return decodePng(await page.screenshot({ clip, animations: 'disabled', caret: 'hide' }));
-}
-
 async function selectCrosshair(page: Page): Promise<void> {
   // The rail holds a split button per group: the pointer group's is the one whose menu has the crosshair.
   const pointers = page.locator('[data-tool-group="pointers"]');
@@ -43,31 +31,7 @@ async function selectCrosshair(page: Page): Promise<void> {
   await page.locator('.tool-flyout').getByRole('menuitemradio', { name: 'Crosshair pointer' }).click();
 }
 
-/** Device-pixel coordinates (along `axis`) of every pixel that differs from the baseline, per scan line. */
-function changedPositionsPerScanLine(
-  withLines: DecodedPng,
-  baseline: DecodedPng,
-  axis: 'column' | 'row',
-): { position: number; color: [number, number, number] }[][] {
-  const scanLines = axis === 'column' ? withLines.height : withLines.width;
-  const positions = axis === 'column' ? withLines.width : withLines.height;
-  return Array.from({ length: scanLines }, (_, scanLine) => {
-    const changed: { position: number; color: [number, number, number] }[] = [];
-    for (let position = 0; position < positions; position++) {
-      const [x, y] = axis === 'column' ? [position, scanLine] : [scanLine, position];
-      const color = pixelAt(withLines, x, y);
-      if (color.join() !== pixelAt(baseline, x, y).join()) {
-        changed.push({ position, color });
-      }
-    }
-    return changed;
-  });
-}
-
-function expectOneSolidLine(
-  changedPerScanLine: ReturnType<typeof changedPositionsPerScanLine>,
-  expectedWidth: number,
-): void {
+function expectOneSolidLine(changedPerScanLine: ReturnType<typeof changedPixelPositions>, expectedWidth: number): void {
   const firstPositions = changedPerScanLine[0].map(({ position }) => position);
   for (const changed of changedPerScanLine) {
     // Exactly the line's pixels differ: no tinted neighbour on either side.
@@ -139,10 +103,7 @@ async function expectSharpCrosshairLines(page: Page, deviceScaleFactor: number):
   for (const [index, clip] of clips.entries()) {
     const withLines = await screenshotClip(page, clip);
     const isVertical = index < verticalClips.length;
-    expectOneSolidLine(
-      changedPositionsPerScanLine(withLines, baselines[index], isVertical ? 'column' : 'row'),
-      lineWidth,
-    );
+    expectOneSolidLine(changedPixelPositions(withLines, baselines[index], isVertical ? 'column' : 'row'), lineWidth);
   }
   expect(pageErrors).toEqual([]);
 }

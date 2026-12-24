@@ -69,10 +69,10 @@ export class ChartController {
   private readonly readouts: ChartReadouts;
   private readonly scaleControls: PriceScaleController;
   private readonly scales: ChartScalesPresenter;
-  // Every tool shares the pointer's time/price labels, and the tools' above-trading-overlays layer
-  // is painted by it just before them. Its labels are attached for the chart's life, drawn only while
-  // a pointer is over the pane.
-  private readonly pointer: ChartPointer;
+  // Every tool shares the pointer's time/price labels, and the tools' and synced crosshair's
+  // above-trading-overlays layer is painted by it just before them. Its labels are attached for the
+  // chart's life, drawn while the own pointer or a synced crosshair is on the pane.
+  readonly pointer: ChartPointer;
   // The Bid/Ask lines are native price lines; their tags are price-axis labels
   // positioned by this primitive, because the library's own label alignment
   // restacks them around the last price on every tick (see the chart options).
@@ -127,12 +127,14 @@ export class ChartController {
     this.chart = chart;
     this.candles = candles;
     // The view and the tool set are built further down, so the pointer asks them only when it paints.
-    this.pointer = new ChartPointer(
-      host,
-      () => this.view,
-      () => this.tools,
-      () => this.primitive.refreshOtherPanes(),
-    );
+    this.pointer = new ChartPointer(host, {
+      view: () => this.view,
+      tools: () => this.tools,
+      repaintOtherPanes: () => this.primitive.refreshOtherPanes(),
+      crosshairStyle: () => this.crosshairStyle(),
+      symbol: () => this.symbol,
+      followSyncedTime: (timeSeconds) => this.chartIndicators.hoveredBar.showSyncedTime(timeSeconds),
+    });
     this.data = new BarSeriesController(this.candles, this.chart);
     // Built before the history and the live bar it writes through: the wiring reads both on every seam.
     this.chartTypeBars = createChartTypeBars({
@@ -468,10 +470,11 @@ export class ChartController {
   viewport = (): RenderViewport => this.view.viewport();
 
   timeToX = (timeMs: number): number => this.view.timeToX(timeMs);
-  /** Every pointer shows axis labels (host CSS px), and the active tool hears the move. */
-  movePointerReadout = (x: number, y: number): void => this.pointer.move(x, y);
-  hidePointerReadout = (): void => this.pointer.hide();
-  drawTools = (target: ChartDrawTarget): void => this.tools.draw(target);
+  /** Paints the tools' layers and then the synced crosshair's lines on the canvas a layer asks for. */
+  drawTools = (target: ChartDrawTarget): void => {
+    this.tools.draw(target);
+    this.pointer.drawSyncedLines(target);
+  };
   /** The drawings each host series paints, bottom first, and the place the pane gives that series. */
   drawingHostOrders = (): readonly DrawingHostOrder[] => this.stacking.drawingHostOrders();
   /**

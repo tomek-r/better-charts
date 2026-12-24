@@ -11,7 +11,7 @@ import { chartPicksOf } from '../src/features/open-charts/syncedChartPicks';
 import { createFieldStore } from '../src/shared/store/fieldStore';
 import { expectChartsDrawn, openTwoSymbolCharts, SECOND_CHART_ID } from './helpers/chartGridPage';
 import { layoutOf } from './helpers/chartLayoutFixtures';
-import { layoutMenu, layoutTrigger } from './helpers/chartLayoutMenuPage';
+import { layoutMenu, openLayoutMenu, syncSwitch } from './helpers/chartLayoutMenuPage';
 import {
   createdChartId,
   GROUP_ID,
@@ -412,15 +412,6 @@ async function openChartsWithThirdSymbol(page: Page): Promise<void> {
     chartGroups: [savedGroupOf({ layoutId: TWO_PANE_LAYOUT_ID, charts: PAGE_CHARTS, activeChartId: STUB_CHART_ID })],
     brokerSymbols: STUB_SYMBOLS,
   });
-}
-
-function syncSwitch(page: Page, label: string) {
-  return page.getByRole('menuitemcheckbox', { name: label, exact: true });
-}
-
-async function openLayoutMenu(page: Page): Promise<void> {
-  await layoutTrigger(page).click();
-  await expect(layoutMenu(page)).toBeVisible();
 }
 
 /** The stub invocations of one command, oldest first. */

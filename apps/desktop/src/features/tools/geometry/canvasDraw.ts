@@ -1,4 +1,4 @@
-import { dashPatternOf } from '../../../shared/canvas/dashPatterns';
+import { dashPatternOf, dashRuns } from '../../../shared/canvas/dashPatterns';
 import { palette } from '../../../shared/theme/palette';
 import { formatPointPrice } from '../../chart/engine/drawings/drawingRecord';
 import type { ChartDrawingPaintTarget, ChartDrawTarget } from '../../chart/engine/tools/toolContract';
@@ -256,33 +256,6 @@ export function drawCrispOrthogonalLine(
       }
     }
   });
-}
-
-/**
- * The runs a dashed straight line is painted in, along the line, in device pixels. A solid line is
- * one run of the whole length; every run is rounded to a whole device pixel, so a one-pixel dot stays
- * one pixel wide at any pixel ratio. The crosshair's axes paint their dashes from the same runs.
- */
-export function dashRuns(
-  length: number,
-  pattern: readonly number[] | undefined,
-  ratio: number,
-): Array<{ start: number; run: number }> {
-  if (pattern === undefined) {
-    return [{ start: 0, run: length }];
-  }
-  const runs: Array<{ start: number; run: number }> = [];
-  let offset = 0;
-  let index = 0;
-  while (offset < length) {
-    const step = Math.max(1, Math.round(pattern[index % pattern.length] * ratio));
-    if (index % 2 === 0) {
-      runs.push({ start: offset, run: Math.min(step, length - offset) });
-    }
-    offset += step;
-    index += 1;
-  }
-  return runs;
 }
 
 /** One selection handle as a round grip; a hovered one gains a soft halo in its own stroke colour. */

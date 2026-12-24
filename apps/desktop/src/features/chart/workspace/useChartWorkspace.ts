@@ -20,6 +20,7 @@ export function useChartWorkspace(workspace: ChartWorkspace) {
     stagedActiveRef: workspace.stagedActiveRef,
     chartHost: workspace.chartHost,
     chart: workspace.chart,
+    pointerMovedRef: workspace.pointerMovedRef,
     adapterRef: workspace.adapterRef,
     chartBridge: workspace.chartBridge,
     pendingModification,

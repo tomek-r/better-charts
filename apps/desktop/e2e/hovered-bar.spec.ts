@@ -104,3 +104,50 @@ test('a destroyed hovered bar stops hearing the crosshair', () => {
 
   expect(hovered.index()).toBe(BAR_TIMES.length - 1);
 });
+
+test('a synced time between two bars reads the earlier bar', () => {
+  const stub = crosshairStub();
+  const hovered = new HoveredBar(stub.chart, () => barsAt(BAR_TIMES));
+
+  hovered.showSyncedTime(BAR_TIMES[1]! + 500);
+
+  expect(hovered.index()).toBe(1);
+});
+
+test('a synced time before the first bar and a cleared synced time read the last bar', () => {
+  const stub = crosshairStub();
+  const hovered = new HoveredBar(stub.chart, () => barsAt(BAR_TIMES));
+
+  hovered.showSyncedTime(BAR_TIMES[0]!);
+  expect(hovered.index()).toBe(0);
+
+  hovered.showSyncedTime(BAR_TIMES[0]! - 500);
+  expect(hovered.index()).toBe(BAR_TIMES.length - 1);
+
+  hovered.showSyncedTime(null);
+  expect(hovered.index()).toBe(BAR_TIMES.length - 1);
+});
+
+test('the own pointer bar wins over a synced time', () => {
+  const stub = crosshairStub();
+  const hovered = new HoveredBar(stub.chart, () => barsAt(BAR_TIMES));
+
+  hovered.showSyncedTime(BAR_TIMES[0]!);
+  stub.hover(BAR_TIMES[1]!);
+
+  expect(hovered.index()).toBe(1);
+});
+
+test('a synced time tells the listeners only when the bar changes', () => {
+  const stub = crosshairStub();
+  const hovered = new HoveredBar(stub.chart, () => barsAt(BAR_TIMES));
+  const heard: number[] = [];
+  hovered.subscribe(() => heard.push(hovered.index()));
+
+  hovered.showSyncedTime(BAR_TIMES[0]! + 100);
+  hovered.showSyncedTime(BAR_TIMES[0]! + 300);
+  hovered.showSyncedTime(BAR_TIMES[1]!);
+  hovered.showSyncedTime(null);
+
+  expect(heard).toEqual([0, 1, BAR_TIMES.length - 1]);
+});

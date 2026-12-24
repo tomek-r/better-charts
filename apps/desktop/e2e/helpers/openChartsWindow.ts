@@ -1,6 +1,7 @@
 import type { BridgeActions } from '../../src/features/bridge/bridgeSession';
 import type { ChartGroup } from '../../src/features/chart-groups/chartGroups';
 import type { ChartGroupsBackend } from '../../src/features/chart-groups/chartGroupsBackend';
+import type { ChartPointerPosition } from '../../src/features/chart/engine/legend/pointerPosition';
 import type { ChartWorkspace, ChartWorkspaceFields } from '../../src/features/chart/workspace/chartWorkspace';
 import type { OpenChart } from '../../src/features/open-charts/openChart';
 import { createOpenChartActions } from '../../src/features/open-charts/openChartActions';
@@ -87,6 +88,7 @@ function workspaceFor(renderer: unknown = null): ChartWorkspace {
     fieldStore,
     selectChartTool: fieldStore.setters.setActiveChartToolId,
     chart: { current: renderer },
+    pointerMovedRef: { current: undefined },
   } as unknown as ChartWorkspace;
 }
 
@@ -124,6 +126,27 @@ export function testChartSession({ shown, account, actions = {} }: TestChartSess
 /** One chart of the minimal store the hand-over reads names `key`, with a renderer when it has one. */
 export function minimalChart(key: string, renderer: unknown = null): OpenChart {
   return { key, workspace: workspaceFor(renderer), session: testChartSession({}) } as OpenChart;
+}
+
+/** One minimal chart and the synced crosshair positions its pointer was told, in the order it was told. */
+export interface RecordingPointerChart {
+  readonly chart: OpenChart;
+  readonly shown: (ChartPointerPosition | null)[];
+}
+
+/** One minimal chart per key whose pointer records every synced crosshair position it is shown. */
+export function recordingPointerCharts(keys: readonly string[]): RecordingPointerChart[] {
+  return keys.map((key) => {
+    const shown: (ChartPointerPosition | null)[] = [];
+    const chart = minimalChart(key, {
+      pointer: {
+        showSynced: (position: ChartPointerPosition | null) => {
+          shown.push(position);
+        },
+      },
+    });
+    return { chart, shown };
+  });
 }
 
 /** The group shell a window's actions read the active chart of, with no other field a test needs. */

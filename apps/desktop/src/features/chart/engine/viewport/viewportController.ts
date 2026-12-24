@@ -453,6 +453,24 @@ export class ViewportController {
   }
 
   /**
+   * Pane x of the slot a UTC time falls in: the last bar at or before it, and past the newest bar the
+   * slot that many timeframe steps after it, each floored. NaN without bars, for a non-finite time or
+   * for a time before the first bar.
+   */
+  barX(timeSeconds: number): number {
+    const bars = this.data.bars;
+    if (!bars.length || !Number.isFinite(timeSeconds) || timeSeconds < bars[0].time) {
+      return NaN;
+    }
+    const index = Math.floor(fractionalLogicalIndex(bars, this.data.timeframe, timeSeconds * 1000));
+    if (!Number.isFinite(index)) {
+      return NaN;
+    }
+    const x = this.chart.timeScale().logicalToCoordinate(index as Logical);
+    return x === null ? NaN : x;
+  }
+
+  /**
    * The pane's position, for carrying the view over a series replacement. Null
    * while there is nothing to describe it.
    */
