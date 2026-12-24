@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { SymbolSearchDialog } from './SymbolSearchDialog';
 import { useSymbolSearch } from './useSymbolSearch';
 import type { BrokerSymbol } from '../../shared/bridge/types';
-import { useBridgeActions } from '../bridge/BridgeSessionProvider';
+import { useChartPicks } from '../open-charts/chartPicks';
 import {
   useBridgeAccountSelector,
   useBridgeConnectionSelector,
@@ -39,7 +39,7 @@ export function SymbolSearchView() {
   const statusServer = useBridgeConnectionSelector(({ status }) => status.server);
   const accountKey = accountIdentityKey(accountLogin || statusAccount, accountBrokerServer || statusServer);
   const search = useSymbolSearch(accountKey);
-  const { chooseSymbol } = useBridgeActions();
+  const { chooseSymbol } = useChartPicks();
   // A boolean, so a heartbeat that leaves the state alone does not re-render the search view.
   const connected = useBridgeConnectionSelector(({ status }) => status.state === 'connected');
   const lastSymbolSelection = useLastSymbolSelection();

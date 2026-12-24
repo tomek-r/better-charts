@@ -9,6 +9,7 @@ import {
   openWithTrendLineOnFirst,
   TWO_PANE_LAYOUT_ID,
 } from './helpers/chartGridPage';
+import { layoutMenu, layoutTrigger } from './helpers/chartLayoutMenuPage';
 import { savedGroupOf, savedSelections, type SavedChartOptions } from './helpers/savedChartGroups';
 import { brokerSymbolFixture, gotoWithStub, STUB_CHART_ID, stubInvocations } from './helpers/tauriStub';
 
@@ -24,14 +25,6 @@ interface NewChartHistory {
   readonly chartId: string;
   readonly symbol: string;
   readonly timeframe: string;
-}
-
-function layoutTrigger(page: Page) {
-  return page.getByRole('button', { name: 'Chart layout' });
-}
-
-function layoutMenu(page: Page) {
-  return page.getByRole('menu', { name: 'Chart layout' });
 }
 
 async function chooseLayout(page: Page, label: string): Promise<void> {

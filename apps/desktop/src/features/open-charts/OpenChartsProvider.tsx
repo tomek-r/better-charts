@@ -6,7 +6,7 @@ import { errorText } from '../../shared/errorText';
 import { useNotifyError } from '../../shared/ui/notification/ErrorNotifications';
 import { BridgeSessionScope } from '../bridge/BridgeSessionProvider';
 import { useSharedBridge } from '../bridge/SharedBridgeProvider';
-import type { ChartGroup } from '../chart-groups/chartGroups';
+import type { ChartGroup, ChartSync } from '../chart-groups/chartGroups';
 import { createTauriChartGroupsBackend, type ChartGroupsBackend } from '../chart-groups/chartGroupsBackend';
 import { ChartWorkspaceScope } from '../chart/ChartWorkspaceProvider';
 import { ChartSettingsScope } from '../chart/chartSettings/ChartSettingsProvider';
@@ -31,6 +31,7 @@ interface OpenChartsValue {
   readonly changeLayout: (layout: ChartLayout) => void;
   readonly resizeLayout: (layoutId: string, sizes: ChartLayoutSizes) => void;
   readonly saveLayoutSizes: () => void;
+  readonly setSync: (sync: ChartSync) => void;
 }
 
 const OpenChartsContext = createContext<OpenChartsValue | null>(null);
@@ -46,6 +47,9 @@ const NO_RESIZE = (): void => undefined;
 
 /** A caller that provides a store alone saves no size its window took. */
 const NO_SAVE_SIZES = (): void => undefined;
+
+/** A caller that provides a store alone stores no sync switch of its window. */
+const NO_SYNC = (): void => undefined;
 
 /**
  * The saved groups with the charts the active group's layout has panes for and does not hold yet: the
@@ -104,6 +108,7 @@ export function OpenChartsProvider({ children }: { children: ReactNode }) {
           changeLayout: actions.changeLayout,
           resizeLayout: actions.resizeLayout,
           saveLayoutSizes: actions.saveLayoutSizes,
+          setSync: actions.setSync,
         }),
       );
     };
@@ -163,8 +168,8 @@ export function OpenChartsProvider({ children }: { children: ReactNode }) {
 
 /**
  * Provides the open charts a caller already holds, so every surface reads the one store it was given.
- * The actions are the caller's own, so a scope given only a store makes no chart active, changes no layout
- * and moves no divider.
+ * The actions are the caller's own, so a scope given only a store makes no chart active, changes no layout,
+ * moves no divider and stores no sync switch.
  */
 export function OpenChartsScope({
   store,
@@ -172,6 +177,7 @@ export function OpenChartsScope({
   changeLayout = NO_LAYOUT_CHANGE,
   resizeLayout = NO_RESIZE,
   saveLayoutSizes = NO_SAVE_SIZES,
+  setSync = NO_SYNC,
   children,
 }: {
   store: OpenChartsStore;
@@ -179,11 +185,12 @@ export function OpenChartsScope({
   changeLayout?: (layout: ChartLayout) => void;
   resizeLayout?: (layoutId: string, sizes: ChartLayoutSizes) => void;
   saveLayoutSizes?: () => void;
+  setSync?: (sync: ChartSync) => void;
   children: ReactNode;
 }) {
   const value = useMemo<OpenChartsValue>(
-    () => ({ store, activateChart, changeLayout, resizeLayout, saveLayoutSizes }),
-    [store, activateChart, changeLayout, resizeLayout, saveLayoutSizes],
+    () => ({ store, activateChart, changeLayout, resizeLayout, saveLayoutSizes, setSync }),
+    [store, activateChart, changeLayout, resizeLayout, saveLayoutSizes, setSync],
   );
   return <OpenChartsContext value={value}>{children}</OpenChartsContext>;
 }
@@ -228,6 +235,11 @@ export function useChangeLayout(): (layout: ChartLayout) => void {
 export function useResizeLayout(): Pick<OpenChartActions, 'resizeLayout' | 'saveLayoutSizes'> {
   const { resizeLayout, saveLayoutSizes } = useOpenChartsValue();
   return useMemo(() => ({ resizeLayout, saveLayoutSizes }), [resizeLayout, saveLayoutSizes]);
+}
+
+/** Takes the window's sync switches: the store at once, then one save of the group it holds at that turn. */
+export function useSetChartSync(): (sync: ChartSync) => void {
+  return useOpenChartsValue().setSync;
 }
 
 /** The saved group the window shows, absent while the window has no saved group to open. */

@@ -1,3 +1,4 @@
+import type { BridgeActions } from '../../src/features/bridge/bridgeSession';
 import type { ChartGroup } from '../../src/features/chart-groups/chartGroups';
 import type { ChartGroupsBackend } from '../../src/features/chart-groups/chartGroupsBackend';
 import type { ChartWorkspace, ChartWorkspaceFields } from '../../src/features/chart/workspace/chartWorkspace';
@@ -89,9 +90,40 @@ function workspaceFor(renderer: unknown = null): ChartWorkspace {
   } as unknown as ChartWorkspace;
 }
 
+/** What a test chart session reads and answers: its snapshot's selection, its account, its picks. */
+export interface TestChartSessionOptions {
+  /** The symbol and timeframe the market snapshot holds; absent while the chart shows nothing. */
+  readonly shown?: { readonly symbol?: string | undefined; readonly timeframe?: string | undefined };
+  /** The account the account store answers; absent while no account is known. */
+  readonly account?: { readonly accountLogin: string; readonly brokerServer: string };
+  /** The picks the session answers; a pick left out resolves without asking the bridge. */
+  readonly actions?: Partial<BridgeActions>;
+}
+
+/** The picks a test session answers when a spec records none: each resolves without asking the bridge. */
+const RESOLVING_ACTIONS: BridgeActions = {
+  chooseSymbol: () => Promise.resolve(),
+  chooseSymbolByName: () => Promise.resolve(),
+  requestInterval: () => Promise.resolve(),
+};
+
+/** A chart session for tests: it shows `shown` for `account` and answers `actions`, asking nothing by default. */
+export function testChartSession({ shown, account, actions = {} }: TestChartSessionOptions): OpenChart['session'] {
+  return {
+    stores: {
+      market: { getState: () => ({ snapshot: shown ?? {} }) },
+      account: { getState: () => ({ account }) },
+    },
+    targetSymbol: { current: undefined },
+    loadingTimeframeRef: { current: undefined },
+    requestedTickIntervalRef: { current: null },
+    actions: { ...RESOLVING_ACTIONS, ...actions },
+  } as unknown as OpenChart['session'];
+}
+
 /** One chart of the minimal store the hand-over reads names `key`, with a renderer when it has one. */
 export function minimalChart(key: string, renderer: unknown = null): OpenChart {
-  return { key, workspace: workspaceFor(renderer) } as OpenChart;
+  return { key, workspace: workspaceFor(renderer), session: testChartSession({}) } as OpenChart;
 }
 
 /** The group shell a window's actions read the active chart of, with no other field a test needs. */

@@ -1,4 +1,4 @@
-import type { ChartGroup, SavedChart } from '../chart-groups/chartGroups';
+import type { ChartGroup, ChartSync, SavedChart } from '../chart-groups/chartGroups';
 import type { ChartGroupsBackend } from '../chart-groups/chartGroupsBackend';
 import { evenLayoutSizes, type ChartLayoutSizes } from '../chart/layout/chartLayoutSizes';
 import type { ChartLayout } from '../chart/layout/chartLayouts';
@@ -12,6 +12,7 @@ import {
   type OpenChartsFields,
   type OpenChartsStore,
 } from './openChartsStore';
+import { shownSelectionOf } from './shownSelection';
 
 /** What a window can change about its open charts: which of them is active, and the layout they take. */
 export interface OpenChartActions {
@@ -32,6 +33,12 @@ export interface OpenChartActions {
    * took another layout in the meantime are never saved over it.
    */
   saveLayoutSizes(): void;
+  /**
+   * Takes the group's sync switches: the store at once, then one save of the group the store holds at that
+   * save's turn. A window with no group keeps no switches. Turning the symbol (or interval) switch on hands
+   * the active chart's shown symbol (or interval) to every other open chart; turning it off changes no chart.
+   */
+  setSync(sync: ChartSync): void;
 }
 
 /** What changing the open charts takes: the store, the backend, where a new chart is opened, refusals. */
@@ -46,6 +53,11 @@ export interface OpenChartActionsOptions {
 /** The group `group` with `activeChartId` as the chart it shows. */
 function groupShowing(group: ChartGroup, activeChartId: string): ChartGroup {
   return { ...group, activeChartId };
+}
+
+/** The saved group `loaded` with the switches the store holds now, which a save of them may have changed. */
+function groupWithStoredSync(loaded: ChartGroup, stored: ChartGroup | undefined): ChartGroup {
+  return stored === undefined ? loaded : { ...loaded, sync: stored.sync };
 }
 
 /** Whether the window has the chart `key` open: a chart that left the window answers no command of its own. */
@@ -147,8 +159,13 @@ export function createOpenChartActions({
   /** Creates and seeds the charts `layout` needs and shows them, answering what the window then moves to. */
   const showLayoutCharts = async (group: ChartGroup, layout: ChartLayout): Promise<LayoutPlan> => {
     const groups = await backend.loadGroups();
-    const target = groupShowing(savedGroupById(groups, group.groupId), store.getState().activeKey);
-    const { shownCharts, groupCharts } = await chartsForLayout(backend, target, layout);
+    const state = store.getState();
+    const loaded = groupWithStoredSync(savedGroupById(groups, group.groupId), state.group);
+    const target = groupShowing(loaded, state.activeKey);
+    const { shownCharts, groupCharts } = await chartsForLayout(backend, target, layout, {
+      openChartKeys: keysOf(state.charts),
+      shown: shownSelectionOf(activeChartOf(state)),
+    });
     const toldKey = openingChartOf(target, shownCharts).chartId;
     await backend.showCharts(chartIdsOf(shownCharts), toldKey);
     return { groups, target, shownCharts, groupCharts, toldKey };
@@ -162,6 +179,7 @@ export function createOpenChartActions({
     const activeChartId = stillShown ? state.activeKey : plan.toldKey;
     const nextGroup: ChartGroup = {
       ...plan.target,
+      sync: state.group?.sync ?? plan.target.sync,
       layout,
       sizes: evenLayoutSizes(layout),
       charts: plan.groupCharts,
@@ -206,8 +224,8 @@ export function createOpenChartActions({
     sends = sends.then(() => changeLayoutTurn(layout));
   };
 
-  /** The sizes turn: saves the group the store holds now, whichever layout it draws by then. */
-  const saveLayoutSizesTurn = async (): Promise<void> => {
+  /** The save turn: saves the group the store holds now, whichever layout it draws by then. */
+  const saveGroupTurn = async (): Promise<void> => {
     const group = store.getState().group;
     if (group === undefined) {
       return;
@@ -215,9 +233,14 @@ export function createOpenChartActions({
     try {
       await backend.saveGroup(group);
     } catch (error: unknown) {
-      // The sizes stay on screen: the window keeps what the divider left it until a later save takes.
+      // The layout and switches stay on screen: the window keeps what it has until a later save takes it.
       onFailed(error);
     }
+  };
+
+  /** Queues one save of the group the store holds when the save's turn comes. */
+  const queueSave = (): void => {
+    sends = sends.then(() => saveGroupTurn());
   };
 
   const resizeLayout = (layoutId: string, sizes: ChartLayoutSizes): void => {
@@ -229,8 +252,47 @@ export function createOpenChartActions({
   };
 
   const saveLayoutSizes = (): void => {
-    sends = sends.then(() => saveLayoutSizesTurn());
+    queueSave();
   };
 
-  return { activateChart, changeLayout, resizeLayout, saveLayoutSizes };
+  /**
+   * Hands the active chart's shown symbol and interval to every other open chart the switches just turned on,
+   * starting every pick in the same turn, each chart's symbol before its interval, so a later pick can never
+   * overtake an earlier one.
+   */
+  const adoptShownSelection = async (sync: ChartSync, previous: ChartSync): Promise<void> => {
+    const state = store.getState();
+    const active = activeChartOf(state);
+    const shown = shownSelectionOf(active);
+    const symbol = sync.symbol && !previous.symbol ? shown.symbol : undefined;
+    const timeframe = sync.interval && !previous.interval ? shown.timeframe : undefined;
+    if (symbol === undefined && timeframe === undefined) {
+      return;
+    }
+    const picks: Promise<void>[] = [];
+    for (const chart of state.charts) {
+      if (chart.key === active.key) {
+        continue;
+      }
+      if (symbol !== undefined) {
+        picks.push(chart.session.actions.chooseSymbolByName(symbol));
+      }
+      if (timeframe !== undefined) {
+        picks.push(chart.session.actions.requestInterval(timeframe));
+      }
+    }
+    await Promise.all(picks);
+  };
+
+  const setSync = (sync: ChartSync): void => {
+    const group = store.getState().group;
+    if (group === undefined) {
+      return;
+    }
+    store.setState({ group: { ...group, sync } });
+    void adoptShownSelection(sync, group.sync).catch(onFailed);
+    queueSave();
+  };
+
+  return { activateChart, changeLayout, resizeLayout, saveLayoutSizes, setSync };
 }

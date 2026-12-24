@@ -2,10 +2,11 @@ import { expect, test } from '@playwright/test';
 import type { ChartGroup, ChartSelection, SavedChart } from '../src/features/chart-groups/chartGroups';
 import type { ChartGroupsBackend } from '../src/features/chart-groups/chartGroupsBackend';
 import { evenLayoutSizes, type ChartLayoutSizes } from '../src/features/chart/layout/chartLayoutSizes';
-import { DEFAULT_CHART_LAYOUT, findChartLayout, type ChartLayout } from '../src/features/chart/layout/chartLayouts';
+import { DEFAULT_CHART_LAYOUT, type ChartLayout } from '../src/features/chart/layout/chartLayouts';
 import type { OpenChart } from '../src/features/open-charts/openChart';
 import { openChartOfKey, type OpenChartsStore } from '../src/features/open-charts/openChartsStore';
 import { DEFAULT_CHART_TOOL_ID, type ChartToolId } from '../src/features/tools/registry';
+import { layoutOf } from './helpers/chartLayoutFixtures';
 import {
   createdChartId,
   GROUP_ID,
@@ -33,15 +34,6 @@ const ACTIVE_SELECTIONS: Record<string, ChartSelection> = {
 };
 /** The id the test backend gives the first chart it creates. */
 const CREATED_CHART_ID = createdChartId(1);
-
-/** The layout `id` names; an id this build does not know is a broken fixture, so it throws. */
-function layoutOf(id: string): ChartLayout {
-  const layout = findChartLayout(id);
-  if (layout === undefined) {
-    throw new Error(`No chart layout has the id "${id}".`);
-  }
-  return layout;
-}
 
 /** One saved chart of a fixture group, on the default template, showing `selections`. */
 function savedChart(chartId: string, selections: Record<string, ChartSelection> = {}): SavedChart {
