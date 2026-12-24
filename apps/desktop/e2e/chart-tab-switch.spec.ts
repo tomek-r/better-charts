@@ -19,7 +19,7 @@ import {
 } from './helpers/chartTabsPage';
 import { completeOrderCheck, fillRiskDraft } from './helpers/orderReviewPage';
 import { openTradePanel } from './helpers/panel';
-import { stubInvocations } from './helpers/tauriStub';
+import { stubChartDrawings, stubInvocations } from './helpers/tauriStub';
 import { pickRailTool } from './helpers/toolRailPage';
 
 // Chart tabs in the real chart grid: only the tab on screen keeps its charts open in the host, so a
@@ -64,9 +64,15 @@ const SUBMIT_ORDER = 'submit_order';
 /** A chart pane, whose chart the picked tool draws on. */
 const CHART_PANE = '.chart-pane';
 
-/** How many trend lines the drawing test leaves on the pane it clicks and on the pane it leaves alone. */
+/** How many trend lines the drawing tests leave on the pane they click and on the pane they leave alone. */
 const ONE_TREND_LINE = 1;
 const NO_TREND_LINE = 0;
+
+/** What the app puts between the chart id, the account key and the symbol in the key of a saved drawing list. */
+const DRAWING_KEY_SEPARATOR = '\n';
+
+/** The name of the header button that takes back the last drawing on the chart on screen. */
+const UNDO_BUTTON = 'Undo';
 
 /** How many times a hidden tab's chart writes its last bars to the local bar file. */
 const ONE_SAVED_BARS_WRITE = 1;
@@ -230,6 +236,31 @@ async function expectOrderNotDispatched(page: Page): Promise<void> {
   expect(commands).not.toContain(SUBMIT_ORDER);
 }
 
+/** How many drawings the app has saved for `chartId`, over every account key and symbol its key names. */
+async function savedDrawingCount(page: Page, chartId: string): Promise<number> {
+  const saved = await stubChartDrawings(page);
+  const chartKeyPrefix = `${chartId}${DRAWING_KEY_SEPARATOR}`;
+  return Object.entries(saved)
+    .filter(([key]) => key.startsWith(chartKeyPrefix))
+    .reduce((count, [, drawings]) => count + drawings.length, 0);
+}
+
+/** Opens the three tabs with the trend line picked, then draws one on the first pane of the USDJPY tab. */
+async function drawTrendLineOnSwitchedUsdJpyTab(page: Page): Promise<void> {
+  await openThreeTabs(page);
+  await pickRailTool(page, TREND_LINE_GROUP, TREND_LINE_LABEL);
+
+  // The clicks take points only on the panes of a two-chart tab, so the switch brings in two charts.
+  await chartTab(page, USDJPY_TAB).click();
+  await expectShownCharts(page, USDJPY_CHART_IDS);
+  await expectChartsDrawn(page, USDJPY_CHART_IDS.length);
+
+  const pane = page.locator(CHART_PANE).first();
+  await clickTrendLinePoint(pane, 'left');
+  await clickTrendLinePoint(pane, 'right');
+  await expect.poll(async () => chartDrawingCounts(page)).toEqual([ONE_TREND_LINE, NO_TREND_LINE]);
+}
+
 test('at startup the host is asked to show only the charts of the tab on screen', async ({ page }) => {
   await openThreeTabs(page);
 
@@ -291,18 +322,30 @@ test('switching away and back asks the host for the chart bars again', async ({ 
 });
 
 test('the drawing tool picked before a switch is still picked after it', async ({ page }) => {
-  await openThreeTabs(page);
-  await pickRailTool(page, TREND_LINE_GROUP, TREND_LINE_LABEL);
+  await drawTrendLineOnSwitchedUsdJpyTab(page);
+});
 
-  // The clicks take points only on the panes of a two-chart tab, so the switch brings in two charts.
+test('a drawing made on a chart opened by a switch is saved and returns', async ({ page }) => {
+  await drawTrendLineOnSwitchedUsdJpyTab(page);
+  await expect.poll(async () => savedDrawingCount(page, USDJPY_FIRST_CHART_ID)).toBe(ONE_TREND_LINE);
+
+  await chartTab(page, EURUSD_TAB).click();
+  await expectShownCharts(page, EURUSD_CHART_IDS);
+
   await chartTab(page, USDJPY_TAB).click();
   await expectShownCharts(page, USDJPY_CHART_IDS);
   await expectChartsDrawn(page, USDJPY_CHART_IDS.length);
-
-  const pane = page.locator(CHART_PANE).first();
-  await clickTrendLinePoint(pane, 'left');
-  await clickTrendLinePoint(pane, 'right');
   await expect.poll(async () => chartDrawingCounts(page)).toEqual([ONE_TREND_LINE, NO_TREND_LINE]);
+});
+
+test('undo takes back a drawing made on a chart opened by a switch', async ({ page }) => {
+  await drawTrendLineOnSwitchedUsdJpyTab(page);
+  await expect.poll(async () => savedDrawingCount(page, USDJPY_FIRST_CHART_ID)).toBe(ONE_TREND_LINE);
+
+  await page.getByRole('button', { name: UNDO_BUTTON }).click();
+
+  await expect.poll(async () => chartDrawingCounts(page)).toEqual([NO_TREND_LINE, NO_TREND_LINE]);
+  await expect.poll(async () => savedDrawingCount(page, USDJPY_FIRST_CHART_ID)).toBe(NO_TREND_LINE);
 });
 
 test('a staged buy with a stop loss is gone after a switch to another symbol', async ({ page }) => {

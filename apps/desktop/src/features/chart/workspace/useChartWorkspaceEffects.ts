@@ -28,6 +28,14 @@ import type { QuoteSnapshot } from '../../../shared/bridge/types';
 import type { OrderTicketStores } from '../../order-ticket/draft/orderTicketStores';
 import { createToolMarketState } from './toolMarketState';
 import type { ChartWorkspaceState } from './useChartWorkspace';
+import {
+  createChartTeardownRecord,
+  deferChartTeardown,
+  takeBackChart,
+  tearDownChart,
+  type ChartBuild,
+  type ChartBuildTarget,
+} from './chartTeardown';
 
 /**
  * The engine's chart-type port, answered by the backend: the candles the chart holds go to
@@ -65,100 +73,115 @@ export function useChartWorkspaceInitEffects(
   } = workspace;
   const { setChartError, currentSymbol, stores, marketData } = session;
   const chartRef = chart;
+  const chartTeardown = useRef(createChartTeardownRecord());
   // Both commands are stable, so the chart the layout effect builds is never rebuilt for a new drawing.
   const newDrawingStarted = useCallback(() => {
     releaseDrawings();
     showAllForNewDrawing();
   }, [releaseDrawings, showAllForNewDrawing]);
   useLayoutEffect(() => {
+    const teardownRecord = chartTeardown.current;
     const host = chartHost.current;
     if (!host) {
       return;
     }
-    const adapter = new Mt5DataAdapter(createMt5HistoryTransport(chartBridge));
-    adapterRef.current = adapter;
-    // The symbol's details and the account's money are read live from the session's stores, so a tool
-    // never paints a stale instrument or a currency the account no longer has.
-    const toolMarket = createToolMarketState(stores, () => currentSymbol.current);
-    let instance: ChartController | undefined;
-    let stopWatchingTextEdits: (() => void) | undefined;
-    let stopWatchingMarket: (() => void) | undefined;
-    try {
-      instance = new ChartController(
-        host,
-        {
-          positions: positionOverlayState.current,
-          staged: stagedOrderState.current,
-          priceLines: priceLinesState.current,
-        },
-        {
-          // Tools read the app's accepted selection and talk to market data only through this port.
-          currentMarket: {
-            symbol: () => currentSymbol.current,
-            quote: () => stores.quote.getState().quote,
-            instrument: toolMarket.instrument,
-            accountMoney: toolMarket.accountMoney,
+
+    function buildChart(buildTarget: ChartBuildTarget): ChartBuild {
+      const adapter = new Mt5DataAdapter(createMt5HistoryTransport(chartBridge));
+      // The symbol's details and the account's money are read live from the session's stores, so a tool
+      // never paints a stale instrument or a currency the account no longer has.
+      const toolMarket = createToolMarketState(stores, () => currentSymbol.current);
+      let instance: ChartController | undefined;
+      let stopWatchingTextEdits: (() => void) | undefined;
+      let stopWatchingMarket: (() => void) | undefined;
+      try {
+        instance = new ChartController(
+          buildTarget.host,
+          {
+            positions: positionOverlayState.current,
+            staged: stagedOrderState.current,
+            priceLines: priceLinesState.current,
           },
-          marketDataPort: marketData.port,
-          notifyError,
-          // Starting a drawing while the drawings are locked or hidden releases the lock and shows them again.
-          newDrawingStarted,
-          // A drawing's `+ Add text` cue, or one of its own text boxes, opens this workspace's editor.
-          requestTextEdit: (request) => inlineTextEditStore.getState().open(request),
-          // A drawing whose text is being edited in place leaves it to the editor instead of painting it; a
-          // drawing of several texts answers for the one text the tool names.
-          isEditingText: (toolId, drawingId, textKey) => {
-            const req = inlineTextEditStore.getState().request;
-            if (req === null || req.toolId !== toolId || req.drawingId !== drawingId) {
-              return false;
-            }
-            return textKey === undefined || req.textKey === textKey;
+          {
+            // Tools read the app's accepted selection and talk to market data only through this port.
+            currentMarket: {
+              symbol: () => currentSymbol.current,
+              quote: () => stores.quote.getState().quote,
+              instrument: toolMarket.instrument,
+              accountMoney: toolMarket.accountMoney,
+            },
+            marketDataPort: marketData.port,
+            notifyError: buildTarget.notifyError,
+            // Starting a drawing while the drawings are locked or hidden releases the lock and shows them again.
+            newDrawingStarted: buildTarget.newDrawingStarted,
+            // A drawing's `+ Add text` cue, or one of its own text boxes, opens this workspace's editor.
+            requestTextEdit: (request) => inlineTextEditStore.getState().open(request),
+            // A drawing whose text is being edited in place leaves it to the editor instead of painting it; a
+            // drawing of several texts answers for the one text the tool names.
+            isEditingText: (toolId, drawingId, textKey) => {
+              const req = inlineTextEditStore.getState().request;
+              if (req === null || req.toolId !== toolId || req.drawingId !== drawingId) {
+                return false;
+              }
+              return textKey === undefined || req.textKey === textKey;
+            },
+            toolDefinitions: CHART_TOOL_PLUGINS,
+            indicatorDefinitions: CHART_INDICATOR_PLUGINS,
+            indicatorLegendWords: indicatorStatusLineWords,
+            indicatorSeriesSource: createIndicatorSeriesSource(() => currentSymbol.current, chartBridge),
+            indicatorTickSource: createIndicatorTickSource(() => currentSymbol.current, chartBridge),
+            chartTypeBars: createChartTypeBarsPort(),
+            defaultToolId: DEFAULT_CHART_TOOL_ID,
           },
-          toolDefinitions: CHART_TOOL_PLUGINS,
-          indicatorDefinitions: CHART_INDICATOR_PLUGINS,
-          indicatorLegendWords: indicatorStatusLineWords,
-          indicatorSeriesSource: createIndicatorSeriesSource(() => currentSymbol.current, chartBridge),
-          indicatorTickSource: createIndicatorTickSource(() => currentSymbol.current, chartBridge),
-          chartTypeBars: createChartTypeBarsPort(),
-          defaultToolId: DEFAULT_CHART_TOOL_ID,
-        },
-      );
-      chartRef.current = instance;
-      instance.pointer.onMoved = (position) => pointerMovedRef.current?.(position);
-      instance.syncedView.onMomentPicked = (timeSeconds) => momentPickedRef.current?.(timeSeconds);
-      instance.syncedView.onRangeShown = (range) => rangeShownRef.current?.(range);
-      instance.onToolRelease = () => selectChartTool(DEFAULT_CHART_TOOL_ID);
-      instance.onToolStart = (toolId) => {
-        const plugin = findChartToolPlugin(toolId);
-        if (plugin === undefined) {
-          return;
-        }
-        selectChartTool(plugin.id);
-      };
-      // The new renderer starts on the default tool, so it takes the tool the store already picked;
-      // reading the store here, not through a dependency, keeps a later pick from rebuilding the chart.
-      instance.toolInput.selectTool(fieldStore.getState().activeChartToolId);
-      const repaintToolOverlays = () => instance?.refreshOverlays();
-      // Opening or closing the editor changes what the chart paints of that drawing's text, so each
-      // move of the request repaints the canvas itself rather than waiting for the next pointer event.
-      stopWatchingTextEdits = inlineTextEditStore.subscribe(repaintToolOverlays);
-      // A tool paints the symbol's details and the account's money, so a change of either repaints the
-      // canvas even while no quote arrives on a closed market.
-      stopWatchingMarket = toolMarket.watch(repaintToolOverlays);
-    } catch {
-      setChartError('Chart renderer could not be initialized.');
+        );
+        instance.pointer.onMoved = (position) => pointerMovedRef.current?.(position);
+        instance.syncedView.onMomentPicked = (timeSeconds) => momentPickedRef.current?.(timeSeconds);
+        instance.syncedView.onRangeShown = (range) => rangeShownRef.current?.(range);
+        instance.onToolRelease = () => selectChartTool(DEFAULT_CHART_TOOL_ID);
+        instance.onToolStart = (toolId) => {
+          const plugin = findChartToolPlugin(toolId);
+          if (plugin === undefined) {
+            return;
+          }
+          selectChartTool(plugin.id);
+        };
+        // The new renderer starts on the default tool, so it takes the tool the store already picked;
+        // reading the store here, not through a dependency, keeps a later pick from rebuilding the chart.
+        instance.toolInput.selectTool(fieldStore.getState().activeChartToolId);
+        const repaintToolOverlays = () => instance?.refreshOverlays();
+        // Opening or closing the editor changes what the chart paints of that drawing's text, so each
+        // move of the request repaints the canvas itself rather than waiting for the next pointer event.
+        stopWatchingTextEdits = inlineTextEditStore.subscribe(repaintToolOverlays);
+        // A tool paints the symbol's details and the account's money, so a change of either repaints the
+        // canvas even while no quote arrives on a closed market.
+        stopWatchingMarket = toolMarket.watch(repaintToolOverlays);
+      } catch {
+        setChartError('Chart renderer could not be initialized.');
+        // Only the renderer is missing: a controller already made goes now, while the watches and the
+        // data adapter are released at the effect's cleanup like any other build's.
+        instance?.destroy();
+        instance = undefined;
+      }
+      return { ...buildTarget, instance, adapter, stopWatchingTextEdits, stopWatchingMarket };
     }
+
+    const buildTarget: ChartBuildTarget = { host, notifyError, newDrawingStarted };
+    const build = takeBackChart(teardownRecord, buildTarget) ?? buildChart(buildTarget);
+    chartRef.current = build.instance ?? null;
+    adapterRef.current = build.adapter;
     return () => {
-      stopWatchingTextEdits?.();
-      stopWatchingMarket?.();
-      instance?.destroy();
-      adapter.dispose();
-      if (chartRef.current === instance) {
+      if (chartRef.current === build.instance) {
         chartRef.current = null;
       }
-      if (adapterRef.current === adapter) {
+      if (adapterRef.current === build.adapter) {
         adapterRef.current = null;
       }
+      // A build with no renderer is taken back by no one, so it goes now instead of on a microtask.
+      if (build.instance === undefined) {
+        tearDownChart(build);
+        return;
+      }
+      deferChartTeardown(teardownRecord, build);
     };
   }, [
     adapterRef,
