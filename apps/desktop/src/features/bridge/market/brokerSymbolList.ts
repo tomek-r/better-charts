@@ -11,12 +11,46 @@ const LOOKUP_LIMIT = 20;
  */
 const LOOKUP_TIMEOUT_MS = 8000;
 
+/** The lookup each symbol is waiting on or running, so charts on that symbol share its one answer. */
+const lookupsInFlight = new Map<string, Promise<boolean>>();
+
+/** The last queued lookup; the next one starts once this settles, so the bridge sees one search at a time. */
+let lookupQueue: Promise<void> = Promise.resolve();
+
 /**
- * True when the broker's symbol list holds `symbol`. `search_symbols` answers on
- * the `symbol-search-result` event, so the listener is ready before the request;
+ * True when the broker's symbol list holds `symbol`. The bridge and the EA hold one search, and
+ * a newer `search_symbols` replaces an older one still waiting for its answer, which would then
+ * run into its timeout and count as not listed. The window therefore runs its lookups one after
+ * another, and charts asking for the same symbol while its lookup waits or runs share it.
+ */
+export function brokerListsSymbol(symbol: string): Promise<boolean> {
+  const shared = lookupsInFlight.get(symbol);
+  if (shared !== undefined) {
+    return shared;
+  }
+  const lookup = lookupQueue.then(() => lookUpSymbol(symbol));
+  // Whatever this lookup answers, the lookup behind it still gets its turn.
+  lookupQueue = lookup.then(
+    () => undefined,
+    () => undefined,
+  );
+  lookupsInFlight.set(symbol, lookup);
+  const forget = () => {
+    if (lookupsInFlight.get(symbol) !== lookup) {
+      return;
+    }
+    lookupsInFlight.delete(symbol);
+  };
+  void lookup.then(forget, forget);
+  return lookup;
+}
+
+/**
+ * Asks the bridge for `symbol` on its turn. `search_symbols` answers on the
+ * `symbol-search-result` event, so the listener is ready before the request;
  * a failed or unanswered search counts as not listed.
  */
-export async function brokerListsSymbol(symbol: string): Promise<boolean> {
+async function lookUpSymbol(symbol: string): Promise<boolean> {
   let settled = false;
   let stopListening: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -43,6 +77,8 @@ export async function brokerListsSymbol(symbol: string): Promise<boolean> {
         })
         .catch(() => settle(false));
     });
+  } catch {
+    return false;
   } finally {
     clearTimeout(timer);
     stopListening?.();

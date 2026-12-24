@@ -14,6 +14,8 @@ import {
 
 /** The layout the window draws two charts side by side in. */
 const TWO_PANE_LAYOUT_ID = 'columns-1-1';
+/** The layout the window draws four charts in, two by two. */
+const FOUR_PANE_LAYOUT_ID = 'rows-2-2';
 /** The layout the window draws eight charts in. */
 const EIGHT_PANE_LAYOUT_ID = 'rows-4-4';
 /** The layout the window draws one chart alone in. */
@@ -40,6 +42,14 @@ const GBPUSD_CHART: SavedChartOptions = {
   chartId: SECOND_CHART_ID,
   selections: savedSelections('GBPUSD', 'M15'),
 };
+
+/** The four saved charts of the four-pane layout, each on a different symbol the broker lists. */
+const FOUR_CHART_SYMBOLS = [
+  { chartId: FIRST_CHART_ID, symbol: 'EURUSD' },
+  { chartId: SECOND_CHART_ID, symbol: 'GBPUSD' },
+  { chartId: `${STUB_CHART_ID}-3`, symbol: 'USDJPY' },
+  { chartId: `${STUB_CHART_ID}-4`, symbol: 'AUDUSD' },
+] as const;
 
 /** The one box of a saved group the window draws two charts of, the second of them the active one. */
 function twoChartGroup(charts: readonly (string | SavedChartOptions)[]): StubChartGroup {
@@ -192,6 +202,21 @@ test('each chart asks for the history of its own saved symbol and timeframe unde
 
   await expect.poll(() => historyAsked(page, STUB_CHART_ID)).toEqual({ symbol: 'EURUSD', timeframe: 'M5' });
   await expect.poll(() => historyAsked(page, SECOND_CHART_ID)).toEqual({ symbol: 'GBPUSD', timeframe: 'M15' });
+});
+
+test('a four-chart layout opens each chart on its own listed symbol', async ({ page }) => {
+  const charts: SavedChartOptions[] = FOUR_CHART_SYMBOLS.map(({ chartId, symbol }) => ({
+    chartId,
+    selections: savedSelections(symbol, 'M5'),
+  }));
+  await gotoWithStub(page, {
+    chartGroups: [savedGroupOf({ layoutId: FOUR_PANE_LAYOUT_ID, charts, activeChartId: FIRST_CHART_ID })],
+    brokerSymbols: FOUR_CHART_SYMBOLS.map(({ symbol }) => brokerSymbolFixture(symbol, 'Broker symbol')),
+  });
+
+  for (const { chartId, symbol } of FOUR_CHART_SYMBOLS) {
+    await expect.poll(() => historyAsked(page, chartId)).toEqual({ symbol, timeframe: 'M5' });
+  }
 });
 
 test('pressing the other pane moves the active mark, the header and the saved group to it', async ({ page }) => {

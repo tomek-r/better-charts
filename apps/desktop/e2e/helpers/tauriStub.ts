@@ -768,6 +768,14 @@ export async function installTauriStub(
     let indicatorSeriesUnavailable = false;
     /** Switched by a test that wants the tick route to answer `indicator-ticks-unavailable`. */
     let indicatorTicksUnavailable = false;
+    /**
+     * The id of the newest `search_symbols`: the bridge holds one search, so a query arriving
+     * before it is answered replaces it and only the newest answers. Its answer is posted through
+     * a MessageChannel task rather than a timer, because a spec that pauses the page clock
+     * (`page.clock`) holds every timer and would never see its search answered, while the channel
+     * posts through as it always does.
+     */
+    let newestSymbolSearch = 0;
 
     /** One stored JSON map of the page's own backend state, empty when nothing was written yet. */
     function storedBy(key: string): Record<string, unknown> {
@@ -2026,15 +2034,27 @@ export async function installTauriStub(
         return null;
       }
       if (cmd === 'search_symbols') {
-        // The broker answers by query; the app listens on the event, as with the real bridge.
-        const query = String(args.query ?? '')
-          .trim()
-          .toLowerCase();
-        const limit = Math.max(1, Math.floor(Number(args.limit)) || 20);
-        const symbols = (opts.brokerSymbols ?? [])
-          .filter((entry) => entry.symbol.toLowerCase().includes(query))
-          .slice(0, limit);
-        emit('symbol-search-result', { query: args.query, source: 'live', symbols });
+        // The bridge holds one search: a newer query replaces an unanswered one, so only the newest answers.
+        // The answer is posted through a MessageChannel task, not a timer: a spec that pauses the
+        // page clock holds setTimeout, so a timer's search would never be answered.
+        newestSymbolSearch += 1;
+        const searchId = newestSymbolSearch;
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => {
+          if (searchId === newestSymbolSearch) {
+            const query = String(args.query ?? '')
+              .trim()
+              .toLowerCase();
+            const limit = Math.max(1, Math.floor(Number(args.limit)) || 20);
+            const symbols = (opts.brokerSymbols ?? [])
+              .filter((entry) => entry.symbol.toLowerCase().includes(query))
+              .slice(0, limit);
+            emit('symbol-search-result', { query: args.query, source: 'live', symbols });
+          }
+          channel.port1.close();
+          channel.port2.close();
+        };
+        channel.port2.postMessage(null);
         return null;
       }
       throw new Error(`E2E Tauri stub: command "${cmd}" marked reactive but has no handler.`);
