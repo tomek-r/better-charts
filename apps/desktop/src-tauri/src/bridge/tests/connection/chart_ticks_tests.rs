@@ -1,8 +1,8 @@
 //! Every open chart keeps its own indicator ticks reads: two charts can queue the
 //! same key while only one request is on the wire, a symbol change on one chart
 //! keeps the other's awaited read, switching the active chart keeps the
-//! frontend's reads of both charts and forgets the host's reserved reads, and a
-//! failure names only the chart that asked.
+//! frontend's reads of both charts and forgets only the shared live profile
+//! read, and a failure names only the chart that asked.
 use super::chart_answers_tests::attach_two_chart_reader;
 use super::indicator_ticks_tests::{
     read_ticks_page, send_ticks_snapshot, tick_json, ticks_events, write_ticks_page,
@@ -10,7 +10,7 @@ use super::indicator_ticks_tests::{
 };
 use super::*;
 use crate::bridge::commands::show_charts_inner;
-use crate::bridge::footprint_ticks::CHART_FOOTPRINT_LIVE_KEY;
+use crate::bridge::profile_live::PROFILE_LIVE_KEY;
 
 /// The key both charts use in these tests.
 const SHARED_KEY: &str = "shared-ticks";
@@ -170,14 +170,14 @@ async fn switching_the_active_chart_keeps_both_charts_reads_and_forgets_the_host
     queue_indicator_ticks(
         &attached.harness.state,
         IndicatorTicksRequest::build(
-            CHART_FOOTPRINT_LIVE_KEY.to_owned(),
+            PROFILE_LIVE_KEY.to_owned(),
             CHART_SYMBOL.to_owned(),
             5_000,
             6_000,
             500,
             500,
         )
-        .expect("a footprint read the route serves"),
+        .expect("a live profile read the route serves"),
     );
 
     show_charts_inner(
@@ -193,7 +193,7 @@ async fn switching_the_active_chart_keeps_both_charts_reads_and_forgets_the_host
     );
     assert!(
         ticks_slots(&first).take_waiting(|_| true).is_empty(),
-        "the host read the switch forgot never waits its turn again"
+        "the shared live profile read the switch forgot never waits its turn again"
     );
     assert_eq!(
         ticks_slots(&second)

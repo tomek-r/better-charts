@@ -1,8 +1,8 @@
 use super::super::views::MarketSnapshotView;
 use super::super::{
     bridge_emit, clear_indicator_series, clear_indicator_ticks, clear_profile_bar_slots,
-    drop_active_tick_reads, drop_chart_tick_read, follow_chart_tick_quote, follow_footprint_quote,
-    follow_profile_bars_quote, follow_profile_quote, footprint_needed,
+    drop_active_tick_reads, drop_chart_tick_read, drop_footprint_feed, follow_chart_tick_quote,
+    follow_footprint_quote, follow_profile_bars_quote, follow_profile_quote, footprint_needed,
     invalidate_validated_order_check, retain_live_reads, start_footprint_read, AccountSnapshot,
     AccountView, BarUpdate, BridgeEvents, BridgeState, MarketSnapshot, QuoteUpdate, QuoteView,
 };
@@ -45,11 +45,12 @@ pub(crate) fn publish_market_inner(
         // the expectation makes the bridge ignore its response instead of
         // emitting a `history-page` for a series the chart no longer shows.
         state.clear_history_page_slots();
-        // The chart's series and its own tick reads belong to the symbol being
+        // The chart's series, its own tick reads and its footprint feed belong to the symbol being
         // replaced, whichever chart it is.
         clear_indicator_series(state);
         clear_indicator_ticks(state);
         drop_chart_tick_read(state);
+        drop_footprint_feed(state);
         // Everything else the symbol change resets is shared by every chart and
         // read for the active chart's symbol, so another chart's symbol change
         // leaves it alone.
@@ -57,13 +58,11 @@ pub(crate) fn publish_market_inner(
             clear_active_symbol_state(state, snapshot.symbol.as_deref());
         }
     }
-    // The chart footprint computes over the window the bridge just accepted for this session, and
-    // the footprint is one shared state that follows the active chart: a background chart's window
-    // must not restart the active chart's read. A snapshot without a symbol or timeframe (the
-    // handshake's empty reset) has no chart to compute over, so it reads nothing.
-    if active_chart {
-        read_footprint(state, &snapshot);
-    }
+    // The chart footprint computes over the window the bridge just accepted for this session, on the
+    // chart the handle works on: a background chart's window restarts no other chart's read, and its
+    // own footprint reads it when it is on. A snapshot without a symbol or timeframe (the handshake's
+    // empty reset) has no chart to compute over, so it reads nothing.
+    read_footprint(state, &snapshot);
     bridge_emit(
         events,
         "market-snapshot",
@@ -79,9 +78,9 @@ pub(crate) fn publish_market_inner(
 /// active chart, the pending profile bar request and the quote.
 pub(crate) fn clear_active_symbol_state(state: &BridgeState, symbol: Option<&str>) {
     invalidate_validated_order_check(state);
-    // A tick read the host queues on the active chart belongs to the symbol
-    // being replaced; its data must not reach the new one under a key that is
-    // still in use, on any open chart.
+    // The live profile read the host queues on the active chart belongs to the
+    // symbol being replaced; its data must not reach the new one under a key that
+    // is still in use, on any open chart.
     drop_active_tick_reads(state);
     // A profile bar request for the old symbol must not paint the new one.
     let dropped = state
@@ -162,8 +161,9 @@ pub(crate) fn accept_bar_update(
     }
     drop(market);
     if rewrote_history {
-        // After the trim, so the read covers the window the chart keeps.
-        read_stored_window(state);
+        // After the trim, so the read covers the window the active chart keeps, whose stored market
+        // the bar update replaced.
+        read_stored_window(&state.active_chart());
     }
     BarUpdateAcceptance::Applied
 }
@@ -178,20 +178,18 @@ pub(crate) fn read_footprint_ticks(state: &BridgeState) {
     read_stored_window(state);
 }
 
-/// Reads the stored window's ticks; the caller already holds `session_work`.
+/// Reads the stored window's ticks of the chart the handle works on; the caller already holds
+/// `session_work`.
 pub(crate) fn read_stored_window(state: &BridgeState) {
-    let market = state
-        .active_market()
-        .lock()
-        .expect("market mutex poisoned")
-        .clone();
+    let market = state.market.lock().expect("market mutex poisoned").clone();
     read_footprint(state, &market);
 }
 
 /// Resolves the chart footprint's row width from `market`'s window and starts the read of that
-/// window's ticks when the chart asked for a footprint or an observer needs them. A chart that needs
-/// neither costs no tick, and the row width comes from the window just accepted, never from a live
-/// tick, so the rows do not move while the chart reads them. The caller holds `session_work`.
+/// window's ticks when the chart asked for a footprint or, on the active chart, an observer needs
+/// them. A chart that needs neither costs no tick, and the row width comes from the window just
+/// accepted, never from a live tick, so the rows do not move while the chart reads them. The caller
+/// holds `session_work`.
 fn read_footprint(state: &BridgeState, market: &MarketSnapshot) {
     let Some(symbol) = market.symbol.as_deref() else {
         return;

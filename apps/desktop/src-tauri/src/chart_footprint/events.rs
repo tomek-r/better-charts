@@ -23,10 +23,11 @@ pub(crate) const CHART_FOOTPRINT_EVENT: &str = "chart-footprint";
 /// The event the forming bar's footprint is published on.
 pub(crate) const CHART_FOOTPRINT_FORMING_EVENT: &str = "chart-footprint-forming";
 
-/// The chart the events name: the symbol and timeframe it shows, and the tick size the symbol mirror
-/// reports for it.
+/// The chart the events name: the open chart, the symbol and timeframe it shows, and the tick size
+/// the symbol mirror reports for it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FootprintChart {
+    pub(crate) chart_id: String,
     pub(crate) symbol: String,
     pub(crate) timeframe: String,
     pub(crate) mintick: Decimal,
@@ -36,6 +37,8 @@ pub(crate) struct FootprintChart {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChartFootprintEvent {
+    /// The open chart the event belongs to.
+    pub(crate) chart_id: String,
     pub(crate) symbol: String,
     pub(crate) timeframe: String,
     pub(crate) ticks_per_row: u32,
@@ -56,6 +59,8 @@ pub(crate) struct ChartFootprintEvent {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChartFootprintFormingEvent {
+    /// The open chart the event belongs to.
+    pub(crate) chart_id: String,
     pub(crate) symbol: String,
     pub(crate) timeframe: String,
     pub(crate) ticks_per_row: u32,
@@ -74,6 +79,7 @@ impl ChartFootprintEvent {
         incomplete: Vec<i64>,
     ) -> Self {
         Self {
+            chart_id: chart.chart_id.clone(),
             symbol: chart.symbol.clone(),
             timeframe: chart.timeframe.clone(),
             ticks_per_row: settings.ticks_per_row,
@@ -92,6 +98,7 @@ impl ChartFootprintFormingEvent {
         bar: Option<BarFootprint>,
     ) -> Self {
         Self {
+            chart_id: chart.chart_id.clone(),
             symbol: chart.symbol.clone(),
             timeframe: chart.timeframe.clone(),
             ticks_per_row: settings.ticks_per_row,
@@ -100,17 +107,18 @@ impl ChartFootprintFormingEvent {
     }
 }
 
-/// The chart the host shows, read out of the stored window and the symbol mirror, both locks released
-/// before the caller takes another. `None` while the chart shows no symbol or timeframe, or while the
-/// mirror holds no tick size for the symbol: without one a row has no width, so no footprint is
-/// published.
+/// The chart `state` handles, read out of its stored window and the symbol mirror, both locks
+/// released before the caller takes another. `None` while the chart shows no symbol or timeframe, or
+/// while the mirror holds no tick size for the symbol: without one a row has no width, so no
+/// footprint is published.
 pub(crate) fn footprint_chart(state: &BridgeState) -> Option<FootprintChart> {
-    let active_market = state.active_market();
-    let market = active_market.lock().expect("market mutex poisoned");
+    let chart_id = state.chart_id.as_str().to_owned();
+    let market = state.market.lock().expect("market mutex poisoned");
     let (symbol, timeframe) = (market.symbol.clone()?, market.timeframe.clone()?);
     drop(market);
     let mintick = mintick_of(state, &symbol)?;
     Some(FootprintChart {
+        chart_id,
         symbol,
         timeframe,
         mintick,

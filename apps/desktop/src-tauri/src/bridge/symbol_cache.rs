@@ -2,7 +2,6 @@ use super::{
     app_data_dir, BridgeState, BridgeStatus, ChartSelectionMemory, ReconciliationStatus,
     TickCacheController,
 };
-use crate::footprint_feed::FootprintFeed;
 use std::{
     collections::HashSet,
     fs,
@@ -184,10 +183,6 @@ impl BridgeState {
             tick_turns: Arc::new(Mutex::new(super::tick_turns::TickTurns::default())),
             chart_id,
             chart,
-            footprint_feed: Arc::new(Mutex::new(FootprintFeed::default())),
-            chart_footprint: Arc::new(Mutex::new(
-                crate::chart_footprint::ChartFootprintState::default(),
-            )),
             footprint_observer: Arc::new(OnceLock::new()),
             chart_selection: Arc::new(Mutex::new(ChartSelectionMemory::default())),
             pending_chart_feed: Arc::new(Mutex::new(None)),

@@ -22,7 +22,7 @@ const WINDOW_SYNC_TIMEOUT: &str = "history synchronization timed out";
 /// The symbol the active chart's quote names, another than the second chart's window.
 const ACTIVE_QUOTE_SYMBOL: &str = "EURUSD";
 
-/// The session the charts of the tick bars test held before the reader's session attached.
+/// The session the charts of the new-session tests held before the reader's session attached.
 const OLD_SESSION: &str = "session-before-the-reader";
 
 /// The symbol the charts of the tick bars test show, the tick interval they draw and the ticks each
@@ -31,8 +31,11 @@ const TICK_SYMBOL: &str = "EURUSD";
 const TICK_INTERVAL: &str = "10T";
 const TICK_BAR_TICKS: u32 = 10;
 
-/// The newest instant the charts of the tick bars test read back from.
+/// The newest instant the charts of the new-session tests read back from.
 const TICK_NEWEST_MS: i64 = 1_715_680_800_000;
+
+/// The page bound the footprint feeds of these tests follow.
+const FOOTPRINT_PAGE_BOUND: u32 = 262_144;
 
 fn second_chart_id() -> ChartId {
     ChartId::parse(SECOND_CHART).expect("chart id should be valid")
@@ -52,6 +55,20 @@ fn two_open_charts() -> BridgeState {
         )
         .expect("showing two charts should succeed");
     state
+}
+
+/// Two open charts held on `OLD_SESSION`: the bridge state and the handle of the
+/// second chart.
+fn two_open_charts_on_the_old_session() -> (BridgeState, BridgeState) {
+    let state = two_open_charts();
+    let second = state
+        .for_chart(Some(SECOND_CHART))
+        .expect("the second chart is open");
+    *state
+        .current_session
+        .lock()
+        .expect("session mutex poisoned") = Some(OLD_SESSION.into());
+    (state, second)
 }
 
 /// A bridge over two open charts with a history reader bound to its live EA
@@ -356,14 +373,7 @@ async fn a_bar_of_another_symbol_leaves_the_ea_session_alive() {
 
 #[tokio::test]
 async fn a_new_session_drops_the_tick_bars_read_of_every_chart() {
-    let state = two_open_charts();
-    let second = state
-        .for_chart(Some(SECOND_CHART))
-        .expect("the second chart is open");
-    *state
-        .current_session
-        .lock()
-        .expect("session mutex poisoned") = Some(OLD_SESSION.into());
+    let (state, second) = two_open_charts_on_the_old_session();
     for chart in [&state, &second] {
         chart.market.lock().expect("market mutex poisoned").symbol = Some(TICK_SYMBOL.into());
         start_tick_read(chart).expect("the chart shows its tick interval");
@@ -411,5 +421,70 @@ fn holds_tick_read(chart: &BridgeState) -> bool {
         .chart_tick_read
         .lock()
         .expect("chart tick read mutex poisoned")
+        .is_some()
+}
+
+#[tokio::test]
+async fn a_new_session_drops_the_footprint_feed_of_every_chart() {
+    let (state, second) = two_open_charts_on_the_old_session();
+    for chart in [&state, &second] {
+        follow_forming_footprint(chart);
+    }
+    assert!(
+        follows_a_forming_footprint(&state),
+        "the default chart follows a forming footprint"
+    );
+    assert!(
+        follows_a_forming_footprint(&second),
+        "the second chart follows a forming footprint"
+    );
+
+    attach_reader(state.clone()).await;
+
+    assert!(
+        !follows_a_forming_footprint(&state),
+        "the new session drops the default chart's footprint feed"
+    );
+    assert!(
+        !follows_a_forming_footprint(&second),
+        "the new session drops the second chart's footprint feed"
+    );
+}
+
+/// Seeds `chart`'s footprint feed with a single bar the read end catches mid-bar, so the
+/// feed follows that forming bar.
+fn follow_forming_footprint(chart: &BridgeState) {
+    let read_end_ms = TICK_NEWEST_MS + 1;
+    let window = [trading_core::protocol::MarketCandle {
+        time_ms: TICK_NEWEST_MS,
+        open: "1.10000".into(),
+        high: "1.10100".into(),
+        low: "1.09900".into(),
+        close: "1.10050".into(),
+        tick_volume: 1,
+        spread: 0,
+        real_volume: 0,
+    }];
+    let forming =
+        crate::footprint_feed::forming_bars(&window, read_end_ms).expect("the bar is forming");
+    let mut feed = chart
+        .footprint_feed
+        .lock()
+        .expect("footprint feed mutex poisoned");
+    let _ = feed.start(
+        crate::footprint_feed::footprint_window(&window, read_end_ms),
+        trading_core::protocol::PriceBasis::Bid,
+        FOOTPRINT_PAGE_BOUND,
+    );
+    let _ = feed.follow_forming_bar(forming, std::time::Instant::now(), FOOTPRINT_PAGE_BOUND);
+}
+
+/// Whether `chart`'s footprint feed follows a forming bar.
+fn follows_a_forming_footprint(chart: &BridgeState) -> bool {
+    chart
+        .footprint_feed
+        .lock()
+        .expect("footprint feed mutex poisoned")
+        .live_edge_ms()
         .is_some()
 }

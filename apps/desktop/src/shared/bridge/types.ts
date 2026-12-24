@@ -753,6 +753,8 @@ export interface BarFootprint {
 
 /** Payload of `chart-footprint`: the loaded window's complete bars, oldest first. */
 export interface ChartFootprintEvent {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   symbol: string;
   timeframe: string;
   /** The row width the host resolved, in the symbol's ticks. */
@@ -770,6 +772,8 @@ export interface ChartFootprintEvent {
 
 /** Payload of `chart-footprint-forming`: the forming bar after each whole re-read of its ticks. */
 export interface ChartFootprintFormingEvent {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   symbol: string;
   timeframe: string;
   ticksPerRow: number;

@@ -2223,7 +2223,39 @@ fn a_symbol_change_drops_only_that_charts_read() {
 }
 
 #[test]
-fn a_background_charts_bars_publish_no_footprint() {
+fn a_background_charts_tick_bars_publish_their_own_footprint() {
+    let (state, recorded) = tick_chart_state();
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    let background = background_chart(&state);
+    footprint_on(&background, &events);
+    let feed = ticks_back(NOW_MS, TICK_SPACING_MS, background_pane_ticks());
+
+    show_interval(&background, NEXT_INTERVAL, NEXT_TICKS_PER_BAR).expect("a live chart symbol");
+    answer_first_page(&background, &events, &feed);
+    answer_remaining_pages(&background, &events, &feed);
+
+    let windows = recorded.named(CHART_FOOTPRINT_EVENT);
+    assert!(
+        !windows.is_empty(),
+        "the background chart publishes its footprint window"
+    );
+    for window in &windows {
+        assert_eq!(window["chartId"], SECOND_CHART);
+        assert_eq!(window["timeframe"], NEXT_INTERVAL);
+    }
+    let forming = recorded.named(CHART_FOOTPRINT_FORMING_EVENT);
+    assert!(
+        !forming.is_empty(),
+        "the background chart publishes its forming footprint"
+    );
+    for event in &forming {
+        assert_eq!(event["chartId"], SECOND_CHART);
+        assert_eq!(event["timeframe"], NEXT_INTERVAL);
+    }
+}
+
+#[test]
+fn a_chart_with_its_footprint_off_publishes_none_beside_one_that_has_it() {
     let feed = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
     let (state, recorded) = tick_chart_state();
     let events: Arc<dyn BridgeEvents> = recorded.clone();
@@ -2255,11 +2287,11 @@ fn a_background_charts_bars_publish_no_footprint() {
     assert_eq!(
         recorded.named(CHART_FOOTPRINT_EVENT).len(),
         windows,
-        "a background chart's bars paint no footprint"
+        "a chart whose footprint is off publishes no footprint window"
     );
     assert_eq!(
         recorded.named(CHART_FOOTPRINT_FORMING_EVENT).len(),
         forming,
-        "a background chart's forming bar paints no footprint"
+        "a chart whose footprint is off publishes no forming footprint"
     );
 }

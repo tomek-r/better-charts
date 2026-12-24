@@ -4,7 +4,8 @@ use super::{apply, ChartFootprintRequest};
 use crate::bridge::state::{tauri_events, BridgeState};
 use tauri::State;
 
-/// Turns the chart footprint on with `settings`, or off with `null`.
+/// Turns the footprint of the open chart `chart_id` names on with `settings`, or off with `null`;
+/// `None` asks for the active chart.
 ///
 /// Turning it on starts the window's tick read too, which publishes `chart-footprint` when it
 /// finishes, and also publishes the tick chart's footprints when a tick interval is drawn. A request
@@ -16,7 +17,9 @@ use tauri::State;
 pub(crate) async fn set_chart_footprint(
     app: tauri::AppHandle,
     state: State<'_, BridgeState>,
+    chart_id: Option<String>,
     settings: Option<ChartFootprintRequest>,
 ) -> Result<(), String> {
-    apply(&state, &tauri_events(&app), settings)
+    let chart = state.for_chart(chart_id.as_deref())?;
+    apply(&chart, &tauri_events(&app), settings)
 }

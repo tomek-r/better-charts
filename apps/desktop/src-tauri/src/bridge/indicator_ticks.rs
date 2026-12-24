@@ -17,8 +17,8 @@
 //! raw page for one that did not.
 
 use super::{
-    drop_footprint_feed, drop_live_profile, indicator_series::is_valid_series_key, log_warn,
-    BridgeState, KeyedRoute, LatestPerKeySlots, OutboundSlot,
+    drop_live_profile, indicator_series::is_valid_series_key, log_warn, BridgeState, KeyedRoute,
+    LatestPerKeySlots, OutboundSlot,
 };
 use serde::Serialize;
 use std::{
@@ -45,16 +45,6 @@ pub(crate) const TICK_ANSWER_TIMEOUT: Duration = Duration::from_secs(150);
 /// though never twice in a row while another read waits.
 const FEED_FOLLOWING_KEYS: [&str; 3] = [
     super::chart_tick_bars::CHART_TICK_BARS_LIVE_KEY,
-    super::footprint_ticks::CHART_FOOTPRINT_LIVE_KEY,
-    super::profile_live::PROFILE_LIVE_KEY,
-];
-/// The keys the host's own shared reads travel under: the chart footprint's window and its forming
-/// bar, and the open price profile's live read. They are forgotten on every open chart whenever the
-/// reads behind them are dropped, so a late answer to one never reaches the read that follows it. A
-/// chart's tick bars keys are not among them: each chart's tick bars are its own and go with its
-/// symbol.
-const SHARED_TICK_KEYS: [&str; 3] = [
-    super::footprint_ticks::CHART_FOOTPRINT_KEY,
     super::footprint_ticks::CHART_FOOTPRINT_LIVE_KEY,
     super::profile_live::PROFILE_LIVE_KEY,
 ];
@@ -230,9 +220,9 @@ fn tick_profile_awaits(state: &BridgeState) -> bool {
 
 /// Queues `request` for the outbound flush on the chart the handle works on: the caller names the
 /// chart whose read this is by passing that chart's handle. It holds `session_work` and has already
-/// refused anything the route does not serve; a chart's tick bars read queues through here with the
-/// handle of the chart whose bars it draws, while the shared footprint and live profile reads queue
-/// through here with the active chart, whose symbol they follow.
+/// refused anything the route does not serve; a chart's tick bars read and its footprint read queue
+/// through here with the handle of that chart, while the shared live profile read queues through here
+/// with the active chart, whose symbol it follows.
 pub(crate) fn queue_indicator_ticks(state: &BridgeState, request: IndicatorTicksRequest) {
     ticks_slots(state).queue(request);
     state.wake_outbound();
@@ -273,13 +263,13 @@ pub(crate) fn clear_indicator_ticks(chart: &BridgeState) {
     ticks_slots(chart).clear();
 }
 
-/// Drops the reads the host shares across charts and queues on the active one: the chart's footprint
-/// feed and the live profile following that symbol, and the streamed live ticks, which a new session
-/// or another chart symbol makes stale. The shared keys go with them on every open chart, so a late
-/// answer to a read queued before can never reach the read that follows it; the frontend's own reads
-/// and each chart's tick bars read stay.
+/// Drops the reads the host shares across charts and queues on the active one: the live profile
+/// following that symbol, and the streamed live ticks, which a new session or another chart symbol
+/// makes stale. The live profile key is forgotten on every open chart, so a late answer to a read
+/// queued before can never reach the read that follows it; the frontend's own reads and each chart's
+/// tick bars read stay. Each chart's footprint feed is its own, so the caller drops it on the chart
+/// whose symbol changed or on every chart of a new session.
 pub(crate) fn drop_active_tick_reads(state: &BridgeState) {
-    drop_footprint_feed(state);
     drop_live_profile(state);
     state
         .live_ticks
@@ -287,16 +277,7 @@ pub(crate) fn drop_active_tick_reads(state: &BridgeState) {
         .expect("live ticks mutex poisoned")
         .reset();
     for chart in state.open_charts() {
-        forget_shared_tick_reads(&chart);
-    }
-}
-
-/// Forgets the host's shared reads of `chart`; a frontend read under a key of its own and the chart's
-/// tick bars read stay.
-fn forget_shared_tick_reads(chart: &BridgeState) {
-    let mut slots = ticks_slots(chart);
-    for key in SHARED_TICK_KEYS {
-        slots.forget(key);
+        ticks_slots(&chart).forget(super::profile_live::PROFILE_LIVE_KEY);
     }
 }
 

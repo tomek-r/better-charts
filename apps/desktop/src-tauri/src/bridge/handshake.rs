@@ -1,11 +1,11 @@
 use super::{
     bridge_emit, clear_history_link, clear_indicator_series, clear_indicator_ticks,
     clear_request_slots, clear_unavailable_other_symbols, disconnect, drop_active_tick_reads,
-    drop_chart_tick_read, invalidate_validated_order_check, now_ms, protocol_error,
-    protocol_error_component_outdated, protocol_error_session, protocol_error_token_mismatch,
-    publish, publish_market, queue_reconciliation, reset_reconciliation, send, send_error,
-    BridgeConnectionState, BridgeEvents, BridgeState, ExecutionAdapterState, MarketSnapshot,
-    PeerConnection, ReconciliationStatus, TerminalIdentity,
+    drop_chart_tick_read, drop_footprint_feed, invalidate_validated_order_check, now_ms,
+    protocol_error, protocol_error_component_outdated, protocol_error_session,
+    protocol_error_token_mismatch, publish, publish_market, queue_reconciliation,
+    reset_reconciliation, send, send_error, BridgeConnectionState, BridgeEvents, BridgeState,
+    ExecutionAdapterState, MarketSnapshot, PeerConnection, ReconciliationStatus, TerminalIdentity,
 };
 use crate::bridge::endpoint::BridgeEndpoint;
 use std::sync::Arc;
@@ -200,13 +200,15 @@ pub(crate) async fn run_handshake(
         &hello_payload.account_login,
         &hello_payload.broker_server,
     );
-    // Pages, indicator series, indicator ticks and the chart's tick bars read
-    // belong to the session that asked for them, on every open chart.
+    // Pages, indicator series, indicator ticks, the chart's tick bars read and its
+    // footprint feed belong to the session that asked for them, on every open
+    // chart.
     for chart in state.open_charts() {
         chart.clear_history_page_slots();
         clear_indicator_series(&chart);
         clear_indicator_ticks(&chart);
         drop_chart_tick_read(&chart);
+        drop_footprint_feed(&chart);
     }
     // The reads the host queues on the active chart and the reserved keys every
     // chart still awaited belong to the session that asked for them too, and so

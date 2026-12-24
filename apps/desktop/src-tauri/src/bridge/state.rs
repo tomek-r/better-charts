@@ -2,7 +2,6 @@ use super::{
     AccountView, ChartSelectionMemory, HeldChartTickRead, MarketCandle, PortfolioView, QuoteView,
     SymbolCacheState, TickCacheController,
 };
-use crate::footprint_feed::FootprintFeed;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -325,12 +324,6 @@ pub(crate) struct BridgeState {
     pub(crate) chart_id: super::chart_registry::ChartId,
     /// The state of the chart this handle works on.
     pub(crate) chart: super::chart_slots::ChartSlots,
-    /// The trades the chart's bars hold: the chart symbol's raw ticks, read over the indicator ticks
-    /// route under reserved keys, plus the forming bar's live ticks.
-    pub(crate) footprint_feed: Arc<Mutex<FootprintFeed>>,
-    /// What the chart asked the host to publish a footprint for, with the row width resolved for it.
-    /// Off unless the chart turned it on.
-    pub(crate) chart_footprint: Arc<Mutex<crate::chart_footprint::ChartFootprintState>>,
     /// Another build's consumer of the same ticks; unset here while the chart footprint publishes
     /// them. See [`FootprintObserver`].
     pub(crate) footprint_observer: Arc<OnceLock<Arc<dyn FootprintObserver>>>,

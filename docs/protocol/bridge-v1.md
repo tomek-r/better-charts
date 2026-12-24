@@ -1632,9 +1632,10 @@ profile's request, its tick and bar caches and its events — so an indicator re
 can neither displace a profile page nor be consumed as one, and vice versa, and
 two charts can queue a read under the same key without either answering the
 other's. The host's tick bars reads (`chart-tick-bars` and
-`chart-tick-bars-live`) belong to the chart that draws them and queue on that
-chart; its footprint and live profile reads are shared and follow the active
-chart, so they queue on the active chart. At most 8 keys are kept per chart
+`chart-tick-bars-live`) and its footprint reads (`chart-footprint` and
+`chart-footprint-live`) belong to the chart they are read for and queue on that
+chart; the live profile read is shared and follows the active chart, so it queues
+on the active chart. At most 8 keys are kept per chart
 (queued or awaited); a request for a new key beyond that drops the
 oldest one, and a newer request for a key replaces the older one together with
 the response it still awaited (latest per key wins). Each queued request is
@@ -1643,10 +1644,10 @@ the id it was given is recorded per key, so a response for a replaced or unknown
 id is ignored like a stale page and the tick profile's own ids stay untouched. A
 new session drops every queued and awaited indicator ticks request of every open
 chart, and a change of a chart's symbol drops that chart's own queued and awaited
-tick requests, its tick bars read among them, leaving the other charts' alone. A
-symbol change of the active chart and a switch of the active chart also forget
-the shared footprint and live profile reads on every open chart, so a late answer
-can never reach the read that follows it.
+tick requests, its tick bars and footprint reads among them, leaving the other
+charts' alone. A symbol change of the active chart and a switch of the active
+chart also forget the shared live profile read on every open chart, so a late
+answer can never reach the read that follows it.
 
 The history reader serves one `tick_history_request` at a time: a newer one
 silently cancels the request it was serving, and a cancelled id is never
@@ -1690,7 +1691,7 @@ history request`, which frees the slot for the next queued request.
 ```
 
 `chartId` is the open chart the event belongs to: the chart the read was asked
-for, or the active chart for the host's own reads. Prices and the last price stay
+for. Prices and the last price stay
 the decimal strings the wire carries — the
 desktop never converts them to floats — and `volume` is the integer tick volume.
 `flags` is the tick's raw MT5 flags (u32): its `TICK_FLAG_*` bits, which name
@@ -1855,7 +1856,9 @@ again.
 ### Chart footprint (desktop route, no wire change)
 
 The chart can draw the footprint of its own bars. It asks the host for one
-with the read-only desktop command `set_chart_footprint(state, settings)`,
+with the read-only desktop command `set_chart_footprint(state, chartId, settings)`,
+where `chartId` names the open chart — absent or `null` asks for the active chart,
+and an id no open chart carries is refused with `chart is not open` — and
 where `settings` is `null` (off, the default) or:
 
 ```json
@@ -1964,11 +1967,18 @@ after each accepted quote of the chart symbol. A chart that asked for no
 footprint reads no ticks at all, and turning the chart footprint off starts no
 read and publishes nothing more.
 
+Every open chart keeps its own settings, tick feed and events, so turning the
+footprint on or off for one chart leaves the others' alone. A background chart
+reads and publishes its own window; only the active chart's forming bar follows
+the feed, and a chart that becomes active reads its window again. A change of the
+chart's symbol drops its feed, a new session drops every chart's, and a switch of
+the active chart drops none.
+
 Two camelCase Tauri events carry the answer. `chart-footprint`:
 
 ```json
 {
-  "symbol": "NAS100", "timeframe": "M1", "ticksPerRow": 12,
+  "chartId": "main", "symbol": "NAS100", "timeframe": "M1", "ticksPerRow": 12,
   "bars": [
     {
       "openMs": 1769999940000, "volume": "real", "buyVolume": "12.5", "sellVolume": "9.0",
@@ -1985,7 +1995,8 @@ Two camelCase Tauri events carry the answer. `chart-footprint`:
 }
 ```
 
-`bars` holds one footprint per bar whose whole range a read covered, oldest
+`chartId` is the open chart the event belongs to, in both events. `bars` holds one
+footprint per bar whose whole range a read covered, oldest
 first, and never a bar the read stopped inside: those are named, ascending, in
 `incomplete`, and `incompleteBefore` is the newest of them (`null` when the
 window was read whole), so the chart can say that ticks before that time are
@@ -2057,7 +2068,7 @@ bar:
 
 ```json
 {
-  "symbol": "NAS100", "timeframe": "M1", "ticksPerRow": 12,
+  "chartId": "main", "symbol": "NAS100", "timeframe": "M1", "ticksPerRow": 12,
   "bar": {"openMs": 1769999940000, "buyVolume": "2.0", "sellVolume": "3.5",
           "buyTrades": 2, "sellTrades": 3, "poc": 249998, "vah": 249998,
           "val": 249998, "volume": "real",

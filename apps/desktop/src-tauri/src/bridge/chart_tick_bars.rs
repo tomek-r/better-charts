@@ -186,8 +186,7 @@ impl HeldChartTickRead {
 
     /// Folds `draw` into the footprints and names the events to publish for it: the closed bars'
     /// window when the draw changed them, and the forming bar when the draw holds bars. Nothing while
-    /// the footprint is off, the symbol has no tick size, no settings stand, or the chart is in the
-    /// background.
+    /// the footprint is off, the symbol has no tick size, or no settings stand.
     fn footprint_events(
         &mut self,
         state: &BridgeState,
@@ -204,17 +203,16 @@ impl HeldChartTickRead {
         }
     }
 
-    /// The chart the footprint events name — this read's symbol, its interval as the timeframe, and
-    /// the symbol's tick size — with the settings over the finished bars drawn so far, or over the
-    /// read's own range span while it draws range bars; `None` while the chart footprint is off,
-    /// either is unknown, or the chart is not the active one: the footprint is one shared state
-    /// that follows the active chart and its events name no chart, so a background chart's bars
-    /// never paint it.
+    /// The chart the footprint events name — the open chart, this read's symbol, its interval as the
+    /// timeframe, and the symbol's tick size — with the settings over the finished bars drawn so far,
+    /// or over the read's own range span while it draws range bars; `None` while the chart footprint
+    /// is off or either is unknown. Every open chart owns its footprint, so the chart's own bars
+    /// publish their events.
     fn footprint_chart_settings(
         &self,
         state: &BridgeState,
     ) -> Option<(FootprintChart, FootprintSettings)> {
-        if !state.is_active_chart() || !crate::chart_footprint::is_on(state) {
+        if !crate::chart_footprint::is_on(state) {
             return None;
         }
         let mintick = crate::chart_footprint::mintick_of(state, &self.symbol)?;
@@ -228,6 +226,7 @@ impl HeldChartTickRead {
         let settings = crate::chart_footprint::tick_bar_settings(state, basis, mintick)?;
         Some((
             FootprintChart {
+                chart_id: state.chart_id.as_str().to_owned(),
                 symbol: self.symbol.clone(),
                 timeframe: self.interval.clone(),
                 mintick,

@@ -531,13 +531,9 @@ fn an_observer_keeps_the_ticks_coming_while_the_chart_footprint_is_off() {
     assert!(recorded.named(CHART_FOOTPRINT_EVENT).is_empty());
 }
 
-#[test]
-fn a_background_chart_s_window_starts_no_footprint_read() {
-    let window = [candle(0, "100"), candle(MINUTE_MS, "100")];
-    let (state, recorded) = chart_state(&window);
-    let events: Arc<dyn BridgeEvents> = recorded.clone();
-    let observer = Arc::new(RecordingObserver::default());
-    assert!(state.footprint_observer.set(observer).is_ok());
+/// Opens `SECOND_CHART` beside the chart `state` handles, which stays active, and returns the
+/// background chart's handle.
+fn background_chart(state: &BridgeState) -> BridgeState {
     state
         .charts
         .lock()
@@ -550,21 +546,176 @@ fn a_background_chart_s_window_starts_no_footprint_read() {
             ChartId::default(),
         )
         .expect("showing two charts should succeed");
-    let background = state
+    state
         .for_chart(Some(SECOND_CHART))
-        .expect("the second chart is open");
+        .expect("the second chart is open")
+}
+
+/// Stores `window`'s snapshot on `chart` the way a chart load does.
+fn store_window(events: &Arc<dyn BridgeEvents>, chart: &BridgeState, window: &[MarketCandle]) {
+    publish_market(events, chart, SESSION, snapshot(window));
+}
+
+/// The bars the footprint feed of the chart `state` handles holds whole.
+fn complete_bars(state: &BridgeState) -> usize {
+    state.footprint_feed.lock().unwrap().complete_bar_count()
+}
+
+#[test]
+fn an_observer_alone_starts_no_background_charts_footprint_read() {
+    let window = [candle(0, "100"), candle(MINUTE_MS, "100")];
+    let (state, recorded) = chart_state(&window);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    let observer = Arc::new(RecordingObserver::default());
+    assert!(state.footprint_observer.set(observer).is_ok());
+    let background = background_chart(&state);
 
     publish_market(&events, &background, SESSION, snapshot(&window));
     assert!(
         claim_next_tick_request(&state, &state.next_request_id, Instant::now()).is_none(),
-        "a background chart's window starts no footprint read"
+        "the observer alone starts no background chart's footprint read"
     );
 
-    // The same window on the active chart starts the one feed: the read follows the active chart.
+    // The same window on the active chart starts its feed: the observer hears the active chart.
     publish_market(&events, &state, SESSION, snapshot(&window));
     let queued = claim_next_tick_request(&state, &state.next_request_id, Instant::now())
         .expect("the active chart's window starts its footprint read");
     assert_eq!(queued.request.key, CHART_FOOTPRINT_KEY);
+}
+
+#[test]
+fn a_background_chart_with_its_footprint_on_reads_and_publishes_its_own() {
+    let window = [candle(0, "100"), candle(MINUTE_MS, "100")];
+    let (state, recorded) = chart_state(&window);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    let background = background_chart(&state);
+    store_window(&events, &background, &window);
+    enable(&background);
+
+    read_window(&background, &events, &window);
+
+    let published = recorded.named(CHART_FOOTPRINT_EVENT);
+    let event = published
+        .last()
+        .expect("the background chart publishes its window");
+    assert_eq!(bar_opens(event), vec![0, MINUTE_MS]);
+    for event in &published {
+        assert_eq!(event["chartId"], SECOND_CHART);
+    }
+    assert_eq!(
+        complete_bars(&state),
+        0,
+        "the active chart's feed holds no bar"
+    );
+    assert_eq!(
+        complete_bars(&background),
+        2,
+        "the background chart's feed holds its bars"
+    );
+}
+
+#[test]
+fn turning_one_charts_footprint_off_keeps_the_others() {
+    let window = [candle(0, "100"), candle(MINUTE_MS, "100")];
+    let (state, recorded) = chart_state(&window);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    let background = background_chart(&state);
+    enable(&state);
+    enable(&background);
+
+    chart_footprint::apply(&background, &events, None).expect("turning it off never fails");
+
+    assert!(
+        chart_footprint::is_on(&state),
+        "the active chart keeps its footprint"
+    );
+    assert!(
+        !chart_footprint::is_on(&background),
+        "the background chart's footprint is off"
+    );
+}
+
+#[test]
+fn the_observer_hears_only_the_active_charts_ticks() {
+    let window = [candle(0, "100"), candle(MINUTE_MS, "100")];
+    let (state, recorded) = chart_state(&window);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    let observer = Arc::new(RecordingObserver::default());
+    assert!(state.footprint_observer.set(observer.clone()).is_ok());
+    let background = background_chart(&state);
+    store_window(&events, &background, &window);
+    enable(&background);
+
+    read_window(&background, &events, &window);
+
+    assert!(
+        !recorded.named(CHART_FOOTPRINT_EVENT).is_empty(),
+        "the background chart publishes its own footprint"
+    );
+    assert!(
+        observer.bars().is_empty(),
+        "the observer hears the active chart only"
+    );
+}
+
+#[test]
+fn a_symbol_change_drops_only_that_charts_footprint_feed() {
+    let window = [candle(0, "100"), candle(MINUTE_MS, "100")];
+    let (state, recorded) = chart_state(&window);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    let background = background_chart(&state);
+    store_window(&events, &background, &window);
+    enable(&background);
+    read_window(&background, &events, &window);
+    enable(&state);
+    read_window(&state, &events, &window);
+    assert_eq!(complete_bars(&state), 2);
+    assert_eq!(complete_bars(&background), 2);
+
+    publish_market(
+        &events,
+        &background,
+        SESSION,
+        MarketSnapshot {
+            symbol: Some("GBPUSD".into()),
+            timeframe: Some(TIMEFRAME.into()),
+            complete: true,
+            candles: Vec::new(),
+        },
+    );
+
+    assert_eq!(
+        complete_bars(&background),
+        0,
+        "the background chart's feed follows its new symbol"
+    );
+    assert_eq!(complete_bars(&state), 2, "the active chart's feed stays");
+}
+
+#[test]
+fn a_switch_keeps_the_background_charts_footprint_feed() {
+    let window = [candle(0, "100"), candle(MINUTE_MS, "100")];
+    let (state, recorded) = chart_state(&window);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    background_chart(&state);
+    enable(&state);
+    read_window(&state, &events, &window);
+    let complete_before = complete_bars(&state);
+    assert_eq!(complete_before, 2, "the window read whole");
+    let first_chart_id = state.chart_id.as_str().to_owned();
+
+    show_charts_inner(
+        &state,
+        vec![first_chart_id, SECOND_CHART.to_owned()],
+        SECOND_CHART.to_owned(),
+    )
+    .expect("showing the two charts should succeed");
+
+    assert_eq!(
+        complete_bars(&state),
+        complete_before,
+        "the first chart keeps the feed it read when the other chart becomes active"
+    );
 }
 
 #[test]

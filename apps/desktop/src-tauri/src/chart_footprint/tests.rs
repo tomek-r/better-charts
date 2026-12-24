@@ -441,6 +441,7 @@ fn the_published_event_serializes_prices_and_volumes_as_decimal_strings() {
     ];
     let bar = bar_footprint(0, &ticks, point_tenth(), &settings).expect("a bar of two trades");
     let event = ChartFootprintEvent {
+        chart_id: "main".into(),
         symbol: "NAS100".into(),
         timeframe: "M1".into(),
         ticks_per_row: settings.ticks_per_row,
@@ -452,6 +453,7 @@ fn the_published_event_serializes_prices_and_volumes_as_decimal_strings() {
     let json = serde_json::to_value(&event).expect("the event serializes");
 
     assert_eq!(CHART_FOOTPRINT_EVENT, "chart-footprint");
+    assert_eq!(json["chartId"], "main");
     assert_eq!(json["symbol"], "NAS100");
     assert_eq!(json["timeframe"], "M1");
     assert_eq!(json["ticksPerRow"], 10);
