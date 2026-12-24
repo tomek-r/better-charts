@@ -65,53 +65,63 @@ pub(crate) struct AcceptedSymbolInfo {
     pub(crate) view: BrokerSymbolView,
 }
 
-/// Accepts only the current expected symbol metadata result of the open chart
-/// that awaits it, mirrors the symbol into the persistent local cache, and
-/// answers that chart with the view. A queued newer request of that chart makes
-/// the answer stale; an id no open chart awaits is ignored.
+/// Accepts the current expected symbol metadata result of every open chart that
+/// awaits it, mirrors the symbol into the persistent local cache once, and
+/// answers each of those charts with the view. A chart with a queued newer
+/// request gets nothing; an id no open chart awaits answers nobody.
 pub(crate) fn accept_symbol_info(
     state: &BridgeState,
     result: SymbolInfoResult,
-) -> Result<Option<AcceptedSymbolInfo>, &'static str> {
-    let Some((chart, expected_id, request)) = awaiting_symbol_info(state, &result.request_id)
-    else {
-        return Ok(None);
-    };
-    if chart
+) -> Result<Vec<AcceptedSymbolInfo>, &'static str> {
+    let mut accepted = Vec::new();
+    for (chart, expected_id, request) in awaiting_symbol_info(state, &result.request_id) {
+        if awaits_newer_symbol_info(&chart) {
+            continue;
+        }
+        result.validate(&expected_id, &request)?;
+        *chart
+            .expected_symbol_info
+            .lock()
+            .expect("symbol info mutex poisoned") = None;
+        accepted.push(AcceptedSymbolInfo {
+            chart,
+            view: result.symbol_info.clone().into(),
+        });
+    }
+    if !accepted.is_empty() {
+        state.remember_symbols([result.symbol_info]);
+    }
+    Ok(accepted)
+}
+
+/// Whether the chart already queued a newer symbol metadata lookup, which makes
+/// the answer of the one it awaits stale.
+fn awaits_newer_symbol_info(chart: &BridgeState) -> bool {
+    chart
         .pending_symbol_info
         .lock()
         .expect("symbol info mutex poisoned")
         .is_some()
-    {
-        return Ok(None);
-    }
-    result.validate(&expected_id, &request)?;
-    *chart
-        .expected_symbol_info
-        .lock()
-        .expect("symbol info mutex poisoned") = None;
-    state.remember_symbols([result.symbol_info.clone()]);
-    Ok(Some(AcceptedSymbolInfo {
-        chart,
-        view: result.symbol_info.into(),
-    }))
 }
 
-/// The open chart awaiting `request_id` as its symbol metadata answer, with the
-/// expected id and request it validates against.
+/// Every open chart awaiting `request_id` as its symbol metadata answer, with
+/// the expected id and request each validates against.
 fn awaiting_symbol_info(
     state: &BridgeState,
     request_id: &str,
-) -> Option<(BridgeState, String, SymbolInfoRequest)> {
-    state.open_charts().into_iter().find_map(|chart| {
-        let expected = chart
-            .expected_symbol_info
-            .lock()
-            .expect("symbol info mutex poisoned")
-            .clone()?;
-        let (expected_id, request) = expected;
-        (expected_id == request_id).then_some((chart, expected_id, request))
-    })
+) -> Vec<(BridgeState, String, SymbolInfoRequest)> {
+    state
+        .open_charts()
+        .into_iter()
+        .filter_map(|chart| {
+            let (expected_id, request) = chart
+                .expected_symbol_info
+                .lock()
+                .expect("symbol info mutex poisoned")
+                .clone()?;
+            (expected_id == request_id).then_some((chart, expected_id, request))
+        })
+        .collect()
 }
 
 struct MarginAfterFill {

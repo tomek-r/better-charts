@@ -15,6 +15,10 @@ use crate::bridge::profile_live::PROFILE_LIVE_KEY;
 /// The key both charts use in these tests.
 const SHARED_KEY: &str = "shared-ticks";
 
+/// The key a read of another tick range is queued under, apart from
+/// [`SHARED_KEY`], so it keeps a slot of its own.
+const OTHER_RANGE_KEY: &str = "other-range";
+
 /// The chart symbol both charts show before any symbol change.
 const CHART_SYMBOL: &str = "EURUSD";
 
@@ -116,6 +120,117 @@ async fn two_charts_queue_the_same_key_and_each_answer_names_its_chart() {
     assert_eq!(published[1]["chartId"], second_chart_id);
     assert_eq!(published[1]["key"], SHARED_KEY);
     assert_eq!(published[1]["ticks"][0]["timeMs"], 3_500);
+}
+
+#[tokio::test]
+async fn two_charts_reading_one_tick_range_write_one_frame_and_each_get_its_answer() {
+    let (mut attached, first, second) = attach_two_charts_on_one_symbol().await;
+    let session = attached.handshake.session.clone();
+    let (first_id, first_request) = write_ticks_page(
+        &first,
+        &mut attached.service,
+        OTHER_RANGE_KEY,
+        3_000,
+        4_000,
+        500,
+    )
+    .await;
+
+    // Both equal reads wait while the other range is on the wire, so they are
+    // waiting when the one frame that follows is claimed.
+    queue_chart_ticks_page(&first, 1_000, 2_000);
+    queue_chart_ticks_page(&second, 1_000, 2_000);
+    assert!(
+        attached.service.recv(WAIT).await.is_none(),
+        "the equal reads wait until the range on the wire is answered"
+    );
+
+    send_ticks_snapshot(
+        &mut attached.service,
+        &session,
+        &first_id,
+        &first_request,
+        true,
+        vec![tick_json(3_500, "25002.0", "25002.2")],
+    )
+    .await;
+
+    let (shared_id, shared_request) = read_ticks_page(&mut attached.service).await;
+    assert_ne!(shared_id, first_id, "one frame for the two equal reads");
+    assert_eq!(
+        shared_request.from_ms, 1_000,
+        "the range both charts asked for"
+    );
+    send_ticks_snapshot(
+        &mut attached.service,
+        &session,
+        &shared_id,
+        &shared_request,
+        true,
+        vec![tick_json(1_500, "25000.1", "25000.3")],
+    )
+    .await;
+
+    assert!(
+        wait_until(WAIT, || ticks_events(&attached.harness).len() == 3).await,
+        "the one answer must publish a page per chart"
+    );
+    let published = ticks_events(&attached.harness);
+    assert_eq!(published[0]["key"], OTHER_RANGE_KEY);
+    assert_eq!(published[1]["chartId"], first.chart_id.as_str());
+    assert_eq!(published[1]["key"], SHARED_KEY);
+    assert_eq!(published[1]["ticks"][0]["timeMs"], 1_500);
+    assert_eq!(published[2]["chartId"], second.chart_id.as_str());
+    assert_eq!(published[2]["key"], SHARED_KEY);
+    assert_eq!(published[2]["ticks"][0]["timeMs"], 1_500);
+}
+
+#[tokio::test]
+async fn an_equal_tick_read_queued_while_one_is_on_the_wire_gets_a_frame_of_its_own() {
+    let (mut attached, first, second) = attach_two_charts_on_one_symbol().await;
+    let session = attached.handshake.session.clone();
+    let (first_id, first_request) =
+        write_ticks_page(&first, &mut attached.service, SHARED_KEY, 1_000, 2_000, 500).await;
+
+    // The frame on the wire was asked for before this read, so this read is
+    // answered by data read after it and writes a frame of its own.
+    queue_chart_ticks_page(&second, 1_000, 2_000);
+    assert!(
+        attached.service.recv(WAIT).await.is_none(),
+        "the equal read waits while the frame on the wire is answered"
+    );
+
+    send_ticks_snapshot(
+        &mut attached.service,
+        &session,
+        &first_id,
+        &first_request,
+        true,
+        vec![tick_json(1_500, "25000.1", "25000.3")],
+    )
+    .await;
+
+    let (second_id, second_request) = read_ticks_page(&mut attached.service).await;
+    assert_ne!(second_id, first_id, "one frame per read");
+    send_ticks_snapshot(
+        &mut attached.service,
+        &session,
+        &second_id,
+        &second_request,
+        true,
+        vec![tick_json(1_700, "25001.0", "25001.2")],
+    )
+    .await;
+
+    assert!(
+        wait_until(WAIT, || ticks_events(&attached.harness).len() == 2).await,
+        "each chart's answer must be published"
+    );
+    let published = ticks_events(&attached.harness);
+    assert_eq!(published[0]["chartId"], first.chart_id.as_str());
+    assert_eq!(published[0]["ticks"][0]["timeMs"], 1_500);
+    assert_eq!(published[1]["chartId"], second.chart_id.as_str());
+    assert_eq!(published[1]["ticks"][0]["timeMs"], 1_700);
 }
 
 #[tokio::test]

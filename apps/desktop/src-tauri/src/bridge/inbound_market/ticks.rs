@@ -8,17 +8,18 @@
 //! fill the chart's feed and never reach the frontend. The chart's tick bars read travels it the same
 //! way, under keys of its own: one for the walk it opens and scrolls, one for the live tail its
 //! quotes read. The open price profile's live read travels it under a key of its own too. Every open
-//! chart keeps its own slots, so an answer is looked for in every open chart's, one chart's slots at
-//! a time, and what it publishes names the chart that asked.
+//! chart keeps its own slots, so an answer is looked for in every open chart's and reaches every read
+//! that awaits its id, one chart's slots at a time, and what it publishes names the chart that asked.
 
 use super::super::profile_live::end_profile_live_read;
 use super::super::{
     abandon_chart_tick_read, abandon_footprint_read, abandon_profile_live_read,
     accept_chart_tick_page, accept_footprint_counts_page, accept_footprint_page,
-    accept_profile_live_page, bridge_emit, claim_for_session, log_warn, ticks_slots, BridgeEvents,
-    BridgeState, Inbound, InboundOutcome, IndicatorTickView, IndicatorTicksRequest,
-    IndicatorTicksUnavailableView, IndicatorTicksView, KeyedRoute, CHART_TICK_BARS_LIVE_KEY,
-    PROFILE_LIVE_KEY, TICK_ANSWER_TIMEOUT,
+    accept_profile_live_page, bridge_emit, claim_for_session, indicator_slots::answer_every_read,
+    indicator_slots::fail_awaited_reads, indicator_slots::take_awaited_reads, log_warn,
+    ticks_slots, BridgeEvents, BridgeState, Inbound, InboundOutcome, IndicatorTickView,
+    IndicatorTicksRequest, IndicatorTicksUnavailableView, IndicatorTicksView, KeyedRoute,
+    CHART_TICK_BARS_LIVE_KEY, PROFILE_LIVE_KEY, TICK_ANSWER_TIMEOUT,
 };
 use std::{sync::Arc, time::Instant};
 use trading_core::protocol::{
@@ -29,41 +30,48 @@ use trading_core::protocol::{
 /// wording, because the terminal sent no message of its own.
 const UNANSWERED_TICK_MESSAGE: &str = "the terminal did not answer the tick history request";
 
-/// The open chart that awaits the tick answer `request_id`, if any.
-fn awaiting_ticks_chart(state: &BridgeState, request_id: &str) -> Option<BridgeState> {
-    state
-        .open_charts()
-        .into_iter()
-        .find(|chart| ticks_slots(chart).awaits(request_id))
-}
-
 /// Handles `tick_history_snapshot` when it answers an awaited indicator ticks
-/// request; `None` when it is not one, so the caller keeps routing it to the tick
-/// profile. The caller holds the session gate.
+/// request — of every open chart, and of every read that awaits its id, also two
+/// of one chart; `None` when no read awaits it, so the caller keeps routing it to
+/// the tick profile. The caller holds the session gate.
 pub(super) fn ticks_snapshot(
     inbound: &Inbound<'_>,
     snapshot: &TickHistorySnapshot,
 ) -> Option<InboundOutcome> {
-    let chart = awaiting_ticks_chart(inbound.state, &snapshot.request_id)?;
-    let request = ticks_slots(&chart).take_awaited(&snapshot.request_id)?;
-    if snapshot.validate(&request.page).is_err() {
-        if request.key == CHART_TICK_BARS_LIVE_KEY {
-            // The live page will never be answered, so the tail is told to ask its window again
-            // instead of waiting for it in flight on every later quote.
-            abandon_chart_tick_read(&chart, inbound.events, &request.key);
-        }
-        if request.key == PROFILE_LIVE_KEY {
-            // The page the live read waited for is gone: the windows waiting on it end until a full
-            // load seeds them again.
-            end_profile_live_read(&chart);
-        }
-        return Some(InboundOutcome::ErrorFrame(
-            ErrorCode::InvalidMessage,
-            "invalid tick history snapshot",
-        ));
+    answer_every_read(
+        take_awaited_reads(inbound.state, &snapshot.request_id, ticks_slots),
+        |chart, request| answer_ticks_read(&chart, inbound.events, request, snapshot),
+    )
+}
+
+/// Answers the one ticks read `request` of `chart` with the EA's page, or with the
+/// frame error the caller reports when the page does not answer the request it
+/// was claimed with — releasing what the read's key held, because that page will
+/// never come.
+fn answer_ticks_read(
+    chart: &BridgeState,
+    events: &Arc<dyn BridgeEvents>,
+    request: IndicatorTicksRequest,
+    snapshot: &TickHistorySnapshot,
+) -> Option<InboundOutcome> {
+    if snapshot.validate(&request.page).is_ok() {
+        deliver_tick_page(chart, events, request, snapshot);
+        return None;
     }
-    deliver_tick_page(&chart, inbound.events, request, snapshot);
-    Some(InboundOutcome::Continue)
+    if request.key == CHART_TICK_BARS_LIVE_KEY {
+        // The live page will never be answered, so the tail is told to ask its window again
+        // instead of waiting for it in flight on every later quote.
+        abandon_chart_tick_read(chart, events, &request.key);
+    }
+    if request.key == PROFILE_LIVE_KEY {
+        // The page the live read waited for is gone: the windows waiting on it end until a full
+        // load seeds them again.
+        end_profile_live_read(chart);
+    }
+    Some(InboundOutcome::ErrorFrame(
+        ErrorCode::InvalidMessage,
+        "invalid tick history snapshot",
+    ))
 }
 
 /// Hands one raw tick page to the read that asked for it under `request`'s key: the host's own
@@ -99,10 +107,10 @@ fn deliver_tick_page(
     );
 }
 
-/// Handles `tick_footprint_history_snapshot`: the counted answer to a footprint read, under the key
-/// that read was issued for. A page is matched by its request id, so a stale or foreign id is ignored
-/// like a stale page, and a page that does not answer the request it was claimed with is handled like
-/// a correlated error: the read it belongs to ends and every other read keeps going.
+/// Handles `tick_footprint_history_snapshot`: the counted answer to a footprint read, under the
+/// key that read was issued for. A page is matched by its request id, so a stale or foreign id is
+/// ignored like a stale page, and every read that awaited the id is answered; the read a page
+/// does not answer the request of ends, like a correlated error, and every other read keeps going.
 pub(crate) fn footprint_counts_snapshot(
     inbound: &Inbound<'_>,
     message: Envelope,
@@ -114,45 +122,46 @@ pub(crate) fn footprint_counts_snapshot(
             "invalid tick footprint history snapshot",
         );
     };
-    claim_for_session(inbound.state, inbound.session_id, || {
-        let Some(chart) = awaiting_ticks_chart(inbound.state, &snapshot.request_id) else {
-            return InboundOutcome::Continue;
-        };
-        let Some(request) = ticks_slots(&chart).take_awaited(&snapshot.request_id) else {
-            return InboundOutcome::Continue;
-        };
-        let answers_its_request = request
-            .counts_request()
-            .is_some_and(|counts| snapshot.validate(&counts).is_ok());
-        if !answers_its_request {
-            abandon_footprint_read(&chart, inbound.events, &request.key);
-            return InboundOutcome::Continue;
+    let _ = claim_for_session(inbound.state, inbound.session_id, || {
+        let reads = take_awaited_reads(inbound.state, &snapshot.request_id, ticks_slots);
+        for (chart, request) in reads {
+            deliver_footprint_counts(&chart, inbound.events, request, &snapshot);
         }
-        accept_footprint_counts_page(&chart, inbound.events, &request.key, &snapshot);
-        InboundOutcome::Continue
-    })
-    .unwrap_or(InboundOutcome::Continue)
+    });
+    InboundOutcome::Continue
+}
+
+/// Delivers the counted page `snapshot` to the one footprint read `request` of
+/// `chart`; a page that does not answer the request the read was claimed with
+/// ends that read, while every other read keeps going.
+fn deliver_footprint_counts(
+    chart: &BridgeState,
+    events: &Arc<dyn BridgeEvents>,
+    request: IndicatorTicksRequest,
+    snapshot: &TickFootprintHistorySnapshot,
+) {
+    let answers_its_request = request
+        .counts_request()
+        .is_some_and(|counts| snapshot.validate(&counts).is_ok());
+    if !answers_its_request {
+        abandon_footprint_read(chart, events, &request.key);
+        return;
+    }
+    accept_footprint_counts_page(chart, events, &request.key, snapshot);
 }
 
 /// A correlated ticks failure (the EA could not read that range in time). Only
-/// that key ends, with the EA's message; the session, the tick profile and every
-/// other request stay up. A stale id, whose key was answered or replaced, is
-/// ignored like a stale page.
+/// the reads awaiting that id end, each with the EA's message; the session, the
+/// tick profile and every other request stay up. A stale id, whose reads were
+/// answered or replaced, is ignored like a stale page.
 pub(super) fn ticks_error(
     inbound: &Inbound<'_>,
     request_id: &str,
     message: String,
 ) -> InboundOutcome {
-    let _ = claim_for_session(inbound.state, inbound.session_id, || {
-        let Some(chart) = awaiting_ticks_chart(inbound.state, request_id) else {
-            return;
-        };
-        let Some(request) = ticks_slots(&chart).take_awaited(request_id) else {
-            return;
-        };
-        fail_awaited_tick(&chart, inbound.events, request, message);
-    });
-    InboundOutcome::Continue
+    fail_awaited_reads(inbound, request_id, ticks_slots, |chart, request| {
+        fail_awaited_tick(chart, inbound.events, request, &message)
+    })
 }
 
 /// Answers every waiting read of the live feed out of the streamed ticks, when the stream covers the
@@ -199,7 +208,7 @@ fn stream_may_answer(request: &IndicatorTicksRequest) -> bool {
     request.follows_feed() && request.footprint_counts.is_none()
 }
 
-/// Fails the tick request of any open chart the history reader has not answered within
+/// Fails every tick read of any open chart the history reader has not answered within
 /// [`TICK_ANSWER_TIMEOUT`], which frees the host's one tick history slot for the requests queued
 /// behind it. The connection loop calls this at every iteration, so a stalled answer is noticed
 /// within a heartbeat or two.
@@ -209,18 +218,24 @@ pub(crate) fn expire_awaited_ticks(
     session_id: &str,
 ) {
     let _ = claim_for_session(state, session_id, || {
+        let now = Instant::now();
         for chart in state.open_charts() {
-            let expired = ticks_slots(&chart).take_expired(Instant::now(), TICK_ANSWER_TIMEOUT);
-            if let Some(expired) = expired {
-                fail_awaited_tick(
-                    &chart,
-                    events,
-                    expired.request,
-                    UNANSWERED_TICK_MESSAGE.to_owned(),
-                );
-            }
+            expire_chart_ticks(&chart, events, now);
         }
     });
+}
+
+/// Fails every read of `chart` that waited [`TICK_ANSWER_TIMEOUT`] or longer: two reads may await
+/// one write, and a read that joined another's claim expires with it, so they are taken until none
+/// is left. The slots are unlocked before a failed read is handled.
+fn expire_chart_ticks(chart: &BridgeState, events: &Arc<dyn BridgeEvents>, now: Instant) {
+    loop {
+        let taken = ticks_slots(chart).take_expired(now, TICK_ANSWER_TIMEOUT);
+        let Some(expired) = taken else {
+            return;
+        };
+        fail_awaited_tick(chart, events, expired.request, UNANSWERED_TICK_MESSAGE);
+    }
 }
 
 /// Ends one awaited tick request with `message`, exactly like a correlated error:
@@ -231,7 +246,7 @@ fn fail_awaited_tick(
     chart: &BridgeState,
     events: &Arc<dyn BridgeEvents>,
     request: IndicatorTicksRequest,
-    message: String,
+    message: &str,
 ) {
     log_warn(&format!(
         "indicator ticks {} {} {}..{} failed: {message}",
@@ -258,7 +273,7 @@ fn fail_awaited_tick(
             chart_id: chart.chart_id.as_str().to_owned(),
             key: request.key,
             symbol: request.page.symbol,
-            message,
+            message: message.to_owned(),
         },
     );
 }

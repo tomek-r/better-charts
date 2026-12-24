@@ -31,13 +31,14 @@ use trading_core::protocol::{
     PortfolioSnapshot, QuoteUpdate, SymbolInfoResult, SymbolSearchResult,
 };
 
-/// The open chart whose older-history page slot awaits `request_id`, with the
-/// request it expects that page to answer. No open chart awaiting the id leaves
-/// it ignored, exactly as an id that was never sent.
+/// The open charts whose older-history page slot awaits `request_id`, each with
+/// the request it expects that page to answer, the active chart first. No open
+/// chart awaiting the id leaves it ignored, exactly as an id that was never
+/// sent.
 pub(super) fn awaiting_page(
     state: &BridgeState,
     request_id: &str,
-) -> Option<(BridgeState, HistoryRequest)> {
+) -> Vec<(BridgeState, HistoryRequest)> {
     awaiting(state, request_id, |chart| {
         chart
             .expected_history_page
@@ -47,12 +48,12 @@ pub(super) fn awaiting_page(
     })
 }
 
-/// The open chart whose window slot awaits `request_id`, with the request it
-/// expects that window to answer.
+/// The open charts whose window slot awaits `request_id`, each with the request
+/// it expects that window to answer, the active chart first.
 pub(super) fn awaiting_window(
     state: &BridgeState,
     request_id: &str,
-) -> Option<(BridgeState, HistoryRequest)> {
+) -> Vec<(BridgeState, HistoryRequest)> {
     awaiting(state, request_id, |chart| {
         chart
             .expected_history
@@ -62,23 +63,26 @@ pub(super) fn awaiting_window(
     })
 }
 
-/// The open chart one of the history slots awaits `request_id` in.
+/// Every open chart one of the history slots awaits `request_id` in, so one
+/// answer reaches every chart that shares the request.
 fn awaiting(
     state: &BridgeState,
     request_id: &str,
     awaited: impl Fn(&BridgeState) -> Option<(String, HistoryRequest)>,
-) -> Option<(BridgeState, HistoryRequest)> {
+) -> Vec<(BridgeState, HistoryRequest)> {
     state
         .open_charts()
         .into_iter()
-        .find_map(|chart| match awaited(&chart) {
+        .filter_map(|chart| match awaited(&chart) {
             Some((expected_id, request)) if expected_id == request_id => Some((chart, request)),
             _ => None,
         })
+        .collect()
 }
 
-/// `history_snapshot`: publish the market snapshot for the chart the history reader
-/// answered, and queue the chart feed the EA follows once that snapshot is out.
+/// `history_snapshot`: publish the market snapshot for every chart the history
+/// reader answered, and queue the chart feed the EA follows once that snapshot
+/// is out.
 pub(crate) async fn history_snapshot(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
     let Ok(snapshot) = serde_json::from_value::<HistorySnapshot>(message.payload) else {
         return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, "invalid history snapshot");
@@ -93,18 +97,17 @@ pub(crate) async fn history_snapshot(inbound: &Inbound<'_>, message: Envelope) -
         // A page is claimed before the window and never replaces the market
         // snapshot, so lazy loading cannot re-point the order ticket's last
         // price or the `bar_update` staleness bound at an old bar.
-        if let Some((chart, expected)) = awaiting_page(inbound.state, &snapshot.request_id) {
-            return answer_history_page(inbound, snapshot, &chart, &expected);
+        let pages = awaiting_page(inbound.state, &snapshot.request_id);
+        if !pages.is_empty() {
+            return answer_history_pages(inbound, &snapshot, &pages);
         }
         // The desktop's indicator series answer under their own ids too, and
         // never touch the market snapshot the chart shows.
         if let Some(outcome) = series::series_snapshot(inbound, &snapshot) {
             return outcome;
         }
-        let Some((chart, expected)) = awaiting_window(inbound.state, &snapshot.request_id) else {
-            return InboundOutcome::Continue;
-        };
-        let (outcome, queued) = answer_history_window(inbound, snapshot, &chart, &expected);
+        let windows = awaiting_window(inbound.state, &snapshot.request_id);
+        let (outcome, queued) = answer_history_windows(inbound, &snapshot, &windows);
         chart_feed_queued = queued;
         outcome
     })
@@ -114,6 +117,43 @@ pub(crate) async fn history_snapshot(inbound: &Inbound<'_>, message: Envelope) -
         inbound.state.wake_outbound();
     }
     outcome
+}
+
+/// Answers the older-history page of every chart that awaits `snapshot`: each
+/// chart is answered with its own copy, and the first outcome that is not
+/// `Continue` ends the walk.
+fn answer_history_pages(
+    inbound: &Inbound<'_>,
+    snapshot: &HistorySnapshot,
+    pages: &[(BridgeState, HistoryRequest)],
+) -> InboundOutcome {
+    pages
+        .iter()
+        .find_map(|(chart, expected)| {
+            let outcome = answer_history_page(inbound, snapshot.clone(), chart, expected);
+            (!matches!(outcome, InboundOutcome::Continue)).then_some(outcome)
+        })
+        .unwrap_or(InboundOutcome::Continue)
+}
+
+/// Answers the window of every chart that awaits `snapshot`: each chart is
+/// answered with its own copy, the first outcome that is not `Continue` ends the
+/// walk, and the EA is woken once any chart queued a chart feed.
+fn answer_history_windows(
+    inbound: &Inbound<'_>,
+    snapshot: &HistorySnapshot,
+    windows: &[(BridgeState, HistoryRequest)],
+) -> (InboundOutcome, bool) {
+    let mut chart_feed_queued = false;
+    let failed = windows.iter().find_map(|(chart, expected)| {
+        let (outcome, queued) = answer_history_window(inbound, snapshot.clone(), chart, expected);
+        chart_feed_queued |= queued;
+        (!matches!(outcome, InboundOutcome::Continue)).then_some(outcome)
+    });
+    (
+        failed.unwrap_or(InboundOutcome::Continue),
+        chart_feed_queued,
+    )
 }
 
 /// Answers the older-history page the chart awaits with `snapshot`: the page is
@@ -314,20 +354,24 @@ pub(crate) async fn quote_update(inbound: &Inbound<'_>, message: Envelope) -> In
     InboundOutcome::Continue
 }
 
-/// `symbol_info_result`: accept the symbol metadata for the chart symbol.
+/// `symbol_info_result`: accept the symbol metadata for every chart symbol that
+/// awaits it.
 pub(crate) async fn symbol_info(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
     let Ok(result) = serde_json::from_value::<SymbolInfoResult>(message.payload) else {
         return InboundOutcome::Teardown("invalid symbol info result");
     };
     claim_for_session(inbound.state, inbound.session_id, || {
         match accept_symbol_info(inbound.state, result) {
-            Ok(Some(accepted)) => super::state::bridge_emit_for_chart(
-                inbound.events,
-                &accepted.chart,
-                "symbol-info",
-                accepted.view,
-            ),
-            Ok(None) => {}
+            Ok(accepted) => {
+                for answer in accepted {
+                    super::state::bridge_emit_for_chart(
+                        inbound.events,
+                        &answer.chart,
+                        "symbol-info",
+                        answer.view,
+                    );
+                }
+            }
             Err(error) => return InboundOutcome::Teardown(error),
         }
         InboundOutcome::Continue

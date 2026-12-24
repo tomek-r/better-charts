@@ -180,7 +180,7 @@ async fn series_page_is_written_with_its_anchor_and_published_on_its_own_event()
         .indicator_series
         .lock()
         .unwrap()
-        .take_awaited(&request_id)
+        .take_only_awaited(&request_id)
         .is_none());
 }
 
@@ -348,7 +348,7 @@ async fn correlated_series_error_reports_unavailable_and_keeps_the_session() {
         .indicator_series
         .lock()
         .unwrap()
-        .take_awaited(&request_id)
+        .take_only_awaited(&request_id)
         .is_none());
 }
 

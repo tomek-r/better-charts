@@ -6,7 +6,9 @@
 //! pages and the profile bar pages, so a series read never displaces lazy
 //! loading (and vice versa) and never touches the live feed. Requests are keyed
 //! by the caller and several may be in flight at once; the latest request per
-//! key wins.
+//! key wins. Two charts asking one page share one write: a request that was
+//! already waiting when the page was claimed joins the id it went out under
+//! ([`super::indicator_slots::join_claimed_reads`]).
 
 use super::{BridgeState, KeyedRoute, LatestPerKeySlots};
 use std::{collections::HashSet, sync::MutexGuard};
@@ -20,10 +22,14 @@ pub(crate) const MAX_INDICATOR_SERIES_KEY_CHARS: usize = 64;
 /// Request-id family of the series route. The EA echoes it on the page snapshot
 /// and on a correlated error, which is how a frame finds the key it answers.
 pub(crate) const INDICATOR_SERIES_ID_PREFIX: &str = "rust-series-";
+/// One whole day in milliseconds: the anchor of a "newest bars" read is rounded
+/// down to a whole day, so two reads of the newest bars of one day ask for the
+/// same page and can share one write.
+pub(crate) const NEWEST_SERIES_ANCHOR_DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// How far past the wall clock the anchor of a "newest bars" request sits: the
 /// EA answers the newest candles strictly older than the anchor, so a year
 /// ahead is past any bar a broker holds without trusting the broker's clock.
-pub(crate) const NEWEST_SERIES_ANCHOR_LEAD_MS: i64 = 365 * 24 * 60 * 60 * 1000;
+pub(crate) const NEWEST_SERIES_ANCHOR_LEAD_MS: i64 = 365 * NEWEST_SERIES_ANCHOR_DAY_MS;
 /// Other symbols remembered as unserved by this broker's session. A broker that
 /// does not list a symbol answers every request for it with no candle, so the
 /// route stops asking after the first empty answer; the bound keeps a chart that
@@ -86,9 +92,15 @@ fn is_series_key_char(character: char) -> bool {
 }
 
 /// The page anchor a series request is sent with: the caller's own, or, for "the
-/// newest bars", one year past the wall clock.
+/// newest bars", one year past the wall clock rounded down to a whole day, so
+/// two newest reads of one day write the same page and can share one write.
 pub(crate) fn series_anchor_ms(before_ms: Option<i64>, wall_clock_ms: i64) -> i64 {
-    before_ms.unwrap_or_else(|| wall_clock_ms.saturating_add(NEWEST_SERIES_ANCHOR_LEAD_MS))
+    before_ms.unwrap_or_else(|| {
+        wall_clock_ms
+            .saturating_add(NEWEST_SERIES_ANCHOR_LEAD_MS)
+            .div_euclid(NEWEST_SERIES_ANCHOR_DAY_MS)
+            .saturating_mul(NEWEST_SERIES_ANCHOR_DAY_MS)
+    })
 }
 
 impl KeyedRoute for IndicatorSeriesRequest {
@@ -99,6 +111,13 @@ impl KeyedRoute for IndicatorSeriesRequest {
 
     fn key(&self) -> &str {
         &self.key
+    }
+
+    /// Two series reads ask the same question when they fetch the same older
+    /// page and echo the same caller anchor: the page names the candles, the
+    /// anchor what the answer reports back.
+    fn asks_the_same(&self, other: &Self) -> bool {
+        self.page == other.page && self.before_ms == other.before_ms
     }
 }
 

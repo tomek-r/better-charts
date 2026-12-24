@@ -235,7 +235,7 @@ async fn ticks_page_is_written_with_its_range_and_published_on_its_own_event() {
     assert!(state.pending_tick_profile.lock().unwrap().is_none());
     assert!(state.expected_tick_profile.lock().unwrap().is_none());
     assert!(state.tick_controller.lock().unwrap().active.is_none());
-    assert!(ticks_slots(state).take_awaited(&request_id).is_none());
+    assert!(ticks_slots(state).take_only_awaited(&request_id).is_none());
 }
 
 #[tokio::test]
@@ -569,7 +569,7 @@ async fn correlated_ticks_error_reports_unavailable_and_keeps_the_session() {
     // The EA session and the tick profile's slots stay as they were.
     assert_ea_session_alive(&mut attached, "hb-ticks", 1).await;
     assert!(ticks_slots(&attached.harness.state)
-        .take_awaited(&request_id)
+        .take_only_awaited(&request_id)
         .is_none());
 }
 

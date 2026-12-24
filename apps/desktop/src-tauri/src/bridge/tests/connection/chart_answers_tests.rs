@@ -17,7 +17,7 @@ pub(super) const SECOND_WINDOW_ID: &str = "rust-history-second";
 const SECOND_PAGE_ID: &str = "rust-history-page-second";
 
 /// What the history reader says about a window it could not synchronize.
-const WINDOW_SYNC_TIMEOUT: &str = "history synchronization timed out";
+pub(super) const WINDOW_SYNC_TIMEOUT: &str = "history synchronization timed out";
 
 /// The symbol the active chart's quote names, another than the second chart's window.
 const ACTIVE_QUOTE_SYMBOL: &str = "EURUSD";
@@ -178,7 +178,7 @@ const SHOWN_SYMBOL: &str = "EURUSD";
 const SHOWN_TIMEFRAME: &str = "M5";
 
 /// The payloads of every `event` the harness has emitted.
-fn event_payloads(attached: &Attached, event: &str) -> Vec<serde_json::Value> {
+pub(super) fn event_payloads(attached: &Attached, event: &str) -> Vec<serde_json::Value> {
     attached
         .harness
         .events

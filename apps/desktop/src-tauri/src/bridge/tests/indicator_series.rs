@@ -51,12 +51,20 @@ fn series_keys_accept_the_documented_charset_only() {
 }
 
 #[test]
-fn newest_bars_are_anchored_one_year_past_the_wall_clock() {
+fn newest_bars_are_anchored_one_year_past_the_wall_clock_rounded_down_to_a_day() {
     let newest = series_request("newest", None);
     assert_eq!(newest.before_ms, None, "the caller's own anchor is echoed");
+    let anchor = WALL_CLOCK_MS + NEWEST_SERIES_ANCHOR_LEAD_MS;
+    let whole_day = anchor.div_euclid(NEWEST_SERIES_ANCHOR_DAY_MS) * NEWEST_SERIES_ANCHOR_DAY_MS;
+    assert_eq!(newest.page.before_ms, Some(whole_day));
+    assert!(
+        whole_day < anchor,
+        "the anchor is rounded down to the start of its day"
+    );
     assert_eq!(
+        series_request("newest-again", None).page.before_ms,
         newest.page.before_ms,
-        Some(WALL_CLOCK_MS + NEWEST_SERIES_ANCHOR_LEAD_MS)
+        "two newest reads of one day write the same page"
     );
 
     let anchored = series_request("older", Some(1_000));
@@ -121,14 +129,14 @@ fn a_newer_request_for_a_key_drops_the_response_it_awaited() {
 
     let mut slots = series_slots(&state);
     assert!(
-        slots.take_awaited(&first[0].request_id).is_none(),
+        slots.take_only_awaited(&first[0].request_id).is_none(),
         "the replaced request is no longer awaited"
     );
     let awaited = slots
-        .take_awaited(&second[0].request_id)
+        .take_only_awaited(&second[0].request_id)
         .expect("the newest request is awaited");
     assert_eq!(awaited.before_ms, Some(500));
-    assert!(slots.take_awaited(&second[0].request_id).is_none());
+    assert!(slots.take_only_awaited(&second[0].request_id).is_none());
 }
 
 #[test]

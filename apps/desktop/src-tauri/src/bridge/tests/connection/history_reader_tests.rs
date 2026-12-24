@@ -16,6 +16,10 @@ const TICK_FROM_MS: i64 = 1_000;
 const TICK_TO_MS: i64 = 2_000;
 const TICK_TIME_MS: i64 = 1_500;
 
+/// The end of the second read's tick window, past the first read's, so the two
+/// reads write different pages and never share one frame.
+const SECOND_TICK_TO_MS: i64 = 3_000;
+
 /// An older-history page for `EURUSD` M1 asking for the one bar before the
 /// anchor, so a one-candle answer is a full page.
 fn page_request() -> HistoryRequest {
@@ -677,10 +681,9 @@ async fn the_history_connection_keeps_one_tick_request_in_flight() {
         &attached.harness.state,
         tick_read_request("first-history-read"),
     );
-    queue_indicator_ticks(
-        &attached.harness.state,
-        tick_read_request("second-history-read"),
-    );
+    let mut second_read = tick_read_request("second-history-read");
+    second_read.page.to_ms = SECOND_TICK_TO_MS;
+    queue_indicator_ticks(&attached.harness.state, second_read);
 
     let first = attached
         .service

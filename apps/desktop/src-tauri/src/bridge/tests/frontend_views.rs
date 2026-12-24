@@ -75,7 +75,12 @@ fn symbol_info_accepts_only_the_current_expected_request() {
         request_id: "info-1".into(),
         symbol_info: broker_symbol("NAS100"),
     };
-    let accepted = accept_symbol_info(&state, result.clone()).unwrap().unwrap();
+    let accepted = accept_symbol_info(&state, result.clone()).unwrap();
+    assert_eq!(accepted.len(), 1, "the awaiting chart is answered");
+    let accepted = accepted
+        .into_iter()
+        .next()
+        .expect("the awaited chart is answered");
     assert_eq!(accepted.chart.chart_id, state.chart_id);
     let json = serde_json::to_value(&accepted.view).unwrap();
     assert_eq!(json["symbol"], "NAS100");
@@ -83,7 +88,7 @@ fn symbol_info_accepts_only_the_current_expected_request() {
     assert!(state.expected_symbol_info.lock().unwrap().is_none());
 
     *state.expected_symbol_info.lock().unwrap() = Some(("info-2".into(), request));
-    assert!(accept_symbol_info(&state, result).unwrap().is_none());
+    assert!(accept_symbol_info(&state, result).unwrap().is_empty());
     assert!(state.expected_symbol_info.lock().unwrap().is_some());
     *state.pending_symbol_info.lock().unwrap() = Some(SymbolInfoRequest {
         symbol: "NAS100".into(),
@@ -96,7 +101,7 @@ fn symbol_info_accepts_only_the_current_expected_request() {
         }
     )
     .unwrap()
-    .is_none());
+    .is_empty());
 }
 
 /// The state with two open charts whose awaited symbol metadata requests are
@@ -140,15 +145,18 @@ fn accept_symbol_info_answers(arrivals: [usize; 2]) {
     let requests = ["info-first", "info-second"];
     let symbols = ["EURUSD", "GBPUSD"];
     for index in arrivals {
-        let accepted = accept_symbol_info(
+        let mut accepted = accept_symbol_info(
             &state,
             SymbolInfoResult {
                 request_id: requests[index].into(),
                 symbol_info: broker_symbol(symbols[index]),
             },
         )
-        .unwrap()
-        .expect("the awaited request should be accepted");
+        .unwrap();
+        assert_eq!(accepted.len(), 1, "only the awaiting chart is answered");
+        let accepted = accepted
+            .pop()
+            .expect("the awaited request should be accepted");
         assert_eq!(accepted.chart.chart_id, charts[index].chart_id);
         let view = serde_json::to_value(&accepted.view).unwrap();
         assert_eq!(view["symbol"], symbols[index]);
@@ -185,7 +193,7 @@ fn symbol_info_answer_to_a_closed_chart_is_ignored() {
 
     let accepted = accept_symbol_info(&state, closed_answer).unwrap();
 
-    assert!(accepted.is_none());
+    assert!(accepted.is_empty());
     assert!(
         charts[0].expected_symbol_info.lock().unwrap().is_some(),
         "the open chart still awaits its own answer"

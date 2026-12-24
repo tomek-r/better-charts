@@ -444,35 +444,34 @@ fn profile_bars_error(
         .unwrap_or(InboundOutcome::Continue)
 }
 
-/// A correlated failure of the chart's older-history page (the EA could not
-/// synchronize it in time). It ends only that page request: the slot is
-/// cleared so the next page can be asked for, the session and every other
-/// stream stay up, and the frontend's own page timeout releases its pending
-/// request without surfacing a chart error. A stale id (the page was already
-/// answered or replaced) is ignored.
+/// A correlated failure of the older-history page of every chart that awaits it
+/// (the EA could not synchronize it in time). It ends only those page requests:
+/// each slot is cleared so the next page can be asked for, the session and every
+/// other stream stay up, and the frontend's own page timeout releases its
+/// pending request without surfacing a chart error. A stale id (the page was
+/// already answered or replaced) is ignored.
 fn history_page_error(inbound: &Inbound<'_>, request_id: &str, code: ErrorCode) -> InboundOutcome {
     let Some(_session_work) = session_claim(inbound.state, inbound.session_id) else {
         return InboundOutcome::Continue;
     };
-    let Some((chart, request)) = awaiting_page(inbound.state, request_id) else {
-        return InboundOutcome::Continue;
-    };
-    *chart
-        .expected_history_page
-        .lock()
-        .expect("history page mutex poisoned") = None;
-    log_warn(&format!(
-        "history page {} {} before_ms={:?} failed: {code:?}",
-        request.symbol, request.timeframe, request.before_ms
-    ));
+    for (chart, request) in awaiting_page(inbound.state, request_id) {
+        *chart
+            .expected_history_page
+            .lock()
+            .expect("history page mutex poisoned") = None;
+        log_warn(&format!(
+            "history page {} {} before_ms={:?} failed: {code:?}",
+            request.symbol, request.timeframe, request.before_ms
+        ));
+    }
     InboundOutcome::Continue
 }
 
-/// A correlated failure of the chart's window history (the EA could not
-/// synchronize the series before its deadline). Only the awaited request is
-/// cleared and reported: the session, the execution gates and reconciliation
-/// are untouched, and no stale candles are shown. A stale id (the window was
-/// answered or replaced meanwhile) is ignored.
+/// A correlated failure of the window history of every chart that awaits it (the
+/// EA could not synchronize the series before its deadline). Only the awaited
+/// requests are cleared and reported: the session, the execution gates and
+/// reconciliation are untouched, and no stale candles are shown. A stale id (the
+/// window was answered or replaced meanwhile) is ignored.
 ///
 /// The selection a reconnect reopened stays remembered: nothing is requested in
 /// its place, so a slow terminal start never drops the chart the user was
@@ -481,26 +480,25 @@ fn history_window_error(inbound: &Inbound<'_>, request_id: &str) -> InboundOutco
     let Some(_session_work) = session_claim(inbound.state, inbound.session_id) else {
         return InboundOutcome::Continue;
     };
-    let Some((chart, request)) = awaiting_window(inbound.state, request_id) else {
-        return InboundOutcome::Continue;
-    };
-    *chart
-        .expected_history
-        .lock()
-        .expect("history mutex poisoned") = None;
-    log_warn(&format!(
-        "history {} {} was not synchronized in time",
-        request.symbol, request.timeframe
-    ));
-    bridge_emit(
-        inbound.events,
-        "history-unavailable",
-        HistoryUnavailableView {
-            chart_id: chart.chart_id.as_str().to_owned(),
-            symbol: request.symbol,
-            timeframe: request.timeframe,
-        },
-    );
+    for (chart, request) in awaiting_window(inbound.state, request_id) {
+        *chart
+            .expected_history
+            .lock()
+            .expect("history mutex poisoned") = None;
+        log_warn(&format!(
+            "history {} {} was not synchronized in time",
+            request.symbol, request.timeframe
+        ));
+        bridge_emit(
+            inbound.events,
+            "history-unavailable",
+            HistoryUnavailableView {
+                chart_id: chart.chart_id.as_str().to_owned(),
+                symbol: request.symbol,
+                timeframe: request.timeframe,
+            },
+        );
+    }
     InboundOutcome::Continue
 }
 

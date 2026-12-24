@@ -172,7 +172,7 @@ fn take_walk_page(state: &BridgeState) {
     assert_eq!(claimed.request.key, CHART_TICK_BARS_KEY);
     assert!(
         ticks_slots(state)
-            .take_awaited(&claimed.request_id)
+            .take_only_awaited(&claimed.request_id)
             .is_some(),
         "the claimed page is awaited"
     );
@@ -209,7 +209,7 @@ fn answer_awaited_page(
     feed: &[MarketTick],
 ) -> CoveredWindow {
     let request = ticks_slots(state)
-        .take_awaited(request_id)
+        .take_only_awaited(request_id)
         .expect("the claimed page is awaited");
     assert_eq!(request.key, CHART_TICK_BARS_KEY);
     let answered = page(
@@ -379,7 +379,7 @@ fn answer_live_page(
     feed: &[MarketTick],
 ) {
     let request = ticks_slots(state)
-        .take_awaited(request_id)
+        .take_only_awaited(request_id)
         .expect("the claimed live page is awaited");
     assert_eq!(request.key, CHART_TICK_BARS_LIVE_KEY);
     let answered = page(
@@ -656,7 +656,7 @@ fn a_page_of_another_symbol_publishes_nothing() {
     let queued = claim_next_tick_request(&state, &state.next_request_id, Instant::now())
         .expect("the read queued its newest window");
     let request = ticks_slots(&state)
-        .take_awaited(&queued.request_id)
+        .take_only_awaited(&queued.request_id)
         .expect("the claimed page is awaited");
     let mut answered = page(
         request.page.from_ms,
@@ -714,7 +714,7 @@ fn an_answer_after_the_read_was_cleared_publishes_nothing() {
     let queued = claim_next_tick_request(&state, &state.next_request_id, Instant::now())
         .expect("the read queued its newest window");
     let request = ticks_slots(&state)
-        .take_awaited(&queued.request_id)
+        .take_only_awaited(&queued.request_id)
         .expect("the claimed page is awaited");
 
     // Another chart symbol or session makes the read stale.
@@ -853,7 +853,7 @@ fn a_failed_live_page_publishes_nothing_and_the_next_quote_asks_the_same_window(
     let quote_time_ms = NOW_MS + QUOTE_MOVE_MS;
     assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, quote_time_ms)).is_some());
     let (request_id, from_ms, to_ms) = claim_live_tail_page(&state);
-    let _failed = ticks_slots(&state).take_awaited(&request_id);
+    let _failed = ticks_slots(&state).take_only_awaited(&request_id);
 
     assert!(abandon_chart_tick_read(
         &state,
@@ -882,7 +882,7 @@ fn an_invalid_live_page_releases_the_read_so_the_tail_asks_its_window_again() {
     // The inbound route takes the awaited page before it validates it, so a page that fails
     // validation leaves its read waiting for an answer that never comes.
     let invalid = ticks_slots(&state)
-        .take_awaited(&request_id)
+        .take_only_awaited(&request_id)
         .expect("the live page is awaited");
     assert_eq!(invalid.key, CHART_TICK_BARS_LIVE_KEY);
     assert!(abandon_chart_tick_read(
@@ -918,7 +918,7 @@ fn a_quote_before_the_opening_drew_asks_no_live_read() {
     let newest_window = claim_next_tick_request(&state, &state.next_request_id, Instant::now())
         .expect("the read queued its newest window");
     assert_eq!(newest_window.request.key, CHART_TICK_BARS_KEY);
-    let _page = ticks_slots(&state).take_awaited(&newest_window.request_id);
+    let _page = ticks_slots(&state).take_only_awaited(&newest_window.request_id);
 
     assert!(accept_quote(
         &events,
@@ -1015,7 +1015,7 @@ fn once_the_loaded_interval_draws_a_late_answer_of_the_interval_before_it_publis
     // live page still on the wire: that page has to leave the wire before the opening can be claimed.
     // Its answer is delivered below, once the interval before it has been replaced.
     let stale_page = ticks_slots(&state)
-        .take_awaited(&stale_request)
+        .take_only_awaited(&stale_request)
         .expect("the stale live page is awaited");
     assert_eq!(stale_page.key, CHART_TICK_BARS_LIVE_KEY);
     answer_first_page(&state, &events, &opening);

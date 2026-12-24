@@ -11,14 +11,20 @@
 //! so the host keeps one request in flight at once across every open chart and
 //! the tick profile together (see [`claim_next_tick_request`]), and only on the
 //! history connection: the EA's socket carries no tick read.
+//! Two charts asking the same page share that one write: a read that was already
+//! waiting when the page was claimed joins the id it went out under, so the one
+//! answer reaches both
+//! ([`super::indicator_slots::join_claimed_reads`]). A read queued after the
+//! claim writes a page of its own, because the answer to the frame on the wire
+//! was read before that read asked.
 //! Price counts are never asked for: the indicator nests its own bars from the raw
 //! ticks. The host's own footprint reads ask this route for MT5's counted pages
 //! once the bound history reader negotiated `tick_footprint_counts`, and keep the
 //! raw page for one that did not.
 
 use super::{
-    indicator_series::is_valid_series_key, log_warn, BridgeState, KeyedRoute, LatestPerKeySlots,
-    OutboundSlot,
+    indicator_series::is_valid_series_key, indicator_slots::join_claimed_reads, log_warn,
+    BridgeState, KeyedRoute, LatestPerKeySlots, OutboundSlot,
 };
 use serde::Serialize;
 use std::{
@@ -51,7 +57,7 @@ const FEED_FOLLOWING_KEYS: [&str; 3] = [
 
 /// The payload one ticks request writes: the raw tick page, or the counted page of a footprint read.
 /// Both are `tick_history_request` frames, so the wire's message type never changes.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(untagged)]
 pub(crate) enum TicksWireRequest {
     Raw(TickHistoryRequest),
@@ -148,6 +154,12 @@ impl KeyedRoute for IndicatorTicksRequest {
         &self.key
     }
 
+    /// Two tick reads ask the same question when they write the same page: the
+    /// raw tick page, or the counted page a footprint read writes.
+    fn asks_the_same(&self, other: &Self) -> bool {
+        self.wire_request() == other.wire_request()
+    }
+
     fn follows_feed(&self) -> bool {
         FEED_FOLLOWING_KEYS.contains(&self.key.as_str())
     }
@@ -178,6 +190,11 @@ pub(crate) fn ticks_slots(state: &BridgeState) -> MutexGuard<'_, IndicatorTicksS
 /// the turn order of [`super::tick_turns::TickTurns`]: the active chart takes every
 /// second turn while another chart waits, and the background charts take turns after the
 /// one served last.
+///
+/// Only the claim makes a page joinable: every open chart's read that was already
+/// waiting when this claim took the page joins the id it went out under, so two charts
+/// asking one page are served by the one write. A read queued after the claim goes out
+/// for itself, because the answer to the frame on the wire was read before it asked.
 pub(crate) fn claim_next_tick_request(
     state: &BridgeState,
     next_request_id: &AtomicU64,
@@ -186,13 +203,31 @@ pub(crate) fn claim_next_tick_request(
     if tick_read_awaited(state) {
         return None;
     }
+    let claimed = claim_tick_request(state, next_request_id, now)?;
+    join_claimed_reads(
+        state,
+        ticks_slots,
+        std::slice::from_ref(&claimed),
+        Some(now),
+    );
+    Some(claimed)
+}
+
+/// Claims the tick request of the first chart with work in the turn order of
+/// [`super::tick_turns::TickTurns`], and records the turn it took; `None` while no
+/// open chart has a tick request waiting.
+fn claim_tick_request(
+    state: &BridgeState,
+    next_request_id: &AtomicU64,
+    now: Instant,
+) -> Option<OutboundSlot<IndicatorTicksRequest>> {
     let mut turns = state.tick_turns.lock().expect("tick turns mutex poisoned");
     for chart in turns.order(state.open_charts()) {
-        let claimed = ticks_slots(&chart).claim_next(next_request_id, now);
-        if claimed.is_some() {
-            turns.served(&chart);
-            return claimed;
-        }
+        let Some(claimed) = ticks_slots(&chart).claim_next(next_request_id, now) else {
+            continue;
+        };
+        turns.served(&chart);
+        return Some(claimed);
     }
     None
 }
@@ -359,6 +394,39 @@ mod tests {
             IndicatorTicksRequest::build_footprint_counts("chart-footprint".to_owned(), raw, 500)
                 .is_err(),
             "a page without the counts flag is no footprint page"
+        );
+    }
+
+    /// The counted read of the one-second `NAS100` range under `key`.
+    fn counted_read(key: &str) -> IndicatorTicksRequest {
+        IndicatorTicksRequest::build_footprint_counts(
+            key.to_owned(),
+            counts_request(true, PriceBasis::Last, None),
+            5_000,
+        )
+        .expect("a counts page the wire accepts")
+    }
+
+    #[test]
+    fn two_tick_reads_ask_the_same_when_they_write_the_same_page() {
+        let counted = counted_read("chart-footprint");
+        assert!(
+            counted.asks_the_same(&counted_read("other-chart-footprint")),
+            "two keys asking one counted page ask the same question"
+        );
+
+        let raw = IndicatorTicksRequest::build(
+            "chart-footprint".to_owned(),
+            "NAS100".to_owned(),
+            1_000,
+            2_000,
+            500,
+            5_000,
+        )
+        .expect("a raw page the wire accepts");
+        assert!(
+            !counted.asks_the_same(&raw),
+            "a raw page is not the counted page the footprint read asks for"
         );
     }
 }

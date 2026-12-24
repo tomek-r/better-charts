@@ -157,7 +157,7 @@ fn read_window(state: &BridgeState, events: &Arc<dyn BridgeEvents>, window: &[Ma
             "a window read asks for no more pages than its bars"
         );
         let request = ticks_slots(state)
-            .take_awaited(&claimed.request_id)
+            .take_only_awaited(&claimed.request_id)
             .expect("the claimed page is awaited");
         assert_eq!(request.key, CHART_FOOTPRINT_KEY);
         let ticks = ticks_in(window, request.page.from_ms, request.page.to_ms);
@@ -336,7 +336,7 @@ fn a_window_read_publishes_the_newest_bars_after_its_first_page() {
         &[tick(MINUTE_MS, "100", "2", TICK_FLAG_BUY)],
     );
     assert!(ticks_slots(&state)
-        .take_awaited(&first.request_id)
+        .take_only_awaited(&first.request_id)
         .is_some());
     assert!(accept_footprint_page(
         &state,
@@ -369,7 +369,7 @@ fn a_window_read_publishes_the_newest_bars_after_its_first_page() {
     assert_eq!(second.request.key, CHART_FOOTPRINT_KEY);
     let answered = page(0, MINUTE_MS, true, &[tick(0, "100", "2", TICK_FLAG_BUY)]);
     assert!(ticks_slots(&state)
-        .take_awaited(&second.request_id)
+        .take_only_awaited(&second.request_id)
         .is_some());
     assert!(accept_footprint_page(
         &state,
@@ -740,7 +740,7 @@ fn a_live_reread_waits_for_the_window_page_holding_the_one_tick_slot() {
 
     // Answering the window page frees the slot, and the live re-read then goes out.
     assert!(ticks_slots(&state)
-        .take_awaited(&window_page.request_id)
+        .take_only_awaited(&window_page.request_id)
         .is_some());
     let answered = page(0, MINUTE_MS, true, &[tick(0, "100", "2", TICK_FLAG_BUY)]);
     assert!(accept_footprint_page(
@@ -787,7 +787,7 @@ fn claim_page(state: &BridgeState) -> IndicatorTicksRequest {
     let claimed = claim_next_tick_request(state, &state.next_request_id, Instant::now())
         .expect("the read queued a page");
     ticks_slots(state)
-        .take_awaited(&claimed.request_id)
+        .take_only_awaited(&claimed.request_id)
         .expect("the claimed page is awaited")
 }
 
@@ -1138,7 +1138,7 @@ fn read_counts_window(
             "a counts window read asks for no more pages than its bars"
         );
         let request = ticks_slots(state)
-            .take_awaited(&claimed.request_id)
+            .take_only_awaited(&claimed.request_id)
             .expect("the claimed page is awaited");
         assert_eq!(request.key, CHART_FOOTPRINT_KEY);
         let answered = counted_window_page(&request);

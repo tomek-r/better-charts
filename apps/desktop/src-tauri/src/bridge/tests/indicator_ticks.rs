@@ -127,7 +127,7 @@ fn at_most_eight_keys_are_kept_and_the_oldest_drops_out() {
         kept.push(claimed.request.key.clone());
         assert!(claimed.request_id.starts_with(INDICATOR_TICKS_ID_PREFIX));
         assert!(ticks_slots(&state)
-            .take_awaited(&claimed.request_id)
+            .take_only_awaited(&claimed.request_id)
             .is_some());
     }
     assert_eq!(kept, keys[1..].to_vec(), "the oldest key is dropped");
@@ -150,11 +150,11 @@ fn a_newer_request_for_a_key_drops_the_response_it_awaited() {
 
     let mut slots = ticks_slots(&state);
     assert!(
-        slots.take_awaited(&first.request_id).is_none(),
+        slots.take_only_awaited(&first.request_id).is_none(),
         "the replaced request is no longer awaited"
     );
     let awaited = slots
-        .take_awaited(&second.request_id)
+        .take_only_awaited(&second.request_id)
         .expect("the newest request is awaited");
     assert_eq!(awaited.page.from_ms, 3_000);
     assert_eq!(awaited.page.to_ms, 4_000);
@@ -268,7 +268,7 @@ fn clearing_the_ticks_slots_drops_queued_and_awaited_requests() {
         .expect("the queued ticks go out");
     clear_indicator_ticks(&state);
     let mut slots = ticks_slots(&state);
-    assert!(slots.take_awaited(&waiting.request_id).is_none());
+    assert!(slots.take_only_awaited(&waiting.request_id).is_none());
     assert!(slots
         .claim_next(&state.next_request_id, Instant::now())
         .is_none());
@@ -292,7 +292,7 @@ fn a_request_the_ea_never_answered_is_failed_after_the_timeout() {
 
     assert!(
         ticks_slots(&state)
-            .take_awaited(&awaited.request_id)
+            .take_only_awaited(&awaited.request_id)
             .is_none(),
         "the stalled request frees the route's wire slot"
     );
