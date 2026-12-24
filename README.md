@@ -27,6 +27,8 @@ required and are not bundled.
 ## Features
 
 - Live candlestick charts, Bid/Ask quotes, symbol search and six timeframes.
+- Up to eight charts side by side in 26 layouts, with optional sync of symbol,
+  interval, crosshair, time and date range, kept in tabs that return on restart.
 - Fixed Range Volume Profile with BID/ASK tick activity and POC/VAH/VAL.
 - Market, Limit, Stop and Stop Limit orders, risk sizing, SL/TP and OrderCheck.
 - Chart and portfolio controls for modifying, closing and cancelling orders;
@@ -35,7 +37,7 @@ required and are not bundled.
   Commands are never retried automatically.
 
 Some chart gestures submit modifications directly when trading is enabled.
-Partial close, Break Even and multiple charts are not yet available.
+Break Even is not yet available.
 
 ## Build
 

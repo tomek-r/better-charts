@@ -386,7 +386,7 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   symbol's min volume and volume step. Offered only when the EA negotiates the
   `partial_close` capability (EA 1.004).
 
-Not implemented: break even or multiple charts.
+Not implemented: break even.
 
 ## Interface decisions
 
@@ -572,11 +572,64 @@ Not implemented: break even or multiple charts.
 
 Check corresponding E2E regressions before changing these decisions.
 
+## Chart layouts and tabs
+
+One tab is one chart group: its layout, pane sizes, sync switches, active chart and charts. All of it is
+saved in `better-charts.sqlite3` with the symbol and timeframe each chart last showed per account, and
+returns on the next launch. A window an older version kept in browser storage opens on the first chart and is
+saved there.
+
+- **Layouts.** The layout button in the header offers 26 layouts of one to eight charts. Dragging the
+  divider between two charts resizes both, down to 160 by 100 pixels; a focused divider moves with the arrow
+  keys. A larger layout adds charts on the active chart's symbol and timeframe, or brings back the ones a
+  smaller layout hid, with their own symbol and drawings. A hidden chart holds no feed and sends no read.
+- **Active chart.** A press or focus in a pane makes its chart active. The header, the rail, the order ticket and
+  the chart's keys follow it, and a picked drawing tool goes along. Every pane shows its own
+  legend, market dot, loading and error state.
+- **Orders.** Only the active chart trades: the Rust side refuses an order for any other symbol. Activating a
+  chart of another symbol clears the unsent draft, its order check and risk preview; a chart of the same symbol
+  keeps the draft. Every tab switch clears the draft, also between two tabs of one symbol.
+- **Sync in layout.** Five switches per tab. Symbol and interval pass a pick on to every chart of the
+  layout. Crosshair, on by default, shows the pointer's time on the other charts and its price on those of the
+  same symbol. Time brings the others to a clicked moment. Date range makes them follow the active chart's
+  visible dates.
+- **Tabs.** The + button opens the symbol search and puts the pick in a new tab. Tabs can be renamed, moved and
+  closed by mouse and keyboard; the last one stays. Only the tab on screen has charts open in the bridge, so
+  the limit is eight feeds however many tabs there are.
+- **Closed charts keep their work.** Closing a tab deletes no drawing or setting. A chart that opens a symbol
+  it has nothing saved for takes over the drawings and settings, indicators included, of the most recently
+  closed chart that has some for that account and symbol. They move, so they are restored once, and an open or
+  hidden chart never gives its own away.
+- **Saved bars.** Each chart keeps its newest 1000 bars in `bar-cache.sqlite3`, one binary block per
+  chart and account. A reopened chart draws them under a cover until its live window replaces them whole. They
+  never set the session's symbol, price or quote. A damaged row or file is discarded.
+- **Live data.** EA 1.031 follows the feeds of all open charts (`chart_feeds`); with an older EA only the active
+  chart is live. Charts that ask for the same bar window, older page or symbol info share one request.
+  Indicator bar and tick reads share one only when both were waiting as it went out, because a later read must
+  see later data. The history reader serves one tick read at a time, so charts built from ticks load in turns,
+  the active chart first.
+
+Known gaps:
+
+- The undo history of a chart is lost on a tab switch, because the chart's engine is closed with the tab.
+- Saved bars appear only once the account is known, so not before the terminal connects: they are
+  stored per account, and another account's prices must not be shown.
+- With Date range on, dragging a divider or switching the account is not held back: the other charts keep
+  following the active one while its size or data changes.
+- Charts built from ticks, and Renko-like styles, neither lead nor follow Date range: they have no even time axis.
+- Fixed-range profiles of two charts download their ticks separately; their raw tick cache is per chart.
+- Closing a tab does not keep its layout; the work of each symbol returns when that symbol is opened.
+- The order dispatch time with eight live feeds is not measured, and EA 1.031 is not compiled in this
+  environment. `InpBridgeTimingLog` prints the times to compare (see the
+  [bridge guide](../mql5/bridge/README.md)).
+
+Frame times and repaints with eight charts: [performance notes](performance/multi-chart.md).
+
 ## Chart settings
 
-Every chart has a chart id and belongs to a chart group (groups will become tabs of
-several charts). Today the app shows one chart, created once in `better-charts.sqlite3`
-and reused on every launch. A chart uses a template; today there is one, Default, whose
+Every chart has a chart id and belongs to a chart group, which is one tab (see
+[Chart layouts and tabs](#chart-layouts-and-tabs)). The charts live in `better-charts.sqlite3`
+and return on every launch. A chart uses a template; today there is one, Default, whose
 values are the built-in ones (today's candle colours, the exchange time zone).
 
 What a chart shows is the template, then the chart's own overrides for the account and
