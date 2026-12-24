@@ -1,8 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import { accountSnapshotFixture } from './bridgeConnect';
-import { readStoredJson } from './pageStorage';
 import { answerSymbolSearch, chooseSearchResult, openSymbolSearch } from './panel';
-import { STUB_ACCOUNT_KEY as ACCOUNT_KEY, seedSavedSelection } from './savedSelection';
+import { STUB_ACCOUNT_KEY as ACCOUNT_KEY, seedSavedSelection, storedSelection } from './savedSelection';
 import {
   gotoWithStub,
   pushEvent,
@@ -14,8 +13,9 @@ import {
   type RecordedInvoke,
   type TauriStubOptions,
 } from './tauriStub';
-import { lastChartSelectionKey } from '../../src/features/bridge/lastChartSelection/lastChartSelection';
 import { INITIAL_HISTORY_SYNC_TIMEOUT_MS } from '../../src/shared/bridge/config';
+
+export { storedSelection };
 
 /** Half of the saved-window retry pace: a jump this short never fires the next retry. */
 export const HALF_PACE_MS = INITIAL_HISTORY_SYNC_TIMEOUT_MS / 2;
@@ -92,15 +92,9 @@ export async function pickChartWindow(page: Page, symbol: string, timeframeLabel
   await expect(timeframeButton(page, timeframeLabel)).toHaveAttribute('aria-pressed', 'true');
 }
 
-/** The window the app stored for `accountKey`. */
-export async function storedSelection(page: Page, accountKey: string): Promise<unknown> {
-  const stored = (await readStoredJson(page, lastChartSelectionKey)) as Record<string, unknown>;
-  return stored[accountKey];
-}
-
 /** The symbol of the window the app stored for `accountKey`, unset while it stored nothing. */
 export async function storedSymbol(page: Page, accountKey: string): Promise<string | undefined> {
-  const stored = (await storedSelection(page, accountKey)) as SavedWindow | undefined;
+  const stored = await storedSelection(page, accountKey);
   return stored?.symbol;
 }
 

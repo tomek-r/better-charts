@@ -21,7 +21,7 @@ export interface OpenChart {
 interface OpenChartCreation {
   shared: SharedBridge;
   key: string;
-  /** The saved chart it draws; absent until the saved layout names one. */
+  /** The saved chart it draws; absent when the window had no saved group to open. */
   chartId?: string;
   /** Where this chart's saved selections live; the window's own storage when absent. */
   selectionStorage?: SelectionStorage | undefined;

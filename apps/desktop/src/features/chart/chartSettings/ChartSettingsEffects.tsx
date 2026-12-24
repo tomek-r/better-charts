@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import { errorText } from '../../../shared/errorText';
-import { useFieldSetterSelector, useStoreField } from '../../../shared/store/fieldStore';
+import { useFieldSetterSelector } from '../../../shared/store/fieldStore';
 import { useNotifyError } from '../../../shared/ui/notification/ErrorNotifications';
 import { useBridgeChartState, useBridgeConnectionSelector } from '../../bridge/bridgeSelectors';
 import { useBridgeSessionHandles } from '../../bridge/BridgeSessionProvider';
@@ -18,9 +18,9 @@ import { tradingDisplayOptionsOf } from './tradingAppearanceSetting';
 import { usePriceScaleModeRequests } from './usePriceScaleModeRequests';
 
 /**
- * Every effect the chart's settings have, run once per chart: the id the saved layout names, the
- * settings loaded for the scope on screen, and each of them applied to the engine. It renders
- * nothing, so the scopes that show a chart read one state while the effects stay out of their way.
+ * Every effect the chart's settings have, run once per chart: the settings loaded for the scope on
+ * screen, and each of them applied to the engine. It renders nothing, so the scopes that show a
+ * chart read one state while the effects stay out of their way.
  */
 export function ChartSettingsEffects({ record }: { record: ChartSettingsRecord }) {
   const { chart, chartBridge } = useChartResources();
@@ -32,32 +32,7 @@ export function ChartSettingsEffects({ record }: { record: ChartSettingsRecord }
   const notifyError = useNotifyError();
   const { settings, keep } = useChartSettings();
   const { fieldStore, settingsStore } = record;
-  const [chartId, setChartId] = useStoreField(fieldStore, 'chartId');
   const setState = useFieldSetterSelector(fieldStore, ({ setState: writeState }) => writeState);
-
-  // One chart per window: the first of the layout, which the store guarantees is there. A layout
-  // that cannot be read leaves the id unknown, so no chart state is saved under an invented chart.
-  useEffect(() => {
-    if (chartId !== undefined) {
-      return;
-    }
-    let layoutRead = false;
-    settingsStore
-      .loadLayout()
-      .then((layout) => {
-        if (!layoutRead) {
-          setChartId(layout[0].chartId);
-        }
-      })
-      .catch((error: unknown) => {
-        if (!layoutRead) {
-          notifyError(errorText(error));
-        }
-      });
-    return () => {
-      layoutRead = true;
-    };
-  }, [chartId, notifyError, setChartId, settingsStore]);
 
   // The chart opens on the settings of the account and symbol on screen. A load the backend
   // refuses is reported, and the chart falls back to its template defaults rather than to settings

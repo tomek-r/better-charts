@@ -15,7 +15,7 @@ export interface SettingsState {
 
 /** What one chart's settings record holds: which chart it is, and the settings loaded for its scope. */
 export interface ChartSettingsFields {
-  /** The chart the app draws; undefined until the saved layout could be read. */
+  /** The chart the app draws; undefined when the record was created without its id. */
   chartId: string | undefined;
   /** The settings of the scope on screen; undefined until a load answers. */
   state: SettingsState | undefined;
@@ -58,7 +58,7 @@ export function scopeSettings(current: SettingsState | undefined, scopeKey: stri
   return settingsState(scopeKey, undefined);
 }
 
-/** One chart's settings, knowing its chart id already when the caller does. */
+/** One chart's settings, named by the chart id the caller already knows when it has one. */
 export function createChartSettingsRecord(chartId?: string): ChartSettingsRecord {
   return {
     settingsStore: createTauriChartSettingsStore(),

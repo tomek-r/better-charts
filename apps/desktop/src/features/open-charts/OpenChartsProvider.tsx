@@ -1,8 +1,11 @@
-import { createContext, useCallback, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { useRequiredContext } from '../../shared/context/useRequiredContext';
+import { errorText } from '../../shared/errorText';
+import { useNotifyError } from '../../shared/ui/notification/ErrorNotifications';
 import { BridgeSessionScope } from '../bridge/BridgeSessionProvider';
 import { useSharedBridge } from '../bridge/SharedBridgeProvider';
+import { createTauriChartGroupsBackend } from '../chart-groups/chartGroupsBackend';
 import { ChartWorkspaceScope } from '../chart/ChartWorkspaceProvider';
 import { ChartSettingsScope } from '../chart/chartSettings/ChartSettingsProvider';
 import { ChartHistoryScope } from '../chart/history/ChartHistoryProvider';
@@ -14,8 +17,42 @@ const OpenChartsContext = createContext<OpenChartsStore | null>(null);
 /** Holds the window's open charts for its lifetime, so the surfaces they share read the one active chart. */
 export function OpenChartsProvider({ children }: { children: ReactNode }) {
   const shared = useSharedBridge();
+  const notifyError = useNotifyError();
   // One store for the lifetime of the window: the charts it holds outlive every surface that shows them.
-  const [store] = useState<OpenChartsStore>(() => createOpenChartsStore(shared));
+  const [store, setStore] = useState<OpenChartsStore | undefined>(undefined);
+
+  useEffect(() => {
+    let unmounted = false;
+    const backend = createTauriChartGroupsBackend();
+    backend.loadGroups().then(
+      (groups) => {
+        if (unmounted) {
+          return;
+        }
+        setStore(
+          createOpenChartsStore(shared, {
+            groups,
+            backend,
+            onSaveFailed: (error) => notifyError(errorText(error)),
+          }),
+        );
+      },
+      (error: unknown) => {
+        if (unmounted) {
+          return;
+        }
+        notifyError(errorText(error));
+        setStore(createOpenChartsStore(shared));
+      },
+    );
+    return () => {
+      unmounted = true;
+    };
+  }, [notifyError, shared]);
+
+  if (store === undefined) {
+    return null;
+  }
   return <OpenChartsScope store={store}>{children}</OpenChartsScope>;
 }
 

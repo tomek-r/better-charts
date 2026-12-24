@@ -162,10 +162,12 @@ export interface TauriStubOptions {
    */
   unreadableChartDrawings?: string[];
   /**
-   * The saved chart layout the app starts from; the FIRST entry is the chart it draws. Unset, one
-   * chart with `STUB_CHART_ID` on the default template, as a database without a chart answers.
+   * The saved chart groups the app starts from, as `load_chart_groups` answers them. Written before
+   * the app loads; a reload in the same test keeps whatever the app saved afterwards. Unset, one
+   * active group `stub-group` named null on the `single` layout with null sizes, the crosshair its
+   * only sync switch, holding `STUB_CHART_ID` on the default template without selections.
    */
-  chartLayout?: ChartLayoutEntry[];
+  chartGroups?: StubChartGroup[];
   /**
    * Chart setting overrides the backend already holds, keyed by `chartScopeKey(accountKey, symbol)`
    * as an earlier run of the app saved them. Written before the app loads; a reload in the
@@ -186,14 +188,44 @@ export interface TauriStubOptions {
   chartFootprintFormingEvent?: ChartFootprintFormingEvent;
 }
 
-/** One chart of the layout the backend answers with. */
-export interface ChartLayoutEntry {
-  chartId: string;
-  groupId: string;
-  templateId: string;
+/** The symbol and timeframe one chart shows one account, as `load_chart_groups` carries it. */
+export interface StubChartSelection {
+  symbol: string;
+  timeframe: string;
 }
 
-/** The chart the stub's layout names, which is the one the app draws. */
+/** One chart of a saved group, as `load_chart_groups` carries it. */
+export interface StubChartGroupChart {
+  chartId: string;
+  templateId: string;
+  /** What the chart shows each account, keyed by the account key the frontend scopes with. */
+  selections: Record<string, StubChartSelection>;
+}
+
+/** The switches a saved group syncs its charts on, as the wire carries them. */
+export interface StubChartSync {
+  symbol: boolean;
+  interval: boolean;
+  crosshair: boolean;
+  time: boolean;
+  dateRange: boolean;
+}
+
+/** One saved chart group, as `load_chart_groups` answers it and `readChartGroups` reads it. */
+export interface StubChartGroup {
+  groupId: string;
+  /** The tab's name, or null for the symbol of the chart the group shows. */
+  name: string | null;
+  layoutId: string;
+  /** The saved sizes of the layout's charts, or null for its even ones. */
+  layoutSizes: object | null;
+  sync: StubChartSync;
+  activeChartId: string;
+  isActive: boolean;
+  charts: StubChartGroupChart[];
+}
+
+/** The chart the stub's saved groups hold, which is the one the app draws. */
 export const STUB_CHART_ID = 'stub-chart';
 
 /** Session key of the drawings the stub's backend holds, so a page reload keeps them. */
@@ -201,6 +233,9 @@ const STUB_CHART_DRAWINGS_KEY = '__stubChartDrawings';
 
 /** Session key of the chart setting overrides the stub's backend holds, so a page reload keeps them. */
 const STUB_CHART_SETTING_OVERRIDES_KEY = '__stubChartSettingOverrides';
+
+/** Session key of the chart groups the stub's backend holds, so a page reload keeps them. */
+const STUB_CHART_GROUPS_KEY = '__stubChartGroups';
 
 export interface RecordedHistory {
   symbol: string;
@@ -365,10 +400,29 @@ export async function installTauriStub(
     opts: options,
     now: STUB_NOW,
     stubChartId: STUB_CHART_ID,
-    chartStorage: { drawings: STUB_CHART_DRAWINGS_KEY, settingOverrides: STUB_CHART_SETTING_OVERRIDES_KEY },
+    chartStorage: {
+      drawings: STUB_CHART_DRAWINGS_KEY,
+      settingOverrides: STUB_CHART_SETTING_OVERRIDES_KEY,
+      groups: STUB_CHART_GROUPS_KEY,
+    },
   };
   await page.addInitScript(({ opts, now: NOW, stubChartId, chartStorage }: typeof stubArgument) => {
     const w = window as unknown as Record<string, unknown>;
+
+    /** The most charts one saved group holds: one per pane of the widest layout, as the app's own bound. */
+    const MAX_GROUP_CHARTS = 8;
+    /** The id, layout and template the backend's own empty state starts a saved group from. */
+    const DEFAULT_GROUP_ID = 'stub-group';
+    const DEFAULT_GROUP_LAYOUT_ID = 'single';
+    const DEFAULT_CHART_TEMPLATE_ID = 'default';
+    /** What the chart group commands refuse with: an unsaved chart, a group no longer open, a full group. */
+    const CHART_NOT_SAVED = 'This chart is no longer saved';
+    const GROUP_NOT_OPEN = 'This chart group is no longer open';
+    const GROUP_FULL = 'A chart group cannot hold more charts';
+    /** The fields `save_chart_group` replaces on the group it names; the `groupId` only names it. */
+    const SAVED_GROUP_FIELDS = ['name', 'layoutId', 'layoutSizes', 'sync', 'activeChartId'];
+    /** The four chart group commands, answered from the page's own store. */
+    const CHART_GROUP_COMMANDS = ['load_chart_groups', 'save_chart_selection', 'save_chart_group', 'create_chart'];
 
     // A test seeds the drawings an earlier run saved. Filling only an empty store
     // keeps a reload in the same test on what the app has saved since.
@@ -378,6 +432,11 @@ export async function installTauriStub(
     // The chart setting overrides follow the same rule: seeded once, then whatever the app saves.
     if (opts.chartSettingOverrides && sessionStorage.getItem(chartStorage.settingOverrides) === null) {
       sessionStorage.setItem(chartStorage.settingOverrides, JSON.stringify(opts.chartSettingOverrides));
+    }
+    // The saved chart groups follow it too: the groups a test names, else the empty backend's own,
+    // and from then on whatever the app saves.
+    if (sessionStorage.getItem(chartStorage.groups) === null) {
+      sessionStorage.setItem(chartStorage.groups, JSON.stringify(opts.chartGroups ?? defaultStubChartGroups()));
     }
 
     const safety = {
@@ -466,9 +525,6 @@ export async function installTauriStub(
         ],
       },
     ];
-
-    /** The layout of a backend with nothing saved: one chart, drawn on the default template. */
-    const defaultChartLayout = [{ chartId: stubChartId, groupId: 'stub-group', templateId: 'default' }];
 
     const responses: Record<string, unknown> = {
       get_app_settings: {
@@ -629,11 +685,15 @@ export async function installTauriStub(
       // Not reachable from the UI yet (draft card is chart-event-only), but
       // scripted so the command inventory stays complete.
       modify_order: null,
-      // The saved chart layout: its first entry is the one chart the app draws.
-      load_chart_layout: opts.chartLayout ?? defaultChartLayout,
       // Chart type bars: a page that never picks a chart type asks for none, and a test that needs
       // bricks or lines scripts its own through `responses`.
       compute_chart_type_bars: [],
+      // The saved chart groups: the tabs, their charts and each chart's selection, answered from the
+      // page's own store so a reload keeps what the app saved.
+      load_chart_groups: 'reactive',
+      save_chart_selection: 'reactive',
+      save_chart_group: 'reactive',
+      create_chart: 'reactive',
       // Event-result commands: resolve the invoke AND push the matching event.
       project_risk_preview: null,
       request_risk_preview: 'reactive',
@@ -721,6 +781,111 @@ export async function installTauriStub(
     /** The chart setting overrides the stub's backend holds right now, keyed the same way. */
     function storedChartSettings(): Record<string, unknown> {
       return storedBy(chartStorage.settingOverrides);
+    }
+
+    // ---- the saved chart groups: the tabs, their charts and each chart's selection ----
+
+    /** The groups of a backend with nothing saved: one active tab, its single chart, the crosshair its only sync. */
+    function defaultStubChartGroups(): StubChartGroup[] {
+      return [
+        {
+          groupId: DEFAULT_GROUP_ID,
+          name: null,
+          layoutId: DEFAULT_GROUP_LAYOUT_ID,
+          layoutSizes: null,
+          sync: { symbol: false, interval: false, crosshair: true, time: false, dateRange: false },
+          activeChartId: stubChartId,
+          isActive: true,
+          charts: [{ chartId: stubChartId, templateId: DEFAULT_CHART_TEMPLATE_ID, selections: {} }],
+        },
+      ];
+    }
+
+    /** The saved chart groups the stub's backend holds right now, as `load_chart_groups` answers them. */
+    function groupsInStore(): StubChartGroup[] {
+      const raw = sessionStorage.getItem(chartStorage.groups);
+      return raw === null ? defaultStubChartGroups() : (JSON.parse(raw) as StubChartGroup[]);
+    }
+
+    /** Writes the saved chart groups back, so a reload in the same test keeps what the app saved. */
+    function storeGroups(groups: StubChartGroup[]): void {
+      sessionStorage.setItem(chartStorage.groups, JSON.stringify(groups));
+    }
+
+    /** The group `groupId` names, or a refusal for one the app no longer has open. */
+    function groupOf(groups: StubChartGroup[], groupId: unknown): StubChartGroup {
+      const group = groups.find((entry) => entry.groupId === String(groupId));
+      if (group === undefined) {
+        throw new Error(GROUP_NOT_OPEN);
+      }
+      return group;
+    }
+
+    /** Replaces the fields `save_chart_group` was given on the group it names, the rest as saved. */
+    function saveChartGroup(args: Record<string, unknown>): void {
+      const groups = groupsInStore();
+      const group = groupOf(groups, args.groupId);
+      for (const field of SAVED_GROUP_FIELDS) {
+        if (Object.prototype.hasOwnProperty.call(args, field)) {
+          Object.assign(group, { [field]: args[field] });
+        }
+      }
+      storeGroups(groups);
+    }
+
+    /** Saves one chart's symbol and timeframe for one account, refusing a chart no group holds. */
+    function saveChartSelection(args: Record<string, unknown>): void {
+      const chartId = String(args.chartId);
+      const groups = groupsInStore();
+      const chart = groups.flatMap((group) => group.charts).find((entry) => entry.chartId === chartId);
+      if (chart === undefined) {
+        throw new Error(CHART_NOT_SAVED);
+      }
+      chart.selections[String(args.accountKey)] = { symbol: String(args.symbol), timeframe: String(args.timeframe) };
+      storeGroups(groups);
+    }
+
+    /** The first id from 2 that no saved chart uses: a chart id stays unique across every group. */
+    function unusedChartId(groups: StubChartGroup[]): string {
+      const used = new Set(groups.flatMap((group) => group.charts.map((chart) => chart.chartId)));
+      let chartNumber = 2;
+      while (used.has(`${stubChartId}-${chartNumber}`)) {
+        chartNumber += 1;
+      }
+      return `${stubChartId}-${chartNumber}`;
+    }
+
+    /** Appends a chart on the default template to one group, refusing a group that already holds its full set. */
+    function createGroupChart(args: Record<string, unknown>): StubChartGroupChart {
+      const groups = groupsInStore();
+      const group = groupOf(groups, args.groupId);
+      if (group.charts.length >= MAX_GROUP_CHARTS) {
+        throw new Error(GROUP_FULL);
+      }
+      const chart: StubChartGroupChart = {
+        chartId: unusedChartId(groups),
+        templateId: DEFAULT_CHART_TEMPLATE_ID,
+        selections: {},
+      };
+      group.charts.push(chart);
+      storeGroups(groups);
+      return chart;
+    }
+
+    /** The four chart group commands, answered from the page's own store as the app's backend answers them. */
+    function runChartGroups(cmd: string, args: Record<string, unknown>): unknown {
+      if (cmd === 'load_chart_groups') {
+        return groupsInStore();
+      }
+      if (cmd === 'save_chart_selection') {
+        saveChartSelection(args);
+        return null;
+      }
+      if (cmd === 'save_chart_group') {
+        saveChartGroup(args);
+        return null;
+      }
+      return createGroupChart(args);
     }
 
     /** The chart, account and symbol the chart commands address, kept apart. */
@@ -1431,6 +1596,9 @@ export async function installTauriStub(
     // jscpd:ignore-end
 
     function runReactive(cmd: string, args: Record<string, unknown>): unknown {
+      if (CHART_GROUP_COMMANDS.includes(cmd)) {
+        return runChartGroups(cmd, args);
+      }
       if (cmd === 'close_position') {
         // The host answers a close with the id of the command it registered; a fresh one per close keeps them apart.
         return `cmd-close-${++closeSeq}`;
@@ -2065,6 +2233,14 @@ export async function stubChartSettingOverrides(page: Page): Promise<Record<stri
   return page.evaluate(
     (key) => JSON.parse(sessionStorage.getItem(key) ?? '{}') as Record<string, object>,
     STUB_CHART_SETTING_OVERRIDES_KEY,
+  );
+}
+
+/** The saved chart groups the stub's backend holds right now, as `load_chart_groups` answers them. */
+export async function storedChartGroups(page: Page): Promise<StubChartGroup[]> {
+  return page.evaluate(
+    (key) => JSON.parse(sessionStorage.getItem(key) ?? '[]') as StubChartGroup[],
+    STUB_CHART_GROUPS_KEY,
   );
 }
 

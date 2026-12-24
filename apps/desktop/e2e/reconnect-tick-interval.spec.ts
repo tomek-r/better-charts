@@ -1,8 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { accountSnapshotFixture } from './helpers/bridgeConnect';
 import { openChart } from './helpers/openChart';
-import { readStoredJson } from './helpers/pageStorage';
-import { STUB_ACCOUNT_KEY, seedSavedSelection } from './helpers/savedSelection';
+import { STUB_ACCOUNT_KEY, seedSavedSelection, storedSelection } from './helpers/savedSelection';
 import { chartBars, chooseInterval, intervalButton, invocationsOf, tickAt } from './helpers/tickChartPage';
 import {
   brokerSymbolFixture,
@@ -15,7 +14,6 @@ import {
   waitForBridgeListeners,
   windowCandles,
 } from './helpers/tauriStub';
-import { lastChartSelectionKey } from '../src/features/bridge/lastChartSelection/lastChartSelection';
 import { MS_PER_SECOND } from '../src/shared/time/units';
 
 // A reconnect of the same terminal and account keeps a tick-built interval: the host reopens its
@@ -174,9 +172,12 @@ test('a saved tick chart cut off by a reconnect is asked for again and drawn', a
   const requests = await historyRequests(page);
   expect(requests[requests.length - 1]?.args).toMatchObject({ symbol: SAVED_SYMBOL });
 
-  const stored: unknown = await readStoredJson(page, lastChartSelectionKey);
-  const selections = stored as { [key: string]: unknown } | undefined;
-  expect(selections?.[STUB_ACCOUNT_KEY]).toEqual({ symbol: SAVED_SYMBOL, timeframe: TICK_INTERVAL });
+  await expect
+    .poll(() => storedSelection(page, STUB_ACCOUNT_KEY))
+    .toEqual({
+      symbol: SAVED_SYMBOL,
+      timeframe: TICK_INTERVAL,
+    });
 
   await pushMinuteWindowSnapshot(page, SAVED_SYMBOL);
   await expect.poll(async () => (await chartBars(page)).length).toBe(FEED_BARS);

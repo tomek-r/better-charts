@@ -322,10 +322,14 @@ const historyTimeframes = async (page: Page): Promise<unknown[]> => {
   return invocations.filter((entry) => entry.cmd === 'request_history').map((entry) => entry.args.timeframe);
 };
 
-/** Whether any invocation carried `timeframe`, whatever command sent it. */
-const anyInvocationCarried = async (page: Page, timeframe: string): Promise<boolean> => {
+/**
+ * Whether a bridge request carried `timeframe`, whatever command sent it. The app's own `save_chart_selection`
+ * is left out: it writes the interval on screen to the app's database, never to MT5, so it carries the aggregated
+ * code of the shown chart rather than a series the bridge was asked for.
+ */
+const anyBridgeRequestCarried = async (page: Page, timeframe: string): Promise<boolean> => {
   const invocations = await stubInvocations(page);
-  return invocations.some((entry) => entry.args.timeframe === timeframe);
+  return invocations.some((entry) => entry.cmd !== 'save_chart_selection' && entry.args.timeframe === timeframe);
 };
 
 /** The seconds between every drawn bar and the one before it. */
@@ -368,7 +372,14 @@ test.describe('an aggregated interval on screen', () => {
     const collected = await openSavedM7Window(page);
     const bars = await waitForSavedWindow(page);
 
-    expect(await anyInvocationCarried(page, AGGREGATED_CODE)).toBe(false);
+    expect(await anyBridgeRequestCarried(page, AGGREGATED_CODE)).toBe(false);
+    await expect
+      .poll(async () =>
+        (await stubInvocations(page)).some(
+          (entry) => entry.cmd === 'save_chart_selection' && entry.args.timeframe === AGGREGATED_CODE,
+        ),
+      )
+      .toBe(true);
     expectOneBlockApart(bars);
     expectNoErrors(collected);
   });
