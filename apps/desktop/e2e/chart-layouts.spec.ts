@@ -15,7 +15,10 @@ import {
 import {
   dividerAxis,
   dragLayoutDivider,
+  firstPaneSharePercent,
+  layoutDividerRect,
   layoutDividers,
+  minPanePxOf,
   type LayoutDivider,
 } from '../src/features/chart/layout/layoutDividers';
 import { layoutOf, ROWS_2_1 } from './helpers/chartLayoutFixtures';
@@ -167,6 +170,53 @@ test('a divider is dragged along the axis of the panes or groups it separates', 
   expect(dividerAxis(ROWS_2_1, { kind: 'pane', group: 0, index: 0 })).toBe('x');
   expect(dividerAxis(columns, { kind: 'group', index: 0 })).toBe('x');
   expect(dividerAxis(columns, { kind: 'pane', group: 1, index: 0 })).toBe('y');
+});
+
+test('a group divider lies across the whole grid and a pane divider only across its group', () => {
+  const rowsSizes: ChartLayoutSizes = { groups: [0.3, 0.7], panes: [[0.25, 0.75], [1]] };
+  const columnsSizes: ChartLayoutSizes = { groups: [0.4, 0.6], panes: [[1], [0.3, 0.7]] };
+  const columns = layoutOf('columns-1-2');
+
+  expect(layoutDividerRect(ROWS_2_1, rowsSizes, { kind: 'group', index: 0 })).toEqual({
+    left: 0,
+    top: 0.3,
+    width: 1,
+    height: 0,
+  });
+  expect(layoutDividerRect(ROWS_2_1, rowsSizes, { kind: 'pane', group: 0, index: 0 })).toEqual({
+    left: 0.25,
+    top: 0,
+    width: 0,
+    height: 0.3,
+  });
+  expect(layoutDividerRect(columns, columnsSizes, { kind: 'group', index: 0 })).toEqual({
+    left: 0.4,
+    top: 0,
+    width: 0,
+    height: 1,
+  });
+  expect(layoutDividerRect(columns, columnsSizes, { kind: 'pane', group: 1, index: 0 })).toEqual({
+    left: 0.4,
+    top: 0.3,
+    width: 0.6,
+    height: 0,
+  });
+});
+
+test('a divider stands nowhere in sizes that hold no such pair, and answers no share of one', () => {
+  const divider: LayoutDivider = { kind: 'pane', group: 0, index: 0 };
+  const narrow: ChartLayoutSizes = { groups: [0.3, 0.7], panes: [[1], [1]] };
+
+  expect(layoutDividerRect(ROWS_2_1, narrow, divider)).toBeUndefined();
+  expect(layoutDividerRect(ROWS_2_1, UNEVEN_SIZES, { kind: 'pane', group: 1, index: 0 })).toBeUndefined();
+  expect(firstPaneSharePercent(ROWS_2_1, narrow, divider)).toBe(50);
+});
+
+test('a divider reports the share of its pair the first pane holds, and the minimum of its own axis', () => {
+  expect(firstPaneSharePercent(ROWS_2_1, UNEVEN_SIZES, { kind: 'group', index: 0 })).toBe(40);
+  expect(firstPaneSharePercent(ROWS_2_1, UNEVEN_SIZES, { kind: 'pane', group: 0, index: 0 })).toBe(25);
+  expect(minPanePxOf('x')).toBe(160);
+  expect(minPanePxOf('y')).toBe(100);
 });
 
 test('dragging a group divider moves only its two neighbouring groups', () => {

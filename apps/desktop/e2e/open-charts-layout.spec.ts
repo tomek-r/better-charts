@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { ChartGroup, ChartSelection, SavedChart } from '../src/features/chart-groups/chartGroups';
 import type { ChartGroupsBackend } from '../src/features/chart-groups/chartGroupsBackend';
-import { evenLayoutSizes } from '../src/features/chart/layout/chartLayoutSizes';
+import { evenLayoutSizes, type ChartLayoutSizes } from '../src/features/chart/layout/chartLayoutSizes';
 import { DEFAULT_CHART_LAYOUT, findChartLayout, type ChartLayout } from '../src/features/chart/layout/chartLayouts';
 import type { OpenChart } from '../src/features/open-charts/openChart';
 import { openChartOfKey, type OpenChartsStore } from '../src/features/open-charts/openChartsStore';
@@ -89,6 +89,25 @@ function openSavedWindow(group: ChartGroup, active: string, overrides: Partial<C
 /** The keys of the charts the window has open, in position order. */
 function openChartKeysOf(store: OpenChartsStore): string[] {
   return store.getState().charts.map((chart) => chart.key);
+}
+
+/** The two charts of the two-pane column layout, the first of them the chart the window follows. */
+function twoColumnGroup(): ChartGroup {
+  return groupOf(layoutOf(TWO_PANE_LAYOUT_ID), [savedChart('chart-1'), savedChart('chart-2')], 'chart-1');
+}
+
+/** Sizes the two-pane column layout holds, uneven so a move of its divider shows. */
+const TWO_COLUMN_SIZES: ChartLayoutSizes = { groups: [0.35, 0.65], panes: [[1], [1]] };
+
+/** A backend answer that keeps the sizes of every group it is asked to save, oldest first. */
+function sizesSaver(): { readonly saveGroup: ChartGroupsBackend['saveGroup']; readonly saved: ChartLayoutSizes[] } {
+  const saved: ChartLayoutSizes[] = [];
+  return {
+    saveGroup: async (group) => {
+      saved.push(group.sizes);
+    },
+    saved,
+  };
 }
 
 /** The ids of the charts the window's group holds, in position order. */
@@ -319,4 +338,68 @@ test('changing to the layout the window already shows sends nothing', async () =
   expect(sends).toEqual([]);
   expect(failures).toEqual([]);
   expect(store.getState()).toBe(before);
+});
+
+/** The window of the two column group whose saves a spec reads, with the saver that holds them. */
+function openSizesSaverWindow(): ReturnType<typeof openSavedWindow> & { saver: ReturnType<typeof sizesSaver> } {
+  const saver = sizesSaver();
+  return { saver, ...openSavedWindow(twoColumnGroup(), 'chart-1', { saveGroup: saver.saveGroup }) };
+}
+
+test('sizes put on the group reach the store at once and the save turn saves them once', async () => {
+  const { store, failures, actions, saver } = openSizesSaverWindow();
+
+  actions.resizeLayout(TWO_PANE_LAYOUT_ID, TWO_COLUMN_SIZES);
+  expect(store.getState().group?.sizes).toEqual(TWO_COLUMN_SIZES);
+  expect(saver.saved).toEqual([]);
+
+  actions.saveLayoutSizes();
+  await settleSends();
+
+  expect(saver.saved).toEqual([TWO_COLUMN_SIZES]);
+  expect(failures).toEqual([]);
+});
+
+test('a refused save of the sizes is reported and leaves the sizes on screen', async () => {
+  const refusal = new Error('the window could not save its group');
+  const { store, failures, actions } = openSavedWindow(twoColumnGroup(), 'chart-1', {
+    saveGroup: async () => {
+      throw refusal;
+    },
+  });
+
+  actions.resizeLayout(TWO_PANE_LAYOUT_ID, TWO_COLUMN_SIZES);
+  actions.saveLayoutSizes();
+  await settleSends();
+
+  expect(failures).toEqual([refusal]);
+  expect(store.getState().group?.sizes).toEqual(TWO_COLUMN_SIZES);
+});
+
+test('sizes handed in for another layout than the window drawing are ignored and never saved', async () => {
+  const { store, failures, actions, saver } = openSizesSaverWindow();
+  const before = store.getState().group;
+
+  actions.resizeLayout(THREE_PANE_LAYOUT_ID, TWO_COLUMN_SIZES);
+  expect(store.getState().group).toBe(before);
+
+  actions.saveLayoutSizes();
+  await settleSends();
+
+  expect(saver.saved).toEqual([evenLayoutSizes(layoutOf(TWO_PANE_LAYOUT_ID))]);
+  expect(failures).toEqual([]);
+});
+
+test('a layout change asked before the save makes it save the even sizes of the new layout', async () => {
+  const { store, failures, actions, saver } = openSizesSaverWindow();
+
+  actions.resizeLayout(TWO_PANE_LAYOUT_ID, TWO_COLUMN_SIZES);
+  actions.changeLayout(DEFAULT_CHART_LAYOUT);
+  actions.saveLayoutSizes();
+  await settleSends();
+
+  const even = evenLayoutSizes(DEFAULT_CHART_LAYOUT);
+  expect(store.getState().group?.sizes).toEqual(even);
+  expect(saver.saved).toEqual([even, even]);
+  expect(failures).toEqual([]);
 });

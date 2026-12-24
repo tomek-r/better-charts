@@ -11,10 +11,11 @@ import { createTauriChartGroupsBackend, type ChartGroupsBackend } from '../chart
 import { ChartWorkspaceScope } from '../chart/ChartWorkspaceProvider';
 import { ChartSettingsScope } from '../chart/chartSettings/ChartSettingsProvider';
 import { ChartHistoryScope } from '../chart/history/ChartHistoryProvider';
+import type { ChartLayoutSizes } from '../chart/layout/chartLayoutSizes';
 import type { ChartLayout } from '../chart/layout/chartLayouts';
 import { chartsForLayout } from './chartsForLayout';
 import type { OpenChart } from './openChart';
-import { createOpenChartActions } from './openChartActions';
+import { createOpenChartActions, type OpenChartActions } from './openChartActions';
 import {
   activeChartOf,
   createOpenChartsStore,
@@ -23,11 +24,13 @@ import {
   type SavedChartGroups,
 } from './openChartsStore';
 
-/** What a window's open charts are provided as: their store, and how another chart or layout takes over. */
+/** What a window's open charts are provided as: their store, and how another chart, layout or size takes over. */
 interface OpenChartsValue {
   readonly store: OpenChartsStore;
   readonly activateChart: (key: string) => void;
   readonly changeLayout: (layout: ChartLayout) => void;
+  readonly resizeLayout: (layoutId: string, sizes: ChartLayoutSizes) => void;
+  readonly saveLayoutSizes: () => void;
 }
 
 const OpenChartsContext = createContext<OpenChartsValue | null>(null);
@@ -37,6 +40,12 @@ const NO_ACTIVATION = (): void => undefined;
 
 /** A caller that provides a store alone changes no layout of its window. */
 const NO_LAYOUT_CHANGE = (): void => undefined;
+
+/** A caller that provides a store alone moves no divider of its window. */
+const NO_RESIZE = (): void => undefined;
+
+/** A caller that provides a store alone saves no size its window took. */
+const NO_SAVE_SIZES = (): void => undefined;
 
 /**
  * The saved groups with the charts the active group's layout has panes for and does not hold yet: the
@@ -89,7 +98,13 @@ export function OpenChartsProvider({ children }: { children: ReactNode }) {
         onFailed: reportFailure,
       });
       flushSync(() =>
-        setOpenCharts({ store: next, activateChart: actions.activateChart, changeLayout: actions.changeLayout }),
+        setOpenCharts({
+          store: next,
+          activateChart: actions.activateChart,
+          changeLayout: actions.changeLayout,
+          resizeLayout: actions.resizeLayout,
+          saveLayoutSizes: actions.saveLayoutSizes,
+        }),
       );
     };
     // Every other chart command names a chart the backend has open, so it hears which charts are open
@@ -148,22 +163,27 @@ export function OpenChartsProvider({ children }: { children: ReactNode }) {
 
 /**
  * Provides the open charts a caller already holds, so every surface reads the one store it was given.
- * The actions are the caller's own, so a scope given only a store makes no chart active and changes no layout.
+ * The actions are the caller's own, so a scope given only a store makes no chart active, changes no layout
+ * and moves no divider.
  */
 export function OpenChartsScope({
   store,
   activateChart = NO_ACTIVATION,
   changeLayout = NO_LAYOUT_CHANGE,
+  resizeLayout = NO_RESIZE,
+  saveLayoutSizes = NO_SAVE_SIZES,
   children,
 }: {
   store: OpenChartsStore;
   activateChart?: (key: string) => void;
   changeLayout?: (layout: ChartLayout) => void;
+  resizeLayout?: (layoutId: string, sizes: ChartLayoutSizes) => void;
+  saveLayoutSizes?: () => void;
   children: ReactNode;
 }) {
   const value = useMemo<OpenChartsValue>(
-    () => ({ store, activateChart, changeLayout }),
-    [store, activateChart, changeLayout],
+    () => ({ store, activateChart, changeLayout, resizeLayout, saveLayoutSizes }),
+    [store, activateChart, changeLayout, resizeLayout, saveLayoutSizes],
   );
   return <OpenChartsContext value={value}>{children}</OpenChartsContext>;
 }
@@ -202,6 +222,12 @@ export function useActivateChart(): (key: string) => void {
 /** Changes the layout the window draws its charts in, creating or hiding charts as that layout needs. */
 export function useChangeLayout(): (layout: ChartLayout) => void {
   return useOpenChartsValue().changeLayout;
+}
+
+/** Both halves of a divider's move: the store change at once, and the one save when the divider is let go. */
+export function useResizeLayout(): Pick<OpenChartActions, 'resizeLayout' | 'saveLayoutSizes'> {
+  const { resizeLayout, saveLayoutSizes } = useOpenChartsValue();
+  return useMemo(() => ({ resizeLayout, saveLayoutSizes }), [resizeLayout, saveLayoutSizes]);
 }
 
 /** The saved group the window shows, absent while the window has no saved group to open. */

@@ -1,6 +1,6 @@
 import type { ChartGroup, SavedChart } from '../chart-groups/chartGroups';
 import type { ChartGroupsBackend } from '../chart-groups/chartGroupsBackend';
-import { evenLayoutSizes } from '../chart/layout/chartLayoutSizes';
+import { evenLayoutSizes, type ChartLayoutSizes } from '../chart/layout/chartLayoutSizes';
 import type { ChartLayout } from '../chart/layout/chartLayouts';
 import { chartsForLayout } from './chartsForLayout';
 import { handOverChart } from './handOverChart';
@@ -22,6 +22,16 @@ export interface OpenChartActions {
    * has no pane for leave the window. A window with no group, or one already showing `layout`, sends nothing.
    */
   changeLayout(layout: ChartLayout): void;
+  /**
+   * Gives the window's group `sizes` at once, for the dividers of the layout `layoutId` names: a window with
+   * no group, or one drawing another layout since, keeps the sizes it has. Nothing is sent until they are saved.
+   */
+  resizeLayout(layoutId: string, sizes: ChartLayoutSizes): void;
+  /**
+   * Queues one save of the group the window holds when the save's turn comes, so the sizes of a group that
+   * took another layout in the meantime are never saved over it.
+   */
+  saveLayoutSizes(): void;
 }
 
 /** What changing the open charts takes: the store, the backend, where a new chart is opened, refusals. */
@@ -196,5 +206,31 @@ export function createOpenChartActions({
     sends = sends.then(() => changeLayoutTurn(layout));
   };
 
-  return { activateChart, changeLayout };
+  /** The sizes turn: saves the group the store holds now, whichever layout it draws by then. */
+  const saveLayoutSizesTurn = async (): Promise<void> => {
+    const group = store.getState().group;
+    if (group === undefined) {
+      return;
+    }
+    try {
+      await backend.saveGroup(group);
+    } catch (error: unknown) {
+      // The sizes stay on screen: the window keeps what the divider left it until a later save takes.
+      onFailed(error);
+    }
+  };
+
+  const resizeLayout = (layoutId: string, sizes: ChartLayoutSizes): void => {
+    const group = store.getState().group;
+    if (group === undefined || group.layout.id !== layoutId) {
+      return;
+    }
+    store.setState({ group: { ...group, sizes } });
+  };
+
+  const saveLayoutSizes = (): void => {
+    sends = sends.then(() => saveLayoutSizesTurn());
+  };
+
+  return { activateChart, changeLayout, resizeLayout, saveLayoutSizes };
 }

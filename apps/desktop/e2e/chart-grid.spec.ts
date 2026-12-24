@@ -254,6 +254,24 @@ test('the market dot of each pane follows the session of the symbol that pane sh
   await expect(closedDot).toHaveClass(/chart-market-closed/);
 });
 
+test('the symbol-info event of the second chart gives its pane five decimals and leaves the first as it was', async ({
+  page,
+}) => {
+  await openSymbolCharts(page);
+  await expectChartsDrawn(page, 2);
+  const legends = page.locator('.chart-legend');
+  await expect(legends).toHaveCount(2);
+  const firstLegend = await legends.nth(0).textContent();
+
+  await pushEvent(page, 'symbol-info', {
+    chartId: SECOND_CHART_ID,
+    ...brokerSymbolFixture('GBPUSD', 'Great British Pound vs US Dollar', { digits: 5 }),
+  });
+
+  await expect(legends.nth(1)).toContainText(/\d\.\d{5}\b/);
+  expect(await legends.nth(0).textContent()).toBe(firstLegend);
+});
+
 test('one chart alone has no pane role, no name and no active mark', async ({ page }) => {
   await gotoWithStub(page, {
     chartGroups: [
