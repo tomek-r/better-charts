@@ -5,7 +5,8 @@ use super::{
     protocol_error, protocol_error_component_outdated, protocol_error_session,
     protocol_error_token_mismatch, publish, publish_market, queue_reconciliation, reset_live_ticks,
     reset_reconciliation, send, send_error, BridgeConnectionState, BridgeEvents, BridgeState,
-    ExecutionAdapterState, MarketSnapshot, PeerConnection, ReconciliationStatus, TerminalIdentity,
+    ChartEvent, ExecutionAdapterState, MarketSnapshot, PeerConnection, ReconciliationStatus,
+    TerminalIdentity,
 };
 use crate::bridge::endpoint::BridgeEndpoint;
 use std::sync::Arc;
@@ -260,7 +261,11 @@ pub(crate) async fn run_handshake(
         publish_market(events, &chart, &session_id, MarketSnapshot::default());
     }
     if let Some(notice) = session_start.rejected {
-        bridge_emit(events, "selection-fallback", notice);
+        bridge_emit(
+            events,
+            "selection-fallback",
+            ChartEvent::new(&active, notice),
+        );
     }
     if send(
         stream,

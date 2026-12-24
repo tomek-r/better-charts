@@ -3,13 +3,7 @@
 import { useEffect } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { SubscriptionScope } from '../../shared/bridge/subscriptionScope';
-import type {
-  AccountSnapshot,
-  BridgeStatus,
-  BrokerSymbol,
-  QuoteSnapshot,
-  SelectionFallback,
-} from '../../shared/bridge/types';
+import type { AccountSnapshot, BridgeStatus, BrokerSymbol, QuoteSnapshot } from '../../shared/bridge/types';
 import type { BridgeSessionHandles } from './BridgeSessionProvider';
 import { applyChartBridgeState } from './applyInitialBridgeState';
 import type { PayloadEvent } from './bridgeEventTypes';
@@ -85,7 +79,7 @@ export function useChartBridgeEffects(
       onChartEvent('market-snapshot', marketRuntime.onMarketSnapshot),
       onChartEvent('history-page', marketRuntime.onHistoryPage),
       onChartEvent('history-unavailable', marketRuntime.onHistoryUnavailable),
-      listen<SelectionFallback>('selection-fallback', heldEvents.hold(marketRuntime.onSelectionFallback)),
+      onChartEvent('selection-fallback', marketRuntime.onSelectionFallback),
       ...marketRuntime.forwardMarketDataEvents(),
       listen<BrokerSymbol>('symbol-info', heldEvents.hold(marketRuntime.onSymbolInfo)),
       listen<QuoteSnapshot>('quote-update', heldEvents.hold(marketRuntime.onQuoteUpdate)),

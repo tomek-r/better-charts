@@ -398,7 +398,8 @@ place: the bridge requests nothing in its place, and the next session of the
 same account reopens it. Should an uncorrelated error end the session before the
 window arrives, the terminal rejected the request: the stored selection is
 dropped, the next `hello` starts from `chart_symbol`, and the bridge emits the
-non-fatal `selection-fallback` Tauri event (`{symbol, timeframe, shownSymbol}`),
+non-fatal `selection-fallback` Tauri event
+(`{chartId, symbol, timeframe, shownSymbol}`, `chartId` naming the open chart),
 which the UI shows as "SYMBOL is not available on this account — showing
 SHOWN". `selection-fallback` therefore comes only from a rejected window, never
 from a slow terminal that could not synchronize the series in time. The wire

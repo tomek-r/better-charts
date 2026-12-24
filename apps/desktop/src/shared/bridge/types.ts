@@ -292,6 +292,8 @@ export interface ChartTickBarsEvent {
  * bridge requested `shownSymbol` (the EA's chart symbol) in its place.
  */
 export interface SelectionFallback {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   symbol: string;
   timeframe: string;
   shownSymbol: string;
