@@ -6,6 +6,7 @@
 
 mod active_chart_feed;
 mod active_chart_orders;
+mod chart_feeds;
 mod chart_footprint;
 mod chart_tick_bars;
 mod common;

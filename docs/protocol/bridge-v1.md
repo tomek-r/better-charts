@@ -59,6 +59,7 @@ token is required outside development builds.
   "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
   "partial_close": true,
   "tick_stream": true,
+  "chart_feeds": true,
   "supported_timeframes": ["M1", "M2", "M3", "M4", "M5", "M6", "M10", "M12", "M15", "M20", "M30",
     "H1", "H2", "H3", "H4", "H6", "H8", "H12", "D1", "W1", "MN1"]
 }
@@ -71,7 +72,7 @@ token is required outside development builds.
   "heartbeat_interval_ms": 2000, "heartbeat_timeout_ms": 6000, "trading_enabled": false,
   "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
   "tick_price_counts": false, "tick_footprint_counts": false, "partial_close": true,
-  "other_symbol_series": false, "tick_stream": true
+  "other_symbol_series": false, "tick_stream": true, "chart_feeds": true
 }
 ```
 
@@ -165,6 +166,7 @@ also clears a refusal that belonged to the terminal it just stopped and reports
 | `partial_close` | Defaults to `false` when absent from `hello`. Rust echoes the negotiated value in `hello_ack`, publishes it as `partialClose` on the bridge status and resets it when the session ends. An EA without it ignores `order_close_request.volume` and would close the whole position, so Rust rejects every partial close unless it is `true`. |
 | `other_symbol_series` | Negotiated on the history connection, not the EA: the history reader's `history_hello` advertises it, the host echoes the offered value in `history_hello_ack`, publishes it as `otherSymbolSeries` on the bridge status and clears it when the binding or the session ends. A reader without it serves older-history pages for the chart symbol only, so the desktop's `request_indicator_series` rejects every other symbol unless it is `true`. EA 1.022+ no longer sends the `hello` field; an older EA's field is ignored and acked `false`. A stray other-symbol `history_request` page reaching the EA is answered with the correlated error `history is served by the history reader`. |
 | `tick_stream` | Defaults to `false` when absent from `hello`. Rust echoes the negotiated value in `hello_ack` and resets it when the session ends. The capability is internal: it is not published on the bridge status and reaches no frontend type. When it is `true` the EA pushes the chart symbol's ticks as `tick_stream` frames (see "Live tick stream" under "Tick history"), and a frame a session did not negotiate is refused. |
+| `chart_feeds` | Defaults to `false` when absent from `hello`. Rust echoes the negotiated value in `hello_ack` and resets it when the session ends. When it is `true` the host sends `chart_feeds_request`, the feeds of every open chart (see "Chart feed"); otherwise it sends `chart_feed_request` for the active chart alone, and the other charts stand still. |
 | `hello.supported_timeframes` | Required list of the EA's supported MT5 period codes. Must be a nonempty, unique subset of the standard periods and include `M1`. Missing, `null` or invalid advertisements reject the handshake. Published as `supportedTimeframes` on the Tauri bridge status; history commands reject periods the connected EA did not advertise. |
 
 Rust frame configuration uses Settings or the `MT5_BRIDGE_MAX_FRAME_BYTES`
@@ -353,6 +355,27 @@ drops a `quote_update`, `bar_update` or `tick_stream` frame of another symbol,
 and a `bar_update` of another timeframe, without ending the session, while a
 malformed `bar_update` still fails closed.
 
+An EA that negotiated `chart_feeds` follows every open chart at once. The host
+then writes `chart_feeds_request` instead (envelope id
+`rust-chart-feeds-<n>`): the full list, `1..=8` feeds, each symbol and
+timeframe once, plus the symbol orders are placed on:
+
+```json
+{"feeds": [{"symbol": "NAS100", "timeframe": "M1"}, {"symbol": "EURUSD", "timeframe": "H1"}],
+ "active_symbol": "NAS100"}
+```
+
+The latest list replaces the one before. A feed in both lists keeps its state,
+so its last quote and bar are not sent again; the host hands a chart that joins
+a followed symbol the quote it already holds. Quotes and `tick_stream` frames
+are sent once per symbol, `bar_update` once per symbol and timeframe, and each
+open chart takes the frames of what it shows. `active_symbol` is `null` while
+the active chart shows no window. The host writes the list when any open
+chart's window is accepted and when the open charts or the active one change.
+A list that breaks a rule is refused whole with `INVALID_MESSAGE`
+(`invalid chart feeds request`) and changes nothing; a symbol the terminal does
+not have is left out with a journal line and never stops the others.
+
 ### Market session
 
 The EA evaluates the active symbol's broker trade session on every heartbeat
@@ -365,6 +388,14 @@ still counts — and closes it when `SYMBOL_TRADE_MODE_DISABLED` is set. `null`
 or an absent field means unknown. The chart legend's dot shows this state for
 the symbol on screen: green when it is open, red when it is closed, grey while
 it is unknown.
+
+An EA that negotiated `chart_feeds` also sends `market_sessions`: one such
+object per followed symbol, at most eight and no symbol twice, or the heartbeat
+is refused. The host publishes them as `marketSessions` on the bridge status for
+the charts' dots; without the list it holds the one `market_session`. The order
+gate below reads `market_session` alone. When the active symbol changes the EA
+sends a heartbeat on its next timer turn, because the gate stays closed until
+one names the new symbol.
 
 Rust stores the latest observation and gates **order submission only**: a
 submit is rejected unless the observation is present, names the order's symbol,
@@ -1819,9 +1850,9 @@ draws the ticks it found as one bar (`tickVolume` below `n` for an N-tick interv
 which live ticks complete; an opening with no bars found no tick; an older draw with
 no bars and `more: false` ends the chart's paging.
 
-**Live tail.** Once the opening has drawn, the active chart's tick bars follow the
-feed (a background chart has none, and catches up from its last tick once it is
-active again): every accepted quote of the chart symbol asks the read for the ticks
+**Live tail.** Once the opening has drawn, a chart's tick bars follow its
+feed (a chart the EA streams nothing for catches up from its last tick once its
+feed is back, see "Chart feed"): every accepted quote of the chart symbol asks the read for the ticks
 after the ones it took, in the half-open window from that end to the later of the broker clock and
 the quote's own `time_ms + 1` — the read end the chart footprint's forming bar uses
 — and the ticks those pages bring extend the chart's newest bar, rather than the
@@ -1966,9 +1997,9 @@ footprint reads no ticks at all, and turning the chart footprint off starts no
 read and publishes nothing more.
 
 Every open chart keeps its own settings, tick feed and events, so turning the
-footprint on or off for one chart leaves the others' alone. A background chart
-reads and publishes its own window; only the active chart's forming bar follows
-the feed, and a chart that becomes active reads its window again. A change of the
+footprint on or off for one chart leaves the others' alone. Each chart
+reads and publishes its own window, and its forming bar follows its own live feed.
+Without the `chart_feeds` capability only the active chart has one. A change of the
 chart's symbol drops its feed, a new session drops every chart's, and a switch of
 the active chart drops none.
 
@@ -2102,8 +2133,10 @@ without changing anything for `invalid chart id`, `between 1 and 8 charts can be
 open`, `a chart is listed twice` and `the active chart is not open`. A chart that
 stays open keeps its state and a new one starts empty.
 
-Changing the active chart clears the quote, the risk preview and the order check,
-and asks the EA to feed the new active chart. Orders, the journal, reconciliation
+Changing the active chart clears the risk preview and the order check. An EA that
+negotiated `chart_feeds` is sent the new list of feeds, also when only a background
+chart opened or closed, and the new active chart keeps its quote; an older EA is
+asked to feed the new active chart, whose quote is cleared until it does. Orders, the journal, reconciliation
 and commands already submitted are not touched.
 
 ## Desktop tick-profile events
@@ -2186,8 +2219,9 @@ live at once, without a limit on their number.
 - A window request for another symbol drops that chart's windows of other symbols, a
   timeframe switch of the same symbol keeps them, and a new session drops every
   chart's.
-- Only the active chart's windows follow the feed. A background chart's windows wait
-  and are read on from where they stopped once the chart is active again.
+- A chart's windows follow its own live feed. Without the `chart_feeds` capability only
+  the active chart has one: a background chart's windows wait and are read on from
+  where they stopped once the chart is active again.
 
 Those reads use the indicator ticks route under the reserved key `profile-live`
 (no wire change): Rust consumes their `tick_history_snapshot` answers and never

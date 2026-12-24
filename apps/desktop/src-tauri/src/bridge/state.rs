@@ -15,8 +15,9 @@ use tauri::Emitter;
 use tokio::sync::watch;
 use trading_core::footprint::FootprintTick;
 use trading_core::protocol::{
-    ChartFeedRequest, OrderCheckRequest, OrderCheckResult, RiskQuoteRequest, SymbolInfoRequest,
-    SymbolSearchRequest, TickHistoryRequest, TickHistorySnapshot, PROTOCOL_VERSION,
+    ChartFeedRequest, ChartFeedsRequest, OrderCheckRequest, OrderCheckResult, RiskQuoteRequest,
+    SymbolInfoRequest, SymbolSearchRequest, TickHistoryRequest, TickHistorySnapshot,
+    PROTOCOL_VERSION,
 };
 use trading_core::volume_profile::{
     FixedRangeProfileConfig, RowLayout, DEFAULT_VALUE_AREA_PERCENT,
@@ -138,6 +139,11 @@ pub(crate) struct BridgeStatus {
     /// until the first heartbeat that carries one (fail closed).
     #[serde(rename = "marketSession", default)]
     pub market_session: Option<MarketSessionView>,
+    /// The trade session of every symbol the EA follows, the heartbeat's list
+    /// or its single active-symbol observation; empty whenever no session is
+    /// live. The order gate reads `market_session` alone.
+    #[serde(rename = "marketSessions", default)]
+    pub market_sessions: Vec<MarketSessionView>,
     /// Broker UTC offset in minutes the EA reported on its latest heartbeat
     /// (cleared with `market_session`); `None` while unknown. Display only.
     #[serde(rename = "brokerUtcOffsetMinutes", default)]
@@ -196,10 +202,11 @@ impl BridgeStatus {
     }
 
     /// Clears everything that is only true while a session is live: the
-    /// market-session observation, the broker offset, the three negotiated
+    /// market-session observations, the broker offset, the three negotiated
     /// permissions and the attached history reader connection.
     pub(crate) fn clear_session_fields(&mut self) {
         self.market_session = None;
+        self.market_sessions.clear();
         self.broker_utc_offset_minutes = None;
         self.partial_close = false;
         self.other_symbol_series = false;
@@ -219,6 +226,7 @@ impl Default for BridgeStatus {
             last_heartbeat: None,
             message: None,
             market_session: None,
+            market_sessions: Vec::new(),
             broker_utc_offset_minutes: None,
             supported_timeframes: Vec::new(),
             partial_close: false,
@@ -324,6 +332,9 @@ pub(crate) struct BridgeState {
     /// Whether the EA pushes the chart symbol's ticks as `tick_stream` frames. Both peers negotiate
     /// it in the handshake, so it is off until the connected EA reports it.
     pub(crate) tick_stream: Arc<Mutex<bool>>,
+    /// Whether the EA follows the feed of every open chart listed by `chart_feeds_request`. Both
+    /// peers negotiate it in the handshake, so it is off until the connected EA reports it.
+    pub(crate) chart_feeds: Arc<Mutex<bool>>,
     /// Every open chart and the active one, shared by all handles.
     pub(crate) charts: Arc<Mutex<super::chart_registry::ChartRegistry>>,
     /// The turn order of the tick reads, shared by every open chart: which one
@@ -342,6 +353,9 @@ pub(crate) struct BridgeState {
     /// connection delivered, queued when that snapshot is accepted and written
     /// once on the EA's socket.
     pub(crate) pending_chart_feed: Arc<Mutex<Option<ChartFeedRequest>>>,
+    /// The full list of feeds every open chart follows, queued when the EA
+    /// negotiated following several and written once on the EA's socket.
+    pub(crate) pending_chart_feeds: Arc<Mutex<Option<ChartFeedsRequest>>>,
     /// Other symbols this session's broker already answered with no history: the
     /// series route stops asking for them until the session ends, because a
     /// broker that does not list a symbol keeps answering every request for it

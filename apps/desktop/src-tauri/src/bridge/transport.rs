@@ -277,28 +277,55 @@ pub(crate) async fn flush_outbound(
     Ok(())
 }
 
-/// Writes the chart feed the EA's live feed follows: the window the history
-/// connection delivered. The EA answers no chart feed request, so no slot awaits
+/// Writes the chart feeds the EA's live feed follows: the active chart's own
+/// window, or the full list every open chart follows once the EA negotiated
+/// following several. The EA answers no chart feed request, so no slot awaits
 /// it.
 async fn flush_chart_feed(
     stream: &mut TcpStream,
     state: &BridgeState,
     session_id: &str,
 ) -> Result<(), ()> {
+    flush_chart_feed_slot(
+        stream,
+        state,
+        session_id,
+        &state.pending_chart_feed,
+        MessageType::ChartFeedRequest,
+        "rust-chart-feed",
+    )
+    .await?;
+    flush_chart_feed_slot(
+        stream,
+        state,
+        session_id,
+        &state.pending_chart_feeds,
+        MessageType::ChartFeedsRequest,
+        "rust-chart-feeds",
+    )
+    .await
+}
+
+/// Writes one pending chart feed slot and returns after the write, under the
+/// same session claim that claimed it.
+async fn flush_chart_feed_slot<R: serde::Serialize + Clone>(
+    stream: &mut TcpStream,
+    state: &BridgeState,
+    session_id: &str,
+    pending: &Mutex<Option<R>>,
+    message_type: MessageType,
+    id_prefix: &str,
+) -> Result<(), ()> {
     let feed = claim_for_session(state, session_id, || {
-        state
-            .pending_chart_feed
-            .lock()
-            .expect("chart feed mutex poisoned")
-            .take()
+        pending.lock().expect("chart feed mutex poisoned").take()
     })?;
     let Some(feed) = feed else {
         return Ok(());
     };
-    let request_id = format!("rust-chart-feed-{}", state.next_id());
+    let request_id = format!("{id_prefix}-{}", state.next_id());
     send(
         stream,
-        MessageType::ChartFeedRequest,
+        message_type,
         request_id,
         Some(session_id.to_owned()),
         feed,

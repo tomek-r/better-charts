@@ -2,21 +2,22 @@
 
 use super::super::chart_registry::ChartId;
 use super::super::{
-    clear_active_symbol_state, read_stored_window, remember_shown_window, session_gate,
-    BridgeState, ChartEvent, TickProfileCancelledView,
+    chart_feed, clear_active_symbol_state, follows_every_chart, invalidate_validated_order_check,
+    queue_chart_feed, read_stored_window, remember_shown_window, session_gate, BridgeState,
+    ChartEvent, TickProfileCancelledView,
 };
 use super::apply_active_window_selection;
 use super::market::cancel_tick_profile_locked;
 use tauri::{Emitter, State};
-use trading_core::protocol::ChartFeedRequest;
 
 /// Shows `chart_ids` and makes `active_chart_id` the active chart, emitting
 /// `tick-profile-cancelled` when the new active chart drops the tick profile
 /// load the previous chart showed.
 ///
-/// Only the active chart's window reads follow the switch. The order queue,
-/// the journal, the dispatch gates, reconciliation, the account and commands
-/// already submitted are untouched.
+/// An EA that follows one feed is queued the active chart's window; one that
+/// follows several is queued the list of every open chart's feed. The order
+/// queue, the journal, the dispatch gates, reconciliation, the account and
+/// commands already submitted are untouched.
 #[tauri::command]
 pub(crate) fn show_charts(
     app: tauri::AppHandle,
@@ -57,6 +58,13 @@ pub(crate) fn show_charts_inner(
         previous.ne(charts.active())
     };
     cancel_closed_chart_profiles(&open_charts, &ids);
+    if follows_every_chart(state) {
+        if !changed {
+            queue_live_chart_feeds(state);
+            return Ok(None);
+        }
+        return Ok(switch_charts_following_every_chart(state));
+    }
     if !changed {
         return Ok(None);
     }
@@ -65,16 +73,15 @@ pub(crate) fn show_charts_inner(
     clear_active_symbol_state(&chart);
     clear_active_risk_state(&chart);
     let session_live = chart.has_session();
-    let feed = if session_live {
-        chart_feed(&chart)
+    if session_live {
+        queue_chart_feed(&chart);
     } else {
-        None
-    };
-    *state
-        .pending_chart_feed
-        .lock()
-        .expect("chart feed mutex poisoned") = feed.clone();
-    if let Some(feed) = feed {
+        *state
+            .pending_chart_feed
+            .lock()
+            .expect("chart feed mutex poisoned") = None;
+    }
+    if let Some(feed) = chart_feed(&chart).filter(|_| session_live) {
         remember_shown_window(&chart, &feed.symbol, &feed.timeframe);
     }
     let cancelled = match (session_live, selected_symbol.as_deref()) {
@@ -84,6 +91,42 @@ pub(crate) fn show_charts_inner(
     read_stored_window(&chart);
     state.wake_outbound();
     Ok(cancelled)
+}
+
+/// Queues the list of every open chart's feed while a session is live, so a
+/// chart that closed drops out of the list even when the active chart stays.
+fn queue_live_chart_feeds(state: &BridgeState) {
+    let chart = state.active_chart();
+    if !chart.has_session() {
+        return;
+    }
+    queue_chart_feed(&chart);
+    state.wake_outbound();
+}
+
+/// Switches the active chart for an EA that follows every open chart's feed:
+/// the checked order and risk state of the previous chart are dropped, while
+/// the newly active chart keeps its own live ticks and quote because its feed
+/// never stopped.
+fn switch_charts_following_every_chart(state: &BridgeState) -> Option<TickProfileCancelledView> {
+    let chart = state.active_chart();
+    let selected_symbol = selected_symbol(&chart);
+    invalidate_validated_order_check(state);
+    clear_active_risk_state(&chart);
+    let session_live = chart.has_session();
+    if session_live {
+        queue_chart_feed(&chart);
+        if let Some(feed) = chart_feed(&chart) {
+            remember_shown_window(&chart, &feed.symbol, &feed.timeframe);
+        }
+    }
+    let cancelled = match (session_live, selected_symbol.as_deref()) {
+        (true, Some(symbol)) => apply_active_window_selection(&chart, symbol),
+        _ => None,
+    };
+    read_stored_window(&chart);
+    state.wake_outbound();
+    cancelled
 }
 
 /// Cancels the profile load of every open chart the new list closes: a closed
@@ -133,13 +176,4 @@ fn clear_active_risk_state(chart: &BridgeState) {
         .last_risk_quote
         .lock()
         .expect("risk quote mutex poisoned") = None;
-}
-
-/// The feed the chart's own market asks the EA to follow, when the market has
-/// both a symbol and a timeframe.
-fn chart_feed(chart: &BridgeState) -> Option<ChartFeedRequest> {
-    let market = chart.market.lock().expect("market mutex poisoned");
-    let symbol = market.symbol.clone()?;
-    let timeframe = market.timeframe.clone()?;
-    Some(ChartFeedRequest { symbol, timeframe })
 }

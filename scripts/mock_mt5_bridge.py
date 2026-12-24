@@ -441,8 +441,15 @@ HISTORY_INTERVAL_MS = 60_000
 # symbol (the mock advertises `other_symbol_series`); this is the symbol the
 # host last asked the EA to chart.
 ACTIVE_FEED = {"symbol": "TEST.INIT"}
-# A chart_feed_request an EA-side wait read before the mock expected the feed.
+# The symbols the host's latest chart feed request follows, in request order.
+FOLLOWED_SYMBOLS = [ACTIVE_FEED["symbol"]]
+# A chart feed request an EA-side wait read before the mock expected one.
 PENDING_CHART_FEED = {"payload": None}
+# The live-feed list the host sends when the EA negotiates `chart_feeds`.
+MIN_CHART_FEEDS = 1
+MAX_CHART_FEEDS = 8
+# Chart feed requests an EA-side wait may read: the single feed and the full list.
+CHART_FEED_REQUEST_TYPES = ("chart_feed_request", "chart_feeds_request")
 # The EA waits at most this long for a series that is still synchronizing
 # (BRIDGE_HISTORY_PAGE_DEADLINE_MS), then answers a correlated INTERNAL_ERROR.
 PAGE_SYNC_DEADLINE_SECONDS = 10.0
@@ -856,20 +863,29 @@ def market_session_fragment(symbol: str = "TEST.INIT") -> dict:
     return {"symbol": symbol, "is_open": True, "trade_mode": 4, "server_time_ms": MOCK_DATA_START_MS + 120_000}
 
 
+def heartbeat_envelope(sequence: int, session_id: str) -> dict:
+    """The heartbeat: `market_session` for the active symbol and `market_sessions`
+    with one entry per followed symbol."""
+    active_symbol = ACTIVE_FEED["symbol"]
+    return envelope("heartbeat", f"ea-heartbeat-{sequence}", session_id, {
+        "sequence": sequence, "terminal_connected": True, "account_connected": True,
+        "broker_server": "mock",
+        "market_session": market_session_fragment(active_symbol) if active_symbol is not None else None,
+        "market_sessions": [market_session_fragment(symbol) for symbol in FOLLOWED_SYMBOLS],
+        "broker_utc_offset_minutes": MOCK_BROKER_UTC_OFFSET_MINUTES,
+    })
+
+
 def maybe_heartbeat(conn: socket.socket, session_id: str, heartbeat_state: dict) -> None:
     now = time.monotonic()
     if now >= heartbeat_state["next"]:
         heartbeat_state["sequence"] += 1
-        sequence = heartbeat_state["sequence"]
-        send_frame(conn, envelope("heartbeat", f"ea-heartbeat-{sequence}", session_id, {
-            "sequence": sequence, "terminal_connected": True, "account_connected": True,
-            "broker_server": "mock", "market_session": market_session_fragment(),
-            "broker_utc_offset_minutes": MOCK_BROKER_UTC_OFFSET_MINUTES,
-        }))
+        send_frame(conn, heartbeat_envelope(heartbeat_state["sequence"], session_id))
         heartbeat_state["next"] = now + HEARTBEAT_SECONDS
 
 
-def wait_for(reader: FrameReader, conn: socket.socket, expected_type: str, session_id: str, deadline: float, heartbeat_state: dict) -> dict:
+def wait_for(reader: FrameReader, conn: socket.socket, expected_type: str | tuple[str, ...], session_id: str, deadline: float, heartbeat_state: dict) -> dict:
+    expected_types = (expected_type,) if isinstance(expected_type, str) else expected_type
     while True:
         maybe_heartbeat(conn, session_id, heartbeat_state)
         try:
@@ -889,11 +905,11 @@ def wait_for(reader: FrameReader, conn: socket.socket, expected_type: str, sessi
             continue
         if handle_close_request(conn, session_id, message):
             continue
-        if message_type == expected_type:
+        if message_type in expected_types:
             payload = message.get("payload", {})
-            assert isinstance(payload, dict), f"{expected_type} payload must be an object"
+            assert isinstance(payload, dict), f"{message_type} payload must be an object"
             return {**payload, "_request_id": message.get("id")}
-        # Nobody waits for a chart_feed_request's answer, so a wait for another
+        # Nobody waits for a chart feed request's answer, so a wait for another
         # frame records the feed instead of failing on it.
         if handle_chart_feed(message):
             continue
@@ -1192,37 +1208,129 @@ def handle_close_request(conn: socket.socket, session_id: str | None, message: d
     return True
 
 
+def validate_chart_feeds(payload: dict) -> None:
+    """A `chart_feeds_request`: 1 to 8 feeds of a nonempty symbol and a supported
+    timeframe, no feed twice, and an active_symbol that is null or a listed symbol."""
+    feeds = payload.get("feeds")
+    assert isinstance(feeds, list) and MIN_CHART_FEEDS <= len(feeds) <= MAX_CHART_FEEDS, payload
+    seen = set()
+    for feed in feeds:
+        assert isinstance(feed, dict), payload
+        symbol, timeframe = feed.get("symbol"), feed.get("timeframe")
+        assert isinstance(symbol, str) and symbol, payload
+        assert timeframe in SUPPORTED_TIMEFRAMES, payload
+        assert (symbol, timeframe) not in seen, payload
+        seen.add((symbol, timeframe))
+    active_symbol = payload.get("active_symbol")
+    assert active_symbol is None or isinstance(active_symbol, str), payload
+    assert active_symbol is None or active_symbol in {symbol for symbol, _ in seen}, payload
+
+
 def record_chart_feed(payload: dict) -> None:
-    """The feed the host asks the EA to chart once it accepted a window snapshot: the EA
-    never answers the request, and its symbol becomes the one older pages are served for."""
+    """The feed or feed list the host asks the EA to chart once it accepted a window
+    snapshot: the EA never answers the request, its active symbol becomes the one older
+    pages are served for, and its feeds are the followed symbols."""
+    if "feeds" in payload:
+        validate_chart_feeds(payload)
+        ACTIVE_FEED["symbol"] = payload.get("active_symbol")
+        FOLLOWED_SYMBOLS[:] = list(dict.fromkeys(feed["symbol"] for feed in payload["feeds"]))
+        return
     assert isinstance(payload.get("symbol"), str) and payload["symbol"], payload
     assert payload.get("timeframe") in SUPPORTED_TIMEFRAMES, payload
     ACTIVE_FEED["symbol"] = payload["symbol"]
+    FOLLOWED_SYMBOLS[:] = [payload["symbol"]]
 
 
 def handle_chart_feed(message: dict) -> bool:
-    """Records a chart_feed_request that an EA-side wait read while waiting for another
-    frame, so the mock can still assert the feed where it expected one."""
-    if message.get("type") != "chart_feed_request":
+    """Records a chart_feed_request or chart_feeds_request that an EA-side wait read while
+    waiting for another frame, so the mock can still assert the feed where it expected one."""
+    message_type = message.get("type")
+    if message_type not in CHART_FEED_REQUEST_TYPES:
         return False
     payload = message.get("payload")
-    assert isinstance(payload, dict), "chart_feed_request payload must be an object"
+    assert isinstance(payload, dict), f"{message_type} payload must be an object"
     record_chart_feed(payload)
     PENDING_CHART_FEED["payload"] = payload
     return True
 
 
+def assert_chart_feed(payload: dict, symbol: str, timeframe: str | None) -> None:
+    """A single feed names `symbol` and `timeframe` when given; a feed list's active
+    symbol is `symbol` and, when given, one of its feeds of `symbol` has `timeframe`."""
+    if "feeds" not in payload:
+        assert payload["symbol"] == symbol, payload
+        assert timeframe is None or payload["timeframe"] == timeframe, payload
+        return
+    assert payload.get("active_symbol") == symbol, payload
+    if timeframe is not None:
+        has_feed = any(feed["symbol"] == symbol and feed["timeframe"] == timeframe
+                       for feed in payload["feeds"])
+        assert has_feed, payload
+
+
 def accept_chart_feed(reader: FrameReader, conn: socket.socket, session_id: str, symbol: str, deadline: float,
                       heartbeat_state: dict, timeframe: str | None = None) -> None:
-    """Asserts the host asked the EA to chart `symbol`: a feed an earlier EA-side wait
-    already recorded counts, otherwise the next EA-side frame has to be that request."""
+    """Asserts the host asked the EA to chart `symbol`: a feed or feed list an earlier
+    EA-side wait already recorded counts, otherwise the next EA-side frame has to be one."""
     payload = PENDING_CHART_FEED["payload"]
     PENDING_CHART_FEED["payload"] = None
     if payload is None:
-        payload = wait_for(reader, conn, "chart_feed_request", session_id, deadline, heartbeat_state)
+        payload = wait_for(reader, conn, CHART_FEED_REQUEST_TYPES, session_id, deadline, heartbeat_state)
         record_chart_feed(payload)
-    assert payload["symbol"] == symbol, payload
-    assert timeframe is None or payload["timeframe"] == timeframe, payload
+    assert_chart_feed(payload, symbol, timeframe)
+
+
+def self_test_chart_feeds() -> int:
+    """Valid feed lists recorded, invalid ones refused whole, and the heartbeat
+    naming every followed symbol in market_sessions."""
+    saved_symbol, saved_pending = ACTIVE_FEED["symbol"], PENDING_CHART_FEED["payload"]
+    saved_followed = list(FOLLOWED_SYMBOLS)
+    try:
+        two_symbols = {"feeds": [{"symbol": "TEST.INIT", "timeframe": "M1"},
+                                 {"symbol": "US100.TEST", "timeframe": "H1"}], "active_symbol": "TEST.INIT"}
+        assert handle_chart_feed({"type": "chart_feeds_request", "payload": two_symbols})
+        assert PENDING_CHART_FEED["payload"] == two_symbols and ACTIVE_FEED["symbol"] == "TEST.INIT"
+        assert FOLLOWED_SYMBOLS == ["TEST.INIT", "US100.TEST"]
+        heartbeat = expect_type(heartbeat_envelope(1, "synthetic-session"), "heartbeat")
+        assert [entry["symbol"] for entry in heartbeat["market_sessions"]] == ["TEST.INIT", "US100.TEST"]
+        assert heartbeat["market_session"]["symbol"] == "TEST.INIT"
+        one_symbol = {"feeds": [{"symbol": "TEST.INIT", "timeframe": "M1"},
+                                {"symbol": "TEST.INIT", "timeframe": "H1"}], "active_symbol": None}
+        assert handle_chart_feed({"type": "chart_feeds_request", "payload": one_symbol})
+        assert PENDING_CHART_FEED["payload"] == one_symbol and ACTIVE_FEED["symbol"] is None
+        assert FOLLOWED_SYMBOLS == ["TEST.INIT"]
+        heartbeat = expect_type(heartbeat_envelope(2, "synthetic-session"), "heartbeat")
+        assert heartbeat["market_session"] is None
+        assert [entry["symbol"] for entry in heartbeat["market_sessions"]] == ["TEST.INIT"]
+        single = {"symbol": "OTHER.INIT", "timeframe": "M5"}
+        assert handle_chart_feed({"type": "chart_feed_request", "payload": single})
+        assert PENDING_CHART_FEED["payload"] == single and ACTIVE_FEED["symbol"] == "OTHER.INIT"
+        assert FOLLOWED_SYMBOLS == ["OTHER.INIT"]
+
+        def refused(payload: dict) -> bool:
+            try:
+                handle_chart_feed({"type": "chart_feeds_request", "payload": payload})
+            except AssertionError:
+                return True
+            return False
+
+        state = (ACTIVE_FEED["symbol"], list(FOLLOWED_SYMBOLS), PENDING_CHART_FEED["payload"])
+        bad_requests = (
+            {"feeds": [], "active_symbol": None},
+            {"feeds": [{"symbol": f"TEST.{number}", "timeframe": "M1"} for number in range(MAX_CHART_FEEDS + 1)],
+             "active_symbol": "TEST.0"},
+            {"feeds": [{"symbol": "TEST.INIT", "timeframe": "M1"}] * 2, "active_symbol": "TEST.INIT"},
+            {"feeds": [{"symbol": "TEST.INIT", "timeframe": "M7"}], "active_symbol": "TEST.INIT"},
+            {"feeds": [{"symbol": "TEST.INIT", "timeframe": "M1"}], "active_symbol": "US100.TEST"},
+        )
+        for bad in bad_requests:
+            assert refused(bad), bad
+        assert (ACTIVE_FEED["symbol"], list(FOLLOWED_SYMBOLS), PENDING_CHART_FEED["payload"]) == state
+        print("mock chart-feeds self-test passed: feed lists recorded, invalid lists refused, market_sessions per symbol")
+    finally:
+        ACTIVE_FEED["symbol"], PENDING_CHART_FEED["payload"] = saved_symbol, saved_pending
+        FOLLOWED_SYMBOLS[:] = saved_followed
+    return 0
 
 
 def open_history_reader(connections: contextlib.ExitStack, host: str, port: int, deadline: float, identity: dict,
@@ -1269,11 +1377,13 @@ def main() -> int:
             "transfer_limits": TRANSFER_LIMITS,
             "tick_price_counts": True, "tick_footprint_counts": True,
             "partial_close": True, "other_symbol_series": True, "tick_stream": True,
+            "chart_feeds": True,
         }))
         hello_ack = next_non_reconcile(reader, conn, None, deadline)
         hello_payload = expect_type(hello_ack, "hello_ack")
-        # The host echoes the streamed-ticks capability: only a host that holds the
-        # capability may be pushed frames it would refuse.
+        # The host echoes the advertised capabilities: the live-feed list here and the
+        # streamed ticks, which only a host that holds them may be pushed.
+        assert hello_payload.get("chart_feeds") is True
         tick_stream_negotiated = hello_payload.get("tick_stream") is True
         session_id = hello_ack.get("session_id")
         assert isinstance(session_id, str) and session_id
@@ -1338,11 +1448,7 @@ def main() -> int:
                 "symbol": "TEST.INIT", "time_ms": quote_time_ms, "bid": "102.4", "ask": "102.6",
                 "last": "102.5", "volume": 14, "volume_real": "0", "flags": 6,
             }))
-            send_frame(conn, envelope("heartbeat", "ea-heartbeat-1", session_id, {
-                "sequence": 1, "terminal_connected": True, "account_connected": True,
-                "broker_server": "mock", "market_session": market_session_fragment(),
-                "broker_utc_offset_minutes": MOCK_BROKER_UTC_OFFSET_MINUTES,
-            }))
+            send_frame(conn, heartbeat_envelope(1, session_id))
             heartbeat_ack = next_non_reconcile(reader, conn, session_id, deadline)
             heartbeat_payload = expect_type(heartbeat_ack, "heartbeat_ack")
             assert heartbeat_ack.get("session_id") == session_id
@@ -1400,6 +1506,7 @@ if __name__ == "__main__":
         raise SystemExit(
             self_test_history_page() + self_test_initial_history() + self_test_tick_history() + self_test_tick_stream()
             + self_test_footprint_counts() + self_test_partial_close() + self_test_margin_projection()
+            + self_test_chart_feeds()
             if "--self-test" in sys.argv[1:] or os.environ.get("MT5_MOCK_SELFTEST") == "1"
             else main()
         )

@@ -1,5 +1,5 @@
 use super::*;
-use trading_core::protocol::ChartFeedRequest;
+use trading_core::protocol::{ChartFeedRequest, ChartFeedsRequest};
 
 #[tokio::test]
 async fn valid_heartbeat_publishes_status_and_returns_ack() {
@@ -403,4 +403,206 @@ async fn heartbeat_from_a_stale_session_is_ignored_without_ack() {
     assert_eq!(last_heartbeat, liveness_before);
     assert!(state.status.lock().unwrap().last_heartbeat.is_none());
     assert!(client.recv(Duration::from_millis(50)).await.is_none());
+}
+
+#[tokio::test]
+async fn a_chart_feeds_hello_gets_the_ack_flag_and_one_feeds_request() {
+    let harness = start_bridge_for_both_peers().await;
+    let mut ea = BridgeClient::connect(harness.addr)
+        .await
+        .expect("connect the EA");
+    let mut hello = valid_hello(None);
+    hello.payload["chart_feeds"] = serde_json::json!(true);
+    let handshake = complete_handshake_with_hello(&mut ea, hello).await;
+    assert!(
+        handshake.ack.chart_feeds,
+        "the ack negotiates following every open chart's feed"
+    );
+
+    let (mut service, _) =
+        bind_history_reader(&harness, &handshake.session, ServiceOffer::raw()).await;
+    let (window_id, window) = read_window_request(&mut service).await;
+    let snapshot = BridgeClient::envelope(
+        MessageType::HistorySnapshot,
+        "snap-window",
+        Some(&handshake.session),
+        serde_json::json!({
+            "request_id": window_id,
+            "symbol": window.symbol,
+            "timeframe": window.timeframe,
+            "complete": true,
+            "candles": [candle_json(1_000), candle_json(2_000)],
+        }),
+    );
+    service.send(snapshot).await.unwrap();
+
+    let frame = ea.recv(FRAME_DEADLINE).await.expect("chart feeds request");
+    assert_eq!(frame.message_type, MessageType::ChartFeedsRequest);
+    assert!(frame.id.starts_with("rust-chart-feeds-"));
+    let request: ChartFeedsRequest =
+        serde_json::from_value(frame.payload).expect("chart feeds payload");
+    assert_eq!(
+        request,
+        ChartFeedsRequest {
+            feeds: vec![ChartFeedRequest {
+                symbol: window.symbol.clone(),
+                timeframe: window.timeframe.clone(),
+            }],
+            active_symbol: Some(window.symbol),
+        }
+    );
+}
+
+#[tokio::test]
+async fn an_ea_without_chart_feeds_still_gets_the_single_chart_feed_request() {
+    let mut attached = attach_history_reader().await;
+    assert!(
+        !attached.handshake.ack.chart_feeds,
+        "an EA without the capability does not negotiate following several feeds"
+    );
+
+    answer_window_history(&mut attached).await;
+}
+
+#[tokio::test]
+async fn heartbeat_market_sessions_list_is_stored_with_the_status() {
+    let (harness, mut client, handshake) = handshaken_client().await;
+    let server_time_ms = crate::test_clock::broker_morning_ms();
+    client
+        .send(BridgeClient::envelope(
+            MessageType::Heartbeat,
+            "hb-sessions-list",
+            Some(&handshake.session),
+            serde_json::json!({
+                "sequence": 31,
+                "terminal_connected": true,
+                "account_connected": true,
+                "broker_server": "Broker-Demo",
+                "market_sessions": [
+                    {
+                        "symbol": "EURUSD",
+                        "is_open": true,
+                        "trade_mode": 4,
+                        "server_time_ms": server_time_ms
+                    },
+                    {
+                        "symbol": "GBPUSD",
+                        "is_open": false,
+                        "trade_mode": 4,
+                        "server_time_ms": server_time_ms
+                    }
+                ]
+            }),
+        ))
+        .await
+        .unwrap();
+    let ack = client.recv(Duration::from_secs(2)).await.expect("ack");
+    assert_eq!(ack.message_type, MessageType::HeartbeatAck);
+    let status = harness
+        .state
+        .status
+        .lock()
+        .expect("bridge status mutex poisoned");
+    assert!(status.market_session.is_none());
+    assert_eq!(status.market_sessions.len(), 2);
+    assert_eq!(status.market_sessions[0].symbol, "EURUSD");
+    assert!(status.market_sessions[0].is_open);
+    assert_eq!(status.market_sessions[1].symbol, "GBPUSD");
+    assert!(!status.market_sessions[1].is_open);
+    let json = serde_json::to_value(&*status).expect("serialize status");
+    assert_eq!(json["marketSessions"].as_array().map(Vec::len), Some(2));
+}
+
+#[tokio::test]
+async fn heartbeat_without_a_list_stores_its_market_session_in_the_sessions() {
+    let (harness, mut client, handshake) = handshaken_client().await;
+    let server_time_ms = crate::test_clock::broker_morning_ms();
+    client
+        .send(BridgeClient::envelope(
+            MessageType::Heartbeat,
+            "hb-sessions-single",
+            Some(&handshake.session),
+            serde_json::json!({
+                "sequence": 32,
+                "terminal_connected": true,
+                "account_connected": true,
+                "broker_server": "Broker-Demo",
+                "market_session": {
+                    "symbol": "USDJPY",
+                    "is_open": true,
+                    "trade_mode": 4,
+                    "server_time_ms": server_time_ms
+                }
+            }),
+        ))
+        .await
+        .unwrap();
+    let ack = client.recv(Duration::from_secs(2)).await.expect("ack");
+    assert_eq!(ack.message_type, MessageType::HeartbeatAck);
+    let status = harness
+        .state
+        .status
+        .lock()
+        .expect("bridge status mutex poisoned");
+    let session = status.market_session.as_ref().expect("single session");
+    assert_eq!(session.symbol, "USDJPY");
+    assert!(session.is_open);
+    assert_eq!(status.market_sessions.len(), 1);
+    assert_eq!(status.market_sessions[0].symbol, "USDJPY");
+    assert!(status.market_sessions[0].is_open);
+}
+
+#[tokio::test]
+async fn market_sessions_clear_when_the_session_ends() {
+    let (harness, mut client, handshake) = handshaken_client().await;
+    let server_time_ms = crate::test_clock::broker_morning_ms();
+    client
+        .send(BridgeClient::envelope(
+            MessageType::Heartbeat,
+            "hb-sessions-cleared",
+            Some(&handshake.session),
+            serde_json::json!({
+                "sequence": 33,
+                "terminal_connected": true,
+                "account_connected": true,
+                "broker_server": "Broker-Demo",
+                "market_sessions": [
+                    {
+                        "symbol": "EURUSD",
+                        "is_open": true,
+                        "trade_mode": 4,
+                        "server_time_ms": server_time_ms
+                    }
+                ]
+            }),
+        ))
+        .await
+        .unwrap();
+    let ack = client.recv(Duration::from_secs(2)).await.expect("ack");
+    assert_eq!(ack.message_type, MessageType::HeartbeatAck);
+    assert_eq!(
+        harness
+            .state
+            .status
+            .lock()
+            .expect("bridge status mutex poisoned")
+            .market_sessions
+            .len(),
+        1
+    );
+
+    drop(client);
+
+    assert!(
+        wait_until(FRAME_DEADLINE, || {
+            let status = harness
+                .state
+                .status
+                .lock()
+                .expect("bridge status mutex poisoned");
+            status.market_session.is_none() && status.market_sessions.is_empty()
+        })
+        .await,
+        "the market sessions clear when the session ends"
+    );
 }

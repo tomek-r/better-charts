@@ -44,7 +44,11 @@ pub(crate) async fn heartbeat(
         publish(inbound.events, inbound.state, |status| {
             status.last_heartbeat = Some(now_ms());
             status.broker_utc_offset_minutes = heartbeat.broker_utc_offset_minutes;
-            status.market_session = heartbeat.market_session.map(MarketSessionView::from);
+            status.market_session = heartbeat
+                .market_session
+                .clone()
+                .map(MarketSessionView::from);
+            status.market_sessions = heartbeat_market_sessions(&heartbeat);
         });
         None
     })
@@ -67,6 +71,24 @@ pub(crate) async fn heartbeat(
         return InboundOutcome::Close;
     }
     InboundOutcome::HeartbeatAcked
+}
+
+/// The trade sessions a heartbeat reports: its list of every followed symbol,
+/// or the single active-symbol observation of an EA that sends no list.
+fn heartbeat_market_sessions(heartbeat: &HeartbeatPayload) -> Vec<MarketSessionView> {
+    match heartbeat.market_sessions.as_deref() {
+        Some(sessions) => sessions
+            .iter()
+            .cloned()
+            .map(MarketSessionView::from)
+            .collect(),
+        None => heartbeat
+            .market_session
+            .clone()
+            .map(MarketSessionView::from)
+            .into_iter()
+            .collect(),
+    }
 }
 
 /// Whether the live status still serves the account and server the permission

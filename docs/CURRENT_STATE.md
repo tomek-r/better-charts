@@ -126,6 +126,9 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   window's snapshot it sends the EA `chart_feed_request {symbol, timeframe}`, and
   only then does the EA stream quotes, `bar_update` and `tick_stream` for it; its
   one bar read, the current bar, is skipped while the series is not synchronized.
+  The host can also send the feeds of up to eight open charts in one
+  `chart_feeds_request` to an EA that offers the `chart_feeds` capability; EA 1.030
+  does not, so with it only the active chart is live.
   Frames of the previous feed can still arrive after a new `chart_feed_request`:
   the host drops those of another symbol, and a `bar_update` of another
   timeframe, without ending the session, while a malformed `bar_update` still

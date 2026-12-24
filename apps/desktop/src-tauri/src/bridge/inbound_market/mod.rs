@@ -23,12 +23,12 @@ pub(crate) use ticks::{answer_streamed_reads, expire_awaited_ticks, footprint_co
 use super::{
     accept_account, accept_bar_update, accept_quote, accept_symbol_info,
     accept_symbol_search_result, bridge_emit, claim_for_session, publish_market_inner,
-    remember_shown_window, BarUpdateAcceptance, BridgeState, HistoryPageView, Inbound,
-    InboundOutcome, MarketSnapshot, PortfolioView, SymbolSearchOutcome,
+    queue_chart_feed, remember_shown_window, BarUpdateAcceptance, BridgeState, HistoryPageView,
+    Inbound, InboundOutcome, MarketSnapshot, PortfolioView, SymbolSearchOutcome,
 };
 use trading_core::protocol::{
-    AccountSnapshot, BarUpdate, ChartFeedRequest, Envelope, ErrorCode, HistoryRequest,
-    HistorySnapshot, PortfolioSnapshot, QuoteUpdate, SymbolInfoResult, SymbolSearchResult,
+    AccountSnapshot, BarUpdate, Envelope, ErrorCode, HistoryRequest, HistorySnapshot,
+    PortfolioSnapshot, QuoteUpdate, SymbolInfoResult, SymbolSearchResult,
 };
 
 /// The open chart whose older-history page slot awaits `request_id`, with the
@@ -156,7 +156,7 @@ fn answer_history_page(
 
 /// Answers the window the chart awaits with `snapshot`, and says whether the EA
 /// must be woken for a queued chart feed.
-fn answer_history_window(
+pub(crate) fn answer_history_window(
     inbound: &Inbound<'_>,
     snapshot: HistorySnapshot,
     chart: &BridgeState,
@@ -168,16 +168,12 @@ fn answer_history_window(
             false,
         );
     }
-    // The EA follows one feed, the active chart's: only an answer for the active
-    // chart remembers its window and queues that feed.
-    let active = chart.is_active_chart();
-    if active {
+    // The EA remembers the active chart's window as what the next session
+    // reopens; a background chart's window is not the selection.
+    if chart.is_active_chart() {
         remember_shown_window(chart, &snapshot.symbol, &snapshot.timeframe);
     }
-    let chart_feed = active.then(|| ChartFeedRequest {
-        symbol: snapshot.symbol.clone(),
-        timeframe: snapshot.timeframe.clone(),
-    });
+    let symbol = snapshot.symbol.clone();
     let market = MarketSnapshot {
         symbol: Some(snapshot.symbol),
         timeframe: Some(snapshot.timeframe),
@@ -185,18 +181,36 @@ fn answer_history_window(
         candles: snapshot.candles,
     };
     publish_market_inner(inbound.events, chart, inbound.session_id, market);
-    if let Some(chart_feed) = chart_feed {
-        *inbound
-            .state
-            .pending_chart_feed
-            .lock()
-            .expect("chart feed mutex poisoned") = Some(chart_feed);
-    }
+    adopt_held_quote(inbound, chart, &symbol);
     *chart
         .expected_history
         .lock()
         .expect("history mutex poisoned") = None;
-    (InboundOutcome::Continue, active)
+    let queued = queue_chart_feed(chart);
+    (InboundOutcome::Continue, queued)
+}
+
+/// Gives a chart that holds no quote yet the quote another open chart already
+/// holds for the answered symbol, so the EA need not send a quote it already
+/// sent.
+fn adopt_held_quote(inbound: &Inbound<'_>, chart: &BridgeState, symbol: &str) {
+    if chart.quote.lock().expect("quote mutex poisoned").is_some() {
+        return;
+    }
+    let held = inbound
+        .state
+        .open_charts()
+        .into_iter()
+        .filter(|other| other.chart_id != chart.chart_id)
+        .find_map(|other| {
+            let quote = other.quote.lock().expect("quote mutex poisoned").clone()?;
+            (quote.symbol == symbol).then_some(quote)
+        });
+    let Some(quote) = held else {
+        return;
+    };
+    *chart.quote.lock().expect("quote mutex poisoned") = Some(quote.clone());
+    bridge_emit(inbound.events, "quote-update", quote);
 }
 
 /// `bar_update`: fold accepted live bars into the market snapshot of every open

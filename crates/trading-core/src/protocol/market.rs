@@ -57,6 +57,43 @@ impl ChartFeedRequest {
     }
 }
 
+/// Most live feeds one EA session follows, one per open chart at most.
+pub const MAX_CHART_FEEDS: usize = 8;
+
+const INVALID_CHART_FEEDS: &str = "invalid chart feeds request";
+
+/// The full list of feeds the EA follows. The latest list replaces the one
+/// before, and a feed in both lists keeps its state. `active_symbol` is the
+/// symbol orders are placed on, `null` while the active chart shows none.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChartFeedsRequest {
+    /// Every feed the EA follows; charts showing the same symbol and timeframe share one.
+    pub feeds: Vec<ChartFeedRequest>,
+    #[serde(default)]
+    pub active_symbol: Option<String>,
+}
+
+impl ChartFeedsRequest {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.feeds.is_empty() || self.feeds.len() > MAX_CHART_FEEDS {
+            return Err(INVALID_CHART_FEEDS);
+        }
+        let mut seen = std::collections::HashSet::new();
+        for feed in &self.feeds {
+            feed.validate().map_err(|_| INVALID_CHART_FEEDS)?;
+            if !seen.insert((feed.symbol.as_str(), feed.timeframe.as_str())) {
+                return Err(INVALID_CHART_FEEDS);
+            }
+        }
+        if let Some(active_symbol) = self.active_symbol.as_deref() {
+            if !self.feeds.iter().any(|feed| feed.symbol == active_symbol) {
+                return Err(INVALID_CHART_FEEDS);
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MarketCandle {
     pub time_ms: i64,
