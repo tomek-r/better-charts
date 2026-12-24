@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { takeOverClosedChartWork } from '../closedChartWork';
 import { readChartDrawingRecord, type ChartDrawingRecord } from '../engine/drawings/drawingRecord';
 import type { ChartScope } from '../useChartScope';
 
@@ -44,7 +45,9 @@ function readDrawingRecords(value: unknown): ChartDrawingRecord[] {
 /** The store of the desktop app: the two Rust commands, and nothing else. */
 export function createTauriChartDrawingStore(): ChartDrawingStore {
   return {
-    load: async ({ chartId, accountKey, symbol }) => {
+    load: async (scope) => {
+      await takeOverClosedChartWork(scope);
+      const { chartId, accountKey, symbol } = scope;
       const saved = await invoke(LOAD_DRAWINGS_COMMAND, { chartId, accountKey, symbol });
       return readDrawingRecords(saved);
     },

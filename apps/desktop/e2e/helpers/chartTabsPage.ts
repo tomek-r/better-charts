@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { answerSymbolSearch, chooseSearchResult } from './panel';
 import { type SavedGroupOptions, savedGroupOf, savedSelections } from './savedChartGroups';
 import { brokerSymbolFixture, gotoWithStub, stubInvocations } from './tauriStub';
@@ -65,13 +65,16 @@ function savedTabGroup(groupId: string, activeGroupId: string, options: SavedGro
   return { ...savedGroupOf(options), groupId, isActive: groupId === activeGroupId };
 }
 
+/** A chart setting override per `chartId\naccountKey\nsymbol` scope key. */
+type ChartSettingOverrides = NonNullable<NonNullable<Parameters<typeof gotoWithStub>[1]>['chartSettingOverrides']>;
+
 /**
  * Opens EURUSD on M5 as the tab on screen, GBPUSD on H1, and a two-chart USDJPY group. The broker
  * list also carries NAS100, the symbol the specs pick into a chart.
  */
 export async function openThreeTabs(
   page: Page,
-  options: { historyDelayMs?: number; emptyHost?: true } = {},
+  options: { historyDelayMs?: number; emptyHost?: true; chartSettingOverrides?: ChartSettingOverrides } = {},
 ): Promise<void> {
   const { emptyHost, ...stubOptions } = options;
   await gotoWithStub(page, {
@@ -147,4 +150,6 @@ export async function pickInSearch(page: Page, symbol: string): Promise<void> {
   const previousSearchCalls = (await stubInvocations(page)).filter((entry) => entry.cmd === 'search_symbols').length;
   await answerSymbolSearch(page, input, symbol, [brokerListing(symbol)], previousSearchCalls + 1);
   await chooseSearchResult(dialog, symbol);
+  // The fading window still sits under the pointer; moving on before it is gone would skip the next pointer-enter.
+  await expect(dialog).toHaveCount(0);
 }

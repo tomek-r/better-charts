@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { isRecord } from '../../../shared/wire/unknownValues';
+import { takeOverClosedChartWork } from '../closedChartWork';
 import type { ChartScope } from '../useChartScope';
 import { readChartSettingsLayer, type ChartSettingsLayer } from './chartSettings';
 
@@ -48,7 +49,9 @@ function readStoredSettings(value: unknown): StoredChartSettings {
 /** The store of the desktop app: the two Rust commands, and nothing else. */
 export function createTauriChartSettingsStore(): ChartSettingsStore {
   return {
-    load: async ({ chartId, accountKey, symbol }) => {
+    load: async (scope) => {
+      await takeOverClosedChartWork(scope);
+      const { chartId, accountKey, symbol } = scope;
       const answered = await invoke(LOAD_SETTINGS_COMMAND, { chartId, accountKey, symbol });
       return readStoredSettings(answered);
     },

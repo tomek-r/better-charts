@@ -429,6 +429,8 @@ export async function installTauriStub(
     const OPEN_CHARTS_COUNT = 'between 1 and 8 charts can be open';
     /** The chart `show_charts` makes active has to be one of the charts it lists. */
     const ACTIVE_CHART_NOT_OPEN = 'the active chart is not open';
+    /** What `take_over_closed_chart_work` refuses a chart no open group holds with. */
+    const TAKE_OVER_CHART_NOT_OPEN = 'Chart is not open';
     /** The fields `save_chart_group` replaces on the group it names; the `groupId` only names it. */
     const SAVED_GROUP_FIELDS = ['name', 'layoutId', 'layoutSizes', 'sync', 'activeChartId'];
     /** The chart group commands, answered from the page's own store. */
@@ -442,11 +444,14 @@ export async function installTauriStub(
       'activate_chart_group',
       'reorder_chart_groups',
       'close_chart_group',
+      'take_over_closed_chart_work',
     ];
     /** The chart bar cache commands, answered from the page's own store. */
     const CACHED_BARS_COMMANDS = ['load_cached_bars', 'save_cached_bars'];
     /** The storage key the chart bar cache is kept under, beside the saved chart groups. */
     const CACHED_BARS_STORAGE_KEY = `${chartStorage.groups}-cached-bars`;
+    /** The storage key the closed chart groups are kept under, beside the saved chart groups. */
+    const CLOSED_GROUPS_STORAGE_KEY = `${chartStorage.groups}-closed`;
 
     // A test seeds the drawings an earlier run saved. Filling only an empty store
     // keeps a reload in the same test on what the app has saved since.
@@ -723,6 +728,7 @@ export async function installTauriStub(
       activate_chart_group: 'reactive',
       reorder_chart_groups: 'reactive',
       close_chart_group: 'reactive',
+      take_over_closed_chart_work: 'reactive',
       // The chart's cached bars: one entry per chart and account, answered from the page's own store so a
       // reopened chart starts on the bars it saved.
       load_cached_bars: 'reactive',
@@ -927,6 +933,17 @@ export async function installTauriStub(
       sessionStorage.setItem(chartStorage.groups, JSON.stringify(groups));
     }
 
+    /** The closed chart groups the stub's backend holds right now, oldest close first. */
+    function closedGroupsInStore(): StubChartGroup[] {
+      const raw = sessionStorage.getItem(CLOSED_GROUPS_STORAGE_KEY);
+      return raw === null ? [] : (JSON.parse(raw) as StubChartGroup[]);
+    }
+
+    /** Writes the closed chart groups back, so a later take-over keeps their ids and charts. */
+    function storeClosedGroups(groups: StubChartGroup[]): void {
+      sessionStorage.setItem(CLOSED_GROUPS_STORAGE_KEY, JSON.stringify(groups));
+    }
+
     /** The group `groupId` names, or a refusal for one the app no longer has open. */
     function groupOf(groups: StubChartGroup[], groupId: unknown): StubChartGroup {
       const group = groups.find((entry) => entry.groupId === String(groupId));
@@ -969,15 +986,17 @@ export async function installTauriStub(
       return `${prefix}-${number}`;
     }
 
-    /** The first id that no saved chart uses: a chart id stays unique across every group. */
+    /** The first id that no open or closed chart uses: a chart id stays unique across every group. */
     function unusedChartId(groups: StubChartGroup[]): string {
-      const used = new Set(groups.flatMap((group) => group.charts.map((chart) => chart.chartId)));
+      const used = new Set(
+        [...groups, ...closedGroupsInStore()].flatMap((group) => group.charts.map((chart) => chart.chartId)),
+      );
       return firstUnusedNumberedId(stubChartId, used);
     }
 
-    /** The first id no open group uses, so a new tab never repeats a group it joins. */
+    /** The first id no open or closed group uses, so a new tab or chart never repeats one. */
     function unusedGroupId(groups: StubChartGroup[]): string {
-      const used = new Set(groups.map((group) => group.groupId));
+      const used = new Set([...groups, ...closedGroupsInStore()].map((group) => group.groupId));
       return firstUnusedNumberedId(DEFAULT_GROUP_ID, used);
     }
 
@@ -1031,7 +1050,7 @@ export async function installTauriStub(
       storeGroups(groupIds.map((groupId) => groupOf(groups, groupId)));
     }
 
-    /** Closes one open group, refusing the active tab and a group no longer open. */
+    /** Closes one open group, keeping it for a take-over, refusing the active tab and a group no longer open. */
     function closeChartGroup(args: Record<string, unknown>): void {
       const groups = groupsInStore();
       const closing = groupOf(groups, args.groupId);
@@ -1039,6 +1058,7 @@ export async function installTauriStub(
         throw new Error(ACTIVE_TAB_CANNOT_CLOSE);
       }
       storeGroups(groups.filter((group) => group !== closing));
+      storeClosedGroups([...closedGroupsInStore(), closing]);
       forgetCachedBarsOf(closing.charts.map((chart) => chart.chartId));
     }
 
@@ -1055,6 +1075,93 @@ export async function installTauriStub(
       if (!chartIds.includes(String(args.activeChartId))) {
         throw new Error(ACTIVE_CHART_NOT_OPEN);
       }
+    }
+
+    /** The scope key of one chart id under the account and symbol `args` names. */
+    function scopeKeyOfChart(chartId: string, args: Record<string, unknown>): string {
+      return chartScopeKeyOf({ chartId, accountKey: args.accountKey, symbol: args.symbol });
+    }
+
+    /** Whether one stored drawing list or setting-override map holds at least one entry. */
+    function holdsStoredEntry(entry: unknown): boolean {
+      return entry !== undefined && entry !== null && Object.keys(entry as object).length > 0;
+    }
+
+    /** Whether one scope holds a drawing or a setting override, which a take-over must leave untouched. */
+    function scopeHoldsChartWork(
+      drawings: Record<string, unknown>,
+      settings: Record<string, unknown>,
+      scopeKey: string,
+    ): boolean {
+      return holdsStoredEntry(drawings[scopeKey]) || holdsStoredEntry(settings[scopeKey]);
+    }
+
+    /** The charts of one closed group in take-over order: its active chart first, then the rest by position. */
+    function chartsInTakeOverOrder(group: StubChartGroup): StubChartGroupChart[] {
+      const activeChart = group.charts.find((chart) => chart.chartId === group.activeChartId);
+      if (activeChart === undefined) {
+        return group.charts;
+      }
+      return [activeChart, ...group.charts.filter((chart) => chart !== activeChart)];
+    }
+
+    /** The chart of the most recently closed group holding work for the scope, or undefined when none holds any. */
+    function newestClosedChartWithWork(
+      args: Record<string, unknown>,
+      drawings: Record<string, unknown>,
+      settings: Record<string, unknown>,
+    ): StubChartGroupChart | undefined {
+      for (const group of [...closedGroupsInStore()].reverse()) {
+        const holdingChart = chartsInTakeOverOrder(group).find((chart) =>
+          scopeHoldsChartWork(drawings, settings, scopeKeyOfChart(chart.chartId, args)),
+        );
+        if (holdingChart !== undefined) {
+          return holdingChart;
+        }
+      }
+      return undefined;
+    }
+
+    /** Moves the stored entry of `fromKey` onto `toKey` in one store, saving it once a non-empty entry moves. */
+    function moveChartWorkEntry(
+      store: Record<string, unknown>,
+      storageKey: string,
+      fromKey: string,
+      toKey: string,
+    ): void {
+      const entry = store[fromKey];
+      if (!holdsStoredEntry(entry)) {
+        return;
+      }
+      store[toKey] = entry;
+      delete store[fromKey];
+      sessionStorage.setItem(storageKey, JSON.stringify(store));
+    }
+
+    /**
+     * Moves the saved work of the newest closed chart holding some onto the open chart `args` names, answering
+     * false while that chart holds work already or no closed chart holds any, refusing a chart no open group holds.
+     */
+    function takeOverClosedChartWork(args: Record<string, unknown>): boolean {
+      const chartId = String(args.chartId);
+      const chartIsOpen = groupsInStore().some((group) => group.charts.some((chart) => chart.chartId === chartId));
+      if (!chartIsOpen) {
+        throw new Error(TAKE_OVER_CHART_NOT_OPEN);
+      }
+      const targetKey = chartScopeKeyOf(args);
+      const drawings = storedChartDrawings();
+      const settings = storedChartSettings();
+      if (scopeHoldsChartWork(drawings, settings, targetKey)) {
+        return false;
+      }
+      const sourceChart = newestClosedChartWithWork(args, drawings, settings);
+      if (sourceChart === undefined) {
+        return false;
+      }
+      const sourceKey = scopeKeyOfChart(sourceChart.chartId, args);
+      moveChartWorkEntry(drawings, chartStorage.drawings, sourceKey, targetKey);
+      moveChartWorkEntry(settings, chartStorage.settingOverrides, sourceKey, targetKey);
+      return true;
     }
 
     /** The chart group commands, answered from the page's own store as the app's backend answers them. */
@@ -1088,6 +1195,9 @@ export async function installTauriStub(
       if (cmd === 'close_chart_group') {
         closeChartGroup(args);
         return null;
+      }
+      if (cmd === 'take_over_closed_chart_work') {
+        return takeOverClosedChartWork(args);
       }
       return createGroupChart(args);
     }
