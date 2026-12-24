@@ -1,4 +1,5 @@
 import { createContext, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { useStore } from 'zustand';
 import { useRequiredContext } from '../../shared/context/useRequiredContext';
 import { errorText } from '../../shared/errorText';
@@ -23,13 +24,19 @@ export function OpenChartsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let unmounted = false;
+    // The window's key listeners are effects, so the charts must be mounted and those effects attached
+    // in one synchronous step; without flushSync the window is on screen before its listeners listen
+    // and a key pressed in between is lost.
+    const showCharts = (next: OpenChartsStore) => {
+      flushSync(() => setStore(next));
+    };
     const backend = createTauriChartGroupsBackend();
     backend.loadGroups().then(
       (groups) => {
         if (unmounted) {
           return;
         }
-        setStore(
+        showCharts(
           createOpenChartsStore(shared, {
             groups,
             backend,
@@ -42,7 +49,7 @@ export function OpenChartsProvider({ children }: { children: ReactNode }) {
           return;
         }
         notifyError(errorText(error));
-        setStore(createOpenChartsStore(shared));
+        showCharts(createOpenChartsStore(shared));
       },
     );
     return () => {
