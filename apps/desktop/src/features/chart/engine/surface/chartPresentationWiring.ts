@@ -112,7 +112,9 @@ export function createChartPresentation(input: ChartPresentationInput): ChartPre
   const syncedView = createSyncedView(input, frames, () => history);
   const history = createHistory(input, readouts, syncedView);
   const toolLayer = createToolLayer(input, readouts, () => zoom);
-  const scaleControls = new PriceScaleController(input.host, input.chart, input.candles);
+  const scaleControls = new PriceScaleController(input.host, input.chart, input.candles, () =>
+    readouts.footprints.tablePaneCount(),
+  );
   const scales = createScales(input, readouts, scaleControls);
   const appearance = new ChartAppearanceController(input.chart, input.view, scaleControls);
   const liveBars = createLiveBars(input, syncedView);

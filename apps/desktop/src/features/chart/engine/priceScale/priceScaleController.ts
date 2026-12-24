@@ -78,10 +78,11 @@ export class PriceScaleController {
     private readonly host: HTMLElement,
     private readonly chart: IChartApi,
     private readonly candles: ISeriesApi<'Candlestick'>,
+    private readonly tablePaneCount: () => number,
   ) {
     this.axis = chart.priceScale(PRICE_SCALE_ID);
     this.priceRow = new PaneScaleRow(host, PRICE_PANE_LABELS, this.toggleAutoScale, this.requestOtherMode);
-    this.indicatorRows = new IndicatorPaneRows(host, chart, this.modeButtons, () => this.sync());
+    this.indicatorRows = new IndicatorPaneRows(host, chart, this.modeButtons, () => this.sync(), this.tablePaneCount);
     host.addEventListener('pointermove', this.onPointerMove);
     // Touch has no hover, so the same hit test also runs on press: a tap on the
     // axis reveals the toggles, and the next tap on one of them toggles it.

@@ -14,6 +14,7 @@ import type { ChartDrawingRecord, ChartDrawingSelection } from '../drawings/draw
 import type { RenderBar } from '../bars/renderBar';
 import { candleSeriesColors, type CandlePointColors } from '../bars/candleAppearance';
 import type { BarStyleSeriesState } from '../barStyle/barStyleSeries';
+import type { FootprintTablePaneState } from '../barStyle/volumeFootprint/footprintTablePane';
 import type { PointerReadout } from '../legend/pointerReadoutPrimitive';
 import {
   readPaneScale,
@@ -23,6 +24,7 @@ import {
 } from '../priceScale/priceScaleReadings';
 import type { QuotePrices } from '../quotes/drawnQuote';
 import type { ChartSizedLineAppearance } from './chartAppearance';
+import type { ChartFootprintView } from './chartFootprintView';
 import type { RenderViewport } from './overlayRenderer';
 import type { ChartScalesState } from './chartScalesAppearance';
 import type { DrawingHostOrder } from './pricePaneStacking';
@@ -100,6 +102,11 @@ export interface DevTestApi {
    * all as plain copies.
    */
   barStyle(): BarStyleSeriesState;
+  /**
+   * The footprint summary table as the test hook shows it: its pane, its rows and each visible
+   * column's text; null while the table is hidden.
+   */
+  summaryTable(): FootprintTablePaneState | null;
   visibleRange(): { from: number; to: number } | null;
   scrollToRange(range: { from: number; to: number }): void;
   /** Frames the pane's slot edges and holds the frame's prices on the frame's own pane. */
@@ -233,6 +240,7 @@ interface DevTestReadings {
   readonly indicatorLayer: IndicatorLayer;
   readonly indicatorSelection: IndicatorSelection;
   readonly indicators: IndicatorRuntime;
+  readonly footprints: Pick<ChartFootprintView, 'summaryTable'>;
   readonly zoom: ChartZoom;
   getData(): readonly RenderBar[];
   visibleRange(): { from: number; to: number } | null;
@@ -325,6 +333,7 @@ export function installChartDevTestApi(
     data: () => readings.getData().map((bar) => ({ ...bar })),
     candles: () => readCandleSeriesState(candles),
     barStyle: () => barStyle.barStyleState(),
+    summaryTable: () => readings.footprints.summaryTable(),
     visibleRange: () => readings.visibleRange(),
     scrollToRange: (range) => chart.timeScale().setVisibleLogicalRange(range),
     zoomTo: (frame) => readings.zoom.zoomTo(frame),

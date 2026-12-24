@@ -28,6 +28,13 @@ import { formatPnlByUnit } from '../src/features/chart/engine/trading/moneyLabel
 import { DEFAULT_TRADING_DISPLAY_OPTIONS } from '../src/features/chart/engine/trading/tradingDisplayOptions';
 import { tradingDisplayOptionsOf } from '../src/features/chart/chartSettings/tradingAppearanceSetting';
 import { TRADING_SETTINGS, tradingFields } from '../src/features/chart/chartSettings/tradingSettings';
+import { volumeFootprintAppearance } from '../src/features/chart/chartSettings/volumeFootprintAppearanceSetting';
+import {
+  SUMMARY_TABLE_KEY,
+  VOLUME_FOOTPRINT_FIELDS,
+  tableRowKey,
+} from '../src/features/chart/chartSettings/volumeFootprintSettings';
+import { FOOTPRINT_TABLE_ROWS } from '../src/features/chart/engine/barStyle/volumeFootprint/footprintTableRows';
 import { MINUS_SIGN } from '../src/shared/format';
 import { palette } from '../src/shared/theme/palette';
 
@@ -176,6 +183,51 @@ test('the dialog groups list every bar style exactly once', () => {
   expect(isBarStyle('renko')).toBe(true);
   expect(isBarStyle('lineBreak')).toBe(true);
   expect(isBarStyle('kagi')).toBe(true);
+});
+
+/** The rows a footprint summary table writes while the settings leave them at their default. */
+const DEFAULT_SUMMARY_ROWS = ['volume', 'volumeChange', 'buy', 'sell', 'delta', 'deltaShare'];
+
+test('a footprint summary table starts off with its six default rows', () => {
+  const table = volumeFootprintAppearance({}).summaryTable;
+
+  expect(table).toEqual({ visible: false, rows: DEFAULT_SUMMARY_ROWS });
+});
+
+test('ticking Session CVD adds its row after the default rows', () => {
+  const table = volumeFootprintAppearance({ summaryTable: true, tableSessionDelta: true }).summaryTable;
+
+  expect(table.rows).toEqual([...DEFAULT_SUMMARY_ROWS, 'sessionDelta']);
+});
+
+test('ticking Session CVD and POC while unticking Volume keeps the rows in the table order', () => {
+  const table = volumeFootprintAppearance({
+    summaryTable: true,
+    tableVolume: false,
+    tableSessionDelta: true,
+    tablePoc: true,
+  }).summaryTable;
+
+  expect(table.rows).toEqual(['volumeChange', 'buy', 'sell', 'delta', 'deltaShare', 'sessionDelta', 'poc']);
+});
+
+test('a footprint summary table value that is no boolean keeps its default', () => {
+  const table = volumeFootprintAppearance({
+    summaryTable: 'yes',
+    tableVolume: 'no',
+    tableSessionDelta: 'no',
+  }).summaryTable;
+
+  expect(table.visible).toBe(false);
+  expect(table.rows).toEqual(DEFAULT_SUMMARY_ROWS);
+});
+
+test('the footprint summary table row fields show only while the table is on', () => {
+  const fields = new Map(VOLUME_FOOTPRINT_FIELDS.map((field) => [field.key, field] as const));
+
+  for (const row of FOOTPRINT_TABLE_ROWS) {
+    expect(fields.get(tableRowKey(row))?.visibleWhen).toEqual({ key: SUMMARY_TABLE_KEY, values: [true] });
+  }
 });
 
 /** How the chart looks today, which is what every canvas field defaults to. */

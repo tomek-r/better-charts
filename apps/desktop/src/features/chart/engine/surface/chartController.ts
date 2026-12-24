@@ -370,7 +370,7 @@ export class ChartController {
     }
     this.data.setBarStyle(appearance);
     // The footprint style zooms the pane in for the room its columns need, and back out when it is left.
-    this.readouts.followBarStyle(appearance.style);
+    this.readouts.followBarStyle(appearance);
     this.chartTypeBars.setAppearance(appearance);
     this.afterBarsChanged();
   }
@@ -384,6 +384,7 @@ export class ChartController {
       return;
     }
     this.data.setBarsHidden(hidden);
+    this.footprints.setBarsHidden(hidden);
   }
   /**
    * Paints the chart itself with the Canvas tab's settings: background, both grids, scale text and
@@ -523,6 +524,7 @@ export class ChartController {
       return;
     }
     this.tools.panesChanged();
+    this.footprints.fitTable();
     this.refreshOverlays();
   }
 

@@ -2,6 +2,7 @@ import type { ChartFootprintRowSize } from '../../../shared/bridge/types';
 import type {
   FootprintImbalanceHighlight,
   FootprintStackedImbalance,
+  FootprintSummaryTable,
   ToggledColor,
   VolumeFootprintAppearance,
 } from '../engine/barStyle/barStyleAppearance';
@@ -16,6 +17,7 @@ import {
   FOOTPRINT_DEFAULT_SHOW_SUMMARY,
   FOOTPRINT_DEFAULT_SHOW_VALUE_AREA,
   FOOTPRINT_DEFAULT_STACKED_IMBALANCE,
+  FOOTPRINT_DEFAULT_SUMMARY_TABLE,
   FOOTPRINT_DEFAULT_TYPE,
   FOOTPRINT_DEFAULT_VALUES,
 } from '../engine/barStyle/volumeFootprint/footprintDefaults';
@@ -25,6 +27,10 @@ import {
   FOOTPRINT_TYPES,
   FOOTPRINT_VALUES,
 } from '../engine/barStyle/volumeFootprint/footprintModes';
+import {
+  FOOTPRINT_DEFAULT_TABLE_ROWS,
+  FOOTPRINT_TABLE_ROWS,
+} from '../engine/barStyle/volumeFootprint/footprintTableRows';
 import { candleAppearanceOf } from './candleAppearanceSetting';
 import type { BarStyleSettingValues } from './chartSettings';
 import { isSettingRecord, readBoolean, readColor, readNumber, readOption } from './settingValueReaders';
@@ -44,12 +50,14 @@ import {
   SHOW_VALUE_AREA_KEY,
   STACKED_LEVEL_COUNT_KEY,
   STACKED_LEVELS_KEY,
+  SUMMARY_TABLE_KEY,
   TICKS_PER_ROW_FIELD,
   TICKS_PER_ROW_KEY,
   TYPE_KEY,
   VALUE_AREA_PERCENT_FIELD,
   VALUE_AREA_PERCENT_KEY,
   VALUES_KEY,
+  tableRowKey,
 } from './volumeFootprintSettings';
 
 /** The two colours a highlight row stores, as the appearance names them: the up side buys, the down side sells. */
@@ -105,6 +113,17 @@ function readRowSize(values: BarStyleSettingValues): ChartFootprintRowSize {
   return { kind: 'auto', atrLength };
 }
 
+/** The summary table's rows, each read off its own checkbox, in the order the table writes them. */
+function readSummaryTable(values: BarStyleSettingValues): FootprintSummaryTable {
+  const rows = FOOTPRINT_TABLE_ROWS.filter((row) =>
+    readBoolean(values[tableRowKey(row)], FOOTPRINT_DEFAULT_TABLE_ROWS.includes(row)),
+  );
+  return {
+    visible: readBoolean(values[SUMMARY_TABLE_KEY], FOOTPRINT_DEFAULT_SUMMARY_TABLE.visible),
+    rows,
+  };
+}
+
 /** The volume footprint appearance the style draws, which also says what the host is asked to compute its rows with. */
 export function volumeFootprintAppearance(values: BarStyleSettingValues): VolumeFootprintAppearance {
   return {
@@ -121,6 +140,7 @@ export function volumeFootprintAppearance(values: BarStyleSettingValues): Volume
     sellShades: readShades(values[SELL_SHADES_KEY], FOOTPRINT_DEFAULT_SELL_SHADES),
     buyShades: readShades(values[BUY_SHADES_KEY], FOOTPRINT_DEFAULT_BUY_SHADES),
     showSummary: readBoolean(values[SHOW_SUMMARY_KEY], FOOTPRINT_DEFAULT_SHOW_SUMMARY),
+    summaryTable: readSummaryTable(values),
     imbalanceHighlight: readHighlight(values[IMBALANCE_HIGHLIGHT_KEY]),
     stackedImbalance: readStackedImbalance(values),
     poc: readPoc(values[POC_KEY]),
