@@ -66,7 +66,14 @@ fn bridge_state_with_store(store_dir: PathBuf) -> BridgeState {
 }
 
 async fn stored_bytes(state: &BridgeState) -> u64 {
-    state.tick_store.stored_bytes().await.expect("stored bytes")
+    state
+        .tick_store
+        .broker_sizes()
+        .await
+        .expect("broker sizes")
+        .into_iter()
+        .map(|broker| broker.bytes)
+        .sum()
 }
 
 /// Waits until the store holds the page the bridge has just answered: the host

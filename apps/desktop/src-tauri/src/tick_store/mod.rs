@@ -7,7 +7,7 @@ mod store;
 use crate::chart_database::run_blocking;
 use std::path::PathBuf;
 use std::sync::Arc;
-use store::TickStore;
+use store::{BrokerTickSize, TickStore};
 use trading_core::protocol::{TickHistoryRequest, TickHistorySnapshot};
 
 /// The file the stored ticks live in, inside the app data folder.
@@ -80,30 +80,48 @@ impl TickStoreState {
         }
     }
 
-    /// Answers how many bytes the stored ticks hold, or that the store is unavailable.
-    pub(crate) async fn stored_bytes(&self) -> Result<u64, String> {
-        let Some(store) = self.0.clone() else {
-            return Err(UNAVAILABLE_MESSAGE.to_string());
-        };
-        run_blocking(UNAVAILABLE_MESSAGE, move || store.stored_bytes()).await
+    /// Answers the bytes each broker server holds, or that the store is unavailable.
+    pub(crate) async fn broker_sizes(&self) -> Result<Vec<BrokerTickSize>, String> {
+        let store = self.store_or_unavailable()?;
+        run_blocking(UNAVAILABLE_MESSAGE, move || store.broker_sizes()).await
+    }
+
+    /// Deletes the stored ticks of `server` and reclaims their disk space, or
+    /// reports that the store is unavailable.
+    pub(crate) async fn clear_broker(&self, server: String) -> Result<(), String> {
+        let store = self.store_or_unavailable()?;
+        run_blocking(UNAVAILABLE_MESSAGE, move || store.clear_broker(&server)).await
     }
 
     /// Deletes the stored ticks and reclaims their disk space, or reports that the
     /// store is unavailable.
     pub(crate) async fn clear(&self) -> Result<(), String> {
-        let Some(store) = self.0.clone() else {
-            return Err(UNAVAILABLE_MESSAGE.to_string());
-        };
+        let store = self.store_or_unavailable()?;
         run_blocking(UNAVAILABLE_MESSAGE, move || store.clear()).await
+    }
+
+    fn store_or_unavailable(&self) -> Result<Arc<TickStore>, String> {
+        self.0
+            .clone()
+            .ok_or_else(|| UNAVAILABLE_MESSAGE.to_string())
     }
 }
 
-/// Answers how many bytes the stored ticks hold, or that the store is unavailable.
+/// Answers the bytes each broker server holds, or that the store is unavailable.
 #[tauri::command]
-pub(crate) async fn get_tick_store_size(
+pub(crate) async fn get_tick_store_brokers(
     state: tauri::State<'_, TickStoreState>,
-) -> Result<u64, String> {
-    state.stored_bytes().await
+) -> Result<Vec<BrokerTickSize>, String> {
+    state.broker_sizes().await
+}
+
+/// Deletes the stored ticks of one broker server and gives their disk space back.
+#[tauri::command]
+pub(crate) async fn clear_broker_ticks(
+    state: tauri::State<'_, TickStoreState>,
+    server: String,
+) -> Result<(), String> {
+    state.clear_broker(server).await
 }
 
 /// Deletes the stored ticks and gives their disk space back.

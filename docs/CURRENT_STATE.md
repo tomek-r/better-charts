@@ -643,7 +643,8 @@ not have yet.
   display data and never feed an order.
 - **Damage.** A block that fails its checksum is dropped and read from MT5 again; an unusable file is replaced; a
   file that cannot be opened leaves every read going to MT5. A changed tick size drops the ticks of that symbol.
-- **Settings.** App settings, MT5 setup, shows the size and clears the stored ticks, which gives the disk space back.
+- **Settings.** App settings, MT5 setup, shows the size and lists it per broker, all accounts on one server together.
+  One broker or everything can be cleared, which gives the disk space back.
 
 Known gaps:
 

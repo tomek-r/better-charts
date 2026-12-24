@@ -7,7 +7,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use sqlite_store::{rusqlite, SqliteDatabase};
 use trading_core::protocol::{MarketTick, TickHistoryRequest, TickHistorySnapshot};
 
-use super::{TickStore, TickStoreError, APPLICATION_ID, INSERT_BLOCK_SQL, MIGRATIONS, REQUEST_ID};
+use super::{
+    BrokerTickSize, TickStore, TickStoreError, APPLICATION_ID, INSERT_BLOCK_SQL, MIGRATIONS,
+    REQUEST_ID,
+};
 use crate::tick_store::block::{encode, TickBlockError};
 
 const ACCOUNT_KEY: &str = "account-1";
@@ -69,10 +72,49 @@ fn save(store: &TickStore, snapshot: &TickHistorySnapshot, settled_before_ms: i6
         .expect("save page");
 }
 
-fn answer(store: &TickStore, range: (i64, i64), max_ticks: u32) -> Option<TickHistorySnapshot> {
+fn save_for(store: &TickStore, account_key: &str, snapshot: &TickHistorySnapshot) {
     store
-        .answer(ACCOUNT_KEY, &request(range, max_ticks))
+        .save(account_key, snapshot, SETTLED_BEFORE_MS)
+        .expect("save page");
+}
+
+fn answer(store: &TickStore, range: (i64, i64), max_ticks: u32) -> Option<TickHistorySnapshot> {
+    answer_for(store, ACCOUNT_KEY, range, max_ticks)
+}
+
+fn answer_for(
+    store: &TickStore,
+    account_key: &str,
+    range: (i64, i64),
+    max_ticks: u32,
+) -> Option<TickHistorySnapshot> {
+    store
+        .answer(account_key, &request(range, max_ticks))
         .expect("answer request")
+}
+
+fn stored_brokers(store: &TickStore) -> Vec<BrokerTickSize> {
+    store.broker_sizes().expect("broker sizes")
+}
+
+fn broker_servers(store: &TickStore) -> Vec<String> {
+    stored_brokers(store)
+        .into_iter()
+        .map(|size| size.server)
+        .collect()
+}
+
+fn stored_bytes(store: &TickStore) -> u64 {
+    stored_brokers(store)
+        .into_iter()
+        .map(|size| size.bytes)
+        .sum()
+}
+
+fn bytes_for_account(account_key: &str, snapshot: &TickHistorySnapshot) -> u64 {
+    let store = in_memory_store();
+    save_for(&store, account_key, snapshot);
+    stored_bytes(&store)
 }
 
 fn tick_times(snapshot: &TickHistorySnapshot) -> Vec<i64> {
@@ -187,7 +229,7 @@ fn page_without_ticks_saves_nothing() {
         saved.complete = complete;
         save(&store, &saved, SETTLED_BEFORE_MS);
         assert!(answer(&store, (1_000, 3_000), MAX_TICKS).is_none());
-        assert_eq!(store.stored_bytes().expect("stored bytes"), 0);
+        assert_eq!(stored_bytes(&store), 0);
     }
 }
 
@@ -198,7 +240,7 @@ fn unsynchronized_page_saves_nothing() {
     saved.synchronized = false;
     save(&store, &saved, SETTLED_BEFORE_MS);
     assert!(answer(&store, (1_000, 3_000), MAX_TICKS).is_none());
-    assert_eq!(store.stored_bytes().expect("stored bytes"), 0);
+    assert_eq!(stored_bytes(&store), 0);
 }
 
 #[test]
@@ -278,7 +320,7 @@ fn damaged_block_answers_none_once_and_is_deleted() {
     overwrite_block(&store, 1_000, b"damaged block");
     assert!(answer(&store, (1_000, 2_000), MAX_TICKS).is_none());
     assert!(answer(&store, (1_000, 2_000), MAX_TICKS).is_none());
-    assert_eq!(store.stored_bytes().expect("stored bytes"), 0);
+    assert_eq!(stored_bytes(&store), 0);
 }
 
 #[test]
@@ -288,7 +330,7 @@ fn block_holding_tick_outside_its_range_is_deleted() {
     let misplaced = encode(&[tick(5_000)]).expect("encode block");
     overwrite_block(&store, 1_000, &misplaced);
     assert!(answer(&store, (1_000, 2_000), MAX_TICKS).is_none());
-    assert_eq!(store.stored_bytes().expect("stored bytes"), 0);
+    assert_eq!(stored_bytes(&store), 0);
 }
 
 #[test]
@@ -301,7 +343,7 @@ fn inexact_tick_saves_nothing() {
         failed,
         Err(TickStoreError::Block(TickBlockError::InexactDecimal))
     ));
-    assert_eq!(store.stored_bytes().expect("stored bytes"), 0);
+    assert_eq!(stored_bytes(&store), 0);
 }
 
 #[test]
@@ -361,8 +403,114 @@ fn open_replaces_file_that_is_not_a_database() {
 fn clear_removes_every_block() {
     let store = in_memory_store();
     save(&store, &page(&[1_000], (1_000, 2_000)), SETTLED_BEFORE_MS);
-    assert!(store.stored_bytes().expect("stored bytes") > 0);
+    assert!(stored_bytes(&store) > 0);
     store.clear().expect("clear store");
-    assert_eq!(store.stored_bytes().expect("stored bytes"), 0);
+    assert_eq!(stored_bytes(&store), 0);
     assert!(answer(&store, (1_000, 2_000), MAX_TICKS).is_none());
+}
+
+#[test]
+fn empty_store_lists_no_broker() {
+    let store = in_memory_store();
+    assert!(stored_brokers(&store).is_empty());
+}
+
+#[test]
+fn broker_sizes_lists_each_server_with_its_bytes_summed() {
+    let store = in_memory_store();
+    let first_page = page(&[1_000], (1_000, 2_000));
+    let second_page = page(&[3_000, 4_000], (3_000, 5_000));
+    let mut second_symbol_page = page(&[5_000], (5_000, 6_000));
+    second_symbol_page.symbol = OTHER_SYMBOL.to_owned();
+    let other_page = page(&[7_000], (7_000, 8_000));
+    save_for(&store, "001@Broker", &first_page);
+    save_for(&store, "002@Broker", &second_page);
+    save_for(&store, "002@Broker", &second_symbol_page);
+    save_for(&store, "003@Other", &other_page);
+    assert_eq!(
+        stored_brokers(&store),
+        vec![
+            BrokerTickSize {
+                server: "Broker".to_owned(),
+                bytes: bytes_for_account("001@Broker", &first_page)
+                    + bytes_for_account("002@Broker", &second_page)
+                    + bytes_for_account("002@Broker", &second_symbol_page),
+            },
+            BrokerTickSize {
+                server: "Other".to_owned(),
+                bytes: bytes_for_account("003@Other", &other_page),
+            },
+        ]
+    );
+}
+
+#[test]
+fn key_without_at_sign_is_its_own_server() {
+    let store = in_memory_store();
+    save_for(&store, "plain-account", &page(&[1_000], (1_000, 2_000)));
+    assert_eq!(broker_servers(&store), vec!["plain-account"]);
+    store.clear_broker("plain-account").expect("clear broker");
+    assert!(stored_brokers(&store).is_empty());
+}
+
+#[test]
+fn clear_broker_removes_every_account_of_its_server_and_keeps_the_rest() {
+    let store = in_memory_store();
+    save_for(&store, "001@Broker", &page(&[1_000], (1_000, 2_000)));
+    save_for(&store, "002@Broker", &page(&[2_000], (2_000, 3_000)));
+    save_for(&store, "003@Other", &page(&[4_000], (4_000, 5_000)));
+    store.clear_broker("Broker").expect("clear broker");
+    assert_eq!(broker_servers(&store), vec!["Other"]);
+    assert!(answer_for(&store, "001@Broker", (1_000, 2_000), MAX_TICKS).is_none());
+    assert!(answer_for(&store, "002@Broker", (2_000, 3_000), MAX_TICKS).is_none());
+    assert!(answer_for(&store, "003@Other", (4_000, 5_000), MAX_TICKS).is_some());
+}
+
+#[test]
+fn clear_broker_matches_a_prefix_server_exactly() {
+    let store = in_memory_store();
+    save_for(&store, "001@Broker", &page(&[1_000], (1_000, 2_000)));
+    save_for(&store, "002@Broker-Demo", &page(&[2_000], (2_000, 3_000)));
+    store.clear_broker("Broker").expect("clear broker");
+    assert_eq!(broker_servers(&store), vec!["Broker-Demo"]);
+    assert!(answer_for(&store, "001@Broker", (1_000, 2_000), MAX_TICKS).is_none());
+    assert!(answer_for(&store, "002@Broker-Demo", (2_000, 3_000), MAX_TICKS).is_some());
+}
+
+#[test]
+fn clear_broker_treats_percent_and_underscore_literally() {
+    let store = in_memory_store();
+    save_for(&store, "001@Bro_ker", &page(&[1_000], (1_000, 2_000)));
+    save_for(&store, "002@BroXker", &page(&[2_000], (2_000, 3_000)));
+    save_for(&store, "003@Bro%ker", &page(&[3_000], (3_000, 4_000)));
+    save_for(&store, "004@BroZZker", &page(&[4_000], (4_000, 5_000)));
+    store.clear_broker("Bro_ker").expect("clear broker");
+    store.clear_broker("Bro%ker").expect("clear broker");
+    assert_eq!(broker_servers(&store), vec!["BroXker", "BroZZker"]);
+    assert!(answer_for(&store, "001@Bro_ker", (1_000, 2_000), MAX_TICKS).is_none());
+    assert!(answer_for(&store, "003@Bro%ker", (3_000, 4_000), MAX_TICKS).is_none());
+    assert!(answer_for(&store, "002@BroXker", (2_000, 3_000), MAX_TICKS).is_some());
+    assert!(answer_for(&store, "004@BroZZker", (4_000, 5_000), MAX_TICKS).is_some());
+}
+
+#[test]
+fn clear_broker_keeps_everything_after_the_first_at_sign() {
+    let store = in_memory_store();
+    save_for(&store, "001@Broker@Demo", &page(&[1_000], (1_000, 2_000)));
+    save_for(&store, "002@Broker", &page(&[2_000], (2_000, 3_000)));
+    assert_eq!(broker_servers(&store), vec!["Broker", "Broker@Demo"]);
+    store.clear_broker("Broker@Demo").expect("clear broker");
+    assert_eq!(broker_servers(&store), vec!["Broker"]);
+    assert!(answer_for(&store, "001@Broker@Demo", (1_000, 2_000), MAX_TICKS).is_none());
+    assert!(answer_for(&store, "002@Broker", (2_000, 3_000), MAX_TICKS).is_some());
+}
+
+#[test]
+fn clear_unknown_broker_keeps_every_block() {
+    let store = in_memory_store();
+    save_for(&store, "001@Broker", &page(&[1_000], (1_000, 2_000)));
+    let sizes_before = stored_brokers(&store);
+    store.clear_broker("Unknown").expect("clear broker");
+    assert_eq!(stored_brokers(&store), sizes_before);
+    assert!(answer_for(&store, "001@Broker", (1_000, 2_000), MAX_TICKS).is_some());
 }

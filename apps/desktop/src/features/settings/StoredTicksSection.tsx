@@ -1,107 +1,74 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { ErrorNotification } from '../../shared/ui/notification/ErrorNotifications';
-import { clearTickStore, loadTickStoreSize } from './appSettingsCommands';
+import type { TickStoreBroker } from './appSettingsCommands';
 import { formatByteSize } from './formatByteSize';
+import { StoredTicksBrokerList } from './StoredTicksBrokerList';
+import { EMPTY_TICK_STORE_BYTES, useStoredTicks, type StoredTicksState } from './useStoredTicks';
 
-const READ_FAILURE_MESSAGE = 'Could not read the stored ticks.';
-const CLEAR_FAILURE_MESSAGE = 'Could not clear the stored ticks.';
-const EMPTY_TICK_STORE_BYTES = 0;
+const NO_BROKERS: readonly TickStoreBroker[] = [];
 
-type StoredTicksSize = { phase: 'reading' } | { phase: 'failed' } | { phase: 'ready'; bytes: number };
-
-function failureMessage(failure: unknown, fallback: string): string {
-  return typeof failure === 'string' && failure.length > 0 ? failure : fallback;
-}
-
-function sizeLine(size: StoredTicksSize): string {
-  if (size.phase === 'reading') {
+function sizeLine(state: StoredTicksState, totalBytes: number): string {
+  if (state.phase === 'reading') {
     return 'Reading size…';
   }
-  if (size.phase === 'failed') {
+  if (state.phase === 'failed') {
     return 'Size: unavailable';
   }
-  return `Size: ${formatByteSize(size.bytes)}`;
+  return `Size: ${formatByteSize(totalBytes)}`;
 }
 
-/** App Settings -> MT5 setup: the disk space stored ticks take, with a button that clears them. */
+/** App Settings -> MT5 setup: the disk space stored ticks take per broker, with buttons that clear them. */
 export function StoredTicksSection() {
-  const [size, setSize] = useState<StoredTicksSize>({ phase: 'reading' });
-  const [clearing, setClearing] = useState(false);
-  const [error, setError] = useState<string>();
-  const [readAttempt, setReadAttempt] = useState(0);
-  const mounted = useRef(true);
+  const { state, totalBytes, clearing, error, clearBroker, clearAll } = useStoredTicks();
+  const clearAllButton = useRef<HTMLButtonElement>(null);
+  const focusedBroker = useRef<string | null>(null);
 
   useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    let current = true;
-    loadTickStoreSize().then(
-      (bytes) => {
-        if (!current) {
-          return;
-        }
-        setSize({ phase: 'ready', bytes });
-      },
-      (failure: unknown) => {
-        if (!current) {
-          return;
-        }
-        setSize({ phase: 'failed' });
-        setError(failureMessage(failure, READ_FAILURE_MESSAGE));
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [readAttempt]);
-
-  const canClear = size.phase === 'ready' && size.bytes > EMPTY_TICK_STORE_BYTES && !clearing;
-
-  async function clearStoredTicks() {
-    setClearing(true);
-    setError(undefined);
-    try {
-      await clearTickStore();
-      if (!mounted.current) {
-        return;
-      }
-      setSize({ phase: 'reading' });
-      setReadAttempt((attempt) => attempt + 1);
-    } catch (failure) {
-      if (mounted.current) {
-        setError(failureMessage(failure, CLEAR_FAILURE_MESSAGE));
-      }
-    } finally {
-      if (mounted.current) {
-        setClearing(false);
-      }
-    }
-  }
-
-  function onClearClick() {
-    if (!canClear) {
+    const focusedServer = focusedBroker.current;
+    if (focusedServer === null) {
       return;
     }
-    void clearStoredTicks();
-  }
+    if (state.phase === 'ready' && state.brokers.some((broker) => broker.server === focusedServer)) {
+      return;
+    }
+    focusedBroker.current = null;
+    if (document.activeElement === document.body) {
+      clearAllButton.current?.focus();
+    }
+  }, [state]);
+
+  const canClearAll = totalBytes > EMPTY_TICK_STORE_BYTES && clearing === null;
+  const clearingAll = clearing?.kind === 'all';
+  const brokers = state.phase === 'ready' ? state.brokers : NO_BROKERS;
 
   return (
     <>
       <h3>Stored ticks</h3>
       <p aria-live="polite" className="settings-stored-ticks-size">
-        {sizeLine(size)}
+        {sizeLine(state, totalBytes)}
       </p>
-      <button type="button" className="settings-clear-ticks-button" aria-disabled={!canClear} onClick={onClearClick}>
-        {clearing ? 'Clearing…' : 'Clear stored ticks'}
+      {brokers.length > 0 && (
+        <StoredTicksBrokerList
+          brokers={brokers}
+          clearing={clearing}
+          onClearBroker={clearBroker}
+          onFocusBroker={(server) => {
+            focusedBroker.current = server;
+          }}
+        />
+      )}
+      <button
+        ref={clearAllButton}
+        type="button"
+        className="settings-clear-ticks-button"
+        aria-disabled={!canClearAll}
+        onClick={clearAll}
+      >
+        {clearingAll ? 'Clearing…' : 'Clear all stored ticks'}
       </button>
       <p className="settings-hint">
-        Ticks of past days are kept on this device, so charts built from ticks open without downloading them again.
-        Clearing them deletes no chart, drawing or setting.
+        Ticks of past days are kept on this device, so charts built from ticks open without downloading them again. A
+        broker lists all of its accounts together. Clearing deletes no chart, drawing or setting.
       </p>
       {error && <ErrorNotification message={error} />}
     </>

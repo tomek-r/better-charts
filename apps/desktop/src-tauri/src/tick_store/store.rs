@@ -53,11 +53,24 @@ WHERE account_key = ?1 AND symbol = ?2 AND from_ms = ?3 AND ticks = ?4";
 
 const DELETE_ALL_BLOCKS_SQL: &str = "DELETE FROM tick_blocks";
 
+/// Deletes the blocks whose account key belongs to the queried server, cut out
+/// the same way as `BROKER_SIZES_SQL`; equality keeps `%` and `_` literal.
+const DELETE_BROKER_BLOCKS_SQL: &str = "\
+DELETE FROM tick_blocks
+WHERE substr(account_key, instr(account_key, '@') + 1) = ?1";
+
 const INSERT_BLOCK_SQL: &str = "\
 INSERT INTO tick_blocks (account_key, symbol, from_ms, to_ms, tick_size, ticks)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
 
-const STORED_BYTES_SQL: &str = "SELECT coalesce(sum(length(ticks)), 0) FROM tick_blocks";
+/// One row per broker server: the account key's slice after its first `@`, or
+/// the whole key when it holds none (`instr` answers 0, so the slice starts at 1).
+const BROKER_SIZES_SQL: &str = "\
+SELECT substr(account_key, instr(account_key, '@') + 1) AS server,
+       coalesce(sum(length(ticks)), 0) AS bytes
+FROM tick_blocks
+GROUP BY server
+ORDER BY server";
 
 /// Errors raised while reading or writing stored ticks.
 #[derive(Debug, Error)]
@@ -66,6 +79,14 @@ pub(super) enum TickStoreError {
     Block(#[from] TickBlockError),
     #[error(transparent)]
     Store(#[from] StoreError),
+}
+
+/// The bytes the stored ticks of one broker server hold.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BrokerTickSize {
+    pub(crate) server: String,
+    pub(crate) bytes: u64,
 }
 
 /// Raw ticks stored as binary blocks in a disposable SQLite file.
@@ -163,18 +184,36 @@ impl TickStore {
         }
     }
 
-    /// Returns the whole number of bytes held in stored tick blocks.
-    pub(super) fn stored_bytes(&self) -> Result<u64, StoreError> {
-        let bytes: i64 = self
-            .database
-            .read(|connection| Ok(connection.query_row(STORED_BYTES_SQL, [], |row| row.get(0))?))?;
-        Ok(u64::try_from(bytes).unwrap_or_default())
+    /// Returns the bytes each broker server holds over all its accounts and
+    /// symbols, sorted by server.
+    pub(super) fn broker_sizes(&self) -> Result<Vec<BrokerTickSize>, StoreError> {
+        self.database.read(|connection| {
+            let mut statement = connection.prepare(BROKER_SIZES_SQL)?;
+            let mut rows = statement.query([])?;
+            let mut sizes = Vec::new();
+            while let Some(row) = rows.next()? {
+                sizes.push(BrokerTickSize {
+                    server: row.get(0)?,
+                    bytes: u64::try_from(row.get::<_, i64>(1)?).unwrap_or_default(),
+                });
+            }
+            Ok(sizes)
+        })
     }
 
     /// Deletes every stored block and reclaims the disk space they used.
     pub(super) fn clear(&self) -> Result<(), StoreError> {
+        self.delete_blocks(DELETE_ALL_BLOCKS_SQL, rusqlite::params![])
+    }
+
+    /// Deletes the blocks of every account on `server` and reclaims their disk space.
+    pub(super) fn clear_broker(&self, server: &str) -> Result<(), StoreError> {
+        self.delete_blocks(DELETE_BROKER_BLOCKS_SQL, rusqlite::params![server])
+    }
+
+    fn delete_blocks(&self, sql: &str, params: &[&dyn rusqlite::ToSql]) -> Result<(), StoreError> {
         self.database.write(|connection| {
-            connection.execute(DELETE_ALL_BLOCKS_SQL, [])?;
+            connection.execute(sql, params)?;
             Ok(())
         })?;
         self.database.reclaim_space()
