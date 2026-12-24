@@ -8,9 +8,11 @@ import {
   useBridgePortfolio,
   useBridgeQuote,
   useBridgeQuoteSelector,
+  useSavedBarsShown,
 } from '../features/bridge/bridgeSelectors';
 import { useBridgeStreamEffects } from '../features/bridge/useBridgeStreamEffects';
 import { useChartBridgeEffects } from '../features/bridge/useChartBridgeEffects';
+import { useSavedBarsWriter } from '../features/bridge/savedBars/useSavedBarsWriter';
 import { useLastChartSelectionEffects } from '../features/bridge/lastChartSelection/useLastChartSelectionEffects';
 import { useChartWorkspaceRuntime } from '../features/chart/ChartWorkspaceProvider';
 import { useChartWorkspacePointerEffects } from '../features/chart/pointer/useChartWorkspacePointerEffects';
@@ -57,6 +59,7 @@ export function ChartLifecycle({ chart }: { chart: OpenChart }) {
   const isActiveChart = useCallback(() => isActiveChartKey(chartKey), [chartKey, isActiveChartKey]);
   return (
     <>
+      <SavedBarsWriter workspace={workspace} session={session} />
       <ChartInitialization workspace={workspace} session={session} />
       <ChartPositionOverlayStream workspace={workspace} session={session} isActiveChart={isActiveChart} />
       <ChartMarketEffects workspace={workspace} session={session} />
@@ -67,6 +70,15 @@ export function ChartLifecycle({ chart }: { chart: OpenChart }) {
       <ChartExecutionPort workspace={workspace} />
     </>
   );
+}
+
+/**
+ * Saves this chart's bars for the cache. It stands before ChartInitialization because layout cleanups run in
+ * tree order, so its cleanup still finds the bars before the renderer is destroyed.
+ */
+function SavedBarsWriter({ workspace, session }: ChartLifecycleScope) {
+  useSavedBarsWriter(workspace, session);
+  return null;
 }
 
 /** Builds this chart's renderer and answers the Escape key that cancels its drawing tool. */
@@ -134,7 +146,15 @@ function ChartMarketEffects({ workspace, session }: ChartLifecycleScope) {
   const loadingTimeframe = useStore(session.stores.market, (m) => m.loadingTimeframe);
   const status = useBridgeConnectionSelector((c) => c.status);
   const quote = useBridgeQuote();
-  useChartWorkspaceChartEffects(workspace, { ...session, ...market, loadingTimeframe, status, quote });
+  const savedBarsShown = useSavedBarsShown();
+  useChartWorkspaceChartEffects(workspace, {
+    ...session,
+    ...market,
+    loadingTimeframe,
+    status,
+    quote,
+    savedBarsShown,
+  });
   return null;
 }
 

@@ -215,6 +215,7 @@ export function useChartWorkspaceChartEffects(
     | 'status'
   > & {
     quote: QuoteSnapshot | undefined;
+    savedBarsShown: boolean;
   },
 ): void {
   const { chart, setPendingModification, priceLinesState } = workspace;
@@ -222,6 +223,7 @@ export function useChartWorkspaceChartEffects(
     instrument,
     quote,
     loadingTimeframe,
+    savedBarsShown,
     snapshot,
     setLoadingTimeframe,
     setChartError,
@@ -296,12 +298,15 @@ export function useChartWorkspaceChartEffects(
   useEffect(() => {
     const state = priceLinesRef.current;
     state.digits = instrument?.digits ?? (quote ? quoteDigits(quote.bid, quote.ask) : 2);
-    chart.current?.setPricePrecision(state.digits);
+    // The saved picture keeps its own decimals while it shows, so live precision waits for the live window.
+    if (!savedBarsShown) {
+      chart.current?.setPricePrecision(state.digits);
+    }
     state.ask = quote && Number(quote.ask) > 0 ? Number(quote.ask) : undefined;
     state.bid = quote && Number(quote.bid) > 0 ? Number(quote.bid) : undefined;
     chart.current?.setBidAskPrices(state.ask, state.bid);
     chart.current?.setQuoteClock(quote);
-  }, [chart, instrument?.digits, priceLinesRef, quote]);
+  }, [chart, instrument?.digits, priceLinesRef, quote, savedBarsShown]);
   useEffect(() => {
     chart.current?.setCountdownPending(loadingTimeframe !== undefined);
     if (loadingTimeframe && snapshot.timeframe === loadingTimeframe) {

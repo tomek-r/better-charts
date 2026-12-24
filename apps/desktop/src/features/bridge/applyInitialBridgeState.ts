@@ -23,6 +23,7 @@ type ChartStateSession = Pick<
   | 'setQuote'
   | 'setLatestCandle'
   | 'setChartError'
+  | 'setSavedBarsShown'
   | 'dataKeyRef'
   | 'currentSymbol'
   | 'currentTimeframe'

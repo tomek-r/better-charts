@@ -53,6 +53,7 @@ type TickBarsSession = Pick<
   | 'setLatestCandle'
   | 'setSnapshot'
   | 'setChartError'
+  | 'setSavedBarsShown'
 >;
 
 /** What putting a tick read's window on screen needs: the chart, and the session that records the selection. */

@@ -3,6 +3,7 @@ import {
   useBridgeConnectionSelector,
   useBridgeMarketSelector,
   useHasCandles,
+  useSavedBarsShown,
   useSavedChartNamed,
 } from './bridgeSelectors';
 import { useEveryOpenChart, type ChartMarketState } from '../open-charts/OpenChartsProvider';
@@ -41,11 +42,13 @@ export function useChartCannotBeDrawn(): boolean {
 export function useChartLoadingMarketData(): boolean {
   const { tauriAvailable, connected } = useConnectionReach();
   const symbolLoading = useBridgeMarketSelector((market) => market.symbolLoading);
+  const savedBarsShown = useSavedBarsShown();
   const savedChartNamed = useSavedChartNamed();
   const hasCandles = useHasCandles();
   // The opaque screen would cover the symbol search, so it leaves while the notice names the saved chart: the
   // user can then reach another symbol, whether its restore keeps asking or its timeframe is not offered.
-  if (savedChartNamed) {
+  // Saved bars are a picture, so a chart that shows them waits for no live data.
+  if (savedChartNamed || savedBarsShown) {
     return false;
   }
   return symbolLoading || (tauriAvailable && connected && !hasCandles);
@@ -53,8 +56,9 @@ export function useChartLoadingMarketData(): boolean {
 
 /** Whether one chart still waits for its market data, read from that chart's own market state. */
 function marketWaitsForData(market: ChartMarketState, connectedBridge: boolean): boolean {
-  // The opaque screen leaves while the notice names the saved chart, so its symbol search stays reachable.
-  if (market.retriedSavedSymbol !== undefined || market.unservedSavedChart !== undefined) {
+  // The opaque screen leaves while the notice names the saved chart, so its symbol search stays reachable,
+  // and a chart showing saved bars waits for no live data.
+  if (market.savedBarsShown || market.retriedSavedSymbol !== undefined || market.unservedSavedChart !== undefined) {
     return false;
   }
   return market.symbolLoading || (connectedBridge && !marketHasCandles(market));

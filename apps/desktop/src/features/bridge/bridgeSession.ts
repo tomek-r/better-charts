@@ -73,6 +73,7 @@ export function createBridgeSession({ shared, workspace, selectionStorage }: Bri
     setHistoryUnavailable,
     setRetriedSavedSymbol,
     setUnservedSavedChart,
+    setSavedBarsShown,
   } = stores.market.setters;
   const historyWaitSetters = { setHistoryWaitStartedAtMs, setHistoryUnavailable, setHistoryWaitSymbol };
   const { setQuote } = stores.quote.setters;
@@ -224,6 +225,7 @@ export function createBridgeSession({ shared, workspace, selectionStorage }: Bri
     setHistoryUnavailable,
     setRetriedSavedSymbol,
     setUnservedSavedChart,
+    setSavedBarsShown,
     historyWaitSetters,
     setTauriAvailable,
     setLoadingTimeframe,

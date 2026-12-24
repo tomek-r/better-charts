@@ -317,6 +317,9 @@ export class ChartController {
   /** The base bars that draw about `bars` of the chart's own: a chart type draws a bar from several of them. */
   baseBarsFor = (bars: number): number => this.chartTypeBars.baseBarsFor(bars);
 
+  /** The newest of the chart's own candles, at most `limit`, copied. */
+  newestCandles = (limit: number): readonly Candle[] => this.chartTypeBars.newestCandles(limit);
+
   /** Calls back once the bars handed over last are on screen, which a chart type computes first. */
   afterBarsDrawn = (callback: () => void): void => this.chartTypeBars.afterBarsDrawn(callback);
 

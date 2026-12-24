@@ -33,6 +33,13 @@ const BROKER_SYMBOLS = [
   brokerSymbolFixture(NAS100, 'US Tech 100'),
 ];
 
+/** A reopened chart has no live window until the host offers one, so its snapshot has no candles. */
+const EMPTY_HOST_RESPONSES = {
+  responses: {
+    get_market_snapshot: { complete: false as const, candles: [] },
+  },
+};
+
 /** The chart tab list. */
 export function tabList(page: Page): Locator {
   return page.getByRole('tablist', { name: 'Chart tabs' });
@@ -62,8 +69,14 @@ function savedTabGroup(groupId: string, activeGroupId: string, options: SavedGro
  * Opens EURUSD on M5 as the tab on screen, GBPUSD on H1, and a two-chart USDJPY group. The broker
  * list also carries NAS100, the symbol the specs pick into a chart.
  */
-export async function openThreeTabs(page: Page): Promise<void> {
+export async function openThreeTabs(
+  page: Page,
+  options: { historyDelayMs?: number; emptyHost?: true } = {},
+): Promise<void> {
+  const { emptyHost, ...stubOptions } = options;
   await gotoWithStub(page, {
+    ...stubOptions,
+    ...(emptyHost === true ? EMPTY_HOST_RESPONSES : {}),
     chartGroups: [
       savedTabGroup(EURUSD_GROUP_ID, EURUSD_GROUP_ID, {
         layoutId: SINGLE_LAYOUT,

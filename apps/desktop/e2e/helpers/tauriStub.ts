@@ -443,6 +443,10 @@ export async function installTauriStub(
       'reorder_chart_groups',
       'close_chart_group',
     ];
+    /** The chart bar cache commands, answered from the page's own store. */
+    const CACHED_BARS_COMMANDS = ['load_cached_bars', 'save_cached_bars'];
+    /** The storage key the chart bar cache is kept under, beside the saved chart groups. */
+    const CACHED_BARS_STORAGE_KEY = `${chartStorage.groups}-cached-bars`;
 
     // A test seeds the drawings an earlier run saved. Filling only an empty store
     // keeps a reload in the same test on what the app has saved since.
@@ -719,6 +723,10 @@ export async function installTauriStub(
       activate_chart_group: 'reactive',
       reorder_chart_groups: 'reactive',
       close_chart_group: 'reactive',
+      // The chart's cached bars: one entry per chart and account, answered from the page's own store so a
+      // reopened chart starts on the bars it saved.
+      load_cached_bars: 'reactive',
+      save_cached_bars: 'reactive',
       // Event-result commands: resolve the invoke AND push the matching event.
       project_risk_preview: null,
       request_risk_preview: 'reactive',
@@ -814,6 +822,67 @@ export async function installTauriStub(
     /** The chart setting overrides the stub's backend holds right now, keyed the same way. */
     function storedChartSettings(): Record<string, unknown> {
       return storedBy(chartStorage.settingOverrides);
+    }
+
+    // ---- the chart bar cache: one entry per chart and account, ready for a reopened chart ----
+
+    /** The cached bars the stub's backend holds right now, keyed by chart and account. */
+    function cachedBarsInStore(): Record<string, StubCachedBars> {
+      return storedBy(CACHED_BARS_STORAGE_KEY) as Record<string, StubCachedBars>;
+    }
+
+    /** Writes the cached bars back, so a reload in the same test keeps what the app saved. */
+    function storeCachedBars(cachedBars: Record<string, StubCachedBars>): void {
+      sessionStorage.setItem(CACHED_BARS_STORAGE_KEY, JSON.stringify(cachedBars));
+    }
+
+    /** The key one chart's cached bars sit under: its chart and its account, kept apart by a newline. */
+    function cachedBarsKeyOf(args: Record<string, unknown>): string {
+      return `${String(args.chartId)}\n${String(args.accountKey)}`;
+    }
+
+    /** Keeps the bars `save_cached_bars` was given under the chart and account it names. */
+    function saveCachedBars(args: Record<string, unknown>): void {
+      const cachedBars = cachedBarsInStore();
+      cachedBars[cachedBarsKeyOf(args)] = {
+        symbol: String(args.symbol),
+        interval: String(args.interval),
+        bars: Array.isArray(args.bars) ? args.bars : [],
+      };
+      storeCachedBars(cachedBars);
+    }
+
+    /** The bars saved for a chart and account while they match `symbol` and `interval`, else null. */
+    function loadCachedBars(args: Record<string, unknown>): unknown[] | null {
+      const cached = cachedBarsInStore()[cachedBarsKeyOf(args)];
+      if (cached === undefined) {
+        return null;
+      }
+      if (cached.symbol !== String(args.symbol) || cached.interval !== String(args.interval)) {
+        return null;
+      }
+      return cached.bars;
+    }
+
+    /** Drops the cached bars of every chart in `chartIds`, once their group closes. */
+    function forgetCachedBarsOf(chartIds: readonly string[]): void {
+      const cachedBars = cachedBarsInStore();
+      const closingChartIds = new Set(chartIds);
+      for (const key of Object.keys(cachedBars)) {
+        if (closingChartIds.has(key.split('\n')[0])) {
+          delete cachedBars[key];
+        }
+      }
+      storeCachedBars(cachedBars);
+    }
+
+    /** The chart bar cache commands, answered from the page's own store as the app's backend answers them. */
+    function runCachedBars(cmd: string, args: Record<string, unknown>): unknown {
+      if (cmd === 'load_cached_bars') {
+        return loadCachedBars(args);
+      }
+      saveCachedBars(args);
+      return null;
     }
 
     // ---- the saved chart groups: the tabs, their charts and each chart's selection ----
@@ -970,6 +1039,7 @@ export async function installTauriStub(
         throw new Error(ACTIVE_TAB_CANNOT_CLOSE);
       }
       storeGroups(groups.filter((group) => group !== closing));
+      forgetCachedBarsOf(closing.charts.map((chart) => chart.chartId));
     }
 
     /** The open charts `show_charts` lists, refusing a list the app's own backend refuses, and changes none. */
@@ -1798,6 +1868,9 @@ export async function installTauriStub(
       if (CHART_GROUP_COMMANDS.includes(cmd)) {
         return runChartGroups(cmd, args);
       }
+      if (CACHED_BARS_COMMANDS.includes(cmd)) {
+        return runCachedBars(cmd, args);
+      }
       if (cmd === 'close_position') {
         // The host answers a close with the id of the command it registered; a fresh one per close keeps them apart.
         return `cmd-close-${++closeSeq}`;
@@ -2462,6 +2535,24 @@ export async function storedChartGroups(page: Page): Promise<StubChartGroup[]> {
   return page.evaluate(
     (key) => JSON.parse(sessionStorage.getItem(key) ?? '[]') as StubChartGroup[],
     STUB_CHART_GROUPS_KEY,
+  );
+}
+
+/** The storage key the chart bar cache is kept under, matching the stub's own key. */
+export const STUB_CACHED_BARS_KEY = `${STUB_CHART_GROUPS_KEY}-cached-bars`;
+
+/** One chart's cached bars as the stub's backend keeps them: what they describe and the bars themselves. */
+type StubCachedBars = {
+  symbol: string;
+  interval: string;
+  bars: unknown[];
+};
+
+/** The cached bars the stub's backend holds right now, keyed by chart and account. */
+export async function storedCachedBars(page: Page): Promise<Record<string, StubCachedBars>> {
+  return page.evaluate(
+    (key) => JSON.parse(sessionStorage.getItem(key) ?? '{}') as Record<string, StubCachedBars>,
+    STUB_CACHED_BARS_KEY,
   );
 }
 

@@ -49,8 +49,14 @@ const REQUEST_HISTORY = 'request_history';
 /** The command by which the window asks the host for an older page of bars. */
 const REQUEST_HISTORY_PAGE = 'request_history_page';
 
-/** The command a chart of a hidden tab may still receive: the one that stops its tick bars. */
-const COMMANDS_HIDDEN_CHARTS_KEEP = ['stop_chart_tick_bars'];
+/** The command by which the window stops a chart's tick bars. */
+const STOP_CHART_TICK_BARS = 'stop_chart_tick_bars';
+
+/** The command by which the window writes a hidden chart's last bars to its local bar file. */
+const SAVE_CACHED_BARS = 'save_cached_bars';
+
+/** The commands a hidden tab's chart may still receive: its tick stop and the write of its last bars. */
+const COMMANDS_HIDDEN_CHARTS_KEEP = [STOP_CHART_TICK_BARS, SAVE_CACHED_BARS];
 
 /** The command that sends a staged order to the host. */
 const SUBMIT_ORDER = 'submit_order';
@@ -61,6 +67,9 @@ const CHART_PANE = '.chart-pane';
 /** How many trend lines the drawing test leaves on the pane it clicks and on the pane it leaves alone. */
 const ONE_TREND_LINE = 1;
 const NO_TREND_LINE = 0;
+
+/** How many times a hidden tab's chart writes its last bars to the local bar file. */
+const ONE_SAVED_BARS_WRITE = 1;
 
 /** The name of the tab bar's plus button, which opens a new chart tab. */
 const ADD_TAB_BUTTON = 'New tab';
@@ -143,6 +152,11 @@ function commandsNamingHiddenCharts(commands: SentCommand[], hiddenChartIds: str
       chartId !== undefined && hiddenChartIds.includes(chartId) && !COMMANDS_HIDDEN_CHARTS_KEEP.includes(command.cmd)
     );
   });
+}
+
+/** How many times the window wrote `chartId`'s last bars to the local bar file. */
+function savedBarsWritesFor(commands: SentCommand[], chartId: string): number {
+  return commands.filter((command) => command.cmd === SAVE_CACHED_BARS && chartIdOf(command) === chartId).length;
 }
 
 /** The commands sent from the newest show_charts that lists `chartId` onwards. */
@@ -250,7 +264,7 @@ test('a switch shows a tab charts before any command naming them, then activates
   expect(shown?.args).toMatchObject({ activeChartId: USDJPY_FIRST_CHART_ID });
 });
 
-test('after a switch no command names a hidden tab chart except the tick stop', async ({ page }) => {
+test('after a switch a hidden tab chart only stops its tick bars and saves its bars once', async ({ page }) => {
   await openThreeTabs(page);
 
   await chartTab(page, GBPUSD_TAB).click();
@@ -259,6 +273,9 @@ test('after a switch no command names a hidden tab chart except the tick stop', 
 
   const commandsSinceSwitch = await commandsSinceShow(page, GBPUSD_CHART_ID);
   expect(commandsNamingHiddenCharts(commandsSinceSwitch, CHARTS_HIDDEN_BY_GBPUSD_TAB)).toEqual([]);
+  for (const hiddenChartId of CHARTS_HIDDEN_BY_GBPUSD_TAB) {
+    expect(savedBarsWritesFor(commandsSinceSwitch, hiddenChartId)).toBeLessThanOrEqual(ONE_SAVED_BARS_WRITE);
+  }
 });
 
 test('switching away and back asks the host for the chart bars again', async ({ page }) => {

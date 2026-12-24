@@ -19,6 +19,7 @@ type SnapshotTarget = {
     | 'latestCandleRef'
     | 'setLatestCandle'
     | 'setChartError'
+    | 'setSavedBarsShown'
     | 'mt5TimeframeRef'
   >;
 };
@@ -70,6 +71,7 @@ export function applyAcceptedSnapshot(
     latestCandleRef,
     setLatestCandle,
     setChartError,
+    setSavedBarsShown,
   } = session;
   const timeframe = accepted.timeframe ?? DEFAULT_TIMEFRAME;
   // The bridge and the EA know native series only: an aggregated interval is acknowledged and
@@ -86,6 +88,8 @@ export function applyAcceptedSnapshot(
   currentTimeframe.current = timeframe;
   latestCandleRef.current = accepted.candles[accepted.candles.length - 1];
   setLatestCandle(latestCandleRef.current);
+  // The live window's bars replace the saved picture whole, so it is off the chart from here on.
+  setSavedBarsShown(false);
   chartRef.current?.setSymbol(accepted.symbol ?? '');
   const preserved = chartRef.current?.replaceHistory(accepted.candles, { timeframe, viewportMode }) ?? false;
   if (replaced && !preserved) {

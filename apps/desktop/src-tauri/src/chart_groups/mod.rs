@@ -16,7 +16,9 @@ mod tests_closed_work;
 #[cfg(test)]
 mod tests_tabs;
 
+use crate::bar_cache::BarCacheState;
 use crate::chart_database::{run_blocking, ChartScope};
+use error::ChartGroupError;
 use serde_json::Value;
 use sqlite_group_store::SqliteGroupStore;
 use sqlite_store::{SqliteDatabase, StoreError};
@@ -60,10 +62,26 @@ impl ChartGroupState {
         Ok(active_group.active_chart_id.clone())
     }
 
+    /// The id of every chart the open groups hold: the charts whose cached bars stay worth
+    /// keeping.
+    pub(crate) fn open_chart_ids(&self) -> Result<Vec<String>, String> {
+        chart_ids_of(self.0.as_ref())
+    }
+
     /// A handle the blocking thread can own, so the command borrows nothing across it.
     fn store(&self) -> Arc<dyn ChartGroupStore> {
         Arc::clone(&self.0)
     }
+}
+
+/// The id of every chart in every open group, in order.
+fn chart_ids_of(store: &dyn ChartGroupStore) -> Result<Vec<String>, String> {
+    let groups = store.load_groups().map_err(|error| error.to_string())?;
+    Ok(groups
+        .into_iter()
+        .flat_map(|group| group.charts)
+        .map(|chart| chart.chart_id)
+        .collect())
 }
 
 /// Every open group in order with its charts in order. A database without an open group answers
@@ -132,14 +150,23 @@ pub(crate) async fn reorder_chart_groups(
     .await
 }
 
-/// Closes one tab the window is not showing, keeping everything its charts saved.
+/// Closes one tab the window is not showing, keeping everything its charts saved. The cached
+/// bars no open tab still holds are dropped on the blocking thread, and a cache that cannot
+/// prune never fails the close.
 #[tauri::command]
 pub(crate) async fn close_chart_group(
     state: tauri::State<'_, ChartGroupState>,
+    bar_cache: tauri::State<'_, BarCacheState>,
     group_id: String,
 ) -> Result<(), String> {
     let store = state.store();
-    run_blocking(UNAVAILABLE_MESSAGE, move || store.close_group(&group_id)).await
+    let cache = bar_cache.inner().clone();
+    run_blocking(UNAVAILABLE_MESSAGE, move || {
+        store.close_group(&group_id)?;
+        cache.keep_open_charts(chart_ids_of(store.as_ref()));
+        Ok::<(), ChartGroupError>(())
+    })
+    .await
 }
 
 /// Appends a chart on the default template to one open group and answers with it.

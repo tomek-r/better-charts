@@ -1,6 +1,7 @@
 //! Tauri application entry point: bridge wiring and command registration.
 
 mod app_settings;
+mod bar_cache;
 mod bridge;
 mod chart_database;
 mod chart_drawings;
@@ -21,6 +22,7 @@ mod runtime_config;
 mod test_clock;
 
 use app_settings::{get_app_settings, save_app_settings, AppSettingsState};
+use bar_cache::{load_cached_bars, save_cached_bars, BarCacheState};
 use bridge::chart_registry::ChartId;
 use bridge::chart_tick_bars::{
     request_older_chart_tick_bars, show_chart_tick_bars, stop_chart_tick_bars,
@@ -190,6 +192,8 @@ pub fn run() {
     let chart_drawings = ChartDrawingsState::from_database(chart_database.clone());
     let chart_groups = ChartGroupState::from_database(chart_database.clone());
     let chart_settings = ChartSettingsState::from_database(chart_database);
+    let bar_cache = BarCacheState::open(app_data_dir());
+    bar_cache.keep_open_charts(chart_groups.open_chart_ids());
     let first_chart_id = first_chart_id_or_default(chart_groups.first_chart_id());
     let bridge_state = BridgeState::with_first_chart(first_chart_id);
     let mt5_backend = Mt5BackendState::new(app_settings.backend_config());
@@ -202,6 +206,7 @@ pub fn run() {
         .manage(bridge_endpoint)
         .manage(chart_drawings)
         .manage(chart_groups)
+        .manage(bar_cache)
         .manage(chart_settings)
         .manage(ChosenInstallation::default())
         .manage(bridge_state.clone())
@@ -221,6 +226,8 @@ pub fn run() {
             reorder_chart_groups,
             close_chart_group,
             take_over_closed_chart_work,
+            load_cached_bars,
+            save_cached_bars,
             load_chart_settings,
             save_chart_setting_overrides,
             set_chart_footprint,

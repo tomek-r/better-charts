@@ -1,4 +1,4 @@
-import { useBridgeChartState } from '../bridge/bridgeSelectors';
+import { useBridgeChartState, useSavedBarsShown } from '../bridge/bridgeSelectors';
 import { useBridgeRefusal } from '../bridge/useBridgeRefusal';
 import { useChartLoadWait } from '../bridge/useChartCannotBeDrawn';
 import { useChartResources } from './ChartWorkspaceProvider';
@@ -7,6 +7,7 @@ import { useErrorNotification } from '../../shared/ui/notification/ErrorNotifica
 import { LoadingMessage } from '../../shared/ui/loading/LoadingMessage';
 import { HistoryWaitNotice } from './historyWait/HistoryWaitNotice';
 import { OlderBarsProgress } from './olderBars/OlderBarsProgress';
+import { SavedBarsCover } from './savedBars/SavedBarsCover';
 import { useBridgeReconnectWait } from '../settings/setup/useBridgeReconnectWait';
 import { useLoadingStageText } from '../bridge/useLoadingStage';
 import { useChartContextMenu } from './contextMenu/useChartContextMenu';
@@ -37,12 +38,16 @@ function ChartFrame({
   children?: ReactNode;
 }) {
   const { chartHost } = useChartResources();
+  const savedBarsShown = useSavedBarsShown();
+  const hostClassName = savedBarsShown ? 'chart-host chart-host-saved-bars' : 'chart-host';
   const { onContextMenu, menu } = useChartContextMenu();
   const scalesAndLinesMenu = useScalesAndLinesMenu();
 
   return (
     <div className="chart-frame" onContextMenu={onContextMenu}>
-      <div ref={chartHost} className="chart-host" aria-label="Market chart" tabIndex={0} />
+      {/* Saved bars are a picture: the host stays out of the keyboard's reach until live data lands. */}
+      <div ref={chartHost} className={hostClassName} aria-label="Market chart" tabIndex={0} inert={savedBarsShown} />
+      <SavedBarsCover />
       <OlderBarsProgress />
       {children}
       {menu}

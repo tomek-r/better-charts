@@ -52,6 +52,7 @@ type BridgeMarketSession = Pick<
   | 'loadingTimeframeRef'
   | 'setLoadingTimeframe'
   | 'setChartError'
+  | 'setSavedBarsShown'
   | 'setSnapshot'
   | 'setLatestCandle'
   | 'setQuote'
@@ -458,6 +459,11 @@ export function createBridgeMarketRuntime(
   const clearChartForTickRead = (symbol: string, tickInterval: string) => {
     // The same symbol's bars are the ones its own read replaces: they keep drawing live until it does.
     if (currentSymbolRef.current === symbol) {
+      return;
+    }
+    // The saved picture on the chart stays until the tick read's opening draw replaces it, so the chart
+    // never empties a picture the read is about to draw over.
+    if (stores.market.getState().savedBarsShown) {
       return;
     }
     const accepted: MarketSnapshot = { symbol, timeframe: tickInterval, complete: true, candles: [] };

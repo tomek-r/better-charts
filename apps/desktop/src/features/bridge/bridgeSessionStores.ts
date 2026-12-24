@@ -44,6 +44,11 @@ interface BridgeMarketStoreState {
   retriedSavedSymbol: string | undefined;
   /** The saved chart whose timeframe the terminal does not offer; the chart stays empty until the user picks. */
   unservedSavedChart: LastChartSelection | undefined;
+  /**
+   * True while the chart draws the bars saved for the window it is about to be asked for, as a picture
+   * that window's live bars replace whole.
+   */
+  savedBarsShown: boolean;
 }
 
 interface BridgeQuoteStoreState {
@@ -93,6 +98,7 @@ export function createBridgeSessionStores(shared: SharedBridgeStores) {
       historyUnavailable: undefined,
       retriedSavedSymbol: undefined,
       unservedSavedChart: undefined,
+      savedBarsShown: false,
     }),
     quote: createFieldStore<BridgeQuoteStoreState>({ quote: undefined }),
   };
