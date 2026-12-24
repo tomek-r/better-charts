@@ -618,13 +618,43 @@ Known gaps:
 - With Date range on, dragging a divider or switching the account is not held back: the other charts keep
   following the active one while its size or data changes.
 - Charts built from ticks, and Renko-like styles, neither lead nor follow Date range: they have no even time axis.
-- Fixed-range profiles of two charts download their ticks separately; their raw tick cache is per chart.
+- Fixed-range profiles of two charts download their ticks separately; their raw tick cache is per chart, and the
+  local tick store does not serve them (see [Stored ticks](#stored-ticks)).
 - Closing a tab does not keep its layout; the work of each symbol returns when that symbol is opened.
 - The order dispatch time with eight live feeds is not measured, and EA 1.031 is not compiled in this
   environment. `InpBridgeTimingLog` prints the times to compare (see the
   [bridge guide](../mql5/bridge/README.md)).
 
 Frame times and repaints with eight charts: [performance notes](performance/multi-chart.md).
+
+## Stored ticks
+
+Raw ticks of ended broker days are read from MT5 once and kept in `tick-store.sqlite3` in the app data folder,
+as binary blocks per account and symbol. A chart built from ticks that is opened again, scrolled back or restored
+after an app restart takes them from there, and MT5's one tick request at a time stays free for ticks the app does
+not have yet.
+
+- **What is kept.** Ticks before the start of the broker's running day, from pages the history reader 1.008 reports
+  as `synchronized`. A page cut at the tick limit counts only up to its last tick, because more ticks of that
+  millisecond may follow. Prices keep their exact decimal text.
+- **What it answers.** A read whose window the store holds completely. It is looked up once, when its turn to go to
+  MT5 comes, and is answered through the same path as a page from MT5. Any other read goes to MT5 in full.
+- **Trading.** The lookup and the save hold no session lock, so an order never waits on the disk. Stored ticks are
+  display data and never feed an order.
+- **Damage.** A block that fails its checksum is dropped and read from MT5 again; an unusable file is replaced; a
+  file that cannot be opened leaves every read going to MT5. A changed tick size drops the ticks of that symbol.
+- **Settings.** App settings, MT5 setup, shows the size and clears the stored ticks, which gives the disk space back.
+
+Known gaps:
+
+- The running day always comes from MT5, because MT5 may still add late ticks to it. A window that reaches into it is
+  asked in full, also when its older part is stored.
+- Volume profile downloads and counted footprint pages neither use nor fill the store.
+- Nothing is kept until the account is bound and MT5 has reported the broker's clock.
+- A page without a single tick is not kept, so a closed day alone in a window is asked again.
+- A stored answer still waits for its turn behind a tick read MT5 is working on.
+- There is no size limit; generated ticks took about 8 bytes each.
+- The time saved on a real terminal is not measured, and history reader 1.008 is not compiled in this environment.
 
 ## Chart settings
 
