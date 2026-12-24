@@ -419,10 +419,21 @@ export async function installTauriStub(
     const CHART_NOT_SAVED = 'This chart is no longer saved';
     const GROUP_NOT_OPEN = 'This chart group is no longer open';
     const GROUP_FULL = 'A chart group cannot hold more charts';
+    /** What `show_charts` refuses an open list with: a repeated chart, a count out of bounds. */
+    const CHART_LISTED_TWICE = 'a chart is listed twice';
+    const OPEN_CHARTS_COUNT = 'between 1 and 8 charts can be open';
+    /** The chart `show_charts` makes active has to be one of the charts it lists. */
+    const ACTIVE_CHART_NOT_OPEN = 'the active chart is not open';
     /** The fields `save_chart_group` replaces on the group it names; the `groupId` only names it. */
     const SAVED_GROUP_FIELDS = ['name', 'layoutId', 'layoutSizes', 'sync', 'activeChartId'];
-    /** The four chart group commands, answered from the page's own store. */
-    const CHART_GROUP_COMMANDS = ['load_chart_groups', 'save_chart_selection', 'save_chart_group', 'create_chart'];
+    /** The chart group commands, answered from the page's own store. */
+    const CHART_GROUP_COMMANDS = [
+      'load_chart_groups',
+      'save_chart_selection',
+      'save_chart_group',
+      'create_chart',
+      'show_charts',
+    ];
 
     // A test seeds the drawings an earlier run saved. Filling only an empty store
     // keeps a reload in the same test on what the app has saved since.
@@ -694,6 +705,7 @@ export async function installTauriStub(
       save_chart_selection: 'reactive',
       save_chart_group: 'reactive',
       create_chart: 'reactive',
+      show_charts: 'reactive',
       // Event-result commands: resolve the invoke AND push the matching event.
       project_risk_preview: null,
       request_risk_preview: 'reactive',
@@ -872,7 +884,22 @@ export async function installTauriStub(
       return chart;
     }
 
-    /** The four chart group commands, answered from the page's own store as the app's backend answers them. */
+    /** The open charts `show_charts` lists, refusing a list the app's own backend refuses, and changes none. */
+    function showOpenCharts(args: Record<string, unknown>): void {
+      const raw = args.chartIds;
+      const chartIds = Array.isArray(raw) ? raw.map((chartId) => String(chartId)) : [];
+      if (chartIds.length === 0 || chartIds.length > MAX_GROUP_CHARTS) {
+        throw new Error(OPEN_CHARTS_COUNT);
+      }
+      if (new Set(chartIds).size !== chartIds.length) {
+        throw new Error(CHART_LISTED_TWICE);
+      }
+      if (!chartIds.includes(String(args.activeChartId))) {
+        throw new Error(ACTIVE_CHART_NOT_OPEN);
+      }
+    }
+
+    /** The chart group commands, answered from the page's own store as the app's backend answers them. */
     function runChartGroups(cmd: string, args: Record<string, unknown>): unknown {
       if (cmd === 'load_chart_groups') {
         return groupsInStore();
@@ -883,6 +910,10 @@ export async function installTauriStub(
       }
       if (cmd === 'save_chart_group') {
         saveChartGroup(args);
+        return null;
+      }
+      if (cmd === 'show_charts') {
+        showOpenCharts(args);
         return null;
       }
       return createGroupChart(args);

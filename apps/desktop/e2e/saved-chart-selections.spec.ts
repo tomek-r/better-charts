@@ -31,6 +31,7 @@ function savedChart(selections: ReadonlyMap<string, ChartSelection>): SavedChart
 function backendWithSave(saveSelection: ChartGroupsBackend['saveSelection']): ChartGroupsBackend {
   return {
     loadGroups: async () => [],
+    showCharts: async () => undefined,
     saveGroup: async () => undefined,
     createChart: async () => {
       throw new Error('createChart is not part of these tests');

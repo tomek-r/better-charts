@@ -14,6 +14,8 @@ export interface OpenChartsFields {
   charts: readonly OpenChart[];
   /** The key of the chart the header, the order ticket and the settings read. */
   activeKey: string;
+  /** The saved group the window shows; absent while the window has no saved group to open. */
+  group: ChartGroup | undefined;
 }
 
 export type OpenChartsStore = FieldStore<OpenChartsFields>;
@@ -25,17 +27,13 @@ export interface SavedChartGroups {
   readonly onSaveFailed: (error: unknown) => void;
 }
 
-/** The active chart of the window's active group, which is the chart it opens on. */
-function activeSavedChartOf(groups: readonly ChartGroup[]): SavedChart {
+/** The active group of the saved list: the one tab the window shows. */
+function activeGroupOf(groups: readonly ChartGroup[]): ChartGroup {
   const group = groups.find((entry) => entry.isActive);
   if (group === undefined) {
     throw new Error('The saved chart groups hold no active group.');
   }
-  const chart = group.charts.find((entry) => entry.chartId === group.activeChartId);
-  if (chart === undefined) {
-    throw new Error('The active group holds no active chart.');
-  }
-  return chart;
+  return group;
 }
 
 /** Whether `chart` is the first chart of the first group, which imports the browser's saved window. */
@@ -43,33 +41,66 @@ function isFirstSavedChart(groups: readonly ChartGroup[], chart: SavedChart): bo
   return groups[0]?.charts[0] === chart;
 }
 
-/** A window's open charts: the active chart of its active saved group, or one chart without a saved id. */
+/**
+ * The chart the window opens on among the ones its layout shows: the group's active chart when the
+ * layout shows it, else the first chart the layout shows.
+ */
+function openingChartOf(group: ChartGroup, shown: readonly SavedChart[]): SavedChart {
+  const opening = shown.find((chart) => chart.chartId === group.activeChartId) ?? shown[0];
+  if (opening === undefined) {
+    throw new Error('The active group holds no chart the window shows.');
+  }
+  return opening;
+}
+
+/** One chart of the active group, opening on the chart it draws and keeping its own saved selections. */
+function openSavedChart(shared: SharedBridge, saved: SavedChartGroups, chart: SavedChart): OpenChart {
+  return createOpenChart({
+    shared,
+    key: chart.chartId,
+    chartId: chart.chartId,
+    selectionStorage: createSavedChartSelections({
+      backend: saved.backend,
+      chart,
+      imported: isFirstSavedChart(saved.groups, chart) ? browserSelectionStorage : undefined,
+      onSaveFailed: saved.onSaveFailed,
+    }),
+  });
+}
+
+/**
+ * A window's open charts: the charts its active saved group's layout shows, or one chart without a
+ * saved group to open. The charts the layout hides stay saved but get no records of their own.
+ */
 export function createOpenChartsStore(shared: SharedBridge, saved?: SavedChartGroups): OpenChartsStore {
   if (saved === undefined) {
     return createFieldStore<OpenChartsFields>({
       charts: [createOpenChart({ shared, key: FIRST_CHART_KEY })],
       activeKey: FIRST_CHART_KEY,
+      group: undefined,
     });
   }
-  const chart = activeSavedChartOf(saved.groups);
-  const key = chart.chartId;
-  const selectionStorage = createSavedChartSelections({
-    backend: saved.backend,
-    chart,
-    imported: isFirstSavedChart(saved.groups, chart) ? browserSelectionStorage : undefined,
-    onSaveFailed: saved.onSaveFailed,
-  });
+  const group = activeGroupOf(saved.groups);
+  const shown = group.charts.slice(0, group.layout.paneCount);
+  const activeKey = openingChartOf(group, shown).chartId;
+  const charts = shown.map((chart) => openSavedChart(shared, saved, chart));
   return createFieldStore<OpenChartsFields>({
-    charts: [createOpenChart({ shared, key, chartId: key, selectionStorage })],
-    activeKey: key,
+    charts,
+    activeKey,
+    group: { ...group, activeChartId: activeKey },
   });
+}
+
+/** The open chart `key` names; a key no chart has is a broken invariant, so it throws naming that key. */
+export function openChartOfKey(state: OpenChartsFields, key: string): OpenChart {
+  const chart = state.charts.find((entry) => entry.key === key);
+  if (chart === undefined) {
+    throw new Error(`No open chart has the key "${key}".`);
+  }
+  return chart;
 }
 
 /** The chart `activeKey` names; a key no chart has is a broken invariant, so it throws naming that key. */
 export function activeChartOf(state: OpenChartsFields): OpenChart {
-  const active = state.charts.find((chart) => chart.key === state.activeKey);
-  if (active === undefined) {
-    throw new Error(`No open chart has the key "${state.activeKey}".`);
-  }
-  return active;
+  return openChartOfKey(state, state.activeKey);
 }
