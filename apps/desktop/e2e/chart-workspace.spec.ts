@@ -5,7 +5,8 @@ import { DEFAULT_TIMEFRAME } from '../src/shared/bridge/timeframes';
 /**
  * One chart's workspace, created outside React: two workspaces share nothing, a level drag records its draft
  * and raises the trading sync tick by one, and the drag dispatches only through an open execution gate. Bridge
- * sessions on one shared part keep their own refs, stores and history requests.
+ * sessions on one shared part keep their own refs, stores and history requests. Settings and history records
+ * keep their own chart id, loaded state and steps, and start on the chart id their caller names.
  */
 
 test('two workspaces keep their own active tool and pending modification', async ({ page }) => {
@@ -87,4 +88,37 @@ test('a pick while the bridge is not connected asks nothing', async ({ page }) =
     return chartWorkspace.readUnconnectedBridgeSessionPick();
   });
   expect(pick).toEqual({ requestCount: 0, loadingTimeframe: 'none', marketLoadingTimeframe: 'none' });
+});
+
+test('two settings records keep their own chart id and loaded state', async ({ page }) => {
+  await gotoHarness(page, {});
+  const isolation = await page.evaluate(async () => {
+    const chartWorkspace = await (window as unknown as HarnessWindow).__E2E_HARNESS__.chartWorkspace();
+    return chartWorkspace.readChartSettingsRecordIsolation();
+  });
+  expect(isolation).toEqual({
+    firstChartId: 'chart-one',
+    secondChartId: 'none',
+    firstScopeKey: 'chart-one\naccount-one\nEURUSD',
+    secondHoldsNoState: true,
+  });
+});
+
+test('a settings record starts on the chart id it was built for', async ({ page }) => {
+  await gotoHarness(page, {});
+  const record = await page.evaluate(async () => {
+    const chartWorkspace = await (window as unknown as HarnessWindow).__E2E_HARNESS__.chartWorkspace();
+    return chartWorkspace.readChartSettingsRecordChartId();
+  });
+  expect(record).toEqual({ namedChartId: 'chart-one', unnamedChartId: 'none' });
+});
+
+test('two history records keep their own steps', async ({ page }) => {
+  await gotoHarness(page, {});
+  const isolation = await page.evaluate(async () => {
+    const chartWorkspace = await (window as unknown as HarnessWindow).__E2E_HARNESS__.chartWorkspace();
+    return chartWorkspace.readChartHistoryRecordIsolation();
+  });
+  expect(isolation.secondSteps).toEqual(isolation.freshSteps);
+  expect(isolation.firstSteps).not.toEqual(isolation.freshSteps);
 });

@@ -1,19 +1,11 @@
-import {
-  createContext,
-  useCallback,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-  type RefObject,
-} from 'react';
+import { createContext, useCallback, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useRequiredContext } from '../../../shared/context/useRequiredContext';
 import { samePlainValue } from '../../../shared/samePlainValue';
 import type { ChartDrawingRecord } from '../engine/drawings/drawingRecord';
 import { useChartResources } from '../ChartWorkspaceProvider';
 import { useChartSettings } from '../chartSettings/ChartSettingsProvider';
-import { ChartHistories, type ChartHistoryState, type ChartHistorySteps } from './chartHistory';
+import { type ChartHistories, type ChartHistoryState, type ChartHistorySteps } from './chartHistory';
+import { createChartHistoryRecord, type ChartHistoryRecord } from './chartHistoryRecord';
 
 /** What the history offers the chart: the ways to move through its steps. */
 export interface ChartHistoryCommands {
@@ -21,12 +13,8 @@ export interface ChartHistoryCommands {
   redo(): void;
 }
 
-/** The history itself, which the chart's recorder writes to. */
-export interface ChartHistoryRecording {
-  readonly histories: ChartHistories;
-  /** True between an undo or a redo and the render that shows it, which the recorder lowers. */
-  readonly restoringRef: RefObject<boolean>;
-}
+/** The history and its restoring flag, which the chart's recorder writes to. */
+export type ChartHistoryRecording = ChartHistoryRecord;
 
 /** The history of the chart with its commands, shared by its recorder and every undo and redo control. */
 interface ChartHistoryStore extends ChartHistoryRecording, ChartHistoryCommands {}
@@ -71,13 +59,11 @@ function restoreDrawings(drawings: ChartDrawings, records: ChartHistoryState['dr
 }
 
 /**
- * The chart's undo history: every change of its drawings and of the settings it keeps is one step,
- * and undo or redo puts one step back on the chart. The steps live as long as the chart does.
+ * The undo and redo of the chart a record holds: two places that show one chart move through its
+ * one history, and each step is put back on the chart once.
  */
-export function ChartHistoryProvider({ children }: { children: ReactNode }) {
-  // One history for the lifetime of the chart, so its steps outlive the scope on screen.
-  const [histories] = useState(() => new ChartHistories());
-  const restoringRef = useRef(false);
+export function ChartHistoryScope({ record, children }: { record: ChartHistoryRecord; children: ReactNode }) {
+  const { histories, restoringRef } = record;
   const { chart } = useChartResources();
   const { kept, keep } = useChartSettings();
 
@@ -100,18 +86,25 @@ export function ChartHistoryProvider({ children }: { children: ReactNode }) {
       // With nothing restored no render follows, and a flag left up would swallow the user's next step.
       restoringRef.current = drawingsRestored || settingsRestored;
     },
-    [chart, keep, kept],
+    [chart, keep, kept, restoringRef],
   );
 
   const undo = useCallback(() => restoreStep(() => histories.undo()), [histories, restoreStep]);
   const redo = useCallback(() => restoreStep(() => histories.redo()), [histories, restoreStep]);
 
-  const store = useMemo<ChartHistoryStore>(
-    () => ({ histories, restoringRef, undo, redo }),
-    [histories, redo, restoringRef, undo],
-  );
+  const store = useMemo<ChartHistoryStore>(() => ({ ...record, undo, redo }), [record, redo, undo]);
 
   return <ChartHistoryContext value={store}>{children}</ChartHistoryContext>;
+}
+
+/**
+ * The chart's undo history: every change of its drawings and of the settings it keeps is one step,
+ * and undo or redo puts one step back on the chart. The steps live as long as the chart does.
+ */
+export function ChartHistoryProvider({ children }: { children: ReactNode }) {
+  // One record for the lifetime of the chart, so its steps outlive the scope on screen.
+  const [record] = useState<ChartHistoryRecord>(createChartHistoryRecord);
+  return <ChartHistoryScope record={record}>{children}</ChartHistoryScope>;
 }
 
 /** The undo and redo commands of the chart's history. */

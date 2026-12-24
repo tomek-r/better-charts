@@ -1,5 +1,9 @@
 import { createChartWorkspace } from '../../src/features/chart/workspace/chartWorkspace';
 import type { Mt5DataAdapter } from '../../src/features/chart/engine/bars/mt5DataAdapter';
+import { DEFAULT_CHART_SETTINGS, withTimeZone } from '../../src/features/chart/chartSettings/chartSettings';
+import { createChartSettingsRecord, settingsState } from '../../src/features/chart/chartSettings/chartSettingsRecord';
+import type { ChartHistoryState } from '../../src/features/chart/history/chartHistory';
+import { createChartHistoryRecord } from '../../src/features/chart/history/chartHistoryRecord';
 import { createBridgeSession } from '../../src/features/bridge/bridgeSession';
 import { createSharedBridgeStores } from '../../src/features/bridge/bridgeSessionStores';
 import { createBridgeStartup } from '../../src/features/bridge/bridgeStartup';
@@ -13,6 +17,9 @@ const STOP_LOSS = 1.08;
 const SESSION_SYMBOL = 'EURUSD';
 const SESSION_GENERATION = 3;
 const SESSION_CHART_ERROR = 'history unavailable';
+const RECORD_CHART_ID = 'chart-one';
+const RECORD_SCOPE_KEY = `${RECORD_CHART_ID}\naccount-one\nEURUSD`;
+const TIME_ZONE_ALTERNATIVES = ['Asia/Tokyo', 'Europe/Berlin'] as const;
 
 const HELD_DRAFT: PendingModification = {
   kind: 'positionModify',
@@ -171,5 +178,54 @@ export async function readUnconnectedBridgeSessionPick() {
     requestCount: requests.length,
     loadingTimeframe: session.loadingTimeframeRef.current ?? 'none',
     marketLoadingTimeframe: session.stores.market.getState().loadingTimeframe ?? 'none',
+  };
+}
+
+/** A time zone the default settings do not show, so a step built with it differs from them. */
+function alternateTimeZone(): string {
+  const [first, second] = TIME_ZONE_ALTERNATIVES;
+  return DEFAULT_CHART_SETTINGS.timeZone === first ? second : first;
+}
+
+/** Two settings records: the chart id and the loaded state of one never reach the other. */
+export function readChartSettingsRecordIsolation() {
+  const firstRecord = createChartSettingsRecord();
+  const secondRecord = createChartSettingsRecord();
+  firstRecord.fieldStore.setters.setChartId(RECORD_CHART_ID);
+  firstRecord.fieldStore.setters.setState(settingsState(RECORD_SCOPE_KEY, undefined));
+
+  const firstState = firstRecord.fieldStore.getState();
+  const secondState = secondRecord.fieldStore.getState();
+  return {
+    firstChartId: firstState.chartId ?? 'none',
+    secondChartId: secondState.chartId ?? 'none',
+    firstScopeKey: firstState.state?.scopeKey ?? 'none',
+    secondHoldsNoState: secondState.state === undefined,
+  };
+}
+
+/** A record built for the chart its caller names starts on that id; one built without starts unknown. */
+export function readChartSettingsRecordChartId() {
+  const namedRecord = createChartSettingsRecord(RECORD_CHART_ID);
+  const unnamedRecord = createChartSettingsRecord();
+  return {
+    namedChartId: namedRecord.fieldStore.getState().chartId ?? 'none',
+    unnamedChartId: unnamedRecord.fieldStore.getState().chartId ?? 'none',
+  };
+}
+
+/** Two history records: a step recorded in one is no step of the other. */
+export function readChartHistoryRecordIsolation() {
+  const firstRecord = createChartHistoryRecord();
+  const secondRecord = createChartHistoryRecord();
+  const freshSteps = createChartHistoryRecord().histories.steps();
+  const opened: ChartHistoryState = { drawings: [], settings: DEFAULT_CHART_SETTINGS };
+  firstRecord.histories.open(RECORD_SCOPE_KEY, opened);
+  firstRecord.histories.record({ ...opened, settings: withTimeZone(opened.settings, alternateTimeZone()) });
+
+  return {
+    firstSteps: firstRecord.histories.steps(),
+    secondSteps: secondRecord.histories.steps(),
+    freshSteps,
   };
 }
