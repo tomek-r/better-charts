@@ -6,8 +6,9 @@ import type { AccountRefs } from '../features/bridge/bridgeEventTypes';
 import { useExecutionCommandEffects } from '../features/execution/useExecutionCommands';
 import type { ExecutionCommandActions } from '../features/execution/useExecutionCommands';
 import { useExecutionDispatchEnabled, type ExecutionProviderActions } from '../features/execution/ExecutionProvider';
-import { useBridgeBootstrapEffects } from '../features/bridge/useBridgeBootstrapEffects';
 import { useBridgeStreamEffects } from '../features/bridge/useBridgeStreamEffects';
+import { useChartBridgeEffects } from '../features/bridge/useChartBridgeEffects';
+import { useSharedBridgeEffects } from '../features/bridge/useSharedBridgeEffects';
 import { useLastChartSelectionEffects } from '../features/bridge/lastChartSelection/useLastChartSelectionEffects';
 import { usePartialCloseAvailable } from '../features/partial-close/usePartialCloseAvailable';
 import {
@@ -203,14 +204,15 @@ export function LifecycleBootstrapAndGestures({
 }) {
   const { chart, adapterRef, chartBridge } = workspace;
   const { accountLoginRef, brokerServerRef } = accountRefs;
-  useBridgeBootstrapEffects(session, {
-    chart,
-    adapterRef,
-    chartBridge,
+  useSharedBridgeEffects({
+    stores: session.stores,
+    startup: session.startup,
     accountLoginRef,
     brokerServerRef,
     ticket: bridgeTicket,
+    currentSymbol: session.currentSymbol,
   });
+  useChartBridgeEffects(session, { chart, adapterRef, chartBridge, startup: session.startup });
   useChartWorkspaceHotkeyEffect(workspace, { unstageOrderDraft: ticketActions.unstageOrderDraft });
   useChartWorkspacePointerEffects(workspace, {
     unstageOrderDraft: ticketActions.unstageOrderDraft,

@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AppLifecycle } from '../../src/lifecycle/AppLifecycle';
 import { BridgeSessionProvider, useBridgeSessionRuntime } from '../../src/features/bridge/BridgeSessionProvider';
+import { SharedBridgeProvider } from '../../src/features/bridge/SharedBridgeProvider';
 import { ChartWorkspaceProvider, useChartWorkspaceRuntime } from '../../src/features/chart/ChartWorkspaceProvider';
 import { ChartCanvas } from '../../src/features/chart/ChartCanvas';
 import { ChartSettingsProvider } from '../../src/features/chart/chartSettings/ChartSettingsProvider';
@@ -47,23 +48,25 @@ function LiveProbe() {
 export function mountLiveCandleHarness(container: HTMLElement) {
   createRoot(container).render(
     <ErrorNotificationsProvider>
-      <ChartWorkspaceProvider>
-        <BridgeSessionProvider>
-          <ExecutionProvider>
-            <AppSettingsProvider tauriAvailable>
-              <ChartSettingsProvider>
-                <ChartSettingsDialogHost>
-                  <ChartCanvas />
-                </ChartSettingsDialogHost>
-              </ChartSettingsProvider>
-            </AppSettingsProvider>
-            <OrderTicketProvider>
-              <AppLifecycle />
-              <LiveProbe />
-            </OrderTicketProvider>
-          </ExecutionProvider>
-        </BridgeSessionProvider>
-      </ChartWorkspaceProvider>
+      <SharedBridgeProvider>
+        <ChartWorkspaceProvider>
+          <BridgeSessionProvider>
+            <ExecutionProvider>
+              <AppSettingsProvider tauriAvailable>
+                <ChartSettingsProvider>
+                  <ChartSettingsDialogHost>
+                    <ChartCanvas />
+                  </ChartSettingsDialogHost>
+                </ChartSettingsProvider>
+              </AppSettingsProvider>
+              <OrderTicketProvider>
+                <AppLifecycle />
+                <LiveProbe />
+              </OrderTicketProvider>
+            </ExecutionProvider>
+          </BridgeSessionProvider>
+        </ChartWorkspaceProvider>
+      </SharedBridgeProvider>
     </ErrorNotificationsProvider>,
   );
 }

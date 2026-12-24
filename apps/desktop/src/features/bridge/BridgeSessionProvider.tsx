@@ -4,7 +4,9 @@ import type { BrokerSymbol } from '../../shared/bridge/types';
 import { useRequiredContext } from '../../shared/context/useRequiredContext';
 import { useChartResources } from '../chart/ChartWorkspaceProvider';
 import { createBridgeSessionStores, type BridgeSessionStores } from './bridgeSessionStores';
+import type { BridgeStartup } from './bridgeStartup';
 import { createMarketDataConnection } from './marketDataPort';
+import { useSharedBridge } from './SharedBridgeProvider';
 import { useBridgeSession, type BridgeSessionState } from './useBridgeSession';
 
 export interface BridgeActions {
@@ -33,12 +35,13 @@ export type BridgeRuntimeInjection = Pick<
   | 'tickBarsRef'
   | 'chartPriceBasisRef'
   | 'historyWaitSetters'
-> & { actions: BridgeActions };
+> & { actions: BridgeActions; startup: BridgeStartup };
 const RuntimeContext = createContext<BridgeRuntimeInjection | null>(null);
 
 export function BridgeSessionProvider({ children }: { children: ReactNode }) {
+  const { stores: sharedStores, startup } = useSharedBridge();
   const resources = useChartResources();
-  const [stores] = useState(createBridgeSessionStores);
+  const [stores] = useState(() => createBridgeSessionStores(sharedStores));
   const [marketData] = useState(() => createMarketDataConnection(resources.chartBridge));
   const session = useBridgeSession({
     stores,
@@ -58,6 +61,7 @@ export function BridgeSessionProvider({ children }: { children: ReactNode }) {
     () => ({
       stores,
       marketData,
+      startup,
       loadingTimeframeRef: session.loadingTimeframeRef,
       pendingMetadata: session.pendingMetadata,
       targetSymbol: session.targetSymbol,
@@ -92,6 +96,7 @@ export function BridgeSessionProvider({ children }: { children: ReactNode }) {
       session.historyWaitSetters,
       stores,
       marketData,
+      startup,
     ],
   );
 

@@ -15,6 +15,7 @@ import {
   useBridgeSessionLifecycleRuntime,
   BridgeSessionProvider,
 } from '../../src/features/bridge/BridgeSessionProvider';
+import { SharedBridgeProvider } from '../../src/features/bridge/SharedBridgeProvider';
 import {
   useBridgeAccount,
   useBridgeConnectionSelector,
@@ -49,25 +50,7 @@ import { OrderTicketExtraSettings } from '../../src/features/order-ticket/exits/
 import { SymbolSearchView } from '../../src/features/symbol-search/SymbolSearchView';
 import { SymbolSearchProvider } from '../../src/features/symbol-search/SymbolSearchProvider';
 import { AppSettingsProvider, useAppSettingsView } from '../../src/features/settings/AppSettingsProvider';
-
-/** The account every harness scenario starts from. */
-const DEMO_ACCOUNT: AccountSnapshot = {
-  accountLogin: '001234',
-  brokerServer: 'Broker-Demo',
-  currency: 'USD',
-  currencyDigits: 2,
-  balance: '1000.00',
-  equity: '1000.00',
-  margin: '0.00',
-  freeMargin: '1000.00',
-  marginLevel: '0',
-  leverage: 100,
-  marginMode: 0,
-  tradeAllowed: true,
-  expertAllowed: true,
-  accountTradeMode: 0,
-  accountTradeModeName: 'demo',
-};
+import { DEMO_ACCOUNT } from './demoAccount';
 
 interface ProviderHarnessWindow extends Window {
   __providerProbeCounts: Record<string, number>;
@@ -529,81 +512,86 @@ function HeaderProbes() {
   );
 }
 
+/** Each workspace is a separate app with its own shared bridge part, so nothing one sees reaches the other. */
 function WorkspaceProbes() {
   return (
     <>
-      <ChartWorkspaceProvider>
-        <BridgeSessionProvider>
-          <Probe id="secondary-market">
-            <SecondaryBridgeProbes />
-          </Probe>
-        </BridgeSessionProvider>
-      </ChartWorkspaceProvider>
-      <ChartWorkspaceProvider>
-        <BridgeSessionProvider>
-          <ChartSettingsProvider>
-            <SymbolSearchProvider>
-              <HeaderProbes />
-              <SymbolSearchView />
-            </SymbolSearchProvider>
-            <Probe id="bridge-runtime">
-              <BridgeRuntimeProbe />
+      <SharedBridgeProvider>
+        <ChartWorkspaceProvider>
+          <BridgeSessionProvider>
+            <Probe id="secondary-market">
+              <SecondaryBridgeProbes />
             </Probe>
-            <Probe id="bridge-lifecycle-runtime">
-              <BridgeLifecycleRuntimeProbe />
-            </Probe>
-            <Probe id="market">
-              <MarketProbe />
-            </Probe>
-            <BridgeHeartbeatProbe />
-            <ChartHeaderProbes />
-            <Probe id="account">
-              <AccountProbe />
-            </Probe>
-            <Probe id="portfolio">
-              <PortfolioProbe />
-            </Probe>
-            <Probe id="chart-resources">
-              <ChartResourcesProbe />
-            </Probe>
-            <ExecutionProvider>
-              <OrderTicketProvider>
-                <Probe id="ticket-header">
-                  <EnvironmentBadgeProbe />
-                </Probe>
-                <Probe id="ticket-edit">
-                  <TicketEditProbe />
-                </Probe>
-                <Probe id="ticket-quotes">
-                  <OrderTicketQuotes />
-                </Probe>
-                <Probe id="ticket-extra-settings">
-                  <OrderTicketExtraSettings />
-                </Probe>
-                <Probe id="ticket-sizing">
-                  <OrderTicketSizing />
-                </Probe>
-                <Probe id="ticket-tick-value">
-                  <OrderTicketTickValue />
-                </Probe>
-                <Probe id="ticket-exits">
-                  <OrderTicketExits />
-                </Probe>
-                <Probe id="ticket-action">
-                  <TicketActionProbe />
-                  <OrderTicketReviewAction />
-                </Probe>
-                <TicketControls />
-              </OrderTicketProvider>
-            </ExecutionProvider>
-            <Probe id="panel">
-              <PanelProbe />
-            </Probe>
-            <PanelControls />
-            <BridgeControls />
-          </ChartSettingsProvider>
-        </BridgeSessionProvider>
-      </ChartWorkspaceProvider>
+          </BridgeSessionProvider>
+        </ChartWorkspaceProvider>
+      </SharedBridgeProvider>
+      <SharedBridgeProvider>
+        <ChartWorkspaceProvider>
+          <BridgeSessionProvider>
+            <ChartSettingsProvider>
+              <SymbolSearchProvider>
+                <HeaderProbes />
+                <SymbolSearchView />
+              </SymbolSearchProvider>
+              <Probe id="bridge-runtime">
+                <BridgeRuntimeProbe />
+              </Probe>
+              <Probe id="bridge-lifecycle-runtime">
+                <BridgeLifecycleRuntimeProbe />
+              </Probe>
+              <Probe id="market">
+                <MarketProbe />
+              </Probe>
+              <BridgeHeartbeatProbe />
+              <ChartHeaderProbes />
+              <Probe id="account">
+                <AccountProbe />
+              </Probe>
+              <Probe id="portfolio">
+                <PortfolioProbe />
+              </Probe>
+              <Probe id="chart-resources">
+                <ChartResourcesProbe />
+              </Probe>
+              <ExecutionProvider>
+                <OrderTicketProvider>
+                  <Probe id="ticket-header">
+                    <EnvironmentBadgeProbe />
+                  </Probe>
+                  <Probe id="ticket-edit">
+                    <TicketEditProbe />
+                  </Probe>
+                  <Probe id="ticket-quotes">
+                    <OrderTicketQuotes />
+                  </Probe>
+                  <Probe id="ticket-extra-settings">
+                    <OrderTicketExtraSettings />
+                  </Probe>
+                  <Probe id="ticket-sizing">
+                    <OrderTicketSizing />
+                  </Probe>
+                  <Probe id="ticket-tick-value">
+                    <OrderTicketTickValue />
+                  </Probe>
+                  <Probe id="ticket-exits">
+                    <OrderTicketExits />
+                  </Probe>
+                  <Probe id="ticket-action">
+                    <TicketActionProbe />
+                    <OrderTicketReviewAction />
+                  </Probe>
+                  <TicketControls />
+                </OrderTicketProvider>
+              </ExecutionProvider>
+              <Probe id="panel">
+                <PanelProbe />
+              </Probe>
+              <PanelControls />
+              <BridgeControls />
+            </ChartSettingsProvider>
+          </BridgeSessionProvider>
+        </ChartWorkspaceProvider>
+      </SharedBridgeProvider>
     </>
   );
 }

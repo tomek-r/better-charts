@@ -60,12 +60,24 @@ interface BridgePortfolioStoreState {
 
 const emptySnapshot: MarketSnapshot = { complete: false, candles: [] };
 
-export function createBridgeSessionStores() {
+/** The bridge stores every chart shares: the connection and the account the bridge publishes for it. */
+export function createSharedBridgeStores() {
   return {
     connection: createFieldStore<BridgeConnectionStoreState>({
       status: { state: 'disconnected', message: 'Waiting for the local bridge to start.' },
       tauriAvailable: true,
     }),
+    account: createFieldStore<BridgeAccountStoreState>({ account: undefined }),
+    portfolio: createFieldStore<BridgePortfolioStoreState>({ portfolio: undefined }),
+  };
+}
+
+export type SharedBridgeStores = ReturnType<typeof createSharedBridgeStores>;
+
+/** The chart's own stores, holding the shared ones unchanged. */
+export function createBridgeSessionStores(shared: SharedBridgeStores) {
+  return {
+    ...shared,
     market: createFieldStore<BridgeMarketStoreState>({
       snapshot: emptySnapshot,
       latestCandle: undefined,
@@ -83,8 +95,6 @@ export function createBridgeSessionStores() {
       unservedSavedChart: undefined,
     }),
     quote: createFieldStore<BridgeQuoteStoreState>({ quote: undefined }),
-    account: createFieldStore<BridgeAccountStoreState>({ account: undefined }),
-    portfolio: createFieldStore<BridgePortfolioStoreState>({ portfolio: undefined }),
   };
 }
 

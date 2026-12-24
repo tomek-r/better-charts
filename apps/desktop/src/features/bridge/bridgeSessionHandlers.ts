@@ -1,19 +1,16 @@
-import type { AccountSnapshot, BridgeStatus, PortfolioSnapshot } from '../../shared/bridge/types';
+import type { AccountSnapshot, BridgeStatus } from '../../shared/bridge/types';
 import { bridgeIdentityKey } from '../../shared/bridge/bridgeIdentity';
-import { samePlainValue } from '../../shared/samePlainValue';
-import { normalizeAccount, normalizePortfolio } from './bridgePayloadNormalizers';
-import type { AccountRefs, PayloadEvent } from './bridgeEventTypes';
+import { normalizeAccount } from './bridgePayloadNormalizers';
+import type { PayloadEvent } from './bridgeEventTypes';
+import { createBridgeSessionWatch, type BridgeSessionIdentities } from './bridgeSessionWatch';
 import type { SavedWindowRestoreState } from './lastChartSelection/savedWindowRestore';
 import { clearUserPickAccount } from './lastChartSelection/lastChartSelection';
 import type { BridgeEffectRun, BridgeMarketResources, createBridgeMarketRuntime } from './market/bridgeMarketRuntime';
 import { beginHistoryWait, endHistoryWait } from './market/historyWait';
 import type { BridgeSessionState } from './useBridgeSession';
 
-type BridgeSessionHandlersSession = Pick<
+type ChartSessionHandlersSession = Pick<
   BridgeSessionState,
-  | 'setStatus'
-  | 'setAccount'
-  | 'setPortfolio'
   | 'setLoadingTimeframe'
   | 'setSymbolLoading'
   | 'setLatestCandle'
@@ -28,7 +25,6 @@ type BridgeSessionHandlersSession = Pick<
   | 'historyWaitSetters'
   | 'requestedTickIntervalRef'
   | 'setTickPickPending'
-  | 'stores'
 >;
 
 /** The tick-built interval a live session showed, kept to reopen when the same identity reconnects. */
@@ -38,11 +34,10 @@ interface CarriedTickChart {
   interval: string;
 }
 
-interface BridgeSessionHandlersDependencies {
+interface ChartSessionHandlersDependencies {
   run: BridgeEffectRun;
-  session: BridgeSessionHandlersSession;
+  session: ChartSessionHandlersSession;
   resources: BridgeMarketResources;
-  accountRefs: AccountRefs;
   marketRuntime: Pick<
     ReturnType<typeof createBridgeMarketRuntime>,
     'cancelCandles' | 'cancelPrefetch' | 'forgetAwaitingInstrument' | 'resetPageState' | 'resetTickBars'
@@ -54,28 +49,16 @@ interface BridgeSessionHandlersDependencies {
   restoreState: SavedWindowRestoreState;
 }
 
-/** True when the bridge republished the account unchanged, so the store has nothing new to render. */
-export function sameAccountSnapshot(current: AccountSnapshot | undefined, next: AccountSnapshot): boolean {
-  if (!current) {
-    return false;
-  }
-  return samePlainValue(current, next);
-}
-
-/** Status, account and portfolio events: they decide when a session starts over and which account owns the data. */
-export function createBridgeSessionHandlers({
+/** The chart's own status and account events: they decide when this chart's session starts over. */
+export function createChartSessionHandlers({
   run,
   session,
   resources,
-  accountRefs: { accountLoginRef, brokerServerRef },
   marketRuntime,
   restore,
   restoreState,
-}: BridgeSessionHandlersDependencies) {
+}: ChartSessionHandlersDependencies) {
   const {
-    setStatus,
-    setAccount,
-    setPortfolio,
     setLoadingTimeframe,
     setSymbolLoading,
     setLatestCandle,
@@ -90,24 +73,20 @@ export function createBridgeSessionHandlers({
     historyWaitSetters,
     requestedTickIntervalRef,
     setTickPickPending,
-    stores,
   } = session;
-  let bridgeIdentity = '';
+  const sessionWatch = createBridgeSessionWatch(run);
+  const { rememberBridgeIdentity } = sessionWatch;
   /** The tick-built interval the last live session showed, reopened only when the same identity comes back. */
   let carriedTickChart: CarriedTickChart | undefined;
 
-  const rememberBridgeIdentity = (status: BridgeStatus) => {
-    bridgeIdentity = bridgeIdentityKey(status);
-  };
-
-  const tickChartShown = (): CarriedTickChart | undefined => {
+  const tickChartShown = (identity: string): CarriedTickChart | undefined => {
     const interval = requestedTickIntervalRef.current;
     const symbol = currentSymbol.current;
     if (!interval || !symbol) {
       return undefined;
     }
 
-    return { identity: bridgeIdentity, symbol, interval };
+    return { identity, symbol, interval };
   };
 
   const reopenCarriedTickChart = (identity: string): void => {
@@ -126,14 +105,15 @@ export function createBridgeSessionHandlers({
     setTickPickPending(true);
   };
 
-  const resetForNewSession = (nextState: BridgeStatus['state'], sameBridgeIdentity: boolean) => {
+  const resetForNewSession = (nextState: BridgeStatus['state'], identities: BridgeSessionIdentities) => {
+    const sameBridgeIdentity = identities.incoming === identities.remembered;
     const savedWindowOwed = restore.resetForSession(nextState, sameBridgeIdentity);
     clearUserPickAccount();
     // A reset that follows a disconnect keeps the interval the live session carried.
     if (run.bridgeState === 'connected') {
       // An owed saved window is reopened by its restore, so its tick interval is not
       // carried to the symbol shown meanwhile.
-      carriedTickChart = savedWindowOwed ? undefined : tickChartShown();
+      carriedTickChart = savedWindowOwed ? undefined : tickChartShown(identities.remembered);
     }
     marketRuntime.cancelCandles();
     marketRuntime.cancelPrefetch();
@@ -160,12 +140,6 @@ export function createBridgeSessionHandlers({
     // A pick belongs to the account that made it: left set, it would be recorded as a recent symbol of
     // the account this session switches to.
     setLastSymbolSelection(undefined);
-    // The portfolio belonged to the account that published it: left set, it would render the old
-    // session's positions until the new session publishes its own.
-    setPortfolio(undefined);
-    // These refs gate every event of the next session; its own account snapshot sets them again.
-    accountLoginRef.current = undefined;
-    brokerServerRef.current = undefined;
     // A fresh connection makes the bridge request the initial history itself.
     if (nextState === 'connected') {
       beginHistoryWait(historyWaitSetters, undefined);
@@ -179,21 +153,13 @@ export function createBridgeSessionHandlers({
       return;
     }
     const next = event.payload;
-    const identity = bridgeIdentityKey(next);
-    const sessionReset =
-      next.state !== 'connected' ||
-      run.bridgeState !== 'connected' ||
-      Boolean(bridgeIdentity && identity !== bridgeIdentity);
-    if (sessionReset) {
-      resetForNewSession(next.state, identity === bridgeIdentity);
-    }
-    bridgeIdentity = identity;
-    run.bridgeState = next.state;
+    const sessionReset = sessionWatch.applyBridgeStatus(next, (identities) => {
+      resetForNewSession(next.state, identities);
+    });
     if (sessionReset && next.state === 'connected') {
-      reopenCarriedTickChart(identity);
+      reopenCarriedTickChart(bridgeIdentityKey(next));
     }
     restoreState.supportedTimeframes = next.supportedTimeframes;
-    setStatus(next);
     resources.adapterRef.current?.setHistoryReaderBound(next.historyReaderConnected !== false);
     void restore.restoreForAccount();
   };
@@ -202,28 +168,9 @@ export function createBridgeSessionHandlers({
     if (run.disposed) {
       return;
     }
-    const nextAccount = normalizeAccount(event.payload);
-    accountLoginRef.current = nextAccount.accountLogin;
-    brokerServerRef.current = nextAccount.brokerServer;
-    if (!sameAccountSnapshot(stores.account.getState().account, nextAccount)) {
-      setAccount(nextAccount);
-    }
-    restoreState.connectedAccount = nextAccount;
+    restoreState.connectedAccount = normalizeAccount(event.payload);
     void restore.restoreForAccount();
   };
 
-  const onPortfolioSnapshot = (event: PayloadEvent<PortfolioSnapshot>) => {
-    if (run.disposed) {
-      return;
-    }
-    const payload = event.payload;
-    const sameAccount = payload.accountLogin === accountLoginRef.current;
-    // An older bridge omits the server: the login alone then decides, as it always did.
-    const sameBrokerServer = !payload.brokerServer || payload.brokerServer === brokerServerRef.current;
-    if (sameAccount && sameBrokerServer) {
-      setPortfolio(normalizePortfolio(payload));
-    }
-  };
-
-  return { rememberBridgeIdentity, onBridgeStatus, onAccountSnapshot, onPortfolioSnapshot };
+  return { rememberBridgeIdentity, onBridgeStatus, onAccountSnapshot };
 }

@@ -1,4 +1,4 @@
-import type { AccountSnapshot } from '../../shared/bridge/types';
+import type { AccountSnapshot, BridgeStatus, MarketSnapshot, QuoteSnapshot } from '../../shared/bridge/types';
 import { HistoryViewportMode } from '../chart/engine/bars/historyViewportMode';
 import type { Mt5DataAdapter } from '../chart/engine/bars/mt5DataAdapter';
 import {
@@ -8,20 +8,19 @@ import {
   normalizeSnapshot,
   validCandlesOf,
 } from './bridgePayloadNormalizers';
-import type { fetchInitialBridgeState } from './fetchInitialBridgeState';
+import type { SharedBridgeStores } from './bridgeSessionStores';
+import type { fetchSharedBridgeState } from './fetchInitialBridgeState';
 import type { LastChartSelection } from './lastChartSelection/lastChartSelection';
 import type { SavedWindowRestoreState } from './lastChartSelection/savedWindowRestore';
 import { applyAcceptedSnapshot } from './market/applyAcceptedSnapshot';
 import type { BridgeEffectRun, BridgeMarketResources } from './market/bridgeMarketRuntime';
+import type { SharedBridgeRun } from './sharedBridgeHandlers';
 import type { BridgeSessionState } from './useBridgeSession';
 
-type InitialStateSession = Pick<
+type ChartStateSession = Pick<
   BridgeSessionState,
-  | 'setStatus'
   | 'setSnapshot'
   | 'setQuote'
-  | 'setAccount'
-  | 'setPortfolio'
   | 'setLatestCandle'
   | 'setChartError'
   | 'dataKeyRef'
@@ -31,29 +30,62 @@ type InitialStateSession = Pick<
   | 'latestCandleRef'
 >;
 
-type InitialBridgeState = Awaited<ReturnType<typeof fetchInitialBridgeState>>;
+type SharedBridgeState = Awaited<ReturnType<typeof fetchSharedBridgeState>>;
 
-interface InitialStateDependencies {
+/** The chart's market and quote, shown against the shared status and account the caller read. */
+interface ChartBridgeState {
+  market: MarketSnapshot;
+  quote: QuoteSnapshot | null;
+  status: BridgeStatus;
+  account: AccountSnapshot | undefined;
+}
+
+interface SharedStateDependencies {
+  run: SharedBridgeRun;
+  stores: SharedBridgeStores;
+  rememberBridgeIdentity: (status: BridgeStatus) => void;
+}
+
+interface ChartStateDependencies {
   run: BridgeEffectRun;
-  session: InitialStateSession;
+  session: ChartStateSession;
   resources: BridgeMarketResources;
   restoreState: SavedWindowRestoreState;
-  rememberBridgeIdentity: (status: InitialBridgeState['status']) => void;
+  rememberBridgeIdentity: (status: BridgeStatus) => void;
+}
+
+/** Puts what the bridge already held at startup into the stores every chart shares. */
+export function applySharedBridgeState(
+  { run, stores, rememberBridgeIdentity }: SharedStateDependencies,
+  initial: SharedBridgeState,
+): void {
+  const { status: bridge, account: initialAccount, portfolio: initialPortfolio } = initial;
+  const { setStatus } = stores.connection.setters;
+  const { setAccount } = stores.account.setters;
+  const { setPortfolio } = stores.portfolio.setters;
+
+  setStatus(bridge);
+  run.bridgeState = bridge.state;
+  rememberBridgeIdentity(bridge);
+  if (initialAccount) {
+    setAccount(normalizeAccount(initialAccount));
+  }
+  if (initialPortfolio) {
+    setPortfolio(normalizePortfolio(initialPortfolio));
+  }
 }
 
 /**
- * Puts what the bridge already held at startup on screen, in the order the
- * listeners later rely on. Returns the window now shown and the account, which
- * decide whether the saved window is reopened.
+ * Puts the chart's share of what the bridge held at startup on screen, in the order its listeners later
+ * rely on. Returns the window now shown and the account, which decide whether the saved window is reopened.
  */
-export function applyInitialBridgeState(
-  { run, session, resources, restoreState, rememberBridgeIdentity }: InitialStateDependencies,
+export function applyChartBridgeState(
+  { run, session, resources, restoreState, rememberBridgeIdentity }: ChartStateDependencies,
   adapter: Mt5DataAdapter | null,
-  initial: InitialBridgeState,
+  { market, quote: initialQuote, status: bridge, account }: ChartBridgeState,
 ): { shownWindow: LastChartSelection | undefined; account: AccountSnapshot | undefined } {
-  const { status: bridge, market, quote: initialQuote, account: initialAccount, portfolio: initialPortfolio } = initial;
-  session.setStatus(bridge);
   adapter?.setHistoryReaderBound(bridge.historyReaderConnected !== false);
+  // The chart keeps its own view of the session, so it starts from the shared status it has not heard yet.
   run.bridgeState = bridge.state;
   rememberBridgeIdentity(bridge);
   if (bridge.state !== 'connected') {
@@ -74,16 +106,9 @@ export function applyInitialBridgeState(
       session.setQuote(nextQuote);
     }
   }
-  const account = initialAccount ? normalizeAccount(initialAccount) : undefined;
-  if (account) {
-    session.setAccount(account);
-  }
   restoreState.supportedTimeframes = bridge.supportedTimeframes;
   if (run.bridgeState === 'connected' && account) {
     restoreState.connectedAccount = account;
-  }
-  if (initialPortfolio) {
-    session.setPortfolio(normalizePortfolio(initialPortfolio));
   }
   const shownWindow =
     accepted.symbol && accepted.timeframe ? { symbol: accepted.symbol, timeframe: accepted.timeframe } : undefined;

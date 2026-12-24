@@ -7,6 +7,7 @@ import { AccountSwitchGuard } from '../account-switch/AccountSwitchGuard';
 import { AppHeaderView } from '../app-header/AppHeaderView';
 import { AppNotificationsView } from '../app-header/AppNotificationsView';
 import { BridgeSessionProvider } from '../bridge/BridgeSessionProvider';
+import { SharedBridgeProvider } from '../bridge/SharedBridgeProvider';
 import { useBridgeMarketSelector, useTauriAvailable } from '../bridge/bridgeSelectors';
 import { ChartWorkspaceProvider } from '../chart/ChartWorkspaceProvider';
 import { ChartWorkspaceView } from '../chart/ChartWorkspaceView';
@@ -151,40 +152,42 @@ function OrderTicketPanel() {
 
 export function AppWorkspaceView() {
   return (
-    <ChartWorkspaceProvider>
-      <BridgeSessionProvider>
-        {/* The chart's settings come from the chart, account and symbol the bridge reports. */}
-        <ChartSettingsProvider>
-          <AppSettingsScope>
-            <MousePointerKeeper />
-            <SymbolSearchProvider>
-              <AppHeaderFeature />
-              <SymbolSearchView />
-            </SymbolSearchProvider>
-            <DrawingToolsView />
-            <SideDrawerStrip />
-            <ExecutionProvider>
-              <main className="dashboard">
-                {/* One settings dialog each for the chart's drawings and its indicators, shared the same way. */}
-                <DrawingSettingsProvider>
-                  <IndicatorSettingsProvider>
-                    <IndicatorActionsMenuProvider>
-                      <ChartWorkspaceView />
-                      <ObjectTreeDrawer />
-                    </IndicatorActionsMenuProvider>
-                  </IndicatorSettingsProvider>
-                </DrawingSettingsProvider>
-                <OrderTicketProvider>
-                  <OrderTicketPanel />
-                  <AppLifecycle />
-                  <AccountSwitchGuard />
-                  <SymbolChangeTicketReset />
-                </OrderTicketProvider>
-              </main>
-            </ExecutionProvider>
-          </AppSettingsScope>
-        </ChartSettingsProvider>
-      </BridgeSessionProvider>
-    </ChartWorkspaceProvider>
+    <SharedBridgeProvider>
+      <ChartWorkspaceProvider>
+        <BridgeSessionProvider>
+          {/* The chart's settings come from the chart, account and symbol the bridge reports. */}
+          <ChartSettingsProvider>
+            <AppSettingsScope>
+              <MousePointerKeeper />
+              <SymbolSearchProvider>
+                <AppHeaderFeature />
+                <SymbolSearchView />
+              </SymbolSearchProvider>
+              <DrawingToolsView />
+              <SideDrawerStrip />
+              <ExecutionProvider>
+                <main className="dashboard">
+                  {/* One settings dialog each for the chart's drawings and its indicators, shared the same way. */}
+                  <DrawingSettingsProvider>
+                    <IndicatorSettingsProvider>
+                      <IndicatorActionsMenuProvider>
+                        <ChartWorkspaceView />
+                        <ObjectTreeDrawer />
+                      </IndicatorActionsMenuProvider>
+                    </IndicatorSettingsProvider>
+                  </DrawingSettingsProvider>
+                  <OrderTicketProvider>
+                    <OrderTicketPanel />
+                    <AppLifecycle />
+                    <AccountSwitchGuard />
+                    <SymbolChangeTicketReset />
+                  </OrderTicketProvider>
+                </main>
+              </ExecutionProvider>
+            </AppSettingsScope>
+          </ChartSettingsProvider>
+        </BridgeSessionProvider>
+      </ChartWorkspaceProvider>
+    </SharedBridgeProvider>
   );
 }

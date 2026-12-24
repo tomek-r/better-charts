@@ -9,6 +9,7 @@ const harnessLoaders = {
   liveCandle: () => import('./helpers/liveCandleHarness'),
   defaultTool: () => import('./helpers/defaultToolHarness'),
   marketDataForwarding: () => import('./helpers/marketDataForwardingHarness'),
+  sharedBridge: () => import('./helpers/sharedBridgeHarness'),
   chartBridge: () => import('./helpers/chartBridgeHarness'),
 } as const;
 
