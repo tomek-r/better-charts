@@ -21,6 +21,8 @@ export function useChartWorkspace(workspace: ChartWorkspace) {
     chartHost: workspace.chartHost,
     chart: workspace.chart,
     pointerMovedRef: workspace.pointerMovedRef,
+    momentPickedRef: workspace.momentPickedRef,
+    rangeShownRef: workspace.rangeShownRef,
     adapterRef: workspace.adapterRef,
     chartBridge: workspace.chartBridge,
     pendingModification,

@@ -3,7 +3,8 @@ import type { ChartPointerPosition } from '../src/features/chart/engine/legend/p
 import type { PointerReadout } from '../src/features/chart/engine/legend/pointerReadoutPrimitive';
 import { linkCrosshairs } from '../src/features/open-charts/linkedCrosshairs';
 import { expectChartsDrawn, openTwoSymbolCharts, SECOND_CHART_ID, TWO_PANE_LAYOUT_ID } from './helpers/chartGridPage';
-import { layoutMenu, layoutTrigger, openLayoutMenu, syncSwitch } from './helpers/chartLayoutMenuPage';
+import { layoutTrigger } from './helpers/chartLayoutMenuPage';
+import { chartBarTimesOf, chartPaneOf, setSyncSwitch, type ChartPointerProbe } from './helpers/chartSyncPage';
 import { recordingPointerCharts, type RecordingPointerChart } from './helpers/openChartsWindow';
 import { changedPixelPositions } from './helpers/pngPixels';
 import { savedGroupOf, savedSelections } from './helpers/savedChartGroups';
@@ -24,20 +25,6 @@ const BAR_HOVER_Y_SHARE = 0.4;
 const LINE_CLIP_HALF_SPAN = 6;
 const LINE_CLIP_LENGTH = 40;
 const LINE_CLIP_LEGEND_CLEARANCE = 50;
-
-/** What one chart's test hook reports of its pointer readout and pane size, which the page tests read. */
-interface ChartPointerProbe {
-  pointerReadout(): PointerReadout | null;
-  priceScale(): { readonly axisWidth: number; readonly paneHeight: number };
-}
-
-/** One chart's pane as laid out on the page, in page CSS px. */
-interface PagePane {
-  readonly left: number;
-  readonly top: number;
-  readonly width: number;
-  readonly height: number;
-}
 
 /** What both charts report of the pointer while it rests on a bar of the first chart. */
 interface HoveredReadouts {
@@ -113,31 +100,9 @@ async function chartReadoutOf(page: Page, index: number): Promise<PointerReadout
   }, index);
 }
 
-/** The bar times, in UTC seconds, of the chart the window created at `index`. */
-async function chartBarTimesOf(page: Page, index: number): Promise<number[]> {
-  return page.evaluate((chartIndex) => {
-    const probes =
-      (window as unknown as { __chartTests?: { data: () => readonly { time: number }[] }[] }).__chartTests ?? [];
-    return (probes[chartIndex]?.data() ?? []).map((bar) => bar.time);
-  }, index);
-}
-
 /** The whole text of the chart pane the window created at `index`, its legend included. */
 async function paneTextOf(page: Page, index: number): Promise<string> {
   return page.locator('.chart-pane').nth(index).innerText();
-}
-
-/** The chart host origin and pane size of the chart the window created at `index`. */
-async function chartPaneOf(page: Page, index: number): Promise<PagePane> {
-  const host = await page.locator('.chart-host').nth(index).boundingBox();
-  if (host === null) {
-    throw new Error(`Chart ${index + 1} has no host box to measure.`);
-  }
-  const scale = await page.evaluate((chartIndex) => {
-    const probes = (window as unknown as { __chartTests?: ChartPointerProbe[] }).__chartTests ?? [];
-    return probes[chartIndex]?.priceScale() ?? { axisWidth: 0, paneHeight: 0 };
-  }, index);
-  return { left: host.x, top: host.y, width: host.width - scale.axisWidth, height: scale.paneHeight };
 }
 
 /** Moves the pointer onto a real bar of the chart the window created at `index`. */
@@ -178,16 +143,6 @@ async function hoverFirstChart(
   return { first, second: await chartReadoutOf(page, 1) };
 }
 
-/** Turns the Crosshair sync switch off through the layout menu, leaving the pointer off the grid. */
-async function turnCrosshairSyncOff(page: Page): Promise<void> {
-  await openLayoutMenu(page);
-  const crosshairSwitch = syncSwitch(page, 'Crosshair');
-  await crosshairSwitch.click();
-  await expect(crosshairSwitch).toHaveAttribute('aria-checked', 'false');
-  await page.keyboard.press('Escape');
-  await expect(layoutMenu(page)).toHaveCount(0);
-}
-
 test('hovering a bar of the first chart shows its time on the second and leaving clears it', async ({ page }) => {
   let restingPaneText = '';
   const { first, second } = await hoverFirstChart(page, openTwoSymbolCharts, async () => {
@@ -218,7 +173,9 @@ test('with both charts on EURUSD the second chart reports the first chart price'
 });
 
 test('with the Crosshair switch off the second chart stays without a readout', async ({ page }) => {
-  const { second } = await hoverFirstChart(page, openTwoSymbolCharts, turnCrosshairSyncOff);
+  const { second } = await hoverFirstChart(page, openTwoSymbolCharts, (chartPage) =>
+    setSyncSwitch(chartPage, 'Crosshair', 'off'),
+  );
 
   expect(second).toBeNull();
 });

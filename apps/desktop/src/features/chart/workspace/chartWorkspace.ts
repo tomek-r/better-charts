@@ -4,6 +4,7 @@ import { DEFAULT_CHART_TOOL_ID, type ChartToolId } from '../../tools/registry';
 import { createInlineTextEditStore } from '../../tools/drawingToolbar/inlineTextEditStore';
 import type { Mt5DataAdapter } from '../engine/bars/mt5DataAdapter';
 import type { ChartPointerPosition } from '../engine/legend/pointerPosition';
+import type { ShownRange } from '../engine/viewport/syncedView';
 import type { StagedOrderState } from '../engine/trading/stagedOrderOverlay';
 import type { PositionOverlayState } from '../engine/trading/positionOverlayTypes';
 import { DEFAULT_TRADING_DISPLAY_OPTIONS } from '../engine/trading/tradingDisplayOptions';
@@ -50,6 +51,10 @@ export type ChartWorkspace = ChartModificationDrafts & {
   chart: RefObject<ChartController | null>;
   /** Who listens to this chart's own pointer, told every position it moves to. */
   pointerMovedRef: RefObject<((position: ChartPointerPosition | null) => void) | undefined>;
+  /** Who listens to a moment the user picks on this chart, told each one. */
+  momentPickedRef: RefObject<((timeSeconds: number) => void) | undefined>;
+  /** Who listens to the range this chart shows, told every new one. */
+  rangeShownRef: RefObject<((range: ShownRange) => void) | undefined>;
   adapterRef: RefObject<Mt5DataAdapter | null>;
   chartBridge: ReturnType<typeof createChartBridge>;
   fieldStore: FieldStore<ChartWorkspaceFields>;
@@ -104,6 +109,10 @@ export function createChartWorkspace(chartId?: string): ChartWorkspace {
   const pointerMovedRef: RefObject<((position: ChartPointerPosition | null) => void) | undefined> = {
     current: undefined,
   };
+  // Who listens to a moment picked on this chart: the linked times hand it to the other charts.
+  const momentPickedRef: RefObject<((timeSeconds: number) => void) | undefined> = { current: undefined };
+  // Who listens to the range this chart shows: the linked dates hand it to the other charts.
+  const rangeShownRef: RefObject<((range: ShownRange) => void) | undefined> = { current: undefined };
   const adapterRef: RefObject<Mt5DataAdapter | null> = { current: null };
   // A workspace created without a chart id keeps the single-chart bridge, which names no chart yet.
   const chartBridge = createChartBridge(chartId);
@@ -133,6 +142,8 @@ export function createChartWorkspace(chartId?: string): ChartWorkspace {
     chartHost,
     chart,
     pointerMovedRef,
+    momentPickedRef,
+    rangeShownRef,
     adapterRef,
     chartBridge,
     fieldStore,

@@ -25,10 +25,13 @@ interface PagerScenario {
 interface PagerHarness {
   readonly pager: OlderHistoryPager;
   readonly requestedBeforeMs: number[];
+  /** How many pages the pager said the chart had taken, which the view reads to know a page landed. */
+  readonly pagesTaken: () => number;
 }
 
-function createPagerHarness(scenario: PagerScenario): PagerHarness {
+function createPagerHarness(scenario: PagerScenario, barsKeptPerPage = 0): PagerHarness {
   const requestedBeforeMs: number[] = [];
+  let pagesTaken = 0;
   const oldestBarTimeSeconds =
     scenario.oldestBarTimeSeconds === null ? undefined : (scenario.oldestBarTimeSeconds ?? OLDEST_BAR_TIME_SECONDS);
   const host: OlderHistoryHost = {
@@ -36,16 +39,19 @@ function createPagerHarness(scenario: PagerScenario): PagerHarness {
     isBeforeHistory: () => scenario.barsBeforeView < 0,
     oldestBarTimeSeconds: () => oldestBarTimeSeconds,
     visibleRange: () => ({ from: scenario.barsBeforeView, to: scenario.barsBeforeView + BARS_IN_VIEW }),
-    prependBars: () => 0,
+    prependBars: () => barsKeptPerPage,
     anchorAfterPrepend: () => undefined,
     olderBarsAdded: () => undefined,
+    pageTaken: () => {
+      pagesTaken += 1;
+    },
     warmupBars: () => scenario.warmupBars,
   };
   const pager = new OlderHistoryPager(host);
   pager.onNeeded = (beforeMs) => {
     requestedBeforeMs.push(beforeMs);
   };
-  return { pager, requestedBeforeMs };
+  return { pager, requestedBeforeMs, pagesTaken: () => pagesTaken };
 }
 
 test('asks for an older page while fewer bars lie before the pane than the indicators warm up', () => {
@@ -105,6 +111,26 @@ test('counts no missing bars once the warm-up lies before the pane', () => {
   const harness = createPagerHarness({ barsBeforeView: 600, warmupBars: 600 });
 
   expect(harness.pager.olderBarsMissing()).toBe(0);
+});
+
+const BARS_KEPT_PER_FULL_PAGE = 100; // a page the chart took whole, so older bars may still lie behind it
+
+test('ends the history and tells the view once when a page adds no bar', () => {
+  const harness = createPagerHarness({ barsBeforeView: 0, warmupBars: 600 });
+
+  harness.pager.append([], false);
+
+  expect(harness.pager.ended).toBe(true);
+  expect(harness.pagesTaken()).toBe(1);
+});
+
+test('leaves the history open and tells the view once when a page added bars', () => {
+  const harness = createPagerHarness({ barsBeforeView: 0, warmupBars: 600 }, BARS_KEPT_PER_FULL_PAGE);
+
+  harness.pager.append([], true);
+
+  expect(harness.pager.ended).toBe(false);
+  expect(harness.pagesTaken()).toBe(1);
 });
 
 const EMA_LENGTH = 200; // long enough that its warm-up reaches far past the bars a chart starts with

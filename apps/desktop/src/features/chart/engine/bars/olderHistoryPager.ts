@@ -16,6 +16,11 @@ export interface OlderHistoryHost {
   anchorAfterPrepend(previous: { from: number; to: number } | null, added: number): void;
   /** Told once a page added bars, so whatever reads the whole series catches up. */
   olderBarsAdded(): void;
+  /**
+   * Told at the very end of every page taken on a living chart, including one that added nothing, so whatever
+   * follows this pane reads the history as this page and its answer left it.
+   */
+  pageTaken(): void;
 }
 
 /**
@@ -36,6 +41,11 @@ export class OlderHistoryPager {
   private exhausted = false;
 
   constructor(private readonly host: OlderHistoryHost) {}
+
+  /** True once a page came back short or held nothing older, so no page is left to ask for. */
+  get ended(): boolean {
+    return this.exhausted;
+  }
 
   /**
    * Asks for a page once the pane shows empty space before the oldest bar or holds fewer bars there than
@@ -110,6 +120,8 @@ export class OlderHistoryPager {
     if (!complete || added === 0) {
       this.exhausted = true;
     }
+    // Last, so a listener reads the history with this page in it and the latch it may have just set.
+    this.host.pageTaken();
   }
 
   /** A replaced window is a new history: paging may resume where the last series had reached its end. */

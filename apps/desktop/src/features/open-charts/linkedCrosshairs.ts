@@ -1,13 +1,10 @@
 import type { ChartPointerPosition } from '../chart/engine/legend/pointerPosition';
 import type { OpenChart } from './openChart';
+import { handToOtherCharts } from './otherCharts';
 
 /** Hands `origin`'s pointer position, or its absence, to every other chart's pointer. */
 function showOnOthers(charts: readonly OpenChart[], origin: OpenChart, position: ChartPointerPosition | null): void {
-  for (const chart of charts) {
-    if (chart.key !== origin.key) {
-      chart.workspace.chart.current?.pointer.showSynced(position);
-    }
-  }
+  handToOtherCharts(charts, origin.key, (chart) => chart.workspace.chart.current?.pointer.showSynced(position));
 }
 
 /**

@@ -2,6 +2,7 @@ import type { ChartGroup } from '../../chart-groups/chartGroups';
 import { layoutPaneRects, readLayoutSizes, type ChartPaneRect } from '../../chart/layout/chartLayoutSizes';
 import { useChartGroup, useOpenCharts } from '../OpenChartsProvider';
 import { useCrosshairSync } from '../useCrosshairSync';
+import { useTimeSync } from '../useTimeSync';
 import { ActiveChartWindowKeys } from './ActiveChartWindowKeys';
 import { ChartPane } from './ChartPane';
 import { LayoutDividers } from './LayoutDividers';
@@ -39,6 +40,7 @@ export function ChartGrid() {
   const group = useChartGroup();
   const rects = paneRects(group);
   useCrosshairSync();
+  useTimeSync();
   const className = charts.length > 1 ? 'chart-grid chart-grid-several' : 'chart-grid';
   return (
     <div className={className}>

@@ -53,6 +53,8 @@ export function useChartWorkspaceInitEffects(
     chartHost,
     chart,
     pointerMovedRef,
+    momentPickedRef,
+    rangeShownRef,
     adapterRef,
     chartBridge,
     positionOverlayState,
@@ -122,6 +124,8 @@ export function useChartWorkspaceInitEffects(
       );
       chartRef.current = instance;
       instance.pointer.onMoved = (position) => pointerMovedRef.current?.(position);
+      instance.syncedView.onMomentPicked = (timeSeconds) => momentPickedRef.current?.(timeSeconds);
+      instance.syncedView.onRangeShown = (range) => rangeShownRef.current?.(range);
       instance.onToolRelease = () => selectChartTool(DEFAULT_CHART_TOOL_ID);
       instance.onToolStart = (toolId) => {
         const plugin = findChartToolPlugin(toolId);
@@ -160,10 +164,12 @@ export function useChartWorkspaceInitEffects(
     currentSymbol,
     inlineTextEditStore,
     marketData,
+    momentPickedRef,
     newDrawingStarted,
     notifyError,
     pointerMovedRef,
     positionOverlayState,
+    rangeShownRef,
     setChartError,
     selectChartTool,
     stagedOrderState,

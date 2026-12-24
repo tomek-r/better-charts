@@ -2,6 +2,7 @@ import type { BridgeActions } from '../../src/features/bridge/bridgeSession';
 import type { ChartGroup } from '../../src/features/chart-groups/chartGroups';
 import type { ChartGroupsBackend } from '../../src/features/chart-groups/chartGroupsBackend';
 import type { ChartPointerPosition } from '../../src/features/chart/engine/legend/pointerPosition';
+import type { ShownRange } from '../../src/features/chart/engine/viewport/syncedView';
 import type { ChartWorkspace, ChartWorkspaceFields } from '../../src/features/chart/workspace/chartWorkspace';
 import type { OpenChart } from '../../src/features/open-charts/openChart';
 import { createOpenChartActions } from '../../src/features/open-charts/openChartActions';
@@ -89,6 +90,8 @@ function workspaceFor(renderer: unknown = null): ChartWorkspace {
     selectChartTool: fieldStore.setters.setActiveChartToolId,
     chart: { current: renderer },
     pointerMovedRef: { current: undefined },
+    momentPickedRef: { current: undefined },
+    rangeShownRef: { current: undefined },
   } as unknown as ChartWorkspace;
 }
 
@@ -146,6 +149,45 @@ export function recordingPointerCharts(keys: readonly string[]): RecordingPointe
       },
     });
     return { chart, shown };
+  });
+}
+
+/** One minimal chart and the moments and ranges its synced view was handed, in the order it was handed them. */
+export interface RecordingTimeChart {
+  readonly chart: OpenChart;
+  /** The moments the chart's synced view was told to go to. */
+  readonly shownMoments: number[];
+  /** Every range the chart's synced view was told to follow, null included. */
+  readonly followedRanges: (ShownRange | null)[];
+  /** Makes the chart's synced view answer that it shows `range`, or no range with null. */
+  showRange(range: ShownRange | null): void;
+}
+
+/** One minimal chart per key whose synced view records what it is handed and answers the range a test sets. */
+export function recordingTimeCharts(keys: readonly string[]): RecordingTimeChart[] {
+  return keys.map((key) => {
+    const shownMoments: number[] = [];
+    const followedRanges: (ShownRange | null)[] = [];
+    let shownRange: ShownRange | null = null;
+    const chart = minimalChart(key, {
+      syncedView: {
+        shownRange: () => shownRange,
+        goToMoment: (timeSeconds: number) => {
+          shownMoments.push(timeSeconds);
+        },
+        followRange: (range: ShownRange | null) => {
+          followedRanges.push(range);
+        },
+      },
+    });
+    return {
+      chart,
+      shownMoments,
+      followedRanges,
+      showRange: (range: ShownRange | null) => {
+        shownRange = range;
+      },
+    };
   });
 }
 

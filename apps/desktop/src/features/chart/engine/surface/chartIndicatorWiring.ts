@@ -15,6 +15,8 @@ export interface ChartIndicatorSeams {
   readonly plotHoverChanged: (overPlot: boolean) => void;
   /** Told after the attached indicators changed, so the history loads the warm-up they need. */
   readonly attachedChanged: () => void;
+  /** A click that selected neither a drawing nor a plot names the whole slot it landed in. */
+  readonly emptyPaneClicked: (slot: number) => void;
 }
 
 /** What the tool host is given: the controller options without the chart's own wiring. */
@@ -73,6 +75,7 @@ export function createChartIndicators(
     drawingSelected: seams.drawingSelected,
     plotHoverChanged: seams.plotHoverChanged,
     attachedChanged: seams.attachedChanged,
+    emptyPaneClicked: seams.emptyPaneClicked,
   });
   return { selection, indicators, toolDefinitions, defaultToolId, toolHost };
 }
