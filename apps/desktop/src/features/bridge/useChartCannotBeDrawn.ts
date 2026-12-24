@@ -1,9 +1,11 @@
 import {
+  marketHasCandles,
   useBridgeConnectionSelector,
   useBridgeMarketSelector,
   useHasCandles,
   useSavedChartNamed,
 } from './bridgeSelectors';
+import { useEveryOpenChart, type ChartMarketState } from '../open-charts/OpenChartsProvider';
 
 /**
  * What both waits below read from the connection: without Tauri the bridge is unreachable, and only a connected
@@ -18,16 +20,17 @@ function useConnectionReach(): { tauriAvailable: boolean; connected: boolean } {
 }
 
 /**
- * Whether the workspace has no chart to draw: without Tauri the bridge is unreachable, and without candles on a
- * bridge that has not connected there is nothing to draw yet.
+ * Whether the workspace has no chart to draw: without Tauri the bridge is unreachable, and while no open chart has
+ * candles on a bridge that has not connected there is nothing to draw yet. The window's own answer, so one chart
+ * that draws leaves the window uncovered while another still waits.
  */
 export function useChartCannotBeDrawn(): boolean {
   const { tauriAvailable, connected } = useConnectionReach();
-  const hasCandles = useHasCandles();
+  const everyChartEmpty = useEveryOpenChart((market) => !marketHasCandles(market));
   if (!tauriAvailable) {
     return true;
   }
-  return !hasCandles && !connected;
+  return everyChartEmpty && !connected;
 }
 
 /**
@@ -46,4 +49,43 @@ export function useChartLoadingMarketData(): boolean {
     return false;
   }
   return symbolLoading || (tauriAvailable && connected && !hasCandles);
+}
+
+/** Whether one chart still waits for its market data, read from that chart's own market state. */
+function marketWaitsForData(market: ChartMarketState, connectedBridge: boolean): boolean {
+  // The opaque screen leaves while the notice names the saved chart, so its symbol search stays reachable.
+  if (market.retriedSavedSymbol !== undefined || market.unservedSavedChart !== undefined) {
+    return false;
+  }
+  return market.symbolLoading || (connectedBridge && !marketHasCandles(market));
+}
+
+/**
+ * Whether every open chart still waits for its own market data: the full-window loading screen covers the window
+ * only while no open chart has anything to draw, so one chart that landed leaves the wait to the panes.
+ */
+export function useEveryChartLoadingMarketData(): boolean {
+  const { tauriAvailable, connected } = useConnectionReach();
+  const connectedBridge = tauriAvailable && connected;
+  return useEveryOpenChart((market) => marketWaitsForData(market, connectedBridge));
+}
+
+/** One chart's own load, and whether that chart's pane has to say it. */
+export interface ChartLoadWait {
+  /** Whether this chart still waits for its market data. */
+  readonly loading: boolean;
+  /** Whether this chart says that wait itself, the full-window screens saying nothing of it. */
+  readonly saidByPane: boolean;
+}
+
+/**
+ * This chart's own wait, read inside its own scope: the full-window screens say a load while no open chart has
+ * anything to draw, so only a chart that still waits while those screens stand elsewhere says its wait itself,
+ * and a window with one chart leaves every wait to the screens exactly as before.
+ */
+export function useChartLoadWait(): ChartLoadWait {
+  const loading = useChartLoadingMarketData();
+  const noChartToDraw = useChartCannotBeDrawn();
+  const everyChartLoading = useEveryChartLoadingMarketData();
+  return { loading, saidByPane: loading && !noChartToDraw && !everyChartLoading };
 }

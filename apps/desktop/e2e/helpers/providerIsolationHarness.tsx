@@ -1,4 +1,4 @@
-import { Profiler, useRef, type ProfilerOnRenderCallback } from 'react';
+import { Profiler, useRef, useState, type ProfilerOnRenderCallback } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useStore } from 'zustand';
 import { ErrorNotificationsProvider } from '../../src/shared/ui/notification/ErrorNotifications';
@@ -15,7 +15,7 @@ import {
   useBridgeSessionLifecycleRuntime,
   BridgeSessionProvider,
 } from '../../src/features/bridge/BridgeSessionProvider';
-import { SharedBridgeProvider } from '../../src/features/bridge/SharedBridgeProvider';
+import { SharedBridgeProvider, useSharedBridge } from '../../src/features/bridge/SharedBridgeProvider';
 import {
   useBridgeAccount,
   useBridgeConnectionSelector,
@@ -29,12 +29,13 @@ import { BridgeAwaitingScreen, useAwaitingBridgeData } from '../../src/features/
 import type { WaitCopy } from '../../src/features/settings/setup/BridgeAwaitingScreen';
 import { BridgeScreen } from '../../src/features/settings/setup/BridgeScreen';
 import { ChartWorkspaceProvider, useChartResources } from '../../src/features/chart/ChartWorkspaceProvider';
-import { ChartSettingsProvider } from '../../src/features/chart/chartSettings/ChartSettingsProvider';
 import { ChartSettingsDialogHost } from '../../src/features/chart/chartSettings/dialog/ChartSettingsDialogHost';
 import { ChartTitle } from '../../src/features/chart/header/ChartTitle';
 import { ChartQuotes } from '../../src/features/chart/header/ChartQuotes';
 import { ChartCanvas } from '../../src/features/chart/ChartCanvas';
 import { ChartTimeframes } from '../../src/features/chart/timeframes/ChartTimeframes';
+import { ActiveChartScope, OpenChartsScope } from '../../src/features/open-charts/OpenChartsProvider';
+import { createOpenChartsStore } from '../../src/features/open-charts/openChartsStore';
 import { DrawingToolSettingsProvider } from '../../src/features/tools/DrawingContextProvider';
 import { ExecutionProvider } from '../../src/features/execution/ExecutionProvider';
 import type { AccountSnapshot, BrokerSymbol, QuoteSnapshot, RiskPreview } from '../../src/shared/bridge/types';
@@ -513,6 +514,21 @@ function HeaderProbes() {
   );
 }
 
+/**
+ * The open charts the second workspace reads its chart from: one store for the lifetime of the tree, made out of
+ * that tree's own shared bridge, so a probe sees the workspace, session and settings of the active chart. It
+ * nests neither ExecutionProvider nor AppSettingsProvider, which would change what the probes under it read.
+ */
+function WorkspaceOpenCharts({ children }: { children: ReactNode }) {
+  const shared = useSharedBridge();
+  const [openCharts] = useState(() => createOpenChartsStore(shared));
+  return (
+    <OpenChartsScope store={openCharts}>
+      <ActiveChartScope>{children}</ActiveChartScope>
+    </OpenChartsScope>
+  );
+}
+
 /** Each workspace is a separate app with its own shared bridge part, so nothing one sees reaches the other. */
 function WorkspaceProbes() {
   return (
@@ -530,71 +546,67 @@ function WorkspaceProbes() {
       </SharedBridgeProvider>
       <SharedBridgeProvider>
         <DrawingToolSettingsProvider>
-          <ChartWorkspaceProvider>
-            <BridgeSessionProvider>
-              <ChartSettingsProvider>
-                <SymbolSearchProvider>
-                  <HeaderProbes />
-                  <SymbolSearchView />
-                </SymbolSearchProvider>
-                <Probe id="bridge-runtime">
-                  <BridgeRuntimeProbe />
+          <WorkspaceOpenCharts>
+            <SymbolSearchProvider>
+              <HeaderProbes />
+              <SymbolSearchView />
+            </SymbolSearchProvider>
+            <Probe id="bridge-runtime">
+              <BridgeRuntimeProbe />
+            </Probe>
+            <Probe id="bridge-lifecycle-runtime">
+              <BridgeLifecycleRuntimeProbe />
+            </Probe>
+            <Probe id="market">
+              <MarketProbe />
+            </Probe>
+            <BridgeHeartbeatProbe />
+            <ChartHeaderProbes />
+            <Probe id="account">
+              <AccountProbe />
+            </Probe>
+            <Probe id="portfolio">
+              <PortfolioProbe />
+            </Probe>
+            <Probe id="chart-resources">
+              <ChartResourcesProbe />
+            </Probe>
+            <ExecutionProvider>
+              <OrderTicketProvider>
+                <Probe id="ticket-header">
+                  <EnvironmentBadgeProbe />
                 </Probe>
-                <Probe id="bridge-lifecycle-runtime">
-                  <BridgeLifecycleRuntimeProbe />
+                <Probe id="ticket-edit">
+                  <TicketEditProbe />
                 </Probe>
-                <Probe id="market">
-                  <MarketProbe />
+                <Probe id="ticket-quotes">
+                  <OrderTicketQuotes />
                 </Probe>
-                <BridgeHeartbeatProbe />
-                <ChartHeaderProbes />
-                <Probe id="account">
-                  <AccountProbe />
+                <Probe id="ticket-extra-settings">
+                  <OrderTicketExtraSettings />
                 </Probe>
-                <Probe id="portfolio">
-                  <PortfolioProbe />
+                <Probe id="ticket-sizing">
+                  <OrderTicketSizing />
                 </Probe>
-                <Probe id="chart-resources">
-                  <ChartResourcesProbe />
+                <Probe id="ticket-tick-value">
+                  <OrderTicketTickValue />
                 </Probe>
-                <ExecutionProvider>
-                  <OrderTicketProvider>
-                    <Probe id="ticket-header">
-                      <EnvironmentBadgeProbe />
-                    </Probe>
-                    <Probe id="ticket-edit">
-                      <TicketEditProbe />
-                    </Probe>
-                    <Probe id="ticket-quotes">
-                      <OrderTicketQuotes />
-                    </Probe>
-                    <Probe id="ticket-extra-settings">
-                      <OrderTicketExtraSettings />
-                    </Probe>
-                    <Probe id="ticket-sizing">
-                      <OrderTicketSizing />
-                    </Probe>
-                    <Probe id="ticket-tick-value">
-                      <OrderTicketTickValue />
-                    </Probe>
-                    <Probe id="ticket-exits">
-                      <OrderTicketExits />
-                    </Probe>
-                    <Probe id="ticket-action">
-                      <TicketActionProbe />
-                      <OrderTicketReviewAction />
-                    </Probe>
-                    <TicketControls />
-                  </OrderTicketProvider>
-                </ExecutionProvider>
-                <Probe id="panel">
-                  <PanelProbe />
+                <Probe id="ticket-exits">
+                  <OrderTicketExits />
                 </Probe>
-                <PanelControls />
-                <BridgeControls />
-              </ChartSettingsProvider>
-            </BridgeSessionProvider>
-          </ChartWorkspaceProvider>
+                <Probe id="ticket-action">
+                  <TicketActionProbe />
+                  <OrderTicketReviewAction />
+                </Probe>
+                <TicketControls />
+              </OrderTicketProvider>
+            </ExecutionProvider>
+            <Probe id="panel">
+              <PanelProbe />
+            </Probe>
+            <PanelControls />
+            <BridgeControls />
+          </WorkspaceOpenCharts>
         </DrawingToolSettingsProvider>
       </SharedBridgeProvider>
     </>

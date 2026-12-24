@@ -1,4 +1,4 @@
-import { createContext, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { useStore } from 'zustand';
 import { useRequiredContext } from '../../shared/context/useRequiredContext';
@@ -6,6 +6,7 @@ import { errorText } from '../../shared/errorText';
 import { useNotifyError } from '../../shared/ui/notification/ErrorNotifications';
 import { BridgeSessionScope } from '../bridge/BridgeSessionProvider';
 import { useSharedBridge } from '../bridge/SharedBridgeProvider';
+import type { ChartGroup } from '../chart-groups/chartGroups';
 import { createTauriChartGroupsBackend } from '../chart-groups/chartGroupsBackend';
 import { ChartWorkspaceScope } from '../chart/ChartWorkspaceProvider';
 import { ChartSettingsScope } from '../chart/chartSettings/ChartSettingsProvider';
@@ -139,6 +140,58 @@ export function useActiveChartKey(): string {
 /** Makes another open chart the window's active one, telling the backend before the group is saved. */
 export function useActivateChart(): (key: string) => void {
   return useOpenChartsValue().activateChart;
+}
+
+/** The saved group the window shows, absent while the window has no saved group to open. */
+export function useChartGroup(): ChartGroup | undefined {
+  const store = useOpenChartsStore();
+  return useStore(store, (state) => state.group);
+}
+
+/** What the window reads of one open chart while it answers for every open chart at once. */
+export type ChartMarketState = ReturnType<OpenChart['session']['stores']['market']['getState']>;
+
+/**
+ * Subscribes to every open chart's market store, following the charts the window holds: any change of any
+ * chart's market data reaches `onChange`, and so does a chart joining the window or leaving it.
+ */
+function subscribeEveryMarket(store: OpenChartsStore, onChange: () => void): () => void {
+  let followed: readonly OpenChart[] = [];
+  let unsubscribes: (() => void)[] = [];
+  const followCharts = (): void => {
+    const charts = store.getState().charts;
+    if (charts === followed) {
+      return;
+    }
+    for (const unsubscribe of unsubscribes) {
+      unsubscribe();
+    }
+    followed = charts;
+    unsubscribes = charts.map((chart) => chart.session.stores.market.subscribe(onChange));
+  };
+  followCharts();
+  const unsubscribeCharts = store.subscribe(() => {
+    followCharts();
+    onChange();
+  });
+  return () => {
+    unsubscribeCharts();
+    for (const unsubscribe of unsubscribes) {
+      unsubscribe();
+    }
+  };
+}
+
+/**
+ * Whether every open chart satisfies `selector`, subscribed to each chart's own market store: one answer for the
+ * window, which with one open chart is exactly what that chart's own market state says.
+ */
+export function useEveryOpenChart(selector: (market: ChartMarketState) => boolean): boolean {
+  const store = useOpenChartsStore();
+  const subscribe = useCallback((onChange: () => void) => subscribeEveryMarket(store, onChange), [store]);
+  return useSyncExternalStore(subscribe, () =>
+    store.getState().charts.every((chart) => selector(chart.session.stores.market.getState())),
+  );
 }
 
 /**

@@ -5,13 +5,13 @@ import type { OpenChart } from '../src/features/open-charts/openChart';
 import { createOpenChartActions } from '../src/features/open-charts/openChartActions';
 import type { OpenChartsFields, OpenChartsStore } from '../src/features/open-charts/openChartsStore';
 import { createFieldStore } from '../src/shared/store/fieldStore';
+import { savedGroupOf } from './helpers/savedChartGroups';
 import { gotoWithStub, STUB_CHART_ID, stubInvocations, type StubChartGroup } from './helpers/tauriStub';
 
 /** The layout the window draws two charts of, as `single` draws one. */
 const TWO_PANE_LAYOUT_ID = 'columns-1-1';
 /** The id the stub's own backend gives the second chart of a seeded group. */
 const SECOND_CHART_ID = `${STUB_CHART_ID}-2`;
-const DEFAULT_TEMPLATE_ID = 'default';
 
 /** One send the actions made, in the order they made it. */
 type Sent =
@@ -64,19 +64,11 @@ async function settleSends(): Promise<void> {
 /** A saved group the layout shows two charts of, the second of them active. */
 function twoPaneGroups(): StubChartGroup[] {
   return [
-    {
-      groupId: 'stub-group',
-      name: null,
+    savedGroupOf({
       layoutId: TWO_PANE_LAYOUT_ID,
-      layoutSizes: null,
-      sync: { symbol: false, interval: false, crosshair: true, time: false, dateRange: false },
+      charts: [STUB_CHART_ID, SECOND_CHART_ID],
       activeChartId: SECOND_CHART_ID,
-      isActive: true,
-      charts: [
-        { chartId: STUB_CHART_ID, templateId: DEFAULT_TEMPLATE_ID, selections: {} },
-        { chartId: SECOND_CHART_ID, templateId: DEFAULT_TEMPLATE_ID, selections: {} },
-      ],
-    },
+    }),
   ];
 }
 
