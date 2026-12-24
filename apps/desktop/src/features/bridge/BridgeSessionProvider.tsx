@@ -11,6 +11,7 @@ export type BridgeRuntimeInjection = Pick<
   BridgeSessionState,
   | 'stores'
   | 'marketData'
+  | 'selection'
   | 'loadingTimeframeRef'
   | 'pendingMetadata'
   | 'targetSymbol'

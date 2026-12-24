@@ -4,7 +4,6 @@ import { normalizeAccount } from './bridgePayloadNormalizers';
 import type { PayloadEvent } from './bridgeEventTypes';
 import { createBridgeSessionWatch, type BridgeSessionIdentities } from './bridgeSessionWatch';
 import type { SavedWindowRestoreState } from './lastChartSelection/savedWindowRestore';
-import { clearUserPickAccount } from './lastChartSelection/lastChartSelection';
 import type { BridgeEffectRun, BridgeMarketResources, createBridgeMarketRuntime } from './market/bridgeMarketRuntime';
 import { beginHistoryWait, endHistoryWait } from './market/historyWait';
 import type { BridgeSessionState } from './bridgeSession';
@@ -25,6 +24,7 @@ type ChartSessionHandlersSession = Pick<
   | 'historyWaitSetters'
   | 'requestedTickIntervalRef'
   | 'setTickPickPending'
+  | 'selection'
 >;
 
 /** The tick-built interval a live session showed, kept to reopen when the same identity reconnects. */
@@ -73,6 +73,7 @@ export function createChartSessionHandlers({
     historyWaitSetters,
     requestedTickIntervalRef,
     setTickPickPending,
+    selection,
   } = session;
   const sessionWatch = createBridgeSessionWatch(run);
   const { rememberBridgeIdentity } = sessionWatch;
@@ -108,7 +109,7 @@ export function createChartSessionHandlers({
   const resetForNewSession = (nextState: BridgeStatus['state'], identities: BridgeSessionIdentities) => {
     const sameBridgeIdentity = identities.incoming === identities.remembered;
     const savedWindowOwed = restore.resetForSession(nextState, sameBridgeIdentity);
-    clearUserPickAccount();
+    selection.clearUserPick();
     // A reset that follows a disconnect keeps the interval the live session carried.
     if (run.bridgeState === 'connected') {
       // An owed saved window is reopened by its restore, so its tick interval is not

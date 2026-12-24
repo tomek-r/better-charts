@@ -7,7 +7,8 @@ import { DEFAULT_TIMEFRAME } from '../../shared/bridge/timeframes';
 import { isTickBuiltInterval, seriesRequestOf } from '../../shared/bridge/chartIntervals';
 import type { ChartWorkspace } from '../chart/workspace/chartWorkspace';
 import { createBridgeSessionStores, type BridgeSessionStores } from './bridgeSessionStores';
-import { accountIdentityKey, recordUserPickForAccount } from './lastChartSelection/lastChartSelection';
+import { createChartSelectionRecord, type SelectionStorage } from './lastChartSelection/chartSelectionRecord';
+import { accountIdentityKey } from './lastChartSelection/lastChartSelection';
 import type { ChartTickBars } from './market/chartTickBars';
 import type { ChartTickPriceBasis } from './market/chartTickBarsTransport';
 import { beginHistoryWait, endHistoryWait } from './market/historyWait';
@@ -17,6 +18,8 @@ import type { SharedBridge } from './SharedBridgeProvider';
 interface BridgeSessionInput {
   shared: SharedBridge;
   workspace: Pick<ChartWorkspace, 'chart' | 'adapterRef' | 'chartBridge'>;
+  /** Where this chart's saved selections live; the window's own storage when absent. */
+  selectionStorage?: SelectionStorage | undefined;
 }
 
 export interface BridgeActions {
@@ -27,9 +30,11 @@ export interface BridgeActions {
   chooseSymbolByName: (symbol: string) => Promise<void>;
 }
 
-export function createBridgeSession({ shared, workspace }: BridgeSessionInput) {
+export function createBridgeSession({ shared, workspace, selectionStorage }: BridgeSessionInput) {
   const stores = createBridgeSessionStores(shared.stores);
   const marketData = createMarketDataConnection(workspace.chartBridge);
+  /** This chart's own saved selections and pick, so several charts never overwrite each other's. */
+  const selection = createChartSelectionRecord(selectionStorage);
   const { chart, adapterRef } = workspace;
   const pendingMetadata: RefObject<BrokerSymbol | undefined> = { current: undefined };
   const dataKeyRef: RefObject<string> = { current: '' };
@@ -91,7 +96,7 @@ export function createBridgeSession({ shared, workspace }: BridgeSessionInput) {
   // A user pick is the only thing that may replace a saved window or stop its restore from asking again.
   const noteUserPick = (symbol: string): void => {
     const account = stores.account.getState().account;
-    recordUserPickForAccount(accountIdentityKey(account?.accountLogin, account?.brokerServer), symbol);
+    selection.recordUserPick(accountIdentityKey(account?.accountLogin, account?.brokerServer), symbol);
   };
   const requestInterval = async (wire: string) => {
     const symbol = targetSymbol.current ?? stores.market.getState().snapshot.symbol;
@@ -200,6 +205,7 @@ export function createBridgeSession({ shared, workspace }: BridgeSessionInput) {
   return {
     stores,
     marketData,
+    selection,
     startup: shared.startup,
     setStatus,
     setSnapshot,

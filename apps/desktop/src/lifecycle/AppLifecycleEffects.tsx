@@ -7,7 +7,6 @@ import { useExecutionCommandEffects } from '../features/execution/useExecutionCo
 import { useExecutionActions } from '../features/execution/ExecutionProvider';
 import { useSharedBridgeEffects } from '../features/bridge/useSharedBridgeEffects';
 import type { SharedBridge } from '../features/bridge/SharedBridgeProvider';
-import { useLastChartSelectionEffects } from '../features/bridge/lastChartSelection/useLastChartSelectionEffects';
 import {
   useBridgeAccount,
   useBridgeConnectionSelector,
@@ -51,7 +50,7 @@ export function LifecycleExecution() {
   return null;
 }
 
-/** The account every shared surface follows: its identity, its last chart choice, its order check and its money. */
+/** The account every shared surface follows: its identity, its order check and its money. */
 export function LifecycleAccountAndCheck({
   session,
   accountRefs,
@@ -61,8 +60,6 @@ export function LifecycleAccountAndCheck({
 }) {
   const { accountLoginRef, brokerServerRef } = accountRefs;
   const snapshot = useBridgeMarketSelector((m) => m.snapshot);
-  const symbolLoading = useBridgeMarketSelector((m) => m.symbolLoading);
-  const historyWaitStartedAtMs = useStore(session.stores.market, (state) => state.historyWaitStartedAtMs);
   const status = useBridgeConnectionSelector((c) => c.status);
   const account = useBridgeAccount();
   useEffect(() => {
@@ -70,8 +67,6 @@ export function LifecycleAccountAndCheck({
     brokerServerRef.current = account?.brokerServer;
   }, [accountLoginRef, brokerServerRef, account?.accountLogin, account?.brokerServer]);
   const sessionState = { ...session, snapshot, status, account };
-  const pending = symbolLoading || historyWaitStartedAtMs !== undefined;
-  useLastChartSelectionEffects({ ...snapshot, pending }, status, account);
   const check = useOrderTicketCheckRuntime(sessionState);
   useOrderTicketOrderCheckEffects(check);
   useSharedBridgeDisconnectResetEffect(sessionState);

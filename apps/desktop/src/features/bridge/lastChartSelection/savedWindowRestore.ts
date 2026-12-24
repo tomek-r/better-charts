@@ -10,9 +10,7 @@ import { beginHistoryWait, endHistoryWait } from '../market/historyWait';
 import {
   accountIdentityKey,
   isSameChartSelection,
-  loadLastChartSelection,
   restorableSelection,
-  subscribeToUserPicks,
   type LastChartSelection,
 } from './lastChartSelection';
 
@@ -39,6 +37,7 @@ type SavedWindowSession = Pick<
   | 'setRetriedSavedSymbol'
   | 'setUnservedSavedChart'
   | 'historyWaitSetters'
+  | 'selection'
 >;
 
 /** What one bootstrap run knows about the connection while it decides whether to reopen the saved window. */
@@ -167,7 +166,7 @@ export function createSavedWindowRestore(
     accountKey: string | undefined,
     supportedTimeframes: readonly string[] | undefined,
   ): LastChartSelection | undefined =>
-    accountKey ? restorableSelection(loadLastChartSelection(accountKey), supportedTimeframes) : undefined;
+    accountKey ? restorableSelection(session.selection.load(accountKey), supportedTimeframes) : undefined;
 
   const isStale = (epoch: number): boolean => run.disposed || epoch !== sessionEpoch;
 
@@ -334,7 +333,7 @@ export function createSavedWindowRestore(
     }
     const epoch = sessionEpoch;
     restoreStage = 'asked';
-    const stored = loadLastChartSelection(accountKey);
+    const stored = session.selection.load(accountKey);
     const saved = restorableSelection(stored, supportedTimeframes);
     const shown = currentShownWindow() ?? startWindow;
     // A saved timeframe the terminal does not offer is never asked for: the chart stays empty and stored.
@@ -447,7 +446,7 @@ export function createSavedWindowRestore(
     restoreStage = 'asked';
   };
 
-  const unsubscribeFromPicks = subscribeToUserPicks(onUserPick);
+  const unsubscribeFromPicks = session.selection.subscribeToUserPicks(onUserPick);
 
   /** Releases the retry timer, the pick subscription and every restore still awaiting an answer. */
   const dispose = (): void => {

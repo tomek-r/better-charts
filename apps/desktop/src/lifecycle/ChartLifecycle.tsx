@@ -11,6 +11,7 @@ import {
 } from '../features/bridge/bridgeSelectors';
 import { useBridgeStreamEffects } from '../features/bridge/useBridgeStreamEffects';
 import { useChartBridgeEffects } from '../features/bridge/useChartBridgeEffects';
+import { useLastChartSelectionEffects } from '../features/bridge/lastChartSelection/useLastChartSelectionEffects';
 import { useChartWorkspaceRuntime } from '../features/chart/ChartWorkspaceProvider';
 import { useChartWorkspacePointerEffects } from '../features/chart/pointer/useChartWorkspacePointerEffects';
 import type { ChartWorkspaceState } from '../features/chart/workspace/useChartWorkspace';
@@ -61,6 +62,7 @@ export function ChartLifecycle({ chart }: { chart: OpenChart }) {
       <ChartMarketEffects workspace={workspace} session={session} />
       <ChartResetEffects workspace={workspace} session={session} />
       <ChartBridgeEffects workspace={workspace} session={session} />
+      <ChartSelectionKeeper session={session} />
       <ChartPointerEffects workspace={workspace} />
       <ChartExecutionPort workspace={workspace} />
     </>
@@ -148,6 +150,19 @@ function ChartResetEffects({ workspace, session }: ChartLifecycleScope) {
 function ChartBridgeEffects({ workspace, session }: ChartLifecycleScope) {
   const { chart, adapterRef, chartBridge } = workspace;
   useChartBridgeEffects(session, { chart, adapterRef, chartBridge, startup: session.startup });
+  return null;
+}
+
+/** Saves this chart's own selection, so several open charts never overwrite each other's. */
+function ChartSelectionKeeper({ session }: { session: BridgeSessionHandles }) {
+  const snapshot = useBridgeMarketSelector((m) => m.snapshot);
+  const symbolLoading = useBridgeMarketSelector((m) => m.symbolLoading);
+  const historyWaitStartedAtMs = useStore(session.stores.market, (state) => state.historyWaitStartedAtMs);
+  const status = useBridgeConnectionSelector((c) => c.status);
+  const account = useBridgeAccount();
+  // A pick or a history wait still waiting for its snapshot leaves the previous window on screen.
+  const pending = symbolLoading || historyWaitStartedAtMs !== undefined;
+  useLastChartSelectionEffects(session.selection, { ...snapshot, pending }, status, account);
   return null;
 }
 

@@ -1,5 +1,6 @@
 import type { SharedBridge } from '../bridge/SharedBridgeProvider';
 import { createBridgeSession, type BridgeSession } from '../bridge/bridgeSession';
+import type { SelectionStorage } from '../bridge/lastChartSelection/chartSelectionRecord';
 import { createChartWorkspace, type ChartWorkspace } from '../chart/workspace/chartWorkspace';
 import { createChartSettingsRecord, type ChartSettingsRecord } from '../chart/chartSettings/chartSettingsRecord';
 import { createChartHistoryRecord, type ChartHistoryRecord } from '../chart/history/chartHistoryRecord';
@@ -22,15 +23,17 @@ interface OpenChartCreation {
   key: string;
   /** The saved chart it draws; absent until the saved layout names one. */
   chartId?: string;
+  /** Where this chart's saved selections live; the window's own storage when absent. */
+  selectionStorage?: SelectionStorage | undefined;
 }
 
 /** Creates one open chart's four records, the workspace and the settings named after the chart it draws. */
-export function createOpenChart({ shared, key, chartId }: OpenChartCreation): OpenChart {
+export function createOpenChart({ shared, key, chartId, selectionStorage }: OpenChartCreation): OpenChart {
   const workspace = createChartWorkspace(chartId);
   return {
     key,
     workspace,
-    session: createBridgeSession({ shared, workspace }),
+    session: createBridgeSession({ shared, workspace, selectionStorage }),
     settings: createChartSettingsRecord(chartId),
     history: createChartHistoryRecord(),
   };
