@@ -55,7 +55,7 @@ token is required outside development builds.
 {
   "token": "example-token", "terminal_id": "installation-instance-id", "terminal_build": 5000,
   "account_login": "12345678", "broker_server": "Broker-Demo", "chart_symbol": "NAS100",
-  "expert_version": "1.030", "trading_enabled": false,
+  "expert_version": "1.031", "trading_enabled": false,
   "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
   "partial_close": true,
   "tick_stream": true,
@@ -117,7 +117,7 @@ reconnects (`trading permission changed`) when the terminal lost its broker
 connection since the hello, because the new session's window refills the bars the
 chart missed, and when the frame cannot be sent.
 
-The app requires an exact EA `expert_version` match (`1.030` for this build).
+The app requires an exact EA `expert_version` match (`1.031` for this build).
 Since EA 1.023 the EA serves no history at all: every `history_request` and
 every `tick_history_request` that reaches its socket is answered with the
 correlated error `history is served by the history reader` (see "History
@@ -375,6 +375,10 @@ chart's window is accepted and when the open charts or the active one change.
 A list that breaks a rule is refused whole with `INVALID_MESSAGE`
 (`invalid chart feeds request`) and changes nothing; a symbol the terminal does
 not have is left out with a journal line and never stops the others.
+
+On every timer turn the EA runs waiting order commands before market data,
+polls the active symbol first and gives the other symbols at most 12 ms between
+them, going on the next turn with the symbol it stopped at.
 
 ### Market session
 

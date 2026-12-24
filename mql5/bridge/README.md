@@ -42,6 +42,9 @@ History reader version `1.006` keeps the nearest older bar in a page whose ancho
 is not the open of a bar, so the previous day's close is right even before
 today's daily bar exists.
 
+EA version `1.031` follows the live feed of up to eight open charts at once, and runs
+waiting order commands before it reads market data on every timer turn.
+
 EA version `1.030` repeats the newest millisecond of a live tick frame in the next
 one, so a tick MetaTrader 5 delivers late in that millisecond still reaches the app.
 
