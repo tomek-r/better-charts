@@ -26,18 +26,23 @@ const ACCOUNT_KEY: &str = "50123456@Broker-Demo";
 const OTHER_ACCOUNT_KEY: &str = "70001234@Broker-Live";
 /// The chart a test adds beside the seeded one, so one account and symbol can be drawn twice.
 const SECOND_CHART_ID: &str = "second-chart";
+/// The overrides the two accounts saved on one chart, as the text the table holds them in.
+const DARK_THEME: &str = r#"{"theme":"dark"}"#;
+const LIGHT_THEME: &str = r#"{"theme":"light"}"#;
 /// Milliseconds of one five-minute bar, the slot width the test bar series uses.
 const BAR_MS: i64 = 300_000;
 /// Schema versions stay as they are in the migrations, so these stay valid: the one before the
 /// stacking flag, the one before the timeframe setting, the last one before the charts, the one
 /// that still named a drawing's stored values its inputs, the one before a drawing's own place
-/// in the paint order, and the one before a drawing names its indicator pane.
+/// in the paint order, the one before a drawing names its indicator pane, and the one before the
+/// charts are laid out in tabs.
 const BEFORE_BELOW_BARS_VERSION: u32 = 1;
 const BEFORE_TIMEFRAME_VISIBILITY_VERSION: u32 = 2;
 const BEFORE_CHART_SETTINGS_VERSION: u32 = 4;
 const BEFORE_DRAWING_SETTINGS_VERSION: u32 = 5;
 const BEFORE_DRAWING_Z_ORDER_VERSION: u32 = 6;
 const BEFORE_DRAWING_PANE_VERSION: u32 = 7;
+const BEFORE_CHART_LAYOUT_VERSION: u32 = 8;
 
 /// The drawings of one chart database this test owns, with the chart the migration seeds.
 struct TestChart {
@@ -133,6 +138,105 @@ fn chart_time_zone_table_exists(database: &SqliteDatabase) -> bool {
             Ok(tables > 0)
         })
         .expect("the schema is readable")
+}
+
+/// The tab a chart group is, read straight from the table so a test sees the columns the layout
+/// migration added.
+#[derive(Debug)]
+struct ChartTab {
+    name: Option<String>,
+    layout_id: String,
+    layout_sizes: Option<String>,
+    is_active: bool,
+    sync_symbol: bool,
+    sync_interval: bool,
+    sync_time: bool,
+    sync_date_range: bool,
+    sync_crosshair: bool,
+    active_chart_id: Option<String>,
+    closed_order: Option<i64>,
+}
+
+/// The selection one chart keeps for one account, read straight from the table.
+#[derive(Debug)]
+struct ChartSelection {
+    account_key: String,
+    symbol: String,
+    timeframe: String,
+}
+
+/// The tab of the group that holds the chart `chart_id`.
+fn chart_tab_of(database: &SqliteDatabase, chart_id: &str) -> ChartTab {
+    database
+        .read(|connection| {
+            let tab: ChartTab = connection.query_row(
+                "SELECT groups.name, groups.layout_id, groups.layout_sizes, groups.is_active, \
+                 groups.sync_symbol, groups.sync_interval, groups.sync_time, \
+                 groups.sync_date_range, groups.sync_crosshair, groups.active_chart_id, \
+                 groups.closed_order \
+                 FROM chart_groups AS groups \
+                 JOIN charts ON charts.group_id = groups.group_id \
+                 WHERE charts.chart_id = ?1",
+                params![chart_id],
+                |row| {
+                    Ok(ChartTab {
+                        name: row.get(0)?,
+                        layout_id: row.get(1)?,
+                        layout_sizes: row.get(2)?,
+                        is_active: row.get(3)?,
+                        sync_symbol: row.get(4)?,
+                        sync_interval: row.get(5)?,
+                        sync_time: row.get(6)?,
+                        sync_date_range: row.get(7)?,
+                        sync_crosshair: row.get(8)?,
+                        active_chart_id: row.get(9)?,
+                        closed_order: row.get(10)?,
+                    })
+                },
+            )?;
+            Ok(tab)
+        })
+        .expect("the chart group reads")
+}
+
+/// The settings the chart `chart_id` holds for `account_key`, read straight from the table.
+fn overrides_of(database: &SqliteDatabase, chart_id: &str, account_key: &str) -> String {
+    database
+        .read(|connection| {
+            let settings: String = connection.query_row(
+                "SELECT settings FROM chart_setting_overrides \
+                 WHERE chart_id = ?1 AND account_key = ?2",
+                params![chart_id, account_key],
+                |row| row.get(0),
+            )?;
+            Ok(settings)
+        })
+        .expect("the overrides are stored")
+}
+
+/// The selections the chart `chart_id` keeps, one per account, read straight from the table in
+/// account order.
+fn chart_selections(database: &SqliteDatabase, chart_id: &str) -> Vec<ChartSelection> {
+    database
+        .read(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT account_key, symbol, timeframe FROM chart_selections \
+                 WHERE chart_id = ?1 ORDER BY account_key",
+            )?;
+            let rows = statement.query_map(params![chart_id], |row| {
+                Ok(ChartSelection {
+                    account_key: row.get(0)?,
+                    symbol: row.get(1)?,
+                    timeframe: row.get(2)?,
+                })
+            })?;
+            let mut selections = Vec::new();
+            for selection in rows {
+                selections.push(selection?);
+            }
+            Ok(selections)
+        })
+        .expect("the selections read")
 }
 
 fn time_point(time_ms: i64) -> ChartDrawingPoint {
@@ -269,6 +373,45 @@ fn insert_chart(database: &SqliteDatabase, chart_id: &str, position: i64) {
             Ok(())
         })
         .expect("the second chart is stored");
+}
+
+/// Writes the overrides row the chart `chart_id` keeps for `account_key`, so a migration test
+/// reads back the very row it saved.
+fn insert_overrides(database: &SqliteDatabase, chart_id: &str, account_key: &str, settings: &str) {
+    database
+        .write(|connection| {
+            connection.execute(
+                "INSERT INTO chart_setting_overrides (chart_id, account_key, symbol, settings) \
+                 VALUES (?1, ?2, 'EURUSD', ?3)",
+                params![chart_id, account_key, settings],
+            )?;
+            Ok(())
+        })
+        .expect("the hand-written overrides are stored");
+}
+
+/// Writes the selection row the chart `chart_id` keeps for the stub's account.
+fn insert_selection(database: &SqliteDatabase, chart_id: &str, symbol: &str, timeframe: &str) {
+    database
+        .write(|connection| {
+            connection.execute(
+                "INSERT INTO chart_selections (chart_id, account_key, symbol, timeframe) \
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![chart_id, ACCOUNT_KEY, symbol, timeframe],
+            )?;
+            Ok(())
+        })
+        .expect("the hand-written selection is stored");
+}
+
+/// Removes the chart `chart_id` names, as the app does when the user closes it.
+fn delete_chart(database: &SqliteDatabase, chart_id: &str) {
+    database
+        .write(|connection| {
+            connection.execute("DELETE FROM charts WHERE chart_id = ?1", params![chart_id])?;
+            Ok(())
+        })
+        .expect("the chart is removed");
 }
 
 /// A folder of this test's own, removed with it; the database and its lock file live in it.
@@ -889,6 +1032,66 @@ fn a_drawing_written_before_the_pane_migration_is_on_the_price_pane() {
     let restored = drawing_restored_after_migration(BEFORE_DRAWING_PANE_VERSION);
 
     assert_eq!(restored.pane_id, None);
+}
+
+#[test]
+fn a_database_written_before_the_layout_migration_keeps_its_rows_and_opens_one_active_tab() {
+    let directory = TestDirectory::new();
+    let path = directory.path().join(chart_database::DATABASE_FILE_NAME);
+    {
+        let database = chart_database::open_at_version(&path, BEFORE_CHART_LAYOUT_VERSION)
+            .expect("the database opens with the earlier migrations");
+        let chart_id = seeded_chart_id(&database);
+        insert_drawing(&database, &chart_id, "profile-1", r#"{"rows":128}"#);
+        insert_point(&database, "profile-1", 0, 1_700_000_000_000);
+        insert_point(&database, "profile-1", 1, 1_700_000_900_000);
+        insert_overrides(&database, &chart_id, ACCOUNT_KEY, DARK_THEME);
+        insert_overrides(&database, &chart_id, OTHER_ACCOUNT_KEY, LIGHT_THEME);
+    }
+
+    let migrated =
+        open_chart_database(Some(directory.path().to_path_buf())).expect("the database migrates");
+    let chart_id = seeded_chart_id(&migrated);
+    let store = SqliteChartDrawingStore::from_database(Arc::clone(&migrated));
+    let scope = scope_of(&chart_id, ACCOUNT_KEY, "EURUSD");
+
+    let restored = store.load(&scope).expect("the drawings load");
+    assert_eq!(restored, [record("profile-1")]);
+    let dark_overrides = overrides_of(&migrated, &chart_id, ACCOUNT_KEY);
+    assert_eq!(dark_overrides, DARK_THEME);
+    let light_overrides = overrides_of(&migrated, &chart_id, OTHER_ACCOUNT_KEY);
+    assert_eq!(light_overrides, LIGHT_THEME);
+    let tab = chart_tab_of(&migrated, &chart_id);
+    assert_eq!(tab.name, None);
+    assert_eq!(tab.layout_id, "single");
+    assert_eq!(tab.layout_sizes, None);
+    assert!(tab.is_active);
+    assert_eq!(tab.active_chart_id, None);
+    assert_eq!(tab.closed_order, None);
+    assert!(tab.sync_crosshair);
+    assert!(!tab.sync_symbol);
+    assert!(!tab.sync_interval);
+    assert!(!tab.sync_time);
+    assert!(!tab.sync_date_range);
+    assert!(chart_selections(&migrated, &chart_id).is_empty());
+}
+
+#[test]
+fn deleting_a_chart_deletes_its_selections_and_no_selection_of_another_chart() {
+    let chart = TestChart::new();
+    insert_chart(&chart.database, SECOND_CHART_ID, 1);
+    insert_selection(&chart.database, &chart.chart_id, "EURUSD", "5m");
+    insert_selection(&chart.database, SECOND_CHART_ID, "NAS100", "1h");
+
+    delete_chart(&chart.database, &chart.chart_id);
+
+    let removed_chart_selections = chart_selections(&chart.database, &chart.chart_id);
+    assert!(removed_chart_selections.is_empty());
+    let kept_selections = chart_selections(&chart.database, SECOND_CHART_ID);
+    assert_eq!(kept_selections.len(), 1);
+    assert_eq!(kept_selections[0].account_key, ACCOUNT_KEY);
+    assert_eq!(kept_selections[0].symbol, "NAS100");
+    assert_eq!(kept_selections[0].timeframe, "1h");
 }
 
 #[test]

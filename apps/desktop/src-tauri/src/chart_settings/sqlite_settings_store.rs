@@ -16,12 +16,13 @@ use std::sync::Arc;
 
 /// The template a chart created by this store starts on. The migration that introduced the charts
 /// seeds the same id, so every chart names a template the frontend can look up.
-const DEFAULT_TEMPLATE_ID: &str = "default";
+pub(crate) const DEFAULT_TEMPLATE_ID: &str = "default";
 
 const SELECT_LAYOUT: &str = "\
 SELECT charts.chart_id, charts.group_id, charts.template_id
 FROM charts
 JOIN chart_groups AS groups ON groups.group_id = charts.group_id
+WHERE groups.closed_order IS NULL
 ORDER BY groups.position, charts.position";
 
 const INSERT_GROUP: &str = "\
@@ -145,7 +146,8 @@ fn read_layout(connection: &Connection) -> Outcome<Vec<ChartLayoutEntry>> {
 }
 
 /// One group and one chart, the chart at the first position of the group that was just created.
-fn seed_first_chart(connection: &Connection) -> Outcome<()> {
+/// The chart group store seeds through this too, so both stores create the same first chart.
+pub(crate) fn seed_first_chart(connection: &Connection) -> Outcome<()> {
     connection.execute(INSERT_GROUP, params![])?;
     connection.execute(INSERT_CHART, params![DEFAULT_TEMPLATE_ID])?;
     Ok(())

@@ -13,6 +13,9 @@ mod store;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use settings_document::MAX_SETTINGS_BYTES;
+pub(crate) use sqlite_settings_store::{seed_first_chart, DEFAULT_TEMPLATE_ID};
+
 use crate::chart_database::{run_blocking, ChartScope};
 use serde_json::{Map, Value};
 use settings_document::SettingsDocument;
@@ -23,10 +26,6 @@ use store::{ChartLayoutEntry, ChartSettings, ChartSettingsStore, UnavailableChar
 
 /// The sentence the frontend shows when a store call never finished.
 const UNAVAILABLE_MESSAGE: &str = "Saved chart settings are unavailable";
-
-/// The failure of a layout that holds no chart at all. The store seeds a chart when the user has
-/// none, so only a layout this side cannot read reaches it.
-const NO_SAVED_CHART_MESSAGE: &str = "No chart is saved in the layout";
 
 /// The store the settings commands work through.
 pub(crate) struct ChartSettingsState(Arc<dyn ChartSettingsStore>);
@@ -40,18 +39,6 @@ impl ChartSettingsState {
             Ok(database) => Self(Arc::new(SqliteChartSettingsStore::from_database(database))),
             Err(error) => Self(Arc::new(UnavailableChartSettingsStore::for_failure(error))),
         }
-    }
-
-    /// The id of the first chart the saved layout holds: the chart the bridge opens first, under
-    /// the same id its drawings and settings are saved under. A store that cannot read the layout
-    /// answers with its message; a layout holding no chart answers with [`NO_SAVED_CHART_MESSAGE`]
-    /// instead of panicking.
-    pub(crate) fn first_chart_id(&self) -> Result<String, String> {
-        let layout = self.0.load_layout().map_err(|error| error.to_string())?;
-        let chart = layout
-            .first()
-            .ok_or_else(|| NO_SAVED_CHART_MESSAGE.to_string())?;
-        Ok(chart.chart_id.clone())
     }
 
     /// A handle the blocking thread can own, so the command borrows nothing across it.

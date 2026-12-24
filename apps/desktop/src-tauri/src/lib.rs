@@ -5,6 +5,7 @@ mod bridge;
 mod chart_database;
 mod chart_drawings;
 mod chart_footprint;
+mod chart_groups;
 mod chart_settings;
 mod chart_tick_read;
 mod chart_types;
@@ -39,6 +40,9 @@ use bridge::state::BridgeState;
 use chart_database::open_chart_database;
 use chart_drawings::{load_chart_drawings, save_chart_drawings, ChartDrawingsState};
 use chart_footprint::set_chart_footprint;
+use chart_groups::{
+    create_chart, load_chart_groups, save_chart_group, save_chart_selection, ChartGroupState,
+};
 use chart_settings::{
     load_chart_layout, load_chart_settings, save_chart_setting_overrides, ChartSettingsState,
 };
@@ -177,13 +181,14 @@ pub fn run() {
         .map(|error| format!("{error}; fix or remove the runtime .env file and restart"));
     let app_settings = AppSettingsState::load(runtime_error);
     let trading_enabled = app_settings.trading_enabled();
-    // Saved drawings and chart settings share one database under the same app data folder as
-    // the journal; without one their stores refuse every call instead of losing what the user
-    // drew or picked.
+    // Saved drawings, chart groups and chart settings share one database under the same app data
+    // folder as the journal; without one their stores refuse every call instead of losing what
+    // the user drew or picked.
     let chart_database = open_chart_database(app_data_dir());
     let chart_drawings = ChartDrawingsState::from_database(chart_database.clone());
+    let chart_groups = ChartGroupState::from_database(chart_database.clone());
     let chart_settings = ChartSettingsState::from_database(chart_database);
-    let first_chart_id = first_chart_id_or_default(chart_settings.first_chart_id());
+    let first_chart_id = first_chart_id_or_default(chart_groups.first_chart_id());
     let bridge_state = BridgeState::with_first_chart(first_chart_id);
     let mt5_backend = Mt5BackendState::new(app_settings.backend_config());
     let bridge_endpoint = BridgeEndpointControl::new(app_settings.bridge_endpoint());
@@ -194,6 +199,7 @@ pub fn run() {
         .manage(app_settings)
         .manage(bridge_endpoint)
         .manage(chart_drawings)
+        .manage(chart_groups)
         .manage(chart_settings)
         .manage(ChosenInstallation::default())
         .manage(bridge_state.clone())
@@ -204,6 +210,10 @@ pub fn run() {
             load_chart_drawings,
             save_chart_drawings,
             load_chart_layout,
+            load_chart_groups,
+            save_chart_group,
+            create_chart,
+            save_chart_selection,
             load_chart_settings,
             save_chart_setting_overrides,
             set_chart_footprint,

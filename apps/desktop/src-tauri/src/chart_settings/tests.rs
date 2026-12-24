@@ -5,12 +5,11 @@ use super::{
     error::ChartSettingsError,
     settings_document::{SettingsDocument, MAX_SETTINGS_BYTES},
     sqlite_settings_store::SqliteChartSettingsStore,
-    store::{ChartLayoutEntry, ChartSettings, ChartSettingsStore},
-    ChartSettingsState, NO_SAVED_CHART_MESSAGE,
+    store::ChartSettingsStore,
 };
 use crate::chart_database::{self, ChartScope};
 use serde_json::{json, Value};
-use std::sync::Arc;
+use sqlite_store::{rusqlite::params, Outcome};
 
 /// The account the stub's bridge reports, spelled the way the frontend scopes it.
 const ACCOUNT_KEY: &str = "50123456@Broker-Demo";
@@ -20,11 +19,6 @@ fn store() -> SqliteChartSettingsStore {
     SqliteChartSettingsStore::from_database(
         chart_database::in_memory().expect("the in-memory database opens"),
     )
-}
-
-/// The state the bridge starts from, over a database of its own.
-fn state() -> ChartSettingsState {
-    ChartSettingsState::from_database(chart_database::in_memory())
 }
 
 /// The scope of the account and symbol on the one chart the store seeds.
@@ -42,36 +36,6 @@ fn seeded_scope(store: &SqliteChartSettingsStore, account_key: &str, symbol: &st
 fn document(settings: Value) -> SettingsDocument {
     let object = settings.as_object().expect("a document is an object");
     SettingsDocument::new(object.clone()).expect("the document is within the limits")
-}
-
-/// A store the first-chart lookup is tested with: the layouts it answers are the ones the SQLite
-/// store never hands out.
-enum StubLayoutStore {
-    /// A layout holding no chart at all.
-    Empty,
-    /// A store that cannot read anything.
-    Unreadable,
-}
-
-impl ChartSettingsStore for StubLayoutStore {
-    fn load_layout(&self) -> Result<Vec<ChartLayoutEntry>, ChartSettingsError> {
-        match self {
-            Self::Empty => Ok(Vec::new()),
-            Self::Unreadable => Err(ChartSettingsError::UnknownChart),
-        }
-    }
-
-    fn load_settings(&self, _scope: &ChartScope) -> Result<ChartSettings, ChartSettingsError> {
-        Err(ChartSettingsError::UnknownChart)
-    }
-
-    fn save_overrides(
-        &self,
-        _scope: &ChartScope,
-        _overrides: &SettingsDocument,
-    ) -> Result<(), ChartSettingsError> {
-        Err(ChartSettingsError::UnknownChart)
-    }
 }
 
 #[test]
@@ -207,33 +171,31 @@ fn a_settings_document_is_one_json_object() {
 }
 
 #[test]
-fn the_first_chart_id_is_the_chart_the_layout_lists_first() {
-    let chart_state = state();
+fn the_layout_lists_only_charts_of_open_groups() {
+    let database = chart_database::in_memory().expect("the in-memory database opens");
+    let store = SqliteChartSettingsStore::from_database(database.clone());
+    let seeded = store.load_layout().expect("the layout loads");
 
-    let first_chart_id = chart_state
-        .first_chart_id()
-        .expect("the first chart id reads");
-    let layout = chart_state.0.load_layout().expect("the layout loads");
+    database
+        .write(|connection| -> Outcome<()> {
+            connection.execute("UPDATE chart_groups SET closed_order = 1", params![])?;
+            connection.execute(
+                "INSERT INTO chart_groups (group_id, position) VALUES (?1, ?2)",
+                params!["open-group", 1],
+            )?;
+            connection.execute(
+                "INSERT INTO charts (chart_id, group_id, template_id, position)
+                 VALUES (?1, ?2, ?3, 0)",
+                params!["open-chart", "open-group", "default"],
+            )?;
+            Ok(())
+        })
+        .expect("the open group is saved");
 
-    assert_eq!(first_chart_id, layout[0].chart_id);
-}
+    let layout = store.load_layout().expect("the layout loads");
 
-#[test]
-fn a_layout_holding_no_chart_answers_that_none_is_saved() {
-    let state = ChartSettingsState(Arc::new(StubLayoutStore::Empty));
-
-    assert_eq!(
-        state.first_chart_id(),
-        Err(NO_SAVED_CHART_MESSAGE.to_string())
-    );
-}
-
-#[test]
-fn a_store_that_cannot_read_the_layout_answers_with_its_message() {
-    let state = ChartSettingsState(Arc::new(StubLayoutStore::Unreadable));
-
-    assert_eq!(
-        state.first_chart_id(),
-        Err(ChartSettingsError::UnknownChart.to_string())
-    );
+    assert_eq!(layout.len(), 1);
+    assert_eq!(layout[0].chart_id, "open-chart");
+    assert_eq!(layout[0].group_id, "open-group");
+    assert_ne!(layout[0].chart_id, seeded[0].chart_id);
 }

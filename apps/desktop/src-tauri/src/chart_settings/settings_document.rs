@@ -6,8 +6,8 @@ use super::error::ChartSettingsError;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-/// The most text one chart's settings may occupy in the database.
-pub(super) const MAX_SETTINGS_BYTES: usize = 32 * 1024;
+/// The most text one chart's settings or one group's layout sizes may occupy in the database.
+pub(crate) const MAX_SETTINGS_BYTES: usize = 32 * 1024;
 
 /// The JSON text of a document that holds no setting.
 const EMPTY_SETTINGS_TEXT: &str = "{}";
