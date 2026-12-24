@@ -705,7 +705,7 @@ for a different feed.
 | --- | --- |
 | `symbol_search_request` | `query` (trimmed, 1–64 characters), `limit` (`1..=50`). |
 | `symbol_search_result` | `request_id`, exact `query`, `symbols` (unique symbols, at most requested limit). |
-| `symbol_info_request` | `symbol`. Sent alongside history requests for the active symbol. A symbol the terminal cannot describe yet (MT5 is still loading it) is answered once it can be, not with an error (EA 1.029); a newer request replaces the waiting one. |
+| `symbol_info_request` | `symbol`. Sent alongside its history request for every open chart. A symbol the terminal cannot describe yet (MT5 is still loading it) is answered once it can be, not with an error (EA 1.029). Since EA 1.031 several requests wait at once, in the order they came, and each is answered once its symbol can be described: at most 16 wait (twice the eight followed chart feeds), and a request past that bound drops the oldest waiting one. An answer to a request whose chart gave up is harmless, as the app ignores an answer whose request id it no longer waits for. |
 | `symbol_info_result` | `request_id`, `symbol_info` (one record using the symbol schema below). |
 
 **`symbol_search_result` payload:**

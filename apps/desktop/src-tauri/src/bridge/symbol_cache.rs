@@ -202,8 +202,6 @@ impl BridgeState {
             unavailable_other_symbols: Arc::new(Mutex::new(HashSet::new())),
             pending_symbol_search: Arc::new(Mutex::new(None)),
             expected_symbol_search: Arc::new(Mutex::new(None)),
-            pending_symbol_info: Arc::new(Mutex::new(None)),
-            expected_symbol_info: Arc::new(Mutex::new(None)),
             account: Arc::new(Mutex::new(None)),
             portfolio: Arc::new(Mutex::new(None)),
             last_risk_quote: Arc::new(Mutex::new(None)),

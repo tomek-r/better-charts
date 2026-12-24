@@ -239,11 +239,77 @@ class BridgeEaSourceGuards(unittest.TestCase):
 
     def test_unloaded_symbol_keeps_the_session(self):
         poll = EA.split("void PollPendingSymbolInfo()", 1)[1].split("\n  }", 1)[0]
-        self.assertIn("if(!EnsureSymbol(symbol) || !HasValidSymbolMetadata(symbol)) return;", poll)
+        # A symbol the terminal cannot describe yet is left waiting for the next
+        # poll, never answered with an error and never dropped.
+        self.assertIn(
+            "if(!EnsureSymbol(symbol) || !HasValidSymbolMetadata(symbol)) { index++; continue; }",
+            poll,
+        )
         self.assertNotIn("unsupported symbol info request", poll)
+        self.assertNotIn("ClearPendingSymbolInfo()", poll)
         timer = EA.split("void OnTimer()", 1)[1].split("int OnInit()", 1)[0]
         self.assertIn("PollPendingSymbolInfo();", timer)
         self.assertIn("ClearPendingSymbolSearch();\n   ClearPendingSymbolInfo();", EA)
+
+    def test_pending_symbol_info_requests_wait_in_an_array(self):
+        # The app asks for one symbol's metadata per open chart, so each chart's
+        # request waits on its own until the terminal can describe its symbol.
+        self.assertIn("struct PendingSymbolInfo { string request_id; string symbol; };", EA)
+        self.assertRegex(EA, r"PendingSymbolInfo\s+g_symbol_info\[\];")
+        self.assertNotRegex(EA, r"PendingSymbolInfo\s+g_symbol_info\s*;")
+        clear = EA.split("void ClearPendingSymbolInfo()\n", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn("ArrayResize(g_symbol_info,0);", clear)
+        remove = EA.split("void RemovePendingSymbolInfo(const int index)\n", 1)[1].split(
+            "\n  }\n", 1
+        )[0]
+        self.assertIn("if(index<0 || index>=total) return;", remove)
+        self.assertIn("for(int i=index+1;i<total;i++) g_symbol_info[i-1]=g_symbol_info[i];", remove)
+        self.assertIn("ArrayResize(g_symbol_info,total-1);", remove)
+        poll = EA.split("void PollPendingSymbolInfo()\n", 1)[1].split("\n  }\n", 1)[0]
+        # Every waiting request is visited in the order it came, and dropped only
+        # once its own answer is built.
+        self.assertIn("while(index<ArraySize(g_symbol_info))", poll)
+        self.assertIn("const string symbol=g_symbol_info[index].symbol;", poll)
+        self.assertIn("g_symbol_info[index].request_id", poll)
+        self.assertIn("RemovePendingSymbolInfo(index);", poll)
+        self.assertLess(
+            poll.index("const string symbol=g_symbol_info[index].symbol;"),
+            poll.index("RemovePendingSymbolInfo(index);"),
+        )
+
+    def test_a_new_symbol_info_request_keeps_the_waiting_ones(self):
+        take = EA.split("void TakeSymbolInfoRequest(const string request_id,const string symbol)\n", 1)[
+            1
+        ].split("\n  }\n", 1)[0]
+        # A newer request joins the waiting ones instead of clearing them.
+        self.assertNotIn("ClearPendingSymbolInfo()", take)
+        self.assertNotIn("ArrayResize(g_symbol_info,0)", take)
+        self.assertIn("ArrayResize(g_symbol_info,count+1);", take)
+        for field in (
+            "g_symbol_info[count].request_id=request_id;",
+            "g_symbol_info[count].symbol=symbol;",
+        ):
+            self.assertIn(field, take)
+        # A request that can be answered at once still is.
+        self.assertIn("PollPendingSymbolInfo();", take)
+        # A refused request takes no slot.
+        self.assertLess(take.index("unsupported symbol info request"), take.index("ArrayResize("))
+
+    def test_pending_symbol_info_waits_are_bounded(self):
+        # A request a chart gave up may still wait beside its successor, so the
+        # bound holds two per followed chart and a request past it drops the
+        # oldest waiting one.
+        self.assertRegex(EA, r"#define\s+BRIDGE_PENDING_SYMBOL_INFO_MAX\s+\(BRIDGE_MAX_CHART_FEEDS\*2\)")
+        self.assertRegex(EA, r"#define\s+BRIDGE_MAX_CHART_FEEDS\s+8")
+        take = EA.split("void TakeSymbolInfoRequest(const string request_id,const string symbol)\n", 1)[
+            1
+        ].split("\n  }\n", 1)[0]
+        self.assertIn("const int total=ArraySize(g_symbol_info);", take)
+        self.assertIn("if(total>=BRIDGE_PENDING_SYMBOL_INFO_MAX) RemovePendingSymbolInfo(0);", take)
+        self.assertLess(
+            take.index("if(total>=BRIDGE_PENDING_SYMBOL_INFO_MAX) RemovePendingSymbolInfo(0);"),
+            take.index("ArrayResize(g_symbol_info,count+1);"),
+        )
 
     def test_ea_keeps_one_history_reader_open_from_its_own_template(self):
         # The bridge opens the reader itself from a copy of its own chart: only an

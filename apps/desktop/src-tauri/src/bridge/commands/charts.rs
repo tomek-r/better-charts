@@ -6,7 +6,7 @@ use super::super::{
     queue_chart_feed, read_stored_window, remember_shown_window, session_gate, BridgeState,
     ChartEvent, TickProfileCancelledView,
 };
-use super::apply_active_window_selection;
+use super::apply_window_selection;
 use super::market::cancel_tick_profile_locked;
 use tauri::{Emitter, State};
 
@@ -85,7 +85,7 @@ pub(crate) fn show_charts_inner(
         remember_shown_window(&chart, &feed.symbol, &feed.timeframe);
     }
     let cancelled = match (session_live, selected_symbol.as_deref()) {
-        (true, Some(symbol)) => apply_active_window_selection(&chart, symbol),
+        (true, Some(symbol)) => apply_window_selection(&chart, symbol),
         _ => None,
     };
     read_stored_window(&chart);
@@ -121,7 +121,7 @@ fn switch_charts_following_every_chart(state: &BridgeState) -> Option<TickProfil
         }
     }
     let cancelled = match (session_live, selected_symbol.as_deref()) {
-        (true, Some(symbol)) => apply_active_window_selection(&chart, symbol),
+        (true, Some(symbol)) => apply_window_selection(&chart, symbol),
         _ => None,
     };
     read_stored_window(&chart);

@@ -13,7 +13,7 @@ use super::{QuoteView, TickCacheController};
 use crate::chart_footprint::ChartFootprintState;
 use crate::footprint_feed::FootprintFeed;
 use std::sync::{Arc, Mutex};
-use trading_core::protocol::HistoryRequest;
+use trading_core::protocol::{HistoryRequest, SymbolInfoRequest};
 
 #[derive(Clone, Default)]
 pub(crate) struct ChartSlots {
@@ -25,6 +25,10 @@ pub(crate) struct ChartSlots {
     pub(crate) live_ticks: Arc<Mutex<super::live_ticks::LiveTickStream>>,
     pub(crate) pending_history: Arc<Mutex<Option<HistoryRequest>>>,
     pub(crate) expected_history: Arc<Mutex<Option<(String, HistoryRequest)>>>,
+    /// The symbol metadata lookup this chart queued for the wire.
+    pub(crate) pending_symbol_info: Arc<Mutex<Option<SymbolInfoRequest>>>,
+    /// The symbol metadata lookup this chart awaits, with the request id it went out under.
+    pub(crate) expected_symbol_info: Arc<Mutex<Option<(String, SymbolInfoRequest)>>>,
     /// One older-history page, kept apart from [`Self::pending_history`] so lazy
     /// loading can never displace the in-flight window request (and vice versa).
     pub(crate) pending_history_page: Arc<Mutex<Option<HistoryRequest>>>,
@@ -65,4 +69,19 @@ pub(crate) struct ChartSlots {
     /// controller generation the request belongs to.
     pub(crate) pending_profile_bars: Arc<Mutex<Option<(u64, HistoryRequest)>>>,
     pub(crate) expected_profile_bars: Arc<Mutex<Option<(u64, String, HistoryRequest)>>>,
+}
+
+impl ChartSlots {
+    /// Queues this chart's symbol metadata lookup and drops the answer it still
+    /// awaited for the previous selection.
+    pub(crate) fn queue_symbol_info(&self, request: SymbolInfoRequest) {
+        *self
+            .pending_symbol_info
+            .lock()
+            .expect("symbol info mutex poisoned") = Some(request);
+        *self
+            .expected_symbol_info
+            .lock()
+            .expect("symbol info mutex poisoned") = None;
+    }
 }

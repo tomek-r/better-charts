@@ -321,7 +321,12 @@ pub(crate) async fn symbol_info(inbound: &Inbound<'_>, message: Envelope) -> Inb
     };
     claim_for_session(inbound.state, inbound.session_id, || {
         match accept_symbol_info(inbound.state, result) {
-            Ok(Some(view)) => bridge_emit(inbound.events, "symbol-info", view),
+            Ok(Some(accepted)) => super::state::bridge_emit_for_chart(
+                inbound.events,
+                &accepted.chart,
+                "symbol-info",
+                accepted.view,
+            ),
             Ok(None) => {}
             Err(error) => return InboundOutcome::Teardown(error),
         }

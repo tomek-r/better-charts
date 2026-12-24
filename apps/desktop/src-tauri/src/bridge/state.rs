@@ -16,8 +16,7 @@ use tokio::sync::watch;
 use trading_core::footprint::FootprintTick;
 use trading_core::protocol::{
     ChartFeedRequest, ChartFeedsRequest, OrderCheckRequest, OrderCheckResult, RiskQuoteRequest,
-    SymbolInfoRequest, SymbolSearchRequest, TickHistoryRequest, TickHistorySnapshot,
-    PROTOCOL_VERSION,
+    SymbolSearchRequest, TickHistoryRequest, TickHistorySnapshot, PROTOCOL_VERSION,
 };
 use trading_core::volume_profile::{
     FixedRangeProfileConfig, RowLayout, DEFAULT_VALUE_AREA_PERCENT,
@@ -364,8 +363,6 @@ pub(crate) struct BridgeState {
     pub(crate) unavailable_other_symbols: Arc<Mutex<HashSet<String>>>,
     pub(crate) pending_symbol_search: Arc<Mutex<Option<SymbolSearchRequest>>>,
     pub(crate) expected_symbol_search: Arc<Mutex<Option<(String, SymbolSearchRequest)>>>,
-    pub(crate) pending_symbol_info: Arc<Mutex<Option<SymbolInfoRequest>>>,
-    pub(crate) expected_symbol_info: Arc<Mutex<Option<(String, SymbolInfoRequest)>>>,
     pub(crate) symbol_cache: Arc<Mutex<SymbolCacheState>>,
     pub(crate) account: Arc<Mutex<Option<AccountView>>>,
     pub(crate) portfolio: Arc<Mutex<Option<PortfolioView>>>,

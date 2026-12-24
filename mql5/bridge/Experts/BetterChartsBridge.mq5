@@ -1592,27 +1592,47 @@ bool SendSymbolSearchResult(const string request_id,const string query,const lon
    return true;
   }
 
-// The newest symbol-info request, kept until the terminal can describe the symbol:
-// right after MT5 starts, a symbol the broker lists may not be loaded yet.
-struct PendingSymbolInfo { bool active; string request_id; string symbol; };
-PendingSymbolInfo g_symbol_info;
+// The symbol-info requests the terminal cannot describe yet: right after MT5
+// starts, a symbol the broker lists may not be loaded yet. The app sends one per
+// open chart, so each waits in the order it came until its symbol can be
+// described; an answer to a request a chart gave up on is ignored there.
+struct PendingSymbolInfo { string request_id; string symbol; };
+PendingSymbolInfo g_symbol_info[];
+// Two per followed chart: a request its chart gave up may still wait beside the
+// successor that replaced it.
+#define BRIDGE_PENDING_SYMBOL_INFO_MAX (BRIDGE_MAX_CHART_FEEDS*2)
 
 void ClearPendingSymbolInfo()
   {
-   g_symbol_info.active=false;
-   g_symbol_info.request_id="";
-   g_symbol_info.symbol="";
+   ArrayResize(g_symbol_info,0);
   }
 
+void RemovePendingSymbolInfo(const int index)
+  {
+   const int total=ArraySize(g_symbol_info);
+   if(index<0 || index>=total) return;
+   for(int i=index+1;i<total;i++) g_symbol_info[i-1]=g_symbol_info[i];
+   ArrayResize(g_symbol_info,total-1);
+  }
+
+// Answers every waiting request whose symbol the terminal can describe now; the
+// rest keep waiting in the order they came.
 void PollPendingSymbolInfo()
   {
-   if(!g_symbol_info.active || g_state!=BRIDGE_READY) return;
-   const string symbol=g_symbol_info.symbol;
-   if(!EnsureSymbol(symbol) || !HasValidSymbolMetadata(symbol)) return;
-   const string payload=StringFormat("{\"request_id\":\"%s\",\"symbol_info\":%s}",JsonEscape(g_symbol_info.request_id),SymbolMetadataJson(symbol));
-   ClearPendingSymbolInfo();
-   if(!SendFrame(SessionEnvelope("symbol_info_result","ea-symbol-info-",payload)))
-      SendProtocolError("FRAME_TOO_LARGE","symbol info result exceeds frame limit");
+   if(g_state!=BRIDGE_READY) return;
+   int index=0;
+   while(index<ArraySize(g_symbol_info))
+     {
+      const string symbol=g_symbol_info[index].symbol;
+      if(!EnsureSymbol(symbol) || !HasValidSymbolMetadata(symbol)) { index++; continue; }
+      const string payload=StringFormat("{\"request_id\":\"%s\",\"symbol_info\":%s}",JsonEscape(g_symbol_info[index].request_id),SymbolMetadataJson(symbol));
+      RemovePendingSymbolInfo(index);
+      if(!SendFrame(SessionEnvelope("symbol_info_result","ea-symbol-info-",payload)))
+        {
+         SendProtocolError("FRAME_TOO_LARGE","symbol info result exceeds frame limit");
+         return;
+        }
+     }
   }
 
 void TakeSymbolInfoRequest(const string request_id,const string symbol)
@@ -1622,9 +1642,14 @@ void TakeSymbolInfoRequest(const string request_id,const string symbol)
       SendProtocolError("INVALID_MESSAGE","unsupported symbol info request");
       return;
      }
-   g_symbol_info.active=true;
-   g_symbol_info.request_id=request_id;
-   g_symbol_info.symbol=symbol;
+   const int total=ArraySize(g_symbol_info);
+   // Past the bound the oldest waiting request goes, so a chart that stopped
+   // waiting never delays the newest one.
+   if(total>=BRIDGE_PENDING_SYMBOL_INFO_MAX) RemovePendingSymbolInfo(0);
+   const int count=ArraySize(g_symbol_info);
+   ArrayResize(g_symbol_info,count+1);
+   g_symbol_info[count].request_id=request_id;
+   g_symbol_info[count].symbol=symbol;
    PollPendingSymbolInfo();
   }
 

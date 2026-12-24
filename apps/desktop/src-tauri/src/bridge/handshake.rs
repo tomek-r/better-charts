@@ -233,19 +233,26 @@ pub(crate) async fn run_handshake(
         reset_live_ticks(&chart);
     }
     clear_request_slots(state);
-    *state
-        .pending_symbol_info
-        .lock()
-        .expect("symbol info mutex poisoned") = Some(SymbolInfoRequest {
-        symbol: requested_history.symbol.clone(),
-    });
     // The chart's window travels the history connection, which writes it once a
     // history reader is bound: the reopened window is the active chart's.
     let active = state.active_chart();
     *active
         .pending_history
         .lock()
-        .expect("history mutex poisoned") = Some(requested_history.clone());
+        .expect("history mutex poisoned") = Some(requested_history);
+    // Every chart whose window this session reopens asks for its symbol metadata
+    // too, so a background chart gets its digits, tick size and description.
+    for chart in state.open_charts() {
+        let reopened_symbol = chart
+            .pending_history
+            .lock()
+            .expect("history mutex poisoned")
+            .as_ref()
+            .map(|request| request.symbol.clone());
+        if let Some(symbol) = reopened_symbol {
+            chart.queue_symbol_info(SymbolInfoRequest { symbol });
+        }
+    }
     publish(events, state, |status| {
         status.state = BridgeConnectionState::Connected;
         status.supported_timeframes = supported_timeframes;

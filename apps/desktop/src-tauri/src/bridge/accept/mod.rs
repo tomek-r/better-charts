@@ -11,7 +11,7 @@ use std::sync::Arc;
 use trading_core::margin_projection::{
     classify_margin_risk, project_margin_after_fill, MarginLevelsUnit,
 };
-use trading_core::protocol::ReconcileRequest;
+use trading_core::protocol::{ReconcileRequest, SymbolInfoRequest};
 
 mod market;
 mod reconciliation;
@@ -58,11 +58,26 @@ pub(crate) fn accept_symbol_search_result(
     })
 }
 
+/// The open chart whose awaited symbol metadata request `result` answers, with
+/// the view to publish for that chart.
+pub(crate) struct AcceptedSymbolInfo {
+    pub(crate) chart: BridgeState,
+    pub(crate) view: BrokerSymbolView,
+}
+
+/// Accepts only the current expected symbol metadata result of the open chart
+/// that awaits it, mirrors the symbol into the persistent local cache, and
+/// answers that chart with the view. A queued newer request of that chart makes
+/// the answer stale; an id no open chart awaits is ignored.
 pub(crate) fn accept_symbol_info(
     state: &BridgeState,
     result: SymbolInfoResult,
-) -> Result<Option<BrokerSymbolView>, &'static str> {
-    if state
+) -> Result<Option<AcceptedSymbolInfo>, &'static str> {
+    let Some((chart, expected_id, request)) = awaiting_symbol_info(state, &result.request_id)
+    else {
+        return Ok(None);
+    };
+    if chart
         .pending_symbol_info
         .lock()
         .expect("symbol info mutex poisoned")
@@ -70,24 +85,33 @@ pub(crate) fn accept_symbol_info(
     {
         return Ok(None);
     }
-    let expected = state
-        .expected_symbol_info
-        .lock()
-        .expect("symbol info mutex poisoned")
-        .clone();
-    let Some((expected_id, request)) = expected else {
-        return Ok(None);
-    };
-    if result.request_id != expected_id {
-        return Ok(None);
-    }
     result.validate(&expected_id, &request)?;
-    *state
+    *chart
         .expected_symbol_info
         .lock()
         .expect("symbol info mutex poisoned") = None;
     state.remember_symbols([result.symbol_info.clone()]);
-    Ok(Some(result.symbol_info.into()))
+    Ok(Some(AcceptedSymbolInfo {
+        chart,
+        view: result.symbol_info.into(),
+    }))
+}
+
+/// The open chart awaiting `request_id` as its symbol metadata answer, with the
+/// expected id and request it validates against.
+fn awaiting_symbol_info(
+    state: &BridgeState,
+    request_id: &str,
+) -> Option<(BridgeState, String, SymbolInfoRequest)> {
+    state.open_charts().into_iter().find_map(|chart| {
+        let expected = chart
+            .expected_symbol_info
+            .lock()
+            .expect("symbol info mutex poisoned")
+            .clone()?;
+        let (expected_id, request) = expected;
+        (expected_id == request_id).then_some((chart, expected_id, request))
+    })
 }
 
 struct MarginAfterFill {
@@ -485,9 +509,9 @@ pub(crate) fn end_current_session(
 }
 
 /// Forgets every request in flight that belongs to the session: the history
-/// window and the profile requests of every open chart, the queued chart feeds,
-/// the symbol lookups, and the account, portfolio and risk snapshots. The caller
-/// holds `session_work`.
+/// window, the symbol metadata and the profile requests of every open chart,
+/// the queued chart feeds, the symbol lookups, and the account, portfolio and
+/// risk snapshots. The caller holds `session_work`.
 pub(crate) fn clear_request_slots(state: &BridgeState) {
     for chart in state.open_charts() {
         *chart
@@ -498,6 +522,14 @@ pub(crate) fn clear_request_slots(state: &BridgeState) {
             .expected_history
             .lock()
             .expect("history mutex poisoned") = None;
+        *chart
+            .pending_symbol_info
+            .lock()
+            .expect("symbol info mutex poisoned") = None;
+        *chart
+            .expected_symbol_info
+            .lock()
+            .expect("symbol info mutex poisoned") = None;
         clear_profile_request_slots(&chart);
     }
     *state
@@ -516,14 +548,6 @@ pub(crate) fn clear_request_slots(state: &BridgeState) {
         .expected_symbol_search
         .lock()
         .expect("symbol search mutex poisoned") = None;
-    *state
-        .pending_symbol_info
-        .lock()
-        .expect("symbol info mutex poisoned") = None;
-    *state
-        .expected_symbol_info
-        .lock()
-        .expect("symbol info mutex poisoned") = None;
     *state.account.lock().expect("account mutex poisoned") = None;
     *state.portfolio.lock().expect("portfolio mutex poisoned") = None;
     *state.pending_risk.lock().expect("risk mutex poisoned") = None;

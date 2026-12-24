@@ -606,3 +606,68 @@ async fn market_sessions_clear_when_the_session_ends() {
         "the market sessions clear when the session ends"
     );
 }
+
+#[tokio::test]
+async fn flush_outbound_writes_every_open_charts_symbol_info_active_first() {
+    let (mut client, stream) = direct_socket_pair().await;
+    let stream = stream.into_std().unwrap();
+    let mut stream = tokio::net::TcpStream::from_std(stream).unwrap();
+
+    let state = BridgeState::default();
+    let active_id = state.active_chart().chart_id.clone();
+    let second_id = crate::bridge::chart_registry::ChartId::parse("second-chart")
+        .expect("chart id should be valid");
+    state
+        .charts
+        .lock()
+        .unwrap()
+        .show(vec![active_id.clone(), second_id], active_id)
+        .expect("showing two charts should succeed");
+    *state.current_session.lock().unwrap() = Some("session-two".to_owned());
+    let active = state
+        .for_chart(None)
+        .expect("the active chart should be open");
+    let background = state
+        .for_chart(Some("second-chart"))
+        .expect("the second chart should be open");
+    *active.pending_symbol_info.lock().unwrap() = Some(SymbolInfoRequest {
+        symbol: "EURUSD".to_owned(),
+    });
+    *background.pending_symbol_info.lock().unwrap() = Some(SymbolInfoRequest {
+        symbol: "GBPUSD".to_owned(),
+    });
+    let journal = test_journal_path();
+    let adapter = ExecutionAdapterState::new(ExecutionSafetyState::open(&journal));
+    adapter.session_started_for_session("session-two", true, "001234", "Broker-Demo");
+    adapter.set_reconciliation_complete(true);
+
+    flush_outbound(&mut stream, &state, &adapter, "session-two")
+        .await
+        .expect("flush");
+
+    let mut symbols = Vec::new();
+    let mut request_ids = Vec::new();
+    for _ in 0..2 {
+        let frame = client.recv(Duration::from_secs(2)).await.expect("frame");
+        assert_eq!(frame.message_type, MessageType::SymbolInfoRequest);
+        let request: SymbolInfoRequest =
+            serde_json::from_value(frame.payload).expect("symbol info payload");
+        symbols.push(request.symbol);
+        request_ids.push(frame.id);
+    }
+    assert_eq!(symbols, vec!["EURUSD".to_owned(), "GBPUSD".to_owned()]);
+    let awaited_ids = [&active, &background].map(|chart| {
+        chart
+            .expected_symbol_info
+            .lock()
+            .unwrap()
+            .as_ref()
+            .expect("the request is awaited")
+            .0
+            .clone()
+    });
+    assert_eq!(request_ids, awaited_ids.to_vec());
+    assert!(active.pending_symbol_info.lock().unwrap().is_none());
+    assert!(background.pending_symbol_info.lock().unwrap().is_none());
+    cleanup_journal(&journal);
+}

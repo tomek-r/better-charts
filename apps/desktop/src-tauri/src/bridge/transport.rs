@@ -163,16 +163,18 @@ pub(crate) async fn flush_outbound(
     // The history group — the chart's window, older pages, series, tick reads
     // and the profile's bar and tick pages — travels only on the bound history
     // connection's socket, never on the EA's.
-    let _ = flush_slot(
-        stream,
-        state,
-        session_id,
-        &state.pending_symbol_info,
-        &state.expected_symbol_info,
-        MessageType::SymbolInfoRequest,
-        "rust-symbol-info",
-    )
-    .await?;
+    for chart in state.open_charts() {
+        let _ = flush_slot(
+            stream,
+            &chart,
+            session_id,
+            &chart.pending_symbol_info,
+            &chart.expected_symbol_info,
+            MessageType::SymbolInfoRequest,
+            "rust-symbol-info",
+        )
+        .await?;
+    }
 
     let _ = flush_slot(
         stream,
@@ -881,7 +883,7 @@ mod frame_tests {
     use super::super::accept::clear_request_slots;
     use super::super::chart_registry::ChartId;
     use super::*;
-    use trading_core::protocol::HistoryRequest;
+    use trading_core::protocol::{HistoryRequest, SymbolInfoRequest};
 
     const SECOND_CHART_ID: &str = "second-chart";
 
@@ -1050,5 +1052,27 @@ mod frame_tests {
         assert!(first.expected_history.lock().unwrap().is_none());
         assert!(second.pending_history.lock().unwrap().is_none());
         assert!(second.expected_history.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn clearing_request_slots_clears_the_symbol_info_of_every_open_chart() {
+        let state = state_with_two_charts();
+        let first = chart_of(&state, None);
+        let second = chart_of(&state, Some(SECOND_CHART_ID));
+        let request = SymbolInfoRequest {
+            symbol: "EURUSD".to_owned(),
+        };
+        for chart in [&first, &second] {
+            *chart.pending_symbol_info.lock().unwrap() = Some(request.clone());
+            *chart.expected_symbol_info.lock().unwrap() =
+                Some(("rust-symbol-info-1".to_owned(), request.clone()));
+        }
+
+        clear_request_slots(&state);
+
+        for chart in [&first, &second] {
+            assert!(chart.pending_symbol_info.lock().unwrap().is_none());
+            assert!(chart.expected_symbol_info.lock().unwrap().is_none());
+        }
     }
 }

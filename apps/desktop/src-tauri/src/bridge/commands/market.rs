@@ -114,9 +114,8 @@ pub(crate) fn request_history(
 /// Queues a new chart window on the chart the handle works on; no other chart's
 /// selection changes. Returns the tick-profile load this chart had to drop (a
 /// different symbol), so the caller can tell the frontend it was cancelled. The
-/// chart keeps only the live windows of the new symbol and cancels its own
-/// profile load of another symbol; only the active chart also queues the symbol
-/// metadata lookup.
+/// chart keeps only the live windows of the new symbol, cancels its own profile
+/// load of another symbol and queues its own symbol metadata lookup.
 pub(crate) fn request_history_inner(
     state: &BridgeState,
     symbol: String,
@@ -150,19 +149,22 @@ pub(crate) fn request_history_inner(
         .expected_history_page
         .lock()
         .expect("history page mutex poisoned") = None;
-    let cancelled = if state.is_active_chart() {
-        apply_active_window_selection(state, &request.symbol)
-    } else {
-        apply_window_selection(state, &request.symbol)
-    };
+    let cancelled = apply_window_selection(state, &request.symbol);
     state.wake_outbound();
     Ok(cancelled)
 }
 
 /// Applies a selected window's symbol to the reads of the chart the handle works
-/// on: its live windows follow that symbol, and its tick profile load of another
-/// symbol is cancelled (returned for the frontend).
-fn apply_window_selection(state: &BridgeState, symbol: &str) -> Option<TickProfileCancelledView> {
+/// on: queues the chart's symbol metadata lookup, makes its live windows follow
+/// that symbol, and cancels its tick profile load of another symbol (returned
+/// for the frontend).
+pub(crate) fn apply_window_selection(
+    state: &BridgeState,
+    symbol: &str,
+) -> Option<TickProfileCancelledView> {
+    state.queue_symbol_info(SymbolInfoRequest {
+        symbol: symbol.to_owned(),
+    });
     // Live windows follow the chart symbol: a window keyed to another symbol
     // must not keep following once the selection moved on.
     keep_live_windows_of(state, symbol);
@@ -179,26 +181,6 @@ fn apply_window_selection(state: &BridgeState, symbol: &str) -> Option<TickProfi
         return None;
     }
     cancel_tick_profile_locked(state)
-}
-
-/// Applies a selected window's symbol to the active chart's reads and queues the
-/// symbol metadata lookup for it.
-pub(crate) fn apply_active_window_selection(
-    state: &BridgeState,
-    symbol: &str,
-) -> Option<TickProfileCancelledView> {
-    let cancelled = apply_window_selection(state, symbol);
-    *state
-        .pending_symbol_info
-        .lock()
-        .expect("symbol info mutex poisoned") = Some(SymbolInfoRequest {
-        symbol: symbol.to_owned(),
-    });
-    *state
-        .expected_symbol_info
-        .lock()
-        .expect("symbol info mutex poisoned") = None;
-    cancelled
 }
 
 /// One older-history page, anchored strictly before `before_ms`. Kept separate

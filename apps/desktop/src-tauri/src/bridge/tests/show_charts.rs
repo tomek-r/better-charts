@@ -276,17 +276,18 @@ fn a_background_history_request_changes_only_its_own_window_slots() {
         },
         draft_version: 7,
     });
+    let active = bridge.active_chart();
     let pending_symbol_info = SymbolInfoRequest {
         symbol: "EURUSD".into(),
     };
-    *bridge.pending_symbol_info.lock().unwrap() = Some(pending_symbol_info.clone());
+    *active.pending_symbol_info.lock().unwrap() = Some(pending_symbol_info.clone());
     let expected_symbol_info = (
         "req-7".to_string(),
         SymbolInfoRequest {
             symbol: "NAS".into(),
         },
     );
-    *bridge.expected_symbol_info.lock().unwrap() = Some(expected_symbol_info.clone());
+    *active.expected_symbol_info.lock().unwrap() = Some(expected_symbol_info.clone());
     let background = bridge.for_chart(Some(MAIN_CHART)).unwrap();
 
     let cancelled = request_history_inner(&background, "GBPUSD".into(), "M5".into(), 100).unwrap();
@@ -305,14 +306,20 @@ fn a_background_history_request_changes_only_its_own_window_slots() {
     assert!(background.expected_history_page.lock().unwrap().is_none());
     assert!(bridge.validated_order_check.lock().unwrap().is_some());
     assert_eq!(
-        *bridge.pending_symbol_info.lock().unwrap(),
+        *background.pending_symbol_info.lock().unwrap(),
+        Some(SymbolInfoRequest {
+            symbol: "GBPUSD".into(),
+        })
+    );
+    assert!(background.expected_symbol_info.lock().unwrap().is_none());
+    assert_eq!(
+        *active.pending_symbol_info.lock().unwrap(),
         Some(pending_symbol_info)
     );
     assert_eq!(
-        *bridge.expected_symbol_info.lock().unwrap(),
+        *active.expected_symbol_info.lock().unwrap(),
         Some(expected_symbol_info)
     );
-    let active = bridge.active_chart();
     assert!(active.pending_history.lock().unwrap().is_none());
 }
 
