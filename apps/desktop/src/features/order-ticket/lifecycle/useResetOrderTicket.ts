@@ -1,5 +1,6 @@
 import { useEventCallback } from '../../../shared/identity/useEventCallback';
 import { useChartResources } from '../../chart/ChartWorkspaceProvider';
+import type { ChartController } from '../../chart/engine/surface/chartController';
 import type { PositionOverlayState } from '../../chart/engine/trading/positionOverlayTypes';
 import { useOrderTicketActions, useOrderTicketStores } from '../draft/orderTicketContext';
 import type { OrderTicketStores } from '../draft/orderTicketStores';
@@ -24,13 +25,30 @@ function clearBrokerState({ broker, coordination }: OrderTicketStores) {
   coordination.submitSwapPendingRef.current = false;
 }
 
-function clearOverlayDrag(overlay: { current: PositionOverlayState }) {
-  overlay.current.drag = null;
+/** What the previous account left on one chart: the modification it awaited and the drag in flight. */
+type ChartAccountLeftovers = {
+  chart: { current: ChartController | null };
+  positionOverlayState: { current: PositionOverlayState };
+  setPendingModification: (modification: undefined) => void;
+};
+
+/**
+ * Drops what the previous account left on one chart — its pending modification and the overlay drag —
+ * and repaints the overlays that showed them. Every open chart takes it, since the account was theirs all.
+ */
+export function clearChartAccountLeftovers({
+  chart,
+  positionOverlayState,
+  setPendingModification,
+}: ChartAccountLeftovers): void {
+  setPendingModification(undefined);
+  positionOverlayState.current.drag = null;
+  chart.current?.refreshOverlays();
 }
 
 /**
  * Drops everything bound to the previous account or symbol: staged and draft
- * orders, sizing previews, OrderCheck/review state and pending modifications.
+ * orders, sizing previews, OrderCheck/review state and the chart's pending modification.
  * Shared by the account-switch guard and the symbol-change reset so both clear
  * exactly the same state.
  */
@@ -44,8 +62,6 @@ export function useResetOrderTicket(): () => void {
     stores.draft.setters.setStagedDragging(false);
     stores.draft.setters.setDragSlMoney(undefined);
     clearBrokerState(stores);
-    setPendingModification(undefined);
-    clearOverlayDrag(positionOverlayState);
-    chart.current?.refreshOverlays();
+    clearChartAccountLeftovers({ chart, positionOverlayState, setPendingModification });
   });
 }

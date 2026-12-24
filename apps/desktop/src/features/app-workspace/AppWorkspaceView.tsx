@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { AppLifecycle } from '../../lifecycle/AppLifecycle';
+import { OpenChartLifecycles } from '../../lifecycle/OpenChartLifecycles';
 import { isToolShortcut } from '../../shared/ui/keyboard/shortcutKeys';
 import { useKeepMousePointerShown } from '../../shared/ui/keyboard/useKeepMousePointerShown';
 import { offersTextEditing } from '../../shared/ui/textEditing/textEditingTarget';
@@ -7,7 +8,7 @@ import { AccountSwitchGuard } from '../account-switch/AccountSwitchGuard';
 import { AppHeaderView } from '../app-header/AppHeaderView';
 import { AppNotificationsView } from '../app-header/AppNotificationsView';
 import { SharedBridgeProvider } from '../bridge/SharedBridgeProvider';
-import { useBridgeMarketSelector, useTauriAvailable } from '../bridge/bridgeSelectors';
+import { useTauriAvailable } from '../bridge/bridgeSelectors';
 import { ChartWorkspaceView } from '../chart/ChartWorkspaceView';
 import { ChartSettingsEffects } from '../chart/chartSettings/ChartSettingsEffects';
 import { ActiveChartScope, OpenChartScope, OpenChartsProvider, useOpenCharts } from '../open-charts/OpenChartsProvider';
@@ -22,7 +23,7 @@ import { IndicatorActionsMenuProvider } from '../indicators/indicatorActionsMenu
 import { ObjectTreePanel } from '../object-tree/ObjectTreePanel';
 import { OrderTicketView } from '../order-ticket/OrderTicketView';
 import { OrderTicketProvider } from '../order-ticket/OrderTicketProvider';
-import { useResetOrderTicket } from '../order-ticket/lifecycle/useResetOrderTicket';
+import { SymbolChangeTicketReset } from '../order-ticket/lifecycle/SymbolChangeTicketReset';
 import { AccountSummary } from '../portfolio/AccountSummary';
 import { PortfolioView } from '../portfolio/PortfolioView';
 import { SideDrawer } from '../side-drawers/SideDrawer';
@@ -46,25 +47,6 @@ function AppHeaderFeature() {
       <AppSettingsView />
     </>
   );
-}
-
-/**
- * Resets the ticket when the chart switches to a different symbol. A timeframe
- * change or a reconnect to the same symbol keeps the symbol, so it keeps the draft.
- * The first symbol the app shows is not a change.
- */
-function SymbolChangeTicketReset() {
-  const symbol = useBridgeMarketSelector((market) => market.snapshot.symbol);
-  const resetTradingTicket = useResetOrderTicket();
-  const previousSymbol = useRef(symbol);
-  useEffect(() => {
-    const changed = previousSymbol.current !== '' && previousSymbol.current !== symbol;
-    previousSymbol.current = symbol;
-    if (changed) {
-      resetTradingTicket();
-    }
-  }, [symbol, resetTradingTicket]);
-  return null;
 }
 
 /**
@@ -193,6 +175,7 @@ export function AppWorkspaceView() {
                   </DrawingSettingsProvider>
                   <OrderTicketProvider>
                     <OrderTicketPanel />
+                    <OpenChartLifecycles />
                     <AppLifecycle />
                     <AccountSwitchGuard />
                     <SymbolChangeTicketReset />

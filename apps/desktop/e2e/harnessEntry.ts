@@ -7,6 +7,7 @@ const harnessLoaders = {
   modalDialog: () => import('./helpers/modalDialogHarness'),
   providerIsolation: () => import('./helpers/providerIsolationHarness'),
   liveCandle: () => import('./helpers/liveCandleHarness'),
+  twoChartOrder: () => import('./helpers/twoChartOrderHarness'),
   defaultTool: () => import('./helpers/defaultToolHarness'),
   marketDataForwarding: () => import('./helpers/marketDataForwardingHarness'),
   sharedBridge: () => import('./helpers/sharedBridgeHarness'),

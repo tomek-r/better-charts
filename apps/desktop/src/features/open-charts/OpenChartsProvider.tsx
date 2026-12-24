@@ -1,4 +1,4 @@
-import { createContext, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useMemo, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { useRequiredContext } from '../../shared/context/useRequiredContext';
 import { BridgeSessionScope } from '../bridge/BridgeSessionProvider';
@@ -16,6 +16,11 @@ export function OpenChartsProvider({ children }: { children: ReactNode }) {
   const shared = useSharedBridge();
   // One store for the lifetime of the window: the charts it holds outlive every surface that shows them.
   const [store] = useState<OpenChartsStore>(() => createOpenChartsStore(shared));
+  return <OpenChartsScope store={store}>{children}</OpenChartsScope>;
+}
+
+/** Provides the open charts a caller already holds, so every surface reads the one store it was given. */
+export function OpenChartsScope({ store, children }: { store: OpenChartsStore; children: ReactNode }) {
   return <OpenChartsContext value={store}>{children}</OpenChartsContext>;
 }
 
@@ -33,6 +38,37 @@ export function useOpenCharts(): readonly OpenChart[] {
 export function useActiveChart(): OpenChart {
   const store = useOpenChartsStore();
   return useStore(store, activeChartOf);
+}
+
+/** The key of the chart the window's shared surfaces follow. */
+export function useActiveChartKey(): string {
+  const store = useOpenChartsStore();
+  return useStore(store, (state) => state.activeKey);
+}
+
+/**
+ * Answers whether a chart is the one the window's shared surfaces follow. The answer is read from the
+ * store when asked, so a listener built for one chart follows whichever chart took over.
+ */
+export function useIsActiveChart(): (chartKey: string) => boolean {
+  const store = useOpenChartsStore();
+  return useCallback((chartKey: string) => store.getState().activeKey === chartKey, [store]);
+}
+
+/**
+ * The active chart's symbol, read when asked: the shared bridge listeners follow whichever chart is
+ * active without being rebuilt, and every reply they receive answers that chart's symbol.
+ */
+export function useActiveChartSymbolRef(): { current: string | undefined } {
+  const store = useOpenChartsStore();
+  return useMemo(
+    () => ({
+      get current(): string | undefined {
+        return activeChartOf(store.getState()).session.currentSymbol.current;
+      },
+    }),
+    [store],
+  );
 }
 
 /** Nests one chart's four records, so its pane and the surfaces that follow it read that chart alone. */

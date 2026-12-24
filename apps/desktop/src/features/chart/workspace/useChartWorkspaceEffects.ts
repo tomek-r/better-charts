@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { ChartController } from '../engine/surface/chartController';
 import { CHART_TOOL_PLUGINS, DEFAULT_CHART_TOOL_ID, findChartToolPlugin } from '../../tools/registry';
 import { CHART_INDICATOR_PLUGINS } from '../../indicators/registry';
@@ -202,7 +202,6 @@ export function useChartWorkspaceChartEffects(
   > & {
     quote: QuoteSnapshot | undefined;
   },
-  ticket: { clearStagedWidget: () => boolean },
 ): void {
   const { chart, setPendingModification, priceLinesState } = workspace;
   const {
@@ -218,7 +217,6 @@ export function useChartWorkspaceChartEffects(
     targetSymbol,
     status,
   } = session;
-  const { clearStagedWidget } = ticket;
   const priceLinesRef = priceLinesState;
   const currentSymbolRef = currentSymbol;
   const magnet = useMagnet();
@@ -277,8 +275,7 @@ export function useChartWorkspaceChartEffects(
   }, [chart, instrument?.description, instrument?.symbol, snapshot.symbol]);
   useEffect(() => {
     setPendingModification(undefined);
-    clearStagedWidget();
-  }, [clearStagedWidget, setPendingModification, snapshot.symbol, snapshot.timeframe]);
+  }, [setPendingModification, snapshot.symbol, snapshot.timeframe]);
   // Live bid/ask price lines use the series' public Lightweight Charts API;
   // custom axis tags still use the overlay for spread-collision handling.
   useEffect(() => {
@@ -312,6 +309,7 @@ export function useChartWorkspaceChartEffects(
   }, [currentSymbolRef, setInstrument, setQuote, snapshot.symbol, targetSymbol]);
 }
 
+/** What this chart alone drops: its tools, its symbol's details and its quote, never the shared account. */
 export function useChartWorkspaceResetEffects(
   workspace: ChartWorkspaceState,
   session: Pick<
@@ -324,11 +322,8 @@ export function useChartWorkspaceResetEffects(
     | 'setLoadingTimeframe'
     | 'setQuote'
     | 'setInstrument'
-    | 'setAccount'
-    | 'setPortfolio'
     | 'setSymbolLoading'
   >,
-  ticket: Pick<OrderTicketStores['setters']['draft'], 'setEntry' | 'setStopLoss' | 'setTakeProfit'>,
 ): void {
   const { chart } = workspace;
   const {
@@ -340,11 +335,8 @@ export function useChartWorkspaceResetEffects(
     setLoadingTimeframe,
     setQuote,
     setInstrument,
-    setAccount,
-    setPortfolio,
     setSymbolLoading,
   } = session;
-  const { setEntry, setStopLoss, setTakeProfit } = ticket;
   const targetSymbolRef = targetSymbol;
   const pendingMetadataRef = pendingMetadata;
   useEffect(() => {
@@ -358,17 +350,13 @@ export function useChartWorkspaceResetEffects(
       pendingMetadataRef.current = undefined;
       setQuote(undefined);
       setInstrument(undefined);
-      setAccount(undefined);
-      setPortfolio(undefined);
     }
   }, [
     chart,
     loadingTimeframeRef,
     pendingMetadataRef,
-    setAccount,
     setInstrument,
     setLoadingTimeframe,
-    setPortfolio,
     setQuote,
     setSymbolLoading,
     status.state,
@@ -376,24 +364,86 @@ export function useChartWorkspaceResetEffects(
   ]);
   // SYMBOL change. Drawings are time/price anchored: a line drawn on one instrument
   // is noise on another (the stale-lines bug class), so every tool drops its drawing
-  // and anything computed for it (their stale-event guards stay in place), and the
-  // ticket draft resets. Timeframe changes keep drawings (standard chart behavior).
+  // and anything computed for it (their stale-event guards stay in place). Timeframe
+  // changes keep drawings (standard chart behavior).
   useLayoutEffect(() => {
     chart.current?.resetTools('symbol');
     chart.current?.refreshOverlays();
-    setEntry('');
-    setStopLoss('');
-    setTakeProfit('');
-  }, [chart, setEntry, setStopLoss, setTakeProfit, snapshot.symbol]);
+  }, [chart, snapshot.symbol]);
   // TIMEFRAME change: the profile is tick-based over a FIXED TIME range and the
-  // drawing's anchors are time-based — both survive the switch. Only the layout
-  // resize (new bar spacing) and the unrelated ticket reset apply here.
+  // drawing's anchors are time-based — both survive the switch, so only the layout
+  // resize (new bar spacing) repaints.
   useLayoutEffect(() => {
     chart.current?.refreshOverlays();
+  }, [chart, snapshot.timeframe]);
+}
+
+/** The one account and its money belong to the connection that reported them, so a disconnect drops both. */
+export function useSharedBridgeDisconnectResetEffect(
+  session: Pick<BridgeSessionLifecycleState, 'status' | 'setAccount' | 'setPortfolio'>,
+): void {
+  const { status, setAccount, setPortfolio } = session;
+  useEffect(() => {
+    if (status.state !== 'connected') {
+      setAccount(undefined);
+      setPortfolio(undefined);
+    }
+  }, [setAccount, setPortfolio, status.state]);
+}
+
+/** Which chart the draft was last reset for: the key names the chart, the rest says what it showed. */
+interface ActiveChartDraft {
+  key: string;
+  symbol: string | undefined;
+  timeframe: string | undefined;
+}
+
+/**
+ * Another chart taking over keeps the draft while it shows the same symbol, whatever its timeframe. A
+ * changed symbol, or a timeframe change on the chart that stayed active, sends the draft back to empty.
+ */
+function draftResets(previous: ActiveChartDraft | undefined, next: ActiveChartDraft): boolean {
+  if (previous === undefined || previous.symbol !== next.symbol) {
+    return true;
+  }
+  return previous.key === next.key && previous.timeframe !== next.timeframe;
+}
+
+/**
+ * The one draft follows the active chart: its fields empty and its staged widget goes when the active
+ * symbol changes, or when the timeframe of the chart that stayed active changes. Both effects keep
+ * their own record of the chart they last saw, so the layout effect never consumes the passive one.
+ */
+export function useActiveChartTicketResetEffects(
+  chartKey: string,
+  session: Pick<BridgeSessionLifecycleState, 'snapshot'>,
+  ticket: Pick<OrderTicketStores['setters']['draft'], 'setEntry' | 'setStopLoss' | 'setTakeProfit'> & {
+    clearStagedWidget: () => boolean;
+  },
+): void {
+  const { symbol, timeframe } = session.snapshot;
+  const { clearStagedWidget, setEntry, setStopLoss, setTakeProfit } = ticket;
+  const shown = useRef<ActiveChartDraft | undefined>(undefined);
+  const staged = useRef<ActiveChartDraft | undefined>(undefined);
+  useLayoutEffect(() => {
+    const next: ActiveChartDraft = { key: chartKey, symbol, timeframe };
+    const resets = draftResets(shown.current, next);
+    shown.current = next;
+    if (!resets) {
+      return;
+    }
     setEntry('');
     setStopLoss('');
     setTakeProfit('');
-  }, [chart, setEntry, setStopLoss, setTakeProfit, snapshot.timeframe]);
+  }, [chartKey, setEntry, setStopLoss, setTakeProfit, symbol, timeframe]);
+  useEffect(() => {
+    const next: ActiveChartDraft = { key: chartKey, symbol, timeframe };
+    const resets = draftResets(staged.current, next);
+    staged.current = next;
+    if (resets) {
+      clearStagedWidget();
+    }
+  }, [chartKey, clearStagedWidget, symbol, timeframe]);
 }
 
 export function useChartWorkspaceHotkeyEffect(

@@ -1,20 +1,15 @@
 import { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AppLifecycle } from '../../src/lifecycle/AppLifecycle';
-import { BridgeSessionProvider, useBridgeSessionRuntime } from '../../src/features/bridge/BridgeSessionProvider';
-import { SharedBridgeProvider } from '../../src/features/bridge/SharedBridgeProvider';
-import { ChartWorkspaceProvider, useChartWorkspaceRuntime } from '../../src/features/chart/ChartWorkspaceProvider';
-import { ChartCanvas } from '../../src/features/chart/ChartCanvas';
-import { ChartSettingsProvider } from '../../src/features/chart/chartSettings/ChartSettingsProvider';
-import { ChartSettingsDialogHost } from '../../src/features/chart/chartSettings/dialog/ChartSettingsDialogHost';
-import { DrawingToolSettingsProvider } from '../../src/features/tools/DrawingContextProvider';
-import { AppSettingsProvider } from '../../src/features/settings/AppSettingsProvider';
-import { ExecutionProvider } from '../../src/features/execution/ExecutionProvider';
+import { ChartLifecycle } from '../../src/lifecycle/ChartLifecycle';
+import { useBridgeSessionRuntime } from '../../src/features/bridge/BridgeSessionProvider';
+import { useChartWorkspaceRuntime } from '../../src/features/chart/ChartWorkspaceProvider';
+import { OpenChartScope, useActiveChart } from '../../src/features/open-charts/OpenChartsProvider';
 import { OrderTicketProvider } from '../../src/features/order-ticket/OrderTicketProvider';
 import { useOrderTicketActions, useOrderTicketStores } from '../../src/features/order-ticket/draft/orderTicketContext';
-import { ErrorNotificationsProvider } from '../../src/shared/ui/notification/ErrorNotifications';
 import type { Candle } from '../../src/shared/bridge/types';
 import { useStore } from 'zustand';
+import { HarnessChartSurface, HarnessProviderShell } from './harnessProviders';
 
 function LiveProbe() {
   const session = useBridgeSessionRuntime();
@@ -46,30 +41,32 @@ function LiveProbe() {
   );
 }
 
+/**
+ * The active chart's own lifecycle, run the way the app runs it: inside that chart's scope, before the
+ * window's shared lifecycle.
+ */
+function LiveChartLifecycle() {
+  const chart = useActiveChart();
+  return (
+    <OpenChartScope chart={chart}>
+      <ChartLifecycle chart={chart} />
+    </OpenChartScope>
+  );
+}
+
 export function mountLiveCandleHarness(container: HTMLElement) {
   createRoot(container).render(
-    <ErrorNotificationsProvider>
-      <SharedBridgeProvider>
-        <DrawingToolSettingsProvider>
-          <ChartWorkspaceProvider>
-            <BridgeSessionProvider>
-              <ExecutionProvider>
-                <AppSettingsProvider tauriAvailable>
-                  <ChartSettingsProvider>
-                    <ChartSettingsDialogHost>
-                      <ChartCanvas />
-                    </ChartSettingsDialogHost>
-                  </ChartSettingsProvider>
-                </AppSettingsProvider>
-                <OrderTicketProvider>
-                  <AppLifecycle />
-                  <LiveProbe />
-                </OrderTicketProvider>
-              </ExecutionProvider>
-            </BridgeSessionProvider>
-          </ChartWorkspaceProvider>
-        </DrawingToolSettingsProvider>
-      </SharedBridgeProvider>
-    </ErrorNotificationsProvider>,
+    <HarnessProviderShell>
+      {() => (
+        <>
+          <HarnessChartSurface />
+          <OrderTicketProvider>
+            <LiveChartLifecycle />
+            <AppLifecycle />
+            <LiveProbe />
+          </OrderTicketProvider>
+        </>
+      )}
+    </HarnessProviderShell>,
   );
 }
