@@ -17,8 +17,8 @@
 //! raw page for one that did not.
 
 use super::{
-    drop_live_profile, indicator_series::is_valid_series_key, log_warn, BridgeState, KeyedRoute,
-    LatestPerKeySlots, OutboundSlot,
+    indicator_series::is_valid_series_key, log_warn, BridgeState, KeyedRoute, LatestPerKeySlots,
+    OutboundSlot,
 };
 use serde::Serialize;
 use std::{
@@ -208,21 +208,22 @@ pub(crate) fn tick_read_awaited(state: &BridgeState) -> bool {
             .any(|chart| ticks_slots(chart).is_awaited())
 }
 
-/// Whether the tick profile's own page is awaited: the profile's page and this
-/// route's requests share the one tick history slot.
+/// Whether the tick profile's own page is awaited on any open chart: the
+/// profile's page and this route's requests share the one tick history slot.
 fn tick_profile_awaits(state: &BridgeState) -> bool {
-    state
-        .expected_tick_profile
-        .lock()
-        .expect("tick profile mutex poisoned")
-        .is_some()
+    state.open_charts().iter().any(|chart| {
+        chart
+            .expected_tick_profile
+            .lock()
+            .expect("tick profile mutex poisoned")
+            .is_some()
+    })
 }
 
 /// Queues `request` for the outbound flush on the chart the handle works on: the caller names the
 /// chart whose read this is by passing that chart's handle. It holds `session_work` and has already
-/// refused anything the route does not serve; a chart's tick bars read and its footprint read queue
-/// through here with the handle of that chart, while the shared live profile read queues through here
-/// with the active chart, whose symbol it follows.
+/// refused anything the route does not serve; a chart's tick bars read, its footprint read and the
+/// live profile read of its own profile queue through here with the handle of that chart.
 pub(crate) fn queue_indicator_ticks(state: &BridgeState, request: IndicatorTicksRequest) {
     ticks_slots(state).queue(request);
     state.wake_outbound();
@@ -263,22 +264,16 @@ pub(crate) fn clear_indicator_ticks(chart: &BridgeState) {
     ticks_slots(chart).clear();
 }
 
-/// Drops the reads the host shares across charts and queues on the active one: the live profile
-/// following that symbol, and the streamed live ticks, which a new session or another chart symbol
-/// makes stale. The live profile key is forgotten on every open chart, so a late answer to a read
-/// queued before can never reach the read that follows it; the frontend's own reads and each chart's
-/// tick bars read stay. Each chart's footprint feed is its own, so the caller drops it on the chart
-/// whose symbol changed or on every chart of a new session.
-pub(crate) fn drop_active_tick_reads(state: &BridgeState) {
-    drop_live_profile(state);
+/// Drops the streamed live ticks the host shares across charts, which a new session or another chart
+/// symbol makes stale. Every chart's own reads, its live profile windows and the frontend's reads
+/// stay: the caller drops a chart's live profile, footprint feed and tick reads on the chart whose
+/// symbol changed or on every chart of a new session.
+pub(crate) fn reset_live_ticks(state: &BridgeState) {
     state
         .live_ticks
         .lock()
         .expect("live ticks mutex poisoned")
         .reset();
-    for chart in state.open_charts() {
-        ticks_slots(&chart).forget(super::profile_live::PROFILE_LIVE_KEY);
-    }
 }
 
 #[cfg(test)]

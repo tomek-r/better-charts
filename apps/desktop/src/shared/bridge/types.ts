@@ -298,6 +298,8 @@ export interface SelectionFallback {
 }
 
 export interface BarUpdate {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   symbol: string;
   timeframe: string;
   candle: Candle;
@@ -322,6 +324,8 @@ export interface ProfileLevels {
 export type ProfileSource = 'ticks' | 'bars';
 
 export interface ProfileResult {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   /**
    * `bars`: approximate profile built from OHLC bars because the tick load was too large. Its `bid` series holds
    * DOWN volume and its `ask` series UP volume (a bar has no quote sides).
@@ -361,6 +365,8 @@ export interface LiveProfileResult extends ProfileResult {
 }
 
 export interface ProfileProgress {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   symbol: string;
   fromMs: number;
   endMs: number;
@@ -370,12 +376,16 @@ export interface ProfileProgress {
 }
 
 export interface ProfileCancelled {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   symbol: string;
   fromMs: number;
   endMs: number;
 }
 
 export interface ProfileError {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   symbol: string;
   fromMs: number;
   endMs: number;

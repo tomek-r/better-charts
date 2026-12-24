@@ -1634,8 +1634,7 @@ two charts can queue a read under the same key without either answering the
 other's. The host's tick bars reads (`chart-tick-bars` and
 `chart-tick-bars-live`) and its footprint reads (`chart-footprint` and
 `chart-footprint-live`) belong to the chart they are read for and queue on that
-chart; the live profile read is shared and follows the active chart, so it queues
-on the active chart. At most 8 keys are kept per chart
+chart, and so does the live read of a chart's own profile (`profile-live`). At most 8 keys are kept per chart
 (queued or awaited); a request for a new key beyond that drops the
 oldest one, and a newer request for a key replaces the older one together with
 the response it still awaited (latest per key wins). Each queued request is
@@ -1644,10 +1643,8 @@ the id it was given is recorded per key, so a response for a replaced or unknown
 id is ignored like a stale page and the tick profile's own ids stay untouched. A
 new session drops every queued and awaited indicator ticks request of every open
 chart, and a change of a chart's symbol drops that chart's own queued and awaited
-tick requests, its tick bars and footprint reads among them, leaving the other
-charts' alone. A symbol change of the active chart and a switch of the active
-chart also forget the shared live profile read on every open chart, so a late
-answer can never reach the read that follows it.
+tick requests, its tick bars, footprint and live profile reads among them, leaving
+the other charts' alone. A switch of the active chart drops none of them.
 
 The history reader serves one `tick_history_request` at a time: a newer one
 silently cancels the request it was serving, and a cancelled id is never
@@ -2097,12 +2094,22 @@ no wire change.
 These are camelCase Tauri events, not additional TCP message types. Sequential
 pagination preserves request/session/symbol/generation identity.
 
+Every open chart owns its profile: the load in flight, its tick and bar caches and
+its live windows. `request_tick_profile`, `cancel_tick_profile` and
+`release_live_tick_profile` take an optional `chartId` — absent or `null` asks for
+the active chart, and an id no open chart carries is refused with `chart is not
+open` — and a request whose symbol is not that chart's is refused with `profile
+symbol does not match the chart`. Each event below names its chart in `chartId`. A
+chart's own symbol change ends its load and its live windows, a new session ends
+every chart's, closing a chart cancels its load, and a switch of the active chart
+ends none.
+
 **`tick-profile-progress` payload:**
 
 ```json
 {
-  "symbol": "NAS100", "fromMs": 1769999400000, "endMs": 1770000000000, "completedPages": 4,
-  "pendingPages": 3, "loadedTicks": 17321
+  "chartId": "main", "symbol": "NAS100", "fromMs": 1769999400000, "endMs": 1770000000000,
+  "completedPages": 4, "pendingPages": 3, "loadedTicks": 17321
 }
 ```
 
@@ -2113,8 +2120,8 @@ storage and fetching continues to the range end without sampling.
 
 | Safeguard | Limit / behavior |
 | --- | --- |
-| Raw cache | 100,000 ticks / 128 ranges, trimmed after each page. |
-| Summary cache | 250,000 price records / 128 complete ranges; reuse contained segments, fetch edges again; clear on session change. |
+| Raw cache | 100,000 ticks / 128 ranges per open chart, trimmed after each page. |
+| Summary cache | 250,000 price records / 128 complete ranges per open chart; reuse contained segments, fetch edges again; clear on session change. |
 | Active fetch | 2048 processed pages. |
 | Accumulator | 1,000,000 contribution prices and 1,000,000 BID prices. |
 | Exceeded work/price limit | More than 2048 tick pages or more than 1,000,000 distinct prices switch the whole range to the approximate bar profile (below); all tick data collected so far is discarded. Any other limit (count overflow, tick size change mid-profile, an unreadable tick price, a single millisecond holding more ticks than one page) ends in a nonfatal `tick-profile-error` whose `message` names it. A histogram of only the range's beginning is never rendered. |
@@ -2138,7 +2145,7 @@ never refreshes.
 **`tick-profile-cancelled` payload:**
 
 ```json
-{"symbol": "NAS100", "fromMs": 1769999400000, "endMs": 1770000000000}
+{"chartId": "main", "symbol": "NAS100", "fromMs": 1769999400000, "endMs": 1770000000000}
 ```
 
 Cancellation preserves the bridge session. With no active profile, the
@@ -2159,8 +2166,11 @@ live at once, without a limit on their number.
   a key, or an empty key, is refused before any state changes.
 - `release_live_tick_profile { liveKey }` drops that key's window; an unknown key
   succeeds. `cancel_tick_profile` ends only the load in flight.
-- A window request for another symbol drops the other symbols' windows, a timeframe
-  switch of the same symbol keeps them, and the end of the session drops all.
+- A window request for another symbol drops that chart's windows of other symbols, a
+  timeframe switch of the same symbol keeps them, and a new session drops every
+  chart's.
+- Only the active chart's windows follow the feed. A background chart's windows wait
+  and are read on from where they stopped once the chart is active again.
 
 Those reads use the indicator ticks route under the reserved key `profile-live`
 (no wire change): Rust consumes their `tick_history_snapshot` answers and never
@@ -2201,8 +2211,8 @@ page form. The request travels on the indicator series route under the reserved
 key `profile-bars-live`: its answers are never published as `indicator-series`,
 and a frontend request for that key is refused. One read is in flight at a time
 and serves every open window of its timeframe, with the same pause between reads
-as the tick windows. The read is dropped with the live profile when the active
-chart changes. The fetched bars replace the held ones from their first open
+as the tick windows. The read is dropped with the chart's live profile when the
+chart's symbol changes. The fetched bars replace the held ones from their first open
 time on, and each window is published as `tick-profile-live` with
 `source: "bars"`, its `barTimeframe` and its `coveredFromMs`. A window ends until
 the next full load starts it again when the fetched bars do not join the held
@@ -2290,7 +2300,8 @@ remembered history starts (at most 64) are cleared with the series.
 
 A new request, `cancel_tick_profile`, a session change or disconnect and a
 symbol change invalidate the estimate and the bar pages (generation); stale or
-mismatched responses are ignored. One profile is in flight at a time. Its
+mismatched responses are ignored. One profile per open chart is in flight at a
+time, and the charts' tick pages go out one after another, the active chart's first. Its
 `tick_history_request` page shares the history reader's one tick history slot
 with the indicator ticks route above, so a profile page waits while an indicator
 ticks request is awaited, and the other way round; see "Indicator ticks".

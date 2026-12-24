@@ -1,4 +1,4 @@
-use super::{ExecutionSafetyStatus, MarketSnapshot};
+use super::{BridgeState, ExecutionSafetyStatus, MarketSnapshot};
 use serde::Serialize;
 use trading_core::{
     execution::RecoveryEntry,
@@ -9,6 +9,27 @@ use trading_core::{
         TimeInForce,
     },
 };
+
+/// The event of one open chart: the chart's id rides beside the payload's own
+/// fields, so a reader that ignores the id reads the payload as before.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChartEvent<T> {
+    /// The open chart the event belongs to.
+    pub(crate) chart_id: String,
+    #[serde(flatten)]
+    pub(crate) payload: T,
+}
+
+impl<T> ChartEvent<T> {
+    /// The event `payload` of the open chart `chart` works on.
+    pub(crate) fn new(chart: &BridgeState, payload: T) -> Self {
+        Self {
+            chart_id: chart.chart_id.as_str().to_owned(),
+            payload,
+        }
+    }
+}
 
 /// The `market-snapshot` payload: the snapshot the chart shows plus the id of
 /// the open chart it belongs to. The snapshot's own fields stay where they

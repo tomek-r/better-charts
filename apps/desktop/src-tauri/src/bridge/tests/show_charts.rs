@@ -13,6 +13,23 @@ use trading_core::protocol::{
 const MAIN_CHART: &str = "main";
 const SECOND_CHART: &str = "second-chart";
 
+/// The symbol both charts show in the profile tests: the load each of them runs
+/// reads that symbol.
+const PROFILE_SYMBOL: &str = "EURUSD";
+
+/// The symbol the background chart's window switches to in the profile tests.
+const OTHER_SYMBOL: &str = "GBPUSD";
+
+/// The range the profile loads of these tests read.
+const PROFILE_FROM_MS: i64 = 0;
+const PROFILE_TO_MS: i64 = 1_000;
+
+/// The tick limit the profile loads of these tests ask with.
+const PROFILE_MAX_TICKS: u32 = 5_000;
+
+/// The bars the background chart's new window asks for.
+const WINDOW_BARS: u16 = 100;
+
 /// Opens a second chart without making it active, showing `symbol` and
 /// `timeframe` (`None`: empty until the chart receives a window).
 fn open_background_chart(bridge: &BridgeState, symbol: Option<&str>, timeframe: Option<&str>) {
@@ -99,6 +116,39 @@ fn populate_risk_state(bridge: &BridgeState, symbol: &str) {
         7,
     ));
     *bridge.last_risk_quote.lock().unwrap() = Some(("session-1".into(), risk_result(symbol)));
+}
+
+/// A tick-profile load of `symbol` over the range these tests read.
+fn profile_load(symbol: &str) -> TickProfileRequest {
+    TickProfileRequest {
+        wire: TickHistoryRequest {
+            symbol: symbol.into(),
+            from_ms: PROFILE_FROM_MS,
+            to_ms: PROFILE_TO_MS,
+            max_ticks: PROFILE_MAX_TICKS,
+        },
+        settings: ProfileSettings::default(),
+    }
+}
+
+/// Begins a tick-profile load of `symbol` on `chart`'s controller, the load the
+/// chart would be answering pages for.
+fn begin_profile_load(chart: &BridgeState, symbol: &str) {
+    chart
+        .tick_controller
+        .lock()
+        .unwrap()
+        .begin(profile_load(symbol));
+}
+
+/// The generation of `chart`'s tick-profile controller.
+fn profile_generation(chart: &BridgeState) -> u64 {
+    chart.tick_controller.lock().unwrap().generation
+}
+
+/// Whether `chart`'s tick-profile controller holds a running load.
+fn holds_profile_load(chart: &BridgeState) -> bool {
+    chart.tick_controller.lock().unwrap().active.is_some()
 }
 
 #[test]
@@ -266,4 +316,91 @@ fn an_order_already_in_the_adapter_queue_survives_a_switch() {
         "switching the active chart leaves the submitted order queued"
     );
     let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn a_switch_keeps_the_profile_load_of_both_charts() {
+    let bridge = ready_bridge_for(PROFILE_SYMBOL);
+    open_background_chart(&bridge, Some(PROFILE_SYMBOL), Some("M5"));
+    let second = bridge
+        .for_chart(Some(SECOND_CHART))
+        .expect("the second chart is open");
+    begin_profile_load(&bridge, PROFILE_SYMBOL);
+    begin_profile_load(&second, PROFILE_SYMBOL);
+    let first_generation = profile_generation(&bridge);
+    let second_generation = profile_generation(&second);
+
+    let cancelled = show_both_charts(&bridge, SECOND_CHART).unwrap();
+
+    assert!(cancelled.is_none(), "a switch cancels no profile load");
+    assert_eq!(
+        profile_generation(&bridge),
+        first_generation,
+        "the chart the switch leaves keeps its load"
+    );
+    assert_eq!(
+        profile_generation(&second),
+        second_generation,
+        "the new active chart keeps its load"
+    );
+}
+
+#[test]
+fn closing_a_chart_cancels_its_profile_load() {
+    let bridge = ready_bridge_for(PROFILE_SYMBOL);
+    open_background_chart(&bridge, Some(PROFILE_SYMBOL), Some("M5"));
+    let second = bridge
+        .for_chart(Some(SECOND_CHART))
+        .expect("the second chart is open");
+    begin_profile_load(&bridge, PROFILE_SYMBOL);
+    begin_profile_load(&second, PROFILE_SYMBOL);
+    let first_generation = profile_generation(&bridge);
+    let second_generation = profile_generation(&second);
+
+    show_charts_inner(&bridge, vec![MAIN_CHART.into()], MAIN_CHART.into())
+        .expect("closing the second chart should succeed");
+
+    assert!(
+        !holds_profile_load(&second),
+        "the chart the list closes has its load cancelled"
+    );
+    assert_ne!(
+        profile_generation(&second),
+        second_generation,
+        "the cancel advances the closed chart's generation"
+    );
+    assert!(
+        holds_profile_load(&bridge),
+        "the chart the list keeps keeps its load"
+    );
+    assert_eq!(profile_generation(&bridge), first_generation);
+}
+
+#[test]
+fn a_background_window_of_another_symbol_cancels_only_its_own_profile_load() {
+    let bridge = ready_bridge_for(PROFILE_SYMBOL);
+    open_background_chart(&bridge, Some(PROFILE_SYMBOL), Some("M5"));
+    bridge.status.lock().unwrap().supported_timeframes = vec!["M5".into()];
+    let background = bridge
+        .for_chart(Some(SECOND_CHART))
+        .expect("the second chart is open");
+    begin_profile_load(&bridge, PROFILE_SYMBOL);
+    begin_profile_load(&background, PROFILE_SYMBOL);
+    let first_generation = profile_generation(&bridge);
+
+    let cancelled =
+        request_history_inner(&background, OTHER_SYMBOL.into(), "M5".into(), WINDOW_BARS)
+            .expect("the history request is queued");
+
+    assert_eq!(
+        cancelled.map(|view| view.symbol),
+        Some(PROFILE_SYMBOL.to_owned()),
+        "the background chart's own load is the one cancelled"
+    );
+    assert!(!holds_profile_load(&background));
+    assert!(
+        holds_profile_load(&bridge),
+        "the other chart keeps its load"
+    );
+    assert_eq!(profile_generation(&bridge), first_generation);
 }

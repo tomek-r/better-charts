@@ -1,13 +1,15 @@
 //! The state one chart owns inside the bridge: its market snapshot, the
 //! history window it asked for, the older-history page it paged back, the
 //! indicator series it awaits, the indicator ticks it reads, the tick bars
-//! read it draws, the trades its bars hold and the footprint it publishes.
-//! A bridge function works on one chart at a time and reads these slots
-//! through [`super::state::BridgeState`]'s deref.
+//! read it draws, the trades its bars hold, the footprint it publishes and the
+//! tick profile it loads and keeps live. A bridge function works on one chart
+//! at a time and reads these slots through [`super::state::BridgeState`]'s
+//! deref.
 
 use super::indicator_series::IndicatorSeriesState;
 use super::indicator_ticks::IndicatorTicksState;
-use super::state::{ChartTickReads, MarketSnapshot};
+use super::state::{ChartTickReads, MarketSnapshot, TickProfileRequest};
+use super::TickCacheController;
 use crate::chart_footprint::ChartFootprintState;
 use crate::footprint_feed::FootprintFeed;
 use std::sync::{Arc, Mutex};
@@ -41,4 +43,21 @@ pub(crate) struct ChartSlots {
     /// What the chart asked the host to publish a footprint for, with the row width resolved for it.
     /// Off unless the chart turned it on.
     pub(crate) chart_footprint: Arc<Mutex<ChartFootprintState>>,
+    /// The tick-profile request this chart has queued for the wire.
+    pub(crate) pending_tick_profile: Arc<Mutex<Option<TickProfileRequest>>>,
+    /// The tick-profile page this chart awaits, with the generation of the controller that asked
+    /// for it.
+    pub(crate) expected_tick_profile: Arc<Mutex<Option<(u64, String, TickProfileRequest)>>>,
+    /// This chart's tick profile: the pages it collected and the bar job of its estimate.
+    pub(crate) tick_controller: Arc<Mutex<TickCacheController>>,
+    /// The profile this chart keeps live between full loads; see `profile_live`.
+    pub(crate) profile_live: Arc<Mutex<super::live_windows::LiveProfileSlot>>,
+    /// The live bar profile windows of this chart's profile; see `profile_live`.
+    pub(crate) profile_live_bars: Arc<Mutex<super::live_bars::LiveBarSlot>>,
+    /// The tick profile's own bar-history request (load estimate or bar pages),
+    /// kept apart from the chart's `*_history_page` slots so neither pipeline
+    /// can displace or consume the other's request. The `u64` is the
+    /// controller generation the request belongs to.
+    pub(crate) pending_profile_bars: Arc<Mutex<Option<(u64, HistoryRequest)>>>,
+    pub(crate) expected_profile_bars: Arc<Mutex<Option<(u64, String, HistoryRequest)>>>,
 }

@@ -207,7 +207,7 @@ pub(crate) async fn bar_update(inbound: &Inbound<'_>, message: Envelope) -> Inbo
     match accept_bar_update(inbound.state, inbound.session_id, &update) {
         BarUpdateAcceptance::Applied => {
             let _ = claim_for_session(inbound.state, inbound.session_id, || {
-                bridge_emit(inbound.events, "bar-update", &update);
+                emit_bar_update(inbound, &update);
             });
         }
         BarUpdateAcceptance::Stale => {}
@@ -216,6 +216,12 @@ pub(crate) async fn bar_update(inbound: &Inbound<'_>, message: Envelope) -> Inbo
         }
     }
     InboundOutcome::Continue
+}
+
+/// Emits the accepted `update` of the active chart, tagged with that chart's id.
+fn emit_bar_update(inbound: &Inbound<'_>, update: &BarUpdate) {
+    let chart = inbound.state.active_chart();
+    super::state::bridge_emit_for_chart(inbound.events, &chart, "bar-update", update);
 }
 
 /// `portfolio_snapshot`: accept only snapshots bound to the current account.

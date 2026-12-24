@@ -1,10 +1,11 @@
 use super::super::views::MarketSnapshotView;
 use super::super::{
     bridge_emit, clear_indicator_series, clear_indicator_ticks, clear_profile_bar_slots,
-    drop_active_tick_reads, drop_chart_tick_read, drop_footprint_feed, follow_chart_tick_quote,
+    drop_chart_tick_read, drop_footprint_feed, drop_live_profile, follow_chart_tick_quote,
     follow_footprint_quote, follow_profile_bars_quote, follow_profile_quote, footprint_needed,
-    invalidate_validated_order_check, retain_live_reads, start_footprint_read, AccountSnapshot,
-    AccountView, BarUpdate, BridgeEvents, BridgeState, MarketSnapshot, QuoteUpdate, QuoteView,
+    invalidate_validated_order_check, reset_live_ticks, retain_live_reads, start_footprint_read,
+    AccountSnapshot, AccountView, BarUpdate, BridgeEvents, BridgeState, MarketSnapshot,
+    QuoteUpdate, QuoteView,
 };
 use crate::chart_footprint;
 use std::sync::Arc;
@@ -45,17 +46,19 @@ pub(crate) fn publish_market_inner(
         // the expectation makes the bridge ignore its response instead of
         // emitting a `history-page` for a series the chart no longer shows.
         state.clear_history_page_slots();
-        // The chart's series, its own tick reads and its footprint feed belong to the symbol being
-        // replaced, whichever chart it is.
+        // The chart's series, its own tick reads, its footprint feed and its live
+        // profile windows belong to the symbol being replaced, whichever chart it is.
         clear_indicator_series(state);
         clear_indicator_ticks(state);
         drop_chart_tick_read(state);
         drop_footprint_feed(state);
+        drop_live_profile(state);
+        drop_profile_bars_for_other_symbol(state, snapshot.symbol.as_deref());
         // Everything else the symbol change resets is shared by every chart and
         // read for the active chart's symbol, so another chart's symbol change
         // leaves it alone.
         if active_chart {
-            clear_active_symbol_state(state, snapshot.symbol.as_deref());
+            clear_active_symbol_state(state);
         }
     }
     // The chart footprint computes over the window the bridge just accepted for this session, on the
@@ -74,15 +77,18 @@ pub(crate) fn publish_market_inner(
 }
 
 /// Drops what the bridge shares across charts and read for the active chart's
-/// previous symbol: the checked order request, the reads the host queues on the
-/// active chart, the pending profile bar request and the quote.
-pub(crate) fn clear_active_symbol_state(state: &BridgeState, symbol: Option<&str>) {
+/// previous symbol: the checked order request, the streamed live ticks and the
+/// quote.
+pub(crate) fn clear_active_symbol_state(state: &BridgeState) {
     invalidate_validated_order_check(state);
-    // The live profile read the host queues on the active chart belongs to the
-    // symbol being replaced; its data must not reach the new one under a key that
-    // is still in use, on any open chart.
-    drop_active_tick_reads(state);
-    // A profile bar request for the old symbol must not paint the new one.
+    // The ticks the live reads of the symbol being replaced followed are stale.
+    reset_live_ticks(state);
+    *state.quote.lock().expect("quote mutex poisoned") = None;
+}
+
+/// Drops the chart's profile bar request when it reads another symbol: a profile
+/// bar page of the old symbol must not paint the new one.
+fn drop_profile_bars_for_other_symbol(state: &BridgeState, symbol: Option<&str>) {
     let dropped = state
         .tick_controller
         .lock()
@@ -91,7 +97,6 @@ pub(crate) fn clear_active_symbol_state(state: &BridgeState, symbol: Option<&str
     if dropped {
         clear_profile_bar_slots(state);
     }
-    *state.quote.lock().expect("quote mutex poisoned") = None;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,7 +223,8 @@ pub(crate) fn accept_quote(
     if !state.is_current_session(session_id) {
         return None;
     }
-    // The shared live reads queue on the active chart.
+    // Only the active chart has a live feed, so the live reads follow the quote
+    // there; a chart that becomes active again catches up from its own edge.
     let chart = state.active_chart();
     let market = chart.market.lock().expect("market mutex poisoned");
     let symbol = market.symbol.as_deref()?;

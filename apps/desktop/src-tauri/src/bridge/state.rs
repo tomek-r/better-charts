@@ -1,6 +1,6 @@
 use super::{
     AccountView, ChartSelectionMemory, HeldChartTickRead, MarketCandle, PortfolioView, QuoteView,
-    SymbolCacheState, TickCacheController,
+    SymbolCacheState,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -15,9 +15,8 @@ use tauri::Emitter;
 use tokio::sync::watch;
 use trading_core::footprint::FootprintTick;
 use trading_core::protocol::{
-    ChartFeedRequest, HistoryRequest, OrderCheckRequest, OrderCheckResult, RiskQuoteRequest,
-    SymbolInfoRequest, SymbolSearchRequest, TickHistoryRequest, TickHistorySnapshot,
-    PROTOCOL_VERSION,
+    ChartFeedRequest, OrderCheckRequest, OrderCheckResult, RiskQuoteRequest, SymbolInfoRequest,
+    SymbolSearchRequest, TickHistoryRequest, TickHistorySnapshot, PROTOCOL_VERSION,
 };
 use trading_core::volume_profile::{
     FixedRangeProfileConfig, RowLayout, DEFAULT_VALUE_AREA_PERCENT,
@@ -283,6 +282,18 @@ pub(crate) fn bridge_emit<T: serde::Serialize + Clone>(
     }
 }
 
+/// Emits `payload` as an event of the open chart `chart` works on, wrapped in a
+/// `ChartEvent` so the frontend reads the chart the event belongs to beside the
+/// payload's own fields. Failures are ignored like in [`bridge_emit`].
+pub(crate) fn bridge_emit_for_chart<T: serde::Serialize + Clone>(
+    events: &Arc<dyn BridgeEvents>,
+    chart: &BridgeState,
+    event: &str,
+    payload: T,
+) {
+    bridge_emit(events, event, super::views::ChartEvent::new(chart, payload));
+}
+
 /// The tick reads of the chart's tick-built intervals: the read of the interval it shows now, and the
 /// read of the interval it showed before, whose bars it still draws until the current read's opening
 /// lands. The read whose bars are the ones on screen owns the live tail.
@@ -339,19 +350,6 @@ pub(crate) struct BridgeState {
     /// with no candle. Bounded to `indicator_series::MAX_UNAVAILABLE_OTHER_SYMBOLS`
     /// entries; a new session clears it, another chart symbol does not.
     pub(crate) unavailable_other_symbols: Arc<Mutex<HashSet<String>>>,
-    pub(crate) pending_tick_profile: Arc<Mutex<Option<TickProfileRequest>>>,
-    pub(crate) expected_tick_profile: Arc<Mutex<Option<(u64, String, TickProfileRequest)>>>,
-    pub(crate) tick_controller: Arc<Mutex<TickCacheController>>,
-    /// The open profile kept live between full loads; see `profile_live`.
-    pub(crate) profile_live: Arc<Mutex<super::live_windows::LiveProfileSlot>>,
-    /// The live bar profile windows of the open profile; see `profile_live`.
-    pub(crate) profile_live_bars: Arc<Mutex<super::live_bars::LiveBarSlot>>,
-    /// The tick profile's own bar-history request (load estimate or bar pages),
-    /// kept apart from the chart's `*_history_page` slots so neither pipeline
-    /// can displace or consume the other's request. The `u64` is the
-    /// controller generation the request belongs to.
-    pub(crate) pending_profile_bars: Arc<Mutex<Option<(u64, HistoryRequest)>>>,
-    pub(crate) expected_profile_bars: Arc<Mutex<Option<(u64, String, HistoryRequest)>>>,
     pub(crate) pending_symbol_search: Arc<Mutex<Option<SymbolSearchRequest>>>,
     pub(crate) expected_symbol_search: Arc<Mutex<Option<(String, SymbolSearchRequest)>>>,
     pub(crate) pending_symbol_info: Arc<Mutex<Option<SymbolInfoRequest>>>,

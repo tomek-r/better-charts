@@ -381,12 +381,7 @@ fn report_protocol_error(
         return;
     }
     invalidate_validated_order_check(state);
-    state
-        .tick_controller
-        .lock()
-        .expect("tick controller mutex poisoned")
-        .end_session();
-    clear_profile_bar_slots(state);
+    end_chart_profiles(state);
     publish(events, state, |status| {
         status.state = BridgeConnectionState::ProtocolError;
         status.message = Some(message.into());
@@ -490,8 +485,8 @@ pub(crate) fn end_current_session(
 }
 
 /// Forgets every request in flight that belongs to the session: the history
-/// window of every open chart, the queued chart feed, the profile requests, the
-/// symbol lookups, and the account, portfolio and risk snapshots. The caller
+/// window and the profile requests of every open chart, the queued chart feed,
+/// the symbol lookups, and the account, portfolio and risk snapshots. The caller
 /// holds `session_work`.
 pub(crate) fn clear_request_slots(state: &BridgeState) {
     for chart in state.open_charts() {
@@ -503,12 +498,12 @@ pub(crate) fn clear_request_slots(state: &BridgeState) {
             .expected_history
             .lock()
             .expect("history mutex poisoned") = None;
+        clear_profile_request_slots(&chart);
     }
     *state
         .pending_chart_feed
         .lock()
         .expect("chart feed mutex poisoned") = None;
-    clear_profile_request_slots(state);
     *state
         .pending_symbol_search
         .lock()
@@ -529,6 +524,20 @@ pub(crate) fn clear_request_slots(state: &BridgeState) {
     *state.portfolio.lock().expect("portfolio mutex poisoned") = None;
     *state.pending_risk.lock().expect("risk mutex poisoned") = None;
     *state.expected_risk.lock().expect("risk mutex poisoned") = None;
+}
+
+/// Ends the tick profile of every open chart: no controller serves the session
+/// that asked for its pages any more, and no profile bar page stays queued or
+/// awaited.
+fn end_chart_profiles(state: &BridgeState) {
+    for chart in state.open_charts() {
+        chart
+            .tick_controller
+            .lock()
+            .expect("tick controller mutex poisoned")
+            .end_session();
+        clear_profile_bar_slots(&chart);
+    }
 }
 
 /// How a session ended: the peer went away, or it broke the protocol and the
@@ -630,11 +639,7 @@ fn end_session(
     );
     invalidate_validated_order_check(state);
     clear_request_slots(state);
-    state
-        .tick_controller
-        .lock()
-        .expect("tick controller mutex poisoned")
-        .end_session();
+    end_chart_profiles(state);
     *state.quote.lock().expect("quote mutex poisoned") = None;
     if matches!(ending, SessionEnding::Disconnected) {
         // Session close (F-1) for a lost connection: the in-flight command is

@@ -310,8 +310,9 @@ async fn flush_chart_feed(
 /// the ids it wrote, so the connection can hand them back if it ends while they
 /// are still awaited. The order inside the group is fixed: the window of every
 /// open chart, the older page of every open chart, the series, the tick request,
-/// the profile's bar page and the tick profile's page. Each chart pass walks the
-/// active chart first, then the other charts in the order they are shown.
+/// the profile's bar page of every open chart and the tick profile's page. Each
+/// chart pass walks the active chart first, then the other charts in the order
+/// they are shown.
 pub(crate) async fn flush_history_requests(
     stream: &mut TcpStream,
     state: &BridgeState,
@@ -328,7 +329,9 @@ pub(crate) async fn flush_history_requests(
         flush_series_pages(stream, &chart, session_id, &mut written).await?;
     }
     flush_tick_request(stream, state, session_id, &mut written).await?;
-    flush_profile_bar_page(stream, state, session_id, &mut written).await?;
+    for chart in state.open_charts() {
+        flush_profile_bar_page(stream, &chart, session_id, &mut written).await?;
+    }
     flush_tick_profile_page(stream, state, session_id, &mut written).await?;
     Ok(written)
 }
@@ -458,8 +461,9 @@ async fn flush_tick_request(
     Ok(())
 }
 
-/// The tick profile's own bar pages. A request whose generation was superseded
-/// while queued is dropped here instead of written to the wire.
+/// The tick profile's own bar pages of the chart `state` works on, one page per
+/// chart and flush. A request whose generation was superseded while queued is
+/// dropped here instead of written to the wire.
 async fn flush_profile_bar_page(
     stream: &mut TcpStream,
     state: &BridgeState,
@@ -510,41 +514,29 @@ async fn flush_profile_bar_page(
     Ok(())
 }
 
-/// The tick profile's own tick pages. The profile's page shares the one tick
-/// history slot with the indicator ticks route: it stays pending while any open
-/// chart awaits a tick answer, and a later flush writes it.
+/// The tick profile's own tick pages: at most one page per flush, for the first
+/// open chart — the active chart first — that has one queued. The profile's page
+/// shares the one tick history slot with the indicator ticks route, so no page
+/// goes out while any open chart awaits a tick answer, and a later flush writes
+/// it.
 async fn flush_tick_profile_page(
     stream: &mut TcpStream,
     state: &BridgeState,
     session_id: &str,
     written: &mut Vec<String>,
 ) -> Result<(), ()> {
-    let pending_profile = claim_for_session(state, session_id, || {
+    let waiting = claim_for_session(state, session_id, || {
         if tick_read_awaited(state) {
             return None;
         }
-        state
-            .pending_tick_profile
-            .lock()
-            .expect("tick profile mutex poisoned")
-            .take()
-    })?;
-    if pending_profile.is_none() {
-        return Ok(());
-    }
-    let (next_page, price_counts) = claim_for_session(state, session_id, || {
-        let next_page = state
-            .tick_controller
-            .lock()
-            .expect("tick controller mutex poisoned")
-            .next_page();
+        let (chart, generation, request) = take_tick_profile_page(state)?;
         let price_counts = *state
             .tick_price_counts
             .lock()
             .expect("tick capability mutex poisoned");
-        (next_page, price_counts)
+        Some((chart, generation, request, price_counts))
     })?;
-    let Some((generation, request)) = next_page else {
+    let Some((chart, generation, request, price_counts)) = waiting else {
         return Ok(());
     };
     let request_id = format!("rust-ticks-{}", state.next_id());
@@ -560,7 +552,7 @@ async fn flush_tick_profile_page(
     )
     .await?;
     claim_for_session(state, session_id, || {
-        *state
+        *chart
             .expected_tick_profile
             .lock()
             .expect("tick profile mutex poisoned") =
@@ -570,12 +562,41 @@ async fn flush_tick_profile_page(
     Ok(())
 }
 
+/// The first open chart — the active chart first — whose taken profile request
+/// still maps to a tick page, with that page's generation and request. `None`
+/// when no chart has one queued; a chart whose controller has no page for its
+/// request is skipped rather than ending the search.
+fn take_tick_profile_page(
+    state: &BridgeState,
+) -> Option<(BridgeState, u64, super::TickProfileRequest)> {
+    for chart in state.open_charts() {
+        let queued = chart
+            .pending_tick_profile
+            .lock()
+            .expect("tick profile mutex poisoned")
+            .take()
+            .is_some();
+        if !queued {
+            continue;
+        }
+        let page = chart
+            .tick_controller
+            .lock()
+            .expect("tick controller mutex poisoned")
+            .next_page();
+        if let Some((generation, request)) = page {
+            return Some((chart, generation, request));
+        }
+    }
+    None
+}
+
 /// Hands every request the history connection wrote and still awaits back to
-/// waiting, so the next service connection to bind writes it again. The window
-/// and the older page are handed back to each open chart's own slots, and so are
-/// the series and the tick reads every chart's slots await. Nothing is handed
-/// back once `session_id` is no longer live: the session reset already cleared
-/// every slot.
+/// waiting, so the next service connection to bind writes it again. The window,
+/// the older page, the series, the tick reads and the profile's own requests are
+/// handed back to the slots of every open chart that awaits them. Nothing is
+/// handed back once `session_id` is no longer live: the session reset already
+/// cleared every slot.
 pub(crate) fn hand_back_history_requests(
     state: &BridgeState,
     session_id: &str,
@@ -592,11 +613,11 @@ pub(crate) fn hand_back_history_requests(
         for chart in &charts {
             hand_back_history_window(chart, request_id);
             hand_back_history_page(chart, request_id);
+            hand_back_profile_bar_page(chart, request_id);
+            hand_back_tick_profile_page(chart, request_id);
             series_slots(chart).release_awaited(request_id);
             ticks_slots(chart).release_awaited(request_id);
         }
-        hand_back_profile_bar_page(state, request_id);
-        hand_back_tick_profile_page(state, request_id);
     }
     state.wake_outbound();
 }
@@ -645,8 +666,8 @@ fn hand_back_awaited_history<R: Clone>(
 }
 
 /// Hands the profile's bar page awaited under `request_id` back into its pending
-/// slot when the controller still serves the page's generation and nothing newer
-/// waits; a superseded generation has nothing left to ask for.
+/// slot when the chart's controller still serves the page's generation and
+/// nothing newer waits; a superseded generation has nothing left to ask for.
 fn hand_back_profile_bar_page(state: &BridgeState, request_id: &str) {
     let awaited = {
         let mut expected = state
@@ -683,8 +704,8 @@ fn hand_back_profile_bar_page(state: &BridgeState, request_id: &str) {
 }
 
 /// Clears the tick profile page awaited under `request_id` and re-arms its
-/// request while the controller still serves the page's generation; the next
-/// flush asks `next_page()` again for the page it maps to.
+/// request while the chart's controller still serves the page's generation; the
+/// next flush asks `next_page()` again for the page it maps to.
 fn hand_back_tick_profile_page(state: &BridgeState, request_id: &str) {
     let awaited = {
         let mut expected = state
@@ -726,29 +747,12 @@ pub(crate) fn prune_written_history_ids(state: &BridgeState, written: &mut HashS
 
 /// Whether any slot of the session still awaits `request_id`.
 fn request_is_awaited(state: &BridgeState, request_id: &str) -> bool {
-    let charts = state.open_charts();
-    if charts.iter().any(|chart| {
+    state.open_charts().iter().any(|chart| {
         chart_awaits_history(chart, request_id)
             || series_slots(chart).awaits(request_id)
             || ticks_slots(chart).awaits(request_id)
-    }) {
-        return true;
-    }
-    let profile_bars = state
-        .expected_profile_bars
-        .lock()
-        .expect("profile bars mutex poisoned")
-        .as_ref()
-        .is_some_and(|(_, id, _)| id == request_id);
-    if profile_bars {
-        return true;
-    }
-    state
-        .expected_tick_profile
-        .lock()
-        .expect("tick profile mutex poisoned")
-        .as_ref()
-        .is_some_and(|(_, id, _)| id == request_id)
+            || chart_awaits_profile(chart, request_id)
+    })
 }
 
 /// Whether the chart's window or its older page is still awaited under
@@ -756,6 +760,24 @@ fn request_is_awaited(state: &BridgeState, request_id: &str) -> bool {
 fn chart_awaits_history(chart: &BridgeState, request_id: &str) -> bool {
     awaits_history(&chart.expected_history, request_id)
         || awaits_history(&chart.expected_history_page, request_id)
+}
+
+/// Whether the chart's tick-profile page or one of its profile bar pages is
+/// still awaited under `request_id`.
+fn chart_awaits_profile(chart: &BridgeState, request_id: &str) -> bool {
+    let profile_bars = chart
+        .expected_profile_bars
+        .lock()
+        .expect("profile bars mutex poisoned")
+        .as_ref()
+        .is_some_and(|(_, id, _)| id == request_id);
+    profile_bars
+        || chart
+            .expected_tick_profile
+            .lock()
+            .expect("tick profile mutex poisoned")
+            .as_ref()
+            .is_some_and(|(_, id, _)| id == request_id)
 }
 
 /// Whether one history slot of a chart awaits `request_id`.

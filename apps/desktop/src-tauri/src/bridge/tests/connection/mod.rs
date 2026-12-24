@@ -20,6 +20,7 @@ use trading_core::protocol::{
 
 mod account_switch_tests;
 mod chart_answers_tests;
+mod chart_profile_tests;
 mod chart_series_tests;
 mod chart_ticks_tests;
 mod connection_errors_tests;

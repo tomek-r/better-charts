@@ -894,20 +894,22 @@ pub(crate) fn emit_bar_profile(
 ) {
     match build_bar_profile(state, request, timeframe, bars) {
         Ok(result) => {
-            super::bridge_emit(events, "tick-profile", result);
+            super::state::bridge_emit_for_chart(events, state, "tick-profile", result);
             super::start_live_bars(state, request, timeframe, bars);
         }
-        Err(error) => emit_profile_error(events, request, error.to_owned()),
+        Err(error) => emit_profile_error(events, state, request, error.to_owned()),
     }
 }
 
 pub(crate) fn emit_profile_error(
     events: &Arc<dyn BridgeEvents>,
+    chart: &BridgeState,
     request: &TickProfileRequest,
     message: String,
 ) {
-    super::bridge_emit(
+    super::state::bridge_emit_for_chart(
         events,
+        chart,
         "tick-profile-error",
         TickProfileError {
             symbol: request.wire.symbol.clone(),
@@ -957,7 +959,7 @@ pub(crate) fn start_bar_collect(
                 .lock()
                 .expect("tick controller mutex poisoned")
                 .bar_job = None;
-            emit_profile_error(events, &request, message);
+            emit_profile_error(events, state, &request, message);
         }
     }
 }

@@ -1,31 +1,34 @@
 //! Bar-history frames that belong to the tick profile (see
 //! [`super::super::profile_bars`]): the load estimate and the approximate
 //! profile's pages. They are routed by their own request id, so the chart's
-//! window and page expectations never see them.
+//! window and page expectations never see them; the id names the open chart
+//! whose profile they answer, and the rest of the handling works on that chart.
 
+use super::super::state::bridge_emit_for_chart;
 use super::super::{
-    bridge_emit, choose_source, completion_line, emit_bar_profile, emit_profile_error,
-    log_decision, log_info, log_partial_history, resume_tick_load, retry_line, start_bar_collect,
-    BarPageOutcome, BarPhase, Inbound, InboundOutcome, ProfileSource, SourceDecision, SourceReason,
+    choose_source, completion_line, emit_bar_profile, emit_profile_error, log_decision, log_info,
+    log_partial_history, resume_tick_load, retry_line, start_bar_collect, BarPageOutcome, BarPhase,
+    BridgeState, Inbound, InboundOutcome, ProfileSource, SourceDecision, SourceReason,
     TickProfileProgress,
 };
 use trading_core::protocol::{ErrorCode, HistoryRequest, HistorySnapshot};
 
-/// Handles `snapshot` when it answers the awaited profile bar request;
-/// `None` when it is not one, so the caller keeps routing it. The caller
-/// holds the session gate.
+/// Handles `snapshot` when it answers the awaited profile bar request of an open
+/// chart; `None` when no chart awaits it, so the caller keeps routing it. The
+/// caller holds the session gate.
 pub(super) fn profile_bar_snapshot(
     inbound: &Inbound<'_>,
     snapshot: &HistorySnapshot,
 ) -> Option<InboundOutcome> {
-    let generation = take_expected(inbound, |id| id == snapshot.request_id)?;
+    let (chart, generation) = take_expected(inbound.state, |id| id == snapshot.request_id)?;
+    let inbound = inbound.on_chart(&chart);
     let outcome = inbound
         .state
         .tick_controller
         .lock()
         .expect("tick controller mutex poisoned")
         .ingest_bar_page(generation, snapshot.clone());
-    apply(inbound, generation, outcome);
+    apply(&inbound, generation, outcome);
     Some(InboundOutcome::Continue)
 }
 
@@ -37,7 +40,8 @@ pub(super) fn profile_bar_error(
     code: ErrorCode,
     message: String,
 ) -> Option<InboundOutcome> {
-    let generation = take_expected(inbound, |id| id == request_id)?;
+    let (chart, generation) = take_expected(inbound.state, |id| id == request_id)?;
+    let inbound = inbound.on_chart(&chart);
     let failed = {
         let mut controller = inbound
             .state
@@ -55,21 +59,30 @@ pub(super) fn profile_bar_error(
             error_code: Some(code),
         }
     };
-    apply(inbound, generation, failed);
+    apply(&inbound, generation, failed);
     Some(InboundOutcome::Continue)
 }
 
-/// Removes the expected-request slot when `matches` accepts its id.
-fn take_expected(inbound: &Inbound<'_>, matches: impl Fn(&str) -> bool) -> Option<u64> {
-    let mut slot = inbound
-        .state
-        .expected_profile_bars
-        .lock()
-        .expect("profile bars mutex poisoned");
-    if !slot.as_ref().is_some_and(|(_, id, _)| matches(id)) {
-        return None;
+/// Takes the expected bar page `matches` accepts from the open chart that awaits
+/// it, with the generation of that chart's controller the request belongs to; an
+/// id no chart awaits answers nothing.
+fn take_expected(
+    state: &BridgeState,
+    matches: impl Fn(&str) -> bool,
+) -> Option<(BridgeState, u64)> {
+    for chart in state.open_charts() {
+        let mut slot = chart
+            .expected_profile_bars
+            .lock()
+            .expect("profile bars mutex poisoned");
+        if !slot.as_ref().is_some_and(|(_, id, _)| matches(id)) {
+            continue;
+        }
+        return slot
+            .take()
+            .map(|(generation, _, _)| (chart.clone(), generation));
     }
-    slot.take().map(|(generation, _, _)| generation)
+    None
 }
 
 /// Emits the progress of the page asked for next and queues it for the wire.
@@ -79,7 +92,12 @@ fn queue_bar_page(
     request: HistoryRequest,
     progress: TickProfileProgress,
 ) {
-    bridge_emit(inbound.events, "tick-profile-progress", progress);
+    bridge_emit_for_chart(
+        inbound.events,
+        inbound.state,
+        "tick-profile-progress",
+        progress,
+    );
     *inbound
         .state
         .pending_profile_bars
@@ -163,6 +181,6 @@ fn apply(inbound: &Inbound<'_>, generation: u64, outcome: BarPageOutcome) {
             phase: BarPhase::Collect,
             message,
             ..
-        } => emit_profile_error(inbound.events, &request, message),
+        } => emit_profile_error(inbound.events, inbound.state, &request, message),
     }
 }

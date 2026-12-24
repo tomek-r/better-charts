@@ -1,8 +1,8 @@
 //! Every open chart keeps its own indicator ticks reads: two charts can queue the
 //! same key while only one request is on the wire, a symbol change on one chart
-//! keeps the other's awaited read, switching the active chart keeps the
-//! frontend's reads of both charts and forgets only the shared live profile
-//! read, and a failure names only the chart that asked.
+//! keeps the other's awaited read, switching the active chart keeps every queued
+//! read of both charts — the live profile read the first chart queued included —
+//! and a failure names only the chart that asked.
 use super::chart_answers_tests::attach_two_chart_reader;
 use super::indicator_ticks_tests::{
     read_ticks_page, send_ticks_snapshot, tick_json, ticks_events, write_ticks_page,
@@ -159,7 +159,7 @@ async fn a_symbol_change_on_the_second_chart_keeps_the_first_charts_read() {
 }
 
 #[tokio::test]
-async fn switching_the_active_chart_keeps_both_charts_reads_and_forgets_the_hosts() {
+async fn switching_the_active_chart_keeps_both_charts_reads_and_the_live_profile_read() {
     let (mut attached, first, second) = attach_two_charts_on_one_symbol().await;
     let first_chart_id = first.chart_id.as_str().to_owned();
     let second_chart_id = second.chart_id.as_str().to_owned();
@@ -168,7 +168,7 @@ async fn switching_the_active_chart_keeps_both_charts_reads_and_forgets_the_host
         write_ticks_page(&first, &mut attached.service, SHARED_KEY, 1_000, 2_000, 500).await;
     queue_chart_ticks_page(&second, 3_000, 4_000);
     queue_indicator_ticks(
-        &attached.harness.state,
+        &first,
         IndicatorTicksRequest::build(
             PROFILE_LIVE_KEY.to_owned(),
             CHART_SYMBOL.to_owned(),
@@ -191,9 +191,12 @@ async fn switching_the_active_chart_keeps_both_charts_reads_and_forgets_the_host
         ticks_slots(&first).awaits(&first_id),
         "the first chart keeps the read it awaits"
     );
-    assert!(
-        ticks_slots(&first).take_waiting(|_| true).is_empty(),
-        "the shared live profile read the switch forgot never waits its turn again"
+    assert_eq!(
+        ticks_slots(&first)
+            .take_waiting(|request| request.key == PROFILE_LIVE_KEY)
+            .len(),
+        1,
+        "the live profile read the first chart queued survives the switch"
     );
     assert_eq!(
         ticks_slots(&second)

@@ -165,7 +165,7 @@ async fn published_market_snapshot(attached: &Attached, symbol: &str) -> serde_j
 }
 
 /// Waits for `event` and returns its payload.
-async fn published_event(attached: &Attached, event: &str) -> serde_json::Value {
+pub(super) async fn published_event(attached: &Attached, event: &str) -> serde_json::Value {
     assert!(
         wait_until(FRAME_DEADLINE, || attached.harness.events.has_event(event)).await,
         "the {event} event is published"

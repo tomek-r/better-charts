@@ -1,9 +1,9 @@
 use super::{
     bridge_emit, clear_history_link, clear_indicator_series, clear_indicator_ticks,
-    clear_request_slots, clear_unavailable_other_symbols, disconnect, drop_active_tick_reads,
-    drop_chart_tick_read, drop_footprint_feed, invalidate_validated_order_check, now_ms,
+    clear_request_slots, clear_unavailable_other_symbols, disconnect, drop_chart_tick_read,
+    drop_footprint_feed, drop_live_profile, invalidate_validated_order_check, now_ms,
     protocol_error, protocol_error_component_outdated, protocol_error_session,
-    protocol_error_token_mismatch, publish, publish_market, queue_reconciliation,
+    protocol_error_token_mismatch, publish, publish_market, queue_reconciliation, reset_live_ticks,
     reset_reconciliation, send, send_error, BridgeConnectionState, BridgeEvents, BridgeState,
     ExecutionAdapterState, MarketSnapshot, PeerConnection, ReconciliationStatus, TerminalIdentity,
 };
@@ -200,31 +200,32 @@ pub(crate) async fn run_handshake(
         &hello_payload.account_login,
         &hello_payload.broker_server,
     );
-    // Pages, indicator series, indicator ticks, the chart's tick bars read and its
-    // footprint feed belong to the session that asked for them, on every open
-    // chart.
+    // Pages, indicator series, indicator ticks, the chart's tick bars read, its
+    // footprint feed, its live profile and its tick profile belong to the session
+    // that asked for them, on every open chart.
     for chart in state.open_charts() {
         chart.clear_history_page_slots();
         clear_indicator_series(&chart);
         clear_indicator_ticks(&chart);
         drop_chart_tick_read(&chart);
         drop_footprint_feed(&chart);
+        drop_live_profile(&chart);
+        chart
+            .tick_controller
+            .lock()
+            .expect("tick controller mutex poisoned")
+            .clear();
     }
-    // The reads the host queues on the active chart and the reserved keys every
-    // chart still awaited belong to the session that asked for them too, and so
-    // do the symbols the previous broker had no history for: another account or
-    // broker may list them.
+    // The streamed ticks, the profile requests and the reserved keys every chart
+    // still awaited belong to the session that asked for them too, and so do the
+    // symbols the previous broker had no history for: another account or broker
+    // may list them.
     clear_unavailable_other_symbols(state);
     // Symbols and broker metadata belong to one `login@server`: rebind the
     // mirror so another account or broker never sees them.
     state.bind_symbol_cache_account(&hello_payload.account_login, &hello_payload.broker_server);
-    drop_active_tick_reads(state);
+    reset_live_ticks(state);
     clear_request_slots(state);
-    state
-        .tick_controller
-        .lock()
-        .expect("tick controller mutex poisoned")
-        .clear();
     *state
         .pending_symbol_info
         .lock()

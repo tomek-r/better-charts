@@ -3,13 +3,13 @@
 use super::common::RecordedEvents;
 use super::tick_profile::{live_state, start_profile, FIRST_END_MS, LIVE_FROM_MS, LIVE_SYMBOL};
 use super::*;
+use crate::bridge::chart_registry::ChartId;
 use crate::bridge::commands::{
     cancel_active_tick_profile, request_history_inner, start_tick_profile, LiveWindowRequest,
     ProfileStart,
 };
 use crate::bridge::inbound_market::{tick_history, tick_history_error, tick_price_history};
-use crate::bridge::indicator_ticks::drop_active_tick_reads;
-use crate::bridge::profile_live::{release_live_window, replace_live_window};
+use crate::bridge::profile_live::{drop_live_profile, release_live_window, replace_live_window};
 use crate::execution_adapter::ExecutionAdapterState;
 use crate::execution_journal::ExecutionSafetyState;
 use std::sync::Arc;
@@ -101,6 +101,32 @@ fn start_live_window(state: &BridgeState, window_key: &str, live_until_ms: i64) 
         .expect("the window request is valid");
 }
 
+/// The id of the second chart the two-chart tests open.
+const SECOND_CHART: &str = "second-chart";
+
+/// A bridge with a second chart open beside the active default one, both on
+/// [`LIVE_SYMBOL`]: the active chart's handle and the second chart's.
+fn two_live_charts() -> (BridgeState, BridgeState) {
+    let state = live_state(false);
+    state
+        .charts
+        .lock()
+        .unwrap()
+        .show(
+            vec![
+                ChartId::default(),
+                ChartId::parse(SECOND_CHART).expect("chart id should be valid"),
+            ],
+            ChartId::default(),
+        )
+        .expect("showing two charts should succeed");
+    let second = state
+        .for_chart(Some(SECOND_CHART))
+        .expect("the second chart is open");
+    second.market.lock().unwrap().symbol = Some(LIVE_SYMBOL.into());
+    (state, second)
+}
+
 #[test]
 fn a_range_that_outlives_its_request_end_is_kept_live() {
     let state = live_state(false);
@@ -144,8 +170,44 @@ fn a_new_session_or_chart_symbol_drops_the_live_window() {
     start_live_window(&state, WINDOW_KEY, LIVE_UNTIL_MS);
     // The chart moved to another symbol, so the window of the symbol it left is gone.
     state.market.lock().unwrap().symbol = Some(OTHER_SYMBOL.into());
-    drop_active_tick_reads(&state);
+    drop_live_profile(&state);
     assert!(!wants_live_profile(&state, &window_request()));
+}
+
+#[test]
+fn a_charts_symbol_change_drops_only_its_own_live_window() {
+    let (state, second) = two_live_charts();
+    start_live_window(&state, WINDOW_KEY, LIVE_UNTIL_MS);
+    start_live_window(&second, WINDOW_KEY, LIVE_UNTIL_MS);
+    let events: Arc<dyn BridgeEvents> = Arc::new(RecordedEvents::default());
+    let session = state
+        .current_session
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("the bridge is connected under a session");
+
+    // The second chart switched ticker, the way the frontend publishes its window.
+    publish_market(
+        &events,
+        &second,
+        &session,
+        MarketSnapshot {
+            symbol: Some(OTHER_SYMBOL.into()),
+            timeframe: Some(TIMEFRAME.into()),
+            complete: true,
+            candles: vec![],
+        },
+    );
+
+    assert!(
+        !wants_live_profile(&second, &window_request()),
+        "the chart that moved to another symbol drops its own live window"
+    );
+    assert!(
+        wants_live_profile(&state, &window_request()),
+        "the chart that kept the symbol keeps its live window"
+    );
 }
 
 #[test]
@@ -514,12 +576,14 @@ fn failed_read_envelope(request_id: &str) -> Envelope {
     }
 }
 
-/// `profile` as the frontend receives it for the window keyed `window_key`.
-fn with_live_key(mut profile: serde_json::Value, window_key: &str) -> serde_json::Value {
-    profile
+/// `profile` as the frontend receives the live view of the window keyed
+/// `window_key`: the profile of that window, kept live by the default chart.
+fn live_view_payload(mut profile: serde_json::Value, window_key: &str) -> serde_json::Value {
+    let fields = profile
         .as_object_mut()
-        .expect("a profile result is a JSON object")
-        .insert("liveKey".to_owned(), window_key.into());
+        .expect("a profile result is a JSON object");
+    fields.insert("liveKey".to_owned(), window_key.into());
+    fields.insert("chartId".to_owned(), ChartId::default().as_str().into());
     profile
 }
 
@@ -547,7 +611,7 @@ fn expected_live_profile(ticks: &[MarketTick], end_ms: i64, window_key: &str) ->
         counts.calculate(&config),
     ))
     .expect("the expected profile serializes");
-    with_live_key(profile, window_key)
+    live_view_payload(profile, window_key)
 }
 
 /// Hands `bridge` the chart symbol's quote at [`QUOTE_MS`], expecting the live profile to read it.

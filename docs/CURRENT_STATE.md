@@ -186,9 +186,11 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   The chart footprint is per open chart too: each chart keeps its own settings,
   tick feed and events, a background chart reads and publishes the footprint of
   its own window, and only its own symbol change or a new session drops the feed.
-  Its forming bar is re-read only while the chart is the active one. The live
-  profile is still a shared read that follows the active chart and goes with its
-  symbol change and the switch. The wire still carries one tick history request at a time, across
+  Its forming bar is re-read only while the chart is the active one. The volume
+  profile is per open chart as well: its load, caches and live windows survive a
+  switch, end with the chart's own symbol change or a new session, and follow the
+  feed only while the chart is active; closing a chart cancels its load. The
+  profile events and `bar-update` name their chart in `chartId`. The wire still carries one tick history request at a time, across
   every open chart and the tick profile: the turn order sends the active chart
   first unless it took the last turn, and the background charts after the one
   served last, so the active chart takes every second turn while another chart

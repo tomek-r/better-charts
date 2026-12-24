@@ -1,8 +1,8 @@
 //! Every open chart keeps its own indicator series reads: two charts can queue
 //! the same key, a symbol change on one keeps the other's read, switching the
 //! active chart keeps every read and an error names only the chart that asked,
-//! while switching it drops the live profile read the host queued on the chart
-//! it leaves.
+//! and switching keeps the live profile read the host queued on the chart it
+//! leaves.
 use super::chart_answers_tests::{
     answer_window, attach_two_chart_reader, expect_second_window, SECOND_WINDOW_ID,
 };
@@ -295,7 +295,7 @@ async fn an_error_for_the_second_charts_read_names_it_and_keeps_the_first() {
 }
 
 #[tokio::test]
-async fn switching_the_active_chart_forgets_the_live_profile_read() {
+async fn switching_the_active_chart_keeps_the_live_profile_read() {
     let (mut attached, first, second) = attach_two_charts_on_one_symbol().await;
     let first_chart_id = first.chart_id.as_str().to_owned();
     let second_chart_id = second.chart_id.as_str().to_owned();
@@ -333,7 +333,11 @@ async fn switching_the_active_chart_forgets_the_live_profile_read() {
     .expect("showing the two charts should succeed");
 
     assert!(
-        !chart_awaits_series(&first, &live_id),
-        "a late answer must not reach the next chart's live profile"
+        chart_awaits_series(&first, &live_id),
+        "the first chart keeps the live profile read the host queued on it"
+    );
+    assert!(
+        !chart_awaits_series(&second, &live_id),
+        "the read the first chart queued never reaches the second chart"
     );
 }
