@@ -14,12 +14,12 @@ HISTORY_READER = (ROOT / "mql5/bridge/Experts/BetterChartsHistoryReader.mq5").re
 
 class BridgeEaSourceGuards(unittest.TestCase):
     def test_ea_forgets_ready_ticks_once_per_broker_link_change(self):
-        on_timer = EA.split("void OnTimer()\n", 1)[1].split("int OnInit()\n", 1)[0]
-        self.assertIn("ForgetReadyTicksOnLinkChange();", on_timer)
-        self.assertNotIn("ForgetReadyTicks();", on_timer)
+        timer_turn = EA.split("void RunTimerTurn()\n", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn("ForgetReadyTicksOnLinkChange();", timer_turn)
+        self.assertNotIn("ForgetReadyTicks();", timer_turn)
         self.assertLess(
-            on_timer.index("ForgetReadyTicksOnLinkChange();"),
-            on_timer.index("if(g_state==BRIDGE_DISCONNECTED) { TryConnect(); return; }"))
+            timer_turn.index("ForgetReadyTicksOnLinkChange();"),
+            timer_turn.index("if(g_state==BRIDGE_DISCONNECTED) { TryConnect(); return; }"))
         # Both edges clear, because the history reader can mark a symbol while the link is down.
         forget = EA.split("void ForgetReadyTicksOnLinkChange()\n", 1)[1].split("\n  }\n", 1)[0]
         self.assertIn("if(link_up==g_ready_ticks_link_up) return;", forget)
@@ -68,9 +68,9 @@ class BridgeEaSourceGuards(unittest.TestCase):
         self.assertIn("account_login", send)
         self.assertIn("broker_server", send)
         # Only a live session has an open connection to report over.
-        on_timer = EA.split("void OnTimer()\n", 1)[1].split("int OnInit()\n", 1)[0]
-        self.assertIn("if(g_state==BRIDGE_READY && ReportTradingPermissionChange()) return;", on_timer)
-        self.assertEqual(on_timer.count("ReportTradingPermissionChange("), 1)
+        timer_turn = EA.split("void RunTimerTurn()\n", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn("if(g_state==BRIDGE_READY && ReportTradingPermissionChange()) return;", timer_turn)
+        self.assertEqual(timer_turn.count("ReportTradingPermissionChange("), 1)
         self.assertNotIn("g_hello_trading_enabled", EA)
         self.assertNotIn("DisconnectIfTradingPermissionChanged", EA)
         self.assertIn('TradingEnabled() ? "yes" : "no"', EA)
@@ -136,8 +136,8 @@ class BridgeEaSourceGuards(unittest.TestCase):
         self.assertIn("if(SeriesInfoInteger(symbol,timeframe,SERIES_SYNCHRONIZED)==0) return;", bar_poll)
 
     def test_symbol_search_is_sliced_across_timer_turns(self):
-        on_timer = EA.split("void OnTimer()", 1)[1].split("int OnInit()", 1)[0]
-        self.assertIn("PollPendingSymbolSearch();", on_timer)
+        timer_turn = EA.split("void RunTimerTurn()\n", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn("PollPendingSymbolSearch();", timer_turn)
 
         close_body = EA.split("void CloseConnection()", 1)[1]
         on_close = close_body.split("void DisconnectAndRetry(", 1)[0]
@@ -181,11 +181,58 @@ class BridgeEaSourceGuards(unittest.TestCase):
     def test_on_timer_queues_orders_before_market_data(self):
         # The queued orders and the ack timeout of the turn come before the time
         # it spends on market data, each handled once per turn.
-        on_timer = EA.split("void OnTimer()", 1)[1].split("int OnInit()", 1)[0]
-        self.assertEqual(on_timer.count("ProcessCommandQueue();"), 1)
-        self.assertEqual(on_timer.count("CheckCommandAckTimeout(now);"), 1)
-        self.assertLess(on_timer.index("ProcessCommandQueue();"), on_timer.index("PollMarketData();"))
-        self.assertLess(on_timer.index("CheckCommandAckTimeout(now);"), on_timer.index("PollMarketData();"))
+        timer_turn = EA.split("void RunTimerTurn()\n", 1)[1].split("\n  }\n", 1)[0]
+        self.assertEqual(timer_turn.count("ProcessCommandQueue();"), 1)
+        self.assertEqual(timer_turn.count("CheckCommandAckTimeout(now);"), 1)
+        self.assertLess(
+            timer_turn.index("ProcessCommandQueue();"),
+            timer_turn.index("PollMarketData();"),
+        )
+        self.assertLess(
+            timer_turn.index("CheckCommandAckTimeout(now);"),
+            timer_turn.index("PollMarketData();"),
+        )
+
+    def test_on_timer_runs_the_timer_turn_on_both_paths(self):
+        on_timer = EA.split("void OnTimer()\n", 1)[1].split("\n  }\n", 1)[0]
+        # The log-off guard calls the turn and returns before any clock read; the
+        # log-on path brackets the same turn with the clock.
+        self.assertRegex(
+            on_timer,
+            r"if\s*\(\s*!InpBridgeTimingLog\s*\)\s*\{\s*RunTimerTurn\(\);\s*return;\s*\}",
+        )
+        clock_reads = [match.start() for match in re.finditer(r"GetMicrosecondCount\(\)", on_timer)]
+        self.assertEqual(len(clock_reads), 2)
+        turns = [match.start() for match in re.finditer(r"RunTimerTurn\(\)", on_timer)]
+        self.assertEqual(len(turns), 2)
+        self.assertEqual(
+            len([turn for turn in turns if clock_reads[0] < turn < clock_reads[1]]),
+            1,
+        )
+        self.assertEqual(on_timer.count("RecordTimingTurn("), 1)
+        # Nothing but the turn and the timing helpers is named in the handler.
+        calls = set(re.findall(r"\b([A-Za-z_]\w*)\s*\(", on_timer))
+        self.assertEqual(
+            calls,
+            {"if", "RunTimerTurn", "RecordTimingTurn", "GetMicrosecondCount"},
+        )
+        bridge_names = set(re.findall(r"\b(?:g_|BRIDGE_|Inp)[A-Za-z0-9_]*", on_timer))
+        self.assertEqual(bridge_names, {"InpBridgeTimingLog", "g_timing_turn_started_us"})
+        self.assertRegex(EA, r"input\s+bool\s+InpBridgeTimingLog\s*=\s*false\s*;")
+
+    def test_process_command_queue_notes_its_wait_before_executing(self):
+        process = EA.split("void ProcessCommandQueue()\n", 1)[1].split("\n  }\n", 1)[0]
+        self.assertEqual(process.count("NoteCommandWait();"), 1)
+        self.assertEqual(process.count("ExecuteCommand(req);"), 1)
+        self.assertLess(
+            process.index("NoteCommandWait();"),
+            process.index("ExecuteCommand(req);"),
+        )
+        # With the timing log off the wait is not timed at all.
+        note_wait = EA.split("void NoteCommandWait()\n", 1)[1].split("\n  }\n", 1)[0]
+        self.assertTrue(
+            note_wait.split("{", 1)[1].lstrip().startswith("if(!InpBridgeTimingLog) return;")
+        )
 
     def test_poll_market_data_serves_the_active_feed_first(self):
         # The active symbol's feed is polled before the slice clock starts, and
@@ -247,8 +294,8 @@ class BridgeEaSourceGuards(unittest.TestCase):
         )
         self.assertNotIn("unsupported symbol info request", poll)
         self.assertNotIn("ClearPendingSymbolInfo()", poll)
-        timer = EA.split("void OnTimer()", 1)[1].split("int OnInit()", 1)[0]
-        self.assertIn("PollPendingSymbolInfo();", timer)
+        timer_turn = EA.split("void RunTimerTurn()\n", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn("PollPendingSymbolInfo();", timer_turn)
         self.assertIn("ClearPendingSymbolSearch();\n   ClearPendingSymbolInfo();", EA)
 
     def test_pending_symbol_info_requests_wait_in_an_array(self):
@@ -338,9 +385,9 @@ class BridgeEaSourceGuards(unittest.TestCase):
         on_deinit = EA.split("void OnDeinit(const int reason)\n", 1)[1].split("void OnTick(", 1)[0]
         for body in (on_init, on_deinit, keep):
             self.assertIn("DeleteHistoryReaderTemplate();", body)
-        on_timer = EA.split("void OnTimer()\n", 1)[1].split("int OnInit()\n", 1)[0]
+        timer_turn = EA.split("void RunTimerTurn()\n", 1)[1].split("\n  }\n", 1)[0]
         # The duplicate check runs first, so a copy that gives way keeps no chart.
-        self.assertIn("if(GiveWayToAcceptedCopy()) return;\n      KeepHistoryReaderOpen();", on_timer)
+        self.assertIn("if(GiveWayToAcceptedCopy()) return;\n      KeepHistoryReaderOpen();", timer_turn)
 
     def test_ea_closes_a_reader_chart_that_never_showed_the_reader(self):
         # The template is deleted on deinit, so a chart still waiting for the

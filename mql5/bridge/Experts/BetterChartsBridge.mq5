@@ -15,6 +15,7 @@ input ushort InpBridgePort  = 8765;
 input string InpBridgeToken = "";
 input uint InpBridgeMaxFrameMiB = 8;
 input uint InpBridgeMaxTicksPerPage = 262144;
+input bool InpBridgeTimingLog = false;
 
 #define BRIDGE_PROTOCOL_VERSION 1
 #define BRIDGE_MAX_FRAME        1048576
@@ -31,6 +32,8 @@ input uint InpBridgeMaxTicksPerPage = 262144;
 // The most one timer turn spends on the feeds of the charts beside the active
 // one, so a queued order command never waits for all of them.
 #define BRIDGE_FEED_WORK_SLICE_MS 12
+// The timing log prints one line per period of this length.
+#define BRIDGE_TIMING_PERIOD_MS 10000
 // The charts the app may follow at once.
 #define BRIDGE_MAX_CHART_FEEDS  8
 #define BRIDGE_BAR_FALLBACK_MS  1000
@@ -204,6 +207,24 @@ ulong g_watch_order=0;
 ulong g_watch_position=0;
 double g_watch_volume=0.0;
 double g_watch_filled=0.0;
+
+// Totals of the current timing-log period; every duration is in microseconds.
+struct BridgeTimingPeriod
+  {
+   ulong turns;
+   ulong turn_total_us;
+   ulong turn_longest_us;
+   ulong turn_gap_longest_us;
+   ulong commands;
+   ulong command_wait_total_us;
+   ulong command_wait_longest_us;
+  };
+BridgeTimingPeriod g_timing_period={};
+ulong g_timing_period_started_us=0;
+ulong g_timing_turn_started_us=0;
+ulong g_timing_previous_turn_started_us=0;
+// Whether a previous turn has started, so the first turn has no gap.
+bool g_timing_have_previous_turn=false;
 
 int BackoffSeconds(const int index)
   {
@@ -2931,6 +2952,62 @@ void ExecuteCommand(const BridgeCommandRequest &req)
    else SendOrderCommandError(req.command_id,"UNKNOWN_COMMAND","unsupported order command type");
   }
 
+double TimingMilliseconds(const ulong microseconds)
+  { return (double)microseconds/1000.0; }
+
+void ResetTimingPeriod()
+  {
+   g_timing_period.turns=0;
+   g_timing_period.turn_total_us=0;
+   g_timing_period.turn_longest_us=0;
+   g_timing_period.turn_gap_longest_us=0;
+   g_timing_period.commands=0;
+   g_timing_period.command_wait_total_us=0;
+   g_timing_period.command_wait_longest_us=0;
+  }
+
+void PrintTimingPeriod()
+  {
+   const ulong turns=g_timing_period.turns;
+   const ulong commands=g_timing_period.commands;
+   const double turn_average_ms=(turns>0 ? TimingMilliseconds(g_timing_period.turn_total_us)/(double)turns : 0.0);
+   const double command_wait_average_ms=(commands>0 ? TimingMilliseconds(g_timing_period.command_wait_total_us)/(double)commands : 0.0);
+   PrintFormat("BetterChartsBridge timing: symbol_feeds=%d bar_feeds=%d turns=%I64u turn_avg_ms=%.3f turn_max_ms=%.3f turn_gap_max_ms=%.3f commands=%I64u wait_avg_ms=%.3f wait_max_ms=%.3f",
+               ArraySize(g_symbol_feeds),ArraySize(g_bar_feeds),turns,turn_average_ms,TimingMilliseconds(g_timing_period.turn_longest_us),
+               TimingMilliseconds(g_timing_period.turn_gap_longest_us),commands,command_wait_average_ms,TimingMilliseconds(g_timing_period.command_wait_longest_us));
+  }
+
+void RecordTimingTurn(const ulong started_us,const ulong elapsed_us)
+  {
+   const ulong ended_us=started_us+elapsed_us;
+   if(g_timing_period.turns==0) g_timing_period_started_us=started_us;
+   g_timing_period.turns++;
+   g_timing_period.turn_total_us+=elapsed_us;
+   if(elapsed_us>g_timing_period.turn_longest_us) g_timing_period.turn_longest_us=elapsed_us;
+   if(g_timing_have_previous_turn)
+     {
+      const ulong gap_us=started_us-g_timing_previous_turn_started_us;
+      if(gap_us>g_timing_period.turn_gap_longest_us) g_timing_period.turn_gap_longest_us=gap_us;
+     }
+   g_timing_previous_turn_started_us=started_us;
+   g_timing_have_previous_turn=true;
+   if(ended_us-g_timing_period_started_us>=(ulong)BRIDGE_TIMING_PERIOD_MS*1000)
+     {
+      PrintTimingPeriod();
+      ResetTimingPeriod();
+     }
+  }
+
+// Does nothing unless the timing log is on.
+void NoteCommandWait()
+  {
+   if(!InpBridgeTimingLog) return;
+   const ulong wait_us=GetMicrosecondCount()-g_timing_turn_started_us;
+   g_timing_period.commands++;
+   g_timing_period.command_wait_total_us+=wait_us;
+   if(wait_us>g_timing_period.command_wait_longest_us) g_timing_period.command_wait_longest_us=wait_us;
+  }
+
 // Exactly one command is in flight: queued commands start only after the active
 // one reaches a terminal-ish state (filled, rejected, unknown, or server_accepted
 // for limit/stop submits and synchronous modify/cancel results).
@@ -2941,6 +3018,7 @@ void ProcessCommandQueue()
       BridgeCommandRequest req=g_queue[0];
       for(int i=1;i<g_queue_count;i++) g_queue[i-1]=g_queue[i];
       g_queue_count--;
+      NoteCommandWait();
       ExecuteCommand(req);
      }
   }
@@ -3605,7 +3683,7 @@ void KeepHistoryReaderOpen()
    if(!OpenHistoryReaderChart()) g_reader_retry_after_ms=now+BRIDGE_READER_RETRY_MS;
   }
 
-void OnTimer()
+void RunTimerTurn()
   {
    if(g_handoff_pending)
      {
@@ -3670,6 +3748,19 @@ void OnTimer()
      }
    PollPendingSymbolSearch();
    PollPendingSymbolInfo();
+  }
+
+void OnTimer()
+  {
+   if(!InpBridgeTimingLog)
+     {
+      RunTimerTurn();
+      return;
+     }
+   const ulong turn_started_us=GetMicrosecondCount();
+   g_timing_turn_started_us=turn_started_us;
+   RunTimerTurn();
+   RecordTimingTurn(turn_started_us,GetMicrosecondCount()-turn_started_us);
   }
 
 int OnInit()
