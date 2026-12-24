@@ -1,3 +1,4 @@
+use super::chart_registry::{ChartId, ChartRegistry};
 use super::{app_data_dir, BridgeState, BridgeStatus, ChartSelectionMemory, ReconciliationStatus};
 use std::{
     collections::HashSet,
@@ -162,9 +163,23 @@ impl BridgeState {
     /// Builds the state, loading the persistent symbol mirror from
     /// `cache_path`; any load failure fails open to an empty cache.
     pub(crate) fn with_symbol_cache_path(cache_path: Option<PathBuf>) -> Self {
+        Self::from_symbol_cache(cache_path, ChartId::default())
+    }
+
+    /// Builds the state whose one open chart is `first_chart`, loading the
+    /// persistent symbol mirror from the shared app data directory; any load
+    /// failure fails open to an empty cache.
+    pub(crate) fn with_first_chart(first_chart: ChartId) -> Self {
+        Self::from_symbol_cache(symbol_cache_path(), first_chart)
+    }
+
+    /// Builds the state with `cache_path` as its symbol mirror and `first_chart`
+    /// as the one chart open and active; any load failure fails open to an empty
+    /// cache.
+    fn from_symbol_cache(cache_path: Option<PathBuf>, first_chart: ChartId) -> Self {
         let cache = load_symbol_cache(cache_path.as_deref());
         let (outbound_signal, _) = watch::channel(0);
-        let charts = super::chart_registry::ChartRegistry::default();
+        let charts = ChartRegistry::with_first_chart(first_chart);
         let (chart_id, chart) = charts.active_chart();
         Self {
             status: Arc::new(Mutex::new(BridgeStatus::default())),

@@ -206,6 +206,17 @@ mod tests {
     }
 
     #[test]
+    fn a_registry_built_for_a_saved_chart_opens_that_chart_alone() {
+        let saved = chart_id(HEX_ID);
+
+        let registry = ChartRegistry::with_first_chart(saved.clone());
+
+        assert_eq!(open_ids(&registry), vec![HEX_ID.to_string()]);
+        assert_eq!(registry.active(), &saved);
+        assert!(registry.slots_of(&ChartId::default()).is_none());
+    }
+
+    #[test]
     fn show_keeps_the_slots_of_a_chart_that_stays() {
         let mut registry = ChartRegistry::default();
         let stays = ChartId::default();

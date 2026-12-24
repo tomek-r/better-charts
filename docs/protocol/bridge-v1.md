@@ -2089,6 +2089,22 @@ carries the closed bars only: `incomplete` is always empty and
 `incompleteBefore` always `null`. This is a desktop naming choice only; there is
 no wire change.
 
+## Open charts (desktop, no wire change)
+
+The desktop holds 1 to 8 open charts, one of them active. It starts with the first
+chart of the saved layout, under the id that chart's drawings and settings are
+saved under; when the layout cannot be read it starts with the id `main`.
+
+`show_charts { chartIds, activeChartId }` replaces the open charts and the active
+one. A chart id is 1–64 characters of `[A-Za-z0-9_-]`. The command is refused
+without changing anything for `invalid chart id`, `between 1 and 8 charts can be
+open`, `a chart is listed twice` and `the active chart is not open`. A chart that
+stays open keeps its state and a new one starts empty.
+
+Changing the active chart clears the quote, the risk preview and the order check,
+and asks the EA to feed the new active chart. Orders, the journal, reconciliation
+and commands already submitted are not touched.
+
 ## Desktop tick-profile events
 
 These are camelCase Tauri events, not additional TCP message types. Sequential

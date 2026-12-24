@@ -20,6 +20,7 @@ mod runtime_config;
 mod test_clock;
 
 use app_settings::{get_app_settings, save_app_settings, AppSettingsState};
+use bridge::chart_registry::ChartId;
 use bridge::chart_tick_bars::{
     request_older_chart_tick_bars, show_chart_tick_bars, stop_chart_tick_bars,
 };
@@ -154,6 +155,22 @@ fn reveal_window<R: Runtime>(window: &WebviewWindow<R>) {
     let _ = window.set_focus();
 }
 
+/// The chart the bridge opens first, under the id the saved layout names — the same id that
+/// chart's drawings and settings are saved under. A layout that cannot be read, or an id that is
+/// not a chart id, opens [`ChartId::default`] instead: an unreadable layout never keeps the
+/// bridge from starting.
+fn first_chart_id_or_default(saved_chart_id: Result<String, String>) -> ChartId {
+    match saved_chart_id.and_then(|id| ChartId::parse(&id)) {
+        Ok(id) => id,
+        Err(reason) => {
+            // The reason is the chart store's or the id parser's message, so the warning names no
+            // symbol, account or path.
+            eprintln!("opening the default chart instead of the saved one: {reason}");
+            ChartId::default()
+        }
+    }
+}
+
 pub fn run() {
     let runtime_error = runtime_config::load()
         .err()
@@ -166,7 +183,8 @@ pub fn run() {
     let chart_database = open_chart_database(app_data_dir());
     let chart_drawings = ChartDrawingsState::from_database(chart_database.clone());
     let chart_settings = ChartSettingsState::from_database(chart_database);
-    let bridge_state = BridgeState::default();
+    let first_chart_id = first_chart_id_or_default(chart_settings.first_chart_id());
+    let bridge_state = BridgeState::with_first_chart(first_chart_id);
     let mt5_backend = Mt5BackendState::new(app_settings.backend_config());
     let bridge_endpoint = BridgeEndpointControl::new(app_settings.bridge_endpoint());
     let bridge_endpoint_changes = bridge_endpoint.subscribe();
@@ -279,6 +297,34 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("failed to run Tauri application");
+}
+
+#[cfg(test)]
+mod first_chart_tests {
+    use super::{first_chart_id_or_default, ChartId};
+
+    const SAVED_CHART_ID: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn a_readable_chart_id_opens_the_saved_chart() {
+        let opened = first_chart_id_or_default(Ok(SAVED_CHART_ID.to_string()));
+
+        assert_eq!(opened.as_str(), SAVED_CHART_ID);
+    }
+
+    #[test]
+    fn a_refused_chart_id_opens_the_default_chart() {
+        let opened = first_chart_id_or_default(Ok("two words".to_string()));
+
+        assert_eq!(opened, ChartId::default());
+    }
+
+    #[test]
+    fn an_unreadable_layout_opens_the_default_chart() {
+        let opened = first_chart_id_or_default(Err("the layout could not be read".to_string()));
+
+        assert_eq!(opened, ChartId::default());
+    }
 }
 
 #[cfg(test)]
