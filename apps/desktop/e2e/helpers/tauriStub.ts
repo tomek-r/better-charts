@@ -419,6 +419,11 @@ export async function installTauriStub(
     const CHART_NOT_SAVED = 'This chart is no longer saved';
     const GROUP_NOT_OPEN = 'This chart group is no longer open';
     const GROUP_FULL = 'A chart group cannot hold more charts';
+    /** What closing the active tab refuses with, and reordering a list that no longer names the open tabs. */
+    const ACTIVE_TAB_CANNOT_CLOSE = 'The tab on screen cannot be closed';
+    const STALE_TAB_ORDER = 'The tabs changed meanwhile, so their order was not saved';
+    /** The first numbered id an id generator tries after the base id itself. */
+    const FIRST_SUFFIXED_ID_NUMBER = 2;
     /** What `show_charts` refuses an open list with: a repeated chart, a count out of bounds. */
     const CHART_LISTED_TWICE = 'a chart is listed twice';
     const OPEN_CHARTS_COUNT = 'between 1 and 8 charts can be open';
@@ -433,6 +438,10 @@ export async function installTauriStub(
       'save_chart_group',
       'create_chart',
       'show_charts',
+      'create_chart_group',
+      'activate_chart_group',
+      'reorder_chart_groups',
+      'close_chart_group',
     ];
 
     // A test seeds the drawings an earlier run saved. Filling only an empty store
@@ -706,6 +715,10 @@ export async function installTauriStub(
       save_chart_group: 'reactive',
       create_chart: 'reactive',
       show_charts: 'reactive',
+      create_chart_group: 'reactive',
+      activate_chart_group: 'reactive',
+      reorder_chart_groups: 'reactive',
+      close_chart_group: 'reactive',
       // Event-result commands: resolve the invoke AND push the matching event.
       project_risk_preview: null,
       request_risk_preview: 'reactive',
@@ -805,20 +818,33 @@ export async function installTauriStub(
 
     // ---- the saved chart groups: the tabs, their charts and each chart's selection ----
 
+    /** The sync switches a group starts with: the crosshair its only one. */
+    function crosshairOnlySync(): StubChartSync {
+      return { symbol: false, interval: false, crosshair: true, time: false, dateRange: false };
+    }
+
+    /** One chart on the default template with no selections, as the backend creates a chart. */
+    function newStubChart(chartId: string): StubChartGroupChart {
+      return { chartId, templateId: DEFAULT_CHART_TEMPLATE_ID, selections: {} };
+    }
+
+    /** An active group on the single layout with one chart, the crosshair its only sync. */
+    function activeSingleChartGroup(groupId: string, chartId: string): StubChartGroup {
+      return {
+        groupId,
+        name: null,
+        layoutId: DEFAULT_GROUP_LAYOUT_ID,
+        layoutSizes: null,
+        sync: crosshairOnlySync(),
+        activeChartId: chartId,
+        isActive: true,
+        charts: [newStubChart(chartId)],
+      };
+    }
+
     /** The groups of a backend with nothing saved: one active tab, its single chart, the crosshair its only sync. */
     function defaultStubChartGroups(): StubChartGroup[] {
-      return [
-        {
-          groupId: DEFAULT_GROUP_ID,
-          name: null,
-          layoutId: DEFAULT_GROUP_LAYOUT_ID,
-          layoutSizes: null,
-          sync: { symbol: false, interval: false, crosshair: true, time: false, dateRange: false },
-          activeChartId: stubChartId,
-          isActive: true,
-          charts: [{ chartId: stubChartId, templateId: DEFAULT_CHART_TEMPLATE_ID, selections: {} }],
-        },
-      ];
+      return [activeSingleChartGroup(DEFAULT_GROUP_ID, stubChartId)];
     }
 
     /** The saved chart groups the stub's backend holds right now, as `load_chart_groups` answers them. */
@@ -865,14 +891,25 @@ export async function installTauriStub(
       storeGroups(groups);
     }
 
-    /** The first id from 2 that no saved chart uses: a chart id stays unique across every group. */
+    /** The first numbered id for `prefix` that `used` does not hold, after the base id itself. */
+    function firstUnusedNumberedId(prefix: string, used: ReadonlySet<string>): string {
+      let number = FIRST_SUFFIXED_ID_NUMBER;
+      while (used.has(`${prefix}-${number}`)) {
+        number += 1;
+      }
+      return `${prefix}-${number}`;
+    }
+
+    /** The first id that no saved chart uses: a chart id stays unique across every group. */
     function unusedChartId(groups: StubChartGroup[]): string {
       const used = new Set(groups.flatMap((group) => group.charts.map((chart) => chart.chartId)));
-      let chartNumber = 2;
-      while (used.has(`${stubChartId}-${chartNumber}`)) {
-        chartNumber += 1;
-      }
-      return `${stubChartId}-${chartNumber}`;
+      return firstUnusedNumberedId(stubChartId, used);
+    }
+
+    /** The first id no open group uses, so a new tab never repeats a group it joins. */
+    function unusedGroupId(groups: StubChartGroup[]): string {
+      const used = new Set(groups.map((group) => group.groupId));
+      return firstUnusedNumberedId(DEFAULT_GROUP_ID, used);
     }
 
     /** Appends a chart on the default template to one group, refusing a group that already holds its full set. */
@@ -882,14 +919,57 @@ export async function installTauriStub(
       if (group.charts.length >= MAX_GROUP_CHARTS) {
         throw new Error(GROUP_FULL);
       }
-      const chart: StubChartGroupChart = {
-        chartId: unusedChartId(groups),
-        templateId: DEFAULT_CHART_TEMPLATE_ID,
-        selections: {},
-      };
+      const chart = newStubChart(unusedChartId(groups));
       group.charts.push(chart);
       storeGroups(groups);
       return chart;
+    }
+
+    /** Appends an active group on the single layout with one chart, making it the only active tab. */
+    function createChartGroup(): StubChartGroup {
+      const groups = groupsInStore();
+      const group = activeSingleChartGroup(unusedGroupId(groups), unusedChartId(groups));
+      for (const saved of groups) {
+        saved.isActive = false;
+      }
+      groups.push(group);
+      storeGroups(groups);
+      return group;
+    }
+
+    /** Makes one open group the only active tab, refusing a group no longer open. */
+    function activateChartGroup(args: Record<string, unknown>): void {
+      const groups = groupsInStore();
+      const active = groupOf(groups, args.groupId);
+      for (const group of groups) {
+        group.isActive = group === active;
+      }
+      storeGroups(groups);
+    }
+
+    /** Reorders the open groups as `groupIds` lists them, refusing a list that is not every open group once. */
+    function reorderChartGroups(args: Record<string, unknown>): void {
+      const groups = groupsInStore();
+      const groupIds = Array.isArray(args.groupIds) ? args.groupIds.map((groupId) => String(groupId)) : [];
+      const openIds = new Set(groups.map((group) => group.groupId));
+      const listsEveryOpenGroupOnce =
+        groupIds.length === openIds.size &&
+        new Set(groupIds).size === groupIds.length &&
+        groupIds.every((groupId) => openIds.has(groupId));
+      if (!listsEveryOpenGroupOnce) {
+        throw new Error(STALE_TAB_ORDER);
+      }
+      storeGroups(groupIds.map((groupId) => groupOf(groups, groupId)));
+    }
+
+    /** Closes one open group, refusing the active tab and a group no longer open. */
+    function closeChartGroup(args: Record<string, unknown>): void {
+      const groups = groupsInStore();
+      const closing = groupOf(groups, args.groupId);
+      if (closing.isActive) {
+        throw new Error(ACTIVE_TAB_CANNOT_CLOSE);
+      }
+      storeGroups(groups.filter((group) => group !== closing));
     }
 
     /** The open charts `show_charts` lists, refusing a list the app's own backend refuses, and changes none. */
@@ -922,6 +1002,21 @@ export async function installTauriStub(
       }
       if (cmd === 'show_charts') {
         showOpenCharts(args);
+        return null;
+      }
+      if (cmd === 'create_chart_group') {
+        return createChartGroup();
+      }
+      if (cmd === 'activate_chart_group') {
+        activateChartGroup(args);
+        return null;
+      }
+      if (cmd === 'reorder_chart_groups') {
+        reorderChartGroups(args);
+        return null;
+      }
+      if (cmd === 'close_chart_group') {
+        closeChartGroup(args);
         return null;
       }
       return createGroupChart(args);

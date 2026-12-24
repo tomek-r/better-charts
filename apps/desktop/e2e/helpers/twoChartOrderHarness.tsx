@@ -84,7 +84,7 @@ function createTwoChartStore(shared: SharedBridge): OpenChartsStore {
     createOpenChart({ shared, key: LEFT_KEY, chartId: LEFT_CHART_ID }),
     createOpenChart({ shared, key: RIGHT_KEY, chartId: RIGHT_CHART_ID }),
   ];
-  return createFieldStore<OpenChartsFields>({ charts, activeKey: LEFT_KEY, group: undefined });
+  return createFieldStore<OpenChartsFields>({ charts, activeKey: LEFT_KEY, group: undefined, groups: [] });
 }
 
 /** The chart one key names; a key no chart has is a broken invariant, so it throws naming that key. */

@@ -191,6 +191,18 @@ function readGroupEntry(raw: unknown): ChartGroup | undefined {
   };
 }
 
+/**
+ * One group the backend answered, read as strictly as a group of a saved list: a group this build
+ * cannot read is an error, never a default tab.
+ */
+export function readChartGroup(value: unknown): ChartGroup {
+  const group = readGroupEntry(value);
+  if (group === undefined) {
+    throw new Error(UNREADABLE_GROUPS_MESSAGE);
+  }
+  return group;
+}
+
 /** Whether every chart has its own id: one id carries one set of drawings and one set of settings. */
 function hasUniqueChartIds(groups: readonly ChartGroup[]): boolean {
   const chartIds = new Set<string>();

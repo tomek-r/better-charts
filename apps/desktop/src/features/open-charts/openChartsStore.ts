@@ -16,6 +16,8 @@ export interface OpenChartsFields {
   activeKey: string;
   /** The saved group the window shows; absent while the window has no saved group to open. */
   group: ChartGroup | undefined;
+  /** Every saved group in tab order; empty while the window has no saved group. */
+  groups: readonly ChartGroup[];
 }
 
 export type OpenChartsStore = FieldStore<OpenChartsFields>;
@@ -78,6 +80,7 @@ export function createOpenChartsStore(shared: SharedBridge, saved?: SavedChartGr
       charts: [createOpenChart({ shared, key: FIRST_CHART_KEY })],
       activeKey: FIRST_CHART_KEY,
       group: undefined,
+      groups: [],
     });
   }
   const group = activeGroupOf(saved.groups);
@@ -88,7 +91,20 @@ export function createOpenChartsStore(shared: SharedBridge, saved?: SavedChartGr
     charts,
     activeKey,
     group: { ...group, activeChartId: activeKey },
+    groups: saved.groups,
   });
+}
+
+/**
+ * The window's saved tabs: `groups`, with the group on screen standing in for its own entry, which may lag
+ * behind the field group.
+ */
+export function savedTabsOf(state: OpenChartsFields): readonly ChartGroup[] {
+  const group = state.group;
+  if (group === undefined) {
+    return state.groups;
+  }
+  return state.groups.map((entry) => (entry.groupId === group.groupId ? group : entry));
 }
 
 /** The open chart `key` names; a key no chart has is a broken invariant, so it throws naming that key. */

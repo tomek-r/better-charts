@@ -129,6 +129,7 @@ function openRecordedWindow({ charts, active, group, overrides = {} }: RecordedW
     charts: charts.map((entry) => entry.chart),
     activeKey: active,
     group,
+    groups: [group],
   });
   const failures: unknown[] = [];
   const actions = createOpenChartActions({

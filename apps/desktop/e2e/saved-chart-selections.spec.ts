@@ -4,6 +4,7 @@ import type { LastChartSelection } from '../src/features/bridge/lastChartSelecti
 import type { ChartSelection, SavedChart } from '../src/features/chart-groups/chartGroups';
 import type { ChartGroupsBackend } from '../src/features/chart-groups/chartGroupsBackend';
 import { createSavedChartSelections } from '../src/features/chart-groups/savedChartSelections';
+import { recordingBackend } from './helpers/openChartsWindow';
 import { STUB_ACCOUNT_KEY } from './helpers/savedSelection';
 import { expectNas100On15mShown, heading, NAS100_ON_15M, seedSavedWindow } from './helpers/startupChart';
 import {
@@ -29,15 +30,7 @@ function savedChart(selections: ReadonlyMap<string, ChartSelection>): SavedChart
 }
 
 function backendWithSave(saveSelection: ChartGroupsBackend['saveSelection']): ChartGroupsBackend {
-  return {
-    loadGroups: async () => [],
-    showCharts: async () => undefined,
-    saveGroup: async () => undefined,
-    createChart: async () => {
-      throw new Error('createChart is not part of these tests');
-    },
-    saveSelection,
-  };
+  return recordingBackend({ saveSelection }).backend;
 }
 
 function importedStorage(selections: Record<string, LastChartSelection>, loads: string[]): SelectionStorage {
