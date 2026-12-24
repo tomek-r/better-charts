@@ -1,16 +1,14 @@
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::block::{decode, encode, BlockError, CachedBar};
 use crate::chart_database::limits::is_present_within;
 use crate::chart_database::ChartScope;
+use crate::disposable_database::open_disposable;
 use sqlite_store::{rusqlite, Migration, SqliteDatabase, StoreError};
 
 const APPLICATION_ID: i32 = 0x4243_4231;
 const MAX_INTERVAL_BYTES: usize = 32;
 const SCHEMA_VERSION: u32 = 1;
-const WAL_SUFFIX: &str = "-wal";
-const SHM_SUFFIX: &str = "-shm";
 
 const SCHEMA_SQL: &str = "\
 CREATE TABLE cached_bars (
@@ -66,18 +64,8 @@ pub(super) struct BarCacheStore {
 
 impl BarCacheStore {
     /// Opens the cache, replacing the file when SQLite cannot use it.
-    ///
-    /// The cache contains nothing the user created, so corrupt, foreign, unreadable and
-    /// unsupported files are deleted together with their SQLite sidecars and opened again.
     pub(super) fn open(path: &Path) -> Result<Self, StoreError> {
-        let database = match open_database(path) {
-            Ok(database) => database,
-            Err(error) if may_recreate(&error) => {
-                remove_database(path);
-                open_database(path)?
-            }
-            Err(error) => return Err(error),
-        };
+        let database = open_disposable(path, APPLICATION_ID, MIGRATIONS)?;
         Ok(Self { database })
     }
 
@@ -151,37 +139,6 @@ impl BarCacheStore {
 fn create_schema(transaction: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
     transaction.execute_batch(SCHEMA_SQL)?;
     Ok(())
-}
-
-fn open_database(path: &Path) -> Result<SqliteDatabase, StoreError> {
-    SqliteDatabase::open(path, APPLICATION_ID, MIGRATIONS)
-}
-
-fn may_recreate(error: &StoreError) -> bool {
-    matches!(
-        error,
-        StoreError::Corrupt
-            | StoreError::ForeignFile
-            | StoreError::UnsupportedSchema { .. }
-            | StoreError::Unreadable
-    )
-}
-
-fn remove_database(path: &Path) {
-    remove_if_present(&sidecar_path(path, WAL_SUFFIX));
-    remove_if_present(&sidecar_path(path, SHM_SUFFIX));
-    remove_if_present(path);
-}
-
-fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.as_os_str().to_os_string();
-    name.push(suffix);
-    PathBuf::from(name)
-}
-
-fn remove_if_present(path: &Path) {
-    // A failed removal leaves the file for the next open to report.
-    let _ = fs::remove_file(path);
 }
 
 fn ensure_interval(interval: &str) -> Result<(), BarCacheError> {

@@ -174,7 +174,7 @@ fn encoded_len(bar_count: usize) -> Option<usize> {
         .checked_add(MIN_BLOCK_BYTES)
 }
 
-fn fnv1a_checksum(bytes: &[u8]) -> u64 {
+pub(crate) fn fnv1a_checksum(bytes: &[u8]) -> u64 {
     bytes.iter().fold(FNV_OFFSET_BASIS, |hash, &byte| {
         (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME)
     })

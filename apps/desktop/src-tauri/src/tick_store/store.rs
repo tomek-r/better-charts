@@ -1,0 +1,438 @@
+use std::path::Path;
+
+use sqlite_store::{rusqlite, Migration, SqliteDatabase, StoreError};
+use thiserror::Error;
+use trading_core::protocol::{MarketTick, TickHistoryRequest, TickHistorySnapshot};
+
+use super::block::{decode, encode, TickBlockError};
+use crate::disposable_database::open_disposable;
+
+const APPLICATION_ID: i32 = 0x4243_5431;
+const SCHEMA_VERSION: u32 = 1;
+const REQUEST_ID: &str = "tick-store";
+
+const SCHEMA_SQL: &str = "\
+CREATE TABLE tick_blocks (
+    account_key TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    from_ms INTEGER NOT NULL,
+    to_ms INTEGER NOT NULL,
+    tick_size TEXT NOT NULL,
+    ticks BLOB NOT NULL,
+    PRIMARY KEY (account_key, symbol, from_ms),
+    CHECK (from_ms < to_ms)
+) STRICT";
+
+const MIGRATIONS: &[Migration] = &[Migration {
+    target_version: SCHEMA_VERSION,
+    apply: create_tick_schema,
+}];
+
+const SELECT_OVERLAPPING_RANGES_SQL: &str = "\
+SELECT from_ms, to_ms FROM tick_blocks
+WHERE account_key = ?1 AND symbol = ?2 AND to_ms > ?3 AND from_ms < ?4
+ORDER BY from_ms";
+
+const SELECT_OVERLAPPING_BLOCKS_SQL: &str = "\
+SELECT from_ms, to_ms, tick_size, ticks FROM tick_blocks
+WHERE account_key = ?1 AND symbol = ?2 AND to_ms > ?3 AND from_ms < ?4
+ORDER BY from_ms";
+
+const HAS_OTHER_TICK_SIZE_SQL: &str = "\
+SELECT EXISTS(
+    SELECT 1 FROM tick_blocks
+    WHERE account_key = ?1 AND symbol = ?2 AND tick_size <> ?3
+)";
+
+const DELETE_SYMBOL_BLOCKS_SQL: &str = "\
+DELETE FROM tick_blocks WHERE account_key = ?1 AND symbol = ?2";
+
+const DELETE_DAMAGED_BLOCK_SQL: &str = "\
+DELETE FROM tick_blocks
+WHERE account_key = ?1 AND symbol = ?2 AND from_ms = ?3 AND ticks = ?4";
+
+const DELETE_ALL_BLOCKS_SQL: &str = "DELETE FROM tick_blocks";
+
+const INSERT_BLOCK_SQL: &str = "\
+INSERT INTO tick_blocks (account_key, symbol, from_ms, to_ms, tick_size, ticks)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
+
+const STORED_BYTES_SQL: &str = "SELECT coalesce(sum(length(ticks)), 0) FROM tick_blocks";
+
+/// Errors raised while reading or writing stored ticks.
+#[derive(Debug, Error)]
+pub(super) enum TickStoreError {
+    #[error(transparent)]
+    Block(#[from] TickBlockError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+/// Raw ticks stored as binary blocks in a disposable SQLite file.
+pub(super) struct TickStore {
+    database: SqliteDatabase,
+}
+
+impl TickStore {
+    /// Opens the store, replacing the file when SQLite cannot use it.
+    pub(super) fn open(path: &Path) -> Result<Self, StoreError> {
+        let database = open_disposable(path, APPLICATION_ID, MIGRATIONS)?;
+        Ok(Self { database })
+    }
+
+    /// Stores the ticks of the range the page certifies, cut at the settled time.
+    ///
+    /// A complete page certifies its whole range; a cut page may end inside its last
+    /// millisecond, so it certifies only up to its last tick. A page without ticks
+    /// certifies nothing, complete or not: it may come from a terminal that has not
+    /// loaded that history yet, so silence is certified only around ticks of the
+    /// same page.
+    pub(super) fn save(
+        &self,
+        account_key: &str,
+        page: &TickHistorySnapshot,
+        settled_before_ms: i64,
+    ) -> Result<(), TickStoreError> {
+        let Some(range) = certified_range(page, settled_before_ms) else {
+            return Ok(());
+        };
+        let mut encode_error: Option<TickBlockError> = None;
+        self.database.write(|connection| {
+            let tick_size_changed = has_other_tick_size(connection, account_key, page)?;
+            let covered = if tick_size_changed {
+                Vec::new()
+            } else {
+                overlapping_ranges(connection, account_key, page, range)?
+            };
+            let blocks = match encode_gap_blocks(&page.ticks, &uncovered_gaps(range, &covered)) {
+                Ok(blocks) => blocks,
+                Err(error) => {
+                    encode_error = Some(error);
+                    return Ok(());
+                }
+            };
+            if tick_size_changed {
+                delete_symbol_blocks(connection, account_key, page.symbol.as_str())?;
+            }
+            insert_blocks(connection, account_key, page, &blocks)?;
+            Ok(())
+        })?;
+        match encode_error {
+            Some(error) => Err(error.into()),
+            None => Ok(()),
+        }
+    }
+
+    /// Answers the request from the stored blocks, or None when they leave a hole.
+    ///
+    /// Decoding stops once the range holds more ticks than the request allows. A block
+    /// that does not decode or holds a tick outside its own range is deleted.
+    pub(super) fn answer(
+        &self,
+        account_key: &str,
+        request: &TickHistoryRequest,
+    ) -> Result<Option<TickHistorySnapshot>, TickStoreError> {
+        if request.from_ms >= request.to_ms {
+            return Ok(None);
+        }
+        match self.scan(account_key, request)? {
+            ScanOutcome::Uncovered => Ok(None),
+            ScanOutcome::Damaged {
+                from_ms,
+                block_bytes,
+            } => {
+                delete_damaged_block(
+                    &self.database,
+                    account_key,
+                    request.symbol.as_str(),
+                    from_ms,
+                    &block_bytes,
+                )?;
+                Ok(None)
+            }
+            ScanOutcome::Covered(collected) => Ok(Some(TickHistorySnapshot {
+                request_id: REQUEST_ID.to_owned(),
+                symbol: request.symbol.clone(),
+                from_ms: request.from_ms,
+                to_ms: request.to_ms,
+                tick_size: collected.tick_size,
+                complete: collected.complete,
+                ticks: collected.ticks,
+            })),
+        }
+    }
+
+    /// Returns the whole number of bytes held in stored tick blocks.
+    pub(super) fn stored_bytes(&self) -> Result<u64, StoreError> {
+        let bytes: i64 = self
+            .database
+            .read(|connection| Ok(connection.query_row(STORED_BYTES_SQL, [], |row| row.get(0))?))?;
+        Ok(u64::try_from(bytes).unwrap_or_default())
+    }
+
+    /// Deletes every stored block.
+    ///
+    /// The file keeps its size until SQLite reuses its pages: the store only deletes,
+    /// because `SqliteDatabase` runs every statement inside a transaction and VACUUM
+    /// cannot run there.
+    pub(super) fn clear(&self) -> Result<(), StoreError> {
+        self.database.write(|connection| {
+            connection.execute(DELETE_ALL_BLOCKS_SQL, [])?;
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    fn scan(
+        &self,
+        account_key: &str,
+        request: &TickHistoryRequest,
+    ) -> Result<ScanOutcome, StoreError> {
+        self.database.read(|connection| {
+            let mut statement = connection.prepare(SELECT_OVERLAPPING_BLOCKS_SQL)?;
+            let mut rows = statement.query(rusqlite::params![
+                account_key,
+                request.symbol.as_str(),
+                request.from_ms,
+                request.to_ms,
+            ])?;
+            let max_ticks = usize::try_from(request.max_ticks).unwrap_or(usize::MAX);
+            let mut cursor_ms = request.from_ms;
+            let mut tick_size: Option<String> = None;
+            let mut ticks: Vec<MarketTick> = Vec::new();
+            let mut complete = true;
+            while let Some(row) = rows.next()? {
+                let row_from_ms: i64 = row.get(0)?;
+                let row_to_ms: i64 = row.get(1)?;
+                let row_tick_size: String = row.get(2)?;
+                let row_range = (row_from_ms, row_to_ms);
+                let Some(covered_to_ms) = extend_coverage(cursor_ms, row_range) else {
+                    return Ok(ScanOutcome::Uncovered);
+                };
+                match tick_size.as_deref() {
+                    Some(seen) if seen != row_tick_size.as_str() => {
+                        return Ok(ScanOutcome::Uncovered);
+                    }
+                    Some(_) => {}
+                    None => tick_size = Some(row_tick_size),
+                }
+                let block_bytes: Vec<u8> = row.get(3)?;
+                let Some(block_ticks) = valid_block_ticks(&block_bytes, row_range) else {
+                    return Ok(ScanOutcome::Damaged {
+                        from_ms: row_from_ms,
+                        block_bytes,
+                    });
+                };
+                let span = (cursor_ms.max(request.from_ms), row_to_ms.min(request.to_ms));
+                ticks.extend_from_slice(ticks_between(&block_ticks, span));
+                cursor_ms = covered_to_ms;
+                if ticks.len() > max_ticks {
+                    ticks.truncate(max_ticks);
+                    complete = false;
+                    break;
+                }
+                if cursor_ms >= request.to_ms {
+                    break;
+                }
+            }
+            if complete && cursor_ms < request.to_ms {
+                return Ok(ScanOutcome::Uncovered);
+            }
+            let Some(tick_size) = tick_size else {
+                return Ok(ScanOutcome::Uncovered);
+            };
+            Ok(ScanOutcome::Covered(CollectedTicks {
+                tick_size,
+                ticks,
+                complete,
+            }))
+        })
+    }
+}
+
+enum ScanOutcome {
+    Covered(CollectedTicks),
+    Uncovered,
+    Damaged { from_ms: i64, block_bytes: Vec<u8> },
+}
+
+struct CollectedTicks {
+    tick_size: String,
+    ticks: Vec<MarketTick>,
+    complete: bool,
+}
+
+struct GapBlock {
+    from_ms: i64,
+    to_ms: i64,
+    block_bytes: Vec<u8>,
+}
+
+fn create_tick_schema(transaction: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
+    transaction.execute_batch(SCHEMA_SQL)?;
+    Ok(())
+}
+
+/// Returns the half-open span the page certifies, cut at the settled time.
+///
+/// A page without ticks certifies nothing, complete or not: it may come from a
+/// terminal that has not loaded that history yet.
+fn certified_range(page: &TickHistorySnapshot, settled_before_ms: i64) -> Option<(i64, i64)> {
+    let last_tick = page.ticks.last()?;
+    let certified_to_ms = if page.complete {
+        page.to_ms
+    } else {
+        last_tick.time_ms
+    };
+    let to_ms = certified_to_ms.min(settled_before_ms);
+    if page.from_ms >= to_ms {
+        return None;
+    }
+    Some((page.from_ms, to_ms))
+}
+
+/// Returns the spans of the range that no covered span touches.
+fn uncovered_gaps(range: (i64, i64), covered: &[(i64, i64)]) -> Vec<(i64, i64)> {
+    let (range_from, range_to) = range;
+    let mut gaps = Vec::new();
+    let mut cursor_ms = range_from;
+    for &(from_ms, to_ms) in covered {
+        if from_ms > cursor_ms {
+            gaps.push((cursor_ms, from_ms.min(range_to)));
+        }
+        cursor_ms = cursor_ms.max(to_ms);
+        if cursor_ms >= range_to {
+            break;
+        }
+    }
+    if cursor_ms < range_to {
+        gaps.push((cursor_ms, range_to));
+    }
+    gaps
+}
+
+fn encode_gap_blocks(
+    ticks: &[MarketTick],
+    gaps: &[(i64, i64)],
+) -> Result<Vec<GapBlock>, TickBlockError> {
+    gaps.iter()
+        .map(|&(from_ms, to_ms)| {
+            Ok(GapBlock {
+                from_ms,
+                to_ms,
+                block_bytes: encode(ticks_between(ticks, (from_ms, to_ms)))?,
+            })
+        })
+        .collect()
+}
+
+fn ticks_between(ticks: &[MarketTick], (from_ms, to_ms): (i64, i64)) -> &[MarketTick] {
+    let start = ticks.partition_point(|tick| tick.time_ms < from_ms);
+    let remaining = &ticks[start..];
+    let end = remaining.partition_point(|tick| tick.time_ms < to_ms);
+    &remaining[..end]
+}
+
+fn within_range(ticks: &[MarketTick], (from_ms, to_ms): (i64, i64)) -> bool {
+    ticks
+        .iter()
+        .all(|tick| tick.time_ms >= from_ms && tick.time_ms < to_ms)
+}
+
+fn valid_block_ticks(block_bytes: &[u8], range: (i64, i64)) -> Option<Vec<MarketTick>> {
+    let ticks = decode(block_bytes)?;
+    within_range(&ticks, range).then_some(ticks)
+}
+
+fn extend_coverage(cursor_ms: i64, (from_ms, to_ms): (i64, i64)) -> Option<i64> {
+    if from_ms > cursor_ms {
+        return None;
+    }
+    Some(cursor_ms.max(to_ms))
+}
+
+fn has_other_tick_size(
+    connection: &rusqlite::Connection,
+    account_key: &str,
+    page: &TickHistorySnapshot,
+) -> rusqlite::Result<bool> {
+    connection.query_row(
+        HAS_OTHER_TICK_SIZE_SQL,
+        rusqlite::params![account_key, page.symbol.as_str(), page.tick_size.as_str()],
+        |row| row.get(0),
+    )
+}
+
+fn overlapping_ranges(
+    connection: &rusqlite::Connection,
+    account_key: &str,
+    page: &TickHistorySnapshot,
+    range: (i64, i64),
+) -> rusqlite::Result<Vec<(i64, i64)>> {
+    let mut statement = connection.prepare(SELECT_OVERLAPPING_RANGES_SQL)?;
+    let mut rows = statement.query(rusqlite::params![
+        account_key,
+        page.symbol.as_str(),
+        range.0,
+        range.1,
+    ])?;
+    let mut ranges = Vec::new();
+    while let Some(row) = rows.next()? {
+        ranges.push((row.get(0)?, row.get(1)?));
+    }
+    Ok(ranges)
+}
+
+fn delete_symbol_blocks(
+    connection: &rusqlite::Connection,
+    account_key: &str,
+    symbol: &str,
+) -> rusqlite::Result<()> {
+    connection.execute(
+        DELETE_SYMBOL_BLOCKS_SQL,
+        rusqlite::params![account_key, symbol],
+    )?;
+    Ok(())
+}
+
+fn insert_blocks(
+    connection: &rusqlite::Connection,
+    account_key: &str,
+    page: &TickHistorySnapshot,
+    blocks: &[GapBlock],
+) -> rusqlite::Result<()> {
+    for block in blocks {
+        connection.execute(
+            INSERT_BLOCK_SQL,
+            rusqlite::params![
+                account_key,
+                page.symbol.as_str(),
+                block.from_ms,
+                block.to_ms,
+                page.tick_size.as_str(),
+                block.block_bytes.as_slice(),
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+fn delete_damaged_block(
+    database: &SqliteDatabase,
+    account_key: &str,
+    symbol: &str,
+    from_ms: i64,
+    block_bytes: &[u8],
+) -> Result<(), StoreError> {
+    database.write(|connection| {
+        connection.execute(
+            DELETE_DAMAGED_BLOCK_SQL,
+            rusqlite::params![account_key, symbol, from_ms, block_bytes],
+        )?;
+        Ok(())
+    })?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

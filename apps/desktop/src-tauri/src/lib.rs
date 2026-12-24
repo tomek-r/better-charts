@@ -10,6 +10,7 @@ mod chart_groups;
 mod chart_settings;
 mod chart_tick_read;
 mod chart_types;
+mod disposable_database;
 mod download_resources;
 mod execution_adapter;
 mod execution_journal;
@@ -20,6 +21,8 @@ mod mt5_install;
 mod runtime_config;
 #[cfg(test)]
 mod test_clock;
+#[cfg(test)]
+mod tick_store;
 
 use app_settings::{get_app_settings, save_app_settings, AppSettingsState};
 use bar_cache::{load_cached_bars, save_cached_bars, BarCacheState};

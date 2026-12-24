@@ -6,6 +6,8 @@ mod block;
 mod store;
 
 use crate::chart_database::{run_blocking, ChartScope};
+#[cfg(test)]
+pub(crate) use block::fnv1a_checksum;
 use block::CachedBar;
 use std::path::PathBuf;
 use std::sync::Arc;
