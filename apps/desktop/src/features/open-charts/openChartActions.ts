@@ -1,6 +1,7 @@
 import type { ChartGroup } from '../chart-groups/chartGroups';
 import type { ChartGroupsBackend } from '../chart-groups/chartGroupsBackend';
-import { openChartOfKey, type OpenChartsStore } from './openChartsStore';
+import { handOverChart } from './handOverChart';
+import { activeChartOf, openChartOfKey, type OpenChartsStore } from './openChartsStore';
 
 /** What a window can change about its open charts: which of them is its active chart. */
 export interface OpenChartActions {
@@ -36,6 +37,13 @@ export function createOpenChartActions({ store, backend, onFailed }: OpenChartAc
   /** The chart the backend last accepted, which a refused show goes back to. */
   let acceptedKey = store.getState().activeKey;
 
+  /** Moves the active chart to `key`: the store change and the charts' picked tool move in one step. */
+  const showActiveChart = (key: string, group: ChartGroup | undefined): void => {
+    const state = store.getState();
+    handOverChart(activeChartOf(state), openChartOfKey(state, key));
+    store.setState(group === undefined ? { activeKey: key } : { activeKey: key, group });
+  };
+
   /** Puts the store back on the chart the backend last accepted, unless another chart became active since. */
   const goBack = (activation: Activation): void => {
     const state = store.getState();
@@ -43,11 +51,7 @@ export function createOpenChartActions({ store, backend, onFailed }: OpenChartAc
       return;
     }
     const group = state.group;
-    store.setState(
-      group === undefined
-        ? { activeKey: acceptedKey }
-        : { activeKey: acceptedKey, group: groupShowing(group, acceptedKey) },
-    );
+    showActiveChart(acceptedKey, group === undefined ? undefined : groupShowing(group, acceptedKey));
   };
 
   /** Shows the activation's charts and then saves its group; a refused show sends no save. */
@@ -79,7 +83,7 @@ export function createOpenChartActions({ store, backend, onFailed }: OpenChartAc
       activeKey: key,
       group: groupShowing(group, key),
     };
-    store.setState({ activeKey: key, group: activation.group });
+    showActiveChart(key, activation.group);
     sends = sends.then(() => send(activation));
   };
 

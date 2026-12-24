@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { TREND_LINES_GROUP, TREND_LINES_MENU } from './helpers/drawingToolsPage';
 import { savedGroupOf, savedSelections, type SavedChartOptions } from './helpers/savedChartGroups';
 import {
   brokerSymbolFixture,
@@ -11,6 +12,7 @@ import {
   stubInvocations,
   type StubChartGroup,
 } from './helpers/tauriStub';
+import { openRailFlyout, pickRailTool, railFlyoutRow, type RailGroupRef } from './helpers/toolRailPage';
 
 /** The layout the window draws two charts side by side in. */
 const TWO_PANE_LAYOUT_ID = 'columns-1-1';
@@ -20,6 +22,9 @@ const FOUR_PANE_LAYOUT_ID = 'rows-2-2';
 const EIGHT_PANE_LAYOUT_ID = 'rows-4-4';
 /** The layout the window draws one chart alone in. */
 const SINGLE_PANE_LAYOUT_ID = 'single';
+/** The rail group that holds the trend line, and the label its row carries in the group's flyout. */
+const TREND_LINE_GROUP: RailGroupRef = { id: TREND_LINES_GROUP, label: TREND_LINES_MENU };
+const TREND_LINE_LABEL = 'Trendline';
 /** The id the stub's own backend gives the first chart of a group it seeds. */
 const FIRST_CHART_ID = `${STUB_CHART_ID}-1`;
 /** The id the stub's own backend gives the second chart of a group it seeds. */
@@ -57,14 +62,24 @@ function twoChartGroup(charts: readonly (string | SavedChartOptions)[]): StubCha
 }
 
 /** Opens the window on the EURUSD and GBPUSD charts, both symbols the broker lists so each reopens saved. */
-async function openSymbolCharts(page: Page): Promise<void> {
+async function openTwoSymbolCharts(page: Page, activeChartId: string): Promise<void> {
+  const group = savedGroupOf({
+    layoutId: TWO_PANE_LAYOUT_ID,
+    charts: [EURUSD_CHART, GBPUSD_CHART],
+    activeChartId,
+  });
   await gotoWithStub(page, {
-    chartGroups: [twoChartGroup([EURUSD_CHART, GBPUSD_CHART])],
+    chartGroups: [group],
     brokerSymbols: [
       brokerSymbolFixture('EURUSD', 'Euro vs US Dollar'),
       brokerSymbolFixture('GBPUSD', 'Great British Pound vs US Dollar'),
     ],
   });
+}
+
+/** Opens the window on the EURUSD and GBPUSD charts with GBPUSD, the second, active. */
+function openSymbolCharts(page: Page): Promise<void> {
+  return openTwoSymbolCharts(page, SECOND_CHART_ID);
 }
 
 /** The saved group of eight charts the widest layout draws, its first chart the one the window follows. */
@@ -73,8 +88,8 @@ function eightChartGroup(): StubChartGroup {
   return savedGroupOf({ layoutId: EIGHT_PANE_LAYOUT_ID, charts, activeChartId: FIRST_CHART_ID });
 }
 
-/** One live chart's test API, as the page exposes the chart's data through it. */
-type ChartProbe = { data: () => unknown };
+/** One live chart's test API, as the page exposes the chart's data and drawings through it. */
+type ChartProbe = { data: () => unknown; drawings: () => readonly unknown[] };
 
 /** The bars each live chart has drawn, in the order the window created the charts. */
 async function chartBarCounts(page: Page): Promise<number[]> {
@@ -94,6 +109,46 @@ async function chartBarCounts(page: Page): Promise<number[]> {
 /** Waits until the window has drawn bars for `count` live charts, and no other chart has any. */
 async function expectChartsDrawn(page: Page, count: number): Promise<void> {
   await expect.poll(async () => (await chartBarCounts(page)).filter((bars) => bars > 0).length).toBe(count);
+}
+
+/** How many drawings each live chart holds, in the order the window created the charts. */
+async function chartDrawingCounts(page: Page): Promise<number[]> {
+  return page.evaluate(() => {
+    const probes = (window as unknown as { __chartTests?: ChartProbe[] }).__chartTests ?? [];
+    return probes.map((probe) => probe.drawings().length);
+  });
+}
+
+/**
+ * Shares of the pane's width where the stub bars sit: a tool anchors its point on a bar, so each end is clicked over
+ * the first bar (left) or the last one (right) instead of over the empty space left of the first bar.
+ */
+const TREND_LINE_LEFT_X_SHARE = 0.65;
+const TREND_LINE_RIGHT_X_SHARE = 0.74;
+
+/** Shares of the pane's height that keep the two ends of the line apart. */
+const TREND_LINE_LEFT_Y_SHARE = 0.35;
+const TREND_LINE_RIGHT_Y_SHARE = 0.65;
+
+/** Clicks one end of a trend line across `pane`, over the first bar of the left end and the last bar of the right. */
+async function clickTrendLinePoint(pane: Locator, end: 'left' | 'right'): Promise<void> {
+  const box = await pane.boundingBox();
+  if (box === null) {
+    throw new Error('The chart pane has no box to click a trend line point in.');
+  }
+  const left = end === 'left';
+  const x = box.width * (left ? TREND_LINE_LEFT_X_SHARE : TREND_LINE_RIGHT_X_SHARE);
+  const y = box.height * (left ? TREND_LINE_LEFT_Y_SHARE : TREND_LINE_RIGHT_Y_SHARE);
+  await pane.click({ position: { x, y } });
+}
+
+/** Opens two symbol charts with EURUSD active and the trend line picked, and returns the other pane. */
+async function openWithTrendLineOnFirst(page: Page): Promise<Locator> {
+  await openTwoSymbolCharts(page, STUB_CHART_ID);
+  await expectChartsDrawn(page, 2);
+  const otherPane = page.locator('.chart-pane').nth(1);
+  await pickRailTool(page, TREND_LINE_GROUP, TREND_LINE_LABEL);
+  return otherPane;
 }
 
 /** The symbol and timeframe one chart last asked the host's history for, or null while it has asked none. */
@@ -234,6 +289,27 @@ test('pressing the other pane moves the active mark, the header and the saved gr
   await expect(heading).toContainText('EURUSD');
   await expect.poll(() => groupCommandsAfter(page, sentBefore)).toEqual([SHOW_CHARTS, SAVE_CHART_GROUP]);
   await expect.poll(() => savedActiveChartId(page)).toBe(STUB_CHART_ID);
+});
+
+test('pressing the other pane draws the picked trend line there and none on the chart left behind', async ({
+  page,
+}) => {
+  const otherPane = await openWithTrendLineOnFirst(page);
+
+  await clickTrendLinePoint(otherPane, 'left');
+  await clickTrendLinePoint(otherPane, 'right');
+
+  await expect(otherPane).toHaveClass(/chart-pane-active/);
+  await expect.poll(() => chartDrawingCounts(page)).toEqual([0, 1]);
+});
+
+test('the rail still marks the trend line after the other pane takes it until it is drawn', async ({ page }) => {
+  const otherPane = await openWithTrendLineOnFirst(page);
+
+  await clickTrendLinePoint(otherPane, 'left');
+
+  const flyout = await openRailFlyout(page, TREND_LINE_GROUP);
+  await expect(railFlyoutRow(page, flyout, TREND_LINE_LABEL).getByRole('menuitemradio')).toBeChecked();
 });
 
 test('two panes stay inside their grid and share no pixel of it', async ({ page }) => {
