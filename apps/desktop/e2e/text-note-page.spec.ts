@@ -63,6 +63,9 @@ const FIRST_PRESS_SPOTS: Partial<Record<string, { slot: number; down: number }>>
 /** How far inside the block's corner a press lands, clear of the corner and its padding, in pane CSS px. */
 const INSIDE_BLOCK_PX = 6;
 
+/** How far above a pin's tip its marker is hovered, in pane CSS px. */
+const INSIDE_MARKER_PX = 6;
+
 /** The text the cases type into the editor. */
 const TYPED_TEXT = 'Note';
 
@@ -196,6 +199,7 @@ test('a saved Pin shows its card again while the pointer rests on it', async ({ 
   expect(await pinCardShown(page)).toBe(false);
 
   const tip = await panePoint(page, PLACEMENT_SLOT, PLACEMENT_DOWN);
-  await page.mouse.move(tip.x, tip.y);
+  // Saving snaps the tip to the price step, up to a pixel above the press, so the pointer aims into the marker.
+  await page.mouse.move(tip.x, tip.y - INSIDE_MARKER_PX);
   await expect.poll(() => pinCardShown(page)).toBe(true);
 });
