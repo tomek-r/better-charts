@@ -1,7 +1,10 @@
-"""Writes linux-appimage-sources.tar: the source code and copyright notices of the system libraries in the AppImage.
+"""Writes linux-appimage-sources.tar: the source code and copyright notices of the system libraries in the AppImage,
+and the source code of its launcher.
 
-Usage, on the Ubuntu machine that built the AppImage: appimage_sources.py <extracted AppImage> <output folder>
+Usage, on the Ubuntu machine that built the AppImage:
+appimage_sources.py <AppImage> <extracted AppImage> <output folder>
 """
+import hashlib
 import io
 import os
 import re
@@ -20,11 +23,27 @@ LIBRARY_FOLDER = re.compile(r"(/usr)?/lib(/\w+-linux-gnu\w*)?")
 COMMON_LICENCE = re.compile(r"/usr/share/common-licenses/([\w.+-]+)")
 NEWEST = {"GPL": "GPL-3", "LGPL": "LGPL-3", "GFDL": "GFDL-1.3"}
 BATCH = 200
+# The packaging tool always downloads the newest runtime. For another version, compare its Makefile and
+# scripts/common/install-dependencies.sh with this list and with LAUNCHER in third_party_licences.py.
+RUNTIME_COMMIT = "fedfad51acc2860b2916a1eef32ba4a500ff31ef"
+RUNTIME_VERSION = re.compile(rb"type2-runtime/commit/([0-9a-f]{7,40})")
+RUNTIME_LIMIT = 4 * 1024 * 1024
+LAUNCHER_SOURCES = (
+    ("type2-runtime.tar.gz", f"https://github.com/AppImage/type2-runtime/archive/{RUNTIME_COMMIT}.tar.gz",
+     "e27ea3c837e9c660e1a9a2993b673ae93bbb53077330efba8654031e302d4e8e"),
+    ("fuse-3.15.0.tar.xz", "https://github.com/libfuse/libfuse/releases/download/fuse-3.15.0/fuse-3.15.0.tar.xz",
+     "70589cfd5e1cff7ccd6ac91c86c01be340b227285c5e200baa284e401eea2ca0"),
+    ("squashfuse-0.5.2.tar.gz", "https://github.com/vasi/squashfuse/archive/0.5.2.tar.gz",
+     "db0238c5981dabbd80ee09ae15387f390091668ca060a7bc38047912491443d3"),
+)
 README = """Source code of the system libraries in the Better Charts Linux AppImage.
 
 The AppImage takes these files unchanged from Ubuntu 22.04, apart from the library search path that the packaging
 tool sets. sources/ holds the Ubuntu source packages, copyright/ the copyright notice of each binary package and
 licences/ the licence texts that those notices refer to.
+
+launcher/ holds the source of the AppImage's launcher, which contains libfuse (LGPL-2.1). type2-runtime.tar.gz has the
+change made to libfuse and the scripts that build the launcher.
 
 File in the AppImage, binary package and version, source package and version:
 
@@ -132,6 +151,24 @@ def download_sources(run, packages, folder):
                     "newest version: update the packages of this machine first (sudo apt-get upgrade).")
 
 
+def check_runtime(appimage_file):
+    with appimage_file.open("rb") as stream:
+        found = RUNTIME_VERSION.search(stream.read(RUNTIME_LIMIT))
+    commit = found[1].decode("ascii") if found else "unknown"
+    if not RUNTIME_COMMIT.startswith(commit):
+        raise SystemExit(
+            f"The launcher in {appimage_file.name} is version {commit}, not the reviewed {RUNTIME_COMMIT}. "
+            "Review its sources and licences, then update RUNTIME_COMMIT and LAUNCHER_SOURCES.")
+
+
+def download_launcher(run, folder):
+    for name, url, checksum in LAUNCHER_SOURCES:
+        checked(
+            run, ["curl", "-fsSL", "--retry", "3", "-o", name, url], cwd=folder, failure=f"Could not download {url}")
+        if hashlib.sha256((folder / name).read_bytes()).hexdigest() != checksum:
+            raise SystemExit(f"Unexpected content: {url}")
+
+
 def readme(owners, packages):
     rows = (
         f"{file}\t{item.binary} {item.version}\t{item.source} {item.source_version}\n"
@@ -141,7 +178,7 @@ def readme(owners, packages):
     return README + "".join(rows)
 
 
-def write_archive(path, text, copyrights, licences, downloads):
+def write_archive(path, text, copyrights, licences, folders):
     with tarfile.open(path, "w", dereference=True) as tar:
         data = text.encode("utf-8")
         entry = tarfile.TarInfo("README.txt")
@@ -151,11 +188,15 @@ def write_archive(path, text, copyrights, licences, downloads):
             tar.add(copyright_file, f"copyright/{binary}.txt")
         for licence in sorted(licences.glob("*.txt")):
             tar.add(licence, f"licences/{licence.name}")
-        for download in sorted(downloads.iterdir()):
-            tar.add(download, f"sources/{download.name}")
+        for folder in folders:
+            for download in sorted(folder.iterdir()):
+                tar.add(download, f"{folder.name}/{download.name}")
 
 
-def build(appimage, output, run=run_command, doc_root=Path("/usr/share/doc"), licences=ROOT / LICENCES / "system"):
+def build(
+        appimage_file, appimage, output, run=run_command, doc_root=Path("/usr/share/doc"),
+        licences=ROOT / LICENCES / "system"):
+    check_runtime(appimage_file)
     files = system_files(appimage)
     if not files:
         raise SystemExit(f"No system files in {appimage}; is it an extracted AppImage?")
@@ -165,13 +206,17 @@ def build(appimage, output, run=run_command, doc_root=Path("/usr/share/doc"), li
     copyrights = read_copyrights(binaries, doc_root, licences)
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output) as downloads:
-        download_sources(run, packages.values(), Path(downloads))
+        folders = launcher, sources = [Path(downloads, name) for name in ("launcher", "sources")]
+        for folder in folders:
+            folder.mkdir()
+        download_launcher(run, launcher)
+        download_sources(run, packages.values(), sources)
         archive = output / ARCHIVE
-        write_archive(archive, readme(owners, packages), copyrights, licences, Path(downloads))
+        write_archive(archive, readme(owners, packages), copyrights, licences, folders)
     return archive
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    if len(sys.argv) != 4:
         raise SystemExit(__doc__)
-    print(build(Path(sys.argv[1]), Path(sys.argv[2])))
+    print(build(*map(Path, sys.argv[1:])))

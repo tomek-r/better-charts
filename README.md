@@ -155,5 +155,6 @@ Pre-commit hooks enforce validation; do not bypass failing checks.
 [MIT](LICENSE). Lightweight Charts is Apache-2.0 licensed; its license and NOTICE
 are included in desktop packages, with TradingView attribution in App settings, About.
 Release installers also carry the licences of their other libraries, and each release offers the source code of the
-system libraries in the Linux AppImage. A plain `pnpm tauri build` lacks the licence file, so do not distribute it.
+system libraries and the launcher in the Linux AppImage. A plain `pnpm tauri build` lacks the licence file, so do not
+distribute it.
 MetaTrader 5 and Wine are separate products with their own licenses.

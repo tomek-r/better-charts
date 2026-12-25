@@ -105,13 +105,13 @@ jobs:
           workflowArtifactNamePattern: installers-[platform]-[arch]-[bundle]
           uploadUpdaterJson: false
           uploadUpdaterSignatures: false
-      - name: Collect the source code of the AppImage system libraries
+      - name: Collect the source code of the AppImage libraries
         if: runner.os == 'Linux'
         run: |
           appimage=$(find "$PWD/target/x86_64-unknown-linux-gnu/release/bundle/appimage" -maxdepth 1 -name '*.AppImage')
           mkdir "$RUNNER_TEMP/appimage"
           (cd "$RUNNER_TEMP/appimage" && "$appimage" --appimage-extract >/dev/null)
-          python scripts/appimage_sources.py "$RUNNER_TEMP/appimage/squashfs-root" release-out
+          python scripts/appimage_sources.py "$appimage" "$RUNNER_TEMP/appimage/squashfs-root" release-out
       - uses: actions/upload-artifact@v7
         if: runner.os == 'Linux'
         with:
@@ -173,7 +173,7 @@ jobs:
 
           MQL5 sources and third-party license notices are bundled. MetaTrader 5 is installed separately.
 
-          linux-appimage-sources.tar holds the source code of the system libraries in the AppImage.
+          linux-appimage-sources.tar holds the source code of the system libraries and the launcher in the AppImage.
 
           Verify downloads against SHA256SUMS.txt. Review and smoke-test all packages before publishing this draft.
           EOF

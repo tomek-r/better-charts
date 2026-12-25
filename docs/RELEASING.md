@@ -74,15 +74,18 @@ a draft prerelease with the installers, `linux-appimage-sources.tar` and
 `SHA256SUMS.txt`.
 
 The AppImage contains Ubuntu system libraries, partly under the LGPL, so their
-source code must stay next to the download: never publish or keep an AppImage
+source code must stay next to the download: never publish an AppImage
 without the `linux-appimage-sources.tar` of the same build. The Linux job
 upgrades the runner first because the Ubuntu archive keeps only the newest
 source version. If it cannot download a source or find a licence text, the job
 fails and names it. Add a missing licence text to
 `apps/desktop/src-tauri/licenses/`.
 
-Not covered yet: the AppImage's own launcher (its runtime and `AppRun`), which the
-packaging tool adds and which belongs to no Ubuntu package.
+The tar also holds the source of the AppImage's launcher, which contains libfuse
+(LGPL). The packaging tool always downloads the newest launcher, so the job stops
+when its version is not the reviewed one. Then compare its sources and libraries
+with `LAUNCHER_SOURCES` in `scripts/appimage_sources.py` and `LAUNCHER` in
+`scripts/third_party_licences.py`, and update both and `RUNTIME_COMMIT`.
 
 No signing secrets are required. Windows/Linux packages are unsigned; macOS uses
 certificate-free ad-hoc signing for Apple Silicon compatibility and is not

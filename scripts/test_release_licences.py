@@ -1,10 +1,12 @@
 """Tests for third_party_licences.py and appimage_sources.py; they need no network and no dpkg."""
+import hashlib
 import json
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import appimage_sources as sources
 import third_party_licences as notices
@@ -57,6 +59,8 @@ class Licences(TemporaryFolder):
         super().setUp()
         for name in ("rust", "webview2-loader", "webview2-loader-notice"):
             write(self.root / notices.LICENCES / "libraries" / f"{name}.txt", f"text of {name}\n")
+        for _, _, _, file in notices.LAUNCHER:
+            write(self.root / notices.LICENCES / file, f"text of {file}\n")
         write(self.root / notices.LICENCES / "system" / "LGPL-3.txt", "lesser licence\n")
         self.web({})
 
@@ -118,6 +122,7 @@ class Licences(TemporaryFolder):
     def test_fixed_entries_and_system_section_are_always_there(self):
         text = self.generate()
         for part in ("Rust standard library", "Microsoft Edge WebView2 loader",
+                     "libfuse (in the Linux AppImage launcher)", "text of launcher/mimalloc.txt",
                      "System libraries in the Linux AppImage", "linux-appimage-sources.tar", "lesser licence"):
             self.assertIn(part, text)
 
@@ -145,6 +150,9 @@ class FakeUbuntu:
             return result("\n".join(lines), returncode=1)
         if args[:2] == ["dpkg-query", "-W"]:
             return result("".join(f"{name}:arm64\t1.0-1\t{name}-src\t1.0\n" for name in args[3:]))
+        if args[0] == "curl":
+            write(Path(cwd) / args[args.index("-o") + 1], "source")
+            return result()
         source = args[-1]
         if source.startswith(f"{self.failing_source}-src="):
             return result(returncode=100, stderr="not found")
@@ -182,6 +190,8 @@ class SourceArchive(TemporaryFolder):
     def setUp(self):
         super().setUp()
         self.appimage = self.root / "appimage"
+        self.file = write(self.root / "app.AppImage", f"\0type2-runtime/commit/{sources.RUNTIME_COMMIT[:7]}\0")
+        self.use_launcher_checksum(hashlib.sha256(b"source").hexdigest())
         self.docs = self.root / "doc"
         self.licences = self.root / "licences"
         write(self.appimage / "usr/lib/libx.so.1")
@@ -198,9 +208,15 @@ class SourceArchive(TemporaryFolder):
             "a.xml": [("schemas", "/usr/share/glib-2.0/schemas/a.xml")],
         }
 
+    def use_launcher_checksum(self, checksum):
+        patch = mock.patch.object(
+            sources, "LAUNCHER_SOURCES", (("runtime.tar.gz", "https://example.com/runtime.tar.gz", checksum),))
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def build(self, **fake):
         return sources.build(
-            self.appimage, self.root / "out", FakeUbuntu(self.owners, **fake), self.docs, self.licences)
+            self.file, self.appimage, self.root / "out", FakeUbuntu(self.owners, **fake), self.docs, self.licences)
 
     def test_the_tar_holds_readme_copyrights_licences_and_sources(self):
         with tarfile.open(self.build()) as tar:
@@ -208,8 +224,8 @@ class SourceArchive(TemporaryFolder):
             readme = tar.extractfile("README.txt").read().decode("utf-8")
         self.assertEqual([
             "README.txt", "copyright/libx-dev.txt", "copyright/libx.txt", "copyright/schemas.txt",
-            "licences/GPL-3.txt", "sources/libx-dev-src_1.0.tar.xz", "sources/libx-src_1.0.tar.xz",
-            "sources/schemas-src_1.0.tar.xz"], names)
+            "launcher/runtime.tar.gz", "licences/GPL-3.txt", "sources/libx-dev-src_1.0.tar.xz",
+            "sources/libx-src_1.0.tar.xz", "sources/schemas-src_1.0.tar.xz"], names)
         self.assertIn("usr/lib/libx.so.1\tlibx 1.0-1\tlibx-src 1.0\n", readme)
         self.assertNotIn("own.txt", readme)
         self.assertNotIn("giomodule", readme)
@@ -235,6 +251,18 @@ class SourceArchive(TemporaryFolder):
 
     def test_a_failed_download_names_package_and_version(self):
         self.assert_stops("libx-src 1.0", "update", failing_source="libx")
+
+    def test_another_launcher_version_stops(self):
+        write(self.file, "type2-runtime/commit/0123abc")
+        self.assert_stops("0123abc", sources.RUNTIME_COMMIT)
+
+    def test_a_file_without_launcher_version_stops(self):
+        write(self.file, "something else")
+        self.assert_stops("app.AppImage", sources.RUNTIME_COMMIT)
+
+    def test_a_launcher_source_with_other_content_stops(self):
+        self.use_launcher_checksum("0" * 64)
+        self.assert_stops("https://example.com/runtime.tar.gz")
 
     def test_version_suffixes_of_common_licences_are_understood(self):
         available = {"GPL-2", "GPL-3", "LGPL-3", "GFDL-1.3", "Apache-2.0"}

@@ -22,6 +22,21 @@ SUPPLIED = {
     "@tauri-apps/plugin-dialog": "libraries/tauri-plugins.txt",
     "@tauri-apps/plugin-opener": "libraries/tauri-plugins.txt",
 }
+# The launcher that the packaging tool adds to the AppImage. Its runtime is one program with the libraries inside;
+# upstream's list leaves out mimalloc. appimage_sources.py stops when the runtime is not the version reviewed here.
+LAUNCHER = (
+    ("AppImage runtime", "MIT", "https://github.com/AppImage/type2-runtime", "launcher/appimage-runtime.txt"),
+    ("AppRun", "MIT", "https://github.com/AppImage/AppImageKit", "launcher/appimagekit.txt"),
+    ("libfuse", "LGPL-2.1-only", "https://github.com/libfuse/libfuse", "system/LGPL-2.1.txt"),
+    ("linuxdeploy", "MIT", "https://github.com/linuxdeploy/linuxdeploy", "launcher/linuxdeploy.txt"),
+    ("linuxdeploy-plugin-gtk", "MIT", "https://github.com/linuxdeploy/linuxdeploy-plugin-gtk",
+     "launcher/linuxdeploy-plugin-gtk.txt"),
+    ("mimalloc", "MIT", "https://github.com/microsoft/mimalloc", "launcher/mimalloc.txt"),
+    ("musl libc", "MIT", "https://musl.libc.org", "launcher/musl.txt"),
+    ("squashfuse", "BSD-2-Clause", "https://github.com/vasi/squashfuse", "launcher/squashfuse.txt"),
+    ("zlib", "Zlib", "https://zlib.net", "launcher/zlib.txt"),
+    ("zstd", "BSD-3-Clause", "https://github.com/facebook/zstd", "launcher/zstd.txt"),
+)
 INTRODUCTION = "Better Charts contains the third-party software listed below, under the licences that follow."
 SYSTEM_INTRODUCTION = """System libraries in the Linux AppImage
 
@@ -148,7 +163,11 @@ def web_libraries(root):
 
 def fixed_libraries(root):
     folder = root / LICENCES / "libraries"
-    return [
+    launcher = [
+        Library(f"{name} (in the Linux AppImage launcher)", "", licence, address, present([root / LICENCES / file]))
+        for name, licence, address, file in LAUNCHER
+    ]
+    return launcher + [
         Library("Rust standard library", "", "MIT OR Apache-2.0", "https://github.com/rust-lang/rust",
                 present([folder / "rust.txt"])),
         # The crate webview2-com-sys carries the loader as a finished file, linked into the Windows program.
