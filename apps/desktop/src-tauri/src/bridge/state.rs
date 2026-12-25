@@ -364,6 +364,8 @@ pub(crate) struct BridgeState {
     pub(crate) pending_symbol_search: Arc<Mutex<Option<SymbolSearchRequest>>>,
     pub(crate) expected_symbol_search: Arc<Mutex<Option<(String, SymbolSearchRequest)>>>,
     pub(crate) symbol_cache: Arc<Mutex<SymbolCacheState>>,
+    /// Ticks of ended broker days kept on disk; unset in tests unless one sets it.
+    pub(crate) tick_store: crate::tick_store::TickStoreState,
     pub(crate) account: Arc<Mutex<Option<AccountView>>>,
     pub(crate) portfolio: Arc<Mutex<Option<PortfolioView>>>,
     /// Latest broker quote, bound to its originating session; display projection only.

@@ -126,7 +126,8 @@ def synthetic_tick_history(request: dict, session_id: str, limits: dict) -> dict
     assert 0 <= start < end
     payload = {
         "request_id": request["_request_id"], "symbol": request["symbol"],
-        "from_ms": start, "to_ms": end, "tick_size": MOCK_TICK_SIZE, "complete": False, "ticks": [],
+        "from_ms": start, "to_ms": end, "tick_size": MOCK_TICK_SIZE, "complete": False,
+        "synchronized": True, "ticks": [],
     }
     message = envelope("tick_history_snapshot", "ea-ticks", session_id, payload)
     times = synthetic_tick_times(start, end)
@@ -174,7 +175,7 @@ def tick_price_summary(message: dict) -> dict:
     if not accepted and not raw["complete"]:
         through = raw["from_ms"]
     count = len(accepted)
-    payload = {key: value for key, value in raw.items() if key != "ticks"}
+    payload = {key: value for key, value in raw.items() if key not in ("ticks", "synchronized")}
     payload.update({"through_ms": through, "loaded_ticks": count, "rejected_ticks": 0,
         "min_quote": "100.0" if count else None, "max_quote": "100.1" if count else None,
         "prices": [{"price": "100.0", "total": count, "bid": count, "ask": 0, "bid_seen": True},

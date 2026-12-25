@@ -110,6 +110,7 @@ impl LiveTickStream {
             to_ms: request.to_ms,
             tick_size: self.tick_size.clone(),
             complete: true,
+            synchronized: false,
             ticks: ticks.to_vec(),
         })
     }
@@ -321,6 +322,7 @@ mod tests {
             to_ms: PROFILE_EDGE_MS,
             tick_size: "0.1".to_owned(),
             complete: true,
+            synchronized: false,
             ticks: vec![tick(PROFILE_FROM_MS)],
         };
         start_live_profile(state, &profile, LiveSeed::from_snapshot(&seed));

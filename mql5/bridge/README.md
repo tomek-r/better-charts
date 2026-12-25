@@ -34,6 +34,10 @@ stops before the reader showed there: the template is deleted on stop, so
 that chart would otherwise stay empty in the MT5 profile and a new one
 would be opened on the next start.
 
+History reader version `1.008` says in every raw tick page whether MT5 read it without
+an error, because MT5 returns only the ticks it has so far when its own wait for the
+history runs out.
+
 History reader version `1.007` finds another copy of itself by the temporary
 terminal global variable `BetterChartsHistoryReader.alive.<chart id>` each copy
 refreshes every second, instead of asking other charts, which could stop the

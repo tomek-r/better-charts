@@ -507,6 +507,7 @@ fn tick_profiles_report_ticks_as_their_source() {
             to_ms: wire.to_ms,
             tick_size: "0.1".into(),
             complete: true,
+            synchronized: true,
             ticks: vec![],
         },
         &profile_request(),

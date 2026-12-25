@@ -24,7 +24,7 @@ pub(super) fn tick_json(time_ms: i64, bid: &str, ask: &str) -> serde_json::Value
 
 /// Shows `symbol` on the chart the way a window snapshot does, without paging
 /// candles this route never reads.
-fn show_chart_symbol(harness: &BridgeHarness, symbol: &str) {
+pub(super) fn show_chart_symbol(harness: &BridgeHarness, symbol: &str) {
     *harness.state.market.lock().unwrap() = MarketSnapshot {
         symbol: Some(symbol.into()),
         timeframe: Some("M1".into()),
@@ -80,7 +80,14 @@ pub(super) async fn write_ticks_page(
     read_ticks_page(service).await
 }
 
-/// Answers a ticks page the way the history reader does.
+/// Whether the history reader reports a ticks page synchronized.
+#[derive(Clone, Copy)]
+pub(super) enum TicksSynchronization {
+    Synchronized,
+    Unsynchronized,
+}
+
+/// Answers a ticks page the way the history reader 1.008 does: synchronized.
 pub(super) async fn send_ticks_snapshot(
     service: &mut BridgeClient,
     session: &str,
@@ -89,6 +96,29 @@ pub(super) async fn send_ticks_snapshot(
     complete: bool,
     ticks: Vec<serde_json::Value>,
 ) {
+    send_ticks_snapshot_as(
+        service,
+        session,
+        request_id,
+        request,
+        complete,
+        ticks,
+        TicksSynchronization::Synchronized,
+    )
+    .await;
+}
+
+/// Answers a ticks page while reporting whether it is synchronized.
+pub(super) async fn send_ticks_snapshot_as(
+    service: &mut BridgeClient,
+    session: &str,
+    request_id: &str,
+    request: &TickHistoryRequest,
+    complete: bool,
+    ticks: Vec<serde_json::Value>,
+    synchronization: TicksSynchronization,
+) {
+    let synchronized = matches!(synchronization, TicksSynchronization::Synchronized);
     service
         .send(BridgeClient::envelope(
             MessageType::TickHistorySnapshot,
@@ -101,6 +131,7 @@ pub(super) async fn send_ticks_snapshot(
                 "to_ms": request.to_ms,
                 "tick_size": "0.1",
                 "complete": complete,
+                "synchronized": synchronized,
                 "ticks": ticks,
             }),
         ))

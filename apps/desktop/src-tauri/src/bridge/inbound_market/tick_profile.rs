@@ -2,10 +2,10 @@ use super::super::live_windows::LiveSeed;
 use super::super::profile_live::{start_live_profile, wants_live_profile};
 use super::super::{
     bridge_emit, cached_tick_size, collect_timeframe, completion_line, emit_profile_error,
-    log_info, log_warn, safety_net_line, session_claim, start_bar_collect, BridgeState,
-    FinishedTicks, HistoryUnavailableView, ProfileSource, TickCacheController, TickPageResult,
-    TickProfileLimit, TickProfileProgress, TickProfileRequest, TickProfileResult,
-    INDICATOR_SERIES_ID_PREFIX, INDICATOR_TICKS_ID_PREFIX,
+    log_info, log_warn, safety_net_line, session_claim, start_bar_collect, tick_save_scope,
+    BridgeState, FinishedTicks, HistoryUnavailableView, ProfileSource, TickCacheController,
+    TickPageResult, TickProfileLimit, TickProfileProgress, TickProfileRequest, TickProfileResult,
+    TickSaveScope, INDICATOR_SERIES_ID_PREFIX, INDICATOR_TICKS_ID_PREFIX,
 };
 use super::{awaiting_page, awaiting_window, Inbound, InboundOutcome};
 use rust_decimal::Decimal;
@@ -79,12 +79,28 @@ async fn answer_tick_page(inbound: &Inbound<'_>, page: AwaitedTickPage) -> Inbou
     let Some(session_work) = session_claim(inbound.state, inbound.session_id) else {
         return InboundOutcome::Continue;
     };
-    if let AwaitedTickPage::Ticks(snapshot) = &page {
-        // The desktop's indicator ticks answer under ids of their own, so they never
-        // reach the profile's page stream, its cache or its events.
-        if let Some(outcome) = super::ticks::ticks_snapshot(inbound, snapshot) {
+    // The desktop's indicator ticks answer under ids of their own, so they never
+    // reach the profile's page stream, its cache or its events.
+    let indicator_outcome = match &page {
+        AwaitedTickPage::Ticks(snapshot) => {
+            super::ticks::ticks_snapshot(inbound.state, inbound.events, snapshot)
+        }
+        AwaitedTickPage::PriceCounts(_) => None,
+    };
+    if let Some(outcome) = indicator_outcome {
+        if !matches!(&outcome, InboundOutcome::Continue) {
             return outcome;
         }
+        let save = answered_page_to_save(inbound.state, page);
+        drop(session_work);
+        if let Some((scope, snapshot)) = save {
+            inbound
+                .state
+                .tick_store
+                .save(scope.account_key, snapshot, scope.settled_before_ms)
+                .await;
+        }
+        return outcome;
     }
     let Some((chart, generation, _)) = take_expected_page(inbound.state, page.request_id()) else {
         return InboundOutcome::Continue;
@@ -96,6 +112,19 @@ async fn answer_tick_page(inbound: &Inbound<'_>, page: AwaitedTickPage) -> Inbou
         PreparedTickPage::Done(outcome) => outcome,
         prepared => complete_prepared_tick_page(&inbound, prepared).await,
     }
+}
+
+/// The raw page `ticks_snapshot` answered to keep, with the scope of an ended
+/// broker day; a counted page or a read without a bound account is not kept.
+fn answered_page_to_save(
+    state: &BridgeState,
+    page: AwaitedTickPage,
+) -> Option<(TickSaveScope, TickHistorySnapshot)> {
+    let AwaitedTickPage::Ticks(snapshot) = page else {
+        return None;
+    };
+    let scope = tick_save_scope(state)?;
+    Some((scope, snapshot))
 }
 
 /// Ingests `page` into the controller of the chart the handle works on and
@@ -641,6 +670,7 @@ mod tests {
                 to_ms: 2_000,
                 tick_size: "0.00001".into(),
                 complete: true,
+                synchronized: true,
                 ticks: vec![MarketTick {
                     time_ms: 1_500,
                     bid: "1.10000".into(),
@@ -790,6 +820,7 @@ mod tests {
             to_ms,
             tick_size: "0.00001".into(),
             complete: true,
+            synchronized: true,
             ticks,
         }
     }

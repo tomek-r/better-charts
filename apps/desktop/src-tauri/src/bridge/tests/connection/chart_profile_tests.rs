@@ -96,6 +96,7 @@ async fn answer_profile_page(attached: &mut Attached, page: &Envelope) {
         to_ms: wire.to_ms,
         tick_size: PROFILE_TICK_SIZE.into(),
         complete: true,
+        synchronized: true,
         ticks,
     };
     let answer = BridgeClient::envelope(

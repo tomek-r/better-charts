@@ -390,6 +390,7 @@ fn validates_half_open_tick_history_with_duplicate_timestamps() {
         to_ms: 200,
         tick_size: "0.1".into(),
         complete: true,
+        synchronized: true,
         ticks: vec![tick(100), tick(100)],
     };
     assert!(snapshot.validate(&request).is_ok());
@@ -398,6 +399,19 @@ fn validates_half_open_tick_history_with_duplicate_timestamps() {
         ..snapshot
     };
     assert!(outside.validate(&request).is_err());
+}
+
+#[test]
+fn tick_history_snapshot_synchronized_defaults_false_and_parses_true() {
+    let mut payload = serde_json::json!({
+        "request_id": "ticks-1", "symbol": "NAS100", "from_ms": 100, "to_ms": 200,
+        "tick_size": "0.1", "complete": true, "ticks": [],
+    });
+    let older: TickHistorySnapshot = serde_json::from_value(payload.clone()).unwrap();
+    assert!(!older.synchronized);
+    payload["synchronized"] = true.into();
+    let reported: TickHistorySnapshot = serde_json::from_value(payload).unwrap();
+    assert!(reported.synchronized);
 }
 
 #[test]

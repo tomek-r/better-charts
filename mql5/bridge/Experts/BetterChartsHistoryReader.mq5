@@ -3,7 +3,7 @@
 //| MT5 bridge history reader: read-only history pages.              |
 //+------------------------------------------------------------------+
 #property strict
-#define BRIDGE_HISTORY_READER_VERSION "1.007"
+#define BRIDGE_HISTORY_READER_VERSION "1.008"
 #property version BRIDGE_HISTORY_READER_VERSION
 #property description "Better Charts MT5 history reader: read-only history pages for the bridge. It never trades."
 
@@ -111,6 +111,7 @@ string g_tick_request="", g_tick_symbol="";
 long g_tick_from=0, g_tick_to=0, g_tick_max=0, g_tick_through=0;
 int g_tick_accepted=0;
 bool g_tick_complete=false, g_tick_aggregate=false, g_tick_footprint=false;
+bool g_tick_synchronized=false;
 MqlTick g_tick_page[];
 uchar g_tick_payload[];
 int g_tick_payload_size=0;
@@ -485,6 +486,7 @@ void CancelTickHistory()
    g_tick_complete=false;
    g_tick_aggregate=false;
    g_tick_footprint=false;
+   g_tick_synchronized=false;
    g_tick_payload_size=0;
    g_tick_budget=0;
    ArrayFree(g_tick_page);
@@ -1134,7 +1136,14 @@ bool ReadTickPage()
         {
          ResetLastError();
          copied=CopyTicks(g_tick_symbol,ticks,COPY_TICKS_ALL,first_ms,(uint)(g_tick_max+1));
-         if(copied>=0) break;
+         const int read_error=GetLastError();
+         if(copied>=0)
+           {
+            // MT5 returns the ticks it has so far with ERR_HISTORY_TIMEOUT when its
+            // own synchronization wait ran out, so only a no-error read is proof.
+            g_tick_synchronized=(read_error==0);
+            break;
+           }
         }
       if(GetTickCount64()>=deadline) break;
       Sleep(BRIDGE_HISTORY_READ_RETRY_MS);
@@ -1169,7 +1178,7 @@ bool PrepareRawTickPayload()
    const int digits=(int)SymbolInfoInteger(g_tick_symbol,SYMBOL_DIGITS);
    const string tick_size=DoubleToString(SymbolInfoDouble(g_tick_symbol,SYMBOL_TRADE_TICK_SIZE),digits);
    const string header=SessionEnvelopePrefix("tick_history_snapshot","ea-ticks-")+
-                       StringFormat("{\"request_id\":\"%s\",\"symbol\":\"%s\",\"from_ms\":%I64d,\"to_ms\":%I64d,\"tick_size\":\"%s\",\"ticks\":[",JsonEscape(g_tick_request),JsonEscape(g_tick_symbol),g_tick_from,g_tick_to,tick_size);
+                       StringFormat("{\"request_id\":\"%s\",\"symbol\":\"%s\",\"from_ms\":%I64d,\"to_ms\":%I64d,\"tick_size\":\"%s\",\"synchronized\":%s,\"ticks\":[",JsonEscape(g_tick_request),JsonEscape(g_tick_symbol),g_tick_from,g_tick_to,tick_size,(g_tick_synchronized ? "true" : "false"));
    uchar header_bytes[];
    if(!Utf8Bytes(header,header_bytes)) { FailTickHistory("invalid tick history envelope"); return false; }
    // Reserve the larger false-complete suffix; true is one byte shorter.
@@ -1216,7 +1225,7 @@ void SendRawTickPage()
    const int payload_size=g_tick_payload_size;
    const ulong send_started_ms=GetTickCount64();
    if(!SendPayloadBytes(g_tick_payload,g_tick_payload_size)) { DisconnectAndRetry("tick history snapshot send failed"); return; }
-   PrintFormat("BetterChartsHistoryReader tick page delivered: source=ticks mode=raw records=%d bytes=%d complete=%s %s",emitted,payload_size,(g_tick_complete ? "yes" : "no"),PageTimings(send_started_ms));
+   PrintFormat("BetterChartsHistoryReader tick page delivered: source=ticks mode=raw records=%d bytes=%d complete=%s synchronized=%s %s",emitted,payload_size,(g_tick_complete ? "yes" : "no"),(g_tick_synchronized ? "yes" : "no"),PageTimings(send_started_ms));
    CancelTickHistory();
   }
 

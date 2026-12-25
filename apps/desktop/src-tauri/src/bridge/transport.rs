@@ -1,11 +1,11 @@
 use super::{
-    claim_next_tick_request, mark_order_check_sent, series_slots, tick_read_awaited, ticks_slots,
-    BridgeState, ExpectedReconciliation,
+    claim_next_tick_request, mark_order_check_sent, series_slots, stored_answer, tick_read_awaited,
+    ticks_slots, ticks_snapshot, BridgeEvents, BridgeState, ExpectedReconciliation,
 };
 use crate::execution_adapter::{ExecutionAdapterError, ExecutionAdapterState};
 use std::{
     collections::{HashSet, VecDeque},
-    sync::{Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
@@ -357,6 +357,7 @@ async fn flush_chart_feed_slot<R: serde::Serialize + Clone>(
 pub(crate) async fn flush_history_requests(
     stream: &mut TcpStream,
     state: &BridgeState,
+    events: &Arc<dyn BridgeEvents>,
     session_id: &str,
 ) -> Result<Vec<String>, ()> {
     let mut written = Vec::new();
@@ -369,7 +370,7 @@ pub(crate) async fn flush_history_requests(
     for chart in state.open_charts() {
         flush_series_pages(stream, &chart, session_id, &mut written).await?;
     }
-    flush_tick_request(stream, state, session_id, &mut written).await?;
+    flush_tick_request(stream, state, events, session_id, &mut written).await?;
     for chart in state.open_charts() {
         flush_profile_bar_page(stream, &chart, session_id, &mut written).await?;
     }
@@ -510,16 +511,27 @@ async fn flush_series_pages(
 async fn flush_tick_request(
     stream: &mut TcpStream,
     state: &BridgeState,
+    events: &Arc<dyn BridgeEvents>,
     session_id: &str,
     written: &mut Vec<String>,
 ) -> Result<(), ()> {
     let now = Instant::now();
-    let waiting_ticks = claim_for_session(state, session_id, || {
-        claim_next_tick_request(state, &state.next_request_id, now)
+    let (waiting_ticks, account_key) = claim_for_session(state, session_id, || {
+        (
+            claim_next_tick_request(state, &state.next_request_id, now),
+            state.bound_account_key(),
+        )
     })?;
     let Some(ticks) = waiting_ticks else {
         return Ok(());
     };
+    // Each read is looked up once, when its turn on the wire comes, and an order
+    // never waits on the disk because the lookup holds no lock.
+    if let Some(page) = stored_answer(state, account_key, &ticks).await {
+        let _ = claim_for_session(state, session_id, || ticks_snapshot(state, events, &page))?;
+        state.wake_outbound();
+        return Ok(());
+    }
     send(
         stream,
         MessageType::TickHistoryRequest,
