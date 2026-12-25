@@ -106,6 +106,7 @@ export class ChartReadouts {
     this.marketStatus = new MarketStatusIndicator(this.readout.container());
     this.footprints = new ChartFootprintView(
       this.readout.container(),
+      seams.chart,
       (atMs) => this.timeLabels.timeLabel(atMs),
       seams.data,
       seams.isRemoved,
@@ -175,9 +176,10 @@ export class ChartReadouts {
     return this.timeLabels.clockNowMs();
   }
 
-  /** Zooms the pane in for the room the footprint style's columns need, and back out when it is left. */
-  followBarStyle(style: BarStyleAppearance['style']): void {
-    this.zoom.followStyle(style);
+  /** Zooms the pane in for the footprint style's columns, back out when it is left, and shows its summary table. */
+  followBarStyle(appearance: BarStyleAppearance): void {
+    this.zoom.followStyle(appearance.style);
+    this.footprints.setAppearance(appearance);
   }
 
   /** Puts the footprint style's room back after a reset took the pane to the default zoom. */

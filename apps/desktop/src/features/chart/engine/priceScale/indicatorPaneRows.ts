@@ -28,6 +28,7 @@ export class IndicatorPaneRows {
     private readonly chart: IChartApi,
     private modeButtons: ScaleButtonsMode,
     private readonly scaleWritten: () => void,
+    private readonly tablePaneCount: () => number,
   ) {}
 
   /** Every indicator row in pane order, so a row's index in the list is its pane's, less the price pane. */
@@ -35,9 +36,12 @@ export class IndicatorPaneRows {
     return this.rows;
   }
 
-  /** One row per indicator pane, as many as the chart lists panes after the price pane. */
+  /**
+   * One row per indicator pane, as many as the chart lists after the price pane, the footprint summary
+   * table's pane excepted: it is always the chart's last and has no price scale to switch.
+   */
   matchPaneCount(): void {
-    const extraPanes = Math.max(this.chart.panes().length - FIRST_INDICATOR_PANE_INDEX, 0);
+    const extraPanes = Math.max(this.chart.panes().length - FIRST_INDICATOR_PANE_INDEX - this.tablePaneCount(), 0);
     while (this.rows.length > extraPanes) {
       this.rows.pop()?.destroy();
     }

@@ -233,6 +233,11 @@ export class BarSeriesController {
     return this.barStyle.drawnQuoteClose();
   }
 
+  /** The footprint published for the bar at `barTime`, in seconds; none for a bar the host read only part way. */
+  footprintOf(barTime: number): BarFootprint | undefined {
+    return this.barStyle.footprintOf(barTime);
+  }
+
   /**
    * Draws the footprints the host published for the bars it read whole. A bar the host holds no footprint for
    * keeps drawing as a plain candle, and a republish of the same footprints costs the series no write.

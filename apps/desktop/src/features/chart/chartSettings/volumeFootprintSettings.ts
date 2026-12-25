@@ -11,6 +11,7 @@ import {
   FOOTPRINT_DEFAULT_SHOW_SUMMARY,
   FOOTPRINT_DEFAULT_SHOW_VALUE_AREA,
   FOOTPRINT_DEFAULT_STACKED_IMBALANCE,
+  FOOTPRINT_DEFAULT_SUMMARY_TABLE,
   FOOTPRINT_DEFAULT_TICKS_PER_ROW,
   FOOTPRINT_DEFAULT_TYPE,
   FOOTPRINT_DEFAULT_VALUE_AREA_PERCENT,
@@ -22,6 +23,12 @@ import {
   FOOTPRINT_TYPES,
   FOOTPRINT_VALUES,
 } from '../engine/barStyle/volumeFootprint/footprintModes';
+import {
+  FOOTPRINT_DEFAULT_TABLE_ROWS,
+  FOOTPRINT_TABLE_ROW_LABELS,
+  FOOTPRINT_TABLE_ROWS,
+  type FootprintTableRow,
+} from '../engine/barStyle/volumeFootprint/footprintTableRows';
 import { settingField, type ChartSettingField } from './settingFields';
 
 /** How many bars the automatic row size averages over, and how many ticks one manual row spans. */
@@ -53,6 +60,12 @@ export const STACKED_LEVELS_KEY = 'stackedImbalance';
 export const STACKED_LEVEL_COUNT_KEY = 'stackedLevelCount';
 export const POC_KEY = 'poc';
 export const SHOW_SUMMARY_KEY = 'showSummary';
+export const SUMMARY_TABLE_KEY = 'summaryTable';
+
+/** The key the checkbox of one summary table row stores its value under. */
+export function tableRowKey(row: FootprintTableRow): string {
+  return `table${row.charAt(0).toUpperCase()}${row.slice(1)}`;
+}
 
 /** What each row size, display, type and value option is called in the dialog. */
 const ROW_SIZE_LABELS: Readonly<Record<(typeof FOOTPRINT_ROW_SIZE_MODES)[number], string>> = {
@@ -193,6 +206,24 @@ const SHOW_SUMMARY_FIELD = settingField(
   FOOTPRINT_DEFAULT_SHOW_SUMMARY,
 );
 
+const SUMMARY_TABLE_FIELD = settingField(
+  'checkbox',
+  SUMMARY_TABLE_KEY,
+  'Summary table',
+  FOOTPRINT_DEFAULT_SUMMARY_TABLE.visible,
+);
+
+/** One checkbox per summary table row, shown while the table itself is on. */
+const SUMMARY_TABLE_ROW_FIELDS: readonly ChartSettingField[] = FOOTPRINT_TABLE_ROWS.map((row) =>
+  settingField(
+    'checkbox',
+    tableRowKey(row),
+    FOOTPRINT_TABLE_ROW_LABELS[row],
+    FOOTPRINT_DEFAULT_TABLE_ROWS.includes(row),
+    { visibleWhen: { key: SUMMARY_TABLE_KEY, values: [true] } },
+  ),
+);
+
 /** The footprint's own rows, from the width of its rows down to the value area it marks. */
 export const FOOTPRINT_VOLUME_FIELDS: readonly ChartSettingField[] = [
   ROW_SIZE_FIELD,
@@ -217,7 +248,12 @@ export const FOOTPRINT_IMBALANCE_FIELDS: readonly ChartSettingField[] = [
 ];
 
 /** The rows that say what a bar writes of its own point of control and its totals. */
-export const FOOTPRINT_LABELS_FIELDS: readonly ChartSettingField[] = [POC_FIELD, SHOW_SUMMARY_FIELD];
+export const FOOTPRINT_LABELS_FIELDS: readonly ChartSettingField[] = [
+  POC_FIELD,
+  SHOW_SUMMARY_FIELD,
+  SUMMARY_TABLE_FIELD,
+  ...SUMMARY_TABLE_ROW_FIELDS,
+];
 
 /** Every footprint row, in the order the dialog lists its three sections. */
 export const VOLUME_FOOTPRINT_FIELDS: readonly ChartSettingField[] = [

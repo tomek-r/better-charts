@@ -82,7 +82,7 @@ import type {
 import { chartFootprintRequest } from '../src/features/footprint/chartFootprintRequest';
 import { readBarFootprint } from '../src/features/footprint/footprintRead';
 import type { BarFootprint as WireBarFootprint } from '../src/shared/bridge/types';
-import { DEFAULT_FOOTPRINT_SETTINGS } from './helpers/footprintFixtures';
+import { DEFAULT_FOOTPRINT_SETTINGS, DEFAULT_SUMMARY_TABLE_SETTINGS } from './helpers/footprintFixtures';
 
 /**
  * What the volume footprint style means to the engine: the volume a cell writes, the shade a cell is graded in, the
@@ -601,6 +601,8 @@ test('the style asks the host for automatic rows, the value area and the imbalan
     valueAreaPercent: 70,
     imbalancePercent: 300,
     ...DEFAULT_FOOTPRINT_SETTINGS,
+    // The table is drawn by its own pane rather than by the series, so it is no series option.
+    summaryTable: DEFAULT_SUMMARY_TABLE_SETTINGS,
   });
   expect(chartFootprintRequest(appearance)).toEqual({
     rowSize: { kind: 'auto', atrLength: 14 },
@@ -613,7 +615,10 @@ test('the appearance settings a saved file does not hold load their defaults', (
   // An older stored appearance carries none of the three keys; each value falls back to the default.
   const olderSavedAppearance = { body: { visible: true, up: '#26a69a', down: '#f7525f' } };
 
-  expect(volumeFootprintAppearance(olderSavedAppearance)).toMatchObject(DEFAULT_FOOTPRINT_SETTINGS);
+  expect(volumeFootprintAppearance(olderSavedAppearance)).toMatchObject({
+    ...DEFAULT_FOOTPRINT_SETTINGS,
+    summaryTable: DEFAULT_SUMMARY_TABLE_SETTINGS,
+  });
 });
 
 test('a footprint setting change repaints the appearance, and an unchanged one does not', () => {

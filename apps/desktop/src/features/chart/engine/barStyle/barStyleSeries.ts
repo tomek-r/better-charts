@@ -179,6 +179,11 @@ export class BarStyleSeries {
     this.writePoint(series, barStylePoint(appearance, plotted.bar, plotted.previous, footprint));
   }
 
+  /** The footprint held for the bar at `barTime`, in seconds; none for a bar the host read only part way. */
+  footprintOf(barTime: number): BarFootprint | undefined {
+    return this.footprints.get(barTime);
+  }
+
   /**
    * Replaces the footprints the host published and rewrites the points, so the footprint style draws the rows of
    * every bar it holds one for. Every other style plots the bars alone, so its points are unchanged. The host

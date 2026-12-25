@@ -5,6 +5,7 @@ import type { BoxMethod } from './boxMethod';
 import type { PointFigureSource } from './pointFigureSource';
 import type { PriceSource } from './priceSource';
 import type { FootprintDisplay, FootprintType, FootprintValues } from './volumeFootprint/footprintModes';
+import type { FootprintTableRow } from './volumeFootprint/footprintTableRows';
 
 /** The widths a bar style's line is drawn with, which is the range the settings offer. */
 export type BarStyleLineWidth = 1 | 2 | 3 | 4;
@@ -193,12 +194,20 @@ export interface VolumeFootprintAppearance {
   readonly buyShades: readonly string[];
   /** Whether each bar writes the box under its columns holding its delta and the volume it traded. */
   readonly showSummary: boolean;
+  /** Whether the summary table is drawn and which of its rows it writes. */
+  readonly summaryTable: FootprintSummaryTable;
   /** Whether an imbalanced cell is marked on its outer edge, and the colours of the two sides' marks. */
   readonly imbalanceHighlight: FootprintImbalanceHighlight;
   /** Whether each bar's stacked imbalance zones are drawn, and how many consecutive imbalanced levels one collects. */
   readonly stackedImbalance: FootprintStackedImbalance;
   /** The colour the row a bar traded most at is drawn in, and whether it takes that colour. */
   readonly poc: ToggledColor;
+}
+
+/** Whether the summary table is drawn, and the rows it writes in the order FOOTPRINT_TABLE_ROWS lists them. */
+export interface FootprintSummaryTable {
+  readonly visible: boolean;
+  readonly rows: readonly FootprintTableRow[];
 }
 
 /** How many levels an imbalance needs to stack into a zone, and whether the zones are drawn. */

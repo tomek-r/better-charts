@@ -1,30 +1,51 @@
+import type { IChartApi } from 'lightweight-charts';
 import type { BarSeriesController } from '../bars/barSeriesController';
+import type { BarStyleAppearance } from '../barStyle/barStyleAppearance';
 import type { BarFootprint } from '../barStyle/volumeFootprint/footprintData';
+import { FootprintTablePane, type FootprintTablePaneState } from '../barStyle/volumeFootprint/footprintTablePane';
 import { FootprintNotice, footprintNoticeText, type FootprintNotices } from '../legend/footprintNotice';
+
+/** The one pane the summary table takes while it is shown. */
+const SHOWN_TABLE_PANE_COUNT = 1;
 
 /**
  * Everything the footprint bar style asks of the chart surface: the footprints the host published for the
- * bars it read whole, which the bar series paints its columns from, and the legend notice of the ticks the
- * footprints only partly cover. The controller owns one, so the style's setters leave it.
+ * bars it read whole, which the bar series paints its columns from, the legend notice of the ticks the
+ * footprints only partly cover, and the summary table's own pane. The controller owns one, so the style's
+ * setters leave it.
  */
 export class ChartFootprintView {
   // What the footprint ticks do not cover; hidden while the host read every bar whole.
   private readonly notice: FootprintNotice;
+  // The summary table's pane, shown while the style, its table and the bars all ask for it.
+  private readonly table: FootprintTablePane;
   // The text the notice last wrote, so a report the legend already carries costs it no write.
   private noticeText = '';
+  // The appearance the host last set, whose summary table settings decide whether the table shows.
+  private appearance: BarStyleAppearance | null = null;
+  private barsHidden = false;
 
   /**
    * Puts the notice beside `container`, the legend's OHLC readout, and writes its dates with `timeLabel`,
-   * the chart's own time format, so it reads like the axis and the pointer. `barSeries` receives the
-   * footprints, and `isRemoved` keeps every write off a controller that is already torn down.
+   * the chart's own time format, so it reads like the axis and the pointer. `chart` places the summary
+   * table's own pane, `barSeries` receives the footprints and holds what the table reads, and `isRemoved`
+   * keeps every write off a controller that is already torn down.
    */
   constructor(
     container: HTMLElement,
+    chart: IChartApi,
     private readonly timeLabel: (atMs: number) => string,
     private readonly barSeries: BarSeriesController,
     private readonly isRemoved: () => boolean,
   ) {
     this.notice = new FootprintNotice(container);
+    this.table = new FootprintTablePane({
+      chart,
+      bars: () => barSeries.bars,
+      footprintOf: (barTime) => barSeries.footprintOf(barTime),
+      priceDigits: () => barSeries.pricePrecision,
+      intervalSeconds: () => barSeries.intervalSeconds,
+    });
   }
 
   /**
@@ -65,7 +86,66 @@ export class ChartFootprintView {
     this.notice.set(notices, this.timeLabel);
   }
 
+  /** Shows the summary table while `appearance` asks for it and the bars are drawn, or hides it. */
+  setAppearance(appearance: BarStyleAppearance): void {
+    if (this.isRemoved()) {
+      return;
+    }
+    this.appearance = appearance;
+    this.syncTable();
+  }
+
+  /** Shows the summary table while the bars are drawn, or hides it with them. */
+  setBarsHidden(hidden: boolean): void {
+    if (this.isRemoved()) {
+      return;
+    }
+    this.barsHidden = hidden;
+    this.syncTable();
+  }
+
+  /** Fits the summary table's pane to its rows after the chart's own panes changed. */
+  fitTable(): void {
+    if (this.isRemoved()) {
+      return;
+    }
+    this.table.fit();
+  }
+
+  /** How many panes the summary table takes: one while it is shown and none otherwise. */
+  tablePaneCount(): number {
+    if (this.isRemoved()) {
+      return 0;
+    }
+    return this.table.isShown() ? SHOWN_TABLE_PANE_COUNT : 0;
+  }
+
+  /** The summary table as the test hook reads it, or null while it is hidden. */
+  summaryTable(): FootprintTablePaneState | null {
+    if (this.isRemoved()) {
+      return null;
+    }
+    return this.table.state();
+  }
+
   destroy(): void {
+    this.table.destroy();
     this.notice.destroy();
+  }
+
+  /** Shows the summary table while the style, its table and the bars all ask for it, or hides it. */
+  private syncTable(): void {
+    const appearance = this.appearance;
+    if (
+      this.barsHidden ||
+      appearance === null ||
+      appearance.style !== 'volumeFootprint' ||
+      !appearance.summaryTable.visible ||
+      appearance.summaryTable.rows.length === 0
+    ) {
+      this.table.hide();
+      return;
+    }
+    this.table.show(appearance);
   }
 }

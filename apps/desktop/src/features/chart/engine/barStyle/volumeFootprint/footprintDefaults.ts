@@ -1,9 +1,20 @@
-import type { FootprintImbalanceHighlight, FootprintStackedImbalance, ToggledColor } from '../barStyleAppearance';
+import type {
+  FootprintImbalanceHighlight,
+  FootprintStackedImbalance,
+  FootprintSummaryTable,
+  ToggledColor,
+} from '../barStyleAppearance';
 import { FOOTPRINT_POC_COLOR } from './footprintShades';
 import type { FootprintDisplay, FootprintRowSizeMode, FootprintType, FootprintValues } from './footprintModes';
+import { FOOTPRINT_DEFAULT_TABLE_ROWS } from './footprintTableRows';
 
 /** Whether a footprint bar writes its delta box until the settings say otherwise. */
 export const FOOTPRINT_DEFAULT_SHOW_SUMMARY = true;
+/** Whether the summary table is drawn, and the rows it writes, until the settings say otherwise. */
+export const FOOTPRINT_DEFAULT_SUMMARY_TABLE: FootprintSummaryTable = {
+  visible: false,
+  rows: FOOTPRINT_DEFAULT_TABLE_ROWS,
+};
 /** The colours an imbalanced cell is marked in until the settings say otherwise: the buy side green, the sell side red. */
 export const FOOTPRINT_DEFAULT_IMBALANCE_HIGHLIGHT: FootprintImbalanceHighlight = {
   visible: true,

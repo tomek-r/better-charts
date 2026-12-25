@@ -745,6 +745,20 @@ columns; only a number too wide at 8 px is left out. Stacked levels mark every r
 least N consecutive rows imbalanced on one side as a band reaching right until a later
 bar's range touches it. The legend warns about the bars before the first complete read.
 
+`Summary table`, off at first and independent of `Show summary info`, writes the same numbers
+as a table in a pane of its own under every indicator pane, one column per bar. Each row has a
+checkbox: Volume, Volume change %, Buy, Sell, Delta and Delta % start on; Buy %, Sell %,
+Session CVD, POC and Range start off. The numbers follow the Values setting. Session CVD is the
+running sum of the deltas since the first bar of the broker day (each bar's own delta on D1 and
+above). It shows a dash, never a partial total, when the day's first bar is not known to be
+loaded, and from a bar without a footprint until the day ends. A bar without a footprint has an
+empty column, and a column too narrow for a number keeps only its colour. The pane fits its rows
+at 18 px each, up to half the chart. It can be dragged, but that height is not saved: it is
+fitted again when the chart is resized, the number of rows changes or an indicator pane comes or
+goes. It has no `A` / `L` buttons and takes no drawings. Two figures are left out: the lowest and
+highest delta within a bar, because MT5's counted pages carry totals per price without the order
+of the trades, and open interest, which MT5 does not provide.
+
 The time zone is one of these settings: the footer clock and the dialog edit the same
 value. The old per-symbol saved time zones were not carried over.
 
