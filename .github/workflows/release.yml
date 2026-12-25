@@ -46,13 +46,19 @@ jobs:
         include:
           - os: macos-latest
             targets: aarch64-apple-darwin,x86_64-apple-darwin
-            args: --target universal-apple-darwin --bundles dmg -- --locked
+            args: >-
+              --config src-tauri/tauri.notices.conf.json
+              --target universal-apple-darwin --bundles dmg -- --locked
           - os: windows-latest
             targets: x86_64-pc-windows-msvc
-            args: --target x86_64-pc-windows-msvc --bundles nsis,msi -- --locked
+            args: >-
+              --config src-tauri/tauri.notices.conf.json
+              --target x86_64-pc-windows-msvc --bundles nsis,msi -- --locked
           - os: ubuntu-22.04
             targets: x86_64-unknown-linux-gnu
-            args: --target x86_64-unknown-linux-gnu --bundles appimage,deb -- --locked
+            args: >-
+              --config src-tauri/tauri.notices.conf.json
+              --target x86_64-unknown-linux-gnu --bundles appimage,deb -- --locked
     runs-on: ${{ matrix.os }}
     env:
       MT5_BACKEND_ENABLED: "0"
@@ -66,12 +72,27 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.targets }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Enable Ubuntu source packages
+        if: runner.os == 'Linux'
+        run: |
+          keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg
+          archive=http://archive.ubuntu.com/ubuntu
+          for suite in jammy jammy-updates jammy-security; do
+            echo "deb-src [signed-by=$keyring] $archive $suite main restricted universe multiverse"
+          done | sudo tee /etc/apt/sources.list.d/release-sources.list
       - name: Install Linux prerequisites
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
+          # The archive drops the sources of old versions, so the bundled libraries must be the newest ones.
+          sudo DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -o APT::Get::Always-Include-Phased-Updates=true
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libfuse2
       - run: pnpm install --frozen-lockfile
+      - name: Collect third-party licences
+        run: python scripts/third_party_licences.py
       - name: Build installers
         uses: tauri-apps/tauri-action@v1
         env:
@@ -84,6 +105,20 @@ jobs:
           workflowArtifactNamePattern: installers-[platform]-[arch]-[bundle]
           uploadUpdaterJson: false
           uploadUpdaterSignatures: false
+      - name: Collect the source code of the AppImage libraries
+        if: runner.os == 'Linux'
+        run: |
+          appimage=$(find "$PWD/target/x86_64-unknown-linux-gnu/release/bundle/appimage" -maxdepth 1 -name '*.AppImage')
+          mkdir "$RUNNER_TEMP/appimage"
+          (cd "$RUNNER_TEMP/appimage" && "$appimage" --appimage-extract >/dev/null)
+          python scripts/appimage_sources.py "$appimage" "$RUNNER_TEMP/appimage/squashfs-root" release-out
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Linux'
+        with:
+          name: linux-appimage-sources
+          path: release-out/linux-appimage-sources.tar
+          if-no-files-found: error
+          compression-level: 0
 
   draft:
     needs: packages
@@ -99,6 +134,10 @@ jobs:
           pattern: installers-*
           path: release-assets
           merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-appimage-sources
+          path: release-assets
       - name: Generate checksums
         run: |
           python - <<'PY'
@@ -109,7 +148,7 @@ jobs:
           if len(files) != 5 or {p.suffix for p in files} != extensions:
               raise SystemExit("Expected one DMG, EXE, MSI, AppImage and DEB")
           checksums = []
-          for path in files:
+          for path in [*files, root / "linux-appimage-sources.tar"]:
               with path.open("rb") as stream:
                   digest = hashlib.file_digest(stream, "sha256").hexdigest()
               checksums.append(f"{digest}  {path.name}\n")
@@ -123,7 +162,8 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
           RELEASE_COMMIT: ${{ github.sha }}
         run: |
-          assets=(release-assets/*.dmg release-assets/*.exe release-assets/*.msi release-assets/*.AppImage release-assets/*.deb release-assets/SHA256SUMS.txt)
+          assets=(release-assets/*.{dmg,exe,msi,AppImage,deb} release-assets/linux-appimage-sources.tar
+            release-assets/SHA256SUMS.txt)
           cat > release-notes.md <<EOF
           Unsigned preview build of Better Charts from commit $RELEASE_COMMIT.
 
@@ -132,6 +172,8 @@ jobs:
           These builds have no verified publisher signature. macOS uses a certificate-free ad-hoc signature and is not notarized. Operating-system security prompts may appear.
 
           MQL5 sources and third-party license notices are bundled. MetaTrader 5 is installed separately.
+
+          linux-appimage-sources.tar holds the source code of the system libraries and the launcher in the AppImage.
 
           Verify downloads against SHA256SUMS.txt. Review and smoke-test all packages before publishing this draft.
           EOF

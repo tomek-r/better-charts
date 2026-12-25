@@ -17,9 +17,18 @@ pnpm install --frozen-lockfile
 pnpm tauri build
 ```
 
-Packages are under `target/release/bundle/`. Verify that they contain the
-project license, Lightweight Charts license/NOTICE, and both MQL5 source files,
-with no private settings or credentials.
+Packages are under `target/release/bundle/`. A plain `pnpm tauri build` lacks
+the third-party licence file, so such packages are not for distribution. To
+include it, run:
+
+```bash
+python3 scripts/third_party_licences.py
+pnpm tauri build --config src-tauri/tauri.notices.conf.json
+```
+
+Verify that release packages contain the project license, Lightweight Charts
+license/NOTICE, `third-party-notices/THIRD-PARTY-LICENCES.txt`, and both MQL5
+source files, with no private settings or credentials.
 
 The `Validate` CI workflow checks Rust, frontend tooling, Python diagnostics
 and native compilation on macOS, Windows and Linux. Browser E2E runs on Linux.
@@ -61,7 +70,22 @@ Use the updated version for subsequent releases. The `Release` workflow rejects
 tags that differ from the package and Cargo versions, runs the existing validation
 workflow, and builds Windows x64 NSIS/MSI, a universal macOS DMG for Intel and
 Apple Silicon, and Linux x64 AppImage/DEB packages. After all jobs pass, it creates
-a draft prerelease with the installers and `SHA256SUMS.txt`.
+a draft prerelease with the installers, `linux-appimage-sources.tar` and
+`SHA256SUMS.txt`.
+
+The AppImage contains Ubuntu system libraries, partly under the LGPL, so their
+source code must stay next to the download: never publish an AppImage
+without the `linux-appimage-sources.tar` of the same build. The Linux job
+upgrades the runner first because the Ubuntu archive keeps only the newest
+source version. If it cannot download a source or find a licence text, the job
+fails and names it. Add a missing licence text to
+`apps/desktop/src-tauri/licenses/`.
+
+The tar also holds the source of the AppImage's launcher, which contains libfuse
+(LGPL). The packaging tool always downloads the newest launcher, so the job stops
+when its version is not the reviewed one. Then compare its sources and libraries
+with `LAUNCHER_SOURCES` in `scripts/appimage_sources.py` and `LAUNCHER` in
+`scripts/third_party_licences.py`, and update both and `RUNTIME_COMMIT`.
 
 No signing secrets are required. Windows/Linux packages are unsigned; macOS uses
 certificate-free ad-hoc signing for Apple Silicon compatibility and is not

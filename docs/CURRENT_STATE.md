@@ -1361,6 +1361,8 @@ in the UI; backend diagnostics and the durable execution journal remain active.
 Earlier MVP was verified on a demo account. Current changes, packaged builds and
 native Windows/Linux behavior need manual verification; browser E2E uses a Tauri
 stub. Real-account testing is unvalidated. See [release checklist](RELEASING.md).
+Release installers carry the licences of their libraries, and a release offers the sources of the AppImage's system
+libraries and launcher.
 
 The MetaEditor compile command and the attach-on-restart startup files were
 verified by hand on macOS with the official MT5 application; the in-app restart
