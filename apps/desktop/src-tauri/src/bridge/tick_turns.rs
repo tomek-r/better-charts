@@ -16,9 +16,8 @@ pub(crate) struct TickTurns {
 }
 
 impl TickTurns {
-    /// The open charts in the order they may be served: the active chart first
-    /// unless it took the last turn, and the background charts after the one
-    /// served last, in rotation.
+    /// The open charts in the order they may be served: the active chart first unless it took
+    /// the last turn, and the background charts after the one served last, in rotation.
     pub(crate) fn order(&self, charts: Vec<BridgeState>) -> Vec<BridgeState> {
         let (active, background) = split_active(charts);
         let background = self.rotated(background);
@@ -29,7 +28,6 @@ impl TickTurns {
         }
     }
 
-    /// Records that `chart` took the wire's one tick request.
     pub(crate) fn served(&mut self, chart: &BridgeState) {
         self.active_served = chart.is_active_chart();
         if !self.active_served {
@@ -37,24 +35,19 @@ impl TickTurns {
         }
     }
 
-    /// The background charts in rotation, starting after the chart served last.
+    /// The background charts in rotation, starting after the chart served last while it is open.
     fn rotated(&self, mut background: Vec<BridgeState>) -> Vec<BridgeState> {
-        let Some(position) = self.last_background_position(&background) else {
+        let Some(last) = self.last_background.as_ref() else {
+            return background;
+        };
+        let Some(position) = background.iter().position(|chart| &chart.chart_id == last) else {
             return background;
         };
         background.rotate_left(position + 1);
         background
     }
-
-    /// Where the chart served last still sits among `background`, while it is
-    /// open.
-    fn last_background_position(&self, background: &[BridgeState]) -> Option<usize> {
-        let last = self.last_background.as_ref()?;
-        background.iter().position(|chart| &chart.chart_id == last)
-    }
 }
 
-/// The active chart, and the other open charts in the order they are shown.
 fn split_active(charts: Vec<BridgeState>) -> (Vec<BridgeState>, Vec<BridgeState>) {
     charts
         .into_iter()

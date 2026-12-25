@@ -3,9 +3,9 @@
 //! mean is the frontend's business, so this store only ever checks their form.
 
 use super::{
-    closed_work::{self, TakeOverOutcome},
+    closed_work,
     error::ChartGroupError,
-    group_tabs::{self, CloseGroupOutcome},
+    group_tabs,
     store::{ChartGroup, ChartGroupStore, ChartGroupUpdate, ChartSelection, ChartSync, GroupChart},
 };
 use crate::bridge::chart_registry::MAX_OPEN_CHARTS;
@@ -14,7 +14,7 @@ use crate::chart_database::ChartScope;
 use crate::chart_settings::{seed_first_chart, DEFAULT_TEMPLATE_ID, MAX_SETTINGS_BYTES};
 use serde_json::Value;
 use sqlite_store::{
-    rusqlite::{params, Connection, OptionalExtension},
+    rusqlite::{params, Connection, OptionalExtension, Params},
     Outcome, SqliteDatabase,
 };
 use std::collections::BTreeMap;
@@ -27,7 +27,7 @@ pub(super) const MAX_LAYOUT_ID_BYTES: usize = 64;
 /// Longest accepted timeframe a chart selection may hold in bytes.
 pub(super) const MAX_TIMEFRAME_BYTES: usize = 32;
 
-/// Every open group that holds at least one chart: a group without a chart has nothing to draw
+/// Every open group that holds at least one chart: a group holding no chart has nothing to draw
 /// and no active chart, so it is left out as if it were closed.
 const SELECT_OPEN_GROUPS: &str = "\
 SELECT group_id, name, layout_id, layout_sizes,
@@ -98,9 +98,19 @@ pub(super) struct SqliteGroupStore {
 }
 
 impl SqliteGroupStore {
-    /// The groups of `database`, the one chart database the app opens at startup.
     pub(super) fn from_database(database: Arc<SqliteDatabase>) -> Self {
         Self { database }
+    }
+
+    /// Runs one write and answers with the refusal the write returned, so a refusal never
+    /// surfaces as a storage failure.
+    fn write<T>(
+        &self,
+        changes: impl FnOnce(&Connection) -> Outcome<Result<T, ChartGroupError>> + Send,
+    ) -> Result<T, ChartGroupError> {
+        self.database
+            .write(changes)
+            .map_err(ChartGroupError::while_writing)?
     }
 }
 
@@ -114,10 +124,7 @@ impl ChartGroupStore for SqliteGroupStore {
     }
 
     fn create_group(&self) -> Result<ChartGroup, ChartGroupError> {
-        let group_id = self
-            .database
-            .write(group_tabs::create_group)
-            .map_err(ChartGroupError::while_writing)?;
+        let group_id = self.write(group_tabs::create_group)?;
         self.load_groups()?
             .into_iter()
             .find(|group| group.group_id == group_id)
@@ -125,89 +132,33 @@ impl ChartGroupStore for SqliteGroupStore {
     }
 
     fn activate_group(&self, group_id: &str) -> Result<(), ChartGroupError> {
-        let activated = self
-            .database
-            .write(|connection| group_tabs::activate_group(connection, group_id))
-            .map_err(ChartGroupError::while_writing)?;
-        if activated {
-            Ok(())
-        } else {
-            Err(ChartGroupError::UnknownGroup)
-        }
+        self.write(|connection| group_tabs::activate_group(connection, group_id))
     }
 
     fn reorder_groups(&self, group_ids: &[String]) -> Result<(), ChartGroupError> {
-        let saved = self
-            .database
-            .write(|connection| group_tabs::reorder_groups(connection, group_ids))
-            .map_err(ChartGroupError::while_writing)?;
-        if saved {
-            Ok(())
-        } else {
-            Err(ChartGroupError::GroupOrderMismatch)
-        }
+        self.write(|connection| group_tabs::reorder_groups(connection, group_ids))
     }
 
     fn close_group(&self, group_id: &str) -> Result<(), ChartGroupError> {
-        let outcome = self
-            .database
-            .write(|connection| group_tabs::close_group(connection, group_id))
-            .map_err(ChartGroupError::while_writing)?;
-        match outcome {
-            CloseGroupOutcome::Closed => Ok(()),
-            CloseGroupOutcome::UnknownGroup => Err(ChartGroupError::UnknownGroup),
-            CloseGroupOutcome::ActiveGroupStaysOpen => Err(ChartGroupError::ActiveGroupStaysOpen),
-        }
+        self.write(|connection| group_tabs::close_group(connection, group_id))
     }
 
     fn save_group(&self, update: &ChartGroupUpdate) -> Result<(), ChartGroupError> {
         let layout_sizes = validate_group_update(update)?;
-        let outcome = self
-            .database
-            .write(|connection| write_group(connection, update, layout_sizes.as_deref()))
-            .map_err(ChartGroupError::while_writing)?;
-        match outcome {
-            SaveGroupOutcome::Saved => Ok(()),
-            SaveGroupOutcome::UnknownGroup => Err(ChartGroupError::UnknownGroup),
-            SaveGroupOutcome::ChartNotInGroup => Err(ChartGroupError::ActiveChartNotInGroup),
-        }
+        self.write(|connection| write_group(connection, update, layout_sizes.as_deref()))
     }
 
     fn create_chart(&self, group_id: &str) -> Result<GroupChart, ChartGroupError> {
-        let outcome = self
-            .database
-            .write(|connection| append_chart(connection, group_id))
-            .map_err(ChartGroupError::while_writing)?;
-        match outcome {
-            AppendChartOutcome::Created(chart) => Ok(chart),
-            AppendChartOutcome::UnknownGroup => Err(ChartGroupError::UnknownGroup),
-            AppendChartOutcome::LimitReached => Err(ChartGroupError::TooManyCharts),
-        }
+        self.write(|connection| append_chart(connection, group_id))
     }
 
     fn save_selection(&self, scope: &ChartScope, timeframe: &str) -> Result<(), ChartGroupError> {
         validate_timeframe(timeframe)?;
-        let saved = self
-            .database
-            .write(|connection| upsert_selection(connection, scope, timeframe))
-            .map_err(ChartGroupError::while_writing)?;
-        if saved {
-            Ok(())
-        } else {
-            Err(ChartGroupError::UnknownChart)
-        }
+        self.write(|connection| upsert_selection(connection, scope, timeframe))
     }
 
     fn take_over_closed_work(&self, scope: &ChartScope) -> Result<bool, ChartGroupError> {
-        let outcome = self
-            .database
-            .write(|connection| closed_work::take_over_closed_work(connection, scope))
-            .map_err(ChartGroupError::while_writing)?;
-        match outcome {
-            TakeOverOutcome::Moved => Ok(true),
-            TakeOverOutcome::NothingToMove => Ok(false),
-            TakeOverOutcome::UnknownChart => Err(ChartGroupError::UnknownChart),
-        }
+        self.write(|connection| closed_work::take_over_closed_work(connection, scope))
     }
 }
 
@@ -225,8 +176,7 @@ struct StoredGroup {
 }
 
 impl StoredGroup {
-    /// The view of this group: its layout sizes parsed and its active chart always one of its
-    /// charts. A group holding no chart has nothing to draw and no active chart, so it is
+    /// A group holding no chart has nothing to draw and no active chart, so it is
     /// [`ChartGroupError::Unreadable`] rather than a group with an empty active chart id.
     fn into_view(self) -> Result<ChartGroup, ChartGroupError> {
         let layout_sizes = parse_layout_sizes(self.layout_sizes)?;
@@ -244,24 +194,8 @@ impl StoredGroup {
     }
 }
 
-/// What saving one group did, so a refusal never surfaces as a store failure.
-enum SaveGroupOutcome {
-    Saved,
-    UnknownGroup,
-    ChartNotInGroup,
-}
-
-/// What appending one chart did, so a refusal never surfaces as a store failure.
-enum AppendChartOutcome {
-    Created(GroupChart),
-    UnknownGroup,
-    LimitReached,
-}
-
-/// The open groups and their charts; only open groups holding at least one chart are listed,
-/// because a group without a chart has nothing to draw and no active chart, so a database
-/// without such a group — no open group, or every open group empty — gets one group and one
-/// chart seeded inside the same write, so two windows never seed two groups.
+/// A database without a listed group gets its first group and chart seeded inside the same
+/// write, so two windows never seed two groups.
 fn read_or_seed_groups(connection: &Connection) -> Outcome<Vec<StoredGroup>> {
     let saved = read_stored_groups(connection)?;
     if !saved.is_empty() {
@@ -345,7 +279,6 @@ fn read_chart_selections(
     Ok(selections)
 }
 
-/// The stored groups as views, with exactly one open group marked active.
 fn into_chart_groups(stored: Vec<StoredGroup>) -> Result<Vec<ChartGroup>, ChartGroupError> {
     let mut groups = stored
         .into_iter()
@@ -355,7 +288,8 @@ fn into_chart_groups(stored: Vec<StoredGroup>) -> Result<Vec<ChartGroup>, ChartG
     Ok(groups)
 }
 
-/// Marks the first group that carries the active flag, or the first open group when none does.
+/// The first group carrying the active flag stays the shown one, the first open group when none
+/// does.
 fn mark_active_group(groups: &mut [ChartGroup]) {
     let active = groups.iter().position(|group| group.is_active).unwrap_or(0);
     for (index, group) in groups.iter_mut().enumerate() {
@@ -374,9 +308,8 @@ fn parse_layout_sizes(text: Option<String>) -> Result<Option<Value>, ChartGroupE
     Ok(Some(sizes))
 }
 
-/// The chart the group shows: the stored one when it names a chart of this group, else the
-/// group's first chart. A group holding no chart has no chart to fall back to, so it is
-/// [`ChartGroupError::Unreadable`] instead of an empty id.
+/// A group holding no chart has nothing to fall back to, so it is refused instead of answering
+/// an empty active chart id.
 fn resolve_active_chart(
     stored: Option<String>,
     charts: &[GroupChart],
@@ -395,8 +328,7 @@ fn resolve_active_chart(
     })
 }
 
-/// The shapes a group update must hold before it may touch a row; answers with the layout sizes
-/// text to store.
+/// Validates the update's fields and answers its layout sizes as the text the store keeps.
 fn validate_group_update(update: &ChartGroupUpdate) -> Result<Option<String>, ChartGroupError> {
     validate_layout_id(&update.layout_id)?;
     validate_name(update.name.as_deref())?;
@@ -467,12 +399,12 @@ fn write_group(
     connection: &Connection,
     update: &ChartGroupUpdate,
     layout_sizes: Option<&str>,
-) -> Outcome<SaveGroupOutcome> {
+) -> Outcome<Result<(), ChartGroupError>> {
     if !group_is_open(connection, &update.group_id)? {
-        return Ok(SaveGroupOutcome::UnknownGroup);
+        return Ok(Err(ChartGroupError::UnknownGroup));
     }
     if !chart_is_in_group(connection, &update.group_id, &update.active_chart_id)? {
-        return Ok(SaveGroupOutcome::ChartNotInGroup);
+        return Ok(Err(ChartGroupError::ActiveChartNotInGroup));
     }
     connection.execute(
         UPDATE_GROUP,
@@ -489,22 +421,22 @@ fn write_group(
             update.active_chart_id.as_str(),
         ],
     )?;
-    Ok(SaveGroupOutcome::Saved)
+    Ok(Ok(()))
 }
 
-fn append_chart(connection: &Connection, group_id: &str) -> Outcome<AppendChartOutcome> {
+fn append_chart(
+    connection: &Connection,
+    group_id: &str,
+) -> Outcome<Result<GroupChart, ChartGroupError>> {
     if !group_is_open(connection, group_id)? {
-        return Ok(AppendChartOutcome::UnknownGroup);
+        return Ok(Err(ChartGroupError::UnknownGroup));
     }
     if chart_count(connection, group_id)? >= MAX_OPEN_CHARTS {
-        return Ok(AppendChartOutcome::LimitReached);
+        return Ok(Err(ChartGroupError::TooManyCharts));
     }
-    let chart = insert_chart(connection, group_id)?;
-    Ok(AppendChartOutcome::Created(chart))
+    Ok(Ok(insert_chart(connection, group_id)?))
 }
 
-/// Inserts one chart on the default template after every chart of the group and answers with
-/// it.
 pub(super) fn insert_chart(connection: &Connection, group_id: &str) -> Outcome<GroupChart> {
     connection.execute(INSERT_CHART, params![group_id, DEFAULT_TEMPLATE_ID])?;
     let chart = connection.query_row(SELECT_APPENDED_CHART, params![group_id], |row| {
@@ -523,37 +455,42 @@ fn chart_count(connection: &Connection, group_id: &str) -> Outcome<usize> {
     Ok(usize::try_from(stored_count).unwrap_or(usize::MAX))
 }
 
-fn upsert_selection(connection: &Connection, scope: &ChartScope, timeframe: &str) -> Outcome<bool> {
+fn upsert_selection(
+    connection: &Connection,
+    scope: &ChartScope,
+    timeframe: &str,
+) -> Outcome<Result<(), ChartGroupError>> {
     if !chart_exists(connection, scope.chart_id())? {
-        return Ok(false);
+        return Ok(Err(ChartGroupError::UnknownChart));
     }
     let (chart_id, account_key, symbol) = scope.params();
     connection.execute(
         UPSERT_SELECTION,
         params![chart_id, account_key, symbol, timeframe],
     )?;
-    Ok(true)
+    Ok(Ok(()))
 }
 
 fn group_is_open(connection: &Connection, group_id: &str) -> Outcome<bool> {
-    let stored: Option<i64> = connection
-        .query_row(SELECT_OPEN_GROUP, params![group_id], |row| row.get(0))
-        .optional()?;
-    Ok(stored.is_some())
+    query_answers_a_row(connection, SELECT_OPEN_GROUP, params![group_id])
 }
 
 fn chart_is_in_group(connection: &Connection, group_id: &str, chart_id: &str) -> Outcome<bool> {
-    let stored: Option<i64> = connection
-        .query_row(SELECT_GROUP_CHART, params![group_id, chart_id], |row| {
-            row.get(0)
-        })
-        .optional()?;
-    Ok(stored.is_some())
+    query_answers_a_row(connection, SELECT_GROUP_CHART, params![group_id, chart_id])
 }
 
 fn chart_exists(connection: &Connection, chart_id: &str) -> Outcome<bool> {
-    let stored: Option<i64> = connection
-        .query_row(SELECT_CHART, params![chart_id], |row| row.get(0))
+    query_answers_a_row(connection, SELECT_CHART, params![chart_id])
+}
+
+/// Whether the query finding one row with `parameters` answers it.
+pub(super) fn query_answers_a_row(
+    connection: &Connection,
+    query: &str,
+    parameters: impl Params,
+) -> Outcome<bool> {
+    let matching_row: Option<i64> = connection
+        .query_row(query, parameters, |row| row.get(0))
         .optional()?;
-    Ok(stored.is_some())
+    Ok(matching_row.is_some())
 }

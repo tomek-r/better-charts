@@ -1,7 +1,5 @@
-//! Tests for the feeds the EA is asked to follow: the full list of every open
-//! chart's feed once the EA negotiated following several, the single active
-//! chart's feed otherwise, and the quote a second chart of a quoted symbol
-//! takes instead of waiting for the EA to repeat it.
+//! Tests for the chart feeds the EA follows and for the quote a second chart of
+//! a quoted symbol takes instead of waiting for the EA to repeat it.
 
 use super::common::*;
 use super::*;
@@ -16,19 +14,14 @@ const MAIN_CHART: &str = "main";
 const SECOND_CHART: &str = "second-chart";
 const SESSION: &str = "session-1";
 
-/// A bridge with a live session whose EA negotiated following every open
-/// chart's feed.
-fn bridge_following_every_chart() -> BridgeState {
+/// A bridge whose EA follows every open chart's feed, both charts shown, and
+/// `EURUSD` on `main_timeframe` in the active chart.
+fn bridge_with_two_charts(main_timeframe: Option<&str>) -> BridgeState {
     let bridge = BridgeState::default();
     *bridge.chart_feeds.lock().unwrap() = true;
     *bridge.current_session.lock().unwrap() = Some(SESSION.into());
-    bridge
-}
-
-/// A bridge with a live session whose EA follows one feed.
-fn bridge_following_one_chart() -> BridgeState {
-    let bridge = BridgeState::default();
-    *bridge.current_session.lock().unwrap() = Some(SESSION.into());
+    show_both_charts(&bridge, MAIN_CHART);
+    give_market(&bridge, MAIN_CHART, Some("EURUSD"), main_timeframe);
     bridge
 }
 
@@ -79,64 +72,62 @@ fn quote_view(symbol: &str) -> QuoteView {
     }
 }
 
-fn risk_request(symbol: &str) -> RiskQuoteRequest {
-    RiskQuoteRequest {
-        draft_id: "draft-7-1".into(),
-        symbol: symbol.into(),
-        side: OrderSide::Buy,
-        entry: "100".into(),
-        stop_loss: "90".into(),
-        take_profit: None,
-    }
+fn quoted_symbol(chart: &BridgeState) -> Option<String> {
+    let quote = chart.quote.lock().unwrap();
+    quote.as_ref().map(|view| view.symbol.clone())
 }
 
-fn risk_result(symbol: &str) -> RiskQuoteResult {
-    RiskQuoteResult {
-        draft_id: "draft-7-1".into(),
-        symbol: symbol.into(),
-        side: OrderSide::Buy,
-        entry: "100".into(),
-        stop_loss: "90".into(),
-        take_profit: None,
-        reference_volume: "1".into(),
-        loss_at_reference: "10".into(),
-        reward_at_reference: None,
-        margin_at_reference: "10".into(),
-        currency: "USD".into(),
-        tick_size: "0.1".into(),
-        volume_min: "0.01".into(),
-        volume_max: "100".into(),
-        volume_step: "0.01".into(),
-        quoted_at_ms: 1,
-    }
-}
-
+/// Fills the risk state a switch must clear, quoting `symbol` last.
 fn populate_risk_state(bridge: &BridgeState, symbol: &str) {
-    let request = risk_request(symbol);
-    *bridge.pending_risk.lock().unwrap() =
-        Some((request.clone(), Decimal::from(10), Decimal::from(100), 7));
-    *bridge.expected_risk.lock().unwrap() = Some((
-        "risk-1".into(),
-        request,
-        Decimal::from(10),
-        Decimal::from(100),
-        7,
+    let ten = Decimal::from(10);
+    let hundred = Decimal::from(100);
+    let request = RiskQuoteRequest {
+        draft_id: "draft-7-1".into(),
+        symbol: symbol.into(),
+        side: OrderSide::Buy,
+        entry: "100".into(),
+        stop_loss: "90".into(),
+        take_profit: None,
+    };
+    *bridge.pending_risk.lock().unwrap() = Some((request.clone(), ten, hundred, 7));
+    *bridge.expected_risk.lock().unwrap() = Some(("risk-1".into(), request, ten, hundred, 7));
+    *bridge.last_risk_quote.lock().unwrap() = Some((
+        SESSION.into(),
+        RiskQuoteResult {
+            draft_id: "draft-7-1".into(),
+            symbol: symbol.into(),
+            side: OrderSide::Buy,
+            entry: "100".into(),
+            stop_loss: "90".into(),
+            take_profit: None,
+            reference_volume: "1".into(),
+            loss_at_reference: "10".into(),
+            reward_at_reference: None,
+            margin_at_reference: "10".into(),
+            currency: "USD".into(),
+            tick_size: "0.1".into(),
+            volume_min: "0.01".into(),
+            volume_max: "100".into(),
+            volume_step: "0.01".into(),
+            quoted_at_ms: 1,
+        },
     ));
-    *bridge.last_risk_quote.lock().unwrap() = Some((SESSION.into(), risk_result(symbol)));
 }
 
-/// Answers the chart's window for `symbol` on `timeframe`, returning whether
-/// the bridge queued a feed for the EA.
+/// Answers the chart's window on `symbol`/`timeframe` and tells whether a feed was queued.
 fn answer_window(
     bridge: &BridgeState,
-    events: &Arc<dyn BridgeEvents>,
+    events: &Arc<RecordedEvents>,
     chart: &BridgeState,
     symbol: &str,
     timeframe: &str,
 ) -> bool {
+    // A `&Arc<RecordedEvents>` cannot coerce to the `&Arc<dyn BridgeEvents>` the
+    // inbound handler needs, so the clone is bound as the trait object first.
+    let events: Arc<dyn BridgeEvents> = events.clone();
     let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
     let inbound = Inbound {
-        events,
+        events: &events,
         state: bridge,
         adapter: &adapter,
         session_id: SESSION,
@@ -161,9 +152,7 @@ fn answer_window(
 
 #[test]
 fn the_list_for_two_symbols_starts_with_the_active_charts_feed() {
-    let bridge = bridge_following_every_chart();
-    show_both_charts(&bridge, MAIN_CHART);
-    give_market(&bridge, MAIN_CHART, Some("EURUSD"), Some("M5"));
+    let bridge = bridge_with_two_charts(Some("M5"));
     give_market(&bridge, SECOND_CHART, Some("GBPUSD"), Some("M1"));
     show_both_charts(&bridge, SECOND_CHART);
 
@@ -180,9 +169,7 @@ fn the_list_for_two_symbols_starts_with_the_active_charts_feed() {
 
 #[test]
 fn two_charts_of_one_feed_list_one_entry() {
-    let bridge = bridge_following_every_chart();
-    show_both_charts(&bridge, MAIN_CHART);
-    give_market(&bridge, MAIN_CHART, Some("EURUSD"), Some("M5"));
+    let bridge = bridge_with_two_charts(Some("M5"));
     give_market(&bridge, SECOND_CHART, Some("EURUSD"), Some("M5"));
 
     let list = open_chart_feeds(&bridge).expect("the charts show a window");
@@ -193,9 +180,7 @@ fn two_charts_of_one_feed_list_one_entry() {
 
 #[test]
 fn an_active_chart_without_a_window_lists_a_null_active_symbol() {
-    let bridge = bridge_following_every_chart();
-    show_both_charts(&bridge, MAIN_CHART);
-    give_market(&bridge, MAIN_CHART, Some("EURUSD"), None);
+    let bridge = bridge_with_two_charts(None);
     give_market(&bridge, SECOND_CHART, Some("GBPUSD"), Some("M5"));
 
     let list = open_chart_feeds(&bridge).expect("the background chart shows a window");
@@ -206,9 +191,7 @@ fn an_active_chart_without_a_window_lists_a_null_active_symbol() {
 
 #[test]
 fn no_window_lists_nothing() {
-    let bridge = bridge_following_every_chart();
-    show_both_charts(&bridge, MAIN_CHART);
-    give_market(&bridge, MAIN_CHART, Some("EURUSD"), None);
+    let bridge = bridge_with_two_charts(None);
     give_market(&bridge, SECOND_CHART, None, Some("M5"));
 
     assert_eq!(open_chart_feeds(&bridge), None);
@@ -216,11 +199,9 @@ fn no_window_lists_nothing() {
 
 #[test]
 fn a_background_window_queues_the_list_when_the_ea_follows_every_chart() {
-    let bridge = bridge_following_every_chart();
-    show_both_charts(&bridge, MAIN_CHART);
-    give_market(&bridge, MAIN_CHART, Some("EURUSD"), Some("M5"));
+    let bridge = bridge_with_two_charts(Some("M5"));
     let background = chart_handle(&bridge, SECOND_CHART);
-    let events: Arc<dyn BridgeEvents> = Arc::new(RecordedEvents::default());
+    let events = Arc::new(RecordedEvents::default());
 
     let queued = answer_window(&bridge, &events, &background, "GBPUSD", "M5");
 
@@ -240,11 +221,12 @@ fn a_background_window_queues_the_list_when_the_ea_follows_every_chart() {
 
 #[test]
 fn a_background_window_queues_nothing_when_the_ea_follows_one_feed() {
-    let bridge = bridge_following_one_chart();
+    let bridge = BridgeState::default();
+    *bridge.current_session.lock().unwrap() = Some(SESSION.into());
     show_both_charts(&bridge, MAIN_CHART);
     give_market(&bridge, MAIN_CHART, Some("EURUSD"), Some("M5"));
     let background = chart_handle(&bridge, SECOND_CHART);
-    let events: Arc<dyn BridgeEvents> = Arc::new(RecordedEvents::default());
+    let events = Arc::new(RecordedEvents::default());
 
     let queued = answer_window(&bridge, &events, &background, "GBPUSD", "M5");
 
@@ -255,9 +237,7 @@ fn a_background_window_queues_nothing_when_the_ea_follows_one_feed() {
 
 #[test]
 fn closing_a_chart_shortens_the_list_while_the_active_chart_stays() {
-    let bridge = bridge_following_every_chart();
-    show_both_charts(&bridge, MAIN_CHART);
-    give_market(&bridge, MAIN_CHART, Some("EURUSD"), Some("M5"));
+    let bridge = bridge_with_two_charts(Some("M5"));
     give_market(&bridge, SECOND_CHART, Some("GBPUSD"), Some("M5"));
     show_both_charts(&bridge, MAIN_CHART);
     assert_eq!(
@@ -299,22 +279,12 @@ fn a_switch_keeps_the_newly_active_charts_quote_and_clears_the_order_and_risk_st
     show_both_charts(&bridge, SECOND_CHART);
 
     assert_eq!(
-        second
-            .quote
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|quote| quote.symbol.clone()),
+        quoted_symbol(&second),
         Some("GBPUSD".into()),
         "the newly active chart keeps its quote because its feed never stopped"
     );
     assert_eq!(
-        bridge
-            .quote
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|quote| quote.symbol.clone()),
+        quoted_symbol(&bridge),
         Some("EURUSD".into()),
         "the chart the switch leaves keeps its own quote"
     );
@@ -326,33 +296,20 @@ fn a_switch_keeps_the_newly_active_charts_quote_and_clears_the_order_and_risk_st
 
 #[test]
 fn a_second_chart_of_a_quoted_symbol_takes_the_quote_and_emits_it() {
-    let bridge = bridge_following_every_chart();
-    show_both_charts(&bridge, MAIN_CHART);
-    give_market(&bridge, MAIN_CHART, Some("EURUSD"), Some("M5"));
+    let bridge = bridge_with_two_charts(Some("M5"));
     *bridge.quote.lock().unwrap() = Some(quote_view("EURUSD"));
     let second = chart_handle(&bridge, SECOND_CHART);
     let events = Arc::new(RecordedEvents::default());
-    let events_dyn: Arc<dyn BridgeEvents> = events.clone();
 
-    let _ = answer_window(&bridge, &events_dyn, &second, "EURUSD", "M5");
+    let _ = answer_window(&bridge, &events, &second, "EURUSD", "M5");
 
     assert_eq!(
-        second
-            .quote
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|quote| quote.symbol.clone()),
+        quoted_symbol(&second),
         Some("EURUSD".into()),
         "the second chart takes the quote the active chart holds"
     );
     assert_eq!(
-        bridge
-            .quote
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|quote| quote.symbol.clone()),
+        quoted_symbol(&bridge),
         Some("EURUSD".into()),
         "the chart that held the quote keeps it"
     );

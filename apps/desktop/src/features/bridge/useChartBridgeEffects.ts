@@ -1,5 +1,3 @@
-// Owns one chart's bridge listener lifetime at its AppLifecycle slot; startup,
-// event registration and cleanup stay coordinated here.
 import { useEffect } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { SubscriptionScope } from '../../shared/bridge/subscriptionScope';
@@ -18,14 +16,9 @@ import {
   type BridgeMarketResources,
 } from './market/bridgeMarketRuntime';
 
-/** The chart's own state as the bridge answers it, before the shared status and account are laid over it. */
 type ChartBridgeState = Awaited<ReturnType<typeof fetchChartBridgeState>>;
 
-/**
- * The chart reports a revealed gap; the market runtime owns the request and the
- * in-flight guard it needs. Cleared only if it is still the callback this effect
- * installed, so a remount cannot detach the new one.
- */
+/** Cleared only while it is still this run's callback, so a remount cannot detach the new one. */
 function installOlderHistoryRequest(
   chart: BridgeMarketResources['chart']['current'],
   requestOlderHistory: (beforeMs: number) => void,
@@ -62,18 +55,14 @@ export function useChartBridgeEffects(
       restore,
       restoreState,
     });
-    /**
-     * Registers one chart event the market runtime handles, held until the first state is on screen. The
-     * bridge hands its listener the payload alone, so the handler reads it off the event shape it names.
-     */
+    /** Held until the first state is on screen; the bridge hands its listener the bare payload. */
     const onChartEvent = <Payload>(eventName: string, handle: (event: PayloadEvent<Payload>) => void) => {
       const heldUntilState = heldEvents.hold(handle);
       return chartBridge.listen<Payload>(eventName, (payload) => heldUntilState({ payload }));
     };
-    // Capture the adapter before any await: once this run is disposed the ref
-    // may already point at the NEXT mount's adapter, which we must not touch.
+    // Captured before any await: after disposal the ref may point at the next mount's adapter.
     const adapter = adapterRef.current;
-    // The EA sends an unchanged account snapshot only once, so the listeners are ready before the state is read.
+    // An unchanged account snapshot is sent only once, so listeners are registered before the state is read.
     const registration = subscriptions.register([
       listen<BridgeStatus>('bridge-status', heldEvents.hold(sessionHandlers.onBridgeStatus)),
       onChartEvent('market-snapshot', marketRuntime.onMarketSnapshot),
@@ -95,11 +84,11 @@ export function useChartBridgeEffects(
       if (run.disposed) {
         return;
       }
-      // Without the desktop runtime this chart's own reads fail too, so the shared part's message must stay.
       const sharedRuntimeAvailable = await startup.settled;
-      if (sharedRuntimeAvailable && !run.disposed) {
-        session.setStatus({ state: 'disconnected', message: 'Bridge event listeners could not be initialized.' });
+      if (!sharedRuntimeAvailable || run.disposed) {
+        return;
       }
+      session.setStatus({ state: 'disconnected', message: 'Bridge event listeners could not be initialized.' });
     };
 
     /** The rest of this chart's start: synchronous until its state is applied, so no render slips in between. */
@@ -122,18 +111,18 @@ export function useChartBridgeEffects(
         if (run.disposed) {
           return;
         }
-        if (adapter) {
-          subscriptions.add(adapter.onError(marketRuntime.onAdapterHistoryError));
-          installOlderHistoryRequest(chart.current, marketRuntime.requestOlderHistory, subscriptions);
+        if (!adapter) {
           heldEvents.release();
-          await restore.openStartWindow(adapter, {
-            shownWindow,
-            account,
-            supportedTimeframes: sharedStatus.supportedTimeframes,
-          });
-        } else {
-          heldEvents.release();
+          return;
         }
+        subscriptions.add(adapter.onError(marketRuntime.onAdapterHistoryError));
+        installOlderHistoryRequest(chart.current, marketRuntime.requestOlderHistory, subscriptions);
+        heldEvents.release();
+        await restore.openStartWindow(adapter, {
+          shownWindow,
+          account,
+          supportedTimeframes: sharedStatus.supportedTimeframes,
+        });
       } catch {
         await reportFailure();
       }

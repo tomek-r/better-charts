@@ -96,127 +96,25 @@ function chartOf(store: OpenChartsStore, key: ChartKey): OpenChart {
   return chart;
 }
 
-/** The window one chart shows, null until its snapshot has named both a symbol and a time frame. */
-function shownWindowOn(store: OpenChartsStore, key: ChartKey): ShownWindow | null {
-  const { symbol, timeframe } = chartOf(store, key).session.stores.market.getState().snapshot;
-  return symbol && timeframe ? { symbol, timeframe } : null;
-}
-
-/** Makes one chart pick a symbol, as the app's symbol picker does, so the chart expects that window. */
-async function chooseSymbolOn(store: OpenChartsStore, key: ChartKey, symbol: SymbolName): Promise<void> {
-  await chartOf(store, key).session.actions.chooseSymbolByName(symbol);
-}
-
-/** Makes one chart request a time frame, as the app's interval picker does, so the chart expects that window. */
-async function chooseIntervalOn(store: OpenChartsStore, key: ChartKey, code: IntervalCode): Promise<void> {
-  await chartOf(store, key).session.actions.requestInterval(code);
-}
-
-function pendingModificationOn(store: OpenChartsStore, key: ChartKey): unknown {
-  return chartOf(store, key).workspace.fieldStore.getState().pendingModification ?? null;
-}
-
-function markPendingModification(store: OpenChartsStore, key: ChartKey): void {
-  chartOf(store, key).workspace.setPendingModification(CHART_MODIFICATION);
-}
-
-/** Adds one to the trading sync tick of the chart the window follows, which re-renders that chart's scope. */
-function bumpTradingSyncTick(store: OpenChartsStore): void {
-  const workspace = activeChartOf(store.getState()).workspace;
-  workspace.fieldStore.setters.setTradingSyncTick(workspace.fieldStore.getState().tradingSyncTick + 1);
-}
-
-function markSwapPending(stores: OrderTicketStores): void {
-  stores.coordination.submitSwapPendingRef.current = true;
-}
-
-function swapPending(stores: OrderTicketStores): boolean {
-  return stores.coordination.submitSwapPendingRef.current;
-}
-
-/** What one chart paints of the draft, null while it paints nothing. */
-function paintedOrderOf(store: OpenChartsStore, key: ChartKey): unknown {
-  return chartOf(store, key).workspace.stagedOrderState.current.order ?? null;
-}
-
-function draftSnapshot(stores: OrderTicketStores): TicketDraftSnapshot {
-  const draft = stores.draft.getState();
-  return {
-    entry: draft.entry,
-    stopLoss: draft.stopLoss,
-    takeProfit: draft.takeProfit,
-    stagedOnChart: draft.stagedOnChart,
-  };
-}
-
-/** Fills the ticket's geometry and stages it on the chart the ticket follows, as the ticket's stage button does. */
-function stageDraft(stores: OrderTicketStores, actions: TicketActions, side: OrderSide): void {
-  stores.draft.setState({
-    entry: STAGED_ENTRY,
-    stopLoss: STAGED_STOP_LOSS,
-    takeProfit: STAGED_TAKE_PROFIT,
-    slOn: true,
-    tpOn: true,
-  });
-  actions.stageOrderDraft(side, true);
-}
-
-/** The app as the harness tree reaches it, which the probe drives the specs through. */
-interface TwoChartOrderHost {
-  activate(key: ChartKey): void;
-  stage(side: OrderSide): void;
-  shownWindowOf(key: ChartKey): ShownWindow | null;
-  chooseSymbol(key: ChartKey, symbol: SymbolName): Promise<void>;
-  chooseInterval(key: ChartKey, code: IntervalCode): Promise<void>;
-  draft(): TicketDraftSnapshot;
-  stagedOrderOf(key: ChartKey): unknown;
-  setPendingSwap(): void;
-  pendingSwap(): boolean;
-  pendingModificationOf(key: ChartKey): unknown;
-  setPendingModification(key: ChartKey): void;
-  rerender(): void;
-}
-
-/** Publishes the host once the ticket's own stores and actions are in reach. */
-function TwoChartOrderProbeBridge({
-  store,
-  publish,
-}: {
+/** What the mounted tree gives a probe: the window's store and the ticket's own stores and actions. */
+interface MountedReach {
   store: OpenChartsStore;
-  publish: (host: TwoChartOrderHost) => void;
-}) {
-  const stores = useOrderTicketStores();
-  const actions = useOrderTicketActions();
+  ticketStores: OrderTicketStores;
+  ticketActions: TicketActions;
+}
+
+/** Publishes the reach once the ticket's own stores and actions exist, so the specs' probe can drive them. */
+function MountedReachPublisher({ store, publish }: { store: OpenChartsStore; publish: (reach: MountedReach) => void }) {
+  const ticketStores = useOrderTicketStores();
+  const ticketActions = useOrderTicketActions();
   useEffect(() => {
-    publish({
-      activate: (key) => store.setState({ activeKey: key }),
-      stage: (side) => stageDraft(stores, actions, side),
-      shownWindowOf: (key) => shownWindowOn(store, key),
-      chooseSymbol: (key, symbol) => chooseSymbolOn(store, key, symbol),
-      chooseInterval: (key, code) => chooseIntervalOn(store, key, code),
-      draft: () => draftSnapshot(stores),
-      stagedOrderOf: (key) => paintedOrderOf(store, key),
-      setPendingSwap: () => markSwapPending(stores),
-      pendingSwap: () => swapPending(stores),
-      pendingModificationOf: (key) => pendingModificationOn(store, key),
-      setPendingModification: (key) => markPendingModification(store, key),
-      rerender: () => bumpTradingSyncTick(store),
-    });
-  }, [actions, publish, store, stores]);
+    publish({ store, ticketStores, ticketActions });
+  }, [publish, store, ticketActions, ticketStores]);
   return null;
 }
 
-/**
- * The harness window: each chart's own pane, then the lifecycles and the ticket surfaces the app runs for
- * the chart the window follows.
- */
-function TwoChartOrderWindow({
-  store,
-  publish,
-}: {
-  store: OpenChartsStore;
-  publish: (host: TwoChartOrderHost) => void;
-}) {
+/** The harness window: each chart's own pane, then the lifecycles and ticket surfaces for the followed chart. */
+function TwoChartOrderWindow({ store, publish }: { store: OpenChartsStore; publish: (reach: MountedReach) => void }) {
   const charts = useOpenCharts();
   return (
     <>
@@ -230,66 +128,77 @@ function TwoChartOrderWindow({
         <AppLifecycle />
         <AccountSwitchGuard />
         <SymbolChangeTicketReset />
-        <TwoChartOrderProbeBridge store={store} publish={publish} />
+        <MountedReachPublisher store={store} publish={publish} />
       </OrderTicketProvider>
     </>
   );
 }
 
-/**
- * The slot the mounted harness fills with its host, so a spec's first probe call waits for the tree
- * instead of racing its mount.
- */
-function mountedHostSlot(): { host: Promise<TwoChartOrderHost>; publish: (host: TwoChartOrderHost) => void } {
-  let publish: (host: TwoChartOrderHost) => void = () => undefined;
-  const host = new Promise<TwoChartOrderHost>((resolve) => {
-    publish = resolve;
-  });
-  return { host, publish };
-}
-
-/** One probe call, made once the harness tree has published its host, answering once its own answer settles. */
-function throughHost<Args extends unknown[], Answer>(
-  host: Promise<TwoChartOrderHost>,
-  call: (mounted: TwoChartOrderHost, ...args: Args) => Answer | Promise<Answer>,
-): (...args: Args) => Promise<Answer> {
-  return async (...args) => call(await host, ...args);
-}
-
-/** Forces one re-render of the active chart's scope and waits a frame, so the pass has committed when it returns. */
-async function rerenderAndSettle(mounted: TwoChartOrderHost): Promise<void> {
-  mounted.rerender();
-  await new Promise<void>((resolve) => {
-    requestAnimationFrame(() => resolve());
-  });
-}
-
-function probeOver(host: Promise<TwoChartOrderHost>): TwoChartOrderProbe {
+/** The probe the specs drive: each call waits for the mounted tree's reach, then answers out of it. */
+function probeOver(reach: Promise<MountedReach>): TwoChartOrderProbe {
   return {
-    activate: throughHost(host, (mounted, key: ChartKey) => mounted.activate(key)),
-    stage: throughHost(host, (mounted, side: OrderSide) => mounted.stage(side)),
-    shownWindowOf: throughHost(host, (mounted, key: ChartKey) => mounted.shownWindowOf(key)),
-    chooseSymbol: throughHost(host, (mounted, key: ChartKey, symbol: SymbolName) => mounted.chooseSymbol(key, symbol)),
-    chooseInterval: throughHost(host, (mounted, key: ChartKey, code: IntervalCode) =>
-      mounted.chooseInterval(key, code),
-    ),
-    draft: throughHost(host, (mounted) => mounted.draft()),
-    stagedOrderOf: throughHost(host, (mounted, key: ChartKey) => mounted.stagedOrderOf(key)),
-    setPendingSwap: throughHost(host, (mounted) => mounted.setPendingSwap()),
-    pendingSwap: throughHost(host, (mounted) => mounted.pendingSwap()),
-    pendingModificationOf: throughHost(host, (mounted, key: ChartKey) => mounted.pendingModificationOf(key)),
-    setPendingModification: throughHost(host, (mounted, key: ChartKey) => mounted.setPendingModification(key)),
-    rerender: async () => rerenderAndSettle(await host),
+    activate: async (key) => {
+      (await reach).store.setState({ activeKey: key });
+    },
+    // Staged from a filled geometry, the way the ticket's own controls stage it.
+    stage: async (side) => {
+      const { ticketStores, ticketActions } = await reach;
+      ticketStores.draft.setState({
+        entry: STAGED_ENTRY,
+        stopLoss: STAGED_STOP_LOSS,
+        takeProfit: STAGED_TAKE_PROFIT,
+        slOn: true,
+        tpOn: true,
+      });
+      ticketActions.stageOrderDraft(side, true);
+    },
+    shownWindowOf: async (key) => {
+      const chart = chartOf((await reach).store, key);
+      const { symbol, timeframe } = chart.session.stores.market.getState().snapshot;
+      return symbol && timeframe ? { symbol, timeframe } : null;
+    },
+    chooseSymbol: async (key, symbol) => {
+      await chartOf((await reach).store, key).session.actions.chooseSymbolByName(symbol);
+    },
+    chooseInterval: async (key, code) => {
+      await chartOf((await reach).store, key).session.actions.requestInterval(code);
+    },
+    draft: async () => {
+      const { entry, stopLoss, takeProfit, stagedOnChart } = (await reach).ticketStores.draft.getState();
+      return { entry, stopLoss, takeProfit, stagedOnChart };
+    },
+    stagedOrderOf: async (key) => chartOf((await reach).store, key).workspace.stagedOrderState.current.order ?? null,
+    setPendingSwap: async () => {
+      (await reach).ticketStores.coordination.submitSwapPendingRef.current = true;
+    },
+    pendingSwap: async () => (await reach).ticketStores.coordination.submitSwapPendingRef.current,
+    pendingModificationOf: async (key) =>
+      chartOf((await reach).store, key).workspace.fieldStore.getState().pendingModification ?? null,
+    setPendingModification: async (key) => {
+      chartOf((await reach).store, key).workspace.setPendingModification(CHART_MODIFICATION);
+    },
+    rerender: async () => {
+      const workspace = activeChartOf((await reach).store.getState()).workspace;
+      // Bumping the followed chart's sync tick re-renders its scope; the frame wait lets that pass commit.
+      workspace.fieldStore.setters.setTradingSyncTick(workspace.fieldStore.getState().tradingSyncTick + 1);
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => resolve());
+      });
+    },
   };
 }
 
 /** Mounts the window with two charts, answering the probe the specs drive it with. */
 export function mountTwoChartOrderHarness(container: HTMLElement): TwoChartOrderProbe {
-  const mounted = mountedHostSlot();
+  let publish: (reach: MountedReach) => void = () => undefined;
+  // A spec's first probe call races the mount, so every call waits for the reach this promise resolves.
+  const reach = new Promise<MountedReach>((resolve) => {
+    publish = resolve;
+  });
   createRoot(container).render(
     <HarnessProviderShell createOpenCharts={createTwoChartStore}>
-      {(openCharts) => <TwoChartOrderWindow store={openCharts} publish={mounted.publish} />}
+      {(openCharts) => <TwoChartOrderWindow store={openCharts} publish={publish} />}
     </HarnessProviderShell>,
   );
-  return probeOver(mounted.host);
+  return probeOver(reach);
 }

@@ -12,21 +12,19 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use store::BarCacheStore;
 
-/// The file the cached bars live in, inside the app data folder.
 pub(crate) const BAR_CACHE_FILE_NAME: &str = "bar-cache.sqlite3";
 
-/// The sentence the frontend shows when cached bars cannot be read or written.
+/// Shown by the frontend when cached bars cannot be read or written.
 const UNAVAILABLE_MESSAGE: &str = "Saved bars are unavailable";
 
-/// The cache the bar commands work through. The store is absent when its file could not be
-/// opened, so every call skips caching until the next start.
+/// The store is absent when its file could not be opened, so every call skips caching until the
+/// next start.
 #[derive(Clone)]
 pub(crate) struct BarCacheState(Option<Arc<BarCacheStore>>);
 
 impl BarCacheState {
-    /// Opens the cache under `app_data`. Without a folder or an openable file the cache stays
-    /// unavailable, and this warning is the only one: later calls skip caching without
-    /// complaining again.
+    /// Without a folder or an openable file the cache stays unavailable, and this warning is the
+    /// only one: later calls skip caching without complaining again.
     pub(crate) fn open(app_data: Option<PathBuf>) -> Self {
         let Some(directory) = app_data else {
             eprintln!("[bar cache] WARN no app data folder, so saved bars will not be kept");
@@ -41,8 +39,8 @@ impl BarCacheState {
         }
     }
 
-    /// Keeps the cached bars of `chart_ids` and drops the rest. A failed prune is logged and
-    /// never returned, because the bars still served stay correct either way.
+    /// A failed prune is logged and never returned, because the bars still served stay correct
+    /// either way.
     pub(crate) fn keep_charts(&self, chart_ids: &[String]) {
         let Some(store) = &self.0 else {
             return;
@@ -52,9 +50,8 @@ impl BarCacheState {
         }
     }
 
-    /// Keeps the cached bars of the open charts once their ids were read. An unreadable group
-    /// list leaves every cached bar in place, because dropping them all would hide saved history
-    /// from charts that are still open.
+    /// An unreadable group list leaves every cached bar in place, because dropping them all
+    /// would hide saved history from charts that are still open.
     pub(crate) fn keep_open_charts(&self, open_chart_ids: Result<Vec<String>, String>) {
         if self.0.is_none() {
             return;
@@ -71,8 +68,8 @@ impl BarCacheState {
     }
 }
 
-/// Saves the bars one chart already drew for one account, symbol and interval, so its next
-/// open paints them before the bridge answers.
+/// Saves the bars one chart already drew so its next open paints them before the bridge
+/// answers.
 #[tauri::command]
 pub(crate) async fn save_cached_bars(
     state: tauri::State<'_, BarCacheState>,
@@ -90,8 +87,6 @@ pub(crate) async fn save_cached_bars(
     .await
 }
 
-/// Answers with the bars saved for one chart, account, symbol and interval, when the cache
-/// holds any.
 #[tauri::command]
 pub(crate) async fn load_cached_bars(
     state: tauri::State<'_, BarCacheState>,

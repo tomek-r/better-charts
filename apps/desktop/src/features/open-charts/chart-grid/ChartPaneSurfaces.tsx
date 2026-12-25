@@ -19,11 +19,8 @@ import { useActiveChartKey } from '../OpenChartsProvider';
 import type { OpenChart } from '../openChart';
 
 /**
- * The chart's indicator runtime follows the indicators its settings keep on the chart's timeframe: a chart shows
- * the indicators its stored settings name and its timeframe grants, and attaching, changing, dropping or limiting
- * one shows the change as soon as it is saved or the chart switches timeframe. Their saved order is the order of
- * the object tree's rows, topmost first, which the chart paints as its series order, around the price bars the
- * rows stand between.
+ * Applies the indicators the stored settings keep on the chart timeframe, so saving a change or switching
+ * timeframe takes effect at once. Row order, topmost first, is the series paint order around the price bars.
  */
 export function ChartIndicatorSync() {
   const { settings } = useChartSettings();
@@ -32,23 +29,18 @@ export function ChartIndicatorSync() {
   const { indicators } = settings;
 
   useEffect(() => {
-    if (chart.current === null) {
+    const chartInstance = chart.current;
+    if (chartInstance === null) {
       return;
     }
     const shownIndicators = indicatorsShownOn(indicators, timeframe);
-    syncIndicators(chart.current.indicators, shownIndicators);
-    chart.current.indicators.setPaintOrder(indicatorPaintOrder(shownIndicators));
+    syncIndicators(chartInstance.indicators, shownIndicators);
+    chartInstance.indicators.setPaintOrder(indicatorPaintOrder(shownIndicators));
   }, [chart, indicators, timeframe]);
 
   return null;
 }
 
-/**
- * Hands the chart's indicator legend the app's row commands while it is mounted: the legend asks to
- * open a settings dialog, to hide or show an indicator, to remove it, to open its actions menu, to save the
- * heights the pane separators were dragged to, or to save the collapse of its rows, and the app saves that so
- * the chart follows.
- */
 export function ChartIndicatorLegendCommands() {
   const { chart } = useChartResources();
   const { setHidden, remove, setPaneHeights, setLegendCollapsed } = useIndicatorRowCommands();
@@ -56,11 +48,12 @@ export function ChartIndicatorLegendCommands() {
   const openIndicatorActionsMenu = useOpenIndicatorActionsMenu();
 
   useEffect(() => {
-    if (chart.current === null) {
+    // The commands are cleared through the captured instance: the ref may point at another chart by unmount.
+    const chartInstance = chart.current;
+    if (chartInstance === null) {
       return;
     }
-    const controller = chart.current;
-    controller.setIndicatorCommands({
+    chartInstance.setIndicatorCommands({
       openSettings,
       setHidden,
       remove,
@@ -68,14 +61,14 @@ export function ChartIndicatorLegendCommands() {
       setLegendCollapsed,
       openActionsMenu: (instanceId, button) => openIndicatorActionsMenu(actionsMenuUnderButton(instanceId, button)),
     });
-    return () => controller.setIndicatorCommands(null);
+    return () => chartInstance.setIndicatorCommands(null);
   }, [chart, openIndicatorActionsMenu, openSettings, setHidden, remove, setPaneHeights, setLegendCollapsed]);
 
   return null;
 }
 
-/** Renders nothing: hung inside the chart canvas, so the drawings live exactly as long as the chart does. */
-export function ChartDrawingPersistence(): null {
+/** Hung inside the chart canvas, so the drawings live exactly as long as the chart does. */
+export function ChartDrawingPersistence() {
   // One store for the lifetime of the chart: it holds nothing but the two commands.
   const [store] = useState<ChartDrawingStore>(createTauriChartDrawingStore);
   useChartHistoryRecorder(useChartDrawingPersistence(store));

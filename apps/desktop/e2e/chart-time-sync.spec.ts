@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { expectChartsDrawn, SECOND_CHART_ID, TWO_PANE_LAYOUT_ID } from './helpers/chartGridPage';
-import { chartPaneOf, setSyncSwitch, type ChartPointerProbe } from './helpers/chartSyncPage';
+import { chartBarTimesOf, chartPaneOf, setSyncSwitch, type ChartPointerProbe } from './helpers/chartSyncPage';
 import { savedGroupOf, savedSelections } from './helpers/savedChartGroups';
 import { brokerSymbolFixture, gotoWithStub, STUB_CHART_ID } from './helpers/tauriStub';
 
@@ -42,22 +42,18 @@ const MIN_SCROLLED_SLOTS = 0.5;
 const RANGE_STILL_SLOTS = 0.01;
 const SYNC_WAIT_TIMEOUT_MS = 15_000;
 
-interface RecordedBar {
-  readonly time: number;
-}
-
 interface SlotRange {
   readonly from: number;
   readonly to: number;
 }
 
+/** UTC seconds of a chart's first and last bar fully on screen. */
 interface BarSpan {
   readonly first: number;
   readonly last: number;
 }
 
 interface ChartTestProbe extends ChartPointerProbe {
-  data(): readonly RecordedBar[];
   visibleRange(): SlotRange | null | undefined;
   scrollToRange(range: SlotRange): void;
 }
@@ -66,36 +62,10 @@ interface ChartTestWindow {
   readonly __chartTests?: readonly ChartTestProbe[];
 }
 
-interface ChartSnapshot {
-  readonly range: SlotRange | null;
-  readonly times: readonly number[];
-}
-
-interface RecordedCandle {
-  readonly timeMs: number;
-  readonly open: string;
-  readonly high: string;
-  readonly low: string;
-  readonly close: string;
-  readonly tickVolume: number;
-  readonly spread: number;
-  readonly realVolume: number;
-}
-
-interface ShownPair {
-  readonly firstChart: BarSpan | null;
-  readonly secondChart: BarSpan | null;
-}
-
-interface ScrollRequest {
-  readonly chartIndex: number;
-  readonly slotShift: number;
-}
-
-/** Twenty days of recorded candles ending at one UTC moment, one per `barMinutes`. */
-function recordedCandles(barMinutes: number, basePrice: number): RecordedCandle[] {
+/** The recorded history of one chart: twenty days of candles ending at one UTC moment, one per `barMinutes`. */
+function recordedHistoryOf(symbol: string, timeframe: string, barMinutes: number, basePrice: number) {
   const barCount = (RECORDED_DAYS * MINUTES_PER_DAY) / barMinutes;
-  return Array.from({ length: barCount }, (_, index) => {
+  const candles = Array.from({ length: barCount }, (_, index) => {
     const barPrice = basePrice + Math.sin(index / WAVE_PERIOD_BARS) * WAVE_AMPLITUDE;
     return {
       timeMs: RECORDED_END - (barCount - 1 - index) * barMinutes * MILLISECONDS_PER_MINUTE,
@@ -108,25 +78,14 @@ function recordedCandles(barMinutes: number, basePrice: number): RecordedCandle[
       realVolume: 0,
     };
   });
-}
-
-/** Reads one chart's range and bar times inside the page where its test hook lives. */
-function readChartSnapshot(index: number): ChartSnapshot {
-  const probe = (window as unknown as ChartTestWindow).__chartTests?.[index];
-  if (probe === undefined) {
-    return { range: null, times: [] };
-  }
-  return { range: probe.visibleRange() ?? null, times: probe.data().map((bar) => bar.time) };
-}
-
-function readBarCount(index: number): number {
-  const probe = (window as unknown as ChartTestWindow).__chartTests?.[index];
-  return probe?.data().length ?? 0;
+  return { symbol, timeframe, candles };
 }
 
 async function visibleRangeOf(page: Page, index: number): Promise<SlotRange | null> {
-  const snapshot = await page.evaluate(readChartSnapshot, index);
-  return snapshot.range;
+  return page.evaluate(
+    (chartIndex) => (window as unknown as ChartTestWindow).__chartTests?.[chartIndex]?.visibleRange() ?? null,
+    index,
+  );
 }
 
 async function visibleRangeOrThrow(page: Page, index: number): Promise<SlotRange> {
@@ -138,43 +97,36 @@ async function visibleRangeOrThrow(page: Page, index: number): Promise<SlotRange
 }
 
 async function barCountOf(page: Page, index: number): Promise<number> {
-  return page.evaluate(readBarCount, index);
+  return (await chartBarTimesOf(page, index)).length;
 }
 
-/** A chart's visible range together with the times of the bars it has drawn. */
-type DrawnSnapshot = { range: SlotRange; times: readonly number[] };
-
-/** The chart's range and bar times, or null when it has no range or no bars. */
-async function drawnSnapshotOf(page: Page, index: number): Promise<DrawnSnapshot | null> {
-  const snapshot = await page.evaluate(readChartSnapshot, index);
-  if (snapshot.range === null || snapshot.times.length === 0) {
+/** A chart's visible range and bar times, or null when it has no range or no bars yet. */
+async function drawnOf(page: Page, index: number): Promise<{ range: SlotRange; times: readonly number[] } | null> {
+  const range = await visibleRangeOf(page, index);
+  const times = await chartBarTimesOf(page, index);
+  if (range === null || times.length === 0) {
     return null;
   }
-  return { range: snapshot.range, times: snapshot.times };
+  return { range, times };
 }
 
 /** UTC seconds of the first and last bar fully on screen, or null when none is fully visible. */
-async function shownTimes(page: Page, index: number): Promise<BarSpan | null> {
-  const drawn = await drawnSnapshotOf(page, index);
+async function shownSpanOf(page: Page, index: number): Promise<BarSpan | null> {
+  const drawn = await drawnOf(page, index);
   if (drawn === null) {
     return null;
   }
   const firstSlot = Math.max(0, Math.ceil(drawn.range.from));
   const lastSlot = Math.min(drawn.times.length - 1, Math.floor(drawn.range.to));
-  if (firstSlot > lastSlot) {
-    return null;
-  }
-  const first = drawn.times[firstSlot];
-  const last = drawn.times[lastSlot];
-  if (first === undefined || last === undefined) {
-    return null;
-  }
-  return { first, last };
+  const shown = drawn.times.slice(firstSlot, lastSlot + 1);
+  const first = shown.at(0);
+  const last = shown.at(-1);
+  return first === undefined || last === undefined ? null : { first, last };
 }
 
 /** UTC seconds of the bar nearest an x share of the visible range, or null when no bar sits there. */
 async function barTimeAtShare(page: Page, index: number, xShare: number): Promise<number | null> {
-  const drawn = await drawnSnapshotOf(page, index);
+  const drawn = await drawnOf(page, index);
   if (drawn === null) {
     return null;
   }
@@ -182,50 +134,43 @@ async function barTimeAtShare(page: Page, index: number, xShare: number): Promis
   return drawn.times[slot] ?? null;
 }
 
-async function shownPairOf(page: Page): Promise<ShownPair> {
-  const firstChart = await shownTimes(page, FIRST_CHART_INDEX);
-  const secondChart = await shownTimes(page, SECOND_CHART_INDEX);
-  return { firstChart, secondChart };
-}
-
-/** Both charts show the same first and last fully visible bar times. */
-function shownPairMatches(pair: ShownPair): boolean {
-  return (
-    pair.firstChart !== null &&
-    pair.secondChart !== null &&
-    pair.firstChart.first === pair.secondChart.first &&
-    pair.firstChart.last === pair.secondChart.last
-  );
+/** The span both charts show, or null unless they show the same first and last bar times. */
+async function sharedShownSpanOf(page: Page): Promise<BarSpan | null> {
+  const first = await shownSpanOf(page, FIRST_CHART_INDEX);
+  const second = await shownSpanOf(page, SECOND_CHART_INDEX);
+  if (first === null || second === null || first.first !== second.first || first.last !== second.last) {
+    return null;
+  }
+  return first;
 }
 
 async function firstShownTimeOrThrow(page: Page, index: number): Promise<number> {
-  const span = await shownTimes(page, index);
+  const span = await shownSpanOf(page, index);
   if (span === null) {
     throw new Error(`Chart ${index + 1} has no visible bars.`);
   }
   return span.first;
 }
 
+/** Polls `holds` until it is true, as the charts catch up with each other asynchronously. */
+async function waitUntil(holds: () => Promise<boolean>): Promise<void> {
+  await expect.poll(holds, { timeout: SYNC_WAIT_TIMEOUT_MS }).toBe(true);
+}
+
+/** Scrolls one chart's own test hook back by `slotShift` slots. */
+function scrollChartBack(request: { chartIndex: number; slotShift: number }): void {
+  const probe = (window as unknown as ChartTestWindow).__chartTests?.[request.chartIndex];
+  const range = probe?.visibleRange();
+  if (probe === undefined || range === null || range === undefined) {
+    throw new Error(`Chart ${request.chartIndex + 1} has nothing to scroll.`);
+  }
+  probe.scrollToRange({ from: range.from - request.slotShift, to: range.to - request.slotShift });
+}
+
 /** Scrolls chart `index` back by `bars` slots and waits until its range moves backwards. */
 async function scrollBack(page: Page, index: number, bars: number): Promise<void> {
   const before = await visibleRangeOrThrow(page, index);
-  await page.evaluate(
-    (request: ScrollRequest) => {
-      const probe = (window as unknown as ChartTestWindow).__chartTests?.[request.chartIndex];
-      if (probe === undefined) {
-        throw new Error(`Chart ${request.chartIndex + 1} has no test probe.`);
-      }
-      const range = probe.visibleRange();
-      if (range === null || range === undefined) {
-        throw new Error(`Chart ${request.chartIndex + 1} has no visible range.`);
-      }
-      probe.scrollToRange({
-        from: range.from - request.slotShift,
-        to: range.to - request.slotShift,
-      });
-    },
-    { chartIndex: index, slotShift: bars },
-  );
+  await page.evaluate(scrollChartBack, { chartIndex: index, slotShift: bars });
   await expect
     .poll(async () => {
       const after = await visibleRangeOf(page, index);
@@ -244,49 +189,35 @@ async function clickPaneOf(page: Page, index: number, xShare: number): Promise<v
 async function pointerReadoutText(page: Page, index: number): Promise<string> {
   return page.evaluate((chartIndex) => {
     const probes = (window as unknown as ChartTestWindow).__chartTests;
-    const readout = probes?.[chartIndex]?.pointerReadout();
-    return JSON.stringify(readout ?? null) ?? '';
+    return JSON.stringify(probes?.[chartIndex]?.pointerReadout() ?? null);
   }, index);
 }
 
-async function waitForMatchingShownTimes(page: Page): Promise<void> {
-  await expect
-    .poll(async () => shownPairMatches(await shownPairOf(page)), {
-      timeout: SYNC_WAIT_TIMEOUT_MS,
-    })
-    .toBe(true);
-}
-
-/** Waits until chart 1 shows in its middle the moment clicked at `xShare` on chart 0. */
-async function waitForSecondChartCentredOnClick(page: Page, xShare: number): Promise<void> {
-  await expect
-    .poll(
-      async () => {
-        const clicked = await barTimeAtShare(page, FIRST_CHART_INDEX, xShare);
-        const middle = await barTimeAtShare(page, SECOND_CHART_INDEX, CENTRE_X_SHARE);
-        if (clicked === null || middle === null) {
-          return Number.POSITIVE_INFINITY;
-        }
-        return Math.abs(middle - clicked);
-      },
-      { timeout: SYNC_WAIT_TIMEOUT_MS },
-    )
-    .toBeLessThanOrEqual(M5_BAR_SECONDS);
+/** Clicks the first chart at `xShare` and waits until the second chart centres the clicked moment. */
+async function clickFirstChartAt(page: Page, xShare: number): Promise<void> {
+  await clickPaneOf(page, FIRST_CHART_INDEX, xShare);
+  await waitUntil(async () => {
+    const clicked = await barTimeAtShare(page, FIRST_CHART_INDEX, xShare);
+    const middle = await barTimeAtShare(page, SECOND_CHART_INDEX, CENTRE_X_SHARE);
+    return clicked !== null && middle !== null && Math.abs(middle - clicked) <= M5_BAR_SECONDS;
+  });
 }
 
 async function expectRangeStays(page: Page, index: number, expected: SlotRange): Promise<void> {
   await expect
     .poll(async () => {
       const range = await visibleRangeOf(page, index);
-      if (range === null) {
-        return Number.POSITIVE_INFINITY;
-      }
-      return Math.max(Math.abs(range.from - expected.from), Math.abs(range.to - expected.to));
+      return range === null
+        ? Number.POSITIVE_INFINITY
+        : Math.max(Math.abs(range.from - expected.from), Math.abs(range.to - expected.to));
     })
     .toBeLessThan(RANGE_STILL_SLOTS);
 }
 
-/** Turns on both sync switches and waits until the second chart matches the first chart's dates. */
+async function waitForMatchingShownTimes(page: Page): Promise<void> {
+  await waitUntil(async () => (await sharedShownSpanOf(page)) !== null);
+}
+
 async function enableDateRangeSync(page: Page): Promise<void> {
   await setSyncSwitch(page, 'Time', 'on');
   await setSyncSwitch(page, 'Date range', 'on');
@@ -311,29 +242,16 @@ async function openRecordedCharts(page: Page): Promise<void> {
       brokerSymbolFixture(SECOND_SYMBOL, 'Pound'),
     ],
     recordedHistory: [
-      {
-        symbol: FIRST_SYMBOL,
-        timeframe: FIRST_TIMEFRAME,
-        candles: recordedCandles(FIRST_BAR_MINUTES, FIRST_BASE_PRICE),
-      },
-      {
-        symbol: SECOND_SYMBOL,
-        timeframe: SECOND_TIMEFRAME,
-        candles: recordedCandles(SECOND_BAR_MINUTES, SECOND_BASE_PRICE),
-      },
+      recordedHistoryOf(FIRST_SYMBOL, FIRST_TIMEFRAME, FIRST_BAR_MINUTES, FIRST_BASE_PRICE),
+      recordedHistoryOf(SECOND_SYMBOL, SECOND_TIMEFRAME, SECOND_BAR_MINUTES, SECOND_BASE_PRICE),
     ],
   });
   await expectChartsDrawn(page, PANE_COUNT);
-  await expect
-    .poll(
-      async () => {
-        const firstRange = await visibleRangeOf(page, FIRST_CHART_INDEX);
-        const secondRange = await visibleRangeOf(page, SECOND_CHART_INDEX);
-        return firstRange !== null && secondRange !== null;
-      },
-      { timeout: SYNC_WAIT_TIMEOUT_MS },
-    )
-    .toBe(true);
+  await waitUntil(async () => {
+    const firstRange = await visibleRangeOf(page, FIRST_CHART_INDEX);
+    const secondRange = await visibleRangeOf(page, SECOND_CHART_INDEX);
+    return firstRange !== null && secondRange !== null;
+  });
 }
 
 test('with Time on a click brings the other chart to the clicked moment', async ({ page }) => {
@@ -341,8 +259,7 @@ test('with Time on a click brings the other chart to the clicked moment', async 
   await setSyncSwitch(page, 'Time', 'on');
   const openingSecondBars = await barCountOf(page, SECOND_CHART_INDEX);
   await scrollBack(page, FIRST_CHART_INDEX, TIME_CLICK_SCROLL_BARS);
-  await clickPaneOf(page, FIRST_CHART_INDEX, CENTRE_X_SHARE);
-  await waitForSecondChartCentredOnClick(page, CENTRE_X_SHARE);
+  await clickFirstChartAt(page, CENTRE_X_SHARE);
   expect(await barCountOf(page, SECOND_CHART_INDEX)).toBeGreaterThan(openingSecondBars);
 });
 
@@ -350,14 +267,12 @@ test('with Time on a moment already on screen moves nothing', async ({ page }) =
   await openRecordedCharts(page);
   await setSyncSwitch(page, 'Time', 'on');
   await scrollBack(page, FIRST_CHART_INDEX, SAME_SCREEN_SCROLL_BARS);
-  await clickPaneOf(page, FIRST_CHART_INDEX, CENTRE_X_SHARE);
-  await waitForSecondChartCentredOnClick(page, CENTRE_X_SHARE);
+  await clickFirstChartAt(page, CENTRE_X_SHARE);
   const settledSecondRange = await visibleRangeOrThrow(page, SECOND_CHART_INDEX);
   await clickPaneOf(page, FIRST_CHART_INDEX, NEAR_CENTRE_X_SHARE);
   await expectRangeStays(page, SECOND_CHART_INDEX, settledSecondRange);
   await scrollBack(page, FIRST_CHART_INDEX, EXTRA_SCROLL_BARS);
-  await clickPaneOf(page, FIRST_CHART_INDEX, LEFT_X_SHARE);
-  await waitForSecondChartCentredOnClick(page, LEFT_X_SHARE);
+  await clickFirstChartAt(page, LEFT_X_SHARE);
 });
 
 test('with Time off a click moves no other chart', async ({ page }) => {
@@ -367,11 +282,7 @@ test('with Time off a click moves no other chart', async ({ page }) => {
   const secondRange = await visibleRangeOrThrow(page, SECOND_CHART_INDEX);
   const readoutBeforeClick = await pointerReadoutText(page, FIRST_CHART_INDEX);
   await clickPaneOf(page, FIRST_CHART_INDEX, CENTRE_X_SHARE);
-  await expect
-    .poll(() => pointerReadoutText(page, FIRST_CHART_INDEX), {
-      timeout: SYNC_WAIT_TIMEOUT_MS,
-    })
-    .not.toBe(readoutBeforeClick);
+  await waitUntil(async () => (await pointerReadoutText(page, FIRST_CHART_INDEX)) !== readoutBeforeClick);
   await expectRangeStays(page, SECOND_CHART_INDEX, secondRange);
 });
 
@@ -384,23 +295,15 @@ test('with Date range on the other chart shows the active chart dates and follow
   const firstBarsBeforeFarScroll = await barCountOf(page, FIRST_CHART_INDEX);
   const secondBarsBeforeFarScroll = await barCountOf(page, SECOND_CHART_INDEX);
   await scrollBack(page, FIRST_CHART_INDEX, FAR_DATE_SCROLL_BARS);
-  await expect
-    .poll(
-      async () => {
-        const pair = await shownPairOf(page);
-        const firstBars = await barCountOf(page, FIRST_CHART_INDEX);
-        const secondBars = await barCountOf(page, SECOND_CHART_INDEX);
-        return (
-          shownPairMatches(pair) &&
-          pair.firstChart !== null &&
-          pair.firstChart.first < firstBeforeFarScroll &&
-          firstBars > firstBarsBeforeFarScroll &&
-          secondBars > secondBarsBeforeFarScroll
-        );
-      },
-      { timeout: SYNC_WAIT_TIMEOUT_MS },
-    )
-    .toBe(true);
+  await waitUntil(async () => {
+    const span = await sharedShownSpanOf(page);
+    return (
+      span !== null &&
+      span.first < firstBeforeFarScroll &&
+      (await barCountOf(page, FIRST_CHART_INDEX)) > firstBarsBeforeFarScroll &&
+      (await barCountOf(page, SECOND_CHART_INDEX)) > secondBarsBeforeFarScroll
+    );
+  });
 });
 
 test('with Date range on the chart pressed last leads', async ({ page }) => {
@@ -410,15 +313,10 @@ test('with Date range on the chart pressed last leads', async ({ page }) => {
   await waitForMatchingShownTimes(page);
   const secondFirstBeforeScroll = await firstShownTimeOrThrow(page, SECOND_CHART_INDEX);
   await scrollBack(page, SECOND_CHART_INDEX, LEADING_SCROLL_BARS);
-  await expect
-    .poll(
-      async () => {
-        const pair = await shownPairOf(page);
-        return shownPairMatches(pair) && pair.secondChart !== null && pair.secondChart.first < secondFirstBeforeScroll;
-      },
-      { timeout: SYNC_WAIT_TIMEOUT_MS },
-    )
-    .toBe(true);
+  await waitUntil(async () => {
+    const span = await sharedShownSpanOf(page);
+    return span !== null && span.first < secondFirstBeforeScroll;
+  });
   const leadingSecondRange = await visibleRangeOrThrow(page, SECOND_CHART_INDEX);
   await scrollBack(page, FIRST_CHART_INDEX, DATE_FOLLOW_SCROLL_BARS);
   await expectRangeStays(page, SECOND_CHART_INDEX, leadingSecondRange);

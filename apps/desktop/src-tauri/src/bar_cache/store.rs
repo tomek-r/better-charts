@@ -44,7 +44,6 @@ const MIGRATIONS: &[Migration] = &[Migration {
     apply: create_schema,
 }];
 
-/// Errors raised while reading or writing the bar cache.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum BarCacheError {
     #[error("bar cache interval is outside the allowed range")]
@@ -55,21 +54,19 @@ pub(super) enum BarCacheError {
     Store(#[from] StoreError),
 }
 
-/// Bar cache backed by a disposable SQLite file.
-///
 /// The file holds only data that can be fetched again, so an unusable file may be replaced.
 pub(super) struct BarCacheStore {
     database: SqliteDatabase,
 }
 
 impl BarCacheStore {
-    /// Opens the cache, replacing the file when SQLite cannot use it.
+    /// A corrupt, foreign, unreadable or unsupported file is deleted with its SQLite sidecars
+    /// and opened again.
     pub(super) fn open(path: &Path) -> Result<Self, StoreError> {
         let database = open_disposable(path, APPLICATION_ID, MIGRATIONS)?;
         Ok(Self { database })
     }
 
-    /// Stores bars for the chart and account in the scope, replacing an existing entry.
     pub(super) fn save(
         &self,
         scope: &ChartScope,
@@ -82,9 +79,7 @@ impl BarCacheStore {
         Ok(())
     }
 
-    /// Returns cached bars when the stored symbol and interval match the request.
-    ///
-    /// A row that cannot be decoded is removed and treated as a cache miss.
+    /// A row that cannot be decoded is removed and reported as a miss.
     pub(super) fn load(
         &self,
         scope: &ChartScope,
@@ -122,7 +117,6 @@ impl BarCacheStore {
         Ok(Some(bars))
     }
 
-    /// Removes cached bars for every chart that is not in the list.
     pub(super) fn keep_charts(&self, chart_ids: &[String]) -> Result<(), BarCacheError> {
         let statement = keep_charts_sql(chart_ids.len());
         self.database.write(|connection| {

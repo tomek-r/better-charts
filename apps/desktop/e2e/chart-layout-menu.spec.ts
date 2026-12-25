@@ -10,27 +10,11 @@ import {
   TWO_PANE_LAYOUT_ID,
 } from './helpers/chartGridPage';
 import { layoutMenu, layoutTrigger } from './helpers/chartLayoutMenuPage';
-import { savedGroupOf, savedSelections, type SavedChartOptions } from './helpers/savedChartGroups';
+import { savedGroupOf, savedSelections } from './helpers/savedChartGroups';
 import { brokerSymbolFixture, gotoWithStub, STUB_CHART_ID, stubInvocations } from './helpers/tauriStub';
 
 /** The layout the window draws one chart alone in. */
 const SINGLE_PANE_LAYOUT_ID = 'single';
-/** The chart a single EURUSD group holds, on M5. */
-const EURUSD_SINGLE_CHART: SavedChartOptions = {
-  chartId: STUB_CHART_ID,
-  selections: savedSelections('EURUSD', 'M5'),
-};
-
-interface NewChartHistory {
-  readonly chartId: string;
-  readonly symbol: string;
-  readonly timeframe: string;
-}
-
-async function chooseLayout(page: Page, label: string): Promise<void> {
-  await layoutTrigger(page).click();
-  await page.getByRole('menuitemradio', { name: label, exact: true }).click();
-}
 
 function layoutLabelOf(layoutId: string): string {
   const layout = CHART_LAYOUTS.find((candidate) => candidate.id === layoutId);
@@ -40,40 +24,34 @@ function layoutLabelOf(layoutId: string): string {
   return layoutLabel(layout);
 }
 
+async function chooseLayout(page: Page, label: string): Promise<void> {
+  await layoutTrigger(page).click();
+  await page.getByRole('menuitemradio', { name: label, exact: true }).click();
+}
+
 async function openSingleEurUsdChart(page: Page): Promise<void> {
+  const charts = [{ chartId: STUB_CHART_ID, selections: savedSelections('EURUSD', 'M5') }];
   await gotoWithStub(page, {
-    chartGroups: [
-      savedGroupOf({
-        layoutId: SINGLE_PANE_LAYOUT_ID,
-        charts: [EURUSD_SINGLE_CHART],
-        activeChartId: STUB_CHART_ID,
-      }),
-    ],
+    chartGroups: [savedGroupOf({ layoutId: SINGLE_PANE_LAYOUT_ID, charts, activeChartId: STUB_CHART_ID })],
     brokerSymbols: [brokerSymbolFixture('EURUSD', 'Euro vs US Dollar')],
   });
   await expectChartsDrawn(page, 1);
 }
 
-async function invocationsByCommand(page: Page, command: string) {
-  return (await stubInvocations(page)).filter((entry) => entry.cmd === command);
+async function invocationsOf(page: Page, command: string, sinceIndex = 0) {
+  const invocations = (await stubInvocations(page)).slice(sinceIndex);
+  return invocations.filter((entry) => entry.cmd === command);
 }
 
-async function newChartHistory(page: Page): Promise<NewChartHistory | undefined> {
-  const requests = await invocationsByCommand(page, 'request_history');
-  const last = requests.filter((entry) => String(entry.args.chartId) !== STUB_CHART_ID).at(-1);
-  if (last === undefined) {
-    return undefined;
-  }
-  return {
-    chartId: String(last.args.chartId),
-    symbol: String(last.args.symbol),
-    timeframe: String(last.args.timeframe),
-  };
+/** The newest `request_history` a chart other than the stub's own asked. */
+async function lastNewChartHistory(page: Page) {
+  const requests = await invocationsOf(page, 'request_history');
+  return requests.filter((entry) => String(entry.args.chartId) !== STUB_CHART_ID).at(-1);
 }
 
-async function waitForNewChartHistory(page: Page): Promise<NewChartHistory> {
-  await expect.poll(async () => (await newChartHistory(page)) !== undefined).toBe(true);
-  const history = await newChartHistory(page);
+async function waitForNewChartHistory(page: Page) {
+  await expect.poll(async () => (await lastNewChartHistory(page)) !== undefined).toBe(true);
+  const history = await lastNewChartHistory(page);
   if (history === undefined) {
     throw new Error('The new chart asked no history.');
   }
@@ -82,12 +60,7 @@ async function waitForNewChartHistory(page: Page): Promise<NewChartHistory> {
 
 /** The chart ids the last `show_charts` since an invocation index lists, in the order the command sends them. */
 async function shownIdsAfter(page: Page, startIndex: number): Promise<string[]> {
-  const invocations = (await stubInvocations(page)).slice(startIndex);
-  const lastShow = invocations.filter((entry) => entry.cmd === 'show_charts').at(-1);
-  if (lastShow === undefined) {
-    return [];
-  }
-  const chartIds: unknown = lastShow.args.chartIds;
+  const chartIds: unknown = (await invocationsOf(page, 'show_charts', startIndex)).at(-1)?.args.chartIds;
   if (!Array.isArray(chartIds)) {
     return [];
   }
@@ -112,12 +85,11 @@ test('the layout menu lists all 26 radios in CHART_LAYOUTS order and checks the 
   await expectChartsDrawn(page, 2);
   await expect(layoutTrigger(page)).toHaveAttribute('title', layoutLabelOf(TWO_PANE_LAYOUT_ID));
   await layoutTrigger(page).click();
-  const menu = layoutMenu(page);
-  const choices = menu.getByRole('menuitemradio');
+  const choices = layoutMenu(page).getByRole('menuitemradio');
   await expect(choices).toHaveCount(CHART_LAYOUTS.length);
   const labels = await choices.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label')));
   expect(labels).toEqual(CHART_LAYOUTS.map((layout) => layoutLabel(layout)));
-  const checked = menu.locator('[role="menuitemradio"][aria-checked="true"]');
+  const checked = layoutMenu(page).locator('[role="menuitemradio"][aria-checked="true"]');
   await expect(checked).toHaveCount(1);
   await expect(checked).toHaveAttribute('aria-label', layoutLabelOf(TWO_PANE_LAYOUT_ID));
 });
@@ -142,10 +114,10 @@ test('picking 2 columns from one EURUSD chart shows two panes and one new chart 
   await chooseLayout(page, '2 columns');
   await expect(page.locator('.chart-pane')).toHaveCount(2);
   const history = await waitForNewChartHistory(page);
-  expect(history.chartId).not.toBe(STUB_CHART_ID);
-  expect(history.symbol).toBe('EURUSD');
-  expect(history.timeframe).toBe('M5');
-  await expect.poll(async () => (await invocationsByCommand(page, 'create_chart')).length).toBe(1);
+  expect(history.args.chartId).not.toBe(STUB_CHART_ID);
+  expect(history.args.symbol).toBe('EURUSD');
+  expect(history.args.timeframe).toBe('M5');
+  await expect.poll(async () => (await invocationsOf(page, 'create_chart')).length).toBe(1);
 });
 
 test('One chart leaves one pane with one shown chart and 2 columns returns the second without creating it', async ({
@@ -153,8 +125,8 @@ test('One chart leaves one pane with one shown chart and 2 columns returns the s
 }) => {
   await openSingleEurUsdChart(page);
   await chooseLayout(page, '2 columns');
-  const created = await waitForNewChartHistory(page);
-  await expect.poll(async () => (await invocationsByCommand(page, 'create_chart')).length).toBe(1);
+  const createdChartId = String((await waitForNewChartHistory(page)).args.chartId);
+  await expect.poll(async () => (await invocationsOf(page, 'create_chart')).length).toBe(1);
   const beforeOne = (await stubInvocations(page)).length;
   await chooseLayout(page, 'One chart');
   await expect(page.locator('.chart-pane')).toHaveCount(1);
@@ -162,8 +134,8 @@ test('One chart leaves one pane with one shown chart and 2 columns returns the s
   const beforeBack = (await stubInvocations(page)).length;
   await chooseLayout(page, '2 columns');
   await expect(page.locator('.chart-pane')).toHaveCount(2);
-  await expect.poll(() => shownIdsAfter(page, beforeBack)).toEqual([STUB_CHART_ID, created.chartId]);
-  expect((await invocationsByCommand(page, 'create_chart')).length).toBe(1);
+  await expect.poll(() => shownIdsAfter(page, beforeBack)).toEqual([STUB_CHART_ID, createdChartId]);
+  expect((await invocationsOf(page, 'create_chart')).length).toBe(1);
 });
 
 test('a trend line on the second pane survives One chart until 2 columns returns', async ({ page }) => {
