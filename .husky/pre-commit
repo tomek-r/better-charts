@@ -14,3 +14,4 @@ pnpm test:e2e
 $PY scripts/check_tick_reader.py
 $PY scripts/mock_mt5_bridge.py --self-test
 $PY scripts/capture_reconcile_snapshot.py --self-test
+$PY scripts/test_release_licences.py

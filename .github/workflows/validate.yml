@@ -52,6 +52,7 @@ jobs:
           # profile change keeps restoring a cache whose artifacts no longer match, and every dependency rebuilds.
           key: ${{ hashFiles('Cargo.toml') }}
       - run: cargo fetch --locked
+      - run: python scripts/test_release_licences.py
       - run: cargo test --workspace --locked --offline
       - run: cargo clippy --workspace --all-targets --locked --offline -- -D warnings
       - run: pnpm check
