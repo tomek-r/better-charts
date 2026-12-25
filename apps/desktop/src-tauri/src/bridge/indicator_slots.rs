@@ -3,26 +3,20 @@
 //! one entry per caller key, ordered oldest first, and a newer request for a key
 //! replaces the older one together with the response it still awaited.
 //!
-//! A route whose requests the history reader serves one at a time claims one
-//! entry and asks for the next only once that one was answered or failed, letting
-//! a feed-following request go before the other waiting ones but never twice in a
-//! row while another one waits ([`LatestPerKeySlots::claim_next`]); the series
-//! route, which the history reader serves several pages of at once, claims every
-//! waiting entry ([`LatestPerKeySlots::claim_waiting`]).
+//! A route the history reader serves one request at a time claims one entry and
+//! asks for the next only once that one was answered or failed, letting a
+//! feed-following request go before the other waiting ones but never twice in a
+//! row while another one waits ([`LatestPerKeySlots::claim_next`]); a route the
+//! reader serves several pages of at once claims every waiting entry.
 //!
 //! Each route keeps its slots apart from the chart's own slots and from the tick
-//! profile's request, so a read can neither displace those requests nor be
-//! consumed as one.
-//!
-//! The slots of the open charts are shared by what two charts ask for: a waiting
-//! request that asks the same question as one a claim just put on the wire takes
-//! that request's id and claim time ([`join_claimed_reads`]), so one write and
-//! one answer serve both. Only a read that was already waiting when the request
-//! was claimed may join it: it asked before the write went out, while a read
-//! queued after the claim must be answered by data read after it. The answer of
-//! an id — the page, the correlated error or the counted footprint page — reaches
-//! every read that awaits it, on every open chart and also when two reads of one
-//! chart await it ([`take_awaited_reads`], [`answer_every_read`]).
+//! profile's request, so a read can neither displace those requests nor be consumed
+//! as one. The slots of the open charts are shared: a waiting request that asks the
+//! same question as one a claim just put on the wire takes that request's id and
+//! claim time ([`join_claimed_reads`]), and the answer of an id reaches every read
+//! that awaits it, on every open chart and when two reads of one chart await it.
+//! Only a read already waiting when the request was claimed may join it: a read
+//! queued after the claim must be answered by data read after it.
 
 use super::{claim_for_session, BridgeState, Inbound, InboundOutcome};
 use std::{
@@ -40,19 +34,16 @@ pub(crate) trait KeyedRoute: Clone {
     /// Keys this route keeps at once, queued or awaited; a request for a new key
     /// beyond the bound drops the oldest one.
     const MAX_KEYS: usize;
-    /// Request-id family of the route. The history reader echoes it on the
-    /// answer and on a correlated error, which is how a frame finds the key it
-    /// answers.
+    /// Request-id family of the route, echoed by the history reader on the answer
+    /// and on a correlated error, which is how a frame finds the key it answers.
     const ID_PREFIX: &'static str;
     /// The caller's routing key, echoed back unchanged on the answer.
     fn key(&self) -> &str;
     /// Whether `other` asks the same question, so one write and one answer serve
-    /// both: only what goes on the wire counts, never the caller key or the chart
-    /// that asked.
+    /// both: only what goes on the wire counts, never the caller key or the chart.
     fn asks_the_same(&self, other: &Self) -> bool;
-    /// Whether the request follows the live feed, asking for the newest ticks
-    /// after every quote: the single-flight claim lets it go before other
-    /// waiting work, though never twice in a row while other work waits.
+    /// Whether the request follows the live feed, asking for the newest ticks after
+    /// every quote; the single-flight claim prefers it, never twice in a row.
     fn follows_feed(&self) -> bool {
         false
     }
@@ -62,24 +53,22 @@ pub(crate) trait KeyedRoute: Clone {
 #[derive(Debug)]
 struct Slot<Request> {
     request: Request,
-    /// The id the request was written with; `None` while it waits for the wire.
+    /// `None` while the request waits for the wire.
     request_id: Option<String>,
-    /// When the request was claimed for the wire, for the routes that keep one
-    /// request in flight and fail it once it waited too long. `None` while it
-    /// waits, and for a route the EA serves several requests of at once.
+    /// When the request was claimed for the wire, for the routes that fail a request
+    /// that waited too long. `None` while it waits, and for a route the EA serves
+    /// several requests of at once.
     claimed_at: Option<Instant>,
 }
 
-/// A queued request claimed for the wire.
 #[derive(Debug)]
 pub(crate) struct OutboundSlot<Request> {
     pub(crate) request_id: String,
     pub(crate) request: Request,
 }
 
-/// Stamps `entry` with a fresh id of the route and records when it was claimed
-/// for the wire — `None` for a route the EA serves several requests of at once —
-/// and returns the request to write under that id.
+/// Gives `entry` a fresh id of the route and the moment it was claimed, and
+/// answers the request to write under that id.
 fn stamp<Request: KeyedRoute>(
     entry: &mut Slot<Request>,
     next_request_id: &AtomicU64,
@@ -98,9 +87,8 @@ fn stamp<Request: KeyedRoute>(
     }
 }
 
-/// Queued and awaited requests of one route, one entry per caller key and
-/// ordered oldest first, so a request beyond the route's bound drops the oldest
-/// key.
+/// Queued and awaited requests of one route, one entry per caller key and ordered
+/// oldest first.
 #[derive(Debug)]
 pub(crate) struct LatestPerKeySlots<Request> {
     entries: Vec<Slot<Request>>,
@@ -119,9 +107,9 @@ impl<Request> Default for LatestPerKeySlots<Request> {
 }
 
 impl<Request: KeyedRoute> LatestPerKeySlots<Request> {
-    /// Queues `request`, replacing every trace of its key and, beyond the
-    /// route's bound, the oldest key. Replacing the awaited request frees the
-    /// route's wire slot, because that answer can no longer be asked for.
+    /// Replaces every trace of the request's key and, beyond the route's bound, the
+    /// oldest key. A replaced awaited request frees the wire slot, because its answer
+    /// can no longer be asked for.
     pub(crate) fn queue(&mut self, request: Request) {
         self.forget(request.key());
         if self.entries.len() >= Request::MAX_KEYS {
@@ -134,17 +122,13 @@ impl<Request: KeyedRoute> LatestPerKeySlots<Request> {
         });
     }
 
-    /// Drops the queued or awaited request of `key`; an unknown key changes
-    /// nothing.
     pub(crate) fn forget(&mut self, key: &str) {
         self.entries.retain(|entry| entry.request.key() != key);
     }
 
-    /// Assigns an id to every queued request and returns them for the wire. The
-    /// id is recorded before the write on purpose: a request queued for the same
-    /// key meanwhile supersedes it, and its response then finds no id to answer.
-    /// A route the EA serves several pages of at once keeps no claim time for
-    /// them, so a read that joins one of them never expires.
+    /// Assigns an id to every queued request and returns them for the wire. The id is
+    /// recorded before the write on purpose: a request queued for the same key
+    /// meanwhile supersedes it, and its response then finds no id to answer.
     pub(crate) fn claim_waiting(
         &mut self,
         next_request_id: &AtomicU64,
@@ -156,16 +140,15 @@ impl<Request: KeyedRoute> LatestPerKeySlots<Request> {
             .collect()
     }
 
-    /// Claims the next waiting request for the wire and stamps the claim with
-    /// `now`, or answers `None` while a request still awaits its answer: a route
-    /// a peer serves one request at a time asks for nothing more until that
-    /// answer arrives, or the awaited request fails.
+    /// Claims the next waiting request for the wire and stamps the claim with `now`,
+    /// or answers `None` while a request still awaits its answer: a route a peer
+    /// serves one request at a time asks for nothing more until that answer arrives
+    /// or the awaited request fails.
     ///
-    /// A request that follows the live feed goes before the other waiting ones,
-    /// so the chart's forming tick bar is not held behind a queued history page,
-    /// but never twice in a row while another one waits, so a live tail that
-    /// re-queues after every answer starves no history page. Without a
-    /// feed-following request waiting, the oldest goes first.
+    /// A request that follows the live feed goes before the other waiting ones, so
+    /// the chart's forming tick bar is not held behind a queued history page, but
+    /// never twice in a row while another one waits, so a live tail that re-queues
+    /// after every answer starves no history page.
     pub(crate) fn claim_next(
         &mut self,
         next_request_id: &AtomicU64,
@@ -180,10 +163,9 @@ impl<Request: KeyedRoute> LatestPerKeySlots<Request> {
         Some(stamp(entry, next_request_id, Some(now)))
     }
 
-    /// The index of the entry the next claim takes: the oldest waiting one whose
-    /// feed-following is the opposite of the request claimed last, so a
-    /// feed-following request goes first and, once it went, the work waiting
-    /// behind it follows; or else the oldest waiting one.
+    /// The oldest waiting entry whose feed-following is the opposite of the request
+    /// claimed last, so a feed-following request goes first and the work waiting
+    /// behind it follows; or else the oldest waiting entry.
     fn next_waiting_index(&self) -> Option<usize> {
         let wanted_follows_feed = !self.last_claim_followed_feed;
         self.entries
@@ -198,27 +180,21 @@ impl<Request: KeyedRoute> LatestPerKeySlots<Request> {
             })
     }
 
-    /// Whether one of the route's requests is written and still awaits its
-    /// answer.
     pub(crate) fn is_awaited(&self) -> bool {
         self.entries.iter().any(|entry| entry.request_id.is_some())
     }
 
-    /// Whether `request_id` is the id of one of the route's awaited requests.
     pub(crate) fn awaits(&self, request_id: &str) -> bool {
         self.entries
             .iter()
             .any(|entry| entry.request_id.as_deref() == Some(request_id))
     }
 
-    /// Joins every waiting request that asks the same question as one of the
-    /// `claimed` requests, which a claim just put on the wire: it takes that
-    /// request's id, so the same answer reaches both reads, and `claimed_at` for
-    /// the routes that expire a claim, so on a route the EA serves one request at
-    /// a time both expire together — `None` for a route it serves several
-    /// requests of at once. Only an entry still waiting joins: a read queued
-    /// after the claim asked after the write went out, so the answer of that
-    /// write cannot serve it.
+    /// Gives every waiting request that asks the same question as one of `claimed`,
+    /// which a claim just put on the wire, that request's id, so one answer reaches
+    /// both reads, and `claimed_at`, so on a route the EA serves one request at a
+    /// time both expire together. Only an entry still waiting joins: a read queued
+    /// after the claim asked after the write went out.
     fn join_claimed(&mut self, claimed: &[OutboundSlot<Request>], claimed_at: Option<Instant>) {
         for entry in self
             .entries
@@ -254,9 +230,9 @@ impl<Request: KeyedRoute> LatestPerKeySlots<Request> {
         released
     }
 
-    /// Removes and returns the waiting requests — those not on the wire yet —
-    /// that `answerable` accepts, in the order they were queued. An awaited
-    /// request is never touched: its answer is still on its way to it.
+    /// Removes and returns the waiting requests `answerable` accepts, in the order
+    /// they were queued; an awaited request is never touched, because its answer is
+    /// still on its way to it.
     pub(crate) fn take_waiting(
         &mut self,
         mut answerable: impl FnMut(&Request) -> bool,
@@ -264,10 +240,8 @@ impl<Request: KeyedRoute> LatestPerKeySlots<Request> {
         self.take_entries(|entry| entry.request_id.is_none() && answerable(&entry.request))
     }
 
-    /// Removes and returns every request awaited under `request_id`: two reads of
-    /// one chart, and two charts, may await one write, and the same answer
-    /// answers all of them. Empty for an id this route no longer awaits, which
-    /// the caller ignores.
+    /// Removes and returns every request awaited under `request_id`: two reads of one
+    /// chart, and two charts, may await one write, and one answer answers them all.
     pub(crate) fn take_awaited(&mut self, request_id: &str) -> Vec<Request> {
         self.take_entries(|entry| entry.request_id.as_deref() == Some(request_id))
     }
@@ -287,9 +261,6 @@ impl<Request: KeyedRoute> LatestPerKeySlots<Request> {
         taken.pop()
     }
 
-    /// Splits the entries in two, returning the request of every entry `accepted`
-    /// takes — waiting or awaited — and keeping the rest in the order they were
-    /// queued.
     fn take_entries(&mut self, mut accepted: impl FnMut(&Slot<Request>) -> bool) -> Vec<Request> {
         let mut taken = Vec::new();
         let mut kept = Vec::with_capacity(self.entries.len());
@@ -304,10 +275,10 @@ impl<Request: KeyedRoute> LatestPerKeySlots<Request> {
         taken
     }
 
-    /// Removes and returns one awaited request once it has waited `timeout` or
-    /// longer: its answer can no longer come, and the route's wire slot must be
-    /// freed for the requests queued behind it. The caller takes them until none
-    /// is left, so a read that joined another's claim expires with it.
+    /// Removes and returns one awaited request once it has waited `timeout` or longer:
+    /// its answer can no longer come, and the wire slot must be freed for the requests
+    /// queued behind it. The caller takes them until none is left, so a read that
+    /// joined another's claim expires with it.
     pub(crate) fn take_expired(
         &mut self,
         now: Instant,
@@ -331,16 +302,14 @@ impl<Request: KeyedRoute> LatestPerKeySlots<Request> {
     }
 }
 
-/// The slots of one route on one chart, as the sharing across open charts reaches
-/// them.
+/// The slots of one route on one chart, as the sharing across open charts reaches them.
 type ChartSlots<'a, Route> = MutexGuard<'a, LatestPerKeySlots<Route>>;
 
-/// Joins every open chart's waiting request to the `claimed` request of the same
-/// route that asks the same question, so two charts asking it share one write
-/// and one answer. Only a read that was already waiting when the request was
-/// claimed joins: it asked before the write went out, so the answer the write
-/// brings can serve it, while a read queued after the claim must be answered by
-/// data read after it. One chart's slots are locked at a time.
+/// Joins every open chart's waiting request to the `claimed` one of the same route
+/// that asks the same question, so two charts share one write and one answer. Only a
+/// read already waiting when the request was claimed joins: a read queued after the
+/// claim must be answered by data read after it. One chart's slots are locked at a
+/// time.
 pub(crate) fn join_claimed_reads<Route: KeyedRoute>(
     state: &BridgeState,
     slots: for<'a> fn(&'a BridgeState) -> ChartSlots<'a, Route>,
@@ -355,10 +324,9 @@ pub(crate) fn join_claimed_reads<Route: KeyedRoute>(
     }
 }
 
-/// Every read of every open chart that awaits `request_id`, taken out of its
-/// chart's slots together with the chart that asked; empty when no chart awaits
-/// it. Two reads of one chart may await one id and both are taken, because the
-/// same answer reaches both.
+/// Every read of every open chart that awaits `request_id`, taken out of its chart's
+/// slots together with the chart that asked; two reads of one chart may await one id,
+/// and both are taken because the same answer reaches both.
 pub(crate) fn take_awaited_reads<Route: KeyedRoute>(
     state: &BridgeState,
     request_id: &str,
@@ -373,10 +341,10 @@ pub(crate) fn take_awaited_reads<Route: KeyedRoute>(
     reads
 }
 
-/// Answers every read `reads` holds, one read at a time, and answers the first
-/// frame error one of them met; `Continue` once every read was answered, and
-/// `None` when no read awaited the id. `answer` handles one read and answers the
-/// error outcome it met, `None` when it could answer the read.
+/// Answers every read `reads` holds, one read at a time, and answers the first frame
+/// error one of them met; `Continue` once every read was answered, `None` when no
+/// read awaited the id. `answer` answers the error outcome it met, `None` when it
+/// could answer the read.
 pub(crate) fn answer_every_read<Route>(
     reads: Vec<(BridgeState, Route)>,
     answer: impl Fn(BridgeState, Route) -> Option<InboundOutcome>,
@@ -396,10 +364,9 @@ pub(crate) fn answer_every_read<Route>(
     Some(failure.unwrap_or(InboundOutcome::Continue))
 }
 
-/// Ends every read of `slots`' route that awaits `request_id` — of every open
-/// chart, and two reads of one chart with them — each under `fail`, and answers
-/// that the frame was handled: a stale id, whose reads were answered or replaced,
-/// ends nothing, which the caller ignores.
+/// Ends every read of `slots`' route that awaits `request_id` — of every open chart,
+/// and two reads of one chart with them — each under `fail`, and answers that the
+/// frame was handled: a stale id ends nothing, which the caller ignores.
 pub(crate) fn fail_awaited_reads<Route: KeyedRoute>(
     inbound: &Inbound<'_>,
     request_id: &str,

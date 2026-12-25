@@ -22,11 +22,10 @@ pub(crate) struct ChartId(String);
 impl ChartId {
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
         let length_allowed = !text.is_empty() && text.len() <= MAX_CHART_ID_LEN;
-        if length_allowed && text.chars().all(is_id_character) {
-            Ok(Self(text.to_string()))
-        } else {
-            Err(INVALID_CHART_ID.to_string())
+        if !length_allowed || !text.chars().all(is_id_character) {
+            return Err(INVALID_CHART_ID.to_string());
         }
+        Ok(Self(text.to_string()))
     }
 
     pub(crate) fn as_str(&self) -> &str {
@@ -35,7 +34,6 @@ impl ChartId {
 }
 
 impl Default for ChartId {
-    /// The id used when no saved chart could be read.
     fn default() -> Self {
         Self(DEFAULT_CHART_ID.to_string())
     }
@@ -78,21 +76,20 @@ impl ChartRegistry {
         &self.active
     }
 
-    /// The active chart and its slots; the registry always holds the active
-    /// chart open.
+    /// The registry always holds the active chart open.
     pub(crate) fn active_chart(&self) -> (ChartId, ChartSlots) {
         let active = self.active();
         let slots = self.slots_of(active).unwrap_or_default();
         (active.clone(), slots)
     }
 
-    /// The chart's slots; clones of them share the same underlying slots.
+    /// Clones of the slots share the same underlying slots.
     pub(crate) fn slots_of(&self, id: &ChartId) -> Option<ChartSlots> {
         let chart = self.charts.iter().find(|chart| &chart.id == id)?;
         Some(chart.slots.clone())
     }
 
-    /// The open charts in the order they are shown, each with its slots.
+    /// The open charts, in the order they are shown.
     pub(crate) fn charts(&self) -> Vec<(ChartId, ChartSlots)> {
         self.charts
             .iter()
@@ -100,8 +97,7 @@ impl ChartRegistry {
             .collect()
     }
 
-    /// Replaces the open charts and the active one. Every check runs before
-    /// anything changes, so a refusal leaves the registry as it was.
+    /// Every check runs before anything changes, so a refusal leaves the registry as it was.
     pub(crate) fn show(&mut self, ids: Vec<ChartId>, active: ChartId) -> Result<(), String> {
         if ids.is_empty() || ids.len() > MAX_OPEN_CHARTS {
             return Err(CHART_COUNT_OUT_OF_RANGE.to_string());
@@ -117,8 +113,7 @@ impl ChartRegistry {
         Ok(())
     }
 
-    /// The open charts to hold for `ids`: a chart that was already open keeps
-    /// its slots, a new one starts with empty slots.
+    /// A chart already open keeps its slots; a new one starts empty.
     fn charts_for(&self, ids: Vec<ChartId>) -> Vec<OpenChart> {
         ids.into_iter()
             .map(|id| {

@@ -1,4 +1,4 @@
-import type { ChartDirection, ChartLayout } from './chartLayouts';
+import type { ChartLayout } from './chartLayouts';
 
 export interface ChartLayoutSizes {
   readonly groups: readonly number[];
@@ -14,16 +14,8 @@ export interface ChartPaneRect {
 
 const SUM_TOLERANCE = 1e-6;
 
-function sumFractions(fractions: readonly number[]): number {
-  return fractions.reduce((total, fraction) => total + fraction, 0);
-}
-
-function isPositiveFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0;
-}
-
 function isUnitSum(fractions: readonly number[]): boolean {
-  return Math.abs(sumFractions(fractions) - 1) <= SUM_TOLERANCE;
+  return Math.abs(fractions.reduce((total, fraction) => total + fraction, 0) - 1) <= SUM_TOLERANCE;
 }
 
 function readUnitFractions(value: unknown, expectedLength: number): readonly number[] | undefined {
@@ -33,7 +25,7 @@ function readUnitFractions(value: unknown, expectedLength: number): readonly num
   const entries: readonly unknown[] = value;
   const fractions: number[] = [];
   for (const entry of entries) {
-    if (!isPositiveFiniteNumber(entry)) {
+    if (typeof entry !== 'number' || !Number.isFinite(entry) || entry <= 0) {
       return undefined;
     }
     fractions.push(entry);
@@ -53,49 +45,25 @@ export function evenLayoutSizes(layout: ChartLayout): ChartLayoutSizes {
   };
 }
 
-function readObject(value: unknown): Record<string, unknown> | undefined {
-  if (typeof value !== 'object' || value === null) {
-    return undefined;
+export function readLayoutSizes(layout: ChartLayout, raw: unknown): ChartLayoutSizes {
+  if (typeof raw !== 'object' || raw === null) {
+    return evenLayoutSizes(layout);
   }
-  return value as Record<string, unknown>;
-}
-
-function readValidSizes(layout: ChartLayout, raw: unknown): ChartLayoutSizes | undefined {
-  const record = readObject(raw);
-  if (record === undefined) {
-    return undefined;
-  }
+  const record = raw as Record<string, unknown>;
   const groups = readUnitFractions(record.groups, layout.groups.length);
   const rawPanes = record.panes;
   if (groups === undefined || !Array.isArray(rawPanes) || rawPanes.length !== layout.groups.length) {
-    return undefined;
+    return evenLayoutSizes(layout);
   }
   const panes: (readonly number[])[] = [];
   for (const [groupIndex, paneCount] of layout.groups.entries()) {
     const paneSizes = readUnitFractions(rawPanes[groupIndex], paneCount);
     if (paneSizes === undefined) {
-      return undefined;
+      return evenLayoutSizes(layout);
     }
     panes.push(paneSizes);
   }
   return { groups, panes };
-}
-
-export function readLayoutSizes(layout: ChartLayout, raw: unknown): ChartLayoutSizes {
-  return readValidSizes(layout, raw) ?? evenLayoutSizes(layout);
-}
-
-function paneRect(
-  direction: ChartDirection,
-  groupOffset: number,
-  groupFraction: number,
-  paneOffset: number,
-  paneFraction: number,
-): ChartPaneRect {
-  if (direction === 'rows') {
-    return { left: paneOffset, top: groupOffset, width: paneFraction, height: groupFraction };
-  }
-  return { left: groupOffset, top: paneOffset, width: groupFraction, height: paneFraction };
 }
 
 export function layoutPaneRects(layout: ChartLayout, sizes: ChartLayoutSizes): ChartPaneRect[] {
@@ -105,7 +73,11 @@ export function layoutPaneRects(layout: ChartLayout, sizes: ChartLayoutSizes): C
     const paneFractions = sizes.panes[groupIndex] ?? [];
     let paneOffset = 0;
     for (const paneFraction of paneFractions) {
-      rects.push(paneRect(layout.direction, groupOffset, groupFraction, paneOffset, paneFraction));
+      const rect =
+        layout.direction === 'rows'
+          ? { left: paneOffset, top: groupOffset, width: paneFraction, height: groupFraction }
+          : { left: groupOffset, top: paneOffset, width: groupFraction, height: paneFraction };
+      rects.push(rect);
       paneOffset += paneFraction;
     }
     groupOffset += groupFraction;

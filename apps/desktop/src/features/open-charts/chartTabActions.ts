@@ -1,11 +1,16 @@
 import type { ChartGroup, ChartSelection, SavedChart } from '../chart-groups/chartGroups';
-import type { ChartGroupsBackend } from '../chart-groups/chartGroupsBackend';
-import { chartsForLayout } from './chartsForLayout';
-import { chartIdsOf, enterPlan, queueTabSave, savedGroupById, type LayoutPlan } from './openChartActions';
-import type { OpenChart } from './openChart';
-import { openingChartOf, savedTabsOf, type OpenChartsFields, type OpenChartsStore } from './openChartsStore';
+import { chartWithSelection, chartsForLayout } from './chartsForLayout';
+import {
+  chartIdsOf,
+  enterPlan,
+  queueTabSave,
+  savedGroupById,
+  type LayoutPlan,
+  type QueuedChartActions,
+} from './openChartActions';
+import { openingChartOf, savedTabsOf, type OpenChartsFields } from './openChartsStore';
 import { shownSelectionOf, type ShownSelection } from './shownSelection';
-import type { WindowSends } from './windowSends';
+import { attemptSend } from './windowSends';
 
 /** What a window can change about its saved tabs: the tab it shows, and which tabs it has. */
 export interface ChartTabActions {
@@ -21,67 +26,38 @@ export interface ChartTabActions {
   reorderTabs(groupIds: readonly string[]): void;
 }
 
-/** What changing the saved tabs takes: the store, the backend, the queue, where a chart opens, refusals. */
-export interface ChartTabActionsOptions {
-  readonly store: OpenChartsStore;
-  readonly backend: ChartGroupsBackend;
-  /** Opens one saved chart of `groups`, which the charts a tab move opens come from. */
-  readonly openChart: (groups: readonly ChartGroup[], chart: SavedChart) => OpenChart;
-  readonly onFailed: (error: unknown) => void;
-  readonly sends: WindowSends;
-}
-
 /** The fewest tabs a window keeps: the last tab has no other tab to show in its place. */
 const FEWEST_TABS = 2;
 
-/** `chart` holding `selection` for `accountKey`, the chart left as it was. */
-function chartHolding(chart: SavedChart, accountKey: string, selection: ChartSelection): SavedChart {
-  return { ...chart, selections: new Map(chart.selections).set(accountKey, selection) };
-}
-
-/** `chart` holding the selection `shown` names, when it names a symbol, a timeframe and an account. */
-function chartShowing(chart: SavedChart, shown: ShownSelection): SavedChart {
-  const { accountKey, symbol, timeframe } = shown;
+function chartShowing(state: OpenChartsFields, chart: SavedChart): SavedChart {
+  const open = state.charts.find((entry) => entry.key === chart.chartId);
+  if (open === undefined) {
+    return chart;
+  }
+  const { accountKey, symbol, timeframe } = shownSelectionOf(open);
   if (accountKey === undefined || symbol === undefined || timeframe === undefined) {
     return chart;
   }
-  return chartHolding(chart, accountKey, { symbol, timeframe });
+  return chartWithSelection(chart, accountKey, { symbol, timeframe });
 }
 
-/** The open chart `chartId` belongs to, absent while the window has no chart of that id open. */
-function openChartById(state: OpenChartsFields, chartId: string): OpenChart | undefined {
-  return state.charts.find((chart) => chart.key === chartId);
-}
-
-/** `group` with each of its charts the window has open holding the selection that chart shows right now. */
-function groupWithShownSelections(state: OpenChartsFields, group: ChartGroup): ChartGroup {
-  const charts = group.charts.map((chart) => {
-    const open = openChartById(state, chart.chartId);
-    return open === undefined ? chart : chartShowing(chart, shownSelectionOf(open));
-  });
-  return { ...group, charts };
-}
-
-/** `tabs` with the tab the window leaves standing in for its own entry, its charts' shown selections kept. */
-function tabsLeftBehind(state: OpenChartsFields, tabs: readonly ChartGroup[], left: ChartGroup): readonly ChartGroup[] {
-  const kept = groupWithShownSelections(state, left);
-  return tabs.map((entry) => (entry.groupId === kept.groupId ? kept : entry));
-}
-
-/** The plan's tab as the store holds it now, with the charts the plan completed. */
-function targetTabOf(state: OpenChartsFields, plan: LayoutPlan): ChartGroup {
-  const saved = savedTabsOf(state).find((tab) => tab.groupId === plan.target.groupId);
-  return { ...(saved ?? plan.target), charts: plan.groupCharts };
-}
-
-/** The tabs the window holds after moving onto `target`: the store's tabs now, target's charts and the left shown. */
+/** `target` in its tab's place, with the tab the window leaves holding the selections its open charts show. */
 function tabsAfterMove(state: OpenChartsFields, target: ChartGroup): readonly ChartGroup[] {
   const tabs = savedTabsOf(state);
   const withTarget = tabs.some((tab) => tab.groupId === target.groupId)
     ? tabs.map((tab) => (tab.groupId === target.groupId ? target : tab))
     : [...tabs, target];
   const left = state.group;
-  return left === undefined ? withTarget : tabsLeftBehind(state, withTarget, left);
+  if (left === undefined) {
+    return withTarget;
+  }
+  const kept = { ...left, charts: left.charts.map((chart) => chartShowing(state, chart)) };
+  return withTarget.map((entry) => (entry.groupId === kept.groupId ? kept : entry));
+}
+
+function tabWithLoadedCharts(state: OpenChartsFields, loaded: readonly ChartGroup[], groupId: string): ChartGroup {
+  const stored = savedGroupById(savedTabsOf(state), groupId);
+  return { ...stored, charts: savedGroupById(loaded, groupId).charts };
 }
 
 /** The tab to show in the place of `groupId`: its right neighbour, else its left one. */
@@ -109,78 +85,51 @@ function trimmedName(name: string | undefined): string | undefined {
   return trimmed === undefined || trimmed === '' ? undefined : trimmed;
 }
 
-/** Whether `groupIds` names every tab of `tabs` once and nothing else. */
 function sameTabs(tabs: readonly ChartGroup[], groupIds: readonly string[]): boolean {
   return groupIds.length === tabs.length && tabs.every((tab) => groupIds.includes(tab.groupId));
 }
 
 /**
- * How a window changes its saved tabs: one tab on screen at a time, every move, close, rename and reorder
- * taking its turn in the window's queue, so a layout change and a tab change never overtake each other.
+ * How a window changes its saved tabs: every move, close, rename and reorder takes its turn in the window's
+ * queue, so a layout change and a tab change never overtake each other.
  */
-export function createChartTabActions({
-  store,
-  backend,
-  openChart,
-  onFailed,
-  sends,
-}: ChartTabActionsOptions): ChartTabActions {
-  /** The tabs the backend loads; a refused load is reported and answers none. */
-  const loadTabs = async (): Promise<readonly ChartGroup[] | undefined> => {
-    try {
-      return await backend.loadGroups();
-    } catch (error: unknown) {
-      onFailed(error);
-      return undefined;
-    }
-  };
+export function createChartTabActions(options: QueuedChartActions): ChartTabActions {
+  const { store, backend, openChart, onFailed, sends } = options;
 
-  /** Makes `groupId` the backend's active tab; a refusal is reported and the window keeps the tab it shows. */
-  const activateTab = async (groupId: string): Promise<void> => {
-    try {
-      await backend.activateGroup(groupId);
-    } catch (error: unknown) {
-      onFailed(error);
-    }
-  };
+  /** The tabs the backend loads, none after reporting a refused load. */
+  const loadTabs = (): Promise<readonly ChartGroup[] | undefined> => attemptSend(() => backend.loadGroups(), onFailed);
 
   /** Completes the target's layout, shows its charts and opens them, or reports the refusal and answers none. */
-  const planTabCharts = async (target: ChartGroup, tabs: readonly ChartGroup[]): Promise<LayoutPlan | undefined> => {
-    try {
+  const planTabCharts = (target: ChartGroup, tabs: readonly ChartGroup[]): Promise<LayoutPlan | undefined> =>
+    attemptSend(async () => {
       const { shownCharts, groupCharts } = await chartsForLayout(backend, target, target.layout);
       const toldKey = openingChartOf(target, shownCharts).chartId;
       await backend.showCharts(chartIdsOf(shownCharts), toldKey);
       const openCharts = shownCharts.map((chart) => openChart(tabs, chart));
       return { groups: tabs, target, groupCharts, openCharts, toldKey };
-    } catch (error: unknown) {
-      onFailed(error);
-      return undefined;
-    }
-  };
+    }, onFailed);
 
-  /** The plan for the tab `groupId` names: the store's own tab with its loaded group's charts, laid out. */
   const planShownTab = async (groupId: string): Promise<LayoutPlan | undefined> => {
     const loaded = await loadTabs();
     if (loaded === undefined) {
       return undefined;
     }
-    try {
-      const stored = savedGroupById(savedTabsOf(store.getState()), groupId);
-      const target = { ...stored, charts: savedGroupById(loaded, groupId).charts };
-      return await planTabCharts(target, loaded);
-    } catch (error: unknown) {
-      onFailed(error);
+    const state = store.getState();
+    const target = await attemptSend(async () => tabWithLoadedCharts(state, loaded, groupId), onFailed);
+    if (target === undefined) {
       return undefined;
     }
+    return planTabCharts(target, loaded);
   };
 
   /** Moves the window onto the plan's tab, keeping the tabs the store holds now, then makes that tab active. */
   const enterTab = async (plan: LayoutPlan): Promise<void> => {
     sends.acceptedKey = plan.toldKey;
     const state = store.getState();
-    const target = targetTabOf(state, plan);
+    const saved = savedTabsOf(state).find((tab) => tab.groupId === plan.target.groupId);
+    const target: ChartGroup = { ...(saved ?? plan.target), charts: plan.groupCharts };
     enterPlan(store, plan, target, tabsAfterMove(state, target));
-    await activateTab(target.groupId);
+    await attemptSend(() => backend.activateGroup(target.groupId), onFailed);
   };
 
   /** One switch to the tab `groupId` names, answering whether the window moved onto it. */
@@ -204,16 +153,13 @@ export function createChartTabActions({
   };
 
   /** Undoes a group that could not be moved onto: the tab the window had active again, then the new one closed. */
-  const undoCreatedTab = async (left: ChartGroup | undefined, created: ChartGroup): Promise<void> => {
-    try {
+  const undoCreatedTab = (left: ChartGroup | undefined, created: ChartGroup): Promise<void> =>
+    attemptSend(async () => {
       if (left !== undefined) {
         await backend.activateGroup(left.groupId);
       }
       await backend.closeGroup(created.groupId);
-    } catch (error: unknown) {
-      onFailed(error);
-    }
-  };
+    }, onFailed);
 
   /** Creates a tab with `selection` in its chart, or reports the refusal and undoes the group it made. */
   const createTab = async (
@@ -226,7 +172,7 @@ export function createChartTabActions({
       created = await backend.createGroup();
       const chart = onlyChartOf(created);
       await backend.saveSelection({ chartId: chart.chartId, accountKey }, selection);
-      return { ...created, charts: [chartHolding(chart, accountKey, selection)] };
+      return { ...created, charts: [chartWithSelection(chart, accountKey, selection)] };
     } catch (error: unknown) {
       onFailed(error);
       if (created !== undefined) {
@@ -267,7 +213,7 @@ export function createChartTabActions({
     });
   };
 
-  /** One close's turn: the tab on screen first shows a neighbour, and the tab leaves the tabs once closed. */
+  /** One close's turn: the tab on screen first shows a neighbour, and the closed tab leaves the tabs. */
   const closeTabTurn = async (groupId: string): Promise<void> => {
     const tabs = savedTabsOf(store.getState());
     if (tabs.length < FEWEST_TABS || !tabs.some((tab) => tab.groupId === groupId)) {
@@ -279,13 +225,10 @@ export function createChartTabActions({
         return;
       }
     }
-    try {
+    await attemptSend(async () => {
       await backend.closeGroup(groupId);
-    } catch (error: unknown) {
-      onFailed(error);
-      return;
-    }
-    store.setState({ groups: savedTabsOf(store.getState()).filter((tab) => tab.groupId !== groupId) });
+      store.setState({ groups: savedTabsOf(store.getState()).filter((tab) => tab.groupId !== groupId) });
+    }, onFailed);
   };
 
   const closeTab = (groupId: string): void => {
@@ -302,24 +245,19 @@ export function createChartTabActions({
       group: group === undefined ? undefined : withName(group),
       groups: savedTabsOf(state).map(withName),
     });
-    queueTabSave(sends, store, backend, onFailed, groupId);
+    queueTabSave(options, groupId);
   };
 
-  /** Takes the tabs the backend loads again, reporting a refused load. */
-  const restoreTabs = async (): Promise<void> => {
-    const tabs = await loadTabs();
-    if (tabs !== undefined) {
-      store.setState({ groups: tabs });
-    }
-  };
-
-  /** One reorder's turn: a refusal is reported and the order the backend loads is taken again. */
+  /** One reorder's turn: a refused order is reported, and the order the backend loads is taken again. */
   const reorderTurn = async (groupIds: readonly string[]): Promise<void> => {
     try {
       await backend.reorderGroups(groupIds);
     } catch (error: unknown) {
       onFailed(error);
-      await restoreTabs();
+      const tabs = await loadTabs();
+      if (tabs !== undefined) {
+        store.setState({ groups: tabs });
+      }
     }
   };
 

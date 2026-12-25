@@ -6,8 +6,7 @@
 use super::BridgeState;
 use trading_core::protocol::{ChartFeedRequest, ChartFeedsRequest};
 
-/// Whether the connected EA negotiated following the feed of every open chart
-/// through `chart_feeds_request`; off until its hello reports the capability.
+/// Off until the connected EA's hello reports the capability.
 pub(crate) fn follows_every_chart(state: &BridgeState) -> bool {
     *state
         .chart_feeds
@@ -15,10 +14,8 @@ pub(crate) fn follows_every_chart(state: &BridgeState) -> bool {
         .expect("chart feeds capability mutex poisoned")
 }
 
-/// The feeds every open chart showing a symbol and timeframe follows, one per
-/// distinct feed with the active chart's first; `active_symbol` is the symbol
-/// the active chart shows, `None` while it shows no window. `None` when no
-/// chart shows a window.
+/// The distinct feeds the open charts follow, the active chart's first, with the symbol that
+/// chart shows; `None` when no chart shows a window.
 pub(crate) fn open_chart_feeds(state: &BridgeState) -> Option<ChartFeedsRequest> {
     let mut feeds = Vec::new();
     for chart in state.open_charts() {
@@ -39,8 +36,7 @@ pub(crate) fn open_chart_feeds(state: &BridgeState) -> Option<ChartFeedsRequest>
     })
 }
 
-/// The feed the chart's own market asks the EA to follow, when the market has
-/// both a symbol and a timeframe.
+/// The chart market's own feed, `None` until it has both a symbol and a timeframe.
 pub(crate) fn chart_feed(chart: &BridgeState) -> Option<ChartFeedRequest> {
     let market = chart.market.lock().expect("market mutex poisoned");
     let symbol = market.symbol.clone()?;
@@ -48,10 +44,8 @@ pub(crate) fn chart_feed(chart: &BridgeState) -> Option<ChartFeedRequest> {
     Some(ChartFeedRequest { symbol, timeframe })
 }
 
-/// Queues the feed the EA's socket writes next: with the capability the list
-/// of every open chart's feed in the shared slot, else the chart's own feed
-/// when it is the active chart (a background chart queues nothing). Returns
-/// whether a feed was queued.
+/// Queues the feed the EA's socket writes next and answers whether one was queued; a background
+/// chart queues nothing unless the EA follows every chart.
 pub(crate) fn queue_chart_feed(chart: &BridgeState) -> bool {
     if follows_every_chart(chart) {
         let feeds = open_chart_feeds(chart);

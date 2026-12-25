@@ -116,7 +116,6 @@ export function openChartOfKey(state: OpenChartsFields, key: string): OpenChart 
   return chart;
 }
 
-/** The chart `activeKey` names; a key no chart has is a broken invariant, so it throws naming that key. */
 export function activeChartOf(state: OpenChartsFields): OpenChart {
   return openChartOfKey(state, state.activeKey);
 }

@@ -21,8 +21,8 @@ import {
   activeChartOf,
   createOpenChartsStore,
   openSavedChart,
+  type OpenChartsFields,
   type OpenChartsStore,
-  type SavedChartGroups,
 } from './openChartsStore';
 import { createWindowSends } from './windowSends';
 
@@ -42,31 +42,22 @@ interface OpenChartsValue {
 
 const OpenChartsContext = createContext<OpenChartsValue | null>(null);
 
-/** A caller that provides a store alone names no other chart its window could make active. */
-const NO_ACTIVATION = (): void => undefined;
+const noAction = (): void => undefined;
 
-/** A caller that provides a store alone changes no layout of its window. */
-const NO_LAYOUT_CHANGE = (): void => undefined;
-
-/** A caller that provides a store alone moves no divider of its window. */
-const NO_RESIZE = (): void => undefined;
-
-/** A caller that provides a store alone saves no size its window took. */
-const NO_SAVE_SIZES = (): void => undefined;
-
-/** A caller that provides a store alone stores no sync switch of its window. */
-const NO_SYNC = (): void => undefined;
-
-/** Does nothing, for a caller that provides a store alone and so changes no tab of its window. */
-const NO_TAB_ACTION = (): void => undefined;
-
-/** A caller that provides a store alone changes no tab of its window. */
-const NO_TAB_ACTIONS: ChartTabActions = {
-  showTab: NO_TAB_ACTION,
-  addTab: NO_TAB_ACTION,
-  closeTab: NO_TAB_ACTION,
-  renameTab: NO_TAB_ACTION,
-  reorderTabs: NO_TAB_ACTION,
+/** What a scope given only a store answers with: it changes no chart, layout, divider, sync switch or tab. */
+const NO_ACTIONS: Omit<OpenChartsValue, 'store'> = {
+  tabActions: {
+    showTab: noAction,
+    addTab: noAction,
+    closeTab: noAction,
+    renameTab: noAction,
+    reorderTabs: noAction,
+  },
+  activateChart: noAction,
+  changeLayout: noAction,
+  resizeLayout: noAction,
+  saveLayoutSizes: noAction,
+  setSync: noAction,
 };
 
 /**
@@ -103,27 +94,22 @@ export function OpenChartsProvider({ children }: { children: ReactNode }) {
     let unmounted = false;
     const backend = createTauriChartGroupsBackend();
     const reportFailure = (error: unknown) => notifyError(errorText(error));
-    /** The saved groups a window opens its charts from, as the store reads them. */
-    const savedGroups = (groups: readonly ChartGroup[]): SavedChartGroups => ({
-      groups,
-      backend,
-      onSaveFailed: reportFailure,
-    });
-    // The window's key listeners are effects, so the charts must be mounted and those effects attached
-    // in one synchronous step; without flushSync the window is on screen before its listeners listen
-    // and a key pressed in between is lost.
-    const mountCharts = (next: OpenChartsStore) => {
+
+    const mountWindow = (store: OpenChartsStore): void => {
       // One queue for the window: a layout change and a tab change take their turns in it, so neither
       // overtakes the other.
-      const sends = createWindowSends(next.getState().activeKey);
+      const sends = createWindowSends(store.getState().activeKey);
       /** Opens one saved chart of `groups`, which the charts a tab move opens come from. */
       const openChart = (groups: readonly ChartGroup[], chart: SavedChart): OpenChart =>
-        openSavedChart(shared, savedGroups(groups), chart);
-      const actions = createOpenChartActions({ store: next, backend, openChart, onFailed: reportFailure, sends });
-      const tabActions = createChartTabActions({ store: next, backend, openChart, onFailed: reportFailure, sends });
+        openSavedChart(shared, { groups, backend, onSaveFailed: reportFailure }, chart);
+      const actions = createOpenChartActions({ store, backend, openChart, onFailed: reportFailure, sends });
+      const tabActions = createChartTabActions({ store, backend, openChart, onFailed: reportFailure, sends });
+      // The window's key listeners are effects, so the charts must be mounted and those effects attached
+      // in one synchronous step; without flushSync the window is on screen before its listeners listen and
+      // a key pressed in between is lost.
       flushSync(() =>
         setOpenCharts({
-          store: next,
+          store,
           tabActions,
           activateChart: actions.activateChart,
           changeLayout: actions.changeLayout,
@@ -133,11 +119,35 @@ export function OpenChartsProvider({ children }: { children: ReactNode }) {
         }),
       );
     };
-    // Every other chart command names a chart the backend has open, so it hears which charts are open
-    // before the charts mount and send any command of their own. A refused answer is reported, and the
-    // charts mount anyway rather than leave the window empty.
-    const showThenMount = async (next: OpenChartsStore): Promise<void> => {
-      const { charts, activeKey, group } = next.getState();
+
+    /** Opens the window over the saved groups, mounting its charts however the backend answers them. */
+    const openWindow = async (): Promise<void> => {
+      let groups: readonly ChartGroup[] | undefined;
+      try {
+        groups = await backend.loadGroups();
+      } catch (error: unknown) {
+        if (!unmounted) {
+          // A refused load is reported, and the window opens one chart without a group.
+          reportFailure(error);
+        }
+      }
+      if (unmounted) {
+        return;
+      }
+      let store: OpenChartsStore;
+      if (groups === undefined) {
+        store = createOpenChartsStore(shared);
+      } else {
+        const withCharts = await groupsWithLayoutCharts(backend, groups, reportFailure);
+        if (unmounted) {
+          return;
+        }
+        store = createOpenChartsStore(shared, { groups: withCharts, backend, onSaveFailed: reportFailure });
+      }
+      // Every other chart command names a chart the backend has open, so it hears which charts are open
+      // before the charts mount and send any command of their own. A refused answer is reported, and the
+      // charts mount anyway rather than leave the window empty.
+      const { charts, activeKey, group } = store.getState();
       if (group !== undefined) {
         try {
           await backend.showCharts(
@@ -145,37 +155,16 @@ export function OpenChartsProvider({ children }: { children: ReactNode }) {
             activeKey,
           );
         } catch (error: unknown) {
-          notifyError(errorText(error));
+          reportFailure(error);
         }
-      }
-      if (unmounted) {
-        return;
-      }
-      mountCharts(next);
-    };
-    /** Opens the window over the saved groups `groups`, once the active group has every chart it draws. */
-    const openSavedGroups = async (groups: readonly ChartGroup[]): Promise<void> => {
-      const withCharts = await groupsWithLayoutCharts(backend, groups, reportFailure);
-      if (unmounted) {
-        return;
-      }
-      await showThenMount(createOpenChartsStore(shared, savedGroups(withCharts)));
-    };
-    backend.loadGroups().then(
-      (groups) => {
         if (unmounted) {
           return;
         }
-        return openSavedGroups(groups);
-      },
-      (error: unknown) => {
-        if (unmounted) {
-          return;
-        }
-        notifyError(errorText(error));
-        return showThenMount(createOpenChartsStore(shared));
-      },
-    );
+      }
+      mountWindow(store);
+    };
+
+    void openWindow();
     return () => {
       unmounted = true;
     };
@@ -189,28 +178,18 @@ export function OpenChartsProvider({ children }: { children: ReactNode }) {
 
 /**
  * Provides the open charts a caller already holds, so every surface reads the one store it was given.
- * The actions are the caller's own, so a scope given only a store makes no chart active, changes no layout,
- * moves no divider, stores no sync switch and changes no tab.
+ * The actions are the caller's own, so a scope given only a store changes nothing of its window.
  */
 export function OpenChartsScope({
   store,
-  tabActions = NO_TAB_ACTIONS,
-  activateChart = NO_ACTIVATION,
-  changeLayout = NO_LAYOUT_CHANGE,
-  resizeLayout = NO_RESIZE,
-  saveLayoutSizes = NO_SAVE_SIZES,
-  setSync = NO_SYNC,
+  tabActions = NO_ACTIONS.tabActions,
+  activateChart = NO_ACTIONS.activateChart,
+  changeLayout = NO_ACTIONS.changeLayout,
+  resizeLayout = NO_ACTIONS.resizeLayout,
+  saveLayoutSizes = NO_ACTIONS.saveLayoutSizes,
+  setSync = NO_ACTIONS.setSync,
   children,
-}: {
-  store: OpenChartsStore;
-  tabActions?: ChartTabActions;
-  activateChart?: (key: string) => void;
-  changeLayout?: (layout: ChartLayout) => void;
-  resizeLayout?: (layoutId: string, sizes: ChartLayoutSizes) => void;
-  saveLayoutSizes?: () => void;
-  setSync?: (sync: ChartSync) => void;
-  children: ReactNode;
-}) {
+}: { store: OpenChartsStore; children: ReactNode } & Partial<Omit<OpenChartsValue, 'store'>>) {
   const value = useMemo<OpenChartsValue>(
     () => ({ store, tabActions, activateChart, changeLayout, resizeLayout, saveLayoutSizes, setSync }),
     [store, tabActions, activateChart, changeLayout, resizeLayout, saveLayoutSizes, setSync],
@@ -218,32 +197,30 @@ export function OpenChartsScope({
   return <OpenChartsContext value={value}>{children}</OpenChartsContext>;
 }
 
-/** What the window's open charts are provided as to the surfaces that read them. */
 export function useOpenChartsValue(): OpenChartsValue {
   return useRequiredContext(OpenChartsContext, 'useOpenCharts must be used inside OpenChartsProvider.');
 }
 
-/** The store holding the window's open charts, which the hooks of the window's charts read. */
 export function useOpenChartsStore(): OpenChartsStore {
   return useOpenChartsValue().store;
 }
 
+/** What `selector` reads of the window's open charts, subscribed to the store that holds them. */
+function useOpenChartsState<Selected>(selector: (state: OpenChartsFields) => Selected): Selected {
+  return useStore(useOpenChartsStore(), selector);
+}
+
 /** Every chart the window has open, the active one among them. */
 export function useOpenCharts(): readonly OpenChart[] {
-  const store = useOpenChartsStore();
-  return useStore(store, (state) => state.charts);
+  return useOpenChartsState((state) => state.charts);
 }
 
-/** The chart the window's shared surfaces follow. */
 export function useActiveChart(): OpenChart {
-  const store = useOpenChartsStore();
-  return useStore(store, activeChartOf);
+  return useOpenChartsState(activeChartOf);
 }
 
-/** The key of the chart the window's shared surfaces follow. */
 export function useActiveChartKey(): string {
-  const store = useOpenChartsStore();
-  return useStore(store, (state) => state.activeKey);
+  return useOpenChartsState((state) => state.activeKey);
 }
 
 /** Makes another open chart the window's active one, telling the backend before the group is saved. */
@@ -267,10 +244,8 @@ export function useSetChartSync(): (sync: ChartSync) => void {
   return useOpenChartsValue().setSync;
 }
 
-/** The saved group the window shows, absent while the window has no saved group to open. */
 export function useChartGroup(): ChartGroup | undefined {
-  const store = useOpenChartsStore();
-  return useStore(store, (state) => state.group);
+  return useOpenChartsState((state) => state.group);
 }
 
 /** What the window reads of one open chart while it answers for every open chart at once. */

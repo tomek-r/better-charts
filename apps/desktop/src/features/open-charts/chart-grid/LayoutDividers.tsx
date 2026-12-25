@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -21,7 +22,6 @@ import {
 } from '../../chart/layout/layoutDividers';
 import { useResizeLayout } from '../OpenChartsProvider';
 
-/** How far one arrow key press moves a divider along its axis. */
 const ARROW_STEP_PX = 16;
 
 /** The px each arrow key moves a divider along its axis; a key the divider does not answer is absent. */
@@ -30,7 +30,6 @@ const ARROW_STEPS: Readonly<Record<DividerAxis, Readonly<Record<string, number>>
   y: { ArrowUp: -ARROW_STEP_PX, ArrowDown: ARROW_STEP_PX },
 };
 
-/** One divider's drag as it runs: the sizes it started with, the pointer it follows and the frame it waits on. */
 interface DividerDrag {
   readonly startSizes: ChartLayoutSizes;
   readonly startOffsetPx: number;
@@ -41,7 +40,6 @@ interface DividerDrag {
   frame: number | undefined;
 }
 
-/** What one divider of the grid is drawn and moved with. */
 interface DividerHandleProps {
   readonly layout: ChartLayout;
   readonly sizes: ChartLayoutSizes;
@@ -49,7 +47,6 @@ interface DividerHandleProps {
   readonly rect: ChartPaneRect;
 }
 
-/** What the grid hands its dividers: the layout it draws and the sizes its panes hold. */
 export interface LayoutDividersProps {
   readonly layout: ChartLayout;
   readonly sizes: ChartLayoutSizes;
@@ -59,7 +56,6 @@ function sameFractionList(first: readonly number[], second: readonly number[]): 
   return first.length === second.length && first.every((fraction, index) => fraction === second[index]);
 }
 
-/** Whether two size records hold the very same shares for every group and every pane. */
 function sameSizes(first: ChartLayoutSizes, second: ChartLayoutSizes): boolean {
   if (!sameFractionList(first.groups, second.groups) || first.panes.length !== second.panes.length) {
     return false;
@@ -70,12 +66,10 @@ function sameSizes(first: ChartLayoutSizes, second: ChartLayoutSizes): boolean {
   });
 }
 
-/** Where the pointer stands in the pixels of the page along the divider's axis. */
 function axisOffsetPx(clientX: number, clientY: number, axis: DividerAxis): number {
   return axis === 'x' ? clientX : clientY;
 }
 
-/** The px length the divider's fractions share: the grid's width for a sideways divider, its height for the other. */
 function gridExtentPx(element: HTMLElement, axis: DividerAxis): number {
   const grid = element.parentElement;
   if (grid === null) {
@@ -85,12 +79,7 @@ function gridExtentPx(element: HTMLElement, axis: DividerAxis): number {
   return axis === 'x' ? box.width : box.height;
 }
 
-/** The px one arrow key moves the divider, or zero for a key the divider does not answer. */
-function arrowStepPx(key: string, axis: DividerAxis): number {
-  return ARROW_STEPS[axis][key] ?? 0;
-}
-
-/** The divider's own box: its line centred on the gap, which the stylesheet thickens into the hit area. */
+/** The divider's own box, its line centred on the gap; the stylesheet thickens it into the hit area. */
 function dividerStyle(rect: ChartPaneRect, axis: DividerAxis): CSSProperties {
   const left = `${rect.left * 100}%`;
   const top = `${rect.top * 100}%`;
@@ -100,7 +89,6 @@ function dividerStyle(rect: ChartPaneRect, axis: DividerAxis): CSSProperties {
   return { left, top, width: `${rect.width * 100}%` };
 }
 
-/** The name a divider is read with, unique in the grid: the two panes it separates, by their place. */
 function dividerLabel(divider: LayoutDivider): string {
   if (divider.kind === 'group') {
     return `Resize chart groups ${divider.index + 1} and ${divider.index + 2}`;
@@ -108,7 +96,6 @@ function dividerLabel(divider: LayoutDivider): string {
   return `Resize panes ${divider.index + 1} and ${divider.index + 2} of chart group ${divider.group + 1}`;
 }
 
-/** The key one divider keeps across the grid's renders: the pair of panes it separates. */
 function dividerKey(divider: LayoutDivider): string {
   if (divider.kind === 'group') {
     return `group-${divider.index}`;
@@ -126,30 +113,34 @@ function DividerHandle({ layout, sizes, divider, rect }: DividerHandleProps) {
   const { resizeLayout, saveLayoutSizes } = useResizeLayout();
   const drag = useRef<DividerDrag | undefined>(undefined);
   const captured = useRef<AbortController | undefined>(undefined);
-  /** Whether an arrow key has moved the divider since the store was last told to save that move. */
+  /** Whether an arrow key moved the divider since the store was last told to save that move. */
   const keyMoved = useRef(false);
   const [dragging, setDragging] = useState(false);
   const axis = dividerAxis(layout, divider);
   const orientation = axis === 'x' ? 'vertical' : 'horizontal';
-  const minPanePx = minPanePxOf(axis);
+
+  /** Ends a drag: the pointer listener off the divider and no frame still waiting to move it. */
+  const endDrag = useCallback((session: DividerDrag | undefined): void => {
+    drag.current = undefined;
+    captured.current?.abort();
+    captured.current = undefined;
+    if (session?.frame !== undefined) {
+      cancelAnimationFrame(session.frame);
+      session.frame = undefined;
+    }
+  }, []);
 
   // A divider that leaves the grid mid-drag leaves no listener and no pending frame behind it.
   useEffect(
     () => () => {
-      captured.current?.abort();
-      captured.current = undefined;
-      const session = drag.current;
-      drag.current = undefined;
-      if (session?.frame !== undefined) {
-        cancelAnimationFrame(session.frame);
-      }
+      endDrag(drag.current);
     },
-    [],
+    [endDrag],
   );
 
   /** The sizes a movement of `deltaPx` along the axis leads to, from the sizes `startSizes` holds. */
   const movedFrom = (startSizes: ChartLayoutSizes, deltaPx: number, extentPx: number): ChartLayoutSizes =>
-    dragLayoutDivider({ layout, sizes: startSizes, divider, deltaPx, extentPx, minPanePx });
+    dragLayoutDivider({ layout, sizes: startSizes, divider, deltaPx, extentPx, minPanePx: minPanePxOf(axis) });
 
   /** Puts the drag's movement in the store unless the store already holds it. */
   const applyDelta = (session: DividerDrag, deltaPx: number): ChartLayoutSizes => {
@@ -175,30 +166,18 @@ function DividerHandle({ layout, sizes, divider, rect }: DividerHandleProps) {
     });
   };
 
-  /** Ends a drag: no listener on the divider and no frame still waiting to move it. */
-  const endDrag = (session: DividerDrag): void => {
-    drag.current = undefined;
-    captured.current?.abort();
-    captured.current = undefined;
-    if (session.frame !== undefined) {
-      cancelAnimationFrame(session.frame);
-      session.frame = undefined;
-    }
-    setDragging(false);
-  };
-
-  /** A release keeps what the drag reached and saves it once; a drag that moved nothing saves nothing. */
   const finishDrag = (session: DividerDrag, deltaPx: number): void => {
     endDrag(session);
+    setDragging(false);
     const final = applyDelta(session, deltaPx);
     if (!sameSizes(final, session.startSizes)) {
       saveLayoutSizes();
     }
   };
 
-  /** A cancelled pointer puts the sizes the drag started with back, and saves none of them. */
   const abandonDrag = (session: DividerDrag): void => {
     endDrag(session);
+    setDragging(false);
     if (!sameSizes(session.appliedSizes, session.startSizes)) {
       resizeLayout(layout.id, session.startSizes);
     }
@@ -232,12 +211,9 @@ function DividerHandle({ layout, sizes, divider, rect }: DividerHandleProps) {
     });
   };
 
-  /**
-   * Takes an arrow key along the axis for the divider alone, answering the px it moves it; zero, untouched,
-   * for any other key.
-   */
+  /** Answers the px an arrow key along the axis moves the divider, zero and untouched for any other key. */
   const swallowArrow = (event: ReactKeyboardEvent<HTMLDivElement>): number => {
-    const step = arrowStepPx(event.key, axis);
+    const step = ARROW_STEPS[axis][event.key] ?? 0;
     if (step === 0) {
       return 0;
     }
