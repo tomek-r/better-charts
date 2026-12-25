@@ -1,80 +1,37 @@
 /**
- * Whether the shared bridge state could be read at startup. A chart waits for it before it reads the
- * shared stores, so a chart mounted long after startup still reads the state the shared startup applied.
+ * Startup of the shared bridge state: `settled` answers whether that state could be read. A chart waits for it
+ * before it reads the shared stores, so a chart mounted long after startup still reads the state the shared
+ * startup applied.
  *
- * Settling hands each joined chart its state synchronously, before it returns: React flushes store updates
- * in a microtask, so an await between the shared writes and a chart's writes would let a render show a
- * connected bridge without candles, and the loading screen would flash over the chart.
+ * Settling hands each joined chart its state synchronously, before it returns: React flushes store updates in a
+ * microtask, so an await between the shared writes and a chart's writes would let a render show a connected
+ * bridge without candles, and the loading screen would flash over the chart.
  */
 export interface BridgeStartup {
-  /** Answers whether the shared state could be read; the first settle decides and later ones change nothing. */
   readonly settled: Promise<boolean>;
   /**
-   * Joins a chart with the read of its own state. `onReady` receives that state once startup settled
-   * available and the read answered, called synchronously from `settle` when both already hold. The
-   * returned function leaves: `onReady` is then never called.
+   * `onReady` receives the chart's state once startup settled available and the read answered, synchronously
+   * from `settle` when both already hold. The returned function leaves: `onReady` is then never called.
    */
   join<State>(read: Promise<State>, onReady: (state: State) => void): () => void;
   /** Resolves once every read joined so far answered or failed, so one failing chart never holds up the app. */
   joinedReads(): Promise<void>;
-  /** Settles startup available or unavailable; only the first call decides, and unavailable hands nothing over. */
+  /** Only the first call decides; unavailable hands nothing over. */
   settle(runtimeAvailable: boolean): void;
 }
 
-/** One chart's part in startup, from the read it joined with until it leaves or receives its state. */
 interface StartupJoin {
-  /** Resolves once the read answered or failed; a failed read counts as answered and hands nothing over. */
   readonly answered: Promise<void>;
-  /** Hands the chart its state once startup settled available and the read answered, at most once. */
   handOver(): void;
-  /** Takes the chart out of startup, so no state reaches it afterwards. */
-  leave(): void;
-}
-
-function createStartupJoin<State>(
-  read: Promise<State>,
-  onReady: (state: State) => void,
-  isSettledAvailable: () => boolean,
-): StartupJoin {
-  /** What the read answered with; absent until it answers and after it fails. */
-  let readState: { value: State } | undefined;
-  let handedOver = false;
-  let left = false;
-
-  const handOver = () => {
-    if (left || handedOver || !readState || !isSettledAvailable()) {
-      return;
-    }
-    handedOver = true;
-    onReady(readState.value);
-  };
-
-  const answered = read.then(
-    (state) => {
-      readState = { value: state };
-      handOver();
-    },
-    () => {
-      // A failed read hands over nothing: the chart that made it reports the failure itself.
-    },
-  );
-
-  return {
-    answered,
-    handOver,
-    leave() {
-      left = true;
-    },
-  };
 }
 
 export function createBridgeStartup(): BridgeStartup {
-  let decide: ((runtimeAvailable: boolean) => void) | undefined;
+  let resolveSettled: ((runtimeAvailable: boolean) => void) | undefined;
   const settled = new Promise<boolean>((resolve) => {
-    decide = resolve;
+    resolveSettled = resolve;
   });
   let startupAvailable: boolean | undefined;
-  let joins: StartupJoin[] = [];
+  const joins = new Set<StartupJoin>();
 
   return {
     settled,
@@ -83,23 +40,45 @@ export function createBridgeStartup(): BridgeStartup {
         return;
       }
       startupAvailable = runtimeAvailable;
-      decide?.(runtimeAvailable);
-      decide = undefined;
+      resolveSettled?.(runtimeAvailable);
       // A copy, so a chart joining or leaving from a hand-over cannot change what this settle reaches.
-      for (const join of [...joins]) {
-        join.handOver();
+      for (const joined of [...joins]) {
+        joined.handOver();
       }
     },
-    join(read, onReady) {
-      const join = createStartupJoin(read, onReady, () => startupAvailable === true);
-      joins.push(join);
+    join<State>(read: Promise<State>, onReady: (state: State) => void) {
+      // Wrapped, so a read that answered `undefined` still counts as answered.
+      let readState: { value: State } | undefined;
+      let handedOver = false;
+      let left = false;
+
+      const handOver = () => {
+        if (left || handedOver || !readState || startupAvailable !== true) {
+          return;
+        }
+        handedOver = true;
+        onReady(readState.value);
+      };
+
+      const answered = read.then(
+        (state) => {
+          readState = { value: state };
+          handOver();
+        },
+        () => {
+          // A failed read hands over nothing: the chart that made it reports the failure itself.
+        },
+      );
+
+      const startupJoin: StartupJoin = { answered, handOver };
+      joins.add(startupJoin);
       return () => {
-        joins = joins.filter((joined) => joined !== join);
-        join.leave();
+        joins.delete(startupJoin);
+        left = true;
       };
     },
     joinedReads() {
-      return Promise.all(joins.map((join) => join.answered)).then(() => undefined);
+      return Promise.all([...joins].map((joined) => joined.answered)).then(() => undefined);
     },
   };
 }

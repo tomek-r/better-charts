@@ -6,9 +6,9 @@ import {
   storedChartGroups,
   type StubChartGroup,
   type StubInternals,
+  type TauriStubOptions,
 } from './helpers/tauriStub';
 
-/** The account key the spec scopes its chart selections with. */
 const ACCOUNT_KEY = 'acct-50123456';
 
 /** The most charts one group holds: one per pane of the widest layout. */
@@ -19,19 +19,13 @@ const CHART_NOT_SAVED = 'This chart is no longer saved';
 const GROUP_NOT_OPEN = 'This chart group is no longer open';
 const GROUP_FULL = 'A chart group cannot hold more charts';
 
-/** What one stub command answered: its value, and the message it refused with, empty when it resolved. */
-interface CommandOutcome {
-  value: unknown;
-  refusal: string;
-}
-
 /** Calls one stub command in the page, answering its value or the message it refused with. */
-async function commandOutcome(page: Page, cmd: string, args: Record<string, unknown> = {}): Promise<CommandOutcome> {
+function invokeInPage(page: Page, cmd: string, args: Record<string, unknown> = {}) {
   return page.evaluate(
-    async ([command, commandArgs]) => {
+    async ([name, commandArgs]) => {
+      const internals = (window as unknown as StubInternals).__TAURI_INTERNALS__;
       try {
-        const value = await (window as unknown as StubInternals).__TAURI_INTERNALS__.invoke(command, commandArgs);
-        return { value, refusal: '' };
+        return { value: await internals.invoke(name, commandArgs), refusal: '' };
       } catch (error) {
         return { value: null, refusal: error instanceof Error ? error.message : String(error) };
       }
@@ -40,71 +34,49 @@ async function commandOutcome(page: Page, cmd: string, args: Record<string, unkn
   );
 }
 
-/** The message `cmd` refused with in the page; nothing means the command resolved. */
-async function refusalOf(page: Page, cmd: string, args: Record<string, unknown>): Promise<string> {
-  return (await commandOutcome(page, cmd, args)).refusal;
-}
-
-/** The groups `load_chart_groups` answers right now, which a refusal fails the spec on. */
+/** The groups `load_chart_groups` answers right now; a refusal fails the spec. */
 async function loadedGroups(page: Page): Promise<StubChartGroup[]> {
-  const outcome = await commandOutcome(page, 'load_chart_groups');
+  const outcome = await invokeInPage(page, 'load_chart_groups');
   expect(outcome.refusal).toBe('');
   return outcome.value as StubChartGroup[];
 }
 
-/** Opens the app unconnected, so only the spec's own calls change the groups. */
-function openUnconnected(
-  page: Page,
-  options: Parameters<typeof gotoWithStub>[1] = {},
-): ReturnType<typeof gotoWithStub> {
-  return gotoWithStub(page, {
-    ...options,
-    responses: { get_bridge_status: { state: 'disconnected' }, get_account_snapshot: null },
-  });
+/** Opens the app unconnected, so only the spec's own calls change the saved groups. */
+function openUnconnected(page: Page, options: TauriStubOptions = {}) {
+  const responses = { get_bridge_status: { state: 'disconnected' }, get_account_snapshot: null };
+  return gotoWithStub(page, { ...options, responses });
 }
 
-/** The group of a backend with nothing saved, with the fields a spec changed. */
-function stubGroup(overrides: Partial<StubChartGroup> = {}): StubChartGroup {
-  return {
-    groupId: 'stub-group',
-    name: null,
-    layoutId: 'single',
-    layoutSizes: null,
-    sync: { symbol: false, interval: false, crosshair: true, time: false, dateRange: false },
-    activeChartId: STUB_CHART_ID,
-    isActive: true,
-    charts: [{ chartId: STUB_CHART_ID, templateId: 'default', selections: {} }],
-    ...overrides,
-  };
+function newChart(chartId: string) {
+  return { chartId, templateId: 'default', selections: {} };
 }
+
+/** The group of a backend with nothing saved, whose fields a spec overrides. */
+const DEFAULT_GROUP: StubChartGroup = {
+  groupId: 'stub-group',
+  name: null,
+  layoutId: 'single',
+  layoutSizes: null,
+  sync: { symbol: false, interval: false, crosshair: true, time: false, dateRange: false },
+  activeChartId: STUB_CHART_ID,
+  isActive: true,
+  charts: [newChart(STUB_CHART_ID)],
+};
 
 test('starts from one active group holding the default chart', async ({ page }) => {
   const collected = await openUnconnected(page);
-  expect(await loadedGroups(page)).toEqual([stubGroup()]);
+  expect(await loadedGroups(page)).toEqual([DEFAULT_GROUP]);
   expectNoErrors(collected);
 });
 
 test('keeps a saved selection and a saved group across a reload', async ({ page }) => {
   await openUnconnected(page);
   const sync = { symbol: true, interval: true, crosshair: true, time: false, dateRange: false };
-  await commandOutcome(page, 'save_chart_selection', {
-    chartId: STUB_CHART_ID,
-    accountKey: ACCOUNT_KEY,
-    symbol: 'EURUSD',
-    timeframe: 'M15',
-  });
-  await commandOutcome(page, 'save_chart_group', { groupId: 'stub-group', name: 'Majors', sync });
-  const saved = stubGroup({
-    name: 'Majors',
-    sync,
-    charts: [
-      {
-        chartId: STUB_CHART_ID,
-        templateId: 'default',
-        selections: { [ACCOUNT_KEY]: { symbol: 'EURUSD', timeframe: 'M15' } },
-      },
-    ],
-  });
+  const selection = { symbol: 'EURUSD', timeframe: 'M15' };
+  await invokeInPage(page, 'save_chart_selection', { chartId: STUB_CHART_ID, accountKey: ACCOUNT_KEY, ...selection });
+  await invokeInPage(page, 'save_chart_group', { groupId: 'stub-group', name: 'Majors', sync });
+  const savedChart = { ...newChart(STUB_CHART_ID), selections: { [ACCOUNT_KEY]: selection } };
+  const saved = { ...DEFAULT_GROUP, name: 'Majors', sync, charts: [savedChart] };
   await page.reload();
   await expect(page.locator('main.dashboard')).toBeVisible();
   expect(await storedChartGroups(page)).toEqual([saved]);
@@ -112,43 +84,38 @@ test('keeps a saved selection and a saved group across a reload', async ({ page 
 });
 
 test('seeds the saved groups a spec names and numbers a new chart after them', async ({ page }) => {
-  const seeded = stubGroup({
-    charts: [
-      { chartId: STUB_CHART_ID, templateId: 'default', selections: {} },
-      { chartId: 'stub-chart-2', templateId: 'default', selections: {} },
-    ],
-  });
+  const seeded = { ...DEFAULT_GROUP, charts: [newChart(STUB_CHART_ID), newChart('stub-chart-2')] };
   await openUnconnected(page, { chartGroups: [seeded] });
   expect(await loadedGroups(page)).toEqual([seeded]);
-  const created = await commandOutcome(page, 'create_chart', { groupId: 'stub-group' });
-  expect(created.value).toEqual({ chartId: 'stub-chart-3', templateId: 'default', selections: {} });
+  const created = await invokeInPage(page, 'create_chart', { groupId: 'stub-group' });
+  expect(created.value).toEqual(newChart('stub-chart-3'));
 });
 
 test('numbers the charts create_chart appends and refuses the ninth', async ({ page }) => {
   await openUnconnected(page);
   const created: unknown[] = [];
   for (let chartNumber = 2; chartNumber <= GROUP_CHART_LIMIT; chartNumber += 1) {
-    created.push((await commandOutcome(page, 'create_chart', { groupId: 'stub-group' })).value);
+    created.push((await invokeInPage(page, 'create_chart', { groupId: 'stub-group' })).value);
   }
   expect(created).toEqual([
-    { chartId: 'stub-chart-2', templateId: 'default', selections: {} },
-    { chartId: 'stub-chart-3', templateId: 'default', selections: {} },
-    { chartId: 'stub-chart-4', templateId: 'default', selections: {} },
-    { chartId: 'stub-chart-5', templateId: 'default', selections: {} },
-    { chartId: 'stub-chart-6', templateId: 'default', selections: {} },
-    { chartId: 'stub-chart-7', templateId: 'default', selections: {} },
-    { chartId: 'stub-chart-8', templateId: 'default', selections: {} },
+    newChart('stub-chart-2'),
+    newChart('stub-chart-3'),
+    newChart('stub-chart-4'),
+    newChart('stub-chart-5'),
+    newChart('stub-chart-6'),
+    newChart('stub-chart-7'),
+    newChart('stub-chart-8'),
   ]);
-  expect(await refusalOf(page, 'create_chart', { groupId: 'stub-group' })).toBe(GROUP_FULL);
-  const [group] = await loadedGroups(page);
-  expect(group.charts).toHaveLength(GROUP_CHART_LIMIT);
+  expect((await invokeInPage(page, 'create_chart', { groupId: 'stub-group' })).refusal).toBe(GROUP_FULL);
+  expect((await loadedGroups(page))[0].charts).toHaveLength(GROUP_CHART_LIMIT);
 });
 
 test('refuses a selection for an unknown chart and an edit of an unknown group', async ({ page }) => {
   await openUnconnected(page);
   const unknownGroup = { groupId: 'stub-group-404' };
   const unknownChart = { chartId: 'stub-chart-404', accountKey: ACCOUNT_KEY, symbol: 'EURUSD', timeframe: 'M5' };
-  expect(await refusalOf(page, 'save_chart_selection', unknownChart)).toBe(CHART_NOT_SAVED);
-  expect(await refusalOf(page, 'save_chart_group', { ...unknownGroup, name: 'Gone' })).toBe(GROUP_NOT_OPEN);
-  expect(await refusalOf(page, 'create_chart', unknownGroup)).toBe(GROUP_NOT_OPEN);
+  const renamedGroup = { ...unknownGroup, name: 'Gone' };
+  expect((await invokeInPage(page, 'save_chart_selection', unknownChart)).refusal).toBe(CHART_NOT_SAVED);
+  expect((await invokeInPage(page, 'save_chart_group', renamedGroup)).refusal).toBe(GROUP_NOT_OPEN);
+  expect((await invokeInPage(page, 'create_chart', unknownGroup)).refusal).toBe(GROUP_NOT_OPEN);
 });

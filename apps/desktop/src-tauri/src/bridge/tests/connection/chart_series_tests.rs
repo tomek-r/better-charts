@@ -26,16 +26,8 @@ const OTHER_PAGE_KEY: &str = "other-h1";
 /// The chart symbol both charts show before any symbol change.
 const CHART_SYMBOL: &str = "EURUSD";
 
-/// Puts `chart` on [`CHART_SYMBOL`] so the route serves it without a window
-/// answer.
-fn show_chart_symbol(chart: &BridgeState) {
-    let mut market = chart.market.lock().expect("market mutex poisoned");
-    market.symbol = Some(CHART_SYMBOL.to_owned());
-    market.timeframe = Some("H1".to_owned());
-}
-
-/// Two open charts with a history reader attached, both showing
-/// [`CHART_SYMBOL`], and the handles of the active first chart and the second.
+/// Two open charts with a history reader attached, both on [`CHART_SYMBOL`],
+/// and the handles of the active first chart and the second.
 async fn attach_two_charts_on_one_symbol() -> (Attached, BridgeState, BridgeState) {
     let (attached, second) = attach_two_chart_reader().await;
     let first = attached
@@ -43,9 +35,65 @@ async fn attach_two_charts_on_one_symbol() -> (Attached, BridgeState, BridgeStat
         .state
         .for_chart(None)
         .expect("the active chart is open");
-    show_chart_symbol(&first);
-    show_chart_symbol(&second);
+    for chart in [&first, &second] {
+        let mut market = chart.market.lock().expect("market mutex poisoned");
+        market.symbol = Some(CHART_SYMBOL.to_owned());
+        market.timeframe = Some("H1".to_owned());
+    }
     (attached, first, second)
+}
+
+/// Queues one newest-bars read of [`SHARED_KEY`] on `chart`, without waiting for
+/// the frame it will go out as.
+fn queue_newest_series_read(chart: &BridgeState) {
+    request_indicator_series_inner(
+        chart,
+        SHARED_KEY.to_owned(),
+        CHART_SYMBOL.to_owned(),
+        "H1".to_owned(),
+        NEWEST_SERIES_BARS,
+        None,
+    )
+    .expect("the chart's newest-bars read is queued");
+}
+
+/// Queues one `H1` page of [`CHART_SYMBOL`] under `key` on `chart` and returns
+/// the page the history connection wrote for it.
+async fn queue_page(
+    attached: &mut Attached,
+    chart: &BridgeState,
+    key: &str,
+    before_ms: i64,
+) -> (String, HistoryRequest) {
+    write_chart_series_page(
+        chart,
+        &mut attached.service,
+        key,
+        CHART_SYMBOL,
+        "H1",
+        Some(before_ms),
+    )
+    .await
+}
+
+/// Answers the series page `page_id` with one candle per `candle_times_ms`.
+async fn answer_series_page(
+    attached: &mut Attached,
+    page_id: &str,
+    request: &HistoryRequest,
+    candle_times_ms: &[i64],
+) {
+    let session = attached.handshake.session.clone();
+    let candles = candle_times_ms
+        .iter()
+        .map(|time_ms| candle_json(*time_ms))
+        .collect();
+    send_series_snapshot(&mut attached.service, &session, page_id, request, candles).await;
+}
+
+/// The next frame the history connection wrote, which `reason` must name.
+async fn next_history_frame(attached: &mut Attached, reason: &str) -> Envelope {
+    attached.service.recv(WAIT).await.expect(reason)
 }
 
 /// Waits for `count` `indicator-series` payloads and returns them.
@@ -64,20 +112,6 @@ fn chart_awaits_series(chart: &BridgeState, request_id: &str) -> bool {
         .lock()
         .expect("indicator series mutex poisoned")
         .awaits(request_id)
-}
-
-/// Queues one newest-bars read of [`SHARED_KEY`] on `chart`, without waiting for
-/// the frame it will go out as.
-fn queue_newest_series_read(chart: &BridgeState) {
-    request_indicator_series_inner(
-        chart,
-        SHARED_KEY.to_owned(),
-        CHART_SYMBOL.to_owned(),
-        "H1".to_owned(),
-        NEWEST_SERIES_BARS,
-        None,
-    )
-    .expect("the chart's newest-bars read is queued");
 }
 
 /// The `indicator-series` payload published for `chart_id`, if any.
@@ -99,54 +133,33 @@ fn answered_series<'a>(
     series_for(published, chart.chart_id.as_str()).expect("the chart's series is published")
 }
 
+/// Makes the second chart the active one while both charts stay open.
+fn activate_second_chart(attached: &Attached, first: &BridgeState, second: &BridgeState) {
+    show_charts_inner(
+        &attached.harness.state,
+        vec![
+            first.chart_id.as_str().to_owned(),
+            second.chart_id.as_str().to_owned(),
+        ],
+        second.chart_id.as_str().to_owned(),
+    )
+    .expect("showing the two charts should succeed");
+}
+
 #[tokio::test]
 async fn two_charts_queue_the_same_key_and_each_answer_names_its_chart() {
     let (mut attached, first, second) = attach_two_charts_on_one_symbol().await;
-    let session = attached.handshake.session.clone();
-    let first_chart_id = first.chart_id.as_str().to_owned();
-    let second_chart_id = second.chart_id.as_str().to_owned();
 
-    let (first_id, first_request) = write_chart_series_page(
-        &first,
-        &mut attached.service,
-        SHARED_KEY,
-        CHART_SYMBOL,
-        "H1",
-        Some(1_000),
-    )
-    .await;
-    let (second_id, second_request) = write_chart_series_page(
-        &second,
-        &mut attached.service,
-        SHARED_KEY,
-        CHART_SYMBOL,
-        "H1",
-        Some(2_000),
-    )
-    .await;
+    let (first_id, first_request) = queue_page(&mut attached, &first, SHARED_KEY, 1_000).await;
+    let (second_id, second_request) = queue_page(&mut attached, &second, SHARED_KEY, 2_000).await;
     assert_ne!(first_id, second_id, "one page per chart");
 
-    send_series_snapshot(
-        &mut attached.service,
-        &session,
-        &first_id,
-        &first_request,
-        vec![candle_json(500)],
-    )
-    .await;
-    send_series_snapshot(
-        &mut attached.service,
-        &session,
-        &second_id,
-        &second_request,
-        vec![candle_json(700), candle_json(900)],
-    )
-    .await;
+    answer_series_page(&mut attached, &first_id, &first_request, &[500]).await;
+    answer_series_page(&mut attached, &second_id, &second_request, &[700, 900]).await;
 
     let published = published_series(&attached, 2).await;
-    let first_series = series_for(&published, &first_chart_id).expect("the first chart's series");
-    let second_series =
-        series_for(&published, &second_chart_id).expect("the second chart's series");
+    let first_series = answered_series(&published, &first);
+    let second_series = answered_series(&published, &second);
     assert_eq!(first_series["key"], SHARED_KEY);
     assert_eq!(second_series["key"], SHARED_KEY);
     assert_eq!(first_series["candles"].as_array().expect("array").len(), 1);
@@ -156,42 +169,22 @@ async fn two_charts_queue_the_same_key_and_each_answer_names_its_chart() {
 #[tokio::test]
 async fn two_charts_asking_one_series_page_write_one_frame_and_each_get_its_answer() {
     let (mut attached, first, second) = attach_two_charts_on_one_symbol().await;
-    let session = attached.handshake.session.clone();
     queue_newest_series_read(&first);
     queue_newest_series_read(&second);
 
     // Both reads waited when the page was claimed for the wire, so the one frame
     // carries them both.
-    let shared = attached
-        .service
-        .recv(WAIT)
-        .await
-        .expect("the shared page must be flushed");
+    let shared = next_history_frame(&mut attached, "the shared page must be flushed").await;
     assert_eq!(shared.message_type, MessageType::HistoryRequest);
     let shared_page: HistoryRequest =
         serde_json::from_value(shared.payload.clone()).expect("a history page on the wire");
 
     // The joined read wrote nothing more, so the next frame is the other page's.
-    let (other_id, other_request) = write_chart_series_page(
-        &second,
-        &mut attached.service,
-        OTHER_PAGE_KEY,
-        CHART_SYMBOL,
-        "H1",
-        Some(2_000),
-    )
-    .await;
+    let (other_id, other_request) = queue_page(&mut attached, &second, OTHER_PAGE_KEY, 2_000).await;
     assert_ne!(other_id, shared.id, "one frame per question");
     assert_eq!(other_request.before_ms, Some(2_000), "the other page");
 
-    send_series_snapshot(
-        &mut attached.service,
-        &session,
-        &shared.id,
-        &shared_page,
-        vec![candle_json(500)],
-    )
-    .await;
+    answer_series_page(&mut attached, &shared.id, &shared_page, &[500]).await;
 
     let published = published_series(&attached, 2).await;
     let first_series = answered_series(&published, &first);
@@ -205,46 +198,23 @@ async fn two_charts_asking_one_series_page_write_one_frame_and_each_get_its_answ
 #[tokio::test]
 async fn an_equal_series_read_queued_while_one_is_on_the_wire_gets_a_frame_of_its_own() {
     let (mut attached, first, second) = attach_two_charts_on_one_symbol().await;
-    let session = attached.handshake.session.clone();
     queue_newest_series_read(&first);
-    let first_frame = attached
-        .service
-        .recv(WAIT)
-        .await
-        .expect("the first read must be flushed");
+    let first_frame = next_history_frame(&mut attached, "the first read must be flushed").await;
     let first_page: HistoryRequest =
         serde_json::from_value(first_frame.payload.clone()).expect("a history page on the wire");
 
     // The frame on the wire was asked for before this read, so this read is
     // answered by data read after it and writes a frame of its own.
     queue_newest_series_read(&second);
-    let second_frame = attached
-        .service
-        .recv(WAIT)
-        .await
-        .expect("the equal read must be flushed");
+    let second_frame = next_history_frame(&mut attached, "the equal read must be flushed").await;
     assert_eq!(second_frame.message_type, MessageType::HistoryRequest);
     let second_page: HistoryRequest =
         serde_json::from_value(second_frame.payload.clone()).expect("a history page on the wire");
     assert_ne!(second_frame.id, first_frame.id, "one frame per read");
     assert_eq!(second_page, first_page, "both frames ask for the same page");
 
-    send_series_snapshot(
-        &mut attached.service,
-        &session,
-        &first_frame.id,
-        &first_page,
-        vec![candle_json(500)],
-    )
-    .await;
-    send_series_snapshot(
-        &mut attached.service,
-        &session,
-        &second_frame.id,
-        &second_page,
-        vec![candle_json(700)],
-    )
-    .await;
+    answer_series_page(&mut attached, &first_frame.id, &first_page, &[500]).await;
+    answer_series_page(&mut attached, &second_frame.id, &second_page, &[700]).await;
 
     let published = published_series(&attached, 2).await;
     let first_series = answered_series(&published, &first);
@@ -256,27 +226,9 @@ async fn an_equal_series_read_queued_while_one_is_on_the_wire_gets_a_frame_of_it
 #[tokio::test]
 async fn a_symbol_change_on_the_second_chart_keeps_the_first_charts_read() {
     let (mut attached, first, second) = attach_two_charts_on_one_symbol().await;
-    let session = attached.handshake.session.clone();
-    let first_chart_id = first.chart_id.as_str().to_owned();
 
-    let (first_id, first_request) = write_chart_series_page(
-        &first,
-        &mut attached.service,
-        SHARED_KEY,
-        CHART_SYMBOL,
-        "H1",
-        Some(1_000),
-    )
-    .await;
-    let (second_id, _) = write_chart_series_page(
-        &second,
-        &mut attached.service,
-        SHARED_KEY,
-        CHART_SYMBOL,
-        "H1",
-        Some(1_000),
-    )
-    .await;
+    let (first_id, first_request) = queue_page(&mut attached, &first, SHARED_KEY, 1_000).await;
+    let (second_id, _) = queue_page(&mut attached, &second, SHARED_KEY, 1_000).await;
 
     expect_second_window(&second);
     answer_window(&mut attached, SECOND_WINDOW_ID, "GBPUSD", "M5").await;
@@ -291,16 +243,9 @@ async fn a_symbol_change_on_the_second_chart_keeps_the_first_charts_read() {
         "the other chart keeps its series"
     );
 
-    send_series_snapshot(
-        &mut attached.service,
-        &session,
-        &first_id,
-        &first_request,
-        vec![candle_json(500)],
-    )
-    .await;
+    answer_series_page(&mut attached, &first_id, &first_request, &[500]).await;
     let published = published_series(&attached, 1).await;
-    let first_series = series_for(&published, &first_chart_id).expect("the kept read is answered");
+    let first_series = answered_series(&published, &first);
     assert_eq!(first_series["key"], SHARED_KEY);
     assert_eq!(first_series["symbol"], CHART_SYMBOL);
 }
@@ -308,35 +253,11 @@ async fn a_symbol_change_on_the_second_chart_keeps_the_first_charts_read() {
 #[tokio::test]
 async fn switching_the_active_chart_keeps_both_charts_reads() {
     let (mut attached, first, second) = attach_two_charts_on_one_symbol().await;
-    let session = attached.handshake.session.clone();
-    let first_chart_id = first.chart_id.as_str().to_owned();
-    let second_chart_id = second.chart_id.as_str().to_owned();
 
-    let (first_id, first_request) = write_chart_series_page(
-        &first,
-        &mut attached.service,
-        SHARED_KEY,
-        CHART_SYMBOL,
-        "H1",
-        Some(1_000),
-    )
-    .await;
-    let (second_id, second_request) = write_chart_series_page(
-        &second,
-        &mut attached.service,
-        SHARED_KEY,
-        CHART_SYMBOL,
-        "H1",
-        Some(1_000),
-    )
-    .await;
+    let (first_id, first_request) = queue_page(&mut attached, &first, SHARED_KEY, 1_000).await;
+    let (second_id, second_request) = queue_page(&mut attached, &second, SHARED_KEY, 1_000).await;
 
-    show_charts_inner(
-        &attached.harness.state,
-        vec![first_chart_id.clone(), second_chart_id.clone()],
-        second_chart_id.clone(),
-    )
-    .expect("showing the two charts should succeed");
+    activate_second_chart(&attached, &first, &second);
 
     assert!(
         chart_awaits_series(&first, &first_id),
@@ -347,52 +268,21 @@ async fn switching_the_active_chart_keeps_both_charts_reads() {
         "the new active chart keeps its series"
     );
 
-    send_series_snapshot(
-        &mut attached.service,
-        &session,
-        &first_id,
-        &first_request,
-        vec![candle_json(500)],
-    )
-    .await;
-    send_series_snapshot(
-        &mut attached.service,
-        &session,
-        &second_id,
-        &second_request,
-        vec![candle_json(700)],
-    )
-    .await;
+    answer_series_page(&mut attached, &first_id, &first_request, &[500]).await;
+    answer_series_page(&mut attached, &second_id, &second_request, &[700]).await;
 
     let published = published_series(&attached, 2).await;
-    assert!(series_for(&published, &first_chart_id).is_some());
-    assert!(series_for(&published, &second_chart_id).is_some());
+    assert!(series_for(&published, first.chart_id.as_str()).is_some());
+    assert!(series_for(&published, second.chart_id.as_str()).is_some());
 }
 
 #[tokio::test]
 async fn an_error_for_the_second_charts_read_names_it_and_keeps_the_first() {
     let (mut attached, first, second) = attach_two_charts_on_one_symbol().await;
     let session = attached.handshake.session.clone();
-    let first_chart_id = first.chart_id.as_str().to_owned();
 
-    let (first_id, first_request) = write_chart_series_page(
-        &first,
-        &mut attached.service,
-        SHARED_KEY,
-        CHART_SYMBOL,
-        "H1",
-        Some(1_000),
-    )
-    .await;
-    let (second_id, _) = write_chart_series_page(
-        &second,
-        &mut attached.service,
-        SHARED_KEY,
-        CHART_SYMBOL,
-        "H1",
-        Some(1_000),
-    )
-    .await;
+    let (first_id, first_request) = queue_page(&mut attached, &first, SHARED_KEY, 1_000).await;
+    let (second_id, _) = queue_page(&mut attached, &second, SHARED_KEY, 1_000).await;
 
     send_history_error(&mut attached, &second_id, &session, SERIES_SYNC_TIMEOUT).await;
     assert!(
@@ -410,25 +300,14 @@ async fn an_error_for_the_second_charts_read_names_it_and_keeps_the_first() {
     assert_eq!(unavailable["timeframe"], "H1");
     assert_eq!(unavailable["message"], SERIES_SYNC_TIMEOUT);
 
-    send_series_snapshot(
-        &mut attached.service,
-        &session,
-        &first_id,
-        &first_request,
-        vec![candle_json(500)],
-    )
-    .await;
+    answer_series_page(&mut attached, &first_id, &first_request, &[500]).await;
     let published = published_series(&attached, 1).await;
-    let first_series =
-        series_for(&published, &first_chart_id).expect("the first chart's read is kept");
-    assert_eq!(first_series["key"], SHARED_KEY);
+    assert_eq!(answered_series(&published, &first)["key"], SHARED_KEY);
 }
 
 #[tokio::test]
 async fn switching_the_active_chart_keeps_the_live_profile_read() {
     let (mut attached, first, second) = attach_two_charts_on_one_symbol().await;
-    let first_chart_id = first.chart_id.as_str().to_owned();
-    let second_chart_id = second.chart_id.as_str().to_owned();
 
     series_slots(&first).queue(IndicatorSeriesRequest {
         key: PROFILE_BARS_LIVE_KEY.to_owned(),
@@ -442,11 +321,7 @@ async fn switching_the_active_chart_keeps_the_live_profile_read() {
     });
     attached.harness.state.wake_outbound();
 
-    let frame = attached
-        .service
-        .recv(WAIT)
-        .await
-        .expect("the live profile read must be flushed");
+    let frame = next_history_frame(&mut attached, "the live profile read must be flushed").await;
     assert_eq!(frame.message_type, MessageType::HistoryRequest);
     let live_id = frame.id;
 
@@ -455,12 +330,7 @@ async fn switching_the_active_chart_keeps_the_live_profile_read() {
         "the first chart awaits its live profile read"
     );
 
-    show_charts_inner(
-        &attached.harness.state,
-        vec![first_chart_id, second_chart_id.clone()],
-        second_chart_id,
-    )
-    .expect("showing the two charts should succeed");
+    activate_second_chart(&attached, &first, &second);
 
     assert!(
         chart_awaits_series(&first, &live_id),

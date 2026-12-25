@@ -14,22 +14,20 @@ use crate::chart_database::{self, ChartScope};
 use crate::chart_settings::MAX_SETTINGS_BYTES;
 use serde_json::json;
 use sqlite_store::{
-    rusqlite::{params, OptionalExtension},
+    rusqlite::{params, OptionalExtension, ToSql},
     Outcome, SqliteDatabase,
 };
 use std::sync::Arc;
 
 /// The account one bridge reports, spelled the way the frontend scopes it.
 pub(super) const ACCOUNT_KEY: &str = "50123456@Broker-Demo";
-/// A second account the bridge reports.
 const OTHER_ACCOUNT_KEY: &str = "50123457@Broker-Demo";
 
-/// A database of its own in memory: the tests never touch the user's chart database.
+/// A database of its own in memory, never the user's chart database.
 pub(super) fn database() -> Arc<SqliteDatabase> {
     chart_database::in_memory().expect("the in-memory database opens")
 }
 
-/// A store over a database of its own.
 pub(super) fn store() -> SqliteGroupStore {
     SqliteGroupStore::from_database(database())
 }
@@ -37,6 +35,13 @@ pub(super) fn store() -> SqliteGroupStore {
 /// A store over `database`, so a test can also save rows the commands do not.
 pub(super) fn store_on(database: &Arc<SqliteDatabase>) -> SqliteGroupStore {
     SqliteGroupStore::from_database(Arc::clone(database))
+}
+
+/// A store and the database it saves to.
+fn store_with_database() -> (SqliteGroupStore, Arc<SqliteDatabase>) {
+    let database = database();
+    let store = store_on(&database);
+    (store, database)
 }
 
 pub(super) fn scope(chart_id: &str, account_key: &str, symbol: &str) -> ChartScope {
@@ -68,83 +73,68 @@ pub(super) fn seeded_group_id(store: &SqliteGroupStore) -> String {
     seeded_group(store).group_id
 }
 
+fn selection(symbol: &str, timeframe: &str) -> ChartSelection {
+    ChartSelection {
+        symbol: symbol.to_owned(),
+        timeframe: timeframe.to_owned(),
+    }
+}
+
+/// The chart `chart_id`, whichever listed group holds it.
+fn chart_with<'a>(groups: &'a [ChartGroup], chart_id: &str) -> &'a GroupChart {
+    groups
+        .iter()
+        .flat_map(|group| &group.charts)
+        .find(|chart| chart.chart_id == chart_id)
+        .expect("the chart is listed")
+}
+
+fn execute(database: &SqliteDatabase, sql: &str, parameters: &[&dyn ToSql]) {
+    database
+        .write(|connection| -> Outcome<()> {
+            connection.execute(sql, parameters)?;
+            Ok(())
+        })
+        .expect("the statement runs");
+}
+
 fn insert_group_with_chart(
     database: &SqliteDatabase,
     group_id: &str,
     chart_id: &str,
     position: i64,
 ) {
-    database
-        .write(|connection| -> Outcome<()> {
-            connection.execute(
-                "INSERT INTO chart_groups (group_id, position) VALUES (?1, ?2)",
-                params![group_id, position],
-            )?;
-            connection.execute(
-                "INSERT INTO charts (chart_id, group_id, template_id, position)
-                 VALUES (?1, ?2, ?3, 0)",
-                params![chart_id, group_id, "default"],
-            )?;
-            Ok(())
-        })
-        .expect("the group and its chart are inserted");
+    insert_empty_group(database, group_id, position);
+    execute(
+        database,
+        "INSERT INTO charts (chart_id, group_id, template_id, position)
+         VALUES (?1, ?2, ?3, 0)",
+        params![chart_id, group_id, "default"],
+    );
 }
 
 pub(super) fn insert_empty_group(database: &SqliteDatabase, group_id: &str, position: i64) {
-    database
-        .write(|connection| -> Outcome<()> {
-            connection.execute(
-                "INSERT INTO chart_groups (group_id, position) VALUES (?1, ?2)",
-                params![group_id, position],
-            )?;
-            Ok(())
-        })
-        .expect("the empty group is inserted");
-}
-
-fn delete_group_charts(database: &SqliteDatabase, group_id: &str) {
-    database
-        .write(|connection| -> Outcome<()> {
-            connection.execute("DELETE FROM charts WHERE group_id = ?1", params![group_id])?;
-            Ok(())
-        })
-        .expect("the charts are deleted");
-}
-
-fn set_active_chart(database: &SqliteDatabase, group_id: &str, chart_id: &str) {
-    database
-        .write(|connection| -> Outcome<()> {
-            connection.execute(
-                "UPDATE chart_groups SET active_chart_id = ?2 WHERE group_id = ?1",
-                params![group_id, chart_id],
-            )?;
-            Ok(())
-        })
-        .expect("the active chart is saved");
+    execute(
+        database,
+        "INSERT INTO chart_groups (group_id, position) VALUES (?1, ?2)",
+        params![group_id, position],
+    );
 }
 
 fn close_group(database: &SqliteDatabase, group_id: &str) {
-    database
-        .write(|connection| -> Outcome<()> {
-            connection.execute(
-                "UPDATE chart_groups SET closed_order = 1 WHERE group_id = ?1",
-                params![group_id],
-            )?;
-            Ok(())
-        })
-        .expect("the group closes");
+    execute(
+        database,
+        "UPDATE chart_groups SET closed_order = 1 WHERE group_id = ?1",
+        params![group_id],
+    );
 }
 
 fn set_group_active(database: &SqliteDatabase, group_id: &str, is_active: bool) {
-    database
-        .write(|connection| -> Outcome<()> {
-            connection.execute(
-                "UPDATE chart_groups SET is_active = ?2 WHERE group_id = ?1",
-                params![group_id, is_active],
-            )?;
-            Ok(())
-        })
-        .expect("the active flag is saved");
+    execute(
+        database,
+        "UPDATE chart_groups SET is_active = ?2 WHERE group_id = ?1",
+        params![group_id, is_active],
+    );
 }
 
 /// One group row exactly as the database keeps it, for the refusal snapshots.
@@ -280,14 +270,11 @@ fn every_group_field_round_trips() {
     let second = store
         .create_chart(&seeded.group_id)
         .expect("a chart is appended");
+    let selection_scope = scope(&seeded.charts[0].chart_id, ACCOUNT_KEY, "EURUSD");
     store
-        .save_selection(
-            &scope(&seeded.charts[0].chart_id, ACCOUNT_KEY, "EURUSD"),
-            "M15",
-        )
+        .save_selection(&selection_scope, "M15")
         .expect("the selection saves");
     let update = ChartGroupUpdate {
-        group_id: seeded.group_id.clone(),
         name: Some("Scalps".to_owned()),
         layout_id: "two-by-two".to_owned(),
         layout_sizes: Some(json!({"upper": [1, 2], "lower": [1, 1]})),
@@ -299,6 +286,7 @@ fn every_group_field_round_trips() {
             date_range: true,
         },
         active_chart_id: second.chart_id.clone(),
+        ..update_for(&seeded)
     };
 
     store.save_group(&update).expect("the group saves");
@@ -318,10 +306,7 @@ fn every_group_field_round_trips() {
     assert_eq!(group.charts[0].template_id, "default");
     assert_eq!(
         group.charts[0].selections.get(ACCOUNT_KEY),
-        Some(&ChartSelection {
-            symbol: "EURUSD".to_owned(),
-            timeframe: "M15".to_owned(),
-        })
+        Some(&selection("EURUSD", "M15"))
     );
     assert_eq!(group.charts[1].chart_id, second.chart_id);
     assert_eq!(group.charts[1].template_id, "default");
@@ -330,8 +315,7 @@ fn every_group_field_round_trips() {
 
 #[test]
 fn groups_are_listed_in_position_order() {
-    let database = database();
-    let store = store_on(&database);
+    let (store, database) = store_with_database();
     let seeded = seeded_group_id(&store);
 
     insert_group_with_chart(&database, "later-group", "later-chart", 2);
@@ -348,8 +332,7 @@ fn groups_are_listed_in_position_order() {
 #[test]
 fn charts_are_listed_in_position_order() {
     let store = store();
-    let groups = store.load_groups().expect("the groups load");
-    let seeded = &groups[0];
+    let seeded = seeded_group(&store);
     let first = store
         .create_chart(&seeded.group_id)
         .expect("a chart is appended");
@@ -358,11 +341,8 @@ fn charts_are_listed_in_position_order() {
         .expect("a chart is appended");
 
     let loaded = store.load_groups().expect("the groups load");
-    let chart_ids: Vec<&str> = loaded[0]
-        .charts
-        .iter()
-        .map(|chart| chart.chart_id.as_str())
-        .collect();
+    let charts = &loaded[0].charts;
+    let chart_ids: Vec<&str> = charts.iter().map(|chart| chart.chart_id.as_str()).collect();
     assert_eq!(
         chart_ids,
         vec![
@@ -375,11 +355,9 @@ fn charts_are_listed_in_position_order() {
 
 #[test]
 fn closed_groups_are_absent_from_the_group_list() {
-    let database = database();
-    let store = store_on(&database);
+    let (store, database) = store_with_database();
     let seeded = seeded_group_id(&store);
     insert_group_with_chart(&database, "open-group", "open-chart", 1);
-
     close_group(&database, &seeded);
 
     let groups = store.load_groups().expect("the groups load");
@@ -393,14 +371,12 @@ fn closed_groups_are_absent_from_the_group_list() {
 
 #[test]
 fn an_open_group_without_a_chart_is_not_listed_with_one_that_has_a_chart() {
-    let database = database();
-    let store = store_on(&database);
+    let (store, database) = store_with_database();
     let seeded = seeded_group_id(&store);
     insert_group_with_chart(&database, "open-group", "open-chart", 1);
     insert_empty_group(&database, "empty-group", 2);
 
     let groups = store.load_groups().expect("the groups load");
-
     let group_ids: Vec<&str> = groups.iter().map(|group| group.group_id.as_str()).collect();
     assert_eq!(group_ids, vec![seeded.as_str(), "open-group"]);
     assert!(groups.iter().all(|group| !group.charts.is_empty()));
@@ -408,13 +384,15 @@ fn an_open_group_without_a_chart_is_not_listed_with_one_that_has_a_chart() {
 
 #[test]
 fn a_database_whose_only_open_group_lost_its_chart_answers_seeded_group_with_one_chart() {
-    let database = database();
-    let store = store_on(&database);
+    let (store, database) = store_with_database();
     let seeded = seeded_group(&store);
-    delete_group_charts(&database, &seeded.group_id);
+    execute(
+        &database,
+        "DELETE FROM charts WHERE group_id = ?1",
+        params![seeded.group_id],
+    );
 
     let groups = store.load_groups().expect("the groups load");
-
     assert_eq!(groups.len(), 1);
     let group = &groups[0];
     assert_ne!(group.group_id, seeded.group_id);
@@ -425,17 +403,19 @@ fn a_database_whose_only_open_group_lost_its_chart_answers_seeded_group_with_one
 
 #[test]
 fn a_stored_active_chart_of_another_group_falls_back_to_the_first_chart() {
-    let database = database();
-    let store = store_on(&database);
+    let (store, database) = store_with_database();
     let seeded = seeded_group(&store);
     insert_group_with_chart(&database, "other-group", "other-chart", 1);
     let later = store
         .create_chart(&seeded.group_id)
         .expect("a chart is appended");
-    set_active_chart(&database, &seeded.group_id, "other-chart");
+    execute(
+        &database,
+        "UPDATE chart_groups SET active_chart_id = ?2 WHERE group_id = ?1",
+        params![seeded.group_id, "other-chart"],
+    );
 
     let groups = store.load_groups().expect("the groups load");
-
     let group = groups
         .iter()
         .find(|group| group.group_id == seeded.group_id)
@@ -447,15 +427,13 @@ fn a_stored_active_chart_of_another_group_falls_back_to_the_first_chart() {
 
 #[test]
 fn a_marked_open_group_is_the_only_active_one() {
-    let database = database();
-    let store = store_on(&database);
+    let (store, database) = store_with_database();
     let seeded = seeded_group_id(&store);
     insert_group_with_chart(&database, "second-group", "second-chart", 1);
     set_group_active(&database, &seeded, false);
     set_group_active(&database, "second-group", true);
 
     let groups = store.load_groups().expect("the groups load");
-
     assert_eq!(groups.len(), 2);
     assert!(!groups[0].is_active);
     assert!(groups[1].is_active);
@@ -463,8 +441,7 @@ fn a_marked_open_group_is_the_only_active_one() {
 
 #[test]
 fn an_unknown_or_closed_group_refuses_its_update() {
-    let database = database();
-    let store = store_on(&database);
+    let (store, database) = store_with_database();
     let seeded = seeded_group(&store);
 
     let mut unknown = update_for(&seeded);
@@ -484,8 +461,7 @@ fn an_unknown_or_closed_group_refuses_its_update() {
 
 #[test]
 fn an_active_chart_of_another_group_is_refused() {
-    let database = database();
-    let store = store_on(&database);
+    let (store, database) = store_with_database();
     let seeded = seeded_group(&store);
     insert_group_with_chart(&database, "other-group", "other-chart", 1);
 
@@ -504,10 +480,13 @@ fn an_active_chart_of_another_group_is_refused() {
 
 #[test]
 fn malformed_group_fields_are_refused_without_changing_the_row() {
-    let database = database();
-    let store = store_on(&database);
+    let (store, database) = store_with_database();
     let seeded = seeded_group(&store);
     let base = update_for(&seeded);
+    let assert_invalid = |update: ChartGroupUpdate| {
+        let error = assert_save_refused(&store, &database, &update);
+        assert!(matches!(error, ChartGroupError::Invalid(_)), "{error:?}");
+    };
 
     for layout_id in [
         String::new(),
@@ -515,12 +494,10 @@ fn malformed_group_fields_are_refused_without_changing_the_row() {
         "Upper".to_owned(),
         "under_score".to_owned(),
     ] {
-        let update = ChartGroupUpdate {
+        assert_invalid(ChartGroupUpdate {
             layout_id,
             ..base.clone()
-        };
-        let error = assert_save_refused(&store, &database, &update);
-        assert!(matches!(error, ChartGroupError::Invalid(_)), "{error:?}");
+        });
     }
 
     for name in [
@@ -528,31 +505,26 @@ fn malformed_group_fields_are_refused_without_changing_the_row() {
         "   ".to_owned(),
         "n".repeat(MAX_GROUP_NAME_BYTES + 1),
     ] {
-        let update = ChartGroupUpdate {
+        assert_invalid(ChartGroupUpdate {
             name: Some(name),
             ..base.clone()
-        };
-        let error = assert_save_refused(&store, &database, &update);
-        assert!(matches!(error, ChartGroupError::Invalid(_)), "{error:?}");
+        });
     }
 
     for layout_sizes in [
         json!([1, 2, 3]),
         json!({"payload": "x".repeat(MAX_SETTINGS_BYTES)}),
     ] {
-        let update = ChartGroupUpdate {
+        assert_invalid(ChartGroupUpdate {
             layout_sizes: Some(layout_sizes),
             ..base.clone()
-        };
-        let error = assert_save_refused(&store, &database, &update);
-        assert!(matches!(error, ChartGroupError::Invalid(_)), "{error:?}");
+        });
     }
 }
 
 #[test]
 fn a_group_is_refused_its_ninth_chart() {
-    let database = database();
-    let store = store_on(&database);
+    let (store, database) = store_with_database();
     let seeded = seeded_group_id(&store);
     while chart_count(&database, &seeded) < MAX_OPEN_CHARTS {
         store
@@ -568,38 +540,28 @@ fn a_group_is_refused_its_ninth_chart() {
 
 #[test]
 fn create_chart_refuses_an_unknown_or_closed_group_without_inserting() {
-    let database = database();
-    let store = store_on(&database);
+    let (store, database) = store_with_database();
     let seeded = seeded_group_id(&store);
     insert_group_with_chart(&database, "open-group", "open-chart", 1);
     close_group(&database, &seeded);
     let seeded_charts = chart_count(&database, &seeded);
+    let assert_unknown = |result: Result<GroupChart, ChartGroupError>| {
+        assert!(
+            matches!(result, Err(ChartGroupError::UnknownGroup)),
+            "{result:?}"
+        );
+    };
+    assert_unknown(store.create_chart(&seeded));
+    assert_unknown(store.create_chart("missing-group"));
 
-    let closed_error = store
-        .create_chart(&seeded)
-        .expect_err("the closed group is refused");
-    let unknown_error = store
-        .create_chart("missing-group")
-        .expect_err("the unknown group is refused");
-
-    assert!(
-        matches!(closed_error, ChartGroupError::UnknownGroup),
-        "{closed_error:?}"
-    );
-    assert!(
-        matches!(unknown_error, ChartGroupError::UnknownGroup),
-        "{unknown_error:?}"
-    );
     assert_eq!(chart_count(&database, &seeded), seeded_charts);
     assert_eq!(chart_count(&database, "missing-group"), 0);
 }
 
 #[test]
 fn invalid_selection_refusals_leave_the_rows_as_they_were() {
-    let database = database();
-    let store = store_on(&database);
-    let groups = store.load_groups().expect("the groups load");
-    let chart_id = groups[0].charts[0].chart_id.clone();
+    let (store, database) = store_with_database();
+    let chart_id = seeded_group(&store).charts[0].chart_id.clone();
     let selection_scope = scope(&chart_id, ACCOUNT_KEY, "EURUSD");
     store
         .save_selection(&selection_scope, &"x".repeat(MAX_TIMEFRAME_BYTES))
@@ -626,10 +588,10 @@ fn invalid_selection_refusals_leave_the_rows_as_they_were() {
 #[test]
 fn two_charts_and_two_accounts_keep_separate_selections() {
     let store = store();
-    let groups = store.load_groups().expect("the groups load");
-    let first_chart = groups[0].charts[0].chart_id.clone();
+    let group = seeded_group(&store);
+    let first_chart = group.charts[0].chart_id.clone();
     let second_chart = store
-        .create_chart(&groups[0].group_id)
+        .create_chart(&group.group_id)
         .expect("a chart is appended")
         .chart_id;
 
@@ -644,37 +606,21 @@ fn two_charts_and_two_accounts_keep_separate_selections() {
         .expect("the selection saves");
 
     let loaded = store.load_groups().expect("the groups load");
-    let charts = &loaded[0].charts;
-    let first = charts
-        .iter()
-        .find(|chart| chart.chart_id == first_chart)
-        .expect("the first chart is listed");
-    let second = charts
-        .iter()
-        .find(|chart| chart.chart_id == second_chart)
-        .expect("the second chart is listed");
+    let first = chart_with(&loaded, &first_chart);
+    let second = chart_with(&loaded, &second_chart);
     assert_eq!(first.selections.len(), 2);
     assert_eq!(
         first.selections.get(ACCOUNT_KEY),
-        Some(&ChartSelection {
-            symbol: "EURUSD".to_owned(),
-            timeframe: "M15".to_owned(),
-        })
+        Some(&selection("EURUSD", "M15"))
     );
     assert_eq!(
         first.selections.get(OTHER_ACCOUNT_KEY),
-        Some(&ChartSelection {
-            symbol: "NAS100".to_owned(),
-            timeframe: "H1".to_owned(),
-        })
+        Some(&selection("NAS100", "H1"))
     );
     assert_eq!(second.selections.len(), 1);
     assert_eq!(
         second.selections.get(ACCOUNT_KEY),
-        Some(&ChartSelection {
-            symbol: "XAUUSD".to_owned(),
-            timeframe: "M5".to_owned(),
-        })
+        Some(&selection("XAUUSD", "M5"))
     );
     assert!(!second.selections.contains_key(OTHER_ACCOUNT_KEY));
 
@@ -682,18 +628,11 @@ fn two_charts_and_two_accounts_keep_separate_selections() {
         .save_selection(&scope(&first_chart, ACCOUNT_KEY, "GBPUSD"), "H4")
         .expect("the selection is replaced");
     let loaded = store.load_groups().expect("the groups load");
-    let loaded_charts = &loaded[0].charts;
-    let first = loaded_charts
-        .iter()
-        .find(|chart| chart.chart_id == first_chart)
-        .expect("the first chart is listed");
-    assert_eq!(first.selections.len(), 2);
+    let replaced = chart_with(&loaded, &first_chart);
+    assert_eq!(replaced.selections.len(), 2);
     assert_eq!(
-        first.selections.get(ACCOUNT_KEY),
-        Some(&ChartSelection {
-            symbol: "GBPUSD".to_owned(),
-            timeframe: "H4".to_owned(),
-        })
+        replaced.selections.get(ACCOUNT_KEY),
+        Some(&selection("GBPUSD", "H4"))
     );
 }
 
@@ -723,10 +662,19 @@ fn the_first_chart_id_is_the_active_charts() {
 /// A store the first-chart lookup is tested with: the group lists it answers are the ones the
 /// SQLite store never hands out.
 enum StubGroupStore {
-    /// A list holding no group at all.
     Empty,
-    /// A store that cannot read anything.
     Unreadable,
+}
+
+/// The calls the first-chart lookup never makes, all failing the same way.
+macro_rules! unreadable_store_methods {
+    ($($method:ident($($argument:ty),*) -> $answer:ty;)+) => {
+        $(
+            fn $method(&self, $(_: $argument),*) -> Result<$answer, ChartGroupError> {
+                Err(ChartGroupError::Unreadable)
+            }
+        )+
+    };
 }
 
 impl ChartGroupStore for StubGroupStore {
@@ -737,43 +685,21 @@ impl ChartGroupStore for StubGroupStore {
         }
     }
 
-    fn save_group(&self, _update: &ChartGroupUpdate) -> Result<(), ChartGroupError> {
-        Err(ChartGroupError::Unreadable)
-    }
-
-    fn create_group(&self) -> Result<ChartGroup, ChartGroupError> {
-        Err(ChartGroupError::Unreadable)
-    }
-
-    fn activate_group(&self, _group_id: &str) -> Result<(), ChartGroupError> {
-        Err(ChartGroupError::Unreadable)
-    }
-
-    fn reorder_groups(&self, _group_ids: &[String]) -> Result<(), ChartGroupError> {
-        Err(ChartGroupError::Unreadable)
-    }
-
-    fn close_group(&self, _group_id: &str) -> Result<(), ChartGroupError> {
-        Err(ChartGroupError::Unreadable)
-    }
-
-    fn create_chart(&self, _group_id: &str) -> Result<GroupChart, ChartGroupError> {
-        Err(ChartGroupError::Unreadable)
-    }
-
-    fn save_selection(&self, _scope: &ChartScope, _timeframe: &str) -> Result<(), ChartGroupError> {
-        Err(ChartGroupError::Unreadable)
-    }
-
-    fn take_over_closed_work(&self, _scope: &ChartScope) -> Result<bool, ChartGroupError> {
-        Err(ChartGroupError::Unreadable)
+    unreadable_store_methods! {
+        save_group(&ChartGroupUpdate) -> ();
+        create_group() -> ChartGroup;
+        activate_group(&str) -> ();
+        reorder_groups(&[String]) -> ();
+        close_group(&str) -> ();
+        create_chart(&str) -> GroupChart;
+        save_selection(&ChartScope, &str) -> ();
+        take_over_closed_work(&ChartScope) -> bool;
     }
 }
 
 #[test]
 fn a_group_list_holding_no_group_answers_that_none_is_saved() {
     let state = ChartGroupState(Arc::new(StubGroupStore::Empty));
-
     assert_eq!(
         state.first_chart_id(),
         Err(NO_SAVED_CHART_MESSAGE.to_string())
@@ -783,7 +709,6 @@ fn a_group_list_holding_no_group_answers_that_none_is_saved() {
 #[test]
 fn a_store_that_cannot_read_the_groups_answers_with_its_message() {
     let state = ChartGroupState(Arc::new(StubGroupStore::Unreadable));
-
     assert_eq!(
         state.first_chart_id(),
         Err(ChartGroupError::Unreadable.to_string())

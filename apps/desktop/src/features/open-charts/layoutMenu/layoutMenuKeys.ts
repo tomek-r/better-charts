@@ -20,27 +20,25 @@ interface ChoiceSlot {
   readonly columnIndex: number;
 }
 
-/** Each chart count's layout choices, in the order the rows come in. */
-function layoutChoiceRows(menu: HTMLElement | null): HTMLElement[][] {
+function queryAll(menu: HTMLElement | null, selector: string): HTMLElement[] {
   if (menu === null) {
     return [];
   }
-  return Array.from(menu.querySelectorAll<HTMLElement>(LAYOUT_ROW_SELECTOR))
+  return Array.from(menu.querySelectorAll<HTMLElement>(selector));
+}
+
+function layoutChoiceRows(menu: HTMLElement | null): HTMLElement[][] {
+  return queryAll(menu, LAYOUT_ROW_SELECTOR)
     .map((row) => Array.from(row.querySelectorAll<HTMLElement>(LAYOUT_CHOICE_SELECTOR)))
     .filter((choices) => choices.length > 0);
 }
 
-/** The sync switches under the layouts, in the order they come in. */
-function syncSwitches(menu: HTMLElement | null): HTMLElement[] {
-  if (menu === null) {
-    return [];
-  }
-  return Array.from(menu.querySelectorAll<HTMLElement>(SYNC_SWITCH_SELECTOR));
+function focusedSyncSwitch(menu: HTMLElement | null): HTMLElement | undefined {
+  return queryAll(menu, SYNC_SWITCH_SELECTOR).find((syncSwitch) => syncSwitch === document.activeElement);
 }
 
-/** Every row the vertical keys walk: the layouts first, then each switch on a row of its own. */
-function menuRows(menu: HTMLElement | null): HTMLElement[][] {
-  return [...layoutChoiceRows(menu), ...syncSwitches(menu).map((syncSwitch) => [syncSwitch])];
+function verticalRows(menu: HTMLElement | null): HTMLElement[][] {
+  return [...layoutChoiceRows(menu), ...queryAll(menu, SYNC_SWITCH_SELECTOR).map((syncSwitch) => [syncSwitch])];
 }
 
 function wrapIndex(index: number, length: number): number {
@@ -57,9 +55,9 @@ function focusedSlot(rows: readonly (readonly HTMLElement[])[]): ChoiceSlot | un
   return undefined;
 }
 
-/** Walks the layouts left and right, and stays on a sync switch, which is a row of its own. */
+/** A sync switch is a row of its own, so horizontal keys leave focus where it is. */
 function focusHorizontal(menu: HTMLElement | null, step: number): void {
-  if (syncSwitches(menu).some((syncSwitch) => syncSwitch === document.activeElement)) {
+  if (focusedSyncSwitch(menu) !== undefined) {
     return;
   }
   const choices = layoutChoiceRows(menu).flat();
@@ -91,21 +89,20 @@ function focusVertical(rows: readonly (readonly HTMLElement[])[], step: number):
   targetRow[columnIndex]?.focus();
 }
 
-/** Presses the sync switch the keyboard is on: Space and Enter turn it and never close the menu. */
+/** Space and Enter toggle the switch; consuming them keeps the shared keys from closing the menu. */
 function pressSyncSwitch(event: KeyboardEvent<HTMLElement>, menu: HTMLElement | null): boolean {
   if (event.key !== ' ' && event.key !== 'Enter') {
     return false;
   }
-  const focused = syncSwitches(menu).find((syncSwitch) => syncSwitch === document.activeElement);
-  if (focused === undefined) {
+  const focusedSwitch = focusedSyncSwitch(menu);
+  if (focusedSwitch === undefined) {
     return false;
   }
   event.preventDefault();
-  focused.click();
+  focusedSwitch.click();
   return true;
 }
 
-/** Walks the layout grid and the sync switches by arrow keys, and hands Home, End and Escape to the shared keys. */
 export function handleLayoutMenuKey(
   event: KeyboardEvent<HTMLElement>,
   menu: HTMLElement | null,
@@ -123,7 +120,7 @@ export function handleLayoutMenuKey(
   const verticalStep = VERTICAL_STEPS.get(event.key);
   if (verticalStep !== undefined) {
     event.preventDefault();
-    focusVertical(menuRows(menu), verticalStep);
+    focusVertical(verticalRows(menu), verticalStep);
     return;
   }
   handleMenuKey(event, menu, onClose);

@@ -15,6 +15,8 @@ import { beginHistoryWait, endHistoryWait } from './market/historyWait';
 import { createMarketDataConnection } from './marketDataPort';
 import type { SharedBridge } from './SharedBridgeProvider';
 
+const HISTORY_REQUEST_FAILURE_MESSAGE = 'History request could not be sent.';
+
 interface BridgeSessionInput {
   shared: SharedBridge;
   workspace: Pick<ChartWorkspace, 'chart' | 'adapterRef' | 'chartBridge'>;
@@ -23,10 +25,10 @@ interface BridgeSessionInput {
 }
 
 export interface BridgeActions {
-  /** Selects an MT5 timeframe (a history window) or a tick interval (its bars read from ticks). */
+  /** Selects an MT5 timeframe or a tick interval whose bars are read from ticks. */
   requestInterval: (code: string) => Promise<void>;
-  chooseSymbol: (item: BrokerSymbol) => Promise<void>;
-  /** Select a symbol by its NAME (portfolio rows carry no BrokerSymbol). */
+  chooseSymbol: (brokerSymbol: BrokerSymbol) => Promise<void>;
+  /** Selects a symbol by name (portfolio rows carry no BrokerSymbol). */
   chooseSymbolByName: (symbol: string) => Promise<void>;
 }
 
@@ -47,14 +49,14 @@ export function createBridgeSession({ shared, workspace, selectionStorage }: Bri
   const targetSymbol: RefObject<string | undefined> = { current: undefined };
   /** The tick interval shown or owed; null while the chart draws MT5 bars. */
   const requestedTickIntervalRef: RefObject<string | null> = { current: null };
-  /** The MT5 timeframe shown last: what a symbol switch requests while a tick interval is shown. */
+  /** The last MT5 timeframe shown; a symbol switch requests it while a tick interval is shown. */
   const mt5TimeframeRef: RefObject<string> = { current: DEFAULT_TIMEFRAME };
   /** The bridge run's tick bar source, installed while its listeners are alive. */
   const tickBarsRef: RefObject<ChartTickBars | null> = { current: null };
   /**
-   * The price the chart builds a tick read's bars from; `null` follows the symbol's MT5 chart mode. It lives in the
-   * session rather than in a run's source, because the chart may choose before that source exists, and every read
-   * the source starts afterwards reads the choice here.
+   * The price the chart builds a tick read's bars from; `null` follows the symbol's MT5 chart mode.
+   * It lives in the session because the chart may choose before a run's source exists, and every
+   * read that source starts afterwards reads the choice here.
    */
   const chartPriceBasisRef: RefObject<ChartTickPriceBasis> = { current: null };
   const { setStatus, setTauriAvailable } = stores.connection.setters;
@@ -79,20 +81,25 @@ export function createBridgeSession({ shared, workspace, selectionStorage }: Bri
   const { setQuote } = stores.quote.setters;
   const { setAccount } = stores.account.setters;
   const { setPortfolio } = stores.portfolio.setters;
-  // Throws synchronously when there is no adapter, so each caller's catch runs
-  // in the same turn it did before this was shared.
-  const sendInitialHistory = (symbol: string, timeframe: string): Promise<void> => {
-    const adapter = adapterRef.current;
-    if (!adapter) {
-      throw new Error('chart adapter unavailable');
+  const isConnected = (): boolean => stores.connection.getState().status.state === 'connected';
+  // The adapter check and request setup run before the first await, so a missing adapter
+  // reports its failure in the same turn as before.
+  const requestInitialHistory = async (symbol: string, timeframe: string, onFailure: () => void): Promise<void> => {
+    try {
+      const adapter = adapterRef.current;
+      if (!adapter) {
+        throw new Error('chart adapter unavailable');
+      }
+      // An aggregated interval requests one base bar per block; a tick interval shown or owed
+      // requests its one-bar window on the MT5 timeframe beside it.
+      const seriesRequest = seriesRequestOf(
+        timeframe,
+        windowBarsFor(chart.current, requestedTickIntervalRef.current ?? timeframe),
+      );
+      await adapter.requestHistory(symbol, seriesRequest.timeframe, seriesRequest.bars);
+    } catch {
+      onFailure();
     }
-    // An aggregated interval is asked for through its base series, one base bar for every block; a
-    // tick interval shown or owed here asks for its one-bar window on the MT5 timeframe beside it.
-    const request = seriesRequestOf(
-      timeframe,
-      windowBarsFor(chart.current, requestedTickIntervalRef.current ?? timeframe),
-    );
-    return adapter.requestHistory(symbol, request.timeframe, request.bars);
   };
   // A user pick is the only thing that may replace a saved window or stop its restore from asking again.
   const noteUserPick = (symbol: string): void => {
@@ -101,7 +108,7 @@ export function createBridgeSession({ shared, workspace, selectionStorage }: Bri
   };
   const requestInterval = async (wire: string) => {
     const symbol = targetSymbol.current ?? stores.market.getState().snapshot.symbol;
-    if (!symbol || stores.connection.getState().status.state !== 'connected') {
+    if (!symbol || !isConnected()) {
       return;
     }
     const isRepeatedPick = (): boolean => {
@@ -132,19 +139,18 @@ export function createBridgeSession({ shared, workspace, selectionStorage }: Bri
     loadingTimeframeRef.current = wire;
     setLoadingTimeframe(wire);
     beginHistoryWait(historyWaitSetters, symbol);
-    try {
-      await sendInitialHistory(symbol, wire);
-    } catch {
-      if (generation === requestGeneration.current) {
-        loadingTimeframeRef.current = undefined;
-        setLoadingTimeframe(undefined);
-        endHistoryWait(historyWaitSetters);
-        setChartError('History request could not be sent.');
+    await requestInitialHistory(symbol, wire, () => {
+      if (generation !== requestGeneration.current) {
+        return;
       }
-    }
+      loadingTimeframeRef.current = undefined;
+      setLoadingTimeframe(undefined);
+      endHistoryWait(historyWaitSetters);
+      setChartError(HISTORY_REQUEST_FAILURE_MESSAGE);
+    });
   };
   const requestSymbolSelection = async (symbol: string, metadata?: BrokerSymbol) => {
-    if (stores.connection.getState().status.state !== 'connected') {
+    if (!isConnected()) {
       return;
     }
     noteUserPick(symbol);
@@ -153,25 +159,23 @@ export function createBridgeSession({ shared, workspace, selectionStorage }: Bri
     setInstrument(metadata);
     setQuote(undefined);
     setSymbolLoading(true);
-    // A tick interval owes this pick's bars to its own tick read, so the chart puts the bars of the symbol
-    // left behind away and waits like it does at startup until the picked symbol's own bars land.
+    // A tick interval owes this pick's bars to its own tick read, so the chart hides the bars of
+    // the symbol left behind and waits until the picked symbol's own bars land.
     setTickPickPending(requestedTickIntervalRef.current !== null);
     setChartError(undefined);
     beginHistoryWait(historyWaitSetters, symbol);
     const generation = ++requestGeneration.current;
-    // A tick interval is owed by the chart, so the read of the symbol left behind must go with the pick:
-    // its late opening draw would otherwise put that symbol's bars — and its selection — back on the chart
-    // before the new symbol's own read starts.
+    // The read of the symbol left behind must stop with the pick before its late draw puts that
+    // symbol's bars and selection back on the chart.
     if (requestedTickIntervalRef.current !== null) {
       tickBarsRef.current?.stop();
     }
-    // A tick-built interval shows no MT5 series, so the window that moves the bridge to the
-    // new symbol is requested on the last MT5 timeframe and its candles are dropped.
-    const shown = loadingTimeframeRef.current ?? stores.market.getState().snapshot.timeframe;
-    const timeframe = isTickBuiltInterval(shown) ? mt5TimeframeRef.current : (shown ?? DEFAULT_TIMEFRAME);
-    try {
-      await sendInitialHistory(symbol, timeframe);
-    } catch {
+    // A tick-built interval shows no MT5 series, so the window that moves the bridge to the new
+    // symbol is requested on the last MT5 timeframe and its candles are dropped.
+    const shownTimeframe =
+      loadingTimeframeRef.current ?? stores.market.getState().snapshot.timeframe ?? DEFAULT_TIMEFRAME;
+    const timeframe = isTickBuiltInterval(shownTimeframe) ? mt5TimeframeRef.current : shownTimeframe;
+    await requestInitialHistory(symbol, timeframe, () => {
       if (generation !== requestGeneration.current) {
         return;
       }
@@ -183,16 +187,16 @@ export function createBridgeSession({ shared, workspace, selectionStorage }: Bri
       setSymbolLoading(false);
       setTickPickPending(false);
       endHistoryWait(historyWaitSetters);
-      setChartError('History request could not be sent.');
-    }
+      setChartError(HISTORY_REQUEST_FAILURE_MESSAGE);
+    });
   };
-  const chooseSymbol = (item: BrokerSymbol) => requestSymbolSelection(item.symbol, item);
-  // Position rows have only a symbol name; metadata arrives from the bridge
-  // during its history request, so this path clears instrument state meanwhile.
+  const chooseSymbol = (brokerSymbol: BrokerSymbol) => requestSymbolSelection(brokerSymbol.symbol, brokerSymbol);
+  // Position rows carry only a symbol name; metadata arrives from the bridge's history request,
+  // so this path clears the instrument state meanwhile.
   const chooseSymbolByName = async (rawSymbol: string) => {
     const symbol = rawSymbol.trim();
     const snapshot = stores.market.getState().snapshot;
-    if (stores.connection.getState().status.state !== 'connected' || !symbol) {
+    if (!isConnected() || !symbol) {
       return;
     }
     // An unserved saved chart asked for nothing, so the symbol it holds is the user's to pick.
@@ -251,10 +255,8 @@ export type BridgeSession = ReturnType<typeof createBridgeSession>;
 type StoreState<Store extends { getState: () => unknown }> = ReturnType<Store['getState']>;
 
 /**
- * Everything a bridge effect may read: the session's setters and refs (from
- * `createBridgeSession`) plus the store fields. The actions are exposed apart, as
- * `BridgeActions`. The provider supplies the store fields reactively, so the
- * session itself never reads them at render.
+ * Everything a bridge effect may read: the session's setters and refs plus the store fields.
+ * The provider supplies the store fields reactively; the actions are exposed apart as `BridgeActions`.
  */
 export type BridgeSessionState = Omit<BridgeSession, 'actions' | 'startup'> &
   StoreState<BridgeSessionStores['connection']> &
