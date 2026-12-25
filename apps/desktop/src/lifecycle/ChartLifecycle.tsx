@@ -34,22 +34,15 @@ import {
 import { usePartialCloseAvailable } from '../features/partial-close/usePartialCloseAvailable';
 import { quoteDigits } from '../shared/format';
 
-/** The one chart a chart-lifecycle child runs for: its renderer's workspace and its bridge session. */
 interface ChartLifecycleScope {
   workspace: ChartWorkspaceState;
   session: BridgeSessionHandles;
 }
 
 /**
- * A chart's overlay stream, and whether this chart is the one the shared draft belongs to — answered from
- * the open charts store when the effect runs, never from a rendered value.
- */
-type ChartPositionOverlayProps = ChartLifecycleScope & { isActiveChart: () => boolean };
-
-/**
- * The effects every open chart runs for itself, in the order its renderer needs them: the chart is built
- * before anything reaches it, and each reset touches only what belongs to that chart. The draft, its
- * staged widget and everything else the one ticket shows stay with the window's shared lifecycle.
+ * The effects every open chart runs for itself, in the order its renderer needs: the chart is built before
+ * anything reaches it, and a reset touches only what belongs to that chart. The draft, its staged widget
+ * and the rest of the one ticket stay with the window's shared lifecycle.
  */
 export function ChartLifecycle({ chart }: { chart: OpenChart }) {
   const workspace = useChartWorkspaceRuntime();
@@ -73,15 +66,14 @@ export function ChartLifecycle({ chart }: { chart: OpenChart }) {
 }
 
 /**
- * Saves this chart's bars for the cache. It stands before ChartInitialization because layout cleanups run in
- * tree order, so its cleanup still finds the bars before the renderer is destroyed.
+ * Layout cleanups run in tree order, so this stands before ChartInitialization and still finds the bars
+ * before the renderer is destroyed.
  */
 function SavedBarsWriter({ workspace, session }: ChartLifecycleScope) {
   useSavedBarsWriter(workspace, session);
   return null;
 }
 
-/** Builds this chart's renderer and answers the Escape key that cancels its drawing tool. */
 function ChartInitialization({ workspace, session }: ChartLifecycleScope) {
   const { mounted: mountedRef, setChartError, currentSymbol, stores, marketData } = session;
   useEffect(() => {
@@ -94,14 +86,15 @@ function ChartInitialization({ workspace, session }: ChartLifecycleScope) {
   return null;
 }
 
-/**
- * Keeps this chart's position and pending-order overlays in step with the bridge snapshot. Only the
- * active chart may finish the draft's swap: the pending flag and the staged widget are one per window.
- */
-function ChartPositionOverlayStream({ workspace, session, isActiveChart }: ChartPositionOverlayProps) {
-  const { snapshot, instrument } = useBridgeMarketSelector((m) => ({
-    snapshot: m.snapshot,
-    instrument: m.instrument,
+/** Only the active chart may finish the draft's swap: the pending flag and the staged widget are one per window. */
+function ChartPositionOverlayStream({
+  workspace,
+  session,
+  isActiveChart,
+}: ChartLifecycleScope & { isActiveChart: () => boolean }) {
+  const { snapshot, instrument } = useBridgeMarketSelector((market) => ({
+    snapshot: market.snapshot,
+    instrument: market.instrument,
   }));
   const account = useBridgeAccount();
   const portfolio = useBridgePortfolio();
@@ -136,15 +129,14 @@ function ChartPositionOverlayStream({ workspace, session, isActiveChart }: Chart
   return null;
 }
 
-/** Everything this chart's renderer shows of the settings, the connection and the symbol on screen. */
 function ChartMarketEffects({ workspace, session }: ChartLifecycleScope) {
-  const market = useBridgeMarketSelector((m) => ({
-    snapshot: m.snapshot,
-    latestCandle: m.latestCandle,
-    instrument: m.instrument,
+  const market = useBridgeMarketSelector((state) => ({
+    snapshot: state.snapshot,
+    latestCandle: state.latestCandle,
+    instrument: state.instrument,
   }));
-  const loadingTimeframe = useStore(session.stores.market, (m) => m.loadingTimeframe);
-  const status = useBridgeConnectionSelector((c) => c.status);
+  const loadingTimeframe = useStore(session.stores.market, (state) => state.loadingTimeframe);
+  const status = useBridgeConnectionSelector((connection) => connection.status);
   const quote = useBridgeQuote();
   const savedBarsShown = useSavedBarsShown();
   useChartWorkspaceChartEffects(workspace, {
@@ -158,15 +150,13 @@ function ChartMarketEffects({ workspace, session }: ChartLifecycleScope) {
   return null;
 }
 
-/** What this chart drops when the bridge disconnects, or when its symbol or timeframe moves. */
 function ChartResetEffects({ workspace, session }: ChartLifecycleScope) {
-  const snapshot = useBridgeMarketSelector((m) => m.snapshot);
-  const status = useBridgeConnectionSelector((c) => c.status);
+  const snapshot = useBridgeMarketSelector((market) => market.snapshot);
+  const status = useBridgeConnectionSelector((connection) => connection.status);
   useChartWorkspaceResetEffects(workspace, { ...session, snapshot, status });
   return null;
 }
 
-/** The bridge replies this chart's history and indicator transports read. */
 function ChartBridgeEffects({ workspace, session }: ChartLifecycleScope) {
   const { chart, adapterRef, chartBridge } = workspace;
   useChartBridgeEffects(session, { chart, adapterRef, chartBridge, startup: session.startup });
@@ -175,10 +165,10 @@ function ChartBridgeEffects({ workspace, session }: ChartLifecycleScope) {
 
 /** Saves this chart's own selection, so several open charts never overwrite each other's. */
 function ChartSelectionKeeper({ session }: { session: BridgeSessionHandles }) {
-  const snapshot = useBridgeMarketSelector((m) => m.snapshot);
-  const symbolLoading = useBridgeMarketSelector((m) => m.symbolLoading);
+  const snapshot = useBridgeMarketSelector((market) => market.snapshot);
+  const symbolLoading = useBridgeMarketSelector((market) => market.symbolLoading);
   const historyWaitStartedAtMs = useStore(session.stores.market, (state) => state.historyWaitStartedAtMs);
-  const status = useBridgeConnectionSelector((c) => c.status);
+  const status = useBridgeConnectionSelector((connection) => connection.status);
   const account = useBridgeAccount();
   // A pick or a history wait still waiting for its snapshot leaves the previous window on screen.
   const pending = symbolLoading || historyWaitStartedAtMs !== undefined;
@@ -186,7 +176,6 @@ function ChartSelectionKeeper({ session }: { session: BridgeSessionHandles }) {
   return null;
 }
 
-/** The chart's orders and drawings, driven by its pointer and by the one shared ticket. */
 function ChartPointerEffects({ workspace }: { workspace: ChartWorkspaceState }) {
   const ticketActions = useOrderTicketChartActions();
   const ticketControls = useOrderTicketChartControls();
@@ -198,11 +187,11 @@ function ChartPointerEffects({ workspace }: { workspace: ChartWorkspaceState }) 
   return null;
 }
 
-/** The actions this chart's pressed overlays dispatch, kept fresh for its once-built renderer. */
+/** The renderer is built once, so these actions are pushed into it again whenever they change. */
 function ChartExecutionPort({ workspace }: { workspace: ChartWorkspaceState }) {
   const execution = useExecutionActions();
   const dispatchEnabled = useExecutionDispatchEnabled();
-  const instrument = useBridgeMarketSelector((m) => m.instrument);
+  const instrument = useBridgeMarketSelector((market) => market.instrument);
   useChartWorkspaceExecutionPortEffect(workspace, { instrument }, execution, dispatchEnabled);
   return null;
 }

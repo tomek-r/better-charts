@@ -1,25 +1,47 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { gotoHarness, type HarnessWindow } from './helpers/harnessPage';
+import type { E2EHarnessMap } from './harnessEntry';
 import { DEFAULT_TIMEFRAME } from '../src/shared/bridge/timeframes';
-
-/**
- * One chart's workspace, created outside React: two workspaces share nothing, a level drag records its draft
- * and raises the trading sync tick by one, and the drag dispatches only through an open execution gate. Bridge
- * sessions on one shared part keep their own refs, stores and history requests. Settings and history records
- * keep their own chart id, loaded state and steps, and start on the chart id their caller names. Open charts on
- * one shared part keep their own workspace, session, settings and history, and the window's open charts start
- * on one chart that is active and follow the active key.
- */
 
 const UNKNOWN_CHART_KEY = 'open-chart-missing';
 
-test('two workspaces keep their own active tool and pending modification', async ({ page }) => {
+type ChartWorkspace = Awaited<ReturnType<E2EHarnessMap['chartWorkspace']>>;
+
+// Only the reports read through the dynamic lookup below belong here, so every read stays typed.
+type ChartWorkspaceReportName = Extract<
+  keyof ChartWorkspace,
+  | 'readActiveChartSelection'
+  | 'readBridgeSessionIntervalPick'
+  | 'readBridgeSessionIsolation'
+  | 'readChartHistoryRecordIsolation'
+  | 'readChartSettingsRecordChartId'
+  | 'readChartSettingsRecordIsolation'
+  | 'readLevelDragDispatch'
+  | 'readLevelDragRecord'
+  | 'readOpenChartIsolation'
+  | 'readOpenChartsStartup'
+  | 'readUnconnectedBridgeSessionPick'
+  | 'readWorkspaceIsolation'
+>;
+type ChartWorkspaceReport<Name extends ChartWorkspaceReportName> = Awaited<ReturnType<ChartWorkspace[Name]>>;
+
+// The harness entry calls `@tauri-apps/api`, so the tauri stub is installed with its default options.
+async function readChartWorkspaceReport<Name extends ChartWorkspaceReportName>(
+  page: Page,
+  reportName: Name,
+): Promise<ChartWorkspaceReport<Name>> {
   await gotoHarness(page, {});
-  const isolation = await page.evaluate(async () => {
-    const chartWorkspace = await (window as unknown as HarnessWindow).__E2E_HARNESS__.chartWorkspace();
-    return chartWorkspace.readWorkspaceIsolation();
-  });
-  expect(isolation).toEqual({
+  // The report name crosses the page boundary as a plain string, so the declared report type is restored here.
+  const report = await page.evaluate(async (name: string) => {
+    const workspace = await (window as unknown as HarnessWindow).__E2E_HARNESS__.chartWorkspace();
+    const reads = workspace as unknown as Record<string, () => Promise<unknown>>;
+    return await reads[name].call(workspace);
+  }, reportName);
+  return report as ChartWorkspaceReport<Name>;
+}
+
+test('two workspaces keep their own active tool and pending modification', async ({ page }) => {
+  expect(await readChartWorkspaceReport(page, 'readWorkspaceIsolation')).toEqual({
     firstTookItsTool: true,
     secondKeptDefaultTool: true,
     firstHoldsNoDraft: true,
@@ -28,11 +50,7 @@ test('two workspaces keep their own active tool and pending modification', async
 });
 
 test('a level drag records the draft and raises the trading sync tick by one', async ({ page }) => {
-  await gotoHarness(page, {});
-  const drag = await page.evaluate(async () => {
-    const chartWorkspace = await (window as unknown as HarnessWindow).__E2E_HARNESS__.chartWorkspace();
-    return chartWorkspace.readLevelDragRecord();
-  });
+  const drag = await readChartWorkspaceReport(page, 'readLevelDragRecord');
   expect(drag.tradingSyncTick).toBe(1);
   expect(drag.draftKind).toBe('positionModify');
   expect(drag.draftTargetId).toBe('1001');
@@ -41,21 +59,15 @@ test('a level drag records the draft and raises the trading sync tick by one', a
 });
 
 test('a level drag dispatches only while the execution gate is open', async ({ page }) => {
-  await gotoHarness(page, {});
-  const dispatch = await page.evaluate(async () => {
-    const chartWorkspace = await (window as unknown as HarnessWindow).__E2E_HARNESS__.chartWorkspace();
-    return chartWorkspace.readLevelDragDispatch();
+  expect(await readChartWorkspaceReport(page, 'readLevelDragDispatch')).toEqual({
+    dispatchedCount: 1,
+    dispatchedKinds: ['positionModify'],
+    tradingSyncTick: 3,
   });
-  expect(dispatch).toEqual({ dispatchedCount: 1, dispatchedKinds: ['positionModify'], tradingSyncTick: 3 });
 });
 
 test('two bridge sessions on one shared part keep their own symbol, generation and market store', async ({ page }) => {
-  await gotoHarness(page, {});
-  const sessions = await page.evaluate(async () => {
-    const chartWorkspace = await (window as unknown as HarnessWindow).__E2E_HARNESS__.chartWorkspace();
-    return chartWorkspace.readBridgeSessionIsolation();
-  });
-  expect(sessions).toEqual({
+  expect(await readChartWorkspaceReport(page, 'readBridgeSessionIsolation')).toEqual({
     firstCurrentSymbol: 'EURUSD',
     secondCurrentSymbol: 'none',
     firstRequestGeneration: 3,
@@ -68,12 +80,7 @@ test('two bridge sessions on one shared part keep their own symbol, generation a
 });
 
 test('an interval pick asks only its own session adapter and leaves the other loading timeframe', async ({ page }) => {
-  await gotoHarness(page, {});
-  const pick = await page.evaluate(async () => {
-    const chartWorkspace = await (window as unknown as HarnessWindow).__E2E_HARNESS__.chartWorkspace();
-    return chartWorkspace.readBridgeSessionIntervalPick();
-  });
-  expect(pick).toEqual({
+  expect(await readChartWorkspaceReport(page, 'readBridgeSessionIntervalPick')).toEqual({
     firstRequestCount: 1,
     secondRequestCount: 0,
     firstRequestSymbol: 'EURUSD',
@@ -86,21 +93,15 @@ test('an interval pick asks only its own session adapter and leaves the other lo
 });
 
 test('a pick while the bridge is not connected asks nothing', async ({ page }) => {
-  await gotoHarness(page, {});
-  const pick = await page.evaluate(async () => {
-    const chartWorkspace = await (window as unknown as HarnessWindow).__E2E_HARNESS__.chartWorkspace();
-    return chartWorkspace.readUnconnectedBridgeSessionPick();
+  expect(await readChartWorkspaceReport(page, 'readUnconnectedBridgeSessionPick')).toEqual({
+    requestCount: 0,
+    loadingTimeframe: 'none',
+    marketLoadingTimeframe: 'none',
   });
-  expect(pick).toEqual({ requestCount: 0, loadingTimeframe: 'none', marketLoadingTimeframe: 'none' });
 });
 
 test('two settings records keep their own chart id and loaded state', async ({ page }) => {
-  await gotoHarness(page, {});
-  const isolation = await page.evaluate(async () => {
-    const chartWorkspace = await (window as unknown as HarnessWindow).__E2E_HARNESS__.chartWorkspace();
-    return chartWorkspace.readChartSettingsRecordIsolation();
-  });
-  expect(isolation).toEqual({
+  expect(await readChartWorkspaceReport(page, 'readChartSettingsRecordIsolation')).toEqual({
     firstChartId: 'chart-one',
     secondChartId: 'none',
     firstScopeKey: 'chart-one\naccount-one\nEURUSD',
@@ -109,31 +110,20 @@ test('two settings records keep their own chart id and loaded state', async ({ p
 });
 
 test('a settings record starts on the chart id it was built for', async ({ page }) => {
-  await gotoHarness(page, {});
-  const record = await page.evaluate(async () => {
-    const chartWorkspace = await (window as unknown as HarnessWindow).__E2E_HARNESS__.chartWorkspace();
-    return chartWorkspace.readChartSettingsRecordChartId();
+  expect(await readChartWorkspaceReport(page, 'readChartSettingsRecordChartId')).toEqual({
+    namedChartId: 'chart-one',
+    unnamedChartId: 'none',
   });
-  expect(record).toEqual({ namedChartId: 'chart-one', unnamedChartId: 'none' });
 });
 
 test('two history records keep their own steps', async ({ page }) => {
-  await gotoHarness(page, {});
-  const isolation = await page.evaluate(async () => {
-    const chartWorkspace = await (window as unknown as HarnessWindow).__E2E_HARNESS__.chartWorkspace();
-    return chartWorkspace.readChartHistoryRecordIsolation();
-  });
+  const isolation = await readChartWorkspaceReport(page, 'readChartHistoryRecordIsolation');
   expect(isolation.secondSteps).toEqual(isolation.freshSteps);
   expect(isolation.firstSteps).not.toEqual(isolation.freshSteps);
 });
 
 test('the open charts start on one chart, which is the active one', async ({ page }) => {
-  await gotoHarness(page, {});
-  const startup = await page.evaluate(async () => {
-    const chartWorkspace = await (window as unknown as HarnessWindow).__E2E_HARNESS__.chartWorkspace();
-    return chartWorkspace.readOpenChartsStartup();
-  });
-  expect(startup).toEqual({
+  expect(await readChartWorkspaceReport(page, 'readOpenChartsStartup')).toEqual({
     chartCount: 1,
     activeKeyNamesItsChart: true,
     activeChartIsTheOnlyChart: true,
@@ -141,12 +131,7 @@ test('the open charts start on one chart, which is the active one', async ({ pag
 });
 
 test('two open charts on one shared part share only its connection store', async ({ page }) => {
-  await gotoHarness(page, {});
-  const isolation = await page.evaluate(async () => {
-    const chartWorkspace = await (window as unknown as HarnessWindow).__E2E_HARNESS__.chartWorkspace();
-    return chartWorkspace.readOpenChartIsolation();
-  });
-  expect(isolation).toEqual({
+  expect(await readChartWorkspaceReport(page, 'readOpenChartIsolation')).toEqual({
     distinctWorkspaces: true,
     distinctSessions: true,
     distinctSettings: true,
@@ -157,11 +142,7 @@ test('two open charts on one shared part share only its connection store', async
 });
 
 test('the active chart follows the active key and an unknown key is refused by name', async ({ page }) => {
-  await gotoHarness(page, {});
-  const selection = await page.evaluate(async () => {
-    const chartWorkspace = await (window as unknown as HarnessWindow).__E2E_HARNESS__.chartWorkspace();
-    return chartWorkspace.readActiveChartSelection();
-  });
+  const selection = await readChartWorkspaceReport(page, 'readActiveChartSelection');
   expect(selection.followedSecondChart).toBe(true);
   expect(selection.unknownKeyError).toContain(UNKNOWN_CHART_KEY);
 });

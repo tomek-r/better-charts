@@ -25,7 +25,7 @@ const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 /// A single history window never needs more bars than this.
 pub(super) const MAX_CACHED_BARS: usize = 1000;
 
-/// A chart bar cached across launches so history redraws before the feed returns.
+/// A bar kept across launches so history redraws before the feed returns.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct CachedBar {
@@ -39,7 +39,6 @@ pub(crate) struct CachedBar {
     pub(crate) real_volume: u64,
 }
 
-/// Reasons a chart block cannot enter the disposable cache.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub(super) enum BlockError {
     #[error("The block must contain at least one bar.")]
@@ -52,7 +51,7 @@ pub(super) enum BlockError {
     TimeNotStrictlyRising,
 }
 
-/// Keeps cached history self-checking so a partial write cannot be replayed.
+/// The trailing checksum keeps a partial write from being replayed.
 pub(super) fn encode(bars: &[CachedBar]) -> Result<Vec<u8>, BlockError> {
     validate_bars(bars)?;
     let total_bytes = encoded_len(bars.len()).ok_or(BlockError::TooManyBars)?;
@@ -96,8 +95,8 @@ fn encode_bar(bar: &CachedBar, block: &mut Vec<u8>) -> Result<(), BlockError> {
     Ok(())
 }
 
-/// Accepts cached history only when version, size, and checksum agree, so edits
-/// and truncation cannot reach the chart.
+/// Accepts only blocks whose version, size and checksum agree, so truncated or edited bytes
+/// never reach the chart.
 pub(super) fn decode(block: &[u8]) -> Option<Vec<CachedBar>> {
     if block.len() < MIN_BLOCK_BYTES {
         return None;
@@ -136,10 +135,10 @@ fn decode_bar(block: &[u8], offset: usize) -> Option<(CachedBar, usize)> {
     let bar_bytes = block.get(offset..bar_end)?;
     let mut cursor = 0;
     let time_ms = i64::from_le_bytes(take_bytes::<TIME_MS_BYTES>(bar_bytes, &mut cursor)?);
-    let open = decode_price(take_bytes::<DECIMAL_BYTES>(bar_bytes, &mut cursor)?);
-    let high = decode_price(take_bytes::<DECIMAL_BYTES>(bar_bytes, &mut cursor)?);
-    let low = decode_price(take_bytes::<DECIMAL_BYTES>(bar_bytes, &mut cursor)?);
-    let close = decode_price(take_bytes::<DECIMAL_BYTES>(bar_bytes, &mut cursor)?);
+    let open = take_price(bar_bytes, &mut cursor)?;
+    let high = take_price(bar_bytes, &mut cursor)?;
+    let low = take_price(bar_bytes, &mut cursor)?;
+    let close = take_price(bar_bytes, &mut cursor)?;
     let tick_volume = u64::from_le_bytes(take_bytes::<TICK_VOLUME_BYTES>(bar_bytes, &mut cursor)?);
     let spread = u32::from_le_bytes(take_bytes::<SPREAD_BYTES>(bar_bytes, &mut cursor)?);
     let real_volume = u64::from_le_bytes(take_bytes::<REAL_VOLUME_BYTES>(bar_bytes, &mut cursor)?);
@@ -164,8 +163,9 @@ fn take_bytes<const LENGTH: usize>(source: &[u8], cursor: &mut usize) -> Option<
 }
 
 /// The block checksum has already accepted these bytes, so deserializing cannot fail.
-fn decode_price(bytes: [u8; DECIMAL_BYTES]) -> String {
-    Decimal::deserialize(bytes).to_string()
+fn take_price(source: &[u8], cursor: &mut usize) -> Option<String> {
+    let bytes = take_bytes::<DECIMAL_BYTES>(source, cursor)?;
+    Some(Decimal::deserialize(bytes).to_string())
 }
 
 fn encoded_len(bar_count: usize) -> Option<usize> {

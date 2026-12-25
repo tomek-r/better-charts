@@ -18,9 +18,8 @@ import { tradingDisplayOptionsOf } from './tradingAppearanceSetting';
 import { usePriceScaleModeRequests } from './usePriceScaleModeRequests';
 
 /**
- * Every effect the chart's settings have, run once per chart: the settings loaded for the scope on
- * screen, and each of them applied to the engine. It renders nothing, so the scopes that show a
- * chart read one state while the effects stay out of their way.
+ * Applies the chart's settings effects without rendering, so the scopes that show a chart read one
+ * state while the effects stay out of their way.
  */
 export function ChartSettingsEffects({ record }: { record: ChartSettingsRecord }) {
   const { chart, chartBridge } = useChartResources();
@@ -34,9 +33,8 @@ export function ChartSettingsEffects({ record }: { record: ChartSettingsRecord }
   const { fieldStore, settingsStore } = record;
   const setState = useFieldSetterSelector(fieldStore, ({ setState: writeState }) => writeState);
 
-  // The chart opens on the settings of the account and symbol on screen. A load the backend
-  // refuses is reported, and the chart falls back to its template defaults rather than to settings
-  // of a scope it could not read.
+  // The chart opens on the settings of the account and symbol on screen; a refused load is reported
+  // and the chart falls back to template defaults, not to a scope it could not read.
   useEffect(() => {
     if (!scope) {
       return;
@@ -45,7 +43,6 @@ export function ChartSettingsEffects({ record }: { record: ChartSettingsRecord }
     settingsStore
       .load(scope)
       .then((stored) => {
-        // A load that lands after the scope moved on belongs to another window.
         if (scopeChanged) {
           return;
         }
@@ -63,13 +60,12 @@ export function ChartSettingsEffects({ record }: { record: ChartSettingsRecord }
     };
   }, [notifyError, scope, scopeKey, setState, settingsStore]);
 
-  // The L toggle on the chart asks for the other price scale mode; the mode is one of the scales
-  // settings, so the request is kept like an edit of the Scales and lines tab's own rows.
+  // The L toggle asks for the other price scale mode, kept like an edit of the Scales rows so it
+  // reaches the engine the same way.
   usePriceScaleModeRequests(settings, keep);
 
-  // The Symbol tab's chart price rebuilds the shown tick interval's bars from the price it names. The choice
-  // lives in the session's ref rather than in a run's `ChartTickBars`, because a run may not have published its
-  // source yet; every read that source starts afterwards asks the ref.
+  // The shown tick interval's bars are rebuilt from the price it names; the session ref holds the
+  // choice because a run may not have published its source yet, and every later read asks the ref.
   const chartTickPriceBasis = priceBasisOf(settings.chartPrice);
   useEffect(() => {
     if (chartPriceBasisRef.current === chartTickPriceBasis) {
@@ -85,61 +81,52 @@ export function ChartSettingsEffects({ record }: { record: ChartSettingsRecord }
     chart.current?.setTimeZone(settings.timeZone, brokerUtcOffsetMinutes);
   }, [brokerUtcOffsetMinutes, chart, settings.timeZone]);
 
-  // The engine draws the chart's bar style: the candles, or the bar style series that draws every
-  // other style. The chosen style's values object is the dependency, so every preview and every keep
-  // reaches the chart, and a change to another bar style's settings leaves it alone.
+  // The bar style values object is the dependency, so every preview and every keep reaches the
+  // chart, while a change to another bar style leaves it alone.
   const barStyle = settings.barStyle;
   const barStyleValues = settings.barStyles[barStyle];
   useEffect(() => {
     chart.current?.setBarStyle(barStyleAppearanceOf(barStyle, barStyleValues));
   }, [barStyle, barStyleValues, chart]);
 
-  // The footprint style draws rows the host computes from the bars' ticks, so the host's chart footprint
-  // follows the style: on with the settings of its appearance while it draws, off while another style does.
+  // The host computes the footprint rows from the bars' ticks, so its footprint follows the style:
+  // on with its appearance while it draws, off while another style does.
   const footprintAppearance = useMemo(
     () => (barStyle === 'volumeFootprint' ? volumeFootprintAppearance(barStyleValues) : null),
     [barStyle, barStyleValues],
   );
   useChartFootprint({ chart, appearance: footprintAppearance, symbol, timeframe, bridge: chartBridge });
 
-  // The engine draws the price bars while the object tree's bars row shows them. Hiding stops the bars
-  // and the last price they label; the drawings and indicators keep drawing on the chart.
-  const priceBarsHidden = settings.priceBarsHidden;
+  // Hiding stops the price bars and the last price they label; the drawings and indicators keep
+  // drawing.
   useEffect(() => {
-    chart.current?.setPriceBarsHidden(priceBarsHidden);
-  }, [chart, priceBarsHidden]);
+    chart.current?.setPriceBarsHidden(settings.priceBarsHidden);
+  }, [chart, settings.priceBarsHidden]);
 
-  // The engine paints the chart itself with the Canvas tab's settings. The canvas values object is
-  // the dependency, so every preview and every keep reaches the chart, and a change to another tab's
-  // settings leaves the chart's own paint alone.
-  const canvasSettings = settings.canvas;
+  // The canvas object is the dependency, so every preview and every keep reaches the chart, while a
+  // change to another tab's settings leaves it alone.
   useEffect(() => {
-    chart.current?.setChartAppearance(chartAppearanceOf(canvasSettings));
-  }, [canvasSettings, chart]);
+    chart.current?.setChartAppearance(chartAppearanceOf(settings.canvas));
+  }, [chart, settings.canvas]);
 
-  // The engine draws what the scales settings set: the A/L row, the price scale's direction and spacing,
-  // the symbol name tag, the countdown tag, the Bid/Ask quote and the labels of the time axis, the pointer
-  // and the footer clock. The scales values object is the dependency, so every preview and every keep
-  // reaches the chart.
-  const scalesSettings = settings.scales;
+  // The scales object is the dependency, so every preview and every keep reaches the chart: the A/L
+  // row, the price scale's direction and spacing, the symbol and countdown tags, the Bid/Ask quote,
+  // the time axis labels, the pointer and the footer clock.
   useEffect(() => {
-    chart.current?.setScalesAppearance(scalesAppearanceOf(scalesSettings));
-  }, [chart, scalesSettings]);
+    chart.current?.setScalesAppearance(scalesAppearanceOf(settings.scales));
+  }, [chart, settings.scales]);
 
-  // The engine writes the OHLC line and the indicator legend rows with the Status line tab's settings.
-  // The status line values object is the dependency, so every preview and every keep reaches the chart.
-  const statusLineSettings = settings.statusLine;
+  // The status line object is the dependency, so every preview and every keep reaches the chart's
+  // OHLC line and indicator legend rows.
   useEffect(() => {
-    chart.current?.statusLine().setAppearance(statusLineAppearanceOf(statusLineSettings));
-  }, [chart, statusLineSettings]);
+    chart.current?.statusLine().setAppearance(statusLineAppearanceOf(settings.statusLine));
+  }, [chart, settings.statusLine]);
 
-  // The engine draws the trading overlays with the Trading tab's settings: the positions and orders,
-  // the controls they reveal, the P&L they label and the width of their price lines. The trading values
-  // object is the dependency, so every preview and every keep reaches the chart.
-  const tradingSettings = settings.trading;
+  // The trading object is the dependency, so every preview and every keep reaches the chart's
+  // positions, orders, their controls, P&L labels and price line widths.
   useEffect(() => {
-    chart.current?.setTradingDisplayOptions(tradingDisplayOptionsOf(tradingSettings));
-  }, [chart, tradingSettings]);
+    chart.current?.setTradingDisplayOptions(tradingDisplayOptionsOf(settings.trading));
+  }, [chart, settings.trading]);
 
   return null;
 }

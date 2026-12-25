@@ -11,13 +11,7 @@ use super::market::cancel_tick_profile_locked;
 use tauri::{Emitter, State};
 
 /// Shows `chart_ids` and makes `active_chart_id` the active chart, emitting
-/// `tick-profile-cancelled` when the new active chart drops the tick profile
-/// load the previous chart showed.
-///
-/// An EA that follows one feed is queued the active chart's window; one that
-/// follows several is queued the list of every open chart's feed. The order
-/// queue, the journal, the dispatch gates, reconciliation, the account and
-/// commands already submitted are untouched.
+/// `tick-profile-cancelled` when the switch drops the tick profile the previous chart showed.
 #[tauri::command]
 pub(crate) fn show_charts(
     app: tauri::AppHandle,
@@ -32,13 +26,13 @@ pub(crate) fn show_charts(
     Ok(())
 }
 
-/// Shows `chart_ids` and switches the active chart to `active_chart_id`.
-/// Returns the tick profile the switch had to drop, so the caller can tell the
-/// frontend it was cancelled. Every chart the list no longer shows has its
-/// profile load cancelled too. A refused request changes nothing.
+/// Switches the active chart to `active_chart_id` and returns the tick profile the switch had to
+/// drop, so the caller can tell the frontend it was cancelled. Every chart the list no longer
+/// shows has its profile load cancelled too, and a refused request changes nothing.
 ///
-/// The order queue, the journal, the dispatch gates, reconciliation, the
-/// account and commands already submitted are not touched.
+/// An EA that follows one feed is queued the active chart's window; one that follows every chart
+/// is queued the list of every open chart's feed. The order queue, the journal, the dispatch
+/// gates, reconciliation, the account and commands already submitted are untouched.
 pub(crate) fn show_charts_inner(
     state: &BridgeState,
     chart_ids: Vec<String>,
@@ -58,31 +52,35 @@ pub(crate) fn show_charts_inner(
         previous.ne(charts.active())
     };
     cancel_closed_chart_profiles(&open_charts, &ids);
-    if follows_every_chart(state) {
-        if !changed {
-            queue_live_chart_feeds(state);
-            return Ok(None);
-        }
-        return Ok(switch_charts_following_every_chart(state));
-    }
+    let follows_every = follows_every_chart(state);
     if !changed {
+        if follows_every {
+            queue_live_chart_feeds(state);
+        }
         return Ok(None);
     }
     let chart = state.active_chart();
     let selected_symbol = selected_symbol(&chart);
-    clear_active_symbol_state(&chart);
+    if follows_every {
+        // Every chart's feed kept running, so the new chart keeps its own live ticks and quote;
+        // only the checked order of the previous chart is dropped.
+        invalidate_validated_order_check(state);
+    } else {
+        clear_active_symbol_state(&chart);
+    }
     clear_active_risk_state(&chart);
     let session_live = chart.has_session();
     if session_live {
         queue_chart_feed(&chart);
-    } else {
+        if let Some(feed) = chart_feed(&chart) {
+            remember_shown_window(&chart, &feed.symbol, &feed.timeframe);
+        }
+    } else if !follows_every {
+        // A queued single-chart feed names the chart whose session just ended.
         *state
             .pending_chart_feed
             .lock()
             .expect("chart feed mutex poisoned") = None;
-    }
-    if let Some(feed) = chart_feed(&chart).filter(|_| session_live) {
-        remember_shown_window(&chart, &feed.symbol, &feed.timeframe);
     }
     let cancelled = match (session_live, selected_symbol.as_deref()) {
         (true, Some(symbol)) => apply_window_selection(&chart, symbol),
@@ -93,8 +91,8 @@ pub(crate) fn show_charts_inner(
     Ok(cancelled)
 }
 
-/// Queues the list of every open chart's feed while a session is live, so a
-/// chart that closed drops out of the list even when the active chart stays.
+/// Re-queues the list of every open chart's feed, so a chart that closed drops out of the list
+/// even when the active chart stays open.
 fn queue_live_chart_feeds(state: &BridgeState) {
     let chart = state.active_chart();
     if !chart.has_session() {
@@ -104,33 +102,8 @@ fn queue_live_chart_feeds(state: &BridgeState) {
     state.wake_outbound();
 }
 
-/// Switches the active chart for an EA that follows every open chart's feed:
-/// the checked order and risk state of the previous chart are dropped, while
-/// the newly active chart keeps its own live ticks and quote because its feed
-/// never stopped.
-fn switch_charts_following_every_chart(state: &BridgeState) -> Option<TickProfileCancelledView> {
-    let chart = state.active_chart();
-    let selected_symbol = selected_symbol(&chart);
-    invalidate_validated_order_check(state);
-    clear_active_risk_state(&chart);
-    let session_live = chart.has_session();
-    if session_live {
-        queue_chart_feed(&chart);
-        if let Some(feed) = chart_feed(&chart) {
-            remember_shown_window(&chart, &feed.symbol, &feed.timeframe);
-        }
-    }
-    let cancelled = match (session_live, selected_symbol.as_deref()) {
-        (true, Some(symbol)) => apply_window_selection(&chart, symbol),
-        _ => None,
-    };
-    read_stored_window(&chart);
-    state.wake_outbound();
-    cancelled
-}
-
-/// Cancels the profile load of every open chart the new list closes: a closed
-/// chart has nobody waiting for its cancellation view, so it is dropped.
+/// Cancels the profile load of every open chart the new list closes: a closed chart has nobody
+/// waiting for its cancellation view, so it is dropped.
 fn cancel_closed_chart_profiles(open_charts: &[BridgeState], kept_ids: &[ChartId]) {
     for chart in open_charts {
         if !kept_ids.contains(&chart.chart_id) {
@@ -139,8 +112,7 @@ fn cancel_closed_chart_profiles(open_charts: &[BridgeState], kept_ids: &[ChartId
     }
 }
 
-/// The symbol the chart selected: the window it queued or awaits, else the
-/// symbol its market shows.
+/// The symbol the chart selected: the window it queued, else the one it awaits, else its market's.
 fn selected_symbol(chart: &BridgeState) -> Option<String> {
     let pending = {
         let slot = chart
@@ -166,9 +138,8 @@ fn selected_symbol(chart: &BridgeState) -> Option<String> {
     })
 }
 
-/// Drops the risk preview and quote state a previous chart or symbol produced:
-/// a preview or check made for one chart never counts for another, even when
-/// both show the same symbol.
+/// Drops the risk preview and quote state a previous chart or symbol produced: a preview or check
+/// made for one chart never counts for another, even when both show the same symbol.
 fn clear_active_risk_state(chart: &BridgeState) {
     *chart.pending_risk.lock().expect("risk mutex poisoned") = None;
     *chart.expected_risk.lock().expect("risk mutex poisoned") = None;

@@ -9,7 +9,6 @@ import { tabLabel } from './tabLabel';
 import { landingIndexAt, moveTabId } from './tabOrder';
 import { useTabDrag } from './useTabDrag';
 
-/** How far the arrow `key` walks along the tablist: back for the left arrow, on for the right, nowhere otherwise. */
 function arrowStepOf(key: string): number {
   if (key === 'ArrowLeft') {
     return -1;
@@ -21,11 +20,9 @@ function arrowStepOf(key: string): number {
 }
 
 interface ChartTabStripProps {
-  /** The tab the window shows, which the strip marks as selected and keeps in view. */
   readonly shownTabId: string;
 }
 
-/** The drawn bar: one tab per saved group, scrollable along the bar, with the button that opens a new one. */
 export function ChartTabStrip({ shownTabId }: ChartTabStripProps) {
   const tabs = useChartTabs();
   const tabActions = useChartTabActions();
@@ -41,7 +38,6 @@ export function ChartTabStrip({ shownTabId }: ChartTabStripProps) {
 
   const readGeometry = useCallback(() => readTabGeometry(listRef.current), []);
 
-  /** Puts the tab `tabId` at `index` among the other tabs, the focus following it once it moves. */
   const moveTabTo = useCallback(
     (tabId: string, index: number) => {
       const groupIds = tabs.map((tab) => tab.groupId);
@@ -55,7 +51,7 @@ export function ChartTabStrip({ shownTabId }: ChartTabStripProps) {
     [tabs, tabActions],
   );
 
-  /** Drops the dragged `tabId` into the gap `gapIndex` of the bar, the tab's own box counted among the gap's. */
+  /** `gapIndex` counts the dragged tab's own box among the gaps of the bar. */
   const dropTabAt = useCallback(
     (tabId: string, gapIndex: number) => {
       const tabSlot = tabs.findIndex((tab) => tab.groupId === tabId);
@@ -69,16 +65,16 @@ export function ChartTabStrip({ shownTabId }: ChartTabStripProps) {
 
   const drag = useTabDrag(readGeometry, dropTabAt);
 
-  /** The wheel scrolls a full bar sideways, so the tabs also move on the usual vertical wheel. */
+  /** The browser wheels a full bar sideways only, so the usual vertical wheel also moves the tabs. */
   useEffect(() => {
     const list = listRef.current;
     if (list === null) {
       return undefined;
     }
     const scrollOnWheel = (event: WheelEvent): void => {
-      const heldAtStart = list.scrollLeft <= 0 && event.deltaY < 0;
-      const heldAtEnd = list.scrollLeft + list.clientWidth >= list.scrollWidth && event.deltaY > 0;
-      if (event.deltaY === 0 || heldAtStart || heldAtEnd) {
+      const atStart = list.scrollLeft <= 0 && event.deltaY < 0;
+      const atEnd = list.scrollLeft + list.clientWidth >= list.scrollWidth && event.deltaY > 0;
+      if (event.deltaY === 0 || atStart || atEnd) {
         return;
       }
       event.preventDefault();
@@ -88,7 +84,6 @@ export function ChartTabStrip({ shownTabId }: ChartTabStripProps) {
     return () => list.removeEventListener('wheel', scrollOnWheel);
   }, []);
 
-  /** Keeps the bar on its tabs: the moved tab holds the focus, and the tab on screen scrolls into view. */
   useEffect(() => {
     const moved = focusAfterMove.current;
     if (moved !== undefined) {
@@ -98,34 +93,22 @@ export function ChartTabStrip({ shownTabId }: ChartTabStripProps) {
     tabElements.current.get(shownTabId)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [tabs, shownTabId]);
 
-  /** Puts the focus on the tab of `groupId`, when the bar draws it. */
   const focusTabOf = (groupId: string): void => {
     tabElements.current.get(groupId)?.focus();
   };
 
-  const focusTabAt = (index: number): void => {
-    const tab = tabs[index];
-    if (tab !== undefined) {
-      focusTabOf(tab.groupId);
-    }
-  };
-
-  /** Saves the typed text as the tab's name and ends the edit; the field takes only a name that fits. */
-  const saveName = (groupId: string, text: string): void => {
-    setRenamingTabId(undefined);
-    tabActions.renameTab(groupId, text);
-  };
-
   const actOnTabKey = (groupId: string, index: number, event: ReactKeyboardEvent<HTMLDivElement>): void => {
     const step = arrowStepOf(event.key);
-    if (step !== 0 && event.altKey && event.shiftKey) {
-      event.preventDefault();
-      moveTabTo(groupId, index + step);
-      return;
-    }
     if (step !== 0) {
       event.preventDefault();
-      focusTabAt(index + step);
+      if (event.altKey && event.shiftKey) {
+        moveTabTo(groupId, index + step);
+        return;
+      }
+      const nextTab = tabs[index + step];
+      if (nextTab !== undefined) {
+        focusTabOf(nextTab.groupId);
+      }
       return;
     }
     if (event.key === 'Enter') {
@@ -139,7 +122,6 @@ export function ChartTabStrip({ shownTabId }: ChartTabStripProps) {
     }
   };
 
-  /** What the tab at `index` does to the window, the drag deciding whether a release counts as a click. */
   const controlsOf = (groupId: string, index: number): ChartTabControls => ({
     show: () => {
       if (drag.consumeDraggedClick()) {
@@ -149,22 +131,25 @@ export function ChartTabStrip({ shownTabId }: ChartTabStripProps) {
     },
     close: () => tabActions.closeTab(groupId),
     startRename: () => setRenamingTabId(groupId),
-    saveName: (text) => saveName(groupId, text),
+    saveName: (text) => {
+      // The field takes only a name that fits.
+      setRenamingTabId(undefined);
+      tabActions.renameTab(groupId, text);
+    },
     cancelRename: () => setRenamingTabId(undefined),
     focusTab: () => focusTabOf(groupId),
     pressTab: (event) => drag.beginDrag(groupId, event),
     pressKey: (event) => actOnTabKey(groupId, index, event),
   });
 
-  /** Files the tab's element under its group, so focus and scrolling can reach it by id. */
   const tabElementRef =
     (groupId: string) =>
     (element: HTMLDivElement | null): void => {
       if (element === null) {
         tabElements.current.delete(groupId);
-      } else {
-        tabElements.current.set(groupId, element);
+        return;
       }
+      tabElements.current.set(groupId, element);
     };
 
   return (

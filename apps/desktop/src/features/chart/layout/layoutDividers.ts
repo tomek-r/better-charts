@@ -1,10 +1,8 @@
 import type { ChartLayout } from './chartLayouts';
 import type { ChartLayoutSizes, ChartPaneRect } from './chartLayoutSizes';
 
-/** The narrowest a pane keeps when a divider moves along the grid's width. */
 export const MIN_PANE_WIDTH_PX = 160;
 
-/** The shortest a pane keeps when a divider moves along the grid's height. */
 export const MIN_PANE_HEIGHT_PX = 100;
 
 export type LayoutDivider =
@@ -13,7 +11,7 @@ export type LayoutDivider =
 
 export type DividerAxis = 'x' | 'y';
 
-export interface LayoutDividerDrag {
+interface LayoutDividerDrag {
   readonly layout: ChartLayout;
   readonly sizes: ChartLayoutSizes;
   readonly divider: LayoutDivider;
@@ -22,17 +20,11 @@ export interface LayoutDividerDrag {
   readonly minPanePx: number;
 }
 
-/** Where the two panes a divider separates meet: the fractions it divides, and the share of the pair each holds. */
+/** The fractions a divider divides, and the share of the pair each of its two neighbours holds. */
 interface DividerPair {
   readonly fractions: readonly number[];
   readonly first: number;
   readonly second: number;
-}
-
-/** The length of the grid a divider lies across: all of it for a group divider, one group's share for a pane one. */
-interface DividerSpan {
-  readonly start: number;
-  readonly size: number;
 }
 
 export function layoutDividers(layout: ChartLayout): LayoutDivider[] {
@@ -55,7 +47,6 @@ export function dividerAxis(layout: ChartLayout, divider: LayoutDivider): Divide
   return divider.kind === 'group' ? 'x' : 'y';
 }
 
-/** The pane size a divider moving along `axis` stops at: the width for a sideways move, else the height. */
 export function minPanePxOf(axis: DividerAxis): number {
   return axis === 'x' ? MIN_PANE_WIDTH_PX : MIN_PANE_HEIGHT_PX;
 }
@@ -64,23 +55,14 @@ function clamp(value: number, minimum: number, maximum: number): number {
   return Math.min(Math.max(value, minimum), maximum);
 }
 
-function dividerFractions(
-  layout: ChartLayout,
-  sizes: ChartLayoutSizes,
-  divider: LayoutDivider,
-): readonly number[] | undefined {
-  if (divider.kind === 'group') {
-    return layout.groups.length === sizes.groups.length ? sizes.groups : undefined;
-  }
-  if (divider.group < 0 || divider.group >= layout.groups.length) {
-    return undefined;
-  }
-  return sizes.panes[divider.group];
-}
-
 /** The fractions the divider divides and its two neighbours' shares of them; nothing for a pair the sizes lack. */
 function dividerPair(layout: ChartLayout, sizes: ChartLayoutSizes, divider: LayoutDivider): DividerPair | undefined {
-  const fractions = dividerFractions(layout, sizes, divider);
+  let fractions: readonly number[] | undefined;
+  if (divider.kind === 'group') {
+    fractions = layout.groups.length === sizes.groups.length ? sizes.groups : undefined;
+  } else if (divider.group >= 0 && divider.group < layout.groups.length) {
+    fractions = sizes.panes[divider.group];
+  }
   if (fractions === undefined) {
     return undefined;
   }
@@ -92,21 +74,8 @@ function dividerPair(layout: ChartLayout, sizes: ChartLayoutSizes, divider: Layo
   return { fractions, first, second };
 }
 
-/** How far along their shared length the fractions before `index` reach. */
 function offsetOf(fractions: readonly number[], index: number): number {
   return fractions.slice(0, index).reduce((total, fraction) => total + fraction, 0);
-}
-
-/** The length the divider lies across: the whole grid, or the share its group holds along that length. */
-function dividerSpan(sizes: ChartLayoutSizes, divider: LayoutDivider): DividerSpan | undefined {
-  if (divider.kind === 'group') {
-    return { start: 0, size: 1 };
-  }
-  const size = sizes.groups[divider.group];
-  if (size === undefined) {
-    return undefined;
-  }
-  return { start: offsetOf(sizes.groups, divider.group), size };
 }
 
 /**
@@ -122,18 +91,18 @@ export function layoutDividerRect(
   if (pair === undefined) {
     return undefined;
   }
-  const span = dividerSpan(sizes, divider);
-  if (span === undefined) {
+  const extent = divider.kind === 'group' ? 1 : sizes.groups[divider.group];
+  if (extent === undefined) {
     return undefined;
   }
+  const start = divider.kind === 'group' ? 0 : offsetOf(sizes.groups, divider.group);
   const position = offsetOf(pair.fractions, divider.index + 1);
   if (dividerAxis(layout, divider) === 'x') {
-    return { left: position, top: span.start, width: 0, height: span.size };
+    return { left: position, top: start, width: 0, height: extent };
   }
-  return { left: span.start, top: position, width: span.size, height: 0 };
+  return { left: start, top: position, width: extent, height: 0 };
 }
 
-/** The share of the two panes a divider separates that the first of them holds, as a whole percentage. */
 export function firstPaneSharePercent(layout: ChartLayout, sizes: ChartLayoutSizes, divider: LayoutDivider): number {
   const pair = dividerPair(layout, sizes, divider);
   if (pair === undefined) {
@@ -144,37 +113,6 @@ export function firstPaneSharePercent(layout: ChartLayout, sizes: ChartLayoutSiz
     return 50;
   }
   return Math.round((pair.first / pairSum) * 100);
-}
-
-function withDraggedPair(
-  fractions: readonly number[],
-  index: number,
-  movedFraction: number,
-  remainingFraction: number,
-): readonly number[] {
-  return fractions.map((fraction, position) => {
-    if (position === index) {
-      return movedFraction;
-    }
-    if (position === index + 1) {
-      return remainingFraction;
-    }
-    return fraction;
-  });
-}
-
-function withUpdatedFractions(
-  sizes: ChartLayoutSizes,
-  divider: LayoutDivider,
-  updated: readonly number[],
-): ChartLayoutSizes {
-  if (divider.kind === 'group') {
-    return { groups: updated, panes: sizes.panes };
-  }
-  return {
-    groups: sizes.groups,
-    panes: sizes.panes.map((paneFractions, group) => (group === divider.group ? updated : paneFractions)),
-  };
 }
 
 export function dragLayoutDivider({
@@ -201,6 +139,20 @@ export function dragLayoutDivider({
     return sizes;
   }
   const movedFraction = clamp(pair.first + deltaPx / extentPx, minFraction, pairSum - minFraction);
-  const updated = withDraggedPair(pair.fractions, divider.index, movedFraction, pairSum - movedFraction);
-  return withUpdatedFractions(sizes, divider, updated);
+  const updated = pair.fractions.map((fraction, position) => {
+    if (position === divider.index) {
+      return movedFraction;
+    }
+    if (position === divider.index + 1) {
+      return pairSum - movedFraction;
+    }
+    return fraction;
+  });
+  if (divider.kind === 'group') {
+    return { groups: updated, panes: sizes.panes };
+  }
+  return {
+    groups: sizes.groups,
+    panes: sizes.panes.map((paneFractions, group) => (group === divider.group ? updated : paneFractions)),
+  };
 }

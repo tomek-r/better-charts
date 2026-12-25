@@ -18,9 +18,8 @@ export interface ChartSelection {
 }
 
 /**
- * One chart of a group: the id its drawings and settings are saved under, the template it starts
- * from, and the symbol and timeframe it showed each account, keyed by the account the frontend
- * scopes with.
+ * One chart of a group: the id its drawings and settings are saved under, the template it starts from, and
+ * the selection it showed each account, keyed by the account the frontend scopes with.
  */
 export interface SavedChart {
   readonly chartId: string;
@@ -59,6 +58,11 @@ export interface ChartGroup {
   readonly charts: readonly SavedChart[];
 }
 
+/** Stops a reader on what this build cannot read: every reader throws rather than answering a default. */
+function unreadable(): never {
+  throw new Error(UNREADABLE_GROUPS_MESSAGE);
+}
+
 function isBoolean(raw: unknown): raw is boolean {
   return typeof raw === 'boolean';
 }
@@ -68,66 +72,51 @@ function isOptionalName(raw: unknown): raw is string | null {
   return raw === null || isFilledText(raw);
 }
 
-/** One account's symbol and timeframe, or undefined for a selection this build cannot read. */
-function readSelection(raw: unknown): ChartSelection | undefined {
+function readSelection(raw: unknown): ChartSelection {
   if (!isRecord(raw)) {
-    return undefined;
+    unreadable();
   }
   const { symbol, timeframe } = raw;
   if (!isFilledText(symbol) || !isFilledText(timeframe)) {
-    return undefined;
+    unreadable();
   }
   return { symbol, timeframe };
 }
 
 /** Each account's selection of one chart, keyed by the account the frontend scopes with. */
-function readSelections(raw: unknown): ReadonlyMap<string, ChartSelection> | undefined {
+function readSelections(raw: unknown): ReadonlyMap<string, ChartSelection> {
   if (!isRecord(raw)) {
-    return undefined;
+    unreadable();
   }
   const selections = new Map<string, ChartSelection>();
   for (const [accountKey, rawSelection] of Object.entries(raw)) {
-    const selection = readSelection(rawSelection);
-    if (selection === undefined) {
-      return undefined;
-    }
-    selections.set(accountKey, selection);
+    selections.set(accountKey, readSelection(rawSelection));
   }
   return selections;
 }
 
-/** One chart entry, or undefined for a chart this build cannot read. */
-function readChartEntry(raw: unknown): SavedChart | undefined {
+function readChartEntry(raw: unknown): SavedChart {
   if (!isRecord(raw)) {
-    return undefined;
+    unreadable();
   }
   const { chartId, templateId, selections } = raw;
   if (!isFilledText(chartId) || !isFilledText(templateId)) {
-    return undefined;
+    unreadable();
   }
-  const chartSelections = readSelections(selections);
-  if (chartSelections === undefined) {
-    return undefined;
-  }
-  return { chartId, templateId, selections: chartSelections };
+  return { chartId, templateId, selections: readSelections(selections) };
 }
 
 /**
- * The chart the backend answered when a group added one, read as strictly as the charts of a
- * saved list: a chart this build cannot read is an error, never a default template.
+ * The chart the backend answered when a group added one, read as strictly as the charts of a saved list:
+ * a chart this build cannot read is an error, never a default template.
  */
 export function readSavedChart(value: unknown): SavedChart {
-  const chart = readChartEntry(value);
-  if (chart === undefined) {
-    throw new Error(UNREADABLE_GROUPS_MESSAGE);
-  }
-  return chart;
+  return readChartEntry(value);
 }
 
-/** The five sync switches of one group, or undefined when one is missing or not a boolean. */
-function readSync(raw: unknown): ChartSync | undefined {
+function readSync(raw: unknown): ChartSync {
   if (!isRecord(raw)) {
-    return undefined;
+    unreadable();
   }
   const { symbol, interval, crosshair, time, dateRange } = raw;
   if (
@@ -137,47 +126,37 @@ function readSync(raw: unknown): ChartSync | undefined {
     !isBoolean(time) ||
     !isBoolean(dateRange)
   ) {
-    return undefined;
+    unreadable();
   }
   return { symbol, interval, crosshair, time, dateRange };
 }
 
-/** The charts of one group in position order, or undefined for none, too many or an unreadable one. */
-function readCharts(raw: unknown): readonly SavedChart[] | undefined {
+function readCharts(raw: unknown): readonly SavedChart[] {
   if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_GROUP_CHARTS) {
-    return undefined;
+    unreadable();
   }
-  const charts: SavedChart[] = [];
-  for (const rawChart of raw) {
-    const chart = readChartEntry(rawChart);
-    if (chart === undefined) {
-      return undefined;
-    }
-    charts.push(chart);
-  }
-  return charts;
+  return raw.map(readChartEntry);
 }
 
-/** One group of the saved list, or undefined for a group this build cannot read. */
-function readGroupEntry(raw: unknown): ChartGroup | undefined {
+function readGroupEntry(raw: unknown): ChartGroup {
   if (!isRecord(raw)) {
-    return undefined;
+    unreadable();
   }
   const { groupId, name, layoutId, layoutSizes, sync, activeChartId, isActive, charts } = raw;
   if (!isFilledText(groupId) || !isFilledText(layoutId) || !isFilledText(activeChartId)) {
-    return undefined;
+    unreadable();
   }
   if (!isOptionalName(name) || !isBoolean(isActive)) {
-    return undefined;
+    unreadable();
   }
   const layout = findChartLayout(layoutId);
+  if (layout === undefined) {
+    unreadable();
+  }
   const groupSync = readSync(sync);
   const groupCharts = readCharts(charts);
-  if (layout === undefined || groupSync === undefined || groupCharts === undefined) {
-    return undefined;
-  }
   if (!groupCharts.some((chart) => chart.chartId === activeChartId)) {
-    return undefined;
+    unreadable();
   }
   return {
     groupId,
@@ -192,15 +171,11 @@ function readGroupEntry(raw: unknown): ChartGroup | undefined {
 }
 
 /**
- * One group the backend answered, read as strictly as a group of a saved list: a group this build
- * cannot read is an error, never a default tab.
+ * One group the backend answered, read as strictly as a group of a saved list: a group this build cannot
+ * read is an error, never a default tab.
  */
 export function readChartGroup(value: unknown): ChartGroup {
-  const group = readGroupEntry(value);
-  if (group === undefined) {
-    throw new Error(UNREADABLE_GROUPS_MESSAGE);
-  }
-  return group;
+  return readGroupEntry(value);
 }
 
 /** Whether every chart has its own id: one id carries one set of drawings and one set of settings. */
@@ -218,24 +193,17 @@ function hasUniqueChartIds(groups: readonly ChartGroup[]): boolean {
 }
 
 /**
- * The whole saved list, every field of every group checked: the window draws these tabs, so a
- * list this build cannot read is an error rather than whichever groups happened to survive.
+ * The whole saved list, every field of every group checked: the window draws these tabs, so a list this
+ * build cannot read is an error rather than whichever groups happened to survive.
  */
 export function readChartGroups(value: unknown): readonly ChartGroup[] {
   if (!Array.isArray(value) || value.length === 0) {
-    throw new Error(UNREADABLE_GROUPS_MESSAGE);
+    unreadable();
   }
-  const groups: ChartGroup[] = [];
-  for (const rawGroup of value) {
-    const group = readGroupEntry(rawGroup);
-    if (group === undefined) {
-      throw new Error(UNREADABLE_GROUPS_MESSAGE);
-    }
-    groups.push(group);
-  }
+  const groups = value.map(readGroupEntry);
   const activeGroupCount = groups.filter((group) => group.isActive).length;
   if (activeGroupCount !== ACTIVE_GROUP_COUNT || !hasUniqueChartIds(groups)) {
-    throw new Error(UNREADABLE_GROUPS_MESSAGE);
+    unreadable();
   }
   return groups;
 }

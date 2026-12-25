@@ -1,7 +1,7 @@
 import { timeframeBarOffset, timeframeBarTime } from '../../../../shared/bridge/timeframes';
 import type { TimeModel } from '../bars/timeModel';
 
-/** Floating point error from a visible range computed out of pixel width and slot spacing, in slots. */
+/** Floating point error from a range computed out of pixel width and slot spacing, in slots. */
 const SLOT_TOLERANCE = 0.01;
 
 /** The times of the first and last whole slots on screen, in UTC seconds. */
@@ -10,10 +10,10 @@ export interface ShownRange {
   readonly toSeconds: number;
 }
 
-/** The pane a SyncedView reads and drives: the chart view of one window. */
+/** The chart view of one window, as read and driven by a SyncedView. */
 export interface SyncedViewPane {
   readonly bars: TimeModel;
-  /** Fractional logical range on screen; null while the pane has no view to report. */
+  /** Fractional logical range on screen, or null while the pane has none to report. */
   visibleRange(): { from: number; to: number } | null;
   /** How many slots the pane can show at its smallest zoom. */
   mostSlots(): number;
@@ -25,17 +25,14 @@ export interface SyncedViewPane {
   hasEvenTimeAxis(): boolean;
   /** Asks for one older page; safe to call while one is on its way. */
   requestOlder(): void;
-  /** True once no older bars exist. */
   olderBarsEnded(): boolean;
 }
 
-/** Whole slots one range application put on screen. */
 interface SlotSpan {
   readonly first: number;
   readonly last: number;
 }
 
-/** What this chart follows on another chart: one moment, or a whole range of slots. */
 type FollowTarget =
   { readonly kind: 'moment'; readonly timeSeconds: number } | { readonly kind: 'range'; readonly range: ShownRange };
 
@@ -97,8 +94,9 @@ export class SyncedView {
     if (shown === null) {
       return;
     }
+    const told = this.toldRange;
     // The follower already lines up with this range, so repeating it would only make it work again.
-    if (this.toldRange !== null && sameRange(this.toldRange, shown)) {
+    if (told !== null && told.fromSeconds === shown.fromSeconds && told.toSeconds === shown.toSeconds) {
       return;
     }
     this.toldRange = shown;
@@ -136,7 +134,9 @@ export class SyncedView {
     // A moment is done once it lands; cleared before touching the pane so a re-entrant report cannot repeat it.
     this.target = null;
     const slot = this.slotOf(timeSeconds);
-    if (!this.slotFullyVisible(slot)) {
+    const visible = this.pane.visibleRange();
+    const slotShown = visible !== null && visible.from <= slot && slot <= visible.to;
+    if (!slotShown) {
       this.pane.centreSlot(slot);
     }
   }
@@ -148,24 +148,24 @@ export class SyncedView {
     }
     const firstBarTime = this.pane.bars.bars[0].time;
     const last = this.slotOf(range.toSeconds);
-    const slotsHeld = last + 1;
     // The range ends before the oldest bar, or starts there with fewer bars than the pane can show:
     // either way bars are missing and one more page has to arrive before the range can be shown whole.
     const reachesOlder =
-      range.toSeconds < firstBarTime || (range.fromSeconds < firstBarTime && slotsHeld < this.pane.mostSlots());
+      range.toSeconds < firstBarTime || (range.fromSeconds < firstBarTime && last + 1 < this.pane.mostSlots());
     if (reachesOlder && !this.pane.olderBarsEnded()) {
       this.pane.requestOlder();
       return;
     }
     // With no older bars left to load, the range begins at the oldest bar that exists.
-    const first = reachesOlder ? 0 : this.fitFirst(this.firstSlotAtOrAfter(range.fromSeconds), last);
+    if (reachesOlder) {
+      this.showWholeSlots({ first: 0, last });
+      return;
+    }
+    const firstAtOrAfter = this.firstSlotAtOrAfter(range.fromSeconds);
+    // The first slot never lands past the last one, and never leaves more slots than the pane fits.
+    const earliestFirst = last - this.pane.mostSlots() + 1;
+    const first = Math.max(Math.min(firstAtOrAfter, last), earliestFirst);
     this.showWholeSlots({ first, last });
-  }
-
-  /** The first slot never lands past the last one, and never leaves more slots than the pane fits. */
-  private fitFirst(first: number, last: number): number {
-    const earliest = last - this.pane.mostSlots() + 1;
-    return Math.max(Math.min(first, last), earliest);
   }
 
   private showWholeSlots(span: SlotSpan): void {
@@ -176,7 +176,7 @@ export class SyncedView {
     this.pane.showSlots(span.first, span.last);
   }
 
-  /** A repeat of the slots the last application showed, with the view still on them, moves nothing. */
+  /** A repeat of the last shown slots, with the view still on them, moves nothing. */
   private spanAlreadyShown(span: SlotSpan): boolean {
     const applied = this.appliedSpan;
     if (applied === null || applied.first !== span.first || applied.last !== span.last) {
@@ -189,12 +189,7 @@ export class SyncedView {
     return Math.abs(visible.from - span.first) <= SLOT_TOLERANCE && Math.abs(visible.to - span.last) <= SLOT_TOLERANCE;
   }
 
-  private slotFullyVisible(slot: number): boolean {
-    const visible = this.pane.visibleRange();
-    return visible !== null && visible.from <= slot && slot <= visible.to;
-  }
-
-  /** A slot's opening time: a bar's own time while it holds a bar, grid time for the empty future slots. */
+  /** Future slots hold no bar, so their time comes from the even time grid. */
   private slotTime(slot: number): number {
     const bars = this.pane.bars.bars;
     const newest = bars.length - 1;
@@ -204,7 +199,6 @@ export class SyncedView {
     return timeframeBarTime(this.pane.bars.timeframe, bars[newest].time, slot - newest);
   }
 
-  /** The whole slot a time falls in: a bar's own slot, or an empty future slot past the newest bar. */
   private slotOf(timeSeconds: number): number {
     const bars = this.pane.bars.bars;
     const newest = bars.length - 1;
@@ -228,7 +222,6 @@ export class SyncedView {
     if (held >= 0 && bars[held].time === timeSeconds) {
       return held;
     }
-    // The bar after `held` is the first one past the time, unless the bars have run out.
     if (held + 1 <= newest) {
       return held + 1;
     }
@@ -256,8 +249,4 @@ function lastBarAtOrBefore(bars: TimeModel['bars'], timeSeconds: number): number
     }
   }
   return found;
-}
-
-function sameRange(left: ShownRange, right: ShownRange): boolean {
-  return left.fromSeconds === right.fromSeconds && left.toSeconds === right.toSeconds;
 }

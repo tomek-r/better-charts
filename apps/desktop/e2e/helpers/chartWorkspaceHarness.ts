@@ -18,13 +18,10 @@ const POSITION_ID = '1001';
 const STOP_LOSS = 1.08;
 const SESSION_SYMBOL = 'EURUSD';
 const SESSION_GENERATION = 3;
-const SESSION_CHART_ERROR = 'history unavailable';
 const RECORD_CHART_ID = 'chart-one';
 const RECORD_SCOPE_KEY = `${RECORD_CHART_ID}\naccount-one\nEURUSD`;
-const TIME_ZONE_ALTERNATIVES = ['Asia/Tokyo', 'Europe/Berlin'] as const;
-const FIRST_OPEN_CHART_KEY = 'open-chart-one';
+const TIME_ZONES = ['Asia/Tokyo', 'Europe/Berlin'] as const;
 const SECOND_OPEN_CHART_KEY = 'open-chart-two';
-const UNKNOWN_CHART_KEY = 'open-chart-missing';
 
 const HELD_DRAFT: PendingModification = {
   kind: 'positionModify',
@@ -33,42 +30,47 @@ const HELD_DRAFT: PendingModification = {
   stopLoss: '1.08',
 };
 
-/** A registered tool other than the app's default, so each workspace's active tool is its own. */
-function alternateToolId() {
-  const plugin = CHART_TOOL_PLUGINS.find((candidate) => candidate.id !== DEFAULT_CHART_TOOL_ID);
-  if (plugin === undefined) {
-    throw new Error('chartWorkspaceHarness needs a second registered tool to tell two workspaces apart.');
-  }
-  return plugin.id;
+type HistoryRequest = { symbol: string; timeframe: string; bars: number };
+
+/** A shared bridge part for sessions built outside React. */
+function createSharedPart(): SharedBridge {
+  return { stores: createSharedBridgeStores(), startup: createBridgeStartup() };
 }
 
-/** Two workspaces side by side: one's tool choice and the other's pending draft never swap or share. */
+function recordingSession(shared: SharedBridge, requests: HistoryRequest[]) {
+  const workspace = createChartWorkspace();
+  workspace.adapterRef.current = {
+    requestHistory: (symbol: string, timeframe: string, bars: number) => {
+      requests.push({ symbol, timeframe, bars });
+      return Promise.resolve();
+    },
+  } as unknown as Mt5DataAdapter;
+  return createBridgeSession({ shared, workspace });
+}
+
 export function readWorkspaceIsolation() {
   const firstWorkspace = createChartWorkspace();
   const secondWorkspace = createChartWorkspace();
-  const pickedTool = alternateToolId();
-  firstWorkspace.selectChartTool(pickedTool);
+  const alternateTool = CHART_TOOL_PLUGINS.find((plugin) => plugin.id !== DEFAULT_CHART_TOOL_ID);
+  if (alternateTool === undefined) {
+    throw new Error('chartWorkspaceHarness needs a second registered tool to tell two workspaces apart.');
+  }
+  firstWorkspace.selectChartTool(alternateTool.id);
   secondWorkspace.setPendingModification(HELD_DRAFT);
-
-  const firstState = firstWorkspace.fieldStore.getState();
-  const secondState = secondWorkspace.fieldStore.getState();
   return {
-    firstTookItsTool: firstState.activeChartToolId === pickedTool,
-    secondKeptDefaultTool: secondState.activeChartToolId === DEFAULT_CHART_TOOL_ID,
-    firstHoldsNoDraft: firstState.pendingModification === undefined,
-    secondDraftSummary: secondState.pendingModification?.summary ?? 'none',
+    firstTookItsTool: firstWorkspace.fieldStore.getState().activeChartToolId === alternateTool.id,
+    secondKeptDefaultTool: secondWorkspace.fieldStore.getState().activeChartToolId === DEFAULT_CHART_TOOL_ID,
+    firstHoldsNoDraft: firstWorkspace.fieldStore.getState().pendingModification === undefined,
+    secondDraftSummary: secondWorkspace.fieldStore.getState().pendingModification?.summary ?? 'none',
   };
 }
 
-/** A position SL drag through the modify gate: the draft recorded and the trading sync tick raised by one. */
 export function readLevelDragRecord() {
   const workspace = createChartWorkspace();
   workspace.applyPositionModify({ positionId: POSITION_ID, stopLoss: STOP_LOSS });
-
-  const state = workspace.fieldStore.getState();
-  const draft = state.pendingModification;
+  const { pendingModification: draft, tradingSyncTick } = workspace.fieldStore.getState();
   return {
-    tradingSyncTick: state.tradingSyncTick,
+    tradingSyncTick,
     draftKind: draft?.kind ?? 'none',
     draftTargetId: draft?.targetId ?? 'none',
     draftHasStopLoss: draft?.stopLoss !== undefined,
@@ -76,58 +78,30 @@ export function readLevelDragRecord() {
   };
 }
 
-/** The same drag with the execution gate absent, then closed, then open: only the open gate dispatches. */
 export function readLevelDragDispatch() {
   const workspace = createChartWorkspace();
-  const dispatchedDrafts: PendingModification[] = [];
-  const collectDraft = (draft: PendingModification) => {
-    dispatchedDrafts.push(draft);
-  };
+  const dispatchedKinds: PendingModification['kind'][] = [];
+  const collectDraft = (draft: PendingModification) => dispatchedKinds.push(draft.kind);
   const dragStopLoss = () => workspace.applyPositionModify({ positionId: POSITION_ID, stopLoss: STOP_LOSS });
-
   dragStopLoss();
   workspace.dragModifyRef.current = { enabled: false, dispatch: collectDraft };
   dragStopLoss();
   workspace.dragModifyRef.current = { enabled: true, dispatch: collectDraft };
   dragStopLoss();
-
   return {
-    dispatchedCount: dispatchedDrafts.length,
-    dispatchedKinds: dispatchedDrafts.map((draft) => draft.kind),
+    dispatchedCount: dispatchedKinds.length,
+    dispatchedKinds,
     tradingSyncTick: workspace.fieldStore.getState().tradingSyncTick,
   };
 }
 
-interface HistoryRequest {
-  symbol: string;
-  timeframe: string;
-  bars: number;
-}
-
-/** A shared bridge part for sessions built outside React. */
-function createSharedPart(): SharedBridge {
-  return { stores: createSharedBridgeStores(), startup: createBridgeStartup() };
-}
-
-/** A fake adapter whose history requests are recorded with their arguments. */
-function recordingAdapter(requests: HistoryRequest[]): Mt5DataAdapter {
-  return {
-    requestHistory: (symbol: string, timeframe: string, bars: number) => {
-      requests.push({ symbol, timeframe, bars });
-      return Promise.resolve();
-    },
-  } as unknown as Mt5DataAdapter;
-}
-
-/** Two bridge sessions on one shared part keep their own selection refs and market stores. */
 export function readBridgeSessionIsolation() {
   const shared = createSharedPart();
   const firstSession = createBridgeSession({ shared, workspace: createChartWorkspace() });
   const secondSession = createBridgeSession({ shared, workspace: createChartWorkspace() });
   firstSession.currentSymbol.current = SESSION_SYMBOL;
   firstSession.requestGeneration.current = SESSION_GENERATION;
-  firstSession.setChartError(SESSION_CHART_ERROR);
-
+  firstSession.setChartError('history unavailable');
   return {
     firstCurrentSymbol: firstSession.currentSymbol.current ?? 'none',
     secondCurrentSymbol: secondSession.currentSymbol.current ?? 'none',
@@ -140,22 +114,16 @@ export function readBridgeSessionIsolation() {
   };
 }
 
-/** An interval pick asks only its own session's adapter and leaves the other session's loading timeframe alone. */
 export async function readBridgeSessionIntervalPick() {
   const shared = createSharedPart();
-  const firstWorkspace = createChartWorkspace();
-  const secondWorkspace = createChartWorkspace();
   const firstRequests: HistoryRequest[] = [];
   const secondRequests: HistoryRequest[] = [];
-  firstWorkspace.adapterRef.current = recordingAdapter(firstRequests);
-  secondWorkspace.adapterRef.current = recordingAdapter(secondRequests);
-  const firstSession = createBridgeSession({ shared, workspace: firstWorkspace });
-  const secondSession = createBridgeSession({ shared, workspace: secondWorkspace });
+  const firstSession = recordingSession(shared, firstRequests);
+  const secondSession = recordingSession(shared, secondRequests);
   firstSession.setStatus({ state: 'connected' });
   firstSession.setSnapshot({ ...firstSession.stores.market.getState().snapshot, symbol: SESSION_SYMBOL });
   await firstSession.actions.requestInterval(DEFAULT_TIMEFRAME);
-
-  const firstRequest = firstRequests[0];
+  const [firstRequest] = firstRequests;
   return {
     firstRequestCount: firstRequests.length,
     secondRequestCount: secondRequests.length,
@@ -168,17 +136,12 @@ export async function readBridgeSessionIntervalPick() {
   };
 }
 
-/** A pick while the bridge is not connected asks for no history and starts no loading timeframe. */
 export async function readUnconnectedBridgeSessionPick() {
-  const shared = createSharedPart();
-  const workspace = createChartWorkspace();
   const requests: HistoryRequest[] = [];
-  workspace.adapterRef.current = recordingAdapter(requests);
-  const session = createBridgeSession({ shared, workspace });
+  const session = recordingSession(createSharedPart(), requests);
   session.setSnapshot({ ...session.stores.market.getState().snapshot, symbol: SESSION_SYMBOL });
   await session.actions.requestInterval(DEFAULT_TIMEFRAME);
   await session.actions.chooseSymbolByName(SESSION_SYMBOL);
-
   return {
     requestCount: requests.length,
     loadingTimeframe: session.loadingTimeframeRef.current ?? 'none',
@@ -186,56 +149,40 @@ export async function readUnconnectedBridgeSessionPick() {
   };
 }
 
-/** A time zone the default settings do not show, so a step built with it differs from them. */
-function alternateTimeZone(): string {
-  const [first, second] = TIME_ZONE_ALTERNATIVES;
-  return DEFAULT_CHART_SETTINGS.timeZone === first ? second : first;
-}
-
-/** Two settings records: the chart id and the loaded state of one never reach the other. */
 export function readChartSettingsRecordIsolation() {
   const firstRecord = createChartSettingsRecord();
   const secondRecord = createChartSettingsRecord();
   firstRecord.fieldStore.setters.setChartId(RECORD_CHART_ID);
   firstRecord.fieldStore.setters.setState(settingsState(RECORD_SCOPE_KEY, undefined));
-
-  const firstState = firstRecord.fieldStore.getState();
-  const secondState = secondRecord.fieldStore.getState();
   return {
-    firstChartId: firstState.chartId ?? 'none',
-    secondChartId: secondState.chartId ?? 'none',
-    firstScopeKey: firstState.state?.scopeKey ?? 'none',
-    secondHoldsNoState: secondState.state === undefined,
+    firstChartId: firstRecord.fieldStore.getState().chartId ?? 'none',
+    secondChartId: secondRecord.fieldStore.getState().chartId ?? 'none',
+    firstScopeKey: firstRecord.fieldStore.getState().state?.scopeKey ?? 'none',
+    secondHoldsNoState: secondRecord.fieldStore.getState().state === undefined,
   };
 }
 
-/** A record built for the chart its caller names starts on that id; one built without starts unknown. */
 export function readChartSettingsRecordChartId() {
-  const namedRecord = createChartSettingsRecord(RECORD_CHART_ID);
-  const unnamedRecord = createChartSettingsRecord();
   return {
-    namedChartId: namedRecord.fieldStore.getState().chartId ?? 'none',
-    unnamedChartId: unnamedRecord.fieldStore.getState().chartId ?? 'none',
+    namedChartId: createChartSettingsRecord(RECORD_CHART_ID).fieldStore.getState().chartId ?? 'none',
+    unnamedChartId: createChartSettingsRecord().fieldStore.getState().chartId ?? 'none',
   };
 }
 
-/** Two history records: a step recorded in one is no step of the other. */
 export function readChartHistoryRecordIsolation() {
   const firstRecord = createChartHistoryRecord();
   const secondRecord = createChartHistoryRecord();
-  const freshSteps = createChartHistoryRecord().histories.steps();
   const opened: ChartHistoryState = { drawings: [], settings: DEFAULT_CHART_SETTINGS };
+  const alternateZone = TIME_ZONES.find((zone) => zone !== opened.settings.timeZone) ?? TIME_ZONES[0];
   firstRecord.histories.open(RECORD_SCOPE_KEY, opened);
-  firstRecord.histories.record({ ...opened, settings: withTimeZone(opened.settings, alternateTimeZone()) });
-
+  firstRecord.histories.record({ ...opened, settings: withTimeZone(opened.settings, alternateZone) });
   return {
     firstSteps: firstRecord.histories.steps(),
     secondSteps: secondRecord.histories.steps(),
-    freshSteps,
+    freshSteps: createChartHistoryRecord().histories.steps(),
   };
 }
 
-/** A window's open charts start on the one chart it opens, and that chart is the active one. */
 export function readOpenChartsStartup() {
   const store = createOpenChartsStore(createSharedPart());
   const { charts, activeKey } = store.getState();
@@ -247,12 +194,10 @@ export function readOpenChartsStartup() {
   };
 }
 
-/** Two open charts on one shared bridge part keep their own four records and share the connection store. */
 export function readOpenChartIsolation() {
   const shared = createSharedPart();
-  const firstChart = createOpenChart({ shared, key: FIRST_OPEN_CHART_KEY });
+  const firstChart = createOpenChart({ shared, key: 'open-chart-one' });
   const secondChart = createOpenChart({ shared, key: SECOND_OPEN_CHART_KEY });
-
   return {
     distinctWorkspaces: firstChart.workspace !== secondChart.workspace,
     distinctSessions: firstChart.session !== secondChart.session,
@@ -263,7 +208,6 @@ export function readOpenChartIsolation() {
   };
 }
 
-/** With two charts open the active chart follows the active key, and an unknown key is refused by name. */
 export function readActiveChartSelection() {
   const shared = createSharedPart();
   const store = createOpenChartsStore(shared);
@@ -275,8 +219,7 @@ export function readActiveChartSelection() {
   store.setters.setCharts([firstChart, secondChart]);
   store.setters.setActiveKey(secondChart.key);
   const followedSecondChart = activeChartOf(store.getState()) === secondChart;
-
-  store.setters.setActiveKey(UNKNOWN_CHART_KEY);
+  store.setters.setActiveKey('open-chart-missing');
   let unknownKeyError = 'no error';
   try {
     activeChartOf(store.getState());

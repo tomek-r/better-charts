@@ -19,3 +19,19 @@ export function createWindowSends(acceptedKey: string): WindowSends {
     },
   };
 }
+
+/**
+ * Awaits one send and reports a refusal through `onFailed` instead of letting it throw: the answer is what
+ * the send gave, or none when it refused.
+ */
+export async function attemptSend<T>(
+  send: () => Promise<T>,
+  onFailed: (error: unknown) => void,
+): Promise<T | undefined> {
+  try {
+    return await send();
+  } catch (error: unknown) {
+    onFailed(error);
+    return undefined;
+  }
+}
