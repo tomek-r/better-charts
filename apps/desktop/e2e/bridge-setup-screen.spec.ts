@@ -126,14 +126,49 @@ const ENTRANCE_ANIMATION: Record<SetupCompleteEntrance, string> = {
   'fade-in': 'settings-fade-in',
 };
 
+/** What the guide's fade-out left showing: whether the setup screen was still in the document. */
+interface GuideFadeOut {
+  setupScreenBeneath: boolean;
+}
+
+/**
+ * Watches for the guide's fade-out before the status push starts it, since the guide's backdrop wears
+ * `is-finishing` for a few hundred milliseconds only. The read answers what lay beneath the guide when
+ * it began to fade, or null while it has not faded yet.
+ */
+async function recordGuideFadeOut(page: Page): Promise<() => Promise<GuideFadeOut | null>> {
+  const record = await page.evaluateHandle(() => {
+    // The guide wears this only while it fades out, so the watch has to stand before the push.
+    const fadingGuideSelector = '.setup-guide-backdrop.is-finishing';
+    const setupScreenSelector = '[aria-label="MetaTrader 5 setup"]';
+    const fadeOut: { seen: GuideFadeOut | null } = { seen: null };
+    const observer = new MutationObserver(() => {
+      if (document.querySelector(fadingGuideSelector) === null) {
+        return;
+      }
+      fadeOut.seen = { setupScreenBeneath: document.querySelector(setupScreenSelector) !== null };
+      observer.disconnect();
+    });
+    observer.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+    return fadeOut;
+  });
+  return () => record.evaluate((fadeOut) => fadeOut.seen);
+}
+
 /** Pushes the connected status and checks the guide and App settings give way to the finished screen. */
 async function expectSetupCompleteAfterConnect(page: Page, entrance: SetupCompleteEntrance): Promise<void> {
+  const readFadeOut = await recordGuideFadeOut(page);
   await pushBridgeStatus(page, CONNECTED_STATUS);
   // The guide does not vanish: it fades out first, so its backdrop wears `is-finishing` on the way.
-  await expect(page.locator('.setup-guide-backdrop.is-finishing')).toHaveCount(1);
+  await expect.poll(readFadeOut).not.toBeNull();
   if (entrance === 'over-setup-screen') {
     // The blur stays beneath the fading guide instead of lifting and settling back in.
-    await expect(setupScreen(page)).toHaveCount(1);
+    expect((await readFadeOut())?.setupScreenBeneath).toBe(true);
   }
   await expect(setupGuideDialog(page)).toBeHidden();
   await expect(page.getByRole('dialog', { name: 'App settings' })).toBeHidden();

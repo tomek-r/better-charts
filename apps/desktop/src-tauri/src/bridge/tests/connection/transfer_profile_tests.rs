@@ -30,6 +30,7 @@ fn streamed_tick_page(
         to_ms: wire.to_ms,
         tick_size: "0.1".into(),
         complete: end_ms == STREAMED_TICK_END_MS,
+        synchronized: true,
         ticks: (wire.from_ms..end_ms)
             .map(|index| MarketTick {
                 time_ms: index,
@@ -328,6 +329,7 @@ async fn negotiated_tick_page_larger_than_one_mib_reaches_the_profile() {
         to_ms: wire.to_ms,
         tick_size: "0.1".into(),
         complete: true,
+        synchronized: true,
         ticks: (0..20_000)
             .map(|index| MarketTick {
                 time_ms: 100 + index,

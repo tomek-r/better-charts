@@ -399,6 +399,7 @@ fn sized_page(
         to_ms,
         tick_size: tick_size.to_owned(),
         complete: true,
+        synchronized: true,
         ticks: ticks.to_vec(),
     }
 }

@@ -373,7 +373,7 @@ async fn history_loop(
     while still_bound() {
         // Every turn drains this connection's reads, so a request queued while
         // the service was idle goes out without waiting for its next heartbeat.
-        match flush_history_requests(stream, state, session_id).await {
+        match flush_history_requests(stream, state, events, session_id).await {
             Ok(ids) => written_ids.extend(ids),
             Err(_) => break,
         }

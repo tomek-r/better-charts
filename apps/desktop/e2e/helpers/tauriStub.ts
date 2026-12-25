@@ -578,6 +578,9 @@ export async function installTauriStub(
         configurationError: null,
       },
       save_app_settings: 'reactive',
+      get_tick_store_brokers: [],
+      clear_tick_store: 'reactive',
+      clear_broker_ticks: 'reactive',
       get_bridge_status: {
         state: 'connected',
         protocolVersion: '2.1',
@@ -2473,6 +2476,15 @@ export async function installTauriStub(
         };
         responses.get_app_settings = next;
         return next;
+      }
+      if (cmd === 'clear_tick_store' && responses[cmd] === 'reactive') {
+        responses.get_tick_store_brokers = [];
+        return null;
+      }
+      if (cmd === 'clear_broker_ticks' && responses[cmd] === 'reactive') {
+        const listedBrokers = responses.get_tick_store_brokers as Array<{ server: string; bytes: number }>;
+        responses.get_tick_store_brokers = listedBrokers.filter((broker) => broker.server !== args.server);
+        return null;
       }
       const scripted = responses[cmd];
       if (scripted === 'reactive') {

@@ -535,6 +535,10 @@ pub struct TickHistorySnapshot {
     pub to_ms: i64,
     pub tick_size: String,
     pub complete: bool,
+    /// MT5 read the page without reporting an error; false for an older reader and for
+    /// ticks MT5 returned while still synchronizing, so a complete page may miss ticks.
+    #[serde(default)]
+    pub synchronized: bool,
     /// Oldest chronological prefix of the requested range, never a sample.
     /// A truncated page may end inside a group of equal timestamps.
     pub ticks: Vec<MarketTick>,

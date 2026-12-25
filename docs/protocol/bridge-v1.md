@@ -227,7 +227,7 @@ like the EA's `hello`.
 {
   "token": "example-token", "terminal_id": "installation-instance-id",
   "terminal_build": 5000, "account_login": "12345678",
-  "broker_server": "Broker-Demo", "history_reader_version": "1.007",
+  "broker_server": "Broker-Demo", "history_reader_version": "1.008",
   "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
   "tick_price_counts": true, "tick_footprint_counts": true,
   "other_symbol_series": true
@@ -1310,7 +1310,7 @@ negotiated `tick_price_counts:true` (see "History connection"). Request
 ```json
 {
   "request_id": "rust-ticks-1", "symbol": "NAS100", "from_ms": 1769999400000,
-  "to_ms": 1770000000000, "tick_size": "0.1", "complete": true,
+  "to_ms": 1770000000000, "tick_size": "0.1", "complete": true, "synchronized": true,
   "ticks": [
     {
       "time_ms": 1769999400123, "bid": "25000.1", "ask": "25000.3", "last": "0", "volume": 0,
@@ -1327,6 +1327,13 @@ continuous prefix, never a sample. Reject out-of-range or invalid records.
 `complete=false` means a tick-count or UTF-8 byte budget truncated the page;
 `complete=true` covers the whole requested range, including empty ranges.
 Ticks exactly at `to_ms` are excluded.
+
+`synchronized` (history reader 1.008+, additive; missing means `false`) is `true` only
+when `CopyTicks` reported no error with the ticks it returned. When MT5's own wait for
+the history runs out, `CopyTicks` returns the ticks it has so far with
+`ERR_HISTORY_TIMEOUT`: that page is still answered and may say `complete=true`, although
+ticks can be missing in it. The app shows such a page like any other but never keeps it.
+Counted pages do not carry the field.
 
 ### Live tick stream
 

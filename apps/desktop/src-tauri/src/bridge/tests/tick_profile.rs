@@ -39,6 +39,7 @@ fn tick_snapshot_builds_frontend_profile_shape() {
             to_ms: wire.to_ms,
             tick_size: "0.1".into(),
             complete: true,
+            synchronized: true,
             ticks: vec![
                 tick(110, "100.0", "100.2", 2),
                 tick(120, "100.1", "100.3", 6),
@@ -131,6 +132,7 @@ fn profile_snapshot(ticks: Vec<trading_core::protocol::MarketTick>) -> TickHisto
         to_ms: 200,
         tick_size: "0.1".into(),
         complete: true,
+        synchronized: true,
         ticks,
     }
 }
@@ -442,6 +444,7 @@ async fn answer_tick_page(
         to_ms: wire.to_ms,
         tick_size: "0.1".into(),
         complete,
+        synchronized: true,
         ticks,
     };
     let envelope = Envelope {
