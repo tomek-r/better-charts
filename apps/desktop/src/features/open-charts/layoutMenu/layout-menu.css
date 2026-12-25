@@ -1,0 +1,110 @@
+/* The chart layout button in the header and the list it opens (features/open-charts/layoutMenu). The button's
+   look is the chart header's shared icon button; the menu is the shared popup surface: these rules are only what
+   the layout menu adds. */
+
+.layout-menu-trigger .layout-icon {
+  width: 18px;
+  height: 18px;
+}
+
+.layout-icon {
+  display: block;
+  flex: 0 0 auto;
+}
+
+.layout-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: max-content;
+  padding: 6px;
+}
+
+.layout-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.layout-menu-count {
+  flex: 0 0 14px;
+  width: 14px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  opacity: 0.7;
+}
+
+.layout-menu-choice {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.layout-menu-choice .layout-icon {
+  width: 20px;
+  height: 20px;
+}
+
+.layout-menu-choice:hover,
+.layout-menu-choice:focus-visible {
+  background: var(--color-border-subtle);
+}
+
+.layout-menu-choice:focus-visible {
+  outline: 1px solid var(--color-accent);
+}
+
+.layout-menu-choice[aria-checked='true'] {
+  color: var(--color-accent);
+  background: var(--color-border-subtle);
+  border-color: var(--color-accent);
+}
+
+.layout-menu-separator {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--color-border);
+}
+
+.layout-menu-heading {
+  padding: 2px 6px;
+  font-size: 11px;
+  opacity: 0.7;
+}
+
+.layout-menu-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px;
+  font: inherit;
+  font-size: 13px;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.layout-menu-switch:hover,
+.layout-menu-switch:focus-visible {
+  background: var(--color-border-subtle);
+}
+
+.layout-menu-switch:focus-visible {
+  outline: 1px solid var(--color-accent);
+}

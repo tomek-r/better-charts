@@ -55,10 +55,11 @@ token is required outside development builds.
 {
   "token": "example-token", "terminal_id": "installation-instance-id", "terminal_build": 5000,
   "account_login": "12345678", "broker_server": "Broker-Demo", "chart_symbol": "NAS100",
-  "expert_version": "1.030", "trading_enabled": false,
+  "expert_version": "1.031", "trading_enabled": false,
   "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
   "partial_close": true,
   "tick_stream": true,
+  "chart_feeds": true,
   "supported_timeframes": ["M1", "M2", "M3", "M4", "M5", "M6", "M10", "M12", "M15", "M20", "M30",
     "H1", "H2", "H3", "H4", "H6", "H8", "H12", "D1", "W1", "MN1"]
 }
@@ -71,7 +72,7 @@ token is required outside development builds.
   "heartbeat_interval_ms": 2000, "heartbeat_timeout_ms": 6000, "trading_enabled": false,
   "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
   "tick_price_counts": false, "tick_footprint_counts": false, "partial_close": true,
-  "other_symbol_series": false, "tick_stream": true
+  "other_symbol_series": false, "tick_stream": true, "chart_feeds": true
 }
 ```
 
@@ -116,7 +117,7 @@ reconnects (`trading permission changed`) when the terminal lost its broker
 connection since the hello, because the new session's window refills the bars the
 chart missed, and when the frame cannot be sent.
 
-The app requires an exact EA `expert_version` match (`1.030` for this build).
+The app requires an exact EA `expert_version` match (`1.031` for this build).
 Since EA 1.023 the EA serves no history at all: every `history_request` and
 every `tick_history_request` that reaches its socket is answered with the
 correlated error `history is served by the history reader` (see "History
@@ -165,6 +166,7 @@ also clears a refusal that belonged to the terminal it just stopped and reports
 | `partial_close` | Defaults to `false` when absent from `hello`. Rust echoes the negotiated value in `hello_ack`, publishes it as `partialClose` on the bridge status and resets it when the session ends. An EA without it ignores `order_close_request.volume` and would close the whole position, so Rust rejects every partial close unless it is `true`. |
 | `other_symbol_series` | Negotiated on the history connection, not the EA: the history reader's `history_hello` advertises it, the host echoes the offered value in `history_hello_ack`, publishes it as `otherSymbolSeries` on the bridge status and clears it when the binding or the session ends. A reader without it serves older-history pages for the chart symbol only, so the desktop's `request_indicator_series` rejects every other symbol unless it is `true`. EA 1.022+ no longer sends the `hello` field; an older EA's field is ignored and acked `false`. A stray other-symbol `history_request` page reaching the EA is answered with the correlated error `history is served by the history reader`. |
 | `tick_stream` | Defaults to `false` when absent from `hello`. Rust echoes the negotiated value in `hello_ack` and resets it when the session ends. The capability is internal: it is not published on the bridge status and reaches no frontend type. When it is `true` the EA pushes the chart symbol's ticks as `tick_stream` frames (see "Live tick stream" under "Tick history"), and a frame a session did not negotiate is refused. |
+| `chart_feeds` | Defaults to `false` when absent from `hello`. Rust echoes the negotiated value in `hello_ack` and resets it when the session ends. When it is `true` the host sends `chart_feeds_request`, the feeds of every open chart (see "Chart feed"); otherwise it sends `chart_feed_request` for the active chart alone, and the other charts stand still. |
 | `hello.supported_timeframes` | Required list of the EA's supported MT5 period codes. Must be a nonempty, unique subset of the standard periods and include `M1`. Missing, `null` or invalid advertisements reject the handshake. Published as `supportedTimeframes` on the Tauri bridge status; history commands reject periods the connected EA did not advertise. |
 
 Rust frame configuration uses Settings or the `MT5_BRIDGE_MAX_FRAME_BYTES`
@@ -347,7 +349,36 @@ Market Watch and from then on streams that symbol and timeframe; an unsupported
 timeframe is refused with `INVALID_MESSAGE` (`unsupported timeframe`), and a
 symbol the terminal does not have leaves the feed stopped with a journal line.
 Only the latest request counts, and a session reset clears an unsent one. Until
-the first `chart_feed_request` the EA streams nothing.
+the first `chart_feed_request` the EA streams nothing. Frames of the previous
+feed can still arrive after a new `chart_feed_request` was written. The host
+drops a `quote_update`, `bar_update` or `tick_stream` frame of another symbol,
+and a `bar_update` of another timeframe, without ending the session, while a
+malformed `bar_update` still fails closed.
+
+An EA that negotiated `chart_feeds` follows every open chart at once. The host
+then writes `chart_feeds_request` instead (envelope id
+`rust-chart-feeds-<n>`): the full list, `1..=8` feeds, each symbol and
+timeframe once, plus the symbol orders are placed on:
+
+```json
+{"feeds": [{"symbol": "NAS100", "timeframe": "M1"}, {"symbol": "EURUSD", "timeframe": "H1"}],
+ "active_symbol": "NAS100"}
+```
+
+The latest list replaces the one before. A feed in both lists keeps its state,
+so its last quote and bar are not sent again; the host hands a chart that joins
+a followed symbol the quote it already holds. Quotes and `tick_stream` frames
+are sent once per symbol, `bar_update` once per symbol and timeframe, and each
+open chart takes the frames of what it shows. `active_symbol` is `null` while
+the active chart shows no window. The host writes the list when any open
+chart's window is accepted and when the open charts or the active one change.
+A list that breaks a rule is refused whole with `INVALID_MESSAGE`
+(`invalid chart feeds request`) and changes nothing; a symbol the terminal does
+not have is left out with a journal line and never stops the others.
+
+On every timer turn the EA runs waiting order commands before market data,
+polls the active symbol first and gives the other symbols at most 12 ms between
+them, going on the next turn with the symbol it stopped at.
 
 ### Market session
 
@@ -361,6 +392,14 @@ still counts — and closes it when `SYMBOL_TRADE_MODE_DISABLED` is set. `null`
 or an absent field means unknown. The chart legend's dot shows this state for
 the symbol on screen: green when it is open, red when it is closed, grey while
 it is unknown.
+
+An EA that negotiated `chart_feeds` also sends `market_sessions`: one such
+object per followed symbol, at most eight and no symbol twice, or the heartbeat
+is refused. The host publishes them as `marketSessions` on the bridge status for
+the charts' dots; without the list it holds the one `market_session`. The order
+gate below reads `market_session` alone. When the active symbol changes the EA
+sends a heartbeat on its next timer turn, because the gate stays closed until
+one names the new symbol.
 
 Rust stores the latest observation and gates **order submission only**: a
 submit is rejected unless the observation is present, names the order's symbol,
@@ -394,7 +433,8 @@ place: the bridge requests nothing in its place, and the next session of the
 same account reopens it. Should an uncorrelated error end the session before the
 window arrives, the terminal rejected the request: the stored selection is
 dropped, the next `hello` starts from `chart_symbol`, and the bridge emits the
-non-fatal `selection-fallback` Tauri event (`{symbol, timeframe, shownSymbol}`),
+non-fatal `selection-fallback` Tauri event
+(`{chartId, symbol, timeframe, shownSymbol}`, `chartId` naming the open chart),
 which the UI shows as "SYMBOL is not available on this account — showing
 SHOWN". `selection-fallback` therefore comes only from a rejected window, never
 from a slow terminal that could not synchronize the series in time. The wire
@@ -575,13 +615,15 @@ the session stays up.
 An indicator may need candles of a timeframe the chart does not show (for a
 multi-timeframe reading) while the chart keeps showing its own. The desktop
 command `request_indicator_series(state, key, symbol, timeframe, bars,
-before_ms)` reads such a series with the page message above, so the EA needs no
-change: a page never resets the active feed and the desktop publishes it on its
-own event instead of `market-snapshot`.
+before_ms, chart_id)` reads such a series with the page message above, so the EA
+needs no change: a page never resets the active feed and the desktop publishes
+it on its own event instead of `market-snapshot`. The optional `chart_id`
+(frontend `chartId`) names the open chart, defaulting to the active chart when
+absent.
 
 The command is read-only and refused unless the bridge is connected (`bridge is
-not connected`), `symbol` equals the session's active chart symbol (`symbol is
-not the chart's symbol`), `timeframe` is one the connected EA advertised
+not connected`), `symbol` equals that chart's symbol (`symbol is not the
+chart's symbol`), `timeframe` is one the connected EA advertised
 (`timeframe is not supported by the connected EA`, as for `request_history_page`)
 and `bars` is inside the history page bound. Once the history connection
 negotiated `other_symbol_series` (see "History connection"), any non-empty
@@ -598,21 +640,22 @@ anchored one year past the wall clock, comfortably past any bar a broker holds.
 Requests are kept in slots of their own — apart from the chart's window, its lazy
 pages and the profile bar pages — so a series read can neither displace lazy
 loading nor be consumed as a page, and it never touches the live feed, the tick
-profile or the profile-bars requests. At most 16 caller keys, plus one for
-the host's own `profile-bars-live`, are kept (queued or
-awaited); a request for a new key beyond that drops the oldest one, and a newer
-request for a key replaces the older one together with the response it still
-awaited (latest per key wins). Each queued request is written as a
-`history_request` page under the id `rust-series-<n>`; the id it was given is
-recorded per key, so a response for a replaced or unknown id is ignored like a
-stale page. A new session or a change of the chart symbol drops every queued and
-awaited series.
+profile or the profile-bars requests. Every open chart keeps its own slots and
+keys (16 keys per chart): at most 16 caller keys, plus one for the host's own
+`profile-bars-live`, are kept (queued or awaited); a request for a new key beyond
+that drops the oldest one, and a newer request for a key replaces the older one
+together with the response it still awaited (latest per key wins). Each queued
+request is written as a `history_request` page under the id `rust-series-<n>`;
+the id it was given is recorded per key, so a response for a replaced or unknown
+id is ignored like a stale page. A symbol change drops only that chart's series,
+a switch of the active chart drops none of the frontend's reads, and a new
+session drops all queued and awaited series.
 
 `indicator-series` event payload (camelCase, as emitted to the frontend):
 
 ```json
 {
-  "key": "macd-h1", "symbol": "NAS100", "timeframe": "H1", "complete": true,
+  "chartId": "main", "key": "macd-h1", "symbol": "NAS100", "timeframe": "H1", "complete": true,
   "beforeMs": null, "candles": [
     {
       "time_ms": 1769996400000, "open": "25000.1", "high": "25002.4", "low": "24999.8",
@@ -630,7 +673,7 @@ is one of these `rust-series-<n>` ids ends only that request and publishes
 `indicator-series-unavailable`:
 
 ```json
-{"key": "macd-h1", "symbol": "NAS100", "timeframe": "H1", "message": "history page synchronization timed out"}
+{"chartId": "main", "key": "macd-h1", "symbol": "NAS100", "timeframe": "H1", "message": "history page synchronization timed out"}
 ```
 
 That event is non-fatal, like `history-unavailable`: the session, the
@@ -662,7 +705,7 @@ for a different feed.
 | --- | --- |
 | `symbol_search_request` | `query` (trimmed, 1–64 characters), `limit` (`1..=50`). |
 | `symbol_search_result` | `request_id`, exact `query`, `symbols` (unique symbols, at most requested limit). |
-| `symbol_info_request` | `symbol`. Sent alongside history requests for the active symbol. A symbol the terminal cannot describe yet (MT5 is still loading it) is answered once it can be, not with an error (EA 1.029); a newer request replaces the waiting one. |
+| `symbol_info_request` | `symbol`. Sent alongside its history request for every open chart. A symbol the terminal cannot describe yet (MT5 is still loading it) is answered once it can be, not with an error (EA 1.029). Since EA 1.031 several requests wait at once, in the order they came, and each is answered once its symbol can be described: at most 16 wait (twice the eight followed chart feeds), and a request past that bound drops the oldest waiting one. An answer to a request whose chart gave up is harmless, as the app ignores an answer whose request id it no longer waits for. |
 | `symbol_info_result` | `request_id`, `symbol_info` (one record using the symbol schema below). |
 
 **`symbol_search_result` payload:**
@@ -1604,12 +1647,15 @@ instead of stalling one turn.
 An indicator calculated on N-tick bars ("1 tick", "10 ticks", "100 ticks",
 "1000 ticks" calculation timeframes) needs the raw ticks of a range of the chart
 symbol while the tick profile may be loading a range of its own. The desktop
-command `request_indicator_ticks(state, key, symbol, from_ms, to_ms, max_ticks)`
-reads such a range with the `tick_history_request` message above, so the EA needs
-no change; the answer is published on its own event instead of `tick-profile`.
+command `request_indicator_ticks(state, chart_id, key, symbol, from_ms, to_ms,
+max_ticks)` reads such a range for the open chart `chart_id` names — absent or
+`null` asks for the active chart, and an id no open chart carries is refused with
+`chart is not open` — with the `tick_history_request` message above, so the EA
+needs no change; the answer is published on its own event instead of
+`tick-profile`.
 
 The command is read-only and refused unless the bridge is connected (`bridge is
-not connected`), `symbol` equals the session's active chart symbol (`symbol is
+not connected`), `symbol` equals that chart's symbol (`symbol is
 not the chart's symbol`), `key` is 1–64 characters of `[A-Za-z0-9_:-]` (the
 indicator series key rule; anything else is `invalid indicator ticks key`) and the
 half-open range and page pass the message's own bounds (`from_ms < to_ms`,
@@ -1617,37 +1663,50 @@ half-open range and page pass the message's own bounds (`from_ms < to_ms`,
 tick history request`). `price_counts` is never requested, so the answer is
 always the raw `tick_history_snapshot` format.
 
-Requests are kept in slots of their own — apart from the tick profile's request,
-its tick and bar caches and its events — so an indicator read can neither
-displace a profile page nor be consumed as one, and vice versa. At most 8 keys
-are kept (queued or awaited); a request for a new key beyond that drops the
+Every open chart keeps slots of its own for the route — apart from the tick
+profile's request, its tick and bar caches and its events — so an indicator read
+can neither displace a profile page nor be consumed as one, and vice versa, and
+two charts can queue a read under the same key without either answering the
+other's. The host's tick bars reads (`chart-tick-bars` and
+`chart-tick-bars-live`) and its footprint reads (`chart-footprint` and
+`chart-footprint-live`) belong to the chart they are read for and queue on that
+chart, and so does the live read of a chart's own profile (`profile-live`). At most 8 keys are kept per chart
+(queued or awaited); a request for a new key beyond that drops the
 oldest one, and a newer request for a key replaces the older one together with
 the response it still awaited (latest per key wins). Each queued request is
 written as one `tick_history_request` under the id `rust-indicator-ticks-<n>`;
 the id it was given is recorded per key, so a response for a replaced or unknown
 id is ignored like a stale page and the tick profile's own ids stay untouched. A
-new session or a change of the chart symbol drops every queued and awaited
-indicator ticks request.
+new session drops every queued and awaited indicator ticks request of every open
+chart, and a change of a chart's symbol drops that chart's own queued and awaited
+tick requests, its tick bars, footprint and live profile reads among them, leaving
+the other charts' alone. A switch of the active chart drops none of them.
 
 The history reader serves one `tick_history_request` at a time: a newer one
 silently cancels the request it was serving, and a cancelled id is never
 answered. The host therefore keeps at most one tick history request in flight at
-once, across this route and the tick profile together. A flush writes at most one queued
-indicator ticks request, and only while neither route awaits an answer. It is the
-oldest queued request, except that a read following the live feed — the reserved
-keys `chart-tick-bars-live`, `chart-footprint-live` and `profile-live`, which ask
-again after every quote — goes before the older ones, though never twice in a row
-while another request waits: the chart's forming bar then waits for at most one
-history page, and a live read that re-queues after every answer starves no
-history page. Beyond that order: the tick
-profile's own page stays pending (not taken) while an indicator ticks request is
-awaited, and no indicator ticks request is claimed while the tick profile's page
-is awaited. The rest wait in the ordered per-key queue, so a request queued
-behind the awaited one goes out only once that one is answered; a newer request
-for the awaited key replaces it and frees the wire slot at once, because its
-answer, if it still comes, is stale and ignored like any other. A request the
-history reader has not answered after 150 s (the reader itself fails a read
-after 120 s) counts as failed for its id: it is handled exactly like a
+once, across every open chart and the tick profile together. A flush writes at
+most one queued indicator ticks request, and only while neither the tick profile
+nor any open chart awaits an answer. The chart it writes for is the first one
+with work in the turn order: the active chart goes first unless it took the last
+turn, and the background charts follow the one served last, in rotation — so the
+active chart takes every second turn while another chart waits, and no chart
+starves. Within one chart it is the oldest queued request, except that a read
+following the live feed — the reserved keys `chart-tick-bars-live`,
+`chart-footprint-live` and `profile-live`, which ask again after every quote —
+goes before the older ones, though never twice in a row while another request
+waits: the chart's forming bar then waits for at most one history page, and a
+live read that re-queues after every answer starves no history page. Beyond that
+order: the tick profile's own page stays pending (not taken) while any open
+chart's indicator ticks request is awaited, and no indicator ticks request is
+claimed while the tick profile's page is awaited. The rest wait in the ordered
+per-key queue, so a request queued behind the awaited one goes out only once that
+one is answered; a newer request for the awaited key replaces it and frees the
+wire slot at once, because its answer, if it still comes, is stale and ignored
+like any other. An answer is matched against every open chart's slots, one chart
+at a time, and names the chart that asked. A request the history reader has not
+answered after 150 s (the reader itself fails a read after 120 s) counts as
+failed for its id in whichever open chart awaits it: it is handled exactly like a
 correlated `error` below, with the message `the terminal did not answer the tick
 history request`, which frees the slot for the next queued request.
 
@@ -1655,15 +1714,18 @@ history request`, which frees the slot for the next queued request.
 
 ```json
 {
-  "key": "volume-bars-100", "symbol": "NAS100", "fromMs": 1769999400000,
-  "toMs": 1770000000000, "complete": true, "ticks": [
+  "chartId": "main", "key": "volume-bars-100", "symbol": "NAS100",
+  "fromMs": 1769999400000, "toMs": 1770000000000, "complete": true,
+  "ticks": [
     {"timeMs": 1769999400123, "bid": "25000.1", "ask": "25000.3", "last": "0",
      "volume": 0, "flags": 6}
   ]
 }
 ```
 
-Prices and the last price stay the decimal strings the wire carries — the
+`chartId` is the open chart the event belongs to: the chart the read was asked
+for. Prices and the last price stay
+the decimal strings the wire carries — the
 desktop never converts them to floats — and `volume` is the integer tick volume.
 `flags` is the tick's raw MT5 flags (u32): its `TICK_FLAG_*` bits, which name
 the side a deal traded on, so a tick chart can tell a buy from a sell. The field
@@ -1671,10 +1733,10 @@ is additive: a frontend that reads no flags ignores it. `complete` has the page
 meaning above, and `ticks` is the oldest continuous prefix of the range, never a
 sample. A correlated `error` frame whose envelope
 `id` is one of these `rust-indicator-ticks-<n>` ids ends only that request and
-publishes `indicator-ticks-unavailable`:
+publishes `indicator-ticks-unavailable`, named with the same chart:
 
 ```json
-{"key": "volume-bars-100", "symbol": "NAS100", "message": "tick history synchronization timed out"}
+{"chartId": "main", "key": "volume-bars-100", "symbol": "NAS100", "message": "tick history synchronization timed out"}
 ```
 
 That event is non-fatal, like `indicator-series-unavailable`: the session, the
@@ -1686,8 +1748,10 @@ as before.
 
 A tick-built interval (`T<n>`, `S<n>`) draws bars the host builds from the chart
 symbol's raw ticks, so the frontend never receives the ticks themselves. The
-read-only desktop command `show_chart_tick_bars(state, symbol, interval,
-grouping, priceBasis, paneBars, newestMs)` starts a read, where `grouping` is
+read-only desktop command `show_chart_tick_bars(state, chartId, symbol, interval,
+grouping, priceBasis, paneBars, newestMs)` starts a read for the open chart
+`chartId` names — absent or `null` asks for the active chart, and an id no open
+chart carries is refused with `chart is not open` — where `grouping` is
 `{"kind": "ticks", "count": n}` (`n` in `1..=100000`),
 `{"kind": "seconds", "count": n}` (`n` in `1..=86400`) or
 `{"kind": "range", "count": n}` (`n` in `1..=10000`, a bar spanning at most `n` of
@@ -1704,15 +1768,17 @@ never reprices the bars on screen. It is refused, changing nothing, with `invali
 tick chart interval`, `range tick size unknown` (a range grouping whose symbol the
 host's cache holds no tick size for), `invalid tick chart pane bars` (`paneBars`
 below 1 or above 500), `invalid tick chart instant` (`newestMs <= 0`), `bridge is
-not connected` or `symbol is not the chart's symbol`. A new `show_chart_tick_bars`
-replaces the read in flight (latest wins);
-`request_older_chart_tick_bars(state, olderBars)` names the older bars the chart
-misses as `olderBars` (absent reads the read's own pane of bars, and zero is
+not connected` or `symbol is not the chart's symbol`. Every open chart keeps a read
+of its own: a new `show_chart_tick_bars` replaces that chart's read in flight
+(latest wins) and no other chart's;
+`request_older_chart_tick_bars(state, chartId, olderBars)` names the older bars the
+chart misses as `olderBars` (absent reads the read's own pane of bars, and zero is
 refused with `invalid tick chart older bars`): a range read collects that many
 bars before it builds, while an N-tick or seconds read reads the page before the
 oldest bar it drew, one screen of the chart's bars per call;
-`stop_chart_tick_bars(state)` drops the read. A new session or a change of the
-chart symbol drops it too.
+`stop_chart_tick_bars(state, chartId)` drops that chart's read. A change of the
+chart's symbol drops it too, and a new session drops every chart's; a switch of the
+active chart drops none, so a background chart keeps drawing the pages it asked for.
 
 **Reserved key.** The read's pages are issued on the indicator ticks route under
 the reserved key `chart-tick-bars`, and the pages of its live tail under
@@ -1767,7 +1833,8 @@ The event `chart-tick-bars` carries each draw:
 
 ```json
 {
-  "symbol": "NAS100", "interval": "T1000", "phase": "opening", "more": true,
+  "chartId": "main", "symbol": "NAS100", "interval": "T1000", "phase": "opening",
+  "more": true,
   "bars": [
     {"timeMs": 1769999400000, "open": "25000.1", "high": "25003.4", "low": "24999.8",
      "close": "25002.0", "tickVolume": 1000}
@@ -1775,8 +1842,8 @@ The event `chart-tick-bars` carries each draw:
 }
 ```
 
-`phase` is `opening` for the pane a read fills, `older` for a page a scroll asked
-for, `rebuilt` for a range read, which collects the older bars the chart named and
+`chartId` is the open chart the draw belongs to. `phase` is `opening` for the pane
+a read fills, `older` for a page a scroll asked for, `rebuilt` for a range read, which collects the older bars the chart named and
 publishes one rebuilt series from the new oldest tick, replacing the chart's bars,
 or draws what it holds when the walk ends, and `live` for the bars a quote's ticks
 changed (below); `more` is false once nothing older will be read. Over quiet pages the
@@ -1787,9 +1854,10 @@ draws the ticks it found as one bar (`tickVolume` below `n` for an N-tick interv
 which live ticks complete; an opening with no bars found no tick; an older draw with
 no bars and `more: false` ends the chart's paging.
 
-**Live tail.** Once the opening has drawn, the chart's tick bars follow the feed:
-every accepted quote of the chart symbol asks the read for the ticks after the ones
-it took, in the half-open window from that end to the later of the broker clock and
+**Live tail.** Once the opening has drawn, a chart's tick bars follow its
+feed (a chart the EA streams nothing for catches up from its last tick once its
+feed is back, see "Chart feed"): every accepted quote of the chart symbol asks the read for the ticks
+after the ones it took, in the half-open window from that end to the later of the broker clock and
 the quote's own `time_ms + 1` — the read end the chart footprint's forming bar uses
 — and the ticks those pages bring extend the chart's newest bar, rather than the
 frontend folding quotes into bars. Its pages travel the same route under their own
@@ -1821,7 +1889,9 @@ again.
 ### Chart footprint (desktop route, no wire change)
 
 The chart can draw the footprint of its own bars. It asks the host for one
-with the read-only desktop command `set_chart_footprint(state, settings)`,
+with the read-only desktop command `set_chart_footprint(state, chartId, settings)`,
+where `chartId` names the open chart — absent or `null` asks for the active chart,
+and an id no open chart carries is refused with `chart is not open` — and
 where `settings` is `null` (off, the default) or:
 
 ```json
@@ -1930,11 +2000,18 @@ after each accepted quote of the chart symbol. A chart that asked for no
 footprint reads no ticks at all, and turning the chart footprint off starts no
 read and publishes nothing more.
 
+Every open chart keeps its own settings, tick feed and events, so turning the
+footprint on or off for one chart leaves the others' alone. Each chart
+reads and publishes its own window, and its forming bar follows its own live feed.
+Without the `chart_feeds` capability only the active chart has one. A change of the
+chart's symbol drops its feed, a new session drops every chart's, and a switch of
+the active chart drops none.
+
 Two camelCase Tauri events carry the answer. `chart-footprint`:
 
 ```json
 {
-  "symbol": "NAS100", "timeframe": "M1", "ticksPerRow": 12,
+  "chartId": "main", "symbol": "NAS100", "timeframe": "M1", "ticksPerRow": 12,
   "bars": [
     {
       "openMs": 1769999940000, "volume": "real", "buyVolume": "12.5", "sellVolume": "9.0",
@@ -1951,7 +2028,8 @@ Two camelCase Tauri events carry the answer. `chart-footprint`:
 }
 ```
 
-`bars` holds one footprint per bar whose whole range a read covered, oldest
+`chartId` is the open chart the event belongs to, in both events. `bars` holds one
+footprint per bar whose whole range a read covered, oldest
 first, and never a bar the read stopped inside: those are named, ascending, in
 `incomplete`, and `incompleteBefore` is the newest of them (`null` when the
 window was read whole), so the chart can say that ticks before that time are
@@ -2023,7 +2101,7 @@ bar:
 
 ```json
 {
-  "symbol": "NAS100", "timeframe": "M1", "ticksPerRow": 12,
+  "chartId": "main", "symbol": "NAS100", "timeframe": "M1", "ticksPerRow": 12,
   "bar": {"openMs": 1769999940000, "buyVolume": "2.0", "sellVolume": "3.5",
           "buyTrades": 2, "sellTrades": 3, "poc": 249998, "vah": 249998,
           "val": 249998, "volume": "real",
@@ -2047,17 +2125,45 @@ carries the closed bars only: `incomplete` is always empty and
 `incompleteBefore` always `null`. This is a desktop naming choice only; there is
 no wire change.
 
+## Open charts (desktop, no wire change)
+
+The desktop holds 1 to 8 open charts, one of them active. It starts with the first
+chart of the saved layout, under the id that chart's drawings and settings are
+saved under; when the layout cannot be read it starts with the id `main`.
+
+`show_charts { chartIds, activeChartId }` replaces the open charts and the active
+one. A chart id is 1–64 characters of `[A-Za-z0-9_-]`. The command is refused
+without changing anything for `invalid chart id`, `between 1 and 8 charts can be
+open`, `a chart is listed twice` and `the active chart is not open`. A chart that
+stays open keeps its state and a new one starts empty.
+
+Changing the active chart clears the risk preview and the order check. An EA that
+negotiated `chart_feeds` is sent the new list of feeds, also when only a background
+chart opened or closed, and the new active chart keeps its quote; an older EA is
+asked to feed the new active chart, whose quote is cleared until it does. Orders, the journal, reconciliation
+and commands already submitted are not touched.
+
 ## Desktop tick-profile events
 
 These are camelCase Tauri events, not additional TCP message types. Sequential
 pagination preserves request/session/symbol/generation identity.
 
+Every open chart owns its profile: the load in flight, its tick and bar caches and
+its live windows. `request_tick_profile`, `cancel_tick_profile` and
+`release_live_tick_profile` take an optional `chartId` — absent or `null` asks for
+the active chart, and an id no open chart carries is refused with `chart is not
+open` — and a request whose symbol is not that chart's is refused with `profile
+symbol does not match the chart`. Each event below names its chart in `chartId`. A
+chart's own symbol change ends its load and its live windows, a new session ends
+every chart's, closing a chart cancels its load, and a switch of the active chart
+ends none.
+
 **`tick-profile-progress` payload:**
 
 ```json
 {
-  "symbol": "NAS100", "fromMs": 1769999400000, "endMs": 1770000000000, "completedPages": 4,
-  "pendingPages": 3, "loadedTicks": 17321
+  "chartId": "main", "symbol": "NAS100", "fromMs": 1769999400000, "endMs": 1770000000000,
+  "completedPages": 4, "pendingPages": 3, "loadedTicks": 17321
 }
 ```
 
@@ -2068,8 +2174,8 @@ storage and fetching continues to the range end without sampling.
 
 | Safeguard | Limit / behavior |
 | --- | --- |
-| Raw cache | 100,000 ticks / 128 ranges, trimmed after each page. |
-| Summary cache | 250,000 price records / 128 complete ranges; reuse contained segments, fetch edges again; clear on session change. |
+| Raw cache | 100,000 ticks / 128 ranges per open chart, trimmed after each page. |
+| Summary cache | 250,000 price records / 128 complete ranges per open chart; reuse contained segments, fetch edges again; clear on session change. |
 | Active fetch | 2048 processed pages. |
 | Accumulator | 1,000,000 contribution prices and 1,000,000 BID prices. |
 | Exceeded work/price limit | More than 2048 tick pages or more than 1,000,000 distinct prices switch the whole range to the approximate bar profile (below); all tick data collected so far is discarded. Any other limit (count overflow, tick size change mid-profile, an unreadable tick price, a single millisecond holding more ticks than one page) ends in a nonfatal `tick-profile-error` whose `message` names it. A histogram of only the range's beginning is never rendered. |
@@ -2093,7 +2199,7 @@ never refreshes.
 **`tick-profile-cancelled` payload:**
 
 ```json
-{"symbol": "NAS100", "fromMs": 1769999400000, "endMs": 1770000000000}
+{"chartId": "main", "symbol": "NAS100", "fromMs": 1769999400000, "endMs": 1770000000000}
 ```
 
 Cancellation preserves the bridge session. With no active profile, the
@@ -2114,8 +2220,12 @@ live at once, without a limit on their number.
   a key, or an empty key, is refused before any state changes.
 - `release_live_tick_profile { liveKey }` drops that key's window; an unknown key
   succeeds. `cancel_tick_profile` ends only the load in flight.
-- A window request for another symbol drops the other symbols' windows, a timeframe
-  switch of the same symbol keeps them, and the end of the session drops all.
+- A window request for another symbol drops that chart's windows of other symbols, a
+  timeframe switch of the same symbol keeps them, and a new session drops every
+  chart's.
+- A chart's windows follow its own live feed. Without the `chart_feeds` capability only
+  the active chart has one: a background chart's windows wait and are read on from
+  where they stopped once the chart is active again.
 
 Those reads use the indicator ticks route under the reserved key `profile-live`
 (no wire change): Rust consumes their `tick_history_snapshot` answers and never
@@ -2156,7 +2266,8 @@ page form. The request travels on the indicator series route under the reserved
 key `profile-bars-live`: its answers are never published as `indicator-series`,
 and a frontend request for that key is refused. One read is in flight at a time
 and serves every open window of its timeframe, with the same pause between reads
-as the tick windows. The fetched bars replace the held ones from their first open
+as the tick windows. The read is dropped with the chart's live profile when the
+chart's symbol changes. The fetched bars replace the held ones from their first open
 time on, and each window is published as `tick-profile-live` with
 `source: "bars"`, its `barTimeframe` and its `coveredFromMs`. A window ends until
 the next full load starts it again when the fetched bars do not join the held
@@ -2244,7 +2355,8 @@ remembered history starts (at most 64) are cleared with the series.
 
 A new request, `cancel_tick_profile`, a session change or disconnect and a
 symbol change invalidate the estimate and the bar pages (generation); stale or
-mismatched responses are ignored. One profile is in flight at a time. Its
+mismatched responses are ignored. One profile per open chart is in flight at a
+time, and the charts' tick pages go out one after another, the active chart's first. Its
 `tick_history_request` page shares the history reader's one tick history slot
 with the indicator ticks route above, so a profile page waits while an indicator
 ticks request is awaited, and the other way round; see "Indicator ticks".

@@ -37,7 +37,7 @@ For write-only access, `useFieldSetterSelector(store, selector)` selects from th
 
 ## Bridge session responsibilities
 
-`useBridgeSession.ts` owns scoped session coordination refs and symbol/history/profile actions. `effects/useBridgeBootstrapEffects.ts` owns startup reads, the single subscription scope, listener registration order, and cleanup. `effects/useBridgeStreamEffects.ts` synchronizes portfolio overlays. `bridgeMarketRuntime.ts` owns accepted market events, paging, live-candle batching, and profile responses; `bridgeTicketResponseHandlers.ts` owns risk-preview and OrderCheck acceptance guards.
+`bridgeSession.ts` creates, outside React, one chart's scoped session coordination refs and symbol/history/profile actions. `useSharedBridgeEffects.ts` owns the startup reads and listeners of the connection, account, portfolio and ticket answers, which every chart shares; `useChartBridgeEffects.ts` owns those of one chart, and waits for the shared part before it reads the shared stores. `effects/useBridgeStreamEffects.ts` synchronizes portfolio overlays. `bridgeMarketRuntime.ts` owns accepted market events, paging, live-candle batching, and profile responses; `bridgeTicketResponseHandlers.ts` owns risk-preview and OrderCheck acceptance guards.
 
 The extraction reduced the session file from 978 to 213 lines. Review compared the 16 listener registrations and moved executable bodies against the prior implementation, preserving registration order, acceptance policies, adapter capture before awaits, candle cancellation, and cleanup. The existing 261 browser tests passed after extraction.
 

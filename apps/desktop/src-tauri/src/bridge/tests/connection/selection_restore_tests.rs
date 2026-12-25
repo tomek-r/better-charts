@@ -144,6 +144,17 @@ fn selection(request: &HistoryRequest) -> (&str, &str) {
     (request.symbol.as_str(), request.timeframe.as_str())
 }
 
+/// The payload of the `event` the host emitted.
+fn emitted_payload(harness: &BridgeHarness, event: &str) -> serde_json::Value {
+    harness
+        .events
+        .events()
+        .into_iter()
+        .find(|(emitted, _)| emitted == event)
+        .expect("the emitted event is recorded")
+        .1
+}
+
 /// A bridge whose first session showed the user's GBPUSD/H1 selection and then
 /// closed: the state every reconnect below starts from.
 async fn harness_after_closed_user_selection() -> BridgeHarness {
@@ -203,14 +214,8 @@ async fn timed_out_restored_window_is_unavailable_and_reopened_by_the_next_sessi
     let reported = wait_until(WAIT, || harness.events.has_event("history-unavailable")).await;
     assert!(reported, "the user is told the window is unavailable");
     assert_eq!(
-        harness
-            .events
-            .events()
-            .into_iter()
-            .find(|(event, _)| event == "history-unavailable")
-            .expect("the unavailable window is reported")
-            .1,
-        serde_json::json!({"symbol": "GBPUSD", "timeframe": "H1"})
+        emitted_payload(&harness, "history-unavailable"),
+        serde_json::json!({"chartId": "main", "symbol": "GBPUSD", "timeframe": "H1"})
     );
     assert!(!harness.events.has_event("selection-fallback"));
     assert_eq!(
@@ -268,6 +273,15 @@ async fn rejected_restored_symbol_is_not_asked_for_again_after_the_session_ends(
     let third = open_session(&harness, valid_hello(None)).await;
     assert_eq!(selection(&third.window), ("EURUSD", "M1"));
     assert!(wait_until(WAIT, || harness.events.has_event("selection-fallback")).await);
+    assert_eq!(
+        emitted_payload(&harness, "selection-fallback"),
+        serde_json::json!({
+            "chartId": "main",
+            "symbol": "GBPUSD",
+            "timeframe": "H1",
+            "shownSymbol": "EURUSD"
+        })
+    );
 }
 
 #[tokio::test]

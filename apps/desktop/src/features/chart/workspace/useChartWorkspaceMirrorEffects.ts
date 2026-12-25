@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect } from 'react';
 import { positiveTickSize } from '../../../shared/format';
 import type { StagedSlBand } from '../engine/trading/stopLossClamp';
-import type { StagedOrderLevels } from '../engine/trading/stagedOrderOverlay';
+import type { StagedOrderLevels, StagedOrderState } from '../engine/trading/stagedOrderOverlay';
 import { quoteDigits } from '../../../shared/format';
 import { samePlainValue } from '../../../shared/samePlainValue';
-import type { BridgeSessionState } from '../../bridge/useBridgeSession';
+import type { BridgeSessionState } from '../../bridge/bridgeSession';
 import type { OrderTicketCoordination, OrderTicketDraftStore } from '../../order-ticket/draft/orderTicketStores';
 import type { TicketDerivation } from '../../order-ticket/derivation/deriveOrderTicket';
 import type { deriveStagedOrderDisplay } from '../../order-ticket/stagedOrder/stagedOrderDisplay';
@@ -34,16 +34,36 @@ function reportedPointSize(reported: string | undefined): number | undefined {
   return Number.isFinite(pointSize) && pointSize > 0 ? pointSize : undefined;
 }
 
-export function useChartWorkspaceMirrorRefEffect(
+/** The staged fields a chart paints, as far as telling whether it painted anything takes. */
+type StagedPaint = Pick<StagedOrderState, 'order' | 'currentPrice' | 'quote' | 'barCloseAt'>;
+
+/** Whether the staged widget still paints anything of the order it was given. */
+function stagedOrderPainted(state: StagedPaint): boolean {
+  return (
+    state.order !== null ||
+    state.currentPrice !== undefined ||
+    state.quote !== undefined ||
+    state.barCloseAt !== undefined
+  );
+}
+
+/** Clears the fields the staged widget paints, whichever caller stops the painting. */
+function clearPaintedOrder(state: StagedPaint): void {
+  state.order = null;
+  state.currentPrice = undefined;
+  state.quote = undefined;
+  state.barCloseAt = undefined;
+}
+
+/** Hands one chart its execution port: the actions its pressed overlays dispatch and its fallback digits. */
+export function useChartWorkspaceExecutionPortEffect(
   workspace: ChartWorkspaceState,
   session: Pick<BridgeSessionState, 'instrument'>,
-  ticket: Pick<OrderTicketDraftStore, 'stagedOnChart'>,
   execution: ChartWorkspaceExecutionActions,
   dispatchEnabledNow: boolean,
 ): void {
-  const { dragModifyRef, closeActionsRef, instrumentDigitsRef, stagedActiveRef } = workspace;
+  const { dragModifyRef, closeActionsRef, instrumentDigitsRef } = workspace;
   const { instrument } = session;
-  const { stagedOnChart } = ticket;
   const { requestModifyDraft, confirmPositionClose, confirmPositionReverse, requestCancelOrder } = execution;
   // Fresh view for the once-mounted chart drag handlers: the live dispatch gate
   // (position SL/TP and pending Limit/Stop Limit drags auto-dispatch when enabled) plus the
@@ -57,8 +77,41 @@ export function useChartWorkspaceMirrorRefEffect(
       cancel: (orderId) => requestCancelOrder('portfolio', orderId),
     };
     instrumentDigitsRef.current = instrument?.digits;
+  });
+}
+
+/** Leaves behind no staged paint: a chart that is no longer the active one paints nothing of the draft. */
+function clearStagedPaint(
+  workspace: Pick<ChartWorkspaceState, 'chart' | 'stagedOrderState' | 'stagedActiveRef'>,
+): void {
+  workspace.stagedActiveRef.current = false;
+  const state = workspace.stagedOrderState.current;
+  if (!stagedOrderPainted(state)) {
+    return;
+  }
+  clearPaintedOrder(state);
+  workspace.chart.current?.refreshOverlays();
+}
+
+/**
+ * The active chart is the only one the shared draft's staged order shows on, and the only one Escape
+ * unstages it from. The chart that stops being active — or the app unmounting — is left clean.
+ */
+export function useChartWorkspaceStagedActiveMirrorEffect(
+  workspace: ChartWorkspaceState,
+  ticket: Pick<OrderTicketDraftStore, 'stagedOnChart'>,
+): void {
+  const { chart, stagedOrderState, stagedActiveRef } = workspace;
+  const { stagedOnChart } = ticket;
+  useEffect(() => {
     stagedActiveRef.current = stagedOnChart;
   });
+  // The workspace object is new on every render while these refs stay stable for the chart's
+  // life: depending on the workspace itself would clean up on every render and wipe the painted
+  // staged order. The three refs clean up only when the chart goes.
+  useEffect(() => {
+    return () => clearStagedPaint({ chart, stagedOrderState, stagedActiveRef });
+  }, [chart, stagedOrderState, stagedActiveRef]);
 }
 
 export function useChartWorkspaceMirrorLayoutEffect(
@@ -100,16 +153,8 @@ export function useChartWorkspaceMirrorLayoutEffect(
     state.tickSize = positiveTickSize(instrument?.tickSize);
     state.pointSize = reportedPointSize(instrument?.pointSize);
     if (!stagedOnChart) {
-      if (
-        state.order !== null ||
-        state.currentPrice !== undefined ||
-        state.quote !== undefined ||
-        state.barCloseAt !== undefined
-      ) {
-        state.order = null;
-        state.currentPrice = undefined;
-        state.quote = undefined;
-        state.barCloseAt = undefined;
+      if (stagedOrderPainted(state)) {
+        clearPaintedOrder(state);
         stagedPrevPriceRef.current = undefined;
         chart.current?.refreshOverlays();
       }

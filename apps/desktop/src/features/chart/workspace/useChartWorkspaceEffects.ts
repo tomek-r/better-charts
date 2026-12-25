@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { ChartController } from '../engine/surface/chartController';
 import { CHART_TOOL_PLUGINS, DEFAULT_CHART_TOOL_ID, findChartToolPlugin } from '../../tools/registry';
 import { CHART_INDICATOR_PLUGINS } from '../../indicators/registry';
 import { indicatorStatusLineWords } from '../../indicators/indicatorLegendTitle';
 import { Mt5DataAdapter } from '../engine/bars/mt5DataAdapter';
 import { bridgeIdentityKey } from '../../../shared/bridge/bridgeIdentity';
-import { marketStatusLabel, marketStatusOf } from '../engine/legend/marketStatus';
+import { marketStatusLabel, marketStatusOf, sessionOfSymbol } from '../engine/legend/marketStatus';
 import { quoteDigits } from '../../../shared/format';
 import { useNotifyError } from '../../../shared/ui/notification/ErrorNotifications';
 import { popupOwnsKeyboard, toolFlyoutOpen } from '../../../shared/ui/popup/popupKeyboardOwnership';
-import { mt5HistoryTransport } from '../../bridge/market/mt5HistoryTransport';
+import { createMt5HistoryTransport } from '../../bridge/market/mt5HistoryTransport';
 import { createIndicatorSeriesSource } from '../../bridge/market/indicatorSeriesTransport';
 import { createIndicatorTickSource } from '../../bridge/market/indicatorTicksTransport';
 import type { ChartTypeBarsPort } from '../engine/bars/chartTypeBars';
@@ -22,12 +22,20 @@ import { useMagnetKeyHold } from '../../tools/magnet/useMagnetKeyHold';
 import { useHide } from '../../tools/hide/hideSettings';
 import { useKeepDrawing } from '../../tools/keepDrawing/keepDrawingSettings';
 import { useLock } from '../../tools/lock/lockSettings';
-import type { BridgeSessionState } from '../../bridge/useBridgeSession';
+import type { BridgeSessionState } from '../../bridge/bridgeSession';
 import type { BridgeSessionLifecycleState } from '../../bridge/BridgeSessionProvider';
 import type { QuoteSnapshot } from '../../../shared/bridge/types';
 import type { OrderTicketStores } from '../../order-ticket/draft/orderTicketStores';
 import { createToolMarketState } from './toolMarketState';
 import type { ChartWorkspaceState } from './useChartWorkspace';
+import {
+  createChartTeardownRecord,
+  deferChartTeardown,
+  takeBackChart,
+  tearDownChart,
+  type ChartBuild,
+  type ChartBuildTarget,
+} from './chartTeardown';
 
 /**
  * The engine's chart-type port, answered by the backend: the candles the chart holds go to
@@ -49,109 +57,147 @@ export function useChartWorkspaceInitEffects(
   const inlineTextEditStore = useInlineTextEditStore();
   const { releaseDrawings } = useLock();
   const { showAllForNewDrawing } = useHide();
-  const { chartHost, chart, adapterRef, positionOverlayState, stagedOrderState, priceLinesState, selectChartTool } =
-    workspace;
+  const {
+    chartHost,
+    chart,
+    pointerMovedRef,
+    momentPickedRef,
+    rangeShownRef,
+    adapterRef,
+    chartBridge,
+    fieldStore,
+    positionOverlayState,
+    stagedOrderState,
+    priceLinesState,
+    selectChartTool,
+  } = workspace;
   const { setChartError, currentSymbol, stores, marketData } = session;
   const chartRef = chart;
+  const chartTeardown = useRef(createChartTeardownRecord());
   // Both commands are stable, so the chart the layout effect builds is never rebuilt for a new drawing.
   const newDrawingStarted = useCallback(() => {
     releaseDrawings();
     showAllForNewDrawing();
   }, [releaseDrawings, showAllForNewDrawing]);
   useLayoutEffect(() => {
+    const teardownRecord = chartTeardown.current;
     const host = chartHost.current;
     if (!host) {
       return;
     }
-    const adapter = new Mt5DataAdapter(mt5HistoryTransport);
-    adapterRef.current = adapter;
-    // The symbol's details and the account's money are read live from the session's stores, so a tool
-    // never paints a stale instrument or a currency the account no longer has.
-    const toolMarket = createToolMarketState(stores, () => currentSymbol.current);
-    let instance: ChartController | undefined;
-    let stopWatchingTextEdits: (() => void) | undefined;
-    let stopWatchingMarket: (() => void) | undefined;
-    try {
-      instance = new ChartController(
-        host,
-        {
-          positions: positionOverlayState.current,
-          staged: stagedOrderState.current,
-          priceLines: priceLinesState.current,
-        },
-        {
-          // Tools read the app's accepted selection and talk to market data only through this port.
-          currentMarket: {
-            symbol: () => currentSymbol.current,
-            quote: () => stores.quote.getState().quote,
-            instrument: toolMarket.instrument,
-            accountMoney: toolMarket.accountMoney,
+
+    function buildChart(buildTarget: ChartBuildTarget): ChartBuild {
+      const adapter = new Mt5DataAdapter(createMt5HistoryTransport(chartBridge));
+      // The symbol's details and the account's money are read live from the session's stores, so a tool
+      // never paints a stale instrument or a currency the account no longer has.
+      const toolMarket = createToolMarketState(stores, () => currentSymbol.current);
+      let instance: ChartController | undefined;
+      let stopWatchingTextEdits: (() => void) | undefined;
+      let stopWatchingMarket: (() => void) | undefined;
+      try {
+        instance = new ChartController(
+          buildTarget.host,
+          {
+            positions: positionOverlayState.current,
+            staged: stagedOrderState.current,
+            priceLines: priceLinesState.current,
           },
-          marketDataPort: marketData.port,
-          notifyError,
-          // Starting a drawing while the drawings are locked or hidden releases the lock and shows them again.
-          newDrawingStarted,
-          // A drawing's `+ Add text` cue, or one of its own text boxes, opens this workspace's editor.
-          requestTextEdit: (request) => inlineTextEditStore.getState().open(request),
-          // A drawing whose text is being edited in place leaves it to the editor instead of painting it; a
-          // drawing of several texts answers for the one text the tool names.
-          isEditingText: (toolId, drawingId, textKey) => {
-            const req = inlineTextEditStore.getState().request;
-            if (req === null || req.toolId !== toolId || req.drawingId !== drawingId) {
-              return false;
-            }
-            return textKey === undefined || req.textKey === textKey;
+          {
+            // Tools read the app's accepted selection and talk to market data only through this port.
+            currentMarket: {
+              symbol: () => currentSymbol.current,
+              quote: () => stores.quote.getState().quote,
+              instrument: toolMarket.instrument,
+              accountMoney: toolMarket.accountMoney,
+            },
+            marketDataPort: marketData.port,
+            notifyError: buildTarget.notifyError,
+            // Starting a drawing while the drawings are locked or hidden releases the lock and shows them again.
+            newDrawingStarted: buildTarget.newDrawingStarted,
+            // A drawing's `+ Add text` cue, or one of its own text boxes, opens this workspace's editor.
+            requestTextEdit: (request) => inlineTextEditStore.getState().open(request),
+            // A drawing whose text is being edited in place leaves it to the editor instead of painting it; a
+            // drawing of several texts answers for the one text the tool names.
+            isEditingText: (toolId, drawingId, textKey) => {
+              const req = inlineTextEditStore.getState().request;
+              if (req === null || req.toolId !== toolId || req.drawingId !== drawingId) {
+                return false;
+              }
+              return textKey === undefined || req.textKey === textKey;
+            },
+            toolDefinitions: CHART_TOOL_PLUGINS,
+            indicatorDefinitions: CHART_INDICATOR_PLUGINS,
+            indicatorLegendWords: indicatorStatusLineWords,
+            indicatorSeriesSource: createIndicatorSeriesSource(() => currentSymbol.current, chartBridge),
+            indicatorTickSource: createIndicatorTickSource(() => currentSymbol.current, chartBridge),
+            chartTypeBars: createChartTypeBarsPort(),
+            defaultToolId: DEFAULT_CHART_TOOL_ID,
           },
-          toolDefinitions: CHART_TOOL_PLUGINS,
-          indicatorDefinitions: CHART_INDICATOR_PLUGINS,
-          indicatorLegendWords: indicatorStatusLineWords,
-          indicatorSeriesSource: createIndicatorSeriesSource(() => currentSymbol.current),
-          indicatorTickSource: createIndicatorTickSource(() => currentSymbol.current),
-          chartTypeBars: createChartTypeBarsPort(),
-          defaultToolId: DEFAULT_CHART_TOOL_ID,
-        },
-      );
-      chartRef.current = instance;
-      instance.onToolRelease = () => selectChartTool(DEFAULT_CHART_TOOL_ID);
-      instance.onToolStart = (toolId) => {
-        const plugin = findChartToolPlugin(toolId);
-        if (plugin === undefined) {
-          return;
-        }
-        selectChartTool(plugin.id);
-      };
-      const repaintToolOverlays = () => instance?.refreshOverlays();
-      // Opening or closing the editor changes what the chart paints of that drawing's text, so each
-      // move of the request repaints the canvas itself rather than waiting for the next pointer event.
-      stopWatchingTextEdits = inlineTextEditStore.subscribe(repaintToolOverlays);
-      // A tool paints the symbol's details and the account's money, so a change of either repaints the
-      // canvas even while no quote arrives on a closed market.
-      stopWatchingMarket = toolMarket.watch(repaintToolOverlays);
-    } catch {
-      setChartError('Chart renderer could not be initialized.');
+        );
+        instance.pointer.onMoved = (position) => pointerMovedRef.current?.(position);
+        instance.syncedView.onMomentPicked = (timeSeconds) => momentPickedRef.current?.(timeSeconds);
+        instance.syncedView.onRangeShown = (range) => rangeShownRef.current?.(range);
+        instance.onToolRelease = () => selectChartTool(DEFAULT_CHART_TOOL_ID);
+        instance.onToolStart = (toolId) => {
+          const plugin = findChartToolPlugin(toolId);
+          if (plugin === undefined) {
+            return;
+          }
+          selectChartTool(plugin.id);
+        };
+        // The new renderer starts on the default tool, so it takes the tool the store already picked;
+        // reading the store here, not through a dependency, keeps a later pick from rebuilding the chart.
+        instance.toolInput.selectTool(fieldStore.getState().activeChartToolId);
+        const repaintToolOverlays = () => instance?.refreshOverlays();
+        // Opening or closing the editor changes what the chart paints of that drawing's text, so each
+        // move of the request repaints the canvas itself rather than waiting for the next pointer event.
+        stopWatchingTextEdits = inlineTextEditStore.subscribe(repaintToolOverlays);
+        // A tool paints the symbol's details and the account's money, so a change of either repaints the
+        // canvas even while no quote arrives on a closed market.
+        stopWatchingMarket = toolMarket.watch(repaintToolOverlays);
+      } catch {
+        setChartError('Chart renderer could not be initialized.');
+        // Only the renderer is missing: a controller already made goes now, while the watches and the
+        // data adapter are released at the effect's cleanup like any other build's.
+        instance?.destroy();
+        instance = undefined;
+      }
+      return { ...buildTarget, instance, adapter, stopWatchingTextEdits, stopWatchingMarket };
     }
+
+    const buildTarget: ChartBuildTarget = { host, notifyError, newDrawingStarted };
+    const build = takeBackChart(teardownRecord, buildTarget) ?? buildChart(buildTarget);
+    chartRef.current = build.instance ?? null;
+    adapterRef.current = build.adapter;
     return () => {
-      stopWatchingTextEdits?.();
-      stopWatchingMarket?.();
-      instance?.destroy();
-      adapter.dispose();
-      if (chartRef.current === instance) {
+      if (chartRef.current === build.instance) {
         chartRef.current = null;
       }
-      if (adapterRef.current === adapter) {
+      if (adapterRef.current === build.adapter) {
         adapterRef.current = null;
       }
+      // A build with no renderer is taken back by no one, so it goes now instead of on a microtask.
+      if (build.instance === undefined) {
+        tearDownChart(build);
+        return;
+      }
+      deferChartTeardown(teardownRecord, build);
     };
   }, [
     adapterRef,
+    chartBridge,
     chartHost,
     chartRef,
     currentSymbol,
+    fieldStore,
     inlineTextEditStore,
     marketData,
+    momentPickedRef,
     newDrawingStarted,
     notifyError,
+    pointerMovedRef,
     positionOverlayState,
+    rangeShownRef,
     setChartError,
     selectChartTool,
     stagedOrderState,
@@ -192,14 +238,15 @@ export function useChartWorkspaceChartEffects(
     | 'status'
   > & {
     quote: QuoteSnapshot | undefined;
+    savedBarsShown: boolean;
   },
-  ticket: { clearStagedWidget: () => boolean },
 ): void {
   const { chart, setPendingModification, priceLinesState } = workspace;
   const {
     instrument,
     quote,
     loadingTimeframe,
+    savedBarsShown,
     snapshot,
     setLoadingTimeframe,
     setChartError,
@@ -209,7 +256,6 @@ export function useChartWorkspaceChartEffects(
     targetSymbol,
     status,
   } = session;
-  const { clearStagedWidget } = ticket;
   const priceLinesRef = priceLinesState;
   const currentSymbolRef = currentSymbol;
   const magnet = useMagnet();
@@ -250,17 +296,18 @@ export function useChartWorkspaceChartEffects(
       bridgeIdentityKey({ terminal: status.terminal, account: status.account, server: status.server }),
     );
   }, [chart, status.state, status.terminal, status.account, status.server]);
-  // The legend's dot describes the symbol on screen, so a report the EA made for another symbol
-  // reads as unknown until the next heartbeat names this one.
+  // The legend's dot describes the symbol on screen: its own session from the ones the EA follows, so a
+  // report the EA made for another symbol reads as unknown until the next heartbeat names this one.
+  const marketSession = sessionOfSymbol(status, snapshot.symbol);
   useEffect(() => {
     const marketStatus = marketStatusOf({
       bridgeState: status.state,
-      session: status.marketSession,
+      session: marketSession,
       shownSymbol: snapshot.symbol,
     });
     const label = marketStatusLabel({ status: marketStatus, bridgeState: status.state });
     chart.current?.setMarketStatus(marketStatus, label);
-  }, [chart, snapshot.symbol, status.marketSession, status.state]);
+  }, [chart, marketSession, snapshot.symbol, status.state]);
   // The title names the instrument on screen: metadata of another symbol describes nothing here.
   useEffect(() => {
     const description = instrument?.symbol === snapshot.symbol ? instrument?.description : undefined;
@@ -268,19 +315,21 @@ export function useChartWorkspaceChartEffects(
   }, [chart, instrument?.description, instrument?.symbol, snapshot.symbol]);
   useEffect(() => {
     setPendingModification(undefined);
-    clearStagedWidget();
-  }, [clearStagedWidget, setPendingModification, snapshot.symbol, snapshot.timeframe]);
+  }, [setPendingModification, snapshot.symbol, snapshot.timeframe]);
   // Live bid/ask price lines use the series' public Lightweight Charts API;
   // custom axis tags still use the overlay for spread-collision handling.
   useEffect(() => {
     const state = priceLinesRef.current;
     state.digits = instrument?.digits ?? (quote ? quoteDigits(quote.bid, quote.ask) : 2);
-    chart.current?.setPricePrecision(state.digits);
+    // The saved picture keeps its own decimals while it shows, so live precision waits for the live window.
+    if (!savedBarsShown) {
+      chart.current?.setPricePrecision(state.digits);
+    }
     state.ask = quote && Number(quote.ask) > 0 ? Number(quote.ask) : undefined;
     state.bid = quote && Number(quote.bid) > 0 ? Number(quote.bid) : undefined;
     chart.current?.setBidAskPrices(state.ask, state.bid);
     chart.current?.setQuoteClock(quote);
-  }, [chart, instrument?.digits, priceLinesRef, quote]);
+  }, [chart, instrument?.digits, priceLinesRef, quote, savedBarsShown]);
   useEffect(() => {
     chart.current?.setCountdownPending(loadingTimeframe !== undefined);
     if (loadingTimeframe && snapshot.timeframe === loadingTimeframe) {
@@ -303,6 +352,7 @@ export function useChartWorkspaceChartEffects(
   }, [currentSymbolRef, setInstrument, setQuote, snapshot.symbol, targetSymbol]);
 }
 
+/** What this chart alone drops: its tools, its symbol's details and its quote, never the shared account. */
 export function useChartWorkspaceResetEffects(
   workspace: ChartWorkspaceState,
   session: Pick<
@@ -315,11 +365,8 @@ export function useChartWorkspaceResetEffects(
     | 'setLoadingTimeframe'
     | 'setQuote'
     | 'setInstrument'
-    | 'setAccount'
-    | 'setPortfolio'
     | 'setSymbolLoading'
   >,
-  ticket: Pick<OrderTicketStores['setters']['draft'], 'setEntry' | 'setStopLoss' | 'setTakeProfit'>,
 ): void {
   const { chart } = workspace;
   const {
@@ -331,11 +378,8 @@ export function useChartWorkspaceResetEffects(
     setLoadingTimeframe,
     setQuote,
     setInstrument,
-    setAccount,
-    setPortfolio,
     setSymbolLoading,
   } = session;
-  const { setEntry, setStopLoss, setTakeProfit } = ticket;
   const targetSymbolRef = targetSymbol;
   const pendingMetadataRef = pendingMetadata;
   useEffect(() => {
@@ -349,17 +393,13 @@ export function useChartWorkspaceResetEffects(
       pendingMetadataRef.current = undefined;
       setQuote(undefined);
       setInstrument(undefined);
-      setAccount(undefined);
-      setPortfolio(undefined);
     }
   }, [
     chart,
     loadingTimeframeRef,
     pendingMetadataRef,
-    setAccount,
     setInstrument,
     setLoadingTimeframe,
-    setPortfolio,
     setQuote,
     setSymbolLoading,
     status.state,
@@ -367,24 +407,86 @@ export function useChartWorkspaceResetEffects(
   ]);
   // SYMBOL change. Drawings are time/price anchored: a line drawn on one instrument
   // is noise on another (the stale-lines bug class), so every tool drops its drawing
-  // and anything computed for it (their stale-event guards stay in place), and the
-  // ticket draft resets. Timeframe changes keep drawings (standard chart behavior).
+  // and anything computed for it (their stale-event guards stay in place). Timeframe
+  // changes keep drawings (standard chart behavior).
   useLayoutEffect(() => {
     chart.current?.resetTools('symbol');
     chart.current?.refreshOverlays();
-    setEntry('');
-    setStopLoss('');
-    setTakeProfit('');
-  }, [chart, setEntry, setStopLoss, setTakeProfit, snapshot.symbol]);
+  }, [chart, snapshot.symbol]);
   // TIMEFRAME change: the profile is tick-based over a FIXED TIME range and the
-  // drawing's anchors are time-based — both survive the switch. Only the layout
-  // resize (new bar spacing) and the unrelated ticket reset apply here.
+  // drawing's anchors are time-based — both survive the switch, so only the layout
+  // resize (new bar spacing) repaints.
   useLayoutEffect(() => {
     chart.current?.refreshOverlays();
+  }, [chart, snapshot.timeframe]);
+}
+
+/** The one account and its money belong to the connection that reported them, so a disconnect drops both. */
+export function useSharedBridgeDisconnectResetEffect(
+  session: Pick<BridgeSessionLifecycleState, 'status' | 'setAccount' | 'setPortfolio'>,
+): void {
+  const { status, setAccount, setPortfolio } = session;
+  useEffect(() => {
+    if (status.state !== 'connected') {
+      setAccount(undefined);
+      setPortfolio(undefined);
+    }
+  }, [setAccount, setPortfolio, status.state]);
+}
+
+/** Which chart the draft was last reset for: the key names the chart, the rest says what it showed. */
+interface ActiveChartDraft {
+  key: string;
+  symbol: string | undefined;
+  timeframe: string | undefined;
+}
+
+/**
+ * Another chart taking over keeps the draft while it shows the same symbol, whatever its timeframe. A
+ * changed symbol, or a timeframe change on the chart that stayed active, sends the draft back to empty.
+ */
+function draftResets(previous: ActiveChartDraft | undefined, next: ActiveChartDraft): boolean {
+  if (previous === undefined || previous.symbol !== next.symbol) {
+    return true;
+  }
+  return previous.key === next.key && previous.timeframe !== next.timeframe;
+}
+
+/**
+ * The one draft follows the active chart: its fields empty and its staged widget goes when the active
+ * symbol changes, or when the timeframe of the chart that stayed active changes. Both effects keep
+ * their own record of the chart they last saw, so the layout effect never consumes the passive one.
+ */
+export function useActiveChartTicketResetEffects(
+  chartKey: string,
+  session: Pick<BridgeSessionLifecycleState, 'snapshot'>,
+  ticket: Pick<OrderTicketStores['setters']['draft'], 'setEntry' | 'setStopLoss' | 'setTakeProfit'> & {
+    clearStagedWidget: () => boolean;
+  },
+): void {
+  const { symbol, timeframe } = session.snapshot;
+  const { clearStagedWidget, setEntry, setStopLoss, setTakeProfit } = ticket;
+  const shown = useRef<ActiveChartDraft | undefined>(undefined);
+  const staged = useRef<ActiveChartDraft | undefined>(undefined);
+  useLayoutEffect(() => {
+    const next: ActiveChartDraft = { key: chartKey, symbol, timeframe };
+    const resets = draftResets(shown.current, next);
+    shown.current = next;
+    if (!resets) {
+      return;
+    }
     setEntry('');
     setStopLoss('');
     setTakeProfit('');
-  }, [chart, setEntry, setStopLoss, setTakeProfit, snapshot.timeframe]);
+  }, [chartKey, setEntry, setStopLoss, setTakeProfit, symbol, timeframe]);
+  useEffect(() => {
+    const next: ActiveChartDraft = { key: chartKey, symbol, timeframe };
+    const resets = draftResets(staged.current, next);
+    staged.current = next;
+    if (resets) {
+      clearStagedWidget();
+    }
+  }, [chartKey, clearStagedWidget, symbol, timeframe]);
 }
 
 export function useChartWorkspaceHotkeyEffect(

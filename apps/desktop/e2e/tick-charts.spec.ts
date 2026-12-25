@@ -10,7 +10,6 @@ import {
   isTickInterval,
   secondsPerBarOf,
 } from '../src/shared/bridge/chartIntervals';
-import { lastChartSelectionKey } from '../src/features/bridge/lastChartSelection/lastChartSelection';
 import { MAX_PANE_BARS } from '../src/features/bridge/market/chartTickBars';
 import { initialHistoryWindow } from '../src/features/chart/engine/bars/initialHistoryWindow';
 import { indicatorSettingsSchema } from '../src/features/chart/engine/indicators/indicatorDisplaySettings';
@@ -37,8 +36,8 @@ import {
 import { openChartSettingsTab } from './helpers/chartSettingsDialog';
 import { openSmaSettingsFromRow } from './helpers/indicatorObjectTree';
 import { openChart } from './helpers/openChart';
-import { readStoredJson } from './helpers/pageStorage';
 import { EURUSD_CHART } from './helpers/savedIndicators';
+import { storedSelection } from './helpers/savedSelection';
 import { tickBarTimeline, type FoldGrouping } from './helpers/tickBarTimeline';
 import {
   chartBars,
@@ -94,12 +93,6 @@ function ticksGrouping(ticksPerBar: number): FoldGrouping {
 /** The grouping of a bar of `seconds` seconds, as the chart asks the timeline for one. */
 function secondsGrouping(seconds: number): FoldGrouping {
   return { kind: 'seconds', seconds };
-}
-
-/** The chart selection the app stored for the stub's account. */
-async function storedSelection(page: Page): Promise<unknown> {
-  const stored = (await readStoredJson(page, lastChartSelectionKey)) as Record<string, unknown>;
-  return stored[ACCOUNT_KEY];
 }
 
 test.describe('the interval model', () => {
@@ -397,7 +390,7 @@ test('a reload reopens the tick interval the chart was last on', async ({ page }
   await openChart(page);
   await chooseInterval(page, '10 ticks');
   await expect.poll(async () => (await chartBars(page)).length).toBe(2);
-  await expect.poll(() => storedSelection(page)).toEqual({ symbol: 'EURUSD', timeframe: 'T10' });
+  await expect.poll(() => storedSelection(page, ACCOUNT_KEY)).toEqual({ symbol: 'EURUSD', timeframe: 'T10' });
 
   await page.reload();
 

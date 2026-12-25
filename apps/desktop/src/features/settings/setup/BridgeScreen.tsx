@@ -2,7 +2,7 @@ import { Suspense, lazy } from 'react';
 import { BridgeAwaitingScreen, useAwaitingBridgeData } from './BridgeAwaitingScreen';
 import type { WaitCopy } from './BridgeAwaitingScreen';
 import { BridgeNotices } from './BridgeNotices';
-import { useChartCannotBeDrawn, useChartLoadingMarketData } from '../../bridge/useChartCannotBeDrawn';
+import { useChartCannotBeDrawn, useEveryChartLoadingMarketData } from '../../bridge/useChartCannotBeDrawn';
 import { useLoadingStageText } from '../../bridge/useLoadingStage';
 import { HistoryWaitNotice } from '../../chart/historyWait/HistoryWaitNotice';
 import {
@@ -39,14 +39,15 @@ function LazyBridgeSetupScreen() {
 }
 
 /**
- * The chart's own wait, which only the full-window screen says: the chart frame draws no copy of it, so the screen
- * has to cover the window wherever the setup left it uncovered — on a device past its setup, and on one that never
- * finished. It says the chart's own wait alone: the first-run screen says why nothing can be drawn, and this says
- * the chart is loading once something can be. It carries the notice that reports the load running slow, which the
- * blur would hide where the chart frame draws it.
+ * The wait of the charts the window still owes data, which the full-window screen says only while no open chart has
+ * anything to draw: with one chart the frame draws no copy of it, so the screen has to cover the window wherever
+ * the setup left it uncovered — on a device past its setup, and on one that never finished. It says that wait
+ * alone: the first-run screen says why nothing can be drawn, and this says the charts are loading once something
+ * can be. It carries the notice that reports the load running slow, which the blur would hide where the panes draw
+ * it.
  */
 function ChartLoadingScreen() {
-  const loadingMarketData = useChartLoadingMarketData();
+  const loadingMarketData = useEveryChartLoadingMarketData();
   const copy = useLoadingCopy();
   return (
     <BridgeAwaitingScreen copy={loadingMarketData ? copy : undefined}>
@@ -92,7 +93,7 @@ function FirstRunBridge() {
 function CompletedSetupBridge() {
   const { screenShown, waitingTooLong } = useAwaitingBridgeData();
   const blurHeldWhileGuideFinishes = useBlurHeldWhileGuideFinishes();
-  const loadingMarketData = useChartLoadingMarketData();
+  const loadingMarketData = useEveryChartLoadingMarketData();
   const loadingCopy = useLoadingCopy();
   // The bridge's wait comes first, and its limit is the only one that retires the screen early: a slow chart load
   // is the history-wait notice's to report, over the screen, so the loading copy holds it as long as the load lasts.

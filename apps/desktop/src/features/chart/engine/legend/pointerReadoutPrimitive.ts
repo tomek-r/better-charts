@@ -14,20 +14,25 @@ import {
 } from '../surface/drawTarget';
 import type { RenderViewport } from '../surface/overlayRenderer';
 import type { ChartDrawLayer, ChartDrawTarget } from '../tools/toolContract';
+import type { CrosshairPoint } from './crosshairLines';
 
 /**
- * Pointer price/time labels shown for every tool, plus the tools' layer above the trading overlays.
+ * Pointer price/time labels shown for every tool, plus the tools' layer above the trading overlays and the
+ * synced crosshair's layer.
  *
  * The library's own crosshair is off on this chart (`CrosshairMode.Hidden`):
  * its price label fills the price axis and its time label prints the axis tick
  * formatter's text, neither of which is the shape this chart wants, and the
  * overlay stack below the pointer is ours anyway. Both labels are therefore
- * painted here, from the same coordinates the chart uses. The pane runs the
- * tools' above-trading-overlays layer (`drawToolLayer`, e.g. the crosshair
- * lines) with or without a pointer, so a tool's own content stays painted after
- * the pointer leaves; the axis canvases run that layer only while a pointer
- * rests on the pane and then get the labels over it. Nothing pointer-related is
- * painted in the pane itself except that tool layer (owner decision):
+ * painted here, from the same coordinates the chart uses. The labels follow the
+ * user's own pointer while it rests on the pane and the point the caller supplies
+ * while it is away: another chart's synced crosshair, whose y may be null to leave
+ * out the price label. The pane runs the tools' and synced lines'
+ * above-trading-overlays layer (`drawToolLayer`, e.g. the crosshair lines) with
+ * or without a pointer, so a tool's own content stays painted after the pointer
+ * leaves; the axis canvases run that layer only while a pointer position exists
+ * and then get the labels over it. Nothing pointer-related is painted in the pane
+ * itself except that layer (owner decision):
  *
  *  - the time label is centred on the pointer x ON the time axis, as tall as the
  *    axis canvas, covering the tick labels under it while hovering, with the app
@@ -75,7 +80,8 @@ interface AxisRect {
 /** Everything the dev-only test hook reports about one pointer position. */
 export interface PointerReadout {
   x: number;
-  y: number;
+  /** Pane y of the shown point; null while the synced point names only a vertical line. */
+  y: number | null;
   timeSeconds: number | null;
   timeLabel: string | null;
   timeLabelBox: LabelBox | null;
@@ -114,8 +120,8 @@ function timeLabelBox(text: string, x: number, paneWidth: number, axisHeight: nu
 }
 
 export class PointerReadoutPrimitive extends ChartSeriesPrimitive {
-  /** Pointer position in pane CSS px; null outside the pane. */
-  private point: { x: number; y: number } | null = null;
+  /** The user's own pointer position in pane CSS px; null while it is away. */
+  private ownPoint: { x: number; y: number } | null = null;
   /** The chart's zone, shared with the time axis; broker time until the controller hands another. */
   private timeFormat: ChartTimeFormat = createChartTimeFormat(EXCHANGE_TIME_ZONE, null);
   private readonly pane: readonly IPrimitivePaneView[];
@@ -124,11 +130,13 @@ export class PointerReadoutPrimitive extends ChartSeriesPrimitive {
 
   /**
    * @param viewport the pane geometry handed to the tools.
-   * @param drawToolLayer paints the tools' above-trading-overlays layer onto one canvas, under the labels.
+   * @param drawToolLayer paints the tools' and synced lines' above-trading-overlays layer under the labels.
+   * @param syncedPoint the point to show while the own pointer is away, or null while there is none.
    */
   constructor(
     private readonly viewport: () => RenderViewport,
     private readonly drawToolLayer: (target: ChartDrawTarget) => void,
+    private readonly syncedPoint: () => CrosshairPoint | null,
   ) {
     super();
     // One renderer per canvas; the views are stable references, so the hidden axis state costs nothing.
@@ -141,9 +149,9 @@ export class PointerReadoutPrimitive extends ChartSeriesPrimitive {
     return { zOrder: () => 'top', renderer: () => renderer };
   }
 
-  /** Axis passes paint only while a position exists, so no readout label lingers without a pointer. */
+  /** Axis passes paint only while a shown point exists, so no readout label lingers without one. */
   private pointerView(renderer: IPrimitivePaneRenderer): IPrimitivePaneView {
-    return { zOrder: () => 'top', renderer: () => (this.point === null ? null : renderer) };
+    return { zOrder: () => 'top', renderer: () => (this.shownPoint() === null ? null : renderer) };
   }
 
   /** The chart's zone: the controller hands the very format object the time axis labels its ticks with. */
@@ -154,28 +162,51 @@ export class PointerReadoutPrimitive extends ChartSeriesPrimitive {
 
   /** Follow the pointer (pane CSS px); true when the position changed. Cheap to call per pointermove. */
   move(x: number, y: number): boolean {
-    const point = this.point;
+    const point = this.ownPoint;
     if (point !== null && point.x === x && point.y === y) {
       return false;
     }
-    this.point = { x, y };
+    this.ownPoint = { x, y };
     this.requestUpdate?.();
     return true;
   }
 
-  /** Drops the readouts; true when there was a position to drop. */
+  /** Drops the own readouts; true when there was a position to drop. */
   hide(): boolean {
-    if (this.point === null) {
+    if (this.ownPoint === null) {
       return false;
     }
-    this.point = null;
+    this.ownPoint = null;
     this.requestUpdate?.();
     return true;
+  }
+
+  /** Repaints the labels for a point shown without the own pointer, such as a synced crosshair. */
+  refreshLabels(): void {
+    this.requestUpdate?.();
+  }
+
+  /** Whether the user's own pointer rests on the pane. */
+  ownPointerOnPane(): boolean {
+    return this.ownPoint !== null;
+  }
+
+  /** The own pointer's time and price, or null while it is away or rests where the chart has no time. */
+  ownPointerPosition(): { timeSeconds: number; price: number | null } | null {
+    const point = this.ownPoint;
+    if (point === null) {
+      return null;
+    }
+    const time = this.timeAt(point.x);
+    if (time === null) {
+      return null;
+    }
+    return { timeSeconds: time.seconds, price: this.priceAt(point.y)?.price ?? null };
   }
 
   detached(): void {
     super.detached();
-    this.point = null;
+    this.ownPoint = null;
   }
 
   paneViews(): readonly IPrimitivePaneView[] {
@@ -190,9 +221,9 @@ export class PointerReadoutPrimitive extends ChartSeriesPrimitive {
     return this.priceAxis;
   }
 
-  /** Test-hook surface: the labels and boxes for the current position. */
+  /** Test-hook surface: the labels and boxes for the shown point. */
   readout(): PointerReadout | null {
-    const point = this.point;
+    const point = this.shownPoint();
     const chart = this.chart;
     if (point === null || chart === null) {
       return null;
@@ -201,27 +232,28 @@ export class PointerReadoutPrimitive extends ChartSeriesPrimitive {
     const priceAxis = { width: chart.priceScale('right').width(), height: chart.panes()[0]?.getHeight() ?? 0 };
     const font = this.labelFont(LABEL_FONT_WEIGHT);
     const fontSize = this.labelFontSize();
+    const y = point.y;
     const time = this.timeAt(point.x);
-    const price = this.priceAt(point.y);
+    const price = y === null ? null : this.priceAt(y);
     return {
       x: point.x,
-      y: point.y,
+      y,
       timeSeconds: time?.seconds ?? null,
       timeLabel: time?.text ?? null,
       timeLabelBox:
         time === null ? null : timeLabelBox(time.text, point.x, paneWidth, chart.timeScale().height(), font),
       price: price?.price ?? null,
       priceLabel: price?.text ?? null,
-      priceLabelBox: price === null ? null : priceLabelBox(point.y, priceAxis, fontSize),
+      priceLabelBox: price === null || y === null ? null : priceLabelBox(y, priceAxis, fontSize),
     };
   }
 
-  /** The pane only gets the tools' layer: the readouts live on the axes. */
+  /** The pane only gets the tools' and synced lines' layer: the readouts live on the axes. */
   private drawPane(target: RenderTarget): void {
     this.paintTopLayer(target, PANE_ABOVE_TRADING_OVERLAYS);
   }
 
-  /** Hands the active tool one canvas of its above-trading-overlays layer. */
+  /** Hands the layer one canvas of its above-trading-overlays pass. */
   private paintTopLayer(target: RenderTarget, layer: ChartDrawLayer): void {
     target.useMediaCoordinateSpace(({ context }) => {
       context.save();
@@ -232,7 +264,7 @@ export class PointerReadoutPrimitive extends ChartSeriesPrimitive {
 
   private drawTimeAxis(target: RenderTarget): void {
     this.paintTopLayer(target, TIME_AXIS_ABOVE_TRADING_OVERLAYS);
-    const point = this.point;
+    const point = this.shownPoint();
     const time = point === null ? null : this.timeAt(point.x);
     const chart = this.chart;
     if (point === null || time === null || chart === null) {
@@ -250,14 +282,15 @@ export class PointerReadoutPrimitive extends ChartSeriesPrimitive {
 
   private drawPriceAxis(target: RenderTarget): void {
     this.paintTopLayer(target, PRICE_AXIS_ABOVE_TRADING_OVERLAYS);
-    const point = this.point;
-    const price = point === null ? null : this.priceAt(point.y);
-    if (point === null || price === null) {
+    const point = this.shownPoint();
+    const y = point?.y ?? null;
+    const price = y === null ? null : this.priceAt(y);
+    if (y === null || price === null) {
       return;
     }
     target.useMediaCoordinateSpace(({ context, mediaSize }) => {
       const font = this.labelFont(LABEL_FONT_WEIGHT);
-      const box = priceLabelBox(point.y, mediaSize, this.labelFontSize());
+      const box = priceLabelBox(y, mediaSize, this.labelFontSize());
       context.save();
       this.drawLabel(context, box, price.text, font, 'left');
       context.restore();
@@ -287,6 +320,11 @@ export class PointerReadoutPrimitive extends ChartSeriesPrimitive {
     const inset = LABEL_PADDING + (accent === 'left' ? ACCENT_WIDTH : 0);
     // maxWidth squeezes the text instead of overflowing when the box was capped to a narrow axis.
     context.fillText(text, box.x + inset, box.y + box.height / 2, Math.max(1, box.width - inset - 2));
+  }
+
+  /** The point the labels and lines show: the own pointer's, or the caller's while it is away. */
+  private shownPoint(): CrosshairPoint | null {
+    return this.ownPoint ?? this.syncedPoint();
   }
 
   private timeAt(x: number): { seconds: number; text: string } | null {

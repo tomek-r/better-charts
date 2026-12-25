@@ -16,6 +16,7 @@ compilation in MetaEditor with 0 errors and 0 warnings. Follow the
 | `InpBridgeToken` | Empty | Must match the app's private token |
 | `InpBridgeMaxFrameMiB` | `8` | Negotiated frame budget |
 | `InpBridgeMaxTicksPerPage` | `262144` | Negotiated tick-page limit |
+| `InpBridgeTimingLog` | `false` | Off by default; prints timer turn and order-command wait times every 10 s |
 
 Allow only the local endpoint in MT5's Expert Advisor settings. DLL imports
 are unnecessary. Start the desktop listener before attaching the EA; attach
@@ -41,6 +42,11 @@ reader for good while a chart was closing.
 History reader version `1.006` keeps the nearest older bar in a page whose anchor
 is not the open of a bar, so the previous day's close is right even before
 today's daily bar exists.
+
+EA version `1.031` follows the live feed of up to eight open charts at once, and runs
+waiting order commands before it reads market data on every timer turn. Its
+`InpBridgeTimingLog` input, off by default, prints a timing line every 10 seconds
+so one open chart can be compared with eight.
 
 EA version `1.030` repeats the newest millisecond of a live tick frame in the next
 one, so a tick MetaTrader 5 delivers late in that millisecond still reaches the app.
@@ -127,6 +133,16 @@ timer turn: the EA parks the scan and advances it in slices of
 `BRIDGE_TICK_WORK_SLICE_MS` (12 ms) per 20 ms turn, so heartbeats, quotes and
 commands keep flowing, and the `symbol_search_result` goes out on the turn that
 finishes the scan.
+
+## Timing log
+
+Set `InpBridgeTimingLog` to `true` in the EA's inputs (it is off by default) to
+print one line every 10 seconds: the followed symbol and bar feed counts, timer
+turn average and longest times, the longest time between two turn starts, and
+order-command wait average and longest times from the start of the turn to the
+command start, all in milliseconds. A turn that sends an order includes the
+broker's answer time. To compare one open chart with eight, switch it on, run a
+few minutes with one chart, then eight, on a demo account, and compare the lines.
 
 ## History reader
 

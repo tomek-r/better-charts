@@ -3,6 +3,7 @@
 //! while the chart footprint is off.
 use super::common::{broker_symbol, RecordedEvents};
 use super::*;
+use crate::bridge::chart_registry::ChartId;
 use crate::chart_footprint;
 use crate::chart_footprint::events::{CHART_FOOTPRINT_EVENT, CHART_FOOTPRINT_FORMING_EVENT};
 use crate::chart_footprint::{ChartFootprintRequest, ChartFootprintRowSize};
@@ -23,6 +24,8 @@ const MINUTE_MS: i64 = 60_000;
 const HALF_MINUTE_MS: i64 = MINUTE_MS / 2;
 /// The row width these tests ask for: ten tenths of a point, so one row spans one point.
 const TICKS_PER_ROW: u32 = 10;
+/// The second open chart: the one that stays in the background.
+const SECOND_CHART: &str = "second-chart";
 
 /// The decimal `value` names.
 fn dec(value: &str) -> Decimal {
@@ -154,7 +157,7 @@ fn read_window(state: &BridgeState, events: &Arc<dyn BridgeEvents>, window: &[Ma
             "a window read asks for no more pages than its bars"
         );
         let request = ticks_slots(state)
-            .take_awaited(&claimed.request_id)
+            .take_only_awaited(&claimed.request_id)
             .expect("the claimed page is awaited");
         assert_eq!(request.key, CHART_FOOTPRINT_KEY);
         let ticks = ticks_in(window, request.page.from_ms, request.page.to_ms);
@@ -333,7 +336,7 @@ fn a_window_read_publishes_the_newest_bars_after_its_first_page() {
         &[tick(MINUTE_MS, "100", "2", TICK_FLAG_BUY)],
     );
     assert!(ticks_slots(&state)
-        .take_awaited(&first.request_id)
+        .take_only_awaited(&first.request_id)
         .is_some());
     assert!(accept_footprint_page(
         &state,
@@ -366,7 +369,7 @@ fn a_window_read_publishes_the_newest_bars_after_its_first_page() {
     assert_eq!(second.request.key, CHART_FOOTPRINT_KEY);
     let answered = page(0, MINUTE_MS, true, &[tick(0, "100", "2", TICK_FLAG_BUY)]);
     assert!(ticks_slots(&state)
-        .take_awaited(&second.request_id)
+        .take_only_awaited(&second.request_id)
         .is_some());
     assert!(accept_footprint_page(
         &state,
@@ -528,6 +531,193 @@ fn an_observer_keeps_the_ticks_coming_while_the_chart_footprint_is_off() {
     assert!(recorded.named(CHART_FOOTPRINT_EVENT).is_empty());
 }
 
+/// Opens `SECOND_CHART` beside the chart `state` handles, which stays active, and returns the
+/// background chart's handle.
+fn background_chart(state: &BridgeState) -> BridgeState {
+    state
+        .charts
+        .lock()
+        .expect("chart registry mutex poisoned")
+        .show(
+            vec![
+                ChartId::default(),
+                ChartId::parse(SECOND_CHART).expect("a valid chart id"),
+            ],
+            ChartId::default(),
+        )
+        .expect("showing two charts should succeed");
+    state
+        .for_chart(Some(SECOND_CHART))
+        .expect("the second chart is open")
+}
+
+/// Stores `window`'s snapshot on `chart` the way a chart load does.
+fn store_window(events: &Arc<dyn BridgeEvents>, chart: &BridgeState, window: &[MarketCandle]) {
+    publish_market(events, chart, SESSION, snapshot(window));
+}
+
+/// The bars the footprint feed of the chart `state` handles holds whole.
+fn complete_bars(state: &BridgeState) -> usize {
+    state.footprint_feed.lock().unwrap().complete_bar_count()
+}
+
+#[test]
+fn an_observer_alone_starts_no_background_charts_footprint_read() {
+    let window = [candle(0, "100"), candle(MINUTE_MS, "100")];
+    let (state, recorded) = chart_state(&window);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    let observer = Arc::new(RecordingObserver::default());
+    assert!(state.footprint_observer.set(observer).is_ok());
+    let background = background_chart(&state);
+
+    publish_market(&events, &background, SESSION, snapshot(&window));
+    assert!(
+        claim_next_tick_request(&state, &state.next_request_id, Instant::now()).is_none(),
+        "the observer alone starts no background chart's footprint read"
+    );
+
+    // The same window on the active chart starts its feed: the observer hears the active chart.
+    publish_market(&events, &state, SESSION, snapshot(&window));
+    let queued = claim_next_tick_request(&state, &state.next_request_id, Instant::now())
+        .expect("the active chart's window starts its footprint read");
+    assert_eq!(queued.request.key, CHART_FOOTPRINT_KEY);
+}
+
+#[test]
+fn a_background_chart_with_its_footprint_on_reads_and_publishes_its_own() {
+    let window = [candle(0, "100"), candle(MINUTE_MS, "100")];
+    let (state, recorded) = chart_state(&window);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    let background = background_chart(&state);
+    store_window(&events, &background, &window);
+    enable(&background);
+
+    read_window(&background, &events, &window);
+
+    let published = recorded.named(CHART_FOOTPRINT_EVENT);
+    let event = published
+        .last()
+        .expect("the background chart publishes its window");
+    assert_eq!(bar_opens(event), vec![0, MINUTE_MS]);
+    for event in &published {
+        assert_eq!(event["chartId"], SECOND_CHART);
+    }
+    assert_eq!(
+        complete_bars(&state),
+        0,
+        "the active chart's feed holds no bar"
+    );
+    assert_eq!(
+        complete_bars(&background),
+        2,
+        "the background chart's feed holds its bars"
+    );
+}
+
+#[test]
+fn turning_one_charts_footprint_off_keeps_the_others() {
+    let window = [candle(0, "100"), candle(MINUTE_MS, "100")];
+    let (state, recorded) = chart_state(&window);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    let background = background_chart(&state);
+    enable(&state);
+    enable(&background);
+
+    chart_footprint::apply(&background, &events, None).expect("turning it off never fails");
+
+    assert!(
+        chart_footprint::is_on(&state),
+        "the active chart keeps its footprint"
+    );
+    assert!(
+        !chart_footprint::is_on(&background),
+        "the background chart's footprint is off"
+    );
+}
+
+#[test]
+fn the_observer_hears_only_the_active_charts_ticks() {
+    let window = [candle(0, "100"), candle(MINUTE_MS, "100")];
+    let (state, recorded) = chart_state(&window);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    let observer = Arc::new(RecordingObserver::default());
+    assert!(state.footprint_observer.set(observer.clone()).is_ok());
+    let background = background_chart(&state);
+    store_window(&events, &background, &window);
+    enable(&background);
+
+    read_window(&background, &events, &window);
+
+    assert!(
+        !recorded.named(CHART_FOOTPRINT_EVENT).is_empty(),
+        "the background chart publishes its own footprint"
+    );
+    assert!(
+        observer.bars().is_empty(),
+        "the observer hears the active chart only"
+    );
+}
+
+#[test]
+fn a_symbol_change_drops_only_that_charts_footprint_feed() {
+    let window = [candle(0, "100"), candle(MINUTE_MS, "100")];
+    let (state, recorded) = chart_state(&window);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    let background = background_chart(&state);
+    store_window(&events, &background, &window);
+    enable(&background);
+    read_window(&background, &events, &window);
+    enable(&state);
+    read_window(&state, &events, &window);
+    assert_eq!(complete_bars(&state), 2);
+    assert_eq!(complete_bars(&background), 2);
+
+    publish_market(
+        &events,
+        &background,
+        SESSION,
+        MarketSnapshot {
+            symbol: Some("GBPUSD".into()),
+            timeframe: Some(TIMEFRAME.into()),
+            complete: true,
+            candles: Vec::new(),
+        },
+    );
+
+    assert_eq!(
+        complete_bars(&background),
+        0,
+        "the background chart's feed follows its new symbol"
+    );
+    assert_eq!(complete_bars(&state), 2, "the active chart's feed stays");
+}
+
+#[test]
+fn a_switch_keeps_the_background_charts_footprint_feed() {
+    let window = [candle(0, "100"), candle(MINUTE_MS, "100")];
+    let (state, recorded) = chart_state(&window);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    background_chart(&state);
+    enable(&state);
+    read_window(&state, &events, &window);
+    let complete_before = complete_bars(&state);
+    assert_eq!(complete_before, 2, "the window read whole");
+    let first_chart_id = state.chart_id.as_str().to_owned();
+
+    show_charts_inner(
+        &state,
+        vec![first_chart_id, SECOND_CHART.to_owned()],
+        SECOND_CHART.to_owned(),
+    )
+    .expect("showing the two charts should succeed");
+
+    assert_eq!(
+        complete_bars(&state),
+        complete_before,
+        "the first chart keeps the feed it read when the other chart becomes active"
+    );
+}
+
 #[test]
 fn a_live_reread_waits_for_the_window_page_holding_the_one_tick_slot() {
     // A single-bar window reads in one page, so the live re-read is the only request queued behind it.
@@ -550,7 +740,7 @@ fn a_live_reread_waits_for_the_window_page_holding_the_one_tick_slot() {
 
     // Answering the window page frees the slot, and the live re-read then goes out.
     assert!(ticks_slots(&state)
-        .take_awaited(&window_page.request_id)
+        .take_only_awaited(&window_page.request_id)
         .is_some());
     let answered = page(0, MINUTE_MS, true, &[tick(0, "100", "2", TICK_FLAG_BUY)]);
     assert!(accept_footprint_page(
@@ -597,7 +787,7 @@ fn claim_page(state: &BridgeState) -> IndicatorTicksRequest {
     let claimed = claim_next_tick_request(state, &state.next_request_id, Instant::now())
         .expect("the read queued a page");
     ticks_slots(state)
-        .take_awaited(&claimed.request_id)
+        .take_only_awaited(&claimed.request_id)
         .expect("the claimed page is awaited")
 }
 
@@ -948,7 +1138,7 @@ fn read_counts_window(
             "a counts window read asks for no more pages than its bars"
         );
         let request = ticks_slots(state)
-            .take_awaited(&claimed.request_id)
+            .take_only_awaited(&claimed.request_id)
             .expect("the claimed page is awaited");
         assert_eq!(request.key, CHART_FOOTPRINT_KEY);
         let answered = counted_window_page(&request);

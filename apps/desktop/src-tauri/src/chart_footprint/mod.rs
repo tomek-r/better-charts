@@ -1,5 +1,6 @@
-//! The chart footprint the host publishes for the chart's own bars: the rows, POC and value area of
-//! every bar whose ticks a read took whole, and the forming bar's as it forms.
+//! The chart footprint the host publishes for each open chart's own bars: the rows, POC and value
+//! area of every bar whose ticks a read took whole, and the forming bar's as it forms. Every open
+//! chart has its own footprint, its tick feed and its events.
 //!
 //! The chart asks for one with `set_chart_footprint` and hears back on `chart-footprint` for the
 //! loaded window and `chart-footprint-forming` for the forming bar (see the `events` module). Nothing
@@ -316,9 +317,10 @@ pub(crate) fn set_request(
     Ok(footprint.is_on())
 }
 
-/// Turns the chart footprint on with `request`, or off with `None`, and reads the window's ticks when
-/// it turned on. Turning it on also publishes the footprints of the bars a drawn tick interval
-/// holds, which the window's ticks alone could never name.
+/// Turns the chart's footprint on with `request`, or off with `None`, and reads the window's ticks
+/// when it turned on. Turning it on also publishes the footprints of the bars a drawn tick interval
+/// holds, which the window's ticks alone could never name: every open chart owns its footprint, so
+/// the tick bars the chart the handle works on draws are the ones published.
 pub(crate) fn apply(
     state: &BridgeState,
     events: &Arc<dyn BridgeEvents>,

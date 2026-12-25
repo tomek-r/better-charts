@@ -1,9 +1,11 @@
+use super::super::views::MarketSnapshotView;
 use super::super::{
     bridge_emit, clear_indicator_series, clear_indicator_ticks, clear_profile_bar_slots,
-    follow_chart_tick_quote, follow_footprint_quote, follow_profile_bars_quote,
-    follow_profile_quote, footprint_needed, invalidate_validated_order_check, retain_live_reads,
-    start_footprint_read, AccountSnapshot, AccountView, BarUpdate, BridgeEvents, BridgeState,
-    MarketSnapshot, QuoteUpdate, QuoteView,
+    drop_chart_tick_read, drop_footprint_feed, drop_live_profile, follow_chart_tick_quote,
+    follow_footprint_quote, follow_profile_bars_quote, follow_profile_quote, footprint_needed,
+    invalidate_validated_order_check, reset_live_ticks, retain_live_reads, start_footprint_read,
+    AccountSnapshot, AccountView, BarUpdate, BridgeEvents, BridgeState, MarketSnapshot,
+    QuoteUpdate, QuoteView,
 };
 use crate::chart_footprint;
 use std::sync::Arc;
@@ -32,6 +34,7 @@ pub(crate) fn publish_market_inner(
     if !state.is_current_session(session_id) {
         return;
     }
+    let active_chart = state.is_active_chart();
     let symbol_changed = {
         let mut market = state.market.lock().expect("market mutex poisoned");
         let changed = market.symbol != snapshot.symbol;
@@ -39,39 +42,69 @@ pub(crate) fn publish_market_inner(
         changed
     };
     if symbol_changed {
-        invalidate_validated_order_check(state);
         // A page still in flight belongs to the symbol being replaced; dropping
         // the expectation makes the bridge ignore its response instead of
         // emitting a `history-page` for a series the chart no longer shows.
-        *state
-            .pending_history_page
-            .lock()
-            .expect("history page mutex poisoned") = None;
-        *state
-            .expected_history_page
-            .lock()
-            .expect("history page mutex poisoned") = None;
-        // A series read and an indicator ticks read belong to the symbol being
-        // replaced; their data must not reach the new one under a key that is
-        // still in use.
+        state.clear_history_page_slots();
+        // The chart's series, its own tick reads, its footprint feed, its live
+        // profile windows, its streamed ticks and its quote belong to the symbol
+        // being replaced, whichever chart it is.
         clear_indicator_series(state);
         clear_indicator_ticks(state);
-        // A profile bar request for the old symbol must not paint the new one.
-        let dropped = state
-            .tick_controller
-            .lock()
-            .expect("tick controller mutex poisoned")
-            .drop_bar_job_for_other_symbol(snapshot.symbol.as_deref());
-        if dropped {
-            clear_profile_bar_slots(state);
+        drop_chart_tick_read(state);
+        drop_footprint_feed(state);
+        drop_live_profile(state);
+        drop_profile_bars_for_other_symbol(state, snapshot.symbol.as_deref());
+        clear_chart_symbol_state(state);
+        // The checked order request is read for the active chart's market, so
+        // another chart's symbol change leaves it alone.
+        if active_chart {
+            invalidate_validated_order_check(state);
         }
-        *state.quote.lock().expect("quote mutex poisoned") = None;
     }
-    // The chart footprint computes over the window the bridge just accepted for this session. A
-    // snapshot without a symbol or timeframe (the handshake's empty reset) has no chart to compute
-    // over, so it reads nothing.
+    // The chart footprint computes over the window the bridge just accepted for this session, on the
+    // chart the handle works on: a background chart's window restarts no other chart's read, and its
+    // own footprint reads it when it is on. A snapshot without a symbol or timeframe (the handshake's
+    // empty reset) has no chart to compute over, so it reads nothing.
     read_footprint(state, &snapshot);
-    bridge_emit(events, "market-snapshot", snapshot);
+    bridge_emit(
+        events,
+        "market-snapshot",
+        MarketSnapshotView {
+            chart_id: state.chart_id.as_str().to_owned(),
+            snapshot,
+        },
+    );
+}
+
+/// Drops what the chart the handle works on holds for its previous symbol: the
+/// streamed live ticks its live reads followed and its quote. Only that chart
+/// is touched, whichever chart it is.
+pub(crate) fn clear_chart_symbol_state(state: &BridgeState) {
+    // The ticks the live reads of the symbol being replaced followed are stale.
+    reset_live_ticks(state);
+    *state.quote.lock().expect("quote mutex poisoned") = None;
+}
+
+/// Drops what the active chart's previous symbol leaves behind: the checked order
+/// request, which the order ticket reads for the active chart's market, and the
+/// newly active chart's own live ticks and quote.
+pub(crate) fn clear_active_symbol_state(state: &BridgeState) {
+    invalidate_validated_order_check(state);
+    clear_chart_symbol_state(state);
+}
+
+/// Drops the chart's profile bar request when it reads another symbol: a profile
+/// bar page of the old symbol must not paint the new one.
+fn drop_profile_bars_for_other_symbol(state: &BridgeState, symbol: Option<&str>) {
+    let dropped = state
+        .tick_controller
+        .lock()
+        .expect("tick controller mutex poisoned")
+        .drop_bar_job_for_other_symbol(symbol);
+    if dropped {
+        clear_profile_bar_slots(state);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,9 +114,9 @@ pub(crate) enum BarUpdateAcceptance {
     Invalid,
 }
 
-/// Validates and applies one live candle directly to the stored market.
-/// The common path replaces the last candle in place and never clones the
-/// full (up to 1000 element) history vector.
+/// Validates and applies one live candle directly to the stored market of the
+/// chart the handle works on. The common path replaces the last candle in place
+/// and never clones the full (up to 1000 element) history vector.
 pub(crate) fn accept_bar_update(
     state: &BridgeState,
     session_id: &str,
@@ -96,13 +129,16 @@ pub(crate) fn accept_bar_update(
     if !state.is_current_session(session_id) {
         return BarUpdateAcceptance::Stale;
     }
-    let mut market = state.market.lock().expect("market mutex poisoned");
-    let (Some(symbol), Some(timeframe)) = (market.symbol.as_deref(), market.timeframe.as_deref())
-    else {
-        return BarUpdateAcceptance::Stale;
-    };
-    if update.validate(symbol, timeframe).is_err() {
+    if update.validate(&update.symbol, &update.timeframe).is_err() {
         return BarUpdateAcceptance::Invalid;
+    }
+    let mut market = state.market.lock().expect("market mutex poisoned");
+    // After a symbol or chart change the EA sends bars of the old feed until it
+    // reads the new chart_feed_request.
+    if market.symbol.as_deref() != Some(update.symbol.as_str())
+        || market.timeframe.as_deref() != Some(update.timeframe.as_str())
+    {
+        return BarUpdateAcceptance::Stale;
     }
 
     // Set when the accepted bar lands before the newest one: it changed the
@@ -137,7 +173,8 @@ pub(crate) fn accept_bar_update(
     }
     drop(market);
     if rewrote_history {
-        // After the trim, so the read covers the window the chart keeps.
+        // After the trim, so the read covers the window this chart keeps, whose stored market the
+        // bar update replaced.
         read_stored_window(state);
     }
     BarUpdateAcceptance::Applied
@@ -153,16 +190,18 @@ pub(crate) fn read_footprint_ticks(state: &BridgeState) {
     read_stored_window(state);
 }
 
-/// Reads the stored window's ticks; the caller already holds `session_work`.
-fn read_stored_window(state: &BridgeState) {
+/// Reads the stored window's ticks of the chart the handle works on; the caller already holds
+/// `session_work`.
+pub(crate) fn read_stored_window(state: &BridgeState) {
     let market = state.market.lock().expect("market mutex poisoned").clone();
     read_footprint(state, &market);
 }
 
 /// Resolves the chart footprint's row width from `market`'s window and starts the read of that
-/// window's ticks when the chart asked for a footprint or an observer needs them. A chart that needs
-/// neither costs no tick, and the row width comes from the window just accepted, never from a live
-/// tick, so the rows do not move while the chart reads them. The caller holds `session_work`.
+/// window's ticks when the chart asked for a footprint or, on the active chart, an observer needs
+/// them. A chart that needs neither costs no tick, and the row width comes from the window just
+/// accepted, never from a live tick, so the rows do not move while the chart reads them. The caller
+/// holds `session_work`.
 fn read_footprint(state: &BridgeState, market: &MarketSnapshot) {
     let Some(symbol) = market.symbol.as_deref() else {
         return;
@@ -191,6 +230,8 @@ pub(crate) fn accept_quote(
     if !state.is_current_session(session_id) {
         return None;
     }
+    // A quote is offered to the chart of the handle it is given: only the chart
+    // showing the quote's symbol takes it, and that chart's live reads follow it.
     let market = state.market.lock().expect("market mutex poisoned");
     let symbol = market.symbol.as_deref()?;
     if quote.validate(symbol).is_err() {

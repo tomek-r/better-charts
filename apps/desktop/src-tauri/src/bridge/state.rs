@@ -1,9 +1,7 @@
 use super::{
-    AccountView, ChartSelectionMemory, HeldChartTickRead, IndicatorSeriesState,
-    IndicatorTicksState, MarketCandle, PortfolioView, QuoteView, SymbolCacheState,
-    TickCacheController,
+    AccountView, ChartSelectionMemory, HeldChartTickRead, MarketCandle, PortfolioView,
+    SymbolCacheState,
 };
-use crate::footprint_feed::FootprintFeed;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -17,9 +15,8 @@ use tauri::Emitter;
 use tokio::sync::watch;
 use trading_core::footprint::FootprintTick;
 use trading_core::protocol::{
-    ChartFeedRequest, HistoryRequest, OrderCheckRequest, OrderCheckResult, RiskQuoteRequest,
-    SymbolInfoRequest, SymbolSearchRequest, TickHistoryRequest, TickHistorySnapshot,
-    PROTOCOL_VERSION,
+    ChartFeedRequest, ChartFeedsRequest, OrderCheckRequest, OrderCheckResult, RiskQuoteRequest,
+    SymbolSearchRequest, TickHistoryRequest, TickHistorySnapshot, PROTOCOL_VERSION,
 };
 use trading_core::volume_profile::{
     FixedRangeProfileConfig, RowLayout, DEFAULT_VALUE_AREA_PERCENT,
@@ -141,6 +138,11 @@ pub(crate) struct BridgeStatus {
     /// until the first heartbeat that carries one (fail closed).
     #[serde(rename = "marketSession", default)]
     pub market_session: Option<MarketSessionView>,
+    /// The trade session of every symbol the EA follows, the heartbeat's list
+    /// or its single active-symbol observation; empty whenever no session is
+    /// live. The order gate reads `market_session` alone.
+    #[serde(rename = "marketSessions", default)]
+    pub market_sessions: Vec<MarketSessionView>,
     /// Broker UTC offset in minutes the EA reported on its latest heartbeat
     /// (cleared with `market_session`); `None` while unknown. Display only.
     #[serde(rename = "brokerUtcOffsetMinutes", default)]
@@ -199,10 +201,11 @@ impl BridgeStatus {
     }
 
     /// Clears everything that is only true while a session is live: the
-    /// market-session observation, the broker offset, the three negotiated
+    /// market-session observations, the broker offset, the three negotiated
     /// permissions and the attached history reader connection.
     pub(crate) fn clear_session_fields(&mut self) {
         self.market_session = None;
+        self.market_sessions.clear();
         self.broker_utc_offset_minutes = None;
         self.partial_close = false;
         self.other_symbol_series = false;
@@ -222,6 +225,7 @@ impl Default for BridgeStatus {
             last_heartbeat: None,
             message: None,
             market_session: None,
+            market_sessions: Vec::new(),
             broker_utc_offset_minutes: None,
             supported_timeframes: Vec::new(),
             partial_close: false,
@@ -285,6 +289,18 @@ pub(crate) fn bridge_emit<T: serde::Serialize + Clone>(
     }
 }
 
+/// Emits `payload` as an event of the open chart `chart` works on, wrapped in a
+/// `ChartEvent` so the frontend reads the chart the event belongs to beside the
+/// payload's own fields. Failures are ignored like in [`bridge_emit`].
+pub(crate) fn bridge_emit_for_chart<T: serde::Serialize + Clone>(
+    events: &Arc<dyn BridgeEvents>,
+    chart: &BridgeState,
+    event: &str,
+    payload: T,
+) {
+    bridge_emit(events, event, super::views::ChartEvent::new(chart, payload));
+}
+
 /// The tick reads of the chart's tick-built intervals: the read of the interval it shows now, and the
 /// read of the interval it showed before, whose bars it still draws until the current read's opening
 /// lands. The read whose bars are the ones on screen owns the live tail.
@@ -315,68 +331,39 @@ pub(crate) struct BridgeState {
     /// Whether the EA pushes the chart symbol's ticks as `tick_stream` frames. Both peers negotiate
     /// it in the handshake, so it is off until the connected EA reports it.
     pub(crate) tick_stream: Arc<Mutex<bool>>,
-    /// The chart symbol's ticks the EA pushed as `tick_stream` frames; see `live_ticks`.
-    pub(crate) live_ticks: Arc<Mutex<super::live_ticks::LiveTickStream>>,
-    pub(crate) market: Arc<Mutex<MarketSnapshot>>,
-    /// The trades the chart's bars hold: the chart symbol's raw ticks, read over the indicator ticks
-    /// route under reserved keys, plus the forming bar's live ticks.
-    pub(crate) footprint_feed: Arc<Mutex<FootprintFeed>>,
-    /// What the chart asked the host to publish a footprint for, with the row width resolved for it.
-    /// Off unless the chart turned it on.
-    pub(crate) chart_footprint: Arc<Mutex<crate::chart_footprint::ChartFootprintState>>,
-    /// The chart's tick bars reads: the chart symbol's raw ticks, read over the indicator ticks route
-    /// under its own reserved keys and built into the bars of the tick interval the chart shows, plus
-    /// the read of the interval it showed before while its bars still stay on screen.
-    pub(crate) chart_tick_read: Arc<Mutex<Option<ChartTickReads>>>,
+    /// Whether the EA follows the feed of every open chart listed by `chart_feeds_request`. Both
+    /// peers negotiate it in the handshake, so it is off until the connected EA reports it.
+    pub(crate) chart_feeds: Arc<Mutex<bool>>,
+    /// Every open chart and the active one, shared by all handles.
+    pub(crate) charts: Arc<Mutex<super::chart_registry::ChartRegistry>>,
+    /// The turn order of the tick reads, shared by every open chart: which one
+    /// puts its read on the wire next.
+    pub(crate) tick_turns: Arc<Mutex<super::tick_turns::TickTurns>>,
+    /// The id of the chart this handle works on.
+    pub(crate) chart_id: super::chart_registry::ChartId,
+    /// The state of the chart this handle works on.
+    pub(crate) chart: super::chart_slots::ChartSlots,
     /// Another build's consumer of the same ticks; unset here while the chart footprint publishes
     /// them. See [`FootprintObserver`].
     pub(crate) footprint_observer: Arc<OnceLock<Arc<dyn FootprintObserver>>>,
     /// Outlives every session: what a reconnect of the same account reopens.
     pub(crate) chart_selection: Arc<Mutex<ChartSelectionMemory>>,
-    pub(crate) pending_history: Arc<Mutex<Option<HistoryRequest>>>,
-    pub(crate) expected_history: Arc<Mutex<Option<(String, HistoryRequest)>>>,
     /// The feed the EA is asked to follow: the chart window the history
     /// connection delivered, queued when that snapshot is accepted and written
     /// once on the EA's socket.
     pub(crate) pending_chart_feed: Arc<Mutex<Option<ChartFeedRequest>>>,
-    /// One older-history page, kept apart from [`Self::pending_history`] so lazy
-    /// loading can never displace the in-flight window request (and vice versa).
-    pub(crate) pending_history_page: Arc<Mutex<Option<HistoryRequest>>>,
-    pub(crate) expected_history_page: Arc<Mutex<Option<(String, HistoryRequest)>>>,
-    /// The desktop's indicator series route: queued and awaited pages, one per
-    /// caller key, apart from every chart slot so a series read can neither
-    /// displace a page nor be consumed as one.
-    pub(crate) indicator_series: Arc<Mutex<IndicatorSeriesState>>,
+    /// The full list of feeds every open chart follows, queued when the EA
+    /// negotiated following several and written once on the EA's socket.
+    pub(crate) pending_chart_feeds: Arc<Mutex<Option<ChartFeedsRequest>>>,
     /// Other symbols this session's broker already answered with no history: the
     /// series route stops asking for them until the session ends, because a
     /// broker that does not list a symbol keeps answering every request for it
     /// with no candle. Bounded to `indicator_series::MAX_UNAVAILABLE_OTHER_SYMBOLS`
     /// entries; a new session clears it, another chart symbol does not.
     pub(crate) unavailable_other_symbols: Arc<Mutex<HashSet<String>>>,
-    /// The desktop's indicator ticks route: queued and awaited raw tick pages,
-    /// one per caller key, apart from the tick profile's own request, cache and
-    /// events, so a read can neither displace a profile page nor be consumed as
-    /// one.
-    pub(crate) indicator_ticks: Arc<Mutex<IndicatorTicksState>>,
-    pub(crate) pending_tick_profile: Arc<Mutex<Option<TickProfileRequest>>>,
-    pub(crate) expected_tick_profile: Arc<Mutex<Option<(u64, String, TickProfileRequest)>>>,
-    pub(crate) tick_controller: Arc<Mutex<TickCacheController>>,
-    /// The open profile kept live between full loads; see `profile_live`.
-    pub(crate) profile_live: Arc<Mutex<super::live_windows::LiveProfileSlot>>,
-    /// The live bar profile windows of the open profile; see `profile_live`.
-    pub(crate) profile_live_bars: Arc<Mutex<super::live_bars::LiveBarSlot>>,
-    /// The tick profile's own bar-history request (load estimate or bar pages),
-    /// kept apart from the chart's `*_history_page` slots so neither pipeline
-    /// can displace or consume the other's request. The `u64` is the
-    /// controller generation the request belongs to.
-    pub(crate) pending_profile_bars: Arc<Mutex<Option<(u64, HistoryRequest)>>>,
-    pub(crate) expected_profile_bars: Arc<Mutex<Option<(u64, String, HistoryRequest)>>>,
     pub(crate) pending_symbol_search: Arc<Mutex<Option<SymbolSearchRequest>>>,
     pub(crate) expected_symbol_search: Arc<Mutex<Option<(String, SymbolSearchRequest)>>>,
-    pub(crate) pending_symbol_info: Arc<Mutex<Option<SymbolInfoRequest>>>,
-    pub(crate) expected_symbol_info: Arc<Mutex<Option<(String, SymbolInfoRequest)>>>,
     pub(crate) symbol_cache: Arc<Mutex<SymbolCacheState>>,
-    pub(crate) quote: Arc<Mutex<Option<QuoteView>>>,
     pub(crate) account: Arc<Mutex<Option<AccountView>>>,
     pub(crate) portfolio: Arc<Mutex<Option<PortfolioView>>>,
     /// Latest broker quote, bound to its originating session; display projection only.
@@ -422,6 +409,96 @@ impl BridgeState {
     /// so the wire ids stay the same and keep their order.
     pub(crate) fn next_id(&self) -> u64 {
         self.next_request_id.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// One handle per open chart, the active chart's first and the rest in the
+    /// order they are shown, so the active chart's history goes out first.
+    pub(crate) fn open_charts(&self) -> Vec<Self> {
+        let (active, open) = self.read_charts(|charts| (charts.active().clone(), charts.charts()));
+        let mut handles: Vec<Self> = open
+            .into_iter()
+            .map(|(chart_id, chart)| self.on_chart(chart_id, chart))
+            .collect();
+        handles.sort_by_key(|handle| handle.chart_id != active);
+        handles
+    }
+
+    /// The handle of the active chart: the registry always holds one, so
+    /// unlike `for_chart` this cannot fail.
+    pub(crate) fn active_chart(&self) -> Self {
+        let (chart_id, chart) = self.read_charts(|charts| charts.active_chart());
+        self.on_chart(chart_id, chart)
+    }
+
+    /// The market slot the shared live reads and the order ticket follow: the
+    /// active chart's market, whichever chart this handle works on.
+    pub(crate) fn active_market(&self) -> Arc<Mutex<MarketSnapshot>> {
+        self.read_charts(|charts| {
+            let (_, chart) = charts.active_chart();
+            chart.market.clone()
+        })
+    }
+
+    /// The handle of an open chart: `None` asks for the active chart, and an id
+    /// no open chart carries is refused.
+    pub(crate) fn for_chart(&self, chart_id: Option<&str>) -> Result<Self, String> {
+        let Some(text) = chart_id else {
+            return Ok(self.active_chart());
+        };
+        let wanted = super::chart_registry::ChartId::parse(text)?;
+        let Some(chart) = self.read_charts(|charts| charts.slots_of(&wanted)) else {
+            return Err("chart is not open".to_string());
+        };
+        Ok(self.on_chart(wanted, chart))
+    }
+
+    /// Whether this handle works on the active chart.
+    pub(crate) fn is_active_chart(&self) -> bool {
+        self.read_charts(|charts| charts.active().eq(&self.chart_id))
+    }
+
+    /// Drops the page this chart has not sent yet and the page it awaits: a
+    /// page arriving for either afterwards answers nothing.
+    pub(crate) fn clear_history_page_slots(&self) {
+        *self
+            .pending_history_page
+            .lock()
+            .expect("history page mutex poisoned") = None;
+        *self
+            .expected_history_page
+            .lock()
+            .expect("history page mutex poisoned") = None;
+    }
+
+    /// This handle's state on one chart: every shared slot and the registry stay
+    /// the same, only the chart worked on changes.
+    fn on_chart(
+        &self,
+        chart_id: super::chart_registry::ChartId,
+        chart: super::chart_slots::ChartSlots,
+    ) -> Self {
+        Self {
+            chart_id,
+            chart,
+            ..self.clone()
+        }
+    }
+
+    /// Reads the chart registry and releases it before returning: the registry
+    /// lock is a leaf, so it is never held while another lock is taken.
+    fn read_charts<T>(&self, read: impl FnOnce(&super::chart_registry::ChartRegistry) -> T) -> T {
+        let charts = self.charts.lock().expect("chart registry mutex poisoned");
+        read(&charts)
+    }
+}
+
+/// A bridge function works on one chart at a time, so it reads that chart's
+/// slots as its own.
+impl std::ops::Deref for BridgeState {
+    type Target = super::chart_slots::ChartSlots;
+
+    fn deref(&self) -> &Self::Target {
+        &self.chart
     }
 }
 
@@ -627,3 +704,64 @@ pub(crate) const COARSEST_RETRY_TIMEFRAME: &str = "D1";
 /// History starts remembered between profile requests (symbol and timeframe
 /// each): a few bytes apiece, so many more than series are kept.
 pub(crate) const MAX_REMEMBERED_HISTORY_STARTS: usize = 64;
+
+#[cfg(test)]
+mod tests {
+    use super::super::chart_registry::ChartId;
+    use super::BridgeState;
+
+    const SECOND_CHART_ID: &str = "second-chart";
+
+    fn chart_id(text: &str) -> ChartId {
+        ChartId::parse(text).expect("chart id should be valid")
+    }
+
+    /// The state with the default chart and a second one open, the second one
+    /// active.
+    fn state_with_second_chart_active() -> BridgeState {
+        let state = BridgeState::default();
+        let second = chart_id(SECOND_CHART_ID);
+        state
+            .charts
+            .lock()
+            .expect("chart registry mutex poisoned")
+            .show(vec![ChartId::default(), second.clone()], second)
+            .expect("showing two charts should succeed");
+        state
+    }
+
+    #[test]
+    fn for_chart_with_no_id_is_the_active_chart() {
+        let state = state_with_second_chart_active();
+
+        let chart = state
+            .for_chart(None)
+            .expect("the active chart should be open");
+
+        assert_eq!(chart.chart_id, chart_id(SECOND_CHART_ID));
+    }
+
+    #[test]
+    fn for_chart_refuses_an_id_that_is_not_open() {
+        let state = state_with_second_chart_active();
+
+        let chart = state.for_chart(Some("closed-chart"));
+
+        assert_eq!(chart.err(), Some("chart is not open".to_string()));
+    }
+
+    #[test]
+    fn the_default_handle_shares_the_slots_of_the_active_chart() {
+        let state = BridgeState::default();
+
+        let chart = state
+            .for_chart(None)
+            .expect("the active chart should be open");
+        chart.market.lock().unwrap().symbol = Some("EURUSD".to_string());
+
+        assert_eq!(
+            state.market.lock().unwrap().symbol.as_deref(),
+            Some("EURUSD")
+        );
+    }
+}

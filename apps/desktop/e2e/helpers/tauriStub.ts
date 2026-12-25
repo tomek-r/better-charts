@@ -162,10 +162,12 @@ export interface TauriStubOptions {
    */
   unreadableChartDrawings?: string[];
   /**
-   * The saved chart layout the app starts from; the FIRST entry is the chart it draws. Unset, one
-   * chart with `STUB_CHART_ID` on the default template, as a database without a chart answers.
+   * The saved chart groups the app starts from, as `load_chart_groups` answers them. Written before
+   * the app loads; a reload in the same test keeps whatever the app saved afterwards. Unset, one
+   * active group `stub-group` named null on the `single` layout with null sizes, the crosshair its
+   * only sync switch, holding `STUB_CHART_ID` on the default template without selections.
    */
-  chartLayout?: ChartLayoutEntry[];
+  chartGroups?: StubChartGroup[];
   /**
    * Chart setting overrides the backend already holds, keyed by `chartScopeKey(accountKey, symbol)`
    * as an earlier run of the app saved them. Written before the app loads; a reload in the
@@ -186,14 +188,44 @@ export interface TauriStubOptions {
   chartFootprintFormingEvent?: ChartFootprintFormingEvent;
 }
 
-/** One chart of the layout the backend answers with. */
-export interface ChartLayoutEntry {
-  chartId: string;
-  groupId: string;
-  templateId: string;
+/** The symbol and timeframe one chart shows one account, as `load_chart_groups` carries it. */
+export interface StubChartSelection {
+  symbol: string;
+  timeframe: string;
 }
 
-/** The chart the stub's layout names, which is the one the app draws. */
+/** One chart of a saved group, as `load_chart_groups` carries it. */
+export interface StubChartGroupChart {
+  chartId: string;
+  templateId: string;
+  /** What the chart shows each account, keyed by the account key the frontend scopes with. */
+  selections: Record<string, StubChartSelection>;
+}
+
+/** The switches a saved group syncs its charts on, as the wire carries them. */
+export interface StubChartSync {
+  symbol: boolean;
+  interval: boolean;
+  crosshair: boolean;
+  time: boolean;
+  dateRange: boolean;
+}
+
+/** One saved chart group, as `load_chart_groups` answers it and `readChartGroups` reads it. */
+export interface StubChartGroup {
+  groupId: string;
+  /** The tab's name, or null for the symbol of the chart the group shows. */
+  name: string | null;
+  layoutId: string;
+  /** The saved sizes of the layout's charts, or null for its even ones. */
+  layoutSizes: object | null;
+  sync: StubChartSync;
+  activeChartId: string;
+  isActive: boolean;
+  charts: StubChartGroupChart[];
+}
+
+/** The chart the stub's saved groups hold, which is the one the app draws. */
 export const STUB_CHART_ID = 'stub-chart';
 
 /** Session key of the drawings the stub's backend holds, so a page reload keeps them. */
@@ -201,6 +233,9 @@ const STUB_CHART_DRAWINGS_KEY = '__stubChartDrawings';
 
 /** Session key of the chart setting overrides the stub's backend holds, so a page reload keeps them. */
 const STUB_CHART_SETTING_OVERRIDES_KEY = '__stubChartSettingOverrides';
+
+/** Session key of the chart groups the stub's backend holds, so a page reload keeps them. */
+const STUB_CHART_GROUPS_KEY = '__stubChartGroups';
 
 export interface RecordedHistory {
   symbol: string;
@@ -365,10 +400,58 @@ export async function installTauriStub(
     opts: options,
     now: STUB_NOW,
     stubChartId: STUB_CHART_ID,
-    chartStorage: { drawings: STUB_CHART_DRAWINGS_KEY, settingOverrides: STUB_CHART_SETTING_OVERRIDES_KEY },
+    chartStorage: {
+      drawings: STUB_CHART_DRAWINGS_KEY,
+      settingOverrides: STUB_CHART_SETTING_OVERRIDES_KEY,
+      groups: STUB_CHART_GROUPS_KEY,
+    },
   };
   await page.addInitScript(({ opts, now: NOW, stubChartId, chartStorage }: typeof stubArgument) => {
     const w = window as unknown as Record<string, unknown>;
+
+    /** The most charts one saved group holds: one per pane of the widest layout, as the app's own bound. */
+    const MAX_GROUP_CHARTS = 8;
+    /** The id, layout and template the backend's own empty state starts a saved group from. */
+    const DEFAULT_GROUP_ID = 'stub-group';
+    const DEFAULT_GROUP_LAYOUT_ID = 'single';
+    const DEFAULT_CHART_TEMPLATE_ID = 'default';
+    /** What the chart group commands refuse with: an unsaved chart, a group no longer open, a full group. */
+    const CHART_NOT_SAVED = 'This chart is no longer saved';
+    const GROUP_NOT_OPEN = 'This chart group is no longer open';
+    const GROUP_FULL = 'A chart group cannot hold more charts';
+    /** What closing the active tab refuses with, and reordering a list that no longer names the open tabs. */
+    const ACTIVE_TAB_CANNOT_CLOSE = 'The tab on screen cannot be closed';
+    const STALE_TAB_ORDER = 'The tabs changed meanwhile, so their order was not saved';
+    /** The first numbered id an id generator tries after the base id itself. */
+    const FIRST_SUFFIXED_ID_NUMBER = 2;
+    /** What `show_charts` refuses an open list with: a repeated chart, a count out of bounds. */
+    const CHART_LISTED_TWICE = 'a chart is listed twice';
+    const OPEN_CHARTS_COUNT = 'between 1 and 8 charts can be open';
+    /** The chart `show_charts` makes active has to be one of the charts it lists. */
+    const ACTIVE_CHART_NOT_OPEN = 'the active chart is not open';
+    /** What `take_over_closed_chart_work` refuses a chart no open group holds with. */
+    const TAKE_OVER_CHART_NOT_OPEN = 'Chart is not open';
+    /** The fields `save_chart_group` replaces on the group it names; the `groupId` only names it. */
+    const SAVED_GROUP_FIELDS = ['name', 'layoutId', 'layoutSizes', 'sync', 'activeChartId'];
+    /** The chart group commands, answered from the page's own store. */
+    const CHART_GROUP_COMMANDS = [
+      'load_chart_groups',
+      'save_chart_selection',
+      'save_chart_group',
+      'create_chart',
+      'show_charts',
+      'create_chart_group',
+      'activate_chart_group',
+      'reorder_chart_groups',
+      'close_chart_group',
+      'take_over_closed_chart_work',
+    ];
+    /** The chart bar cache commands, answered from the page's own store. */
+    const CACHED_BARS_COMMANDS = ['load_cached_bars', 'save_cached_bars'];
+    /** The storage key the chart bar cache is kept under, beside the saved chart groups. */
+    const CACHED_BARS_STORAGE_KEY = `${chartStorage.groups}-cached-bars`;
+    /** The storage key the closed chart groups are kept under, beside the saved chart groups. */
+    const CLOSED_GROUPS_STORAGE_KEY = `${chartStorage.groups}-closed`;
 
     // A test seeds the drawings an earlier run saved. Filling only an empty store
     // keeps a reload in the same test on what the app has saved since.
@@ -378,6 +461,11 @@ export async function installTauriStub(
     // The chart setting overrides follow the same rule: seeded once, then whatever the app saves.
     if (opts.chartSettingOverrides && sessionStorage.getItem(chartStorage.settingOverrides) === null) {
       sessionStorage.setItem(chartStorage.settingOverrides, JSON.stringify(opts.chartSettingOverrides));
+    }
+    // The saved chart groups follow it too: the groups a test names, else the empty backend's own,
+    // and from then on whatever the app saves.
+    if (sessionStorage.getItem(chartStorage.groups) === null) {
+      sessionStorage.setItem(chartStorage.groups, JSON.stringify(opts.chartGroups ?? defaultStubChartGroups()));
     }
 
     const safety = {
@@ -466,9 +554,6 @@ export async function installTauriStub(
         ],
       },
     ];
-
-    /** The layout of a backend with nothing saved: one chart, drawn on the default template. */
-    const defaultChartLayout = [{ chartId: stubChartId, groupId: 'stub-group', templateId: 'default' }];
 
     const responses: Record<string, unknown> = {
       get_app_settings: {
@@ -629,11 +714,25 @@ export async function installTauriStub(
       // Not reachable from the UI yet (draft card is chart-event-only), but
       // scripted so the command inventory stays complete.
       modify_order: null,
-      // The saved chart layout: its first entry is the one chart the app draws.
-      load_chart_layout: opts.chartLayout ?? defaultChartLayout,
       // Chart type bars: a page that never picks a chart type asks for none, and a test that needs
       // bricks or lines scripts its own through `responses`.
       compute_chart_type_bars: [],
+      // The saved chart groups: the tabs, their charts and each chart's selection, answered from the
+      // page's own store so a reload keeps what the app saved.
+      load_chart_groups: 'reactive',
+      save_chart_selection: 'reactive',
+      save_chart_group: 'reactive',
+      create_chart: 'reactive',
+      show_charts: 'reactive',
+      create_chart_group: 'reactive',
+      activate_chart_group: 'reactive',
+      reorder_chart_groups: 'reactive',
+      close_chart_group: 'reactive',
+      take_over_closed_chart_work: 'reactive',
+      // The chart's cached bars: one entry per chart and account, answered from the page's own store so a
+      // reopened chart starts on the bars it saved.
+      load_cached_bars: 'reactive',
+      save_cached_bars: 'reactive',
       // Event-result commands: resolve the invoke AND push the matching event.
       project_risk_preview: null,
       request_risk_preview: 'reactive',
@@ -696,6 +795,14 @@ export async function installTauriStub(
     let indicatorSeriesUnavailable = false;
     /** Switched by a test that wants the tick route to answer `indicator-ticks-unavailable`. */
     let indicatorTicksUnavailable = false;
+    /**
+     * The id of the newest `search_symbols`: the bridge holds one search, so a query arriving
+     * before it is answered replaces it and only the newest answers. Its answer is posted through
+     * a MessageChannel task rather than a timer, because a spec that pauses the page clock
+     * (`page.clock`) holds every timer and would never see its search answered, while the channel
+     * posts through as it always does.
+     */
+    let newestSymbolSearch = 0;
 
     /** One stored JSON map of the page's own backend state, empty when nothing was written yet. */
     function storedBy(key: string): Record<string, unknown> {
@@ -723,9 +830,395 @@ export async function installTauriStub(
       return storedBy(chartStorage.settingOverrides);
     }
 
+    // ---- the chart bar cache: one entry per chart and account, ready for a reopened chart ----
+
+    /** The cached bars the stub's backend holds right now, keyed by chart and account. */
+    function cachedBarsInStore(): Record<string, StubCachedBars> {
+      return storedBy(CACHED_BARS_STORAGE_KEY) as Record<string, StubCachedBars>;
+    }
+
+    /** Writes the cached bars back, so a reload in the same test keeps what the app saved. */
+    function storeCachedBars(cachedBars: Record<string, StubCachedBars>): void {
+      sessionStorage.setItem(CACHED_BARS_STORAGE_KEY, JSON.stringify(cachedBars));
+    }
+
+    /** The key one chart's cached bars sit under: its chart and its account, kept apart by a newline. */
+    function cachedBarsKeyOf(args: Record<string, unknown>): string {
+      return `${String(args.chartId)}\n${String(args.accountKey)}`;
+    }
+
+    /** Keeps the bars `save_cached_bars` was given under the chart and account it names. */
+    function saveCachedBars(args: Record<string, unknown>): void {
+      const cachedBars = cachedBarsInStore();
+      cachedBars[cachedBarsKeyOf(args)] = {
+        symbol: String(args.symbol),
+        interval: String(args.interval),
+        bars: Array.isArray(args.bars) ? args.bars : [],
+      };
+      storeCachedBars(cachedBars);
+    }
+
+    /** The bars saved for a chart and account while they match `symbol` and `interval`, else null. */
+    function loadCachedBars(args: Record<string, unknown>): unknown[] | null {
+      const cached = cachedBarsInStore()[cachedBarsKeyOf(args)];
+      if (cached === undefined) {
+        return null;
+      }
+      if (cached.symbol !== String(args.symbol) || cached.interval !== String(args.interval)) {
+        return null;
+      }
+      return cached.bars;
+    }
+
+    /** Drops the cached bars of every chart in `chartIds`, once their group closes. */
+    function forgetCachedBarsOf(chartIds: readonly string[]): void {
+      const cachedBars = cachedBarsInStore();
+      const closingChartIds = new Set(chartIds);
+      for (const key of Object.keys(cachedBars)) {
+        if (closingChartIds.has(key.split('\n')[0])) {
+          delete cachedBars[key];
+        }
+      }
+      storeCachedBars(cachedBars);
+    }
+
+    /** The chart bar cache commands, answered from the page's own store as the app's backend answers them. */
+    function runCachedBars(cmd: string, args: Record<string, unknown>): unknown {
+      if (cmd === 'load_cached_bars') {
+        return loadCachedBars(args);
+      }
+      saveCachedBars(args);
+      return null;
+    }
+
+    // ---- the saved chart groups: the tabs, their charts and each chart's selection ----
+
+    /** The sync switches a group starts with: the crosshair its only one. */
+    function crosshairOnlySync(): StubChartSync {
+      return { symbol: false, interval: false, crosshair: true, time: false, dateRange: false };
+    }
+
+    /** One chart on the default template with no selections, as the backend creates a chart. */
+    function newStubChart(chartId: string): StubChartGroupChart {
+      return { chartId, templateId: DEFAULT_CHART_TEMPLATE_ID, selections: {} };
+    }
+
+    /** An active group on the single layout with one chart, the crosshair its only sync. */
+    function activeSingleChartGroup(groupId: string, chartId: string): StubChartGroup {
+      return {
+        groupId,
+        name: null,
+        layoutId: DEFAULT_GROUP_LAYOUT_ID,
+        layoutSizes: null,
+        sync: crosshairOnlySync(),
+        activeChartId: chartId,
+        isActive: true,
+        charts: [newStubChart(chartId)],
+      };
+    }
+
+    /** The groups of a backend with nothing saved: one active tab, its single chart, the crosshair its only sync. */
+    function defaultStubChartGroups(): StubChartGroup[] {
+      return [activeSingleChartGroup(DEFAULT_GROUP_ID, stubChartId)];
+    }
+
+    /** The saved chart groups the stub's backend holds right now, as `load_chart_groups` answers them. */
+    function groupsInStore(): StubChartGroup[] {
+      const raw = sessionStorage.getItem(chartStorage.groups);
+      return raw === null ? defaultStubChartGroups() : (JSON.parse(raw) as StubChartGroup[]);
+    }
+
+    /** Writes the saved chart groups back, so a reload in the same test keeps what the app saved. */
+    function storeGroups(groups: StubChartGroup[]): void {
+      sessionStorage.setItem(chartStorage.groups, JSON.stringify(groups));
+    }
+
+    /** The closed chart groups the stub's backend holds right now, oldest close first. */
+    function closedGroupsInStore(): StubChartGroup[] {
+      const raw = sessionStorage.getItem(CLOSED_GROUPS_STORAGE_KEY);
+      return raw === null ? [] : (JSON.parse(raw) as StubChartGroup[]);
+    }
+
+    /** Writes the closed chart groups back, so a later take-over keeps their ids and charts. */
+    function storeClosedGroups(groups: StubChartGroup[]): void {
+      sessionStorage.setItem(CLOSED_GROUPS_STORAGE_KEY, JSON.stringify(groups));
+    }
+
+    /** The group `groupId` names, or a refusal for one the app no longer has open. */
+    function groupOf(groups: StubChartGroup[], groupId: unknown): StubChartGroup {
+      const group = groups.find((entry) => entry.groupId === String(groupId));
+      if (group === undefined) {
+        throw new Error(GROUP_NOT_OPEN);
+      }
+      return group;
+    }
+
+    /** Replaces the fields `save_chart_group` was given on the group it names, the rest as saved. */
+    function saveChartGroup(args: Record<string, unknown>): void {
+      const groups = groupsInStore();
+      const group = groupOf(groups, args.groupId);
+      for (const field of SAVED_GROUP_FIELDS) {
+        if (Object.prototype.hasOwnProperty.call(args, field)) {
+          Object.assign(group, { [field]: args[field] });
+        }
+      }
+      storeGroups(groups);
+    }
+
+    /** Saves one chart's symbol and timeframe for one account, refusing a chart no group holds. */
+    function saveChartSelection(args: Record<string, unknown>): void {
+      const chartId = String(args.chartId);
+      const groups = groupsInStore();
+      const chart = groups.flatMap((group) => group.charts).find((entry) => entry.chartId === chartId);
+      if (chart === undefined) {
+        throw new Error(CHART_NOT_SAVED);
+      }
+      chart.selections[String(args.accountKey)] = { symbol: String(args.symbol), timeframe: String(args.timeframe) };
+      storeGroups(groups);
+    }
+
+    /** The first numbered id for `prefix` that `used` does not hold, after the base id itself. */
+    function firstUnusedNumberedId(prefix: string, used: ReadonlySet<string>): string {
+      let number = FIRST_SUFFIXED_ID_NUMBER;
+      while (used.has(`${prefix}-${number}`)) {
+        number += 1;
+      }
+      return `${prefix}-${number}`;
+    }
+
+    /** The first id that no open or closed chart uses: a chart id stays unique across every group. */
+    function unusedChartId(groups: StubChartGroup[]): string {
+      const used = new Set(
+        [...groups, ...closedGroupsInStore()].flatMap((group) => group.charts.map((chart) => chart.chartId)),
+      );
+      return firstUnusedNumberedId(stubChartId, used);
+    }
+
+    /** The first id no open or closed group uses, so a new tab or chart never repeats one. */
+    function unusedGroupId(groups: StubChartGroup[]): string {
+      const used = new Set([...groups, ...closedGroupsInStore()].map((group) => group.groupId));
+      return firstUnusedNumberedId(DEFAULT_GROUP_ID, used);
+    }
+
+    /** Appends a chart on the default template to one group, refusing a group that already holds its full set. */
+    function createGroupChart(args: Record<string, unknown>): StubChartGroupChart {
+      const groups = groupsInStore();
+      const group = groupOf(groups, args.groupId);
+      if (group.charts.length >= MAX_GROUP_CHARTS) {
+        throw new Error(GROUP_FULL);
+      }
+      const chart = newStubChart(unusedChartId(groups));
+      group.charts.push(chart);
+      storeGroups(groups);
+      return chart;
+    }
+
+    /** Appends an active group on the single layout with one chart, making it the only active tab. */
+    function createChartGroup(): StubChartGroup {
+      const groups = groupsInStore();
+      const group = activeSingleChartGroup(unusedGroupId(groups), unusedChartId(groups));
+      for (const saved of groups) {
+        saved.isActive = false;
+      }
+      groups.push(group);
+      storeGroups(groups);
+      return group;
+    }
+
+    /** Makes one open group the only active tab, refusing a group no longer open. */
+    function activateChartGroup(args: Record<string, unknown>): void {
+      const groups = groupsInStore();
+      const active = groupOf(groups, args.groupId);
+      for (const group of groups) {
+        group.isActive = group === active;
+      }
+      storeGroups(groups);
+    }
+
+    /** Reorders the open groups as `groupIds` lists them, refusing a list that is not every open group once. */
+    function reorderChartGroups(args: Record<string, unknown>): void {
+      const groups = groupsInStore();
+      const groupIds = Array.isArray(args.groupIds) ? args.groupIds.map((groupId) => String(groupId)) : [];
+      const openIds = new Set(groups.map((group) => group.groupId));
+      const listsEveryOpenGroupOnce =
+        groupIds.length === openIds.size &&
+        new Set(groupIds).size === groupIds.length &&
+        groupIds.every((groupId) => openIds.has(groupId));
+      if (!listsEveryOpenGroupOnce) {
+        throw new Error(STALE_TAB_ORDER);
+      }
+      storeGroups(groupIds.map((groupId) => groupOf(groups, groupId)));
+    }
+
+    /** Closes one open group, keeping it for a take-over, refusing the active tab and a group no longer open. */
+    function closeChartGroup(args: Record<string, unknown>): void {
+      const groups = groupsInStore();
+      const closing = groupOf(groups, args.groupId);
+      if (closing.isActive) {
+        throw new Error(ACTIVE_TAB_CANNOT_CLOSE);
+      }
+      storeGroups(groups.filter((group) => group !== closing));
+      storeClosedGroups([...closedGroupsInStore(), closing]);
+      forgetCachedBarsOf(closing.charts.map((chart) => chart.chartId));
+    }
+
+    /** The open charts `show_charts` lists, refusing a list the app's own backend refuses, and changes none. */
+    function showOpenCharts(args: Record<string, unknown>): void {
+      const raw = args.chartIds;
+      const chartIds = Array.isArray(raw) ? raw.map((chartId) => String(chartId)) : [];
+      if (chartIds.length === 0 || chartIds.length > MAX_GROUP_CHARTS) {
+        throw new Error(OPEN_CHARTS_COUNT);
+      }
+      if (new Set(chartIds).size !== chartIds.length) {
+        throw new Error(CHART_LISTED_TWICE);
+      }
+      if (!chartIds.includes(String(args.activeChartId))) {
+        throw new Error(ACTIVE_CHART_NOT_OPEN);
+      }
+    }
+
+    /** The scope key of one chart id under the account and symbol `args` names. */
+    function scopeKeyOfChart(chartId: string, args: Record<string, unknown>): string {
+      return chartScopeKeyOf({ chartId, accountKey: args.accountKey, symbol: args.symbol });
+    }
+
+    /** Whether one stored drawing list or setting-override map holds at least one entry. */
+    function holdsStoredEntry(entry: unknown): boolean {
+      return entry !== undefined && entry !== null && Object.keys(entry as object).length > 0;
+    }
+
+    /** Whether one scope holds a drawing or a setting override, which a take-over must leave untouched. */
+    function scopeHoldsChartWork(
+      drawings: Record<string, unknown>,
+      settings: Record<string, unknown>,
+      scopeKey: string,
+    ): boolean {
+      return holdsStoredEntry(drawings[scopeKey]) || holdsStoredEntry(settings[scopeKey]);
+    }
+
+    /** The charts of one closed group in take-over order: its active chart first, then the rest by position. */
+    function chartsInTakeOverOrder(group: StubChartGroup): StubChartGroupChart[] {
+      const activeChart = group.charts.find((chart) => chart.chartId === group.activeChartId);
+      if (activeChart === undefined) {
+        return group.charts;
+      }
+      return [activeChart, ...group.charts.filter((chart) => chart !== activeChart)];
+    }
+
+    /** The chart of the most recently closed group holding work for the scope, or undefined when none holds any. */
+    function newestClosedChartWithWork(
+      args: Record<string, unknown>,
+      drawings: Record<string, unknown>,
+      settings: Record<string, unknown>,
+    ): StubChartGroupChart | undefined {
+      for (const group of [...closedGroupsInStore()].reverse()) {
+        const holdingChart = chartsInTakeOverOrder(group).find((chart) =>
+          scopeHoldsChartWork(drawings, settings, scopeKeyOfChart(chart.chartId, args)),
+        );
+        if (holdingChart !== undefined) {
+          return holdingChart;
+        }
+      }
+      return undefined;
+    }
+
+    /** Moves the stored entry of `fromKey` onto `toKey` in one store, saving it once a non-empty entry moves. */
+    function moveChartWorkEntry(
+      store: Record<string, unknown>,
+      storageKey: string,
+      fromKey: string,
+      toKey: string,
+    ): void {
+      const entry = store[fromKey];
+      if (!holdsStoredEntry(entry)) {
+        return;
+      }
+      store[toKey] = entry;
+      delete store[fromKey];
+      sessionStorage.setItem(storageKey, JSON.stringify(store));
+    }
+
+    /**
+     * Moves the saved work of the newest closed chart holding some onto the open chart `args` names, answering
+     * false while that chart holds work already or no closed chart holds any, refusing a chart no open group holds.
+     */
+    function takeOverClosedChartWork(args: Record<string, unknown>): boolean {
+      const chartId = String(args.chartId);
+      const chartIsOpen = groupsInStore().some((group) => group.charts.some((chart) => chart.chartId === chartId));
+      if (!chartIsOpen) {
+        throw new Error(TAKE_OVER_CHART_NOT_OPEN);
+      }
+      const targetKey = chartScopeKeyOf(args);
+      const drawings = storedChartDrawings();
+      const settings = storedChartSettings();
+      if (scopeHoldsChartWork(drawings, settings, targetKey)) {
+        return false;
+      }
+      const sourceChart = newestClosedChartWithWork(args, drawings, settings);
+      if (sourceChart === undefined) {
+        return false;
+      }
+      const sourceKey = scopeKeyOfChart(sourceChart.chartId, args);
+      moveChartWorkEntry(drawings, chartStorage.drawings, sourceKey, targetKey);
+      moveChartWorkEntry(settings, chartStorage.settingOverrides, sourceKey, targetKey);
+      return true;
+    }
+
+    /** The chart group commands, answered from the page's own store as the app's backend answers them. */
+    function runChartGroups(cmd: string, args: Record<string, unknown>): unknown {
+      if (cmd === 'load_chart_groups') {
+        return groupsInStore();
+      }
+      if (cmd === 'save_chart_selection') {
+        saveChartSelection(args);
+        return null;
+      }
+      if (cmd === 'save_chart_group') {
+        saveChartGroup(args);
+        return null;
+      }
+      if (cmd === 'show_charts') {
+        showOpenCharts(args);
+        return null;
+      }
+      if (cmd === 'create_chart_group') {
+        return createChartGroup();
+      }
+      if (cmd === 'activate_chart_group') {
+        activateChartGroup(args);
+        return null;
+      }
+      if (cmd === 'reorder_chart_groups') {
+        reorderChartGroups(args);
+        return null;
+      }
+      if (cmd === 'close_chart_group') {
+        closeChartGroup(args);
+        return null;
+      }
+      if (cmd === 'take_over_closed_chart_work') {
+        return takeOverClosedChartWork(args);
+      }
+      return createGroupChart(args);
+    }
+
     /** The chart, account and symbol the chart commands address, kept apart. */
     function chartScopeKeyOf(args: Record<string, unknown>): string {
       return `${String(args.chartId)}\n${String(args.accountKey)}\n${String(args.symbol)}`;
+    }
+
+    /** The chart a chart command names, or undefined when it names none. */
+    function chartIdValueOf(rawChartId: unknown): string | undefined {
+      if (rawChartId === undefined || rawChartId === null || rawChartId === '') {
+        return undefined;
+      }
+      return String(rawChartId);
+    }
+
+    /** The chart an answer belongs to: absent when its command named none, so that answer stays as it was. */
+    function chartIdOf(rawChartId: unknown): { chartId?: string } {
+      const chartId = chartIdValueOf(rawChartId);
+      return chartId === undefined ? {} : { chartId };
     }
 
     /** Candle deliveries (snapshots and older pages), for harnesses that verify data volume. */
@@ -803,6 +1296,8 @@ export async function installTauriStub(
 
     /** The chart's tick read, as the host holds it: a later show keeps it while its bars stay, and stop forgets it. */
     type HeldChartTickRead = {
+      /** The chart that asked for the read, when it named one: every answer it draws carries it back. */
+      chartId?: string;
       symbol: unknown;
       interval: unknown;
       /** The price basis the read started on, which every page it reads is priced on. */
@@ -830,36 +1325,67 @@ export async function installTauriStub(
       openingEmitted: boolean;
     };
 
-    /** The chart's tick read the host holds; unset until a show starts one. */
-    let chartTickRead: HeldChartTickRead | null = null;
+    /** One chart's tick reads: the read it shows and, while that one opens, the read of the interval before. */
+    type ChartTickReads = {
+      read: HeldChartTickRead;
+      /** The read of the interval the chart showed before, kept while its bars are still the ones on screen. */
+      outgoing: HeldChartTickRead | null;
+    };
 
     /**
-     * The read of the interval the chart showed before, held while its bars are still the ones on screen: a show
-     * of another interval keeps it until the new read's opening lands, and it keeps following the feed until then.
+     * The tick reads the host holds, per chart: a show keeps the read of the chart that asked, so two charts
+     * reading their own bars keep one each. A read no chart named sits under the empty key.
      */
-    let outgoingChartTickRead: HeldChartTickRead | null = null;
+    const chartTickReads = new Map<string, ChartTickReads>();
 
-    /** The chart shows `read`'s interval from now on, keeping the read of the interval it still draws as outgoing. */
-    function showChartTickRead(read: HeldChartTickRead): void {
-      outgoingChartTickRead = outgoingReadBefore(read);
-      chartTickRead = read;
+    /** The key a chart's reads sit under: the chart its command named, or the empty one when it named none. */
+    function chartReadKeyOf(args: Record<string, unknown>): string {
+      return chartIdValueOf(args.chartId) ?? '';
+    }
+
+    /** The read `key` shows now, or undefined while its chart has asked for none. */
+    function chartTickReadOf(key: string): HeldChartTickRead | undefined {
+      return chartTickReads.get(key)?.read;
+    }
+
+    /** Shows `read` as `key`'s tick read from now on, keeping the read of the interval it still draws as outgoing. */
+    function showChartTickRead(key: string, read: HeldChartTickRead): void {
+      chartTickReads.set(key, { read, outgoing: outgoingReadBefore(key, read) });
+    }
+
+    /** Replaces `key`'s read as a page of its ticks lands, leaving the outgoing read it follows as it was. */
+    function keepChartTickRead(key: string, read: HeldChartTickRead): void {
+      chartTickReads.set(key, { read, outgoing: chartTickReads.get(key)?.outgoing ?? null });
+    }
+
+    /** Replaces `key`'s outgoing read as a live draw extends the bars its chart still draws. */
+    function keepOutgoingChartTickRead(key: string, read: HeldChartTickRead): void {
+      const shown = chartTickReadOf(key);
+      if (shown === undefined) {
+        return;
+      }
+      chartTickReads.set(key, { read: shown, outgoing: read });
     }
 
     /** The read the chart may keep drawing while `read` opens: the one on screen, once it emitted its opening. */
-    function outgoingReadBefore(read: HeldChartTickRead): HeldChartTickRead | null {
-      const shown = chartTickRead;
-      if (shown === null || !shown.openingEmitted || shown.symbol !== read.symbol) {
+    function outgoingReadBefore(key: string, read: HeldChartTickRead): HeldChartTickRead | null {
+      const shown = chartTickReadOf(key);
+      if (shown === undefined || !shown.openingEmitted || shown.symbol !== read.symbol) {
         return null;
       }
       return shown;
     }
 
-    /** Drops the outgoing read once the read on screen has emitted its opening: its bars and live tail are its own. */
-    function forgetOutgoingOnceOpened(): void {
-      if (chartTickRead?.openingEmitted !== true) {
+    /**
+     * Drops `key`'s outgoing read once the read on screen has emitted its opening: its bars and live tail are
+     * its own then.
+     */
+    function forgetOutgoingOnceOpened(key: string): void {
+      const held = chartTickReads.get(key);
+      if (held === undefined || !held.read.openingEmitted) {
         return;
       }
-      outgoingChartTickRead = null;
+      chartTickReads.set(key, { read: held.read, outgoing: null });
     }
 
     /** The price basis a read may be asked for: `null` follows the symbol's MT5 chart mode. */
@@ -1075,7 +1601,7 @@ export async function installTauriStub(
       bars: StubChartTickBar[],
       more: boolean,
     ): Record<string, unknown> {
-      return { symbol: read.symbol, interval: read.interval, phase, bars, more };
+      return { ...chartIdOf(read.chartId), symbol: read.symbol, interval: read.interval, phase, bars, more };
     }
 
     // ---- a range read's bars: bars of price, grouped from the recorded ticks the way the host groups them ----
@@ -1237,6 +1763,7 @@ export async function installTauriStub(
       const series = rangeSeriesOf(ticks, range);
       const newestMs = Number(request.newestMs ?? 0);
       const read: HeldChartTickRead = {
+        chartId: chartIdValueOf(request.chartId),
         symbol: request.symbol,
         interval: request.interval,
         priceBasis: basis,
@@ -1252,7 +1779,7 @@ export async function installTauriStub(
         coveredTicks: ticks,
         openingEmitted: false,
       };
-      showChartTickRead(read);
+      showChartTickRead(chartReadKeyOf(request), read);
       return { read, bars: series.bars.slice(-openingBars).map(wireBarOfRange) };
     }
 
@@ -1262,7 +1789,12 @@ export async function installTauriStub(
      * It steps back by the ticks still wanted at a time until the series holds `olderBars` bars more than the ticks
      * already covered, and the read ends once none is left.
      */
-    function rebuiltRangeDrawOf(read: HeldChartTickRead, range: StubRange, olderBars: number): Record<string, unknown> {
+    function rebuiltRangeDrawOf(
+      key: string,
+      read: HeldChartTickRead,
+      range: StubRange,
+      olderBars: number,
+    ): Record<string, unknown> {
       const priced = pricedTicksOf(read.symbol, read.priceBasis);
       const olderTicks = priced.filter((tick) => tick.timeMs < read.cursor);
       let cursor = read.cursor;
@@ -1278,7 +1810,7 @@ export async function installTauriStub(
         series = rangeSeriesOf(covered, range);
       }
       const newestBarMs = series.bars[series.bars.length - 1]?.timeMs ?? read.newestBarMs;
-      chartTickRead = { ...read, cursor, heldTicks: [], coveredTicks: covered, newestBarMs };
+      keepChartTickRead(key, { ...read, cursor, heldTicks: [], coveredTicks: covered, newestBarMs });
       const bars = series.bars.map(wireBarOfRange);
       return chartTickBarsEventOf(read, 'rebuilt', bars, hasOlderTicks(read.symbol, cursor, read.priceBasis));
     }
@@ -1381,26 +1913,38 @@ export async function installTauriStub(
     }
 
     /** Publishes a read's opening draw, from which on the read takes the ticks each later quote brings. */
-    function publishOpeningDraw(read: HeldChartTickRead, bars: StubChartTickBar[]): void {
+    function publishOpeningDraw(key: string, read: HeldChartTickRead, bars: StubChartTickBar[]): void {
       const more = hasOlderTicks(read.symbol, read.cursor, read.priceBasis);
       const draw = chartTickBarsEventOf(read, 'opening', bars, more);
       // Async emit, like the host's own read: the command resolves before its bars land.
       setTimeout(() => {
         read.openingEmitted = true;
-        forgetOutgoingOnceOpened();
+        forgetOutgoingOnceOpened(key);
         emit('chart-tick-bars', draw);
       }, opts.historyDelayMs ?? 0);
     }
 
     /**
-     * Publishes what the ticks behind a quote changed, as the host does once it accepts a quote: the read whose
-     * bars the chart draws takes the ticks MT5 recorded since its last read, and draws the bars from its newest one
-     * on. That read is the outgoing one while the chart still draws the bars of the interval before.
+     * Publishes what the ticks behind a quote changed, as the host does once it accepts a quote: every read a
+     * chart holds takes the ticks MT5 recorded since its last read, and draws the bars from its newest one on.
+     * A read whose interval the chart no longer draws is its outgoing one, which keeps following until the new
+     * read's opening lands.
      */
     function publishLiveDrawOf(payload: unknown): void {
-      const liveIsOutgoing = outgoingChartTickRead !== null;
-      const read = liveIsOutgoing ? outgoingChartTickRead : chartTickRead;
-      if (read === null || !read.openingEmitted) {
+      for (const key of [...chartTickReads.keys()]) {
+        publishLiveDrawOfChart(key, payload);
+      }
+    }
+
+    /** Publishes the live draw one chart's read makes of `payload`, if the quote's ticks move any bar of it. */
+    function publishLiveDrawOfChart(key: string, payload: unknown): void {
+      const held = chartTickReads.get(key);
+      if (held === undefined) {
+        return;
+      }
+      const liveIsOutgoing = held.outgoing !== null;
+      const read = held.outgoing ?? held.read;
+      if (!read.openingEmitted) {
         return;
       }
       const quote = payload as { symbol?: unknown; timeMs?: unknown };
@@ -1417,9 +1961,9 @@ export async function installTauriStub(
         return;
       }
       if (liveIsOutgoing) {
-        outgoingChartTickRead = draw.read;
+        keepOutgoingChartTickRead(key, draw.read);
       } else {
-        chartTickRead = draw.read;
+        keepChartTickRead(key, draw.read);
       }
       const more = hasOlderTicks(draw.read.symbol, draw.read.cursor, draw.read.priceBasis);
       const live = chartTickBarsEventOf(draw.read, 'live', draw.bars, more);
@@ -1431,6 +1975,12 @@ export async function installTauriStub(
     // jscpd:ignore-end
 
     function runReactive(cmd: string, args: Record<string, unknown>): unknown {
+      if (CHART_GROUP_COMMANDS.includes(cmd)) {
+        return runChartGroups(cmd, args);
+      }
+      if (CACHED_BARS_COMMANDS.includes(cmd)) {
+        return runCachedBars(cmd, args);
+      }
       if (cmd === 'close_position') {
         // The host answers a close with the id of the command it registered; a fresh one per close keeps them apart.
         return `cmd-close-${++closeSeq}`;
@@ -1531,6 +2081,7 @@ export async function installTauriStub(
           if (opts.historyUnavailable) {
             // The EA could not synchronize the series: a correlated error, no candles.
             emit('history-unavailable', {
+              ...chartIdOf(args.chartId),
               symbol: args.symbol ?? market.symbol,
               timeframe: args.timeframe ?? market.timeframe,
             });
@@ -1538,6 +2089,7 @@ export async function installTauriStub(
           }
           const rec = recorded(args.symbol ?? market.symbol, args.timeframe ?? market.timeframe);
           emit('market-snapshot', {
+            ...chartIdOf(args.chartId),
             symbol: args.symbol ?? market.symbol,
             timeframe: args.timeframe ?? market.timeframe,
             complete: true,
@@ -1562,6 +2114,7 @@ export async function installTauriStub(
           setTimeout(
             () => {
               emit('history-page', {
+                ...chartIdOf(args.chartId),
                 symbol: args.symbol,
                 timeframe: args.timeframe,
                 complete: older.length > 0,
@@ -1583,6 +2136,7 @@ export async function installTauriStub(
         setTimeout(
           () => {
             emit('history-page', {
+              ...chartIdOf(args.chartId),
               symbol: args.symbol,
               timeframe: args.timeframe,
               complete: !exhausted,
@@ -1608,6 +2162,7 @@ export async function installTauriStub(
         setTimeout(() => {
           if (refused) {
             emit('indicator-series-unavailable', {
+              ...chartIdOf(args.chartId),
               key: args.key,
               symbol: args.symbol,
               timeframe,
@@ -1616,6 +2171,7 @@ export async function installTauriStub(
             return;
           }
           emit('indicator-series', {
+            ...chartIdOf(args.chartId),
             key: args.key,
             symbol: args.symbol,
             timeframe,
@@ -1639,6 +2195,7 @@ export async function installTauriStub(
         setTimeout(() => {
           if (refused) {
             emit('indicator-ticks-unavailable', {
+              ...chartIdOf(args.chartId),
               key: args.key,
               symbol: args.symbol,
               message: 'tick history synchronization timed out',
@@ -1646,6 +2203,7 @@ export async function installTauriStub(
             return;
           }
           emit('indicator-ticks', {
+            ...chartIdOf(args.chartId),
             key: args.key,
             symbol: args.symbol,
             fromMs,
@@ -1657,6 +2215,7 @@ export async function installTauriStub(
         return null;
       }
       if (cmd === 'show_chart_tick_bars') {
+        const key = chartReadKeyOf(args);
         const grouping = chartGroupingOf(args.grouping);
         const newestMs = Number(args.newestMs ?? 0);
         const basis = priceBasisOf(args.priceBasis);
@@ -1672,7 +2231,7 @@ export async function installTauriStub(
           }
           const range = { rangeTicks: grouping.count, tickSize };
           const { read, bars } = openingRangeReadOf(args, grouping, priced, range, basis, paneBars, openingBars);
-          publishOpeningDraw(read, bars);
+          publishOpeningDraw(key, read, bars);
           return null;
         }
         const window = openingWindowOf(priced, grouping, openingBars);
@@ -1685,6 +2244,7 @@ export async function installTauriStub(
           grouping.kind === 'seconds' ? blockStartOf(firstHeldSecond, grouping.count) : firstHeldSecond;
         const bars = drawsHeldTicks ? [chartBarOf(heldTicks, heldBarSecond)] : window.bars;
         const read: HeldChartTickRead = {
+          chartId: chartIdValueOf(args.chartId),
           symbol: args.symbol,
           interval: args.interval,
           priceBasis: basis,
@@ -1700,13 +2260,14 @@ export async function installTauriStub(
           coveredTicks: [],
           openingEmitted: false,
         };
-        showChartTickRead(read);
-        publishOpeningDraw(read, bars);
+        showChartTickRead(key, read);
+        publishOpeningDraw(key, read, bars);
         return null;
       }
       if (cmd === 'request_older_chart_tick_bars') {
-        const read = chartTickRead;
-        if (read === null) {
+        const key = chartReadKeyOf(args);
+        const read = chartTickReadOf(key);
+        if (read === undefined) {
           return null;
         }
         if (read.grouping.kind === 'range') {
@@ -1716,7 +2277,7 @@ export async function installTauriStub(
           }
           // The rebuilt series replaces the chart's bars, so it answers every older ask with the whole series.
           const olderBars = Math.max(1, Math.floor(Number(args.olderBars)) || 1);
-          const draw = rebuiltRangeDrawOf(read, { rangeTicks: read.grouping.count, tickSize }, olderBars);
+          const draw = rebuiltRangeDrawOf(key, read, { rangeTicks: read.grouping.count, tickSize }, olderBars);
           setTimeout(() => emit('chart-tick-bars', draw), opts.historyDelayMs ?? 0);
           return null;
         }
@@ -1727,7 +2288,7 @@ export async function installTauriStub(
         const bars = barsBefore(window.bars, read.oldestSecond);
         const cursor = joined[0]?.timeMs ?? read.cursor;
         const oldestSecond = bars[0] === undefined ? read.oldestSecond : bars[0].timeMs / MILLISECONDS_PER_SECOND;
-        chartTickRead = { ...read, cursor, heldTicks: window.heldTicks, oldestSecond };
+        keepChartTickRead(key, { ...read, cursor, heldTicks: window.heldTicks, oldestSecond });
         // An empty draw ends the chart's paging: it has nothing older left to read.
         const more = bars.length > 0 && hasOlderTicks(read.symbol, cursor, read.priceBasis);
         const draw = chartTickBarsEventOf(read, 'older', bars, more);
@@ -1751,15 +2312,27 @@ export async function installTauriStub(
         return null;
       }
       if (cmd === 'search_symbols') {
-        // The broker answers by query; the app listens on the event, as with the real bridge.
-        const query = String(args.query ?? '')
-          .trim()
-          .toLowerCase();
-        const limit = Math.max(1, Math.floor(Number(args.limit)) || 20);
-        const symbols = (opts.brokerSymbols ?? [])
-          .filter((entry) => entry.symbol.toLowerCase().includes(query))
-          .slice(0, limit);
-        emit('symbol-search-result', { query: args.query, source: 'live', symbols });
+        // The bridge holds one search: a newer query replaces an unanswered one, so only the newest answers.
+        // The answer is posted through a MessageChannel task, not a timer: a spec that pauses the
+        // page clock holds setTimeout, so a timer's search would never be answered.
+        newestSymbolSearch += 1;
+        const searchId = newestSymbolSearch;
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => {
+          if (searchId === newestSymbolSearch) {
+            const query = String(args.query ?? '')
+              .trim()
+              .toLowerCase();
+            const limit = Math.max(1, Math.floor(Number(args.limit)) || 20);
+            const symbols = (opts.brokerSymbols ?? [])
+              .filter((entry) => entry.symbol.toLowerCase().includes(query))
+              .slice(0, limit);
+            emit('symbol-search-result', { query: args.query, source: 'live', symbols });
+          }
+          channel.port1.close();
+          channel.port2.close();
+        };
+        channel.port2.postMessage(null);
         return null;
       }
       throw new Error(`E2E Tauri stub: command "${cmd}" marked reactive but has no handler.`);
@@ -1824,8 +2397,7 @@ export async function installTauriStub(
       }
       // The chart's tick reads: stopping them publishes nothing, as the host's own stop answers nothing.
       if (cmd === 'stop_chart_tick_bars') {
-        chartTickRead = null;
-        outgoingChartTickRead = null;
+        chartTickReads.delete(chartReadKeyOf(args));
       }
       // The folder pick's chosen terminal, recorded for assertions.
       if (cmd === 'choose_mt5_installation') {
@@ -2065,6 +2637,32 @@ export async function stubChartSettingOverrides(page: Page): Promise<Record<stri
   return page.evaluate(
     (key) => JSON.parse(sessionStorage.getItem(key) ?? '{}') as Record<string, object>,
     STUB_CHART_SETTING_OVERRIDES_KEY,
+  );
+}
+
+/** The saved chart groups the stub's backend holds right now, as `load_chart_groups` answers them. */
+export async function storedChartGroups(page: Page): Promise<StubChartGroup[]> {
+  return page.evaluate(
+    (key) => JSON.parse(sessionStorage.getItem(key) ?? '[]') as StubChartGroup[],
+    STUB_CHART_GROUPS_KEY,
+  );
+}
+
+/** The storage key the chart bar cache is kept under, matching the stub's own key. */
+export const STUB_CACHED_BARS_KEY = `${STUB_CHART_GROUPS_KEY}-cached-bars`;
+
+/** One chart's cached bars as the stub's backend keeps them: what they describe and the bars themselves. */
+type StubCachedBars = {
+  symbol: string;
+  interval: string;
+  bars: unknown[];
+};
+
+/** The cached bars the stub's backend holds right now, keyed by chart and account. */
+export async function storedCachedBars(page: Page): Promise<Record<string, StubCachedBars>> {
+  return page.evaluate(
+    (key) => JSON.parse(sessionStorage.getItem(key) ?? '{}') as Record<string, StubCachedBars>,
+    STUB_CACHED_BARS_KEY,
   );
 }
 

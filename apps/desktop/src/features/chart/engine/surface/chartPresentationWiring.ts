@@ -13,8 +13,10 @@ import type { PriceAxisTagsPrimitive } from '../quotes/priceAxisTagsPrimitive';
 import type { PriceLineController } from '../quotes/priceLineController';
 import type { DrawingMagnet } from '../tools/drawingMagnet';
 import { ChartToolSet } from '../tools/toolSet';
+import { createSyncedViewPane } from '../viewport/chartSyncedViewPane';
 import { ChartZoom } from '../viewport/chartZoom';
 import { ChartZoomViewport } from '../viewport/chartZoomViewport';
+import { SyncedView } from '../viewport/syncedView';
 import type { ViewportController } from '../viewport/viewportController';
 import type { ChartSizedLineAppearance } from './chartAppearance';
 import { ChartAppearanceController } from './chartAppearanceController';
@@ -93,6 +95,8 @@ export interface ChartPresentation extends ChartToolLayer {
   readonly appearance: ChartAppearanceController;
   readonly liveBars: ChartLiveBars;
   readonly zoom: ChartZoom;
+  /** The slots this chart shows and the slot the user clicked, as another chart's view reads them. */
+  readonly syncedView: SyncedView;
 }
 
 /**
@@ -103,14 +107,17 @@ export interface ChartPresentation extends ChartToolLayer {
  */
 export function createChartPresentation(input: ChartPresentationInput): ChartPresentation {
   const readouts = createReadouts(input);
-  const history = createHistory(input, readouts);
+  // The one framing of the time scale the zoom and the synced view both read and write through.
+  const frames = new ChartZoomViewport(input.view, input.data);
+  const syncedView = createSyncedView(input, frames, () => history);
+  const history = createHistory(input, readouts, syncedView);
   const toolLayer = createToolLayer(input, readouts, () => zoom);
   const scaleControls = new PriceScaleController(input.host, input.chart, input.candles);
   const scales = createScales(input, readouts, scaleControls);
   const appearance = new ChartAppearanceController(input.chart, input.view, scaleControls);
-  const liveBars = createLiveBars(input);
-  const zoom = createZoom(input, scaleControls);
-  return { ...toolLayer, history, readouts, scaleControls, scales, appearance, liveBars, zoom };
+  const liveBars = createLiveBars(input, syncedView);
+  const zoom = createZoom(input, frames, scaleControls);
+  return { ...toolLayer, history, readouts, scaleControls, scales, appearance, liveBars, zoom, syncedView };
 }
 
 /**
@@ -118,11 +125,34 @@ export function createChartPresentation(input: ChartPresentationInput): ChartPre
  * scale and hold their prices on the pane's own series. A price scale they wrote leaves the `A` button showing
  * the scale as it is now, and the chart repainting what it draws from it.
  */
-function createZoom(input: ChartPresentationInput, scaleControls: PriceScaleController): ChartZoom {
-  return new ChartZoom(new ChartZoomViewport(input.view, input.data), seriesOnPane(input), () => {
+function createZoom(
+  input: ChartPresentationInput,
+  frames: ChartZoomViewport,
+  scaleControls: PriceScaleController,
+): ChartZoom {
+  return new ChartZoom(frames, seriesOnPane(input), () => {
     scaleControls.sync();
     input.repaint();
   });
+}
+
+/**
+ * The chart's synced view: the whole slots on screen and the slot the user clicked, which it reports, and the
+ * moment or range another chart may ask it to show. It drives the pane through the same framing the zoom uses.
+ */
+function createSyncedView(
+  input: ChartPresentationInput,
+  frames: ChartZoomViewport,
+  history: () => ChartHistory,
+): SyncedView {
+  const pane = createSyncedViewPane({
+    view: input.view,
+    data: input.data,
+    frames,
+    drawsOwnBars: () => input.chartTypeBars.drawsOwnBars,
+    history,
+  });
+  return new SyncedView(pane);
 }
 
 /** The series a frame's prices are held on: the candles on the price pane, an own pane's own series. */
@@ -136,7 +166,7 @@ function seriesOnPane(input: ChartPresentationInput): (paneId: DrawingPaneId) =>
 }
 
 /** The bar history the chart scrolls back through, re-anchored as pages of older bars arrive. */
-function createHistory(input: ChartPresentationInput, readouts: ChartReadouts): ChartHistory {
+function createHistory(input: ChartPresentationInput, readouts: ChartReadouts, syncedView: SyncedView): ChartHistory {
   return new ChartHistory({
     chart: input.chart,
     view: input.view,
@@ -150,6 +180,8 @@ function createHistory(input: ChartPresentationInput, readouts: ChartReadouts): 
       readouts.refresh();
       input.repaint();
     },
+    // A new series may still be reset before the view holds, so the follower realigns once the view has settled.
+    viewSettled: () => syncedView.barsChanged(),
   });
 }
 
@@ -252,14 +284,18 @@ function createScales(
 }
 
 /** The live bar the candles feed, and the bars a chart type draws from them while one is the bar style. */
-function createLiveBars(input: ChartPresentationInput): ChartLiveBars {
+function createLiveBars(input: ChartPresentationInput, syncedView: SyncedView): ChartLiveBars {
   return new ChartLiveBars(input.host, input.chartTypeBars, {
     chart: input.chart,
     data: input.data,
     view: input.view,
     isDisposed: input.isRemoved,
     resetView: input.resetView,
-    barsChanged: input.barsChanged,
+    // The live candle has moved the pane by now, so the follower realigns after the chart caught up with it.
+    barsChanged: () => {
+      input.barsChanged();
+      syncedView.barsChanged();
+    },
     liveBarChanged: () => input.chartIndicators.runtime.liveBarChanged(),
   });
 }

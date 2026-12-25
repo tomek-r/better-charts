@@ -31,12 +31,12 @@ pub use limits::{
     max_estimated_profile_ticks, max_frame_bytes, max_ticks_per_page, min_frame_bytes,
 };
 pub use market::{
-    BarUpdate, BrokerSymbol, ChartFeedRequest, FootprintBarCounts, FootprintCarry, FootprintLevel,
-    FootprintSide, HistoryRequest, HistorySnapshot, MarketCandle, MarketTick, PriceBasis,
-    QuoteSession, QuoteUpdate, SymbolInfoRequest, SymbolInfoResult, SymbolSearchRequest,
-    SymbolSearchResult, TickFootprintHistoryRequest, TickFootprintHistorySnapshot,
-    TickHistoryRequest, TickHistorySnapshot, TickPriceCount, TickPriceHistoryRequest,
-    TickPriceHistorySnapshot, TickStream,
+    BarUpdate, BrokerSymbol, ChartFeedRequest, ChartFeedsRequest, FootprintBarCounts,
+    FootprintCarry, FootprintLevel, FootprintSide, HistoryRequest, HistorySnapshot, MarketCandle,
+    MarketTick, PriceBasis, QuoteSession, QuoteUpdate, SymbolInfoRequest, SymbolInfoResult,
+    SymbolSearchRequest, SymbolSearchResult, TickFootprintHistoryRequest,
+    TickFootprintHistorySnapshot, TickHistoryRequest, TickHistorySnapshot, TickPriceCount,
+    TickPriceHistoryRequest, TickPriceHistorySnapshot, TickStream, MAX_CHART_FEEDS,
 };
 pub use orders::{
     protective_price, validate_stop_distances, OrderCancelRequest, OrderCheckError,
@@ -103,6 +103,7 @@ pub enum MessageType {
     HistoryRequest,
     HistorySnapshot,
     ChartFeedRequest,
+    ChartFeedsRequest,
     BarUpdate,
     SymbolSearchRequest,
     SymbolSearchResult,

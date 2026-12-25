@@ -5,7 +5,8 @@ import { useEventCallback } from '../../shared/identity/useEventCallback';
 import { accountEnvironment, environmentLabel } from '../account-badge/accountEnvironment';
 import { useBridgeSessionStores } from '../bridge/BridgeSessionProvider';
 import { useBridgeAccount, useBridgeAccountSelector, useBridgeConnectionSelector } from '../bridge/bridgeSelectors';
-import { useResetOrderTicket } from '../order-ticket/lifecycle/useResetOrderTicket';
+import { useOpenCharts } from '../open-charts/OpenChartsProvider';
+import { clearChartAccountLeftovers, useResetOrderTicket } from '../order-ticket/lifecycle/useResetOrderTicket';
 import { AccountSwitchDialog } from './AccountSwitchDialog';
 
 type AccountIdentity = Pick<AccountSnapshot, 'accountLogin' | 'brokerServer'>;
@@ -45,9 +46,10 @@ function LiveAccountSwitchDialog({ message, onDismiss }: { message: string; onDi
 /**
  * Detects an MT5 login/server change and drops everything bound to the old
  * account: staged and draft orders, sizing previews, OrderCheck/review state
- * and pending modifications. Chart symbol, timeframe, layout and drawing tools
- * stay. The previous identity is remembered across disconnects (the account
- * store clears on disconnect), so a reconnect to the same account is silent.
+ * and every open chart's pending modification and overlay drag. Chart symbol,
+ * timeframe, layout and drawing tools stay. The previous identity is remembered
+ * across disconnects (the account store clears on disconnect), so a reconnect
+ * to the same account is silent.
  */
 export function AccountSwitchGuard() {
   const accountIdentity = useBridgeAccountSelector(
@@ -56,6 +58,7 @@ export function AccountSwitchGuard() {
     ),
   );
   const { account: accountStore } = useBridgeSessionStores();
+  const charts = useOpenCharts();
   const resetTradingTicket = useResetOrderTicket();
   const lastIdentity = useRef<AccountIdentity | undefined>(undefined);
   const [notice, setNotice] = useState<string>();
@@ -63,6 +66,10 @@ export function AccountSwitchGuard() {
 
   const announceSwitch = useEventCallback(() => {
     resetTradingTicket();
+    // The account was every chart's, so each open chart drops what it still awaited from it.
+    for (const chart of charts) {
+      clearChartAccountLeftovers(chart.workspace);
+    }
     const account = accountStore.getState().account;
     if (account) {
       setNotice(accountSwitchMessage(account));

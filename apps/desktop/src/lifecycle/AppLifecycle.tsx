@@ -1,7 +1,8 @@
 import { useMemo, useRef } from 'react';
 import { useBridgeSessionHandles } from '../features/bridge/BridgeSessionProvider';
+import { useSharedBridge } from '../features/bridge/SharedBridgeProvider';
 import { useChartWorkspaceRuntime } from '../features/chart/ChartWorkspaceProvider';
-import { useExecutionActions } from '../features/execution/ExecutionProvider';
+import { useActiveChartSymbolRef } from '../features/open-charts/OpenChartsProvider';
 import { useOrderTicketStores } from '../features/order-ticket/draft/orderTicketContext';
 import {
   useOrderTicketChartActions,
@@ -10,21 +11,22 @@ import {
 import {
   LifecycleAccountAndCheck,
   LifecycleBootstrapAndGestures,
-  LifecycleChartMarket,
-  LifecycleInitialization,
-  LifecyclePortfolioStream,
+  LifecycleExecution,
+  LifecycleTicketChartReset,
   LifecycleTicketEntry,
   LifecycleTicketPreviewAndMirror,
 } from './AppLifecycleEffects';
 
 /**
- * Keeps cross-domain lifecycle effects in their frozen registration order.
- * Only the child whose effects read a given store field subscribes to it.
+ * Keeps the effects the window runs once — whatever chart is active — in their frozen registration order.
+ * Only the child whose effects read a given store field subscribes to it; every chart's own effects run
+ * in its ChartLifecycle, before this.
  */
 export function AppLifecycle() {
   const workspace = useChartWorkspaceRuntime();
   const session = useBridgeSessionHandles();
-  const execution = useExecutionActions();
+  const sharedBridge = useSharedBridge();
+  const activeChartSymbol = useActiveChartSymbolRef();
   const ticketActions = useOrderTicketChartActions();
   const ticketControls = useOrderTicketChartControls();
   const stores = useOrderTicketStores();
@@ -51,25 +53,19 @@ export function AppLifecycle() {
 
   return (
     <>
-      <LifecycleInitialization workspace={workspace} session={session} execution={execution} />
-      <LifecyclePortfolioStream session={session} workspace={workspace} ticket={ticketActions} />
-      <LifecycleChartMarket workspace={workspace} session={session} ticket={ticketActions} />
-      <LifecycleAccountAndCheck
-        workspace={workspace}
-        session={session}
-        controls={ticketControls}
-        accountRefs={accountRefs}
-      />
+      <LifecycleExecution />
+      <LifecycleAccountAndCheck session={session} accountRefs={accountRefs} />
+      <LifecycleTicketChartReset session={session} controls={ticketControls} />
       <LifecycleTicketEntry />
       <LifecycleBootstrapAndGestures
         workspace={workspace}
-        session={session}
         accountRefs={accountRefs}
         ticketActions={ticketActions}
-        ticketControls={ticketControls}
         bridgeTicket={bridgeTicket}
+        sharedBridge={sharedBridge}
+        currentSymbol={activeChartSymbol}
       />
-      <LifecycleTicketPreviewAndMirror workspace={workspace} session={session} execution={execution} />
+      <LifecycleTicketPreviewAndMirror workspace={workspace} session={session} />
     </>
   );
 }

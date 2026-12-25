@@ -4,13 +4,13 @@
 use super::*;
 use trading_core::volume_profile::RowLayout;
 
-const WAIT: Duration = Duration::from_secs(2);
+pub(super) const WAIT: Duration = Duration::from_secs(2);
 
 /// What the history reader says about a ticks page it could not synchronize.
-const TICKS_SYNC_TIMEOUT: &str = "tick history synchronization timed out";
+pub(super) const TICKS_SYNC_TIMEOUT: &str = "tick history synchronization timed out";
 
 /// One tick as the history reader writes it, with distinguishable quotes.
-fn tick_json(time_ms: i64, bid: &str, ask: &str) -> serde_json::Value {
+pub(super) fn tick_json(time_ms: i64, bid: &str, ask: &str) -> serde_json::Value {
     serde_json::json!({
         "time_ms": time_ms,
         "bid": bid,
@@ -34,7 +34,7 @@ fn show_chart_symbol(harness: &BridgeHarness, symbol: &str) {
 }
 
 /// Every `indicator-ticks` payload emitted so far, in emission order.
-fn ticks_events(harness: &BridgeHarness) -> Vec<serde_json::Value> {
+pub(super) fn ticks_events(harness: &BridgeHarness) -> Vec<serde_json::Value> {
     harness
         .events
         .events()
@@ -44,25 +44,9 @@ fn ticks_events(harness: &BridgeHarness) -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// Queues one ticks read through the command and reads the page the history
-/// connection wrote for it.
-async fn write_ticks_page(
-    harness: &BridgeHarness,
-    service: &mut BridgeClient,
-    key: &str,
-    from_ms: i64,
-    to_ms: i64,
-    max_ticks: u32,
-) -> (String, TickHistoryRequest) {
-    request_indicator_ticks_inner(
-        &harness.state,
-        key.to_owned(),
-        "EURUSD".into(),
-        from_ms,
-        to_ms,
-        max_ticks,
-    )
-    .expect("ticks queued");
+/// Reads the one ticks page the history connection wrote and asserts what the
+/// route promises of it.
+pub(super) async fn read_ticks_page(service: &mut BridgeClient) -> (String, TickHistoryRequest) {
     let page = service.recv(WAIT).await.expect("ticks page on the wire");
     assert_eq!(page.message_type, MessageType::TickHistoryRequest);
     assert!(page.id.starts_with("rust-indicator-ticks-"));
@@ -74,8 +58,30 @@ async fn write_ticks_page(
     (page.id, request)
 }
 
+/// Queues one ticks read of `EURUSD` on `chart` through the command, and reads
+/// the page the history connection wrote for it.
+pub(super) async fn write_ticks_page(
+    chart: &BridgeState,
+    service: &mut BridgeClient,
+    key: &str,
+    from_ms: i64,
+    to_ms: i64,
+    max_ticks: u32,
+) -> (String, TickHistoryRequest) {
+    request_indicator_ticks_inner(
+        chart,
+        key.to_owned(),
+        "EURUSD".into(),
+        from_ms,
+        to_ms,
+        max_ticks,
+    )
+    .expect("ticks queued");
+    read_ticks_page(service).await
+}
+
 /// Answers a ticks page the way the history reader does.
-async fn send_ticks_snapshot(
+pub(super) async fn send_ticks_snapshot(
     service: &mut BridgeClient,
     session: &str,
     request_id: &str,
@@ -125,7 +131,7 @@ struct VolumeTicksPage {
 async fn queue_volume_ticks_page() -> VolumeTicksPage {
     let (mut attached, session) = attach_with_eurusd_chart().await;
     let (request_id, request) = write_ticks_page(
-        &attached.harness,
+        &attached.harness.state,
         &mut attached.service,
         "volume-100",
         1_000,
@@ -197,6 +203,11 @@ async fn ticks_page_is_written_with_its_range_and_published_on_its_own_event() {
         "the ticks must be published"
     );
     let page = emitted(&attached.harness, "indicator-ticks");
+    assert_eq!(
+        page["chartId"],
+        attached.harness.state.chart_id.as_str(),
+        "the page names the chart that asked for it"
+    );
     assert_eq!(page["key"], "volume-100");
     assert_eq!(page["symbol"], "EURUSD");
     assert_eq!(page["fromMs"], 1_000);
@@ -224,7 +235,7 @@ async fn ticks_page_is_written_with_its_range_and_published_on_its_own_event() {
     assert!(state.pending_tick_profile.lock().unwrap().is_none());
     assert!(state.expected_tick_profile.lock().unwrap().is_none());
     assert!(state.tick_controller.lock().unwrap().active.is_none());
-    assert!(ticks_slots(state).take_awaited(&request_id).is_none());
+    assert!(ticks_slots(state).take_only_awaited(&request_id).is_none());
 }
 
 #[tokio::test]
@@ -471,7 +482,7 @@ async fn a_second_request_for_one_key_drops_the_first_response() {
     let (mut attached, session) = attach_with_eurusd_chart().await;
 
     let replaced = write_ticks_page(
-        &attached.harness,
+        &attached.harness.state,
         &mut attached.service,
         "volume-100",
         1_000,
@@ -480,7 +491,7 @@ async fn a_second_request_for_one_key_drops_the_first_response() {
     )
     .await;
     let current = write_ticks_page(
-        &attached.harness,
+        &attached.harness.state,
         &mut attached.service,
         "volume-100",
         3_000,
@@ -544,6 +555,11 @@ async fn correlated_ticks_error_reports_unavailable_and_keeps_the_session() {
         "the failed page must be reported"
     );
     let unavailable = emitted(&attached.harness, "indicator-ticks-unavailable");
+    assert_eq!(
+        unavailable["chartId"],
+        attached.harness.state.chart_id.as_str(),
+        "the failure names the chart that asked for it"
+    );
     assert_eq!(unavailable["key"], "volume-100");
     assert_eq!(unavailable["symbol"], "EURUSD");
     assert_eq!(unavailable["message"], TICKS_SYNC_TIMEOUT);
@@ -553,7 +569,7 @@ async fn correlated_ticks_error_reports_unavailable_and_keeps_the_session() {
     // The EA session and the tick profile's slots stay as they were.
     assert_ea_session_alive(&mut attached, "hb-ticks", 1).await;
     assert!(ticks_slots(&attached.harness.state)
-        .take_awaited(&request_id)
+        .take_only_awaited(&request_id)
         .is_none());
 }
 

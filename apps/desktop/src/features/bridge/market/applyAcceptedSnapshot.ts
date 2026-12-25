@@ -4,7 +4,7 @@ import type { Mt5DataAdapter } from '../../chart/engine/bars/mt5DataAdapter';
 import type { MarketSnapshot } from '../../../shared/bridge/types';
 import { DEFAULT_TIMEFRAME } from '../../../shared/bridge/timeframes';
 import { isTickBuiltInterval, seriesTimeframeOf } from '../../../shared/bridge/chartIntervals';
-import type { BridgeSessionState } from '../useBridgeSession';
+import type { BridgeSessionState } from '../bridgeSession';
 
 export const NONE_VALID_CANDLES_MESSAGE = 'MT5 returned candles, but none of them contain valid OHLC values.';
 
@@ -19,6 +19,7 @@ type SnapshotTarget = {
     | 'latestCandleRef'
     | 'setLatestCandle'
     | 'setChartError'
+    | 'setSavedBarsShown'
     | 'mt5TimeframeRef'
   >;
 };
@@ -70,6 +71,7 @@ export function applyAcceptedSnapshot(
     latestCandleRef,
     setLatestCandle,
     setChartError,
+    setSavedBarsShown,
   } = session;
   const timeframe = accepted.timeframe ?? DEFAULT_TIMEFRAME;
   // The bridge and the EA know native series only: an aggregated interval is acknowledged and
@@ -86,6 +88,8 @@ export function applyAcceptedSnapshot(
   currentTimeframe.current = timeframe;
   latestCandleRef.current = accepted.candles[accepted.candles.length - 1];
   setLatestCandle(latestCandleRef.current);
+  // The live window's bars replace the saved picture whole, so it is off the chart from here on.
+  setSavedBarsShown(false);
   chartRef.current?.setSymbol(accepted.symbol ?? '');
   const preserved = chartRef.current?.replaceHistory(accepted.candles, { timeframe, viewportMode }) ?? false;
   if (replaced && !preserved) {

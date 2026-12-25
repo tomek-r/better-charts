@@ -56,6 +56,10 @@ pub struct HelloPayload {
     /// only when both peers advertise it.
     #[serde(default)]
     pub tick_stream: bool,
+    /// The EA follows the feed of every open chart, listed by
+    /// `chart_feeds_request`; used only when both peers advertise it.
+    #[serde(default)]
+    pub chart_feeds: bool,
     /// Standard MT5 periods supported by this EA.
     pub supported_timeframes: Vec<String>,
 }
@@ -83,6 +87,10 @@ pub struct HelloAckPayload {
     /// only when both peers advertise it.
     #[serde(default)]
     pub tick_stream: bool,
+    /// The EA follows the feed of every open chart, listed by
+    /// `chart_feeds_request`; used only when both peers advertise it.
+    #[serde(default)]
+    pub chart_feeds: bool,
 }
 
 /// The history reader's handshake on its own connection: it names the EA
@@ -199,6 +207,11 @@ pub struct HeartbeatPayload {
     /// older EAs, which Rust treats as unknown and fails closed.
     #[serde(default)]
     pub market_session: Option<MarketSessionStatus>,
+    /// The trade session of every symbol the EA follows, the active symbol's
+    /// included; absent on EAs that follow one feed. The order gate reads
+    /// `market_session` alone.
+    #[serde(default)]
+    pub market_sessions: Option<Vec<MarketSessionStatus>>,
     /// The broker server's UTC offset in minutes, reported by the EA itself
     /// (`TimeTradeServer() - TimeGMT()` rounded to 15 minutes). Absent on older
     /// EAs; it is a heartbeat field because DST can change it mid-session.
@@ -206,10 +219,30 @@ pub struct HeartbeatPayload {
     pub broker_utc_offset_minutes: Option<i32>,
 }
 
+const INVALID_MARKET_SESSIONS: &str = "invalid market sessions";
+
+/// At most one session per followed feed, each valid and named once.
+fn validate_market_sessions(sessions: &[MarketSessionStatus]) -> Result<(), &'static str> {
+    if sessions.len() > super::MAX_CHART_FEEDS {
+        return Err(INVALID_MARKET_SESSIONS);
+    }
+    let mut symbols = std::collections::HashSet::new();
+    for session in sessions {
+        session.validate().map_err(|_| INVALID_MARKET_SESSIONS)?;
+        if !symbols.insert(session.symbol.as_str()) {
+            return Err(INVALID_MARKET_SESSIONS);
+        }
+    }
+    Ok(())
+}
+
 impl HeartbeatPayload {
     pub fn validate(&self) -> Result<(), &'static str> {
         if let Some(session) = self.market_session.as_ref() {
             session.validate()?;
+        }
+        if let Some(sessions) = self.market_sessions.as_deref() {
+            validate_market_sessions(sessions)?;
         }
         if let Some(offset) = self.broker_utc_offset_minutes {
             if offset % 15 != 0 || offset.abs() > 14 * 60 {

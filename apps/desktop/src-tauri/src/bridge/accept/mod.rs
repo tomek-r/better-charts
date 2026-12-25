@@ -11,7 +11,7 @@ use std::sync::Arc;
 use trading_core::margin_projection::{
     classify_margin_risk, project_margin_after_fill, MarginLevelsUnit,
 };
-use trading_core::protocol::ReconcileRequest;
+use trading_core::protocol::{ReconcileRequest, SymbolInfoRequest};
 
 mod market;
 mod reconciliation;
@@ -58,36 +58,70 @@ pub(crate) fn accept_symbol_search_result(
     })
 }
 
+/// The open chart whose awaited symbol metadata request `result` answers, with
+/// the view to publish for that chart.
+pub(crate) struct AcceptedSymbolInfo {
+    pub(crate) chart: BridgeState,
+    pub(crate) view: BrokerSymbolView,
+}
+
+/// Accepts the current expected symbol metadata result of every open chart that
+/// awaits it, mirrors the symbol into the persistent local cache once, and
+/// answers each of those charts with the view. A chart with a queued newer
+/// request gets nothing; an id no open chart awaits answers nobody.
 pub(crate) fn accept_symbol_info(
     state: &BridgeState,
     result: SymbolInfoResult,
-) -> Result<Option<BrokerSymbolView>, &'static str> {
-    if state
+) -> Result<Vec<AcceptedSymbolInfo>, &'static str> {
+    let mut accepted = Vec::new();
+    for (chart, expected_id, request) in awaiting_symbol_info(state, &result.request_id) {
+        if awaits_newer_symbol_info(&chart) {
+            continue;
+        }
+        result.validate(&expected_id, &request)?;
+        *chart
+            .expected_symbol_info
+            .lock()
+            .expect("symbol info mutex poisoned") = None;
+        accepted.push(AcceptedSymbolInfo {
+            chart,
+            view: result.symbol_info.clone().into(),
+        });
+    }
+    if !accepted.is_empty() {
+        state.remember_symbols([result.symbol_info]);
+    }
+    Ok(accepted)
+}
+
+/// Whether the chart already queued a newer symbol metadata lookup, which makes
+/// the answer of the one it awaits stale.
+fn awaits_newer_symbol_info(chart: &BridgeState) -> bool {
+    chart
         .pending_symbol_info
         .lock()
         .expect("symbol info mutex poisoned")
         .is_some()
-    {
-        return Ok(None);
-    }
-    let expected = state
-        .expected_symbol_info
-        .lock()
-        .expect("symbol info mutex poisoned")
-        .clone();
-    let Some((expected_id, request)) = expected else {
-        return Ok(None);
-    };
-    if result.request_id != expected_id {
-        return Ok(None);
-    }
-    result.validate(&expected_id, &request)?;
-    *state
-        .expected_symbol_info
-        .lock()
-        .expect("symbol info mutex poisoned") = None;
-    state.remember_symbols([result.symbol_info.clone()]);
-    Ok(Some(result.symbol_info.into()))
+}
+
+/// Every open chart awaiting `request_id` as its symbol metadata answer, with
+/// the expected id and request each validates against.
+fn awaiting_symbol_info(
+    state: &BridgeState,
+    request_id: &str,
+) -> Vec<(BridgeState, String, SymbolInfoRequest)> {
+    state
+        .open_charts()
+        .into_iter()
+        .filter_map(|chart| {
+            let (expected_id, request) = chart
+                .expected_symbol_info
+                .lock()
+                .expect("symbol info mutex poisoned")
+                .clone()?;
+            (expected_id == request_id).then_some((chart, expected_id, request))
+        })
+        .collect()
 }
 
 struct MarginAfterFill {
@@ -381,12 +415,7 @@ fn report_protocol_error(
         return;
     }
     invalidate_validated_order_check(state);
-    state
-        .tick_controller
-        .lock()
-        .expect("tick controller mutex poisoned")
-        .end_session();
-    clear_profile_bar_slots(state);
+    end_chart_profiles(state);
     publish(events, state, |status| {
         status.state = BridgeConnectionState::ProtocolError;
         status.message = Some(message.into());
@@ -490,22 +519,37 @@ pub(crate) fn end_current_session(
 }
 
 /// Forgets every request in flight that belongs to the session: the history
-/// window, the queued chart feed, the profile requests, the symbol lookups, and
-/// the account, portfolio and risk snapshots. The caller holds `session_work`.
+/// window, the symbol metadata and the profile requests of every open chart,
+/// the queued chart feeds, the symbol lookups, and the account, portfolio and
+/// risk snapshots. The caller holds `session_work`.
 pub(crate) fn clear_request_slots(state: &BridgeState) {
-    *state
-        .pending_history
-        .lock()
-        .expect("history mutex poisoned") = None;
-    *state
-        .expected_history
-        .lock()
-        .expect("history mutex poisoned") = None;
+    for chart in state.open_charts() {
+        *chart
+            .pending_history
+            .lock()
+            .expect("history mutex poisoned") = None;
+        *chart
+            .expected_history
+            .lock()
+            .expect("history mutex poisoned") = None;
+        *chart
+            .pending_symbol_info
+            .lock()
+            .expect("symbol info mutex poisoned") = None;
+        *chart
+            .expected_symbol_info
+            .lock()
+            .expect("symbol info mutex poisoned") = None;
+        clear_profile_request_slots(&chart);
+    }
     *state
         .pending_chart_feed
         .lock()
         .expect("chart feed mutex poisoned") = None;
-    clear_profile_request_slots(state);
+    *state
+        .pending_chart_feeds
+        .lock()
+        .expect("chart feeds mutex poisoned") = None;
     *state
         .pending_symbol_search
         .lock()
@@ -514,18 +558,24 @@ pub(crate) fn clear_request_slots(state: &BridgeState) {
         .expected_symbol_search
         .lock()
         .expect("symbol search mutex poisoned") = None;
-    *state
-        .pending_symbol_info
-        .lock()
-        .expect("symbol info mutex poisoned") = None;
-    *state
-        .expected_symbol_info
-        .lock()
-        .expect("symbol info mutex poisoned") = None;
     *state.account.lock().expect("account mutex poisoned") = None;
     *state.portfolio.lock().expect("portfolio mutex poisoned") = None;
     *state.pending_risk.lock().expect("risk mutex poisoned") = None;
     *state.expected_risk.lock().expect("risk mutex poisoned") = None;
+}
+
+/// Ends the tick profile of every open chart: no controller serves the session
+/// that asked for its pages any more, and no profile bar page stays queued or
+/// awaited.
+fn end_chart_profiles(state: &BridgeState) {
+    for chart in state.open_charts() {
+        chart
+            .tick_controller
+            .lock()
+            .expect("tick controller mutex poisoned")
+            .end_session();
+        clear_profile_bar_slots(&chart);
+    }
 }
 
 /// How a session ended: the peer went away, or it broke the protocol and the
@@ -627,17 +677,21 @@ fn end_session(
     );
     invalidate_validated_order_check(state);
     clear_request_slots(state);
-    state
-        .tick_controller
-        .lock()
-        .expect("tick controller mutex poisoned")
-        .end_session();
-    *state.quote.lock().expect("quote mutex poisoned") = None;
+    end_chart_profiles(state);
+    clear_open_chart_quotes(state);
     if matches!(ending, SessionEnding::Disconnected) {
         // Session close (F-1) for a lost connection: the in-flight command is
         // journaled `unknown` (never retried automatically) and every queued
         // command is dropped with a `QueueDropped` journal event — never
         // replayed into a future session.
         adapter.session_closed();
+    }
+}
+
+/// Drops the quote every open chart holds: a quote of the ended session says
+/// nothing about the next one.
+fn clear_open_chart_quotes(state: &BridgeState) {
+    for chart in state.open_charts() {
+        *chart.quote.lock().expect("quote mutex poisoned") = None;
     }
 }

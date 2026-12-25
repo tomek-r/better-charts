@@ -37,6 +37,21 @@ pub(crate) struct Inbound<'a> {
     pub(crate) session_id: &'a str,
 }
 
+impl<'a> Inbound<'a> {
+    /// The same frame's context, working on `chart`.
+    pub(crate) fn on_chart<'c>(&self, chart: &'c BridgeState) -> Inbound<'c>
+    where
+        'a: 'c,
+    {
+        Inbound {
+            events: self.events,
+            state: chart,
+            adapter: self.adapter,
+            session_id: self.session_id,
+        }
+    }
+}
+
 /// The transport halves of one accepted connection plus the accept number that
 /// keeps the session id its handshake answers unique. A handshake takes them as
 /// one handle: it is the handshake that sets the frame budget its negotiation

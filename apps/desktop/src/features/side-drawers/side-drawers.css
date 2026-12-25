@@ -12,9 +12,9 @@
 /* Right-edge icon strip, mirroring the left tool rail. */
 .side-drawer-strip {
   position: fixed;
-  /* 68px topbar + 8px: the strip top edge sits on the chart card's top line,
-     same distance from the topbar as the card. */
-  top: 76px;
+  /* 32px tab bar + 68px topbar + 8px: the strip top edge sits on the chart card's top
+     line, the same distance from the header as the card. */
+  top: calc(76px + var(--tab-bar-height));
   right: 0;
   bottom: 0;
   z-index: 25;
@@ -45,16 +45,16 @@
    finishes) so it cannot catch pointer events, focus, or Playwright hits. */
 .side-drawer {
   position: fixed;
-  /* 68px topbar + 8px: the drawer top edge sits on the chart card's top line,
-     same distance from the topbar as the card. */
-  top: 76px;
+  /* 32px tab bar + 68px topbar + 8px: the drawer top edge sits on the chart card's top
+     line, the same distance from the header as the card. */
+  top: calc(76px + var(--tab-bar-height));
   right: calc(var(--side-drawer-strip-width) + var(--side-drawer-gap));
   bottom: 0;
   width: var(--side-drawer-width);
   overflow-y: auto;
   z-index: 20;
-  /* 8px top inside the drawer keeps the panel content at 84px (68 + 16) from the
-     window top, unchanged when the drawer edge moved down. */
+  /* 8px top inside the drawer keeps the panel content one 8px gap below the drawer's own
+     top edge, unchanged when the drawer edge moved down. */
   padding: 8px 8px 8px;
   border-radius: var(--border-radius);
   transform: translateX(100%);
@@ -78,8 +78,8 @@
    mirrors the drawer's anchoring, so widening the drawer moves the handle left. */
 .side-drawer-resize-handle {
   position: fixed;
-  /* 68px topbar + 8px: same top line as the drawer it resizes. */
-  top: 76px;
+  /* 32px tab bar + 68px topbar + 8px: same top line as the drawer it resizes. */
+  top: calc(76px + var(--tab-bar-height));
   bottom: 0;
   right: calc(var(--side-drawer-strip-width) + var(--side-drawer-gap) + var(--side-drawer-width));
   width: var(--side-drawer-gap);

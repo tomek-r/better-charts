@@ -17,6 +17,7 @@ import {
 } from './helpers/startupChart';
 import {
   brokerSymbolFixture,
+  gotoWithStub,
   installTauriStub,
   pushBridgeStatus,
   pushEvent,
@@ -50,6 +51,32 @@ const refusals: Array<[string, BridgeStatus[]]> = [
     ],
   ],
 ];
+
+/** The loading screen's title: its presence in the document at any moment means the screen was shown. */
+const loadingScreenTitle = 'Loading market data';
+
+test('a chart whose bars the bridge already holds opens without the loading screen', async ({ page }) => {
+  // Recording every mutation catches a loading screen that appeared and faded out before the bars were drawn.
+  await page.addInitScript((title: string) => {
+    const shell = window as unknown as { __loadingScreenTitleSeen__: boolean };
+    shell.__loadingScreenTitleSeen__ = false;
+    new MutationObserver(() => {
+      if (document.body?.textContent?.includes(title)) {
+        shell.__loadingScreenTitleSeen__ = true;
+      }
+    }).observe(document, { subtree: true, childList: true });
+  }, loadingScreenTitle);
+
+  await gotoWithStub(page, {});
+
+  const chartSection = page.locator('.chart-section');
+  await expect(chartSection).toBeAttached();
+  await expect(chartSection).not.toHaveClass(/chart-section-waiting/);
+  const titleSeen = await page.evaluate(
+    () => (window as unknown as { __loadingScreenTitleSeen__: boolean }).__loadingScreenTitleSeen__,
+  );
+  expect(titleSeen).toBe(false);
+});
 
 for (const [reason, states] of refusals) {
   test(`the saved chart is asked for again after ${reason} kept MT5 out`, async ({ page }) => {

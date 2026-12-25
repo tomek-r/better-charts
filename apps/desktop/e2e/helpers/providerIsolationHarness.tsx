@@ -1,4 +1,4 @@
-import { Profiler, useRef, type ProfilerOnRenderCallback } from 'react';
+import { Profiler, useRef, useState, type ProfilerOnRenderCallback } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useStore } from 'zustand';
 import { ErrorNotificationsProvider } from '../../src/shared/ui/notification/ErrorNotifications';
@@ -15,6 +15,7 @@ import {
   useBridgeSessionLifecycleRuntime,
   BridgeSessionProvider,
 } from '../../src/features/bridge/BridgeSessionProvider';
+import { SharedBridgeProvider, useSharedBridge } from '../../src/features/bridge/SharedBridgeProvider';
 import {
   useBridgeAccount,
   useBridgeConnectionSelector,
@@ -28,12 +29,14 @@ import { BridgeAwaitingScreen, useAwaitingBridgeData } from '../../src/features/
 import type { WaitCopy } from '../../src/features/settings/setup/BridgeAwaitingScreen';
 import { BridgeScreen } from '../../src/features/settings/setup/BridgeScreen';
 import { ChartWorkspaceProvider, useChartResources } from '../../src/features/chart/ChartWorkspaceProvider';
-import { ChartSettingsProvider } from '../../src/features/chart/chartSettings/ChartSettingsProvider';
 import { ChartSettingsDialogHost } from '../../src/features/chart/chartSettings/dialog/ChartSettingsDialogHost';
 import { ChartTitle } from '../../src/features/chart/header/ChartTitle';
 import { ChartQuotes } from '../../src/features/chart/header/ChartQuotes';
 import { ChartCanvas } from '../../src/features/chart/ChartCanvas';
 import { ChartTimeframes } from '../../src/features/chart/timeframes/ChartTimeframes';
+import { ActiveChartScope, OpenChartsScope } from '../../src/features/open-charts/OpenChartsProvider';
+import { createOpenChartsStore } from '../../src/features/open-charts/openChartsStore';
+import { DrawingToolSettingsProvider } from '../../src/features/tools/DrawingContextProvider';
 import { ExecutionProvider } from '../../src/features/execution/ExecutionProvider';
 import type { AccountSnapshot, BrokerSymbol, QuoteSnapshot, RiskPreview } from '../../src/shared/bridge/types';
 import { OrderTicketProvider } from '../../src/features/order-ticket/OrderTicketProvider';
@@ -49,25 +52,7 @@ import { OrderTicketExtraSettings } from '../../src/features/order-ticket/exits/
 import { SymbolSearchView } from '../../src/features/symbol-search/SymbolSearchView';
 import { SymbolSearchProvider } from '../../src/features/symbol-search/SymbolSearchProvider';
 import { AppSettingsProvider, useAppSettingsView } from '../../src/features/settings/AppSettingsProvider';
-
-/** The account every harness scenario starts from. */
-const DEMO_ACCOUNT: AccountSnapshot = {
-  accountLogin: '001234',
-  brokerServer: 'Broker-Demo',
-  currency: 'USD',
-  currencyDigits: 2,
-  balance: '1000.00',
-  equity: '1000.00',
-  margin: '0.00',
-  freeMargin: '1000.00',
-  marginLevel: '0',
-  leverage: 100,
-  marginMode: 0,
-  tradeAllowed: true,
-  expertAllowed: true,
-  accountTradeMode: 0,
-  accountTradeModeName: 'demo',
-};
+import { DEMO_ACCOUNT } from './demoAccount';
 
 interface ProviderHarnessWindow extends Window {
   __providerProbeCounts: Record<string, number>;
@@ -529,19 +514,39 @@ function HeaderProbes() {
   );
 }
 
+/**
+ * The open charts the second workspace reads its chart from: one store for the lifetime of the tree, made out of
+ * that tree's own shared bridge, so a probe sees the workspace, session and settings of the active chart. It
+ * nests neither ExecutionProvider nor AppSettingsProvider, which would change what the probes under it read.
+ */
+function WorkspaceOpenCharts({ children }: { children: ReactNode }) {
+  const shared = useSharedBridge();
+  const [openCharts] = useState(() => createOpenChartsStore(shared));
+  return (
+    <OpenChartsScope store={openCharts}>
+      <ActiveChartScope>{children}</ActiveChartScope>
+    </OpenChartsScope>
+  );
+}
+
+/** Each workspace is a separate app with its own shared bridge part, so nothing one sees reaches the other. */
 function WorkspaceProbes() {
   return (
     <>
-      <ChartWorkspaceProvider>
-        <BridgeSessionProvider>
-          <Probe id="secondary-market">
-            <SecondaryBridgeProbes />
-          </Probe>
-        </BridgeSessionProvider>
-      </ChartWorkspaceProvider>
-      <ChartWorkspaceProvider>
-        <BridgeSessionProvider>
-          <ChartSettingsProvider>
+      <SharedBridgeProvider>
+        <DrawingToolSettingsProvider>
+          <ChartWorkspaceProvider>
+            <BridgeSessionProvider>
+              <Probe id="secondary-market">
+                <SecondaryBridgeProbes />
+              </Probe>
+            </BridgeSessionProvider>
+          </ChartWorkspaceProvider>
+        </DrawingToolSettingsProvider>
+      </SharedBridgeProvider>
+      <SharedBridgeProvider>
+        <DrawingToolSettingsProvider>
+          <WorkspaceOpenCharts>
             <SymbolSearchProvider>
               <HeaderProbes />
               <SymbolSearchView />
@@ -601,9 +606,9 @@ function WorkspaceProbes() {
             </Probe>
             <PanelControls />
             <BridgeControls />
-          </ChartSettingsProvider>
-        </BridgeSessionProvider>
-      </ChartWorkspaceProvider>
+          </WorkspaceOpenCharts>
+        </DrawingToolSettingsProvider>
+      </SharedBridgeProvider>
     </>
   );
 }

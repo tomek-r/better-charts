@@ -98,6 +98,30 @@ export function pixelAt(image: DecodedPng, x: number, y: number): [number, numbe
   return [image.rgb[offset], image.rgb[offset + 1], image.rgb[offset + 2]];
 }
 
+/**
+ * Device-pixel coordinates (along `axis`) of every pixel that differs between `withChanges` and `baseline`,
+ * per scan line of `withChanges`.
+ */
+export function changedPixelPositions(
+  withChanges: DecodedPng,
+  baseline: DecodedPng,
+  axis: 'column' | 'row',
+): { position: number; color: [number, number, number] }[][] {
+  const scanLines = axis === 'column' ? withChanges.height : withChanges.width;
+  const positions = axis === 'column' ? withChanges.width : withChanges.height;
+  return Array.from({ length: scanLines }, (_, scanLine) => {
+    const changed: { position: number; color: [number, number, number] }[] = [];
+    for (let position = 0; position < positions; position++) {
+      const [x, y] = axis === 'column' ? [position, scanLine] : [scanLine, position];
+      const color = pixelAt(withChanges, x, y);
+      if (color.join() !== pixelAt(baseline, x, y).join()) {
+        changed.push({ position, color });
+      }
+    }
+    return changed;
+  });
+}
+
 /** Whether a screenshot pixel paints `color`, within the blend an edge may stray by. */
 function pixelIsColor(pixel: PixelChannels, color: PixelChannels): boolean {
   return pixel.every((channel, index) => Math.abs(channel - color[index]) <= COLOR_TOLERANCE);

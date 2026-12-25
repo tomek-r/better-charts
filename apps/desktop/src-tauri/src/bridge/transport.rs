@@ -1,6 +1,6 @@
 use super::{
-    claim_next_tick_request, mark_order_check_sent, series_slots, ticks_slots, BridgeState,
-    ExpectedReconciliation,
+    claim_next_tick_request, mark_order_check_sent, series_slots, tick_read_awaited, ticks_slots,
+    BridgeState, ExpectedReconciliation,
 };
 use crate::execution_adapter::{ExecutionAdapterError, ExecutionAdapterState};
 use std::{
@@ -163,16 +163,28 @@ pub(crate) async fn flush_outbound(
     // The history group — the chart's window, older pages, series, tick reads
     // and the profile's bar and tick pages — travels only on the bound history
     // connection's socket, never on the EA's.
-    let _ = flush_slot(
-        stream,
-        state,
-        session_id,
-        &state.pending_symbol_info,
-        &state.expected_symbol_info,
-        MessageType::SymbolInfoRequest,
-        "rust-symbol-info",
-    )
-    .await?;
+    for chart in state.open_charts() {
+        if join_awaited_request(
+            state,
+            &chart,
+            session_id,
+            &chart.pending_symbol_info,
+            &chart.expected_symbol_info,
+            |other, request| awaited_request_id(&other.expected_symbol_info, request),
+        ) {
+            continue;
+        }
+        let _ = flush_slot(
+            stream,
+            &chart,
+            session_id,
+            &chart.pending_symbol_info,
+            &chart.expected_symbol_info,
+            MessageType::SymbolInfoRequest,
+            "rust-symbol-info",
+        )
+        .await?;
+    }
 
     let _ = flush_slot(
         stream,
@@ -277,28 +289,55 @@ pub(crate) async fn flush_outbound(
     Ok(())
 }
 
-/// Writes the chart feed the EA's live feed follows: the window the history
-/// connection delivered. The EA answers no chart feed request, so no slot awaits
+/// Writes the chart feeds the EA's live feed follows: the active chart's own
+/// window, or the full list every open chart follows once the EA negotiated
+/// following several. The EA answers no chart feed request, so no slot awaits
 /// it.
 async fn flush_chart_feed(
     stream: &mut TcpStream,
     state: &BridgeState,
     session_id: &str,
 ) -> Result<(), ()> {
+    flush_chart_feed_slot(
+        stream,
+        state,
+        session_id,
+        &state.pending_chart_feed,
+        MessageType::ChartFeedRequest,
+        "rust-chart-feed",
+    )
+    .await?;
+    flush_chart_feed_slot(
+        stream,
+        state,
+        session_id,
+        &state.pending_chart_feeds,
+        MessageType::ChartFeedsRequest,
+        "rust-chart-feeds",
+    )
+    .await
+}
+
+/// Writes one pending chart feed slot and returns after the write, under the
+/// same session claim that claimed it.
+async fn flush_chart_feed_slot<R: serde::Serialize + Clone>(
+    stream: &mut TcpStream,
+    state: &BridgeState,
+    session_id: &str,
+    pending: &Mutex<Option<R>>,
+    message_type: MessageType,
+    id_prefix: &str,
+) -> Result<(), ()> {
     let feed = claim_for_session(state, session_id, || {
-        state
-            .pending_chart_feed
-            .lock()
-            .expect("chart feed mutex poisoned")
-            .take()
+        pending.lock().expect("chart feed mutex poisoned").take()
     })?;
     let Some(feed) = feed else {
         return Ok(());
     };
-    let request_id = format!("rust-chart-feed-{}", state.next_id());
+    let request_id = format!("{id_prefix}-{}", state.next_id());
     send(
         stream,
-        MessageType::ChartFeedRequest,
+        message_type,
         request_id,
         Some(session_id.to_owned()),
         feed,
@@ -308,38 +347,62 @@ async fn flush_chart_feed(
 
 /// Writes the history group on the bound history connection's socket and returns
 /// the ids it wrote, so the connection can hand them back if it ends while they
-/// are still awaited. The order inside the group is fixed: the chart's window,
-/// the older page, the series, the tick request, the profile's bar page and the
-/// tick profile's page.
+/// are still awaited. A window or an older page identical to one another open
+/// chart already awaits is not written: the chart joins that chart's request and
+/// its answer reaches both. The order inside the group is fixed: the window of
+/// every open chart, the older page of every open chart, the series, the tick
+/// request, the profile's bar page of every open chart and the tick profile's
+/// page. Each chart pass walks the active chart first, then the other charts in
+/// the order they are shown.
 pub(crate) async fn flush_history_requests(
     stream: &mut TcpStream,
     state: &BridgeState,
     session_id: &str,
 ) -> Result<Vec<String>, ()> {
     let mut written = Vec::new();
-    flush_history_window(stream, state, session_id, &mut written).await?;
-    flush_history_page(stream, state, session_id, &mut written).await?;
-    flush_series_pages(stream, state, session_id, &mut written).await?;
+    for chart in state.open_charts() {
+        flush_history_window(stream, state, &chart, session_id, &mut written).await?;
+    }
+    for chart in state.open_charts() {
+        flush_history_page(stream, state, &chart, session_id, &mut written).await?;
+    }
+    for chart in state.open_charts() {
+        flush_series_pages(stream, &chart, session_id, &mut written).await?;
+    }
     flush_tick_request(stream, state, session_id, &mut written).await?;
-    flush_profile_bar_page(stream, state, session_id, &mut written).await?;
+    for chart in state.open_charts() {
+        flush_profile_bar_page(stream, &chart, session_id, &mut written).await?;
+    }
     flush_tick_profile_page(stream, state, session_id, &mut written).await?;
     Ok(written)
 }
 
 /// The chart's window, the group's first request: the chart gets its bars as
-/// soon as a history reader binds to the session's connection.
+/// soon as a history reader binds to the session's connection. A window another
+/// open chart already awaits is joined instead of written again.
 async fn flush_history_window(
     stream: &mut TcpStream,
     state: &BridgeState,
+    chart: &BridgeState,
     session_id: &str,
     written: &mut Vec<String>,
 ) -> Result<(), ()> {
+    if join_awaited_request(
+        state,
+        chart,
+        session_id,
+        &chart.pending_history,
+        &chart.expected_history,
+        |other, request| awaited_request_id(&other.expected_history, request),
+    ) {
+        return Ok(());
+    }
     flush_awaited_history(
         stream,
-        state,
+        chart,
         session_id,
-        &state.pending_history,
-        &state.expected_history,
+        &chart.pending_history,
+        &chart.expected_history,
         "rust-history",
         written,
     )
@@ -347,19 +410,31 @@ async fn flush_history_window(
 }
 
 /// The desktop's older-history page, one at a time, kept apart from the window
-/// request so lazy loading can never displace it.
+/// request so lazy loading can never displace it. A page another open chart
+/// already awaits is joined instead of written again.
 async fn flush_history_page(
     stream: &mut TcpStream,
     state: &BridgeState,
+    chart: &BridgeState,
     session_id: &str,
     written: &mut Vec<String>,
 ) -> Result<(), ()> {
+    if join_awaited_request(
+        state,
+        chart,
+        session_id,
+        &chart.pending_history_page,
+        &chart.expected_history_page,
+        |other, request| awaited_request_id(&other.expected_history_page, request),
+    ) {
+        return Ok(());
+    }
     flush_awaited_history(
         stream,
-        state,
+        chart,
         session_id,
-        &state.pending_history_page,
-        &state.expected_history_page,
+        &chart.pending_history_page,
+        &chart.expected_history_page,
         "rust-history-page",
         written,
     )
@@ -370,7 +445,7 @@ async fn flush_history_page(
 /// the connection awaits its answer.
 async fn flush_awaited_history<R: serde::Serialize + Clone>(
     stream: &mut TcpStream,
-    state: &BridgeState,
+    chart: &BridgeState,
     session_id: &str,
     pending: &Mutex<Option<R>>,
     expected: &Mutex<Option<(String, R)>>,
@@ -379,7 +454,7 @@ async fn flush_awaited_history<R: serde::Serialize + Clone>(
 ) -> Result<(), ()> {
     let sent = flush_slot(
         stream,
-        state,
+        chart,
         session_id,
         pending,
         expected,
@@ -395,7 +470,11 @@ async fn flush_awaited_history<R: serde::Serialize + Clone>(
 
 /// The desktop's indicator series, one page each. Ids are assigned before the
 /// write so a request queued for the same key meanwhile supersedes the older one
-/// instead of both awaiting the same key.
+/// instead of both awaiting the same key. Only the pages the claim writes are
+/// joinable: every open chart's read that was already waiting when this claim
+/// took them joins the id they went out under, so two charts asking one page
+/// share one write and one answer, while a read queued after the claim writes a
+/// page of its own, because the answer to this frame is read before it asked.
 async fn flush_series_pages(
     stream: &mut TcpStream,
     state: &BridgeState,
@@ -403,7 +482,9 @@ async fn flush_series_pages(
     written: &mut Vec<String>,
 ) -> Result<(), ()> {
     let waiting_series = claim_for_session(state, session_id, || {
-        series_slots(state).claim_waiting(&state.next_request_id)
+        let claimed = series_slots(state).claim_waiting(&state.next_request_id);
+        super::indicator_slots::join_claimed_reads(state, series_slots, &claimed, None);
+        claimed
     })?;
     for series in waiting_series {
         let request_id = series.request_id.clone();
@@ -423,8 +504,9 @@ async fn flush_series_pages(
 /// The indicator ticks, one page each: the raw ticks, or the counted trades of a
 /// footprint read once the bound history reader negotiated
 /// `tick_footprint_counts`. They never touch the tick profile's own request. MT5
-/// serves one tick history request at a time, so only the oldest waiting one goes
-/// out, and only while nothing this route shares its slot with awaits an answer.
+/// serves one tick history request at a time, so only one waiting chart's request
+/// goes out, chosen by the tick turns, and only while nothing this route shares
+/// its slot with awaits an answer.
 async fn flush_tick_request(
     stream: &mut TcpStream,
     state: &BridgeState,
@@ -450,8 +532,9 @@ async fn flush_tick_request(
     Ok(())
 }
 
-/// The tick profile's own bar pages. A request whose generation was superseded
-/// while queued is dropped here instead of written to the wire.
+/// The tick profile's own bar pages of the chart `state` works on, one page per
+/// chart and flush. A request whose generation was superseded while queued is
+/// dropped here instead of written to the wire.
 async fn flush_profile_bar_page(
     stream: &mut TcpStream,
     state: &BridgeState,
@@ -502,41 +585,29 @@ async fn flush_profile_bar_page(
     Ok(())
 }
 
-/// The tick profile's own tick pages. The profile's page shares the one tick
-/// history slot with the indicator ticks route: it stays pending while that slot
-/// is awaited, and a later flush writes it.
+/// The tick profile's own tick pages: at most one page per flush, for the first
+/// open chart — the active chart first — that has one queued. The profile's page
+/// shares the one tick history slot with the indicator ticks route, so no page
+/// goes out while any open chart awaits a tick answer, and a later flush writes
+/// it.
 async fn flush_tick_profile_page(
     stream: &mut TcpStream,
     state: &BridgeState,
     session_id: &str,
     written: &mut Vec<String>,
 ) -> Result<(), ()> {
-    let pending_profile = claim_for_session(state, session_id, || {
-        if ticks_slots(state).is_awaited() {
+    let waiting = claim_for_session(state, session_id, || {
+        if tick_read_awaited(state) {
             return None;
         }
-        state
-            .pending_tick_profile
-            .lock()
-            .expect("tick profile mutex poisoned")
-            .take()
-    })?;
-    if pending_profile.is_none() {
-        return Ok(());
-    }
-    let (next_page, price_counts) = claim_for_session(state, session_id, || {
-        let next_page = state
-            .tick_controller
-            .lock()
-            .expect("tick controller mutex poisoned")
-            .next_page();
+        let (chart, generation, request) = take_tick_profile_page(state)?;
         let price_counts = *state
             .tick_price_counts
             .lock()
             .expect("tick capability mutex poisoned");
-        (next_page, price_counts)
+        Some((chart, generation, request, price_counts))
     })?;
-    let Some((generation, request)) = next_page else {
+    let Some((chart, generation, request, price_counts)) = waiting else {
         return Ok(());
     };
     let request_id = format!("rust-ticks-{}", state.next_id());
@@ -552,7 +623,7 @@ async fn flush_tick_profile_page(
     )
     .await?;
     claim_for_session(state, session_id, || {
-        *state
+        *chart
             .expected_tick_profile
             .lock()
             .expect("tick profile mutex poisoned") =
@@ -562,8 +633,39 @@ async fn flush_tick_profile_page(
     Ok(())
 }
 
+/// The first open chart — the active chart first — whose taken profile request
+/// still maps to a tick page, with that page's generation and request. `None`
+/// when no chart has one queued; a chart whose controller has no page for its
+/// request is skipped rather than ending the search.
+fn take_tick_profile_page(
+    state: &BridgeState,
+) -> Option<(BridgeState, u64, super::TickProfileRequest)> {
+    for chart in state.open_charts() {
+        let queued = chart
+            .pending_tick_profile
+            .lock()
+            .expect("tick profile mutex poisoned")
+            .take()
+            .is_some();
+        if !queued {
+            continue;
+        }
+        let page = chart
+            .tick_controller
+            .lock()
+            .expect("tick controller mutex poisoned")
+            .next_page();
+        if let Some((generation, request)) = page {
+            return Some((chart, generation, request));
+        }
+    }
+    None
+}
+
 /// Hands every request the history connection wrote and still awaits back to
-/// waiting, so the next service connection to bind writes it again. Nothing is
+/// waiting, so the next service connection to bind writes it again. The window,
+/// the older page, the series, the tick reads and the profile's own requests are
+/// handed back to the slots of every open chart that awaits them. Nothing is
 /// handed back once `session_id` is no longer live: the session reset already
 /// cleared every slot.
 pub(crate) fn hand_back_history_requests(
@@ -577,13 +679,16 @@ pub(crate) fn hand_back_history_requests(
     let Some(_session_work) = session_claim(state, session_id) else {
         return;
     };
+    let charts = state.open_charts();
     for request_id in written {
-        hand_back_history_window(state, request_id);
-        hand_back_history_page(state, request_id);
-        hand_back_profile_bar_page(state, request_id);
-        hand_back_tick_profile_page(state, request_id);
-        series_slots(state).release_awaited(request_id);
-        ticks_slots(state).release_awaited(request_id);
+        for chart in &charts {
+            hand_back_history_window(chart, request_id);
+            hand_back_history_page(chart, request_id);
+            hand_back_profile_bar_page(chart, request_id);
+            hand_back_tick_profile_page(chart, request_id);
+            series_slots(chart).release_awaited(request_id);
+            ticks_slots(chart).release_awaited(request_id);
+        }
     }
     state.wake_outbound();
 }
@@ -632,8 +737,8 @@ fn hand_back_awaited_history<R: Clone>(
 }
 
 /// Hands the profile's bar page awaited under `request_id` back into its pending
-/// slot when the controller still serves the page's generation and nothing newer
-/// waits; a superseded generation has nothing left to ask for.
+/// slot when the chart's controller still serves the page's generation and
+/// nothing newer waits; a superseded generation has nothing left to ask for.
 fn hand_back_profile_bar_page(state: &BridgeState, request_id: &str) {
     let awaited = {
         let mut expected = state
@@ -670,8 +775,8 @@ fn hand_back_profile_bar_page(state: &BridgeState, request_id: &str) {
 }
 
 /// Clears the tick profile page awaited under `request_id` and re-arms its
-/// request while the controller still serves the page's generation; the next
-/// flush asks `next_page()` again for the page it maps to.
+/// request while the chart's controller still serves the page's generation; the
+/// next flush asks `next_page()` again for the page it maps to.
 fn hand_back_tick_profile_page(state: &BridgeState, request_id: &str) {
     let awaited = {
         let mut expected = state
@@ -713,40 +818,46 @@ pub(crate) fn prune_written_history_ids(state: &BridgeState, written: &mut HashS
 
 /// Whether any slot of the session still awaits `request_id`.
 fn request_is_awaited(state: &BridgeState, request_id: &str) -> bool {
-    let window = state
-        .expected_history
-        .lock()
-        .expect("history mutex poisoned")
-        .as_ref()
-        .is_some_and(|(id, _)| id == request_id);
-    if window {
-        return true;
-    }
-    let page = state
-        .expected_history_page
-        .lock()
-        .expect("history page mutex poisoned")
-        .as_ref()
-        .is_some_and(|(id, _)| id == request_id);
-    if page {
-        return true;
-    }
-    let profile_bars = state
+    state.open_charts().iter().any(|chart| {
+        chart_awaits_history(chart, request_id)
+            || series_slots(chart).awaits(request_id)
+            || ticks_slots(chart).awaits(request_id)
+            || chart_awaits_profile(chart, request_id)
+    })
+}
+
+/// Whether the chart's window or its older page is still awaited under
+/// `request_id`.
+fn chart_awaits_history(chart: &BridgeState, request_id: &str) -> bool {
+    awaits_history(&chart.expected_history, request_id)
+        || awaits_history(&chart.expected_history_page, request_id)
+}
+
+/// Whether the chart's tick-profile page or one of its profile bar pages is
+/// still awaited under `request_id`.
+fn chart_awaits_profile(chart: &BridgeState, request_id: &str) -> bool {
+    let profile_bars = chart
         .expected_profile_bars
         .lock()
         .expect("profile bars mutex poisoned")
         .as_ref()
         .is_some_and(|(_, id, _)| id == request_id);
-    if profile_bars {
-        return true;
-    }
-    let tick_profile = state
-        .expected_tick_profile
+    profile_bars
+        || chart
+            .expected_tick_profile
+            .lock()
+            .expect("tick profile mutex poisoned")
+            .as_ref()
+            .is_some_and(|(_, id, _)| id == request_id)
+}
+
+/// Whether one history slot of a chart awaits `request_id`.
+fn awaits_history<R>(expected: &Mutex<Option<(String, R)>>, request_id: &str) -> bool {
+    expected
         .lock()
-        .expect("tick profile mutex poisoned")
+        .expect("history mutex poisoned")
         .as_ref()
-        .is_some_and(|(_, id, _)| id == request_id);
-    tick_profile || series_slots(state).awaits(request_id) || ticks_slots(state).awaits(request_id)
+        .is_some_and(|(id, _)| id == request_id)
 }
 
 /// Takes the session gate for `session_id`: the caller holds `session_work` for
@@ -809,10 +920,108 @@ async fn flush_slot<R: serde::Serialize + Clone>(
     Ok(Some(request_id))
 }
 
+/// Moves the request `chart` waits to send into its expected slot under the id
+/// another open chart already awaits that identical request under, so the two
+/// charts share one write and one answer. `awaited_elsewhere` reaches another
+/// chart's awaited slot. Returns whether the request joined; a joined request
+/// is not written.
+fn join_awaited_request<R: Clone + PartialEq>(
+    state: &BridgeState,
+    chart: &BridgeState,
+    session_id: &str,
+    pending: &Mutex<Option<R>>,
+    expected: &Mutex<Option<(String, R)>>,
+    awaited_elsewhere: impl Fn(&BridgeState, &R) -> Option<String>,
+) -> bool {
+    claim_for_session(state, session_id, || {
+        let waiting = pending.lock().expect("request slot mutex poisoned").clone();
+        let Some(request) = waiting else {
+            return false;
+        };
+        let Some(awaited_id) = other_chart_awaited_id(state, chart, &request, &awaited_elsewhere)
+        else {
+            return false;
+        };
+        let mut slot = pending.lock().expect("request slot mutex poisoned");
+        // A request queued while the charts were scanned supersedes this one.
+        if slot.as_ref() != Some(&request) {
+            return false;
+        }
+        *slot = None;
+        drop(slot);
+        *expected
+            .lock()
+            .expect("expected request slot mutex poisoned") = Some((awaited_id, request));
+        true
+    })
+    .unwrap_or(false)
+}
+
+/// The id another open chart awaits `request` under, so a chart asking the same
+/// question joins it instead of writing its own request.
+fn other_chart_awaited_id<R: PartialEq>(
+    state: &BridgeState,
+    chart: &BridgeState,
+    request: &R,
+    awaited_elsewhere: impl Fn(&BridgeState, &R) -> Option<String>,
+) -> Option<String> {
+    state
+        .open_charts()
+        .into_iter()
+        .filter(|other| other.chart_id != chart.chart_id)
+        .find_map(|other| awaited_elsewhere(&other, request))
+}
+
+/// The id `slot` awaits `request` under, `None` when the slot awaits another
+/// request or nothing at all.
+fn awaited_request_id<R: PartialEq>(
+    slot: &Mutex<Option<(String, R)>>,
+    request: &R,
+) -> Option<String> {
+    slot.lock()
+        .expect("expected request slot mutex poisoned")
+        .as_ref()
+        .filter(|(_, awaited)| awaited == request)
+        .map(|(id, _)| id.clone())
+}
+
 #[cfg(test)]
 mod frame_tests {
+    use super::super::accept::clear_request_slots;
+    use super::super::chart_registry::ChartId;
     use super::*;
-    use trading_core::protocol::HistoryRequest;
+    use trading_core::protocol::{HistoryRequest, SymbolInfoRequest};
+
+    const SECOND_CHART_ID: &str = "second-chart";
+
+    /// The state with its default chart and a second one open.
+    fn state_with_two_charts() -> BridgeState {
+        let state = BridgeState::default();
+        let first = ChartId::default();
+        let second = ChartId::parse(SECOND_CHART_ID).expect("chart id should be valid");
+        state
+            .charts
+            .lock()
+            .expect("chart registry mutex poisoned")
+            .show(vec![first.clone(), second], first)
+            .expect("showing two charts should succeed");
+        state
+    }
+
+    /// A handle on the open chart `chart_id` names; `None` asks for the active
+    /// one.
+    fn chart_of(state: &BridgeState, chart_id: Option<&str>) -> BridgeState {
+        state.for_chart(chart_id).expect("the chart should be open")
+    }
+
+    fn history_request(symbol: &str, timeframe: &str, bars: u16) -> HistoryRequest {
+        HistoryRequest {
+            symbol: symbol.to_owned(),
+            timeframe: timeframe.to_owned(),
+            bars,
+            before_ms: None,
+        }
+    }
 
     #[test]
     fn replacement_during_outbound_write_keeps_new_slots_and_expectation() {
@@ -894,5 +1103,83 @@ mod frame_tests {
         assert!(read_one(&mut stream, &mut source, Duration::from_secs(1))
             .await
             .is_err());
+    }
+
+    #[test]
+    fn handing_back_an_awaited_window_restores_it_to_its_own_chart_only() {
+        let state = state_with_two_charts();
+        *state.current_session.lock().unwrap() = Some("session-1".to_owned());
+        let first = chart_of(&state, None);
+        let second = chart_of(&state, Some(SECOND_CHART_ID));
+        let window = history_request("EURUSD", "M1", 100);
+        *first.expected_history.lock().unwrap() =
+            Some(("rust-history-1".to_owned(), window.clone()));
+        let written = HashSet::from(["rust-history-1".to_owned()]);
+
+        hand_back_history_requests(&state, "session-1", &written);
+
+        assert_eq!(
+            first.pending_history.lock().unwrap().as_ref(),
+            Some(&window)
+        );
+        assert!(first.expected_history.lock().unwrap().is_none());
+        assert!(second.pending_history.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_request_awaited_by_the_second_chart_counts_as_awaited() {
+        let state = state_with_two_charts();
+        let second = chart_of(&state, Some(SECOND_CHART_ID));
+        let window = history_request("EURUSD", "M1", 100);
+        let page = history_request("EURUSD", "M1", 50);
+        *second.expected_history.lock().unwrap() = Some(("rust-history-2".to_owned(), window));
+        *second.expected_history_page.lock().unwrap() =
+            Some(("rust-history-page-2".to_owned(), page));
+
+        assert!(request_is_awaited(&state, "rust-history-2"));
+        assert!(request_is_awaited(&state, "rust-history-page-2"));
+        assert!(!request_is_awaited(&state, "rust-history-3"));
+    }
+
+    #[test]
+    fn clearing_request_slots_clears_the_history_of_every_open_chart() {
+        let state = state_with_two_charts();
+        let first = chart_of(&state, None);
+        let second = chart_of(&state, Some(SECOND_CHART_ID));
+        let window = history_request("EURUSD", "M1", 100);
+        *first.pending_history.lock().unwrap() = Some(window.clone());
+        *first.expected_history.lock().unwrap() =
+            Some(("rust-history-1".to_owned(), window.clone()));
+        *second.pending_history.lock().unwrap() = Some(window.clone());
+        *second.expected_history.lock().unwrap() = Some(("rust-history-2".to_owned(), window));
+
+        clear_request_slots(&state);
+
+        assert!(first.pending_history.lock().unwrap().is_none());
+        assert!(first.expected_history.lock().unwrap().is_none());
+        assert!(second.pending_history.lock().unwrap().is_none());
+        assert!(second.expected_history.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn clearing_request_slots_clears_the_symbol_info_of_every_open_chart() {
+        let state = state_with_two_charts();
+        let first = chart_of(&state, None);
+        let second = chart_of(&state, Some(SECOND_CHART_ID));
+        let request = SymbolInfoRequest {
+            symbol: "EURUSD".to_owned(),
+        };
+        for chart in [&first, &second] {
+            *chart.pending_symbol_info.lock().unwrap() = Some(request.clone());
+            *chart.expected_symbol_info.lock().unwrap() =
+                Some(("rust-symbol-info-1".to_owned(), request.clone()));
+        }
+
+        clear_request_slots(&state);
+
+        for chart in [&first, &second] {
+            assert!(chart.pending_symbol_info.lock().unwrap().is_none());
+            assert!(chart.expected_symbol_info.lock().unwrap().is_none());
+        }
     }
 }

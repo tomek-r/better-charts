@@ -2,19 +2,20 @@ use super::super::live_windows::LiveSeed;
 use super::super::profile_live::{start_live_profile, wants_live_profile};
 use super::super::{
     bridge_emit, cached_tick_size, collect_timeframe, completion_line, emit_profile_error,
-    log_info, log_warn, safety_net_line, session_claim, start_bar_collect, FinishedTicks,
-    HistoryUnavailableView, ProfileSource, TickCacheController, TickPageResult, TickProfileLimit,
-    TickProfileProgress, TickProfileRequest, TickProfileResult, INDICATOR_SERIES_ID_PREFIX,
-    INDICATOR_TICKS_ID_PREFIX,
+    log_info, log_warn, safety_net_line, session_claim, start_bar_collect, BridgeState,
+    FinishedTicks, HistoryUnavailableView, ProfileSource, TickCacheController, TickPageResult,
+    TickProfileLimit, TickProfileProgress, TickProfileRequest, TickProfileResult,
+    INDICATOR_SERIES_ID_PREFIX, INDICATOR_TICKS_ID_PREFIX,
 };
-use super::{Inbound, InboundOutcome};
+use super::{awaiting_page, awaiting_window, Inbound, InboundOutcome};
 use rust_decimal::Decimal;
 use trading_core::protocol::{
     Envelope, ErrorCode, ErrorPayload, TickHistorySnapshot, TickPriceHistorySnapshot,
 };
 
-/// `tick_history_snapshot`: ingest one page of the active tick-profile
-/// request and drive the progress/finalization state machine.
+/// `tick_history_snapshot`: ingest one page of the tick-profile request the frame
+/// answers and drive the progress/finalization state machine of the chart that
+/// awaits it.
 pub(crate) async fn tick_history(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
     let Ok(snapshot) = serde_json::from_value::<TickHistorySnapshot>(message.payload) else {
         return InboundOutcome::ErrorFrame(
@@ -22,8 +23,7 @@ pub(crate) async fn tick_history(inbound: &Inbound<'_>, message: Envelope) -> In
             "invalid tick history snapshot",
         );
     };
-    let prepared = ingest_tick_page(inbound, AwaitedTickPage::Ticks(snapshot));
-    complete_prepared_tick_page(inbound, prepared).await
+    answer_tick_page(inbound, AwaitedTickPage::Ticks(snapshot)).await
 }
 
 pub(crate) async fn tick_price_history(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
@@ -44,11 +44,10 @@ pub(crate) async fn tick_price_history(inbound: &Inbound<'_>, message: Envelope)
             "invalid tick price history snapshot",
         );
     };
-    let prepared = ingest_tick_page(inbound, AwaitedTickPage::PriceCounts(snapshot));
-    complete_prepared_tick_page(inbound, prepared).await
+    answer_tick_page(inbound, AwaitedTickPage::PriceCounts(snapshot)).await
 }
 
-/// A page of the active tick-profile request as the wire delivered it: the raw
+/// A page of a tick-profile request as the wire delivered it: the raw
 /// ticks of the profile's own stream, or the counts of the price-counts route.
 enum AwaitedTickPage {
     Ticks(TickHistorySnapshot),
@@ -72,22 +71,41 @@ impl AwaitedTickPage {
     }
 }
 
-/// Ingests one page of the active tick-profile request under the session gate
-/// and returns the work that finishes once that gate is released.
-fn ingest_tick_page(inbound: &Inbound<'_>, page: AwaitedTickPage) -> PreparedTickPage {
-    let Some(_session_work) = session_claim(inbound.state, inbound.session_id) else {
-        return PreparedTickPage::Done(InboundOutcome::Continue);
+/// Ingests one page of the tick-profile stream on the chart that awaits it, under
+/// the session gate, and finishes the work the page leaves once that gate is
+/// released. A page no chart awaits is ignored, exactly as an id that was never
+/// sent.
+async fn answer_tick_page(inbound: &Inbound<'_>, page: AwaitedTickPage) -> InboundOutcome {
+    let Some(session_work) = session_claim(inbound.state, inbound.session_id) else {
+        return InboundOutcome::Continue;
     };
     if let AwaitedTickPage::Ticks(snapshot) = &page {
         // The desktop's indicator ticks answer under ids of their own, so they never
         // reach the profile's page stream, its cache or its events.
         if let Some(outcome) = super::ticks::ticks_snapshot(inbound, snapshot) {
-            return PreparedTickPage::Done(outcome);
+            return outcome;
         }
     }
-    let Some((generation, _, _)) = take_expected_tick_page(inbound, page.request_id()) else {
-        return PreparedTickPage::Done(InboundOutcome::Continue);
+    let Some((chart, generation, _)) = take_expected_page(inbound.state, page.request_id()) else {
+        return InboundOutcome::Continue;
     };
+    let inbound = inbound.on_chart(&chart);
+    let prepared = ingest_tick_page(&inbound, generation, page);
+    drop(session_work);
+    match prepared {
+        PreparedTickPage::Done(outcome) => outcome,
+        prepared => complete_prepared_tick_page(&inbound, prepared).await,
+    }
+}
+
+/// Ingests `page` into the controller of the chart the handle works on and
+/// returns the work that finishes once the session gate the caller holds is
+/// released.
+fn ingest_tick_page(
+    inbound: &Inbound<'_>,
+    generation: u64,
+    page: AwaitedTickPage,
+) -> PreparedTickPage {
     let (page_result, progress) = {
         let mut controller = inbound
             .state
@@ -100,20 +118,26 @@ fn ingest_tick_page(inbound: &Inbound<'_>, page: AwaitedTickPage) -> PreparedTic
     prepare_tick_page(inbound, generation, page_result, progress)
 }
 
-/// Takes the awaited tick-profile page when `request_id` names it.
-fn take_expected_tick_page(
-    inbound: &Inbound<'_>,
+/// Takes the awaited tick-profile page `request_id` names from the open chart
+/// that awaits it, with the generation of that chart's controller the request
+/// belongs to and the request it answers; an id no chart awaits answers nothing.
+fn take_expected_page(
+    state: &BridgeState,
     request_id: &str,
-) -> Option<(u64, String, TickProfileRequest)> {
-    let mut slot = inbound
-        .state
-        .expected_tick_profile
-        .lock()
-        .expect("tick profile mutex poisoned");
-    if !slot.as_ref().is_some_and(|(_, id, _)| id == request_id) {
-        return None;
+) -> Option<(BridgeState, u64, TickProfileRequest)> {
+    for chart in state.open_charts() {
+        let mut slot = chart
+            .expected_tick_profile
+            .lock()
+            .expect("tick profile mutex poisoned");
+        if !slot.as_ref().is_some_and(|(_, id, _)| id == request_id) {
+            continue;
+        }
+        return slot
+            .take()
+            .map(|(generation, _, request)| (chart.clone(), generation, request));
     }
-    slot.take()
+    None
 }
 
 /// Work prepared under `session_work` that can finish without holding any mutex
@@ -148,7 +172,7 @@ fn prepare_tick_page(
         TickPageResult::Stale => PreparedTickPage::Done(InboundOutcome::Continue),
         TickPageResult::Next(next) => {
             if let Some(progress) = progress {
-                bridge_emit(inbound.events, "tick-profile-progress", progress);
+                emit_profile_event(inbound, "tick-profile-progress", progress);
             }
             *inbound
                 .state
@@ -180,7 +204,7 @@ fn prepare_tick_page(
         }
         TickPageResult::Limit(request, limit) => {
             if let Some(progress) = progress {
-                bridge_emit(inbound.events, "tick-profile-progress", progress);
+                emit_profile_event(inbound, "tick-profile-progress", progress);
             }
             inbound
                 .state
@@ -189,13 +213,13 @@ fn prepare_tick_page(
                 .expect("tick controller mutex poisoned")
                 .finish();
             // Never paint the oldest prefix as the profile of a multi-day range.
-            emit_profile_error(inbound.events, &request, limit.message());
+            emit_profile_error(inbound.events, inbound.state, &request, limit.message());
             PreparedTickPage::Done(InboundOutcome::Continue)
         }
         TickPageResult::Error(error) => PreparedTickPage::Done(InboundOutcome::Teardown(error)),
         TickPageResult::Streamed(compact, request) => {
             if let Some(progress) = progress {
-                bridge_emit(inbound.events, "tick-profile-progress", progress);
+                emit_profile_event(inbound, "tick-profile-progress", progress);
             }
             let cached = cached_tick_size(inbound.state, &request.wire.symbol);
             let (elapsed_ms, pages) = {
@@ -219,7 +243,7 @@ fn prepare_tick_page(
         }
         TickPageResult::Final(snapshot, request) => {
             if let Some(progress) = progress {
-                bridge_emit(inbound.events, "tick-profile-progress", progress);
+                emit_profile_event(inbound, "tick-profile-progress", progress);
             }
             let cached = cached_tick_size(inbound.state, &snapshot.symbol);
             PreparedTickPage::BuildFinal {
@@ -295,7 +319,9 @@ async fn complete_prepared_tick_page(
                 Ok(profile) => {
                     publish_tick_profile(inbound, profile, &request, elapsed_ms, pages, seed);
                 }
-                Err(error) => emit_profile_error(inbound.events, &request, error.to_owned()),
+                Err(error) => {
+                    emit_profile_error(inbound.events, inbound.state, &request, error.to_owned())
+                }
             }
             InboundOutcome::Continue
         }
@@ -372,6 +398,12 @@ async fn build_off_gate(
     Some((profile, request, seed))
 }
 
+/// Emits one tick-profile event of the chart `inbound` works on, tagged with the
+/// id of that chart.
+fn emit_profile_event<T: serde::Serialize + Clone>(inbound: &Inbound<'_>, event: &str, payload: T) {
+    super::super::state::bridge_emit_for_chart(inbound.events, inbound.state, event, payload);
+}
+
 /// Publishes one built profile: its event, its completion log line and the live
 /// tail it seeds.
 fn publish_tick_profile(
@@ -382,7 +414,7 @@ fn publish_tick_profile(
     pages: usize,
     seed: Option<LiveSeed>,
 ) {
-    bridge_emit(inbound.events, "tick-profile", profile);
+    emit_profile_event(inbound, "tick-profile", profile);
     log_tick_completion(request, elapsed_ms, pages);
     start_live_profile(inbound.state, request, seed);
 }
@@ -412,23 +444,21 @@ fn profile_bars_error(
         .unwrap_or(InboundOutcome::Continue)
 }
 
-/// A correlated failure of the chart's older-history page (the EA could not
-/// synchronize it in time). It ends only that page request: the slot is
-/// cleared so the next page can be asked for, the session and every other
-/// stream stay up, and the frontend's own page timeout releases its pending
-/// request without surfacing a chart error. A stale id (the page was already
-/// answered or replaced) is ignored.
+/// A correlated failure of the older-history page of every chart that awaits it
+/// (the EA could not synchronize it in time). It ends only those page requests:
+/// each slot is cleared so the next page can be asked for, the session and every
+/// other stream stay up, and the frontend's own page timeout releases its
+/// pending request without surfacing a chart error. A stale id (the page was
+/// already answered or replaced) is ignored.
 fn history_page_error(inbound: &Inbound<'_>, request_id: &str, code: ErrorCode) -> InboundOutcome {
     let Some(_session_work) = session_claim(inbound.state, inbound.session_id) else {
         return InboundOutcome::Continue;
     };
-    let mut slot = inbound
-        .state
-        .expected_history_page
-        .lock()
-        .expect("history page mutex poisoned");
-    if slot.as_ref().is_some_and(|(id, _)| id == request_id) {
-        let (_, request) = slot.take().expect("checked above");
+    for (chart, request) in awaiting_page(inbound.state, request_id) {
+        *chart
+            .expected_history_page
+            .lock()
+            .expect("history page mutex poisoned") = None;
         log_warn(&format!(
             "history page {} {} before_ms={:?} failed: {code:?}",
             request.symbol, request.timeframe, request.before_ms
@@ -437,11 +467,11 @@ fn history_page_error(inbound: &Inbound<'_>, request_id: &str, code: ErrorCode) 
     InboundOutcome::Continue
 }
 
-/// A correlated failure of the chart's window history (the EA could not
-/// synchronize the series before its deadline). Only the awaited request is
-/// cleared and reported: the session, the execution gates and reconciliation
-/// are untouched, and no stale candles are shown. A stale id (the window was
-/// answered or replaced meanwhile) is ignored.
+/// A correlated failure of the window history of every chart that awaits it (the
+/// EA could not synchronize the series before its deadline). Only the awaited
+/// requests are cleared and reported: the session, the execution gates and
+/// reconciliation are untouched, and no stale candles are shown. A stale id (the
+/// window was answered or replaced meanwhile) is ignored.
 ///
 /// The selection a reconnect reopened stays remembered: nothing is requested in
 /// its place, so a slow terminal start never drops the chart the user was
@@ -450,28 +480,25 @@ fn history_window_error(inbound: &Inbound<'_>, request_id: &str) -> InboundOutco
     let Some(_session_work) = session_claim(inbound.state, inbound.session_id) else {
         return InboundOutcome::Continue;
     };
-    let mut slot = inbound
-        .state
-        .expected_history
-        .lock()
-        .expect("history mutex poisoned");
-    if !slot.as_ref().is_some_and(|(id, _)| id == request_id) {
-        return InboundOutcome::Continue;
+    for (chart, request) in awaiting_window(inbound.state, request_id) {
+        *chart
+            .expected_history
+            .lock()
+            .expect("history mutex poisoned") = None;
+        log_warn(&format!(
+            "history {} {} was not synchronized in time",
+            request.symbol, request.timeframe
+        ));
+        bridge_emit(
+            inbound.events,
+            "history-unavailable",
+            HistoryUnavailableView {
+                chart_id: chart.chart_id.as_str().to_owned(),
+                symbol: request.symbol,
+                timeframe: request.timeframe,
+            },
+        );
     }
-    let (_, request) = slot.take().expect("checked above");
-    drop(slot);
-    log_warn(&format!(
-        "history {} {} was not synchronized in time",
-        request.symbol, request.timeframe
-    ));
-    bridge_emit(
-        inbound.events,
-        "history-unavailable",
-        HistoryUnavailableView {
-            symbol: request.symbol,
-            timeframe: request.timeframe,
-        },
-    );
     InboundOutcome::Continue
 }
 
@@ -522,9 +549,10 @@ pub(crate) async fn tick_history_error(inbound: &Inbound<'_>, message: Envelope)
     let Some(_session_work) = session_claim(inbound.state, inbound.session_id) else {
         return InboundOutcome::Continue;
     };
-    let Some((generation, _, request)) = take_expected_tick_page(inbound, &message.id) else {
+    let Some((chart, generation, request)) = take_expected_page(inbound.state, &message.id) else {
         return InboundOutcome::Continue;
     };
+    let inbound = inbound.on_chart(&chart);
     {
         let mut controller = inbound
             .state
@@ -541,7 +569,7 @@ pub(crate) async fn tick_history_error(inbound: &Inbound<'_>, message: Envelope)
             .lock()
             .expect("tick profile mutex poisoned") = None;
     }
-    emit_profile_error(inbound.events, &request, error.message);
+    emit_profile_error(inbound.events, inbound.state, &request, error.message);
     InboundOutcome::Continue
 }
 

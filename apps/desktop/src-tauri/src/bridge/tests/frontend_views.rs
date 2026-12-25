@@ -75,14 +75,20 @@ fn symbol_info_accepts_only_the_current_expected_request() {
         request_id: "info-1".into(),
         symbol_info: broker_symbol("NAS100"),
     };
-    let view = accept_symbol_info(&state, result.clone()).unwrap().unwrap();
-    let json = serde_json::to_value(view).unwrap();
+    let accepted = accept_symbol_info(&state, result.clone()).unwrap();
+    assert_eq!(accepted.len(), 1, "the awaiting chart is answered");
+    let accepted = accepted
+        .into_iter()
+        .next()
+        .expect("the awaited chart is answered");
+    assert_eq!(accepted.chart.chart_id, state.chart_id);
+    let json = serde_json::to_value(&accepted.view).unwrap();
     assert_eq!(json["symbol"], "NAS100");
     assert_eq!(json["contractSize"], "1");
     assert!(state.expected_symbol_info.lock().unwrap().is_none());
 
     *state.expected_symbol_info.lock().unwrap() = Some(("info-2".into(), request));
-    assert!(accept_symbol_info(&state, result).unwrap().is_none());
+    assert!(accept_symbol_info(&state, result).unwrap().is_empty());
     assert!(state.expected_symbol_info.lock().unwrap().is_some());
     *state.pending_symbol_info.lock().unwrap() = Some(SymbolInfoRequest {
         symbol: "NAS100".into(),
@@ -95,7 +101,103 @@ fn symbol_info_accepts_only_the_current_expected_request() {
         }
     )
     .unwrap()
-    .is_none());
+    .is_empty());
+}
+
+/// The state with two open charts whose awaited symbol metadata requests are
+/// distinct, returned with the active chart's handle first.
+fn state_with_two_charts_awaiting_symbol_info() -> (BridgeState, [BridgeState; 2]) {
+    let state = BridgeState::default();
+    let first_id = crate::bridge::chart_registry::ChartId::default();
+    let second_id = crate::bridge::chart_registry::ChartId::parse("second-chart")
+        .expect("chart id should be valid");
+    state
+        .charts
+        .lock()
+        .unwrap()
+        .show(vec![first_id.clone(), second_id], first_id)
+        .expect("showing two charts should succeed");
+    let first = state
+        .for_chart(None)
+        .expect("the active chart should be open");
+    let second = state
+        .for_chart(Some("second-chart"))
+        .expect("the second chart should be open");
+    *first.expected_symbol_info.lock().unwrap() = Some((
+        "info-first".into(),
+        SymbolInfoRequest {
+            symbol: "EURUSD".into(),
+        },
+    ));
+    *second.expected_symbol_info.lock().unwrap() = Some((
+        "info-second".into(),
+        SymbolInfoRequest {
+            symbol: "GBPUSD".into(),
+        },
+    ));
+    (state, [first, second])
+}
+
+/// Answers the two awaited symbol metadata requests in `arrivals` order and
+/// checks each answer reaches its own chart under its own request id.
+fn accept_symbol_info_answers(arrivals: [usize; 2]) {
+    let (state, charts) = state_with_two_charts_awaiting_symbol_info();
+    let requests = ["info-first", "info-second"];
+    let symbols = ["EURUSD", "GBPUSD"];
+    for index in arrivals {
+        let mut accepted = accept_symbol_info(
+            &state,
+            SymbolInfoResult {
+                request_id: requests[index].into(),
+                symbol_info: broker_symbol(symbols[index]),
+            },
+        )
+        .unwrap();
+        assert_eq!(accepted.len(), 1, "only the awaiting chart is answered");
+        let accepted = accepted
+            .pop()
+            .expect("the awaited request should be accepted");
+        assert_eq!(accepted.chart.chart_id, charts[index].chart_id);
+        let view = serde_json::to_value(&accepted.view).unwrap();
+        assert_eq!(view["symbol"], symbols[index]);
+    }
+    for chart in &charts {
+        assert!(chart.expected_symbol_info.lock().unwrap().is_none());
+    }
+}
+
+#[test]
+fn symbol_info_answers_reach_their_own_charts_active_first() {
+    accept_symbol_info_answers([0, 1]);
+}
+
+#[test]
+fn symbol_info_answers_reach_their_own_charts_background_first() {
+    accept_symbol_info_answers([1, 0]);
+}
+
+#[test]
+fn symbol_info_answer_to_a_closed_chart_is_ignored() {
+    let (state, charts) = state_with_two_charts_awaiting_symbol_info();
+    let first_id = crate::bridge::chart_registry::ChartId::default();
+    state
+        .charts
+        .lock()
+        .unwrap()
+        .show(vec![first_id.clone()], first_id)
+        .expect("closing the second chart should succeed");
+    let closed_answer = SymbolInfoResult {
+        request_id: "info-second".into(),
+        symbol_info: broker_symbol("GBPUSD"),
+    };
+
+    let accepted = accept_symbol_info(&state, closed_answer).unwrap();
+
+    assert!(accepted.is_empty());
+    assert!(
+        charts[0].expected_symbol_info.lock().unwrap().is_some(),
+        "the open chart still awaits its own answer"
+    );
 }
 
 #[test]
@@ -207,6 +309,7 @@ fn account_view_uses_frontend_camel_case_shape_and_identity_is_checked() {
         last_heartbeat: None,
         message: None,
         market_session: None,
+        market_sessions: Vec::new(),
         broker_utc_offset_minutes: None,
         supported_timeframes: vec!["M1".into(), "M5".into()],
         partial_close: false,

@@ -4,7 +4,7 @@ import { accountMoneyBasis } from '../../shared/money';
 import type { ChartController } from '../chart/engine/surface/chartController';
 import type { PositionOverlayState } from '../chart/engine/trading/positionOverlayTypes';
 import { syncPositionOverlay } from '../chart/engine/trading/overlayLines';
-import type { BridgeSessionState } from './useBridgeSession';
+import type { BridgeSessionState } from './bridgeSession';
 
 type BridgeStreamState = Pick<BridgeSessionState, 'snapshot' | 'instrument' | 'account' | 'portfolio'> & {
   quotePrecision: number | undefined;
@@ -37,6 +37,7 @@ export function useBridgeStreamEffects(
     partialCloseAvailable,
     submitSwapPendingRef,
     clearStagedWidget,
+    isActiveChart,
   }: {
     chart: { current: ChartController | null };
     positionOverlayState: { current: PositionOverlayState };
@@ -44,6 +45,8 @@ export function useBridgeStreamEffects(
     partialCloseAvailable: boolean;
     submitSwapPendingRef: { current: boolean };
     clearStagedWidget: () => boolean;
+    /** Answers whether this chart is the draft's chart, read when the effect runs rather than rendered. */
+    isActiveChart: () => boolean;
   },
 ): void {
   const { snapshot, instrument, account, portfolio, quotePrecision } = session;
@@ -71,7 +74,9 @@ export function useBridgeStreamEffects(
         partialCloseAvailable,
         matchingInstrument ? Number(matchingInstrument.pointSize) : undefined,
       );
-      const swapPending = submitSwapPendingRef.current;
+      // One flag is one promise for the whole window: only the chart the draft belongs to may read it,
+      // clear it and swap the frozen staged rows for the live ones.
+      const swapPending = isActiveChart() && submitSwapPendingRef.current;
       if (swapPending) {
         submitSwapPendingRef.current = false;
       }
@@ -89,6 +94,7 @@ export function useBridgeStreamEffects(
     positionOverlayState,
     submitSwapPendingRef,
     clearStagedWidget,
+    isActiveChart,
     portfolio,
     instrument,
     snapshot.symbol,

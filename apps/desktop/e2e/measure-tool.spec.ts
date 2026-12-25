@@ -456,8 +456,12 @@ async function expectMeasurePainted(page: Page): Promise<void> {
   await expect.poll(async () => MEASURE_CARD_TEXT.test(joinedCanvasText(await canvasPaints(page)))).toBe(true);
 }
 
-/** Waits for a fresh paint pass and asserts it carries no measurement card. */
+/** Repaints the chart by moving the pointer off it, and asserts the fresh paints carry no measurement card. */
 async function expectRepaintedWithoutMeasure(page: Page): Promise<void> {
+  // The pointer's way to the clearing press may still paint the card, so only paints from here on count.
+  await waitTwoAnimationFrames(page);
+  await clearCanvasPaints(page);
+  await movePointerOffChart(page);
   await expect.poll(async () => (await canvasPaints(page)).length).toBeGreaterThan(0);
   await waitTwoAnimationFrames(page);
   expect(MEASURE_CARD_TEXT.test(joinedCanvasText(await canvasPaints(page)))).toBe(false);

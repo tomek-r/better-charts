@@ -1,8 +1,10 @@
 import { expect, test } from '@playwright/test';
 import { Mt5DataAdapter } from '../src/features/chart/engine/bars/mt5DataAdapter';
-import { mt5HistoryTransport } from '../src/features/bridge/market/mt5HistoryTransport';
+import { createChartBridge } from '../src/features/bridge/chartBridge';
+import { createMt5HistoryTransport } from '../src/features/bridge/market/mt5HistoryTransport';
 
 test('coalesces same-turn history selections and suppresses requests invalidated before dispatch', async () => {
+  const mt5HistoryTransport = createMt5HistoryTransport(createChartBridge());
   const calls: Array<{ command: string; args?: Record<string, unknown> }> = [];
   const previousWindow = (globalThis as { window?: unknown }).window;
   (globalThis as { window?: unknown }).window = {

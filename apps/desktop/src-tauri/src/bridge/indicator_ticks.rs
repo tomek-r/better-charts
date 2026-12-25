@@ -3,23 +3,28 @@
 //! message so there is no wire change (see `docs/protocol/bridge-v1.md`,
 //! "Indicator ticks").
 //!
-//! The route has slots of its own, kept apart from the tick profile's request,
-//! cache and events, so an indicator read never displaces a profile page (and
-//! vice versa). Requests are keyed by the caller, and the latest request per key
-//! wins. The history reader serves one `tick_history_request` at a time and
-//! silently cancels the one it was serving, so the host keeps one request in flight
-//! at once, across this route and the tick profile together (see
-//! [`claim_next_tick_request`]), and only on the history connection: the EA's
-//! socket carries no tick read.
+//! Every open chart has slots of its own for the route, kept apart from the tick
+//! profile's request, cache and events, so an indicator read never displaces a
+//! profile page (and vice versa). Requests are keyed by the caller, and the
+//! latest request per key wins. The history reader serves one
+//! `tick_history_request` at a time and silently cancels the one it was serving,
+//! so the host keeps one request in flight at once across every open chart and
+//! the tick profile together (see [`claim_next_tick_request`]), and only on the
+//! history connection: the EA's socket carries no tick read.
+//! Two charts asking the same page share that one write: a read that was already
+//! waiting when the page was claimed joins the id it went out under, so the one
+//! answer reaches both
+//! ([`super::indicator_slots::join_claimed_reads`]). A read queued after the
+//! claim writes a page of its own, because the answer to the frame on the wire
+//! was read before that read asked.
 //! Price counts are never asked for: the indicator nests its own bars from the raw
 //! ticks. The host's own footprint reads ask this route for MT5's counted pages
 //! once the bound history reader negotiated `tick_footprint_counts`, and keep the
 //! raw page for one that did not.
 
 use super::{
-    drop_chart_tick_read, drop_footprint_feed, drop_live_profile,
-    indicator_series::is_valid_series_key, log_warn, BridgeState, KeyedRoute, LatestPerKeySlots,
-    OutboundSlot,
+    indicator_series::is_valid_series_key, indicator_slots::join_claimed_reads, log_warn,
+    BridgeState, KeyedRoute, LatestPerKeySlots, OutboundSlot,
 };
 use serde::Serialize;
 use std::{
@@ -52,7 +57,7 @@ const FEED_FOLLOWING_KEYS: [&str; 3] = [
 
 /// The payload one ticks request writes: the raw tick page, or the counted page of a footprint read.
 /// Both are `tick_history_request` frames, so the wire's message type never changes.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(untagged)]
 pub(crate) enum TicksWireRequest {
     Raw(TickHistoryRequest),
@@ -149,19 +154,26 @@ impl KeyedRoute for IndicatorTicksRequest {
         &self.key
     }
 
+    /// Two tick reads ask the same question when they write the same page: the
+    /// raw tick page, or the counted page a footprint read writes.
+    fn asks_the_same(&self, other: &Self) -> bool {
+        self.wire_request() == other.wire_request()
+    }
+
     fn follows_feed(&self) -> bool {
         FEED_FOLLOWING_KEYS.contains(&self.key.as_str())
     }
 }
 
-/// Queued and awaited tick requests, one entry per caller key and bounded to
-/// [`MAX_INDICATOR_TICK_KEYS`], apart from the tick profile's own request. A
-/// newer request for a key replaces the older one together with the response it
-/// still awaited, so the latest request per key wins.
+/// Queued and awaited tick requests of one chart, one entry per caller key and
+/// bounded to [`MAX_INDICATOR_TICK_KEYS`], apart from the tick profile's own
+/// request. A newer request for a key replaces the older one together with the
+/// response it still awaited, so the latest request per key wins.
 pub(crate) type IndicatorTicksState = LatestPerKeySlots<IndicatorTicksRequest>;
 
-/// The tick slots of `state`: the single place naming the poisoned-mutex
-/// expectation shared by the command, the outbound flush and the handlers.
+/// The tick slots of the chart `state` works on: the single place naming the
+/// poisoned-mutex expectation shared by the command, the outbound flush and the
+/// handlers.
 pub(crate) fn ticks_slots(state: &BridgeState) -> MutexGuard<'_, IndicatorTicksState> {
     state
         .indicator_ticks
@@ -170,34 +182,83 @@ pub(crate) fn ticks_slots(state: &BridgeState) -> MutexGuard<'_, IndicatorTicksS
 }
 
 /// Claims the next queued tick request for the wire — a request that follows the live
-/// feed before the older ones, unless the claim before it followed the feed already —
-/// or answers `None` while a tick history request is awaited — this route's or the
-/// tick profile's. MT5 serves one at a time and silently cancels the one it was
-/// serving, so a second request must stay queued until the first is answered or
-/// failed.
+/// feed before the older ones of its chart, unless the claim before it followed the feed
+/// already — or answers `None` while a tick history request is awaited — a read of any
+/// open chart or the tick profile's own page. MT5 serves one at a time and silently
+/// cancels the one it was serving, so a second request must stay queued until the first
+/// is answered or failed. The chart whose read goes out is the first one with work in
+/// the turn order of [`super::tick_turns::TickTurns`]: the active chart takes every
+/// second turn while another chart waits, and the background charts take turns after the
+/// one served last.
+///
+/// Only the claim makes a page joinable: every open chart's read that was already
+/// waiting when this claim took the page joins the id it went out under, so two charts
+/// asking one page are served by the one write. A read queued after the claim goes out
+/// for itself, because the answer to the frame on the wire was read before it asked.
 pub(crate) fn claim_next_tick_request(
     state: &BridgeState,
     next_request_id: &AtomicU64,
     now: Instant,
 ) -> Option<OutboundSlot<IndicatorTicksRequest>> {
-    if tick_profile_awaits(state) {
+    if tick_read_awaited(state) {
         return None;
     }
-    ticks_slots(state).claim_next(next_request_id, now)
+    let claimed = claim_tick_request(state, next_request_id, now)?;
+    join_claimed_reads(
+        state,
+        ticks_slots,
+        std::slice::from_ref(&claimed),
+        Some(now),
+    );
+    Some(claimed)
 }
 
-/// Whether the tick profile's own page is awaited: the profile's page and this
-/// route's requests share the one tick history slot.
+/// Claims the tick request of the first chart with work in the turn order of
+/// [`super::tick_turns::TickTurns`], and records the turn it took; `None` while no
+/// open chart has a tick request waiting.
+fn claim_tick_request(
+    state: &BridgeState,
+    next_request_id: &AtomicU64,
+    now: Instant,
+) -> Option<OutboundSlot<IndicatorTicksRequest>> {
+    let mut turns = state.tick_turns.lock().expect("tick turns mutex poisoned");
+    for chart in turns.order(state.open_charts()) {
+        let Some(claimed) = ticks_slots(&chart).claim_next(next_request_id, now) else {
+            continue;
+        };
+        turns.served(&chart);
+        return Some(claimed);
+    }
+    None
+}
+
+/// Whether any tick answer the host waits for is outstanding: a read of any open
+/// chart, or the tick profile's own page. The profile's page and the charts'
+/// requests share the one tick history slot of the wire.
+pub(crate) fn tick_read_awaited(state: &BridgeState) -> bool {
+    tick_profile_awaits(state)
+        || state
+            .open_charts()
+            .iter()
+            .any(|chart| ticks_slots(chart).is_awaited())
+}
+
+/// Whether the tick profile's own page is awaited on any open chart: the
+/// profile's page and this route's requests share the one tick history slot.
 fn tick_profile_awaits(state: &BridgeState) -> bool {
-    state
-        .expected_tick_profile
-        .lock()
-        .expect("tick profile mutex poisoned")
-        .is_some()
+    state.open_charts().iter().any(|chart| {
+        chart
+            .expected_tick_profile
+            .lock()
+            .expect("tick profile mutex poisoned")
+            .is_some()
+    })
 }
 
-/// Queues `request` for the outbound flush. The caller holds `session_work` and has already refused
-/// anything the route does not serve; the host's own footprint reads queue through here too.
+/// Queues `request` for the outbound flush on the chart the handle works on: the caller names the
+/// chart whose read this is by passing that chart's handle. It holds `session_work` and has already
+/// refused anything the route does not serve; a chart's tick bars read, its footprint read and the
+/// live profile read of its own profile queue through here with the handle of that chart.
 pub(crate) fn queue_indicator_ticks(state: &BridgeState, request: IndicatorTicksRequest) {
     ticks_slots(state).queue(request);
     state.wake_outbound();
@@ -231,16 +292,18 @@ pub(crate) fn queue_tick_page(
     }
 }
 
-/// Forgets every queued and awaited tick request of `state`: a new session or
-/// another chart symbol makes all of them stale. The chart's footprint reads travel through these
-/// requests, so their feed goes with them, and so does the chart's tick bars read and the live
-/// profile following that symbol. The streamed live ticks restart too: a new session or chart
-/// symbol makes the ticks the EA pushed for the previous one stale.
-pub(crate) fn clear_indicator_ticks(state: &BridgeState) {
-    ticks_slots(state).clear();
-    drop_footprint_feed(state);
-    drop_chart_tick_read(state);
-    drop_live_profile(state);
+/// Forgets every queued and awaited tick request of `chart`, and only of that
+/// chart: a new session or another chart symbol makes its reads stale, whichever
+/// chart asked for them, while another chart's reads stay.
+pub(crate) fn clear_indicator_ticks(chart: &BridgeState) {
+    ticks_slots(chart).clear();
+}
+
+/// Drops the streamed live ticks of the chart the handle works on, which a new session or another
+/// chart symbol makes stale. Every chart's own reads, its live profile windows and the frontend's
+/// reads stay: the caller drops a chart's live profile, footprint feed and tick reads on the chart
+/// whose symbol changed, and holds a handle on every open chart for a new session.
+pub(crate) fn reset_live_ticks(state: &BridgeState) {
     state
         .live_ticks
         .lock()
@@ -331,6 +394,39 @@ mod tests {
             IndicatorTicksRequest::build_footprint_counts("chart-footprint".to_owned(), raw, 500)
                 .is_err(),
             "a page without the counts flag is no footprint page"
+        );
+    }
+
+    /// The counted read of the one-second `NAS100` range under `key`.
+    fn counted_read(key: &str) -> IndicatorTicksRequest {
+        IndicatorTicksRequest::build_footprint_counts(
+            key.to_owned(),
+            counts_request(true, PriceBasis::Last, None),
+            5_000,
+        )
+        .expect("a counts page the wire accepts")
+    }
+
+    #[test]
+    fn two_tick_reads_ask_the_same_when_they_write_the_same_page() {
+        let counted = counted_read("chart-footprint");
+        assert!(
+            counted.asks_the_same(&counted_read("other-chart-footprint")),
+            "two keys asking one counted page ask the same question"
+        );
+
+        let raw = IndicatorTicksRequest::build(
+            "chart-footprint".to_owned(),
+            "NAS100".to_owned(),
+            1_000,
+            2_000,
+            500,
+            5_000,
+        )
+        .expect("a raw page the wire accepts");
+        assert!(
+            !counted.asks_the_same(&raw),
+            "a raw page is not the counted page the footprint read asks for"
         );
     }
 }

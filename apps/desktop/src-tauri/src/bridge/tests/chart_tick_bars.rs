@@ -172,7 +172,7 @@ fn take_walk_page(state: &BridgeState) {
     assert_eq!(claimed.request.key, CHART_TICK_BARS_KEY);
     assert!(
         ticks_slots(state)
-            .take_awaited(&claimed.request_id)
+            .take_only_awaited(&claimed.request_id)
             .is_some(),
         "the claimed page is awaited"
     );
@@ -209,7 +209,7 @@ fn answer_awaited_page(
     feed: &[MarketTick],
 ) -> CoveredWindow {
     let request = ticks_slots(state)
-        .take_awaited(request_id)
+        .take_only_awaited(request_id)
         .expect("the claimed page is awaited");
     assert_eq!(request.key, CHART_TICK_BARS_KEY);
     let answered = page(
@@ -379,7 +379,7 @@ fn answer_live_page(
     feed: &[MarketTick],
 ) {
     let request = ticks_slots(state)
-        .take_awaited(request_id)
+        .take_only_awaited(request_id)
         .expect("the claimed live page is awaited");
     assert_eq!(request.key, CHART_TICK_BARS_LIVE_KEY);
     let answered = page(
@@ -656,7 +656,7 @@ fn a_page_of_another_symbol_publishes_nothing() {
     let queued = claim_next_tick_request(&state, &state.next_request_id, Instant::now())
         .expect("the read queued its newest window");
     let request = ticks_slots(&state)
-        .take_awaited(&queued.request_id)
+        .take_only_awaited(&queued.request_id)
         .expect("the claimed page is awaited");
     let mut answered = page(
         request.page.from_ms,
@@ -714,11 +714,11 @@ fn an_answer_after_the_read_was_cleared_publishes_nothing() {
     let queued = claim_next_tick_request(&state, &state.next_request_id, Instant::now())
         .expect("the read queued its newest window");
     let request = ticks_slots(&state)
-        .take_awaited(&queued.request_id)
+        .take_only_awaited(&queued.request_id)
         .expect("the claimed page is awaited");
 
     // Another chart symbol or session makes the read stale.
-    clear_indicator_ticks(&state);
+    drop_chart_tick_read(&state);
 
     let answered = page(
         request.page.from_ms,
@@ -853,7 +853,7 @@ fn a_failed_live_page_publishes_nothing_and_the_next_quote_asks_the_same_window(
     let quote_time_ms = NOW_MS + QUOTE_MOVE_MS;
     assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, quote_time_ms)).is_some());
     let (request_id, from_ms, to_ms) = claim_live_tail_page(&state);
-    let _failed = ticks_slots(&state).take_awaited(&request_id);
+    let _failed = ticks_slots(&state).take_only_awaited(&request_id);
 
     assert!(abandon_chart_tick_read(
         &state,
@@ -882,7 +882,7 @@ fn an_invalid_live_page_releases_the_read_so_the_tail_asks_its_window_again() {
     // The inbound route takes the awaited page before it validates it, so a page that fails
     // validation leaves its read waiting for an answer that never comes.
     let invalid = ticks_slots(&state)
-        .take_awaited(&request_id)
+        .take_only_awaited(&request_id)
         .expect("the live page is awaited");
     assert_eq!(invalid.key, CHART_TICK_BARS_LIVE_KEY);
     assert!(abandon_chart_tick_read(
@@ -918,7 +918,7 @@ fn a_quote_before_the_opening_drew_asks_no_live_read() {
     let newest_window = claim_next_tick_request(&state, &state.next_request_id, Instant::now())
         .expect("the read queued its newest window");
     assert_eq!(newest_window.request.key, CHART_TICK_BARS_KEY);
-    let _page = ticks_slots(&state).take_awaited(&newest_window.request_id);
+    let _page = ticks_slots(&state).take_only_awaited(&newest_window.request_id);
 
     assert!(accept_quote(
         &events,
@@ -1015,7 +1015,7 @@ fn once_the_loaded_interval_draws_a_late_answer_of_the_interval_before_it_publis
     // live page still on the wire: that page has to leave the wire before the opening can be claimed.
     // Its answer is delivered below, once the interval before it has been replaced.
     let stale_page = ticks_slots(&state)
-        .take_awaited(&stale_request)
+        .take_only_awaited(&stale_request)
         .expect("the stale live page is awaited");
     assert_eq!(stale_page.key, CHART_TICK_BARS_LIVE_KEY);
     answer_first_page(&state, &events, &opening);
@@ -2031,5 +2031,267 @@ fn a_stream_frame_repeating_a_millisecond_counts_the_ticks_of_that_millisecond_o
         footprint_bar_trades(&newest_forming_bar(&recorded)),
         u64::try_from(second_frame.len()).expect("the second frame's tick count"),
         "each tick of the live forming bar is counted once"
+    );
+}
+
+/// The second chart the background tests open beside the default one.
+const SECOND_CHART: &str = "second-chart";
+
+/// The id of the default chart, which the background tests keep active until they switch.
+const FIRST_CHART: &str = "main";
+
+/// Shows both charts of the background tests, making `active` the active one.
+fn show_both_charts(state: &BridgeState, active: &str) {
+    let _ = show_charts_inner(
+        state,
+        vec![FIRST_CHART.into(), SECOND_CHART.into()],
+        active.into(),
+    )
+    .expect("showing two charts should succeed");
+}
+
+/// Opens the background chart `SECOND_CHART` showing SYMBOL beside the chart `state` handles, that
+/// chart still active, and returns the handle of the background chart.
+fn background_chart(state: &BridgeState) -> BridgeState {
+    show_both_charts(state, FIRST_CHART);
+    let chart = state
+        .for_chart(Some(SECOND_CHART))
+        .expect("the second chart is open");
+    chart.market.lock().unwrap().symbol = Some(SYMBOL.into());
+    chart
+}
+
+/// Opens the background chart `SECOND_CHART` showing SYMBOL with its `NEXT_INTERVAL` tick bars drawn
+/// out of a feed a whole pane of those bars fills.
+fn drawn_background_chart(state: &BridgeState, events: &Arc<dyn BridgeEvents>) -> BridgeState {
+    let chart = background_chart(state);
+    let feed = ticks_back(NOW_MS, TICK_SPACING_MS, background_pane_ticks());
+    show_interval(&chart, NEXT_INTERVAL, NEXT_TICKS_PER_BAR).expect("a live chart symbol");
+    answer_first_page(&chart, events, &feed);
+    answer_remaining_pages(&chart, events, &feed);
+    chart
+}
+
+/// The ticks a pane of the background chart's `NEXT_INTERVAL` bars holds: `PANE_BARS` bars of
+/// `NEXT_TICKS_PER_BAR` ticks each.
+fn background_pane_ticks() -> i64 {
+    let bars = i64::try_from(PANE_BARS).expect("a pane's bars fit an i64");
+    bars * i64::from(NEXT_TICKS_PER_BAR)
+}
+
+/// The default chart drawing its pane out of `feed`, and the background chart `SECOND_CHART` drawing
+/// its own pane beside it.
+fn drawn_chart_pair(feed: &[MarketTick]) -> (BridgeState, Arc<RecordedEvents>, BridgeState) {
+    let (state, recorded) = drawn_tick_chart(feed);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    let second = drawn_background_chart(&state, &events);
+    (state, recorded, second)
+}
+
+/// Whether `chart` holds a tick bars read.
+fn holds_read(chart: &BridgeState) -> bool {
+    chart.chart_tick_read.lock().unwrap().is_some()
+}
+
+#[test]
+fn a_background_chart_draws_its_own_tick_bars() {
+    let feed = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+    let (state, recorded, second) = drawn_chart_pair(&feed);
+
+    let published = recorded.named(CHART_TICK_BARS_EVENT);
+    let first = published.first().expect("the active chart drew its pane");
+    assert_eq!(first["chartId"], FIRST_CHART);
+    assert_eq!(first["interval"], INTERVAL);
+    let last = published
+        .last()
+        .expect("the background chart drew its pane");
+    assert_eq!(last["chartId"], SECOND_CHART);
+    assert_eq!(last["interval"], NEXT_INTERVAL);
+    assert!(holds_read(&state), "the active chart keeps its read");
+    assert!(holds_read(&second), "the background chart keeps its read");
+}
+
+#[test]
+fn a_switch_keeps_both_reads_and_each_live_tail_follows_its_own_chart() {
+    let feed = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+    let (state, recorded, second) = drawn_chart_pair(&feed);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+
+    show_both_charts(&state, SECOND_CHART);
+
+    assert!(holds_read(&state), "the background chart keeps its read");
+    assert!(holds_read(&second), "the active chart keeps its read");
+
+    let quote_time_ms = NOW_MS + QUOTE_MOVE_MS;
+    assert!(
+        accept_quote(&events, &second, SESSION, quote_at(SYMBOL, quote_time_ms)).is_some(),
+        "the active chart's own quote is accepted"
+    );
+    let (request_id, _, _) = claim_live_tail_page(&state);
+    assert!(
+        ticks_slots(&second).is_awaited(),
+        "the active chart awaits it"
+    );
+    assert!(
+        !ticks_slots(&state).is_awaited(),
+        "the background chart awaits nothing"
+    );
+    answer_live_page(&second, &events, &request_id, &live_feed(quote_time_ms));
+
+    let published = recorded.named(CHART_TICK_BARS_EVENT);
+    let live = published.last().expect("the live page drew its bars");
+    assert_eq!(live["chartId"], SECOND_CHART);
+    assert_eq!(live["phase"], "live");
+
+    show_both_charts(&state, FIRST_CHART);
+    let later_quote_ms = quote_time_ms + QUOTE_MOVE_MS;
+    assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, later_quote_ms)).is_some());
+    let (main_page, _, _) = claim_live_tail_page(&state);
+    assert!(
+        ticks_slots(&state).is_awaited(),
+        "the active chart awaits it again"
+    );
+    assert!(
+        !ticks_slots(&second).is_awaited(),
+        "the background chart awaits nothing"
+    );
+    answer_live_page(&state, &events, &main_page, &live_feed(later_quote_ms));
+    let drawn = recorded.named(CHART_TICK_BARS_EVENT);
+    assert_eq!(
+        drawn.last().expect("the live page drew its bars")["chartId"],
+        FIRST_CHART
+    );
+}
+
+#[test]
+fn a_walk_page_answered_after_a_switch_still_draws_its_own_chart() {
+    let feed = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+    let (state, recorded) = tick_chart_state();
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    background_chart(&state);
+    show(&state).expect("a live chart symbol");
+    let queued = claim_next_tick_request(&state, &state.next_request_id, Instant::now())
+        .expect("the read queued its newest window");
+    assert_eq!(queued.request.key, CHART_TICK_BARS_KEY);
+
+    show_both_charts(&state, SECOND_CHART);
+
+    answer_awaited_page(&state, &events, &queued.request_id, &feed);
+    answer_remaining_pages(&state, &events, &feed);
+
+    let published = recorded.named(CHART_TICK_BARS_EVENT);
+    let opening = published.first().expect("the read drew its opening");
+    assert_eq!(opening["chartId"], FIRST_CHART);
+    assert_eq!(opening["phase"], "opening");
+}
+
+#[test]
+fn stopping_one_chart_keeps_the_others_read() {
+    let feed = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+    let (state, _, second) = drawn_chart_pair(&feed);
+
+    stop_chart_tick_bars_inner(&second).expect("the session holds the chart's reads");
+
+    assert!(
+        !holds_read(&second),
+        "the stopped chart drops the read it drew"
+    );
+    assert!(holds_read(&state), "the other chart keeps its read");
+}
+
+#[test]
+fn a_symbol_change_drops_only_that_charts_read() {
+    let feed = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+    let (state, recorded, second) = drawn_chart_pair(&feed);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+
+    publish_market(
+        &events,
+        &second,
+        SESSION,
+        MarketSnapshot {
+            symbol: Some(SWITCHED_SYMBOL.into()),
+            ..MarketSnapshot::default()
+        },
+    );
+
+    assert!(
+        !holds_read(&second),
+        "the chart that changed symbol drops its read"
+    );
+    assert!(holds_read(&state), "the other chart keeps its read");
+}
+
+#[test]
+fn a_background_charts_tick_bars_publish_their_own_footprint() {
+    let (state, recorded) = tick_chart_state();
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    let background = background_chart(&state);
+    footprint_on(&background, &events);
+    let feed = ticks_back(NOW_MS, TICK_SPACING_MS, background_pane_ticks());
+
+    show_interval(&background, NEXT_INTERVAL, NEXT_TICKS_PER_BAR).expect("a live chart symbol");
+    answer_first_page(&background, &events, &feed);
+    answer_remaining_pages(&background, &events, &feed);
+
+    let windows = recorded.named(CHART_FOOTPRINT_EVENT);
+    assert!(
+        !windows.is_empty(),
+        "the background chart publishes its footprint window"
+    );
+    for window in &windows {
+        assert_eq!(window["chartId"], SECOND_CHART);
+        assert_eq!(window["timeframe"], NEXT_INTERVAL);
+    }
+    let forming = recorded.named(CHART_FOOTPRINT_FORMING_EVENT);
+    assert!(
+        !forming.is_empty(),
+        "the background chart publishes its forming footprint"
+    );
+    for event in &forming {
+        assert_eq!(event["chartId"], SECOND_CHART);
+        assert_eq!(event["timeframe"], NEXT_INTERVAL);
+    }
+}
+
+#[test]
+fn a_chart_with_its_footprint_off_publishes_none_beside_one_that_has_it() {
+    let feed = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+    let (state, recorded) = tick_chart_state();
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    footprint_on(&state, &events);
+    show(&state).expect("a live chart symbol");
+    answer_first_page(&state, &events, &feed);
+    answer_remaining_pages(&state, &events, &feed);
+    let windows = recorded.named(CHART_FOOTPRINT_EVENT).len();
+    let forming = recorded.named(CHART_FOOTPRINT_FORMING_EVENT).len();
+    assert_eq!(
+        windows, 1,
+        "the active chart's opening publishes its window"
+    );
+    assert_eq!(
+        forming, 1,
+        "the active chart's opening publishes its forming bar"
+    );
+
+    drawn_background_chart(&state, &events);
+
+    let published = recorded.named(CHART_TICK_BARS_EVENT);
+    assert_eq!(
+        published
+            .last()
+            .expect("the background chart drew its bars")["chartId"],
+        SECOND_CHART,
+        "the background chart draws its own bars"
+    );
+    assert_eq!(
+        recorded.named(CHART_FOOTPRINT_EVENT).len(),
+        windows,
+        "a chart whose footprint is off publishes no footprint window"
+    );
+    assert_eq!(
+        recorded.named(CHART_FOOTPRINT_FORMING_EVENT).len(),
+        forming,
+        "a chart whose footprint is off publishes no forming footprint"
     );
 }

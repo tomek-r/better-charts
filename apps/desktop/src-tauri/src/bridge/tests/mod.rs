@@ -4,6 +4,9 @@
 //! (this file re-imports them privately) and shared fixtures through
 //! `use super::common::*`.
 
+mod active_chart_feed;
+mod active_chart_orders;
+mod chart_feeds;
 mod chart_footprint;
 mod chart_tick_bars;
 mod common;
@@ -24,6 +27,7 @@ mod profile_bars;
 mod profile_live;
 mod reconciliation;
 mod risk_sizing;
+mod show_charts;
 mod symbol_cache;
 pub(super) mod tick_cache;
 mod tick_profile;

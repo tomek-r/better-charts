@@ -1,16 +1,17 @@
-//! The trades the chart's bars hold: the chart symbol's ticks, read over the indicator ticks route
+//! The trades each chart's bars hold: the chart symbol's ticks, read over the indicator ticks route
 //! under reserved keys whose answers never reach the frontend (see `docs/protocol/bridge-v1.md`,
 //! "Indicator ticks").
 //!
-//! A footprint counts the trades inside each bar, which the chart's bars do not carry. The host reads
-//! the loaded window's ticks newest bar first, groups them by the bar they fall in and keeps every bar
-//! it took whole for the chart footprint and for the observer another build may install. The forming
-//! bar stays precise the same way: an accepted quote of the chart symbol re-reads the forming bar's
-//! ticks to the broker's time, at most once per `FORMING_REREAD_INTERVAL`, under a reserved key of its
-//! own, and only from the last millisecond a whole re-read reached, so an hourly or daily bar costs
-//! two pages a second instead of its whole tick history. A bar is either read whole or not at all: a
-//! bar a read stopped inside keeps no ticks and reads as no trades. A new session or another chart
-//! symbol drops both reads with the requests that fill them.
+//! A footprint counts the trades inside each bar, which the chart's bars do not carry. Every open
+//! chart owns its feed: the host reads the chart's loaded window's ticks newest bar first, groups them
+//! by the bar they fall in and keeps every bar it took whole for the chart footprint and, on the active
+//! chart alone, for the observer another build may install. The forming bar stays precise the same
+//! way: an accepted quote of the chart symbol re-reads the active chart's forming bar's ticks to the
+//! broker's time, at most once per `FORMING_REREAD_INTERVAL`, under a reserved key of its own, and
+//! only from the last millisecond a whole re-read reached, so an hourly or daily bar costs two pages a
+//! second instead of its whole tick history. A bar is either read whole or not at all: a bar a read
+//! stopped inside keeps no ticks and reads as no trades. A new session drops every chart's reads, and
+//! another chart symbol drops the reads of that chart, with the requests that fill them.
 //!
 //! Once the handshake negotiated `tick_footprint_counts`, the same two reads ask for MT5's counted
 //! pages instead of the raw ticks: one request per run of bars — or per rest of a bar — whose per-price
@@ -30,8 +31,8 @@
 //! answered page — so the newest bars reach the chart after the first page instead of after the whole
 //! read — and again when the read finishes, and the forming bar after each whole live re-read, with
 //! the window again when the bar the chart left keeps its counted footprint or lands whole. It never
-//! starts a read of its own, so a chart that asked for no footprint and that no observer needs costs
-//! nothing.
+//! starts a read of its own, so a chart that asked for no footprint — and the active chart while no
+//! observer needs its ticks — costs nothing.
 //!
 //! Every answered window page and every finished window read prints one `[bridge] INFO` timing line
 //! (under `MT5_BRIDGE_PROFILE_LOG=1`, like the tick profile's lines): the bars and ticks the page
@@ -77,16 +78,17 @@ fn footprint_read(key: &str) -> Option<FootprintRead> {
     }
 }
 
-/// Whether the chart's ticks are read at all: the chart asked for a footprint of its own, or an
-/// observer of the same ticks needs them.
+/// Whether the chart's ticks are read at all: the chart asked for a footprint of its own, or, only
+/// on the active chart, an observer of its ticks needs them.
 pub(crate) fn footprint_needed(state: &BridgeState) -> bool {
     if chart_footprint::is_on(state) {
         return true;
     }
-    state
-        .footprint_observer
-        .get()
-        .is_some_and(|observer| observer.needs_ticks())
+    state.is_active_chart()
+        && state
+            .footprint_observer
+            .get()
+            .is_some_and(|observer| observer.needs_ticks())
 }
 
 /// Whether the EA answers footprint reads with its counted pages: the capability both peers
@@ -155,11 +157,11 @@ fn start_counts_read(state: &BridgeState, symbol: &str, bars: Vec<BarSpan>) {
     queue_counts_page(state, CHART_FOOTPRINT_KEY, symbol, page);
 }
 
-/// Re-reads the forming bar's ticks after an accepted quote of the chart symbol at `quote_time_ms`: to
-/// the broker's time or past the quote's own millisecond, whichever is later, at most once per
-/// interval, from the bar's open or from the last millisecond a whole re-read reached, and once more,
-/// to its own end, for the bar the chart just left. Queues the page it asks for, if any, and hands the
-/// ticks on when a bar stopped being read whole.
+/// Re-reads the active chart's forming bar's ticks after an accepted quote of the chart symbol at
+/// `quote_time_ms`: to the broker's time or past the quote's own millisecond, whichever is later, at
+/// most once per interval, from the bar's open or from the last millisecond a whole re-read reached,
+/// and once more, to its own end, for the bar the chart just left. Queues the page it asks for, if
+/// any, and hands the ticks on when a bar stopped being read whole.
 pub(crate) fn follow_footprint_quote(
     state: &BridgeState,
     events: &Arc<dyn BridgeEvents>,
@@ -291,7 +293,8 @@ pub(crate) fn abandon_footprint_read(
     true
 }
 
-/// Forgets both reads: another session or chart symbol computes from here.
+/// Forgets both reads of the chart the handle works on: another session or chart symbol computes
+/// from here.
 pub(crate) fn drop_footprint_feed(state: &BridgeState) {
     footprint_feed(state).clear();
 }
@@ -523,9 +526,13 @@ fn answer(snapshot: &TickHistorySnapshot) -> PageAnswer<'_> {
     }
 }
 
-/// Hands every tick read whole so far to the observer another build installed, if any: this build
-/// publishes the chart footprint itself, so without one nothing else consumes them.
+/// Hands every tick read whole so far to the observer another build installed, if any, while `state`
+/// is the active chart: the observer hears the active chart only. This build publishes the chart
+/// footprint itself, so without an observer nothing else consumes them.
 fn notify_observer(state: &BridgeState, feed: &FootprintFeed) {
+    if !state.is_active_chart() {
+        return;
+    }
     if let Some(observer) = state.footprint_observer.get() {
         observer.ticks_changed(&feed.complete_ticks());
     }
@@ -539,7 +546,8 @@ fn footprint_feed(state: &BridgeState) -> MutexGuard<'_, FootprintFeed> {
         .expect("footprint feed mutex poisoned")
 }
 
-/// Queues one page of a reserved read on the indicator ticks route.
+/// Queues one page of a reserved read on the indicator ticks route, on the chart the handle works
+/// on: every open chart owns its feed and the page queues on its own slots.
 fn queue_footprint_page(
     state: &BridgeState,
     key: &str,
@@ -558,7 +566,8 @@ fn queue_footprint_page(
     );
 }
 
-/// Queues one counted page of a reserved read on the indicator ticks route.
+/// Queues one counted page of a reserved read on the indicator ticks route, on the chart the handle
+/// works on: every open chart owns its feed and the page queues on its own slots.
 fn queue_counts_page(state: &BridgeState, key: &str, symbol: &str, page: CountsPage) {
     let page_bound = page_bound(state);
     let request = IndicatorTicksRequest::build_footprint_counts(
@@ -625,10 +634,14 @@ fn streamed_end_past_quote(state: &BridgeState, quote_time_ms: i64) -> Option<i6
     (end_ms > quote_time_ms).then_some(end_ms)
 }
 
-/// The symbol the chart shows: the live reads follow no other.
+/// The symbol the chart the handle works on shows: the live reads follow no other.
 fn market_symbol(state: &BridgeState) -> Option<String> {
-    let market = state.market.lock().expect("market mutex poisoned");
-    market.symbol.clone()
+    state
+        .market
+        .lock()
+        .expect("market mutex poisoned")
+        .symbol
+        .clone()
 }
 
 /// The largest tick page the connected EA accepts.

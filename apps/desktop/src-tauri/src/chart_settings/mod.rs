@@ -13,13 +13,16 @@ mod store;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use settings_document::MAX_SETTINGS_BYTES;
+pub(crate) use sqlite_settings_store::{seed_first_chart, DEFAULT_TEMPLATE_ID};
+
 use crate::chart_database::{run_blocking, ChartScope};
 use serde_json::{Map, Value};
 use settings_document::SettingsDocument;
 use sqlite_settings_store::SqliteChartSettingsStore;
 use sqlite_store::{SqliteDatabase, StoreError};
 use std::sync::Arc;
-use store::{ChartLayoutEntry, ChartSettings, ChartSettingsStore, UnavailableChartSettingsStore};
+use store::{ChartSettings, ChartSettingsStore, UnavailableChartSettingsStore};
 
 /// The sentence the frontend shows when a store call never finished.
 const UNAVAILABLE_MESSAGE: &str = "Saved chart settings are unavailable";
@@ -42,16 +45,6 @@ impl ChartSettingsState {
     fn store(&self) -> Arc<dyn ChartSettingsStore> {
         Arc::clone(&self.0)
     }
-}
-
-/// Every saved chart in layout order. A database without a chart answers with one chart, created
-/// by the store, so the frontend always has a chart to draw.
-#[tauri::command]
-pub(crate) async fn load_chart_layout(
-    state: tauri::State<'_, ChartSettingsState>,
-) -> Result<Vec<ChartLayoutEntry>, String> {
-    let store = state.store();
-    run_blocking(UNAVAILABLE_MESSAGE, move || store.load_layout()).await
 }
 
 /// The template and overrides of one chart for one account and symbol.

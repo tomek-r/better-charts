@@ -135,6 +135,15 @@ const MIN_VALUE_AREA_SPREAD_SHARE = 1;
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
+/**
+ * The chart tab bar takes 32px, so the viewport is that much taller than the default and the file reads the pixels
+ * of a pane as tall as before.
+ */
+const VIEWPORT_WIDTH = 1280;
+const VIEWPORT_HEIGHT = 752;
+
+test.use({ viewport: { width: VIEWPORT_WIDTH, height: VIEWPORT_HEIGHT } });
+
 /** The rows of the fixture footprint, one per consecutive pair of prices, as decimal strings the host sends. */
 function fixtureRows(): ChartFootprintRow[] {
   const rows: ChartFootprintRow[] = [];

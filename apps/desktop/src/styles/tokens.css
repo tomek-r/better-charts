@@ -7,6 +7,8 @@
 :root {
   /* ── Geometry ────────────────────────────────────────────────────────── */
   --border-radius: 8px;
+  /* The bar of saved chart groups above the header; everything the header clears clears this too. */
+  --tab-bar-height: 32px;
 }
 
 :root {

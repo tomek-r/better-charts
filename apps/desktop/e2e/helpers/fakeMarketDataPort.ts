@@ -1,4 +1,5 @@
 import type { LiveProfileResult, ProfileResult } from '../../src/shared/bridge/types';
+import { createChartBridge } from '../../src/features/bridge/chartBridge';
 import {
   createMarketDataConnection,
   type MarketDataPort,
@@ -10,7 +11,7 @@ import {
  * the spec publish result events. Subscriptions use the real event channels.
  */
 export function createFakeMarketDataPort() {
-  const connection = createMarketDataConnection();
+  const connection = createMarketDataConnection(createChartBridge());
   const requests: TickProfileRequest[] = [];
   const releasedLiveKeys: string[] = [];
   let cancelCount = 0;

@@ -4,33 +4,26 @@ import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import type { AccountRefs } from '../features/bridge/bridgeEventTypes';
 import { useExecutionCommandEffects } from '../features/execution/useExecutionCommands';
-import type { ExecutionCommandActions } from '../features/execution/useExecutionCommands';
-import { useExecutionDispatchEnabled, type ExecutionProviderActions } from '../features/execution/ExecutionProvider';
-import { useBridgeBootstrapEffects } from '../features/bridge/useBridgeBootstrapEffects';
-import { useBridgeStreamEffects } from '../features/bridge/useBridgeStreamEffects';
-import { useLastChartSelectionEffects } from '../features/bridge/lastChartSelection/useLastChartSelectionEffects';
-import { usePartialCloseAvailable } from '../features/partial-close/usePartialCloseAvailable';
+import { useExecutionActions } from '../features/execution/ExecutionProvider';
+import { useSharedBridgeEffects } from '../features/bridge/useSharedBridgeEffects';
+import type { SharedBridge } from '../features/bridge/SharedBridgeProvider';
 import {
   useBridgeAccount,
   useBridgeConnectionSelector,
   useBridgeMarketSelector,
-  useBridgePortfolio,
-  useBridgeQuote,
   useBridgeQuoteSelector,
 } from '../features/bridge/bridgeSelectors';
-import { quoteDigits } from '../shared/format';
 import { useOrderTicketStores } from '../features/order-ticket/draft/orderTicketContext';
 import { useBridgeStoresOf, type BridgeSessionHandles } from '../features/bridge/BridgeSessionProvider';
+import { useActiveChartKey } from '../features/open-charts/OpenChartsProvider';
 import {
-  useChartWorkspaceInitEffects,
-  useChartWorkspaceChartEffects,
-  useChartWorkspaceResetEffects,
+  useActiveChartTicketResetEffects,
   useChartWorkspaceHotkeyEffect,
+  useSharedBridgeDisconnectResetEffect,
 } from '../features/chart/workspace/useChartWorkspaceEffects';
-import { useChartWorkspacePointerEffects } from '../features/chart/pointer/useChartWorkspacePointerEffects';
 import {
-  useChartWorkspaceMirrorRefEffect,
   useChartWorkspaceMirrorLayoutEffect,
+  useChartWorkspaceStagedActiveMirrorEffect,
 } from '../features/chart/workspace/useChartWorkspaceMirrorEffects';
 import { useOrderTicketEntryEffects } from '../features/order-ticket/pricing/useOrderTicketEntryEffects';
 import { defaultOrderVolume } from '../features/order-ticket/sizing/defaultVolume';
@@ -43,113 +36,30 @@ import { useOrderTicketEntryRuntime } from '../features/order-ticket/pricing/use
 import { useOrderTicketCheckRuntime } from '../features/order-ticket/orderCheck/useOrderTicketCheckRuntime';
 import { useOrderTicketPreviewRuntime } from '../features/order-ticket/riskPreview/useOrderTicketPreviewRuntime';
 import {
+  useOrderTicketChartActions,
   useOrderTicketChartRuntime,
   type OrderTicketChartActions,
   type OrderTicketChartControls,
 } from '../features/order-ticket/stagedOrder/useOrderTicketChartRuntime';
 import type { BridgeTicketResponsePort } from '../features/bridge/bridgeTicketResponseHandlers';
 
-export function LifecycleInitialization({
-  workspace,
-  session,
-  execution,
-}: {
-  workspace: ChartWorkspaceState;
-  session: BridgeSessionHandles;
-  execution: ExecutionCommandActions;
-}) {
-  const { mounted: mountedRef, setChartError, currentSymbol, stores, marketData } = session;
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, [mountedRef]);
+/** The execution commands the one order ticket sends, answered once for the whole window. */
+export function LifecycleExecution() {
+  const execution = useExecutionActions();
   useExecutionCommandEffects(execution);
-  useChartWorkspaceInitEffects(workspace, { setChartError, currentSymbol, stores, marketData });
   return null;
 }
 
-export function LifecyclePortfolioStream({
-  session,
-  workspace,
-  ticket,
-}: {
-  session: BridgeSessionHandles;
-  workspace: ChartWorkspaceState;
-  ticket: Pick<OrderTicketChartActions, 'clearStagedWidget'>;
-}) {
-  const { snapshot, instrument } = useBridgeMarketSelector((m) => ({
-    snapshot: m.snapshot,
-    instrument: m.instrument,
-  }));
-  const account = useBridgeAccount();
-  const portfolio = useBridgePortfolio();
-  const symbol = snapshot.symbol;
-  // Known instrument digits settle the overlay's precision, so from then on a
-  // quote tick can never change what this component renders.
-  const instrumentDigits = instrument && instrument.symbol === symbol ? instrument.digits : undefined;
-  const quotePrecision = useBridgeQuoteSelector((quote): number | undefined => {
-    if (instrumentDigits !== undefined) {
-      return undefined;
-    }
-    if (quote && quote.symbol === symbol && quote.bid !== undefined && quote.ask !== undefined) {
-      return quoteDigits(quote.bid, quote.ask);
-    }
-    return undefined;
-  });
-  const partialCloseAvailable = usePartialCloseAvailable();
-  const submitSwapPendingRef = useOrderTicketStores().coordination.submitSwapPendingRef;
-  useBridgeStreamEffects(
-    { ...session, snapshot, instrument, account, portfolio, quotePrecision },
-    {
-      chart: workspace.chart,
-      positionOverlayState: workspace.positionOverlayState,
-      tradingSyncTick: workspace.tradingSyncTick,
-      partialCloseAvailable,
-      submitSwapPendingRef,
-      clearStagedWidget: ticket.clearStagedWidget,
-    },
-  );
-  return null;
-}
-
-export function LifecycleChartMarket({
-  workspace,
-  session,
-  ticket,
-}: {
-  workspace: ChartWorkspaceState;
-  session: BridgeSessionHandles;
-  ticket: Pick<OrderTicketChartActions, 'clearStagedWidget'>;
-}) {
-  const market = useBridgeMarketSelector((m) => ({
-    snapshot: m.snapshot,
-    latestCandle: m.latestCandle,
-    instrument: m.instrument,
-  }));
-  const loadingTimeframe = useStore(session.stores.market, (m) => m.loadingTimeframe);
-  const status = useBridgeConnectionSelector((c) => c.status);
-  const quote = useBridgeQuote();
-  useChartWorkspaceChartEffects(workspace, { ...session, ...market, loadingTimeframe, status, quote }, ticket);
-  return null;
-}
-
+/** The account every shared surface follows: its identity, its order check and its money. */
 export function LifecycleAccountAndCheck({
-  workspace,
   session,
-  controls,
   accountRefs,
 }: {
-  workspace: ChartWorkspaceState;
   session: BridgeSessionHandles;
-  controls: OrderTicketChartControls;
   accountRefs: AccountRefs;
 }) {
   const { accountLoginRef, brokerServerRef } = accountRefs;
   const snapshot = useBridgeMarketSelector((m) => m.snapshot);
-  const symbolLoading = useBridgeMarketSelector((m) => m.symbolLoading);
-  const historyWaitStartedAtMs = useStore(session.stores.market, (state) => state.historyWaitStartedAtMs);
   const status = useBridgeConnectionSelector((c) => c.status);
   const account = useBridgeAccount();
   useEffect(() => {
@@ -157,16 +67,34 @@ export function LifecycleAccountAndCheck({
     brokerServerRef.current = account?.brokerServer;
   }, [accountLoginRef, brokerServerRef, account?.accountLogin, account?.brokerServer]);
   const sessionState = { ...session, snapshot, status, account };
-  const pending = symbolLoading || historyWaitStartedAtMs !== undefined;
-  useLastChartSelectionEffects({ ...snapshot, pending }, status, account);
   const check = useOrderTicketCheckRuntime(sessionState);
   useOrderTicketOrderCheckEffects(check);
-  useChartWorkspaceResetEffects(workspace, sessionState, {
+  useSharedBridgeDisconnectResetEffect(sessionState);
+  usePortfolioAccountResetEffect(sessionState);
+  return null;
+}
+
+/**
+ * The one draft follows the active chart: switching to another chart of the same symbol keeps it, so only
+ * the symbol of the chart on screen and the timeframe of the chart that stayed active reset it.
+ */
+export function LifecycleTicketChartReset({
+  session,
+  controls,
+}: {
+  session: BridgeSessionHandles;
+  controls: OrderTicketChartControls;
+}) {
+  const snapshot = useBridgeMarketSelector((market) => market.snapshot);
+  const activeChartKey = useActiveChartKey();
+  const { clearStagedWidget } = useOrderTicketChartActions();
+  const ticketReset = {
+    clearStagedWidget,
     setEntry: controls.setEntry,
     setStopLoss: controls.setStopLoss,
     setTakeProfit: controls.setTakeProfit,
-  });
-  usePortfolioAccountResetEffect(sessionState);
+  };
+  useActiveChartTicketResetEffects(activeChartKey, { ...session, snapshot }, ticketReset);
   return null;
 }
 
@@ -186,48 +114,46 @@ export function LifecycleTicketEntry() {
   return null;
 }
 
+/**
+ * The listeners and the keys the whole window answers: the bridge connection outlives every chart, so the
+ * shared part never waits for a chart of its own, and the Escape hotkey unstages the active chart's draft.
+ */
 export function LifecycleBootstrapAndGestures({
   workspace,
-  session,
   accountRefs,
   ticketActions,
-  ticketControls,
   bridgeTicket,
+  sharedBridge,
+  currentSymbol,
 }: {
   workspace: ChartWorkspaceState;
-  session: BridgeSessionHandles;
   accountRefs: AccountRefs;
   ticketActions: OrderTicketChartActions;
-  ticketControls: OrderTicketChartControls;
   bridgeTicket: BridgeTicketResponsePort;
+  sharedBridge: SharedBridge;
+  /** Read live through the open charts store, so a chart taking over never rebuilds the listeners. */
+  currentSymbol: { current: string | undefined };
 }) {
-  const { chart, adapterRef } = workspace;
   const { accountLoginRef, brokerServerRef } = accountRefs;
-  useBridgeBootstrapEffects(session, {
-    chart,
-    adapterRef,
+  useSharedBridgeEffects({
+    stores: sharedBridge.stores,
+    startup: sharedBridge.startup,
     accountLoginRef,
     brokerServerRef,
     ticket: bridgeTicket,
+    currentSymbol,
   });
   useChartWorkspaceHotkeyEffect(workspace, { unstageOrderDraft: ticketActions.unstageOrderDraft });
-  useChartWorkspacePointerEffects(workspace, {
-    unstageOrderDraft: ticketActions.unstageOrderDraft,
-    toggleExit: ticketActions.toggleExit,
-    ...ticketControls,
-  });
   return null;
 }
 
+/** The ticket's sizing, preview and staged widget, all shown on the one active chart. */
 export function LifecycleTicketPreviewAndMirror({
   workspace,
   session,
-  execution,
 }: {
   workspace: ChartWorkspaceState;
   session: BridgeSessionHandles;
-  /** The confirmed close and reverse let the chart's ✕ and ⇄ chips skip the dialog while one-click trading is on. */
-  execution: ExecutionProviderActions;
 }) {
   const stores = useOrderTicketStores();
   const { stagedOnChart, needsQuote } = useStore(
@@ -244,7 +170,6 @@ export function LifecycleTicketPreviewAndMirror({
   }));
   const status = useBridgeConnectionSelector((c) => c.status);
   const account = useBridgeAccount();
-  const dispatchEnabled = useExecutionDispatchEnabled();
   const quote = useBridgeQuoteSelector((q) => (needsQuote ? q : undefined));
   const ticketInputs = { ...session, instrument, account, quote, snapshot, status };
   const preview = useOrderTicketPreviewRuntime(ticketInputs);
@@ -270,13 +195,7 @@ export function LifecycleTicketPreviewAndMirror({
   }, [unitsMode, volumeManual, orderVolume, defaultVolume, setOrderVolume]);
   useOrderTicketStopLossSnap(ticketChart.slBand, instrument?.digits, positiveTickSize(instrument?.tickSize));
   useOrderTicketRiskPreviewEffects(preview.input, preview.riskBasis);
-  useChartWorkspaceMirrorRefEffect(
-    workspace,
-    { instrument },
-    { stagedOnChart: ticketChart.stagedOnChart },
-    execution,
-    dispatchEnabled,
-  );
   useChartWorkspaceMirrorLayoutEffect(workspace, { instrument, snapshot, latestCandle, quote }, ticketChart);
+  useChartWorkspaceStagedActiveMirrorEffect(workspace, { stagedOnChart: ticketChart.stagedOnChart });
   return null;
 }

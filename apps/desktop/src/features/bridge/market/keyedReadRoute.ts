@@ -1,6 +1,5 @@
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
 import type { KeyedReadSource } from '../../chart/engine/indicators/keyedReadSource';
+import type { ChartBridge } from '../chartBridge';
 
 /** One read-only bridge route: the events it answers on, and the command that asks for a read. */
 export interface KeyedReadRoute<Query, Page, Answer> {
@@ -33,6 +32,7 @@ type RouteListener<Answer> = (answer: Answer) => void;
 export function createKeyedReadSource<Query extends { key: string }, Page extends { key: string }, Answer>(
   route: KeyedReadRoute<Query, Page, Answer>,
   chartSymbol: () => string | undefined,
+  bridge: ChartBridge,
 ): KeyedReadSource<Query, Answer> {
   /** The listeners of every read in flight, by the key the host routes its answer by. */
   const listenersByKey = new Map<string, Set<RouteListener<Answer>>>();
@@ -49,8 +49,8 @@ export function createKeyedReadSource<Query extends { key: string }, Page extend
   /** Registers the route's events once, so no request can be written before its answer could be heard. */
   function startListening(): Promise<void> {
     listening ??= Promise.all([
-      listen<Page>(route.pageEvent, (event) => deliver(event.payload.key, route.answerOf(event.payload))),
-      listen<{ key: string }>(route.refusalEvent, (event) => deliver(event.payload.key, route.refusal)),
+      bridge.listen<Page>(route.pageEvent, (page) => deliver(page.key, route.answerOf(page))),
+      bridge.listen<{ key: string }>(route.refusalEvent, (refusal) => deliver(refusal.key, route.refusal)),
     ])
       .then(() => undefined)
       .catch(() => undefined);
@@ -66,7 +66,7 @@ export function createKeyedReadSource<Query extends { key: string }, Page extend
         return;
       }
       void startListening()
-        .then(() => invoke(route.command, route.wireArgs(query, symbol)))
+        .then(() => bridge.invoke(route.command, route.wireArgs(query, symbol)))
         .catch(() => deliver(query.key, route.refusal));
     },
     subscribe: (key, listener) => {

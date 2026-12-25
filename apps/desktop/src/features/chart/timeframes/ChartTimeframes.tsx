@@ -12,8 +12,8 @@ import {
 import { CaretIcon } from '../../../shared/ui/icons/CaretIcon';
 import { useEscapeDismissal, useOutsidePointerDismissal } from '../../../shared/ui/popup/useDismissal';
 import { toggledString } from '../../../shared/storedValue';
-import { useBridgeActions } from '../../bridge/BridgeSessionProvider';
 import { useBridgeChartState, useBridgeConnectionSelector } from '../../bridge/bridgeSelectors';
+import { useChartPicks } from '../../open-charts/chartPicks';
 import { loadCustomIntervals, saveCustomIntervals, withCustomInterval, withoutCustomInterval } from './customIntervals';
 import { TimeframeMenu } from './menu/TimeframeMenu';
 import { loadTimeframeFavorites, saveTimeframeFavorites } from './timeframeFavorites';
@@ -60,7 +60,7 @@ export function ChartTimeframes() {
     connected: status.state === 'connected',
     supportedTimeframesKey: (status.supportedTimeframes ?? []).join(','),
   }));
-  const { requestInterval } = useBridgeActions();
+  const { requestInterval } = useChartPicks();
   const { pendingInterval, slowInterval, trackRequest } = useSlowIntervalRequest({ timeframe, symbol, chartError });
   const [favorites, setFavorites] = useState(() => loadTimeframeFavorites());
   const toggleFavorite = useCallback((wire: string) => {

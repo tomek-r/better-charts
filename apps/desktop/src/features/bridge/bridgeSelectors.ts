@@ -25,6 +25,8 @@ export interface BridgeMarket {
   instrument: BrokerSymbol | undefined;
   symbolLoading: boolean;
   chartError: string | undefined;
+  /** Whether the chart draws saved bars before its live window landed. */
+  savedBarsShown: boolean;
 }
 
 /** Chart UI state whose consumers do not need quote or candle updates. */
@@ -58,6 +60,7 @@ function selectMarket(state: ReturnType<BridgeSessionStores['market']['getState'
     instrument: state.instrument,
     symbolLoading: state.symbolLoading,
     chartError: state.chartError,
+    savedBarsShown: state.savedBarsShown,
   };
 }
 
@@ -81,6 +84,14 @@ export function marketHasCandles(market: BridgeMarket): boolean {
 /** As its own primitive subscription, so a candle tick that leaves the answer unchanged reaches no screen. */
 export function useHasCandles(): boolean {
   return useBridgeMarketSelector(marketHasCandles);
+}
+
+/**
+ * Whether the chart draws saved bars before its live window landed. Those bars are a picture: no symbol, price
+ * or quote of the session comes from them.
+ */
+export function useSavedBarsShown(): boolean {
+  return useBridgeMarketSelector((market) => market.savedBarsShown);
 }
 
 /**

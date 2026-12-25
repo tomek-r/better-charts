@@ -34,6 +34,11 @@ const DRAWING_Z_ORDER_VERSION: u32 = 7;
 /// The version that records which indicator pane a drawing belongs to.
 const DRAWING_PANE_VERSION: u32 = 8;
 
+/// The version that lays charts out in tabs: a group of charts is one tab with its own layout,
+/// the chart it shows and the settings it syncs on, and every chart remembers the selection of
+/// each account.
+const CHART_LAYOUT_VERSION: u32 = 9;
+
 /// The schema of the first version: one drawing, then its ordered points.
 const CREATE_SCHEMA: &str = "\
 CREATE TABLE chart_drawings (
@@ -174,6 +179,47 @@ const ADD_PANE_ID_COLUMN: &str = "\
 ALTER TABLE chart_drawings
   ADD COLUMN pane_id TEXT";
 
+/// The tab a chart group is and the selection each chart keeps per account. Only columns and one
+/// table are added: dropping or rebuilding a group or a chart would cascade to the drawings and
+/// the settings already saved against them.
+///
+/// `name` names the tab, or is NULL for the symbol of the chart the tab shows. `layout_id` is
+/// 'single' until the user picks another layout; `layout_sizes` holds the sizes of the layout's
+/// charts, or is NULL while they share the space evenly. `sync_symbol`, `sync_interval`,
+/// `sync_time` and `sync_date_range` start off, and `sync_crosshair` starts on. `active_chart_id`
+/// is NULL while the tab shows its first chart and names no chart row, so a chart removed from
+/// under it neither blocks nor cascades. `is_active` marks the tab the window shows, which this
+/// upgrade gives to the group of the lowest position; `closed_order` is NULL while the tab is
+/// open, and the highest value was closed last. `chart_selections` keeps the symbol and the
+/// timeframe a chart last showed an account.
+const ADD_CHART_LAYOUT_COLUMNS: &str = "\
+ALTER TABLE chart_groups ADD COLUMN name TEXT;
+ALTER TABLE chart_groups ADD COLUMN layout_id TEXT NOT NULL DEFAULT 'single';
+ALTER TABLE chart_groups ADD COLUMN layout_sizes TEXT;
+ALTER TABLE chart_groups
+  ADD COLUMN sync_symbol INTEGER NOT NULL DEFAULT 0 CHECK (sync_symbol IN (0,1));
+ALTER TABLE chart_groups
+  ADD COLUMN sync_interval INTEGER NOT NULL DEFAULT 0 CHECK (sync_interval IN (0,1));
+ALTER TABLE chart_groups
+  ADD COLUMN sync_time INTEGER NOT NULL DEFAULT 0 CHECK (sync_time IN (0,1));
+ALTER TABLE chart_groups
+  ADD COLUMN sync_date_range INTEGER NOT NULL DEFAULT 0 CHECK (sync_date_range IN (0,1));
+ALTER TABLE chart_groups
+  ADD COLUMN sync_crosshair INTEGER NOT NULL DEFAULT 1 CHECK (sync_crosshair IN (0,1));
+ALTER TABLE chart_groups ADD COLUMN active_chart_id TEXT;
+ALTER TABLE chart_groups
+  ADD COLUMN is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0,1));
+ALTER TABLE chart_groups ADD COLUMN closed_order INTEGER;
+CREATE TABLE chart_selections (
+  chart_id    TEXT NOT NULL REFERENCES charts(chart_id) ON DELETE CASCADE,
+  account_key TEXT NOT NULL,
+  symbol      TEXT NOT NULL,
+  timeframe   TEXT NOT NULL,
+  PRIMARY KEY (chart_id, account_key)
+) STRICT, WITHOUT ROWID;
+UPDATE chart_groups SET is_active = 1
+  WHERE position = (SELECT min(position) FROM chart_groups)";
+
 /// The migrations of the app database, applied in order and never undone.
 pub(super) const MIGRATIONS: &[Migration] = &[
     Migration {
@@ -207,6 +253,10 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration {
         target_version: DRAWING_PANE_VERSION,
         apply: |transaction| transaction.execute_batch(ADD_PANE_ID_COLUMN),
+    },
+    Migration {
+        target_version: CHART_LAYOUT_VERSION,
+        apply: |transaction| transaction.execute_batch(ADD_CHART_LAYOUT_COLUMNS),
     },
 ];
 

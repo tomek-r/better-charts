@@ -2,17 +2,16 @@ import type { AccountSnapshot, BridgeStatus } from '../../../shared/bridge/types
 import { isTickBuiltInterval, seriesRequestOf } from '../../../shared/bridge/chartIntervals';
 import { INITIAL_HISTORY_SYNC_TIMEOUT_MS } from '../../../shared/bridge/config';
 import { windowBarsFor } from '../../chart/engine/bars/initialHistoryWindow';
-import type { BridgeSessionState } from '../useBridgeSession';
+import type { BridgeSessionState } from '../bridgeSession';
 import type { BridgeEffectRun, BridgeMarketResources } from '../market/bridgeMarketRuntime';
 import { brokerListsSymbol } from '../market/brokerSymbolList';
 import { clearShownChart } from '../market/clearShownChart';
 import { beginHistoryWait, endHistoryWait } from '../market/historyWait';
+import { createSavedBarsPicture } from '../savedBars/savedBarsPicture';
 import {
   accountIdentityKey,
   isSameChartSelection,
-  loadLastChartSelection,
   restorableSelection,
-  subscribeToUserPicks,
   type LastChartSelection,
 } from './lastChartSelection';
 
@@ -38,7 +37,10 @@ type SavedWindowSession = Pick<
   | 'setQuote'
   | 'setRetriedSavedSymbol'
   | 'setUnservedSavedChart'
+  | 'setSavedBarsShown'
+  | 'stores'
   | 'historyWaitSetters'
+  | 'selection'
 >;
 
 /** What one bootstrap run knows about the connection while it decides whether to reopen the saved window. */
@@ -99,7 +101,19 @@ export function createSavedWindowRestore(
     setQuote,
     setRetriedSavedSymbol,
     setUnservedSavedChart,
+    setSavedBarsShown,
+    stores,
   } = session;
+
+  /** Whether the saved bars picture is what the chart draws now. */
+  const savedBarsShown = (): boolean => stores.market.getState().savedBarsShown;
+
+  const savedBarsPicture = createSavedBarsPicture({
+    chart: resources.chart,
+    chartBridge: resources.chartBridge,
+    savedBarsShown,
+    setSavedBarsShown,
+  });
 
   /** Bumped on every session reset, user pick and dispose: an older restore never finishes in a newer session. */
   let sessionEpoch = 0;
@@ -167,7 +181,7 @@ export function createSavedWindowRestore(
     accountKey: string | undefined,
     supportedTimeframes: readonly string[] | undefined,
   ): LastChartSelection | undefined =>
-    accountKey ? restorableSelection(loadLastChartSelection(accountKey), supportedTimeframes) : undefined;
+    accountKey ? restorableSelection(session.selection.load(accountKey), supportedTimeframes) : undefined;
 
   const isStale = (epoch: number): boolean => run.disposed || epoch !== sessionEpoch;
 
@@ -181,6 +195,7 @@ export function createSavedWindowRestore(
    */
   const holdEmptyChart = (stored: LastChartSelection): void => {
     liveSessionWindow = undefined;
+    savedBarsPicture.clear();
     clearShownChart(resources.chart, session);
     targetSymbol.current = stored.symbol;
     loadingTimeframeRef.current = stored.timeframe;
@@ -334,7 +349,7 @@ export function createSavedWindowRestore(
     }
     const epoch = sessionEpoch;
     restoreStage = 'asked';
-    const stored = loadLastChartSelection(accountKey);
+    const stored = session.selection.load(accountKey);
     const saved = restorableSelection(stored, supportedTimeframes);
     const shown = currentShownWindow() ?? startWindow;
     // A saved timeframe the terminal does not offer is never asked for: the chart stays empty and stored.
@@ -356,6 +371,8 @@ export function createSavedWindowRestore(
       watchHostReopenedWindow(saved, accountKey, epoch);
       return;
     }
+    // The window opens on its saved bars at once; its live bars replace the picture whole once they land.
+    void savedBarsPicture.show(accountKey, saved, () => !isStale(epoch) && currentShownWindow() === undefined);
     const opened = await attemptSavedWindow(adapter, saved, accountKey, epoch);
     // A session that ended meanwhile took its restore with it.
     if (isStale(epoch) || opened) {
@@ -428,6 +445,7 @@ export function createSavedWindowRestore(
     forgetWatch();
     endRetriedSymbol();
     releaseEmptyChart();
+    savedBarsPicture.clear();
     sessionEpoch += 1;
     restoreStage = 'undecided';
     skipSavedWindow = savedWindowRejected;
@@ -439,6 +457,7 @@ export function createSavedWindowRestore(
 
   const onUserPick = (): void => {
     // Released before the pick reads the session's selection, so the pick asks for its own window.
+    savedBarsPicture.clear();
     releaseEmptyChart();
     forgetWatch();
     endRetriedSymbol();
@@ -447,7 +466,7 @@ export function createSavedWindowRestore(
     restoreStage = 'asked';
   };
 
-  const unsubscribeFromPicks = subscribeToUserPicks(onUserPick);
+  const unsubscribeFromPicks = session.selection.subscribeToUserPicks(onUserPick);
 
   /** Releases the retry timer, the pick subscription and every restore still awaiting an answer. */
   const dispose = (): void => {
@@ -455,6 +474,7 @@ export function createSavedWindowRestore(
     forgetWatch();
     endRetriedSymbol();
     releaseEmptyChart();
+    savedBarsPicture.clear();
     sessionEpoch += 1;
   };
 

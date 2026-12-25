@@ -5,6 +5,7 @@ import type {
   IndicatorSeriesSource,
 } from '../../chart/engine/indicators/indicatorSeriesSource';
 import { normalizeCandle, type RawCandle } from '../bridgePayloadNormalizers';
+import type { ChartBridge } from '../chartBridge';
 import { createKeyedReadSource, type KeyedReadRoute } from './keyedReadRoute';
 
 const UNAVAILABLE: IndicatorSeriesAnswer = { kind: 'unavailable' };
@@ -41,6 +42,9 @@ export const SERIES_ROUTE: KeyedReadRoute<IndicatorSeriesQuery, RawIndicatorSeri
  * The bridge's read-only series route as an indicator gets it. A refused request is an unread series, which an
  * indicator keeps its last values for rather than asking again.
  */
-export function createIndicatorSeriesSource(chartSymbol: () => string | undefined): IndicatorSeriesSource {
-  return createKeyedReadSource(SERIES_ROUTE, chartSymbol);
+export function createIndicatorSeriesSource(
+  chartSymbol: () => string | undefined,
+  bridge: ChartBridge,
+): IndicatorSeriesSource {
+  return createKeyedReadSource(SERIES_ROUTE, chartSymbol, bridge);
 }

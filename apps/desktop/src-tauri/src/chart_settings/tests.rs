@@ -1,34 +1,51 @@
-//! The settings store behind the commands: the layout it hands out, the overrides it keeps per
-//! chart, account and symbol, and what it refuses.
+//! The settings store behind the commands: the settings of the chart the store seeds first, the
+//! overrides it keeps per chart, account and symbol, and what it refuses.
 
 use super::{
     error::ChartSettingsError,
     settings_document::{SettingsDocument, MAX_SETTINGS_BYTES},
-    sqlite_settings_store::SqliteChartSettingsStore,
+    sqlite_settings_store::{seed_first_chart, SqliteChartSettingsStore},
     store::ChartSettingsStore,
 };
 use crate::chart_database::{self, ChartScope};
 use serde_json::{json, Value};
+use sqlite_store::{rusqlite::params, Outcome, SqliteDatabase};
+use std::sync::Arc;
 
 /// The account the stub's bridge reports, spelled the way the frontend scopes it.
 const ACCOUNT_KEY: &str = "50123456@Broker-Demo";
 
-/// A store of its own in memory: the tests never touch the user's chart database.
-fn store() -> SqliteChartSettingsStore {
-    SqliteChartSettingsStore::from_database(
-        chart_database::in_memory().expect("the in-memory database opens"),
-    )
+/// The one chart a seeded database holds.
+const SELECT_CHART_ID: &str = "SELECT chart_id FROM charts";
+
+/// A store of its own over an in-memory database seeded with the one chart the app creates first,
+/// held together with that database so a test reads the chart id from the same place the chart was
+/// saved; the tests never touch the user's chart database.
+struct SeededStore {
+    database: Arc<SqliteDatabase>,
+    store: SqliteChartSettingsStore,
 }
 
-/// The scope of the account and symbol on the one chart the store seeds.
-fn seeded_scope(store: &SqliteChartSettingsStore, account_key: &str, symbol: &str) -> ChartScope {
-    let layout = store.load_layout().expect("the layout loads");
-    ChartScope::new(
-        layout[0].chart_id.clone(),
-        account_key.to_owned(),
-        symbol.to_owned(),
-    )
-    .expect("the scope is valid")
+/// The store a test works on, seeded with the one first chart in one write.
+fn store() -> SeededStore {
+    let database = chart_database::in_memory().expect("the in-memory database opens");
+    database
+        .write(seed_first_chart)
+        .expect("the first chart is seeded");
+    let store = SqliteChartSettingsStore::from_database(Arc::clone(&database));
+    SeededStore { database, store }
+}
+
+/// The scope of the account and symbol on the seeded chart.
+fn seeded_scope(seeded: &SeededStore, account_key: &str, symbol: &str) -> ChartScope {
+    let chart_id = seeded
+        .database
+        .read(|connection| -> Outcome<String> {
+            Ok(connection.query_row(SELECT_CHART_ID, params![], |row| row.get(0))?)
+        })
+        .expect("the seeded chart is saved");
+    ChartScope::new(chart_id, account_key.to_owned(), symbol.to_owned())
+        .expect("the scope is valid")
 }
 
 /// The document the frontend would send for `settings`.
@@ -38,27 +55,14 @@ fn document(settings: Value) -> SettingsDocument {
 }
 
 #[test]
-fn the_layout_holds_the_one_seeded_chart() {
-    let store = store();
-
-    let layout = store.load_layout().expect("the layout loads");
-    let again = store.load_layout().expect("the layout loads again");
-
-    assert_eq!(layout.len(), 1);
-    assert!(!layout[0].chart_id.is_empty());
-    assert!(!layout[0].group_id.is_empty());
-    assert_ne!(layout[0].chart_id, layout[0].group_id);
-    assert_eq!(layout[0].template_id, "default");
-    assert_eq!(again[0].chart_id, layout[0].chart_id);
-    assert_eq!(again[0].group_id, layout[0].group_id);
-}
-
-#[test]
 fn the_default_template_holds_no_settings() {
-    let store = store();
-    let scope = seeded_scope(&store, ACCOUNT_KEY, "EURUSD");
+    let seeded = store();
+    let scope = seeded_scope(&seeded, ACCOUNT_KEY, "EURUSD");
 
-    let loaded = store.load_settings(&scope).expect("the settings load");
+    let loaded = seeded
+        .store
+        .load_settings(&scope)
+        .expect("the settings load");
 
     assert_eq!(loaded.template_id, "default");
     assert!(loaded.template_settings.is_empty());
@@ -67,52 +71,65 @@ fn the_default_template_holds_no_settings() {
 
 #[test]
 fn the_overrides_of_one_chart_round_trip() {
-    let store = store();
-    let scope = seeded_scope(&store, ACCOUNT_KEY, "EURUSD");
+    let seeded = store();
+    let scope = seeded_scope(&seeded, ACCOUNT_KEY, "EURUSD");
     let overrides = document(json!({"theme": "dark", "bars": {"up": "#0f0"}}));
 
-    store
+    seeded
+        .store
         .save_overrides(&scope, &overrides)
         .expect("the overrides save");
 
-    let loaded = store.load_settings(&scope).expect("the settings load");
+    let loaded = seeded
+        .store
+        .load_settings(&scope)
+        .expect("the settings load");
     assert_eq!(loaded.overrides.to_text(), overrides.to_text());
     assert!(!loaded.overrides.is_empty());
 }
 
 #[test]
 fn saving_an_empty_document_removes_the_overrides() {
-    let store = store();
-    let scope = seeded_scope(&store, ACCOUNT_KEY, "EURUSD");
-    store
+    let seeded = store();
+    let scope = seeded_scope(&seeded, ACCOUNT_KEY, "EURUSD");
+    seeded
+        .store
         .save_overrides(&scope, &document(json!({"theme": "dark"})))
         .expect("the overrides save");
 
-    store
+    seeded
+        .store
         .save_overrides(&scope, &SettingsDocument::default())
         .expect("the overrides are removed");
 
-    let loaded = store.load_settings(&scope).expect("the settings load");
+    let loaded = seeded
+        .store
+        .load_settings(&scope)
+        .expect("the settings load");
     assert!(loaded.overrides.is_empty());
 }
 
 #[test]
 fn the_overrides_of_one_scope_never_reach_another() {
-    let store = store();
-    let eurusd = seeded_scope(&store, ACCOUNT_KEY, "EURUSD");
-    let nas100 = seeded_scope(&store, ACCOUNT_KEY, "NAS100");
-    store
+    let seeded = store();
+    let eurusd = seeded_scope(&seeded, ACCOUNT_KEY, "EURUSD");
+    let nas100 = seeded_scope(&seeded, ACCOUNT_KEY, "NAS100");
+    seeded
+        .store
         .save_overrides(&eurusd, &document(json!({"theme": "dark"})))
         .expect("the overrides save");
 
-    let loaded = store.load_settings(&nas100).expect("the settings load");
+    let loaded = seeded
+        .store
+        .load_settings(&nas100)
+        .expect("the settings load");
 
     assert!(loaded.overrides.is_empty());
 }
 
 #[test]
 fn an_unknown_chart_is_refused_for_load_and_save() {
-    let store = store();
+    let seeded = store();
     let removed = ChartScope::new(
         "no-such-chart".to_owned(),
         ACCOUNT_KEY.to_owned(),
@@ -121,11 +138,13 @@ fn an_unknown_chart_is_refused_for_load_and_save() {
     .expect("the scope is valid");
 
     assert!(matches!(
-        store.load_settings(&removed),
+        seeded.store.load_settings(&removed),
         Err(ChartSettingsError::UnknownChart)
     ));
     assert!(matches!(
-        store.save_overrides(&removed, &document(json!({"theme": "dark"}))),
+        seeded
+            .store
+            .save_overrides(&removed, &document(json!({"theme": "dark"}))),
         Err(ChartSettingsError::UnknownChart)
     ));
 }

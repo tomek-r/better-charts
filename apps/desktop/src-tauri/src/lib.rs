@@ -1,10 +1,12 @@
 //! Tauri application entry point: bridge wiring and command registration.
 
 mod app_settings;
+mod bar_cache;
 mod bridge;
 mod chart_database;
 mod chart_drawings;
 mod chart_footprint;
+mod chart_groups;
 mod chart_settings;
 mod chart_tick_read;
 mod chart_types;
@@ -20,6 +22,8 @@ mod runtime_config;
 mod test_clock;
 
 use app_settings::{get_app_settings, save_app_settings, AppSettingsState};
+use bar_cache::{load_cached_bars, save_cached_bars, BarCacheState};
+use bridge::chart_registry::ChartId;
 use bridge::chart_tick_bars::{
     request_older_chart_tick_bars, show_chart_tick_bars, stop_chart_tick_bars,
 };
@@ -29,7 +33,7 @@ use bridge::commands::{
     get_market_snapshot, get_mt5_backend_status, get_portfolio_snapshot, get_quote_snapshot,
     get_reconciliation_status, modify_order, project_risk_preview, release_live_tick_profile,
     request_history, request_history_page, request_indicator_series, request_indicator_ticks,
-    request_order_check, request_risk_preview, request_tick_profile, search_symbols,
+    request_order_check, request_risk_preview, request_tick_profile, search_symbols, show_charts,
     start_mt5_backend, stop_mt5_backend, submit_order,
 };
 use bridge::connection::run_server;
@@ -38,9 +42,12 @@ use bridge::state::BridgeState;
 use chart_database::open_chart_database;
 use chart_drawings::{load_chart_drawings, save_chart_drawings, ChartDrawingsState};
 use chart_footprint::set_chart_footprint;
-use chart_settings::{
-    load_chart_layout, load_chart_settings, save_chart_setting_overrides, ChartSettingsState,
+use chart_groups::{
+    activate_chart_group, close_chart_group, create_chart, create_chart_group, load_chart_groups,
+    reorder_chart_groups, save_chart_group, save_chart_selection, take_over_closed_chart_work,
+    ChartGroupState,
 };
+use chart_settings::{load_chart_settings, save_chart_setting_overrides, ChartSettingsState};
 use chart_types::compute_chart_type_bars;
 use download_resources::save_bundled_resource;
 use execution_adapter::ExecutionAdapterState;
@@ -154,19 +161,39 @@ fn reveal_window<R: Runtime>(window: &WebviewWindow<R>) {
     let _ = window.set_focus();
 }
 
+/// The chart the bridge opens first, under the id the saved layout names — the same id that
+/// chart's drawings and settings are saved under. A layout that cannot be read, or an id that is
+/// not a chart id, opens [`ChartId::default`] instead: an unreadable layout never keeps the
+/// bridge from starting.
+fn first_chart_id_or_default(saved_chart_id: Result<String, String>) -> ChartId {
+    match saved_chart_id.and_then(|id| ChartId::parse(&id)) {
+        Ok(id) => id,
+        Err(reason) => {
+            // The reason is the chart store's or the id parser's message, so the warning names no
+            // symbol, account or path.
+            eprintln!("opening the default chart instead of the saved one: {reason}");
+            ChartId::default()
+        }
+    }
+}
+
 pub fn run() {
     let runtime_error = runtime_config::load()
         .err()
         .map(|error| format!("{error}; fix or remove the runtime .env file and restart"));
     let app_settings = AppSettingsState::load(runtime_error);
     let trading_enabled = app_settings.trading_enabled();
-    // Saved drawings and chart settings share one database under the same app data folder as
-    // the journal; without one their stores refuse every call instead of losing what the user
-    // drew or picked.
+    // Saved drawings, chart groups and chart settings share one database under the same app data
+    // folder as the journal; without one their stores refuse every call instead of losing what
+    // the user drew or picked.
     let chart_database = open_chart_database(app_data_dir());
     let chart_drawings = ChartDrawingsState::from_database(chart_database.clone());
+    let chart_groups = ChartGroupState::from_database(chart_database.clone());
     let chart_settings = ChartSettingsState::from_database(chart_database);
-    let bridge_state = BridgeState::default();
+    let bar_cache = BarCacheState::open(app_data_dir());
+    bar_cache.keep_open_charts(chart_groups.open_chart_ids());
+    let first_chart_id = first_chart_id_or_default(chart_groups.first_chart_id());
+    let bridge_state = BridgeState::with_first_chart(first_chart_id);
     let mt5_backend = Mt5BackendState::new(app_settings.backend_config());
     let bridge_endpoint = BridgeEndpointControl::new(app_settings.bridge_endpoint());
     let bridge_endpoint_changes = bridge_endpoint.subscribe();
@@ -176,6 +203,8 @@ pub fn run() {
         .manage(app_settings)
         .manage(bridge_endpoint)
         .manage(chart_drawings)
+        .manage(chart_groups)
+        .manage(bar_cache)
         .manage(chart_settings)
         .manage(ChosenInstallation::default())
         .manage(bridge_state.clone())
@@ -185,7 +214,17 @@ pub fn run() {
             save_app_settings,
             load_chart_drawings,
             save_chart_drawings,
-            load_chart_layout,
+            load_chart_groups,
+            save_chart_group,
+            create_chart,
+            save_chart_selection,
+            create_chart_group,
+            activate_chart_group,
+            reorder_chart_groups,
+            close_chart_group,
+            take_over_closed_chart_work,
+            load_cached_bars,
+            save_cached_bars,
             load_chart_settings,
             save_chart_setting_overrides,
             set_chart_footprint,
@@ -207,6 +246,7 @@ pub fn run() {
             request_risk_preview,
             request_order_check,
             request_history,
+            show_charts,
             request_history_page,
             request_indicator_series,
             request_indicator_ticks,
@@ -278,6 +318,34 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("failed to run Tauri application");
+}
+
+#[cfg(test)]
+mod first_chart_tests {
+    use super::{first_chart_id_or_default, ChartId};
+
+    const SAVED_CHART_ID: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn a_readable_chart_id_opens_the_saved_chart() {
+        let opened = first_chart_id_or_default(Ok(SAVED_CHART_ID.to_string()));
+
+        assert_eq!(opened.as_str(), SAVED_CHART_ID);
+    }
+
+    #[test]
+    fn a_refused_chart_id_opens_the_default_chart() {
+        let opened = first_chart_id_or_default(Ok("two words".to_string()));
+
+        assert_eq!(opened, ChartId::default());
+    }
+
+    #[test]
+    fn an_unreadable_layout_opens_the_default_chart() {
+        let opened = first_chart_id_or_default(Err("the layout could not be read".to_string()));
+
+        assert_eq!(opened, ChartId::default());
+    }
 }
 
 #[cfg(test)]

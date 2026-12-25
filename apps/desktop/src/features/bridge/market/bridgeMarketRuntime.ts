@@ -1,7 +1,7 @@
 import type { ChartController } from '../../chart/engine/surface/chartController';
 import type { Mt5DataAdapter, Mt5HistoryError } from '../../chart/engine/bars/mt5DataAdapter';
 import { aggregatedBlockStartMs } from '../../chart/engine/bars/aggregatedBars';
-import { listen } from '@tauri-apps/api/event';
+import type { ChartBridge } from '../chartBridge';
 import type {
   BridgeStatus,
   BarUpdate,
@@ -34,7 +34,7 @@ import {
   seriesBarsOf,
   seriesTimeframeOf,
 } from '../../../shared/bridge/chartIntervals';
-import type { BridgeSessionState } from '../useBridgeSession';
+import type { BridgeSessionState } from '../bridgeSession';
 import { applyAcceptedSnapshot, recordMt5Timeframe, snapshotViewportMode } from './applyAcceptedSnapshot';
 import { AggregatedSeries } from './aggregatedSeries';
 import { ChartTickBars, newestKnownInstantMs, showTickBarsWindow } from './chartTickBars';
@@ -52,6 +52,7 @@ type BridgeMarketSession = Pick<
   | 'loadingTimeframeRef'
   | 'setLoadingTimeframe'
   | 'setChartError'
+  | 'setSavedBarsShown'
   | 'setSnapshot'
   | 'setLatestCandle'
   | 'setQuote'
@@ -78,6 +79,8 @@ type BridgeMarketSession = Pick<
 export type BridgeMarketResources = {
   chart: { current: ChartController | null };
   adapterRef: { current: Mt5DataAdapter | null };
+  /** The chart's door to the bridge: the runtime hears its live events and sends its reads through it. */
+  chartBridge: ChartBridge;
 };
 
 interface PageState {
@@ -108,6 +111,7 @@ export function createBridgeMarketRuntime(
 ) {
   const chartRef = resources.chart;
   const marketAdapterRef = resources.adapterRef;
+  const chartBridge = resources.chartBridge;
   const {
     loadingTimeframeRef,
     setLoadingTimeframe,
@@ -163,7 +167,7 @@ export function createBridgeMarketRuntime(
   const tickBars = new ChartTickBars({
     chart: chartRef,
     session,
-    bars: createChartTickBarsPort(),
+    bars: createChartTickBarsPort(chartBridge),
     // The price the chart chose for its tick-built bars, which every read of this run is built from.
     priceBasis: () => chartPriceBasisRef.current,
     brokerNowMs,
@@ -457,6 +461,11 @@ export function createBridgeMarketRuntime(
     if (currentSymbolRef.current === symbol) {
       return;
     }
+    // The saved picture on the chart stays until the tick read's opening draw replaces it, so the chart
+    // never empties a picture the read is about to draw over.
+    if (stores.market.getState().savedBarsShown) {
+      return;
+    }
     const accepted: MarketSnapshot = { symbol, timeframe: tickInterval, complete: true, candles: [] };
     showTickBarsWindow({ chart: chartRef, session }, accepted);
   };
@@ -596,9 +605,9 @@ export function createBridgeMarketRuntime(
 
   /** One `listen` per event; what this run accepts goes to the port's feed, and a disposed run forwards nothing. */
   const forward = <T>(eventName: string, publish: (payload: T) => void) =>
-    listen<T>(eventName, (event) => {
+    chartBridge.listen<T>(eventName, (payload) => {
       if (!run.disposed) {
-        publish(event.payload);
+        publish(payload);
       }
     });
 

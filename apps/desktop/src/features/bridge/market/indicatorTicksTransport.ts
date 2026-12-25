@@ -4,6 +4,7 @@ import type {
   IndicatorTicksQuery,
   IndicatorTickSource,
 } from '../../chart/engine/indicators/indicatorTickSource';
+import type { ChartBridge } from '../chartBridge';
 import { createKeyedReadSource, type KeyedReadRoute } from './keyedReadRoute';
 
 const UNAVAILABLE: IndicatorTicksAnswer = { kind: 'unavailable' };
@@ -34,6 +35,9 @@ const TICKS_ROUTE: KeyedReadRoute<IndicatorTicksQuery, IndicatorTicksPage, Indic
  * The bridge's read-only raw-tick route as an indicator gets it. A refused request is an unread range, which an
  * indicator keeps its last values for rather than asking again.
  */
-export function createIndicatorTickSource(chartSymbol: () => string | undefined): IndicatorTickSource {
-  return createKeyedReadSource(TICKS_ROUTE, chartSymbol);
+export function createIndicatorTickSource(
+  chartSymbol: () => string | undefined,
+  bridge: ChartBridge,
+): IndicatorTickSource {
+  return createKeyedReadSource(TICKS_ROUTE, chartSymbol, bridge);
 }

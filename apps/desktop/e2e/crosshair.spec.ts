@@ -202,10 +202,14 @@ test.describe('crosshair', () => {
       await page.mouse.move(host.x + local.x, host.y + local.y);
       await expect.poll(async () => (await pointerReadout(page)) !== null, { timeout: 5_000 }).toBe(true);
       const state = (await pointerReadout(page))!;
+      if (state.y === null) {
+        throw new Error('Expected the pointer readout to name a pane y.');
+      }
+      const paneY = state.y;
       expect(await linesVisible(page)).toBe(pointer === 'crosshair');
       // The crosshair sits exactly under the pointer, in pane coordinates.
       expect(state.x).toBeCloseTo(local.x, 0);
-      expect(state.y).toBeCloseTo(local.y, 0);
+      expect(paneY).toBeCloseTo(local.y, 0);
       // Time readout: the bar under the pointer, in the axis' own UTC frame.
       const seconds = timeMs / 1000;
       expect(state.timeSeconds).toBe(seconds);
@@ -217,7 +221,7 @@ test.describe('crosshair', () => {
       const price = state.priceLabelBox!;
       expect(price.x).toBe(0);
       expect(price.height).toBe(19); // priceTagHeight(11): level with the Bid/Ask tags
-      expect(Math.abs(price.y + price.height / 2 - state.y)).toBeLessThanOrEqual(0.5); // whole-pixel top, odd height
+      expect(Math.abs(price.y + price.height / 2 - paneY)).toBeLessThanOrEqual(0.5); // whole-pixel top, odd height
       // Time badge (time-axis coordinates): centred on the pointer x, on the axis' top edge.
       const time = state.timeLabelBox!;
       expect(time.x + time.width / 2).toBeCloseTo(state.x, 0);

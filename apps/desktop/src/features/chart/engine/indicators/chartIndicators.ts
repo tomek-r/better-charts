@@ -1,4 +1,4 @@
-import type { IChartApi, ISeriesApi, MouseEventParams, Time } from 'lightweight-charts';
+import type { IChartApi, ISeriesApi, Logical, MouseEventParams, Time } from 'lightweight-charts';
 import type { RenderBar } from '../bars/renderBar';
 import { HoveredBar } from '../legend/hoveredBar';
 import { IndicatorLegend, type IndicatorLegendCommands, type IndicatorLegendWords } from '../legend/indicatorLegend';
@@ -39,6 +39,8 @@ export interface ChartIndicatorsOptions {
   readonly plotHoverChanged: (hovered: boolean) => void;
   /** Told after the attached indicators changed, so the history loads the warm-up they need. */
   readonly attachedChanged: () => void;
+  /** A click that selected neither a drawing nor a plot names the whole slot it landed in. */
+  readonly emptyPaneClicked: (slot: number) => void;
   /** Another timeframe's candles, which an indicator reads through this chart; omitted without a bridge. */
   readonly seriesSource?: IndicatorSeriesSource;
   /** The chart symbol's raw ticks, which an indicator reads through this chart; omitted without a bridge. */
@@ -63,6 +65,7 @@ export class ChartIndicators {
   private readonly drawingSelected: ChartIndicatorsOptions['drawingSelected'];
   private readonly plotHoverChanged: ChartIndicatorsOptions['plotHoverChanged'];
   private readonly attachedChanged: ChartIndicatorsOptions['attachedChanged'];
+  private readonly emptyPaneClicked: ChartIndicatorsOptions['emptyPaneClicked'];
   private readonly stopFollowingSelection: () => void;
   private readonly legend: IndicatorLegend;
   private readonly legendWords: ChartIndicatorsOptions['legendWords'];
@@ -83,6 +86,7 @@ export class ChartIndicators {
     this.drawingSelected = options.drawingSelected;
     this.plotHoverChanged = options.plotHoverChanged;
     this.attachedChanged = options.attachedChanged;
+    this.emptyPaneClicked = options.emptyPaneClicked;
     this.legendWords = options.legendWords;
     this.hoveredBar = new HoveredBar(chart, options.bars);
     this.layer = new IndicatorLayer(chart, options.priceSeries);
@@ -162,6 +166,7 @@ export class ChartIndicators {
   /**
    * A click on the pane picks the plot line under the pointer, the way a click on a drawing picks that
    * drawing: one the tool set has just selected keeps the selection, and a click on nothing clears it.
+   * A click that picked nothing reports the empty slot it landed in, for the charts that follow this one.
    */
   private readonly paneClicked = (param: MouseEventParams<Time>): void => {
     if (this.drawingSelected()) {
@@ -170,10 +175,18 @@ export class ChartIndicators {
     const pickedInstanceId = this.plotUnderPointer(param);
     if (pickedInstanceId === null) {
       this.selection.clear();
+      this.reportEmptySlot(param.logical);
       return;
     }
     this.selection.select(pickedInstanceId);
   };
+
+  /** Tells the chart the slot a click landed in; a click outside the time scale lies in no slot to name. */
+  private reportEmptySlot(slot: Logical | undefined): void {
+    if (slot !== undefined) {
+      this.emptyPaneClicked(slot);
+    }
+  }
 
   /** Points the cursor at the plot line the pointer rests on, and off it once it rests on none. */
   private readonly pointerMoved = (param: MouseEventParams<Time>): void => {

@@ -20,6 +20,8 @@ export interface BridgeStatus {
   message?: string;
   /** Absent until the first heartbeat carrying an observation (fail closed). */
   marketSession?: MarketSessionStatus;
+  /** One session per followed symbol; absent from an older backend, empty until the first heartbeat. */
+  marketSessions?: MarketSessionStatus[];
   /** Broker UTC offset in minutes from the latest heartbeat; absent or null = unknown (display only). */
   brokerUtcOffsetMinutes?: number | null;
   /** Periods advertised by the connected EA. */
@@ -139,6 +141,8 @@ export interface Candle {
 }
 
 export interface MarketSnapshot {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   symbol?: string;
   timeframe?: string;
   complete: boolean;
@@ -151,6 +155,8 @@ export interface MarketSnapshot {
  * old bars can never replace the live market snapshot.
  */
 export interface HistoryPage {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   symbol: string;
   timeframe: string;
   /** False when the broker had fewer candles left than the page asked for. */
@@ -165,6 +171,8 @@ export interface HistoryPage {
  * requested series before its deadline, so no candles will arrive for it.
  */
 export interface HistoryUnavailable {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   symbol: string;
   timeframe: string;
 }
@@ -175,6 +183,8 @@ export interface HistoryUnavailable {
  * another timeframe can never stand in for a page of the chart's own series.
  */
 export interface IndicatorSeriesPage {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   /** The caller's routing id, echoed so parallel reads keep their own answers. */
   key: string;
   symbol: string;
@@ -188,6 +198,8 @@ export interface IndicatorSeriesPage {
 
 /** Payload of the `indicator-series-unavailable` event: the bridge could not read that series. */
 export interface IndicatorSeriesUnavailable {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   key: string;
   symbol: string;
   timeframe: string;
@@ -216,6 +228,8 @@ export interface IndicatorTick {
  * `request_indicator_ticks` and routed by the caller's key.
  */
 export interface IndicatorTicksPage {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   /** The caller's routing id, echoed so parallel reads keep their own answers. */
   key: string;
   symbol: string;
@@ -228,6 +242,8 @@ export interface IndicatorTicksPage {
 
 /** Payload of the `indicator-ticks-unavailable` event: the bridge could not read that range's ticks. */
 export interface IndicatorTicksUnavailable {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   key: string;
   symbol: string;
   message: string;
@@ -254,6 +270,8 @@ export interface ChartTickBar {
  * bars of the page a scroll past the oldest bar asked for).
  */
 export interface ChartTickBarsEvent {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   symbol: string;
   interval: string;
   /**
@@ -276,12 +294,16 @@ export interface ChartTickBarsEvent {
  * bridge requested `shownSymbol` (the EA's chart symbol) in its place.
  */
 export interface SelectionFallback {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   symbol: string;
   timeframe: string;
   shownSymbol: string;
 }
 
 export interface BarUpdate {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   symbol: string;
   timeframe: string;
   candle: Candle;
@@ -306,6 +328,8 @@ export interface ProfileLevels {
 export type ProfileSource = 'ticks' | 'bars';
 
 export interface ProfileResult {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   /**
    * `bars`: approximate profile built from OHLC bars because the tick load was too large. Its `bid` series holds
    * DOWN volume and its `ask` series UP volume (a bar has no quote sides).
@@ -345,6 +369,8 @@ export interface LiveProfileResult extends ProfileResult {
 }
 
 export interface ProfileProgress {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   symbol: string;
   fromMs: number;
   endMs: number;
@@ -354,12 +380,16 @@ export interface ProfileProgress {
 }
 
 export interface ProfileCancelled {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   symbol: string;
   fromMs: number;
   endMs: number;
 }
 
 export interface ProfileError {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   symbol: string;
   fromMs: number;
   endMs: number;
@@ -737,6 +767,8 @@ export interface BarFootprint {
 
 /** Payload of `chart-footprint`: the loaded window's complete bars, oldest first. */
 export interface ChartFootprintEvent {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   symbol: string;
   timeframe: string;
   /** The row width the host resolved, in the symbol's ticks. */
@@ -754,6 +786,8 @@ export interface ChartFootprintEvent {
 
 /** Payload of `chart-footprint-forming`: the forming bar after each whole re-read of its ticks. */
 export interface ChartFootprintFormingEvent {
+  /** The open chart the event belongs to. */
+  chartId?: string;
   symbol: string;
   timeframe: string;
   ticksPerRow: number;

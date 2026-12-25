@@ -3,7 +3,7 @@
 //| MT5 bridge: market data and guarded trading commands.   |
 //+------------------------------------------------------------------+
 #property strict
-#define BRIDGE_EXPERT_VERSION "1.030"
+#define BRIDGE_EXPERT_VERSION "1.031"
 #property version BRIDGE_EXPERT_VERSION
 #property description "Better Charts MT5 bridge: market data and trading commands."
 
@@ -15,6 +15,7 @@ input ushort InpBridgePort  = 8765;
 input string InpBridgeToken = "";
 input uint InpBridgeMaxFrameMiB = 8;
 input uint InpBridgeMaxTicksPerPage = 262144;
+input bool InpBridgeTimingLog = false;
 
 #define BRIDGE_PROTOCOL_VERSION 1
 #define BRIDGE_MAX_FRAME        1048576
@@ -28,6 +29,13 @@ input uint InpBridgeMaxTicksPerPage = 262144;
 // Symbol-search work per timer turn. It must leave room in each turn for the
 // heartbeat, quotes and order commands, which run every turn.
 #define BRIDGE_TICK_WORK_SLICE_MS 12
+// The most one timer turn spends on the feeds of the charts beside the active
+// one, so a queued order command never waits for all of them.
+#define BRIDGE_FEED_WORK_SLICE_MS 12
+// The timing log prints one line per period of this length.
+#define BRIDGE_TIMING_PERIOD_MS 10000
+// The charts the app may follow at once.
+#define BRIDGE_MAX_CHART_FEEDS  8
 #define BRIDGE_BAR_FALLBACK_MS  1000
 #define BRIDGE_ACCOUNT_POLL_MS  500
 #define BRIDGE_PORTFOLIO_POLL_MS 250
@@ -71,7 +79,6 @@ BridgeState g_state=BRIDGE_DISCONNECTED;
 uchar g_rx[];
 uint g_rx_size=0;
 ulong g_next_connect_ms=0, g_connected_ms=0, g_last_rx_ms=0, g_last_heartbeat_ms=0;
-ulong g_last_bar_poll_ms=0;
 ulong g_last_account_poll_ms=0, g_last_portfolio_poll_ms=0;
 int g_backoff_index=0;
 bool g_warned_oversize=false;
@@ -93,20 +100,37 @@ uint g_max_ticks_per_page=5000;
 bool g_partial_close_enabled=false;
 // Negotiated per session in hello_ack; no live tick stream is pushed unless true.
 bool g_tick_stream_enabled=false;
-// The live tick stream's symbol and the millisecond its next frame starts at
-// (0 = not anchored yet), which the host matches against its own live windows.
-string g_tick_stream_symbol="";
-long g_tick_stream_from_ms=0;
 ulong g_trade_sequence=0;
 string g_session_id="";
-bool g_history_ready=false;
-MqlRates g_last_bar;
-bool g_have_last_bar=false;
-MqlTick g_last_quote;
-bool g_have_last_quote=false;
+// One followed chart symbol's live quote and the millisecond its next
+// tick_stream frame starts at (0 = not anchored yet), which the host matches
+// against its own live windows. Quotes and ticks go out once per symbol,
+// however many charts follow it.
+struct SymbolFeed
+  {
+   string  symbol;
+   bool    have_last_quote;
+   MqlTick last_quote;
+   long    tick_stream_from_ms;
+   ulong   last_bar_poll_ms;
+  };
+// One followed chart's bars: the symbol and timeframe of that chart and the
+// newest bar already sent, so bars go out once per symbol and timeframe.
+struct BarFeed
+  {
+   string          symbol;
+   string          timeframe_name;
+   ENUM_TIMEFRAMES timeframe;
+   bool            have_last_bar;
+   MqlRates        last_bar;
+  };
+SymbolFeed g_symbol_feeds[];
+BarFeed g_bar_feeds[];
+// The symbol orders are placed on and the heartbeat's market_session.
 string g_active_symbol="";
-string g_active_timeframe_name="";
-ENUM_TIMEFRAMES g_active_timeframe=PERIOD_M1;
+// Where the next turn's round over the feeds beside the active one starts, so
+// every followed symbol gets its turn.
+int g_next_symbol_feed=0;
 string g_identity_login="";
 string g_identity_server="";
 // The trading permission the app was last told, by the hello or a
@@ -184,6 +208,24 @@ ulong g_watch_position=0;
 double g_watch_volume=0.0;
 double g_watch_filled=0.0;
 
+// Totals of the current timing-log period; every duration is in microseconds.
+struct BridgeTimingPeriod
+  {
+   ulong turns;
+   ulong turn_total_us;
+   ulong turn_longest_us;
+   ulong turn_gap_longest_us;
+   ulong commands;
+   ulong command_wait_total_us;
+   ulong command_wait_longest_us;
+  };
+BridgeTimingPeriod g_timing_period={};
+ulong g_timing_period_started_us=0;
+ulong g_timing_turn_started_us=0;
+ulong g_timing_previous_turn_started_us=0;
+// Whether a previous turn has started, so the first turn has no gap.
+bool g_timing_have_previous_turn=false;
+
 int BackoffSeconds(const int index)
   {
    if(index<=0) return 1;
@@ -202,7 +244,7 @@ void ScheduleReconnect()
 
 void CloseConnection()
   {
-   ResetTickStream();
+   ResetChartFeeds();
    ClearPendingSymbolSearch();
    ClearPendingSymbolInfo();
    if(g_socket!=INVALID_HANDLE)
@@ -343,7 +385,7 @@ string ControlType(const string json)
    // the colon.
    static string types[]=
      {
-      "hello_ack","heartbeat_ack","history_request","tick_history_request","chart_feed_request",
+      "hello_ack","heartbeat_ack","history_request","tick_history_request","chart_feed_request","chart_feeds_request",
       "symbol_search_request","symbol_info_request","risk_quote_request",
       "order_check_request","reconcile_request","order_submit_request",
       "order_modify_request","order_close_request","order_cancel_request","error"
@@ -480,15 +522,28 @@ bool MarketSessionOpen(const string symbol)
    return SessionRowOpen(symbol,previous,since_midnight+86400);
   }
 
-// Heartbeat `market_session` fragment for the active symbol; `null` until a
-// symbol is selected, so Rust fails closed instead of trusting no data.
-string MarketSessionJson()
+// Heartbeat `market_session` fragment for one symbol; `null` until a symbol is
+// selected, so Rust fails closed instead of trusting no data.
+string MarketSessionJson(const string symbol)
   {
-   if(g_active_symbol=="") return "null";
-   const long trade_mode=SymbolInfoInteger(g_active_symbol,SYMBOL_TRADE_MODE);
-   const bool is_open=(trade_mode!=SYMBOL_TRADE_MODE_DISABLED && MarketSessionOpen(g_active_symbol));
+   if(symbol=="") return "null";
+   const long trade_mode=SymbolInfoInteger(symbol,SYMBOL_TRADE_MODE);
+   const bool is_open=(trade_mode!=SYMBOL_TRADE_MODE_DISABLED && MarketSessionOpen(symbol));
    return StringFormat("{\"symbol\":\"%s\",\"is_open\":%s,\"trade_mode\":%I64d,\"server_time_ms\":%I64d}",
-                       JsonEscape(g_active_symbol),(is_open?"true":"false"),trade_mode,(long)TimeTradeServer()*1000);
+                       JsonEscape(symbol),(is_open?"true":"false"),trade_mode,(long)TimeTradeServer()*1000);
+  }
+
+// Heartbeat `market_sessions`: one market_session entry per followed symbol, in
+// the order the feeds are followed, so the app can name every chart's session.
+string MarketSessionsJson()
+  {
+   string sessions="[";
+   for(int i=0;i<ArraySize(g_symbol_feeds);i++)
+     {
+      if(i>0) sessions+=",";
+      sessions+=MarketSessionJson(g_symbol_feeds[i].symbol);
+     }
+   return sessions+"]";
   }
 
 // Heartbeat `broker_utc_offset_minutes`: the server's UTC offset from
@@ -523,7 +578,7 @@ bool SendHello()
    // change is reported against what the app was told.
    g_reported_trading_enabled=TradingEnabled();
    g_broker_link_dropped=(TerminalInfoInteger(TERMINAL_CONNECTED)==0);
-   string hello=StringFormat("{\"v\":%d,\"type\":\"hello\",\"id\":\"ea-%I64u\",\"session_id\":null,\"sent_at_ms\":%I64u,\"payload\":{\"token\":\"%s\",\"terminal_id\":\"%s\",\"terminal_build\":%s,\"account_login\":\"%s\",\"broker_server\":\"%s\",\"chart_symbol\":\"%s\",\"expert_version\":\"%s\",\"partial_close\":true,\"tick_stream\":true,\"supported_timeframes\":%s,\"trading_enabled\":%s,\"transfer_limits\":{\"max_frame_bytes\":%u,\"max_ticks_per_page\":%u}}}",BRIDGE_PROTOCOL_VERSION,g_message_id,(ulong)TimeGMT()*1000,JsonEscape(InpBridgeToken),terminal_id,terminal_build,account_login,broker_server,JsonEscape(_Symbol),BRIDGE_EXPERT_VERSION,SupportedTimeframesJson(),(g_reported_trading_enabled ? "true" : "false"),InpBridgeMaxFrameMiB*1048576,InpBridgeMaxTicksPerPage);
+   string hello=StringFormat("{\"v\":%d,\"type\":\"hello\",\"id\":\"ea-%I64u\",\"session_id\":null,\"sent_at_ms\":%I64u,\"payload\":{\"token\":\"%s\",\"terminal_id\":\"%s\",\"terminal_build\":%s,\"account_login\":\"%s\",\"broker_server\":\"%s\",\"chart_symbol\":\"%s\",\"expert_version\":\"%s\",\"partial_close\":true,\"tick_stream\":true,\"chart_feeds\":true,\"supported_timeframes\":%s,\"trading_enabled\":%s,\"transfer_limits\":{\"max_frame_bytes\":%u,\"max_ticks_per_page\":%u}}}",BRIDGE_PROTOCOL_VERSION,g_message_id,(ulong)TimeGMT()*1000,JsonEscape(InpBridgeToken),terminal_id,terminal_build,account_login,broker_server,JsonEscape(_Symbol),BRIDGE_EXPERT_VERSION,SupportedTimeframesJson(),(g_reported_trading_enabled ? "true" : "false"),InpBridgeMaxFrameMiB*1048576,InpBridgeMaxTicksPerPage);
    return SendFrame(hello);
   }
 
@@ -1558,27 +1613,47 @@ bool SendSymbolSearchResult(const string request_id,const string query,const lon
    return true;
   }
 
-// The newest symbol-info request, kept until the terminal can describe the symbol:
-// right after MT5 starts, a symbol the broker lists may not be loaded yet.
-struct PendingSymbolInfo { bool active; string request_id; string symbol; };
-PendingSymbolInfo g_symbol_info;
+// The symbol-info requests the terminal cannot describe yet: right after MT5
+// starts, a symbol the broker lists may not be loaded yet. The app sends one per
+// open chart, so each waits in the order it came until its symbol can be
+// described; an answer to a request a chart gave up on is ignored there.
+struct PendingSymbolInfo { string request_id; string symbol; };
+PendingSymbolInfo g_symbol_info[];
+// Two per followed chart: a request its chart gave up may still wait beside the
+// successor that replaced it.
+#define BRIDGE_PENDING_SYMBOL_INFO_MAX (BRIDGE_MAX_CHART_FEEDS*2)
 
 void ClearPendingSymbolInfo()
   {
-   g_symbol_info.active=false;
-   g_symbol_info.request_id="";
-   g_symbol_info.symbol="";
+   ArrayResize(g_symbol_info,0);
   }
 
+void RemovePendingSymbolInfo(const int index)
+  {
+   const int total=ArraySize(g_symbol_info);
+   if(index<0 || index>=total) return;
+   for(int i=index+1;i<total;i++) g_symbol_info[i-1]=g_symbol_info[i];
+   ArrayResize(g_symbol_info,total-1);
+  }
+
+// Answers every waiting request whose symbol the terminal can describe now; the
+// rest keep waiting in the order they came.
 void PollPendingSymbolInfo()
   {
-   if(!g_symbol_info.active || g_state!=BRIDGE_READY) return;
-   const string symbol=g_symbol_info.symbol;
-   if(!EnsureSymbol(symbol) || !HasValidSymbolMetadata(symbol)) return;
-   const string payload=StringFormat("{\"request_id\":\"%s\",\"symbol_info\":%s}",JsonEscape(g_symbol_info.request_id),SymbolMetadataJson(symbol));
-   ClearPendingSymbolInfo();
-   if(!SendFrame(SessionEnvelope("symbol_info_result","ea-symbol-info-",payload)))
-      SendProtocolError("FRAME_TOO_LARGE","symbol info result exceeds frame limit");
+   if(g_state!=BRIDGE_READY) return;
+   int index=0;
+   while(index<ArraySize(g_symbol_info))
+     {
+      const string symbol=g_symbol_info[index].symbol;
+      if(!EnsureSymbol(symbol) || !HasValidSymbolMetadata(symbol)) { index++; continue; }
+      const string payload=StringFormat("{\"request_id\":\"%s\",\"symbol_info\":%s}",JsonEscape(g_symbol_info[index].request_id),SymbolMetadataJson(symbol));
+      RemovePendingSymbolInfo(index);
+      if(!SendFrame(SessionEnvelope("symbol_info_result","ea-symbol-info-",payload)))
+        {
+         SendProtocolError("FRAME_TOO_LARGE","symbol info result exceeds frame limit");
+         return;
+        }
+     }
   }
 
 void TakeSymbolInfoRequest(const string request_id,const string symbol)
@@ -1588,9 +1663,14 @@ void TakeSymbolInfoRequest(const string request_id,const string symbol)
       SendProtocolError("INVALID_MESSAGE","unsupported symbol info request");
       return;
      }
-   g_symbol_info.active=true;
-   g_symbol_info.request_id=request_id;
-   g_symbol_info.symbol=symbol;
+   const int total=ArraySize(g_symbol_info);
+   // Past the bound the oldest waiting request goes, so a chart that stopped
+   // waiting never delays the newest one.
+   if(total>=BRIDGE_PENDING_SYMBOL_INFO_MAX) RemovePendingSymbolInfo(0);
+   const int count=ArraySize(g_symbol_info);
+   ArrayResize(g_symbol_info,count+1);
+   g_symbol_info[count].request_id=request_id;
+   g_symbol_info[count].symbol=symbol;
    PollPendingSymbolInfo();
   }
 
@@ -1652,6 +1732,133 @@ bool JsonBooleanIsTrue(const string json,const string name)
    return StringSubstr(json,index,4)=="true";
   }
 
+//--- followed chart feeds ---------------------------------------------------
+
+// Empties every followed feed, so a new session starts from no chart at all.
+void ResetChartFeeds()
+  {
+   ArrayResize(g_symbol_feeds,0);
+   ArrayResize(g_bar_feeds,0);
+   g_active_symbol="";
+   g_next_symbol_feed=0;
+  }
+
+int FindSymbolFeed(const string symbol)
+  {
+   const int total=ArraySize(g_symbol_feeds);
+   for(int i=0;i<total;i++)
+     {
+      if(g_symbol_feeds[i].symbol==symbol) return i;
+     }
+   return -1;
+  }
+
+int FindBarFeed(const string symbol,const string timeframe_name)
+  {
+   const int total=ArraySize(g_bar_feeds);
+   for(int i=0;i<total;i++)
+     {
+      if(g_bar_feeds[i].symbol==symbol && g_bar_feeds[i].timeframe_name==timeframe_name) return i;
+     }
+   return -1;
+  }
+
+// A symbol feed nothing has been sent for yet, so the first poll of the feed
+// publishes its quote, its tick stream and its bars.
+void AppendSymbolFeed(const string symbol)
+  {
+   const int total=ArraySize(g_symbol_feeds);
+   if(total>=BRIDGE_MAX_CHART_FEEDS) return;
+   MqlTick empty_quote={};
+   ArrayResize(g_symbol_feeds,total+1);
+   g_symbol_feeds[total].symbol=symbol;
+   g_symbol_feeds[total].have_last_quote=false;
+   g_symbol_feeds[total].last_quote=empty_quote;
+   g_symbol_feeds[total].tick_stream_from_ms=0;
+   g_symbol_feeds[total].last_bar_poll_ms=0;
+  }
+
+void RemoveSymbolFeed(const int index)
+  {
+   const int total=ArraySize(g_symbol_feeds);
+   if(index<0 || index>=total) return;
+   for(int i=index+1;i<total;i++) g_symbol_feeds[i-1]=g_symbol_feeds[i];
+   ArrayResize(g_symbol_feeds,total-1);
+  }
+
+void AppendBarFeed(const string symbol,const string timeframe_name,const ENUM_TIMEFRAMES timeframe)
+  {
+   const int total=ArraySize(g_bar_feeds);
+   if(total>=BRIDGE_MAX_CHART_FEEDS) return;
+   MqlRates empty_bar={};
+   ArrayResize(g_bar_feeds,total+1);
+   g_bar_feeds[total].symbol=symbol;
+   g_bar_feeds[total].timeframe_name=timeframe_name;
+   g_bar_feeds[total].timeframe=timeframe;
+   g_bar_feeds[total].have_last_bar=false;
+   g_bar_feeds[total].last_bar=empty_bar;
+  }
+
+void RemoveBarFeed(const int index)
+  {
+   const int total=ArraySize(g_bar_feeds);
+   if(index<0 || index>=total) return;
+   for(int i=index+1;i<total;i++) g_bar_feeds[i-1]=g_bar_feeds[i];
+   ArrayResize(g_bar_feeds,total-1);
+  }
+
+bool SymbolListed(const string &symbols[],const int count,const string symbol)
+  {
+   if(symbol=="") return false;
+   for(int i=0;i<count;i++)
+     {
+      if(symbols[i]==symbol) return true;
+     }
+   return false;
+  }
+
+bool FeedListed(const string &symbols[],const string &timeframe_names[],const int count,const string symbol,const string timeframe_name)
+  {
+   for(int i=0;i<count;i++)
+     {
+      if(symbols[i]==symbol && timeframe_names[i]==timeframe_name) return true;
+     }
+   return false;
+  }
+
+// Drops every followed symbol the new list no longer names and adds the symbols
+// it names that are not followed yet. A symbol in both lists keeps its feed, so
+// its quote and its ticks are not sent again.
+void SyncSymbolFeeds(const string &symbols[],const int count)
+  {
+   for(int i=ArraySize(g_symbol_feeds)-1;i>=0;i--)
+     {
+      if(SymbolListed(symbols,count,g_symbol_feeds[i].symbol)) continue;
+      RemoveSymbolFeed(i);
+     }
+   for(int i=0;i<count;i++)
+     {
+      if(FindSymbolFeed(symbols[i])>=0) continue;
+      AppendSymbolFeed(symbols[i]);
+     }
+  }
+
+// The same for the bar feeds of the listed symbol and timeframe pairs: a pair in
+// both lists keeps its feed, so the bar it already sent is not sent again.
+void SyncBarFeeds(const string &symbols[],const string &timeframe_names[],const ENUM_TIMEFRAMES &periods[],const int count)
+  {
+   for(int i=ArraySize(g_bar_feeds)-1;i>=0;i--)
+     {
+      if(FeedListed(symbols,timeframe_names,count,g_bar_feeds[i].symbol,g_bar_feeds[i].timeframe_name)) continue;
+      RemoveBarFeed(i);
+     }
+   for(int i=0;i<count;i++)
+     {
+      if(FindBarFeed(symbols[i],timeframe_names[i])>=0) continue;
+      AppendBarFeed(symbols[i],timeframe_names[i],periods[i]);
+     }
+  }
+
 bool SameBar(const MqlRates &a,const MqlRates &b)
   {
    return a.time==b.time && a.open==b.open && a.high==b.high && a.low==b.low && a.close==b.close &&
@@ -1664,52 +1871,51 @@ bool SameTick(const MqlTick &a,const MqlTick &b)
           a.volume==b.volume && a.volume_real==b.volume_real && a.flags==b.flags;
   }
 
-bool PollCurrentQuote()
+bool PollCurrentQuote(const int index)
   {
-   if(!g_history_ready || g_state!=BRIDGE_READY || g_active_symbol=="") return false;
+   if(g_state!=BRIDGE_READY || index<0 || index>=ArraySize(g_symbol_feeds)) return false;
+   const string symbol=g_symbol_feeds[index].symbol;
    MqlTick current;
-   if(!SymbolInfoTick(g_active_symbol,current)) return false;
-   if(g_have_last_quote && SameTick(current,g_last_quote)) return false;
+   if(!SymbolInfoTick(symbol,current)) return false;
+   if(g_symbol_feeds[index].have_last_quote && SameTick(current,g_symbol_feeds[index].last_quote)) return false;
    // The stream frame goes out before the quote: the host answers a live tick
    // read from the stream, so a quote certifying its own millisecond before the
    // ticks of that millisecond arrived would leave it a window it cannot fill.
-   if(!PollTickStream(current))
+   if(!PollTickStream(index,current))
      {
       DisconnectAndRetry("tick stream send failed");
       return false;
      }
-   const int digits=(int)SymbolInfoInteger(g_active_symbol,SYMBOL_DIGITS);
-   const string payload=StringFormat("{\"symbol\":\"%s\",%s}",JsonEscape(g_active_symbol),TickJsonFields(current,digits));
+   const int digits=(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS);
+   const string payload=StringFormat("{\"symbol\":\"%s\",%s}",JsonEscape(symbol),TickJsonFields(current,digits));
    const string quote=SessionEnvelope("quote_update","ea-quote-",payload);
-   if(SendFrame(quote))
-     {
-      g_last_quote=current;
-      g_have_last_quote=true;
-      return true;
-     }
-   return false;
+   if(!SendFrame(quote)) return false;
+   if(g_state!=BRIDGE_READY || index>=ArraySize(g_symbol_feeds)) return false;
+   g_symbol_feeds[index].last_quote=current;
+   g_symbol_feeds[index].have_last_quote=true;
+   return true;
   }
 
-//--- live tick stream: the active symbol's ticks pushed as chained frames ----
+//--- live tick stream: the followed symbols' ticks pushed as chained frames ---
 
-// Forgets the symbol and the millisecond the next frame starts at, so the next
-// frame anchors the stream at a later quote.
-void ResetTickStream()
+// Forgets the millisecond the next frame of this symbol feed starts at, so the
+// next frame anchors the stream at a later quote.
+void ResetTickStream(const int index)
   {
-   g_tick_stream_symbol="";
-   g_tick_stream_from_ms=0;
+   if(index<0 || index>=ArraySize(g_symbol_feeds)) return;
+   g_symbol_feeds[index].tick_stream_from_ms=0;
   }
 
-// Anchors the stream at the quote the EA just read unless it already runs for
-// this symbol: a stream starts at the quote that opened it, and a different
+// Anchors the stream of one symbol feed at the quote the EA just read unless it
+// already runs: a stream starts at the quote that opened it, and a different
 // from_ms is what the host reads as a stream restarted elsewhere.
-bool AnchorTickStream(const string symbol,const long time_msc)
+bool AnchorTickStream(const int index,const long time_msc)
   {
-   if(g_tick_stream_symbol==symbol && g_tick_stream_from_ms>0) return true;
-   ResetTickStream();
+   if(index<0 || index>=ArraySize(g_symbol_feeds)) return false;
+   if(g_symbol_feeds[index].tick_stream_from_ms>0) return true;
+   ResetTickStream(index);
    if(time_msc<=0) return false;
-   g_tick_stream_symbol=symbol;
-   g_tick_stream_from_ms=time_msc;
+   g_symbol_feeds[index].tick_stream_from_ms=time_msc;
    return true;
   }
 
@@ -1753,15 +1959,15 @@ int TickStreamRecordsFit(const MqlTick &ticks[],const int copied,const int digit
    return fit;
   }
 
-// One chained tick_stream frame of the active symbol's live window. Returns
+// One chained tick_stream frame of one symbol feed's live window. Returns
 // false only when the frame could not be sent, which ends the session (the
 // caller disconnects); a window with nothing new to certify sends nothing and
 // returns true.
-bool PollTickStream(const MqlTick &quote)
+bool PollTickStream(const int index,const MqlTick &quote)
   {
    if(!g_tick_stream_enabled || g_state!=BRIDGE_READY) return true;
-   if(!g_history_ready || g_active_symbol=="") return true;
-   const string symbol=g_active_symbol;
+   if(index<0 || index>=ArraySize(g_symbol_feeds)) return true;
+   const string symbol=g_symbol_feeds[index].symbol;
    // OnTick can run before the timer sees a restored link.
    ForgetReadyTicksOnLinkChange();
    if(TerminalInfoInteger(TERMINAL_CONNECTED)==0 || !SymbolIsSynchronized(symbol) ||
@@ -1772,12 +1978,13 @@ bool PollTickStream(const MqlTick &quote)
       // synchronized. The history reader takes that wait on its own thread; until it
       // has, the stream restarts at a later quote and the host reads the uncovered
       // window from the reader.
-      ResetTickStream();
+      ResetTickStream(index);
       return true;
      }
-   if(!AnchorTickStream(symbol,quote.time_msc)) return true;
+   if(!AnchorTickStream(index,quote.time_msc)) return true;
+   const long from_ms=g_symbol_feeds[index].tick_stream_from_ms;
    MqlTick ticks[];
-   const int copied=CopyTicks(symbol,ticks,(uint)COPY_TICKS_ALL,(ulong)g_tick_stream_from_ms,g_max_ticks_per_page);
+   const int copied=CopyTicks(symbol,ticks,(uint)COPY_TICKS_ALL,(ulong)from_ms,g_max_ticks_per_page);
    // A failed or empty read leaves the anchor where it is: the next turn reads
    // the same window again, and no frame certifies a window it does not hold.
    if(copied<=0) return true;
@@ -1790,7 +1997,7 @@ bool PollTickStream(const MqlTick &quote)
    // text, whose to_ms is at most one past the newest tick the read holds.
    const long widest_to_ms=ticks[copied-1].time_msc+1;
    const string envelope=SessionEnvelope("tick_stream","ea-stream-","",IntegerToString((long)(g_message_id+1)));
-   const string payload_text=TickStreamHeader(symbol,g_tick_stream_from_ms,widest_to_ms,tick_size)+"]}";
+   const string payload_text=TickStreamHeader(symbol,from_ms,widest_to_ms,tick_size)+"]}";
    uchar envelope_bytes[],payload_text_bytes[];
    if(!Utf8Bytes(envelope,envelope_bytes) || !Utf8Bytes(payload_text,payload_text_bytes)) return false;
    const int overhead_bytes=ArraySize(envelope_bytes)+ArraySize(payload_text_bytes);
@@ -1820,8 +2027,8 @@ bool PollTickStream(const MqlTick &quote)
       // Every tick of the window shares the millisecond the stream is anchored
       // at, so no frame can advance the anchor: the stream restarts at a later
       // quote, which the host reads as a gap.
-      PrintFormat("BetterChartsBridge tick stream reset: symbol=%s from_ms=%I64d ticks=%d",symbol,g_tick_stream_from_ms,copied);
-      ResetTickStream();
+      PrintFormat("BetterChartsBridge tick stream reset: symbol=%s from_ms=%I64d ticks=%d",symbol,from_ms,copied);
+      ResetTickStream(index);
       return true;
      }
    string records="";
@@ -1830,21 +2037,194 @@ bool PollTickStream(const MqlTick &quote)
       if(i>0) records+=",";
       records+=TickJson(ticks[i],digits);
      }
-   const string payload=TickStreamHeader(symbol,g_tick_stream_from_ms,to_ms,tick_size)+records+"]}";
+   const string payload=TickStreamHeader(symbol,from_ms,to_ms,tick_size)+records+"]}";
    if(!SendFrame(SessionEnvelope("tick_stream","ea-stream-",payload))) return false;
-   g_tick_stream_from_ms=next_from_ms;
+   if(g_state!=BRIDGE_READY || index>=ArraySize(g_symbol_feeds)) return false;
+   g_symbol_feeds[index].tick_stream_from_ms=next_from_ms;
    return true;
+  }
+
+//--- chart feeds request ----------------------------------------------------
+
+// Character codes of the quoted string delimiter and of the escape that keeps a
+// quote inside a string from closing it.
+#define BRIDGE_JSON_QUOTE_CHAR 34
+#define BRIDGE_JSON_ESCAPE_CHAR 92
+
+// The index of the character that closes the block opened at `start`, or -1
+// when there is none: a bracket or brace inside a quoted string never closes it.
+int JsonBlockEnd(const string text,const int start,const ushort open_char,const ushort close_char)
+  {
+   const int length=StringLen(text);
+   int depth=0;
+   bool in_string=false;
+   for(int index=start;index<length;index++)
+     {
+      const ushort c=StringGetCharacter(text,index);
+      if(in_string)
+        {
+         // A backslash escapes the next character, so \" never ends the string.
+         if(c==BRIDGE_JSON_ESCAPE_CHAR) { index++; continue; }
+         if(c==BRIDGE_JSON_QUOTE_CHAR) in_string=false;
+         continue;
+        }
+      if(c==BRIDGE_JSON_QUOTE_CHAR) { in_string=true; continue; }
+      if(c==open_char) depth++;
+      else if(c==close_char)
+        {
+         depth--;
+         if(depth==0) return index;
+        }
+     }
+   return -1;
+  }
+
+// The text of the `feeds` array, delimiters included, or "" when the request
+// holds none: a bracket inside a quoted symbol never ends it.
+bool FeedArrayText(const string json,string &text)
+  {
+   text="";
+   const string marker="\"feeds\"";
+   const int marker_at=StringFind(json,marker);
+   if(marker_at<0) return false;
+   int index=JsonNextValueStart(json,marker_at+StringLen(marker));
+   if(index>=StringLen(json) || StringGetCharacter(json,index)!=':') return false;
+   index=JsonNextValueStart(json,index+1);
+   if(index>=StringLen(json) || StringGetCharacter(json,index)!='[') return false;
+   const int end=JsonBlockEnd(json,index,'[',']');
+   if(end<0) return false;
+   text=StringSubstr(json,index,end-index+1);
+   return true;
+  }
+
+// One feed object: a non-empty symbol and a timeframe this terminal supports.
+bool ParseFeedEntry(const string object,string &symbol,string &timeframe_name,ENUM_TIMEFRAMES &timeframe)
+  {
+   symbol=JsonStringField(object,"symbol");
+   timeframe_name=JsonStringField(object,"timeframe");
+   if(symbol=="") return false;
+   return ParseTimeframe(timeframe_name,timeframe);
+  }
+
+// The feeds a chart_feeds_request names: at least one, never more than
+// BRIDGE_MAX_CHART_FEEDS, and no symbol and timeframe twice. Returns false for a
+// message it cannot follow whole, and changes nothing.
+bool CollectChartFeeds(const string json,string &symbols[],string &timeframe_names[],ENUM_TIMEFRAMES &periods[],int &count)
+  {
+   count=0;
+   string array_text="";
+   if(!FeedArrayText(json,array_text)) return false;
+   const int length=StringLen(array_text);
+   int position=1;
+   bool closed=false;
+   while(position<length)
+     {
+      const ushort c=StringGetCharacter(array_text,position);
+      if(c==' ' || c=='\t' || c=='\n' || c=='\r' || c==',') { position++; continue; }
+      if(c==93) { closed=true; break; }
+      if(c!=123) return false;
+      const int end=JsonBlockEnd(array_text,position,'{','}');
+      if(end<0) return false;
+      if(count>=BRIDGE_MAX_CHART_FEEDS) return false;
+      string symbol="";
+      string timeframe_name="";
+      ENUM_TIMEFRAMES timeframe=PERIOD_M1;
+      if(!ParseFeedEntry(StringSubstr(array_text,position,end-position+1),symbol,timeframe_name,timeframe)) return false;
+      for(int i=0;i<count;i++)
+        {
+         if(symbols[i]==symbol && periods[i]==timeframe) return false;
+        }
+      symbols[count]=symbol;
+      timeframe_names[count]=timeframe_name;
+      periods[count]=timeframe;
+      count++;
+      position=end+1;
+     }
+   return closed && count>0;
+  }
+
+// The active symbol the request names, "" when the field is absent or null.
+// Returns false when the field holds anything but a non-empty string or null,
+// so a malformed value refuses the whole message.
+bool ReadActiveSymbol(const string json,string &symbol)
+  {
+   symbol="";
+   const string marker="\"active_symbol\"";
+   const int marker_at=StringFind(json,marker);
+   if(marker_at<0) return true;
+   int index=JsonNextValueStart(json,marker_at+StringLen(marker));
+   if(index>=StringLen(json) || StringGetCharacter(json,index)!=':') return false;
+   index=JsonNextValueStart(json,index+1);
+   if(index>=StringLen(json)) return false;
+   if(StringGetCharacter(json,index)!=34) return StringSubstr(json,index,4)=="null";
+   const int end=StringFind(json,"\"",index+1);
+   if(end<0) return false;
+   symbol=StringSubstr(json,index+1,end-index-1);
+   return symbol!="";
+  }
+
+// Follows the feeds of a chart_feeds_request: the list replaces the one before,
+// a feed in both lists keeps its state, so its quote and its bar are not sent
+// again, and a symbol this terminal refuses is left out without stopping the
+// others.
+void FollowChartFeeds(const string json)
+  {
+   string symbols[BRIDGE_MAX_CHART_FEEDS];
+   string timeframe_names[BRIDGE_MAX_CHART_FEEDS];
+   ENUM_TIMEFRAMES periods[BRIDGE_MAX_CHART_FEEDS];
+   int feed_count=0;
+   if(!CollectChartFeeds(json,symbols,timeframe_names,periods,feed_count))
+     {
+      SendProtocolError("INVALID_MESSAGE","invalid chart feeds request");
+      return;
+     }
+   string requested_active="";
+   if(!ReadActiveSymbol(json,requested_active) ||
+      (requested_active!="" && !SymbolListed(symbols,feed_count,requested_active)))
+     {
+      SendProtocolError("INVALID_MESSAGE","invalid chart feeds request");
+      return;
+     }
+   string kept_symbols[BRIDGE_MAX_CHART_FEEDS];
+   int kept_count=0;
+   for(int i=0;i<feed_count;i++)
+     {
+      if(SymbolListed(kept_symbols,kept_count,symbols[i])) continue;
+      if(!EnsureSymbol(symbols[i]))
+        {
+         PrintFormat("BetterChartsBridge chart feed for %s unavailable: symbol not in this terminal",symbols[i]);
+         continue;
+        }
+      kept_symbols[kept_count]=symbols[i];
+      kept_count++;
+     }
+   string bar_symbols[BRIDGE_MAX_CHART_FEEDS];
+   string bar_timeframe_names[BRIDGE_MAX_CHART_FEEDS];
+   ENUM_TIMEFRAMES bar_periods[BRIDGE_MAX_CHART_FEEDS];
+   int bar_count=0;
+   for(int i=0;i<feed_count;i++)
+     {
+      if(!SymbolListed(kept_symbols,kept_count,symbols[i])) continue;
+      bar_symbols[bar_count]=symbols[i];
+      bar_timeframe_names[bar_count]=timeframe_names[i];
+      bar_periods[bar_count]=periods[i];
+      bar_count++;
+     }
+   SyncSymbolFeeds(kept_symbols,kept_count);
+   SyncBarFeeds(bar_symbols,bar_timeframe_names,bar_periods,bar_count);
+   const string previous_active=g_active_symbol;
+   g_active_symbol=(SymbolListed(kept_symbols,kept_count,requested_active) ? requested_active : "");
+   // The app refuses orders until a heartbeat names the active symbol, so a
+   // changed one is named on the next timer turn.
+   if(g_active_symbol!=previous_active) g_last_heartbeat_ms=0;
   }
 
 // The history reader has already delivered this window, so the chart's series is
 // the one the live feed reads; the app asks for the feed once the window arrived.
+// The older one-feed request replaces every followed feed with this one.
 void ActivateChartFeed(const string symbol,const string timeframe_name)
   {
-   g_history_ready=false;
-   g_have_last_bar=false;
-   g_have_last_quote=false;
-   g_active_symbol="";
-   ResetTickStream();
+   ResetChartFeeds();
    ENUM_TIMEFRAMES timeframe=PERIOD_M1;
    if(!ParseTimeframe(timeframe_name,timeframe))
      {
@@ -1856,43 +2236,76 @@ void ActivateChartFeed(const string symbol,const string timeframe_name)
       PrintFormat("BetterChartsBridge chart feed for %s unavailable: symbol not in this terminal",symbol);
       return;
      }
+   AppendSymbolFeed(symbol);
+   AppendBarFeed(symbol,timeframe_name,timeframe);
    g_active_symbol=symbol;
-   g_active_timeframe_name=timeframe_name;
-   g_active_timeframe=timeframe;
-   g_history_ready=true;
   }
 
-void PollCurrentBar()
+void PollCurrentBar(const int index)
   {
-   if(!g_history_ready || g_state!=BRIDGE_READY || g_active_symbol=="") return;
+   if(g_state!=BRIDGE_READY || index<0 || index>=ArraySize(g_bar_feeds)) return;
+   const string symbol=g_bar_feeds[index].symbol;
+   const ENUM_TIMEFRAMES timeframe=g_bar_feeds[index].timeframe;
    // SeriesInfoInteger answers at once; an EA's CopyRates would wait while MT5 builds the series.
-   if(SeriesInfoInteger(g_active_symbol,g_active_timeframe,SERIES_SYNCHRONIZED)==0) return;
+   if(SeriesInfoInteger(symbol,timeframe,SERIES_SYNCHRONIZED)==0) return;
    MqlRates current[];
    ArraySetAsSeries(current,false);
-   if(CopyRates(g_active_symbol,g_active_timeframe,0,1,current)!=1) return;
+   if(CopyRates(symbol,timeframe,0,1,current)!=1) return;
    ArraySetAsSeries(current,false);
-   if(g_have_last_bar && SameBar(current[0],g_last_bar)) return;
-   const int digits=(int)SymbolInfoInteger(g_active_symbol,SYMBOL_DIGITS);
-   const string payload=StringFormat("{\"symbol\":\"%s\",\"timeframe\":\"%s\",\"candle\":%s}",JsonEscape(g_active_symbol),g_active_timeframe_name,CandleJson(current[0],digits));
+   if(g_bar_feeds[index].have_last_bar && SameBar(current[0],g_bar_feeds[index].last_bar)) return;
+   const int digits=(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS);
+   const string payload=StringFormat("{\"symbol\":\"%s\",\"timeframe\":\"%s\",\"candle\":%s}",JsonEscape(symbol),g_bar_feeds[index].timeframe_name,CandleJson(current[0],digits));
    const string update=SessionEnvelope("bar_update","ea-bar-",payload);
    if(SendFrame(update))
      {
-      g_last_bar=current[0];
-      g_have_last_bar=true;
+      g_bar_feeds[index].last_bar=current[0];
+      g_bar_feeds[index].have_last_bar=true;
      }
   }
 
-void PollMarketData()
+// One symbol feed: its quote (the tick_stream frame goes out first), then every
+// bar feed of that symbol when the quote changed or the bar fallback passed.
+// Returns false when the poll ended the session, so the caller stops.
+bool PollSymbolFeed(const int index)
   {
-   const bool quote_changed=PollCurrentQuote();
+   const bool quote_changed=PollCurrentQuote(index);
+   if(g_state!=BRIDGE_READY) return false;
+   if(index<0 || index>=ArraySize(g_symbol_feeds)) return true;
    const ulong now=GetTickCount64();
+   if(!quote_changed && g_symbol_feeds[index].last_bar_poll_ms!=0 &&
+      now-g_symbol_feeds[index].last_bar_poll_ms<BRIDGE_BAR_FALLBACK_MS) return true;
    // A bar can only advance on market data, so CopyRates belongs on the new
    // tick path. The slow fallback still catches late history corrections.
-   if(quote_changed || g_last_bar_poll_ms==0 || now-g_last_bar_poll_ms>=BRIDGE_BAR_FALLBACK_MS)
+   const string symbol=g_symbol_feeds[index].symbol;
+   g_symbol_feeds[index].last_bar_poll_ms=now;
+   for(int bar=0;bar<ArraySize(g_bar_feeds);bar++)
      {
-      PollCurrentBar();
-      g_last_bar_poll_ms=now;
+      if(g_bar_feeds[bar].symbol!=symbol) continue;
+      PollCurrentBar(bar);
+      if(g_state!=BRIDGE_READY) return false;
      }
+   return true;
+  }
+
+// The active symbol's feed first, always, then the feeds beside it in turn: one
+// turn spends at most BRIDGE_FEED_WORK_SLICE_MS on those, so the next turn goes
+// on where this one stopped and every followed symbol gets its turn.
+void PollMarketData()
+  {
+   if(g_state!=BRIDGE_READY) return;
+   const int active_index=FindSymbolFeed(g_active_symbol);
+   if(active_index>=0 && !PollSymbolFeed(active_index)) return;
+   const ulong started_us=GetMicrosecondCount();
+   int index=(g_next_symbol_feed>=0 && g_next_symbol_feed<ArraySize(g_symbol_feeds) ? g_next_symbol_feed : 0);
+   for(int polled=0;polled<ArraySize(g_symbol_feeds);polled++)
+     {
+      if(g_state!=BRIDGE_READY) return;
+      if(GetMicrosecondCount()-started_us>=(ulong)BRIDGE_FEED_WORK_SLICE_MS*1000) break;
+      if(index!=active_index && !PollSymbolFeed(index)) return;
+      index++;
+      if(index>=ArraySize(g_symbol_feeds)) index=0;
+     }
+   g_next_symbol_feed=index;
   }
 
 //--- command registry, durable journal, and order-command frames -------------
@@ -2539,6 +2952,62 @@ void ExecuteCommand(const BridgeCommandRequest &req)
    else SendOrderCommandError(req.command_id,"UNKNOWN_COMMAND","unsupported order command type");
   }
 
+double TimingMilliseconds(const ulong microseconds)
+  { return (double)microseconds/1000.0; }
+
+void ResetTimingPeriod()
+  {
+   g_timing_period.turns=0;
+   g_timing_period.turn_total_us=0;
+   g_timing_period.turn_longest_us=0;
+   g_timing_period.turn_gap_longest_us=0;
+   g_timing_period.commands=0;
+   g_timing_period.command_wait_total_us=0;
+   g_timing_period.command_wait_longest_us=0;
+  }
+
+void PrintTimingPeriod()
+  {
+   const ulong turns=g_timing_period.turns;
+   const ulong commands=g_timing_period.commands;
+   const double turn_average_ms=(turns>0 ? TimingMilliseconds(g_timing_period.turn_total_us)/(double)turns : 0.0);
+   const double command_wait_average_ms=(commands>0 ? TimingMilliseconds(g_timing_period.command_wait_total_us)/(double)commands : 0.0);
+   PrintFormat("BetterChartsBridge timing: symbol_feeds=%d bar_feeds=%d turns=%I64u turn_avg_ms=%.3f turn_max_ms=%.3f turn_gap_max_ms=%.3f commands=%I64u wait_avg_ms=%.3f wait_max_ms=%.3f",
+               ArraySize(g_symbol_feeds),ArraySize(g_bar_feeds),turns,turn_average_ms,TimingMilliseconds(g_timing_period.turn_longest_us),
+               TimingMilliseconds(g_timing_period.turn_gap_longest_us),commands,command_wait_average_ms,TimingMilliseconds(g_timing_period.command_wait_longest_us));
+  }
+
+void RecordTimingTurn(const ulong started_us,const ulong elapsed_us)
+  {
+   const ulong ended_us=started_us+elapsed_us;
+   if(g_timing_period.turns==0) g_timing_period_started_us=started_us;
+   g_timing_period.turns++;
+   g_timing_period.turn_total_us+=elapsed_us;
+   if(elapsed_us>g_timing_period.turn_longest_us) g_timing_period.turn_longest_us=elapsed_us;
+   if(g_timing_have_previous_turn)
+     {
+      const ulong gap_us=started_us-g_timing_previous_turn_started_us;
+      if(gap_us>g_timing_period.turn_gap_longest_us) g_timing_period.turn_gap_longest_us=gap_us;
+     }
+   g_timing_previous_turn_started_us=started_us;
+   g_timing_have_previous_turn=true;
+   if(ended_us-g_timing_period_started_us>=(ulong)BRIDGE_TIMING_PERIOD_MS*1000)
+     {
+      PrintTimingPeriod();
+      ResetTimingPeriod();
+     }
+  }
+
+// Does nothing unless the timing log is on.
+void NoteCommandWait()
+  {
+   if(!InpBridgeTimingLog) return;
+   const ulong wait_us=GetMicrosecondCount()-g_timing_turn_started_us;
+   g_timing_period.commands++;
+   g_timing_period.command_wait_total_us+=wait_us;
+   if(wait_us>g_timing_period.command_wait_longest_us) g_timing_period.command_wait_longest_us=wait_us;
+  }
+
 // Exactly one command is in flight: queued commands start only after the active
 // one reaches a terminal-ish state (filled, rejected, unknown, or server_accepted
 // for limit/stop submits and synchronous modify/cancel results).
@@ -2549,6 +3018,7 @@ void ProcessCommandQueue()
       BridgeCommandRequest req=g_queue[0];
       for(int i=1;i<g_queue_count;i++) g_queue[i-1]=g_queue[i];
       g_queue_count--;
+      NoteCommandWait();
       ExecuteCommand(req);
      }
   }
@@ -2741,6 +3211,7 @@ void HandleFrame(const string json)
       const string timeframe=JsonStringField(json,"timeframe");
       ActivateChartFeed(symbol,timeframe);
      }
+   else if(type=="chart_feeds_request") FollowChartFeeds(json);
    else if(type=="symbol_search_request")
      {
       const string request_id=JsonStringField(json,"id");
@@ -2854,11 +3325,7 @@ void TryConnect()
    g_tick_stream_enabled=false;
    ClearPendingSymbolSearch();
    ClearPendingSymbolInfo();
-   ResetTickStream();
-   g_history_ready=false;
-   g_have_last_bar=false;
-   g_have_last_quote=false;
-   g_last_bar_poll_ms=0;
+   ResetChartFeeds();
    g_last_account_poll_ms=0;
    g_last_portfolio_poll_ms=0;
    g_identity_login="";
@@ -3216,7 +3683,7 @@ void KeepHistoryReaderOpen()
    if(!OpenHistoryReaderChart()) g_reader_retry_after_ms=now+BRIDGE_READER_RETRY_MS;
   }
 
-void OnTimer()
+void RunTimerTurn()
   {
    if(g_handoff_pending)
      {
@@ -3239,13 +3706,16 @@ void OnTimer()
    // broker_server), not only inside the snapshot polls.
    if(g_state==BRIDGE_READY && DisconnectIfAccountIdentityChanged()) return;
    if(g_state==BRIDGE_READY && ReportTradingPermissionChange()) return;
-   PollMarketData();
    const ulong now=GetTickCount64();
+   // Order commands are served before market data: a feed poll can spend a whole
+   // tick copy or frame send, and a queued order command must not wait behind the
+   // feeds of every followed chart.
    if(g_state==BRIDGE_READY)
      {
       CheckCommandAckTimeout(now);
       ProcessCommandQueue();
      }
+   PollMarketData();
    if(g_state==BRIDGE_HELLO_SENT && now-g_connected_ms>BRIDGE_HANDSHAKE_TIMEOUT_MS) { DisconnectAndRetry("handshake timeout"); return; }
    if(now-g_last_rx_ms>BRIDGE_IDLE_TIMEOUT_MS) { DisconnectAndRetry("heartbeat timeout"); return; }
    if(g_state==BRIDGE_READY && now-g_last_heartbeat_ms>=BRIDGE_HEARTBEAT_MS)
@@ -3256,7 +3726,7 @@ void OnTimer()
       const string account_login=IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN));
       const bool account_connected=(terminal_connected && account_login!="0" && account_login!="");
       const string broker_server=JsonEscape(AccountInfoString(ACCOUNT_SERVER));
-      string heartbeat=StringFormat("{\"v\":1,\"type\":\"heartbeat\",\"id\":\"ea-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":{\"sequence\":%I64u,\"terminal_connected\":%s,\"account_connected\":%s,\"broker_server\":\"%s\",\"market_session\":%s,\"broker_utc_offset_minutes\":%s}}",g_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,g_heartbeat_sequence,(terminal_connected?"true":"false"),(account_connected?"true":"false"),broker_server,MarketSessionJson(),BrokerUtcOffsetJson());
+      string heartbeat=StringFormat("{\"v\":1,\"type\":\"heartbeat\",\"id\":\"ea-%I64u\",\"session_id\":\"%s\",\"sent_at_ms\":%I64u,\"payload\":{\"sequence\":%I64u,\"terminal_connected\":%s,\"account_connected\":%s,\"broker_server\":\"%s\",\"market_session\":%s,\"market_sessions\":%s,\"broker_utc_offset_minutes\":%s}}",g_message_id,JsonEscape(g_session_id),(ulong)TimeGMT()*1000,g_heartbeat_sequence,(terminal_connected?"true":"false"),(account_connected?"true":"false"),broker_server,MarketSessionJson(g_active_symbol),MarketSessionsJson(),BrokerUtcOffsetJson());
       if(!SendFrame(heartbeat)) { DisconnectAndRetry("heartbeat send failed"); return; }
       g_last_heartbeat_ms=now;
      }
@@ -3278,6 +3748,19 @@ void OnTimer()
      }
    PollPendingSymbolSearch();
    PollPendingSymbolInfo();
+  }
+
+void OnTimer()
+  {
+   if(!InpBridgeTimingLog)
+     {
+      RunTimerTurn();
+      return;
+     }
+   const ulong turn_started_us=GetMicrosecondCount();
+   g_timing_turn_started_us=turn_started_us;
+   RunTimerTurn();
+   RecordTimingTurn(turn_started_us,GetMicrosecondCount()-turn_started_us);
   }
 
 int OnInit()
@@ -3324,11 +3807,11 @@ void OnTick()
   {
    // The timer remains the fallback for symbols other than the EA chart and
    // for quiet markets. For the chart symbol, publish the newest quote/bar as
-   // soon as MT5 raises NewTick instead of waiting for the next timer slot.
-   if(g_state==BRIDGE_READY && g_active_symbol==_Symbol)
-     {
-      PollMarketData();
-     }
+   // soon as MT5 raises NewTick instead of waiting for the next timer slot; a
+   // chart symbol that is not followed has nothing to publish.
+   if(g_state!=BRIDGE_READY) return;
+   const int index=FindSymbolFeed(_Symbol);
+   if(index>=0) PollSymbolFeed(index);
   }
 
 void OnTradeTransaction(const MqlTradeTransaction &trans,const MqlTradeRequest &request,const MqlTradeResult &result)

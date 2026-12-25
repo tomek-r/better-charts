@@ -1,6 +1,7 @@
 //! OrderCheck acceptance, preflight and draft-queue tests.
 use super::common::*;
 use super::*;
+use crate::bridge::chart_registry::ChartId;
 
 #[test]
 fn equity_ticks_preserve_the_current_order_check_but_permission_changes_invalidate_it() {
@@ -121,6 +122,81 @@ fn order_check_preflight_rejects_stops_inside_the_local_margin() {
     // Without metadata/quote for the symbol the guard defers to the EA.
     let cold = BridgeState::with_symbol_cache_path(None);
     assert_eq!(preflight_stop_distance(&cold, &far), Ok(()));
+}
+
+/// The second chart of the stop-distance test, open beside the default chart.
+const SECOND_CHART: &str = "second-chart";
+
+fn second_chart_id() -> ChartId {
+    ChartId::parse(SECOND_CHART).expect("chart id should be valid")
+}
+
+/// A quote of `symbol` with `bid` and `ask` for the stop-distance test.
+fn quote_with(symbol: &str, bid: &str, ask: &str) -> QuoteView {
+    QuoteView {
+        symbol: symbol.into(),
+        time_ms: 1,
+        bid: bid.into(),
+        ask: ask.into(),
+        last: bid.into(),
+        volume: 1,
+        volume_real: "0".into(),
+        flags: 0,
+    }
+}
+
+/// A bridge over two open charts that shows `NAS100`, the default chart first
+/// and `SECOND_CHART` active, holding `first_quote` on the first chart and
+/// `active_quote` on the active chart.
+fn two_chart_bridge_with_quotes(first_quote: QuoteView, active_quote: QuoteView) -> BridgeState {
+    let state = BridgeState::with_symbol_cache_path(None);
+    let mut symbol = broker_symbol("NAS100");
+    symbol.tick_size = "0.01".into();
+    symbol.point_size = "0.01".into();
+    symbol.stops_level = 0;
+    state.remember_symbols([symbol]);
+    state
+        .charts
+        .lock()
+        .expect("chart registry mutex poisoned")
+        .show(
+            vec![ChartId::default(), second_chart_id()],
+            second_chart_id(),
+        )
+        .expect("showing two charts should succeed");
+    let active = state
+        .for_chart(Some(SECOND_CHART))
+        .expect("the second chart should be open");
+    *state.quote.lock().unwrap() = Some(first_quote);
+    *active.quote.lock().unwrap() = Some(active_quote);
+    state
+}
+
+#[test]
+fn the_stop_distance_reads_the_active_charts_quote() {
+    let request = OrderCheckRequest {
+        order_kind: OrderKind::Market,
+        symbol: "NAS100".into(),
+        entry: "30460.64".into(),
+        stop_loss: Some("30459.50".into()),
+        ..order_check_request_for_test()
+    };
+    // The same stop is 0.14 from the near bid (inside the 0.20 margin) and
+    // 10.14 from the far one.
+    let near = quote_with("NAS100", "30459.64", "30460.64");
+    let far = quote_with("NAS100", "30469.64", "30470.64");
+
+    // The first chart's own quote passes, but the active (second) chart's
+    // quote makes the same stop too close.
+    let state = two_chart_bridge_with_quotes(far.clone(), near.clone());
+    assert_eq!(
+        preflight_stop_distance(&state, &request).unwrap_err(),
+        "stop_loss too close: distance 0.14, required >= 0.20 (20 ticks margin)"
+    );
+
+    // Swapping the two quotes leaves the active chart's far quote passing.
+    let state = two_chart_bridge_with_quotes(near, far);
+    assert_eq!(preflight_stop_distance(&state, &request), Ok(()));
 }
 
 #[test]

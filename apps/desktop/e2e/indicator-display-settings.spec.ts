@@ -111,13 +111,17 @@ test.describe('indicator display settings', () => {
 
     const row = tab.locator(STYLE_ROW_SELECTOR).filter({ hasText: LABELS_ON_PRICE_SCALE });
     await expect(row).toHaveCount(1);
-    const title = row.locator(SWITCH_TITLE_SELECTOR);
-    const rowBox = await row.boundingBox();
-    const titleBox = await title.boundingBox();
-    expect(rowBox).not.toBeNull();
-    expect(titleBox).not.toBeNull();
 
-    expect(Math.abs(titleBox!.width - rowBox!.width)).toBeLessThanOrEqual(MAX_TITLE_WIDTH_GAP_PX);
+    // The dialog is still growing in its opening animation, so both widths must be read in one frame.
+    const titleWidthGap = await row.evaluate((rowElement, titleSelector) => {
+      const titleElement = rowElement.querySelector(titleSelector);
+      if (titleElement === null) {
+        throw new Error(`The row has no switch title matching ${titleSelector}`);
+      }
+      return Math.abs(titleElement.getBoundingClientRect().width - rowElement.getBoundingClientRect().width);
+    }, SWITCH_TITLE_SELECTOR);
+
+    expect(titleWidthGap).toBeLessThanOrEqual(MAX_TITLE_WIDTH_GAP_PX);
   });
 
   test('unticking Values in status line leaves the legend row its words only', async ({ page }) => {

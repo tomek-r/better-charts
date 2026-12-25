@@ -4,11 +4,13 @@
 //! Every item is re-exported here so the rest of the bridge (and the test
 //! suite) keeps referring to them through the module prelude.
 
+pub(crate) mod charts;
 pub(crate) mod draft;
 pub(crate) mod execution;
 pub(crate) mod market;
 pub(crate) mod partial_close_gate;
 
+pub(crate) use self::charts::*;
 pub(crate) use self::draft::*;
 pub(crate) use self::execution::*;
 pub(crate) use self::market::*;
@@ -38,15 +40,20 @@ fn require_supported_timeframe(state: &BridgeState, timeframe: &str) -> Result<(
     Err("timeframe is not supported by the connected EA".into())
 }
 
-/// Whether `symbol` is the symbol of the chart the market snapshot shows.
-fn chart_symbol_is(state: &BridgeState, symbol: &str) -> bool {
-    state
+/// Whether `chart` shows `symbol`.
+fn shows_symbol(chart: &BridgeState, symbol: &str) -> bool {
+    chart
         .market
         .lock()
         .expect("market mutex poisoned")
         .symbol
         .as_deref()
         == Some(symbol)
+}
+
+/// Whether `symbol` is the symbol the active chart shows.
+fn chart_symbol_is(state: &BridgeState, symbol: &str) -> bool {
+    shows_symbol(&state.active_chart(), symbol)
 }
 
 /// Parses the snake_case wire/Tauri spelling of an order side.

@@ -1,4 +1,4 @@
-use super::ExecutionSafetyStatus;
+use super::{BridgeState, ExecutionSafetyStatus, MarketSnapshot};
 use serde::Serialize;
 use trading_core::{
     execution::RecoveryEntry,
@@ -10,6 +10,39 @@ use trading_core::{
     },
 };
 
+/// The event of one open chart: the chart's id rides beside the payload's own
+/// fields, so a reader that ignores the id reads the payload as before.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChartEvent<T> {
+    /// The open chart the event belongs to.
+    pub(crate) chart_id: String,
+    #[serde(flatten)]
+    pub(crate) payload: T,
+}
+
+impl<T> ChartEvent<T> {
+    /// The event `payload` of the open chart `chart` works on.
+    pub(crate) fn new(chart: &BridgeState, payload: T) -> Self {
+        Self {
+            chart_id: chart.chart_id.as_str().to_owned(),
+            payload,
+        }
+    }
+}
+
+/// The `market-snapshot` payload: the snapshot the chart shows plus the id of
+/// the open chart it belongs to. The snapshot's own fields stay where they
+/// were, so a reader that ignores the id reads the payload as before.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MarketSnapshotView {
+    /// The open chart whose market the snapshot replaced.
+    pub(crate) chart_id: String,
+    #[serde(flatten)]
+    pub(crate) snapshot: MarketSnapshot,
+}
+
 /// One page of older candles. Published on its own event rather than as a market
 /// snapshot: the market snapshot is what the order ticket reads and what
 /// `bar_update` staleness is judged against, so a page of old bars must never
@@ -17,6 +50,8 @@ use trading_core::{
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HistoryPageView {
+    /// The open chart that asked for the page.
+    pub(crate) chart_id: String,
     pub(crate) symbol: String,
     pub(crate) timeframe: String,
     /// False when the broker had fewer candles left than the page asked for,
@@ -34,6 +69,8 @@ pub(crate) struct HistoryPageView {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HistoryUnavailableView {
+    /// The open chart whose window the EA could not synchronize.
+    pub(crate) chart_id: String,
     pub(crate) symbol: String,
     pub(crate) timeframe: String,
 }
@@ -43,6 +80,8 @@ pub(crate) struct HistoryUnavailableView {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct IndicatorSeriesView {
+    /// The open chart the event belongs to.
+    pub(crate) chart_id: String,
     pub(crate) key: String,
     pub(crate) symbol: String,
     pub(crate) timeframe: String,
@@ -57,6 +96,8 @@ pub(crate) struct IndicatorSeriesView {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct IndicatorSeriesUnavailableView {
+    /// The open chart the event belongs to.
+    pub(crate) chart_id: String,
     pub(crate) key: String,
     pub(crate) symbol: String,
     pub(crate) timeframe: String,
@@ -69,6 +110,8 @@ pub(crate) struct IndicatorSeriesUnavailableView {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct IndicatorTicksView {
+    /// The open chart the event belongs to.
+    pub(crate) chart_id: String,
     pub(crate) key: String,
     pub(crate) symbol: String,
     pub(crate) from_ms: i64,
@@ -110,6 +153,8 @@ impl From<&MarketTick> for IndicatorTickView {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct IndicatorTicksUnavailableView {
+    /// The open chart the event belongs to.
+    pub(crate) chart_id: String,
     pub(crate) key: String,
     pub(crate) symbol: String,
     pub(crate) message: String,

@@ -1,20 +1,21 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { AppLifecycle } from '../../lifecycle/AppLifecycle';
+import { OpenChartLifecycles } from '../../lifecycle/OpenChartLifecycles';
 import { isToolShortcut } from '../../shared/ui/keyboard/shortcutKeys';
 import { useKeepMousePointerShown } from '../../shared/ui/keyboard/useKeepMousePointerShown';
 import { offersTextEditing } from '../../shared/ui/textEditing/textEditingTarget';
 import { AccountSwitchGuard } from '../account-switch/AccountSwitchGuard';
 import { AppHeaderView } from '../app-header/AppHeaderView';
 import { AppNotificationsView } from '../app-header/AppNotificationsView';
-import { BridgeSessionProvider } from '../bridge/BridgeSessionProvider';
-import { useBridgeMarketSelector, useTauriAvailable } from '../bridge/bridgeSelectors';
-import { ChartWorkspaceProvider } from '../chart/ChartWorkspaceProvider';
+import { SharedBridgeProvider } from '../bridge/SharedBridgeProvider';
+import { useTauriAvailable } from '../bridge/bridgeSelectors';
 import { ChartWorkspaceView } from '../chart/ChartWorkspaceView';
-import { ChartSettingsProvider } from '../chart/chartSettings/ChartSettingsProvider';
+import { ChartSettingsEffects } from '../chart/chartSettings/ChartSettingsEffects';
+import { ActiveChartScope, OpenChartScope, OpenChartsProvider, useOpenCharts } from '../open-charts/OpenChartsProvider';
 import { DrawingSettingsProvider } from '../tools/drawingSettings/DrawingSettingsProvider';
 import { DrawingToolRail } from '../tools/rail/DrawingToolRail';
 import { useActivateChartTool } from '../tools/rail/useActivateChartTool';
-import { useChartDrawing } from '../tools/DrawingContextProvider';
+import { DrawingToolSettingsProvider, useChartDrawing } from '../tools/DrawingContextProvider';
 import { CHART_TOOL_PLUGINS } from '../tools/registry';
 import { ExecutionProvider } from '../execution/ExecutionProvider';
 import { IndicatorSettingsProvider } from '../indicators/IndicatorSettingsProvider';
@@ -22,7 +23,7 @@ import { IndicatorActionsMenuProvider } from '../indicators/indicatorActionsMenu
 import { ObjectTreePanel } from '../object-tree/ObjectTreePanel';
 import { OrderTicketView } from '../order-ticket/OrderTicketView';
 import { OrderTicketProvider } from '../order-ticket/OrderTicketProvider';
-import { useResetOrderTicket } from '../order-ticket/lifecycle/useResetOrderTicket';
+import { SymbolChangeTicketReset } from '../order-ticket/lifecycle/SymbolChangeTicketReset';
 import { AccountSummary } from '../portfolio/AccountSummary';
 import { PortfolioView } from '../portfolio/PortfolioView';
 import { SideDrawer } from '../side-drawers/SideDrawer';
@@ -32,6 +33,7 @@ import { AppSettingsProvider } from '../settings/AppSettingsProvider';
 import { AppSettingsView } from '../settings/AppSettingsView';
 import { BridgeScreen } from '../settings/setup/BridgeScreen';
 import { SetupCompleteScreen } from '../settings/setup/SetupCompleteScreen';
+import { ChartTabBar } from '../chart-tabs/ChartTabBar';
 import { SymbolSearchProvider } from '../symbol-search/SymbolSearchProvider';
 import { SymbolSearchView } from '../symbol-search/SymbolSearchView';
 
@@ -46,25 +48,6 @@ function AppHeaderFeature() {
       <AppSettingsView />
     </>
   );
-}
-
-/**
- * Resets the ticket when the chart switches to a different symbol. A timeframe
- * change or a reconnect to the same symbol keeps the symbol, so it keeps the draft.
- * The first symbol the app shows is not a change.
- */
-function SymbolChangeTicketReset() {
-  const symbol = useBridgeMarketSelector((market) => market.snapshot.symbol);
-  const resetTradingTicket = useResetOrderTicket();
-  const previousSymbol = useRef(symbol);
-  useEffect(() => {
-    const changed = previousSymbol.current !== '' && previousSymbol.current !== symbol;
-    previousSymbol.current = symbol;
-    if (changed) {
-      resetTradingTicket();
-    }
-  }, [symbol, resetTradingTicket]);
-  return null;
 }
 
 /**
@@ -149,42 +132,64 @@ function OrderTicketPanel() {
   );
 }
 
+/**
+ * The settings effects of every open chart, each inside its own chart's scope and after the app's shared
+ * surfaces, so they still run once per chart and after the lifecycle has run.
+ */
+function OpenChartSettingsEffects() {
+  const charts = useOpenCharts();
+  return (
+    <>
+      {charts.map((chart) => (
+        <OpenChartScope key={chart.key} chart={chart}>
+          <ChartSettingsEffects record={chart.settings} />
+        </OpenChartScope>
+      ))}
+    </>
+  );
+}
+
 export function AppWorkspaceView() {
   return (
-    <ChartWorkspaceProvider>
-      <BridgeSessionProvider>
-        {/* The chart's settings come from the chart, account and symbol the bridge reports. */}
-        <ChartSettingsProvider>
-          <AppSettingsScope>
-            <MousePointerKeeper />
-            <SymbolSearchProvider>
-              <AppHeaderFeature />
-              <SymbolSearchView />
-            </SymbolSearchProvider>
-            <DrawingToolsView />
-            <SideDrawerStrip />
-            <ExecutionProvider>
-              <main className="dashboard">
-                {/* One settings dialog each for the chart's drawings and its indicators, shared the same way. */}
-                <DrawingSettingsProvider>
-                  <IndicatorSettingsProvider>
-                    <IndicatorActionsMenuProvider>
-                      <ChartWorkspaceView />
-                      <ObjectTreeDrawer />
-                    </IndicatorActionsMenuProvider>
-                  </IndicatorSettingsProvider>
-                </DrawingSettingsProvider>
-                <OrderTicketProvider>
-                  <OrderTicketPanel />
-                  <AppLifecycle />
-                  <AccountSwitchGuard />
-                  <SymbolChangeTicketReset />
-                </OrderTicketProvider>
-              </main>
-            </ExecutionProvider>
-          </AppSettingsScope>
-        </ChartSettingsProvider>
-      </BridgeSessionProvider>
-    </ChartWorkspaceProvider>
+    <SharedBridgeProvider>
+      <DrawingToolSettingsProvider>
+        <OpenChartsProvider>
+          <ActiveChartScope>
+            <AppSettingsScope>
+              <MousePointerKeeper />
+              <SymbolSearchProvider>
+                {/* The bar of saved chart groups, above the header and inside the search it opens. */}
+                <ChartTabBar />
+                <AppHeaderFeature />
+                <SymbolSearchView />
+              </SymbolSearchProvider>
+              <DrawingToolsView />
+              <SideDrawerStrip />
+              <ExecutionProvider>
+                <main className="dashboard">
+                  {/* One settings dialog each for the chart's drawings and its indicators, shared the same way. */}
+                  <DrawingSettingsProvider>
+                    <IndicatorSettingsProvider>
+                      <IndicatorActionsMenuProvider>
+                        <ChartWorkspaceView />
+                        <ObjectTreeDrawer />
+                      </IndicatorActionsMenuProvider>
+                    </IndicatorSettingsProvider>
+                  </DrawingSettingsProvider>
+                  <OrderTicketProvider>
+                    <OrderTicketPanel />
+                    <OpenChartLifecycles />
+                    <AppLifecycle />
+                    <AccountSwitchGuard />
+                    <SymbolChangeTicketReset />
+                  </OrderTicketProvider>
+                </main>
+              </ExecutionProvider>
+            </AppSettingsScope>
+            <OpenChartSettingsEffects />
+          </ActiveChartScope>
+        </OpenChartsProvider>
+      </DrawingToolSettingsProvider>
+    </SharedBridgeProvider>
   );
 }

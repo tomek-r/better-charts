@@ -8,9 +8,9 @@ const PRICE_CHANGE_AT_MS: i64 = 250_000;
 /// The end of the ticks the streamed pages of these tests carry.
 const STREAMED_TICK_END_MS: i64 = 300_000;
 
-/// Queues `request` as the active tick profile: the controller begins it, the
+/// Queues `request` as the chart's tick profile: the controller begins it, the
 /// host remembers it and the outbound loop is woken to ask the reader for it.
-fn start_tick_profile(state: &BridgeState, request: TickProfileRequest) {
+pub(super) fn start_tick_profile(state: &BridgeState, request: TickProfileRequest) {
     state.tick_controller.lock().unwrap().begin(request.clone());
     *state.pending_tick_profile.lock().unwrap() = Some(request);
     state.wake_outbound();

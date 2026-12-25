@@ -1,12 +1,7 @@
 import { useEffect } from 'react';
 import type { AccountSnapshot, BridgeStatus } from '../../../shared/bridge/types';
-import {
-  accountIdentityKey,
-  hasUserPickedForAccount,
-  isSameChartSelection,
-  loadLastChartSelection,
-  saveLastChartSelection,
-} from './lastChartSelection';
+import type { ChartSelectionRecord } from './chartSelectionRecord';
+import { accountIdentityKey, isSameChartSelection } from './lastChartSelection';
 
 /** The chart window on screen. */
 export interface ChartSelectionWindow {
@@ -19,9 +14,11 @@ export interface ChartSelectionWindow {
 /**
  * Keeps the connected account's saved chart selection current, so the next
  * start can reopen it. Only the window itself is stored; the account identity
- * lives in the storage key.
+ * lives in the storage key. Each chart keeps its own record, so several charts
+ * never overwrite each other's saved selection.
  */
 export function useLastChartSelectionEffects(
+  selection: ChartSelectionRecord,
   shown: ChartSelectionWindow,
   status: BridgeStatus,
   account: Pick<AccountSnapshot, 'accountLogin' | 'brokerServer'> | undefined,
@@ -51,12 +48,12 @@ export function useLastChartSelectionEffects(
       return;
     }
     const shownSelection = { symbol, timeframe };
-    const saved = loadLastChartSelection(accountKey);
+    const saved = selection.load(accountKey);
     // Only a pick made in this session replaces a saved window; a default, a fallback
     // or a failed restore leaves it as it is, and a window with nothing saved is kept.
-    if (saved && !hasUserPickedForAccount(accountKey, symbol) && !isSameChartSelection(saved, shownSelection)) {
+    if (saved && !selection.hasUserPicked(accountKey, symbol) && !isSameChartSelection(saved, shownSelection)) {
       return;
     }
-    saveLastChartSelection(accountKey, shownSelection);
-  }, [login, server, state, statusAccount, statusServer, symbol, timeframe, pending]);
+    selection.save(accountKey, shownSelection);
+  }, [selection, login, server, state, statusAccount, statusServer, symbol, timeframe, pending]);
 }

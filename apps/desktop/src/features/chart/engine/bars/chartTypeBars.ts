@@ -94,6 +94,14 @@ export class ChartTypeBarSource {
     return oldest === undefined ? undefined : Math.floor(oldest.timeMs / MS_PER_SECOND);
   }
 
+  /** The newest `limit` of the chart's own candles, copied so a later live candle cannot move them. */
+  newestCandles(limit: number): readonly Candle[] {
+    if (limit <= 0) {
+      return [];
+    }
+    return this.base.slice(-limit);
+  }
+
   /**
    * Calls `callback` once the bars of the history handed over last are on screen: at once unless the chart type
    * is still computing them. A later callback replaces one still waiting.

@@ -1,7 +1,8 @@
-//! Thin state layer over the live profile windows: every open profile is
-//! live, one shared read feeds all of them, published results carry the key
-//! of the window they belong to, a page that cannot be folded ends the
-//! waiting windows, and bar profiles are live too, from their newest bars.
+//! Thin state layer over the live profile windows of one chart: every open
+//! profile is live, one read feeds all of the chart's windows, published
+//! results carry the key of the window they belong to, a page that cannot be
+//! folded ends the waiting windows, and bar profiles are live too, from their
+//! newest bars.
 
 use std::sync::{Arc, MutexGuard};
 use std::time::{Duration, Instant};
@@ -9,8 +10,8 @@ use std::time::{Duration, Instant};
 use super::live_bars::LiveBarSlot;
 use super::live_windows::{LiveProfileSlot, LiveProfileView, LiveRead, LiveSeed, LiveTarget};
 use super::{
-    bridge_emit, cached_tick_size, log_warn, queue_indicator_ticks, series_slots, BridgeEvents,
-    BridgeState, IndicatorSeriesRequest, IndicatorTicksRequest, MarketCandle, TickHistorySnapshot,
+    cached_tick_size, log_warn, queue_indicator_ticks, series_slots, BridgeEvents, BridgeState,
+    IndicatorSeriesRequest, IndicatorTicksRequest, MarketCandle, TickHistorySnapshot,
     TickProfileRequest,
 };
 use rust_decimal::Decimal;
@@ -50,10 +51,15 @@ pub(crate) fn keep_live_windows_of(state: &BridgeState, symbol: &str) {
     live_bar_slot(state).keep_symbol(symbol);
 }
 
-/// Drops every live profile and its target: nothing stays live.
+/// Drops every live profile window of the chart the handle works on and its
+/// target: nothing of that chart stays live, while another chart's windows stay.
+/// The chart's live bar read is forgotten in its series slots too, after both
+/// live locks are released: it stays awaited there, and its late answer or error
+/// could otherwise reach the chart's next profile.
 pub(crate) fn drop_live_profile(state: &BridgeState) {
     *live_slot(state) = LiveProfileSlot::default();
     *live_bar_slot(state) = LiveBarSlot::default();
+    series_slots(state).forget(PROFILE_BARS_LIVE_KEY);
 }
 
 /// Gives up the read in flight and ends the windows waiting on it, until a full
@@ -105,8 +111,8 @@ pub(crate) fn start_live_bars(
     }
 }
 
-/// Asks for the ticks a new quote brought when a live profile is due for
-/// them.
+/// Asks for the ticks a new quote brought when a live profile is due for them.
+/// The profile is the chart's own, so the read queues on the handle's slots.
 pub(crate) fn follow_profile_quote(state: &BridgeState, quote_time_ms: i64) {
     let Some(read) = next_live_read(state, quote_time_ms) else {
         return;
@@ -242,7 +248,7 @@ fn accept_live_page<'a, Slot: 'a>(
         views
     };
     for view in views {
-        bridge_emit(events, TICK_PROFILE_LIVE_EVENT, view);
+        super::state::bridge_emit_for_chart(events, state, TICK_PROFILE_LIVE_EVENT, view);
     }
 }
 

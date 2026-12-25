@@ -1,6 +1,6 @@
-import { invoke } from '@tauri-apps/api/core';
 import type { LiveProfileResult, ProfileCancelled, ProfileError, ProfileResult } from '../../shared/bridge/types';
 import { errorText } from '../../shared/errorText';
+import type { ChartBridge } from './chartBridge';
 
 /**
  * How the profile's price range is cut into rows: a row count (1-128), or a fixed row height of `ticks` symbol
@@ -84,7 +84,7 @@ function createEventChannel<T>() {
 }
 
 /** One long-lived instance per bridge session; it outlives the market runtime's effect runs. */
-export function createMarketDataConnection(): MarketDataConnection {
+export function createMarketDataConnection(bridge: ChartBridge): MarketDataConnection {
   const profile = createEventChannel<ProfileResult>();
   const live = createEventChannel<LiveProfileResult>();
   const cancelled = createEventChannel<ProfileCancelled>();
@@ -94,32 +94,34 @@ export function createMarketDataConnection(): MarketDataConnection {
       requestTickProfile: ({ symbol, fromMs, endMs, liveUntilMs, liveKey, rowsLayout, valueAreaPercent }) => {
         // A rejected command never produces a backend event, so the requester would wait
         // forever: report it as the same error event a backend failure would send.
-        invoke('request_tick_profile', {
-          symbol,
-          fromMs,
-          endMs,
-          // The command takes null for "no live window", which is the one-off profile.
-          liveUntilMs: liveUntilMs ?? null,
-          liveKey: liveKey ?? null,
-          rowsLayout,
-          valueAreaPercent,
-        }).catch((reason: unknown) => {
-          failed.publish({
+        bridge
+          .invoke('request_tick_profile', {
             symbol,
             fromMs,
             endMs,
-            message: `Volume profile request failed: ${errorText(reason)}`,
+            // The command takes null for "no live window", which is the one-off profile.
+            liveUntilMs: liveUntilMs ?? null,
+            liveKey: liveKey ?? null,
+            rowsLayout,
+            valueAreaPercent,
+          })
+          .catch((reason: unknown) => {
+            failed.publish({
+              symbol,
+              fromMs,
+              endMs,
+              message: `Volume profile request failed: ${errorText(reason)}`,
+            });
           });
-        });
       },
       // Silent on failure by design: a cancel names no request, so there is no
       // `ProfileError` to attribute; the tool has already abandoned the request locally.
       cancelTickProfile: () => {
-        void invoke('cancel_tick_profile').catch(() => undefined);
+        void bridge.invoke('cancel_tick_profile').catch(() => undefined);
       },
       // Silent on failure for the same reason: the tool has already let the window go.
       releaseLiveTickProfile: (liveKey) => {
-        void invoke('release_live_tick_profile', { liveKey }).catch(() => undefined);
+        void bridge.invoke('release_live_tick_profile', { liveKey }).catch(() => undefined);
       },
       onTickProfile: profile.subscribe,
       onTickProfileLive: live.subscribe,

@@ -1,6 +1,6 @@
 import type { MarketSnapshot } from '../../../shared/bridge/types';
 import { HistoryViewportMode } from '../../chart/engine/bars/historyViewportMode';
-import type { BridgeSessionState } from '../useBridgeSession';
+import type { BridgeSessionState } from '../bridgeSession';
 import type { BridgeMarketResources } from './bridgeMarketRuntime';
 
 /** The window of a chart that shows no symbol: no selection and no candle. */
@@ -14,6 +14,7 @@ type ClearedChartSession = Pick<
   | 'currentTimeframe'
   | 'latestCandleRef'
   | 'setLatestCandle'
+  | 'setSavedBarsShown'
   | 'setSnapshot'
   | 'setInstrument'
   | 'setQuote'
@@ -30,6 +31,7 @@ export function clearShownChart(chart: BridgeMarketResources['chart'], session: 
     currentTimeframe,
     latestCandleRef,
     setLatestCandle,
+    setSavedBarsShown,
     setSnapshot,
     setInstrument,
     setQuote,
@@ -42,6 +44,8 @@ export function clearShownChart(chart: BridgeMarketResources['chart'], session: 
   setSnapshot(EMPTY_WINDOW);
   setInstrument(undefined);
   setQuote(undefined);
+  // An emptied chart shows no picture either, so the saved bars it drew are off the screen too.
+  setSavedBarsShown(false);
   const controller = chart.current;
   if (!controller) {
     return;

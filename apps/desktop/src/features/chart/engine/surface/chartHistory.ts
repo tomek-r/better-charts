@@ -33,6 +33,12 @@ export interface ChartHistoryOptions {
   readonly barsChanged: () => void;
   /** Told once a page of older bars was prepended: the last day change and the overlays read those bars too. */
   readonly olderBarsAdded: () => void;
+  /**
+   * Told once the view holds: at the end of every page taken, and at the end of a replacement whose view was
+   * carried over, after the pages that position needs have been asked for. A reader that lines up with the view
+   * listens here rather than on `barsChanged`, since the caller of a replacement may still reset the view.
+   */
+  readonly viewSettled: () => void;
 }
 
 /**
@@ -54,6 +60,7 @@ export class ChartHistory {
       prependBars: (candles) => indicators.olderBarsAdded(data.prepend(candles)),
       anchorAfterPrepend: (previous, added) => view.anchorAfterPrepend(previous, added),
       olderBarsAdded: options.olderBarsAdded,
+      pageTaken: options.viewSettled,
     });
   }
 
@@ -82,6 +89,11 @@ export class ChartHistory {
     return this.pager.olderBarsMissing();
   }
 
+  /** True once no older bar is left to ask for in this history; a replaced series starts a new one. */
+  olderBarsEnded(): boolean {
+    return this.pager.ended;
+  }
+
   requestIfNeeded(): void {
     this.pager.requestIfNeeded();
   }
@@ -98,7 +110,7 @@ export class ChartHistory {
   }
 
   private swap(candles: readonly Candle[], replaceOptions: ReplaceHistoryOptions): boolean {
-    const { chart, view, data, indicators, isDestroyed, discardHeldCandles, barsChanged } = this.options;
+    const { chart, view, data, indicators, isDestroyed, discardHeldCandles, barsChanged, viewSettled } = this.options;
     const { timeframe, viewportMode = HistoryViewportMode.Reset } = replaceOptions;
     if (isDestroyed()) {
       return false;
@@ -141,6 +153,8 @@ export class ChartHistory {
     // rather than leave the pane looking empty.
     if (preserved) {
       this.pager.requestIfNeeded();
+      // Last, so a listener reads the view the replacement left and the page just asked for with it.
+      viewSettled();
     }
     return preserved;
   }

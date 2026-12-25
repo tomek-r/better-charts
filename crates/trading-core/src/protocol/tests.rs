@@ -128,6 +128,84 @@ fn chart_feed_request_needs_a_symbol_and_a_supported_timeframe() {
 }
 
 #[test]
+fn chart_feeds_request_takes_one_to_the_cap_and_names_a_listed_active_symbol() {
+    let feed = |symbol: &str, timeframe: &str| ChartFeedRequest {
+        symbol: symbol.into(),
+        timeframe: timeframe.into(),
+    };
+    let request = |feeds: Vec<ChartFeedRequest>, active_symbol: Option<&str>| ChartFeedsRequest {
+        feeds,
+        active_symbol: active_symbol.map(str::to_owned),
+    };
+    let invalid: Result<(), &'static str> = Err("invalid chart feeds request");
+
+    // One feed is a valid list, and one symbol may run on two timeframes.
+    assert_eq!(
+        request(vec![feed("NAS100", "M1")], Some("NAS100")).validate(),
+        Ok(())
+    );
+    assert_eq!(
+        request(
+            vec![feed("NAS100", "M1"), feed("NAS100", "M5")],
+            Some("NAS100")
+        )
+        .validate(),
+        Ok(())
+    );
+    let full: Vec<_> = (0..MAX_CHART_FEEDS)
+        .map(|index| feed(&format!("S{index}"), "M1"))
+        .collect();
+    assert_eq!(request(full.clone(), None).validate(), Ok(()));
+
+    // Empty, over the cap, a repeated feed, an unsupported timeframe and an
+    // active symbol no feed names are all refused.
+    assert_eq!(request(Vec::new(), None).validate(), invalid);
+    let mut over = full;
+    over.push(feed("S8", "M1"));
+    assert_eq!(request(over, None).validate(), invalid);
+    assert_eq!(
+        request(vec![feed("NAS100", "M1"), feed("NAS100", "M1")], None).validate(),
+        invalid
+    );
+    assert_eq!(
+        request(vec![feed("NAS100", "M7")], None).validate(),
+        invalid
+    );
+    assert_eq!(
+        request(vec![feed("NAS100", "M1")], Some("EURUSD")).validate(),
+        invalid
+    );
+
+    // The wire shape is the snake_case feeds list and active symbol, and the
+    // message type its snake_case name.
+    let wired = request(vec![feed("NAS100", "M1")], Some("NAS100"));
+    assert_eq!(
+        serde_json::to_value(&wired).unwrap(),
+        serde_json::json!({
+            "feeds": [{"symbol": "NAS100", "timeframe": "M1"}],
+            "active_symbol": "NAS100",
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(MessageType::ChartFeedsRequest).unwrap(),
+        serde_json::json!("chart_feeds_request")
+    );
+
+    // An absent or null active symbol means no chart is active.
+    for payload in [
+        serde_json::json!({"feeds": [{"symbol": "NAS100", "timeframe": "M1"}]}),
+        serde_json::json!({
+            "feeds": [{"symbol": "NAS100", "timeframe": "M1"}],
+            "active_symbol": null,
+        }),
+    ] {
+        let parsed: ChartFeedsRequest = serde_json::from_value(payload).unwrap();
+        assert_eq!(parsed.active_symbol, None);
+        assert_eq!(parsed.validate(), Ok(()));
+    }
+}
+
+#[test]
 fn negotiated_frames_accept_large_fragmented_payloads_and_reject_oversize_headers() {
     let payload = vec![b'a'; 2 * MAX_FRAME_SIZE];
     assert!(encode_frame(&payload).is_err());
@@ -3081,6 +3159,90 @@ fn heartbeat_market_session_is_optional_and_validated() {
 }
 
 #[test]
+fn heartbeat_market_sessions_are_optional_and_validated() {
+    let session = |symbol: &str| {
+        serde_json::json!({
+            "symbol": symbol,
+            "is_open": true,
+            "trade_mode": 4,
+            "server_time_ms": 1_000,
+        })
+    };
+    let heartbeat = |market_sessions: Option<serde_json::Value>| -> HeartbeatPayload {
+        let mut payload = serde_json::json!({
+            "sequence": 1,
+            "terminal_connected": true,
+            "account_connected": true,
+            "broker_server": "Broker-Demo",
+        });
+        if let Some(sessions) = market_sessions {
+            payload["market_sessions"] = sessions;
+        }
+        serde_json::from_value(payload).unwrap()
+    };
+
+    // An EA that follows one feed omits the list and keeps the single session.
+    let legacy = heartbeat(None);
+    assert_eq!(legacy.market_sessions, None);
+    assert_eq!(legacy.validate(), Ok(()));
+
+    let listed = heartbeat(Some(serde_json::json!([
+        session("NAS100"),
+        session("EURUSD"),
+    ])));
+    let sessions = listed.market_sessions.as_ref().expect("sessions parsed");
+    assert_eq!(sessions.len(), 2);
+    assert_eq!(sessions[0].symbol, "NAS100");
+    assert_eq!(sessions[1].symbol, "EURUSD");
+    assert_eq!(listed.validate(), Ok(()));
+
+    // At most one valid session per followed symbol, each symbol once.
+    let over: Vec<_> = (0..=MAX_CHART_FEEDS)
+        .map(|index| session(&format!("S{index}")))
+        .collect();
+    assert_eq!(
+        heartbeat(Some(serde_json::Value::Array(over))).validate(),
+        Err("invalid market sessions")
+    );
+    assert_eq!(
+        heartbeat(Some(serde_json::json!([
+            session("NAS100"),
+            session("NAS100"),
+        ])))
+        .validate(),
+        Err("invalid market sessions")
+    );
+    for invalid in [
+        session("   "),
+        serde_json::json!({
+            "symbol": "NAS100",
+            "is_open": true,
+            "trade_mode": 4,
+            "server_time_ms": -1,
+        }),
+    ] {
+        assert_eq!(
+            heartbeat(Some(serde_json::json!([invalid]))).validate(),
+            Err("invalid market sessions")
+        );
+    }
+
+    // The active symbol's own observation still parses and validates beside it.
+    let both: HeartbeatPayload = serde_json::from_value(serde_json::json!({
+        "sequence": 2,
+        "terminal_connected": true,
+        "account_connected": true,
+        "broker_server": "Broker-Demo",
+        "market_session": session("NAS100"),
+        "market_sessions": [session("NAS100"), session("EURUSD")],
+    }))
+    .unwrap();
+    let active = both.market_session.as_ref().expect("market_session parsed");
+    assert_eq!(active.symbol, "NAS100");
+    assert_eq!(both.validate(), Ok(()));
+}
+
+#[test]
 fn heartbeat_broker_utc_offset_is_optional_and_validated() {
     let heartbeat = |offset: Option<serde_json::Value>| -> HeartbeatPayload {
         let mut payload = serde_json::json!({
@@ -3181,6 +3343,7 @@ fn other_symbol_series_capability_defaults_to_false_and_round_trips() {
         partial_close: false,
         other_symbol_series: true,
         tick_stream: false,
+        chart_feeds: false,
     })
     .unwrap();
     assert_eq!(echoed["other_symbol_series"], true);
@@ -3222,6 +3385,7 @@ fn footprint_counts_capability_defaults_to_false_and_round_trips() {
         partial_close: false,
         other_symbol_series: false,
         tick_stream: false,
+        chart_feeds: false,
     })
     .unwrap();
     assert_eq!(echoed["tick_footprint_counts"], true);
@@ -3263,9 +3427,48 @@ fn tick_stream_capability_defaults_to_false_and_round_trips() {
         partial_close: false,
         other_symbol_series: false,
         tick_stream: true,
+        chart_feeds: false,
     })
     .unwrap();
     assert_eq!(echoed["tick_stream"], true);
+}
+
+#[test]
+fn chart_feeds_capability_defaults_to_false_and_round_trips() {
+    let hello = serde_json::json!({
+        "token": "t", "terminal_id": "x", "terminal_build": 1,
+        "account_login": "1", "broker_server": "s", "chart_symbol": "A",
+        "expert_version": "1", "trading_enabled": true,
+        "supported_timeframes": ["M1"],
+    });
+    let legacy: HelloPayload = serde_json::from_value(hello.clone()).unwrap();
+    assert!(!legacy.chart_feeds);
+    let mut capable = hello;
+    capable["chart_feeds"] = true.into();
+    let capable: HelloPayload = serde_json::from_value(capable).unwrap();
+    assert!(capable.chart_feeds);
+
+    let ack: HelloAckPayload = serde_json::from_value(serde_json::json!({
+        "heartbeat_interval_ms": 2000,
+        "heartbeat_timeout_ms": 6000,
+        "trading_enabled": true,
+    }))
+    .unwrap();
+    assert!(!ack.chart_feeds);
+    let echoed = serde_json::to_value(HelloAckPayload {
+        heartbeat_interval_ms: 2000,
+        heartbeat_timeout_ms: 6000,
+        trading_enabled: true,
+        transfer_limits: Default::default(),
+        tick_price_counts: false,
+        tick_footprint_counts: false,
+        partial_close: false,
+        other_symbol_series: false,
+        tick_stream: false,
+        chart_feeds: true,
+    })
+    .unwrap();
+    assert_eq!(echoed["chart_feeds"], true);
 }
 
 /// One tick of `NAS100` at `time_ms`.

@@ -1,8 +1,5 @@
-use super::{
-    app_data_dir, BridgeState, BridgeStatus, ChartSelectionMemory, IndicatorSeriesState,
-    IndicatorTicksState, MarketSnapshot, ReconciliationStatus, TickCacheController,
-};
-use crate::footprint_feed::FootprintFeed;
+use super::chart_registry::{ChartId, ChartRegistry};
+use super::{app_data_dir, BridgeState, BridgeStatus, ChartSelectionMemory, ReconciliationStatus};
 use std::{
     collections::HashSet,
     fs,
@@ -166,8 +163,24 @@ impl BridgeState {
     /// Builds the state, loading the persistent symbol mirror from
     /// `cache_path`; any load failure fails open to an empty cache.
     pub(crate) fn with_symbol_cache_path(cache_path: Option<PathBuf>) -> Self {
+        Self::from_symbol_cache(cache_path, ChartId::default())
+    }
+
+    /// Builds the state whose one open chart is `first_chart`, loading the
+    /// persistent symbol mirror from the shared app data directory; any load
+    /// failure fails open to an empty cache.
+    pub(crate) fn with_first_chart(first_chart: ChartId) -> Self {
+        Self::from_symbol_cache(symbol_cache_path(), first_chart)
+    }
+
+    /// Builds the state with `cache_path` as its symbol mirror and `first_chart`
+    /// as the one chart open and active; any load failure fails open to an empty
+    /// cache.
+    fn from_symbol_cache(cache_path: Option<PathBuf>, first_chart: ChartId) -> Self {
         let cache = load_symbol_cache(cache_path.as_deref());
         let (outbound_signal, _) = watch::channel(0);
+        let charts = ChartRegistry::with_first_chart(first_chart);
+        let (chart_id, chart) = charts.active_chart();
         Self {
             status: Arc::new(Mutex::new(BridgeStatus::default())),
             current_session: Arc::new(Mutex::new(None)),
@@ -177,35 +190,18 @@ impl BridgeState {
             tick_price_counts: Arc::new(Mutex::new(false)),
             tick_footprint_counts: Arc::new(Mutex::new(false)),
             tick_stream: Arc::new(Mutex::new(false)),
-            live_ticks: Arc::new(Mutex::new(Default::default())),
-            market: Arc::new(Mutex::new(MarketSnapshot::default())),
-            footprint_feed: Arc::new(Mutex::new(FootprintFeed::default())),
-            chart_footprint: Arc::new(Mutex::new(
-                crate::chart_footprint::ChartFootprintState::default(),
-            )),
-            chart_tick_read: Arc::new(Mutex::new(None)),
+            chart_feeds: Arc::new(Mutex::new(false)),
+            charts: Arc::new(Mutex::new(charts)),
+            tick_turns: Arc::new(Mutex::new(super::tick_turns::TickTurns::default())),
+            chart_id,
+            chart,
             footprint_observer: Arc::new(OnceLock::new()),
             chart_selection: Arc::new(Mutex::new(ChartSelectionMemory::default())),
-            pending_history: Arc::new(Mutex::new(None)),
-            expected_history: Arc::new(Mutex::new(None)),
             pending_chart_feed: Arc::new(Mutex::new(None)),
-            pending_history_page: Arc::new(Mutex::new(None)),
-            expected_history_page: Arc::new(Mutex::new(None)),
-            indicator_series: Arc::new(Mutex::new(IndicatorSeriesState::default())),
+            pending_chart_feeds: Arc::new(Mutex::new(None)),
             unavailable_other_symbols: Arc::new(Mutex::new(HashSet::new())),
-            indicator_ticks: Arc::new(Mutex::new(IndicatorTicksState::default())),
-            pending_tick_profile: Arc::new(Mutex::new(None)),
-            expected_tick_profile: Arc::new(Mutex::new(None)),
-            tick_controller: Arc::new(Mutex::new(TickCacheController::default())),
-            profile_live: Arc::new(Mutex::new(super::live_windows::LiveProfileSlot::default())),
-            profile_live_bars: Arc::new(Mutex::new(super::live_bars::LiveBarSlot::default())),
-            pending_profile_bars: Arc::new(Mutex::new(None)),
-            expected_profile_bars: Arc::new(Mutex::new(None)),
             pending_symbol_search: Arc::new(Mutex::new(None)),
             expected_symbol_search: Arc::new(Mutex::new(None)),
-            pending_symbol_info: Arc::new(Mutex::new(None)),
-            expected_symbol_info: Arc::new(Mutex::new(None)),
-            quote: Arc::new(Mutex::new(None)),
             account: Arc::new(Mutex::new(None)),
             portfolio: Arc::new(Mutex::new(None)),
             last_risk_quote: Arc::new(Mutex::new(None)),

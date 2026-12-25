@@ -1,24 +1,17 @@
 import { createContext, useMemo, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
-import type { BrokerSymbol } from '../../shared/bridge/types';
 import { useRequiredContext } from '../../shared/context/useRequiredContext';
 import { useChartResources } from '../chart/ChartWorkspaceProvider';
-import { createBridgeSessionStores, type BridgeSessionStores } from './bridgeSessionStores';
-import { createMarketDataConnection } from './marketDataPort';
-import { useBridgeSession, type BridgeSessionState } from './useBridgeSession';
-
-export interface BridgeActions {
-  /** Selects an MT5 timeframe (a history window) or a tick interval (its bars read from ticks). */
-  requestInterval: (code: string) => Promise<void>;
-  chooseSymbol: (item: BrokerSymbol) => Promise<void>;
-  /** Select a symbol by its NAME (portfolio rows carry no BrokerSymbol). */
-  chooseSymbolByName: (symbol: string) => Promise<void>;
-}
+import { createBridgeSession, type BridgeActions, type BridgeSession, type BridgeSessionState } from './bridgeSession';
+import type { BridgeSessionStores } from './bridgeSessionStores';
+import type { BridgeStartup } from './bridgeStartup';
+import { useSharedBridge } from './SharedBridgeProvider';
 
 export type BridgeRuntimeInjection = Pick<
   BridgeSessionState,
   | 'stores'
   | 'marketData'
+  | 'selection'
   | 'loadingTimeframeRef'
   | 'pendingMetadata'
   | 'targetSymbol'
@@ -33,69 +26,20 @@ export type BridgeRuntimeInjection = Pick<
   | 'tickBarsRef'
   | 'chartPriceBasisRef'
   | 'historyWaitSetters'
-> & { actions: BridgeActions };
+> & { actions: BridgeActions; startup: BridgeStartup };
 const RuntimeContext = createContext<BridgeRuntimeInjection | null>(null);
 
-export function BridgeSessionProvider({ children }: { children: ReactNode }) {
-  const resources = useChartResources();
-  const [stores] = useState(createBridgeSessionStores);
-  const [marketData] = useState(createMarketDataConnection);
-  const session = useBridgeSession({
-    stores,
-    marketData,
-    chart: resources.chart,
-    adapterRef: resources.adapterRef,
-  });
-  const actions = useMemo<BridgeActions>(
-    () => ({
-      requestInterval: session.requestInterval,
-      chooseSymbol: session.chooseSymbol,
-      chooseSymbolByName: session.chooseSymbolByName,
-    }),
-    [session.requestInterval, session.chooseSymbol, session.chooseSymbolByName],
-  );
-  const runtime = useMemo<BridgeRuntimeInjection>(
-    () => ({
-      stores,
-      marketData,
-      loadingTimeframeRef: session.loadingTimeframeRef,
-      pendingMetadata: session.pendingMetadata,
-      targetSymbol: session.targetSymbol,
-      currentSymbol: session.currentSymbol,
-      latestCandleRef: session.latestCandleRef,
-      dataKeyRef: session.dataKeyRef,
-      mounted: session.mounted,
-      requestGeneration: session.requestGeneration,
-      currentTimeframe: session.currentTimeframe,
-      requestedTickIntervalRef: session.requestedTickIntervalRef,
-      mt5TimeframeRef: session.mt5TimeframeRef,
-      tickBarsRef: session.tickBarsRef,
-      chartPriceBasisRef: session.chartPriceBasisRef,
-      historyWaitSetters: session.historyWaitSetters,
-      actions,
-    }),
-    [
-      actions,
-      session.loadingTimeframeRef,
-      session.pendingMetadata,
-      session.targetSymbol,
-      session.currentSymbol,
-      session.latestCandleRef,
-      session.dataKeyRef,
-      session.mounted,
-      session.requestGeneration,
-      session.currentTimeframe,
-      session.requestedTickIntervalRef,
-      session.mt5TimeframeRef,
-      session.tickBarsRef,
-      session.chartPriceBasisRef,
-      session.historyWaitSetters,
-      stores,
-      marketData,
-    ],
-  );
+/** Injects one chart's bridge session so every hook below it reads that session alone. */
+export function BridgeSessionScope({ session, children }: { session: BridgeSession; children: ReactNode }) {
+  return <RuntimeContext value={session}>{children}</RuntimeContext>;
+}
 
-  return <RuntimeContext value={runtime}>{children}</RuntimeContext>;
+/** Creates one bridge session for its lifetime and injects it into the chart below. */
+export function BridgeSessionProvider({ children }: { children: ReactNode }) {
+  const shared = useSharedBridge();
+  const resources = useChartResources();
+  const [session] = useState(() => createBridgeSession({ shared, workspace: resources }));
+  return <BridgeSessionScope session={session}>{children}</BridgeSessionScope>;
 }
 
 function useRuntime(name: string): BridgeRuntimeInjection {

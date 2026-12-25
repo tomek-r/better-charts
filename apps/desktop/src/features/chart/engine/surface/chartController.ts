@@ -18,12 +18,10 @@ import { BarSeriesController } from '../bars/barSeriesController';
 import type { BarStyleAppearance } from '../barStyle/barStyleAppearance';
 import { HistoryViewportMode } from '../bars/historyViewportMode';
 import { PriceLineController } from '../quotes/priceLineController';
-import {
-  DEFAULT_TRADING_DISPLAY_OPTIONS,
-  sameTradingDisplayOptions,
-  type TradingDisplayOptions,
-} from '../trading/tradingDisplayOptions';
+import type { TradingDisplayOptions } from '../trading/tradingDisplayOptions';
+import { TradingMarksDisplay } from '../trading/tradingMarksDisplay';
 import type { ChartZoom } from '../viewport/chartZoom';
+import type { SyncedView } from '../viewport/syncedView';
 import { ViewportController, type DiagnosticViewport } from '../viewport/viewportController';
 import type { ChartDrawTarget, ChartToolResetReason } from '../tools/toolContract';
 import { DrawingMagnet } from '../tools/drawingMagnet';
@@ -32,7 +30,7 @@ import { ChartDrawings } from '../drawings/chartDrawings';
 import { WorkspacePrimitive } from './workspacePrimitive';
 import type { DrawingHostOrder, PricePaneStacking } from './pricePaneStacking';
 import type { OwnPanePainter } from './ownPanePainting';
-import { installChartDevTestApi, removeDevTestApi } from './devTestApi';
+import { installChartDevTestApi } from './devTestApi';
 import type { ChartControllerOptions } from './chartControllerOptions';
 import { ChartHistory, type ReplaceHistoryOptions } from './chartHistory';
 import type { ChartFootprintView } from './chartFootprintView';
@@ -58,6 +56,7 @@ export class ChartController {
   private readonly chart: IChartApi;
   private readonly candles: ISeriesApi<'Candlestick'>;
   private readonly priceLines: PriceLineController;
+  private readonly tradingMarks: TradingMarksDisplay;
   private readonly primitive: WorkspacePrimitive;
   /** The empty host series the drawings paint from, one per run of them, placed among the pane's series. */
   private readonly stacking: PricePaneStacking;
@@ -69,10 +68,10 @@ export class ChartController {
   private readonly readouts: ChartReadouts;
   private readonly scaleControls: PriceScaleController;
   private readonly scales: ChartScalesPresenter;
-  // Every tool shares the pointer's time/price labels, and the tools' above-trading-overlays layer
-  // is painted by it just before them. Its labels are attached for the chart's life, drawn only while
-  // a pointer is over the pane.
-  private readonly pointer: ChartPointer;
+  // Every tool shares the pointer's time/price labels, and the tools' and synced crosshair's
+  // above-trading-overlays layer is painted by it just before them. Its labels are attached for the
+  // chart's life, drawn while the own pointer or a synced crosshair is on the pane.
+  readonly pointer: ChartPointer;
   // The Bid/Ask lines are native price lines; their tags are price-axis labels
   // positioned by this primitive, because the library's own label alignment
   // restacks them around the last price on every tick (see the chart options).
@@ -97,6 +96,8 @@ export class ChartController {
   readonly drawings: ChartDrawings;
   /** The zoom steps the user took, which the zoom commands walk back newest first. */
   readonly zoom: ChartZoom;
+  /** The slots this chart shows and the slot the user clicked, which another chart's view follows. */
+  readonly syncedView: SyncedView;
   /** The drawings on the indicators' own panes. */
   readonly ownPanes: OwnPanePainter;
   /** The indicator the user has selected, if any: the chart selects one object at a time. */
@@ -112,6 +113,8 @@ export class ChartController {
   onToolStart?: (toolId: string) => void;
   /** Whether a finished drawing keeps its tool active instead of returning to the pointer. */
   private staysInDrawingMode = false;
+  /** Takes this chart's own dev test API out of the window's hooks; unset outside a DEV build. */
+  private removeDevTestApi: (() => void) | undefined;
 
   /** The app's commands for the legend's row buttons; null while none is mounted. */
   setIndicatorCommands = (commands: IndicatorLegendCommands | null): void => this.chartIndicators.setCommands(commands);
@@ -125,12 +128,14 @@ export class ChartController {
     this.chart = chart;
     this.candles = candles;
     // The view and the tool set are built further down, so the pointer asks them only when it paints.
-    this.pointer = new ChartPointer(
-      host,
-      () => this.view,
-      () => this.tools,
-      () => this.primitive.refreshOtherPanes(),
-    );
+    this.pointer = new ChartPointer(host, {
+      view: () => this.view,
+      tools: () => this.tools,
+      repaintOtherPanes: () => this.primitive.refreshOtherPanes(),
+      crosshairStyle: () => this.crosshairStyle(),
+      symbol: () => this.symbol,
+      followSyncedTime: (timeSeconds) => this.chartIndicators.hoveredBar.showSyncedTime(timeSeconds),
+    });
     this.data = new BarSeriesController(this.candles, this.chart);
     // Built before the history and the live bar it writes through: the wiring reads both on every seam.
     this.chartTypeBars = createChartTypeBars({
@@ -146,6 +151,8 @@ export class ChartController {
       plotHoverChanged: (overPlot) => this.pointer.setOverPlot(overPlot),
       // The history is built below, so this seam reads it when the indicators change, long after that.
       attachedChanged: () => this.history.requestIfNeeded(),
+      // The synced view is built below too, so this seam reads it when the user clicks, long after that.
+      emptyPaneClicked: (slot) => this.syncedView.slotClicked(slot),
     });
     this.indicatorSelection = indicatorWiring.selection;
     this.chartIndicators = indicatorWiring.indicators;
@@ -154,6 +161,12 @@ export class ChartController {
     // The magnet reads the indicator plots' values, so it is built after the layer that answers them.
     this.magnet = new DrawingMagnet(this.data, this.indicatorLayer);
     this.priceLines = new PriceLineController(this.candles, this.overlayState, this.priceTags);
+    // The chart's trading marks write the overlay state the price lines read, so they follow those lines.
+    this.tradingMarks = new TradingMarksDisplay({
+      overlayState: this.overlayState,
+      isRemoved: () => this.removed,
+      displayChanged: () => this.tradingDisplayChanged(),
+    });
     this.view = new ViewportController(this.chart, this.candles, future, this.data, () => this.removed);
     const parts = createChartPresentation({
       chart: this.chart,
@@ -196,19 +209,32 @@ export class ChartController {
     this.appearance = parts.appearance;
     this.liveBars = parts.liveBars;
     this.zoom = parts.zoom;
+    this.syncedView = parts.syncedView;
     this.primitive = new WorkspacePrimitive(this, this.overlayState);
     this.candles.attachPrimitive(this.primitive);
     [this.priceTags, this.pointer.labels].forEach((primitive) => this.candles.attachPrimitive(primitive));
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(host);
     this.resize();
-    this.view.onViewportChanged = () => this.history.requestIfNeeded();
+    this.view.onViewportChanged = () => {
+      this.history.requestIfNeeded();
+      this.syncedView.viewportChanged();
+    };
+    this.view.onViewTaken = () => this.syncedView.viewTaken();
     this.view.start();
     // Last of the construction: a tool's `activate` may repaint, which reaches the
     // primitives and controllers built above.
     this.tools.activateDefaultTool();
     if (import.meta.env.DEV) {
-      installChartDevTestApi(this.chart, this.candles, this.tools, this.pointer.labels, this.view, this, this.data);
+      this.removeDevTestApi = installChartDevTestApi(
+        this.chart,
+        this.candles,
+        this.tools,
+        this.pointer.labels,
+        this.view,
+        this,
+        this.data,
+      );
     }
   }
 
@@ -258,6 +284,7 @@ export class ChartController {
     this.resetPaneToEnd();
     // A reset returns the default zoom, which leaves the footprint style's columns too narrow to read.
     this.readouts.ensureFootprintRoom();
+    this.syncedView.barsChanged();
   }
 
   /**
@@ -265,6 +292,8 @@ export class ChartController {
    * price scale back to fitting the bars it shows by itself, which is the view a chart opens on.
    */
   resetChartView(): void {
+    // The user asked for another view, so whatever view another chart asked for stops being followed.
+    this.syncedView.viewTaken();
     this.scales.fitAllPanes();
     this.resetView();
   }
@@ -287,6 +316,9 @@ export class ChartController {
 
   /** The base bars that draw about `bars` of the chart's own: a chart type draws a bar from several of them. */
   baseBarsFor = (bars: number): number => this.chartTypeBars.baseBarsFor(bars);
+
+  /** The newest of the chart's own candles, at most `limit`, copied. */
+  newestCandles = (limit: number): readonly Candle[] => this.chartTypeBars.newestCandles(limit);
 
   /** Calls back once the bars handed over last are on screen, which a chart type computes first. */
   afterBarsDrawn = (callback: () => void): void => this.chartTypeBars.afterBarsDrawn(callback);
@@ -371,41 +403,13 @@ export class ChartController {
    * how the axis, the pointer and the footer write time.
    */
   setScalesAppearance = (appearance: ChartScalesAppearance): void => this.scales.applyAppearance(appearance);
-  /** The trading display options the settings asked for; hiding every mark keeps them for showing it again. */
-  private tradingDisplayOptions: TradingDisplayOptions = DEFAULT_TRADING_DISPLAY_OPTIONS;
-  /** Whether every trading mark is hidden at once; the settings' own positions and orders switch stays as it was. */
-  private tradingMarksHidden = false;
-  /**
-   * Sets what the chart shows of the account's trading: the position and order groups, the controls they
-   * reveal, the P&L they label and the price lines' width, which the Trading tab of the settings chooses.
-   * The staged draft's rows follow the same settings, so the draft reads like the positions beside it; the
-   * options are kept so `setTradingMarksHidden` can hide the marks without losing them.
-   */
+  /** Sets what the chart shows of the account's trading, which the Trading tab of the settings chooses. */
   setTradingDisplayOptions(options: TradingDisplayOptions): void {
-    this.tradingDisplayOptions = options;
-    this.applyTradingDisplayOptions();
+    this.tradingMarks.setOptions(options);
   }
-  /**
-   * Hides or shows every trading mark at once, on top of the settings' own `positionsAndOrders` switch,
-   * which is left untouched: the chart draws no position or order while they are hidden, while a staged
-   * draft order does not read that switch and stays visible.
-   */
+  /** Hides or shows every trading mark at once, leaving the settings' own positions and orders switch as it was. */
   setTradingMarksHidden(hidden: boolean): void {
-    this.tradingMarksHidden = hidden;
-    this.applyTradingDisplayOptions();
-  }
-  /** Shows the asked options on the positions and the staged draft, with the marks hidden while they are. */
-  private applyTradingDisplayOptions(): void {
-    const asked = this.tradingDisplayOptions;
-    const shown = this.tradingMarksHidden ? { ...asked, positionsAndOrders: false } : asked;
-    const current = this.overlayState.positions.displayOptions ?? DEFAULT_TRADING_DISPLAY_OPTIONS;
-    if (this.removed || sameTradingDisplayOptions(current, shown)) {
-      return;
-    }
-    this.overlayState.positions.displayOptions = shown;
-    this.overlayState.staged.displayOptions = asked;
-    this.priceLines.sync();
-    this.refreshOverlays();
+    this.tradingMarks.setMarksHidden(hidden);
   }
   /** What the chart draws of its scales and lines, read back from the collaborators that own each part. */
   scalesState = (): ChartScalesState => this.scales.drawnState();
@@ -453,15 +457,18 @@ export class ChartController {
     }
     this.sizeChartToHost();
     this.refreshOverlays();
+    // A pane of another size shows other slots, so a range another chart asked for is framed again.
+    this.syncedView.barsChanged();
   }
 
   viewport = (): RenderViewport => this.view.viewport();
 
   timeToX = (timeMs: number): number => this.view.timeToX(timeMs);
-  /** Every pointer shows axis labels (host CSS px), and the active tool hears the move. */
-  movePointerReadout = (x: number, y: number): void => this.pointer.move(x, y);
-  hidePointerReadout = (): void => this.pointer.hide();
-  drawTools = (target: ChartDrawTarget): void => this.tools.draw(target);
+  /** Paints the tools' layers and then the synced crosshair's lines on the canvas a layer asks for. */
+  drawTools = (target: ChartDrawTarget): void => {
+    this.tools.draw(target);
+    this.pointer.drawSyncedLines(target);
+  };
   /** The drawings each host series paints, bottom first, and the place the pane gives that series. */
   drawingHostOrders = (): readonly DrawingHostOrder[] => this.stacking.drawingHostOrders();
   /**
@@ -501,9 +508,13 @@ export class ChartController {
     this.chartTypeBars.destroy();
     this.data.destroy();
     this.chart.remove();
-    if (import.meta.env.DEV) {
-      removeDevTestApi();
-    }
+    this.removeDevTestApi?.();
+  }
+
+  /** Shows a changed trading display: the price lines take the new width first, then the overlays repaint. */
+  private tradingDisplayChanged(): void {
+    this.priceLines.sync();
+    this.refreshOverlays();
   }
 
   /** Tells the tools that a pane holding drawings came or went, and repaints what the chart shows of them. */

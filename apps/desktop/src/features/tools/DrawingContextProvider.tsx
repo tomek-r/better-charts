@@ -17,29 +17,15 @@ export interface DrawingState {
 const DrawingContext = createContext<DrawingState | null>(null);
 
 /**
- * Drawing toolbar state and setter, isolated from the chart's other state.
+ * The drawing tool settings the whole app shares: the starred tools, the magnet's settings, the
+ * stay-in-drawing switch, the chart lock's settings, the chart hide's settings and the remove objects switch.
  *
- * The chart workspace owns the state and injects it here, so the toolbar and
- * its consumers re-render only when the active tool changes — not on every
- * chart tick that updates the workspace.
- *
- * It also creates the stores the drawing tools share with the app: the starred tools, the requests for an
- * inline text editor, the magnet's settings, the stay-in-drawing switch, the chart lock's settings, the chart
- * hide's settings and the remove objects switch. Each is created by this provider's own lazy initializer, so
- * every mounted workspace starts from storage instead of from another workspace's state, and nothing here is a
- * module global.
+ * They belong to the app rather than to a chart, so this provider sits above the chart workspaces and every
+ * chart's pane, header and ticket read the one set. Each store is created by this provider's own lazy
+ * initializer, so the app starts from storage and nothing here is a module global.
  */
-export function DrawingContextProvider({
-  activeChartToolId,
-  selectChartTool,
-  children,
-}: DrawingState & { children: ReactNode }) {
-  const value = useMemo<DrawingState>(
-    () => ({ activeChartToolId, selectChartTool }),
-    [activeChartToolId, selectChartTool],
-  );
+export function DrawingToolSettingsProvider({ children }: { children: ReactNode }) {
   const [favoriteStore] = useState(() => createFavoriteDrawingToolsStore());
-  const [inlineTextEditStore] = useState(() => createInlineTextEditStore());
   const [magnetStore] = useState(() => createMagnetStore());
   const [keepDrawingStore] = useState(() => createKeepDrawingStore());
   const [lockStore] = useState(() => createLockStore());
@@ -52,16 +38,39 @@ export function DrawingContextProvider({
         <KeepDrawingContext value={keepDrawingStore}>
           <LockContext value={lockStore}>
             <HideContext value={hideStore}>
-              <RemoveObjectsContext value={removeObjectsStore}>
-                <InlineTextEditContext value={inlineTextEditStore}>
-                  <DrawingContext value={value}>{children}</DrawingContext>
-                </InlineTextEditContext>
-              </RemoveObjectsContext>
+              <RemoveObjectsContext value={removeObjectsStore}>{children}</RemoveObjectsContext>
             </HideContext>
           </LockContext>
         </KeepDrawingContext>
       </MagnetContext>
     </FavoriteToolsContext>
+  );
+}
+
+/**
+ * Drawing toolbar state and the chart's inline text editor store, isolated from the chart's other state.
+ *
+ * The chart workspace owns both and injects them here, so the toolbar and its
+ * consumers re-render only when the active tool changes — not on every
+ * chart tick that updates the workspace. The inline text editor store comes from
+ * the workspace, so every scope showing one chart edits the same text; the
+ * settings the drawing tools share with the whole app come from DrawingToolSettingsProvider.
+ */
+export function DrawingContextProvider({
+  activeChartToolId,
+  selectChartTool,
+  inlineTextEditStore,
+  children,
+}: DrawingState & { inlineTextEditStore: ReturnType<typeof createInlineTextEditStore>; children: ReactNode }) {
+  const value = useMemo<DrawingState>(
+    () => ({ activeChartToolId, selectChartTool }),
+    [activeChartToolId, selectChartTool],
+  );
+
+  return (
+    <InlineTextEditContext value={inlineTextEditStore}>
+      <DrawingContext value={value}>{children}</DrawingContext>
+    </InlineTextEditContext>
   );
 }
 

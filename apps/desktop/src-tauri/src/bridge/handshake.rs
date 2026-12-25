@@ -1,11 +1,12 @@
 use super::{
     bridge_emit, clear_history_link, clear_indicator_series, clear_indicator_ticks,
-    clear_request_slots, clear_unavailable_other_symbols, disconnect,
-    invalidate_validated_order_check, now_ms, protocol_error, protocol_error_component_outdated,
-    protocol_error_session, protocol_error_token_mismatch, publish, publish_market,
-    queue_reconciliation, reset_reconciliation, send, send_error, BridgeConnectionState,
-    BridgeEvents, BridgeState, ExecutionAdapterState, MarketSnapshot, PeerConnection,
-    ReconciliationStatus, TerminalIdentity,
+    clear_request_slots, clear_unavailable_other_symbols, disconnect, drop_chart_tick_read,
+    drop_footprint_feed, drop_live_profile, invalidate_validated_order_check, now_ms,
+    protocol_error, protocol_error_component_outdated, protocol_error_session,
+    protocol_error_token_mismatch, publish, publish_market, queue_reconciliation, reset_live_ticks,
+    reset_reconciliation, send, send_error, BridgeConnectionState, BridgeEvents, BridgeState,
+    ChartEvent, ExecutionAdapterState, MarketSnapshot, PeerConnection, ReconciliationStatus,
+    TerminalIdentity,
 };
 use crate::bridge::endpoint::BridgeEndpoint;
 use std::sync::Arc;
@@ -174,6 +175,10 @@ pub(crate) async fn run_handshake(
         .lock()
         .expect("tick stream capability mutex poisoned") = hello_payload.tick_stream;
     *state
+        .chart_feeds
+        .lock()
+        .expect("chart feeds capability mutex poisoned") = hello_payload.chart_feeds;
+    *state
         .transfer_limits
         .lock()
         .expect("transfer limits mutex poisoned") = transfer_limits;
@@ -200,42 +205,54 @@ pub(crate) async fn run_handshake(
         &hello_payload.account_login,
         &hello_payload.broker_server,
     );
-    // Pages belong to the session that asked for them.
-    *state
-        .pending_history_page
-        .lock()
-        .expect("history page mutex poisoned") = None;
-    *state
-        .expected_history_page
-        .lock()
-        .expect("history page mutex poisoned") = None;
-    // Indicator series and ticks reads belong to the session that asked for them
-    // too, and so do the symbols the previous broker had no history for: another
-    // account or broker may list them.
-    clear_indicator_series(state);
+    // Pages, indicator series, indicator ticks, the chart's tick bars read, its
+    // footprint feed, its live profile and its tick profile belong to the session
+    // that asked for them, on every open chart.
+    for chart in state.open_charts() {
+        chart.clear_history_page_slots();
+        clear_indicator_series(&chart);
+        clear_indicator_ticks(&chart);
+        drop_chart_tick_read(&chart);
+        drop_footprint_feed(&chart);
+        drop_live_profile(&chart);
+        chart
+            .tick_controller
+            .lock()
+            .expect("tick controller mutex poisoned")
+            .clear();
+    }
+    // The streamed ticks of every open chart, the profile requests and the
+    // reserved keys every chart still awaited belong to the session that asked
+    // for them too, and so do the symbols the previous broker had no history
+    // for: another account or broker may list them.
     clear_unavailable_other_symbols(state);
     // Symbols and broker metadata belong to one `login@server`: rebind the
     // mirror so another account or broker never sees them.
     state.bind_symbol_cache_account(&hello_payload.account_login, &hello_payload.broker_server);
-    clear_indicator_ticks(state);
+    for chart in state.open_charts() {
+        reset_live_ticks(&chart);
+    }
     clear_request_slots(state);
-    state
-        .tick_controller
-        .lock()
-        .expect("tick controller mutex poisoned")
-        .clear();
-    *state
-        .pending_symbol_info
-        .lock()
-        .expect("symbol info mutex poisoned") = Some(SymbolInfoRequest {
-        symbol: requested_history.symbol.clone(),
-    });
     // The chart's window travels the history connection, which writes it once a
-    // history reader is bound.
-    *state
+    // history reader is bound: the reopened window is the active chart's.
+    let active = state.active_chart();
+    *active
         .pending_history
         .lock()
-        .expect("history mutex poisoned") = Some(requested_history.clone());
+        .expect("history mutex poisoned") = Some(requested_history);
+    // Every chart whose window this session reopens asks for its symbol metadata
+    // too, so a background chart gets its digits, tick size and description.
+    for chart in state.open_charts() {
+        let reopened_symbol = chart
+            .pending_history
+            .lock()
+            .expect("history mutex poisoned")
+            .as_ref()
+            .map(|request| request.symbol.clone());
+        if let Some(symbol) = reopened_symbol {
+            chart.queue_symbol_info(SymbolInfoRequest { symbol });
+        }
+    }
     publish(events, state, |status| {
         status.state = BridgeConnectionState::Connected;
         status.supported_timeframes = supported_timeframes;
@@ -246,6 +263,7 @@ pub(crate) async fn run_handshake(
         // A successful handshake ends whatever the previous refusal reported.
         status.clear_refusal_flags();
         status.market_session = None;
+        status.market_sessions.clear();
         status.broker_utc_offset_minutes = None;
         status.partial_close = hello_payload.partial_close;
         status.other_symbol_series = false;
@@ -253,9 +271,15 @@ pub(crate) async fn run_handshake(
         status.trading_enabled = hello_payload.trading_enabled;
     });
     drop(session_work);
-    publish_market(events, state, &session_id, MarketSnapshot::default());
+    for chart in state.open_charts() {
+        publish_market(events, &chart, &session_id, MarketSnapshot::default());
+    }
     if let Some(notice) = session_start.rejected {
-        bridge_emit(events, "selection-fallback", notice);
+        bridge_emit(
+            events,
+            "selection-fallback",
+            ChartEvent::new(&active, notice),
+        );
     }
     if send(
         stream,
@@ -274,6 +298,7 @@ pub(crate) async fn run_handshake(
             other_symbol_series: false,
             tick_footprint_counts: false,
             tick_stream: hello_payload.tick_stream,
+            chart_feeds: hello_payload.chart_feeds,
         },
     )
     .await
