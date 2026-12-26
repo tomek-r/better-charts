@@ -12,6 +12,13 @@ fn temp_symbol_cache_path() -> std::path::PathBuf {
     ))
 }
 
+/// The tests build their bridges with the default state, so it must never touch the app's own file.
+#[test]
+fn the_default_state_keeps_its_symbols_out_of_the_app_s_file() {
+    let state = BridgeState::default();
+    assert_eq!(state.symbol_cache.lock().unwrap().path, None);
+}
+
 #[test]
 fn cached_search_returns_cache_derived_view_without_a_session() {
     let state = BridgeState::with_symbol_cache_path(None);
