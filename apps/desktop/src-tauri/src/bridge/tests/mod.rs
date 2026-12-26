@@ -31,9 +31,11 @@ mod profile_bars;
 mod profile_live;
 mod reconciliation;
 mod risk_sizing;
+mod session_reads;
 mod show_charts;
 mod symbol_cache;
 pub(super) mod tick_cache;
+mod tick_cache_limits;
 mod tick_profile;
 
 use super::*;

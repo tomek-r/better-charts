@@ -108,3 +108,6 @@ impl ProfileBarCache {
         self.entries.len()
     }
 }
+
+#[cfg(test)]
+mod memory_tests;

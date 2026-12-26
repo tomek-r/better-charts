@@ -28,7 +28,7 @@ fn tick_cache_controller_hits_cache_and_cancels_old_generation() {
     ));
 }
 
-fn tick_request(from_ms: i64, to_ms: i64) -> TickProfileRequest {
+pub(super) fn tick_request(from_ms: i64, to_ms: i64) -> TickProfileRequest {
     TickProfileRequest {
         wire: TickHistoryRequest {
             symbol: "NAS".into(),
@@ -40,7 +40,7 @@ fn tick_request(from_ms: i64, to_ms: i64) -> TickProfileRequest {
     }
 }
 
-fn market_tick(time_ms: i64) -> trading_core::protocol::MarketTick {
+pub(super) fn market_tick(time_ms: i64) -> trading_core::protocol::MarketTick {
     trading_core::protocol::MarketTick {
         time_ms,
         bid: "100.0".into(),
@@ -52,7 +52,7 @@ fn market_tick(time_ms: i64) -> trading_core::protocol::MarketTick {
     }
 }
 
-fn tick_snapshot(
+pub(super) fn tick_snapshot(
     from_ms: i64,
     to_ms: i64,
     complete: bool,
@@ -70,7 +70,7 @@ fn tick_snapshot(
     }
 }
 
-fn tick_range(start_ms: i64, end_ms: i64) -> trading_core::volume_profile::TickRange {
+pub(super) fn tick_range(start_ms: i64, end_ms: i64) -> trading_core::volume_profile::TickRange {
     trading_core::volume_profile::TickRange { start_ms, end_ms }
 }
 
@@ -373,7 +373,7 @@ fn distinct_price_limit_reports_its_own_reason() {
 
 /// Page of `count` distinct tick-size-0.01 prices, each seen once as a BID.
 /// 65,535 is the largest page the wire allows (`loaded_ticks == count`).
-fn distinct_price_page(
+pub(super) fn distinct_price_page(
     from_ms: i64,
     complete: bool,
     first_index: usize,
