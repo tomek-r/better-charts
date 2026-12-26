@@ -111,7 +111,8 @@ export function showTickBarsWindow(target: TickBarsWindowTarget, accepted: Marke
 
 /** The newest of the instants the bridge reported, or the desktop clock while it has reported none. */
 export function newestKnownInstantMs(instants: readonly (number | undefined)[]): number {
-  const known = instants.filter((instant): instant is number => instant !== undefined && instant > 0);
+  // An instant the bridge reported none for stands at zero, below every instant a tick or the clock reports.
+  const known = instants.map((instant) => instant ?? 0).filter((instant) => instant > 0);
   return known.length === 0 ? Date.now() : Math.max(...known);
 }
 
@@ -156,7 +157,7 @@ function renderBarsOfDraw(draw: ChartTickBarsEvent): RenderBar[] {
 type ChartRead = { readonly symbol: string; readonly interval: string };
 
 /** Whether `read` is the read of `interval` of `symbol`. */
-function isReadOf(read: ChartRead | null, symbol: string, interval: string): boolean {
+function isReadOf(read: ChartRead | null, symbol: string, interval: string): read is ChartRead {
   return read !== null && read.symbol === symbol && read.interval === interval;
 }
 
@@ -191,24 +192,24 @@ export class ChartTickBars {
   private drawnRead: ChartRead | null = null;
   /** Whether an opening read is on its way: set by show, cleared by its opening draw or a failed show. */
   private openingPending = false;
-  /** Whether an older ask is on its way: one is made at a time, and its draw answers it. */
-  private olderPending = false;
-  /** Set once the host holds nothing older: no scroll asks it for another page. */
-  private readEnded = false;
+  /** Whether an older ask is on its way: one at a time, answered by its draw; unset before a read starts. */
+  private olderPending: boolean | undefined;
+  /** Set once the host holds nothing older, so no scroll asks for another page; unset before a read starts. */
+  private readEnded: boolean | undefined;
   /** The frame the pane's fill is checked on once a prepended page is laid out; dropped when the read moves on. */
   private fillFrame: number | undefined;
-  /** Set while the bars of the last draw are not on screen yet: the gap they leave cannot be read before. */
-  private drawAwaited = false;
-  /** Names the newest fill check, so one a later draw superseded does nothing. */
-  private fillCheckId = 0;
+  /** Set while the bars of the last draw are not on screen yet; unset before a draw hands them over. */
+  private drawAwaited: boolean | undefined;
+  /** Names the newest fill check: a fresh token on every draw and reset, so a superseded check does nothing. */
+  private fillCheckId = Symbol();
   /** The most older bars the chart missed since the current fill began, undefined while no fill is loading. */
   private fillMostMissingBars: number | undefined;
   /** The last loaded share reported in the current fill, so a later ask of the same fill never reports less. */
   private fillLastProgress = 0;
   /** Whether the listener holds a report from this read: an active fill's share or a completed fill's 1. */
   private fillReported = false;
-  /** Whether the pane asked for bars while the current fill check ran; reset before each check. */
-  private fillCheckAsked = false;
+  /** Whether the pane asked for bars while the current fill check ran, read back once that check asked. */
+  private fillCheckAsked: boolean | undefined;
   /** The newest instant a live tick carried, which a later read must not look past. */
   private newestTickMs = 0;
   private unsubscribe: (() => void) | undefined;
@@ -287,8 +288,9 @@ export class ChartTickBars {
 
   /** Notes the newest instant a live tick carried, which a later read must not look past. */
   noteNewestTick(tick: IndicatorTick): void {
-    if (tick.timeMs > this.newestTickMs) {
-      this.newestTickMs = tick.timeMs;
+    // A tick the wire carried no instant for is no instant at all: the newest known one stands.
+    if (!Number.isNaN(tick.timeMs)) {
+      this.newestTickMs = Math.max(this.newestTickMs, tick.timeMs);
     }
   }
 
@@ -314,7 +316,7 @@ export class ChartTickBars {
     if (!isReadOf(this.drawing, symbol, interval)) {
       return false;
     }
-    return this.openingPending || (this.drawnBars !== null && isReadOf(this.drawnRead, symbol, interval));
+    return this.openingPending || isReadOf(this.drawnRead, symbol, interval);
   }
 
   /** Tells the host an opening read settled, once: what waits for that read stops waiting however it ended. */
@@ -349,11 +351,11 @@ export class ChartTickBars {
 
   /** Finishes the fill that is loading, reporting it complete and forgetting its counters. */
   private completeOlderFill(): void {
+    // Only a fill that reported a share is loading, and that report is the one its listener already holds.
     if (this.fillMostMissingBars === undefined) {
       return;
     }
     this.forgetOlderFill();
-    this.fillReported = true;
     this.deps.onOlderBarsProgress?.(1);
   }
 
@@ -393,26 +395,23 @@ export class ChartTickBars {
       this.takeLiveDraw(draw);
       return;
     }
-    if (!isReadOf(this.drawing, draw.symbol, draw.interval)) {
+    const drawing = this.drawing;
+    if (!isReadOf(drawing, draw.symbol, draw.interval)) {
       return;
     }
     if (draw.phase === 'rebuilt') {
-      this.takeRebuiltDraw(draw);
+      this.takeRebuiltDraw(draw, drawing);
       return;
     }
     if (draw.phase === 'older') {
       this.takeOlderDraw(draw);
       return;
     }
-    this.takeOpeningDraw(draw);
+    this.takeOpeningDraw(draw, drawing);
   }
 
   /** Draws the pane the host opened with, or reports a chart error when its read found no tick. */
-  private takeOpeningDraw(draw: ChartTickBarsEvent): void {
-    const drawing = this.drawing;
-    if (drawing === null) {
-      return;
-    }
+  private takeOpeningDraw(draw: ChartTickBarsEvent, drawing: ChartRead): void {
     const candles = candlesOfDraw(draw);
     if (candles.length === 0) {
       // An opening with no whole bar found no tick at all, which its pick reports rather than draws.
@@ -433,12 +432,7 @@ export class ChartTickBars {
    * until the series is drawn, so a draw raised while the new bars are laid out cannot ask again from
    * the range it is replacing.
    */
-  private takeRebuiltDraw(draw: ChartTickBarsEvent): void {
-    const drawing = this.drawing;
-    if (drawing === null) {
-      this.olderPending = false;
-      return;
-    }
+  private takeRebuiltDraw(draw: ChartTickBarsEvent, drawing: ChartRead): void {
     const candles = candlesOfDraw(draw);
     if (candles.length === 0) {
       this.olderPending = false;
@@ -451,14 +445,19 @@ export class ChartTickBars {
     this.fillPaneIfOlderBarsLeft(draw.more);
   }
 
+  /** The bars the read `draw` names drew, or null while the bars on screen belong to another read. */
+  private drawnBarsOf(draw: ChartTickBarsEvent): RenderBar[] | null {
+    return isReadOf(this.drawnRead, draw.symbol, draw.interval) ? this.drawnBars : null;
+  }
+
   /**
    * Takes the bars MT5's ticks changed after a quote: the bars before the first of them stay, and the draw's own
    * replace the rest. A draw that replaces no more than the newest bar drawn lands through the chart's live
    * update; one that reached back past it changes older history, which only a redrawn series shows.
    */
   private takeLiveDraw(draw: ChartTickBarsEvent): void {
-    const drawn = this.drawnBars;
-    if (drawn === null || !isReadOf(this.drawnRead, draw.symbol, draw.interval)) {
+    const drawn = this.drawnBarsOf(draw);
+    if (drawn === null) {
       return;
     }
     const live = renderBarsOfDraw(draw);
@@ -554,7 +553,7 @@ export class ChartTickBars {
 
   /** Drops the frame the pane's fill was to be checked on, which a later draw, another read or a stop supersedes. */
   private cancelFillCheck(): void {
-    this.fillCheckId += 1;
+    this.fillCheckId = Symbol();
     this.drawAwaited = false;
     if (this.fillFrame === undefined) {
       return;
@@ -577,9 +576,7 @@ export class ChartTickBars {
       newest = candleOfRenderBar(bar);
       chart.current.updateCandle(newest);
     }
-    if (newest === undefined) {
-      return;
-    }
+    // A live draw carries a bar, so the last candle this draw updated the chart with is the newest one.
     session.latestCandleRef.current = newest;
     session.setLatestCandle(newest);
   }

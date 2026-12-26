@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useCallback, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { solidHexColor, withAlphaOf } from '../../theme/hexColor';
 import { useOutsidePress } from '../popup/useOutsidePress';
@@ -38,6 +38,15 @@ function trapTab(event: KeyboardEvent<HTMLElement>): void {
     event.preventDefault();
     first.focus();
   }
+}
+
+/**
+ * Takes the focus into the popover as it attaches: to the swatch of the colour in use, else to the first
+ * control Tab reaches. The preset grid is always rendered, so there is always a control to focus.
+ */
+function focusPopover(popover: HTMLDivElement): void {
+  const pressed = popover.querySelector<HTMLElement>('.color-swatch[aria-pressed="true"]');
+  (pressed ?? popover.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)[0]).focus();
 }
 
 interface ColorSwatchButtonProps {
@@ -82,11 +91,16 @@ export function ColorPickerPopover({
   usePopupPlacement(anchorRef, popoverRef);
   useOutsidePress(popoverRef, anchorRef, () => onClose(false));
 
-  useEffect(() => {
-    const popover = popoverRef.current;
-    const pressed = popover?.querySelector<HTMLElement>('.color-swatch[aria-pressed="true"]');
-    (pressed ?? popover?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR))?.focus();
-  }, []);
+  // The popover's attach half, built once so its identity never changes: `popoverRef` places the popover and
+  // watches presses outside it, and the focus starts inside it. React calls the returned cleanup, not this
+  // half with `null`, when the popover detaches.
+  const [attachPopover] = useState<(popover: HTMLDivElement) => () => void>(() => (popover: HTMLDivElement) => {
+    popoverRef.current = popover;
+    focusPopover(popover);
+    return () => {
+      popoverRef.current = null;
+    };
+  });
 
   const solidCurrent = solidHexColor(color).toLowerCase();
 
@@ -125,7 +139,7 @@ export function ColorPickerPopover({
 
   return createPortal(
     <div
-      ref={popoverRef}
+      ref={attachPopover}
       id={id}
       className="color-popover popup-surface"
       role="dialog"

@@ -100,9 +100,9 @@ const defaultEntry = config.timeframes.find((entry) => entry.code === config.def
 /** One calendar month is the configured `MN1` span, so `MN4` is four of those. */
 const CALENDAR_MONTH_SECONDS = configuredSeconds('MN1') ?? defaultEntry.seconds;
 
-/** Nominal seconds per bar: the config entry, else the code's own unit, else the default. */
+/** Nominal seconds per bar: the code's own unit, else the default minute. */
 export function timeframeSeconds(wire: string): number {
-  return configuredSeconds(wire) ?? derivedSeconds(wire) ?? defaultEntry.seconds;
+  return derivedSeconds(wire) ?? defaultEntry.seconds;
 }
 
 /** A code the config omits: `M7` is 7 minutes, `MN4` is 4 calendar months. */
@@ -201,9 +201,8 @@ function calendarMonthOffset(startSeconds: number, timeSeconds: number, monthsPe
   const start = new Date(startSeconds * 1000);
   const time = new Date(timeSeconds * 1000);
   let months = (time.getUTCFullYear() - start.getUTCFullYear()) * 12 + time.getUTCMonth() - start.getUTCMonth();
-  if (timeSeconds < addCalendarMonths(startSeconds, months)) {
-    months--;
-  }
+  // One month back when the month's opening lies after the time.
+  months += Math.min(0, Math.sign(timeSeconds - addCalendarMonths(startSeconds, months)));
   const from = addCalendarMonths(startSeconds, months);
   const to = addCalendarMonths(startSeconds, months + 1);
   const withinMonth = (timeSeconds - from) / (to - from);

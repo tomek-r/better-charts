@@ -37,7 +37,8 @@ export function useSharedBridgeEffects({
   currentSymbol,
 }: SharedBridgeEffectDependencies): void {
   useEffect(() => {
-    const run: SharedBridgeRun = { disposed: false, bridgeState: 'disconnected' };
+    // The run starts on the status the connection store holds; nothing reads it before the first state applies.
+    const run: SharedBridgeRun = { disposed: false, bridgeState: stores.connection.getState().status.state };
     const subscriptions = new SubscriptionScope();
     const heldEvents = createHeldEvents();
     const { setStatus, setTauriAvailable } = stores.connection.setters;

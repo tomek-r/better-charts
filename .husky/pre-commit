@@ -10,6 +10,7 @@ pnpm exec lint-staged
 pnpm --filter better-charts typecheck
 pnpm --filter better-charts dup
 cargo test --workspace --offline
+pnpm test:unit
 pnpm test:e2e
 $PY scripts/check_tick_reader.py
 $PY scripts/mock_mt5_bridge.py --self-test

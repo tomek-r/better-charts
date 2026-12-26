@@ -54,7 +54,7 @@ export function OrderCheckResult({
   const levelAfterFill = parseToFiniteNumber(orderCheck?.marginLevelAfterFill);
   const levelText = levelAfterFill === undefined ? '—' : `${levelAfterFill.toFixed(2)}%`;
   const threshold = (value: string | null | undefined) => formatMarginThreshold(value, account) ?? '—';
-  const warning = MARGIN_WARNING[orderCheck?.marginRisk ?? 'unknown'];
+  const warning = orderCheck && orderCheck.marginRisk ? MARGIN_WARNING[orderCheck.marginRisk] : undefined;
   const riskClass = warning?.className;
   const stopLoss = orderCheck ? orderCheck.stopLoss : local.stopLoss;
   const takeProfit = orderCheck ? orderCheck.takeProfit : local.takeProfit;

@@ -14,7 +14,7 @@ import { shownSelectionOf } from './shownSelection';
 function tabsReader(store: OpenChartsStore): () => readonly ChartGroup[] {
   let lastGroups: readonly ChartGroup[] | undefined;
   let lastGroup: ChartGroup | undefined;
-  let tabs: readonly ChartGroup[] = [];
+  let tabs!: readonly ChartGroup[];
   return () => {
     const state = store.getState();
     if (state.groups !== lastGroups || state.group !== lastGroup) {

@@ -3,7 +3,7 @@ import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import { errorText } from '../../../shared/errorText';
 import { useEventCallback } from '../../../shared/identity/useEventCallback';
-import type { AccountSnapshot, RiskSide } from '../../../shared/bridge/types';
+import type { AccountSnapshot, ExecutionQueueView, RiskSide } from '../../../shared/bridge/types';
 import type { BridgeSessionStores } from '../../bridge/bridgeSessionStores';
 import type { OrderTicketStores } from '../draft/orderTicketStores';
 import { dispatchStatusFromError } from '../../execution/dispatchStatus';
@@ -41,14 +41,15 @@ const COMMAND_IN_FLIGHT_TEXT = 'Order not sent — another command is already in
 const DISPATCH_DISABLED_TEXT = 'Order dispatch is disabled. Check trading permissions and reconciliation.';
 
 /**
- * Whether an execution command already occupies the broker: a close/cancel target is held, the queue
- * reports work, or the queue has not reported at all yet (an unknown queue is not an idle one).
+ * The reported queue while the broker is free for a one-click order: no close/cancel target is held, the
+ * queue reports no work, and it has reported at all (an unknown queue is not an idle one). Undefined
+ * therefore means an execution command may already be in flight.
  */
-function isCommandInFlight({ closingTarget, executionQueue }: ExecutionStoreState): boolean {
+function idleExecutionQueue({ closingTarget, executionQueue }: ExecutionStoreState): ExecutionQueueView | undefined {
   if (closingTarget !== undefined || executionQueue === undefined) {
-    return true;
+    return undefined;
   }
-  return executionQueue.inFlight !== null || executionQueue.pending > 0;
+  return executionQueue.inFlight !== null || executionQueue.pending > 0 ? undefined : executionQueue;
 }
 
 /** Everything one broker command needs, snapshotted from the stores at the moment the command runs. */
@@ -119,7 +120,7 @@ export function useOrderTicketBrokerActions(
   const requestOrderCheck = useEventCallback(async () => {
     const command = readTicketCommand(stores, bridgeStores);
     const { derived, account, symbol } = command;
-    if (!derived.canCheckOrder || !symbol || !account || derived.orderCheckEntry === null) {
+    if (!derived.canCheckOrder || !symbol || !account) {
       return;
     }
 
@@ -131,13 +132,31 @@ export function useOrderTicketBrokerActions(
     setters.broker.setOrderCheck(undefined);
     setters.broker.setOrderCheckError(undefined);
     setters.broker.setOrderCheckLoading(true);
-    try {
-      // Queue any debounced sizing first: a later sizing command would clear
-      // the backend check. This also refreshes projections used after a drag.
-      await pendingRiskRequestRef.current?.();
+    // Only the request that still owns the pending record reports its failure.
+    const reportRequestFailure = (error: unknown): void => {
       if (orderCheckPendingRef.current?.generation !== generation) {
         return;
       }
+      orderCheckPendingRef.current = undefined;
+      setters.broker.setOrderCheckLoading(false);
+      const reason = errorText(error).trim();
+      setters.broker.setOrderCheckError(
+        reason ? `${ORDER_CHECK_REQUEST_FAILED}: ${reason}` : `${ORDER_CHECK_REQUEST_FAILED}.`,
+      );
+    };
+    // Queue any debounced sizing first: a later sizing command would clear
+    // the backend check. This also refreshes projections used after a drag.
+    try {
+      await pendingRiskRequestRef.current?.();
+    } catch (error) {
+      reportRequestFailure(error);
+      return;
+    }
+    // The queued sizing, a later request or a reset may have taken the ticket over meanwhile.
+    if (orderCheckPendingRef.current?.generation !== generation) {
+      return;
+    }
+    try {
       await invoke('request_order_check', {
         accountLogin: account.accountLogin,
         brokerServer: account.brokerServer,
@@ -145,14 +164,7 @@ export function useOrderTicketBrokerActions(
         draftVersion,
       });
     } catch (error) {
-      if (orderCheckPendingRef.current?.generation === generation) {
-        orderCheckPendingRef.current = undefined;
-        setters.broker.setOrderCheckLoading(false);
-        const reason = errorText(error).trim();
-        setters.broker.setOrderCheckError(
-          reason ? `${ORDER_CHECK_REQUEST_FAILED}: ${reason}` : `${ORDER_CHECK_REQUEST_FAILED}.`,
-        );
-      }
+      reportRequestFailure(error);
     }
   });
 
@@ -161,20 +173,15 @@ export function useOrderTicketBrokerActions(
     const command = readTicketCommand(stores, bridgeStores);
     const { derived, account, broker } = command;
     const { orderCheck } = broker;
+    const draftId = orderCheck?.draftId;
     const { submittingSide } = stores.broker.getState();
-    if (
-      !derived.canSubmitOrder ||
-      !orderCheck?.draftId ||
-      !account ||
-      derived.orderCheckEntry === null ||
-      submittingSide
-    ) {
+    if (!derived.canSubmitOrder || !draftId || !account || submittingSide) {
       return;
     }
     setters.broker.setSubmittingSide(side);
     try {
       await invoke('submit_order', {
-        draftId: orderCheck.draftId,
+        draftId,
         accountLogin: account.accountLogin,
         brokerServer: account.brokerServer,
         ...orderWireFields(command, side),
@@ -207,12 +214,13 @@ export function useOrderTicketBrokerActions(
     if (!command.derived.canCheckOrder || orderCheckLoading || submittingSide) {
       return;
     }
-    const executionState = readExecutionState();
-    if (isCommandInFlight(executionState)) {
+    const executionQueue = idleExecutionQueue(readExecutionState());
+    if (executionQueue === undefined) {
       setters.broker.setSubmitStatus({ kind: 'error', text: COMMAND_IN_FLIGHT_TEXT });
       return;
     }
-    if (executionState.executionQueue?.dispatchEnabled === false) {
+    // An unreported queue already counted as in flight, so the dispatch gate is only asked of a report.
+    if (executionQueue.dispatchEnabled === false) {
       setters.broker.setSubmitStatus({ kind: 'error', text: DISPATCH_DISABLED_TEXT });
       return;
     }
@@ -227,16 +235,14 @@ export function useOrderTicketBrokerActions(
   // The accepted check submits from here, so this re-reads what that check cannot see: a command that
   // started meanwhile, or a ticket that stopped being submittable while the check was in flight.
   const submitOneClickOrder = useEventCallback((side: RiskSide) => {
-    if (isCommandInFlight(readExecutionState())) {
+    if (idleExecutionQueue(readExecutionState()) === undefined) {
       setters.broker.setSubmitStatus({ kind: 'error', text: COMMAND_IN_FLIGHT_TEXT });
       return;
     }
-    const { derived } = readTicketCommand(stores, bridgeStores);
-    if (!derived.canSubmitOrder) {
-      setters.broker.setSubmitStatus({
-        kind: 'error',
-        text: derived.ticketBlockedReason ?? 'Order cannot be submitted.',
-      });
+    // A blocked ticket carries its own wording: only a submittable one has no reason to show.
+    const { ticketBlockedReason } = readTicketCommand(stores, bridgeStores).derived;
+    if (ticketBlockedReason !== undefined) {
+      setters.broker.setSubmitStatus({ kind: 'error', text: ticketBlockedReason });
       return;
     }
     void submitOrder(side);

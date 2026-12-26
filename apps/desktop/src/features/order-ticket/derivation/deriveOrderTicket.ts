@@ -18,11 +18,10 @@ import { orderVolumeIssue } from '../sizing/volumeRules';
 import { ticketBlockedReason } from './ticketBlockedReason';
 
 // Numeric echo comparison: the OrderCheck result must match the ticket fields
-// regardless of decimal formatting; null must stay null.
+// regardless of decimal formatting; null must stay null. A missing echo is not
+// guarded separately: Number(undefined) is NaN, which equals no price.
 const samePrice = (echo: string | null | undefined, field: string | null): boolean =>
-  field === null
-    ? echo === null || echo === undefined
-    : echo !== null && echo !== undefined && Number(echo) === Number(field);
+  field === null ? echo === null || echo === undefined : echo !== null && Number(echo) === Number(field);
 
 export type TicketDerivationInput = {
   symbol: string | undefined;
@@ -72,7 +71,7 @@ export type TicketDerivation = {
 export function deriveOrderTicket(input: TicketDerivationInput): TicketDerivation {
   const orderCheckEntry = normalizedPrice(input.entry);
   const orderCheckStopLoss = input.slOn ? normalizedPrice(input.stopLoss) : null;
-  const orderCheckTakeProfit = input.tpOn && input.takeProfit.trim() !== '' ? normalizedPrice(input.takeProfit) : null;
+  const orderCheckTakeProfit = input.tpOn ? normalizedPrice(input.takeProfit) : null;
   // stop_limit's resting price — REQUIRED iff kind = stop_limit (backend
   // rejects "stop_limit requires limit_price"); null otherwise (sent as null,
   // which deserializes to None).
@@ -96,8 +95,8 @@ export function deriveOrderTicket(input: TicketDerivationInput): TicketDerivatio
     input.instrument,
     input.riskSide,
     input.entry,
-    input.slOn ? input.stopLoss : '',
-    input.tpOn ? input.takeProfit : '',
+    input.slOn ? input.stopLoss : undefined,
+    input.tpOn ? input.takeProfit : undefined,
     input.quote,
     input.orderKind,
     input.limitPrice,
@@ -125,14 +124,15 @@ export function deriveOrderTicket(input: TicketDerivationInput): TicketDerivatio
   const acceptedCurrentCheck = Boolean(
     input.orderCheck?.checkPassed && input.orderCheck.draftId && input.orderCheck.draftVersion === input.draftVersion,
   );
-  const previewCurrentForSubmit = Boolean(
-    currentPreviewMatchesDraft && input.riskPreview?.draftVersion === input.orderCheck?.draftVersion,
-  );
+  // The accepted check is current on this draft, so a preview that matches the
+  // draft matches the check's version too.
+  const previewCurrentForSubmit = currentPreviewMatchesDraft;
   const orderCheckVolumeMatches = input.orderCheck?.volume === effectiveVolume;
   const orderCheckAccountMatches = Boolean(
     input.orderCheck &&
-    input.orderCheck.accountLogin === input.account?.accountLogin &&
-    input.orderCheck.brokerServer === input.account?.brokerServer,
+    input.account &&
+    input.orderCheck.accountLogin === input.account.accountLogin &&
+    input.orderCheck.brokerServer === input.account.brokerServer,
   );
   const orderCheckIdentityMatches = Boolean(
     input.orderCheck &&

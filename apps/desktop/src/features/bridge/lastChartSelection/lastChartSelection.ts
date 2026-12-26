@@ -59,7 +59,7 @@ export function restorableSelection(
 }
 
 function readSelection(value: unknown): LastChartSelection | undefined {
-  if (!value || typeof value !== 'object') {
+  if (!value) {
     return undefined;
   }
   const { symbol, timeframe } = value as Record<string, unknown>;
@@ -73,7 +73,8 @@ function readSelection(value: unknown): LastChartSelection | undefined {
 function readSelections(storage: Pick<Storage, 'getItem'>): StoredSelections {
   let value: unknown;
   try {
-    value = JSON.parse(storage.getItem(lastChartSelectionKey) ?? '{}');
+    // A missing entry reads as `null`, which the check below reads as no entry map.
+    value = JSON.parse(String(storage.getItem(lastChartSelectionKey)));
   } catch (error) {
     if (!(error instanceof SyntaxError)) {
       throw error;
@@ -81,7 +82,7 @@ function readSelections(storage: Pick<Storage, 'getItem'>): StoredSelections {
     // Unreadable text is replaced by the next save instead of blocking it.
     return {};
   }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!value || Array.isArray(value)) {
     return {};
   }
   const selections: StoredSelections = {};
@@ -105,8 +106,9 @@ export function loadLastChartSelection(
   try {
     return readSelections(storage ?? localStorage)[accountKey];
   } catch {
-    return undefined;
+    // A refusing or unreadable storage reads as none, as documented above.
   }
+  return undefined;
 }
 
 /** Replaces the entry of `accountKey`; storage is optional, so a refusal is silent. */

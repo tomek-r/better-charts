@@ -56,6 +56,7 @@ jobs:
       - run: cargo test --workspace --locked --offline
       - run: cargo clippy --workspace --all-targets --locked --offline -- -D warnings
       - run: pnpm check
+      - run: pnpm test:unit
       - run: pnpm tauri build --no-bundle
       - name: Verify Windows release has no console subsystem
         if: runner.os == 'Windows'

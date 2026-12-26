@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { useEscapeDismissal, useOutsidePointerDismissal } from '../../shared/ui/popup/useDismissal';
 
 const EDGE_MARGIN = 8;
@@ -25,29 +25,36 @@ export function ChartAnchoredPanel({ x, y, onDismiss, children }: ChartAnchoredP
   useEscapeDismissal(onDismiss);
   useOutsidePointerDismissal(panelRef, onDismiss);
 
-  useLayoutEffect(() => {
-    const panel = panelRef.current;
-    const frame = panel?.offsetParent;
-    if (!panel || !frame) {
-      return;
-    }
-    const place = () => {
-      const left = Math.max(EDGE_MARGIN, Math.min(x, frame.clientWidth - panel.offsetWidth - EDGE_MARGIN));
-      const top = Math.max(
-        EDGE_MARGIN,
-        Math.min(y + ANCHOR_GAP, frame.clientHeight - panel.offsetHeight - EDGE_MARGIN),
-      );
-      setOrigin((current) => (current.left === left && current.top === top ? current : { left, top }));
-    };
-    place();
-    // The form grows when it shows a validation message.
-    const observer = new ResizeObserver(place);
-    observer.observe(panel);
-    return () => observer.disconnect();
-  }, [x, y]);
+  // React hands the element itself to a ref callback, so placing it needs no ref that might still be empty; a
+  // new anchor gives the callback a new identity, which detaches the old observer and places the panel again.
+  const anchorPanel = useCallback(
+    (panel: HTMLDivElement) => {
+      panelRef.current = panel;
+      const frame = panel.offsetParent;
+      let observer: ResizeObserver | null = null;
+      if (frame !== null) {
+        const place = () => {
+          const left = Math.max(EDGE_MARGIN, Math.min(x, frame.clientWidth - panel.offsetWidth - EDGE_MARGIN));
+          const top = Math.max(
+            EDGE_MARGIN,
+            Math.min(y + ANCHOR_GAP, frame.clientHeight - panel.offsetHeight - EDGE_MARGIN),
+          );
+          setOrigin((current) => (current.left === left && current.top === top ? current : { left, top }));
+        };
+        place();
+        // The form grows when it shows a validation message.
+        observer = new ResizeObserver(place);
+        observer.observe(panel);
+      }
+      return () => {
+        observer?.disconnect();
+      };
+    },
+    [x, y],
+  );
 
   return (
-    <div ref={panelRef} className="chart-anchored-panel" style={origin}>
+    <div ref={anchorPanel} className="chart-anchored-panel" style={origin}>
       {children}
     </div>
   );

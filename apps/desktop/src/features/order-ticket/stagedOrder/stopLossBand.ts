@@ -36,8 +36,7 @@ export function deriveStopLossBand(input: StopLossBandInput): StopLossBand | und
   const volumeMin = Number(instrument.volumeMin);
   const volumeMax = Number(instrument.volumeMax);
   const point = Number(instrument.pointSize);
-  const referenceText = orderEntryPrice(input.orderKind, input.entry, input.limitPrice).trim();
-  const entryReference = Number(referenceText);
+  const entryReference = Number(orderEntryPrice(input.orderKind, input.entry, input.limitPrice));
   if (
     !money ||
     !Number.isFinite(budget) ||
@@ -46,7 +45,6 @@ export function deriveStopLossBand(input: StopLossBandInput): StopLossBand | und
     volumeMin <= 0 ||
     !Number.isFinite(volumeMax) ||
     volumeMax < volumeMin ||
-    referenceText === '' ||
     !Number.isFinite(entryReference) ||
     entryReference <= 0 ||
     !Number.isInteger(instrument.digits)

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useStableActions } from '../../shared/identity/useStableActions';
 import { OrderTicketStoresContext } from './draft/orderTicketContext';
 import { createOrderTicketStores, type OrderTicketStores } from './draft/orderTicketStores';
@@ -22,7 +22,8 @@ export function OrderTicketProvider({ children }: { children: ReactNode }) {
   });
 
   const actions = useStableActions(ticketActions);
-  const injection = useMemo(() => ({ stores, actions }), [stores, actions]);
+  // The stores and the actions keep their identity for the provider's lifetime, so the value is built once.
+  const [injection] = useState(() => ({ stores, actions }));
 
   return (
     <OrderTicketStoresContext value={injection}>

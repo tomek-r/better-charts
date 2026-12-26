@@ -1,4 +1,4 @@
-import { useCallback, useRef, type RefObject } from 'react';
+import { useRef, useState, type RefObject } from 'react';
 import { useEventCallback } from '../../identity/useEventCallback';
 import { useExitAnimation } from '../animation/useExitAnimation';
 
@@ -24,6 +24,7 @@ export function useModalExit(onClosed: () => void): ModalExit {
   const backdropRef = useRef<HTMLDivElement>(null);
   const { exiting, startExit } = useExitAnimation(backdropRef);
   const closed = useEventCallback(onClosed);
-  const close = useCallback(() => startExit(closed), [closed, startExit]);
+  // Built once: `closed` and `startExit` keep their identity, so the command does too.
+  const [close] = useState<() => void>(() => () => startExit(closed));
   return { backdropRef, closing: exiting, close };
 }

@@ -84,14 +84,20 @@ export type BridgeMarketResources = {
 };
 
 interface PageState {
-  key: string;
-  symbol: string;
-  timeframe: string;
+  key: string | undefined;
+  symbol: string | undefined;
+  timeframe: string | undefined;
   inFlight: boolean;
   anchorMs: number | undefined;
 }
 
-const emptyPageState = (): PageState => ({ key: '', symbol: '', timeframe: '', inFlight: false, anchorMs: undefined });
+const emptyPageState = (): PageState => ({
+  key: undefined,
+  symbol: undefined,
+  timeframe: undefined,
+  inFlight: false,
+  anchorMs: undefined,
+});
 
 /**
  * Market history, paging, profiles and live updates share one effect-run lifetime.
@@ -201,7 +207,7 @@ export function createBridgeMarketRuntime(
       aggregatedSeriesCode = undefined;
       return undefined;
     }
-    if (aggregatedSeries === undefined || aggregatedSeriesCode !== interval.code) {
+    if (aggregatedSeriesCode !== interval.code) {
       aggregatedSeries = new AggregatedSeries(interval);
       aggregatedSeriesCode = interval.code;
     }
@@ -243,6 +249,7 @@ export function createBridgeMarketRuntime(
   };
   const flushCandles = () => {
     candleFrame = undefined;
+    // Only onBarUpdate queues this frame, after storing a candle; cancelCandles drops both together.
     const candles = [...pendingCandles.values()];
     pendingCandles.clear();
     if (
@@ -250,8 +257,7 @@ export function createBridgeMarketRuntime(
       run.bridgeState !== 'connected' ||
       !chartRef.current ||
       // A chart that was put away shows no symbol, so a candle queued before it went is not its own.
-      !currentSymbolRef.current ||
-      candles.length === 0
+      !currentSymbolRef.current
     ) {
       return;
     }
@@ -351,7 +357,7 @@ export function createBridgeMarketRuntime(
    * only for the symbol the pick names (or, for accepted, behind that same guard), so a mismatched symbol
    * changes nothing.
    */
-  const finishPickedSymbol = (symbol: string | undefined, outcome: 'failed' | 'settled' | 'accepted') => {
+  const finishPickedSymbol = (symbol: string | undefined, outcome?: 'failed' | 'accepted') => {
     if (targetSymbol.current !== symbol) {
       return;
     }
@@ -492,7 +498,7 @@ export function createBridgeMarketRuntime(
     cancelCandles();
     // An interval no tick read draws settles its pick here, rather than leave it waiting for a draw.
     if (!isTickBuiltInterval(tickInterval)) {
-      finishPickedSymbol(snapshot.symbol, 'settled');
+      finishPickedSymbol(snapshot.symbol);
       return;
     }
     finishPickedSymbol(snapshot.symbol, 'accepted');
@@ -504,15 +510,13 @@ export function createBridgeMarketRuntime(
    * The newest candle instant the chart draws for `candles`: an aggregated candle opens at the start
    * of its block, which is at or before the newest base candle that block groups.
    */
-  const newestDrawnTimeMsOf = (
-    candles: readonly Candle[],
-    interval: AggregatedInterval | undefined,
-  ): number | undefined => {
+  const newestDrawnTimeMsOf = (candles: readonly Candle[], interval: AggregatedInterval | undefined): number => {
     const newest = candles.at(-1);
-    if (newest === undefined || interval === undefined) {
-      return newest?.timeMs;
+    if (newest === undefined) {
+      // An empty window has no drawn instant, so the stale comparison must be false.
+      return Number.NaN;
     }
-    return aggregatedBlockStartMs(interval, newest.timeMs);
+    return interval === undefined ? newest.timeMs : aggregatedBlockStartMs(interval, newest.timeMs);
   };
 
   const onMarketSnapshot = (event: PayloadEvent<MarketSnapshot>) => {
@@ -530,7 +534,7 @@ export function createBridgeMarketRuntime(
     }
     endHistoryWait(historyWaitSetters);
     savedWindowRestore.onWindowAccepted(next.symbol, next.timeframe);
-    finishPickedSymbol(next.symbol, 'settled');
+    finishPickedSymbol(next.symbol);
     // An aggregated selection is shown as its own code, over the candles its base series brought.
     // An unset selection matches anything, so it keeps the snapshot's own timeframe, as before.
     const shownTimeframe = expectedSelection().timeframe || next.timeframe;
@@ -541,12 +545,7 @@ export function createBridgeMarketRuntime(
     const sameSelection = currentSymbolRef.current === next.symbol && currentTimeframeRef.current === shownTimeframe;
     const newestDrawnTimeMs = newestDrawnTimeMsOf(baseCandles, interval);
     // A window older than the newest candle already drawn is stale, and would step the pane back.
-    if (
-      sameSelection &&
-      previousLatest &&
-      newestDrawnTimeMs !== undefined &&
-      newestDrawnTimeMs < previousLatest.timeMs
-    ) {
+    if (sameSelection && previousLatest && newestDrawnTimeMs < previousLatest.timeMs) {
       return;
     }
     const drawn = series === undefined ? baseCandles : series.window(baseCandles);
@@ -680,10 +679,8 @@ export function createBridgeMarketRuntime(
     if (!isValidCandle(candle)) {
       return;
     }
-    const drawn = aggregated === undefined ? candle : aggregated.live(candle);
-    if (drawn === undefined) {
-      return;
-    }
+    // A live fold always keeps a block, so the series' newest drawn candle is never absent.
+    const drawn = aggregated === undefined ? candle : aggregated.live(candle)!;
     if (latestCandleRef.current && drawn.timeMs < latestCandleRef.current.timeMs) {
       return;
     }

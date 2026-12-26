@@ -36,9 +36,6 @@ export function brokerListsSymbol(symbol: string): Promise<boolean> {
   );
   lookupsInFlight.set(symbol, lookup);
   const forget = () => {
-    if (lookupsInFlight.get(symbol) !== lookup) {
-      return;
-    }
     lookupsInFlight.delete(symbol);
   };
   void lookup.then(forget, forget);

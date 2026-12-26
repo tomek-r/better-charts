@@ -26,10 +26,11 @@ export function useTerminalProcess(active: boolean): TerminalProcess | undefined
     if (!active) {
       return undefined;
     }
-    let latestRequest = 0;
+    let latestRequest: symbol | undefined;
     let stillActive = true;
     const ask = () => {
-      const request = ++latestRequest;
+      const request = Symbol('terminal-process-question');
+      latestRequest = request;
       void loadTerminalProcess().then((answer) => {
         if (stillActive && request === latestRequest) {
           setTerminalProcess(answer);

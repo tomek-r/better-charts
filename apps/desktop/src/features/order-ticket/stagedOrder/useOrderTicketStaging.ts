@@ -26,7 +26,7 @@ export function useOrderTicketStaging(inputs: StagingInputs, stores: OrderTicket
   const { submitSwapPendingRef, stagedPrevPriceRef } = stores.coordination;
 
   const enableRiskStopLossForDraft = useCallback(
-    (draft: OrderTicketDraftStore, side: RiskSide, entryPrice: number, overwrite = false) => {
+    (draft: OrderTicketDraftStore, side: RiskSide, entryPrice: number, overwrite: boolean) => {
       if (!overwrite && draft.stopLoss.trim()) {
         setters.setSlOn(true);
         return draft.stopLoss;

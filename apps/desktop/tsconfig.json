@@ -20,5 +20,5 @@
     "allowImportingTsExtensions": true,
     "jsx": "react-jsx"
   },
-  "include": ["src", "e2e", "vite.config.ts", "vite"]
+  "include": ["src", "e2e", "unit", "vite.config.ts", "vitest.config.ts", "vite", "mutation"]
 }

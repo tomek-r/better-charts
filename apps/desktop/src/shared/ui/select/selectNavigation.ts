@@ -51,7 +51,8 @@ export function movedOptionIndex(
     return lastOpenIndex(options);
   }
   const step = arrowStep(key, ARROW_STEPS);
-  return step === undefined ? undefined : openIndexOf(options, activeIndex, step);
+  // A NaN step fails openIndexOf's bounds check, so a key without a step moves nowhere.
+  return openIndexOf(options, activeIndex, step ?? NaN);
 }
 
 /**

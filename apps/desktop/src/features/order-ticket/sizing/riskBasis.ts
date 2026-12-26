@@ -1,19 +1,17 @@
+import { isPositiveFinite, parsePositiveNumber } from '../../../shared/finiteNumber';
 import { currencyFractionDigits } from '../../../shared/money';
 import type { RiskUnitsMode, UnitsMode } from './unitsMode';
 
 export const MAX_RISK_PERCENT = 100;
 
 export function equityAllocationIssue(value: string): string | undefined {
-  const percent = Number(value);
-  return value.trim() && Number.isFinite(percent) && percent > 0 && percent <= MAX_RISK_PERCENT
-    ? undefined
-    : 'Equity allocation must be greater than 0 and at most 100%.';
+  const percent = parsePositiveNumber(value);
+  return percent === undefined || percent > MAX_RISK_PERCENT
+    ? 'Equity allocation must be greater than 0 and at most 100%.'
+    : undefined;
 }
 
 export function clampRiskPercentInput(value: string): string {
-  if (!value.trim()) {
-    return value;
-  }
   const percent = Number(value);
   if (!Number.isFinite(percent)) {
     return '';
@@ -49,17 +47,14 @@ export function deriveOrderRiskBasis({
   stagedOnChart: boolean;
 }): OrderRiskBasis {
   const riskMode = unitsMode === 'equity' ? 'equity' : 'money';
-  const parsedEquity = equity?.trim() ? Number(equity) : NaN;
-  const equityValue = Number.isFinite(parsedEquity) && parsedEquity > 0 ? parsedEquity : undefined;
+  const equityValue = parsePositiveNumber(equity);
   const parsedRisk = Number(riskAmount);
-  // Display hint only: native sizing receives the raw percentage and uses Decimal.
+  // Display hint only: native sizing receives the raw percentage and uses Decimal. Only the equity-mode results
+  // below surface this estimate; money mode keeps the typed amount.
   const percentRiskValue =
-    riskMode === 'equity' &&
     equityValue !== undefined &&
     equityAllocationIssue(equityAllocationPercent) === undefined &&
-    riskAmount.trim() !== '' &&
-    Number.isFinite(parsedRisk) &&
-    parsedRisk > 0 &&
+    isPositiveFinite(parsedRisk) &&
     parsedRisk <= MAX_RISK_PERCENT
       ? (parsedRisk / 100) * equityValue * (Number(equityAllocationPercent) / 100)
       : undefined;

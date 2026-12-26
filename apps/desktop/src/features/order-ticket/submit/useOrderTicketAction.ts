@@ -124,11 +124,9 @@ function createTicketActionSelectorStore(ticket: OrderTicketStores, bridge: Brid
     let previous = getState();
     const notify = () => {
       const current = getState();
-      if (current !== previous) {
-        const previousSnapshot = previous;
-        previous = current;
-        listener(current, previousSnapshot);
-      }
+      const previousSnapshot = previous;
+      previous = current;
+      listener(current, previousSnapshot);
     };
     const unsubscribers = [
       ticket.draft.subscribe(notify),

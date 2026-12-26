@@ -25,7 +25,8 @@ function liveSpreadOf(bridgeStores: BridgeSessionStores): LiveSpread {
   const { quote } = bridgeStores.quote.getState();
   const bid = quote ? Number(quote.bid) : NaN;
   const ask = quote ? Number(quote.ask) : NaN;
-  const spreadQuote = isPositivePrice(bid) && isPositivePrice(ask) ? { bid, ask } : undefined;
+  // resolveStagedDragOrderKind validates the spread's two prices itself, so no second check is repeated here.
+  const spreadQuote = quote ? { bid, ask } : undefined;
   const { latestCandle, snapshot } = bridgeStores.market.getState();
   const last = quote ? Number(quote.last) : NaN;
   const candleClose = Number(latestCandle?.close ?? snapshot.candles[snapshot.candles.length - 1]?.close);

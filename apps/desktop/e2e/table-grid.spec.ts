@@ -1,5 +1,4 @@
-import assert from 'node:assert/strict';
-import test from 'node:test';
+import { expect, test } from '@playwright/test';
 import {
   cellOfTextKey,
   cellTextKey,
@@ -47,25 +46,25 @@ function twoByTwoGrid(): TableGrid {
 
 test('a new table starts with three columns 120 px wide and three rows of height 0', () => {
   const grid = defaultTableGrid();
-  assert.equal(grid.columns.length, STARTER_COLUMNS);
-  assert.ok(grid.columns.every((width) => width === COLUMN_WIDTH));
-  assert.equal(grid.rows.length, STARTER_ROWS);
-  assert.ok(grid.rows.every((height) => height === ROW_MIN_HEIGHT));
+  expect(grid.columns.length).toBe(STARTER_COLUMNS);
+  expect(grid.columns.every((width) => width === COLUMN_WIDTH)).toBe(true);
+  expect(grid.rows.length).toBe(STARTER_ROWS);
+  expect(grid.rows.every((height) => height === ROW_MIN_HEIGHT)).toBe(true);
 });
 
 test('every cell of a new table is empty', () => {
   const grid = defaultTableGrid();
-  assert.equal(grid.cells.length, STARTER_ROWS);
+  expect(grid.cells.length).toBe(STARTER_ROWS);
   for (const row of grid.cells) {
-    assert.equal(row.length, STARTER_COLUMNS);
-    assert.ok(row.every((text) => text === ''));
+    expect(row.length).toBe(STARTER_COLUMNS);
+    expect(row.every((text) => text === '')).toBe(true);
   }
 });
 
 test('a stored grid is one JSON string of its columns, its rows and its cells', () => {
   const stored = storedTableGrid(twoByTwoGrid());
-  assert.equal(typeof stored, 'string');
-  assert.deepEqual(JSON.parse(stored), {
+  expect(typeof stored).toBe('string');
+  expect(JSON.parse(stored)).toStrictEqual({
     columns: [100, 200],
     rows: [30, 40],
     cells: [
@@ -84,79 +83,79 @@ test('a stored grid reads back as the grid it was written from', () => {
       ['c', 'd'],
     ],
   );
-  assert.deepEqual(readTableGrid(storedTableGrid(grid)), grid);
+  expect(readTableGrid(storedTableGrid(grid))).toStrictEqual(grid);
 });
 
 test('text that is no JSON reads as the default grid', () => {
-  assert.deepEqual(readTableGrid('{"columns": [120'), defaultTableGrid());
+  expect(readTableGrid('{"columns": [120')).toStrictEqual(defaultTableGrid());
 });
 
 test('text that is JSON of no grid reads as the default grid', () => {
-  assert.deepEqual(readTableGrid('42'), defaultTableGrid());
+  expect(readTableGrid('42')).toStrictEqual(defaultTableGrid());
 });
 
 test('a stored value that is no text reads as the default grid', () => {
-  assert.deepEqual(readTableGrid({ columns: [120], rows: [0], cells: [['']] }), defaultTableGrid());
+  expect(readTableGrid({ columns: [120], rows: [0], cells: [['']] })).toStrictEqual(defaultTableGrid());
 });
 
 test('a stored grid with no column list reads as the default grid', () => {
-  assert.deepEqual(readTableGrid(storedTextOf(undefined, [0], [['']])), defaultTableGrid());
+  expect(readTableGrid(storedTextOf(undefined, [0], [['']]))).toStrictEqual(defaultTableGrid());
 });
 
 test('a stored grid with no row list reads as the default grid', () => {
-  assert.deepEqual(readTableGrid(storedTextOf([120], undefined, [[]])), defaultTableGrid());
+  expect(readTableGrid(storedTextOf([120], undefined, [[]]))).toStrictEqual(defaultTableGrid());
 });
 
 test('a stored grid with an empty column list reads as the default grid', () => {
-  assert.deepEqual(readTableGrid(storedTextOf([], [0], [])), defaultTableGrid());
+  expect(readTableGrid(storedTextOf([], [0], []))).toStrictEqual(defaultTableGrid());
 });
 
 test('a stored grid with an empty row list reads as the default grid', () => {
-  assert.deepEqual(readTableGrid(storedTextOf([120], [], [])), defaultTableGrid());
+  expect(readTableGrid(storedTextOf([120], [], []))).toStrictEqual(defaultTableGrid());
 });
 
 test('a stored size that is no number reads as the default grid', () => {
-  assert.deepEqual(readTableGrid(storedTextOf(['120'], [0], [['']])), defaultTableGrid());
+  expect(readTableGrid(storedTextOf(['120'], [0], [['']]))).toStrictEqual(defaultTableGrid());
 });
 
 test('a stored size of null reads as the default grid', () => {
-  assert.deepEqual(readTableGrid(storedTextOf([120], [null], [['']])), defaultTableGrid());
+  expect(readTableGrid(storedTextOf([120], [null], [['']]))).toStrictEqual(defaultTableGrid());
 });
 
 test('a stored size below 0 reads as the default grid', () => {
-  assert.deepEqual(readTableGrid(storedTextOf([120], [-1], [['']])), defaultTableGrid());
+  expect(readTableGrid(storedTextOf([120], [-1], [['']]))).toStrictEqual(defaultTableGrid());
 });
 
 test('a stored cell that is no text reads as the default grid', () => {
-  assert.deepEqual(readTableGrid(storedTextOf([120], [0], [[7]])), defaultTableGrid());
+  expect(readTableGrid(storedTextOf([120], [0], [[7]]))).toStrictEqual(defaultTableGrid());
 });
 
 test('a stored grid with fewer rows of cells than rows reads as the default grid', () => {
-  assert.deepEqual(readTableGrid(storedTextOf([120], [0, 0], [['']])), defaultTableGrid());
+  expect(readTableGrid(storedTextOf([120], [0, 0], [['']]))).toStrictEqual(defaultTableGrid());
 });
 
 test('a stored grid with more rows of cells than rows reads as the default grid', () => {
-  assert.deepEqual(readTableGrid(storedTextOf([120], [0], [[''], ['']])), defaultTableGrid());
+  expect(readTableGrid(storedTextOf([120], [0], [[''], ['']]))).toStrictEqual(defaultTableGrid());
 });
 
 test('a stored row of cells narrower than the columns reads as the default grid', () => {
-  assert.deepEqual(readTableGrid(storedTextOf([120, 120], [0], [['']])), defaultTableGrid());
+  expect(readTableGrid(storedTextOf([120, 120], [0], [['']]))).toStrictEqual(defaultTableGrid());
 });
 
 test('a stored row of cells wider than the columns reads as the default grid', () => {
-  assert.deepEqual(readTableGrid(storedTextOf([120], [0], [['', '']])), defaultTableGrid());
+  expect(readTableGrid(storedTextOf([120], [0], [['', '']]))).toStrictEqual(defaultTableGrid());
 });
 
 test('replacing a cell text changes that cell alone', () => {
   const grid = twoByTwoGrid();
   const changed = withCellText(grid, { row: 1, column: 0 }, 'x');
-  assert.deepEqual(changed.cells, [
+  expect(changed.cells).toStrictEqual([
     ['a', 'b'],
     ['x', 'd'],
   ]);
-  assert.deepEqual(changed.columns, grid.columns);
-  assert.deepEqual(changed.rows, grid.rows);
-  assert.deepEqual(grid.cells, [
+  expect(changed.columns).toStrictEqual(grid.columns);
+  expect(changed.rows).toStrictEqual(grid.rows);
+  expect(grid.cells).toStrictEqual([
     ['a', 'b'],
     ['c', 'd'],
   ]);
@@ -165,17 +164,17 @@ test('replacing a cell text changes that cell alone', () => {
 test('a column added after a column takes its place and is 120 px wide with empty cells', () => {
   const grid = gridOf([100, 200], [30], [['a', 'b']]);
   const added = withColumnAdded(grid, 0);
-  assert.deepEqual(added.columns, [100, COLUMN_WIDTH, 200]);
-  assert.deepEqual(added.rows, [30]);
-  assert.deepEqual(added.cells, [['a', '', 'b']]);
+  expect(added.columns).toStrictEqual([100, COLUMN_WIDTH, 200]);
+  expect(added.rows).toStrictEqual([30]);
+  expect(added.cells).toStrictEqual([['a', '', 'b']]);
 });
 
 test('a column added after no column goes at the end', () => {
   const grid = gridOf([100, 200], [30], [['a', 'b']]);
   const added = withColumnAdded(grid, null);
-  assert.deepEqual(added.columns, [100, 200, COLUMN_WIDTH]);
-  assert.deepEqual(added.rows, [30]);
-  assert.deepEqual(added.cells, [['a', 'b', '']]);
+  expect(added.columns).toStrictEqual([100, 200, COLUMN_WIDTH]);
+  expect(added.rows).toStrictEqual([30]);
+  expect(added.cells).toStrictEqual([['a', 'b', '']]);
 });
 
 test('a row added after a row takes its place and stands at height 0 with empty cells', () => {
@@ -188,9 +187,9 @@ test('a row added after a row takes its place and stands at height 0 with empty 
     ],
   );
   const added = withRowAdded(grid, 0);
-  assert.deepEqual(added.rows, [30, ROW_MIN_HEIGHT, 40]);
-  assert.deepEqual(added.columns, [100, 200]);
-  assert.deepEqual(added.cells, [
+  expect(added.rows).toStrictEqual([30, ROW_MIN_HEIGHT, 40]);
+  expect(added.columns).toStrictEqual([100, 200]);
+  expect(added.cells).toStrictEqual([
     ['a', 'b'],
     ['', ''],
     ['c', 'd'],
@@ -200,9 +199,9 @@ test('a row added after a row takes its place and stands at height 0 with empty 
 test('a row added after no row goes at the end', () => {
   const grid = gridOf([100, 200], [30], [['a', 'b']]);
   const added = withRowAdded(grid, null);
-  assert.deepEqual(added.rows, [30, ROW_MIN_HEIGHT]);
-  assert.deepEqual(added.columns, [100, 200]);
-  assert.deepEqual(added.cells, [
+  expect(added.rows).toStrictEqual([30, ROW_MIN_HEIGHT]);
+  expect(added.columns).toStrictEqual([100, 200]);
+  expect(added.cells).toStrictEqual([
     ['a', 'b'],
     ['', ''],
   ]);
@@ -211,74 +210,74 @@ test('a row added after no row goes at the end', () => {
 test('a removed column takes its width and its cells out of the grid', () => {
   const grid = gridOf([100, 200, 300], [30], [['a', 'b', 'c']]);
   const removed = withColumnRemoved(grid, 1);
-  assert.deepEqual(removed.columns, [100, 300]);
-  assert.deepEqual(removed.rows, [30]);
-  assert.deepEqual(removed.cells, [['a', 'c']]);
+  expect(removed.columns).toStrictEqual([100, 300]);
+  expect(removed.rows).toStrictEqual([30]);
+  expect(removed.cells).toStrictEqual([['a', 'c']]);
 });
 
 test('a column removed from no column is the last column', () => {
   const grid = gridOf([100, 200], [30], [['a', 'b']]);
   const removed = withColumnRemoved(grid, null);
-  assert.deepEqual(removed.columns, [100]);
-  assert.deepEqual(removed.cells, [['a']]);
+  expect(removed.columns).toStrictEqual([100]);
+  expect(removed.cells).toStrictEqual([['a']]);
 });
 
 test('a grid with one column left is kept as it is when a column is removed', () => {
   const grid = gridOf([100], [30], [['a']]);
-  assert.deepEqual(withColumnRemoved(grid, 0), grid);
-  assert.deepEqual(withColumnRemoved(grid, null), grid);
+  expect(withColumnRemoved(grid, 0)).toStrictEqual(grid);
+  expect(withColumnRemoved(grid, null)).toStrictEqual(grid);
 });
 
 test('a removed row takes its height and its cells out of the grid', () => {
   const grid = gridOf([100], [30, 40, 50], [['a'], ['b'], ['c']]);
   const removed = withRowRemoved(grid, 1);
-  assert.deepEqual(removed.rows, [30, 50]);
-  assert.deepEqual(removed.columns, [100]);
-  assert.deepEqual(removed.cells, [['a'], ['c']]);
+  expect(removed.rows).toStrictEqual([30, 50]);
+  expect(removed.columns).toStrictEqual([100]);
+  expect(removed.cells).toStrictEqual([['a'], ['c']]);
 });
 
 test('a row removed from no row is the last row', () => {
   const grid = gridOf([100], [30, 40], [['a'], ['b']]);
   const removed = withRowRemoved(grid, null);
-  assert.deepEqual(removed.rows, [30]);
-  assert.deepEqual(removed.cells, [['a']]);
+  expect(removed.rows).toStrictEqual([30]);
+  expect(removed.cells).toStrictEqual([['a']]);
 });
 
 test('a grid with one row left is kept as it is when a row is removed', () => {
   const grid = gridOf([100], [30], [['a']]);
-  assert.deepEqual(withRowRemoved(grid, 0), grid);
-  assert.deepEqual(withRowRemoved(grid, null), grid);
+  expect(withRowRemoved(grid, 0)).toStrictEqual(grid);
+  expect(withRowRemoved(grid, null)).toStrictEqual(grid);
 });
 
 test('a cell stepped forward moves along its row and into the next one', () => {
-  assert.deepEqual(nextCell(twoByTwoGrid(), { row: 0, column: 1 }, 1), { row: 1, column: 0 });
+  expect(nextCell(twoByTwoGrid(), { row: 0, column: 1 }, 1)).toStrictEqual({ row: 1, column: 0 });
 });
 
 test('a cell stepped forward at the end of the grid goes round to its start', () => {
-  assert.deepEqual(nextCell(twoByTwoGrid(), { row: 1, column: 1 }, 1), { row: 0, column: 0 });
+  expect(nextCell(twoByTwoGrid(), { row: 1, column: 1 }, 1)).toStrictEqual({ row: 0, column: 0 });
 });
 
 test('a cell stepped backward moves along its row and into the one before', () => {
-  assert.deepEqual(nextCell(twoByTwoGrid(), { row: 1, column: 0 }, -1), { row: 0, column: 1 });
+  expect(nextCell(twoByTwoGrid(), { row: 1, column: 0 }, -1)).toStrictEqual({ row: 0, column: 1 });
 });
 
 test('a cell stepped backward at the start of the grid goes round to its end', () => {
-  assert.deepEqual(nextCell(twoByTwoGrid(), { row: 0, column: 0 }, -1), { row: 1, column: 1 });
+  expect(nextCell(twoByTwoGrid(), { row: 0, column: 0 }, -1)).toStrictEqual({ row: 1, column: 1 });
 });
 
 test('a cell key names its row and its column', () => {
-  assert.equal(cellTextKey({ row: 2, column: 1 }), 'cell:2:1');
+  expect(cellTextKey({ row: 2, column: 1 })).toBe('cell:2:1');
 });
 
 test('a cell key reads back as the cell it names', () => {
   const cell = { row: 2, column: 1 };
-  assert.deepEqual(cellOfTextKey(cellTextKey(cell)), cell);
+  expect(cellOfTextKey(cellTextKey(cell))).toStrictEqual(cell);
 });
 
 test('a key that names no cell reads as none', () => {
-  assert.equal(cellOfTextKey('other:1:2'), null);
-  assert.equal(cellOfTextKey('cell:1'), null);
-  assert.equal(cellOfTextKey('cell:-1:2'), null);
-  assert.equal(cellOfTextKey('cell:a:b'), null);
-  assert.equal(cellOfTextKey('cell:1:2:3'), null);
+  expect(cellOfTextKey('other:1:2')).toBe(null);
+  expect(cellOfTextKey('cell:1')).toBe(null);
+  expect(cellOfTextKey('cell:-1:2')).toBe(null);
+  expect(cellOfTextKey('cell:a:b')).toBe(null);
+  expect(cellOfTextKey('cell:1:2:3')).toBe(null);
 });

@@ -113,23 +113,23 @@ const ticketDerivationInputKeys = {
 
 const ticketDerivationInputKeyList = Object.keys(ticketDerivationInputKeys) as Array<keyof TicketDerivationInput>;
 
+type TicketDerivationMemo = {
+  snapshot: TicketDerivationInput;
+  derivation: TicketDerivation;
+};
+
 /** One-entry pure memo; each ticket-store instance owns its own cache. */
 export function createTicketDerivationCache(): (input: TicketDerivationInput) => TicketDerivation {
-  let previousInput: TicketDerivationInput | undefined;
-  let previousResult: TicketDerivation | undefined;
+  let previous: TicketDerivationMemo | undefined;
 
   return (input) => {
-    if (
-      previousInput &&
-      previousResult &&
-      ticketDerivationInputKeyList.every((key) => Object.is(previousInput?.[key], input[key]))
-    ) {
-      return previousResult;
+    const cached = previous;
+    if (cached && ticketDerivationInputKeyList.every((key) => Object.is(cached.snapshot[key], input[key]))) {
+      return cached.derivation;
     }
 
-    const result = deriveOrderTicket(input);
-    previousInput = { ...input };
-    previousResult = result;
-    return result;
+    const derivation = deriveOrderTicket(input);
+    previous = { snapshot: { ...input }, derivation };
+    return derivation;
   };
 }

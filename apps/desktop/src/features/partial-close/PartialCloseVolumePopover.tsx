@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { formatVolume } from '../../shared/format';
 import { CloseKeepSlider } from './CloseKeepSlider';
 import {
@@ -21,16 +21,22 @@ interface PartialCloseVolumePopoverProps {
   onDismiss: () => void;
 }
 
+/**
+ * Brings the popover into view as its form attaches: the popover floats below its anchor inside a scrolling
+ * drawer, and for the last row it extends the drawer's scroll area rather than being clipped. React calls the
+ * returned cleanup instead of calling this attach half with `null` when the form goes away.
+ */
+function scrollFormIntoView(form: HTMLFormElement): () => void {
+  form.scrollIntoView({ block: 'nearest' });
+  return () => {
+    // Nothing to undo: a detached form has no scroll position left to restore.
+  };
+}
+
 /** Custom volume form: stepper, shortcut chips, close/keep bar, validation and Cancel / Close. */
 export function PartialCloseVolumePopover({ title, limits, onConfirm, onDismiss }: PartialCloseVolumePopoverProps) {
   const [value, setValue] = useState(() => presetVolume(limits, 50) ?? formatVolume(limits.min));
-  const formRef = useRef<HTMLFormElement>(null);
   useEscapeDismissal(onDismiss);
-  // The popover floats below its anchor inside a scrolling drawer; for the last row it extends
-  // the drawer's scroll area rather than being clipped, so bring it into view when it opens.
-  useEffect(() => {
-    formRef.current?.scrollIntoView({ block: 'nearest' });
-  }, []);
   const check = checkPartialVolume(limits, value);
   const message = check.ok ? undefined : partialVolumeMessage(check.issue, limits);
 
@@ -42,7 +48,7 @@ export function PartialCloseVolumePopover({ title, limits, onConfirm, onDismiss 
   };
 
   return (
-    <form ref={formRef} className="partial-popover" aria-label={title} onSubmit={submit}>
+    <form ref={scrollFormIntoView} className="partial-popover" aria-label={title} onSubmit={submit}>
       <div className="partial-popover-header">
         <strong>{title}</strong>
         <button type="button" className="partial-dismiss" aria-label="Dismiss partial close" onClick={onDismiss}>

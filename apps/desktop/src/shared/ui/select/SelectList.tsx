@@ -4,6 +4,7 @@ import { initialOptionIndex, movedOptionIndex, typedOptionIndex } from './select
 import type { SelectOption } from './selectOption';
 import { useOutsidePress } from '../popup/useOutsidePress';
 import { usePopupPlacement } from '../popup/usePopupPlacement';
+import { useEventCallback } from '../../identity/useEventCallback';
 
 export type { SelectOption };
 
@@ -45,9 +46,12 @@ export function SelectList({
   usePopupPlacement(anchorRef, listRef, { matchAnchorWidth: true });
   useOutsidePress(listRef, anchorRef, () => onClose(false));
 
-  useEffect(() => {
-    listRef.current?.focus();
-  }, []);
+  // The list takes the focus as it attaches to the page, and a ref callback is the one moment that also sees
+  // it leave again, so the focus is only ever asked of a list that is still there.
+  const attachList = useEventCallback((element: HTMLUListElement | null) => {
+    listRef.current = element;
+    element?.focus();
+  });
   useEffect(() => {
     document.getElementById(optionId(id, activeIndex))?.scrollIntoView({ block: 'nearest' });
   }, [id, activeIndex]);
@@ -103,7 +107,7 @@ export function SelectList({
 
   return createPortal(
     <ul
-      ref={listRef}
+      ref={attachList}
       id={id}
       className={`select-list popup-surface${listClassName ? ` ${listClassName}` : ''}`}
       role="listbox"

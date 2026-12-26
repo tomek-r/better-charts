@@ -9,7 +9,11 @@
   "scripts": {
     "build": "pnpm --filter better-charts build",
     "dev": "pnpm --filter better-charts dev",
+    "test:unit": "pnpm --filter better-charts test:unit",
     "test:e2e": "pnpm --filter better-charts test:e2e",
+    "test:mutation": "pnpm run --sequential --no-bail \"/^test:mutation:/\"",
+    "test:mutation:rust": "cargo mutants -p trading-core -p sqlite-store -j 4",
+    "test:mutation:web": "pnpm --filter better-charts test:mutation",
     "tauri": "pnpm --filter better-charts tauri",
     "check": "pnpm --filter better-charts check",
     "lint": "pnpm --filter better-charts lint",

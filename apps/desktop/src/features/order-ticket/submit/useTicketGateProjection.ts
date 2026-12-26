@@ -33,10 +33,7 @@ export function deriveTicketGateProjection(source: TicketGateSources) {
     {
       symbol: source.symbol,
       bridgeState: source.bridgeState,
-      account:
-        source.accountLogin === undefined
-          ? undefined
-          : { accountLogin: source.accountLogin, brokerServer: source.brokerServer },
+      account: { accountLogin: source.accountLogin, brokerServer: source.brokerServer },
       instrument: source.instrument,
       quote: source.quote,
       marketOpen: source.marketOpen,

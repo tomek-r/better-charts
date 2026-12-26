@@ -17,9 +17,6 @@ interface SharedBridgeHandlersDependencies {
 
 /** True when the bridge republished the account unchanged, so the store has nothing new to render. */
 export function sameAccountSnapshot(current: AccountSnapshot | undefined, next: AccountSnapshot): boolean {
-  if (!current) {
-    return false;
-  }
   return samePlainValue(current, next);
 }
 

@@ -4,6 +4,8 @@ target
 test-results
 playwright-report
 .e2e-bundle
+.stryker-tmp
+reports
 src-tauri
 mql5
 *.md

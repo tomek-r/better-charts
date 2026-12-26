@@ -1,4 +1,4 @@
-import { createContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import type { OpenPosition } from '../../shared/bridge/types';
@@ -104,20 +104,18 @@ export function ExecutionProvider({ children }: { children: ReactNode }) {
     requestCancelOrder: execution.requestCancelOrder,
     requestModifyDraft: execution.requestModifyDraft,
   });
-  const contextValue = useMemo(() => ({ store, actions }), [actions, store]);
+  // Both members keep their identity for the provider's whole life, so the value is built once and never
+  // rebuilt: every consumer of the context sees the same object on every render.
+  const [contextValue] = useState<ExecutionContextValue>(() => ({ store, actions }));
   // The confirmation sends the action it asked about and lets the dialog go.
-  const confirmPendingAction = () => {
-    const action = pendingAction;
+  const confirmPendingAction = (action: PendingPositionAction) => {
     setPendingAction(undefined);
-    if (!action) {
+    if (action.kind === 'close') {
+      const { position, volume } = action;
+      void execution.requestClosePosition('portfolio', position.positionId || position.ticket, undefined, volume);
       return;
     }
-    if (action.kind === 'reverse') {
-      void reversePosition(action.position);
-      return;
-    }
-    const { position, volume } = action;
-    void execution.requestClosePosition('portfolio', position.positionId || position.ticket, undefined, volume);
+    void reversePosition(action.position);
   };
 
   return (
@@ -128,7 +126,7 @@ export function ExecutionProvider({ children }: { children: ReactNode }) {
         <PositionActionConfirmDialog
           action={pendingAction}
           onCancel={() => setPendingAction(undefined)}
-          onConfirm={confirmPendingAction}
+          onConfirm={() => confirmPendingAction(pendingAction)}
         />
       ) : null}
     </ExecutionContext>
@@ -155,7 +153,7 @@ function ExecutionErrorNotice({ store }: { store: FieldStore<ExecutionStoreState
   return null;
 }
 
-export function useExecutionRuntime(): ExecutionCommandState {
+export function useExecutionRuntime(): ExecutionCommandState & ExecutionProviderActions {
   const { store, actions } = useExecutionContext('Execution hooks must be used inside ExecutionProvider.');
   const state = useStore(
     store,

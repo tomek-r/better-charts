@@ -90,9 +90,6 @@ export function useOrderTicketEntryEffects(ticket: OrderTicketEntryEffectsInput)
     // A switched-off exit keeps its price, so it must follow the quote too: otherwise it
     // comes back stale (a SELL stop below the market) when the user switches it on again.
     const shiftLevel = (value: string, update: (next: string) => void) => {
-      if (!value.trim()) {
-        return;
-      }
       const level = Number(value);
       if (Number.isFinite(level) && level > 0) {
         update(ticketPrice(level + delta, digits, tickSize));

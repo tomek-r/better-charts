@@ -58,26 +58,27 @@ function ActiveChartPartialClose({ stage, onStageChange }: { stage: PartialClose
     }
   }, [active, onStageChange]);
 
-  if (!active || !position || !limits) {
+  // The window is `position` and `limits`: `active` above is `stage` only while both are present.
+  if (!position || !limits) {
     return null;
   }
   // A preset asks first while one-click trading is off. The custom-volume form has already shown
   // the volume it will close, so its own Close button is the confirmation.
   const closePreset = (volume: string | null) => {
     onStageChange(undefined);
-    confirmPositionClose(active.positionId, volume);
+    confirmPositionClose(stage.positionId, volume);
   };
   const closeCustomVolume = (volume: string | null) => {
     onStageChange(undefined);
-    void requestClosePosition('portfolio', active.positionId, undefined, volume);
+    void requestClosePosition('portfolio', stage.positionId, undefined, volume);
   };
   return (
-    <ChartAnchoredPanel x={active.x} y={active.y} onDismiss={() => onStageChange(undefined)}>
-      {active.view === 'menu' ? (
+    <ChartAnchoredPanel x={stage.x} y={stage.y} onDismiss={() => onStageChange(undefined)}>
+      {stage.view === 'menu' ? (
         <PartialCloseMenu
           limits={limits}
           onClosePart={closePreset}
-          onCustomVolume={() => onStageChange({ ...active, view: 'custom-volume' })}
+          onCustomVolume={() => onStageChange({ ...stage, view: 'custom-volume' })}
         />
       ) : (
         <PartialCloseVolumePopover

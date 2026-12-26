@@ -7,11 +7,8 @@ interface PortfolioAccountIdentity {
   brokerServer: string;
 }
 
-function isSamePortfolioAccount(
-  first: PortfolioAccountIdentity,
-  second: PortfolioAccountIdentity | undefined,
-): boolean {
-  return first.accountLogin === second?.accountLogin && first.brokerServer === second?.brokerServer;
+function isSamePortfolioAccount(first: PortfolioAccountIdentity, second: PortfolioAccountIdentity): boolean {
+  return first.accountLogin === second.accountLogin && first.brokerServer === second.brokerServer;
 }
 
 /**
@@ -34,7 +31,8 @@ export function usePortfolioAccountResetEffect(session: Pick<BridgeSessionState,
     const previous = previousAccountRef.current;
     // The run's first account is no switch. Two brokers can report the same login and currency, so only
     // the login-and-server pair tells a switch apart.
-    const switchedAccount = previous !== undefined && !isSamePortfolioAccount(previous, identity);
+    const switchedAccount =
+      previous !== undefined && (identity === undefined || !isSamePortfolioAccount(previous, identity));
     previousAccountRef.current = identity;
     setPortfolio((current) => {
       if (!current || switchedAccount) {

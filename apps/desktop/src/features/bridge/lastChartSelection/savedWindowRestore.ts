@@ -71,13 +71,15 @@ interface LiveSessionWindow {
 interface SavedWindowWatch {
   window: LastChartSelection;
   accountKey: string;
-  epoch: number;
+  epoch: symbol;
   /** The series the bridge answers the window on, set once the window is asked for; a failure names it. */
   seriesTimeframe: string | undefined;
   /** When the window was last asked for, which its next ask waits the pace from. */
   askedAtMs: number;
   /** Set once a failure scheduled the next ask, so a waiting watch ignores further failures. */
   retryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** True while the host is reopening the window, so another window arriving first means it will not come. */
+  awaitsHostWindow: boolean;
 }
 
 export function createSavedWindowRestore(
@@ -115,16 +117,14 @@ export function createSavedWindowRestore(
     setSavedBarsShown,
   });
 
-  /** Bumped on every session reset, user pick and dispose: an older restore never finishes in a newer session. */
-  let sessionEpoch = 0;
+  /** A fresh session token on each reset, user pick or dispose: an older restore never finishes in a newer session. */
+  let sessionEpoch: symbol = Symbol('session');
   let restoreStage: SessionRestoreStage = 'undecided';
   let skipSavedWindow = false;
   /** Kept until the next session starts, however many states the bridge passes through before it. */
   let savedWindowRejected = false;
   let liveSessionWindow: LiveSessionWindow | undefined;
   let watch: SavedWindowWatch | undefined;
-  /** True while the watched window is the host's to open, so another window arriving first means it will not come. */
-  let awaitingHostWindow = false;
   /** True while the chart is held empty for a saved window the terminal does not offer. */
   let emptyChartHeld = false;
 
@@ -183,7 +183,7 @@ export function createSavedWindowRestore(
   ): LastChartSelection | undefined =>
     accountKey ? restorableSelection(session.selection.load(accountKey), supportedTimeframes) : undefined;
 
-  const isStale = (epoch: number): boolean => run.disposed || epoch !== sessionEpoch;
+  const isStale = (epoch: symbol): boolean => run.disposed || epoch !== sessionEpoch;
 
   /** Ends the notice's naming of the retried symbol once the retries it stood for are over. */
   const endRetriedSymbol = (): void => setRetriedSavedSymbol(undefined);
@@ -221,18 +221,25 @@ export function createSavedWindowRestore(
       clearTimeout(watch.retryTimer);
     }
     watch = undefined;
-    awaitingHostWindow = false;
   };
 
   /** Watches `window` as this session's own ask, from now on the pace its next ask waits. */
   const startWatch = (
     window: LastChartSelection,
     accountKey: string,
-    epoch: number,
+    epoch: symbol,
     seriesTimeframe: string | undefined,
   ): SavedWindowWatch => {
     forgetWatch();
-    watch = { window, accountKey, epoch, seriesTimeframe, askedAtMs: Date.now(), retryTimer: undefined };
+    watch = {
+      window,
+      accountKey,
+      epoch,
+      seriesTimeframe,
+      askedAtMs: Date.now(),
+      retryTimer: undefined,
+      awaitsHostWindow: false,
+    };
     return watch;
   };
 
@@ -249,12 +256,17 @@ export function createSavedWindowRestore(
   };
 
   /** True while the bridge names the series of the window this session watches, not another window's. */
-  const matchesWatchedSeries = (symbol: string | undefined, timeframe: string | undefined): boolean =>
-    watch !== undefined && watch.window.symbol === symbol && watch.seriesTimeframe === timeframe;
+  const matchesWatchedSeries = (
+    target: SavedWindowWatch,
+    symbol: string | undefined,
+    timeframe: string | undefined,
+  ): boolean => target.window.symbol === symbol && target.seriesTimeframe === timeframe;
 
   /** True when the live session showed the saved window: the host then reopens it on its own. */
   const liveSessionShowed = (saved: LastChartSelection, accountKey: string): boolean =>
-    liveSessionWindow?.accountKey === accountKey && isSameChartSelection(saved, liveSessionWindow.window);
+    liveSessionWindow?.accountKey === accountKey &&
+    liveSessionWindow.window.symbol === saved.symbol &&
+    liveSessionWindow.window.timeframe === saved.timeframe;
 
   /** False once the host opened another window; a tick-built chart shows its symbol's MT5 window first. */
   const hostMayStillReopen = (saved: LastChartSelection): boolean => {
@@ -266,7 +278,7 @@ export function createSavedWindowRestore(
     adapter: MarketAdapter,
     saved: LastChartSelection,
     accountKey: string,
-    epoch: number,
+    epoch: symbol,
   ): Promise<boolean> => {
     const attempt = startWatch(saved, accountKey, epoch, undefined);
     const listed = await brokerListsSymbol(saved.symbol);
@@ -296,15 +308,15 @@ export function createSavedWindowRestore(
   };
 
   /** Watches the window the host reopens as this session's own ask, so its failure is asked for again. */
-  const watchHostReopenedWindow = (saved: LastChartSelection, accountKey: string, epoch: number): void => {
-    startWatch(saved, accountKey, epoch, windowRequestOf(saved).timeframe);
-    awaitingHostWindow = true;
+  const watchHostReopenedWindow = (saved: LastChartSelection, accountKey: string, epoch: symbol): void => {
+    const watched = startWatch(saved, accountKey, epoch, windowRequestOf(saved).timeframe);
+    watched.awaitsHostWindow = true;
   };
 
   /** Returns whether the failed window is the watched one, which is asked for again. */
   const onWindowFailed = (symbol: string | undefined, timeframe: string | undefined): boolean => {
     const target = watch;
-    if (target === undefined || !matchesWatchedSeries(symbol, timeframe)) {
+    if (target === undefined || !matchesWatchedSeries(target, symbol, timeframe)) {
       return false;
     }
     // Named for as long as the retries last: the notice keeps the words between one ask and the next.
@@ -314,15 +326,16 @@ export function createSavedWindowRestore(
   };
 
   const onWindowAccepted = (symbol: string | undefined, timeframe: string | undefined): void => {
-    if (matchesWatchedSeries(symbol, timeframe)) {
+    const target = watch;
+    if (target !== undefined && matchesWatchedSeries(target, symbol, timeframe)) {
       // The retries are over, so the notice names no symbol again.
       endRetriedSymbol();
       forgetWatch();
       return;
     }
     // Nothing failed here, so the saved window is asked for at once rather than on the retry pace.
-    if (watch !== undefined && awaitingHostWindow) {
-      void retrySavedWindow(watch);
+    if (target !== undefined && target.awaitsHostWindow) {
+      void retrySavedWindow(target);
     }
   };
 
@@ -340,11 +353,12 @@ export function createSavedWindowRestore(
     supportedTimeframes: readonly string[] | undefined,
     startWindow: LastChartSelection | undefined,
   ): Promise<void> => {
-    if (restoreStage !== 'undecided') {
-      // A session that already decided only still owes the window it starts on.
-      if (restoreStage === 'waived') {
-        askStartWindow(adapter, startWindow);
-      }
+    // A session that already decided only still owes the window it starts on.
+    if (restoreStage === 'asked') {
+      return;
+    }
+    if (restoreStage === 'waived') {
+      askStartWindow(adapter, startWindow);
       return;
     }
     const epoch = sessionEpoch;
@@ -389,7 +403,7 @@ export function createSavedWindowRestore(
       return;
     }
     const accountKey = accountIdentityKey(account.accountLogin, account.brokerServer);
-    if (!accountKey || restoreStage !== 'undecided') {
+    if (!accountKey) {
       return;
     }
     await restoreSessionWindow(adapter, accountKey, state.supportedTimeframes, undefined);
@@ -446,7 +460,7 @@ export function createSavedWindowRestore(
     endRetriedSymbol();
     releaseEmptyChart();
     savedBarsPicture.clear();
-    sessionEpoch += 1;
+    sessionEpoch = Symbol('session');
     restoreStage = 'undecided';
     skipSavedWindow = savedWindowRejected;
     if (nextState === 'connected') {
@@ -462,7 +476,7 @@ export function createSavedWindowRestore(
     forgetWatch();
     endRetriedSymbol();
     // A pick takes the session over: every restore in flight is stale and no restore starts after it.
-    sessionEpoch += 1;
+    sessionEpoch = Symbol('session');
     restoreStage = 'asked';
   };
 
@@ -475,7 +489,7 @@ export function createSavedWindowRestore(
     endRetriedSymbol();
     releaseEmptyChart();
     savedBarsPicture.clear();
-    sessionEpoch += 1;
+    sessionEpoch = Symbol('session');
   };
 
   return {

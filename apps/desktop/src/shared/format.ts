@@ -1,3 +1,4 @@
+import { isPositiveFinite } from './finiteNumber';
 import { currencyFractionDigits } from './money';
 import type { BrokerSymbol, QuoteSnapshot } from './bridge/types';
 
@@ -84,7 +85,7 @@ export function deriveQuotePresentation(
 
 // Chart drag payloads carry numbers, but the wire grammar (order_decimal) forbids exponent notation and non-positive values. Normalize before drafting; undefined reads as "leave unchanged" so a level that cannot be expressed never reaches the backend as an invalid string.
 export function draftLevel(value: number | undefined): string | undefined {
-  if (value === undefined || !Number.isFinite(value) || value <= 0 || value >= 1e21) {
+  if (!isPositiveFinite(value) || value >= 1e21) {
     return undefined;
   }
   let text = String(value);
@@ -103,7 +104,7 @@ export function positiveTickSize(raw: string | undefined): number | undefined {
 }
 
 export function snapToTickSize(value: number, tickSize: number | undefined): number {
-  if (tickSize === undefined || !Number.isFinite(tickSize) || tickSize <= 0) {
+  if (!isPositiveFinite(tickSize)) {
     return value;
   }
   return Math.round(value / tickSize) * tickSize;
@@ -111,9 +112,6 @@ export function snapToTickSize(value: number, tickSize: number | undefined): num
 
 export function ticketPrice(value: number | string, digits: number | undefined, tickSize?: number): string {
   const price = Number(value);
-  if (!Number.isFinite(price) || price <= 0) {
-    return '';
-  }
   const snapped = snapToTickSize(price, tickSize);
   return Number.isFinite(snapped) && snapped > 0 ? String(Number(snapped.toFixed(digits ?? 2))) : '';
 }

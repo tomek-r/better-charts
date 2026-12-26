@@ -1,6 +1,6 @@
-import { useEffect } from 'react';
 import { useBridgeConnectionSelector } from '../../bridge/bridgeSelectors';
 import { BridgeRefusal, bridgeRefusal } from '../../../shared/bridge/bridgeRefusal';
+import { useLifetimeEffect } from '../../../shared/identity/useLifetimeEffect';
 import { LoadingMessage } from '../../../shared/ui/loading/LoadingMessage';
 import { useAppSettingsActions } from '../AppSettingsProvider';
 import { preloadSetupGuide } from './setup-guide-modal/LazySetupGuideModal';
@@ -55,8 +55,8 @@ export function BridgeSetupScreen() {
   const refusal = useBridgeConnectionSelector(({ status }) => bridgeRefusal(status));
   // The guide is where this screen leads, so its chunk loads while the screen shows:
   // "Open setup guide" then opens it without waiting for the code.
-  useEffect(() => {
+  useLifetimeEffect(() => {
     preloadSetupGuide();
-  }, []);
+  });
   return <SetupScreen notice={setupScreenNotice(refusal)} />;
 }

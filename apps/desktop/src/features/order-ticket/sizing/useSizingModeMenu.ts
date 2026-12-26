@@ -12,14 +12,14 @@ export function useSizingModeMenu() {
   const menuRef = useRef<HTMLDivElement>(null);
   const labelTriggerRef = useRef<HTMLButtonElement>(null);
   const indicatorTriggerRef = useRef<HTMLButtonElement>(null);
-  const lastTrigger = useRef<SizingModeTrigger>('label');
+  const lastTriggerWasIndicator = useRef(false);
   const toggleFrom = (trigger: SizingModeTrigger) => {
-    lastTrigger.current = trigger;
+    lastTriggerWasIndicator.current = trigger === 'indicator';
     setOpen((wasOpen) => !wasOpen);
   };
   const close = () => {
     setOpen(false);
-    (lastTrigger.current === 'indicator' ? indicatorTriggerRef.current : labelTriggerRef.current)?.focus();
+    (lastTriggerWasIndicator.current ? indicatorTriggerRef.current : labelTriggerRef.current)?.focus();
   };
   useEffect(() => {
     if (!open) {

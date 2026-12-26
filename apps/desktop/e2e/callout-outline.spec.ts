@@ -1,5 +1,4 @@
-import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { expect, test } from '@playwright/test';
 import type { PanePoint } from '../src/features/tools/geometry/lineGeometry';
 import { calloutHolds, calloutOutlineOf } from '../src/features/tools/notes/calloutOutline';
 import type { CalloutOutlineStep } from '../src/features/tools/notes/calloutOutline';
@@ -144,16 +143,16 @@ function baseOf(steps: readonly CalloutOutlineStep[], mark: PanePoint): readonly
 WEDGE_CASES.forEach(({ label, mark, base }) => {
   test(`draws the wedge base for a mark ${label}, closing on the spot it started from`, () => {
     const steps = calloutOutlineOf(BOX, RADIUS, mark);
-    assert.deepStrictEqual(baseOf(steps, mark), base);
+    expect(baseOf(steps, mark)).toStrictEqual(base);
     const walked = walkedPointsOf(steps);
-    assert.deepStrictEqual(walked[0], walked[walked.length - 1]);
+    expect(walked[0]).toStrictEqual(walked[walked.length - 1]);
   });
 });
 
 test('draws the rounded box alone for a mark inside it', () => {
   const steps = calloutOutlineOf(BOX, RADIUS, INNER_SPOT);
-  assert.equal(baseOf(steps, INNER_SPOT), null);
-  assert.deepStrictEqual(walkedPointsOf(steps), [
+  expect(baseOf(steps, INNER_SPOT)).toBe(null);
+  expect(walkedPointsOf(steps)).toStrictEqual([
     { x: 108, y: 100 },
     { x: 182, y: 100 },
     { x: 190, y: 108 },
@@ -168,17 +167,17 @@ test('draws the rounded box alone for a mark inside it', () => {
 
 test('rounds the corners by at most half the shorter side of the box', () => {
   const steps = calloutOutlineOf(BOX, 100, INNER_SPOT);
-  assert.deepStrictEqual(walkedPointsOf(steps)[0], { x: 130, y: 100 });
+  expect(walkedPointsOf(steps)[0]).toStrictEqual({ x: 130, y: 100 });
 });
 
 HIT_CASES.forEach(({ label, mark, inWedge, besideWedge }) => {
   test(`holds a spot in the wedge of a mark ${label}, and not a spot beside that wedge`, () => {
-    assert.equal(calloutHolds(inWedge.x, inWedge.y, BOX, RADIUS, mark), true);
-    assert.equal(calloutHolds(besideWedge.x, besideWedge.y, BOX, RADIUS, mark), false);
+    expect(calloutHolds(inWedge.x, inWedge.y, BOX, RADIUS, mark)).toBe(true);
+    expect(calloutHolds(besideWedge.x, besideWedge.y, BOX, RADIUS, mark)).toBe(false);
   });
 });
 
 test('holds a spot in the box itself, wherever the mark lies', () => {
-  assert.equal(calloutHolds(INNER_SPOT.x, INNER_SPOT.y, BOX, RADIUS, { x: 40, y: 130 }), true);
-  assert.equal(calloutHolds(INNER_SPOT.x, INNER_SPOT.y, BOX, RADIUS, INNER_SPOT), true);
+  expect(calloutHolds(INNER_SPOT.x, INNER_SPOT.y, BOX, RADIUS, { x: 40, y: 130 })).toBe(true);
+  expect(calloutHolds(INNER_SPOT.x, INNER_SPOT.y, BOX, RADIUS, INNER_SPOT)).toBe(true);
 });

@@ -289,18 +289,18 @@ interface OppositeOrder {
 }
 
 type CloseSignal =
-  | { kind: 'update'; commandId: string; status: string; message?: string | null }
+  | { kind?: undefined; commandId: string; status: string; message?: string | null }
   | { kind: 'error'; commandId: string; message: string }
   | { kind: 'disconnect' };
 
 type OrderCheckSignal =
-  { kind: 'result'; passed: boolean; draftId: string; message?: string | null } | { kind: 'error'; message: string };
+  { kind?: undefined; passed: boolean; draftId: string; message?: string | null } | { kind: 'error'; message: string };
 
 type OrderCheckOutcome =
   { readonly ok: true; readonly draftId: string } | { readonly ok: false; readonly reason: string };
 
 function closeUpdateSignal(update: CommandUpdate): CloseSignal {
-  return { kind: 'update', commandId: update.commandId, status: update.status, message: update.message };
+  return { commandId: update.commandId, status: update.status, message: update.message };
 }
 
 function closeErrorSignal(error: CommandError): CloseSignal {
@@ -355,7 +355,7 @@ function orderCheckResultSignal(result: OrderCheckResult, order: OppositeOrder):
   if (!belongsToOrder) {
     return undefined;
   }
-  return { kind: 'result', passed: result.checkPassed, draftId: result.draftId, message: result.comment };
+  return { passed: result.checkPassed, draftId: result.draftId, message: result.comment };
 }
 
 function orderCheckErrorSignal(error: OrderCheckError): OrderCheckSignal {
@@ -397,21 +397,19 @@ async function runSignalLeg<TSignal>(leg: SignalLeg<TSignal>): Promise<TSignal |
     return await leg.exchange(waiter);
   } finally {
     scope.dispose();
-    waiter.close();
   }
 }
 
 interface EventWaiterEntry<T> {
   predicate: (item: T) => boolean;
   settle: (item: T | undefined) => void;
-  timer?: ReturnType<typeof setTimeout>;
+  timer: ReturnType<typeof setTimeout>;
 }
 
 interface EventWaiter<T> {
   /** Takes an event, or nothing: an event this leg does not settle on is dropped. */
   push: (item: T | undefined) => void;
   next: (predicate: (item: T) => boolean, timeoutMs: number) => Promise<T | undefined>;
-  close: () => void;
 }
 
 /**
@@ -421,16 +419,9 @@ interface EventWaiter<T> {
 function createEventWaiter<T>(): EventWaiter<T> {
   const buffered: T[] = [];
   const entries: EventWaiterEntry<T>[] = [];
-  let closed = false;
 
   const settleEntry = (entry: EventWaiterEntry<T>, item: T | undefined): void => {
-    if (entry.timer !== undefined) {
-      clearTimeout(entry.timer);
-    }
-    const index = entries.indexOf(entry);
-    if (index >= 0) {
-      entries.splice(index, 1);
-    }
+    clearTimeout(entry.timer);
     entry.settle(item);
   };
 
@@ -440,14 +431,17 @@ function createEventWaiter<T>(): EventWaiter<T> {
       return Promise.resolve(ready);
     }
     return new Promise<T | undefined>((resolve) => {
-      const entry: EventWaiterEntry<T> = { predicate, settle: resolve };
-      entry.timer = setTimeout(() => settleEntry(entry, undefined), timeoutMs);
+      const entry: EventWaiterEntry<T> = {
+        predicate,
+        settle: resolve,
+        timer: setTimeout(() => settleEntry(entry, undefined), timeoutMs),
+      };
       entries.push(entry);
     });
   };
 
   const push = (item: T | undefined): void => {
-    if (closed || item === undefined) {
+    if (item === undefined) {
       return;
     }
     buffered.push(item);
@@ -458,11 +452,5 @@ function createEventWaiter<T>(): EventWaiter<T> {
     }
   };
 
-  const close = (): void => {
-    closed = true;
-    buffered.length = 0;
-    entries.length = 0;
-  };
-
-  return { push, next, close };
+  return { push, next };
 }

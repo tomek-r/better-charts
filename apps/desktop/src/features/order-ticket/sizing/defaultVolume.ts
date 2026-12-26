@@ -1,4 +1,5 @@
 import type { BrokerSymbol } from '../../../shared/bridge/types';
+import { isPositiveFinite } from '../../../shared/finiteNumber';
 import { formatVolume } from '../../../shared/format';
 
 /** Until symbol metadata arrives the ticket starts at one unit. */
@@ -14,8 +15,11 @@ export function unitsStepAttributes(instrument: Pick<BrokerSymbol, 'volumeMin' |
   max?: string;
   step: string;
 } {
-  const min = instrument ? formatVolume(instrument.volumeMin) : '';
-  if (!instrument || !(Number(min) > 0)) {
+  if (!instrument) {
+    return { step: 'any' };
+  }
+  const min = formatVolume(instrument.volumeMin);
+  if (!(Number(min) > 0)) {
     return { step: 'any' };
   }
   const max = formatVolume(instrument.volumeMax);
@@ -24,7 +28,9 @@ export function unitsStepAttributes(instrument: Pick<BrokerSymbol, 'volumeMin' |
 
 /** Default Units-mode volume: the symbol's minimum volume as a decimal string, else the fallback. */
 export function defaultOrderVolume(instrument: Pick<BrokerSymbol, 'volumeMin'> | undefined): string {
-  const minimum = instrument ? formatVolume(instrument.volumeMin) : '';
-  const value = Number(minimum);
-  return minimum !== '' && Number.isFinite(value) && value > 0 ? minimum : FALLBACK_ORDER_VOLUME;
+  if (!instrument) {
+    return FALLBACK_ORDER_VOLUME;
+  }
+  const minimum = formatVolume(instrument.volumeMin);
+  return isPositiveFinite(Number(minimum)) ? minimum : FALLBACK_ORDER_VOLUME;
 }

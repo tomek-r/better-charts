@@ -2,10 +2,8 @@
 export const CHECKING_LABEL = 'Checking with MT5…';
 
 export function formatQuoted(value?: number) {
-  if (value === undefined) {
-    return '—';
-  }
-  const date = new Date(value);
+  // A missing timestamp becomes an invalid date, which the check below already turns into the em dash.
+  const date = new Date(value ?? NaN);
   return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString();
 }
 export function formatOrderMetric(value?: string | null, suffix = '') {

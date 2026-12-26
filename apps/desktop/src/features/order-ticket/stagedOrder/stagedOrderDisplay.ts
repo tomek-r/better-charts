@@ -6,6 +6,7 @@ import type {
   RiskPreview,
   RiskSide,
 } from '../../../shared/bridge/types';
+import { isPositiveFinite } from '../../../shared/finiteNumber';
 import { formatSignedMoney } from '../../../shared/format';
 import { accountMoneyBasis, estimateLevelMoney } from '../../../shared/money';
 import { riskRewardRatio } from '../../../shared/trading/riskReward';
@@ -39,9 +40,10 @@ export interface StagedOrderDisplayInput {
  * broker sizing and submission keep their own freshness and execution gates. */
 export function deriveStagedOrderDisplay(input: StagedOrderDisplayInput) {
   const currency = input.account?.currency;
+  const currencyDigits = input.account?.currencyDigits;
   const entry = orderEntryPrice(input.orderKind, input.entry, input.limitPrice);
   const volume = Number(input.effectiveVolume);
-  const money = accountMoneyBasis(input.instrument, currency, input.account?.currencyDigits);
+  const money = accountMoneyBasis(input.instrument, currency, currencyDigits);
   const current = input.riskPreview;
   const currentMatches =
     input.unitsMode !== 'units' &&
@@ -72,13 +74,8 @@ export function deriveStagedOrderDisplay(input: StagedOrderDisplayInput) {
     const oldDistance = Number(previousLevel) - Number(preview.entry);
     const newDistance = Number(kind === 'sl' ? input.stopLoss : input.takeProfit) - Number(entry);
     const previousVolume = Number(preview.volume);
-    if (
-      !Number.isFinite(amount) ||
-      !Number.isFinite(oldDistance) ||
-      oldDistance === 0 ||
-      previousVolume <= 0 ||
-      !Number.isFinite(previousVolume)
-    ) {
+    // A zero distance divides to a non-finite projection, which the check below rejects.
+    if (!Number.isFinite(amount) || !Number.isFinite(oldDistance) || !isPositiveFinite(previousVolume)) {
       return undefined;
     }
     const projected = amount * (newDistance / oldDistance) * (volume / previousVolume);
@@ -94,18 +91,14 @@ export function deriveStagedOrderDisplay(input: StagedOrderDisplayInput) {
     (input.sizingFailed !== true && Boolean(previewMatches && preview && preview.volume === input.effectiveVolume));
 
   const levelAmount = (price: string, enabled: boolean): number | undefined => {
-    if (!enabled || !price.trim() || !money) {
+    if (!enabled || !money) {
       return undefined;
     }
     return estimateLevelMoney(Number(entry), Number(price), volume, input.riskSide, money);
   };
-  const stopSet =
-    input.slOn && input.stopLoss.trim() !== '' && Number(input.stopLoss) > 0 && Number.isFinite(Number(input.stopLoss));
-  const targetSet =
-    input.tpOn &&
-    input.takeProfit.trim() !== '' &&
-    Number(input.takeProfit) > 0 &&
-    Number.isFinite(Number(input.takeProfit));
+  // A blank level reads as zero, so the positive check already excludes it.
+  const stopSet = input.slOn && isPositiveFinite(Number(input.stopLoss));
+  const targetSet = input.tpOn && isPositiveFinite(Number(input.takeProfit));
   let loss: number | undefined;
   if (stopSet && sizedVolumeTrusted) {
     const projected = previewAmount('sl');
@@ -120,16 +113,13 @@ export function deriveStagedOrderDisplay(input: StagedOrderDisplayInput) {
     reward = previewAmount('tp') ?? levelAmount(input.takeProfit, input.tpOn);
   }
   // Risk budget is a ceiling, not the loss for the effective volume. Margin
-  // caps can reduce actual exposure well below that ceiling.
-  const estimate =
-    loss !== undefined && loss < 0 && reward !== undefined && reward >= 0
-      ? { estimatedRisk: String(-loss), estimatedReward: String(reward) }
-      : undefined;
+  // caps can reduce actual exposure well below that ceiling. riskRewardRatio
+  // ignores amounts that are missing (NaN), not a loss, or below zero, so the
+  // pair is offered as it is.
+  const estimate = { estimatedRisk: String(-(loss ?? NaN)), estimatedReward: String(reward ?? NaN) };
   return {
-    slMoney:
-      currency && loss !== undefined ? formatSignedMoney(loss, currency, input.account?.currencyDigits) : undefined,
-    tpMoney:
-      currency && reward !== undefined ? formatSignedMoney(reward, currency, input.account?.currencyDigits) : undefined,
+    slMoney: currency && loss !== undefined ? formatSignedMoney(loss, currency, currencyDigits) : undefined,
+    tpMoney: currency && reward !== undefined ? formatSignedMoney(reward, currency, currencyDigits) : undefined,
     riskRewardLabel:
       stopSet && targetSet
         ? riskRewardRatio(input.riskSide, entry, input.stopLoss, input.takeProfit, estimate)

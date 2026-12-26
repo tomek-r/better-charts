@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { focusCheckedRow } from './popupMenuKeys';
 import { useOutsidePress } from './useOutsidePress';
 import { usePopupPlacement } from './usePopupPlacement';
@@ -34,13 +34,14 @@ export function PopupMenuPanel({
   const menuRef = useRef<HTMLDivElement>(null);
   usePopupPlacement(triggerRef, menuRef);
   useOutsidePress(menuRef, triggerRef, onDismiss);
-  // The focus lands on the checked row as the menu opens, so the keys walk the rows straight away.
-  useLayoutEffect(() => {
-    focusCheckedRow(menuRef.current);
-  }, []);
+  // The menu hands the focus to its checked row as it attaches, so the keys walk the rows straight away.
+  const [attachMenu] = useState<(menu: HTMLDivElement | null) => void>(() => (menu: HTMLDivElement | null) => {
+    menuRef.current = menu;
+    focusCheckedRow(menu);
+  });
   return (
     <div
-      ref={menuRef}
+      ref={attachMenu}
       className={`popup-surface ${className}`}
       role="menu"
       aria-label={label}

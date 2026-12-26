@@ -7,6 +7,7 @@ import { deriveStagedOrderDisplay } from '../src/features/order-ticket/stagedOrd
 import { deriveOrderRiskBasis } from '../src/features/order-ticket/sizing/riskBasis';
 import { gotoWithStub, stubInvocations } from './helpers/tauriStub';
 import { openTradePanel } from './helpers/panel';
+import { goldBrokerSymbol } from './helpers/goldFixtures';
 
 test('a percentage budget below currency precision still requests native sizing', async ({ page }) => {
   await gotoWithStub(page);
@@ -162,27 +163,14 @@ test('money labels follow the currency fractional precision', () => {
 });
 
 test.describe('staged order money labels follow the sized volume', () => {
-  const instrument = {
+  const instrument = goldBrokerSymbol({
     symbol: 'GOLD.pro',
-    description: 'Gold',
-    digits: 2,
     tickSize: '0.01',
     pointSize: '0.01',
     contractSize: '100',
-    volumeMin: '0.01',
-    volumeMax: '100',
-    volumeStep: '0.01',
-    tradeMode: 4,
-    stopsLevel: 0,
-    freezeLevel: 0,
-    fillingMode: 1,
-    orderMode: 127,
-    expirationMode: 15,
-    tradeExecution: 2,
-    tickValueCurrency: 'PLN',
     tickValueProfit: '3.88',
     tickValueLoss: '3.88',
-  };
+  });
   const base = {
     instrument,
     account: { currency: 'PLN', currencyDigits: 2 },

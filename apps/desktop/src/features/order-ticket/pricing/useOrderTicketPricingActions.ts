@@ -60,7 +60,8 @@ export function useOrderTicketPricingActions(bridgeStores: BridgeSessionStores, 
       if (!(price > 0)) {
         return null;
       }
-      return String(Number(price.toFixed(instrument?.digits ?? 2)));
+      const digits = priceDigitsFor(instrument, bridgeStores.quote.getState().quote);
+      return String(Number(price.toFixed(digits)));
     },
     [bridgeStores, stores.draft],
   );

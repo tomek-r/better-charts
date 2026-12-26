@@ -27,6 +27,7 @@ type RejectionFields = Pick<CommandUpdate, 'retcode' | 'message'>;
 /** Sentence shown when a command is rejected; the EA message plus a hint for known retcodes. */
 export function describeRejection({ retcode, message }: RejectionFields): string {
   const reported = message?.trim() || `Order rejected by MT5 (code ${retcode ?? 'unknown'}).`;
-  const hint = retcode == null ? undefined : RETCODE_HINTS[retcode];
+  // A missing retcode becomes NaN, a key no recorded code can match, so it simply has no hint.
+  const hint: string | undefined = RETCODE_HINTS[retcode ?? Number.NaN];
   return hint ? `${reported} ${hint}` : reported;
 }
