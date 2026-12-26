@@ -187,6 +187,33 @@ fn switching_queues_the_new_charts_feed() {
 }
 
 #[test]
+fn switching_looks_up_the_symbol_the_new_chart_selected() {
+    let bridge = ready_bridge_for("NAS");
+    open_background_chart(&bridge, Some("EURUSD"), Some("M5"));
+
+    show_both_charts(&bridge, SECOND_CHART).unwrap();
+
+    let second = bridge.for_chart(Some(SECOND_CHART)).unwrap();
+    let lookup = second.pending_symbol_info.lock().unwrap().clone();
+    assert_eq!(
+        lookup.map(|request| request.symbol).as_deref(),
+        Some("EURUSD")
+    );
+}
+
+#[test]
+fn switching_after_the_session_ended_drops_the_queued_feed() {
+    let bridge = ready_bridge_for("NAS");
+    open_background_chart(&bridge, Some("EURUSD"), Some("M5"));
+    *bridge.current_session.lock().unwrap() = None;
+    *bridge.pending_chart_feed.lock().unwrap() = Some(chart_feed("NAS", "M5"));
+
+    show_both_charts(&bridge, SECOND_CHART).unwrap();
+
+    assert!(bridge.pending_chart_feed.lock().unwrap().is_none());
+}
+
+#[test]
 fn switching_to_a_chart_without_a_window_drops_the_previous_feed() {
     let bridge = ready_bridge_for("NAS");
     open_background_chart(&bridge, None, None);

@@ -96,8 +96,8 @@ pub(crate) fn get_portfolio_snapshot(state: State<'_, BridgeState>) -> Option<Po
 }
 
 #[tauri::command]
-pub(crate) fn request_history(
-    app: tauri::AppHandle,
+pub(crate) fn request_history<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     state: State<'_, BridgeState>,
     chart_id: Option<String>,
     symbol: String,
@@ -358,8 +358,8 @@ impl LiveWindowRequest {
 /// omitting both asks for a one-off profile, while a live end requires a key.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn request_tick_profile(
-    app: tauri::AppHandle,
+pub(crate) fn request_tick_profile<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     state: State<'_, BridgeState>,
     chart_id: Option<String>,
     symbol: String,
@@ -556,8 +556,8 @@ pub(crate) fn request_tick_profile_inner(
 }
 
 #[tauri::command]
-pub(crate) fn cancel_tick_profile(
-    app: tauri::AppHandle,
+pub(crate) fn cancel_tick_profile<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     state: State<'_, BridgeState>,
     chart_id: Option<String>,
 ) -> Result<(), String> {
@@ -606,8 +606,8 @@ pub(super) fn cancel_tick_profile_locked(state: &BridgeState) -> Option<TickProf
 }
 
 #[tauri::command]
-pub(crate) fn search_symbols(
-    app: tauri::AppHandle,
+pub(crate) fn search_symbols<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     state: State<'_, BridgeState>,
     query: String,
     limit: u8,

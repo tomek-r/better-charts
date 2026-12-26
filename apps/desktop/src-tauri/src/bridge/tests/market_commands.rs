@@ -6,11 +6,14 @@ use super::common::*;
 use super::*;
 use crate::bridge::indicator_series::series_slots;
 use crate::bridge::indicator_ticks::ticks_slots;
-use crate::bridge::state::MarketSnapshot;
+use crate::bridge::state::{tauri_events, MarketSnapshot};
+use crate::chart_footprint::footprint_settings;
+use crate::chart_footprint::set_chart_footprint;
 use std::time::Instant;
 use tauri::test::{mock_app, MockRuntime};
-use tauri::{App, Manager};
+use tauri::{App, Listener, Manager};
 use trading_core::protocol::PortfolioSnapshot;
+use trading_core::volume_profile::RowLayout;
 
 /// An app over `bridge`, connected to a terminal that serves M5 on NAS.
 fn app_over(bridge: &BridgeState) -> App<MockRuntime> {
@@ -101,4 +104,109 @@ fn indicator_reads_wait_for_the_terminal_under_their_key() {
         .claim_next(&bridge.next_request_id, Instant::now())
         .expect("the queued ticks go out");
     assert_eq!(ticks.request.key, "volume-100");
+}
+
+/// The payloads the frontend receives under `event` from here on.
+fn received(app: &App<MockRuntime>, event: &str) -> Arc<Mutex<Vec<String>>> {
+    let payloads = Arc::new(Mutex::new(Vec::new()));
+    let sink = payloads.clone();
+    app.listen_any(event, move |event| {
+        sink.lock().unwrap().push(event.payload().to_owned());
+    });
+    payloads
+}
+
+#[test]
+fn bridge_events_reach_the_frontend() {
+    let app = mock_app();
+    let received = received(&app, "bridge-status");
+    tauri_events(app.handle()).emit_json("bridge-status", r#"{"state":"connected"}"#.into());
+    assert_eq!(*received.lock().unwrap(), [r#"{"state":"connected"}"#]);
+}
+
+#[test]
+fn a_new_chart_window_waits_for_the_terminal() {
+    let bridge = ready_state_with_result(order_check_result_for_test());
+    let app = app_over(&bridge);
+    request_history(
+        app.handle().clone(),
+        app.state(),
+        None,
+        "NAS".into(),
+        "M5".into(),
+        300,
+    )
+    .unwrap();
+    let window = bridge.pending_history.lock().unwrap().clone().unwrap();
+    assert_eq!((window.symbol.as_str(), window.bars), ("NAS", 300));
+}
+
+#[test]
+fn a_tick_profile_loads_until_it_is_cancelled() {
+    let bridge = ready_state_with_result(order_check_result_for_test());
+    let app = app_over(&bridge);
+    let cancelled = received(&app, "tick-profile-cancelled");
+    request_tick_profile(
+        app.handle().clone(),
+        app.state(),
+        None,
+        "NAS".into(),
+        1_000,
+        2_000,
+        RowLayout::default(),
+        70,
+        None,
+        None,
+    )
+    .unwrap();
+    let loading = || bridge.tick_controller.lock().unwrap().active.is_some();
+    assert!(loading());
+
+    cancel_tick_profile(app.handle().clone(), app.state(), None).unwrap();
+    assert!(!loading());
+    assert_eq!(cancelled.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_symbol_search_waits_for_the_terminal() {
+    let bridge = ready_state_with_result(order_check_result_for_test());
+    let app = app_over(&bridge);
+    search_symbols(app.handle().clone(), app.state(), "eur".into(), 10).unwrap();
+    let search = bridge.pending_symbol_search.lock().unwrap().clone();
+    assert_eq!(search.unwrap().query, "eur");
+}
+
+#[test]
+fn showing_charts_switches_the_active_chart() {
+    let bridge = ready_state_with_result(order_check_result_for_test());
+    let app = app_over(&bridge);
+    show_charts(
+        app.handle().clone(),
+        app.state(),
+        vec!["main".into(), "second-chart".into()],
+        "second-chart".into(),
+    )
+    .unwrap();
+    assert!(bridge
+        .for_chart(Some("second-chart"))
+        .unwrap()
+        .is_active_chart());
+}
+
+#[tokio::test]
+async fn the_footprint_command_turns_the_footprint_on_and_off() {
+    let bridge = ready_state_with_result(order_check_result_for_test());
+    let app = app_over(&bridge);
+    let settings = serde_json::from_value(serde_json::json!({
+        "rowSize": { "kind": "manual", "ticksPerRow": 1 },
+        "vaPercent": "70",
+        "imbalancePercent": "300",
+    }))
+    .unwrap();
+    for (settings, enabled) in [(Some(settings), true), (None, false)] {
+        set_chart_footprint(app.handle().clone(), app.state(), None, settings)
+            .await
+            .unwrap();
+        assert_eq!(footprint_settings(&bridge).is_some(), enabled);
+    }
 }
