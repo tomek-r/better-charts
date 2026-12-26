@@ -1076,3 +1076,16 @@ async fn a_load_without_a_live_end_seeds_nothing() {
     assert_no_queued_read(&bridge.state, "a one-off profile is not kept live");
     assert!(bridge.recorded.named(TICK_PROFILE_LIVE_EVENT).is_empty());
 }
+
+#[tokio::test]
+async fn a_tick_error_of_an_unexpected_code_is_refused() {
+    let bridge = ProfileBridge::live_profile();
+    accept_chart_quote(&bridge);
+    let request_id = claim_live_page(&bridge.state);
+    let mut error = failed_read_envelope(&request_id);
+    error.payload["code"] = "INVALID_MESSAGE".into();
+    assert!(matches!(
+        tick_history_error(&bridge.inbound(), error).await,
+        InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, _)
+    ));
+}

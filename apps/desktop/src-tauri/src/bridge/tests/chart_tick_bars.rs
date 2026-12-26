@@ -2334,15 +2334,14 @@ fn the_tick_chart_commands_show_and_stop_the_chart_s_read() {
         )
         .await
         .expect("the chart shows its ticks");
-        let asked = claim_next_tick_request(&state, &state.next_request_id, Instant::now());
-        assert!(asked.is_some(), "the newest ticks are asked for");
+        assert!(state.chart_tick_read.lock().unwrap().is_some());
         let no_bars =
             request_older_chart_tick_bars(app.handle().clone(), app.state(), None, Some(0)).await;
         assert!(no_bars.is_err());
         stop_chart_tick_bars(app.state(), None)
             .await
             .expect("the chart stops its ticks");
-        assert_no_tick_request(&state);
+        assert!(state.chart_tick_read.lock().unwrap().is_none());
     });
 }
 
@@ -2375,4 +2374,31 @@ fn forming_volume_kind(real_volume: u64) -> serde_json::Value {
 fn a_tick_chart_weighs_trades_by_real_volume_only_while_the_symbol_reports_some() {
     assert_eq!(forming_volume_kind(0), "ticks");
     assert_eq!(forming_volume_kind(2), "real");
+}
+
+#[test]
+fn a_read_that_does_not_follow_the_feed_is_left_to_the_ea() {
+    let (state, recorded) = tick_chart_state();
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    *state.tick_stream.lock().unwrap() = true;
+    let from_ms = NOW_MS - MINUTE_MS;
+    state.live_ticks.lock().unwrap().retain_from(Some(from_ms));
+    stream_ticks(&state, from_ms, NOW_MS, &live_feed(NOW_MS - 1));
+    let request = IndicatorTicksRequest::build(
+        "indicator".into(),
+        SYMBOL.into(),
+        from_ms,
+        NOW_MS,
+        PAGE_BOUND,
+        PAGE_BOUND,
+    );
+    let request = request.expect("a valid read");
+    let streamed = state.live_ticks.lock().unwrap().answer(&request.page);
+    assert!(streamed.is_some(), "the stream holds the whole window");
+    ticks_slots(&state).queue(request);
+
+    answer_streamed_reads(&state, &events, SESSION);
+
+    let asked = claim_next_tick_request(&state, &state.next_request_id, Instant::now());
+    assert_eq!(asked.expect("still queued").request.key, "indicator");
 }

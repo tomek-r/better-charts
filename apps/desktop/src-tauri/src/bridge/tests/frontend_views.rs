@@ -66,7 +66,7 @@ fn symbol_search_view_uses_frontend_camel_case_shape() {
 
 #[test]
 fn symbol_info_accepts_only_the_current_expected_request() {
-    let state = BridgeState::default();
+    let state = BridgeState::with_symbol_cache_path(None);
     let request = SymbolInfoRequest {
         symbol: "NAS100".into(),
     };

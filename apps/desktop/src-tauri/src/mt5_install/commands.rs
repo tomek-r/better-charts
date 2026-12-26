@@ -458,7 +458,7 @@ pub(crate) fn choose_mt5_installation(
 
 /// Hands the MT5 paths now in force to the process manager, so the next manual start,
 /// stop or restart uses a path a pick or an install just stored.
-fn apply_saved_paths_to_backend(app: &AppHandle) {
+pub(super) fn apply_saved_paths_to_backend<R: tauri::Runtime>(app: &AppHandle<R>) {
     let backend_config = app.state::<AppSettingsState>().backend_config();
     app.state::<Mt5BackendState>().reconfigure(backend_config);
 }
@@ -525,7 +525,11 @@ fn bridge_session(bridge: &BridgeState) -> (bool, Option<String>) {
 /// the preset holds the bridge token. Best effort, and only a *new* bridge session
 /// counts, so the files stay on disk until MT5 has started — even while the session
 /// the restart replaced is still reported as connected.
-fn spawn_startup_cleanup(bridge: BridgeState, files: StartupFiles, replaced: Option<String>) {
+pub(super) fn spawn_startup_cleanup(
+    bridge: BridgeState,
+    files: StartupFiles,
+    replaced: Option<String>,
+) {
     let policy = RestartPolicy::default();
     tauri::async_runtime::spawn(async move {
         let polls = poll_count(policy.cleanup_poll, policy.cleanup_timeout);

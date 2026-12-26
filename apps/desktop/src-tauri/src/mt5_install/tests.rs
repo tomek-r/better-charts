@@ -2528,9 +2528,8 @@ fn a_data_folder_without_the_advisor_refuses_the_restart_before_anything_is_writ
     assert!(!expected.preset.exists(), "the preset is not written");
 }
 
-#[test]
-fn the_cleanup_deletes_every_startup_file() {
-    let fixture = TempFolder::new("restart-cleanup");
+/// The startup files a restart of the installation in `fixture` leaves on disk.
+fn written_startup_files(fixture: &TempFolder) -> StartupFiles {
     let install_folder = fixture.folder(INSTALL_FOLDER_IN_PREFIX);
     let mql5 = install_folder.join("MQL5");
     create_folder(&mql5);
@@ -2543,6 +2542,33 @@ fn the_cleanup_deletes_every_startup_file() {
     write_atomically(&files.preset, b"leftover preset").expect("the preset is writable");
     write_atomically(&files.handoff_template, b"leftover template")
         .expect("the template is writable");
+    files
+}
+
+#[test]
+fn the_startup_files_go_once_the_restarted_terminal_has_its_own_session() {
+    let fixture = TempFolder::new("restart-new-session");
+    let files = written_startup_files(&fixture);
+    let bridge = crate::bridge::state::BridgeState::with_symbol_cache_path(None);
+    bridge.status.lock().unwrap().state = crate::bridge::state::BridgeConnectionState::Connected;
+    *bridge.current_session.lock().unwrap() = Some("new".into());
+
+    spawn_startup_cleanup(bridge, files.clone(), Some("old".into()));
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while files.preset.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        !files.preset.exists(),
+        "the preset holding the token is gone"
+    );
+}
+
+#[test]
+fn the_cleanup_deletes_every_startup_file() {
+    let fixture = TempFolder::new("restart-cleanup");
+    let files = written_startup_files(&fixture);
 
     remove_startup_files(&files);
 
@@ -2677,4 +2703,26 @@ fn the_guide_lists_the_picked_installation_first_and_opens_its_folder() {
         mt5_picker_start_folder(app.state(), app.state()),
         Some(folder.to_string_lossy().into_owned())
     );
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_stored_terminal_path_reaches_the_process_manager() {
+    use crate::mt5_backend::Mt5BackendState;
+    use tauri::Manager;
+    let settings = crate::app_settings::AppSettingsState::resolve(
+        None,
+        std::collections::HashMap::from([("MT5_TERMINAL_EXE".into(), TERMINAL_EXE.into())]),
+        None,
+    );
+    let stored = settings.backend_config();
+    let app = tauri::test::mock_app();
+    app.manage(settings);
+    app.manage(Mt5BackendState::new(Mt5BackendConfig::resolve(&|_| None)));
+    let backend = app.state::<Mt5BackendState>();
+    assert_ne!(backend.config(), stored);
+
+    apply_saved_paths_to_backend(app.handle());
+
+    assert_eq!(backend.config(), stored);
 }
