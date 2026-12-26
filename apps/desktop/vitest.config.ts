@@ -13,5 +13,11 @@ export default defineConfig({
     ],
   },
   // Unit tests of hooks and components ask for the simulated page themselves: `// @vitest-environment jsdom`.
-  test: { include: ['unit/**/*.test.{ts,tsx}', 'e2e/**/*.spec.ts'], environment: 'node' },
+  test: {
+    include: ['unit/**/*.test.{ts,tsx}', 'e2e/**/*.spec.ts'],
+    environment: 'node',
+    setupFiles: ['unit/helpers/canvasSetup.ts'],
+    // Tests provoke errors on purpose, and React and the Tauri mock log them: only a failing test shows its output.
+    silent: 'passed-only',
+  },
 });
