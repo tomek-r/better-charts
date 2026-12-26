@@ -223,6 +223,21 @@ fn a_request_refused_for_another_symbol_keeps_the_previous_window() {
     assert!(wants_live_profile(&state, &window_request()));
 }
 
+// Not on Windows, for the reason `order_commands` gives.
+#[cfg(not(windows))]
+#[test]
+fn the_release_command_drops_the_window_of_its_key() {
+    use tauri::Manager;
+    let state = live_state(false);
+    start_live_window(&state, WINDOW_KEY, LIVE_UNTIL_MS);
+    let app = tauri::test::mock_app();
+    app.manage(state.clone());
+
+    release_live_tick_profile(app.state(), None, WINDOW_KEY.into()).unwrap();
+
+    assert!(!wants_live_profile(&state, &window_request()));
+}
+
 #[test]
 fn releasing_a_key_drops_only_its_window() {
     let state = live_state(false);

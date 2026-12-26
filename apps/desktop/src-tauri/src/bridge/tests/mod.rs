@@ -20,6 +20,8 @@ mod live_window_lifecycle;
 mod live_window_pacing;
 mod live_window_sharing;
 mod live_windows;
+#[cfg(not(windows))]
+mod market_commands;
 mod market_data;
 mod order_check;
 #[cfg(not(windows))]
