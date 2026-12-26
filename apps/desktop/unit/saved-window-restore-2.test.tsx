@@ -252,6 +252,15 @@ const REOPEN_CASES: readonly ReopenCase[] = [
     asks: [SAVED_M1_ASK],
   },
   {
+    name: 'a window whose timeframe the live session showed for another symbol',
+    live: { ...SAVED, symbol: 'GBPUSD' },
+    liveIsTickInterval: false,
+    stored: { [SAVED_ACCOUNT_KEY]: SAVED },
+    account: SAVED_ACCOUNT,
+    shown: undefined,
+    asks: [SAVED_ASK],
+  },
+  {
     name: 'a window another account saved',
     live: SAVED,
     liveIsTickInterval: false,

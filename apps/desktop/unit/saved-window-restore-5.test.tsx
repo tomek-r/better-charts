@@ -216,6 +216,13 @@ const REOPEN_CASES: readonly ReopenCase[] = [
     sameBridgeIdentity: false,
     owesSavedWindow: true,
   },
+  {
+    name: 'a live session that showed another symbol on the saved timeframe leaves the saved window owed',
+    liveWindow: { ...SAVED_WINDOW, symbol: 'GBPUSD' },
+    nextState: 'disconnected',
+    sameBridgeIdentity: false,
+    owesSavedWindow: true,
+  },
 ];
 
 for (const reopenCase of REOPEN_CASES) {
