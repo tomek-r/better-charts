@@ -1006,3 +1006,25 @@ async fn an_outdated_history_reader_replaces_an_earlier_outdated_report() {
     assert!(status.component_outdated);
     assert_ne!(status.message.as_deref(), Some("an earlier report"));
 }
+
+#[tokio::test]
+async fn a_malformed_footprint_answer_is_refused_as_a_footprint_answer() {
+    let mut attached = attach_history_reader().await;
+    attached
+        .service
+        .send(BridgeClient::envelope(
+            MessageType::TickFootprintHistorySnapshot,
+            "malformed-footprint",
+            Some(&attached.handshake.session),
+            serde_json::json!({}),
+        ))
+        .await
+        .unwrap();
+    let refusal = attached.service.recv(FRAME_DEADLINE).await;
+    let refusal = refusal.expect("the refusal frame");
+    assert_eq!(refusal.payload["code"], "INVALID_MESSAGE");
+    assert_ne!(
+        refusal.payload["message"], "unsupported history message",
+        "the history connection carries footprint answers"
+    );
+}
