@@ -223,6 +223,21 @@ fn a_request_refused_for_another_symbol_keeps_the_previous_window() {
     assert!(wants_live_profile(&state, &window_request()));
 }
 
+// Not on Windows, for the reason `order_commands` gives.
+#[cfg(not(windows))]
+#[test]
+fn the_release_command_drops_the_window_of_its_key() {
+    use tauri::Manager;
+    let state = live_state(false);
+    start_live_window(&state, WINDOW_KEY, LIVE_UNTIL_MS);
+    let app = tauri::test::mock_app();
+    app.manage(state.clone());
+
+    release_live_tick_profile(app.state(), None, WINDOW_KEY.into()).unwrap();
+
+    assert!(!wants_live_profile(&state, &window_request()));
+}
+
 #[test]
 fn releasing_a_key_drops_only_its_window() {
     let state = live_state(false);
@@ -729,6 +744,11 @@ async fn a_page_the_read_cannot_answer_drops_the_live_profile() {
         InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, _)
     ));
 
+    assert_eq!(
+        bridge.state.profile_live.lock().unwrap().live_edge_ms(),
+        None,
+        "the window no longer follows the feed"
+    );
     accept_chart_quote(&bridge);
     assert_no_queued_read(&bridge.state, "a dropped profile asks for no more ticks");
     assert!(bridge.recorded.named(TICK_PROFILE_LIVE_EVENT).is_empty());
@@ -1055,4 +1075,17 @@ async fn a_load_without_a_live_end_seeds_nothing() {
     accept_chart_quote(&bridge);
     assert_no_queued_read(&bridge.state, "a one-off profile is not kept live");
     assert!(bridge.recorded.named(TICK_PROFILE_LIVE_EVENT).is_empty());
+}
+
+#[tokio::test]
+async fn a_tick_error_of_an_unexpected_code_is_refused() {
+    let bridge = ProfileBridge::live_profile();
+    accept_chart_quote(&bridge);
+    let request_id = claim_live_page(&bridge.state);
+    let mut error = failed_read_envelope(&request_id);
+    error.payload["code"] = "INVALID_MESSAGE".into();
+    assert!(matches!(
+        tick_history_error(&bridge.inbound(), error).await,
+        InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, _)
+    ));
 }

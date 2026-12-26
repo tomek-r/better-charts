@@ -131,3 +131,6 @@ pub(crate) async fn clear_tick_store(
 ) -> Result<(), String> {
     state.clear().await
 }
+
+#[cfg(all(test, not(windows)))]
+mod command_tests;

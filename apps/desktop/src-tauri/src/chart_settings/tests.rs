@@ -5,11 +5,11 @@ use super::{
     error::ChartSettingsError,
     settings_document::{SettingsDocument, MAX_SETTINGS_BYTES},
     sqlite_settings_store::{seed_first_chart, SqliteChartSettingsStore},
-    store::ChartSettingsStore,
+    store::{ChartSettingsStore, UnavailableChartSettingsStore},
 };
 use crate::chart_database::{self, ChartScope};
 use serde_json::{json, Value};
-use sqlite_store::{rusqlite::params, Outcome, SqliteDatabase};
+use sqlite_store::{rusqlite::params, Outcome, SqliteDatabase, StoreError};
 use std::sync::Arc;
 
 /// The account the stub's bridge reports, spelled the way the frontend scopes it.
@@ -186,4 +186,20 @@ fn a_settings_document_is_one_json_object() {
             "{refused} is refused"
         );
     }
+}
+
+#[test]
+fn a_document_of_exactly_32_kib_is_accepted() {
+    let full = document(json!({ "payload": "x".repeat(32 * 1024 - 14) }));
+    assert_eq!(full.to_text().len(), 32_768);
+}
+
+#[test]
+fn a_store_that_could_not_be_opened_refuses_every_call() {
+    let scope = seeded_scope(&store(), ACCOUNT_KEY, "EURUSD");
+    let store = UnavailableChartSettingsStore::for_failure(StoreError::Corrupt);
+    assert!(store.load_settings(&scope).is_err());
+    assert!(store
+        .save_overrides(&scope, &document(json!({"theme": "dark"})))
+        .is_err());
 }

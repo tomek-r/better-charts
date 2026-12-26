@@ -616,4 +616,18 @@ mod tests {
             .expect("the live profile's edge bounds the buffer");
         assert_eq!(times(&kept), [PROFILE_EDGE_MS, STREAM_TO_MS - 1]);
     }
+
+    #[test]
+    fn an_answer_holds_as_many_ticks_as_the_request_allows_and_no_more() {
+        let mut stream = LiveTickStream::default();
+        stream.retain_from(Some(0));
+        stream.extend(&frame(SYMBOL, 100, 300, &[150, 200]));
+        let answered = stream.answer(&request(SYMBOL, 100, 300, 2));
+        assert_eq!(answered.map(|page| times(&page)), Some(vec![150, 200]));
+        assert!(stream.answer(&request(SYMBOL, 100, 300, 1)).is_none());
+        assert!(
+            stream.answer(&request(SYMBOL, 250, 300, 0)).is_none(),
+            "a request of no ticks is invalid"
+        );
+    }
 }

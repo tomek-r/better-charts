@@ -270,3 +270,66 @@ fn an_unanswered_read_is_forgotten_after_the_answer_timeout() {
         .next_read(QUOTE_AFTER_END, now + crate::bridge::TICK_ANSWER_TIMEOUT)
         .is_some());
 }
+
+#[test]
+fn a_window_is_read_only_once_a_quote_passed_its_end() {
+    let mut slot = slot_with(&["a"]);
+    assert!(slot.next_read(END, Instant::now()).is_none());
+    assert!(slot.next_read(END + 1, Instant::now()).is_some());
+}
+
+#[test]
+fn a_read_serves_only_the_windows_of_its_symbol_and_timeframe() {
+    let long_ago = FROM - 600 * MINUTE;
+    let mut slot = slot_with(&["a"]);
+    slot.start(
+        target("other timeframe"),
+        BarSeries::new("M5", vec![candle(long_ago, HELD_VOLUME)], false).unwrap(),
+    );
+    let mut other_symbol = target("other symbol");
+    other_symbol.request.wire.symbol = "GER40".to_owned();
+    slot.start(
+        other_symbol,
+        BarSeries::new("M1", vec![candle(long_ago, HELD_VOLUME)], false).unwrap(),
+    );
+    let now = Instant::now();
+
+    let request = slot.next_read(QUOTE_AFTER_END, now).unwrap();
+    assert_eq!(
+        (request.symbol.as_str(), request.timeframe.as_str()),
+        (SYMBOL, "M1")
+    );
+    assert_eq!(
+        request.bars, 3,
+        "the older series of the others do not count"
+    );
+    let views = slot.accept(&newer_bars_page(&request), TICK_SIZE);
+    assert_eq!(views.len(), 1);
+
+    let next = slot
+        .next_read(QUOTE_AFTER_END, now + LIVE_READ_INTERVAL)
+        .expect("the other windows still wait for their own read");
+    assert_eq!(next.timeframe, "M5");
+}
+
+#[test]
+fn a_failed_read_ends_only_the_windows_it_was_for() {
+    let mut slot = slot_with(&["a"]);
+    slot.start(
+        target("other timeframe"),
+        BarSeries::new("M5", vec![candle(FROM, HELD_VOLUME)], false).unwrap(),
+    );
+    let now = Instant::now();
+    assert_eq!(
+        slot.next_read(QUOTE_AFTER_END, now).unwrap().timeframe,
+        "M1"
+    );
+
+    slot.end_read();
+
+    let later = now + LIVE_READ_INTERVAL;
+    assert_eq!(
+        slot.next_read(QUOTE_AFTER_END, later).unwrap().timeframe,
+        "M5"
+    );
+}

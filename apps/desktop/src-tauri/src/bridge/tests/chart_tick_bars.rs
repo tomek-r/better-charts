@@ -880,16 +880,12 @@ fn an_invalid_live_page_releases_the_read_so_the_tail_asks_its_window_again() {
     let quote_time_ms = NOW_MS + QUOTE_MOVE_MS;
     assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, quote_time_ms)).is_some());
     let (request_id, from_ms, to_ms) = claim_live_tail_page(&state);
-    // The inbound route takes the awaited page before it validates it, so a page that fails
-    // validation leaves its read waiting for an answer that never comes.
-    let invalid = ticks_slots(&state)
-        .take_only_awaited(&request_id)
-        .expect("the live page is awaited");
-    assert_eq!(invalid.key, CHART_TICK_BARS_LIVE_KEY);
-    assert!(abandon_chart_tick_read(
-        &state,
-        &events,
-        CHART_TICK_BARS_LIVE_KEY
+    let mut invalid = page(from_ms, to_ms, true, &[]);
+    invalid.request_id = request_id;
+    invalid.symbol = SWITCHED_SYMBOL.into();
+    assert!(matches!(
+        ticks_snapshot(&state, &events, &invalid),
+        Some(InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, _))
     ));
 
     assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, quote_time_ms)).is_some());
@@ -2295,4 +2291,114 @@ fn a_chart_with_its_footprint_off_publishes_none_beside_one_that_has_it() {
         forming,
         "a chart whose footprint is off publishes no forming footprint"
     );
+}
+
+#[test]
+fn a_seconds_chart_of_no_second_or_more_than_the_widest_is_refused() {
+    let (state, _recorded) = tick_chart_state();
+    for count in [0, u32::MAX] {
+        assert!(show_chart_tick_bars_inner(
+            &state,
+            SYMBOL.into(),
+            INTERVAL.into(),
+            ChartTickGroupingInput::Seconds { count },
+            None,
+            None,
+            NOW_MS,
+        )
+        .is_err());
+    }
+    assert_no_tick_request(&state);
+}
+
+#[cfg(not(windows))]
+#[test]
+fn the_tick_chart_commands_show_and_stop_the_chart_s_read() {
+    use crate::bridge::chart_tick_bars::{
+        request_older_chart_tick_bars, show_chart_tick_bars, stop_chart_tick_bars,
+    };
+    use tauri::Manager;
+    let (state, _recorded) = tick_chart_state();
+    let app = tauri::test::mock_app();
+    app.manage(state.clone());
+    tauri::async_runtime::block_on(async {
+        show_chart_tick_bars(
+            app.state(),
+            None,
+            SYMBOL.into(),
+            INTERVAL.into(),
+            grouping_ticks(TICKS_PER_BAR),
+            None,
+            None,
+            NOW_MS,
+        )
+        .await
+        .expect("the chart shows its ticks");
+        assert!(state.chart_tick_read.lock().unwrap().is_some());
+        let no_bars =
+            request_older_chart_tick_bars(app.handle().clone(), app.state(), None, Some(0)).await;
+        assert!(no_bars.is_err());
+        stop_chart_tick_bars(app.state(), None)
+            .await
+            .expect("the chart stops its ticks");
+        assert!(state.chart_tick_read.lock().unwrap().is_none());
+    });
+}
+
+/// What the forming footprint of a tick chart weighs its trades by while the newest candle of the
+/// chart's window reports `real_volume`.
+fn forming_volume_kind(real_volume: u64) -> serde_json::Value {
+    let (state, recorded) = tick_chart_state();
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    state.market.lock().unwrap().candles = vec![MarketCandle {
+        time_ms: NOW_MS - MINUTE_MS,
+        open: "100".into(),
+        high: "100".into(),
+        low: "100".into(),
+        close: "100".into(),
+        tick_volume: 1,
+        spread: 0,
+        real_volume,
+    }];
+    footprint_on(&state, &events);
+    remember_tick_size(&state);
+    show(&state).expect("a live chart symbol");
+    let feed = zigzag_feed(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+    answer_first_page(&state, &events, &feed);
+    answer_remaining_pages(&state, &events, &feed);
+    let forming = recorded.named(CHART_FOOTPRINT_FORMING_EVENT);
+    forming.last().expect("a forming bar")["bar"]["volume"].clone()
+}
+
+#[test]
+fn a_tick_chart_weighs_trades_by_real_volume_only_while_the_symbol_reports_some() {
+    assert_eq!(forming_volume_kind(0), "ticks");
+    assert_eq!(forming_volume_kind(2), "real");
+}
+
+#[test]
+fn a_read_that_does_not_follow_the_feed_is_left_to_the_ea() {
+    let (state, recorded) = tick_chart_state();
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    *state.tick_stream.lock().unwrap() = true;
+    let from_ms = NOW_MS - MINUTE_MS;
+    state.live_ticks.lock().unwrap().retain_from(Some(from_ms));
+    stream_ticks(&state, from_ms, NOW_MS, &live_feed(NOW_MS - 1));
+    let request = IndicatorTicksRequest::build(
+        "indicator".into(),
+        SYMBOL.into(),
+        from_ms,
+        NOW_MS,
+        PAGE_BOUND,
+        PAGE_BOUND,
+    );
+    let request = request.expect("a valid read");
+    let streamed = state.live_ticks.lock().unwrap().answer(&request.page);
+    assert!(streamed.is_some(), "the stream holds the whole window");
+    ticks_slots(&state).queue(request);
+
+    answer_streamed_reads(&state, &events, SESSION);
+
+    let asked = claim_next_tick_request(&state, &state.next_request_id, Instant::now());
+    assert_eq!(asked.expect("still queued").request.key, "indicator");
 }

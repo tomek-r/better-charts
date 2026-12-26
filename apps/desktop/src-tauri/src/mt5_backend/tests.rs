@@ -315,6 +315,13 @@ fn bare_wine_name_resolves_from_injected_path_for_configuration() {
         Some(executable)
     );
     assert!(is_configured_with_path(&config, Some(&search_path)));
+    for wine_prefix in [PathBuf::from("."), prefix.join("missing")] {
+        let unusable = Mt5BackendConfig {
+            wine_prefix,
+            ..config.clone()
+        };
+        assert!(!is_configured_with_path(&unusable, Some(&search_path)));
+    }
 
     // A path with a separator is explicit: it keeps CWD-relative lookup
     // and is never reinterpreted as a PATH name.

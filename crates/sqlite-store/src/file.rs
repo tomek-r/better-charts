@@ -20,7 +20,16 @@ static TEMPORARY_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 /// Holds the advisory lock for as long as it lives.
 #[derive(Debug)]
 pub(crate) struct ExclusiveLock {
-    _file: fs::File,
+    file: fs::File,
+}
+
+impl Drop for ExclusiveLock {
+    /// Closing the file is not enough: a child process another thread is starting holds a copy of
+    /// it until it runs its program, and the lock lives as long as any copy does.
+    fn drop(&mut self) {
+        // A failed unlock leaves the lock to the closing of the file.
+        let _ = FileExt::unlock(&self.file);
+    }
 }
 
 pub(crate) fn create_private_directory(path: &Path) -> Result<(), StoreError> {
@@ -117,7 +126,7 @@ pub(crate) fn acquire_exclusive_lock(database: &Path) -> Result<ExclusiveLock, S
         .open(&path)
         .map_err(|_| StoreError::Unreadable)?;
     match file.try_lock_exclusive() {
-        Ok(()) => Ok(ExclusiveLock { _file: file }),
+        Ok(()) => Ok(ExclusiveLock { file }),
         Err(error) => Err(lock_error(&error)),
     }
 }
@@ -145,6 +154,18 @@ mod tests {
             StoreError::Locked
         );
         drop(first);
+        assert!(acquire_exclusive_lock(&database).is_ok());
+    }
+
+    /// A child process being started holds a copy of every open file until it runs its program, and
+    /// a cloned handle shares the lock the same way.
+    #[test]
+    fn a_released_lock_is_free_while_a_copy_of_its_file_is_open() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("store.sqlite3");
+        let lock = acquire_exclusive_lock(&database).unwrap();
+        let _copy = lock.file.try_clone().unwrap();
+        drop(lock);
         assert!(acquire_exclusive_lock(&database).is_ok());
     }
 

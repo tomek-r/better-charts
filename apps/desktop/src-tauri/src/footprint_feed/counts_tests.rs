@@ -11,18 +11,18 @@ use trading_core::protocol::{
     TickFootprintHistorySnapshot,
 };
 
-const MINUTE_MS: i64 = 60_000;
+pub(super) const MINUTE_MS: i64 = 60_000;
 /// The millisecond halfway through a bar: where a page of these tests stops when it does not hold its
 /// bar's whole range.
-const HALF_MINUTE_MS: i64 = MINUTE_MS / 2;
+pub(super) const HALF_MINUTE_MS: i64 = MINUTE_MS / 2;
 /// Pages a read of these tests may ask for where the limit is not what the test checks.
 const WIDE_PAGES: usize = 10;
 /// Ticks a page of these tests asks for, within the negotiated page bound.
-const PAGE_TICKS: u32 = 500;
+pub(super) const PAGE_TICKS: u32 = 500;
 /// The symbol the requests of these tests are written for.
 const SYMBOL: &str = "NAS100";
 /// The price MT5 builds these tests' symbol's bars from: the bid.
-const BID: PriceBasis = PriceBasis::Bid;
+pub(super) const BID: PriceBasis = PriceBasis::Bid;
 
 /// The decimal `value` names.
 fn dec(value: &str) -> Decimal {
@@ -60,7 +60,7 @@ fn counted_bar(minute: i64, tick_volume: u64) -> BarSpan {
 }
 
 /// One minute bar per entry of `counts`, opening from minute zero, each with its candle's tick count.
-fn counted_minutes(counts: &[u64]) -> Vec<BarSpan> {
+pub(super) fn counted_minutes(counts: &[u64]) -> Vec<BarSpan> {
     counts
         .iter()
         .zip(0i64..)
@@ -75,7 +75,7 @@ fn opens(bars: &[BarSpan]) -> Vec<i64> {
 
 /// The forming bars a quote follows: the bar opening at minute `minute`, whose read ends at `end_ms` as
 /// the quote's own millisecond gives it, and the bar the chart left before it.
-fn forming_at(minute: i64, end_ms: i64) -> FormingBars {
+pub(super) fn forming_at(minute: i64, end_ms: i64) -> FormingBars {
     let before = if minute > 0 {
         Some(counted_bar(minute - 1, 2))
     } else {
@@ -209,12 +209,15 @@ fn bars_answer(
 }
 
 /// `page` answered whole, with `texts` as its `(price, buy, sell)` levels.
-fn whole(page: &CountsPage, texts: &[(&str, &str, &str)]) -> TickFootprintHistorySnapshot {
+pub(super) fn whole(
+    page: &CountsPage,
+    texts: &[(&str, &str, &str)],
+) -> TickFootprintHistorySnapshot {
     answer(page, true, page.to_ms(), texts, None)
 }
 
 /// `page` answered up to `through_ms` only, with its levels and the tick rule's state after them.
-fn partial(
+pub(super) fn partial(
     page: &CountsPage,
     through_ms: i64,
     texts: &[(&str, &str, &str)],
@@ -225,7 +228,7 @@ fn partial(
 
 /// `page` answered whole with no tick at all, as MT5 answers a range of a symbol whose tick history it
 /// has not loaded yet.
-fn unloaded(page: &CountsPage) -> TickFootprintHistorySnapshot {
+pub(super) fn unloaded(page: &CountsPage) -> TickFootprintHistorySnapshot {
     answer(page, true, page.to_ms(), &[], None)
 }
 

@@ -1706,3 +1706,76 @@ fn the_streamed_ticks_publish_the_forming_footprint_without_a_wire_request() {
     assert_eq!(event["bar"]["buyVolume"], "1");
     assert_eq!(event["bar"]["sellVolume"], "0");
 }
+
+/// How many times the window's own event has been published.
+fn window_events(recorded: &RecordedEvents) -> usize {
+    recorded.named(CHART_FOOTPRINT_EVENT).len()
+}
+
+#[test]
+fn a_raw_read_of_the_forming_bar_leaves_the_window_as_published() {
+    let window = [candle(0, "100"), candle(MINUTE_MS, "100")];
+    let (state, recorded) = chart_state(&window);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    enable(&state);
+    read_window(&state, &events, &window);
+    assert!(accept_quote(&events, &state, SESSION, chart_quote(MINUTE_MS)).is_some());
+    let published = window_events(&recorded);
+
+    let ticks = [tick(MINUTE_MS, "100", "3", TICK_FLAG_BUY)];
+    let live = page(MINUTE_MS, MINUTE_MS + 1, true, &ticks);
+    accept_footprint_page(&state, &events, CHART_FOOTPRINT_LIVE_KEY, &live);
+
+    assert_eq!(window_events(&recorded), published);
+}
+
+#[test]
+fn a_counted_read_of_the_forming_bar_leaves_the_window_as_published() {
+    let window = [candle(0, "100"), candle(MINUTE_MS, "100")];
+    let (state, recorded) = counted_chart(&window);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    broker_time(&state, MINUTE_MS + 30_000);
+    assert!(accept_quote(&events, &state, SESSION, chart_quote(MINUTE_MS)).is_some());
+    let published = window_events(&recorded);
+
+    let levels = [("100", "3", "2")];
+    answer_live_counts_page(&state, &events, MINUTE_MS + 10_000, false, &levels, None);
+    answer_live_counts_page(&state, &events, MINUTE_MS + 30_000, true, &levels, None);
+
+    assert_eq!(window_events(&recorded), published);
+}
+
+#[test]
+fn a_failed_counted_read_of_the_forming_bar_leaves_the_window_as_published() {
+    let window = [candle(0, "100"), candle(MINUTE_MS, "100")];
+    let (state, recorded) = counted_chart(&window);
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    assert!(accept_quote(&events, &state, SESSION, chart_quote(MINUTE_MS)).is_some());
+    let published = window_events(&recorded);
+
+    assert!(abandon_footprint_read(
+        &state,
+        &events,
+        CHART_FOOTPRINT_LIVE_KEY
+    ));
+
+    assert_eq!(window_events(&recorded), published);
+}
+
+#[test]
+fn a_read_ends_where_the_tick_stream_does_while_it_reaches_past_the_quote() {
+    let (state, _recorded) = chart_state(&[candle(0, "100")]);
+    broker_time(&state, 4_000);
+    stream_ticks(&state, 0, 5_000, &[]);
+    assert_eq!(quote_read_end_ms(&state, 4_500), 5_000);
+    assert_eq!(quote_read_end_ms(&state, 5_000), 5_001);
+    assert_eq!(quote_read_end_ms(&state, 5_500), 5_501);
+}
+
+#[test]
+fn a_reset_stream_no_longer_says_how_far_a_read_reaches() {
+    let (state, _recorded) = chart_state(&[candle(0, "100")]);
+    stream_ticks(&state, 0, 5_000, &[]);
+    reset_live_ticks(&state);
+    assert_eq!(quote_read_end_ms(&state, 1_000), 1_001);
+}

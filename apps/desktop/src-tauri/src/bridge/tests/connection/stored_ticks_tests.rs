@@ -139,6 +139,7 @@ async fn save_ticks_on_isolated_bridge(
     from_ms: i64,
     to_ms: i64,
 ) {
+    let saved_dir = store_dir.clone();
     tokio::task::spawn_blocking(move || {
         std::thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_current_thread()
@@ -172,6 +173,17 @@ async fn save_ticks_on_isolated_bridge(
     })
     .await
     .expect("isolated bridge task");
+    // The save runs on the app's own runtime, so it can hold the store a moment after its rows show.
+    let released = tokio::time::timeout(WAIT, async {
+        while crate::tick_store::TickStoreState::open(Some(saved_dir.clone()))
+            .broker_sizes()
+            .await
+            .is_err()
+        {
+            tokio::time::sleep(Duration::from_millis(STORE_POLL_MS)).await;
+        }
+    });
+    assert!(released.await.is_ok(), "the bridge must release its store");
 }
 
 async fn wait_for_ticks_events(attached: &Attached, count: usize) -> Vec<serde_json::Value> {

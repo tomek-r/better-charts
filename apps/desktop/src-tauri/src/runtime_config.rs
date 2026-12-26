@@ -199,4 +199,15 @@ mod tests {
         assert_eq!(error.to_string(), "invalid runtime .env file");
         assert!(!format!("{error:?}").contains("private-unclosed-token"));
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_that_cannot_be_checked_is_an_error() {
+        let fixture = Fixture::new();
+        let settings = fixture.write("user.env", "MT5_BRIDGE_TOKEN=user-token\n");
+        assert!(matches!(
+            find_file(&[settings.join("below-a-file")]),
+            Err(ConfigError::Read)
+        ));
+    }
 }

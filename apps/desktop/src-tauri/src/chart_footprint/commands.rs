@@ -14,8 +14,8 @@ use tauri::State;
 ///
 /// Async so the session gate the read needs is never taken on the thread that draws the window.
 #[tauri::command]
-pub(crate) async fn set_chart_footprint(
-    app: tauri::AppHandle,
+pub(crate) async fn set_chart_footprint<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     state: State<'_, BridgeState>,
     chart_id: Option<String>,
     settings: Option<ChartFootprintRequest>,

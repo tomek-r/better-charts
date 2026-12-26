@@ -249,9 +249,9 @@ pub(crate) trait BridgeEvents: Send + Sync {
     fn emit_json(&self, event: &str, json: String);
 }
 
-pub(crate) struct TauriBridgeEvents(pub tauri::AppHandle);
+pub(crate) struct TauriBridgeEvents<R: tauri::Runtime>(pub tauri::AppHandle<R>);
 
-impl BridgeEvents for TauriBridgeEvents {
+impl<R: tauri::Runtime> BridgeEvents for TauriBridgeEvents<R> {
     fn emit_json(&self, event: &str, json: String) {
         let _ = self.0.emit_str(event, json);
     }
@@ -260,7 +260,7 @@ impl BridgeEvents for TauriBridgeEvents {
 /// The production event sink for `app`: the app's own emitter behind the
 /// [`BridgeEvents`] seam. Commands outside the bridge server reuse it, so a status
 /// they publish reaches the frontend through the same `bridge-status` event.
-pub(crate) fn tauri_events(app: &tauri::AppHandle) -> Arc<dyn BridgeEvents> {
+pub(crate) fn tauri_events<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Arc<dyn BridgeEvents> {
     Arc::new(TauriBridgeEvents(app.clone()))
 }
 

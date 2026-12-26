@@ -1366,3 +1366,76 @@ fn bar_profile_reports_where_partial_coverage_starts_and_tick_profiles_never_do(
     assert_eq!(full.covered_from_ms, None);
     assert!(serde_json::to_value(&full).unwrap()["coveredFromMs"].is_null());
 }
+
+#[test]
+fn progress_counts_the_pages_still_to_walk() {
+    let mut controller = TickCacheController::default();
+    let request = request_between(RANGE_END - 7_200 * MINUTE, RANGE_END);
+    let (generation, first) = controller
+        .begin_collect(request, &all_timeframes())
+        .unwrap();
+    assert_eq!((first.timeframe.as_str(), first.bars), ("M1", 1000));
+    let page = bars_every(RANGE_END - 1000 * MINUTE, MINUTE, 1000, 1);
+    match controller.ingest_bar_page(generation, bar_snapshot("p", "M1", RANGE_END, true, page)) {
+        BarPageOutcome::Next(_, _, progress) => assert_eq!(progress.pending_pages, 7),
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[test]
+fn a_bar_request_is_current_only_while_its_job_runs() {
+    let mut controller = TickCacheController::default();
+    controller.begin(profile_request());
+    assert!(!controller.bar_request_is_current(controller.generation));
+    let (controller, generation) = collecting_controller();
+    assert!(controller.bar_request_is_current(generation));
+    assert!(!controller.bar_request_is_current(generation + 1));
+}
+
+#[test]
+fn an_empty_older_page_means_the_cached_bars_are_all_there_are() {
+    let mut controller = TickCacheController::default();
+    let history = broker_history(RANGE_END, 3);
+    serve_collect(&mut controller, &history, &profile_request());
+    let oldest_ms = controller
+        .bar_cache
+        .get("EURUSD", "M1")
+        .unwrap()
+        .oldest_ms();
+
+    let earlier = request_between(oldest_ms - 10 * MINUTE, RANGE_END - 5 * MINUTE);
+    let (generation, older) = controller
+        .begin_collect(earlier, &all_timeframes()[..1])
+        .unwrap();
+    assert_eq!(older.before_ms, Some(oldest_ms));
+    let empty = bar_snapshot("p", "M1", oldest_ms, false, vec![]);
+    match controller.ingest_bar_page(generation, empty) {
+        BarPageOutcome::Collected { bars, .. } => assert_eq!(bars[0].time_ms, oldest_ms),
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[test]
+fn the_log_names_the_timeframe_bars_would_be_read_in() {
+    let state = state_with_symbol();
+    state.status.lock().unwrap().supported_timeframes = all_timeframes();
+    assert_eq!(
+        crate::bridge::profile_bars::collect_timeframe(&state, &profile_request()).as_deref(),
+        Some("M1")
+    );
+}
+
+#[test]
+fn a_market_window_of_another_symbol_drops_the_queued_bar_request() {
+    let state = connected_state();
+    seed_symbol(&state, "EURUSD");
+    start(&state);
+    assert!(state.pending_profile_bars.lock().unwrap().is_some());
+    let events: Arc<dyn BridgeEvents> = Arc::new(RecordedEvents::default());
+    let other = MarketSnapshot {
+        symbol: Some("GBPUSD".into()),
+        ..MarketSnapshot::default()
+    };
+    publish_market(&events, &state, "session-1", other);
+    assert!(state.pending_profile_bars.lock().unwrap().is_none());
+}

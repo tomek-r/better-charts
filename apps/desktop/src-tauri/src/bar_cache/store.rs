@@ -184,7 +184,7 @@ mod tests {
     use crate::chart_database::ChartScope;
     use sqlite_store::{rusqlite, SqliteDatabase, StoreError};
 
-    use super::{BarCacheStore, APPLICATION_ID, MIGRATIONS};
+    use super::{BarCacheError, BarCacheStore, APPLICATION_ID, MAX_INTERVAL_BYTES, MIGRATIONS};
 
     const CHART_ID: &str = "chart-1";
     const OTHER_CHART_ID: &str = "chart-2";
@@ -497,5 +497,20 @@ WHERE chart_id = ?2 AND account_key = ?3 AND symbol = ?4 AND interval = ?5";
 
         let reopened = BarCacheStore::open(&path).expect("reopen cache");
         assert_loaded(&reopened, &chart, INTERVAL, &expected);
+    }
+
+    #[test]
+    fn a_blank_or_oversized_interval_is_refused() {
+        let store = in_memory_store();
+        for interval in [String::new(), "x".repeat(MAX_INTERVAL_BYTES + 1)] {
+            assert!(matches!(
+                store.save(&primary_scope(), &interval, &bars(&[FIRST_TIME_MS])),
+                Err(BarCacheError::InvalidInterval)
+            ));
+            assert!(matches!(
+                store.load(&primary_scope(), &interval),
+                Err(BarCacheError::InvalidInterval)
+            ));
+        }
     }
 }

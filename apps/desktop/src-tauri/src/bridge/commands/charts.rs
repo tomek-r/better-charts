@@ -13,8 +13,8 @@ use tauri::{Emitter, State};
 /// Shows `chart_ids` and makes `active_chart_id` the active chart, emitting
 /// `tick-profile-cancelled` when the switch drops the tick profile the previous chart showed.
 #[tauri::command]
-pub(crate) fn show_charts(
-    app: tauri::AppHandle,
+pub(crate) fn show_charts<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     state: State<'_, BridgeState>,
     chart_ids: Vec<String>,
     active_chart_id: String,

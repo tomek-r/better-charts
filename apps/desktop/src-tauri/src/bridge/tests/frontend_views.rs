@@ -66,7 +66,7 @@ fn symbol_search_view_uses_frontend_camel_case_shape() {
 
 #[test]
 fn symbol_info_accepts_only_the_current_expected_request() {
-    let state = BridgeState::default();
+    let state = BridgeState::with_symbol_cache_path(None);
     let request = SymbolInfoRequest {
         symbol: "NAS100".into(),
     };
@@ -86,6 +86,10 @@ fn symbol_info_accepts_only_the_current_expected_request() {
     assert_eq!(json["symbol"], "NAS100");
     assert_eq!(json["contractSize"], "1");
     assert!(state.expected_symbol_info.lock().unwrap().is_none());
+    assert!(
+        cached_tick_size(&state, "NAS100").is_some(),
+        "the answered symbol is remembered"
+    );
 
     *state.expected_symbol_info.lock().unwrap() = Some(("info-2".into(), request));
     assert!(accept_symbol_info(&state, result).unwrap().is_empty());

@@ -4,7 +4,7 @@ use crate::bridge::inbound_execution::size_risk_quote;
 use rust_decimal::Decimal;
 use trading_core::protocol::RiskQuoteResult;
 
-fn quote() -> RiskQuoteResult {
+pub(super) fn quote() -> RiskQuoteResult {
     RiskQuoteResult {
         draft_id: "draft-7-1".into(),
         symbol: "NAS".into(),
@@ -243,4 +243,96 @@ fn fitting_stop_uses_latest_margin_and_never_changes_cached_quote_or_check() {
     );
     *state.last_risk_quote.lock().unwrap() = Some(("old-session".into(), seed));
     assert!(fit().unwrap().is_none());
+}
+
+/// Hands `payload` to the risk handler for `message_type` while a request for draft `draft-7-1` is awaited,
+/// and returns the events it published and whether the request is still awaited.
+async fn answer_risk_request(
+    message_type: MessageType,
+    payload: serde_json::Value,
+) -> (Arc<RecordedEvents>, bool) {
+    let state = ready_state_with_result(order_check_result_for_test());
+    let request = trading_core::protocol::RiskQuoteRequest {
+        draft_id: "draft-7-1".into(),
+        symbol: "NAS".into(),
+        side: OrderSide::Buy,
+        entry: "100".into(),
+        stop_loss: "90".into(),
+        take_profit: None,
+    };
+    *state.expected_risk.lock().unwrap() = Some((
+        "draft-7-1".into(),
+        request,
+        Decimal::from(100),
+        Decimal::from(100),
+        7,
+    ));
+    let recorded = Arc::new(RecordedEvents::default());
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
+    let inbound = Inbound {
+        events: &events,
+        state: &state,
+        adapter: &adapter,
+        session_id: "session-1",
+    };
+    let is_error = message_type == MessageType::RiskQuoteError;
+    let message = Envelope {
+        v: 1,
+        message_type,
+        id: "ea-1".into(),
+        session_id: Some("session-1".into()),
+        sent_at_ms: 1,
+        payload,
+    };
+    let outcome = if is_error {
+        risk_quote_error(&inbound, message).await
+    } else {
+        risk_quote_result(&inbound, message).await
+    };
+    assert!(matches!(outcome, InboundOutcome::Continue));
+    let still_awaited = state.expected_risk.lock().unwrap().is_some();
+    (recorded, still_awaited)
+}
+
+#[tokio::test]
+async fn only_the_awaited_risk_quote_becomes_the_preview() {
+    let answer = |draft_id: &str| {
+        serde_json::to_value(RiskQuoteResult {
+            draft_id: draft_id.into(),
+            ..quote()
+        })
+        .unwrap()
+    };
+    let (events, awaited) =
+        answer_risk_request(MessageType::RiskQuoteResult, answer("draft-6-1")).await;
+    assert!(events.named("risk-preview").is_empty());
+    assert!(awaited, "a stale quote leaves the request open");
+
+    let (events, awaited) =
+        answer_risk_request(MessageType::RiskQuoteResult, answer("draft-7-1")).await;
+    assert_eq!(events.named("risk-preview").len(), 1);
+    assert!(!awaited);
+}
+
+#[tokio::test]
+async fn only_the_awaited_risk_error_reaches_the_ticket() {
+    let answer = |draft_id: &str| {
+        serde_json::json!({
+            "draft_id": draft_id,
+            "code": "NO_QUOTE",
+            "message": "no quote for this symbol",
+        })
+    };
+    let (events, awaited) =
+        answer_risk_request(MessageType::RiskQuoteError, answer("draft-6-1")).await;
+    assert!(events.named("risk-preview-error").is_empty());
+    assert!(awaited, "a stale error leaves the request open");
+
+    let (events, awaited) =
+        answer_risk_request(MessageType::RiskQuoteError, answer("draft-7-1")).await;
+    let errors = events.named("risk-preview-error");
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0]["message"], "no quote for this symbol");
+    assert!(!awaited);
 }

@@ -331,13 +331,58 @@ mod tests {
     fn block_with_count(count: u32) -> Vec<u8> {
         let mut payload = vec![BLOCK_VERSION];
         payload.extend_from_slice(&count.to_le_bytes());
+        sealed(payload)
+    }
+
+    #[test]
+    fn refuses_maximum_count_with_matching_checksum() {
+        assert_eq!(decode(&block_with_count(u32::MAX)), None);
+    }
+
+    fn sealed(mut payload: Vec<u8>) -> Vec<u8> {
         let checksum = fnv1a_checksum(&payload);
         payload.extend_from_slice(&checksum.to_le_bytes());
         payload
     }
 
     #[test]
-    fn refuses_maximum_count_with_matching_checksum() {
-        assert_eq!(decode(&block_with_count(u32::MAX)), None);
+    fn the_smallest_tick_takes_the_minimum_size() {
+        let smallest = MarketTick {
+            time_ms: 0,
+            bid: "0".to_owned(),
+            ask: "0".to_owned(),
+            last: "0".to_owned(),
+            volume: 0,
+            volume_real: "0".to_owned(),
+            flags: 0,
+        };
+        let block = encode(std::slice::from_ref(&smallest)).expect("a valid tick should encode");
+        assert_eq!(block.len(), MIN_BLOCK_BYTES + MIN_TICK_BYTES);
+        assert_eq!(decode(&block), Some(vec![smallest]));
+    }
+
+    #[test]
+    fn round_trips_the_longest_decimal_scale() {
+        let mut tick = tick_at(0);
+        tick.volume_real = "0.0000000000000000000000000001".to_owned();
+        let block = encode(std::slice::from_ref(&tick)).expect("a valid tick should encode");
+        assert_eq!(decode(&block), Some(vec![tick]));
+    }
+
+    #[test]
+    fn refuses_bytes_after_the_last_tick() {
+        let block = encode(&[tick_at(0)]).expect("a valid tick should encode");
+        let mut payload = block[..block.len() - CHECKSUM_BYTES].to_vec();
+        payload.push(0);
+        assert_eq!(decode(&sealed(payload)), None);
+    }
+
+    #[test]
+    fn refuses_a_number_that_is_too_large_or_padded() {
+        let mut too_large = vec![0xff; VARINT_MAX_BYTES - 1];
+        too_large.push(2);
+        assert_eq!(BlockReader::new(&too_large).varint(), None);
+        assert_eq!(BlockReader::new(&[0x80, 0]).varint(), None);
+        assert_eq!(BlockReader::new(&[0]).varint(), Some(0));
     }
 }

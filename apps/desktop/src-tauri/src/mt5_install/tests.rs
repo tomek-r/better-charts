@@ -13,7 +13,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
 const TERMINAL_EXE: &str = "C:\\Program Files\\MetaTrader 5\\terminal64.exe";
@@ -27,54 +26,6 @@ const EXPERT_ADVISOR_FILE: &str = "BetterChartsBridge.mq5";
 const HISTORY_READER_FILE: &str = "BetterChartsHistoryReader.mq5";
 /// Standard terminals root inside a test folder.
 const TEST_TERMINALS_ROOT: &str = "roaming/MetaQuotes/Terminal";
-
-/// Joins a '/'-separated relative constant component by component, so the result
-/// uses the host separator and equals the path the code under test builds.
-fn join_relative(base: &Path, relative: &str) -> PathBuf {
-    relative
-        .split('/')
-        .fold(base.to_path_buf(), |path, part| path.join(part))
-}
-
-/// Test folders must be unique: the suite runs in parallel and every test shares
-/// the process id. The counter keeps the name unique within one process.
-static NEXT_FOLDER: AtomicU64 = AtomicU64::new(0);
-
-/// Temporary folder that removes itself, so a failing assertion leaves no
-/// MT5-shaped trees in the system temp folder.
-struct TempFolder(PathBuf);
-
-impl TempFolder {
-    fn new(label: &str) -> Self {
-        let unique = NEXT_FOLDER.fetch_add(1, Ordering::Relaxed);
-        let name = format!("mt5-install-{label}-{}-{unique}", std::process::id());
-        let path = std::env::temp_dir().join(name);
-        fs::create_dir_all(&path).expect("test folder is creatable");
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-
-    /// Creates and returns a folder below the temporary folder.
-    fn folder(&self, relative: &str) -> PathBuf {
-        let folder = join_relative(&self.0, relative);
-        create_folder(&folder);
-        folder
-    }
-}
-
-/// Creates `folder`, failing the test when it cannot be created.
-fn create_folder(folder: &Path) {
-    fs::create_dir_all(folder).expect("test folder is creatable");
-}
-
-impl Drop for TempFolder {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 /// The installation a terminal from the configuration describes, on this host.
 fn installation_with_terminal(
@@ -2577,9 +2528,8 @@ fn a_data_folder_without_the_advisor_refuses_the_restart_before_anything_is_writ
     assert!(!expected.preset.exists(), "the preset is not written");
 }
 
-#[test]
-fn the_cleanup_deletes_every_startup_file() {
-    let fixture = TempFolder::new("restart-cleanup");
+/// The startup files a restart of the installation in `fixture` leaves on disk.
+fn written_startup_files(fixture: &TempFolder) -> StartupFiles {
     let install_folder = fixture.folder(INSTALL_FOLDER_IN_PREFIX);
     let mql5 = install_folder.join("MQL5");
     create_folder(&mql5);
@@ -2592,6 +2542,33 @@ fn the_cleanup_deletes_every_startup_file() {
     write_atomically(&files.preset, b"leftover preset").expect("the preset is writable");
     write_atomically(&files.handoff_template, b"leftover template")
         .expect("the template is writable");
+    files
+}
+
+#[test]
+fn the_startup_files_go_once_the_restarted_terminal_has_its_own_session() {
+    let fixture = TempFolder::new("restart-new-session");
+    let files = written_startup_files(&fixture);
+    let bridge = crate::bridge::state::BridgeState::with_symbol_cache_path(None);
+    bridge.status.lock().unwrap().state = crate::bridge::state::BridgeConnectionState::Connected;
+    *bridge.current_session.lock().unwrap() = Some("new".into());
+
+    spawn_startup_cleanup(bridge, files.clone(), Some("old".into()));
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while files.preset.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        !files.preset.exists(),
+        "the preset holding the token is gone"
+    );
+}
+
+#[test]
+fn the_cleanup_deletes_every_startup_file() {
+    let fixture = TempFolder::new("restart-cleanup");
+    let files = written_startup_files(&fixture);
 
     remove_startup_files(&files);
 
@@ -2679,4 +2656,73 @@ fn the_stop_wait_polls_every_quarter_second_up_to_the_timeout() {
     assert_eq!(poll_count(poll, Duration::from_secs(120)), 480);
     // A timeout shorter than one interval still observes the state once.
     assert_eq!(poll_count(poll, Duration::from_millis(10)), 1);
+}
+
+#[test]
+fn the_host_probe_reads_the_real_folder() {
+    let fixture = TempFolder::new("host-probe");
+    let folder = fixture.folder("beta");
+    fixture.folder("alpha");
+    let file = fixture.path().join("terminal64.exe");
+    fs::write(&file, b"").unwrap();
+
+    assert!(HostProbe.is_file(&file) && !HostProbe.is_file(&folder));
+    assert!(HostProbe.is_dir(&folder) && !HostProbe.is_dir(&file));
+    assert_eq!(HostProbe.folder_names(fixture.path()), ["alpha", "beta"]);
+}
+
+#[test]
+fn the_picked_installation_is_kept_for_the_session() {
+    let chosen = crate::mt5_install::chosen::ChosenInstallation::default();
+    assert!(chosen.get().is_none());
+    let picked = configured_installation(TERMINAL_EXE);
+    chosen.set(picked.clone());
+    assert_eq!(chosen.get(), Some(picked));
+}
+
+#[cfg(not(windows))]
+#[test]
+fn the_guide_lists_the_picked_installation_first_and_opens_its_folder() {
+    use tauri::Manager;
+    let fixture = TempFolder::new("picked");
+    let app = tauri::test::mock_app();
+    app.manage(super::chosen::ChosenInstallation::default());
+    app.manage(crate::app_settings::AppSettingsState::resolve(
+        None,
+        std::collections::HashMap::new(),
+        None,
+    ));
+    app.state::<super::chosen::ChosenInstallation>()
+        .set(config_with_terminal(fixture.path()));
+
+    let listed = list_mt5_installations(app.state(), app.state());
+    assert_eq!(listed[0].terminal_path, TERMINAL_EXE);
+    assert_eq!(listed[0].label, "MetaTrader 5");
+    let folder = fixture.path().join(INSTALL_FOLDER_IN_PREFIX);
+    assert_eq!(
+        mt5_picker_start_folder(app.state(), app.state()),
+        Some(folder.to_string_lossy().into_owned())
+    );
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_stored_terminal_path_reaches_the_process_manager() {
+    use crate::mt5_backend::Mt5BackendState;
+    use tauri::Manager;
+    let settings = crate::app_settings::AppSettingsState::resolve(
+        None,
+        std::collections::HashMap::from([("MT5_TERMINAL_EXE".into(), TERMINAL_EXE.into())]),
+        None,
+    );
+    let stored = settings.backend_config();
+    let app = tauri::test::mock_app();
+    app.manage(settings);
+    app.manage(Mt5BackendState::new(Mt5BackendConfig::resolve(&|_| None)));
+    let backend = app.state::<Mt5BackendState>();
+    assert_ne!(backend.config(), stored);
+
+    apply_saved_paths_to_backend(app.handle());
+
+    assert_eq!(backend.config(), stored);
 }

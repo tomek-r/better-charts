@@ -394,8 +394,8 @@ pub(crate) fn show_chart_tick_bars_inner(
 /// the read's own pane of bars. `chart_id` names the open chart that scrolled; `None` asks for the
 /// active one.
 #[tauri::command]
-pub(crate) async fn request_older_chart_tick_bars(
-    app: tauri::AppHandle,
+pub(crate) async fn request_older_chart_tick_bars<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     state: State<'_, BridgeState>,
     chart_id: Option<String>,
     older_bars: Option<u32>,

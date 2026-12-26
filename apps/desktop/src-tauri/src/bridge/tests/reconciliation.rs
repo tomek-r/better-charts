@@ -1,4 +1,5 @@
 //! Reconciliation snapshot acceptance tests (session/account/range binding, camel-case status wire shape).
+use super::common::*;
 use super::*;
 
 fn reconciliation_request_for_test() -> ReconcileRequest {
@@ -125,4 +126,85 @@ fn reconciliation_incomplete_sequence_is_explicit_and_errors_are_bound_to_reques
         status.message.as_deref(),
         Some("history_unavailable: history unavailable")
     );
+}
+
+#[test]
+fn a_reconciliation_request_status_names_its_request_account_and_range() {
+    let status = reconciliation_request_status(&reconciliation_request_for_test());
+    assert_eq!(status.state, ReconciliationStateKind::Pending);
+    assert_eq!(status.request_id.as_deref(), Some("reconcile-1"));
+    assert_eq!(status.account_login.as_deref(), Some("10001"));
+    assert_eq!(status.broker_server.as_deref(), Some("Broker-Demo"));
+    assert_eq!(status.history_from_ms, Some(100));
+}
+
+#[test]
+fn a_snapshot_is_complete_only_when_whole_and_taken_at_one_sequence() {
+    let state_of = |complete: bool, sequence_after: u64| {
+        reconciliation_snapshot_status(&ReconcileSnapshot {
+            complete,
+            sequence_after,
+            ..reconciliation_snapshot_for_test()
+        })
+        .state
+    };
+    assert_eq!(state_of(true, 8), ReconciliationStateKind::Complete);
+    assert_eq!(state_of(true, 9), ReconciliationStateKind::Incomplete);
+    assert_eq!(state_of(false, 8), ReconciliationStateKind::Incomplete);
+}
+
+#[test]
+fn a_reset_drops_the_request_and_the_awaited_answer() {
+    let state = BridgeState::default();
+    *state.pending_reconciliation.lock().unwrap() = expected_reconciliation_for_test();
+    *state.expected_reconciliation.lock().unwrap() = expected_reconciliation_for_test();
+    let recorded = Arc::new(RecordedEvents::default());
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+
+    reset_reconciliation(
+        &events,
+        &state,
+        ReconciliationStatus::unavailable("bridge disconnected"),
+    );
+
+    assert!(state.pending_reconciliation.lock().unwrap().is_none());
+    assert!(state.expected_reconciliation.lock().unwrap().is_none());
+    assert_eq!(
+        state
+            .reconciliation_status
+            .lock()
+            .unwrap()
+            .message
+            .as_deref(),
+        Some("bridge disconnected")
+    );
+    assert_eq!(recorded.named("reconciliation-status").len(), 1);
+}
+
+#[test]
+fn a_reconciliation_asks_for_one_week_of_history() {
+    const WEEK_MS: i64 = 604_800_000;
+    let state = BridgeState::default();
+    let events: Arc<dyn BridgeEvents> = Arc::new(RecordedEvents::default());
+    let adapter = ExecutionAdapterState::new(ExecutionSafetyState::unavailable());
+
+    let before = now_ms();
+    queue_reconciliation(
+        &events,
+        &state,
+        &adapter,
+        "session-1",
+        "10001",
+        "Broker-Demo",
+    )
+    .unwrap();
+    let after = now_ms();
+
+    let pending = state
+        .pending_reconciliation
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap();
+    assert!((before - WEEK_MS..=after - WEEK_MS).contains(&pending.request.history_from_ms));
 }

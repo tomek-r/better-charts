@@ -35,7 +35,7 @@ const FNV1A_64_PRIME: u64 = 0x0000_0100_0000_01b3;
 /// The local symbol mirror plus the file it persists to (`None` disables
 /// persistence for this state).
 pub(crate) struct SymbolCacheState {
-    path: Option<PathBuf>,
+    pub(super) path: Option<PathBuf>,
     /// `login@server` of the session that owns the cached symbols; the cache
     /// switches files whenever the bridge binds another account.
     account_key: Option<String>,
@@ -155,8 +155,10 @@ pub(crate) fn write_symbol_cache_file(path: &Path, payload: &[u8]) -> std::io::R
 }
 
 impl Default for BridgeState {
+    /// A state that keeps its symbols in memory only. The app starts from
+    /// [`BridgeState::with_first_chart`], which uses its symbol file.
     fn default() -> Self {
-        Self::with_symbol_cache_path(symbol_cache_path())
+        Self::with_symbol_cache_path(None)
     }
 }
 

@@ -8,8 +8,8 @@ use sqlite_store::{rusqlite, SqliteDatabase};
 use trading_core::protocol::{MarketTick, TickHistoryRequest, TickHistorySnapshot};
 
 use super::{
-    BrokerTickSize, TickStore, TickStoreError, APPLICATION_ID, INSERT_BLOCK_SQL, MIGRATIONS,
-    REQUEST_ID,
+    uncovered_gaps, within_range, BrokerTickSize, TickStore, TickStoreError, APPLICATION_ID,
+    INSERT_BLOCK_SQL, MIGRATIONS, REQUEST_ID,
 };
 use crate::tick_store::block::{encode, TickBlockError};
 
@@ -513,4 +513,47 @@ fn clear_unknown_broker_keeps_every_block() {
     store.clear_broker("Unknown").expect("clear broker");
     assert_eq!(stored_brokers(&store), sizes_before);
     assert!(answer_for(&store, "001@Broker", (1_000, 2_000), MAX_TICKS).is_some());
+}
+
+#[test]
+fn an_overlapping_page_stores_only_what_was_missing() {
+    let store = in_memory_store();
+    for range in [(1_000, 3_000), (2_000, 5_000), (0, 6_000)] {
+        save(&store, &page(&[range.0], range), SETTLED_BEFORE_MS);
+    }
+    let ranges = store
+        .database
+        .read(|connection| {
+            let mut statement =
+                connection.prepare("SELECT from_ms, to_ms FROM tick_blocks ORDER BY from_ms")?;
+            let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<(i64, i64)>>>()?)
+        })
+        .expect("read stored ranges");
+    assert_eq!(
+        ranges,
+        [(0, 1_000), (1_000, 3_000), (3_000, 5_000), (5_000, 6_000)]
+    );
+}
+
+#[test]
+fn gaps_are_the_parts_no_stored_range_covers() {
+    type Ranges = &'static [(i64, i64)];
+    let cases: [(Ranges, Ranges); 5] = [
+        (&[], &[(0, 10)]),
+        (&[(0, 4)], &[(4, 10)]),
+        (&[(2, 4), (6, 8)], &[(0, 2), (4, 6), (8, 10)]),
+        (&[(0, 10)], &[]),
+        (&[(-5, 20)], &[]),
+    ];
+    for (covered, gaps) in cases {
+        assert_eq!(uncovered_gaps((0, 10), covered), gaps, "{covered:?}");
+    }
+}
+
+#[test]
+fn a_range_holds_its_start_and_not_its_end() {
+    assert!(within_range(&[tick(1_000), tick(1_999)], (1_000, 2_000)));
+    assert!(!within_range(&[tick(999)], (1_000, 2_000)));
+    assert!(!within_range(&[tick(2_000)], (1_000, 2_000)));
 }

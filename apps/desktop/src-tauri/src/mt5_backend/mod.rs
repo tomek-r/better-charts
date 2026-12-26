@@ -515,7 +515,7 @@ impl Mt5BackendState {
         *self.config.write().expect("backend config lock poisoned") = config;
     }
 
-    fn config(&self) -> Mt5BackendConfig {
+    pub(crate) fn config(&self) -> Mt5BackendConfig {
         self.config
             .read()
             .expect("backend config lock poisoned")

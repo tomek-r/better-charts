@@ -3,11 +3,9 @@ use super::common::*;
 use super::*;
 use crate::bridge::chart_registry::ChartId;
 
-#[test]
-fn equity_ticks_preserve_the_current_order_check_but_permission_changes_invalidate_it() {
-    let state = ready_state_with_result(order_check_result_for_test());
-    *state.expected_order_check.lock().unwrap() = expected_order_check_for_test();
-    let account = AccountSnapshot {
+/// The account of `ready_state_with_result` after one equity tick.
+fn account_snapshot_for_test() -> AccountSnapshot {
+    AccountSnapshot {
         account_login: "123".into(),
         broker_server: "Demo".into(),
         currency: "USD".into(),
@@ -28,7 +26,14 @@ fn equity_ticks_preserve_the_current_order_check_but_permission_changes_invalida
         stop_out_level: None,
         margin_levels_mode: None,
         margin_levels_unit: "unknown".into(),
-    };
+    }
+}
+
+#[test]
+fn equity_ticks_preserve_the_current_order_check_but_permission_changes_invalidate_it() {
+    let state = ready_state_with_result(order_check_result_for_test());
+    *state.expected_order_check.lock().unwrap() = expected_order_check_for_test();
+    let account = account_snapshot_for_test();
     accept_account(&state, "session-1", account.clone())
         .unwrap()
         .unwrap();
@@ -670,4 +675,30 @@ fn order_check_queue_is_last_wins_and_only_expects_sent_requests() {
         state.expected_order_check.lock().unwrap().is_none(),
         "new draft invalidates sent response immediately"
     );
+}
+
+#[test]
+fn a_change_of_any_trading_term_of_the_account_drops_the_checked_order() {
+    type Change = fn(&mut AccountSnapshot);
+    let changes: [(&str, Change); 7] = [
+        ("currency", |account| account.currency = "EUR".into()),
+        ("currency digits", |account| account.currency_digits = 0),
+        ("leverage", |account| account.leverage = 30),
+        ("margin mode", |account| account.margin_mode = 2),
+        ("trading", |account| account.trade_allowed = false),
+        ("expert trading", |account| account.expert_allowed = false),
+        ("trade mode", |account| account.account_trade_mode = 2),
+    ];
+    for (term, change) in changes {
+        let state = ready_state_with_result(order_check_result_for_test());
+        let mut account = account_snapshot_for_test();
+        change(&mut account);
+        accept_account(&state, "session-1", account)
+            .unwrap()
+            .unwrap();
+        assert!(
+            state.validated_order_check.lock().unwrap().is_none(),
+            "{term}"
+        );
+    }
 }

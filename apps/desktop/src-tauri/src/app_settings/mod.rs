@@ -366,7 +366,7 @@ impl AppSettingsState {
 
     /// Test entry point: resolution without an installation to fill paths from.
     #[cfg(test)]
-    fn resolve(
+    pub(crate) fn resolve(
         path: Option<PathBuf>,
         overrides: HashMap<String, String>,
         dotenv_error: Option<String>,
