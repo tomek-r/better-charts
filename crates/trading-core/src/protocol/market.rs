@@ -743,7 +743,8 @@ impl TickPriceHistorySnapshot {
             _ => return Err("invalid quote range"),
         };
         let mut seen = std::collections::HashSet::new();
-        let mut totals = [0u64; 3];
+        let mut total = 0u64;
+        let mut ask = 0u64;
         for item in &self.prices {
             let price = decimal(&item.price, "invalid profile price")?;
             if !seen.insert(price)
@@ -755,14 +756,10 @@ impl TickPriceHistorySnapshot {
             {
                 return Err("invalid profile price counts");
             }
-            totals[0] += u64::from(item.total);
-            totals[1] += u64::from(item.bid);
-            totals[2] += u64::from(item.ask);
+            total += u64::from(item.total);
+            ask += u64::from(item.ask);
         }
-        if totals[0] > u64::from(self.loaded_ticks - self.rejected_ticks)
-            || totals[1] > totals[0]
-            || totals[2] > totals[0]
-        {
+        if total > u64::from(self.loaded_ticks - self.rejected_ticks) || ask > total {
             return Err("invalid profile count totals");
         }
         Ok(())
@@ -1009,3 +1006,7 @@ impl TickFootprintHistorySnapshot {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "market_tests.rs"]
+mod market_tests;

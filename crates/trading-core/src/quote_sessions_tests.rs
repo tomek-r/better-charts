@@ -96,6 +96,17 @@ fn a_session_running_through_sunday_midnight_lands_on_the_first_day_of_the_week(
 }
 
 #[test]
+fn a_week_opening_at_sunday_midnight_without_its_end_still_opens_there() {
+    let schedule = from_sessions(&[session(0, 0, 3_600), session(1, 3_600, 7_200)]);
+    let saturday_late_ms = MONDAY_MS - DAY_MS - HOUR_MS;
+    let sunday_early_ms = MONDAY_MS - DAY_MS + HOUR_MS;
+    assert!(
+        schedule.opens_between(saturday_late_ms, sunday_early_ms),
+        "Sunday 00:00 opens the week even though the schedule stops on Monday"
+    );
+}
+
+#[test]
 fn a_schedule_with_no_session_or_no_span_opens_nothing() {
     let empty = from_sessions(&[]);
     let monday_morning_ms = MONDAY_MS + 10 * HOUR_MS;
@@ -106,4 +117,12 @@ fn a_schedule_with_no_session_or_no_span_opens_nothing() {
     assert!(!schedule.opens_between(monday_morning_ms, monday_morning_ms - HOUR_MS));
     // Eight days hold every second of the schedule.
     assert!(schedule.opens_between(monday_morning_ms, monday_morning_ms + 8 * DAY_MS));
+}
+
+#[test]
+fn a_whole_week_counted_from_the_epoch_contains_an_open() {
+    assert!(
+        weekday_schedule().opens_between(0, WEEK_MS),
+        "the week from the epoch holds the schedule's weekday opens"
+    );
 }

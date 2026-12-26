@@ -86,4 +86,35 @@ mod tests {
             assert!(!error.to_string().chars().any(|c| c.is_ascii_digit()));
         }
     }
+
+    #[test]
+    fn sqlite_errors_map_to_their_store_error() {
+        let cases = [
+            (
+                "corrupt",
+                rusqlite::ffi::SQLITE_CORRUPT,
+                StoreError::Corrupt,
+            ),
+            ("busy", rusqlite::ffi::SQLITE_BUSY, StoreError::Locked),
+            ("locked", rusqlite::ffi::SQLITE_LOCKED, StoreError::Locked),
+            (
+                "not a database",
+                rusqlite::ffi::SQLITE_NOTADB,
+                StoreError::ForeignFile,
+            ),
+            ("full", rusqlite::ffi::SQLITE_FULL, StoreError::WriteFailed),
+        ];
+
+        for (label, result_code, expected) in cases {
+            let error = sqlite_fault(result_code).into_error(StoreError::WriteFailed);
+
+            assert_eq!(error, expected, "{label}");
+        }
+    }
+
+    /// A fault carrying only the raw SQLite result code, as SQLite reports it.
+    fn sqlite_fault(result_code: std::os::raw::c_int) -> Fault {
+        let sqlite_error = rusqlite::ffi::Error::new(result_code);
+        Fault::from(rusqlite::Error::SqliteFailure(sqlite_error, None))
+    }
 }

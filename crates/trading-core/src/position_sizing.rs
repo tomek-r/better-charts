@@ -801,4 +801,254 @@ mod risk_tests {
         );
         assert_eq!(result.rr, Some("2.0000000000000000000000000003".into()));
     }
+
+    fn whole_lot_quote() -> RiskQuoteResult {
+        let mut q = quote();
+        q.loss_at_reference = "7".into();
+        q.margin_at_reference = "0".into();
+        q.reward_at_reference = None;
+        q.volume_min = "1".into();
+        q.volume_step = "1".into();
+        q
+    }
+
+    /// Eight lots at seven per lot cost 56; the volume quotient of this budget rounds up to eight.
+    fn just_below_eight_lots() -> Decimal {
+        Decimal::from(56) - Decimal::new(1, 27)
+    }
+
+    type QuoteChange = fn(&mut RiskQuoteResult);
+
+    #[test]
+    fn each_invalid_quote_field_is_rejected_on_its_own() {
+        let invalid_fields: [(&str, QuoteChange); 8] = [
+            ("reference volume zero", |q| q.reference_volume = "0".into()),
+            ("loss at reference zero", |q| {
+                q.loss_at_reference = "0".into()
+            }),
+            ("minimum volume negative", |q| q.volume_min = "-1".into()),
+            ("volume step zero", |q| q.volume_step = "0".into()),
+            ("volume step negative", |q| q.volume_step = "-0.01".into()),
+            ("reference volume below minimum", |q| {
+                q.reference_volume = "0.5".into();
+                q.volume_min = "1".into();
+                q.volume_step = "0.5".into();
+            }),
+            ("reference volume above maximum", |q| {
+                q.reference_volume = "20".into()
+            }),
+            ("reference volume off the step grid", |q| {
+                q.reference_volume = "1.005".into()
+            }),
+        ];
+        for (label, apply) in invalid_fields {
+            let mut q = quote();
+            apply(&mut q);
+            assert_eq!(
+                calculate_risk_sizing(Decimal::from(100), Decimal::from(100_000), &q),
+                Err(RiskSizingError::InvalidQuote),
+                "{label}"
+            );
+        }
+    }
+
+    #[test]
+    fn fixed_and_offset_volume_grids_are_valid() {
+        let mut fixed = quote();
+        fixed.volume_min = "1".into();
+        fixed.volume_max = "1".into();
+        let result =
+            calculate_risk_sizing(Decimal::from(240), Decimal::from(10000), &fixed).unwrap();
+        assert_eq!(result.volume, "1");
+
+        let mut offset = quote();
+        offset.volume_min = "0.03".into();
+        offset.volume_step = "0.1".into();
+        offset.reference_volume = "0.13".into();
+        offset.loss_at_reference = "10".into();
+        offset.margin_at_reference = "0".into();
+        offset.reward_at_reference = None;
+        let result = calculate_risk_sizing(Decimal::from(10), Decimal::ZERO, &offset).unwrap();
+        assert_eq!(result.volume, "0.13");
+    }
+
+    #[test]
+    fn budget_limits_are_inclusive() {
+        assert_eq!(
+            equity_margin_budget(Decimal::from(10000), Decimal::ZERO, Decimal::from(40)),
+            Ok(Decimal::ZERO)
+        );
+        assert_eq!(
+            equity_risk_budget(Decimal::from(1000), Decimal::from(100), Decimal::from(100)),
+            Ok(Decimal::from(1000))
+        );
+        let risk = "2.4".parse().unwrap();
+        let result = calculate_risk_sizing(risk, Decimal::from(100_000), &quote()).unwrap();
+        assert_eq!(result.volume, "0.01");
+        assert_eq!(result.estimated_risk, "2.4");
+    }
+
+    #[test]
+    fn projected_reward_follows_the_new_target_distance() {
+        let mut request = RiskQuoteRequest {
+            draft_id: "projection".into(),
+            symbol: "NAS".into(),
+            side: OrderSide::Buy,
+            entry: "110".into(),
+            stop_loss: "100".into(),
+            take_profit: Some("140".into()),
+        };
+        let projected = project_risk_quote(&quote(), &request).unwrap();
+        assert_eq!(projected.reward_at_reference, Some("720".into()));
+        assert_eq!(projected.loss_at_reference, "240");
+
+        request.take_profit = None;
+        let projected = project_risk_quote(&quote(), &request).unwrap();
+        assert_eq!(projected.reward_at_reference, None);
+    }
+
+    #[test]
+    fn fitting_risk_requires_positive_preferred_and_minimum_volume() {
+        assert_eq!(
+            fit_risk_stop_loss(
+                &quote(),
+                Decimal::from(10),
+                Decimal::from(10000),
+                Decimal::ZERO
+            ),
+            Err(RiskSizingError::InvalidQuote)
+        );
+        let mut q = quote();
+        q.volume_min = "0".into();
+        assert_eq!(
+            fit_risk_stop_loss(&q, Decimal::from(10), Decimal::from(10000), Decimal::ONE),
+            Err(RiskSizingError::InvalidQuote)
+        );
+    }
+
+    #[test]
+    fn rounded_up_volume_steps_down_within_the_risk_budget() {
+        let mut q = whole_lot_quote();
+        let result = calculate_risk_sizing(just_below_eight_lots(), Decimal::ZERO, &q).unwrap();
+        assert_eq!(result.volume, "7");
+        assert_eq!(result.estimated_risk, "49");
+
+        q.volume_min = "7".into();
+        q.reference_volume = "7".into();
+        q.loss_at_reference = "49".into();
+        let result = calculate_risk_sizing(just_below_eight_lots(), Decimal::ZERO, &q).unwrap();
+        assert_eq!(result.volume, "7");
+        assert_eq!(result.estimated_risk, "49");
+    }
+
+    #[test]
+    fn rounded_up_volume_steps_down_within_the_margin_budget() {
+        let mut q = whole_lot_quote();
+        q.loss_at_reference = "1".into();
+        q.margin_at_reference = "7".into();
+        let result =
+            calculate_risk_sizing(Decimal::from(100), just_below_eight_lots(), &q).unwrap();
+        assert_eq!(result.volume, "7");
+        assert_eq!(result.estimated_margin, "49");
+    }
+
+    #[test]
+    fn rounded_margin_step_down_accepts_a_risk_exactly_at_the_budget() {
+        // The risk budget buys the maximum lot, which the free margin falls one
+        // unit short of covering; the step down to 0.9 leaves a risk that
+        // rounds to the budget exactly and so is still accepted.
+        let mut q = quote();
+        q.reference_volume = "1".into();
+        q.loss_at_reference = "0.0000000000000000000000000001".into();
+        q.margin_at_reference = "70000000000000000000000000000".into();
+        q.volume_min = "0.1".into();
+        q.volume_max = "1".into();
+        q.volume_step = "0.1".into();
+        q.reward_at_reference = None;
+        let result = calculate_risk_sizing(
+            "0.0000000000000000000000000001".parse().unwrap(),
+            "69999999999999999999999999999".parse().unwrap(),
+            &q,
+        )
+        .unwrap();
+        assert_eq!(result.volume, "0.9");
+        assert_eq!(result.estimated_risk, "0.0000000000000000000000000001");
+    }
+
+    #[test]
+    fn rounded_up_minimum_volume_is_rejected_for_the_exceeded_budget() {
+        let mut q = whole_lot_quote();
+        q.volume_min = "8".into();
+        q.reference_volume = "8".into();
+        q.loss_at_reference = "56".into();
+        assert_eq!(
+            calculate_risk_sizing(just_below_eight_lots(), Decimal::ZERO, &q),
+            Err(RiskSizingError::BelowMinimum)
+        );
+
+        q.loss_at_reference = "1".into();
+        q.margin_at_reference = "56".into();
+        assert_eq!(
+            calculate_risk_sizing(Decimal::from(100), just_below_eight_lots(), &q),
+            Err(RiskSizingError::InsufficientMargin)
+        );
+    }
+
+    #[test]
+    fn step_too_small_to_reduce_the_volume_is_rejected() {
+        let mut q = whole_lot_quote();
+        q.volume_step = Decimal::new(1, 28).to_string();
+        assert_eq!(
+            calculate_risk_sizing(just_below_eight_lots(), Decimal::ZERO, &q),
+            Err(RiskSizingError::BelowMinimum)
+        );
+
+        q.loss_at_reference = "1".into();
+        q.margin_at_reference = "7".into();
+        assert_eq!(
+            calculate_risk_sizing(Decimal::from(100), just_below_eight_lots(), &q),
+            Err(RiskSizingError::InsufficientMargin)
+        );
+    }
+
+    #[test]
+    fn volume_rounded_off_the_broker_grid_is_rejected() {
+        let mut q = whole_lot_quote();
+        q.volume_step = (Decimal::new(3, 1) + Decimal::new(1, 28)).to_string();
+        q.volume_max = "9.2".into();
+        q.loss_at_reference = "1".into();
+        assert_eq!(
+            calculate_risk_sizing(Decimal::from(1000), Decimal::ZERO, &q),
+            Err(RiskSizingError::BelowMinimum)
+        );
+
+        q.volume_max = "10.5".into();
+        q.loss_at_reference = "7".into();
+        let risk = Decimal::from(70) + Decimal::new(2, 26);
+        assert_eq!(
+            calculate_risk_sizing(risk, Decimal::ZERO, &q),
+            Err(RiskSizingError::BelowMinimum)
+        );
+    }
+
+    #[test]
+    fn volume_grid_is_counted_from_the_minimum() {
+        let mut q = quote();
+        q.volume_min = "0.05".into();
+        q.volume_step = "0.1".into();
+        q.reference_volume = "0.25".into();
+        let sizing = SizingQuote::parse(&q).unwrap();
+        assert_eq!(is_on_volume_grid(Decimal::new(15, 2), &sizing), Ok(true));
+        assert_eq!(is_on_volume_grid(Decimal::new(1, 1), &sizing), Ok(false));
+    }
+
+    #[test]
+    fn zero_reward_is_a_valid_estimate() {
+        let mut q = quote();
+        q.reward_at_reference = Some("0".into());
+        let risk = Decimal::from(100);
+        let result = calculate_risk_sizing(risk, Decimal::from(100_000), &q).unwrap();
+        assert_eq!(result.estimated_reward, Some("0".into()));
+        assert_eq!(result.rr, Some("0".into()));
+    }
 }

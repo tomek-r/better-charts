@@ -48,6 +48,13 @@ fn rejects_empty_unordered_and_duplicate_bars() {
 }
 
 #[test]
+fn a_series_reports_its_timeframe_and_holds_bars() {
+    let held = series(10..20);
+    assert_eq!(held.timeframe(), "M1");
+    assert_eq!(held.bars().len(), 10);
+}
+
+#[test]
 fn newest_bar_is_replaced_and_newer_bars_appended() {
     let mut held = series(10..20);
     let mut fresh = bars(19..25, 7);
@@ -136,6 +143,47 @@ fn coverage_reports_what_is_missing() {
 }
 
 #[test]
+fn bar_coverage_is_complete_only_when_it_asks_for_nothing() {
+    for (refresh_newest, extend_older, complete) in [
+        (false, false, true),
+        (true, false, false),
+        (false, true, false),
+        (true, true, false),
+    ] {
+        let coverage = BarCoverage {
+            refresh_newest,
+            extend_older,
+        };
+        assert_eq!(
+            coverage.is_complete(),
+            complete,
+            "refresh newest {refresh_newest}, extend older {extend_older}"
+        );
+    }
+}
+
+#[test]
+fn coverage_starting_at_the_oldest_bar_does_not_extend_older() {
+    let held = series(10..20);
+    assert!(
+        !held.coverage(10 * STEP, 15 * STEP).extend_older,
+        "the range starts exactly at the oldest bar"
+    );
+}
+
+#[test]
+fn marking_the_history_start_stops_coverage_from_extending_older() {
+    let mut held = series(10..20);
+    assert!(!held.history_start_reached());
+    held.mark_history_start_reached();
+    assert!(held.history_start_reached());
+    assert!(
+        !held.coverage(5 * STEP, 19 * STEP).extend_older,
+        "a range opening before the oldest bar has no older history left to fetch"
+    );
+}
+
+#[test]
 fn covering_returns_the_bar_containing_the_start_up_to_the_range_end() {
     let held = series(10..20);
     let slice = held.covering(12 * STEP + 5, 15 * STEP);
@@ -157,5 +205,17 @@ fn truncation_keeps_the_newest_bars_and_forgets_the_history_start() {
     assert_eq!(times(&held), vec![16, 17, 18, 19]);
     assert!(!held.history_start_reached());
     held.truncate_oldest(100);
-    assert_eq!(held.len(), 4);
+    assert_eq!(held.bars().len(), 4);
+}
+
+#[test]
+fn truncating_to_the_full_length_keeps_every_bar_and_the_history_start() {
+    let mut held = BarSeries::new("M1", bars(10..20, 1), true).unwrap();
+    let length = held.bars().len();
+    held.truncate_oldest(length);
+    assert_eq!(held.bars().len(), length);
+    assert!(
+        held.history_start_reached(),
+        "dropping no bar leaves the history start reached"
+    );
 }

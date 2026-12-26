@@ -239,6 +239,39 @@ fn a_close_inside_the_last_brick_is_no_wick() {
 }
 
 #[test]
+fn a_close_exactly_on_the_last_bricks_top_is_no_wick() {
+    let closes = bars(&["100", "110", "110", "90"]);
+    let expected = vec![body(1, "100", "110"), body(3, "100", "90")];
+    assert_eq!(
+        summaries(&renko(&closes, traditional("10"), RenkoWicks::With).unwrap()),
+        expected
+    );
+}
+
+#[test]
+fn a_close_exactly_on_the_last_bricks_bottom_is_no_wick() {
+    let closes = bars(&["100", "90", "90", "110"]);
+    let expected = vec![body(1, "100", "90"), body(3, "100", "110")];
+    assert_eq!(
+        summaries(&renko(&closes, traditional("10"), RenkoWicks::With).unwrap()),
+        expected
+    );
+}
+
+#[test]
+fn a_close_below_an_up_brick_is_the_next_bricks_lower_wick() {
+    let closes = bars(&["100", "110", "95", "120"]);
+    let expected = vec![
+        body(1, "100", "110"),
+        wicked_brick(3, "110", "120", "95", "120"),
+    ];
+    assert_eq!(
+        summaries(&renko(&closes, traditional("10"), RenkoWicks::With).unwrap()),
+        expected
+    );
+}
+
+#[test]
 fn a_box_that_is_not_positive_is_rejected() {
     let closes = bars(&["4378.48"]);
     let rejected = [
@@ -352,4 +385,19 @@ fn no_base_bars_means_no_bricks() {
     assert!(renko(&[], traditional("5000"), RenkoWicks::Without)
         .unwrap()
         .is_empty());
+}
+
+#[test]
+fn a_flat_brick_points_down() {
+    // A brick whose two levels are one price is never drawn, so the test pins
+    // the way the direction helper reads one.
+    let flat = ChartBar {
+        time_ms: 0,
+        open: price("100"),
+        high: price("100"),
+        low: price("100"),
+        close: price("100"),
+        volume: price("10"),
+    };
+    assert_eq!(Direction::of(flat), Direction::Down);
 }

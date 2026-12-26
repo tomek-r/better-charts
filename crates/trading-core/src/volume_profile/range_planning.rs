@@ -20,13 +20,11 @@ pub fn plan_tick_ranges(request: TickRange, cached: &[TickRange]) -> Vec<TickRan
     let mut covered = cached
         .iter()
         .copied()
-        .filter(|range| {
-            range.is_valid() && range.start_ms < request.end_ms && range.end_ms > request.start_ms
-        })
         .map(|range| TickRange {
             start_ms: range.start_ms.max(request.start_ms),
             end_ms: range.end_ms.min(request.end_ms),
         })
+        .filter(|range| range.is_valid())
         .collect::<Vec<_>>();
     covered.sort_unstable_by_key(|range| (range.start_ms, range.end_ms));
     let mut cursor = request.start_ms;

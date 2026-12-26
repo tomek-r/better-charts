@@ -80,14 +80,6 @@ impl BarSeries {
         &self.timeframe
     }
 
-    pub fn len(&self) -> usize {
-        self.bars.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.bars.is_empty()
-    }
-
     pub fn bars(&self) -> &[MarketCandle] {
         &self.bars
     }

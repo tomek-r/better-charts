@@ -4,6 +4,20 @@ fn price(text: &str) -> Decimal {
     text.parse().unwrap()
 }
 
+/// A bar whose high and low are all a true range reads.
+fn price_bar(high: &str, low: &str) -> PriceBar {
+    let high = price(high);
+    let low = price(low);
+    PriceBar {
+        time_ms: 0,
+        open: low,
+        high,
+        low,
+        close: low,
+        volume: Decimal::ZERO,
+    }
+}
+
 #[test]
 fn an_amount_that_already_has_one_figure_is_left_alone() {
     for text in ["1", "0.5", "7000", "0.007"] {
@@ -79,5 +93,38 @@ fn the_smallest_amount_keeps_its_figure() {
         round_to_one_significant_figure(smallest),
         smallest,
         "a positive amount never rounds down to the zero box a chart refuses"
+    );
+}
+
+#[test]
+fn the_first_bar_measures_its_true_range_without_a_previous_close() {
+    assert_eq!(
+        true_range(&price_bar("12", "10"), None),
+        price("2"),
+        "without a previous close the range is the high less the low"
+    );
+}
+
+#[test]
+fn a_gap_stretches_the_true_range_to_the_previous_close() {
+    assert_eq!(
+        true_range(&price_bar("15", "12"), Some(price("10"))),
+        price("5"),
+        "a high of 15 above a previous close of 10 is five"
+    );
+    assert_eq!(
+        true_range(&price_bar("9", "8"), Some(price("12"))),
+        price("4"),
+        "a low of 8 below a previous close of 12 is four"
+    );
+}
+
+#[test]
+fn wilder_average_smooths_ranges_after_their_first_mean() {
+    let ranges = [price("3"), price("6"), price("9"), price("12")];
+    assert_eq!(
+        wilder_average(&ranges, 3),
+        price("8"),
+        "the mean of the first three ranges is 6, then (6 * 2 + 12) / 3 is 8"
     );
 }

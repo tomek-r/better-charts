@@ -37,6 +37,14 @@ fn intent(id: &str) -> ExecutionIntent {
     intent_with_volume(id, "0.10")
 }
 
+fn command_error(command_id: &str) -> OrderCommandError {
+    OrderCommandError {
+        command_id: command_id.into(),
+        code: "JOURNAL_UNAVAILABLE".into(),
+        message: "unable to write command journal".into(),
+    }
+}
+
 fn intent_with_volume(id: &str, volume: &str) -> ExecutionIntent {
     ExecutionIntent::new(
         id,
@@ -348,11 +356,7 @@ fn command_update_and_error_events_replay_across_restart() {
             .unwrap());
         assert_eq!(fs::metadata(&temp.0).unwrap().len(), before);
         journal
-            .apply_command_error(OrderCommandError {
-                command_id: "cmd-one".into(),
-                code: "JOURNAL_UNAVAILABLE".into(),
-                message: "unable to write command journal".into(),
-            })
+            .apply_command_error(command_error("cmd-one"))
             .unwrap();
     }
 
@@ -396,6 +400,29 @@ fn command_update_and_error_events_replay_across_restart() {
             .command_count()
             .unwrap(),
         1
+    );
+}
+
+#[test]
+fn command_error_on_an_unavailable_state_is_rejected() {
+    assert!(matches!(
+        ExecutionSafetyState::unavailable().apply_command_error(command_error("one")),
+        Err(JournalError::Unavailable)
+    ));
+}
+
+#[test]
+fn command_error_on_an_open_state_is_appended_to_the_journal_file() {
+    let temp = Temp::new();
+    let journal_state = ExecutionSafetyState::open(&temp.0);
+    journal_state.register_validated(intent("one"), 1).unwrap();
+    let before = fs::metadata(&temp.0).unwrap().len();
+    journal_state
+        .apply_command_error(command_error("one"))
+        .unwrap();
+    assert!(
+        fs::metadata(&temp.0).unwrap().len() > before,
+        "the command error is durably appended"
     );
 }
 

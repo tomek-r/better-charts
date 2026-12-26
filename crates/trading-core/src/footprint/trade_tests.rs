@@ -123,6 +123,34 @@ fn a_last_above_the_mid_bought_and_one_below_it_sold() {
 }
 
 #[test]
+fn a_last_half_a_point_under_the_mid_names_no_side_and_a_whole_point_under_sold() {
+    // The last price 100.0 is written to one digit, so half a point is 0.05 of the quote.
+    let half_a_point_under = MarketTick {
+        bid: "100.0".to_string(),
+        ask: "100.1".to_string(),
+        ..quoted_tick("100.0")
+    };
+    assert_eq!(
+        footprint_trade(&half_a_point_under, bid_rule(TradeWeighting::TradeCount))
+            .map(|trade| trade.side),
+        Some(TickSide::Unknown),
+        "a last exactly half a point under the mid names no side"
+    );
+
+    let a_whole_point_under = MarketTick {
+        bid: "100.0".to_string(),
+        ask: "100.2".to_string(),
+        ..quoted_tick("100.0")
+    };
+    assert_eq!(
+        footprint_trade(&a_whole_point_under, bid_rule(TradeWeighting::TradeCount))
+            .map(|trade| trade.side),
+        Some(TickSide::Sell),
+        "a last a whole point under the mid sold"
+    );
+}
+
+#[test]
 fn the_trade_count_weighting_weighs_every_trade_one_whatever_tick_volume_it_reports() {
     let tick = MarketTick {
         volume: 54,
@@ -272,6 +300,39 @@ fn a_last_built_exchange_trade_weighs_the_volume_it_moved() {
             side: TickSide::Buy,
         }),
         "an exchange's trade records its volume and its side, and weighs the volume it moved"
+    );
+}
+
+#[test]
+fn a_buy_or_sell_flag_reports_a_last_trade_whatever_volume_the_tick_moved() {
+    let buy_flagged = MarketTick {
+        volume: 0,
+        flags: TICK_FLAG_BUY,
+        ..quoted_tick("100.0")
+    };
+    assert!(
+        reports_last_trade(&buy_flagged),
+        "a buy flag reports the last trade of a tick that moved no volume"
+    );
+
+    let sell_flagged = MarketTick {
+        volume: 0,
+        flags: TICK_FLAG_SELL,
+        ..quoted_tick("100.0")
+    };
+    assert!(
+        reports_last_trade(&sell_flagged),
+        "a sell flag reports the last trade of a tick that moved no volume"
+    );
+
+    let unflagged = MarketTick {
+        volume: 0,
+        flags: 0,
+        ..quoted_tick("100.0")
+    };
+    assert!(
+        !reports_last_trade(&unflagged),
+        "a tick naming no side and moving no volume reports no last trade"
     );
 }
 

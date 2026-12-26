@@ -227,6 +227,21 @@ mod tests {
     }
 
     #[test]
+    fn get_reads_a_symbol_by_its_exact_name_only() {
+        let mut cache = SymbolCache::default();
+        cache
+            .upsert(broker_symbol("EURUSD", "Euro vs US Dollar"))
+            .unwrap();
+
+        assert_eq!(
+            cache.get("EURUSD").expect("the stored symbol").description,
+            "Euro vs US Dollar"
+        );
+        assert!(cache.get("eurusd").is_none(), "lookup is case-sensitive");
+        assert!(!cache.is_empty());
+    }
+
+    #[test]
     fn search_ranks_name_matches_limits_and_ignores_blank_queries() {
         let mut cache = SymbolCache::default();
         for (symbol, description) in [

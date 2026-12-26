@@ -295,38 +295,12 @@ fn share_of_close(percent: Decimal, close: Decimal) -> Decimal {
 /// figure a [`BoxSizing::Atr`] or [`BoxSizing::PercentageLtp`] sizes a chart
 /// with (6999.27 -> 7000, 8194.97 -> 8000, 0.00095 -> 0.001). A zero stays
 /// zero, and a positive amount never rounds down to it, because the figure
-/// keeps the place it stood in.
+/// keeps the place it stood in. A figure that does not fit a decimal leaves the
+/// amount as it is.
 fn round_to_one_significant_figure(amount: Decimal) -> Decimal {
-    if amount.is_zero() {
-        return amount;
-    }
-    // Move the leading digit into the units place, where rounding to a whole
-    // number rounds the whole amount down to that one figure.
-    let mut scaled = amount;
-    // The number of places the leading digit moved, and so the power of ten the
-    // figure has to be shifted back by; how far it can move is bounded by a
-    // decimal's scale, well inside an `i32`.
-    let mut places: i32 = 0;
-    while scaled.abs() >= Decimal::TEN {
-        scaled /= Decimal::TEN;
-        places += 1;
-    }
-    while scaled.abs() < Decimal::ONE {
-        scaled *= Decimal::TEN;
-        places -= 1;
-    }
-    // A nine that rounds up to ten carries into the place above, as 950 does
-    // into 1000.
-    let mut figure = scaled.round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero);
-    // Put the figure back where it came from.
-    for _ in 0..places.unsigned_abs() {
-        figure = if places > 0 {
-            figure * Decimal::TEN
-        } else {
-            figure / Decimal::TEN
-        };
-    }
-    figure
+    amount
+        .round_sf_with_strategy(1, RoundingStrategy::MidpointAwayFromZero)
+        .unwrap_or(amount)
 }
 
 /// Which bars a Wilder average reads a true range from.

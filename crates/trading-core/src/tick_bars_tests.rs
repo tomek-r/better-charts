@@ -390,6 +390,30 @@ fn a_page_of_ticks_the_chart_also_draws_is_moved_just_before_it() {
 }
 
 #[test]
+fn timed_before_moves_a_bar_at_or_after_the_cut_to_the_second_before_it() {
+    let newest_times = [
+        (FIRST_TICK_S, FIRST_TICK_S - 1),
+        (FIRST_TICK_S + 5, FIRST_TICK_S - 1),
+        (FIRST_TICK_S - 3, FIRST_TICK_S - 3),
+    ];
+    for (newest_time_s, expected_time_s) in newest_times {
+        let fold = TickBarFold {
+            bars: vec![bar(newest_time_s, "1.0850,1.0850,1.0850,1.0850", 1)],
+            bar_trades: vec![Vec::new()],
+        };
+
+        let timed = timed_before(fold, FIRST_TICK_S);
+
+        let bar_times: Vec<i64> = timed.bars.iter().map(|bar| bar.time_s).collect();
+        assert_eq!(
+            bar_times,
+            vec![expected_time_s],
+            "a newest bar at {newest_time_s} lands at {expected_time_s} before {FIRST_TICK_S}"
+        );
+    }
+}
+
+#[test]
 fn five_second_bars_group_each_block_ticks_into_the_bar_its_block_starts() {
     // Ten o'clock and one, four, six and fourteen seconds on: three blocks of five.
     let ticks = [
@@ -625,6 +649,24 @@ fn a_drop_over_several_ranges_leaves_a_gap_instead_of_filler_bars() {
     let expected = vec![
         bar(FIRST_TICK_S, "1.0850,1.0850,1.0840,1.0840", 1),
         bar(FIRST_TICK_S + 1, "1.0820,1.0820,1.0815,1.0815", 1),
+    ];
+    assert_eq!(bars, expected);
+}
+
+#[test]
+fn a_drop_of_exactly_two_ranges_opens_the_next_bar_on_the_bound() {
+    // 1.0830 is exactly two ten-tick ranges below 1.0850, so the bar closes on
+    // its 1.0840 bound and the next bar opens there.
+    let ticks = [
+        priced_tick(FIRST_TICK_MS, "1.0850"),
+        priced_tick(FIRST_TICK_MS, "1.0830"),
+    ];
+
+    let bars = range_bars(&ticks, range_size(TEN_TICK_RANGE));
+
+    let expected = vec![
+        bar(FIRST_TICK_S, "1.0850,1.0850,1.0840,1.0840", 1),
+        bar(FIRST_TICK_S + 1, "1.0840,1.0840,1.0830,1.0830", 1),
     ];
     assert_eq!(bars, expected);
 }

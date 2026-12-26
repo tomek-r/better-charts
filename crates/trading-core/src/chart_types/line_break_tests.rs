@@ -119,6 +119,12 @@ fn an_equal_close_draws_nothing() {
 }
 
 #[test]
+fn an_equal_close_does_not_extend_a_down_line() {
+    let lines = line_break(&bars(&["10", "8", "8"]), WINDOW).unwrap();
+    assert_eq!(summaries(&lines), vec![line(1, "10", "8")]);
+}
+
+#[test]
 fn a_close_inside_the_window_draws_nothing() {
     let lines = line_break(&bars(&["10", "12", "11"]), WINDOW).unwrap();
     assert_eq!(summaries(&lines), vec![line(1, "10", "12")]);
@@ -132,10 +138,22 @@ fn a_close_below_the_window_reverses_down_from_the_last_open() {
 }
 
 #[test]
+fn a_close_at_the_window_low_does_not_reverse_down() {
+    let lines = line_break(&bars(&["10", "12", "10"]), WINDOW).unwrap();
+    assert_eq!(summaries(&lines), vec![line(1, "10", "12")]);
+}
+
+#[test]
 fn a_close_above_the_window_reverses_up_from_the_last_open() {
     let lines = line_break(&bars(&["10", "8", "12"]), WINDOW).unwrap();
     let expected = vec![line(1, "10", "8"), line(2, "10", "12")];
     assert_eq!(summaries(&lines), expected);
+}
+
+#[test]
+fn a_close_at_the_window_high_does_not_reverse_up() {
+    let lines = line_break(&bars(&["10", "8", "10"]), WINDOW).unwrap();
+    assert_eq!(summaries(&lines), vec![line(1, "10", "8")]);
 }
 
 #[test]
@@ -193,4 +211,35 @@ fn bars_out_of_order_are_rejected() {
 #[test]
 fn no_base_bars_means_no_lines() {
     assert!(line_break(&[], WINDOW).unwrap().is_empty());
+}
+
+/// A line that opens and closes at one price, which no chart draws.
+fn flat_line(time_ms: i64, value: &str) -> ChartBar {
+    let value = price(value);
+    ChartBar {
+        time_ms,
+        open: value,
+        high: value,
+        low: value,
+        close: value,
+        volume: Decimal::from(10u64),
+    }
+}
+
+#[test]
+fn a_flat_line_reverses_on_a_higher_close() {
+    // No Line Break chart draws a flat line, so the test pins the way the
+    // reversal helper reads one: as a line that ran down.
+    let flat = flat_line(0, "10");
+    assert!(reverses(&flat, &[flat], price("10.01")));
+}
+
+#[test]
+fn a_flat_line_continues_on_a_lower_close() {
+    // Read as a down line, the flat line is extended by a lower close from its
+    // own close.
+    let flat = flat_line(0, "10");
+    let lower = bar(1, "9");
+    let next = next_line(&[flat], &lower, usize::try_from(WINDOW).unwrap()).unwrap();
+    assert_eq!((next.time_ms, next.open, next.close), line(1, "10", "9"));
 }

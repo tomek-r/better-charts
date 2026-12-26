@@ -165,4 +165,29 @@ mod tests {
         assert!(initial_history_bars() >= 1);
         assert!(initial_history_bars() <= history_bars());
     }
+
+    #[test]
+    fn accessors_report_the_shared_config() {
+        let config: serde_json::Value = serde_json::from_str(CONFIG).expect("valid config");
+        // A whole number of the config file, read by its dotted key path.
+        let number = |path: &str| -> u64 {
+            let mut value = &config;
+            for key in path.split('.') {
+                value = &value[key];
+            }
+            value
+                .as_u64()
+                .unwrap_or_else(|| panic!("config/bridge.json {path} must hold a whole number"))
+        };
+        let frame_bytes_min = number("frameBytes.min");
+        assert_eq!(u64::from(min_frame_bytes()), frame_bytes_min);
+        let ticks_per_page_max = number("ticksPerPage.max");
+        assert_eq!(u64::from(max_ticks_per_page()), ticks_per_page_max);
+        let history_bar_limit = number("historyBars");
+        assert_eq!(u64::from(history_bars()), history_bar_limit);
+        let initial_bar_limit = number("initialHistoryBars");
+        assert_eq!(u64::from(initial_history_bars()), initial_bar_limit);
+        let profile_tick_budget = number("tickProfile.maxEstimatedTicks");
+        assert_eq!(max_estimated_profile_ticks(), profile_tick_budget);
+    }
 }

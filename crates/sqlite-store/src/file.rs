@@ -118,8 +118,16 @@ pub(crate) fn acquire_exclusive_lock(database: &Path) -> Result<ExclusiveLock, S
         .map_err(|_| StoreError::Unreadable)?;
     match file.try_lock_exclusive() {
         Ok(()) => Ok(ExclusiveLock { _file: file }),
-        Err(error) if error.kind() == fs2::lock_contended_error().kind() => Err(StoreError::Locked),
-        Err(_) => Err(StoreError::Unreadable),
+        Err(error) => Err(lock_error(&error)),
+    }
+}
+
+/// Maps a failed lock attempt to the reason the caller reports.
+fn lock_error(error: &io::Error) -> StoreError {
+    if error.kind() == fs2::lock_contended_error().kind() {
+        StoreError::Locked
+    } else {
+        StoreError::Unreadable
     }
 }
 
@@ -138,6 +146,17 @@ mod tests {
         );
         drop(first);
         assert!(acquire_exclusive_lock(&database).is_ok());
+    }
+
+    #[test]
+    fn a_contended_lock_is_reported_as_locked() {
+        assert_eq!(lock_error(&fs2::lock_contended_error()), StoreError::Locked);
+    }
+
+    #[test]
+    fn another_lock_failure_is_reported_as_unreadable() {
+        let error = io::Error::from(io::ErrorKind::PermissionDenied);
+        assert_eq!(lock_error(&error), StoreError::Unreadable);
     }
 
     #[test]
@@ -160,5 +179,45 @@ mod tests {
         create_private_file_if_missing(&path).unwrap();
         let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, PRIVATE_FILE_MODE);
+    }
+
+    /// A database path two folders below `directory`, neither of them existing yet.
+    fn nested_database(directory: &tempfile::TempDir) -> PathBuf {
+        directory
+            .path()
+            .join("outer")
+            .join("inner")
+            .join("store.sqlite3")
+    }
+
+    #[test]
+    fn nested_parent_folders_are_created_for_the_database() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = nested_database(&directory);
+
+        create_parent_directory(&database).unwrap();
+
+        let folder = database.parent().unwrap();
+        assert!(folder.is_dir());
+        assert!(!database.exists(), "the database itself is not created");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_created_parent_folder_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let database = nested_database(&directory);
+
+        create_parent_directory(&database).unwrap();
+
+        let folder = database.parent().unwrap();
+        let mode = fs::metadata(folder).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, PRIVATE_DIRECTORY_MODE);
+    }
+
+    #[test]
+    fn a_file_without_a_folder_needs_no_parent() {
+        assert!(create_parent_directory(Path::new("store.sqlite3")).is_ok());
     }
 }

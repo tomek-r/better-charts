@@ -84,11 +84,12 @@ pub fn encode_frame_with_limit(
     if payload.is_empty() {
         return Err(FrameError::Empty);
     }
-    if payload.len() > max_frame_size || payload.len() > u32::MAX as usize {
+    if payload.len() > max_frame_size {
         return Err(FrameError::TooLarge);
     }
+    let length = u32::try_from(payload.len()).map_err(|_| FrameError::TooLarge)?;
     let mut output = Vec::with_capacity(4 + payload.len());
-    output.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    output.extend_from_slice(&length.to_be_bytes());
     output.extend_from_slice(payload);
     Ok(output)
 }

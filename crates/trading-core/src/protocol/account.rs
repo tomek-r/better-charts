@@ -246,8 +246,6 @@ impl ReconcileSnapshot {
             || self.active_orders.len() > 500
             || self.history_orders.len() > request.max_history_orders
             || self.history_deals.len() > request.max_history_deals
-            || self.history_orders.len() > 1000
-            || self.history_deals.len() > 1000
         {
             return Err("invalid reconciliation snapshot");
         }
@@ -543,3 +541,7 @@ impl AccountSnapshot {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "account_tests.rs"]
+mod account_tests;

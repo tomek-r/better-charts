@@ -47,11 +47,6 @@ pub fn from_sessions(sessions: &[QuoteSession]) -> QuoteSchedule {
     let mut spans: Vec<QuoteSpan> = Vec::new();
     for session in sessions {
         let span = quote_span(session);
-        if covers_whole_week(span) {
-            // A market quoting every hour of the week never closes, so it has
-            // no session start to break a bar at.
-            return QuoteSchedule::default();
-        }
         spans.extend(split_at_week_end(span));
     }
     QuoteSchedule {
@@ -71,11 +66,6 @@ fn quote_span(session: &QuoteSession) -> QuoteSpan {
         start_s: day_start_s + from_s,
         end_s: day_start_s + to_s + if runs_past_midnight { DAY_S } else { 0 },
     }
-}
-
-/// True when `span` quotes every hour of the week.
-fn covers_whole_week(span: QuoteSpan) -> bool {
-    span.end_s - span.start_s >= WEEK_S
 }
 
 /// `span` split at the week's end, so no span runs across Sunday 00:00: the

@@ -209,4 +209,6 @@ pub(crate) fn order_decimal(value: &str, positive: bool) -> Result<Decimal, &'st
 }
 
 #[cfg(test)]
+mod test_cases;
+#[cfg(test)]
 mod tests;

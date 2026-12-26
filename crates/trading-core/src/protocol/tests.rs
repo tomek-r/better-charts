@@ -226,6 +226,26 @@ fn negotiated_frames_accept_large_fragmented_payloads_and_reject_oversize_header
 }
 
 #[test]
+fn json_frames_carry_a_length_prefix_and_the_exact_payload() {
+    let encoded = encode_json(&serde_json::json!({"a": 1})).unwrap();
+    assert_eq!(encoded, b"\x00\x00\x00\x07{\"a\":1}".as_slice());
+}
+
+#[test]
+fn renegotiated_frame_limit_replaces_the_previous_one() {
+    let mut decoder = FrameDecoder::new();
+    decoder.set_max_frame_size(4);
+    assert_eq!(
+        decoder.push(b"\x00\x00\x00\x04four").unwrap(),
+        vec![b"four".to_vec()]
+    );
+    assert!(matches!(
+        decoder.push(&5u32.to_be_bytes()),
+        Err(FrameError::TooLarge)
+    ));
+}
+
+#[test]
 fn decoder_handles_fragmentation_and_multiple_frames() {
     let mut wire = encode_frame(b"one").unwrap();
     wire.extend(encode_frame(b"two").unwrap());
@@ -244,6 +264,18 @@ fn rejects_empty_and_oversized_frames() {
     let mut decoder = FrameDecoder::new();
     assert!(matches!(
         decoder.push(&(MAX_FRAME_SIZE as u32 + 1).to_be_bytes()),
+        Err(FrameError::TooLarge)
+    ));
+}
+
+#[test]
+fn a_default_frame_holds_exactly_one_mebibyte() {
+    assert_eq!(MAX_FRAME_SIZE, 1_048_576);
+    let payload = vec![b'a'; MAX_FRAME_SIZE];
+    assert!(encode_frame(&payload).is_ok());
+    let oversized = vec![b'a'; MAX_FRAME_SIZE + 1];
+    assert!(matches!(
+        encode_frame(&oversized),
         Err(FrameError::TooLarge)
     ));
 }
@@ -1277,7 +1309,7 @@ fn rejects_invalid_broker_symbol_parameters() {
 }
 
 /// The required fields of a `symbol_info` record, as the EA puts them on the wire.
-fn broker_symbol_payload() -> serde_json::Value {
+pub(super) fn broker_symbol_payload() -> serde_json::Value {
     serde_json::json!({
         "symbol": "EURUSD", "description": "Euro vs US Dollar", "digits": 5,
         "tick_size": "0.00001", "point_size": "0.00001", "contract_size": "100000",
@@ -1852,7 +1884,7 @@ fn order_check_preflight_accepts_stop_limit_and_time_in_force_with_echo_rules() 
     );
 }
 
-fn order_check_request_for_test() -> OrderCheckRequest {
+pub(super) fn order_check_request_for_test() -> OrderCheckRequest {
     OrderCheckRequest {
         draft_id: "draft-echo".into(),
         account_login: "123".into(),
@@ -1869,7 +1901,7 @@ fn order_check_request_for_test() -> OrderCheckRequest {
     }
 }
 
-fn order_check_result_for_test() -> OrderCheckResult {
+pub(super) fn order_check_result_for_test() -> OrderCheckResult {
     OrderCheckResult {
         draft_id: "draft-echo".into(),
         account_login: "123".into(),
@@ -2277,17 +2309,27 @@ fn validates_portfolio_limits_and_unique_ids() {
     .is_err());
 }
 
-#[test]
-fn risk_quote_validates_non_negative_margin_for_its_reference_volume() {
-    let request = RiskQuoteRequest {
+type RiskQuoteChange = fn(&mut RiskQuoteResult);
+
+fn risk_quote_with(change: RiskQuoteChange) -> RiskQuoteResult {
+    let mut quote = risk_quote_for_request();
+    change(&mut quote);
+    quote
+}
+
+fn risk_quote_request() -> RiskQuoteRequest {
+    RiskQuoteRequest {
         draft_id: "draft".into(),
         symbol: "NAS".into(),
         side: OrderSide::Buy,
         entry: "100".into(),
         stop_loss: "90".into(),
         take_profit: Some("120".into()),
-    };
-    let result = RiskQuoteResult {
+    }
+}
+
+fn risk_quote_for_request() -> RiskQuoteResult {
+    RiskQuoteResult {
         draft_id: "draft".into(),
         symbol: "NAS".into(),
         side: OrderSide::Buy,
@@ -2304,7 +2346,13 @@ fn risk_quote_validates_non_negative_margin_for_its_reference_volume() {
         volume_max: "10".into(),
         volume_step: "0.01".into(),
         quoted_at_ms: 1,
-    };
+    }
+}
+
+#[test]
+fn risk_quote_validates_non_negative_margin_for_its_reference_volume() {
+    let request = risk_quote_request();
+    let result = risk_quote_for_request();
     assert!(result.validate(&request).is_ok());
     assert!(RiskQuoteResult {
         margin_at_reference: "0".into(),
@@ -2330,6 +2378,359 @@ fn risk_quote_validates_non_negative_margin_for_its_reference_volume() {
     }
     .validate(&request)
     .is_err());
+}
+
+#[test]
+fn risk_quote_request_needs_an_identity_and_positive_prices() {
+    assert_eq!(
+        RiskQuoteRequest {
+            draft_id: "".into(),
+            ..risk_quote_request()
+        }
+        .validate(),
+        Err("invalid risk request identity")
+    );
+    assert_eq!(
+        RiskQuoteRequest {
+            symbol: "  ".into(),
+            ..risk_quote_request()
+        }
+        .validate(),
+        Err("invalid risk request identity")
+    );
+    assert_eq!(
+        RiskQuoteRequest {
+            stop_loss: "0".into(),
+            ..risk_quote_request()
+        }
+        .validate(),
+        Err("invalid risk price")
+    );
+    assert_eq!(
+        RiskQuoteRequest {
+            side: OrderSide::Sell,
+            stop_loss: "110".into(),
+            take_profit: Some("0".into()),
+            ..risk_quote_request()
+        }
+        .validate(),
+        Err("invalid risk price")
+    );
+}
+
+/// A labelled change to the quote fixture.
+struct RiskQuoteCase {
+    label: &'static str,
+    change: RiskQuoteChange,
+}
+
+#[test]
+fn each_risk_quote_mismatch_is_rejected_on_its_own() {
+    let request = risk_quote_request();
+    let mismatches = [
+        RiskQuoteCase {
+            label: "draft_id",
+            change: |quote| quote.draft_id = "other".into(),
+        },
+        RiskQuoteCase {
+            label: "symbol",
+            change: |quote| quote.symbol = "DAX".into(),
+        },
+        RiskQuoteCase {
+            label: "side",
+            change: |quote| quote.side = OrderSide::Sell,
+        },
+        RiskQuoteCase {
+            label: "take_profit",
+            change: |quote| quote.take_profit = None,
+        },
+        RiskQuoteCase {
+            label: "currency",
+            change: |quote| quote.currency = " ".into(),
+        },
+        RiskQuoteCase {
+            label: "quoted_at_ms",
+            change: |quote| quote.quoted_at_ms = -1,
+        },
+    ];
+    for RiskQuoteCase { label, change } in mismatches {
+        let quote = risk_quote_with(change);
+        assert_eq!(
+            quote.validate(&request),
+            Err("risk quote mismatch"),
+            "{label} must be rejected on its own"
+        );
+    }
+    // Zero is the earliest instant a quote may be stamped with.
+    let at_epoch = risk_quote_with(|quote| quote.quoted_at_ms = 0);
+    assert_eq!(at_epoch.validate(&request), Ok(()));
+}
+
+#[test]
+fn each_invalid_risk_quote_parameter_is_rejected_on_its_own() {
+    let request = risk_quote_request();
+    let invalid = [
+        RiskQuoteCase {
+            label: "reference_volume zero",
+            change: |quote| quote.reference_volume = "0".into(),
+        },
+        RiskQuoteCase {
+            label: "loss_at_reference zero",
+            change: |quote| quote.loss_at_reference = "0".into(),
+        },
+        RiskQuoteCase {
+            label: "negative margin",
+            change: |quote| quote.margin_at_reference = "-1".into(),
+        },
+        RiskQuoteCase {
+            label: "tick_size zero",
+            change: |quote| quote.tick_size = "0".into(),
+        },
+        RiskQuoteCase {
+            label: "volume_step zero",
+            change: |quote| quote.volume_step = "0".into(),
+        },
+        RiskQuoteCase {
+            label: "volume_min zero",
+            change: |quote| quote.volume_min = "0".into(),
+        },
+        RiskQuoteCase {
+            label: "volume_max below the minimum",
+            change: |quote| quote.volume_max = "0.001".into(),
+        },
+        RiskQuoteCase {
+            label: "reference below the minimum",
+            change: |quote| {
+                quote.reference_volume = "0.5".into();
+                quote.volume_min = "1".into();
+                quote.volume_step = "0.5".into();
+            },
+        },
+        RiskQuoteCase {
+            label: "reference above the maximum",
+            change: |quote| quote.reference_volume = "20".into(),
+        },
+        RiskQuoteCase {
+            label: "reference off the volume grid",
+            change: |quote| quote.reference_volume = "1.005".into(),
+        },
+        RiskQuoteCase {
+            label: "negative reward",
+            change: |quote| quote.reward_at_reference = Some("-1".into()),
+        },
+    ];
+    for RiskQuoteCase { label, change } in invalid {
+        let quote = risk_quote_with(change);
+        assert_eq!(
+            quote.validate(&request),
+            Err("invalid risk parameter"),
+            "{label} must be rejected"
+        );
+    }
+}
+
+#[test]
+fn risk_quote_accepts_volume_grid_limits_and_a_zero_reward() {
+    let request = risk_quote_request();
+    let valid = [
+        RiskQuoteCase {
+            label: "a fixed volume at the reference",
+            change: |quote| {
+                quote.volume_min = "1".into();
+                quote.volume_max = "1".into();
+            },
+        },
+        RiskQuoteCase {
+            label: "a volume grid counted from the minimum",
+            change: |quote| {
+                quote.volume_min = "0.03".into();
+                quote.volume_step = "0.1".into();
+                quote.reference_volume = "0.13".into();
+            },
+        },
+        RiskQuoteCase {
+            label: "a zero reward at the requested target",
+            change: |quote| quote.reward_at_reference = Some("0".into()),
+        },
+    ];
+    for RiskQuoteCase { label, change } in valid {
+        let quote = risk_quote_with(change);
+        assert_eq!(quote.validate(&request), Ok(()), "{label} must be valid");
+    }
+}
+
+#[test]
+fn risk_quote_prices_must_be_on_the_tick_grid_within_one_tick_of_the_request() {
+    let request = risk_quote_request();
+    let off_the_grid = [
+        RiskQuoteCase {
+            label: "entry half a tick above the request",
+            change: |quote| quote.entry = "100.05".into(),
+        },
+        RiskQuoteCase {
+            label: "stop_loss half a tick above the request",
+            change: |quote| quote.stop_loss = "90.05".into(),
+        },
+        RiskQuoteCase {
+            label: "entry one tick above the request",
+            change: |quote| quote.entry = "100.1".into(),
+        },
+        RiskQuoteCase {
+            label: "stop_loss one tick below the request",
+            change: |quote| quote.stop_loss = "89.9".into(),
+        },
+        RiskQuoteCase {
+            label: "target half a tick above the request",
+            change: |quote| quote.take_profit = Some("120.05".into()),
+        },
+        RiskQuoteCase {
+            label: "target one tick above the request",
+            change: |quote| quote.take_profit = Some("120.1".into()),
+        },
+    ];
+    for RiskQuoteCase { label, change } in off_the_grid {
+        let quote = risk_quote_with(change);
+        assert_eq!(
+            quote.validate(&request),
+            Err("risk quote price mismatch"),
+            "{label} must be rejected"
+        );
+    }
+
+    // A quoted target is a positive price on the request's own tick grid.
+    let sell_request = RiskQuoteRequest {
+        side: OrderSide::Sell,
+        stop_loss: "110".into(),
+        take_profit: Some("0.05".into()),
+        ..risk_quote_request()
+    };
+    let zero_target = RiskQuoteResult {
+        side: OrderSide::Sell,
+        stop_loss: "110".into(),
+        take_profit: Some("0".into()),
+        ..risk_quote_for_request()
+    };
+    assert_eq!(
+        zero_target.validate(&sell_request),
+        Err("risk quote price mismatch")
+    );
+}
+
+/// One rounding-induced disagreement between a risk request and its quote; the
+/// quoted entry is always 100.
+struct RiskQuoteRoundingCase {
+    side: OrderSide,
+    requested_entry: &'static str,
+    requested_stop_loss: &'static str,
+    requested_take_profit: Option<&'static str>,
+    quoted_stop_loss: &'static str,
+    quoted_take_profit: Option<&'static str>,
+    error: &'static str,
+}
+
+#[test]
+fn risk_quote_rounding_must_not_collapse_the_trade_geometry() {
+    for case in [
+        RiskQuoteRoundingCase {
+            side: OrderSide::Buy,
+            requested_entry: "100.05",
+            requested_stop_loss: "100.02",
+            requested_take_profit: Some("120"),
+            quoted_stop_loss: "100",
+            quoted_take_profit: Some("120"),
+            error: "invalid buy geometry",
+        },
+        RiskQuoteRoundingCase {
+            side: OrderSide::Buy,
+            requested_entry: "100.02",
+            requested_stop_loss: "90",
+            requested_take_profit: Some("100.05"),
+            quoted_stop_loss: "90",
+            quoted_take_profit: Some("100"),
+            error: "invalid buy geometry",
+        },
+        RiskQuoteRoundingCase {
+            side: OrderSide::Sell,
+            requested_entry: "100.02",
+            requested_stop_loss: "100.05",
+            requested_take_profit: Some("80"),
+            quoted_stop_loss: "100",
+            quoted_take_profit: Some("80"),
+            error: "invalid sell geometry",
+        },
+        RiskQuoteRoundingCase {
+            side: OrderSide::Sell,
+            requested_entry: "100.05",
+            requested_stop_loss: "110",
+            requested_take_profit: Some("100.02"),
+            quoted_stop_loss: "110",
+            quoted_take_profit: Some("100"),
+            error: "invalid sell geometry",
+        },
+        RiskQuoteRoundingCase {
+            side: OrderSide::Buy,
+            requested_entry: "100.05",
+            requested_stop_loss: "100.02",
+            requested_take_profit: None,
+            quoted_stop_loss: "100",
+            quoted_take_profit: None,
+            error: "invalid risk geometry",
+        },
+        RiskQuoteRoundingCase {
+            side: OrderSide::Sell,
+            requested_entry: "100.02",
+            requested_stop_loss: "100.05",
+            requested_take_profit: None,
+            quoted_stop_loss: "100",
+            quoted_take_profit: None,
+            error: "invalid risk geometry",
+        },
+    ] {
+        let request = RiskQuoteRequest {
+            side: case.side,
+            entry: case.requested_entry.into(),
+            stop_loss: case.requested_stop_loss.into(),
+            take_profit: case.requested_take_profit.map(Into::into),
+            ..risk_quote_request()
+        };
+        let quote = RiskQuoteResult {
+            side: case.side,
+            entry: "100".into(),
+            stop_loss: case.quoted_stop_loss.into(),
+            take_profit: case.quoted_take_profit.map(Into::into),
+            ..risk_quote_for_request()
+        };
+        assert_eq!(
+            quote.validate(&request),
+            Err(case.error),
+            "entry {} stop {} target {:?} must be rejected",
+            case.requested_entry,
+            case.requested_stop_loss,
+            case.requested_take_profit
+        );
+    }
+}
+
+#[test]
+fn order_decimals_are_plain_digits_of_at_most_64_bytes() {
+    for invalid in [
+        "", " 1", "1 ", "1.", ".5", "1.1_0", "1_0", "1.2.3", "1e3", "+1",
+    ] {
+        assert_eq!(
+            order_decimal(invalid, false),
+            Err("invalid order check decimal"),
+            "{invalid:?} must be rejected"
+        );
+    }
+    // 65 bytes is one past the bound it counts.
+    assert_eq!(
+        order_decimal(&format!("1.{}", "0".repeat(63)), false),
+        Err("invalid order check decimal")
+    );
+    // 64 bytes is the bound, and the number still reads as one.
+    let at_the_bound = format!("1.{}", "0".repeat(62));
+    assert_eq!(order_decimal(&at_the_bound, false), Ok(Decimal::ONE));
+    assert!(order_decimal("-1.5", false).is_ok());
 }
 
 #[test]
@@ -2442,7 +2843,7 @@ fn order_check_error_is_bound_to_its_draft() {
     .is_err());
 }
 
-fn reconcile_request() -> ReconcileRequest {
+pub(super) fn reconcile_request() -> ReconcileRequest {
     ReconcileRequest {
         request_id: "reconcile-1".into(),
         account_login: "12345678".into(),
@@ -2453,7 +2854,7 @@ fn reconcile_request() -> ReconcileRequest {
     }
 }
 
-fn reconcile_snapshot() -> ReconcileSnapshot {
+pub(super) fn reconcile_snapshot() -> ReconcileSnapshot {
     ReconcileSnapshot {
         request_id: "reconcile-1".into(),
         account_login: "12345678".into(),
@@ -2671,7 +3072,7 @@ fn reconciliation_rejects_signed_non_financial_decimals_and_accepts_signed_cashf
     .is_err());
 }
 
-fn order_submit_request() -> OrderSubmitRequest {
+pub(super) fn order_submit_request() -> OrderSubmitRequest {
     OrderSubmitRequest {
         command_id: "cmd-7f3a9c2e".into(),
         draft_id: "draft-12-9".into(),
@@ -2689,7 +3090,7 @@ fn order_submit_request() -> OrderSubmitRequest {
     }
 }
 
-fn order_command_update() -> OrderCommandUpdate {
+pub(super) fn order_command_update() -> OrderCommandUpdate {
     OrderCommandUpdate {
         command_id: "cmd-7f3a9c2e".into(),
         status: "server_accepted".into(),
@@ -3486,7 +3887,7 @@ fn chart_feeds_capability_defaults_to_false_and_round_trips() {
 }
 
 /// One tick of `NAS100` at `time_ms`.
-fn streamed_tick(time_ms: i64) -> MarketTick {
+pub(super) fn streamed_tick(time_ms: i64) -> MarketTick {
     MarketTick {
         time_ms,
         bid: "25001.75".to_owned(),

@@ -187,6 +187,54 @@ fn garbage_bytes_are_refused_and_left_untouched() {
 }
 
 #[test]
+fn a_file_without_an_application_id_is_refused_and_left_untouched() {
+    let directory = tempfile::tempdir().expect("the test folder is created");
+    let path = database_path(&directory);
+    let plain = Connection::open(&path).expect("a plain database opens");
+    let create_table = "CREATE TABLE kept (id TEXT PRIMARY KEY)";
+    plain
+        .execute_batch(create_table)
+        .expect("the table is created");
+    drop(plain);
+    let before = fs::read(&path).expect("the file reads");
+
+    let refused = open(&path, APPLICATION_ID, 1);
+
+    assert_eq!(refused.err(), Some(StoreError::ForeignFile));
+    assert_eq!(fs::read(&path).expect("the file reads"), before);
+}
+
+/// The page size of these databases; the schema occupies the first page.
+const PAGE_SIZE: usize = 4096;
+
+#[test]
+fn a_damaged_page_is_refused_and_left_untouched() {
+    let directory = tempfile::tempdir().expect("the test folder is created");
+    let path = database_path(&directory);
+    drop(open(&path, APPLICATION_ID, 1).expect("the file opens"));
+
+    let intact = fs::read(&path).expect("the file reads");
+    assert!(
+        intact.len() > PAGE_SIZE,
+        "the table's page follows the schema page"
+    );
+    let damaged = damage_page_after_the_schema(&intact);
+    fs::write(&path, &damaged).expect("the damaged bytes are written");
+
+    let refused = open(&path, APPLICATION_ID, 1);
+
+    assert_eq!(refused.err(), Some(StoreError::Corrupt));
+    assert_eq!(fs::read(&path).expect("the file reads"), damaged);
+}
+
+/// Overwrites everything after the schema page with bytes SQLite cannot read.
+fn damage_page_after_the_schema(contents: &[u8]) -> Vec<u8> {
+    let mut damaged = contents.to_vec();
+    damaged[PAGE_SIZE..].fill(0xFF);
+    damaged
+}
+
+#[test]
 fn a_second_open_of_the_same_file_is_refused() {
     let directory = tempfile::tempdir().expect("the test folder is created");
     let path = database_path(&directory);
