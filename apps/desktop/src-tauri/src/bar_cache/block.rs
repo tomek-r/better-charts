@@ -272,4 +272,22 @@ mod tests {
     fn rejects_empty_block() {
         assert_eq!(decode(&[]), None);
     }
+
+    #[test]
+    fn round_trips_a_full_window() {
+        let bars = (0i64..)
+            .take(MAX_CACHED_BARS)
+            .map(bar_at)
+            .collect::<Vec<_>>();
+        let block = encode(&bars).expect("a full window should encode");
+        assert_eq!(decode(&block), Some(bars));
+    }
+
+    #[test]
+    fn rejects_a_block_without_bars() {
+        let mut block = vec![BLOCK_VERSION, 0, 0, 0, 0];
+        let checksum = fnv1a_checksum(&block);
+        block.extend_from_slice(&checksum.to_le_bytes());
+        assert_eq!(decode(&block), None);
+    }
 }

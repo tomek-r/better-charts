@@ -6,7 +6,10 @@ use super::{
     sqlite_group_store::{
         SqliteGroupStore, MAX_GROUP_NAME_BYTES, MAX_LAYOUT_ID_BYTES, MAX_TIMEFRAME_BYTES,
     },
-    store::{ChartGroup, ChartGroupStore, ChartGroupUpdate, ChartSelection, ChartSync, GroupChart},
+    store::{
+        ChartGroup, ChartGroupStore, ChartGroupUpdate, ChartSelection, ChartSync, GroupChart,
+        UnavailableChartGroupStore,
+    },
     ChartGroupState, NO_SAVED_CHART_MESSAGE,
 };
 use crate::bridge::chart_registry::MAX_OPEN_CHARTS;
@@ -15,7 +18,7 @@ use crate::chart_settings::MAX_SETTINGS_BYTES;
 use serde_json::json;
 use sqlite_store::{
     rusqlite::{params, OptionalExtension, ToSql},
-    Outcome, SqliteDatabase,
+    Outcome, SqliteDatabase, StoreError,
 };
 use std::sync::Arc;
 
@@ -713,4 +716,37 @@ fn a_store_that_cannot_read_the_groups_answers_with_its_message() {
         state.first_chart_id(),
         Err(ChartGroupError::Unreadable.to_string())
     );
+}
+
+#[test]
+fn the_longest_name_and_the_largest_layout_sizes_are_saved() {
+    let store = store();
+    let update = ChartGroupUpdate {
+        name: Some("n".repeat(MAX_GROUP_NAME_BYTES)),
+        layout_sizes: Some(json!({"payload": "x".repeat(MAX_SETTINGS_BYTES - 14)})),
+        ..update_for(&seeded_group(&store))
+    };
+    store.save_group(&update).expect("the group saves");
+    let saved = seeded_group(&store);
+    assert_eq!(saved.name, update.name);
+    assert_eq!(saved.layout_sizes, update.layout_sizes);
+}
+
+#[test]
+fn a_store_that_could_not_be_opened_refuses_every_call() {
+    let seeded = seeded_group(&store());
+    let scope = scope(&seeded.active_chart_id, ACCOUNT_KEY, "EURUSD");
+    let store = UnavailableChartGroupStore::for_failure(StoreError::Corrupt);
+    let group_id = seeded.group_id.as_str();
+    assert!(store.load_groups().is_err());
+    assert!(store.create_group().is_err());
+    assert!(store.activate_group(group_id).is_err());
+    assert!(store
+        .reorder_groups(std::slice::from_ref(&seeded.group_id))
+        .is_err());
+    assert!(store.close_group(group_id).is_err());
+    assert!(store.save_group(&update_for(&seeded)).is_err());
+    assert!(store.create_chart(group_id).is_err());
+    assert!(store.save_selection(&scope, "M5").is_err());
+    assert!(store.take_over_closed_work(&scope).is_err());
 }

@@ -279,3 +279,26 @@ fn the_app_starts_with_its_saved_chart_and_symbol_file() {
     let state = BridgeState::with_first_chart(saved.clone(), Default::default());
     assert_eq!(state.active_chart().chart_id, saved);
 }
+
+#[test]
+fn ticks_are_kept_only_up_to_the_start_of_the_broker_day() {
+    let state = BridgeState::with_symbol_cache_path(None);
+    assert!(tick_save_scope(&state).is_none(), "no account is bound");
+    state.bind_symbol_cache_account("123", "Demo");
+    assert!(
+        tick_save_scope(&state).is_none(),
+        "the broker's clock is unknown"
+    );
+    report_market_session(&state, "NAS", true);
+    state
+        .status
+        .lock()
+        .unwrap()
+        .market_session
+        .as_mut()
+        .unwrap()
+        .server_time_ms = 5 * 86_400_000 + 3_600_000;
+    let scope = tick_save_scope(&state).unwrap();
+    assert_eq!(scope.account_key, "123@Demo");
+    assert_eq!(scope.settled_before_ms, 432_000_000);
+}

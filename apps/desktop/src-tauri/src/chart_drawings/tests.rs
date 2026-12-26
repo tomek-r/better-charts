@@ -1102,3 +1102,18 @@ fn a_machine_without_an_app_data_folder_fails_every_call() {
     assert!(store.load(&eurusd).is_err());
     assert!(store.save(&eurusd, &[record("profile-1")]).is_err());
 }
+
+#[test]
+fn a_full_list_and_a_range_of_one_timeframe_are_saved() {
+    let chart = TestChart::new();
+    let mut records: Vec<ChartDrawingRecord> = (0..MAX_DRAWINGS_PER_SCOPE)
+        .map(|index| record(&format!("profile-{index}")))
+        .collect();
+    records[0].timeframe_visibility.minutes = TimeframeCountRange {
+        shown: true,
+        from: 5,
+        to: 5,
+    };
+    chart.save(ACCOUNT_KEY, "EURUSD", &records);
+    assert_eq!(chart.loaded(ACCOUNT_KEY, "EURUSD"), records);
+}
