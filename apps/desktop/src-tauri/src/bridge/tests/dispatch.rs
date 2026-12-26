@@ -611,3 +611,115 @@ fn order_submit_requires_an_open_market_session_for_the_active_symbol() {
     assert_eq!(journal.command_count().unwrap(), 1);
     let _ = std::fs::remove_file(path);
 }
+
+#[test]
+fn an_order_is_refused_when_any_one_account_detail_differs() {
+    type Change = fn(&BridgeState);
+    let mismatches: [(&str, Change); 5] = [
+        ("connection", |bridge| {
+            bridge.status.lock().unwrap().state = BridgeConnectionState::Disconnected;
+        }),
+        ("connected login", |bridge| {
+            bridge.status.lock().unwrap().account = Some("999".into());
+        }),
+        ("connected server", |bridge| {
+            bridge.status.lock().unwrap().server = Some("Live".into());
+        }),
+        ("snapshot login", |bridge| {
+            bridge
+                .account
+                .lock()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .account_login = "999".into();
+        }),
+        ("snapshot server", |bridge| {
+            bridge
+                .account
+                .lock()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .broker_server = "Live".into();
+        }),
+    ];
+    for (detail, change) in mismatches {
+        let bridge = ready_state_with_result(order_check_result_for_test());
+        assert_eq!(
+            require_active_session_account(&bridge, "123", "Demo").unwrap(),
+            "session-1"
+        );
+        change(&bridge);
+        assert_eq!(
+            require_active_session_account(&bridge, "123", "Demo").unwrap_err(),
+            "requested account does not match account snapshot",
+            "{detail}"
+        );
+    }
+}
+
+#[test]
+fn a_submit_intent_keeps_the_side_and_kind_of_its_request() {
+    use trading_core::execution::{
+        ExecutionOperation, OrderKind as IntentKind, OrderSide as IntentSide,
+    };
+    let sides = [("buy", IntentSide::Buy), ("sell", IntentSide::Sell)];
+    let kinds = [
+        ("market", IntentKind::Market),
+        ("limit", IntentKind::Limit),
+        ("stop", IntentKind::Stop),
+        ("stop_limit", IntentKind::StopLimit),
+    ];
+    for (side, expected_side) in sides {
+        for (order_kind, expected_kind) in kinds {
+            let request = OrderSubmitRequest {
+                command_id: "cmd-1".into(),
+                draft_id: "draft-7-1".into(),
+                account_login: "123".into(),
+                broker_server: "Demo".into(),
+                symbol: "NAS".into(),
+                side: side.into(),
+                order_kind: order_kind.into(),
+                volume: "0.1".into(),
+                entry: "100".into(),
+                stop_loss: None,
+                take_profit: None,
+                time_in_force: None,
+                limit_price: (order_kind == "stop_limit").then(|| "100".into()),
+            };
+            let intent = execution_intent("cmd-1", &request).unwrap();
+            let ExecutionOperation::PlaceOrder(order) = intent.operation() else {
+                panic!("a submit places an order: {intent:?}");
+            };
+            assert_eq!(order.side, expected_side, "{side} {order_kind}");
+            assert_eq!(order.kind, expected_kind, "{side} {order_kind}");
+        }
+    }
+}
+
+#[test]
+fn a_modify_intent_keeps_the_target_of_its_request() {
+    use trading_core::execution::{ExecutionOperation, TargetKind};
+    let targets = [
+        ("position", TargetKind::Position),
+        ("pending_order", TargetKind::PendingOrder),
+    ];
+    for (target_kind, expected) in targets {
+        let request = OrderModifyRequest {
+            command_id: "cmd-1".into(),
+            account_login: "123".into(),
+            broker_server: "Demo".into(),
+            target_kind: target_kind.into(),
+            target_id: "9001".into(),
+            stop_loss: Some("99".into()),
+            take_profit: None,
+            price: None,
+        };
+        let intent = modify_execution_intent("cmd-1", &request).unwrap();
+        let ExecutionOperation::ModifyOrder(change) = intent.operation() else {
+            panic!("a modify changes an order: {intent:?}");
+        };
+        assert_eq!(change.target_kind, expected, "{target_kind}");
+    }
+}

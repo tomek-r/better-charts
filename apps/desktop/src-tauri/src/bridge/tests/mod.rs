@@ -22,6 +22,8 @@ mod live_window_sharing;
 mod live_windows;
 mod market_data;
 mod order_check;
+#[cfg(not(windows))]
+mod order_commands;
 mod partial_close;
 mod profile_bars;
 mod profile_live;
