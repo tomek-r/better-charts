@@ -1,4 +1,6 @@
-import { useEffect, useEffectEvent, useRef } from 'react';
+import { useRef } from 'react';
+import { useEventCallback } from '../../identity/useEventCallback';
+import { useLifetimeEffect } from '../../identity/useLifetimeEffect';
 
 /**
  * Keeps a preview from outliving its dialog. The returned mark says the dialog left through OK or Cancel,
@@ -7,12 +9,12 @@ import { useEffect, useEffectEvent, useRef } from 'react';
  */
 export function useRevertUnlessSettled(onRevert: () => void): () => void {
   const settled = useRef(false);
-  const revertUnlessSettled = useEffectEvent(() => {
+  const revertUnlessSettled = useEventCallback(() => {
     if (!settled.current) {
       onRevert();
     }
   });
-  useEffect(() => revertUnlessSettled, []);
+  useLifetimeEffect(() => revertUnlessSettled);
   return () => {
     settled.current = true;
   };

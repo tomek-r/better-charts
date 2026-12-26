@@ -91,7 +91,8 @@ export function applyAcceptedSnapshot(
   // The live window's bars replace the saved picture whole, so it is off the chart from here on.
   setSavedBarsShown(false);
   chartRef.current?.setSymbol(accepted.symbol ?? '');
-  const preserved = chartRef.current?.replaceHistory(accepted.candles, { timeframe, viewportMode }) ?? false;
+  // A missing chart preserves nothing and has no view to reset, so an absent answer behaves like false.
+  const preserved = chartRef.current?.replaceHistory(accepted.candles, { timeframe, viewportMode });
   if (replaced && !preserved) {
     chartRef.current?.resetView();
   }

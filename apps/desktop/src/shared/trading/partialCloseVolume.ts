@@ -57,6 +57,11 @@ function unitsAt(decimal: ParsedDecimal, scale: number): bigint {
   return decimal.units * 10n ** BigInt(scale - decimal.places);
 }
 
+function ascending(first: bigint, second: bigint): [smaller: bigint, larger: bigint] {
+  const pair: [bigint, bigint] = [first, second];
+  return pair.sort((left, right) => Number(left - right));
+}
+
 function formatUnits(units: bigint, scale: number): string {
   if (scale === 0) {
     return units.toString();
@@ -80,6 +85,15 @@ function scaleLimits(limits: PartialCloseLimits, minimumScale = 0): ScaledLimits
   const displayPlaces = Math.max(volume.places, min.places, step.places);
   const scale = Math.max(displayPlaces, minimumScale);
   return { scale, displayPlaces, volume: unitsAt(volume, scale), min: unitsAt(min, scale), step: unitsAt(step, scale) };
+}
+
+function readVolume(limits: PartialCloseLimits, text: string): { units: bigint; scaled: ScaledLimits } | undefined {
+  const requested = parseDecimal(text);
+  if (!requested) {
+    return undefined;
+  }
+  const scaled = scaleLimits(limits, requested.places);
+  return scaled && { units: unitsAt(requested, scaled.scale), scaled };
 }
 
 /** Splittable: at least two minimum lots, so one valid part and a valid remainder exist. */
@@ -106,26 +120,25 @@ export function partialCloseTitle(position: { symbol: string; side: string }): s
 }
 
 export function checkPartialVolume(limits: PartialCloseLimits, text: string): PartialVolumeCheck {
-  const requested = parseDecimal(text);
-  const probe = requested ? scaleLimits(limits, requested.places) : undefined;
-  if (!requested || !probe) {
+  const read = readVolume(limits, text);
+  if (!read) {
     return { ok: false, issue: 'unreadable' };
   }
-  const value = unitsAt(requested, probe.scale);
-  if (value < probe.min) {
+  const { units: value, scaled } = read;
+  if (value < scaled.min) {
     return { ok: false, issue: 'below-min' };
   }
-  if (value > probe.volume) {
+  if (value > scaled.volume) {
     return { ok: false, issue: 'above-position' };
   }
-  if (value % probe.step !== 0n) {
+  if (value % scaled.step !== 0n) {
     return { ok: false, issue: 'off-step' };
   }
-  const remainder = probe.volume - value;
-  if (remainder !== 0n && remainder < probe.min) {
+  const remainder = scaled.volume - value;
+  if (remainder !== 0n && remainder < scaled.min) {
     return { ok: false, issue: 'remainder-below-min' };
   }
-  return { ok: true, volume: formatDisplay(value, probe), closesAll: remainder === 0n };
+  return { ok: true, volume: formatDisplay(value, scaled), closesAll: remainder === 0n };
 }
 
 /** `percent` of the position rounded down to the lot step; undefined when that is not a valid partial volume. */
@@ -143,13 +156,12 @@ export function presetVolume(limits: PartialCloseLimits, percent: number): strin
 
 /** Snaps typed text down to the lot step; text that is not a number is returned unchanged. */
 export function snapVolumeText(limits: PartialCloseLimits, text: string): string {
-  const requested = parseDecimal(text);
-  const probe = requested ? scaleLimits(limits, requested.places) : undefined;
-  if (!requested || !probe) {
+  const read = readVolume(limits, text);
+  if (!read) {
     return text;
   }
-  const value = unitsAt(requested, probe.scale);
-  return formatDisplay(value - (value % probe.step), probe);
+  const { units, scaled } = read;
+  return formatDisplay(units - (units % scaled.step), scaled);
 }
 
 /** One lot step up or down from the typed value, kept inside [min, position volume]. */
@@ -163,18 +175,18 @@ export function stepVolumeText(limits: PartialCloseLimits, text: string, directi
   const floor = current - (current % scaled.step);
   const stepDown = current > floor ? floor : floor - scaled.step;
   const next = direction === 1 ? floor + scaled.step : stepDown;
-  const atLeastMin = next < scaled.min ? scaled.min : next;
-  return formatDisplay(atLeastMin > scaled.volume ? scaled.volume : atLeastMin, scaled);
+  const [, atLeastMin] = ascending(next, scaled.min);
+  const [withinPosition] = ascending(atLeastMin, scaled.volume);
+  return formatDisplay(withinPosition, scaled);
 }
 
 /** Volume that stays open after closing `closed` (a value already accepted by checkPartialVolume). */
 export function remainingVolume(limits: PartialCloseLimits, closed: string): string {
-  const requested = parseDecimal(closed);
-  const probe = requested ? scaleLimits(limits, requested.places) : undefined;
-  if (!requested || !probe) {
+  const read = readVolume(limits, closed);
+  if (!read) {
     return limits.volume;
   }
-  return formatDisplay(probe.volume - unitsAt(requested, probe.scale), probe);
+  return formatDisplay(read.scaled.volume - read.units, read.scaled);
 }
 
 /** Slider positions are whole lot steps (volume / step), so they stay exact as JS numbers. */
@@ -192,7 +204,7 @@ export interface VolumeSliderScale {
 function sliderBounds(scaled: ScaledLimits) {
   const min = (scaled.min + scaled.step - 1n) / scaled.step;
   const max = scaled.volume / scaled.step;
-  const lastPartial = max - min < min ? min : max - min;
+  const [, lastPartial] = ascending(max - min, min);
   return { min, max, lastPartial };
 }
 
@@ -208,9 +220,8 @@ export function volumeSliderScale(limits: PartialCloseLimits): VolumeSliderScale
 /** Slider position of a valid volume text; undefined when the text is not a step multiple inside the range. */
 export function volumeSliderPosition(limits: PartialCloseLimits, text: string): number | undefined {
   const check = checkPartialVolume(limits, text);
-  const requested = check.ok ? parseDecimal(check.volume) : undefined;
-  const probe = requested ? scaleLimits(limits, requested.places) : undefined;
-  return requested && probe ? Number(unitsAt(requested, probe.scale) / probe.step) : undefined;
+  const read = check.ok ? readVolume(limits, check.volume) : undefined;
+  return read && Number(read.units / read.scaled.step);
 }
 
 /** Exact volume text for a slider position (the position is clamped and snapped to a valid one first). */
@@ -231,17 +242,12 @@ export function snapSliderPosition(limits: PartialCloseLimits, position: number)
   }
   const { min, max, lastPartial } = sliderBounds(scaled);
   const rounded = BigInt(Math.round(position));
-  if (rounded <= min) {
-    return Number(min);
-  }
-  if (rounded >= max) {
-    return Number(max);
-  }
-  if (rounded <= lastPartial) {
-    return Number(rounded);
+  const [, atLeastMin] = ascending(rounded, min);
+  if (atLeastMin <= lastPartial) {
+    return Number(atLeastMin);
   }
   // A tie keeps the partial close: it is the more conservative outcome.
-  return Number(rounded - lastPartial <= max - rounded ? lastPartial : max);
+  return Number(atLeastMin - lastPartial <= max - atLeastMin ? lastPartial : max);
 }
 
 /**
@@ -251,7 +257,8 @@ export function snapSliderPosition(limits: PartialCloseLimits, position: number)
 export function snapSliderMove(limits: PartialCloseLimits, from: number, to: number): number {
   const snapped = snapSliderPosition(limits, to);
   const scaled = scaleLimits(limits);
-  if (!scaled || Math.abs(to - from) !== 1) {
+  const move = to - from;
+  if (!scaled || Math.abs(move) !== 1) {
     return snapped;
   }
   const { max, lastPartial } = sliderBounds(scaled);
@@ -259,7 +266,7 @@ export function snapSliderMove(limits: PartialCloseLimits, from: number, to: num
   if (!inGap) {
     return snapped;
   }
-  return Number(to > from ? max : lastPartial);
+  return Number(move === 1 ? max : lastPartial);
 }
 
 export function fullVolume(limits: PartialCloseLimits): string {
@@ -277,7 +284,5 @@ export function partialVolumeMessage(issue: PartialVolumeIssue, limits: PartialC
       return `The position is only ${volumeWithUnit(limits.volume)}.`;
     case 'remainder-below-min':
       return `The amount left would be below the ${volumeWithUnit(limits.min)} minimum. Close all instead.`;
-    case 'off-step':
-      return undefined;
   }
 }

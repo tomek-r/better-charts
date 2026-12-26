@@ -205,7 +205,7 @@ fn calculate_value_area(weights: &[u64], value_area_percent: Decimal) -> Option<
     let mut area = Decimal::from(weights[poc]);
     let mut low = poc;
     let mut high = poc;
-    while area < target && (low > 0 || high + 1 < weights.len()) {
+    while area < target {
         let take_left = match (low > 0, high + 1 < weights.len()) {
             (true, false) => true,
             (false, true) => false,
@@ -468,11 +468,10 @@ pub(super) fn finish_profile(
 }
 
 /// Grid step inferred from quotes when broker metadata is unavailable: the
-/// smallest positive difference between adjacent distinct `bids`; with fewer
-/// than two distinct bids (or a degenerate gap) the span of `quotes`; and `1`
-/// when even that is non-positive (all quotes equal, absent, or invalid), so
-/// the grid stays positive and rejected-tick accounting still flows through
-/// the profile.
+/// smallest difference between adjacent distinct `bids`; with fewer than two
+/// distinct bids the span of `quotes`; and `1` when even that is non-positive
+/// (all quotes equal, absent, or invalid), so the grid stays positive and
+/// rejected-tick accounting still flows through the profile.
 pub fn infer_tick_size(
     bids: impl IntoIterator<Item = Decimal>,
     quotes: Option<(Decimal, Decimal)>,
@@ -481,12 +480,7 @@ pub fn infer_tick_size(
     let mut bids = bids.into_iter().collect::<Vec<_>>();
     bids.sort_unstable();
     bids.dedup();
-    if let Some(gap) = bids
-        .windows(2)
-        .map(|pair| pair[1] - pair[0])
-        .filter(|gap| *gap > Decimal::ZERO)
-        .min()
-    {
+    if let Some(gap) = bids.windows(2).map(|pair| pair[1] - pair[0]).min() {
         return gap;
     }
     match quotes {
@@ -628,9 +622,7 @@ impl FixedRangeProfileAccumulator {
                 (FixedRangeMode::Bid, counts[1]),
                 (FixedRangeMode::Ask, counts[2]),
             ] {
-                if weight > 0 {
-                    contributions.push((price, mode, weight));
-                }
+                contributions.push((price, mode, weight));
             }
         }
         calculate_fixed_range_contributions(config, contributions, self.rejected_ticks)

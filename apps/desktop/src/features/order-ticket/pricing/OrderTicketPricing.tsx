@@ -83,13 +83,12 @@ export function OrderTicketPricing() {
   } else {
     priceSwapTitle = 'Enter a price offset from the reference';
   }
-  const limitPriceNum = Number(limitPrice.trim());
+  const limitPriceNum = Number(limitPrice);
   const limitPriceValid = isLimitPriceValid(orderKind, limitPrice);
+  /** The step text the misaligned hint quotes from the broker; undefined while the instrument is. */
+  const tickStep = instrument?.tickSize;
   const limitPriceMisaligned =
-    limitPriceValid &&
-    orderKind === 'stop_limit' &&
-    tickKnown &&
-    Math.abs(limitPriceNum / tickSize - Math.round(limitPriceNum / tickSize)) > 1e-6;
+    limitPriceValid && tickKnown && Math.abs(limitPriceNum / tickSize - Math.round(limitPriceNum / tickSize)) > 1e-6;
   const setOrderKind = stores.setters.draft.setOrderKind;
   const setEntry = stores.setters.draft.setEntry;
   const setPriceOffset = stores.setters.draft.setPriceOffset;
@@ -163,11 +162,11 @@ export function OrderTicketPricing() {
           </div>
         </div>
       )}
-      {orderKind === 'stop_limit' && !limitPriceValid && (
+      {!limitPriceValid && (
         <ErrorNotification message="stop_limit requires limit price — enter the resting limit price after the trigger." />
       )}
       {orderKind === 'stop_limit' && limitPriceMisaligned && (
-        <p className="ticket-hint">Limit price is not tick-aligned (step {instrument?.tickSize}).</p>
+        <p className="ticket-hint">Limit price is not tick-aligned (step {tickStep}).</p>
       )}
     </>
   );

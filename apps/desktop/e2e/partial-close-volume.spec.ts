@@ -120,3 +120,70 @@ test('slider snaps the invalid remainder gap to V - m or V', () => {
     expect(checkPartialVolume(l, volume).ok).toBe(true);
   }
 });
+
+const unreadableLimitCases: { label: string; limits: PartialCloseLimits }[] = [
+  { label: 'an unreadable position volume', limits: limits('x') },
+  { label: 'an unreadable minimum', limits: limits('1', 'x') },
+  { label: 'an unreadable step', limits: limits('1', '0.01', 'x') },
+  { label: 'a zero minimum', limits: limits('1', '0') },
+  { label: 'a zero step', limits: limits('1', '0.01', '0') },
+];
+
+for (const unreadable of unreadableLimitCases) {
+  test(`unreadable broker limits (${unreadable.label}) disable every volume rule`, () => {
+    const l = unreadable.limits;
+    expect(checkPartialVolume(l, '0.5')).toEqual({ ok: false, issue: 'unreadable' });
+    expect(presetVolume(l, 50)).toBeUndefined();
+    expect(volumeSliderScale(l)).toBeUndefined();
+    expect(volumeSliderPosition(l, '0.5')).toBeUndefined();
+    expect(snapVolumeText(l, '0.555')).toBe('0.555');
+    expect(stepVolumeText(l, '0.5', 1)).toBe('0.5');
+    expect(remainingVolume(l, '0.5')).toBe(l.volume);
+    expect(sliderPositionVolume(l, 5)).toBe(l.volume);
+    expect(snapSliderPosition(l, 5)).toBe(5);
+    expect(snapSliderMove(l, 5, 6)).toBe(6);
+  });
+}
+
+test('partial close is not offered when the position volume is off the lot step', () => {
+  const position = { volume: '0.105', volumeMin: '0.01', volumeStep: '0.01' };
+  expect(partialCloseLimits(position, true)).toBeUndefined();
+});
+
+test('padded input and non-numeric text keep the default single-lot rules', () => {
+  const l = limits('1.00');
+  expect(checkPartialVolume(l, ' 0.3 ')).toEqual({ ok: true, volume: '0.3', closesAll: false });
+  expect(remainingVolume(l, 'abc')).toBe('1.00');
+  expect(presetVolume(l, 100)).toBeUndefined();
+  expect(snapSliderPosition(l, Number.NaN)).toBeNaN();
+  expect(stepVolumeText(l, '0.3000', 1)).toBe('0.31');
+  // Finer-than-grid text steps up from the minimum instead of from a partial value.
+  expect(stepVolumeText(l, '0.305', 1)).toBe('0.02');
+});
+
+test('a two-tenth lot steps, presets and maps the slider on its own grid', () => {
+  const l = limits('1', '0.2', '0.2');
+  expect(presetVolume(l, 50)).toBe('0.4');
+  expect(stepVolumeText(l, '0.5', 1)).toBe('0.6');
+  expect(stepVolumeText(l, '0.5', -1)).toBe('0.4');
+  expect(stepVolumeText(l, '0.2', -1)).toBe('0.2');
+  expect(volumeSliderPosition(l, '0.4')).toBe(2);
+});
+
+test('slider movement across the invalid remainder gap continues in the arrow direction', () => {
+  const l = limits('1', '0.3', '0.2');
+  expect(volumeSliderScale(l)).toEqual({ min: 2, max: 5 });
+  expect(sliderPositionVolume(l, 3)).toBe('0.6');
+  expect(sliderPositionVolume(l, 4)).toBe('0.6');
+  expect(snapSliderMove(l, 3, 4)).toBe(5);
+  expect(snapSliderMove(l, 5, 4)).toBe(3);
+  expect(snapSliderMove(l, 2, 3)).toBe(3);
+  expect(snapSliderMove(l, 5, 6)).toBe(5);
+});
+
+test('slider gap positions snap to the nearer valid edge', () => {
+  const coarse = limits('0.5', '0.3', '0.1');
+  expect(snapSliderPosition(coarse, 4)).toBe(3);
+  const fine = limits('0.10', '0.04', '0.01');
+  expect(snapSliderMove(fine, 5, 7)).toBe(6);
+});

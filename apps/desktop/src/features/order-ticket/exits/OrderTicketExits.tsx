@@ -33,8 +33,13 @@ function OrderTicketExitsBody() {
     instrument: market.instrument,
     symbol: market.snapshot.symbol,
   }));
-  const { currency, currencyDigits } = useBridgeAccountSelector(
-    useShallow((account) => ({ currency: account?.currency, currencyDigits: account?.currencyDigits })),
+  const account = useBridgeAccountSelector(
+    useShallow((snapshot) => {
+      if (snapshot === undefined) {
+        return undefined;
+      }
+      return { currency: snapshot.currency, currencyDigits: snapshot.currencyDigits };
+    }),
   );
   const {
     riskSide,
@@ -82,45 +87,41 @@ function OrderTicketExitsBody() {
   );
   const quote = useBridgeQuoteSelector((value) => (stagedOnChart && orderKind === 'market' ? value : undefined));
   const effectiveVolume = orderVolume.trim();
-  const account = currency === undefined ? undefined : { currency, currencyDigits };
-  const display =
-    slOn && tpOn
-      ? deriveStagedOrderDisplay({
-          instrument,
-          account,
-          snapshot: { symbol },
-          riskSide,
-          entry,
-          limitPrice,
-          orderKind,
-          stopLoss,
-          takeProfit,
-          slOn,
-          tpOn,
-          effectiveVolume,
-          unitsMode,
-          volumeManual,
-          sizingFailed: riskError !== undefined,
-          riskPreview,
-          draftVersion,
-          lastPreview:
-            riskProjection?.draftVersion === draftVersion
-              ? riskProjection
-              : stores.coordination.riskPreviewDisplayRef.current,
-        })
-      : undefined;
+  const display = deriveStagedOrderDisplay({
+    instrument,
+    account,
+    snapshot: { symbol },
+    riskSide,
+    entry,
+    limitPrice,
+    orderKind,
+    stopLoss,
+    takeProfit,
+    slOn,
+    tpOn,
+    effectiveVolume,
+    unitsMode,
+    volumeManual,
+    sizingFailed: riskError !== undefined,
+    riskPreview,
+    draftVersion,
+    lastPreview:
+      riskProjection?.draftVersion === draftVersion
+        ? riskProjection
+        : stores.coordination.riskPreviewDisplayRef.current,
+  });
   const { tickSize, tickKnown } = tickSizeOf(instrument);
   const stopGuard = stopDistanceGuard(
     instrument,
     riskSide,
     entry,
-    slOn ? stopLoss : '',
-    tpOn ? takeProfit : '',
+    slOn ? stopLoss : undefined,
+    tpOn ? takeProfit : undefined,
     quote,
     orderKind,
     limitPrice,
   );
-  const riskRewardLabel = display?.riskRewardLabel;
+  const riskRewardLabel = display.riskRewardLabel;
   const slTooClose = stagedOnChart && Boolean(stopGuard?.slTooClose);
   const tpTooClose = stagedOnChart && Boolean(stopGuard?.tpTooClose);
   const tpTicksView = priceToTicks(takeProfit, tickKnown, orderKind, entry, limitPrice, tickSize);

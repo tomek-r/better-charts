@@ -35,12 +35,9 @@ export function passedStopEntryGuidance(input: PassedStopEntryInput): string | u
   if (!isPassedTriggerRejection(orderCheckError) || !quote) {
     return undefined;
   }
-  const entryPrice = positive(entry.trim());
+  const entryPrice = positive(entry) ?? NaN;
   const marketText = quoteTextFor(side, quote);
-  const marketPrice = positive(marketText);
-  if (entryPrice === undefined || marketPrice === undefined) {
-    return undefined;
-  }
+  const marketPrice = positive(marketText) ?? NaN;
   const passed = side === 'buy' ? entryPrice <= marketPrice : entryPrice >= marketPrice;
   if (!passed) {
     return undefined;

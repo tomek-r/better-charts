@@ -75,13 +75,11 @@ export const RANGE_INTERVALS: readonly RangeInterval[] = RANGE_PRESET_COUNTS.map
 
 /**
  * The grouping the bars of `code` are built from, or undefined for a timeframe, an
- * aggregated interval and a code the interval model does not know.
+ * aggregated interval, a missing code and a code the interval model does not know.
  */
 export function tickGroupingOf(code: string | undefined): TickGrouping | undefined {
-  if (code === undefined) {
-    return undefined;
-  }
-  const interval = chartIntervalOf(code);
+  // A missing code reads as "undefined", which has no code shape.
+  const interval = chartIntervalOf(String(code));
   if (interval?.kind === 'ticks') {
     return { kind: 'ticks', ticksPerBar: interval.ticksPerBar };
   }
@@ -135,9 +133,10 @@ export function rangeTicksOf(code: string | undefined): number | undefined {
   return grouping?.kind === 'range' ? grouping.rangeTicks : undefined;
 }
 
-/** The aggregated interval `code` names, or undefined for every other code and an unknown one. */
+/** The aggregated interval `code` names, or undefined for an unknown code, a missing one or any other interval. */
 export function aggregatedIntervalOf(code: string | undefined): AggregatedInterval | undefined {
-  const interval = code === undefined ? undefined : chartIntervalOf(code);
+  // A missing code reads as "undefined", which has no code shape.
+  const interval = chartIntervalOf(String(code));
   return interval?.kind === 'aggregated' ? interval : undefined;
 }
 

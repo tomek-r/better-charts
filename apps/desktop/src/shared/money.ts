@@ -46,11 +46,14 @@ export function estimateLevelMoney(
   ) {
     return undefined;
   }
-  const ticks = ((level - entry) * (side === 'buy' ? 1 : -1)) / money.tickSize;
-  const amount = ticks * (ticks < 0 ? money.tickValueLoss : money.tickValueProfit) * volume;
+  const move = level - entry;
+  const ticks = (side === 'buy' ? move : -move) / money.tickSize;
+  // A losing move is priced by the loss tick value, a winning one by the profit tick value.
+  const amount = (Math.min(ticks, 0) * money.tickValueLoss + Math.max(ticks, 0) * money.tickValueProfit) * volume;
   return Number.isFinite(amount) ? amount : undefined;
 }
 
 export function currencyFractionDigits(digits: number | undefined): number {
-  return digits !== undefined && Number.isInteger(digits) && digits >= 0 && digits <= 8 ? digits : 2;
+  const requested = digits ?? 2;
+  return Number.isInteger(requested) && requested >= 0 && requested <= 8 ? requested : 2;
 }

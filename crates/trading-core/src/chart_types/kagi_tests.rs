@@ -219,6 +219,18 @@ fn a_line_covers_the_volume_of_the_bars_that_draw_or_extend_it() {
 }
 
 #[test]
+fn a_close_equal_to_a_down_lines_low_adds_nothing_not_even_volume() {
+    let bars = bars_with_volumes(&["10", "8", "8"], &[1, 2, 4]);
+    let lines = kagi(&bars, BoxSizing::Traditional(price("5"))).unwrap();
+    assert_eq!(summaries(&lines), vec![line(0, "10", "8")]);
+    assert_eq!(
+        volumes(&lines),
+        vec![price("2")],
+        "the third bar's equal close adds none of its volume"
+    );
+}
+
+#[test]
 fn an_atr_sizing_turns_the_line_by_wilders_average_true_range() {
     // True ranges 0, 2 and 2 with a length of two: the mean of the first two is
     // 1, and the last bar smooths to (1 * 1 + 2) / 2 = 1.5, one significant
@@ -299,4 +311,19 @@ fn bars_out_of_order_are_rejected() {
 fn no_base_bars_means_no_lines() {
     let lines = kagi(&[], BoxSizing::Traditional(price(REVERSAL))).unwrap();
     assert!(lines.is_empty());
+}
+
+#[test]
+fn a_flat_line_does_not_run_up() {
+    // No chart draws a line that opens and closes at one price, so the test
+    // pins the way the direction helper reads one.
+    let flat = ChartBar {
+        time_ms: 0,
+        open: price("10"),
+        high: price("10"),
+        low: price("10"),
+        close: price("10"),
+        volume: price("10"),
+    };
+    assert!(!runs_up(&flat));
 }

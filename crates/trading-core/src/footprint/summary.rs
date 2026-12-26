@@ -76,7 +76,7 @@ fn value_area(
 ) -> (usize, usize) {
     let mut covered = rows[poc].total_volume();
     let (mut low, mut high) = (poc, poc);
-    while !at_least_percent_of(covered, total, percent) && (low > 0 || high + 1 < rows.len()) {
+    while !at_least_percent_of(covered, total, percent) {
         let below = low.checked_sub(1).map(|index| rows[index].total_volume());
         let above = rows.get(high + 1).map(|row| row.total_volume());
         match (below, above) {

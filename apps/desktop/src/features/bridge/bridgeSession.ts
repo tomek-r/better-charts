@@ -85,11 +85,13 @@ export function createBridgeSession({ shared, workspace, selectionStorage }: Bri
   // The adapter check and request setup run before the first await, so a missing adapter
   // reports its failure in the same turn as before.
   const requestInitialHistory = async (symbol: string, timeframe: string, onFailure: () => void): Promise<void> => {
+    const reportFailure = (): void => onFailure();
+    const adapter = adapterRef.current;
+    if (!adapter) {
+      reportFailure();
+      return;
+    }
     try {
-      const adapter = adapterRef.current;
-      if (!adapter) {
-        throw new Error('chart adapter unavailable');
-      }
       // An aggregated interval requests one base bar per block; a tick interval shown or owed
       // requests its one-bar window on the MT5 timeframe beside it.
       const seriesRequest = seriesRequestOf(
@@ -98,7 +100,7 @@ export function createBridgeSession({ shared, workspace, selectionStorage }: Bri
       );
       await adapter.requestHistory(symbol, seriesRequest.timeframe, seriesRequest.bars);
     } catch {
-      onFailure();
+      reportFailure();
     }
   };
   // A user pick is the only thing that may replace a saved window or stop its restore from asking again.

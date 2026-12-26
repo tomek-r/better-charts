@@ -35,19 +35,16 @@ export const MAX_WEEKS_PER_BAR = 52;
 /** One year of months. */
 export const MAX_MONTHS_PER_BAR = 12;
 
-/** The units the time codes count in, spelled as the codes spell them. */
-const TIME_UNIT_LETTERS = ['M', 'H', 'D', 'W', 'MN'] as const;
+/** The five time units the codes count in, spelled as the codes spell them, each with its cap. */
+const TIME_UNIT_CAPS = [
+  ['M', MAX_MINUTES_PER_BAR],
+  ['H', MAX_HOURS_PER_BAR],
+  ['D', MAX_DAYS_PER_BAR],
+  ['W', MAX_WEEKS_PER_BAR],
+  ['MN', MAX_MONTHS_PER_BAR],
+] as const;
 
-export type TimeUnit = (typeof TIME_UNIT_LETTERS)[number];
-
-/** The caps of the time units, keyed by the unit their codes spell. */
-const TIME_UNIT_MAX_COUNTS: Readonly<Record<TimeUnit, number>> = {
-  M: MAX_MINUTES_PER_BAR,
-  H: MAX_HOURS_PER_BAR,
-  D: MAX_DAYS_PER_BAR,
-  W: MAX_WEEKS_PER_BAR,
-  MN: MAX_MONTHS_PER_BAR,
-};
+export type TimeUnit = (typeof TIME_UNIT_CAPS)[number][0];
 
 /** One interval the chart can be on. */
 export type ChartInterval =
@@ -78,20 +75,48 @@ const CODE_SHAPE = /^([A-Z]{1,2})([1-9]\d*)$/;
 /** The codes the contract's timeframes carry, whose bars MT5 draws itself. */
 const NATIVE_TIMEFRAME_CODES = new Set(timeframeOptions.map(({ wire }) => wire));
 
-/** A code split into the unit and count the model builds an interval from. */
-type CodeParts =
-  | { readonly code: string; readonly kind: 'ticks'; readonly count: number }
-  | { readonly code: string; readonly kind: 'seconds'; readonly count: number }
-  | { readonly code: string; readonly kind: 'range'; readonly count: number }
-  | { readonly code: string; readonly kind: 'time'; readonly unit: TimeUnit; readonly count: number };
-
-/** Whether the unit letter of a code counts a span of time. */
-function isTimeUnit(letter: string): letter is TimeUnit {
-  return TIME_UNIT_LETTERS.some((unit) => unit === letter);
+/** A time unit's model: the unit its codes spell, the cap on its count and its native counts. */
+interface TimeUnitModel {
+  readonly unit: TimeUnit;
+  readonly maxCount: number;
+  /** Largest first, so the first divisor found is the base. */
+  readonly nativeCounts: readonly number[];
 }
 
-/** Splits `code` into its unit and count, or answers undefined when it is not shaped like a code. */
-function codePartsOf(code: string): CodeParts | undefined {
+/** The counts of `unit` the config's timeframes carry, largest first, so the first divisor found is the base. */
+function nativeCountsOf(unit: TimeUnit): readonly number[] {
+  const counts: number[] = [];
+  for (const { wire } of timeframeOptions) {
+    const wireUnit = wire.replace(/\d+$/, '');
+    if (wireUnit === unit) {
+      counts.push(Number(wire.slice(wireUnit.length)));
+    }
+  }
+  return counts.sort((first, second) => second - first);
+}
+
+/** Builds the table of time units from their caps and the native counts the config's timeframes carry. */
+function buildTimeUnits(): ReadonlyMap<string, TimeUnitModel> {
+  const units = new Map<string, TimeUnitModel>();
+  for (const [unit, maxCount] of TIME_UNIT_CAPS) {
+    units.set(unit, { unit, maxCount, nativeCounts: nativeCountsOf(unit) });
+  }
+  return units;
+}
+
+/** The five time units keyed by the unit their codes spell, each with its cap and its native counts. */
+const TIME_UNITS: ReadonlyMap<string, TimeUnitModel> = buildTimeUnits();
+
+/** The aggregated interval of `count` of `timeUnit`, built on its largest native divisor. */
+function aggregatedIntervalOf(timeUnit: TimeUnitModel, code: string, count: number): AggregatedInterval {
+  // Every unit has a native timeframe of count 1, so `count` always has a divisor to group from.
+  const divisor = timeUnit.nativeCounts.find((candidate) => count % candidate === 0) ?? 1;
+  const unit = timeUnit.unit;
+  return { kind: 'aggregated', code, unit, count, base: `${unit}${divisor}` };
+}
+
+/** The interval `code` names, or undefined for a code outside the model, a zero and a count past its cap. */
+export function chartIntervalOf(code: string): ChartInterval | undefined {
   const match = CODE_SHAPE.exec(code);
   if (match === null) {
     return undefined;
@@ -99,74 +124,22 @@ function codePartsOf(code: string): CodeParts | undefined {
   const [, unit, digits] = match;
   const count = Number(digits);
   if (unit === 'T') {
-    return { code, kind: 'ticks', count };
+    return count > MAX_TICKS_PER_BAR ? undefined : { kind: 'ticks', code, ticksPerBar: count };
   }
   if (unit === 'S') {
-    return { code, kind: 'seconds', count };
+    return count > MAX_SECONDS_PER_BAR ? undefined : { kind: 'seconds', code, seconds: count };
   }
   if (unit === 'R') {
-    return { code, kind: 'range', count };
+    return count > MAX_RANGE_TICKS_PER_BAR ? undefined : { kind: 'range', code, rangeTicks: count };
   }
-  return isTimeUnit(unit) ? { code, kind: 'time', unit, count } : undefined;
-}
-
-/** The native counts of each unit, largest first, so the first divisor found is the base. */
-function nativeCountsByUnit(): Map<TimeUnit, number[]> {
-  const counts = new Map<TimeUnit, number[]>();
-  for (const { wire } of timeframeOptions) {
-    const parts = codePartsOf(wire);
-    if (parts === undefined || parts.kind !== 'time') {
-      continue;
-    }
-    const unitCounts = counts.get(parts.unit) ?? [];
-    unitCounts.push(parts.count);
-    counts.set(parts.unit, unitCounts);
-  }
-  for (const unitCounts of counts.values()) {
-    unitCounts.sort((first, second) => second - first);
-  }
-  return counts;
-}
-
-const NATIVE_COUNTS: ReadonlyMap<TimeUnit, readonly number[]> = nativeCountsByUnit();
-
-/** The largest native timeframe of `unit` whose count divides `count`: `M90` → `M30`, `H5` → `H1`. */
-function aggregateBaseOf(unit: TimeUnit, count: number): string | undefined {
-  const divisor = NATIVE_COUNTS.get(unit)?.find((candidate) => count % candidate === 0);
-  return divisor === undefined ? undefined : `${unit}${divisor}`;
-}
-
-/** The aggregated interval of `count` of `unit`, when its cap allows it and a native timeframe divides it. */
-function aggregatedIntervalOf(unit: TimeUnit, code: string, count: number): ChartInterval | undefined {
-  if (count > TIME_UNIT_MAX_COUNTS[unit]) {
-    return undefined;
-  }
-  const base = aggregateBaseOf(unit, count);
-  if (base === undefined) {
-    return undefined;
-  }
-  return { kind: 'aggregated', code, unit, count, base };
-}
-
-/** The interval `code` names, or undefined for a code outside the model, a zero and a count past its cap. */
-export function chartIntervalOf(code: string): ChartInterval | undefined {
-  const parts = codePartsOf(code);
-  if (parts === undefined) {
-    return undefined;
-  }
-  if (parts.kind === 'ticks') {
-    return parts.count > MAX_TICKS_PER_BAR ? undefined : { kind: 'ticks', code, ticksPerBar: parts.count };
-  }
-  if (parts.kind === 'seconds') {
-    return parts.count > MAX_SECONDS_PER_BAR ? undefined : { kind: 'seconds', code, seconds: parts.count };
-  }
-  if (parts.kind === 'range') {
-    return parts.count > MAX_RANGE_TICKS_PER_BAR ? undefined : { kind: 'range', code, rangeTicks: parts.count };
-  }
+  const timeUnit = TIME_UNITS.get(unit);
   if (NATIVE_TIMEFRAME_CODES.has(code)) {
     return { kind: 'native', code };
   }
-  return aggregatedIntervalOf(parts.unit, code, parts.count);
+  if (timeUnit === undefined || count > timeUnit.maxCount) {
+    return undefined;
+  }
+  return aggregatedIntervalOf(timeUnit, code, count);
 }
 
 /**
@@ -184,17 +157,14 @@ function countedName(count: number, unitName: string): string {
   return `${count} ${unitName}${count === 1 ? '' : 's'}`;
 }
 
-/** The short label of a bar of `code`: `T37` → `37T`, `S5` → `5s`, `R10` → `10R`, `M7` → `7m`, `MN4` → `4M`. */
+/**
+ * The short label of a bar of `code`: `T37` → `37T`, `S5` → `5s`, `R10` → `10R`, `M7` → `7m`, `MN4` → `4M`.
+ * Only seconds read differently from the wire code, which already spells `T37` and `R10` as they are shown.
+ */
 export function chartIntervalLabel(code: string): string {
   const interval = chartIntervalOf(code);
-  if (interval?.kind === 'ticks') {
-    return `${interval.ticksPerBar}T`;
-  }
   if (interval?.kind === 'seconds') {
     return `${interval.seconds}s`;
-  }
-  if (interval?.kind === 'range') {
-    return `${interval.rangeTicks}R`;
   }
   return timeframeLabel(code);
 }

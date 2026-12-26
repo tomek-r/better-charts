@@ -18,6 +18,10 @@ const compilerRulesAsWarn = Object.fromEntries(
     .map(([rule]) => [rule, 'warn']),
 );
 
+// Shared by the e2e no-restricted-imports rule below: Playwright silently skips node:test specs.
+const e2eSpecMessage =
+  'Playwright does not run node:test tests, so a failure would pass the gate: use test and expect from @playwright/test.';
+
 export default defineConfig(
   {
     ignores: [
@@ -27,6 +31,8 @@ export default defineConfig(
       'playwright-report',
       'test-results',
       '.e2e-bundle',
+      '.stryker-tmp',
+      'reports',
       'src-tauri',
       'mql5',
       '.react-profiler',
@@ -86,6 +92,22 @@ export default defineConfig(
                 'chart tools must not reach Tauri or execution commands; use MarketDataPort (import its types only)',
             },
           ],
+        },
+      ],
+    },
+  },
+  // Playwright collects only specs that import its own `test`, so a node:test spec never runs
+  // and its failure would pass the gate with a green exit. Keep e2e specs on @playwright/test.
+  {
+    files: ['e2e/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: ['node:test', 'node:assert', 'node:assert/strict'].map((moduleName) => ({
+            name: moduleName,
+            message: e2eSpecMessage,
+          })),
         },
       ],
     },

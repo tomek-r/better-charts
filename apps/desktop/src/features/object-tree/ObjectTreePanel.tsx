@@ -48,13 +48,13 @@ function isRecordSelected(selection: ChartDrawingSelection | null, record: Chart
   return selection !== null && selection.toolId === record.toolId && selection.drawingId === record.id;
 }
 
-/** The React key of one row: a drawing by tool and id, the bars as 'bars', an indicator by its instance id. */
+/** The React key of one row: a drawing by tool and id, the bars by their layer kind, an indicator by instance id. */
 function rowKey(row: PricePaneRow): string {
   if (row.kind !== 'layer') {
     return `indicator:${row.indicator.saved.instanceId}`;
   }
   const { layer } = row;
-  return layer.kind === 'bars' ? 'bars' : `${layer.record.toolId}:${layer.record.id}`;
+  return layer.kind === 'drawing' ? `${layer.record.toolId}:${layer.record.id}` : layer.kind;
 }
 
 /** The reorder prop of a row, left out when the row takes none so that no optional prop receives undefined. */

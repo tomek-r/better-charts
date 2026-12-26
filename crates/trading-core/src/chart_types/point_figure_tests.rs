@@ -99,6 +99,20 @@ fn a_reversal_needs_three_boxes_against_the_column() {
 }
 
 #[test]
+fn a_bar_that_only_reaches_the_rising_columns_tip_box_still_reverses_it() {
+    let bars = [bar(0, "1100", "900", 10), bar(1, "1150", "800", 20)];
+    let columns = point_figure(&bars, HighLow, traditional(), REVERSAL).unwrap();
+    assert_eq!(
+        columns,
+        vec![
+            drawn(0, "900", "1100", "900", "1100", 10),
+            drawn(1, "1000", "1000", "800", "800", 20),
+        ],
+        "the high of 1150 stays in the 1100 box, so the low of 800 reverses the column"
+    );
+}
+
+#[test]
 fn a_bar_one_box_short_does_not_reverse() {
     let bars = [bar(0, "1100", "900", 10), bar(1, "1050", "850", 20)];
     let columns = point_figure(&bars, HighLow, traditional(), REVERSAL).unwrap();
@@ -137,6 +151,43 @@ fn a_falling_column_extends_down_and_reverses_up() {
             drawn(3, "700", "900", "700", "900", 40),
         ],
         "the O column sums both bars it covers down to 600, so the next X opens at 700"
+    );
+}
+
+#[test]
+fn a_bar_that_only_reaches_the_falling_columns_tip_box_still_reverses_it() {
+    let bars = [
+        bar(0, "1100", "900", 10),
+        bar(1, "1050", "800", 20),
+        bar(2, "1100", "750", 30),
+    ];
+    let columns = point_figure(&bars, HighLow, traditional(), REVERSAL).unwrap();
+    assert_eq!(
+        columns,
+        vec![
+            drawn(0, "900", "1100", "900", "1100", 10),
+            drawn(1, "1000", "1000", "800", "800", 20),
+            drawn(2, "900", "1100", "900", "1100", 30),
+        ],
+        "the high of 1100 is three boxes above the falling column's 800 low"
+    );
+}
+
+#[test]
+fn a_falling_column_does_not_turn_before_three_boxes() {
+    let bars = [
+        bar(0, "1100", "900", 10),
+        bar(1, "1050", "800", 20),
+        bar(2, "900", "850", 30),
+    ];
+    let columns = point_figure(&bars, HighLow, traditional(), REVERSAL).unwrap();
+    assert_eq!(
+        columns,
+        vec![
+            drawn(0, "900", "1100", "900", "1100", 10),
+            drawn(1, "1000", "1000", "800", "800", 50),
+        ],
+        "a high of 900 is one box above the 800 low, short of the three-box reversal"
     );
 }
 

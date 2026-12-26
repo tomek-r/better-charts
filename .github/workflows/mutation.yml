@@ -1,0 +1,107 @@
+name: Mutation tests
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+# `bash` named explicitly runs with pipefail, so a failing `git diff` cannot pass for "no changed files".
+defaults:
+  run:
+    shell: bash
+
+env:
+  BASE_SHA: ${{ github.event.pull_request.base.sha }}
+
+jobs:
+  rust:
+    name: Changed Rust files
+    runs-on: ubuntu-22.04
+    # The most GitHub allows: a pull request that changes many files has thousands of mutants to test.
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: List changed files
+        id: changed
+        run: |
+          git diff --name-only --diff-filter=d "$BASE_SHA...HEAD" -- \
+            'crates/trading-core/src/*.rs' 'crates/sqlite-store/src/*.rs' ':!*tests.rs' | tee "$RUNNER_TEMP/changed.txt"
+          if [ -s "$RUNNER_TEMP/changed.txt" ]; then echo "any=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.changed.outputs.any
+      - uses: Swatinem/rust-cache@v2
+        if: steps.changed.outputs.any
+      - run: cargo install --locked cargo-mutants@27.1.0
+        if: steps.changed.outputs.any
+      - run: cargo fetch --locked
+        if: steps.changed.outputs.any
+      - name: Test mutants
+        if: steps.changed.outputs.any
+        run: |
+          targets=()
+          while IFS= read -r file; do targets+=(-f "$file"); done < "$RUNNER_TEMP/changed.txt"
+          # cargo-mutants shows its progress only in a terminal.
+          while sleep 60; do
+            (
+              cd target/mutants.out
+              tested=$(cat caught.txt missed.txt timeout.txt unviable.txt | wc -l)
+              echo "Progress: $tested of $(jq length mutants.json) mutants tested, $(wc -l < missed.txt) survived"
+            ) || true
+          done &
+          progress=$!
+          status=0
+          cargo mutants -p trading-core -p sqlite-store -j 4 "${targets[@]}" || status=$?
+          kill "$progress"
+          # 2 means survivors and 3 means timeouts, but 3 also hides survivors: only the list tells.
+          case "$status" in 0 | 2 | 3) ;; *) exit "$status" ;; esac
+          if [ -s target/mutants.out/missed.txt ]; then
+            { echo '### Changes no Rust test notices'; echo '```'; cat target/mutants.out/missed.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            echo '::error::Some mutants survived. Add a test, or list the mutant with its reason in .cargo/mutants.toml.'
+            exit 1
+          fi
+
+  frontend:
+    name: Changed frontend files (report only)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: List changed files
+        id: changed
+        run: |
+          git diff --relative --name-only --diff-filter=d "$BASE_SHA...HEAD" -- \
+            'src/*.ts' 'src/*.tsx' ':!src/*.d.ts' | tee "$RUNNER_TEMP/changed.txt"
+          if [ -s "$RUNNER_TEMP/changed.txt" ]; then echo "any=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: pnpm/action-setup@v5
+        if: steps.changed.outputs.any
+      - uses: actions/setup-node@v7
+        if: steps.changed.outputs.any
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        if: steps.changed.outputs.any
+      # Survivors do not fail the job: code that only the browser specs check looks untested here.
+      # Vitest adds a summary for each run it sees on GitHub; with one run per mutant the page exceeds its size limit.
+      - name: Test mutants
+        if: steps.changed.outputs.any
+        run: |
+          GITHUB_ACTIONS=false pnpm test:mutation --mutate "$(paste -sd, "$RUNNER_TEMP/changed.txt")" | tee "$RUNNER_TEMP/mutation.log"
+          { echo '### Mutation score of the changed frontend files'; echo '```'; grep '|' "$RUNNER_TEMP/mutation.log" || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: steps.changed.outputs.any
+        with:
+          name: frontend-mutation-report
+          path: apps/desktop/reports/mutation/mutation.html

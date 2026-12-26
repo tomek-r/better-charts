@@ -107,6 +107,15 @@ fn estimate_rejects_unusable_inputs() {
 }
 
 #[test]
+fn estimate_accepts_a_zero_point() {
+    // A zero point leaves the widest spread out of the range: 101 - 100 = 1 tick cell at tick size 1.
+    let bars = [candle("100", "101", "100", "101", 30, 5)];
+    let estimate = estimate_profile_load(&bars, dec("1"), Decimal::ZERO).unwrap();
+    assert_eq!(estimate.ticks, 30);
+    assert_eq!(estimate.distinct_prices, 2);
+}
+
+#[test]
 fn estimate_is_an_upper_bound_of_the_tick_accumulator() {
     // Quotes in cents: bid within [100.00, 100.09], ask = bid + 3 points.
     let flags = TICK_FLAG_BID | TICK_FLAG_ASK;
@@ -179,6 +188,17 @@ fn apportionment_preserves_each_bars_volume_and_is_deterministic() {
 }
 
 #[test]
+fn apportion_gives_the_leftover_unit_to_the_largest_remainder() {
+    // 2 over weights 1 and 2: floors [0, 1], and the remainder 2 of weight 1 beats the remainder 1.
+    assert_eq!(apportion(2, &[1, 2]), Ok(vec![1, 1]));
+}
+
+#[test]
+fn apportion_of_empty_weights_gives_the_volume_to_the_first_bin() {
+    assert_eq!(apportion(5, &[0, 0]), Ok(vec![5, 0]));
+}
+
+#[test]
 fn up_down_and_doji_bars_split_volume_between_ask_and_bid() {
     let cfg = config(128, "1");
     let up = calculate_bar_profile(&[candle("100", "102", "100", "102", 6, 0)], &cfg).unwrap();
@@ -215,6 +235,22 @@ fn grid_matches_the_tick_profile_for_the_same_extremes() {
             (&tick_bin.low, &tick_bin.high, &tick_bin.center)
         );
     }
+}
+
+#[test]
+fn row_grid_keeps_prices_outside_its_range_in_its_end_rows() {
+    let grid = RowGrid::new(dec("100"), dec("110"), &config(5, "1"));
+    let last_row = grid.bins().len() - 1;
+    assert_eq!(
+        grid.row_of(dec("1000")),
+        last_row,
+        "a price above the grid belongs to its last row"
+    );
+    assert_eq!(
+        grid.row_of(dec("1")),
+        0,
+        "a price below the grid belongs to its first row"
+    );
 }
 
 #[test]
@@ -377,6 +413,79 @@ fn monthly_bar_closes_on_the_next_calendar_month() {
         bar_close_ms(1_701_388_800_000, "MN1"),
         Some(1_704_067_200_000)
     );
+}
+
+#[test]
+fn monthly_bar_closes_on_the_first_of_the_next_month() {
+    // 1970-01-01 -> 1970-02-01 and 2024-01-01 -> 2024-02-01, each 31 days later.
+    assert_eq!(bar_close_ms(0, "MN1"), Some(2_678_400_000));
+    assert_eq!(
+        bar_close_ms(1_704_067_200_000, "MN1"),
+        Some(1_706_745_600_000)
+    );
+}
+
+/// Whether `year` is a leap year: every fourth year, minus the centuries 400 does not divide.
+fn is_leap_year(year: i64) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+/// The number of days in `month` of `year`.
+fn days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap_year(year) => 29,
+        2 => 28,
+        _ => unreachable!("month {month} is outside the calendar"),
+    }
+}
+
+/// The date of the day after `date`.
+fn next_day((year, month, day): (i64, i64, i64)) -> (i64, i64, i64) {
+    if day < days_in_month(year, month) {
+        return (year, month, day + 1);
+    }
+    if month < 12 {
+        return (year, month + 1, 1);
+    }
+    (year + 1, 1, 1)
+}
+
+#[test]
+fn calendar_converts_known_dates_and_day_numbers_in_both_directions() {
+    for (date, (year, month, day), day_number) in [
+        ("1600-03-01", (1600, 3, 1), -135_080),
+        ("1900-02-28", (1900, 2, 28), -25_509),
+        ("1900-03-01", (1900, 3, 1), -25_508),
+        ("1969-12-31", (1969, 12, 31), -1),
+        ("1970-01-01", (1970, 1, 1), 0),
+        ("2000-02-29", (2000, 2, 29), 11_016),
+        ("2000-03-01", (2000, 3, 1), 11_017),
+        ("2024-02-29", (2024, 2, 29), 19_782),
+        ("2100-02-28", (2100, 2, 28), 47_540),
+        ("2100-03-01", (2100, 3, 1), 47_541),
+    ] {
+        assert_eq!(civil_from_days(day_number), (year, month, day), "{date}");
+        assert_eq!(days_from_civil(year, month, day), day_number, "{date}");
+    }
+}
+
+#[test]
+fn calendar_round_trips_every_day_of_a_four_hundred_year_cycle() {
+    let first_day = -135_080;
+    let last_day = 11_017;
+    let mut date = (1600, 3, 1);
+    for day_number in first_day..last_day {
+        assert_eq!(civil_from_days(day_number), date, "day {day_number}");
+        assert_eq!(
+            days_from_civil(date.0, date.1, date.2),
+            day_number,
+            "date {date:?}"
+        );
+        date = next_day(date);
+    }
+    assert_eq!(date, (2000, 3, 1), "the walk ends on 2000-03-01");
 }
 
 #[test]

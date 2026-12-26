@@ -35,8 +35,7 @@ fn config() -> &'static TimeframeConfig {
 
 /// Validate a peer's advertised subset and return it in standard duration order.
 pub fn supported_timeframes(codes: &[String]) -> Result<Vec<String>, &'static str> {
-    if codes.is_empty()
-        || codes.len() > config().timeframes.len()
+    if codes.len() > config().timeframes.len()
         || !codes.iter().any(|code| code == default_timeframe())
         || codes
             .iter()
@@ -126,6 +125,17 @@ mod tests {
         ] {
             assert!(supported_timeframes(&invalid).is_err());
         }
+    }
+
+    #[test]
+    fn a_peer_may_advertise_every_supported_timeframe() {
+        let expected: Vec<String> = config()
+            .timeframes
+            .iter()
+            .map(|timeframe| timeframe.code.clone())
+            .collect();
+        let advertised: Vec<String> = expected.iter().rev().cloned().collect();
+        assert_eq!(supported_timeframes(&advertised), Ok(expected));
     }
 
     #[test]

@@ -143,19 +143,22 @@ pub fn calculate_bar_profile(
     if config.cannot_define_rows() {
         return Ok(FixedRangeProfile::empty(0));
     }
-    let mut volume_bars = parsed.iter().filter(|bar| bar.volume > 0).peekable();
-    let Some(first) = volume_bars.peek() else {
+    let volume_bars = parsed
+        .iter()
+        .filter(|bar| bar.volume > 0)
+        .collect::<Vec<_>>();
+    let Some(&first) = volume_bars.first() else {
         return Ok(FixedRangeProfile::empty(0));
     };
     let (mut min_price, mut max_price) = (first.low, first.high);
-    for bar in volume_bars {
+    for bar in &volume_bars {
         min_price = min_price.min(bar.low);
         max_price = max_price.max(bar.high);
     }
 
     let grid = RowGrid::new(min_price, max_price, config);
     let mut bins = grid.bins();
-    for bar in parsed.iter().filter(|bar| bar.volume > 0) {
+    for bar in volume_bars {
         let (up, down) = split_volume(bar);
         let first_row = grid.row_of(bar.low);
         let last_row = grid.row_of(bar.high);

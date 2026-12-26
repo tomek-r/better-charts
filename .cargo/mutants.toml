@@ -1,0 +1,7 @@
+# Settings for `pnpm test:mutation:rust` (cargo-mutants). See docs/MUTATION_TESTING.md.
+profile = "mutants"
+additional_cargo_args = ["--offline"]
+output = "target"
+
+# No mutant is excluded: every one is caught. Before adding `exclude_re`, look for a test, or for a redundant check to
+# remove; an entry needs a comment saying why no test can tell the mutant from the original.

@@ -1,5 +1,4 @@
-import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { expect, test } from '@playwright/test';
 import { PriceScaleMode, type ISeriesApi, type SeriesType } from 'lightweight-charts';
 import {
   ChartZoom,
@@ -104,9 +103,9 @@ function zoomOver(seriesOnPane: (paneId: string | null) => FakeSeries | undefine
 
 /** Proves the pane's price scale stayed as it was, with no write reported to it. */
 function assertPriceScaleLeftAlone(series: FakeSeries, scaleWrites: () => number): void {
-  assert.equal(series.scale.autoScale, true);
-  assert.equal(series.scale.visibleRange, null);
-  assert.equal(scaleWrites(), 0);
+  expect(series.scale.autoScale).toBe(true);
+  expect(series.scale.visibleRange).toBe(null);
+  expect(scaleWrites()).toBe(0);
 }
 
 test('a frame dragged from right to left zooms to the same slots and prices', () => {
@@ -115,9 +114,9 @@ test('a frame dragged from right to left zooms to the same slots and prices', ()
 
   zoom.zoomTo({ paneId: null, fromSlot: 14, toSlot: 4, fromPrice: 120, toPrice: 100 });
 
-  assert.deepEqual(viewport.slotsShown, [{ left: 4, right: 14 }]);
-  assert.deepEqual(series.scale.visibleRange, { from: 100, to: 120 });
-  assert.equal(series.scale.autoScale, false);
+  expect(viewport.slotsShown).toStrictEqual([{ left: 4, right: 14 }]);
+  expect(series.scale.visibleRange).toStrictEqual({ from: 100, to: 120 });
+  expect(series.scale.autoScale).toBe(false);
 });
 
 test('a frame narrower than two slots is widened around its middle', () => {
@@ -126,7 +125,7 @@ test('a frame narrower than two slots is widened around its middle', () => {
 
   zoom.zoomTo({ paneId: null, fromSlot: 10.25, toSlot: 10.75, fromPrice: 100, toPrice: 120 });
 
-  assert.deepEqual(viewport.slotsShown, [{ left: 9.5, right: 11.5 }]);
+  expect(viewport.slotsShown).toStrictEqual([{ left: 9.5, right: 11.5 }]);
 });
 
 test('a frame exactly two slots wide keeps its edges', () => {
@@ -135,7 +134,7 @@ test('a frame exactly two slots wide keeps its edges', () => {
 
   zoom.zoomTo({ paneId: null, fromSlot: 10, toSlot: 10 + MIN_FRAME_SLOTS, fromPrice: 100, toPrice: 120 });
 
-  assert.deepEqual(viewport.slotsShown, [{ left: 10, right: 12 }]);
+  expect(viewport.slotsShown).toStrictEqual([{ left: 10, right: 12 }]);
 });
 
 test('two zooms step back through both views, most recent first', () => {
@@ -144,14 +143,14 @@ test('two zooms step back through both views, most recent first', () => {
 
   zoom.zoomTo({ paneId: null, fromSlot: 4, toSlot: 14, fromPrice: 100, toPrice: 120 });
   zoom.zoomTo({ paneId: null, fromSlot: 6, toSlot: 10, fromPrice: 105, toPrice: 115 });
-  assert.equal(zoom.canZoomOut(), true);
+  expect(zoom.canZoomOut()).toBe(true);
 
   zoom.zoomOut();
-  assert.deepEqual(viewport.viewsRestored, [viewport.viewsTaken[1]]);
+  expect(viewport.viewsRestored).toStrictEqual([viewport.viewsTaken[1]]);
 
   zoom.zoomOut();
-  assert.deepEqual(viewport.viewsRestored, [viewport.viewsTaken[1], viewport.viewsTaken[0]]);
-  assert.equal(zoom.canZoomOut(), false);
+  expect(viewport.viewsRestored).toStrictEqual([viewport.viewsTaken[1], viewport.viewsTaken[0]]);
+  expect(zoom.canZoomOut()).toBe(false);
 });
 
 test('a zoom taken over an auto-scaled pane puts auto scale back on', () => {
@@ -159,10 +158,10 @@ test('a zoom taken over an auto-scaled pane puts auto scale back on', () => {
   const { zoom } = zoomOver(() => series);
 
   zoom.zoomTo({ paneId: null, fromSlot: 4, toSlot: 14, fromPrice: 100, toPrice: 120 });
-  assert.equal(series.scale.autoScale, false);
+  expect(series.scale.autoScale).toBe(false);
 
   zoom.zoomOut();
-  assert.equal(series.scale.autoScale, true);
+  expect(series.scale.autoScale).toBe(true);
 });
 
 test('a zoom taken over a held price range puts that range back', () => {
@@ -171,11 +170,11 @@ test('a zoom taken over a held price range puts that range back', () => {
   const { zoom } = zoomOver(() => series);
 
   zoom.zoomTo({ paneId: null, fromSlot: 4, toSlot: 14, fromPrice: 100, toPrice: 120 });
-  assert.deepEqual(series.scale.visibleRange, { from: 100, to: 120 });
+  expect(series.scale.visibleRange).toStrictEqual({ from: 100, to: 120 });
 
   zoom.zoomOut();
-  assert.deepEqual(series.scale.visibleRange, { from: 90, to: 110 });
-  assert.equal(series.scale.autoScale, false);
+  expect(series.scale.visibleRange).toStrictEqual({ from: 90, to: 110 });
+  expect(series.scale.autoScale).toBe(false);
 });
 
 test('a frame with no price height leaves the price scale alone both ways', () => {
@@ -208,9 +207,9 @@ test('a pane that is gone gets only its time back', () => {
   paneExists = false;
   zoom.zoomOut();
 
-  assert.deepEqual(viewport.viewsRestored, [viewport.viewsTaken[0]]);
-  assert.deepEqual(series.scale.visibleRange, { from: 100, to: 120 });
-  assert.equal(scaleWrites(), 1);
+  expect(viewport.viewsRestored).toStrictEqual([viewport.viewsTaken[0]]);
+  expect(series.scale.visibleRange).toStrictEqual({ from: 100, to: 120 });
+  expect(scaleWrites()).toBe(1);
 });
 
 test('clear forgets the steps so nothing is put back', () => {
@@ -219,30 +218,34 @@ test('clear forgets the steps so nothing is put back', () => {
 
   zoom.zoomTo({ paneId: null, fromSlot: 4, toSlot: 14, fromPrice: 100, toPrice: 120 });
   zoom.clear();
-  assert.equal(zoom.canZoomOut(), false);
+  expect(zoom.canZoomOut()).toBe(false);
 
   zoom.zoomOut();
-  assert.deepEqual(viewport.viewsRestored, []);
-  assert.equal(series.scale.autoScale, false);
+  expect(viewport.viewsRestored).toStrictEqual([]);
+  expect(series.scale.autoScale).toBe(false);
 });
 
 test('a pane with no view to remember is not zoomed', () => {
   const series = new FakeSeries(true);
   const viewport: ZoomViewport = {
     zoomedView: () => null,
-    showSlots: () => assert.fail('a pane with no view must not show slots'),
-    showZoomedView: () => assert.fail('nothing was remembered'),
+    showSlots: () => {
+      throw new Error('a pane with no view must not show slots');
+    },
+    showZoomedView: () => {
+      throw new Error('nothing was remembered');
+    },
   };
   const seriesOfPane = (): ISeriesApi<SeriesType> => series.asSeries();
   const noScaleWrite = (): void => {
-    assert.fail('a zoom with no view leaves the price scale alone');
+    throw new Error('a zoom with no view leaves the price scale alone');
   };
   const zoom = new ChartZoom(viewport, seriesOfPane, noScaleWrite);
 
   zoom.zoomTo({ paneId: null, fromSlot: 4, toSlot: 14, fromPrice: 100, toPrice: 120 });
 
-  assert.equal(zoom.canZoomOut(), false);
-  assert.equal(series.scale.autoScale, true);
+  expect(zoom.canZoomOut()).toBe(false);
+  expect(series.scale.autoScale).toBe(true);
 });
 
 test('a listener hears only the moments the zoom stack crosses empty', () => {
@@ -255,18 +258,18 @@ test('a listener hears only the moments the zoom stack crosses empty', () => {
 
   zoom.zoomTo({ paneId: null, fromSlot: 4, toSlot: 14, fromPrice: 100, toPrice: 120 });
   zoom.zoomTo({ paneId: null, fromSlot: 6, toSlot: 10, fromPrice: 105, toPrice: 115 });
-  assert.deepEqual(heard, [true]);
+  expect(heard).toStrictEqual([true]);
 
   zoom.zoomOut();
-  assert.deepEqual(heard, [true]);
+  expect(heard).toStrictEqual([true]);
 
   zoom.zoomOut();
-  assert.deepEqual(heard, [true, false]);
+  expect(heard).toStrictEqual([true, false]);
 
   zoom.clear();
-  assert.deepEqual(heard, [true, false]);
+  expect(heard).toStrictEqual([true, false]);
 
   stopListening();
   zoom.zoomTo({ paneId: null, fromSlot: 4, toSlot: 14, fromPrice: 100, toPrice: 120 });
-  assert.deepEqual(heard, [true, false]);
+  expect(heard).toStrictEqual([true, false]);
 });

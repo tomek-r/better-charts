@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { AccountSnapshot } from '../../shared/bridge/types';
 import { useEventCallback } from '../../shared/identity/useEventCallback';
@@ -62,7 +62,7 @@ export function AccountSwitchGuard() {
   const resetTradingTicket = useResetOrderTicket();
   const lastIdentity = useRef<AccountIdentity | undefined>(undefined);
   const [notice, setNotice] = useState<string>();
-  const dismiss = useCallback(() => setNotice(undefined), []);
+  const dismiss = useEventCallback(() => setNotice(undefined));
 
   const announceSwitch = useEventCallback(() => {
     resetTradingTicket();

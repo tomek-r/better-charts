@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useState, type KeyboardEvent } from 'react';
 import { hexToHsv, hsvToHex, readHexInput, type HsvColor } from '../../theme/colorSpace';
 import { HueBar } from './customColorEditor/HueBar';
 import { SaturationValueSquare } from './customColorEditor/SaturationValueSquare';
@@ -15,26 +15,27 @@ interface CustomColorEditorProps {
 }
 
 /**
+ * Focuses the hex field as it attaches, so the colour can be typed straight away and Escape reaches this
+ * editor. React calls the returned cleanup instead of this attach half with `null` when the field goes away.
+ */
+function focusAndSelectField(field: HTMLInputElement): () => void {
+  field.focus();
+  field.select();
+  // A detached field takes no focus or selection with it, so there is nothing to undo on the way out.
+  return () => undefined;
+}
+
+/**
  * The in-app colour editor that replaces the native colour panel: a preview, a hex field and Add above a
  * saturation and brightness square and a hue bar. Only Add hands a colour on, so dragging the handles
  * previews shades without storing any of them.
  */
 export function CustomColorEditor({ initialColor, onAdd, onClose }: CustomColorEditorProps) {
-  const fieldRef = useRef<HTMLInputElement>(null);
   const [hsv, setHsv] = useState<HsvColor>(() => hexToHsv(initialColor) ?? BLACK_HSV);
   // What the user is typing, which may be no colour yet; undefined shows the colour of the handles instead.
   const [typedText, setTypedText] = useState<string | undefined>(undefined);
   const hex = hsvToHex(hsv.hue, hsv.saturation, hsv.value);
   const invalid = typedText !== undefined && readHexInput(typedText) === undefined;
-
-  // The field takes the focus, so the colour can be typed straight away and Escape reaches this editor.
-  useEffect(() => {
-    const field = fieldRef.current;
-    if (field !== null) {
-      field.focus();
-      field.select();
-    }
-  }, []);
 
   const pickHue = (hue: number) => {
     setTypedText(undefined);
@@ -73,7 +74,7 @@ export function CustomColorEditor({ initialColor, onAdd, onClose }: CustomColorE
       <div className="color-editor-row">
         <span className="color-editor-preview" style={{ backgroundColor: hex }} aria-hidden="true" />
         <input
-          ref={fieldRef}
+          ref={focusAndSelectField}
           className="color-editor-hex"
           aria-label="Hex colour"
           aria-invalid={invalid}

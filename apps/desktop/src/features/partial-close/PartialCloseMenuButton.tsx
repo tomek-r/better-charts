@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { CaretIcon } from '../../shared/ui/icons/CaretIcon';
 import { PartialCloseMenu } from './PartialCloseMenu';
 import type { PartialCloseLimits } from '../../shared/trading/partialCloseVolume';
@@ -25,7 +25,9 @@ export function PartialCloseMenuButton({
 }: PartialCloseMenuButtonProps) {
   const anchorRef = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState(false);
-  const close = useCallback(() => setOpen(false), []);
+  // One close callback for the component's lifetime: `setOpen` never changes, and the dismissal hooks keep
+  // their document listeners while it stays the same object.
+  const [close] = useState<() => void>(() => () => setOpen(false));
   useEscapeDismissal(open ? close : noop);
   useOutsidePointerDismissal(anchorRef, open ? close : noop);
 

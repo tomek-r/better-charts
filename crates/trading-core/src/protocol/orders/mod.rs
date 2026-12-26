@@ -525,3 +525,7 @@ impl OrderCommandError {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "order_tests.rs"]
+mod order_tests;

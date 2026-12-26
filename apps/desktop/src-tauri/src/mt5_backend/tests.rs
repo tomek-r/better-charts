@@ -426,19 +426,25 @@ fn unknown_inspection_keeps_the_legacy_running_flag_false() {
     }
 }
 
-/// Process group id `ps` reports for `pid`, shared by the process-group tests.
+/// Process id `ps` prints for `pid` in the given output column.
 #[cfg(unix)]
-pub(crate) fn process_group_id(pid: u32) -> u32 {
+fn related_process_id(pid: u32, column: &str) -> u32 {
     let output = std::process::Command::new("ps")
-        .args(["-o", "pgid=", "-p"])
+        .args(["-o", &format!("{column}="), "-p"])
         .arg(pid.to_string())
         .output()
         .expect("ps runs");
-    assert!(output.status.success(), "ps reports the group of {pid}");
+    assert!(output.status.success(), "ps reports the {column} of {pid}");
     String::from_utf8_lossy(&output.stdout)
         .trim()
         .parse::<u32>()
-        .expect("ps prints the process group id")
+        .expect("ps prints a process id")
+}
+
+/// Process group id of `pid`, shared by the process-group tests.
+#[cfg(unix)]
+pub(crate) fn process_group_id(pid: u32) -> u32 {
+    related_process_id(pid, "pgid")
 }
 
 /// A config whose wine binary is a script, with the wine directory it lives in;
@@ -477,6 +483,12 @@ fn start_terminal_starts_wine_in_its_own_process_group() {
         "the wine child leads its own process group"
     );
 
+    // A wrong pid must fail here: signalling pid 1 shuts down a container whose init runs as this user.
+    assert_eq!(
+        related_process_id(pid, "ppid"),
+        std::process::id(),
+        "only this test's own child may be stopped"
+    );
     let stopped = std::process::Command::new("kill")
         .arg(pid.to_string())
         .status()

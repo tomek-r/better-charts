@@ -88,7 +88,7 @@ test('volume limits are shown without the broker decimals trailing zeros', () =>
 });
 
 test('pending order TP distances use the executable entry reference', () => {
-  const buyLimit = stopDistanceGuard(instrument, 'buy', '98', '', '98.50', quote, 'limit');
+  const buyLimit = stopDistanceGuard(instrument, 'buy', '98', '', '98.50', quote, 'limit', '');
   expect(buyLimit?.tpTooClose).toBe(false); // Below the current ask, safely above the buy limit.
 
   const buyStopLimit = deriveOrderTicket({
@@ -117,25 +117,25 @@ test('pending order TP distances use the executable entry reference', () => {
   });
   expect(buyStopLimit.stopGuard?.tpTooClose).toBe(false); // Uses resting 99, not trigger 105 or ask 101.
 
-  const sellLimit = stopDistanceGuard(instrument, 'sell', '103', '', '102.50', quote, 'limit');
+  const sellLimit = stopDistanceGuard(instrument, 'sell', '103', '', '102.50', quote, 'limit', '');
   expect(sellLimit?.tpTooClose).toBe(false); // Sell-side mirror: target is above the current bid.
 });
 
 test('pending TP must be strictly beyond the minimum distance from its reference', () => {
-  expect(stopDistanceGuard(instrument, 'buy', '98', '', '98', quote, 'limit')?.tpTooClose).toBe(true);
-  expect(stopDistanceGuard(instrument, 'buy', '98', '', '98.20', quote, 'limit')?.tpTooClose).toBe(true);
-  expect(stopDistanceGuard(instrument, 'buy', '98', '', '98.50', quote, 'limit')?.tpTooClose).toBe(false);
-  expect(stopDistanceGuard(instrument, 'sell', '103', '', '103', quote, 'limit')?.tpTooClose).toBe(true);
-  expect(stopDistanceGuard(instrument, 'sell', '103', '', '102.80', quote, 'limit')?.tpTooClose).toBe(true);
-  expect(stopDistanceGuard(instrument, 'sell', '103', '', '102.50', quote, 'limit')?.tpTooClose).toBe(false);
+  expect(stopDistanceGuard(instrument, 'buy', '98', '', '98', quote, 'limit', '')?.tpTooClose).toBe(true);
+  expect(stopDistanceGuard(instrument, 'buy', '98', '', '98.20', quote, 'limit', '')?.tpTooClose).toBe(true);
+  expect(stopDistanceGuard(instrument, 'buy', '98', '', '98.50', quote, 'limit', '')?.tpTooClose).toBe(false);
+  expect(stopDistanceGuard(instrument, 'sell', '103', '', '103', quote, 'limit', '')?.tpTooClose).toBe(true);
+  expect(stopDistanceGuard(instrument, 'sell', '103', '', '102.80', quote, 'limit', '')?.tpTooClose).toBe(true);
+  expect(stopDistanceGuard(instrument, 'sell', '103', '', '102.50', quote, 'limit', '')?.tpTooClose).toBe(false);
   expect(stopDistanceGuard(instrument, 'buy', '105', '', '99', quote, 'stop_limit', '99')?.tpTooClose).toBe(true);
   expect(stopDistanceGuard(instrument, 'buy', '105', '', '99.20', quote, 'stop_limit', '99')?.tpTooClose).toBe(true);
 });
 
 test('market TP retains its live quote-side guard and invalid stop-limit price has no fallback reference', () => {
-  expect(stopDistanceGuard(instrument, 'buy', '98', '', '101.20', quote, 'market')?.tpTooClose).toBe(true);
+  expect(stopDistanceGuard(instrument, 'buy', '98', '', '101.20', quote, 'market', '')?.tpTooClose).toBe(true);
   expect(stopDistanceGuard(instrument, 'buy', '105', '', '99.50', quote, 'stop_limit', '')?.tpTooClose).toBe(false);
-  expect(stopDistanceGuard(undefined, 'buy', '98', '', '98.50', quote, 'limit')).toBeUndefined();
+  expect(stopDistanceGuard(undefined, 'buy', '98', '', '98.50', quote, 'limit', '')).toBeUndefined();
   expect(orderEntryPrice('stop_limit', '105', '99')).toBe('99');
   expect(orderEntryPrice('stop_limit', '105', '')).toBe('');
   expect(orderEntryPrice('limit', '98', '99')).toBe('98');

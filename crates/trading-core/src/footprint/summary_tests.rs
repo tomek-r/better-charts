@@ -15,6 +15,19 @@ fn row(down_price: i64, up_price: i64, buy_volume: i64, sell_volume: i64) -> Foo
     }
 }
 
+/// Adjacent rows one point apart, each carrying its whole total on the buy side.
+fn rows_from_totals(totals: &[i64]) -> Vec<FootprintRow> {
+    let first_price = 100;
+    totals
+        .iter()
+        .enumerate()
+        .map(|(offset, total)| {
+            let down_price = first_price + i64::try_from(offset).expect("a row offset");
+            row(down_price, down_price + 1, *total, 0)
+        })
+        .collect()
+}
+
 #[test]
 fn summarizes_totals_poc_value_area_and_imbalance() {
     let rows = [
@@ -152,4 +165,26 @@ fn delta_is_the_buy_volume_over_the_sell_volume() {
 
     let empty = summarize_footprint(&[], decimal("70"), decimal("200"));
     assert_eq!(empty.delta(), Decimal::ZERO);
+}
+
+#[test]
+fn value_area_grows_from_the_poc_to_its_heavier_neighbour_until_the_percent_is_covered() {
+    for (totals, poc, percent, area) in [
+        (&[10, 80, 60][..], 1, "70", (1, 2)),
+        (&[2, 3, 10, 1, 1][..], 2, "100", (0, 4)),
+        (&[1, 10, 6, 1][..], 1, "80", (1, 2)),
+        (&[1, 1, 10, 3, 2][..], 2, "100", (0, 4)),
+        (&[1, 6, 10][..], 2, "80", (1, 2)),
+    ] {
+        let rows = rows_from_totals(totals);
+        let total: Decimal = rows
+            .iter()
+            .map(|footprint_row| footprint_row.buy_volume + footprint_row.sell_volume)
+            .sum();
+        assert_eq!(
+            value_area(&rows, poc, total, decimal(percent)),
+            area,
+            "row totals {totals:?}, poc {poc}, percent {percent}"
+        );
+    }
 }

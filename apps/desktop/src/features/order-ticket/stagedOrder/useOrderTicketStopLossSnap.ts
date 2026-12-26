@@ -34,19 +34,17 @@ export function useOrderTicketStopLossSnap(
   useEffect(() => {
     if (!slOn) {
       // A disabled input emits no blur, so release the editing hold here.
-      if (stopLossEditing) {
-        setters.setStopLossEditing(false);
-      }
+      setters.setStopLossEditing(false);
       return;
     }
-    if (!slBand || digits === undefined || riskSide === '' || ticketStage !== 'edit' || stagedDragging) {
+    if (digits === undefined || riskSide === '' || ticketStage !== 'edit' || stagedDragging) {
       return;
     }
     if (stopLossEditing) {
       return;
     }
     const level = Number(stopLoss);
-    if (stopLoss.trim() === '' || !Number.isFinite(level) || level <= 0) {
+    if (!Number.isFinite(level) || level <= 0) {
       return;
     }
     const held = clampStopLoss(level, riskSide, slBand);

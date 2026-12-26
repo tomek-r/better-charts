@@ -24,6 +24,8 @@ safety and contract compatibility take priority over implementation convenience.
 - `mql5/bridge/` — EA running inside MT5; it is the local TCP client and the
   only layer that calls the MT5 trading API.
 - `docs/protocol/bridge-v1.md` — EA ↔ Rust contract specification.
+- `apps/desktop/unit/` — Vitest unit tests of hooks and components; shared
+  setup lives in `unit/helpers/`.
 - `apps/desktop/e2e/` — Playwright tests run in a browser with the Tauri v2
   stub in `e2e/helpers/tauriStub.ts`.
 - `scripts/` — bridge mock, diagnostic tools, and startup scripts.
@@ -187,6 +189,7 @@ cargo fmt --all -- --check
 cargo test --workspace --offline
 cargo clippy --workspace --all-targets --offline -- -D warnings
 pnpm check
+pnpm test:unit
 pnpm build
 pnpm test:e2e
 python3 -m py_compile scripts/mock_mt5_bridge.py scripts/capture_reconcile_snapshot.py
@@ -196,12 +199,12 @@ Frontend tooling is enforced with `pnpm check` (typecheck + ESLint + Prettier +
 jscpd duplicate detection) from both workspace levels. During `pnpm dev`, vite-plugin-checker shows
 TypeScript and ESLint errors in an overlay. The pre-commit hook (husky +
 lint-staged) formats and lints staged files, then runs the full typecheck, the
-duplicate check, offline Rust workspace tests, browser E2E suite, tick-reader check, and Python
+duplicate check, offline Rust workspace tests, frontend unit tests, browser E2E suite, tick-reader check, and Python
 tool self-tests. Any failure aborts the commit.
 
 The duplicate gate is `pnpm --filter better-charts dup` (config:
-`apps/desktop/.jscpd.json`; scans `apps/desktop/src`, `e2e`, `scripts` and the
-root `scripts/`). It allows zero clones: any block of 6+ lines and 50+ tokens
+`apps/desktop/.jscpd.json`; scans `apps/desktop/src`, `e2e`, `unit`, `scripts` and
+the root `scripts/`). It allows zero clones: any block of 6+ lines and 50+ tokens
 repeated anywhere fails the run. Fix a clone by extracting a helper or shared
 fixture; only a deliberately independent copy may be wrapped in
 `// jscpd:ignore-start` / `// jscpd:ignore-end` with a one-line reason. Never
@@ -220,7 +223,7 @@ Choose the minimum checks appropriate to the change:
   Clippy; run the full workspace for public type changes.
 - Tauri backend/protocol/execution: full Rust gate, frontend build, and
   relevant E2E tests.
-- React, CSS, or chart: `pnpm build` and `pnpm test:e2e`.
+- React, CSS, or chart: `pnpm test:unit`, `pnpm build` and `pnpm test:e2e`.
 - Mock/Python scripts: `py_compile` and any relevant self-test.
 - MQL5: in addition to Rust/TS checks, compile in MetaEditor with 0 errors / 0
   warnings. If that environment is unavailable, report it explicitly.

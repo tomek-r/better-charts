@@ -28,7 +28,7 @@ export class AggregatedSeries {
     this.drawn = this.withoutPartialOldest(base);
     // A window whose bars all fall in one block has no earlier block to hide it behind: it is the
     // forming block, and holding it back would draw nothing at all.
-    if (this.drawn.length === 0 && this.heldOldestBase.length > 0) {
+    if (this.drawn.length === 0) {
       this.drawn = aggregateCandles(this.heldOldestBase, this.interval);
       this.heldOldestBase = [];
     }
@@ -43,9 +43,6 @@ export class AggregatedSeries {
    */
   olderPage(base: readonly Candle[]): Candle[] {
     const older = this.olderThanDrawn(base);
-    if (older.length === 0) {
-      return [];
-    }
     const prepended = this.withoutPartialOldest([...older, ...this.heldOldestBase]);
     this.drawn = [...prepended, ...this.drawn];
     return prepended;
@@ -72,12 +69,12 @@ export class AggregatedSeries {
    */
   private withoutPartialOldest(base: readonly Candle[]): Candle[] {
     const aggregated = aggregateCandles(base, this.interval);
-    const oldest = aggregated[0];
-    if (oldest === undefined || beginsAtBlockStart(base, this.interval)) {
+    const oldestBase = base[0];
+    if (oldestBase === undefined || beginsAtBlockStart(oldestBase, this.interval)) {
       this.heldOldestBase = [];
       return aggregated;
     }
-    this.heldOldestBase = baseOfBlock(base, oldest.timeMs, this.interval);
+    this.heldOldestBase = baseOfBlock(base, aggregatedBlockStartMs(this.interval, oldestBase.timeMs), this.interval);
     return aggregated.slice(1);
   }
 
@@ -91,10 +88,9 @@ export class AggregatedSeries {
   }
 }
 
-/** Whether the oldest base candle of `base` opens its grid block, so no base candle of that block is missing. */
-function beginsAtBlockStart(base: readonly Candle[], interval: AggregatedInterval): boolean {
-  const oldest = base[0];
-  return oldest !== undefined && aggregatedBlockStartMs(interval, oldest.timeMs) === oldest.timeMs;
+/** Whether the base candle `oldestBase` opens its grid block, so no base candle of that block is missing. */
+function beginsAtBlockStart(oldestBase: Candle, interval: AggregatedInterval): boolean {
+  return aggregatedBlockStartMs(interval, oldestBase.timeMs) === oldestBase.timeMs;
 }
 
 /** The base candles of `base` that fall in the block opening at `blockStartMs`. */

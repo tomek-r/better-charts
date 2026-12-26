@@ -36,7 +36,7 @@ export function priceToTicks(
   }
   const base = Number(orderEntryPrice(orderKind, entry, limitPrice));
   const value = Number(price);
-  if (!price.trim() || !Number.isFinite(base) || base <= 0 || !Number.isFinite(value) || value <= 0) {
+  if (!Number.isFinite(base) || base <= 0 || !Number.isFinite(value) || value <= 0) {
     return '';
   }
   return String(Math.round(Math.abs(value - base) / tickSize));

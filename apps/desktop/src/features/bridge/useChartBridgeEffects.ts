@@ -41,6 +41,7 @@ export function useChartBridgeEffects(
 ): void {
   useEffect(() => {
     const resources = { chart, adapterRef, chartBridge };
+    // Nothing reads the bridge state before the chart state applies the shared status, so it starts not connected.
     const run: BridgeEffectRun = { disposed: false, bridgeState: 'disconnected' };
     const subscriptions = new SubscriptionScope();
     const heldEvents = createHeldEvents();
@@ -129,15 +130,15 @@ export function useChartBridgeEffects(
     };
 
     // Joining here, before any await, lets the shared part settle with this chart's state already read.
-    subscriptions.add(
-      startup.join(chartStateRead, (fetchedChartState) => {
-        void applyStateAndContinue(fetchedChartState);
-      }),
-    );
+    // Not in the subscription scope: a failed registration disposes it, yet the state is applied and reported.
+    const leaveStartup = startup.join(chartStateRead, (fetchedChartState) => {
+      void applyStateAndContinue(fetchedChartState);
+    });
     void chartStateRead.catch(reportFailure);
 
     return () => {
       run.disposed = true;
+      leaveStartup();
       restore.dispose();
       marketRuntime.cancelCandles();
       marketRuntime.cancelPrefetch();

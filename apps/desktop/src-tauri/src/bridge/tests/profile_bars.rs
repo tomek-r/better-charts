@@ -1050,7 +1050,7 @@ fn a_stored_series_is_trimmed_to_the_profile_bar_bound_keeping_the_newest() {
     let mut cache = crate::bridge::ProfileBarCache::default();
     cache.store("EURUSD", BarSeries::new("M1", bars, true).unwrap());
     let held = cache.get("EURUSD", "M1").unwrap();
-    assert_eq!(i64::try_from(held.len()).unwrap(), limit);
+    assert_eq!(i64::try_from(held.bars().len()).unwrap(), limit);
     assert_eq!(held.newest_ms(), newest);
     assert!(!held.history_start_reached());
 }

@@ -45,7 +45,7 @@ export function PortfolioRow({
 }: PortfolioRowProps) {
   const [customVolumeOpen, setCustomVolumeOpen] = useState(false);
   const limits = partialCloseLimits(position, partialCloseAvailable);
-  const accountUnavailable = !account?.accountLogin || !account?.brokerServer;
+  const accountUnavailable = !account || !account.accountLogin || !account.brokerServer;
   const locked = accountUnavailable || commandInFlight;
   const profitText = formatAccountAmount(position.profit, account);
 

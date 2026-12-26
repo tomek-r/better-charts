@@ -107,7 +107,7 @@ fn open_and_migrate(
 ) -> Outcome<Connection> {
     let mut connection = Connection::open_with_flags(
         path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        OpenFlags::SQLITE_OPEN_READ_WRITE.union(OpenFlags::SQLITE_OPEN_NO_MUTEX),
     )?;
     configure(&connection, true)?;
     migrate(

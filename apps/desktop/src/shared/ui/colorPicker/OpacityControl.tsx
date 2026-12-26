@@ -20,7 +20,8 @@ export function OpacityControl({ color, onChange }: OpacityControlProps) {
   const type = (text: string) => {
     setTypedText(text);
     const typed = Number(text);
-    if (text.trim() !== '' && Number.isFinite(typed)) {
+    // A cleared number field reads as zero, so empty text must not turn the colour transparent.
+    if (text !== '' && Number.isFinite(typed)) {
       applyPercent(Math.min(PERCENT, Math.max(0, Math.round(typed))));
     }
   };

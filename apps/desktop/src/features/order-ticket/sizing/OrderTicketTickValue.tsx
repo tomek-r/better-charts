@@ -8,8 +8,8 @@ export function OrderTicketTickValue() {
     useShallow((account) => ({ currency: account?.currency, currencyDigits: account?.currencyDigits })),
   );
   const tickValueRaw = accountMoneyBasis(instrument, currency, currencyDigits)?.tickValueProfit ?? NaN;
-  const tickValueText =
-    Number.isFinite(tickValueRaw) && tickValueRaw > 0 ? String(Number(tickValueRaw.toPrecision(8))) : '—';
+  // accountMoneyBasis hands back a tick value only above zero, so a finite one is a positive one.
+  const tickValueText = Number.isFinite(tickValueRaw) ? String(Number(tickValueRaw.toPrecision(8))) : '—';
   const hasInstrument = instrument !== undefined;
   return (
     <div className="ticket-row static">

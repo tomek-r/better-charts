@@ -21,7 +21,7 @@ export const NOTHING_SHOWN: ShownSelection = {
 
 /** `text` when it names something, absent for empty or missing text. */
 function filledText(text: string | undefined): string | undefined {
-  return text === undefined || text === '' ? undefined : text;
+  return text === '' ? undefined : text;
 }
 
 /** The symbol `session` shows or waits for: the one picked last, else the one its snapshot holds. */

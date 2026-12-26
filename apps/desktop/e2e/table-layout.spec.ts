@@ -1,5 +1,4 @@
-import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { expect, test } from '@playwright/test';
 import type { ChartDrawingTextLook } from '../src/features/chart/engine/tools/toolContract';
 import type { PanePoint } from '../src/features/tools/geometry/lineGeometry';
 import {
@@ -139,10 +138,10 @@ test('scales columns and rows from each corner and keeps the opposite corner in 
     const layout = squareTableLayout();
     for (const dragCase of CORNER_DRAG_CASES) {
       const dragged = withCornerDragged(layout, dragCase.corner, dragCase.pointer);
-      assert.deepEqual(dragged.grid.columns, dragCase.columns);
-      assert.deepEqual(dragged.grid.rows, dragCase.rows);
-      assert.deepEqual(dragged.origin, dragCase.origin);
-      assert.deepEqual(tableLayoutOf(dragged.grid, dragged.origin, LOOK).box, dragCase.box);
+      expect(dragged.grid.columns).toStrictEqual(dragCase.columns);
+      expect(dragged.grid.rows).toStrictEqual(dragCase.rows);
+      expect(dragged.origin).toStrictEqual(dragCase.origin);
+      expect(tableLayoutOf(dragged.grid, dragged.origin, LOOK).box).toStrictEqual(dragCase.box);
     }
   });
 });
@@ -156,9 +155,9 @@ test('keeps every size at its minimum when a corner pointer stands on or past th
     ];
     for (const pointer of pointers) {
       const dragged = withCornerDragged(layout, 'bottomRight', pointer);
-      assert.deepEqual(dragged.grid.columns, [MINIMUM_COLUMN_WIDTH, MINIMUM_COLUMN_WIDTH]);
-      assert.deepEqual(dragged.grid.rows, [MINIMUM_ROW_HEIGHT, MINIMUM_ROW_HEIGHT]);
-      assert.deepEqual(dragged.origin, START_ORIGIN);
+      expect(dragged.grid.columns).toStrictEqual([MINIMUM_COLUMN_WIDTH, MINIMUM_COLUMN_WIDTH]);
+      expect(dragged.grid.rows).toStrictEqual([MINIMUM_ROW_HEIGHT, MINIMUM_ROW_HEIGHT]);
+      expect(dragged.origin).toStrictEqual(START_ORIGIN);
     }
   });
 });
@@ -166,36 +165,36 @@ test('keeps every size at its minimum when a corner pointer stands on or past th
 test('lays short text out in one line and wraps longer text into more lines', () => {
   withMeasuringDocument(() => {
     const short = tableLayoutOf(oneCellGrid(100, 0, 'ab'), ZERO_ORIGIN, LOOK);
-    assert.equal(short.box.width, 100);
-    assert.equal(short.box.height, MINIMUM_ROW_HEIGHT);
+    expect(short.box.width).toBe(100);
+    expect(short.box.height).toBe(MINIMUM_ROW_HEIGHT);
     const wrapped = tableLayoutOf(oneCellGrid(68, 0, 'aaaa aaaa'), ZERO_ORIGIN, LOOK);
-    assert.equal(wrapped.box.height, 2 * LINE_HEIGHT_PX + ROW_INSET);
+    expect(wrapped.box.height).toBe(2 * LINE_HEIGHT_PX + ROW_INSET);
   });
 });
 
 test('keeps a stored row height below the text need at the need and above it at the stored height', () => {
   withMeasuringDocument(() => {
     const below = tableLayoutOf(oneCellGrid(68, 5, 'aaaa aaaa'), ZERO_ORIGIN, LOOK);
-    assert.equal(below.box.height, 2 * LINE_HEIGHT_PX + ROW_INSET);
+    expect(below.box.height).toBe(2 * LINE_HEIGHT_PX + ROW_INSET);
     const above = tableLayoutOf(oneCellGrid(68, 500, 'aaaa aaaa'), ZERO_ORIGIN, LOOK);
-    assert.equal(above.box.height, 500);
+    expect(above.box.height).toBe(500);
   });
 });
 
 test('keeps a column at least one zero wide plus its padding and borders', () => {
   withMeasuringDocument(() => {
     const layout = tableLayoutOf(oneCellGrid(10, 0, 'ab'), ZERO_ORIGIN, LOOK);
-    assert.equal(layout.box.width, MINIMUM_COLUMN_WIDTH);
-    assert.deepEqual(layout.columnEdges, [0, MINIMUM_COLUMN_WIDTH]);
+    expect(layout.box.width).toBe(MINIMUM_COLUMN_WIDTH);
+    expect(layout.columnEdges).toStrictEqual([0, MINIMUM_COLUMN_WIDTH]);
   });
 });
 
 test('drags a column edge to the pointer distance from its left edge, kept at the minimum', () => {
   withMeasuringDocument(() => {
     const layout = tableLayoutOf(gridOf([100, 100], [100]), ZERO_ORIGIN, LOOK);
-    assert.deepEqual(withEdgeDragged(layout, { kind: 'column', index: 0 }, { x: 60, y: 0 }).columns, [60, 100]);
-    assert.deepEqual(withEdgeDragged(layout, { kind: 'column', index: 1 }, { x: 150, y: 0 }).columns, [100, 50]);
-    assert.deepEqual(withEdgeDragged(layout, { kind: 'column', index: 0 }, { x: -10, y: 0 }).columns, [
+    expect(withEdgeDragged(layout, { kind: 'column', index: 0 }, { x: 60, y: 0 }).columns).toStrictEqual([60, 100]);
+    expect(withEdgeDragged(layout, { kind: 'column', index: 1 }, { x: 150, y: 0 }).columns).toStrictEqual([100, 50]);
+    expect(withEdgeDragged(layout, { kind: 'column', index: 0 }, { x: -10, y: 0 }).columns).toStrictEqual([
       MINIMUM_COLUMN_WIDTH,
       100,
     ]);
@@ -205,9 +204,9 @@ test('drags a column edge to the pointer distance from its left edge, kept at th
 test('drags a row edge to the pointer distance from its top edge, kept at the minimum', () => {
   withMeasuringDocument(() => {
     const layout = tableLayoutOf(gridOf([100], [100, 100]), ZERO_ORIGIN, LOOK);
-    assert.deepEqual(withEdgeDragged(layout, { kind: 'row', index: 0 }, { x: 0, y: 60 }).rows, [60, 100]);
-    assert.deepEqual(withEdgeDragged(layout, { kind: 'row', index: 1 }, { x: 0, y: 150 }).rows, [100, 50]);
-    assert.deepEqual(withEdgeDragged(layout, { kind: 'row', index: 0 }, { x: 0, y: -10 }).rows, [
+    expect(withEdgeDragged(layout, { kind: 'row', index: 0 }, { x: 0, y: 60 }).rows).toStrictEqual([60, 100]);
+    expect(withEdgeDragged(layout, { kind: 'row', index: 1 }, { x: 0, y: 150 }).rows).toStrictEqual([100, 50]);
+    expect(withEdgeDragged(layout, { kind: 'row', index: 0 }, { x: 0, y: -10 }).rows).toStrictEqual([
       MINIMUM_ROW_HEIGHT,
       100,
     ]);
@@ -217,50 +216,50 @@ test('drags a row edge to the pointer distance from its top edge, kept at the mi
 test('moves the origin with the laid out height when a corner drag wraps text into more lines', () => {
   withMeasuringDocument(() => {
     const start = tableLayoutOf(oneCellGrid(100, 10, 'aa bb cc'), START_ORIGIN, LOOK);
-    assert.equal(start.box.height, MINIMUM_ROW_HEIGHT);
+    expect(start.box.height).toBe(MINIMUM_ROW_HEIGHT);
     const opposite = { x: start.box.x + start.box.width, y: start.box.y + start.box.height };
     const wrappedRowHeight = 3 * LINE_HEIGHT_PX + ROW_INSET;
     const dragged = withCornerDragged(start, 'topLeft', { x: 150, y: START_ORIGIN.y });
-    assert.deepEqual(dragged.grid.columns, [50]);
-    assert.deepEqual(dragged.grid.rows, [start.box.height]);
-    assert.deepEqual(dragged.origin, { x: 150, y: opposite.y - wrappedRowHeight });
+    expect(dragged.grid.columns).toStrictEqual([50]);
+    expect(dragged.grid.rows).toStrictEqual([start.box.height]);
+    expect(dragged.origin).toStrictEqual({ x: 150, y: opposite.y - wrappedRowHeight });
     const laidOut = tableLayoutOf(dragged.grid, dragged.origin, LOOK);
-    assert.deepEqual(laidOut.box, {
+    expect(laidOut.box).toStrictEqual({
       x: 150,
       y: opposite.y - wrappedRowHeight,
       width: 50,
       height: wrappedRowHeight,
     });
-    assert.equal(laidOut.box.x + laidOut.box.width, opposite.x);
-    assert.equal(laidOut.box.y + laidOut.box.height, opposite.y);
+    expect(laidOut.box.x + laidOut.box.width).toBe(opposite.x);
+    expect(laidOut.box.y + laidOut.box.height).toBe(opposite.y);
   });
 });
 
 test('finds the cell a pane point touches, its edges included', () => {
   withMeasuringDocument(() => {
     const layout = tableLayoutOf(gridOf([100, 100], [100, 100]), ZERO_ORIGIN, LOOK);
-    assert.deepEqual(layout.cells[1][1].box, { x: 100, y: 100, width: 100, height: 100 });
-    assert.deepEqual(cellPositionAt(layout, 0, 0), { row: 0, column: 0 });
-    assert.deepEqual(cellPositionAt(layout, 100, 100), { row: 0, column: 0 });
-    assert.deepEqual(cellPositionAt(layout, 101, 101), { row: 1, column: 1 });
-    assert.deepEqual(cellPositionAt(layout, 200, 200), { row: 1, column: 1 });
-    assert.equal(cellPositionAt(layout, -1, 0), null);
-    assert.equal(cellPositionAt(layout, 201, 0), null);
+    expect(layout.cells[1][1].box).toStrictEqual({ x: 100, y: 100, width: 100, height: 100 });
+    expect(cellPositionAt(layout, 0, 0)).toStrictEqual({ row: 0, column: 0 });
+    expect(cellPositionAt(layout, 100, 100)).toStrictEqual({ row: 0, column: 0 });
+    expect(cellPositionAt(layout, 101, 101)).toStrictEqual({ row: 1, column: 1 });
+    expect(cellPositionAt(layout, 200, 200)).toStrictEqual({ row: 1, column: 1 });
+    expect(cellPositionAt(layout, -1, 0)).toBe(null);
+    expect(cellPositionAt(layout, 201, 0)).toBe(null);
   });
 });
 
 test('finds the nearest resize edge a pane point is within reach of', () => {
   withMeasuringDocument(() => {
     const layout = tableLayoutOf(gridOf([100, 100], [100, 100]), ZERO_ORIGIN, LOOK);
-    assert.deepEqual(edgeAt(layout, 100, 30, EDGE_REACH), { kind: 'column', index: 0 });
-    assert.deepEqual(edgeAt(layout, 200, 30, EDGE_REACH), { kind: 'column', index: 1 });
-    assert.deepEqual(edgeAt(layout, 30, 100, EDGE_REACH), { kind: 'row', index: 0 });
-    assert.deepEqual(edgeAt(layout, 30, 200, EDGE_REACH), { kind: 'row', index: 1 });
-    assert.deepEqual(edgeAt(layout, 100, 100, EDGE_REACH), { kind: 'column', index: 0 });
-    assert.deepEqual(edgeAt(layout, 103, 102, EDGE_REACH), { kind: 'row', index: 0 });
-    assert.equal(edgeAt(layout, 0, 30, EDGE_REACH), null);
-    assert.equal(edgeAt(layout, 30, 0, EDGE_REACH), null);
-    assert.equal(edgeAt(layout, 100 + EDGE_REACH + 1, 30, EDGE_REACH), null);
-    assert.equal(edgeAt(layout, 100, 200 + EDGE_REACH + 1, EDGE_REACH), null);
+    expect(edgeAt(layout, 100, 30, EDGE_REACH)).toStrictEqual({ kind: 'column', index: 0 });
+    expect(edgeAt(layout, 200, 30, EDGE_REACH)).toStrictEqual({ kind: 'column', index: 1 });
+    expect(edgeAt(layout, 30, 100, EDGE_REACH)).toStrictEqual({ kind: 'row', index: 0 });
+    expect(edgeAt(layout, 30, 200, EDGE_REACH)).toStrictEqual({ kind: 'row', index: 1 });
+    expect(edgeAt(layout, 100, 100, EDGE_REACH)).toStrictEqual({ kind: 'column', index: 0 });
+    expect(edgeAt(layout, 103, 102, EDGE_REACH)).toStrictEqual({ kind: 'row', index: 0 });
+    expect(edgeAt(layout, 0, 30, EDGE_REACH)).toBe(null);
+    expect(edgeAt(layout, 30, 0, EDGE_REACH)).toBe(null);
+    expect(edgeAt(layout, 100 + EDGE_REACH + 1, 30, EDGE_REACH)).toBe(null);
+    expect(edgeAt(layout, 100, 200 + EDGE_REACH + 1, EDGE_REACH)).toBe(null);
   });
 });

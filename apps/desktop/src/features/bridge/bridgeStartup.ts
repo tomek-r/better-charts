@@ -26,7 +26,7 @@ interface StartupJoin {
 }
 
 export function createBridgeStartup(): BridgeStartup {
-  let resolveSettled: ((runtimeAvailable: boolean) => void) | undefined;
+  let resolveSettled!: (runtimeAvailable: boolean) => void;
   const settled = new Promise<boolean>((resolve) => {
     resolveSettled = resolve;
   });
@@ -40,7 +40,7 @@ export function createBridgeStartup(): BridgeStartup {
         return;
       }
       startupAvailable = runtimeAvailable;
-      resolveSettled?.(runtimeAvailable);
+      resolveSettled(runtimeAvailable);
       // A copy, so a chart joining or leaving from a hand-over cannot change what this settle reaches.
       for (const joined of [...joins]) {
         joined.handOver();
@@ -49,14 +49,12 @@ export function createBridgeStartup(): BridgeStartup {
     join<State>(read: Promise<State>, onReady: (state: State) => void) {
       // Wrapped, so a read that answered `undefined` still counts as answered.
       let readState: { value: State } | undefined;
-      let handedOver = false;
       let left = false;
 
       const handOver = () => {
-        if (left || handedOver || !readState || startupAvailable !== true) {
+        if (left || !readState || startupAvailable !== true) {
           return;
         }
-        handedOver = true;
         onReady(readState.value);
       };
 

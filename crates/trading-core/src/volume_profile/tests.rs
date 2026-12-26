@@ -1,3 +1,4 @@
+use super::fixed_range::infer_tick_size;
 use super::*;
 
 #[test]
@@ -34,6 +35,26 @@ fn merged_remote_price_counts_match_raw_ticks_and_grid_fallback() {
     assert_eq!(
         counts.calculate(&config),
         calculate_fixed_range_profile(&config, &ticks)
+    );
+}
+
+#[test]
+fn inferred_tick_size_without_bids_is_the_quote_spread() {
+    let no_bids: [Decimal; 0] = [];
+    let quote = |bid: i64, ask: i64| Some((Decimal::from(bid), Decimal::from(ask)));
+
+    assert_eq!(infer_tick_size(no_bids, quote(5, 8)), Decimal::from(3));
+
+    assert_eq!(
+        infer_tick_size(no_bids, quote(5, 5)),
+        Decimal::from(1),
+        "a single quoted price leaves only the smallest tick"
+    );
+
+    assert_eq!(
+        infer_tick_size(no_bids, quote(8, 5)),
+        Decimal::from(1),
+        "a crossed quote leaves only the smallest tick"
     );
 }
 
@@ -691,4 +712,90 @@ fn streaming_price_capacity_failure_does_not_mutate_existing_counts() {
     let before = stream.calculate(&fixed_config(128));
     assert!(stream.push(&tick(1, 101, 102, 6)).is_err());
     assert_eq!(before, stream.calculate(&fixed_config(128)));
+}
+
+#[test]
+fn price_counts_are_added_only_by_a_price_carrying_counts() {
+    let mut silent = FixedRangeProfileAccumulator::new(1);
+    silent
+        .merge_price_counts(Decimal::from(100), [0, 0, 0], true)
+        .unwrap();
+    assert_eq!(silent.price_count(), 0, "zero counts add no price");
+
+    let mut counted = FixedRangeProfileAccumulator::new(1);
+    counted
+        .merge_price_counts(Decimal::from(100), [1, 1, 1], false)
+        .unwrap();
+    assert_eq!(counted.price_count(), 1, "counts add their price once");
+}
+
+#[test]
+fn a_seen_price_can_be_merged_again_at_the_price_limit() {
+    let mut counts = FixedRangeProfileAccumulator::new(1);
+    counts
+        .merge_price_counts(Decimal::from(100), [1, 1, 0], true)
+        .unwrap();
+    assert!(
+        counts
+            .merge_price_counts(Decimal::from(100), [1, 1, 0], true)
+            .is_ok(),
+        "the price already holds the only slot"
+    );
+    assert_eq!(counts.price_count(), 1);
+}
+
+#[test]
+fn a_second_price_over_the_limit_is_rejected_however_it_is_seen() {
+    let mut bid_only = FixedRangeProfileAccumulator::new(1);
+    bid_only
+        .merge_price_counts(Decimal::from(100), [0, 0, 0], true)
+        .unwrap();
+    assert_eq!(
+        bid_only.merge_price_counts(Decimal::from(101), [0, 0, 0], true),
+        Err("too many distinct profile prices"),
+        "a second price seen only as a bid takes a slot the limit has spent"
+    );
+
+    let mut counted = FixedRangeProfileAccumulator::new(1);
+    counted
+        .merge_price_counts(Decimal::from(100), [1, 0, 0], false)
+        .unwrap();
+    assert_eq!(
+        counted.merge_price_counts(Decimal::from(101), [1, 0, 0], false),
+        Err("too many distinct profile prices"),
+        "a second contributing price takes a slot the limit has spent"
+    );
+}
+
+#[test]
+fn pushing_the_same_quote_twice_stays_within_one_price() {
+    let mut stream = FixedRangeProfileAccumulator::new(1);
+    stream.push(&tick(1, 100, 100, 6)).unwrap();
+    stream.push(&tick(1, 100, 100, 6)).unwrap();
+    assert_eq!(stream.price_count(), 1);
+}
+
+#[test]
+fn pushing_an_unflagged_quote_is_accepted_and_holds_no_extra_price() {
+    let mut stream = FixedRangeProfileAccumulator::new(2);
+    stream.push(&tick(1, 100, 101, 6)).unwrap();
+    stream.push(&tick(2, 102, 103, 0)).unwrap();
+    assert_eq!(stream.price_count(), 2);
+}
+
+#[test]
+fn pushing_a_zero_ask_counts_a_rejected_tick_and_no_price() {
+    let mut stream = FixedRangeProfileAccumulator::new(4);
+    stream.push(&tick(1, 100, 0, TICK_FLAG_BID)).unwrap();
+    assert_eq!(stream.price_count(), 0);
+    assert_eq!(stream.calculate(&fixed_config(5)).rejected_ticks, 1);
+}
+
+#[test]
+fn one_pushed_quote_sets_the_inferred_tick_size_to_its_spread() {
+    let mut stream = FixedRangeProfileAccumulator::new(2);
+    stream
+        .push(&tick(1, 100, 102, TICK_FLAG_BID | TICK_FLAG_ASK))
+        .unwrap();
+    assert_eq!(stream.inferred_tick_size(), Decimal::from(2));
 }

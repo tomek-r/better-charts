@@ -139,7 +139,8 @@ pub fn footprint_trade(tick: &MarketTick, rule: TradeRule) -> Option<FootprintTi
 pub fn reports_last_trade(tick: &MarketTick) -> bool {
     tick.flags & TICK_FLAG_LAST != 0
         || tick.volume != 0
-        || tick.flags & (TICK_FLAG_BUY | TICK_FLAG_SELL) != 0
+        || tick.flags & TICK_FLAG_BUY != 0
+        || tick.flags & TICK_FLAG_SELL != 0
 }
 
 /// `value` as a decimal above zero; `None` when the wire text is not one.

@@ -1,5 +1,4 @@
 import {
-  useCallback,
   useEffect,
   useEffectEvent,
   useRef,
@@ -8,6 +7,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react';
+import { useLifetimeEffect } from '../../identity/useLifetimeEffect';
 import { capturePointerDrag } from '../pointerDrag/capturePointerDrag';
 
 /** The drag keeps at least this much of the panel inside the window, and its top edge never above it. */
@@ -88,6 +88,13 @@ function reclampedOffset(panel: HTMLElement, offset: PanelOffset): PanelOffset {
   return x === offset.x && y === offset.y ? offset : { x, y };
 }
 
+/** Drops the drag in progress and aborts the pointer listeners it installed. */
+function dropDrag(drag: RefObject<PanelDrag | null>, dragListeners: RefObject<AbortController | null>): void {
+  dragListeners.current?.abort();
+  dragListeners.current = null;
+  drag.current = null;
+}
+
 /**
  * Drags a modal's panel by its header. The offset lives in component state only, so nothing stores it: every
  * opening starts where the modal puts the panel (centred, or at its fixed offset) and the drag is forgotten
@@ -104,13 +111,9 @@ export function useDraggablePanel(panelRef: RefObject<HTMLElement | null>): Drag
   // Aborts the pointer listeners of the drag in progress, so a finished or abandoned drag leaves none behind.
   const dragListeners = useRef<AbortController | null>(null);
 
-  const dropDragListeners = useCallback(() => {
-    dragListeners.current?.abort();
-    dragListeners.current = null;
-    drag.current = null;
-  }, []);
+  const dropDragListeners = () => dropDrag(drag, dragListeners);
 
-  const followPointer = useCallback((event: PointerEvent) => {
+  const followPointer = (event: PointerEvent) => {
     const current = drag.current;
     if (current === null) {
       return;
@@ -119,7 +122,7 @@ export function useDraggablePanel(panelRef: RefObject<HTMLElement | null>): Drag
       x: clamped(current.startOffset.x + event.clientX - current.startX, current.x),
       y: clamped(current.startOffset.y + event.clientY - current.startY, current.y),
     });
-  }, []);
+  };
 
   const onHandlePointerDown = (event: ReactPointerEvent<HTMLElement>) => {
     const panel = panelRef.current;
@@ -161,7 +164,7 @@ export function useDraggablePanel(panelRef: RefObject<HTMLElement | null>): Drag
   }, [dragged]);
 
   // A modal can unmount with its header held down, so no listener may outlive the drag's element.
-  useEffect(() => dropDragListeners, [dropDragListeners]);
+  useLifetimeEffect(() => () => dropDrag(drag, dragListeners));
 
   return { panelStyle: { translate: `${offset.x}px ${offset.y}px` }, onHandlePointerDown };
 }

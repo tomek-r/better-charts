@@ -341,3 +341,7 @@ mod tests {
         assert_eq!(oversized.validate(), Err(INVALID_TRADING_PERMISSION));
     }
 }
+
+#[cfg(test)]
+#[path = "control_tests.rs"]
+mod control_tests;

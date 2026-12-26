@@ -1082,3 +1082,141 @@ fn positive_decimal_rejects_exponents_and_surrounding_whitespace() {
     order.volume = "1.0".into();
     assert!(order.validate().is_ok());
 }
+
+#[test]
+fn registry_counts_its_registered_commands() {
+    let mut registry = ExecutionRegistry::new();
+    assert!(registry.is_empty());
+    assert_eq!(registry.len(), 0);
+    registry.register(intent("one"), 0).unwrap();
+    assert!(!registry.is_empty());
+    assert_eq!(registry.len(), 1);
+    registry.register(intent("two"), 0).unwrap();
+    assert_eq!(registry.len(), 2);
+}
+
+#[test]
+fn update_timestamps_start_at_zero_and_may_repeat() {
+    let mut registry = ExecutionRegistry::new();
+    registry
+        .register(place_intent("epoch", OrderKind::Market), 0)
+        .unwrap();
+    assert_eq!(
+        registry.apply_update("epoch", update(CommandStatus::Accepted, -1, 1), 1),
+        Err(ExecutionError::InvalidField(
+            "updated_at_ms must not be negative"
+        ))
+    );
+    registry
+        .apply_update("epoch", update(CommandStatus::Accepted, 0, 1), 1)
+        .unwrap()
+        .unwrap();
+    registry
+        .apply_update("epoch", update(CommandStatus::Dispatching, 0, 2), 2)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        registry.get("epoch").unwrap().state(),
+        ExecutionState::Dispatching
+    );
+}
+
+#[test]
+fn each_kind_of_broker_evidence_alone_resolves_unknown_and_is_journaled() {
+    let single_field_evidence = [
+        BrokerEvidence {
+            broker_order_id: Some("7001".into()),
+            ..no_evidence()
+        },
+        BrokerEvidence {
+            broker_deal_id: Some("7002".into()),
+            ..no_evidence()
+        },
+        BrokerEvidence {
+            broker_position_id: Some("7003".into()),
+            ..no_evidence()
+        },
+        BrokerEvidence {
+            retcode: Some(10009),
+            ..no_evidence()
+        },
+    ];
+    for evidence in single_field_evidence {
+        let expected_order_id = evidence.broker_order_id.clone();
+        let expected_deal_id = evidence.broker_deal_id.clone();
+        let expected_position_id = evidence.broker_position_id.clone();
+        let expected_retcode = evidence.retcode;
+        let mut registry = ExecutionRegistry::new();
+        registry.register(intent("evidence"), 0).unwrap();
+        registry
+            .transition("evidence", ExecutionEvent::new(1, ExecutionState::Unknown))
+            .unwrap();
+        let record = registry
+            .resolve_unknown(
+                "evidence",
+                UnknownResolution::Partial {
+                    volume: "0.05".into(),
+                },
+                evidence,
+                2,
+            )
+            .unwrap();
+        assert_eq!(record.state(), ExecutionState::PartiallyFilled);
+        let last = record.events().last().unwrap();
+        assert_eq!(last.broker_order_id, expected_order_id);
+        assert_eq!(last.broker_deal_id, expected_deal_id);
+        assert_eq!(last.broker_position_id, expected_position_id);
+        assert_eq!(last.retcode, expected_retcode);
+    }
+}
+
+#[test]
+fn intent_exposes_its_broker_server() {
+    assert_eq!(intent("server").broker_server(), "Broker-Demo");
+}
+
+#[test]
+fn sell_stop_loss_must_be_above_entry() {
+    let ExecutionOperation::PlaceOrder(mut order) = intent("sell").operation else {
+        panic!("test intent must be a place order");
+    };
+    order.side = OrderSide::Sell;
+    order.take_profit = None;
+    for stop_loss in ["1.1000", "1.0900"] {
+        order.stop_loss = Some(stop_loss.into());
+        assert_eq!(
+            order.validate(),
+            Err(ExecutionError::InvalidField(
+                "sell stop_loss must be above entry"
+            ))
+        );
+    }
+    order.stop_loss = Some("1.1100".into());
+    assert!(order.validate().is_ok());
+}
+
+#[test]
+fn fresh_stop_limit_never_falls_back_to_the_legacy_trigger_geometry() {
+    let fresh = ExecutionIntent::new(
+        "fresh-legacy",
+        "123",
+        "Demo",
+        ExecutionOperation::PlaceOrder(PlaceOrder {
+            symbol: "NAS100".into(),
+            side: OrderSide::Buy,
+            kind: OrderKind::StopLimit,
+            volume: "0.1".into(),
+            entry: "120".into(),
+            stop_loss: Some("80".into()),
+            take_profit: Some("130".into()),
+            time_in_force: None,
+            limit_price: Some("140".into()),
+        }),
+    );
+    assert_eq!(
+        fresh,
+        Err(ExecutionError::InvalidField(
+            "buy take_profit must be above entry"
+        ))
+    );
+}

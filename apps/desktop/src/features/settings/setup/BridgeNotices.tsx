@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useState } from 'react';
 import { BridgeRefusal } from '../../../shared/bridge/bridgeRefusal';
 import { ErrorNotification, type NoticeAction } from '../../../shared/ui/notification/ErrorNotifications';
 import { useAppSettingsActions, useSetupFlowOnScreen } from '../AppSettingsProvider';
@@ -27,11 +27,12 @@ function notConnectedMessage(terminalProcess: TerminalProcess | undefined): stri
 
 /**
  * One stable action per fix: the notice store compares a notice's button by its label, so a fresh
- * object on every render would still be idle, but a memoised one keeps the effect from re-running.
+ * object on every render would still be idle, but a cached one keeps the effect from re-running.
  */
 function useSetupGuideAction(label: string): NoticeAction {
   const { openSetupGuide } = useAppSettingsActions();
-  return useMemo<NoticeAction>(() => ({ label, run: () => openSetupGuide() }), [label, openSetupGuide]);
+  const [action] = useState<NoticeAction>(() => ({ label, run: () => openSetupGuide() }));
+  return action;
 }
 
 /**

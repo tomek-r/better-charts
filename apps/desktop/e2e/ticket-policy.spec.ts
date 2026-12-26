@@ -33,6 +33,30 @@ type PolicyCase = {
   blockedReason: string | undefined;
 };
 
+// Pending-order review and submit rows share one ticket and check; each preview row varies a single field.
+const pendingMoneyTicket: Partial<TicketDerivationInput> = {
+  orderKind: 'limit',
+  slOn: true,
+  unitsMode: 'money',
+};
+
+const pendingLimitCheck: Partial<OrderCheckResult> = { orderKind: 'limit', stopLoss: '99.00' };
+
+const pendingPreviewMismatches: { name: string; preview: RiskPreview }[] = [
+  {
+    name: 'pending review blocks a preview for another symbol',
+    preview: { ...currentPreview, symbol: 'OTHER' },
+  },
+  {
+    name: 'pending review blocks a preview for another side',
+    preview: { ...currentPreview, side: 'sell' },
+  },
+  {
+    name: 'pending review blocks a stale preview draft',
+    preview: { ...currentPreview, draftVersion: 2 },
+  },
+];
+
 const cases: PolicyCase[] = [
   {
     name: 'an accepted current check allows review and submission; numeric price echoes are equivalent',
@@ -223,6 +247,179 @@ const cases: PolicyCase[] = [
     canSubmitOrder: true,
     blockedReason: undefined,
   },
+  {
+    name: 'current check symbol echo mismatch falls through to generic reason',
+    check: { symbol: 'OTHER' },
+    canCheckOrder: true,
+    canSubmitOrder: false,
+    blockedReason: 'Order panel is not ready.',
+  },
+  {
+    name: 'current check side echo mismatch falls through to generic reason',
+    check: { side: 'sell' },
+    canCheckOrder: true,
+    canSubmitOrder: false,
+    blockedReason: 'Order panel is not ready.',
+  },
+  {
+    name: 'current check order kind echo mismatch falls through to generic reason',
+    check: { orderKind: 'limit' },
+    canCheckOrder: true,
+    canSubmitOrder: false,
+    blockedReason: 'Order panel is not ready.',
+  },
+  {
+    name: 'current check time-in-force echo mismatch falls through to generic reason',
+    check: { timeInForce: 'day' },
+    canCheckOrder: true,
+    canSubmitOrder: false,
+    blockedReason: 'Order panel is not ready.',
+  },
+  {
+    name: 'current check requested entry echo mismatch falls through to generic reason',
+    check: { requestedEntry: '101' },
+    canCheckOrder: true,
+    canSubmitOrder: false,
+    blockedReason: 'Order panel is not ready.',
+  },
+  {
+    name: 'check echoing a stop loss blocks a ticket with stop loss off',
+    check: { stopLoss: '99' },
+    canCheckOrder: true,
+    canSubmitOrder: false,
+    blockedReason: 'Order panel is not ready.',
+  },
+  {
+    name: 'enabled stop loss requires the check to echo a stop loss',
+    input: { slOn: true, stopLoss: '99' },
+    check: { stopLoss: null },
+    canCheckOrder: true,
+    canSubmitOrder: false,
+    blockedReason: 'Order panel is not ready.',
+  },
+  {
+    name: 'enabled stop loss echo mismatch falls through to generic reason',
+    input: { slOn: true, stopLoss: '99' },
+    check: { stopLoss: '98' },
+    canCheckOrder: true,
+    canSubmitOrder: false,
+    blockedReason: 'Order panel is not ready.',
+  },
+  {
+    name: 'enabled stop loss echo compares numeric prices',
+    input: { slOn: true, stopLoss: '99' },
+    check: { stopLoss: '99.00', takeProfit: null },
+    canCheckOrder: true,
+    canSubmitOrder: true,
+    blockedReason: undefined,
+  },
+  {
+    name: 'enabled take profit echo compares numeric prices',
+    input: { tpOn: true, takeProfit: '105' },
+    check: { takeProfit: '105.00' },
+    canCheckOrder: true,
+    canSubmitOrder: true,
+    blockedReason: undefined,
+  },
+  {
+    name: 'enabled take profit echo mismatch falls through to generic reason',
+    input: { tpOn: true, takeProfit: '105' },
+    check: { takeProfit: '104' },
+    canCheckOrder: true,
+    canSubmitOrder: false,
+    blockedReason: 'Order panel is not ready.',
+  },
+  {
+    name: 'disabled take profit ignores a leftover price while the check echoes none',
+    input: { tpOn: false, takeProfit: '105' },
+    check: { takeProfit: null },
+    canCheckOrder: true,
+    canSubmitOrder: true,
+    blockedReason: undefined,
+  },
+  {
+    name: 'disabled take profit ignores an unparsable leftover price',
+    input: { tpOn: false, takeProfit: 'oops' },
+    check: { takeProfit: null },
+    canCheckOrder: true,
+    canSubmitOrder: true,
+    blockedReason: undefined,
+  },
+  ...pendingPreviewMismatches.map(({ name, preview }) => ({
+    name,
+    input: { ...pendingMoneyTicket, riskPreview: preview },
+    check: pendingLimitCheck,
+    canCheckOrder: false,
+    canSubmitOrder: false,
+    blockedReason: '',
+  })),
+  {
+    name: 'pending review accepts the current preview for the same draft, symbol, and side',
+    input: { ...pendingMoneyTicket, riskPreview: currentPreview },
+    check: pendingLimitCheck,
+    canCheckOrder: true,
+    canSubmitOrder: true,
+    blockedReason: undefined,
+  },
+  {
+    name: 'market submit blocks a preview for another symbol while review stays open',
+    input: { slOn: true, unitsMode: 'money', riskPreview: { ...currentPreview, symbol: 'OTHER' } },
+    check: { stopLoss: '99.00' },
+    canCheckOrder: true,
+    canSubmitOrder: false,
+    blockedReason: '',
+  },
+  {
+    name: 'enabled empty stop loss blocks with the price reason',
+    input: { slOn: true, stopLoss: '' },
+    canCheckOrder: false,
+    canSubmitOrder: false,
+    blockedReason: 'Entry and stop loss must be valid prices.',
+  },
+  {
+    name: 'equity allocation failure blocks even with a current check and preview',
+    input: { slOn: true, unitsMode: 'equity', riskPreview: currentPreview, equityAllocationPercent: '0' },
+    check: { stopLoss: '99.00' },
+    canCheckOrder: false,
+    canSubmitOrder: false,
+    blockedReason: 'Equity allocation must be greater than 0 and at most 100%.',
+  },
+  {
+    name: 'units mode ignores the equity allocation field',
+    input: { slOn: true, unitsMode: 'units', riskPreview: currentPreview, equityAllocationPercent: '0' },
+    check: { stopLoss: '99.00', orderKind: 'market' },
+    canCheckOrder: true,
+    canSubmitOrder: true,
+    blockedReason: undefined,
+  },
+  {
+    name: 'cleared stage alone blocks review and submit with the staging reason',
+    input: { stagedOnChart: false },
+    canCheckOrder: false,
+    canSubmitOrder: false,
+    blockedReason: 'Staged order was cleared from the chart — stage it again to send.',
+  },
+  {
+    name: 'take profit inside the tick margin blocks with the MT5 reason',
+    input: { tpOn: true, takeProfit: '100.10' },
+    canCheckOrder: false,
+    canSubmitOrder: false,
+    blockedReason: 'take_profit too close: distance 10 pts, required >= 20 pts (20 ticks margin)',
+  },
+  {
+    name: 'ticket volume is trimmed before the check echo comparison',
+    input: { orderVolume: ' 0.10 ' },
+    canCheckOrder: true,
+    canSubmitOrder: true,
+    blockedReason: undefined,
+  },
+  {
+    name: 'market orders ignore a leftover limit price',
+    input: { limitPrice: '98' },
+    canCheckOrder: true,
+    canSubmitOrder: true,
+    blockedReason: undefined,
+  },
 ];
 
 test('deriveOrderTicket preserves check, submit, and blocked-reason policy', () => {
@@ -264,4 +461,18 @@ test('ticket-store derivation reuses exact inputs and refreshes gate-critical op
 
   const otherProviderStores = createOrderTicketStores();
   expect(otherProviderStores.deriveTicket(eligibleTicket)).not.toBe(initial);
+});
+
+test('deriveOrderTicket derives the order-kind label, limit price, and volume validity', () => {
+  const stopLimit = deriveOrderTicket(ticketScenario({ orderKind: 'stop_limit', limitPrice: '99' }, null));
+  expect(stopLimit.orderKindDisplay).toBe('Stop Limit');
+
+  const marketOrder = deriveOrderTicket(ticketScenario({ limitPrice: '98' }, null));
+  expect(marketOrder.orderKindDisplay).toBe('market');
+  expect(marketOrder.normalizedLimitPrice).toBeNull();
+
+  const blankVolume = deriveOrderTicket(ticketScenario({ orderVolume: '' }, null));
+  expect(blankVolume.effectiveVolume).toBe('');
+  expect(blankVolume.volumeIssue).toBeUndefined();
+  expect(blankVolume.orderVolumeValid).toBe(false);
 });
