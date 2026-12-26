@@ -145,6 +145,8 @@ Chromium once with `pnpm --filter better-charts exec playwright install chromium
 [Browser tests](apps/desktop/e2e/README.md) use a Tauri stub, not MT5.
 Pre-commit hooks enforce validation; do not bypass failing checks.
 
+To find weak tests, run `pnpm test:mutation` ([mutation testing](docs/MUTATION_TESTING.md)).
+
 - [Project status and planned work](docs/CURRENT_STATE.md)
 - [Architecture](docs/architecture/README.md)
 - [Bridge protocol](docs/protocol/bridge-v1.md)

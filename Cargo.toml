@@ -24,3 +24,9 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 3
+
+# Used by `pnpm test:mutation:rust`: each mutant is rebuilt, so build time counts more than speed.
+[profile.mutants]
+inherits = "dev"
+opt-level = 0
+debug = "none"
