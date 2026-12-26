@@ -405,3 +405,6 @@ pub fn compile_installed(
         .map(|installed_file| compile_one(installation, data_folder, installed_file, runner))
         .collect()
 }
+
+#[cfg(test)]
+mod helper_tests;

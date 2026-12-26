@@ -13,7 +13,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
 const TERMINAL_EXE: &str = "C:\\Program Files\\MetaTrader 5\\terminal64.exe";
@@ -27,54 +26,6 @@ const EXPERT_ADVISOR_FILE: &str = "BetterChartsBridge.mq5";
 const HISTORY_READER_FILE: &str = "BetterChartsHistoryReader.mq5";
 /// Standard terminals root inside a test folder.
 const TEST_TERMINALS_ROOT: &str = "roaming/MetaQuotes/Terminal";
-
-/// Joins a '/'-separated relative constant component by component, so the result
-/// uses the host separator and equals the path the code under test builds.
-fn join_relative(base: &Path, relative: &str) -> PathBuf {
-    relative
-        .split('/')
-        .fold(base.to_path_buf(), |path, part| path.join(part))
-}
-
-/// Test folders must be unique: the suite runs in parallel and every test shares
-/// the process id. The counter keeps the name unique within one process.
-static NEXT_FOLDER: AtomicU64 = AtomicU64::new(0);
-
-/// Temporary folder that removes itself, so a failing assertion leaves no
-/// MT5-shaped trees in the system temp folder.
-struct TempFolder(PathBuf);
-
-impl TempFolder {
-    fn new(label: &str) -> Self {
-        let unique = NEXT_FOLDER.fetch_add(1, Ordering::Relaxed);
-        let name = format!("mt5-install-{label}-{}-{unique}", std::process::id());
-        let path = std::env::temp_dir().join(name);
-        fs::create_dir_all(&path).expect("test folder is creatable");
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-
-    /// Creates and returns a folder below the temporary folder.
-    fn folder(&self, relative: &str) -> PathBuf {
-        let folder = join_relative(&self.0, relative);
-        create_folder(&folder);
-        folder
-    }
-}
-
-/// Creates `folder`, failing the test when it cannot be created.
-fn create_folder(folder: &Path) {
-    fs::create_dir_all(folder).expect("test folder is creatable");
-}
-
-impl Drop for TempFolder {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 /// The installation a terminal from the configuration describes, on this host.
 fn installation_with_terminal(
@@ -2679,4 +2630,26 @@ fn the_stop_wait_polls_every_quarter_second_up_to_the_timeout() {
     assert_eq!(poll_count(poll, Duration::from_secs(120)), 480);
     // A timeout shorter than one interval still observes the state once.
     assert_eq!(poll_count(poll, Duration::from_millis(10)), 1);
+}
+
+#[test]
+fn the_host_probe_reads_the_real_folder() {
+    let fixture = TempFolder::new("host-probe");
+    let folder = fixture.folder("beta");
+    fixture.folder("alpha");
+    let file = fixture.path().join("terminal64.exe");
+    fs::write(&file, b"").unwrap();
+
+    assert!(HostProbe.is_file(&file) && !HostProbe.is_file(&folder));
+    assert!(HostProbe.is_dir(&folder) && !HostProbe.is_dir(&file));
+    assert_eq!(HostProbe.folder_names(fixture.path()), ["alpha", "beta"]);
+}
+
+#[test]
+fn the_picked_installation_is_kept_for_the_session() {
+    let chosen = crate::mt5_install::chosen::ChosenInstallation::default();
+    assert!(chosen.get().is_none());
+    let picked = configured_installation(TERMINAL_EXE);
+    chosen.set(picked.clone());
+    assert_eq!(chosen.get(), Some(picked));
 }

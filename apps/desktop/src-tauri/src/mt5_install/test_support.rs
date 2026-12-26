@@ -3,7 +3,9 @@
 //! machine's disk or process environment.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::discover::InstallProbe;
 
@@ -74,5 +76,53 @@ pub(super) fn env_map(variables: &[(&str, &str)]) -> impl Fn(&str) -> Option<Str
             .iter()
             .find(|(variable, _)| variable == name)
             .map(|(_, value)| value.clone())
+    }
+}
+
+/// Joins a '/'-separated relative constant component by component, so the result
+/// uses the host separator and equals the path the code under test builds.
+pub(super) fn join_relative(base: &Path, relative: &str) -> PathBuf {
+    relative
+        .split('/')
+        .fold(base.to_path_buf(), |path, part| path.join(part))
+}
+
+/// Test folders must be unique: the suite runs in parallel and every test shares
+/// the process id. The counter keeps the name unique within one process.
+static NEXT_FOLDER: AtomicU64 = AtomicU64::new(0);
+
+/// Temporary folder that removes itself, so a failing assertion leaves no
+/// MT5-shaped trees in the system temp folder.
+pub(super) struct TempFolder(PathBuf);
+
+impl TempFolder {
+    pub(super) fn new(label: &str) -> Self {
+        let unique = NEXT_FOLDER.fetch_add(1, Ordering::Relaxed);
+        let name = format!("mt5-install-{label}-{}-{unique}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        fs::create_dir_all(&path).expect("test folder is creatable");
+        Self(path)
+    }
+
+    pub(super) fn path(&self) -> &Path {
+        &self.0
+    }
+
+    /// Creates and returns a folder below the temporary folder.
+    pub(super) fn folder(&self, relative: &str) -> PathBuf {
+        let folder = join_relative(&self.0, relative);
+        create_folder(&folder);
+        folder
+    }
+}
+
+/// Creates `folder`, failing the test when it cannot be created.
+pub(super) fn create_folder(folder: &Path) {
+    fs::create_dir_all(folder).expect("test folder is creatable");
+}
+
+impl Drop for TempFolder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
     }
 }

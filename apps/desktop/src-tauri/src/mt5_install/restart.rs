@@ -1010,3 +1010,6 @@ pub(crate) fn restart_with_expert(
     }
     Ok(files)
 }
+
+#[cfg(test)]
+mod helper_tests;

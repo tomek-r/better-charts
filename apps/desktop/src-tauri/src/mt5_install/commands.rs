@@ -637,6 +637,32 @@ mod picker_tests {
     }
 
     #[test]
+    fn a_picked_terminal_replaces_only_its_own_entry() {
+        let listed = wine_installation("/prefix");
+        let respelled = Mt5Installation {
+            terminal_exe_windows: listed.terminal_exe_windows.to_uppercase(),
+            ..listed.clone()
+        };
+        let other_terminal = Mt5Installation {
+            terminal_exe_windows: r"C:\Brokers\terminal64.exe".to_string(),
+            ..listed.clone()
+        };
+        assert!(stands_for(&listed, Some(&respelled)));
+        assert!(!stands_for(&listed, Some(&other_terminal)));
+        assert!(!stands_for(&listed, Some(&wine_installation("/other"))));
+        assert!(!stands_for(&listed, None));
+    }
+
+    #[test]
+    fn the_bridge_session_reports_the_connection_and_its_id() {
+        let bridge = BridgeState::default();
+        assert_eq!(bridge_session(&bridge), (false, None));
+        bridge.status.lock().unwrap().state = BridgeConnectionState::Connected;
+        *bridge.current_session.lock().unwrap() = Some("session-1".into());
+        assert_eq!(bridge_session(&bridge), (true, Some("session-1".into())));
+    }
+
+    #[test]
     fn macos_starts_in_the_official_application_program_folder() {
         let env = env_map(&[("HOME", MACOS_HOME)]);
         let probe = FakeProbe::with_folders([MACOS_PROGRAM_FILES]);
