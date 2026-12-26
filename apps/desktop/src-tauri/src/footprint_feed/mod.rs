@@ -1239,4 +1239,8 @@ impl FootprintFeed {
 mod counts_tests;
 
 #[cfg(test)]
+#[path = "counts_live_tests.rs"]
+mod counts_live_tests;
+
+#[cfg(test)]
 mod tests;
