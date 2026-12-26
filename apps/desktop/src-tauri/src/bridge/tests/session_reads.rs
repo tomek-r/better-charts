@@ -302,3 +302,19 @@ fn ticks_are_kept_only_up_to_the_start_of_the_broker_day() {
     assert_eq!(scope.account_key, "123@Demo");
     assert_eq!(scope.settled_before_ms, 432_000_000);
 }
+
+#[test]
+fn a_symbol_answers_its_own_quote_hours_and_a_zero_tick_size_is_none() {
+    let state = BridgeState::with_symbol_cache_path(None);
+    let mut symbol = broker_symbol("NAS");
+    symbol.quote_sessions = Some(vec![trading_core::protocol::QuoteSession {
+        day: 1,
+        from_s: 3_600,
+        to_s: 7_200,
+    }]);
+    state.remember_symbols([symbol.clone()]);
+    symbol.tick_size = "0".into();
+    assert_eq!(mirrored_tick_size(&symbol), None);
+    assert_ne!(cached_quote_schedule(&state, "NAS"), Default::default());
+    assert_eq!(cached_quote_schedule(&state, "DAX"), Default::default());
+}

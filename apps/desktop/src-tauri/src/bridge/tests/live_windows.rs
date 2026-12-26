@@ -387,3 +387,18 @@ fn rest_waits_before_the_next_read() {
         })
     );
 }
+
+#[test]
+fn a_tick_at_the_edge_belongs_to_the_page_that_starts_there() {
+    let mut slot = seeded_slot(&[SYMBOL]);
+    let range = read(&mut slot, 2_300, Instant::now());
+    let at_the_edge = quote(RANGE_TO_MS, "102.0", "102.5", BID_AND_ASK_CHANGED);
+
+    let views = slot.accept(&snapshot(range, true, vec![at_the_edge.clone()]), None);
+
+    let ticks = [seed_ticks(), vec![at_the_edge]].concat();
+    assert_eq!(
+        serialized(&views[0]),
+        expected_profile(&request(), &ticks, 2_300, true)
+    );
+}

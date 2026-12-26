@@ -744,6 +744,11 @@ async fn a_page_the_read_cannot_answer_drops_the_live_profile() {
         InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, _)
     ));
 
+    assert_eq!(
+        bridge.state.profile_live.lock().unwrap().live_edge_ms(),
+        None,
+        "the window no longer follows the feed"
+    );
     accept_chart_quote(&bridge);
     assert_no_queued_read(&bridge.state, "a dropped profile asks for no more ticks");
     assert!(bridge.recorded.named(TICK_PROFILE_LIVE_EVENT).is_empty());

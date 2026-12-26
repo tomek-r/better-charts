@@ -2653,3 +2653,28 @@ fn the_picked_installation_is_kept_for_the_session() {
     chosen.set(picked.clone());
     assert_eq!(chosen.get(), Some(picked));
 }
+
+#[cfg(not(windows))]
+#[test]
+fn the_guide_lists_the_picked_installation_first_and_opens_its_folder() {
+    use tauri::Manager;
+    let fixture = TempFolder::new("picked");
+    let app = tauri::test::mock_app();
+    app.manage(super::chosen::ChosenInstallation::default());
+    app.manage(crate::app_settings::AppSettingsState::resolve(
+        None,
+        std::collections::HashMap::new(),
+        None,
+    ));
+    app.state::<super::chosen::ChosenInstallation>()
+        .set(config_with_terminal(fixture.path()));
+
+    let listed = list_mt5_installations(app.state(), app.state());
+    assert_eq!(listed[0].terminal_path, TERMINAL_EXE);
+    assert_eq!(listed[0].label, "MetaTrader 5");
+    let folder = fixture.path().join(INSTALL_FOLDER_IN_PREFIX);
+    assert_eq!(
+        mt5_picker_start_folder(app.state(), app.state()),
+        Some(folder.to_string_lossy().into_owned())
+    );
+}

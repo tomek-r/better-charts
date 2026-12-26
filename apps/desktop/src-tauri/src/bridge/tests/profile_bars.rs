@@ -1424,3 +1424,18 @@ fn the_log_names_the_timeframe_bars_would_be_read_in() {
         Some("M1")
     );
 }
+
+#[test]
+fn a_market_window_of_another_symbol_drops_the_queued_bar_request() {
+    let state = connected_state();
+    seed_symbol(&state, "EURUSD");
+    start(&state);
+    assert!(state.pending_profile_bars.lock().unwrap().is_some());
+    let events: Arc<dyn BridgeEvents> = Arc::new(RecordedEvents::default());
+    let other = MarketSnapshot {
+        symbol: Some("GBPUSD".into()),
+        ..MarketSnapshot::default()
+    };
+    publish_market(&events, &state, "session-1", other);
+    assert!(state.pending_profile_bars.lock().unwrap().is_none());
+}

@@ -963,3 +963,46 @@ async fn history_capabilities_follow_what_the_service_offers() {
     assert!(!*harness.state.tick_price_counts.lock().unwrap());
     assert!(*harness.state.tick_footprint_counts.lock().unwrap());
 }
+
+#[tokio::test]
+async fn a_heartbeat_ack_keeps_the_history_connection_open() {
+    let mut attached = attach_history_reader().await;
+    let session = attached.handshake.session.clone();
+    attached
+        .service
+        .send(BridgeClient::envelope(
+            MessageType::HeartbeatAck,
+            "history-ack",
+            Some(&session),
+            serde_json::json!({ "sequence": 1 }),
+        ))
+        .await
+        .unwrap();
+    attached
+        .service
+        .send(heartbeat_frame("after-the-ack", Some(&session), 8))
+        .await
+        .unwrap();
+    let answer = attached.service.recv(FRAME_DEADLINE).await;
+    let answer = answer.expect("the connection still answers");
+    assert_eq!(answer.message_type, MessageType::HeartbeatAck);
+    assert_eq!(answer.payload["sequence"], 8);
+}
+
+#[tokio::test]
+async fn an_outdated_history_reader_replaces_an_earlier_outdated_report() {
+    let (harness, _ea, _handshake) = start_ea_session().await;
+    {
+        let mut status = harness.state.status.lock().unwrap();
+        status.component_outdated = true;
+        status.message = Some("an earlier report".into());
+    }
+    let mut hello = history_hello(None, ServiceOffer::all());
+    HistoryRefusal::WrongVersion.apply(&mut hello);
+    let mut client = BridgeClient::connect(harness.addr).await.unwrap();
+    client.send(hello).await.unwrap();
+    let _ = client.recv(FRAME_DEADLINE).await.expect("version refusal");
+    let status = harness.state.status.lock().unwrap().clone();
+    assert!(status.component_outdated);
+    assert_ne!(status.message.as_deref(), Some("an earlier report"));
+}
