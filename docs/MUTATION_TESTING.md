@@ -28,15 +28,18 @@ Both tools work on a copy, so your checkout is not changed.
 
 ## Rust
 
-[cargo-mutants](https://mutants.rs) covers `trading-core` and `sqlite-store`. The Tauri crate is left out because each
-of its mutants needs a slow build; add it for one file with
-`-p better-charts -f apps/desktop/src-tauri/src/<file>.rs`.
+[cargo-mutants](https://mutants.rs) covers `trading-core` and `sqlite-store`. The Tauri crate is left out of
+`pnpm test:mutation:rust` because each of its mutants needs a slow build; run it for one file with
+`cargo mutants -p better-charts -f apps/desktop/src-tauri/src/<file>.rs`.
 
+- Unset `CARGO_TARGET_DIR` first. In a shared build folder parallel mutants overwrite each other's binaries, and the
+  failed start counts as a catch.
 - The report is in `target/mutants.out/`; `missed.txt` lists the survivors.
 - Exit code 2 means there are survivors. 3 means a mutant ran into the time limit, and there may be survivors as
   well, so read `missed.txt`. A timeout counts as noticed: the mutant made a loop endless.
-- There are no survivors and no exceptions. Add a test for a new one, or remove the check if it turns out to be
-  redundant. Only a mutant that neither can solve goes into `exclude_re` in `.cargo/mutants.toml`, with its reason.
+- `trading-core` and `sqlite-store` have no survivors and no exceptions. Add a test for a new one, or remove the check
+  if it turns out to be redundant. Only a mutant that neither can solve goes into `exclude_re` in
+  `.cargo/mutants.toml`, with its reason.
 
 ## Frontend
 
@@ -51,9 +54,12 @@ fixture such as `page`.
 
 ## Pull requests
 
-`.github/workflows/mutation.yml` mutates every source file the pull request changes, the whole file and not only the
-changed lines. A pull request that changes only tests or documentation skips it.
+`.github/workflows/mutation.yml` mutates the source files the pull request changes: the whole file, or only the
+changed lines for the Tauri crate. A pull request that changes only tests or documentation skips it.
 
-- **Rust** fails on a survivor. Add a test, or remove the redundant check it points at.
+- **Rust** (`trading-core` and `sqlite-store`) fails on a survivor. Add a test, or remove the redundant check it
+  points at.
+- **Tauri** only reports: survivors in the changed lines are in the job summary. It does not fail on them, because
+  some of that code would start MT5 or scan the machine, which no test may do.
 - **Frontend** only reports: the score is in the job summary and the full report is an artifact. It does not fail,
   because code that only browser tests check looks untested to it.
