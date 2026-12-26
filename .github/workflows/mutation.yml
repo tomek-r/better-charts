@@ -22,7 +22,8 @@ jobs:
   rust:
     name: Changed Rust files
     runs-on: ubuntu-22.04
-    timeout-minutes: 120
+    # The most GitHub allows: a pull request that changes many files has thousands of mutants to test.
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v7
         with:
