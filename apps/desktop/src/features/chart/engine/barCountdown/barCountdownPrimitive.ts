@@ -1,4 +1,5 @@
 import type { IPrimitivePaneRenderer, IPrimitivePaneView, SeriesAttachedParameter, Time } from 'lightweight-charts';
+import { palette } from '../../../../shared/theme/palette';
 import { ChartSeriesPrimitive } from '../surface/chartSeriesPrimitive';
 import type { RenderTarget } from '../surface/drawTarget';
 import { BarCountdownClock } from './barCountdownClock';
@@ -37,7 +38,7 @@ function ticksLeftText(ticksPerBar: number, newestBarTicks: number | undefined):
 export class BarCountdownPrimitive extends ChartSeriesPrimitive {
   private readonly clock: BarCountdownClock;
   private readonly axisViews: readonly IPrimitivePaneView[];
-  private options: BarCountdownOptions;
+  private options: Partial<BarCountdownOptions>;
   private readonly state: BarCountdownState = {
     symbol: '',
     timeframe: DEFAULT_TIMEFRAME,
@@ -57,7 +58,7 @@ export class BarCountdownPrimitive extends ChartSeriesPrimitive {
   constructor(brokerTime: BrokerTime, options: Partial<BarCountdownOptions> = {}) {
     super();
     this.clock = new BarCountdownClock(brokerTime);
-    this.options = { ...barCountdownDefaultOptions, ...options };
+    this.options = { ...options };
     // The view list is stable: the library caches views by array identity. The
     // renderer is null while the tag is hidden, so a hidden tag costs nothing.
     const renderer: IPrimitivePaneRenderer = { draw: (target) => this.draw(target) };
@@ -93,7 +94,7 @@ export class BarCountdownPrimitive extends ChartSeriesPrimitive {
 
   /** Whether the tag is drawn at all, which the Countdown setting sets. */
   shown(): boolean {
-    return this.options.shown;
+    return this.options.shown ?? barCountdownDefaultOptions.shown;
   }
 
   attached(params: SeriesAttachedParameter<Time>): void {
@@ -133,8 +134,8 @@ export class BarCountdownPrimitive extends ChartSeriesPrimitive {
         layout,
         width: layout.width,
         font,
-        backColor: this.options.backColor,
-        textColor: this.options.textColor,
+        backColor: this.options.backColor ?? palette.down,
+        textColor: this.options.textColor ?? palette.text,
         top,
         height,
       });
@@ -202,7 +203,7 @@ export class BarCountdownPrimitive extends ChartSeriesPrimitive {
 
   /** Text the axis shows right now: empty while the label is hidden or the setting draws none. */
   private painted(): string {
-    return this.options.shown && this.visible() ? this.tagText() : '';
+    return this.shown() && this.visible() ? this.tagText() : '';
   }
 
   /**
@@ -213,7 +214,7 @@ export class BarCountdownPrimitive extends ChartSeriesPrimitive {
    */
   private schedule(): void {
     const { symbol, barTimeSeconds, timeframe } = this.state;
-    if (!this.requestUpdate || !this.options.shown || !this.countsDown() || document.hidden) {
+    if (!this.requestUpdate || !this.shown() || !this.countsDown() || document.hidden) {
       this.stopTimer();
       return;
     }

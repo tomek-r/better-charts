@@ -11,7 +11,32 @@
         background: #0b0e14;
         color-scheme: dark;
       }
+
+      html[data-theme='light'],
+      html[data-theme='light'] body {
+        background: #f5f7fa;
+        color-scheme: light;
+      }
     </style>
+    <script>
+      (function () {
+        try {
+          var preference = localStorage.getItem('better-charts.theme');
+          var isLight =
+            preference === 'light' ||
+            (preference === 'system' && window.matchMedia('(prefers-color-scheme: light)').matches);
+          if (isLight) {
+            document.documentElement.dataset.theme = 'light';
+            var themeColor = document.querySelector('meta[name="theme-color"]');
+            if (themeColor) {
+              themeColor.setAttribute('content', '#f5f7fa');
+            }
+          }
+        } catch (_err) {
+          // Storage can be unavailable; keep default dark pre-paint theme.
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

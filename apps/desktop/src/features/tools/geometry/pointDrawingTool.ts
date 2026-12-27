@@ -66,8 +66,6 @@ import { routePress } from './paneBounds';
 const HANDLE_HIT_RADIUS_PX = 7;
 /** How far a press on a text block may travel in pane CSS px before it moves the drawing instead of editing it. */
 const TEXT_BLOCK_CLICK_TRAVEL_PX = 3;
-/** The colour the handles and the price-axis tags of a selected drawing are drawn in. */
-const SELECTION_COLOR = palette.selection;
 /** The settings key of a drawing's text, the id `textSettingsInputs` gives it. */
 const TEXT_SETTING_KEY = 'text';
 
@@ -906,16 +904,17 @@ export class PointDrawingTool implements ChartTool {
       return;
     }
     const prices = priceTagPrices(entry.drawing.anchors(), entry.settings, this.host);
-    drawPriceAxisAnchorTags(target, prices, SELECTION_COLOR, this.host.panes?.ownDigits());
+    drawPriceAxisAnchorTags(target, prices, palette.selection, this.host.panes?.ownDigits());
   }
 
   private drawHandles(ctx: CanvasRenderingContext2D, context: GeometricDrawingContext): void {
+    const selectionColor = palette.selection;
     for (const handle of this.spec.handlesFor?.(context) ?? []) {
       const hovered = handle.id === this.hoveredHandleId;
       if (handle.shape === 'circle') {
-        drawHandleCircle(ctx, handle.x, handle.y, SELECTION_COLOR, hovered);
+        drawHandleCircle(ctx, handle.x, handle.y, selectionColor, hovered);
       } else {
-        drawHandleSquare(ctx, handle.x, handle.y, SELECTION_COLOR, hovered);
+        drawHandleSquare(ctx, handle.x, handle.y, selectionColor, hovered);
       }
     }
   }

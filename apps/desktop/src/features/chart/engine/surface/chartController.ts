@@ -98,6 +98,7 @@ export class ChartController {
   readonly zoom: ChartZoom;
   /** The slots this chart shows and the slot the user clicked, which another chart's view follows. */
   readonly syncedView: SyncedView;
+  private readonly onRefreshTheme: () => void;
   /** The drawings on the indicators' own panes. */
   readonly ownPanes: OwnPanePainter;
   /** The indicator the user has selected, if any: the chart selects one object at a time. */
@@ -210,6 +211,7 @@ export class ChartController {
     this.liveBars = parts.liveBars;
     this.zoom = parts.zoom;
     this.syncedView = parts.syncedView;
+    this.onRefreshTheme = parts.refreshTheme;
     this.primitive = new WorkspacePrimitive(this, this.overlayState);
     this.candles.attachPrimitive(this.primitive);
     [this.priceTags, this.pointer.labels].forEach((primitive) => this.candles.attachPrimitive(primitive));
@@ -405,13 +407,9 @@ export class ChartController {
    */
   setScalesAppearance = (appearance: ChartScalesAppearance): void => this.scales.applyAppearance(appearance);
   /** Sets what the chart shows of the account's trading, which the Trading tab of the settings chooses. */
-  setTradingDisplayOptions(options: TradingDisplayOptions): void {
-    this.tradingMarks.setOptions(options);
-  }
+  setTradingDisplayOptions = (options: TradingDisplayOptions): void => this.tradingMarks.setOptions(options);
   /** Hides or shows every trading mark at once, leaving the settings' own positions and orders switch as it was. */
-  setTradingMarksHidden(hidden: boolean): void {
-    this.tradingMarks.setMarksHidden(hidden);
-  }
+  setTradingMarksHidden = (hidden: boolean): void => this.tradingMarks.setMarksHidden(hidden);
   /** What the chart draws of its scales and lines, read back from the collaborators that own each part. */
   scalesState = (): ChartScalesState => this.scales.drawnState();
   /** The real Bid and Ask and where the chart draws them, which the dev test hook reads back. */
@@ -439,6 +437,8 @@ export class ChartController {
     this.stacking.refresh();
     this.primitive.refresh();
   }
+  /** Re-applies theme-sensitive palette colors across chart overlays, masks, and axis primitives. */
+  refreshTheme = (): void => this.onRefreshTheme();
   setBidAskPrices(ask?: number, bid?: number): void {
     this.priceLines.setBidAsk(ask, bid);
     this.refreshOverlays();
@@ -476,9 +476,9 @@ export class ChartController {
    * Whether a finished drawing keeps its tool active instead of returning to the pointer, as the rail's
    * stay-in-drawing switch asks: while it is on, the host's return to the default tool does nothing.
    */
-  setStaysInDrawingMode(stays: boolean): void {
+  setStaysInDrawingMode = (stays: boolean): void => {
     this.staysInDrawingMode = stays;
-  }
+  };
   resetTools(reason: ChartToolResetReason): void {
     this.tools.resetTools(reason);
     // The reset removes every drawing from the chart without a save, so only the list readers hear it.

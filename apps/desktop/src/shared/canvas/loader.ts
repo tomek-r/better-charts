@@ -32,9 +32,15 @@ export interface LoaderColors {
 
 /** The palette's loader colours: the bid bars red, the ask bars teal, the centre line bright. */
 export const DEFAULT_LOADER_COLORS: LoaderColors = {
-  bid: palette.down,
-  ask: palette.up,
-  line: palette.textBright,
+  get bid(): string {
+    return palette.down;
+  },
+  get ask(): string {
+    return palette.up;
+  },
+  get line(): string {
+    return palette.textBright;
+  },
 };
 
 /** Deterministic integer hash of (bar, step) to [0, 1): a murmur-style finaliser, so targets look random. */

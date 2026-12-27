@@ -1,15 +1,31 @@
 import type { Plugin } from 'vite';
-import { palette, paletteVariableName } from '../src/shared/theme/palette.ts';
+import { darkPalette, lightPalette, paletteVariableName } from '../src/shared/theme/palette.ts';
 
 const MODULE_ID = 'virtual:palette.css';
 // The trailing `.css` makes Vite run the module through its CSS pipeline (dev
 // style injection, build-time CSS extraction); the `\0` prefix marks it virtual.
 const RESOLVED_ID = `\0${MODULE_ID}.css`;
 
-/** The `:root` rule that exposes every palette entry as a `--color-*` custom property. */
-export function paletteCss(colors: Readonly<Record<string, string>> = palette): string {
-  const declarations = Object.entries(colors).map(([key, value]) => `  ${paletteVariableName(key)}: ${value};`);
-  return `:root {\n${declarations.join('\n')}\n}\n`;
+function paletteBlock(
+  selector: string,
+  colorScheme: 'dark' | 'light',
+  colors: Readonly<Record<string, string>>,
+): string {
+  const declarations = [
+    `  color-scheme: ${colorScheme};`,
+    ...Object.entries(colors).map(([key, value]) => `  ${paletteVariableName(key)}: ${value};`),
+  ];
+  return `${selector} {\n${declarations.join('\n')}\n}`;
+}
+
+/** The `:root` and `:root[data-theme='light']` rules exposing every palette entry as `--color-*` properties. */
+export function paletteCss(
+  darkColors: Readonly<Record<string, string>> = darkPalette,
+  lightColors: Readonly<Record<string, string>> = lightPalette,
+): string {
+  const darkBlock = paletteBlock(':root', 'dark', darkColors);
+  const lightBlock = paletteBlock(":root[data-theme='light']", 'light', lightColors);
+  return `${darkBlock}\n\n${lightBlock}\n`;
 }
 
 /**

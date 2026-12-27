@@ -6,8 +6,8 @@ import { isTickBuiltInterval } from '../../../../shared/bridge/chartIntervals';
 import {
   candlePointColors,
   candleSeriesColors,
-  DEFAULT_CANDLE_APPEARANCE,
-  HIDDEN_CANDLE_APPEARANCE,
+  defaultCandleAppearance,
+  hiddenCandleAppearance,
   sameCandleAppearance,
   type CandleAppearance,
 } from './candleAppearance';
@@ -35,7 +35,7 @@ export class BarSeriesController {
   private period = DEFAULT_TIMEFRAME;
   private priceDigits = 2;
   /** The anchor series' candles, which stay hidden while another series paints the bars. */
-  private appearance = DEFAULT_CANDLE_APPEARANCE;
+  private appearance = defaultCandleAppearance();
   /** The style the chart draws the bars in, which hiding their own paint leaves untouched. */
   private barStyleAppearance: BarStyleAppearance = DEFAULT_BAR_STYLE_APPEARANCE;
   /** Whether the bars are hidden, which the object tree's bars row chooses. */
@@ -265,7 +265,7 @@ export class BarSeriesController {
    */
   private anchorAppearance(barStyle: BarStyleAppearance): CandleAppearance {
     if (this.barsHidden || barStyle.style !== 'candles') {
-      return HIDDEN_CANDLE_APPEARANCE;
+      return hiddenCandleAppearance();
     }
     return barStyle.candles;
   }

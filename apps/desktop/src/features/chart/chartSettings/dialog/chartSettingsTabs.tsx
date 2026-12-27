@@ -1,10 +1,10 @@
 import type { ComponentType } from 'react';
 import { CanvasIcon, ScalesIcon, StatusLineIcon, TradingIcon } from '../../../../shared/ui/icons/sharedIcons';
 import { CandlesIcon } from '../../../object-tree/CandlesIcon';
-import { CANVAS_SETTINGS } from '../canvasSettings';
+import { canvasSettingsSections } from '../canvasSettings';
 import type { ChartSettings, SettingsGroupKey } from '../chartSettings';
 import { withCanvasValue, withScalesValue, withStatusLineValue } from '../chartSettings';
-import { SCALES_SETTINGS } from '../scalesSettings';
+import { scalesSettingsSections } from '../scalesSettings';
 import { STATUS_LINE_SETTINGS } from '../statusLineSettings';
 import type { ChartSettingValue, SettingsSectionFields } from '../settingFields';
 import { SettingsSection } from './SettingsSection';
@@ -17,7 +17,7 @@ import type { ChartSettingsPanelProps } from './chartSettingsPanelProps';
  * through the group's own with-value setter. One factory because the group tabs differ only in those.
  */
 function groupSettingsPanel(
-  sections: readonly SettingsSectionFields[],
+  readSections: () => readonly SettingsSectionFields[],
   group: SettingsGroupKey,
   withValue: (settings: ChartSettings, key: string, value: ChartSettingValue) => ChartSettings,
 ): ComponentType<ChartSettingsPanelProps> {
@@ -25,7 +25,7 @@ function groupSettingsPanel(
     const setValue = (key: string, value: ChartSettingValue) => onChange(withValue(settings, key, value));
     return (
       <>
-        {sections.map((section) => (
+        {readSections().map((section) => (
           <SettingsSection key={section.title} section={section} values={settings[group]} onChange={setValue} />
         ))}
       </>
@@ -49,19 +49,19 @@ export const CHART_SETTINGS_TABS: readonly ChartSettingsTab[] = [
     id: 'statusLine',
     title: 'Status line',
     Icon: StatusLineIcon,
-    Panel: groupSettingsPanel(STATUS_LINE_SETTINGS, 'statusLine', withStatusLineValue),
+    Panel: groupSettingsPanel(() => STATUS_LINE_SETTINGS, 'statusLine', withStatusLineValue),
   },
   {
     id: 'scales',
     title: 'Scales and lines',
     Icon: ScalesIcon,
-    Panel: groupSettingsPanel(SCALES_SETTINGS, 'scales', withScalesValue),
+    Panel: groupSettingsPanel(scalesSettingsSections, 'scales', withScalesValue),
   },
   {
     id: 'canvas',
     title: 'Canvas',
     Icon: CanvasIcon,
-    Panel: groupSettingsPanel(CANVAS_SETTINGS, 'canvas', withCanvasValue),
+    Panel: groupSettingsPanel(canvasSettingsSections, 'canvas', withCanvasValue),
   },
   {
     id: 'trading',

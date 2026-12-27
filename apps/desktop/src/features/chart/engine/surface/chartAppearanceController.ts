@@ -4,7 +4,7 @@ import type { PriceScaleController } from '../priceScale/priceScaleController';
 import type { ViewportController } from '../viewport/viewportController';
 import {
   chartLayoutOptions,
-  DEFAULT_CHART_APPEARANCE,
+  defaultChartAppearance,
   priceScaleMargins,
   sameChartAppearance,
   type ChartAppearance,
@@ -16,10 +16,10 @@ import {
  * appearance in force, and the writes that put it on the chart, on the price scale's margins, on
  * the pane's right margin, on the price scale toggles' mask and on the pointer's crosshair.
  *
- * The surface is built from `DEFAULT_CHART_APPEARANCE`, so an untouched setting costs no write.
+ * The surface is built from `defaultChartAppearance()`, so an untouched setting costs no write.
  */
 export class ChartAppearanceController {
-  private appearance: ChartAppearance = DEFAULT_CHART_APPEARANCE;
+  private appearance: ChartAppearance = defaultChartAppearance();
 
   constructor(
     private readonly chart: IChartApi,
@@ -44,6 +44,11 @@ export class ChartAppearanceController {
     return true;
   }
 
+  /** Re-evaluates the A/L mask color against the active theme's default background. */
+  refreshMask(): void {
+    this.paintPriceScaleMask(this.appearance.background.color);
+  }
+
   /** The colour, dash and thickness of the pointer's crosshair lines, which every tool draws the pointer with. */
   crosshairStyle(): ChartSizedLineAppearance {
     return this.appearance.crosshair;
@@ -54,7 +59,7 @@ export class ChartAppearanceController {
    * fill is made opaque: a translucent background would let the labels show through.
    */
   private paintPriceScaleMask(color: string): void {
-    if (color === DEFAULT_CHART_APPEARANCE.background.color) {
+    if (color === defaultChartAppearance().background.color) {
       // The stock background needs no inline fill: the row's own CSS default is already opaque.
       this.priceScale.setMaskColor(null);
       return;

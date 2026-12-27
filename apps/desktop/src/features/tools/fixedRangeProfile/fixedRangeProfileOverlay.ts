@@ -17,9 +17,6 @@ const LEVEL_ALPHA = 0.95;
 // A bar's right edge is its centre plus half a bar slot.
 const HALF_BAR = 0.5;
 
-const BAR_LABEL_COLOR = palette.muted;
-/** A profile whose history starts inside the range must not look complete. */
-const BAR_LABEL_PARTIAL_COLOR = palette.warnText;
 const BAR_LABEL_FONT = valueFont(MAX_VALUE_FONT_PX);
 const BAR_LABEL_INSET = 6;
 
@@ -136,7 +133,7 @@ function drawBarTimeframeLabel(
 ): void {
   const { x, y } = viewport.chartRect;
   ctx.globalAlpha = 1;
-  ctx.fillStyle = coveredFromMs === null ? BAR_LABEL_COLOR : BAR_LABEL_PARTIAL_COLOR;
+  ctx.fillStyle = coveredFromMs === null ? palette.muted : palette.warnText;
   ctx.font = BAR_LABEL_FONT;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';

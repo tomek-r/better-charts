@@ -27,37 +27,43 @@ export interface CandlePointColors {
 /** A part that is off has no colour to paint, and the library has no per-part switch to hide it. */
 const HIDDEN_PART_COLOR = 'transparent';
 
-const PART_COLOR_UP = palette.up;
-const PART_COLOR_DOWN = palette.down;
+function defaultPartColors(): { readonly up: string; readonly down: string } {
+  return { up: palette.up, down: palette.down };
+}
+
+/** Returns the default candle appearance resolved against the active theme palette. */
+export function defaultCandleAppearance(): CandleAppearance {
+  const colors = defaultPartColors();
+  return {
+    colorByPreviousClose: false,
+    body: { visible: true, ...colors },
+    borders: { visible: false, ...colors },
+    wick: { visible: true, ...colors },
+  };
+}
+
+/** Returns a hidden anchor candle appearance resolved against the active theme palette. */
+export function hiddenCandleAppearance(): CandleAppearance {
+  const part: CandlePartAppearance = { visible: false, ...defaultPartColors() };
+  return {
+    colorByPreviousClose: false,
+    body: part,
+    borders: part,
+    wick: part,
+  };
+}
 
 /**
  * Today's candles: a solid body, no borders and a wick, so the chart looks the same
  * before and after the first setting lands.
  */
-export const DEFAULT_CANDLE_APPEARANCE: CandleAppearance = {
-  colorByPreviousClose: false,
-  body: { visible: true, up: PART_COLOR_UP, down: PART_COLOR_DOWN },
-  borders: { visible: false, up: PART_COLOR_UP, down: PART_COLOR_DOWN },
-  wick: { visible: true, up: PART_COLOR_UP, down: PART_COLOR_DOWN },
-};
-
-/** Every part of the anchor's candles switched off; the colours stay behind the flag. */
-const HIDDEN_CANDLE_PART: CandlePartAppearance = {
-  visible: false,
-  up: PART_COLOR_UP,
-  down: PART_COLOR_DOWN,
-};
+export const DEFAULT_CANDLE_APPEARANCE: CandleAppearance = defaultCandleAppearance();
 
 /**
  * The candles the anchor series draws while another series paints the bars: every part hidden, so the
  * anchor keeps the price format, the price fit and every primitive attached to it without painting.
  */
-export const HIDDEN_CANDLE_APPEARANCE: CandleAppearance = {
-  colorByPreviousClose: false,
-  body: HIDDEN_CANDLE_PART,
-  borders: HIDDEN_CANDLE_PART,
-  wick: HIDDEN_CANDLE_PART,
-};
+export const HIDDEN_CANDLE_APPEARANCE: CandleAppearance = hiddenCandleAppearance();
 
 /** The colour a part is drawn in: the up one for a bar that rose, the down one for a bar that fell. */
 function partColor(part: CandlePartAppearance, rising: boolean): string {

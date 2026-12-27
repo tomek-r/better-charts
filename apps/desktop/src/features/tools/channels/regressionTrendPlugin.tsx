@@ -69,9 +69,6 @@ const DEFAULT_UPPER_DEVIATION = 2;
 const DEFAULT_LOWER_DEVIATION = -2;
 const DEFAULT_SOURCE: SettingInputSource = 'close';
 
-/** The colour Pearson's r is written in: the blue the bands are drawn in, before their alpha. */
-const BAND_BLUE = palette.selection;
-
 /**
  * The fit's colours as TradingView draws them: one blue for the upper band's border and background, one red
  * for the fitted line and the lower band's background, each at 30 percent alpha.
@@ -216,7 +213,7 @@ function paintPearson(target: ChartDrawingPaintTarget, regression: PaneRegressio
   const { context } = target;
   context.save();
   context.font = PEARSON_FONT;
-  context.fillStyle = BAND_BLUE;
+  context.fillStyle = palette.selection;
   context.textAlign = 'left';
   context.textBaseline = 'top';
   context.fillText(regression.pearsonR, anchor.x, anchor.y + PEARSON_GAP_PX);

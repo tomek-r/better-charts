@@ -4,7 +4,7 @@ import { CustomBarRenderer, type SeriesRenderingTarget, type VisibleBarIndices }
 import { plottedVisibleBars, sameOriginalData } from '../customBarVisibleRange';
 import { pointFigureBoxSize, type PointFigureBar } from './pointFigureBox';
 import { pointFigureColumn } from './pointFigureColumn';
-import { POINT_FIGURE_DEFAULT_OPTIONS, type PointFigureOptions } from './pointFigureOptions';
+import { defaultPointFigureOptions, type PointFigureOptions } from './pointFigureOptions';
 import type { PointFigurePoint } from './pointFigurePoint';
 
 /** The thickness every mark is stroked at, in device pixels, and the smallest cell a mark is drawn in. */
@@ -166,7 +166,7 @@ function paintColumns(
  * for a rising column and of O marks for a falling one, one mark per box from the column's open to its close.
  */
 export class PointFigureRenderer extends CustomBarRenderer<PointFigurePoint, PointFigureOptions> {
-  protected override options: PointFigureOptions = POINT_FIGURE_DEFAULT_OPTIONS;
+  protected override options: PointFigureOptions = defaultPointFigureOptions();
 
   private boxMemo: BoxSizeMemo = NOTHING_MEASURED;
 

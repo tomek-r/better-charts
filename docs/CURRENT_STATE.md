@@ -7,6 +7,11 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
 
 ## Available
 
+- App appearance theme selector (`Dark`, `Light`, `System`) in App Settings →
+  Appearance, persisted in `localStorage` under `better-charts.theme`: applies
+  live across CSS palette tokens, chart defaults, and canvas overlays while
+  preserving explicit chart-specific colour overrides (`System` tracks
+  `prefers-color-scheme`).
 - Live candles, Bid/Ask, symbol search/metadata, configurable timeframes and
   older-history paging; Fixed Range Volume Profile with BID/ASK and POC/VAH/VAL. The profile is
   tick-exact when the range is affordable; otherwise (estimated from bars, or

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { palette, paletteVariableName } from '../src/shared/theme/palette';
+import { darkPalette, lightPalette, paletteVariableName } from '../src/shared/theme/palette';
 import { paletteCss } from '../vite/paletteCss';
 import { gotoWithStub } from './helpers/tauriStub';
 
@@ -20,7 +20,7 @@ function sourceFiles(directory: string, extensions: readonly string[]): string[]
 
 // Pure node-fs guard (no browser): the palette is the only place a colour is defined.
 test('every var(--color-*) used in src resolves to a palette entry', () => {
-  const generated = new Set(Object.keys(palette).map(paletteVariableName));
+  const generated = new Set(Object.keys(darkPalette).map(paletteVariableName));
   const missing: string[] = [];
   for (const file of sourceFiles(sourceRoot, ['.css', '.tsx'])) {
     for (const [, name] of readFileSync(file, 'utf8').matchAll(/var\(\s*(--color-[a-z0-9-]+)/g)) {
@@ -42,19 +42,38 @@ test('no stylesheet under src defines a --color-* variable', () => {
   expect(definitions).toEqual([]);
 });
 
-test('the generated stylesheet declares every palette entry once', () => {
-  const css = paletteCss();
-  for (const [key, value] of Object.entries(palette)) {
-    expect(css).toContain(`  ${paletteVariableName(key)}: ${value};\n`);
+function expectBlockContainsPalette(block: string | undefined, expected: Readonly<Record<string, string>>): void {
+  expect(block).toBeDefined();
+  for (const [key, value] of Object.entries(expected)) {
+    expect(block).toContain(`  ${paletteVariableName(key)}: ${value};\n`);
   }
-  expect(css.match(/--color-[a-z0-9-]+:/g)).toHaveLength(Object.keys(palette).length);
+}
+
+test('the generated stylesheet declares every palette entry once', () => {
+  expect(Object.keys(lightPalette)).toEqual(Object.keys(darkPalette));
+  const css = paletteCss();
+  const [darkBlock, lightBlock] = css.split("\n\n:root[data-theme='light'] ");
+  expect(darkBlock).toContain(':root {\n  color-scheme: dark;\n');
+  expect(lightBlock).toContain('{\n  color-scheme: light;\n');
+  expectBlockContainsPalette(`${darkBlock}\n`, darkPalette);
+  expectBlockContainsPalette(lightBlock, lightPalette);
+  expect(css.match(/--color-[a-z0-9-]+:/g)).toHaveLength(Object.keys(darkPalette).length * 2);
 });
 
 test('the page exposes the palette values as computed custom properties', async ({ page }) => {
   await gotoWithStub(page);
-  const computed = await page.evaluate((names) => {
+  const variableNames = Object.keys(darkPalette).map(paletteVariableName);
+  const readComputed = (names: string[]) => {
     const style = getComputedStyle(document.documentElement);
     return names.map((name) => style.getPropertyValue(name).trim());
-  }, Object.keys(palette).map(paletteVariableName));
-  expect(computed).toEqual(Object.values(palette));
+  };
+
+  const darkComputed = await page.evaluate(readComputed, variableNames);
+  expect(darkComputed).toEqual(Object.values(darkPalette));
+
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = 'light';
+  });
+  const lightComputed = await page.evaluate(readComputed, variableNames);
+  expect(lightComputed).toEqual(Object.values(lightPalette));
 });

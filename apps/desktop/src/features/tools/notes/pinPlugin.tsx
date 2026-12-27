@@ -74,9 +74,6 @@ const PIN_HEAD_RADIUS = PIN_MARKER_WIDTH / 2;
 /** The radius of the light round hole in the marker's head, in pane CSS px. */
 const PIN_HOLE_RADIUS = 3;
 
-/** The colour of that hole: the palette's brightest text, which reads as a hole through the marker. */
-const PIN_HOLE_COLOR = palette.textBright;
-
 /** The Inputs tab: the text row and the four rows of its look, in palette text at 14 px. */
 const PIN_INPUTS: readonly SettingInputDefinition[] = textLookInputs({
   color: palette.text,
@@ -269,7 +266,7 @@ function paintPinMarker(canvas: CanvasRenderingContext2D, tip: PanePoint, color:
   canvas.fill();
   canvas.beginPath();
   canvas.arc(tip.x, headYOf(tip), PIN_HOLE_RADIUS, 0, Math.PI * 2);
-  canvas.fillStyle = PIN_HOLE_COLOR;
+  canvas.fillStyle = palette.textBright;
   canvas.fill();
   canvas.restore();
 }

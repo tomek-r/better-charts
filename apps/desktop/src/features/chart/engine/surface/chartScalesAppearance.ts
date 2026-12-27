@@ -37,20 +37,25 @@ export interface ChartScalesAppearance {
   readonly symbolNameLabel: boolean;
 }
 
+/** Returns the default scales appearance resolved against the active theme palette. */
+export function defaultChartScalesAppearance(): ChartScalesAppearance {
+  return {
+    scaleModeButtons: 'mouseOver',
+    countdown: true,
+    bidAsk: { mode: 'lineAndLabel', bid: palette.down, ask: palette.up },
+    timeLabels: DEFAULT_CHART_TIME_LABELS,
+    invertScale: false,
+    priceScaleMode: 'regular',
+    symbolNameLabel: false,
+  };
+}
+
 /**
  * The scales and lines the chart has always drawn: the A/L row revealed on hover, the countdown
  * tag, both quote drawings on, the labels writing `Wed 30 Sep '26  08:03`, and a price axis that
  * grows upwards and spaces its prices evenly, with no symbol tag beside them.
  */
-export const DEFAULT_CHART_SCALES_APPEARANCE: ChartScalesAppearance = {
-  scaleModeButtons: 'mouseOver',
-  countdown: true,
-  bidAsk: { mode: 'lineAndLabel', bid: palette.down, ask: palette.up },
-  timeLabels: DEFAULT_CHART_TIME_LABELS,
-  invertScale: false,
-  priceScaleMode: 'regular',
-  symbolNameLabel: false,
-};
+export const DEFAULT_CHART_SCALES_APPEARANCE: ChartScalesAppearance = defaultChartScalesAppearance();
 
 /** Whether the price axis draws the quote's line: both drawings the line mode keeps it. */
 export function drawsBidAskLines(mode: BidAskDrawingMode): boolean {

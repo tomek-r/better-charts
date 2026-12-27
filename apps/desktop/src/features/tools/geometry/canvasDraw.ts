@@ -43,7 +43,6 @@ const HANDLE_SQUARE_RADIUS = 2;
 const HANDLE_HALO_RADIUS = 8;
 const HANDLE_HALO_ALPHA = 0.22;
 const HANDLE_LINE_WIDTH = 1;
-const HANDLE_FILL = palette.panel;
 
 const TEXT_MASK_RADIUS = 4;
 const TEXT_MASK_PADDING_X = 8;
@@ -57,8 +56,6 @@ const TEXT_EDGE_INSET = 12;
  * whose own geometry states the gap its text stands clear by takes this off the point it hands over.
  */
 export const TEXT_ALIGN_CLEARANCE = 6;
-const TEXT_MASK_COLOR = palette.panel;
-const ADD_TEXT_COLOR = palette.muted;
 
 const AXIS_TAG_FONT_SIZE = 11;
 const AXIS_TAG_PADDING_X = 4;
@@ -258,6 +255,26 @@ export function drawCrispOrthogonalLine(
   });
 }
 
+function paintHandleShape(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  strokeColor: string,
+  hovered: boolean,
+  tracePath: () => void,
+): void {
+  paintHandleHalo(ctx, x, y, strokeColor, hovered);
+  ctx.save();
+  ctx.beginPath();
+  tracePath();
+  ctx.fillStyle = palette.panel;
+  ctx.fill();
+  ctx.strokeStyle = strokeColor;
+  ctx.lineWidth = HANDLE_LINE_WIDTH;
+  ctx.stroke();
+  ctx.restore();
+}
+
 /** One selection handle as a round grip; a hovered one gains a soft halo in its own stroke colour. */
 export function drawHandleCircle(
   ctx: CanvasRenderingContext2D,
@@ -266,16 +283,7 @@ export function drawHandleCircle(
   strokeColor: string,
   hovered = false,
 ): void {
-  paintHandleHalo(ctx, x, y, strokeColor, hovered);
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(x, y, HANDLE_RADIUS, 0, FULL_CIRCLE_RADIANS);
-  ctx.fillStyle = HANDLE_FILL;
-  ctx.fill();
-  ctx.strokeStyle = strokeColor;
-  ctx.lineWidth = HANDLE_LINE_WIDTH;
-  ctx.stroke();
-  ctx.restore();
+  paintHandleShape(ctx, x, y, strokeColor, hovered, () => ctx.arc(x, y, HANDLE_RADIUS, 0, FULL_CIRCLE_RADIANS));
 }
 
 /** One selection handle as a small rounded square, for the anchors a drag moves in one axis. */
@@ -286,17 +294,10 @@ export function drawHandleSquare(
   strokeColor: string,
   hovered = false,
 ): void {
-  paintHandleHalo(ctx, x, y, strokeColor, hovered);
   const side = HANDLE_SQUARE_HALF * 2;
-  ctx.save();
-  ctx.beginPath();
-  ctx.roundRect(x - HANDLE_SQUARE_HALF, y - HANDLE_SQUARE_HALF, side, side, HANDLE_SQUARE_RADIUS);
-  ctx.fillStyle = HANDLE_FILL;
-  ctx.fill();
-  ctx.strokeStyle = strokeColor;
-  ctx.lineWidth = HANDLE_LINE_WIDTH;
-  ctx.stroke();
-  ctx.restore();
+  paintHandleShape(ctx, x, y, strokeColor, hovered, () =>
+    ctx.roundRect(x - HANDLE_SQUARE_HALF, y - HANDLE_SQUARE_HALF, side, side, HANDLE_SQUARE_RADIUS),
+  );
 }
 
 /** A translucent disc under a hovered handle, in the handle's own colour, so it reads as reachable. */
@@ -478,7 +479,7 @@ export function drawAngledLineText(
   // The cue is not the label: it reads in the muted colour, upright and centred, whatever the label asks for.
   const cuePaint: AngledTextPaint = {
     ...textPaintOf(options),
-    color: ADD_TEXT_COLOR,
+    color: palette.muted,
     bold: false,
     italic: false,
     vAlign: 'middle',
@@ -695,7 +696,7 @@ function paintTextMask(ctx: CanvasRenderingContext2D, left: number, top: number,
     height + TEXT_MASK_PADDING_Y * 2,
     TEXT_MASK_RADIUS,
   );
-  ctx.fillStyle = TEXT_MASK_COLOR;
+  ctx.fillStyle = palette.panel;
   ctx.fill();
 }
 

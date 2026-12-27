@@ -3,10 +3,10 @@ import type { BarFootprint, ChartFootprintRow } from './footprintData';
 import { SINGLE_COLUMN_SIDE, type FootprintCellBox } from './footprintGeometry';
 import type { FootprintDisplay, FootprintType, FootprintValues } from './footprintModes';
 import {
-  FOOTPRINT_NEUTRAL_COLOR,
-  FOOTPRINT_NEUTRAL_TEXT_COLOR,
   FOOTPRINT_SIDES,
   footprintCellBand,
+  footprintNeutralColor,
+  footprintNeutralTextColor,
   footprintRangeFromZero,
   footprintShadeColor,
   footprintTextColor,
@@ -325,14 +325,14 @@ function pocRowOf(footprint: BarFootprint, values: FootprintValues): number | nu
 /** The colour of a draft's fill, before the highlight of the row a bar traded most at is applied. */
 function fillOf(draft: CellDraft, settings: FootprintCellSettings): string {
   if (draft.shade === 'neutral') {
-    return FOOTPRINT_NEUTRAL_COLOR;
+    return footprintNeutralColor();
   }
   return footprintShadeColor(shadesOf(settings, draft.shade), draft.band);
 }
 
 /** The colour of a draft's number, which a neutral cell takes from the neutral fill. */
 function textColorOf(draft: CellDraft): string {
-  return draft.shade === 'neutral' ? FOOTPRINT_NEUTRAL_TEXT_COLOR : footprintTextColor();
+  return draft.shade === 'neutral' ? footprintNeutralTextColor() : footprintTextColor();
 }
 
 /** One draft as the painter draws it, the highlight of the row a bar traded most at over its own shade. */

@@ -97,6 +97,7 @@ export interface ChartPresentation extends ChartToolLayer {
   readonly zoom: ChartZoom;
   /** The slots this chart shows and the slot the user clicked, as another chart's view reads them. */
   readonly syncedView: SyncedView;
+  readonly refreshTheme: () => void;
 }
 
 /**
@@ -119,7 +120,25 @@ export function createChartPresentation(input: ChartPresentationInput): ChartPre
   const appearance = new ChartAppearanceController(input.chart, input.view, scaleControls);
   const liveBars = createLiveBars(input, syncedView);
   const zoom = createZoom(input, frames, scaleControls);
-  return { ...toolLayer, history, readouts, scaleControls, scales, appearance, liveBars, zoom, syncedView };
+  const refreshTheme = (): void => {
+    appearance.refreshMask();
+    input.pointer.labels.refreshLabels();
+    input.priceTags.applyOptions({});
+    scales.syncCountdown();
+    input.repaint();
+  };
+  return {
+    ...toolLayer,
+    history,
+    readouts,
+    scaleControls,
+    scales,
+    appearance,
+    liveBars,
+    zoom,
+    syncedView,
+    refreshTheme,
+  };
 }
 
 /**

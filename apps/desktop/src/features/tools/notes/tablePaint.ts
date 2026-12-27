@@ -43,9 +43,6 @@ const HOVER_BAND_WIDTH = 7;
 /** The opacity the pointer-edge band is painted at, in percent. */
 const HOVER_BAND_OPACITY_PERCENT = 20;
 
-/** The pointer-edge band: the selection blue at 20% opacity. */
-const HOVER_BAND_COLOR = withOpacityPercent(palette.selection, HOVER_BAND_OPACITY_PERCENT);
-
 /** The shape of a hovered edge's part name: its kind, then its column or row counted from 1. */
 const EDGE_PART_PATTERN = /^(column|row):(\d+)$/;
 
@@ -234,7 +231,7 @@ function paintHoveredEdge(
   }
   const edge = edgeOfPart(layout, context.hoveredPart);
   if (edge !== null) {
-    fillBox(canvas, edgeBandOf(layout, edge), HOVER_BAND_COLOR);
+    fillBox(canvas, edgeBandOf(layout, edge), withOpacityPercent(palette.selection, HOVER_BAND_OPACITY_PERCENT));
   }
 }
 

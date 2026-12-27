@@ -4,7 +4,7 @@ import { candlePrices, paintCandle } from '../candleGlyph';
 import { CustomBarRenderer, type SeriesRenderingTarget, type VisibleBarIndices } from '../customBarRenderer';
 import { volumeCandleColors } from './volumeCandleColors';
 import { volumeCandleWidth, type VisibleVolumeRange } from './volumeCandleWidth';
-import { VOLUME_CANDLES_DEFAULT_OPTIONS, type VolumeCandlesOptions } from './volumeCandlesOptions';
+import { defaultVolumeCandlesOptions, type VolumeCandlesOptions } from './volumeCandlesOptions';
 import type { VolumeCandlePoint } from './volumeCandlePoint';
 
 /** What every bar of one paint shares: the canvas, the options, the price scale and the window's volumes. */
@@ -66,7 +66,7 @@ function paintVolumeCandle(paint: VolumeCandlePaint, bar: CustomBarItemData<Time
  * quietest narrows by the width sensitivity the chart saved.
  */
 export class VolumeCandlesRenderer extends CustomBarRenderer<VolumeCandlePoint, VolumeCandlesOptions> {
-  protected override options: VolumeCandlesOptions = VOLUME_CANDLES_DEFAULT_OPTIONS;
+  protected override options: VolumeCandlesOptions = defaultVolumeCandlesOptions();
 
   protected drawVisibleBars(
     target: SeriesRenderingTarget,

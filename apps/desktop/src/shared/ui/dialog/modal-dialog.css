@@ -7,7 +7,7 @@
   display: grid;
   place-items: center;
   padding: 12px;
-  background: #0009;
+  background: var(--color-scrim-strong);
   /* A panel dragged towards an edge is clipped by the window rather than growing the page behind it. */
   overflow: hidden;
   animation: settings-fade-in 180ms ease-out;
@@ -22,7 +22,7 @@
   padding: 24px 28px;
   color: var(--color-text-tertiary);
   background: var(--color-root);
-  box-shadow: 0 24px 90px #000b;
+  box-shadow: 0 24px 90px var(--color-shadow-strong);
   border-radius: var(--border-radius);
   border: 1px solid var(--color-border-dialog);
   animation: settings-panel-in 180ms ease-out;

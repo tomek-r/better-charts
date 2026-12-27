@@ -27,13 +27,6 @@ const SCALE_MODE_BUTTONS_FIELD = settingField('choice', 'scaleModeButtons', 'Sca
 
 const COUNTDOWN_FIELD = settingField('checkbox', 'countdown', 'Countdown to bar close', true);
 
-// The bid line matches down candles (red) and the ask line matches up candles (teal).
-const BID_ASK_FIELD = settingField('quoteLines', 'bidAsk', 'Bid and ask', {
-  mode: 'lineAndLabel',
-  bid: palette.down,
-  ask: palette.up,
-});
-
 // The pointer label writes the weekday today, so the labels the app writes start with it on.
 const DAY_OF_WEEK_FIELD = settingField('checkbox', 'dayOfWeek', 'Day of week on labels', true);
 
@@ -56,16 +49,31 @@ const HOUR_FORMAT_FIELD = settingField('choice', 'hourFormat', 'Time hours forma
 
 const PRICE_SCALE_FIELDS: readonly ChartSettingField[] = [SCALE_MODE_BUTTONS_FIELD];
 
-const PRICE_LABELS_FIELDS: readonly ChartSettingField[] = [COUNTDOWN_FIELD, BID_ASK_FIELD];
-
 const TIME_SCALE_FIELDS: readonly ChartSettingField[] = [DAY_OF_WEEK_FIELD, DATE_FORMAT_FIELD, HOUR_FORMAT_FIELD];
 
+function priceLabelsFields(): readonly ChartSettingField[] {
+  // The bid line matches down candles (red) and the ask line matches up candles (teal).
+  return [
+    COUNTDOWN_FIELD,
+    settingField('quoteLines', 'bidAsk', 'Bid and ask', {
+      mode: 'lineAndLabel',
+      bid: palette.down,
+      ask: palette.up,
+    }),
+  ];
+}
+
+/** Returns the Scales and lines tab sections with defaults resolved against the active theme palette. */
+export function scalesSettingsSections(): readonly ScalesSettingsSection[] {
+  return [
+    { title: 'Price scale', fields: PRICE_SCALE_FIELDS },
+    { title: 'Price labels & lines', fields: priceLabelsFields() },
+    { title: 'Time scale', fields: TIME_SCALE_FIELDS },
+  ];
+}
+
 /** What the Scales and lines tab draws: the price scale, the labels and lines it draws, and the time scale. */
-export const SCALES_SETTINGS: readonly ScalesSettingsSection[] = [
-  { title: 'Price scale', fields: PRICE_SCALE_FIELDS },
-  { title: 'Price labels & lines', fields: PRICE_LABELS_FIELDS },
-  { title: 'Time scale', fields: TIME_SCALE_FIELDS },
-];
+export const SCALES_SETTINGS: readonly ScalesSettingsSection[] = scalesSettingsSections();
 
 const PRICE_SCALE_MODE_LABELS: Readonly<Record<ChartPriceScaleMode, string>> = {
   regular: 'Regular',
@@ -92,5 +100,5 @@ export const SCALES_AND_LINES_MENU_FIELDS: readonly ChartSettingField[] = [
 
 /** Every scales field storage reads and writes: the sections the dialog draws, then the gear menu's fields. */
 export function scalesFields(): readonly ChartSettingField[] {
-  return [...SCALES_SETTINGS.flatMap((section) => section.fields), ...SCALES_AND_LINES_MENU_FIELDS];
+  return [...scalesSettingsSections().flatMap((section) => section.fields), ...SCALES_AND_LINES_MENU_FIELDS];
 }

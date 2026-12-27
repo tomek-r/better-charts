@@ -9,8 +9,12 @@ export interface BarCountdownOptions {
 }
 
 export const barCountdownDefaultOptions: BarCountdownOptions = {
-  textColor: palette.text,
-  backColor: palette.down,
+  get textColor(): string {
+    return palette.text;
+  },
+  get backColor(): string {
+    return palette.down;
+  },
   shown: true,
 };
 

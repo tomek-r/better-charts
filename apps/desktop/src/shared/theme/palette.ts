@@ -18,7 +18,9 @@
  * - Values asserted by e2e (`#f7525f`, `#26a69a`, `#ffd200`, `#f2f5fa`,
  *   `#c4c9d0`, `#121923`, `#2962ff`) are canonical for their family and never drift.
  */
-export const palette = {
+export type ThemeMode = 'dark' | 'light';
+
+export const darkPalette = {
   // Neutrals: page, wells, surfaces, raised fills
   root: '#0b0e14',
   well: '#040608',
@@ -94,10 +96,111 @@ export const palette = {
   // Analysis overlays (TradingView-parity values, asserted by e2e)
   profilePoc: '#ffd200',
 
-  // Scrims
+  // Scrims & shadows
   scrim: 'rgb(0 0 0 / 45%)',
   scrimStrong: '#0009',
+  shadow: '#0008',
+  shadowStrong: '#000b',
 } as const;
+
+export type ThemePalette = { readonly [K in keyof typeof darkPalette]: string };
+
+export const lightPalette: ThemePalette = {
+  // Neutrals: page, wells, surfaces, raised fills
+  root: '#f5f7fa',
+  well: '#e6ebf2',
+  surface: '#ffffff',
+  panel: '#eef2f7',
+  raised: '#dce3ee',
+  overlay: '#ffffffeb',
+
+  // Borders
+  borderSubtle: '#e5eaf2',
+  border: '#cbd5e1',
+  borderStrong: '#94a3b8',
+  borderDialog: '#b8c4d4',
+
+  // Text
+  text: '#172033',
+  textBright: '#0b1120',
+  textSecondary: '#293548',
+  textTertiary: '#3b485c',
+  textLabel: '#475569',
+  muted: '#6b7a90',
+  mutedStrong: '#526075',
+
+  // Accent: confirmations, connected state, TP zone
+  accent: '#0b7a53',
+  accentSoft: '#0f9668',
+  accentFill: '#dff5ec',
+  accentBorder: '#6ec4a4',
+  accentRing: '#0b7a5340',
+  accentRingSoft: '#0b7a531a',
+
+  // Buy / long: blue
+  buy: '#1d63dc',
+  buySoft: '#2f78f0',
+  buyBorder: '#7aa7f5',
+  buyFill: '#dce9fd',
+  buyWash: '#eef4fe',
+
+  // Take profit and info / brand: blue
+  tp: '#0284c7',
+  info: '#2563eb',
+  infoWash: '#2563eb33',
+  infoClear: '#2563eb00',
+  selection: '#2962ff',
+
+  // Sell / danger: red
+  sell: '#dc2638',
+  sellSoft: '#c81e51',
+  sellBorder: '#e598a0',
+  sellFill: '#fde8ea',
+  sellFillTranslucent: '#fde8eae8',
+  sellWash: '#dc263818',
+  sellWashStrong: '#dc263838',
+  sellRing: '#dc26382e',
+  dangerText: '#b91c2b',
+
+  // Warn: amber
+  warn: '#c26a00',
+  warnText: '#8a4b00',
+  warnHighlight: '#b45309',
+  warnBorder: '#e5b964',
+  warnBorderSoft: '#d99b26',
+  warnFill: '#fef3dc',
+  warnWash: '#d977061a',
+  warnWashFaint: '#d977060a',
+
+  // Up / down candles: teal & red
+  up: '#089981',
+  upWash: '#08998140',
+  down: '#f23645',
+
+  // Analysis overlays
+  profilePoc: '#d97706',
+
+  // Scrims & shadows
+  scrim: 'rgb(15 23 42 / 28%)',
+  scrimStrong: 'rgb(15 23 42 / 42%)',
+  shadow: 'rgb(15 23 42 / 14%)',
+  shadowStrong: 'rgb(15 23 42 / 20%)',
+};
+
+/** Returns the palette definition for the given theme mode. */
+export function themePalette(theme: ThemeMode): ThemePalette {
+  return theme === 'light' ? lightPalette : darkPalette;
+}
+
+const activePalette: { -readonly [K in keyof ThemePalette]: string } = { ...darkPalette };
+
+/** Active runtime palette mutated in place when the resolved theme changes. */
+export const palette: ThemePalette = activePalette;
+
+/** Updates the active runtime palette object in place for `theme`. */
+export function setActivePalette(theme: ThemeMode): void {
+  Object.assign(activePalette, themePalette(theme));
+}
 
 /** CSS custom-property name for a palette key: `warnBorderSoft` -> `--color-warn-border-soft`. */
 export function paletteVariableName(key: string): string {

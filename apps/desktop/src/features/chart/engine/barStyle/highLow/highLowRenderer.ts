@@ -2,7 +2,7 @@ import type { CustomBarItemData, PaneRendererCustomData, PriceToCoordinateConver
 import { barBodyWidth, deviceBarBox, strokeBodyOutline } from '../barBodyWidth';
 import { CustomBarRenderer, type SeriesRenderingTarget, type VisibleBarIndices } from '../customBarRenderer';
 import { plottedVisibleBars } from '../customBarVisibleRange';
-import { HIGH_LOW_DEFAULT_OPTIONS, type HighLowOptions } from './highLowOptions';
+import { defaultHighLowOptions, type HighLowOptions } from './highLowOptions';
 import type { HighLowPoint } from './highLowPoint';
 
 /** The font the price labels are written in, which is the chart's own default at its label size. */
@@ -56,7 +56,7 @@ function drawPriceLabel(context: CanvasRenderingContext2D, barSpacing: number, l
  * painted in the coordinate space it belongs to.
  */
 export class HighLowRenderer extends CustomBarRenderer<HighLowPoint, HighLowOptions> {
-  protected override options: HighLowOptions = HIGH_LOW_DEFAULT_OPTIONS;
+  protected override options: HighLowOptions = defaultHighLowOptions();
 
   protected drawVisibleBars(
     target: SeriesRenderingTarget,

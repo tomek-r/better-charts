@@ -18,12 +18,6 @@ const FRAME_FILL_OPACITY_PERCENT = 12;
 /** Opacity of the frame's edge, in percent: solid enough to read the frame over the bars. */
 const FRAME_EDGE_OPACITY_PERCENT = 90;
 
-/** The interior of the frame: the selection colour, faint enough to read the bars through it. */
-const FRAME_FILL_COLOR = withOpacityPercent(palette.selection, FRAME_FILL_OPACITY_PERCENT);
-
-/** The edge of the frame: the same colour, solid. */
-const FRAME_EDGE_COLOR = withOpacityPercent(palette.selection, FRAME_EDGE_OPACITY_PERCENT);
-
 /** The edge of the frame, in device pixels: one whole pixel at every pixel ratio. */
 const FRAME_EDGE_PIXELS = 1;
 
@@ -134,9 +128,9 @@ function paintFrame(bitmap: ChartBitmapSpace, box: FrameBox): void {
     return;
   }
   bitmap.withContext((context) => {
-    context.fillStyle = FRAME_FILL_COLOR;
+    context.fillStyle = withOpacityPercent(palette.selection, FRAME_FILL_OPACITY_PERCENT);
     context.fillRect(left, top, width, height);
-    context.fillStyle = FRAME_EDGE_COLOR;
+    context.fillStyle = withOpacityPercent(palette.selection, FRAME_EDGE_OPACITY_PERCENT);
     context.fillRect(left, top, width, FRAME_EDGE_PIXELS);
     context.fillRect(left, bottom - FRAME_EDGE_PIXELS, width, FRAME_EDGE_PIXELS);
     context.fillRect(left, top, FRAME_EDGE_PIXELS, height);

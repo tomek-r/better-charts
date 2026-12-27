@@ -42,7 +42,7 @@ import {
   type FootprintTextWidth,
 } from './footprintTextSize';
 import { paintValueAreaLines, valueAreaMark, type FootprintValueAreaSpan } from './footprintValueArea';
-import { VOLUME_FOOTPRINT_DEFAULT_OPTIONS, type VolumeFootprintOptions } from './volumeFootprintOptions';
+import { defaultVolumeFootprintOptions, type VolumeFootprintOptions } from './volumeFootprintOptions';
 import type { VolumeFootprintPoint } from './volumeFootprintPoint';
 
 /**
@@ -458,7 +458,7 @@ function paintFootprintBar(paint: FootprintPaint, bar: FootprintBar, marks: Foot
  * pixels.
  */
 export class VolumeFootprintRenderer extends CustomBarRenderer<VolumeFootprintPoint, VolumeFootprintOptions> {
-  protected override options: VolumeFootprintOptions = VOLUME_FOOTPRINT_DEFAULT_OPTIONS;
+  protected override options: VolumeFootprintOptions = defaultVolumeFootprintOptions();
   /** The zone list and the text widths the paints so far asked for, which the paints of the same bars reuse. */
   private readonly renderCache = new FootprintRenderCache();
 

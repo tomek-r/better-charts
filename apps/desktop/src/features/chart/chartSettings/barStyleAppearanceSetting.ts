@@ -20,7 +20,7 @@ import {
 import { isBoxMethod } from '../engine/barStyle/boxMethod';
 import { isPointFigureSource } from '../engine/barStyle/pointFigureSource';
 import { isPriceSource } from '../engine/barStyle/priceSource';
-import { BAR_STYLE_SETTINGS } from './barStyleSettings';
+import { barStyleSettingsByStyle } from './barStyleSettings';
 import { candleAppearanceOf } from './candleAppearanceSetting';
 import type { BarStyleSettingValues } from './chartSettings';
 import { readSettingValue } from './settingFields';
@@ -72,7 +72,7 @@ const DOWN_COLOR_KEY = 'downColor';
 
 /** The settings field a style declares under `key`; a style declares only the keys its own section holds. */
 function fieldOf(style: BarStyle, key: string) {
-  return BAR_STYLE_SETTINGS[style].fields.find((field) => field.key === key);
+  return barStyleSettingsByStyle()[style].fields.find((field) => field.key === key);
 }
 
 /** One stored value, or its field's own default when the store holds nothing that fits the field. */

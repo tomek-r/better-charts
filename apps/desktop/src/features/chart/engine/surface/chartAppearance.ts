@@ -58,18 +58,23 @@ export interface ChartAppearance {
   readonly rightMarginBars: number;
 }
 
+/** Returns the default chart appearance resolved against the active theme palette. */
+export function defaultChartAppearance(): ChartAppearance {
+  return {
+    background: { mode: 'solid', color: palette.overlay, bottomColor: palette.overlay },
+    verticalGrid: { visible: true, color: palette.borderSubtle, style: 'solid' },
+    horizontalGrid: { visible: true, color: palette.borderSubtle, style: 'solid' },
+    crosshair: { color: palette.textLabel, style: 'solid', width: 1 },
+    scaleText: { color: palette.mutedStrong, fontSize: CHART_FONT_SIZE },
+    scaleLines: palette.border,
+    topMarginPercent: 12,
+    bottomMarginPercent: 18,
+    rightMarginBars: 5,
+  };
+}
+
 /** The chart as it is drawn today, which is what the settings start from. */
-export const DEFAULT_CHART_APPEARANCE: ChartAppearance = {
-  background: { mode: 'solid', color: palette.overlay, bottomColor: palette.overlay },
-  verticalGrid: { visible: true, color: palette.borderSubtle, style: 'solid' },
-  horizontalGrid: { visible: true, color: palette.borderSubtle, style: 'solid' },
-  crosshair: { color: palette.textLabel, style: 'solid', width: 1 },
-  scaleText: { color: palette.mutedStrong, fontSize: CHART_FONT_SIZE },
-  scaleLines: palette.border,
-  topMarginPercent: 12,
-  bottomMarginPercent: 18,
-  rightMarginBars: 5,
-};
+export const DEFAULT_CHART_APPEARANCE: ChartAppearance = defaultChartAppearance();
 
 /** The chart options an appearance sets, in the shape `createChart` and `applyOptions` take. */
 interface ChartAppearanceOptions {
