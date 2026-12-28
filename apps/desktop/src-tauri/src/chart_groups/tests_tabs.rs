@@ -9,17 +9,13 @@ use super::{
         chart_count, database, group_row, insert_empty_group, scope, seeded_group, seeded_group_id,
         selection_rows, store, store_on, ACCOUNT_KEY,
     },
-    ChartGroupState,
 };
-use crate::bar_cache::BarCacheState;
-use crate::chart_database;
 use crate::chart_settings::DEFAULT_TEMPLATE_ID;
 use sqlite_store::{
     rusqlite::{params, OptionalExtension},
     Outcome, SqliteDatabase,
 };
 use std::{collections::BTreeMap, sync::Arc};
-use tauri::Manager;
 
 /// A group the tests insert, which no command ever creates.
 const EMPTY_GROUP_ID: &str = "empty-group";
@@ -436,8 +432,16 @@ fn closing_the_middle_active_chart_activates_its_next_neighbour_not_the_first() 
     assert_eq!(after.active_chart_id, third);
 }
 
+// Not on Windows: linking `tauri::test::mock_app()` imports a dialog symbol whose manifest is
+// absent from the unit-test binary, causing STATUS_ENTRYPOINT_NOT_FOUND (0xc0000139).
+#[cfg(not(windows))]
 #[test]
 fn close_chart_command_closes_an_extra_chart_and_refuses_the_last_one() {
+    use super::ChartGroupState;
+    use crate::bar_cache::BarCacheState;
+    use crate::chart_database;
+    use tauri::Manager;
+
     let app = tauri::test::mock_app();
     app.manage(ChartGroupState::from_database(chart_database::in_memory()));
     app.manage(BarCacheState::open(None));

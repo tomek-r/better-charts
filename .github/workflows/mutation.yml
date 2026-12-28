@@ -89,7 +89,7 @@ jobs:
         run: bash scripts/ci_cargo_mutants.sh -p better-charts -j 2 --in-diff "$RUNNER_TEMP/changed.diff"
 
   frontend:
-    name: Changed frontend files (report only)
+    name: Changed frontend lines (report only)
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     defaults:
@@ -99,11 +99,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: List changed files
+      - name: List changed lines
         id: changed
         run: |
-          git diff --relative --name-only --diff-filter=d "$BASE_SHA...HEAD" -- \
-            'src/*.ts' 'src/*.tsx' ':!src/*.d.ts' | tee "$RUNNER_TEMP/changed.txt"
+          git -c core.quotepath=false diff --relative -U0 --diff-filter=d "$BASE_SHA...HEAD" -- \
+            'src/*.ts' 'src/*.tsx' ':!src/*.d.ts' \
+            | python3 ../../scripts/stryker_diff_ranges.py \
+            | tee "$RUNNER_TEMP/changed.txt"
           if [ -s "$RUNNER_TEMP/changed.txt" ]; then echo "any=true" >> "$GITHUB_OUTPUT"; fi
       - uses: pnpm/action-setup@v5
         if: steps.changed.outputs.any
@@ -120,7 +122,7 @@ jobs:
         if: steps.changed.outputs.any
         run: |
           GITHUB_ACTIONS=false pnpm test:mutation --mutate "$(paste -sd, "$RUNNER_TEMP/changed.txt")" | tee "$RUNNER_TEMP/mutation.log"
-          { echo '### Mutation score of the changed frontend files'; echo '```'; grep '|' "$RUNNER_TEMP/mutation.log" || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '### Mutation score of the changed frontend lines'; echo '```'; grep '|' "$RUNNER_TEMP/mutation.log" || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: steps.changed.outputs.any
         with:
