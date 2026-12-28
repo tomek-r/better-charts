@@ -23,7 +23,7 @@ use super::super::{
 };
 use std::{sync::Arc, time::Instant};
 use trading_core::protocol::{
-    Envelope, ErrorCode, TickFootprintHistorySnapshot, TickHistorySnapshot,
+    ErrorCode, RawEnvelope, TickFootprintHistorySnapshot, TickHistorySnapshot,
 };
 
 /// What a request the EA never answered fails its key with: the host's own
@@ -114,10 +114,9 @@ fn deliver_tick_page(
 /// does not answer the request of ends, like a correlated error, and every other read keeps going.
 pub(crate) fn footprint_counts_snapshot(
     inbound: &Inbound<'_>,
-    message: Envelope,
+    message: RawEnvelope,
 ) -> InboundOutcome {
-    let Ok(snapshot) = serde_json::from_value::<TickFootprintHistorySnapshot>(message.payload)
-    else {
+    let Ok(snapshot) = message.deserialize_payload::<TickFootprintHistorySnapshot>() else {
         return InboundOutcome::ErrorFrame(
             ErrorCode::InvalidMessage,
             "invalid tick footprint history snapshot",
@@ -191,9 +190,8 @@ fn streamed_answers(chart: &BridgeState) -> Vec<(IndicatorTicksRequest, TickHist
     let mut slots = ticks_slots(chart);
     let live_ticks = chart.live_ticks.lock().expect("live ticks mutex poisoned");
     let mut answered = Vec::new();
-    let streamed = slots.take_waiting(|request| {
-        stream_may_answer(request) && live_ticks.answer(&request.page).is_some()
-    });
+    let streamed = slots
+        .take_waiting(|request| stream_may_answer(request) && live_ticks.covers(&request.page));
     for request in streamed {
         let Some(snapshot) = live_ticks.answer(&request.page) else {
             continue;

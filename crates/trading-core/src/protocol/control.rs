@@ -26,6 +26,43 @@ pub struct Envelope {
     pub payload: serde_json::Value,
 }
 
+/// Wire envelope keeping `payload` as raw JSON text so high-volume market
+/// frames deserialize directly into their typed struct without building an
+/// intermediate `serde_json::Value` tree.
+#[derive(Debug, Clone, Deserialize)]
+pub struct RawEnvelope {
+    pub v: u16,
+    #[serde(rename = "type")]
+    pub message_type: MessageType,
+    pub id: String,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    pub sent_at_ms: i64,
+    pub payload: Box<serde_json::value::RawValue>,
+}
+
+impl RawEnvelope {
+    /// Deserializes the raw JSON payload directly into `T`.
+    pub fn deserialize_payload<T: serde::de::DeserializeOwned>(
+        &self,
+    ) -> Result<T, serde_json::Error> {
+        serde_json::from_str(self.payload.get())
+    }
+
+    /// Converts this raw envelope into an owned [`Envelope`] for handlers
+    /// that inspect `serde_json::Value` directly.
+    pub fn into_envelope(self) -> Result<Envelope, serde_json::Error> {
+        Ok(Envelope {
+            v: self.v,
+            message_type: self.message_type,
+            id: self.id,
+            session_id: self.session_id,
+            sent_at_ms: self.sent_at_ms,
+            payload: serde_json::from_str(self.payload.get())?,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HelloPayload {
     pub token: String,
@@ -306,6 +343,39 @@ pub enum ErrorCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::{decode_json, MarketTick, TickHistorySnapshot, PROTOCOL_VERSION};
+
+    /// A `tick_history_snapshot` frame as the bridge frames it: an envelope
+    /// whose payload is one page of ticks.
+    fn tick_snapshot_wire() -> String {
+        let snapshot = TickHistorySnapshot {
+            request_id: "rust-ticks-1".to_owned(),
+            symbol: "EURUSD".to_owned(),
+            from_ms: 1_700_000_000_000,
+            to_ms: 1_700_000_001_000,
+            tick_size: "0.00001".to_owned(),
+            complete: true,
+            synchronized: true,
+            ticks: vec![MarketTick {
+                time_ms: 1_700_000_000_500,
+                bid: "1.10000".to_owned(),
+                ask: "1.10010".to_owned(),
+                last: "1.10005".to_owned(),
+                volume: 1,
+                volume_real: "1".to_owned(),
+                flags: 0,
+            }],
+        };
+        serde_json::to_string(&Envelope {
+            v: PROTOCOL_VERSION,
+            message_type: MessageType::TickHistorySnapshot,
+            id: "rust-ticks-1".to_owned(),
+            session_id: Some("session-1".to_owned()),
+            sent_at_ms: 1_700_000_001_000,
+            payload: serde_json::to_value(snapshot).expect("snapshot encodes"),
+        })
+        .expect("envelope encodes")
+    }
 
     /// A permission reported for the test account.
     fn permission(trading_enabled: bool) -> TradingPermissionPayload {
@@ -339,6 +409,41 @@ mod tests {
             ..permission(true)
         };
         assert_eq!(oversized.validate(), Err(INVALID_TRADING_PERMISSION));
+    }
+
+    #[test]
+    fn raw_envelope_payload_decodes_like_the_value_payload() {
+        let wire = tick_snapshot_wire();
+        let raw: RawEnvelope = decode_json(wire.as_bytes()).expect("raw envelope decodes");
+        let envelope: Envelope = decode_json(wire.as_bytes()).expect("envelope decodes");
+        assert_eq!(raw.v, envelope.v);
+        assert_eq!(raw.message_type, envelope.message_type);
+        assert_eq!(raw.id, envelope.id);
+        assert_eq!(raw.session_id, envelope.session_id);
+        assert_eq!(raw.sent_at_ms, envelope.sent_at_ms);
+
+        let from_raw = raw
+            .deserialize_payload::<TickHistorySnapshot>()
+            .expect("raw payload decodes");
+        let from_value =
+            serde_json::from_value::<TickHistorySnapshot>(envelope.payload).expect("decodes");
+        assert_eq!(from_raw, from_value);
+        assert_eq!(from_raw.ticks.len(), 1);
+        assert_eq!(from_raw.symbol, "EURUSD");
+    }
+
+    #[test]
+    fn into_envelope_matches_the_whole_frame_decode() {
+        let wire = tick_snapshot_wire();
+        let raw: RawEnvelope = decode_json(wire.as_bytes()).expect("raw envelope decodes");
+        let expected: Envelope = decode_json(wire.as_bytes()).expect("envelope decodes");
+        let converted = raw.into_envelope().expect("raw envelope converts");
+        assert_eq!(converted.v, expected.v);
+        assert_eq!(converted.message_type, expected.message_type);
+        assert_eq!(converted.id, expected.id);
+        assert_eq!(converted.session_id, expected.session_id);
+        assert_eq!(converted.sent_at_ms, expected.sent_at_ms);
+        assert_eq!(converted.payload, expected.payload);
     }
 }
 

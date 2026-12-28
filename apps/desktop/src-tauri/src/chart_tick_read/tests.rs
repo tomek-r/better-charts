@@ -2770,3 +2770,130 @@ fn dense_truncated_ticks_within_the_narrowest_window_across_a_gap_end_the_read()
         "no further window is requested after ending"
     );
 }
+
+/// The ticks a held-tick case keeps: enough that the capacity the columns reserve, not the entries
+/// they fill, is what a per-tick figure of them shows.
+const HELD_TICKS_PROBED: usize = 1_000;
+
+/// The bytes a tick may cost the held ticks of a `TradeCount` feed: the 24 bytes of its instant and
+/// price, the byte of its trade's side, and the room a column that doubles its capacity keeps spare.
+const HELD_TRADE_COUNT_TICK_BYTES: usize = 32;
+
+/// `ticks` with every tick carrying the trade a `TradeCount` feed reports: one trade weighing no
+/// volume, quoted at the tick's own instant and price.
+fn counted(ticks: Vec<PricedTick>) -> Vec<PricedTick> {
+    ticks
+        .into_iter()
+        .map(|tick| PricedTick {
+            trade: Some(FootprintTick {
+                time_ms: tick.time_ms,
+                price: tick.price,
+                volume: Decimal::ZERO,
+                side: TickSide::Buy,
+            }),
+            ..tick
+        })
+        .collect()
+}
+
+#[test]
+fn held_ticks_round_trip_zero_volume_trade_count_ticks_within_their_byte_budget() {
+    let ticks = counted(spaced_ticks(NOW_MS, ONE_MILLISECOND, HELD_TICKS_PROBED));
+
+    let mut held = HeldTicks::from_priced(ticks.clone());
+
+    assert_eq!(held.len(), ticks.len());
+    assert_eq!(
+        held.to_priced_ticks(),
+        ticks,
+        "every tick of the feed comes back bit for bit"
+    );
+    assert!(
+        held.volumes.is_empty(),
+        "a feed whose trades weigh nothing allocates no volume column"
+    );
+    assert!(
+        held.overrides.is_empty(),
+        "a trade quoted at its own tick needs no override"
+    );
+    let allocated = held.allocated_bytes();
+    assert!(
+        allocated <= HELD_TRADE_COUNT_TICK_BYTES * ticks.len(),
+        "{} held ticks take {allocated} bytes, past {HELD_TRADE_COUNT_TICK_BYTES} a tick",
+        ticks.len()
+    );
+
+    held.clear();
+    assert!(held.is_empty(), "a cleared hold keeps no tick");
+}
+
+#[test]
+fn held_ticks_round_trip_volumes_and_trades_of_another_instant_and_price() {
+    let mut ticks = traded(spaced_ticks(NOW_MS, ONE_MILLISECOND, 6));
+    // The tick the feed reports no trade for.
+    ticks[0].trade = None;
+    // A trade reporting its own instant and price, which no feed sends: it is kept whole.
+    ticks[2].trade = Some(FootprintTick {
+        time_ms: ticks[2].time_ms + ONE_MILLISECOND,
+        price: ticks[2].price + Decimal::ONE,
+        volume: Decimal::new(25, 1),
+        side: TickSide::Sell,
+    });
+    // A trade whose side the feed flagged neither, which the tick rule decides later.
+    let flagged_none = ticks[4].trade.expect("the traded tick carries a trade");
+    ticks[4].trade = Some(FootprintTick {
+        side: TickSide::Unknown,
+        ..flagged_none
+    });
+
+    let mut held = HeldTicks::new();
+    for tick in &ticks {
+        held.push(tick);
+    }
+
+    assert_eq!(
+        held.to_priced_ticks(),
+        ticks,
+        "every tick and every trade of it comes back bit for bit"
+    );
+    assert_eq!(
+        held.volumes.len(),
+        ticks.len(),
+        "a trade that moved a volume fills the column for every tick"
+    );
+    assert_eq!(
+        held.overrides.len(),
+        1,
+        "the one trade off its own tick is kept whole beside the columns"
+    );
+    assert_eq!(held.first_time_ms(), ticks.first().map(|tick| tick.time_ms));
+    assert_eq!(held.last_time_ms(), ticks.last().map(|tick| tick.time_ms));
+}
+
+#[test]
+fn prepended_pages_join_oldest_first_in_front_of_the_ticks_already_held() {
+    let held_ticks = counted(spaced_ticks(NOW_MS, MILLISECONDS_PER_SECOND, 2));
+    let newest_page = counted(spaced_ticks(
+        NOW_MS - 2 * MILLISECONDS_PER_SECOND,
+        MILLISECONDS_PER_SECOND,
+        2,
+    ));
+    let oldest_page = counted(spaced_ticks(
+        NOW_MS - 4 * MILLISECONDS_PER_SECOND,
+        MILLISECONDS_PER_SECOND,
+        2,
+    ));
+    let mut held = HeldTicks::from_priced(held_ticks.clone());
+
+    // The older pages come newest first, as an older range walk collects them.
+    held.prepend_pages(vec![newest_page.clone(), oldest_page.clone()]);
+
+    let mut expected = oldest_page;
+    expected.extend(newest_page);
+    expected.extend(held_ticks);
+    assert_eq!(
+        held.to_priced_ticks(),
+        expected,
+        "the pages stand oldest first in front of the ticks the read held"
+    );
+}

@@ -447,14 +447,14 @@ async fn answer_tick_page(
         synchronized: true,
         ticks,
     };
-    let envelope = Envelope {
+    let envelope = raw_envelope(Envelope {
         v: PROTOCOL_VERSION,
         message_type: MessageType::TickHistorySnapshot,
         id: request_id.to_owned(),
         session_id: Some(LIVE_SESSION.to_owned()),
         sent_at_ms: 0,
         payload: serde_json::to_value(snapshot).unwrap(),
-    };
+    });
     tick_history(inbound, envelope).await
 }
 
@@ -475,14 +475,14 @@ async fn answer_bar_page(
         candles,
         before_ms: page.before_ms,
     };
-    let envelope = Envelope {
+    let envelope = raw_envelope(Envelope {
         v: PROTOCOL_VERSION,
         message_type: MessageType::HistorySnapshot,
         id: request_id.to_owned(),
         session_id: Some(LIVE_SESSION.to_owned()),
         sent_at_ms: 0,
         payload: serde_json::to_value(snapshot).unwrap(),
-    };
+    });
     history_snapshot(inbound, envelope).await
 }
 

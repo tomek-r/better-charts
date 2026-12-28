@@ -13,10 +13,10 @@ use super::transport::{
     flush_history_requests, hand_back_history_requests, prune_written_history_ids,
 };
 use super::{
-    bind_history_link, claim_for_session, configured_transfer_limits, footprint_counts_snapshot,
-    history_link_is, history_snapshot, log_info, log_warn, publish, read_one, refuse_hello,
-    release_history_link, reported_component_version, send, send_error, tick_history,
-    tick_history_error, tick_price_history, token_matches, BridgeEvents, BridgeState,
+    answer_streamed_reads, bind_history_link, claim_for_session, configured_transfer_limits,
+    footprint_counts_snapshot, history_link_is, history_snapshot, log_info, log_warn, publish,
+    read_one_raw, refuse_hello, release_history_link, reported_component_version, send, send_error,
+    tick_history, tick_history_error, tick_price_history, token_matches, BridgeEvents, BridgeState,
     ExecutionAdapterState, FrameSource, HistoryLink, PeerConnection, HEARTBEAT_TIMEOUT,
 };
 use crate::bridge::endpoint::BridgeEndpoint;
@@ -26,7 +26,7 @@ use std::time::Duration;
 use tokio::net::TcpStream;
 use trading_core::protocol::{
     Envelope, ErrorCode, HeartbeatAckPayload, HeartbeatPayload, HistoryHelloAckPayload,
-    HistoryHelloPayload, MessageType, TransferLimits, PROTOCOL_VERSION,
+    HistoryHelloPayload, MessageType, RawEnvelope, TransferLimits, PROTOCOL_VERSION,
 };
 
 /// How often the history reader is asked to send a `heartbeat`: the same two
@@ -371,6 +371,7 @@ async fn history_loop(
     let still_bound =
         || history_link_is(state, connection, session_id) && state.is_current_session(session_id);
     while still_bound() {
+        answer_streamed_reads(state, events, session_id);
         // Every turn drains this connection's reads, so a request queued while
         // the service was idle goes out without waiting for its next heartbeat.
         match flush_history_requests(stream, state, events, session_id).await {
@@ -388,10 +389,10 @@ async fn history_loop(
         };
         let remaining = silence_limit.saturating_sub(last_frame.elapsed());
         let message = tokio::select! {
-            // `read_one` may pop an already-decoded frame before returning
+            // `read_one_raw` may pop an already-decoded frame before returning
             // Ready. Prefer that branch so cancellation never discards it.
             biased;
-            result = read_one(stream, source, remaining) => match result {
+            result = read_one_raw(stream, source, remaining) => match result {
                 Ok(message) => message,
                 Err(_) => break,
             },
@@ -431,7 +432,7 @@ async fn history_loop(
 async fn answer_history_frame(
     stream: &mut TcpStream,
     inbound: &Inbound<'_>,
-    message: Envelope,
+    message: RawEnvelope,
 ) -> HistoryFrameOutcome {
     let session_id = inbound.session_id;
     let message_id = message.id.clone();
@@ -446,28 +447,42 @@ async fn answer_history_frame(
         return HistoryFrameOutcome::Close;
     }
     let outcome = match message.message_type {
+        // The market frames read their payload straight from the raw JSON text.
         MessageType::HistorySnapshot => history_snapshot(inbound, message).await,
         MessageType::TickHistorySnapshot => tick_history(inbound, message).await,
         MessageType::TickPriceHistorySnapshot => tick_price_history(inbound, message).await,
         MessageType::TickFootprintHistorySnapshot => footprint_counts_snapshot(inbound, message),
-        MessageType::Error => tick_history_error(inbound, message).await,
-        MessageType::HeartbeatAck => return HistoryFrameOutcome::Continue,
-        MessageType::Heartbeat => {
-            return if answer_history_heartbeat(stream, message, session_id).await {
-                HistoryFrameOutcome::Continue
-            } else {
-                HistoryFrameOutcome::Close
-            };
-        }
+        // Every other frame keeps the `serde_json::Value` payload its handler
+        // inspects, materialised exactly as the whole-frame decode used to; a
+        // payload that cannot be materialised closes the connection, as a frame
+        // that never decoded did.
         _ => {
-            refuse_history_frame(
-                stream,
-                message_id,
-                session_id,
-                "unsupported history message",
-            )
-            .await;
-            return HistoryFrameOutcome::Close;
+            let Ok(message) = message.into_envelope() else {
+                let reason = "invalid frame payload";
+                refuse_history_frame(stream, message_id, session_id, reason).await;
+                return HistoryFrameOutcome::Close;
+            };
+            match message.message_type {
+                MessageType::Error => tick_history_error(inbound, message).await,
+                MessageType::HeartbeatAck => return HistoryFrameOutcome::Continue,
+                MessageType::Heartbeat => {
+                    return if answer_history_heartbeat(stream, message, session_id).await {
+                        HistoryFrameOutcome::Continue
+                    } else {
+                        HistoryFrameOutcome::Close
+                    };
+                }
+                _ => {
+                    refuse_history_frame(
+                        stream,
+                        message_id,
+                        session_id,
+                        "unsupported history message",
+                    )
+                    .await;
+                    return HistoryFrameOutcome::Close;
+                }
+            }
         }
     };
     match outcome {

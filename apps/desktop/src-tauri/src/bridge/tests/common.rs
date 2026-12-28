@@ -2,6 +2,20 @@
 
 use super::*;
 
+/// `message` as the raw envelope the bridge's market-frame readers decode: the
+/// payload stays the JSON text the wire carried.
+pub(super) fn raw_envelope(message: Envelope) -> RawEnvelope {
+    let payload = serde_json::to_string(&message.payload).expect("the payload encodes");
+    RawEnvelope {
+        v: message.v,
+        message_type: message.message_type,
+        id: message.id,
+        session_id: message.session_id,
+        sent_at_ms: message.sent_at_ms,
+        payload: serde_json::value::RawValue::from_string(payload).expect("payload encodes"),
+    }
+}
+
 pub(super) fn broker_symbol(symbol: &str) -> BrokerSymbol {
     BrokerSymbol {
         symbol: symbol.into(),

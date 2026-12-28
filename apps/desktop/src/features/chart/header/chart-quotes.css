@@ -3,6 +3,7 @@
   display: flex;
   gap: 7px;
   margin-left: auto;
+  contain: layout style;
 }
 
 .quote-cards div {
@@ -27,4 +28,5 @@
   font:
     12px ui-monospace,
     monospace;
+  font-variant-numeric: tabular-nums;
 }

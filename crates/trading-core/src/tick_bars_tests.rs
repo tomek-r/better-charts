@@ -733,6 +733,153 @@ fn no_ticks_build_no_range_bars() {
     assert!(bars.is_empty());
 }
 
+/// A walk that leaves a range bar upwards over the ranges a tick jumps, breaks one downwards, and
+/// steps up through two bars after it: every way a range bar can open or close.
+fn gap_and_break_walk() -> Vec<PricedTick> {
+    vec![
+        priced_tick(FIRST_TICK_MS, "1.0850"),
+        priced_tick(FIRST_TICK_MS, "1.0885"),
+        priced_tick(FIRST_TICK_MS, "1.0886"),
+        priced_tick(FIRST_TICK_MS + MILLISECONDS_PER_SECOND, "1.0850"),
+        priced_tick(FIRST_TICK_MS + 2 * MILLISECONDS_PER_SECOND, "1.0851"),
+        priced_tick(FIRST_TICK_MS + 3 * MILLISECONDS_PER_SECOND, "1.0862"),
+    ]
+}
+
+#[test]
+fn counting_no_range_ticks_counts_no_bar_and_holds_no_forming_bar() {
+    assert_eq!(
+        count_range_bars(None, &[], range_size(TEN_TICK_RANGE)),
+        (0, None)
+    );
+}
+
+#[test]
+fn counting_one_range_tick_counts_no_closed_bar_and_holds_that_tick_forming() {
+    let ticks = [priced_tick(FIRST_TICK_MS, "1.0850")];
+
+    let (closed_bars, forming) = count_range_bars(None, &ticks, range_size(TEN_TICK_RANGE));
+
+    assert_eq!(closed_bars, 0);
+    assert_eq!(
+        forming,
+        range_bars(&ticks, range_size(TEN_TICK_RANGE))
+            .last()
+            .copied()
+    );
+}
+
+#[test]
+fn counting_range_bars_counts_the_closed_bars_the_walk_builds_and_the_bar_it_holds_forming() {
+    let walk = gap_and_break_walk();
+    let range = range_size(TEN_TICK_RANGE);
+    let bars = range_bars(&walk, range);
+    assert!(bars.len() > 2, "the walk closes bars and holds one forming");
+
+    let (closed_bars, forming) = count_range_bars(None, &walk, range);
+
+    assert_eq!(closed_bars, bars.len() - 1);
+    assert_eq!(forming, bars.last().copied());
+}
+
+#[test]
+fn counting_range_bars_from_the_forming_bar_a_page_left_counts_the_whole_walk() {
+    let walk = gap_and_break_walk();
+    let range = range_size(TEN_TICK_RANGE);
+    let bars = range_bars(&walk, range);
+
+    for split in 0..=walk.len() {
+        let (earlier, later) = walk.split_at(split);
+        let (closed_earlier, forming_earlier) = count_range_bars(None, earlier, range);
+        let (closed_later, forming_later) = count_range_bars(forming_earlier, later, range);
+
+        assert_eq!(
+            closed_earlier + closed_later,
+            bars.len() - 1,
+            "the closed bars counted from the split at tick {split}"
+        );
+        assert_eq!(
+            forming_later,
+            bars.last().copied(),
+            "the bar still forming when the walk continues from tick {split}"
+        );
+    }
+}
+
+/// The instants and prices of `ticks`, as a read holding them in columns keeps them.
+fn prices_of(ticks: &[PricedTick]) -> Vec<(i64, Decimal)> {
+    ticks
+        .iter()
+        .map(|tick| (tick.time_ms, tick.price))
+        .collect()
+}
+
+/// `ticks` with every tick carrying a trade of one lot at its own instant and price.
+fn traded(ticks: Vec<PricedTick>) -> Vec<PricedTick> {
+    ticks
+        .into_iter()
+        .map(|tick| PricedTick {
+            trade: Some(FootprintTick {
+                time_ms: tick.time_ms,
+                price: tick.price,
+                volume: Decimal::ONE,
+                side: TickSide::Buy,
+            }),
+            ..tick
+        })
+        .collect()
+}
+
+#[test]
+fn counting_range_bars_from_prices_counts_the_bars_counting_the_ticks_counts() {
+    let walk = gap_and_break_walk();
+    let range = range_size(TEN_TICK_RANGE);
+    let prices = prices_of(&walk);
+
+    for split in 0..=walk.len() {
+        let (earlier, later) = walk.split_at(split);
+        let (prices_earlier, prices_later) = prices.split_at(split);
+        let from_ticks = count_range_bars(None, earlier, range);
+        let from_prices = count_range_bars_from_prices(None, prices_earlier, range);
+
+        assert_eq!(
+            from_prices, from_ticks,
+            "the bars counted from the prices of the ticks before the split at {split}"
+        );
+        assert_eq!(
+            count_range_bars_from_prices(from_prices.1, prices_later, range),
+            count_range_bars(from_ticks.1, later, range),
+            "the bars counted on from the split at {split}"
+        );
+    }
+}
+
+#[test]
+fn building_range_bars_from_prices_builds_the_bars_the_ticks_build() {
+    let range = range_size(TEN_TICK_RANGE);
+    let schedule = QuoteSchedule::default();
+    let walk = traded(gap_and_break_walk());
+    let prices = prices_of(&walk);
+    let fold = whole_tick_bar_fold_without_trades(&walk, TickGrouping::Range(range), &schedule);
+    let bars = fold.bars;
+    assert!(bars.len() > 2, "the walk closes bars and holds one forming");
+
+    assert_eq!(
+        whole_range_bars_from_prices(&prices, range),
+        bars,
+        "the prices build the bars the ticks build"
+    );
+    assert_eq!(
+        whole_range_bars_from_prices(&prices, range),
+        range_bars(&walk, range),
+        "a trade on a tick prices no bar"
+    );
+    assert!(
+        whole_range_bars_from_prices(&[], range).is_empty(),
+        "no price builds no bar"
+    );
+}
+
 #[test]
 fn a_range_read_holds_every_tick_back_and_builds_the_whole_series() {
     let priced = bid_priced(&rising_ticks(FIRST_TICK_MS, 4, FIRST_PRICE));
@@ -943,6 +1090,31 @@ fn a_seconds_tick_of_a_block_older_than_the_forming_bar_is_dropped() {
     .bars;
 
     assert_eq!(bars, vec![forming.bar]);
+}
+
+#[test]
+fn a_fold_without_trades_builds_the_same_bars_and_holds_no_trade() {
+    let ticks = [
+        traded_tick(second_ms(0), "1.0850"),
+        traded_tick(second_ms(1), "1.0851"),
+        traded_tick(second_ms(2), "1.0857"),
+    ];
+    let schedule = QuoteSchedule::default();
+
+    for grouping in [
+        TickGrouping::Ticks(2),
+        TickGrouping::Seconds(SECONDS_PER_BAR),
+        TickGrouping::Range(range_size(ONE_TICK_RANGE)),
+    ] {
+        let with_trades = whole_tick_bar_fold(&ticks, grouping, &schedule);
+        let without_trades = whole_tick_bar_fold_without_trades(&ticks, grouping, &schedule);
+
+        assert_eq!(without_trades.bars, with_trades.bars);
+        assert!(
+            without_trades.bar_trades.is_empty(),
+            "a fold that keeps no trades holds no entry per bar"
+        );
+    }
 }
 
 #[test]

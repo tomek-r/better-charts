@@ -88,6 +88,16 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
   private configuredMinimumWidth = 0;
   /** Widest axis width needed so far; never lowered while this series is shown. */
   private heldAxisWidth = 0;
+  /**
+   * Whether the post-paint read that settled the axis width has run. A quote whose tags stay within the held
+   * width then keeps that width without scheduling another frame.
+   */
+  private axisWidthSettled = false;
+  /** The symbol tag's layout, kept until the symbol or the font moves so a quote tick leaves it alone. */
+  private symbolLayout: { readonly key: string; readonly layout: TagLayout } = {
+    key: '',
+    layout: { width: 0, glyphs: [] },
+  };
   /** Formatted tag texts and layouts, kept until prices, symbol or font move. */
   private texts: TagTexts = {
     key: '',
@@ -117,12 +127,32 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
 
   /** Mirror the owner's quotes in; the tags follow the prices themselves. */
   update(state: Readonly<PriceAxisTagsState>): void {
+    if (this.applyState(state)) {
+      this.requestUpdate?.();
+    }
+  }
+
+  /**
+   * Mirrors the quotes in when the caller's native price-line mutation already scheduled a Light
+   * repaint: that repaint runs every primitive's `updateAllViews`, which redraws the tags, so the
+   * full invalidation that would lay the whole chart out again is not asked for.
+   */
+  updateForPendingRepaint(state: Readonly<PriceAxisTagsState>): void {
+    this.applyState(state);
+  }
+
+  /** Mirrors the prices in and reserves the width their tags need; answers whether either price moved. */
+  private applyState(state: Readonly<PriceAxisTagsState>): boolean {
     const changed = this.state.ask !== state.ask || this.state.bid !== state.bid;
     this.state.ask = state.ask;
     this.state.bid = state.bid;
     if (changed) {
-      this.tagsChanged();
+      this.reserveAxisWidthForTags();
+      if (!this.axisWidthSettled) {
+        this.holdAxisWidthAfterPaint();
+      }
     }
+    return changed;
   }
 
   /** The chart's symbol; the symbol tag follows it, so a new instrument re-lays it out at once. */
@@ -131,12 +161,14 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
       return;
     }
     this.symbol = symbol;
+    this.axisWidthSettled = false;
     this.tagsChanged();
   }
 
   /** The colours the Bid and ask setting names, and whether the symbol name tag is drawn. */
   applyOptions(options: Partial<PriceAxisTagsOptions>): void {
     this.options = { ...this.options, ...options };
+    this.axisWidthSettled = false;
     this.tagsChanged();
   }
 
@@ -149,6 +181,7 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
     super.attached(params);
     this.configuredMinimumWidth = params.series.priceScale().options().minimumWidth;
     this.heldAxisWidth = this.configuredMinimumWidth;
+    this.axisWidthSettled = false;
   }
 
   detached(): void {
@@ -158,6 +191,7 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
     this.widthFrame = 0;
     this.configuredMinimumWidth = 0;
     this.heldAxisWidth = 0;
+    this.axisWidthSettled = false;
     this.state.ask = undefined;
     this.state.bid = undefined;
   }
@@ -183,7 +217,9 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
   private tagsChanged(): void {
     this.reserveAxisWidthForTags();
     this.requestUpdate?.();
-    this.holdAxisWidthAfterPaint();
+    if (!this.axisWidthSettled) {
+      this.holdAxisWidthAfterPaint();
+    }
   }
 
   /** Centre of a tag's box when it is drawn, NaN when it has no text or its box leaves the pane. */
@@ -237,6 +273,7 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
     const shown = TAG_SIDES.some((side) => !Number.isNaN(this.shownY[side]));
     const width = Math.max(scale.width(), shown ? this.texts.widestWidth : 0);
     this.raiseAxisWidth(scale, width);
+    this.axisWidthSettled = true;
   }
 
   private raiseAxisWidth(scale: IPriceScaleApi, width: number): void {
@@ -259,6 +296,9 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
       return;
     }
     const { widestWidth } = this.tagTexts();
+    if (widestWidth > this.heldAxisWidth) {
+      this.axisWidthSettled = false;
+    }
     this.raiseAxisWidth(scale, widestWidth);
   }
 
@@ -268,6 +308,7 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
    */
   releaseAxisWidth(): void {
     this.heldAxisWidth = this.configuredMinimumWidth;
+    this.axisWidthSettled = false;
     const scale = this.series?.priceScale();
     if (scale !== undefined && scale.options().minimumWidth !== this.configuredMinimumWidth) {
       scale.applyOptions({ minimumWidth: this.configuredMinimumWidth });
@@ -312,11 +353,22 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
     const layouts = {
       ask: tagLayout(ask, font, fontSize),
       bid: tagLayout(bid, font, fontSize),
-      symbol: tagLayout(symbol, font, fontSize),
+      symbol: this.symbolLayoutOf(symbol, font, fontSize),
     };
     const priceWidth = Math.max(layouts.ask.width, layouts.bid.width);
     this.texts = { key, font, layouts, priceWidth, widestWidth: Math.max(priceWidth, layouts.symbol.width) };
     return this.texts;
+  }
+
+  /** The symbol tag's layout, kept until the symbol or the font moves so a quote tick leaves it alone. */
+  private symbolLayoutOf(symbol: string, font: string, fontSize: number): TagLayout {
+    const key = `${symbol}|${font}`;
+    if (this.symbolLayout.key === key) {
+      return this.symbolLayout.layout;
+    }
+    const layout = tagLayout(symbol, font, fontSize);
+    this.symbolLayout = { key, layout };
+    return layout;
   }
 
   /** The box each tag is painted in: the Ask and Bid pair share one width, the symbol its own. */

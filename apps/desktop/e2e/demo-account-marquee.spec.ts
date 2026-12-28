@@ -15,7 +15,7 @@ const DEMO_ACCOUNT = {
 const REAL_ACCOUNT_OVERRIDES = { accountTradeMode: 2, accountTradeModeName: 'real' };
 const CONTEST_ACCOUNT_OVERRIDES = { accountTradeMode: 1, accountTradeModeName: 'contest' };
 
-/** The strip's sentences in reading order, as the marquee and the assistive-tech copy must carry them. */
+/** The strip's sentences in reading order, as the static copy and the assistive-tech copy must carry them. */
 const NOTICE_SENTENCES = [
   'Demo account. No real money is involved.',
   "Orders here use your broker's demo funds.",
@@ -28,36 +28,47 @@ const TOP_BAR_HEIGHT = 68;
 
 const noticeStrip = (page: Page): Locator => page.locator('.demo-notice');
 
-const columnGap = (marquee: Locator): Promise<number> =>
-  marquee.evaluate((element) => Number.parseFloat(getComputedStyle(element).columnGap));
+const columnGap = (copy: Locator): Promise<number> =>
+  copy.evaluate((element) => Number.parseFloat(getComputedStyle(element).columnGap));
 
-/** The one decorative copy of the notice: all three sentences share a single moving element. */
-async function expectOneMovingNotice(strip: Locator): Promise<Locator> {
-  const marquee = strip.locator('[aria-hidden="true"]');
-  await expect(marquee).toHaveCount(1);
-  // The sentences ride in one row, in order, spaced by the gap and nothing else.
-  await expect(marquee.locator('.demo-notice-sentence')).toHaveText(NOTICE_SENTENCES);
-  await expect(marquee).toHaveCSS('white-space', 'nowrap');
-  await expect(marquee).toHaveCSS('font-size', '10px');
-  await expect(marquee).toHaveCSS('animation-name', 'demo-notice-scroll');
-  await expect(marquee).toHaveCSS('animation-duration', '60s');
-  const playStates = await marquee.evaluate((element) => element.getAnimations().map(({ playState }) => playState));
-  expect(playStates).toEqual(['running']);
-  return marquee;
+/** The one decorative copy of the notice: all three sentences share a single element that never moves. */
+async function expectOneStaticNotice(strip: Locator): Promise<Locator> {
+  const copy = strip.locator('[aria-hidden="true"]');
+  await expect(copy).toHaveCount(1);
+  // The sentences sit in one row, in order, spaced by the gap and nothing else.
+  await expect(copy.locator('.demo-notice-sentence')).toHaveText(NOTICE_SENTENCES);
+  await expect(copy).toHaveCSS('white-space', 'nowrap');
+  await expect(copy).toHaveCSS('font-size', '10px');
+  await expect(copy).toHaveCSS('animation-name', 'none');
+  // The compositor has nothing to wake for: nothing runs on the copy while a demo account is shown.
+  expect(await copy.evaluate((element) => element.getAnimations().length)).toBe(0);
+  return copy;
+}
+
+/** The one-sentence states (narrow window, reduced motion): the first sentence alone, centred in the strip. */
+async function expectFirstSentenceCentered(strip: Locator): Promise<void> {
+  const sentences = strip.locator('[aria-hidden="true"] .demo-notice-sentence');
+  await expect(sentences).toHaveText(NOTICE_SENTENCES);
+  await expect(sentences.nth(0)).toBeVisible();
+  await expect(sentences.nth(1)).toBeHidden();
+  await expect(sentences.nth(2)).toBeHidden();
+  const first = (await sentences.nth(0).boundingBox())!;
+  const band = (await strip.boundingBox())!;
+  expect(Math.abs(first.x + first.width / 2 - (band.x + band.width / 2))).toBeLessThanOrEqual(2);
 }
 
 // The owner's feedback: the strip overlays the bar instead of reserving a band in it, so the notice
 // arriving with the first account snapshot may move neither the bar nor the chart below it.
-test('a demo account scrolls the notice across an absolute strip inside the top bar', async ({ page }) => {
+test('a demo account shows a static centered notice inside the top bar', async ({ page }) => {
   const collected = await gotoWithStub(page);
   const strip = noticeStrip(page);
   await expect(strip).toBeVisible();
   await expect(strip).toHaveCSS('position', 'absolute');
   // Chrome, not a control: clicks and the keyboard pass through the strip.
   await expect(strip).toHaveCSS('pointer-events', 'none');
-  // Assistive tech reads the three sentences once, in order; the scrolling copy beside it is decoration.
+  // Assistive tech reads the three sentences once, in order; the visible copy beside it is decoration.
   await expect(strip.locator('.demo-notice-readable')).toHaveText(READABLE_NOTICE);
-  await expectOneMovingNotice(strip);
+  const copy = await expectOneStaticNotice(strip);
   await expect(strip.locator('a, button, input, select, textarea, [tabindex]')).toHaveCount(0);
   const bar = (await page.locator('header.topbar').boundingBox())!;
   const band = (await strip.boundingBox())!;
@@ -65,35 +76,45 @@ test('a demo account scrolls the notice across an absolute strip inside the top 
   expect(band.height).toBe(STRIP_HEIGHT);
   // Anchored to the bar's bottom edge, inside the bar rather than below it.
   expect(Math.abs(band.y + band.height - (bar.y + bar.height))).toBeLessThanOrEqual(1);
+  // The copy rests centred in the strip instead of sliding across it.
+  const { x, width } = (await copy.boundingBox())!;
+  expect(Math.abs(x + width / 2 - (band.x + band.width / 2))).toBeLessThanOrEqual(2);
   // And there it stays clear of the bar's controls, so it can never cover a click target.
   const actions = (await page.locator('.topbar-actions').boundingBox())!;
   expect(actions.y + actions.height).toBeLessThanOrEqual(band.y);
   expectNoErrors(collected);
 });
 
-// The owner's window: the strip is far wider than the sentence row, so the loop must not depend on
-// the sentences being repeated into a track as wide as the window.
-test('at a 2000px wide window the sentences still cycle in one moving copy', async ({ page }) => {
+// The owner's window: the strip is far wider than the sentence row, so nothing is repeated into a
+// track that spans the window and everything still fits in one centred row.
+test('at a 2000px wide window all three sentences sit centred in one static copy', async ({ page }) => {
   await page.setViewportSize({ width: 2000, height: 900 });
   await gotoWithStub(page);
   const strip = noticeStrip(page);
   await expect(strip).toBeVisible();
-  const marquee = await expectOneMovingNotice(strip);
+  const copy = await expectOneStaticNotice(strip);
   const band = (await strip.boundingBox())!;
   expect(band.width).toBeGreaterThan(1900);
-  expect(await columnGap(marquee)).toBeGreaterThan(300);
-  // Exactly one moving element, not a track repeated until it fills the window.
+  // Sentences sit on one row behind a clamped gap, not a track repeated until it fills the window.
+  expect(await columnGap(copy)).toBe(120);
   await expect(strip.locator('.demo-notice-text')).toHaveCount(1);
-  // Still animating at that width, not stalled in a start or end state.
-  expect(await marquee.evaluate((element) => element.getAnimations().length)).toBeGreaterThan(0);
+  const sentences = copy.locator('.demo-notice-sentence');
+  await expect(sentences.nth(0)).toBeVisible();
+  await expect(sentences.nth(1)).toBeVisible();
+  await expect(sentences.nth(2)).toBeVisible();
+  const { x, width } = (await copy.boundingBox())!;
+  expect(Math.abs(x + width / 2 - (band.x + band.width / 2))).toBeLessThanOrEqual(2);
 });
 
-// The gap scales with the strip's width: tight on a small window, roomy on a big one.
-test('at an 800px wide window the sentences sit closer together', async ({ page }) => {
-  await page.setViewportSize({ width: 800, height: 900 });
+// A narrow window keeps the first sentence only: the follow-on sentences would run past the strip's
+// edges, and the one that stays still rests centred.
+test('at a 700px wide window only the first sentence stays, centred', async ({ page }) => {
+  await page.setViewportSize({ width: 700, height: 900 });
   await gotoWithStub(page);
-  const marquee = await expectOneMovingNotice(noticeStrip(page));
-  expect(await columnGap(marquee)).toBeLessThan(140);
+  const strip = noticeStrip(page);
+  await expect(strip).toBeVisible();
+  await expectOneStaticNotice(strip);
+  await expectFirstSentenceCentered(strip);
 });
 
 test('the strip takes no layout space for a real or a demo account', async ({ page }) => {
@@ -136,17 +157,10 @@ test('reduced motion shows the first sentence only, static and centred', async (
   await gotoWithStub(page);
   const strip = noticeStrip(page);
   await expect(strip).toBeVisible();
-  const marquee = strip.locator('[aria-hidden="true"]');
-  await expect(marquee).toHaveCount(1);
-  await expect(marquee).toHaveCSS('animation-name', 'none');
-  expect(await marquee.evaluate((element) => element.getAnimations().length)).toBe(0);
+  const copy = strip.locator('[aria-hidden="true"]');
+  await expect(copy).toHaveCount(1);
+  await expect(copy).toHaveCSS('animation-name', 'none');
+  expect(await copy.evaluate((element) => element.getAnimations().length)).toBe(0);
   // The follow-on sentences are hidden, so the static strip never runs past its edge.
-  const sentences = marquee.locator('.demo-notice-sentence');
-  await expect(sentences).toHaveText(NOTICE_SENTENCES);
-  await expect(sentences.nth(0)).toBeVisible();
-  await expect(sentences.nth(1)).toBeHidden();
-  await expect(sentences.nth(2)).toBeHidden();
-  const copy = (await sentences.nth(0).boundingBox())!;
-  const band = (await strip.boundingBox())!;
-  expect(Math.abs(copy.x + copy.width / 2 - (band.x + band.width / 2))).toBeLessThanOrEqual(2);
+  await expectFirstSentenceCentered(strip);
 });

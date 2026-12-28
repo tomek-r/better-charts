@@ -125,11 +125,12 @@ impl TradeRule {
 /// reads as tick volume rather than as the real volume their quote counts would pass for.
 pub fn footprint_trade(tick: &MarketTick, rule: TradeRule) -> Option<FootprintTick> {
     let volume = rule.weight(tick)?;
+    let traded_price = rule.traded_price(tick)?;
     Some(FootprintTick {
         time_ms: tick.time_ms,
-        price: rule.traded_price(tick)?,
+        price: traded_price,
         volume,
-        side: trade_side(tick),
+        side: trade_side_with_traded(tick, rule.basis, traded_price),
     })
 }
 
@@ -164,6 +165,17 @@ fn counts_as_trade(tick: &MarketTick) -> bool {
     tick.volume != 0 || tick.flags & TICK_FLAG_BID != 0
 }
 
+/// The side the tick trades on, with the price it traded at read already: the side its flags name,
+/// or — when they name none, neither or both — the side the quote rule reads. A last-built symbol
+/// trades at its own last price, so reading it once here is what keeps the price from being parsed a
+/// second time for the side.
+fn trade_side_with_traded(tick: &MarketTick, basis: PriceBasis, traded_price: Decimal) -> TickSide {
+    match TickSide::from_flags(tick.flags) {
+        TickSide::Unknown => quote_rule_side_with_traded(tick, basis, traded_price),
+        side => side,
+    }
+}
+
 /// The side the tick trades on: the side its flags name, or — when they name none, neither or both —
 /// the side the quote rule reads from its own prices.
 fn trade_side(tick: &MarketTick) -> TickSide {
@@ -173,7 +185,33 @@ fn trade_side(tick: &MarketTick) -> TickSide {
     }
 }
 
-/// The side the tick's own last price names against its own bid/ask mid, the quote rule of Lee and
+/// The side the quote rule reads for a tick whose traded price `traded_price` is read already: a
+/// last-built symbol trades at its own last price, so the rule compares that price instead of reading
+/// the wire text again, while a bid-built symbol trades at its bid, which says nothing of the last
+/// price the rule compares, so its flags and its own prices name its side.
+fn quote_rule_side_with_traded(
+    tick: &MarketTick,
+    basis: PriceBasis,
+    traded_price: Decimal,
+) -> TickSide {
+    match basis {
+        PriceBasis::Last => quote_rule_side_of_last(tick, traded_price),
+        PriceBasis::Bid => trade_side(tick),
+    }
+}
+
+/// The side the tick's own last price names against its own bid/ask mid: the quote rule of
+/// [`quote_rule_side_of_last`], reading the last price off the tick's wire text.
+///
+/// A tick without a last price names no side here.
+fn quote_rule_side(tick: &MarketTick) -> TickSide {
+    let Some(last) = positive_decimal(&tick.last) else {
+        return TickSide::Unknown;
+    };
+    quote_rule_side_of_last(tick, last)
+}
+
+/// The side the last price `last` names against the tick's own bid/ask mid, the quote rule of Lee and
 /// Ready: above the mid the trade took the ask, below it the bid.
 ///
 /// The comparison keeps a half point of tolerance around the mid, because a feed may report a last
@@ -182,10 +220,9 @@ fn trade_side(tick: &MarketTick) -> TickSide {
 /// strictly, such a last is above its mid on every tick, which names every tick a buy and leaves every
 /// delta positive; read with the tolerance it names no side, and the tick rule decides the trade.
 ///
-/// A tick without a last price, or without both a bid and an ask to take a mid from, names no side
-/// here.
-fn quote_rule_side(tick: &MarketTick) -> TickSide {
-    let (Some(last), Some(mid)) = (positive_decimal(&tick.last), mid_price(tick)) else {
+/// A tick without both a bid and an ask to take a mid from names no side here.
+fn quote_rule_side_of_last(tick: &MarketTick, last: Decimal) -> TickSide {
+    let Some(mid) = mid_price(tick) else {
         return TickSide::Unknown;
     };
     let half_point = half_point_of(last);

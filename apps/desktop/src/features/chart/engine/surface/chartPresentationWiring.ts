@@ -70,8 +70,8 @@ export interface ChartPresentationInput {
   readonly staysInDrawingMode: () => boolean;
   readonly panesChanged: () => void;
   readonly resetView: () => void;
-  /** The bars on screen changed, so the live bar's owner re-reads them. */
-  readonly barsChanged: () => void;
+  /** The bars on screen changed, so the live bar's owner re-reads them; `appended` is false for an in-place tick. */
+  readonly barsChanged: (appended?: boolean) => void;
   /**
    * The live bar the chart feeds, read when a held candle is discarded: it is built after the history
    * that discards through it, so the history reaches it only when a candle arrives.
@@ -322,8 +322,8 @@ function createLiveBars(input: ChartPresentationInput, syncedView: SyncedView): 
     isDisposed: input.isRemoved,
     resetView: input.resetView,
     // The live candle has moved the pane by now, so the follower realigns after the chart caught up with it.
-    barsChanged: () => {
-      input.barsChanged();
+    barsChanged: (appended) => {
+      input.barsChanged(appended);
       syncedView.barsChanged();
     },
     liveBarChanged: () => input.chartIndicators.runtime.liveBarChanged(),

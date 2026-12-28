@@ -12,6 +12,7 @@
   "scripts": {
     "build": "pnpm --filter better-charts build",
     "dev": "pnpm --filter better-charts dev",
+    "dev:devtools": "pnpm --filter better-charts tauri:devtools",
     "test:unit": "pnpm --filter better-charts test:unit",
     "test:e2e": "pnpm --filter better-charts test:e2e",
     "test:mutation": "pnpm run --sequential --no-bail \"/^test:mutation:/\"",

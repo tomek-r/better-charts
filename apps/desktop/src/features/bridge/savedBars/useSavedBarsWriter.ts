@@ -16,6 +16,11 @@ interface BarsToSave {
   newestMs: number;
 }
 
+/** The identity of one saved picture: the account, symbol and interval its bars are cached under. */
+function savedPictureKeyOf(target: SavedBarsTarget): string {
+  return `${target.accountKey}|${target.symbol}|${target.interval}`;
+}
+
 function barsToSaveOf(chartRef: ChartWorkspaceState['chart'], session: BridgeSessionHandles): BarsToSave | undefined {
   const symbol = session.currentSymbol.current;
   const interval = session.currentTimeframe.current;
@@ -48,7 +53,9 @@ function barsToSaveOf(chartRef: ChartWorkspaceState['chart'], session: BridgeSes
 export function useSavedBarsWriter(workspace: SavedBarsWorkspace, session: BridgeSessionHandles, hidden = false): void {
   const { chart, chartBridge } = workspace;
   const warnedRef = useRef(false);
+  const lastSavedKeyRef = useRef<string | undefined>(undefined);
   const lastSavedNewestMsRef = useRef<number | undefined>(undefined);
+  const lastSavedCountRef = useRef<number | undefined>(undefined);
   const wasHiddenRef = useRef(hidden);
   const saveNowRef = useRef<() => void>(() => undefined);
 
@@ -62,9 +69,18 @@ export function useSavedBarsWriter(workspace: SavedBarsWorkspace, session: Bridg
     };
 
     const saveBars = (bars: BarsToSave): void => {
+      lastSavedKeyRef.current = savedPictureKeyOf(bars.target);
       lastSavedNewestMsRef.current = bars.newestMs;
+      lastSavedCountRef.current = bars.candles.length;
       saveChartBars(chartBridge, bars.target, bars.candles).catch(reportSaveFailure);
     };
+
+    // A range scroll republishes the snapshot with the same window, so only bars that differ from the last
+    // save are worth the round trip and the cache write.
+    const sameSavedPicture = (bars: BarsToSave): boolean =>
+      savedPictureKeyOf(bars.target) === lastSavedKeyRef.current &&
+      bars.newestMs === lastSavedNewestMsRef.current &&
+      bars.candles.length === lastSavedCountRef.current;
 
     const saveNow = (): void => {
       const bars = barsToSaveOf(chart, session);
@@ -74,9 +90,9 @@ export function useSavedBarsWriter(workspace: SavedBarsWorkspace, session: Bridg
     };
     saveNowRef.current = saveNow;
 
-    const saveIfNewestMoved = (): void => {
+    const saveIfChanged = (): void => {
       const bars = barsToSaveOf(chart, session);
-      if (bars === undefined || bars.newestMs === lastSavedNewestMsRef.current) {
+      if (bars === undefined || sameSavedPicture(bars)) {
         return;
       }
       saveBars(bars);
@@ -84,10 +100,10 @@ export function useSavedBarsWriter(workspace: SavedBarsWorkspace, session: Bridg
 
     const unsubscribe = session.stores.market.subscribe((state, previous) => {
       if (state.snapshot !== previous.snapshot) {
-        saveNow();
+        saveIfChanged();
       }
     });
-    const timer = window.setInterval(saveIfNewestMoved, SAVE_PACE_MS);
+    const timer = window.setInterval(saveIfChanged, SAVE_PACE_MS);
     return () => {
       window.clearInterval(timer);
       unsubscribe();

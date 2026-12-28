@@ -30,7 +30,7 @@ use super::{
 };
 use trading_core::protocol::{
     AccountSnapshot, BarUpdate, Envelope, ErrorCode, HistoryRequest, HistorySnapshot,
-    PortfolioSnapshot, QuoteUpdate, SymbolInfoResult, SymbolSearchResult,
+    PortfolioSnapshot, QuoteUpdate, RawEnvelope, SymbolInfoResult, SymbolSearchResult,
 };
 
 /// The open charts whose older-history page slot awaits `request_id`, each with
@@ -85,8 +85,11 @@ fn awaiting(
 /// `history_snapshot`: publish the market snapshot for every chart the history
 /// reader answered, and queue the chart feed the EA follows once that snapshot
 /// is out.
-pub(crate) async fn history_snapshot(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
-    let Ok(snapshot) = serde_json::from_value::<HistorySnapshot>(message.payload) else {
+pub(crate) async fn history_snapshot(
+    inbound: &Inbound<'_>,
+    message: RawEnvelope,
+) -> InboundOutcome {
+    let Ok(snapshot) = message.deserialize_payload::<HistorySnapshot>() else {
         return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, "invalid history snapshot");
     };
     let mut chart_feed_queued = false;
@@ -257,8 +260,8 @@ fn adopt_held_quote(inbound: &Inbound<'_>, chart: &BridgeState, symbol: &str) {
 
 /// `bar_update`: fold accepted live bars into the market snapshot of every open
 /// chart showing the bar's symbol and timeframe.
-pub(crate) async fn bar_update(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
-    let Ok(update) = serde_json::from_value::<BarUpdate>(message.payload) else {
+pub(crate) async fn bar_update(inbound: &Inbound<'_>, message: RawEnvelope) -> InboundOutcome {
+    let Ok(update) = message.deserialize_payload::<BarUpdate>() else {
         return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, "invalid bar update");
     };
     for chart in inbound.state.open_charts() {
@@ -337,8 +340,8 @@ pub(crate) async fn account_snapshot(inbound: &Inbound<'_>, message: Envelope) -
 /// `quote_update`: offer a fresh quote to every open chart; malformed quotes
 /// are dropped silently, exactly as before, and one `quote-update` goes out when
 /// at least one chart took it.
-pub(crate) async fn quote_update(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
-    let Ok(quote) = serde_json::from_value::<QuoteUpdate>(message.payload) else {
+pub(crate) async fn quote_update(inbound: &Inbound<'_>, message: RawEnvelope) -> InboundOutcome {
+    let Ok(quote) = message.deserialize_payload::<QuoteUpdate>() else {
         return InboundOutcome::Continue;
     };
     let mut accepted = None;

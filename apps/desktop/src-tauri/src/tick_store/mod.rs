@@ -134,3 +134,26 @@ pub(crate) async fn clear_tick_store(
 
 #[cfg(all(test, not(windows)))]
 mod command_tests;
+
+/// The tick block codec, forwarded for the profiling tests that measure it: `block` stays private
+/// to the store, so no product path holds a tick block of its own.
+#[cfg(test)]
+pub(crate) mod profiled_blocks {
+    use trading_core::protocol::MarketTick;
+
+    /// The block of `ticks` as the store writes it, or `None` when a tick cannot be encoded.
+    pub(crate) fn encode(ticks: &[MarketTick]) -> Option<Vec<u8>> {
+        super::block::encode(ticks).ok()
+    }
+
+    /// The ticks of `block` inside `valid_range` that fall in `query_range`, up to `max_ticks` of
+    /// them, and whether the query held a tick past that limit.
+    pub(crate) fn decode_range(
+        block: &[u8],
+        valid_range: (i64, i64),
+        query_range: (i64, i64),
+        max_ticks: usize,
+    ) -> Option<(Vec<MarketTick>, bool)> {
+        super::block::decode_range(block, valid_range, query_range, max_ticks)
+    }
+}

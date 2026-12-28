@@ -194,7 +194,7 @@ export class ChartController {
       staysInDrawingMode: () => this.staysInDrawingMode,
       panesChanged: () => this.ownPanesChanged(),
       resetView: () => this.resetView(),
-      barsChanged: () => this.afterBarsChanged(),
+      barsChanged: (appended?: boolean) => this.afterBarsChanged(appended === false),
       liveBars: () => this.liveBars,
     });
     this.tools = parts.tools;
@@ -279,7 +279,7 @@ export class ChartController {
   candleUpdateCount = (): number => this.liveBars.updateCount();
 
   resetView(): void {
-    if (!this.bars.length || this.removed) {
+    if (!this.data.bars.length || this.removed) {
       return;
     }
     // A reset is the view the user asked for as the new starting point, so no step may lead back past it.
@@ -425,7 +425,7 @@ export class ChartController {
   crosshairStyle = (): ChartSizedLineAppearance => this.appearance.crosshairStyle();
   /** UTC now as the broker's ticks tell it; the desktop clock until a live tick and the broker's offset are known. */
   clockNowMs = (): number => this.readouts.clockNowMs();
-  getData = (): readonly RenderBar[] => this.bars;
+  getData = (): readonly RenderBar[] => this.data.bars;
   /** The bar facts a time scale, a slot or a preview date is read against: the bars, their timeframe and the last one. */
   get timeModel(): TimeModel {
     return this.data;
@@ -440,11 +440,21 @@ export class ChartController {
   }
   /** Re-applies theme-sensitive palette colors across chart overlays, masks, and axis primitives. */
   refreshTheme = (): void => this.onRefreshTheme();
-  setBidAskPrices(ask?: number, bid?: number): void {
-    this.priceLines.setBidAsk(ask, bid);
-    this.refreshOverlays();
-    this.scales.syncCountdown();
+  /**
+   * Applies one live quote: the Bid/Ask prices, the broker clock the quote carries and the countdown tag that
+   * counts it. The countdown resyncs once for the tick, and only when something it reads moved.
+   */
+  applyQuote(ask: number | undefined, bid: number | undefined, quote?: QuoteSnapshot): void {
+    const priceChanged = this.priceLines.setBidAsk(ask, bid);
+    if (quote) {
+      this.readouts.setQuoteClock(quote);
+    }
+    if (priceChanged || quote !== undefined) {
+      this.scales.syncCountdown();
+    }
   }
+  /** The quote's prices alone, on the same hot path as applyQuote: an unchanged pair repaints nothing. */
+  setBidAskPrices = (ask?: number, bid?: number): void => this.applyQuote(ask, bid);
   setQuoteClock(quote?: QuoteSnapshot): void {
     this.readouts.setQuoteClock(quote);
     this.scales.syncCountdown();
@@ -501,14 +511,9 @@ export class ChartController {
     this.tools.disposeTools();
     this.view.destroy();
     this.observer.disconnect();
-    this.liveBars.destroy();
-    this.readouts.destroy();
-    this.scaleControls.destroy();
+    [this.liveBars, this.readouts, this.scaleControls].forEach((part) => part.destroy());
     [this.pointer.labels, this.priceTags, this.primitive].forEach((p) => this.candles.detachPrimitive(p));
-    this.stacking.destroy();
-    this.chartIndicators.destroy();
-    this.chartTypeBars.destroy();
-    this.data.destroy();
+    [this.stacking, this.chartIndicators, this.chartTypeBars, this.data].forEach((part) => part.destroy());
     this.chart.remove();
     this.devTestApiHandle?.remove();
   }
@@ -529,18 +534,15 @@ export class ChartController {
     this.refreshOverlays();
   }
 
-  /** Brings everything that reads the bars up to date after they changed. */
-  private afterBarsChanged(): void {
+  /** Brings everything that reads the bars up to date; an in-place tick leaves the overlays' layout alone. */
+  private afterBarsChanged(liveInPlace = false): void {
     this.priceLines.setDrawnClose(this.data.drawnQuoteClose());
     this.readouts.barsChanged();
-    this.refreshOverlays();
+    if (!liveInPlace) {
+      this.refreshOverlays();
+    }
     this.scales.syncCountdown();
     this.tools.barsChanged();
-  }
-
-  /** Read-only seam onto the bar cache, which BarSeriesController owns and writes. */
-  private get bars(): readonly RenderBar[] {
-    return this.data.bars;
   }
 
   /**

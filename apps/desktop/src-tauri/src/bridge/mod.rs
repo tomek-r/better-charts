@@ -108,6 +108,6 @@ use tokio::{
 use trading_core::protocol::OrderSide;
 #[cfg(test)]
 use trading_core::protocol::{
-    encode_json, BrokerSymbol, Envelope, ErrorCode, ErrorPayload, HelloAckPayload, ReconcileError,
-    ReconcileRequest, ReconcileSnapshot, PROTOCOL_VERSION,
+    encode_json, BrokerSymbol, Envelope, ErrorCode, ErrorPayload, HelloAckPayload, RawEnvelope,
+    ReconcileError, ReconcileRequest, ReconcileSnapshot, PROTOCOL_VERSION,
 };

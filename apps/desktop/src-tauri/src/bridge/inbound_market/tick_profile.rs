@@ -10,14 +10,14 @@ use super::super::{
 use super::{awaiting_page, awaiting_window, Inbound, InboundOutcome};
 use rust_decimal::Decimal;
 use trading_core::protocol::{
-    Envelope, ErrorCode, ErrorPayload, TickHistorySnapshot, TickPriceHistorySnapshot,
+    Envelope, ErrorCode, ErrorPayload, RawEnvelope, TickHistorySnapshot, TickPriceHistorySnapshot,
 };
 
 /// `tick_history_snapshot`: ingest one page of the tick-profile request the frame
 /// answers and drive the progress/finalization state machine of the chart that
 /// awaits it.
-pub(crate) async fn tick_history(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
-    let Ok(snapshot) = serde_json::from_value::<TickHistorySnapshot>(message.payload) else {
+pub(crate) async fn tick_history(inbound: &Inbound<'_>, message: RawEnvelope) -> InboundOutcome {
+    let Ok(snapshot) = message.deserialize_payload::<TickHistorySnapshot>() else {
         return InboundOutcome::ErrorFrame(
             ErrorCode::InvalidMessage,
             "invalid tick history snapshot",
@@ -26,7 +26,10 @@ pub(crate) async fn tick_history(inbound: &Inbound<'_>, message: Envelope) -> In
     answer_tick_page(inbound, AwaitedTickPage::Ticks(snapshot)).await
 }
 
-pub(crate) async fn tick_price_history(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
+pub(crate) async fn tick_price_history(
+    inbound: &Inbound<'_>,
+    message: RawEnvelope,
+) -> InboundOutcome {
     if !*inbound
         .state
         .tick_price_counts
@@ -38,7 +41,7 @@ pub(crate) async fn tick_price_history(inbound: &Inbound<'_>, message: Envelope)
             "price counts not negotiated",
         );
     }
-    let Ok(snapshot) = serde_json::from_value::<TickPriceHistorySnapshot>(message.payload) else {
+    let Ok(snapshot) = message.deserialize_payload::<TickPriceHistorySnapshot>() else {
         return InboundOutcome::ErrorFrame(
             ErrorCode::InvalidMessage,
             "invalid tick price history snapshot",
@@ -825,15 +828,18 @@ mod tests {
         }
     }
 
-    /// The `tick_history_snapshot` frame the EA sends back for `snapshot`.
-    fn snapshot_envelope(snapshot: TickHistorySnapshot) -> Envelope {
-        Envelope {
+    /// The `tick_history_snapshot` frame the EA sends back for `snapshot`, in
+    /// the raw form the market-frame handlers read.
+    fn snapshot_envelope(snapshot: TickHistorySnapshot) -> RawEnvelope {
+        let text = serde_json::to_string(&snapshot).unwrap();
+        let payload = serde_json::value::RawValue::from_string(text).unwrap();
+        RawEnvelope {
             v: PROTOCOL_VERSION,
             message_type: MessageType::TickHistorySnapshot,
-            id: snapshot.request_id.clone(),
+            id: snapshot.request_id,
             session_id: Some(SUPERSEDED_SESSION.into()),
             sent_at_ms: 0,
-            payload: serde_json::to_value(snapshot).unwrap(),
+            payload,
         }
     }
 

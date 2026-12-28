@@ -79,7 +79,7 @@ fn opening() -> TickBarsDraw {
 /// The footprints [`opening`] stores, which every later draw of the chart extends.
 fn footprints_with_opening() -> TickBarFootprints {
     let mut footprints = TickBarFootprints::default();
-    footprints.apply_draw(&opening());
+    footprints.apply_draw(&mut opening());
     footprints
 }
 
@@ -131,7 +131,7 @@ fn an_opening_draws_the_closed_footprints_and_the_forming_one() {
     let mut footprints = TickBarFootprints::default();
     assert!(footprints.is_empty(), "no draw has stored a bar yet");
 
-    let changed = footprints.apply_draw(&opening());
+    let changed = footprints.apply_draw(&mut opening());
 
     assert!(changed);
     assert!(!footprints.is_empty());
@@ -155,7 +155,7 @@ fn an_opening_draws_the_closed_footprints_and_the_forming_one() {
 fn a_live_draw_extends_the_forming_bar_and_closes_it() {
     let mut footprints = footprints_with_opening();
 
-    let changed = footprints.apply_draw(&live_draw());
+    let changed = footprints.apply_draw(&mut live_draw());
 
     assert!(changed, "the bar at 102 closed");
     let closed = footprints.closed_footprints(mintick(), &settings());
@@ -178,9 +178,9 @@ fn a_live_draw_extends_the_forming_bar_and_closes_it() {
 #[test]
 fn a_live_draw_of_the_forming_bar_alone_closes_nothing() {
     let mut footprints = footprints_with_opening();
-    footprints.apply_draw(&live_draw());
+    footprints.apply_draw(&mut live_draw());
 
-    let changed = footprints.apply_draw(&draw(
+    let changed = footprints.apply_draw(&mut draw(
         DrawPhase::Live,
         vec![bar(103, "1.0")],
         vec![vec![trade(103_001, "1.1")]],
@@ -202,7 +202,7 @@ fn a_live_draw_of_the_forming_bar_alone_closes_nothing() {
 fn an_older_draw_puts_its_bars_in_front_of_the_closed_ones() {
     let mut footprints = footprints_with_opening();
 
-    let changed = footprints.apply_draw(&older_draw());
+    let changed = footprints.apply_draw(&mut older_draw());
 
     assert!(changed);
     assert_eq!(
@@ -215,7 +215,7 @@ fn an_older_draw_puts_its_bars_in_front_of_the_closed_ones() {
 fn a_rebuilt_draw_replaces_every_bar() {
     let mut footprints = footprints_with_opening();
 
-    let changed = footprints.apply_draw(&draw(
+    let changed = footprints.apply_draw(&mut draw(
         DrawPhase::Rebuilt,
         vec![bar(200, "1.0"), bar(201, "1.0")],
         vec![vec![trade(200_000, "1.0")], vec![trade(201_000, "1.0")]],
@@ -236,7 +236,7 @@ fn a_rebuilt_draw_replaces_every_bar() {
 #[test]
 fn a_bar_without_trades_is_left_out_of_the_closed_footprints() {
     let mut footprints = TickBarFootprints::default();
-    footprints.apply_draw(&draw(
+    footprints.apply_draw(&mut draw(
         DrawPhase::Opening,
         vec![bar(100, "1.0"), bar(101, "1.0"), bar(102, "1.0")],
         vec![
@@ -260,21 +260,21 @@ fn the_row_basis_holds_the_finished_opening_bars_until_a_rebuilt_draw_replaces_t
 
     assert_eq!(footprints.row_basis(), opening_basis);
 
-    footprints.apply_draw(&live_draw());
+    footprints.apply_draw(&mut live_draw());
     assert_eq!(
         footprints.row_basis(),
         opening_basis,
         "a live draw moves no row"
     );
 
-    footprints.apply_draw(&older_draw());
+    footprints.apply_draw(&mut older_draw());
     assert_eq!(
         footprints.row_basis(),
         opening_basis,
         "an older draw moves no row"
     );
 
-    footprints.apply_draw(&draw(
+    footprints.apply_draw(&mut draw(
         DrawPhase::Rebuilt,
         vec![bar(200, "2.0"), bar(201, "2.1")],
         vec![vec![trade(200_000, "2.0")], vec![trade(201_000, "2.1")]],
@@ -289,9 +289,9 @@ fn the_row_basis_holds_the_finished_opening_bars_until_a_rebuilt_draw_replaces_t
 #[test]
 fn a_draw_that_differs_only_in_its_unfinished_bar_bases_the_rows_the_same() {
     let mut first = TickBarFootprints::default();
-    first.apply_draw(&opening());
+    first.apply_draw(&mut opening());
     let mut second = TickBarFootprints::default();
-    second.apply_draw(&draw(
+    second.apply_draw(&mut draw(
         DrawPhase::Opening,
         vec![bar(100, "1.0"), bar(101, "1.0"), bar(102, "9.9")],
         vec![
@@ -313,7 +313,7 @@ fn a_draw_that_differs_only_in_its_unfinished_bar_bases_the_rows_the_same() {
 fn a_window_of_two_bars_bases_the_rows_on_its_whole_window() {
     let mut footprints = TickBarFootprints::default();
 
-    footprints.apply_draw(&draw(
+    footprints.apply_draw(&mut draw(
         DrawPhase::Opening,
         vec![bar(100, "1.0"), bar(101, "2.0")],
         vec![vec![trade(100_000, "1.0")], vec![trade(101_000, "2.0")]],
@@ -325,7 +325,7 @@ fn a_window_of_two_bars_bases_the_rows_on_its_whole_window() {
 #[test]
 fn changing_the_settings_recomputes_the_closed_footprints() {
     let mut footprints = TickBarFootprints::default();
-    footprints.apply_draw(&draw(
+    footprints.apply_draw(&mut draw(
         DrawPhase::Opening,
         vec![bar(100, "1.0"), bar(101, "1.0")],
         vec![

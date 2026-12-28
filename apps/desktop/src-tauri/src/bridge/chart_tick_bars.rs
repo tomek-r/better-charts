@@ -158,26 +158,31 @@ pub(crate) struct HeldChartTickRead {
     /// started: a mirror that changes mid-read never reprices the bars already on screen.
     basis: PriceBasis,
     read: ChartTickRead,
-    footprints: TickBarFootprints,
+    /// The footprints the draws fed; empty while a range read's chart shows no footprint, which
+    /// keeps its trades in no bar and rebuilds them from the ticks it holds when the footprint turns
+    /// on.
+    pub(crate) footprints: TickBarFootprints,
 }
 
 impl HeldChartTickRead {
     /// The bars a step publishes, named with the open chart, the symbol and the interval the read
     /// draws, the footprint events of the draw it holds, and the page it asks next. Every draw feeds
     /// the footprints first, even while the chart footprint is off, so turning it on later finds the
-    /// bars already drawn.
+    /// bars already drawn — except a range read's, which keeps no trade per tick while the footprint
+    /// is off and rebuilds its series when the footprint turns on.
     fn take_step(&mut self, state: &BridgeState, step: ReadStep) -> ChartTickStep {
-        let (published, footprints) = match &step.draw {
-            Some(draw) => {
-                let footprints = self.footprint_events(state, draw);
-                (step.draw.map(|draw| self.view_of(state, draw)), footprints)
+        let ReadStep { draw, next } = step;
+        let (published, footprints) = match draw {
+            Some(mut draw) => {
+                let footprints = self.footprint_events(state, &mut draw);
+                (Some(self.view_of(state, draw)), footprints)
             }
             None => (None, TickBarFootprintEvents::default()),
         };
         ChartTickStep {
             published,
             footprints,
-            next: step.next.map(|window| ChartTickPage {
+            next: next.map(|window| ChartTickPage {
                 symbol: self.symbol.clone(),
                 window,
             }),
@@ -190,9 +195,17 @@ impl HeldChartTickRead {
     fn footprint_events(
         &mut self,
         state: &BridgeState,
-        draw: &TickBarsDraw,
+        draw: &mut TickBarsDraw,
     ) -> TickBarFootprintEvents {
-        let closed_changed = self.footprints.apply_draw(draw);
+        let closed_changed = if self.stores_draw_trades(state) {
+            self.footprints.apply_draw(draw)
+        } else {
+            // A range read whose footprint is off carries no trade to store, so nothing of this draw
+            // is kept: the ticks the read holds rebuild the series' footprints when the footprint
+            // turns on.
+            self.footprints = TickBarFootprints::default();
+            false
+        };
         let Some((chart, settings)) = self.footprint_chart_settings(state) else {
             return TickBarFootprintEvents::default();
         };
@@ -201,6 +214,36 @@ impl HeldChartTickRead {
             forming: (!draw.bars.is_empty())
                 .then(|| self.footprints.forming_event(&chart, &settings)),
         }
+    }
+
+    /// Whether `draw`'s trades are stored at all: every draw of a read that draws other bars than a
+    /// range read's is stored, even while the footprint is off, so turning it on later finds the bars
+    /// already drawn, while a range read whose footprint is off keeps no trade per tick — the ticks
+    /// it holds rebuild the series' footprints when the footprint turns on.
+    fn stores_draw_trades(&self, state: &BridgeState) -> bool {
+        crate::chart_footprint::is_on(state) || !self.read.is_range()
+    }
+
+    /// Rebuilds the footprints of a range read that kept no trades of its own, so a chart that turned
+    /// its footprint on after the read drew finds the closed bars' window and the forming bar alike;
+    /// answers whether the footprints now hold trades. Every other read's draws fed them already,
+    /// even while the footprint was off.
+    fn load_range_footprints(&mut self, state: &BridgeState) -> bool {
+        if !crate::chart_footprint::is_on(state) {
+            return false;
+        }
+        let Some(mut draw) = self.read.rebuild_range_footprint_draw() else {
+            return false;
+        };
+        self.footprints.apply_draw(&mut draw);
+        !self.footprints.is_empty()
+    }
+
+    /// Keeps the read's collecting of trades in step with whether the chart shows a footprint, which
+    /// is the only reader of them: a range read whose chart shows none keeps no trade per tick.
+    fn sync_trade_collecting(&mut self, state: &BridgeState) {
+        self.read
+            .set_collect_trades(crate::chart_footprint::is_on(state));
     }
 
     /// The chart the footprint events name — the open chart, this read's symbol, its interval as the
@@ -376,6 +419,7 @@ pub(crate) fn show_chart_tick_bars_inner(
             read,
             footprints: TickBarFootprints::default(),
         };
+        held.sync_trade_collecting(state);
         let step = held.take_step(state, step);
         let mut slot = chart_tick_reads(state);
         let outgoing = outgoing_read(slot.take(), &held);
@@ -424,6 +468,7 @@ pub(crate) fn request_older_chart_tick_bars_inner(
             Some(older_bars) => older_bars,
             None => reads.current.read.pane_bars(),
         };
+        reads.current.sync_trade_collecting(state);
         let step = reads.current.read.request_older(older_bars, page_bound);
         reads.current.take_step(state, step)
     };
@@ -520,6 +565,7 @@ fn accept_walk_page(
     let weighting = tick_trade_weighting(state);
     let folded = fold_chart_tick_page(state, snapshot, walk_read, |held, page_bound| {
         let priced = chart_priced_ticks(snapshot, weighting, held.basis);
+        held.sync_trade_collecting(state);
         let step = held.read.accept_page(
             snapshot.from_ms,
             snapshot.to_ms,
@@ -548,6 +594,7 @@ fn accept_live_tail_page(
     let newest_answered_ms = snapshot.ticks.last().map(|tick| tick.time_ms);
     let folded = fold_chart_tick_page(state, snapshot, live_read, |held, page_bound| {
         let priced = chart_priced_ticks(snapshot, weighting, held.basis);
+        held.sync_trade_collecting(state);
         let live = held.read.accept_live_page(
             snapshot.from_ms,
             snapshot.to_ms,
@@ -617,6 +664,7 @@ pub(crate) fn abandon_chart_tick_read(
         let Some(reads) = slot.as_mut() else {
             return true;
         };
+        reads.current.sync_trade_collecting(state);
         let step = reads.current.read.abandon();
         reads.current.take_step(state, step)
     };
@@ -678,8 +726,9 @@ fn publish_footprint_events(events: &Arc<dyn BridgeEvents>, footprints: TickBarF
 
 /// Publishes the footprints of the bars the read the chart draws already holds, for a chart that
 /// turned its footprint on while a tick interval stands drawn: the closed window and the forming
-/// bar, built by [`HeldChartTickRead::footprint_chart_settings`] from the store. Nothing while no
-/// read holds a bar, the footprint is off, or the read's symbol has no tick size.
+/// bar, built by [`HeldChartTickRead::footprint_chart_settings`] from the store. A range read that
+/// kept no trade per tick while the footprint was off rebuilds them from the ticks it holds. Nothing
+/// while no read holds a bar, the footprint is off, or the read's symbol has no tick size.
 pub(crate) fn publish_tick_bar_footprints(state: &BridgeState, events: &Arc<dyn BridgeEvents>) {
     let footprints = {
         let mut slot = chart_tick_reads(state);
@@ -687,7 +736,7 @@ pub(crate) fn publish_tick_bar_footprints(state: &BridgeState, events: &Arc<dyn 
             return;
         };
         let held = live_read(reads);
-        if held.footprints.is_empty() {
+        if held.footprints.is_empty() && !held.load_range_footprints(state) {
             return;
         }
         let Some((chart, settings)) = held.footprint_chart_settings(state) else {

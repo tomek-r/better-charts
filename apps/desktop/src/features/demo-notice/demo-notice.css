@@ -1,4 +1,5 @@
-/* Demo (and contest) account notice: a thin marquee painted into the bottom spacing of the top bar.
+/* Demo (and contest) account notice: one static line of copy centred in the bottom spacing of the top
+   bar. Nothing animates, so the compositor stays idle while a demo account is on screen.
    It is absolutely positioned against the bar (see topbar.css), so it takes no layout space: the bar
    keeps its height and the chart keeps its top edge whether the strip is there or not. */
 .demo-notice {
@@ -6,6 +7,9 @@
   right: 0;
   bottom: 0;
   left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   height: 14px;
   overflow: hidden;
   color: var(--color-warn);
@@ -14,38 +18,24 @@
 }
 
 .demo-notice-text {
-  position: absolute;
-  top: 0;
-  left: 0;
   display: inline-flex;
-  gap: clamp(80px, 16cqw, 480px);
-  width: max-content;
+  gap: clamp(48px, 6cqw, 120px);
   font-size: 10px;
   font-weight: 600;
   line-height: 14px;
   white-space: nowrap;
-  animation: demo-notice-scroll 60s linear infinite;
 }
 
-@keyframes demo-notice-scroll {
-  from {
-    transform: translateX(100cqw);
-  }
-
-  to {
-    transform: translateX(-100%);
+/* Narrow windows keep the first sentence only: the follow-on sentences would run past the strip. */
+@container (max-width: 900px) {
+  .demo-notice-sentence + .demo-notice-sentence {
+    display: none;
   }
 }
 
-/* No animation: the copy rests centred in the strip. */
+/* Nothing animates, so reduced motion only narrows the sentence set. */
 @media (prefers-reduced-motion: reduce) {
-  .demo-notice-text {
-    left: 50%;
-    transform: translateX(-50%);
-    animation: none;
-  }
-
-  /* Only the first sentence stays: the two follow-on sentences would run past the strip unrolled. */
+  /* Reduced motion shows the same set as a narrow window: the first sentence alone stays centred. */
   .demo-notice-sentence + .demo-notice-sentence {
     display: none;
   }

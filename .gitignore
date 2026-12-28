@@ -70,3 +70,6 @@ skills-lock.json
 
 # Local Lighthouse reports
 .lighthouse/
+
+# Local performance reports
+.perf-reports/

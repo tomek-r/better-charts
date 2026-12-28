@@ -17,8 +17,11 @@ interface LiveBarHooks {
   isDisposed(): boolean;
   /** Puts the pane on the end anchor once the series' first bar has arrived. */
   resetView(): void;
-  /** Brings everything that reads the bars up to date after they changed. */
-  barsChanged(): void;
+  /**
+   * Brings everything that reads the bars up to date after they changed; `appended` is false for a tick that
+   * only rewrote the forming bar in place, which leaves the pane's layout where it was.
+   */
+  barsChanged(appended?: boolean): void;
 }
 
 /**
@@ -84,7 +87,8 @@ export class LiveBarController {
     const range = this.pane.visibleRange();
     const follows = this.pane.isFollowing();
     const spacing = this.chart.timeScale().options().barSpacing;
-    if (this.bars.apply(bar)) {
+    const appended = this.bars.apply(bar);
+    if (appended) {
       this.pane.extendFuture();
       if (range) {
         this.pane.restoreViewport(range.to + (follows ? 1 : 0), spacing);
@@ -93,6 +97,6 @@ export class LiveBarController {
     if (!last) {
       this.hooks.resetView();
     }
-    this.hooks.barsChanged();
+    this.hooks.barsChanged(appended);
   }
 }

@@ -59,6 +59,14 @@ export interface IndicatorLegendCommands {
 export interface IndicatorLegendSource {
   /** The rows for the bar at `barIndex`, in attach order. */
   rows(barIndex: number): readonly IndicatorLegendRow[];
+  /**
+   * The plot values of the row `instanceId` shows at `barIndex`, read on a live tick without rebuilding the
+   * row; null while that indicator is no longer attached.
+   */
+  rowValues?(
+    instanceId: string,
+    barIndex: number,
+  ): { readonly digits: number | null; readonly values: readonly IndicatorLegendValue[] } | null;
   /** The index of the bar the pointer is over, the last bar while no bar has its time, and -1 with no bars. */
   hoveredIndex(): number;
   /** Price decimals for the plot values. */
@@ -257,6 +265,25 @@ export class IndicatorLegend {
     this.applyToggleState(pricePaneEntries.length);
   }
 
+  /**
+   * Rewrites the plot values of the rows already shown, leaving their words, buttons and order alone: the
+   * cheap path a live tick takes. Falls back to the whole refresh when the source cannot read values alone.
+   */
+  refreshValues(): void {
+    const source = this.source;
+    if (source.rowValues === undefined) {
+      this.refresh();
+      return;
+    }
+    const barIndex = source.hoveredIndex();
+    for (const [instanceId, view] of this.views) {
+      const next = source.rowValues(instanceId, barIndex);
+      if (next !== null) {
+        this.applyValues(view, { digits: next.digits, values: next.values });
+      }
+    }
+  }
+
   /** Shows the rows collapsed to their count or expanded, redrawing only when the state changed. */
   setCollapsed(collapsed: boolean): void {
     if (this.collapsed === collapsed) {
@@ -356,7 +383,7 @@ export class IndicatorLegend {
    * Writes the row's plot values into the spans it already holds, so following the crosshair rewrites one text
    * run per plot instead of building the row's value nodes again.
    */
-  private applyValues(view: RowView, row: IndicatorLegendRow): void {
+  private applyValues(view: RowView, row: Pick<IndicatorLegendRow, 'digits' | 'values'>): void {
     const decimals = row.digits ?? this.source.digits();
     if (view.valueNodes.length !== row.values.length) {
       this.rebuildValues(view, row.values, decimals);

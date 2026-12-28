@@ -26,6 +26,7 @@
     "test:unit": "vitest run unit/",
     "test:mutation": "stryker run",
     "tauri": "tauri",
+    "tauri:devtools": "tauri dev --features devtools",
     "typecheck": "node ./node_modules/typescript7/bin/tsc --noEmit",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",

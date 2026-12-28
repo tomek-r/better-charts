@@ -48,10 +48,18 @@ export class PriceLineController {
     private readonly priceTags: PriceAxisTagsPrimitive,
   ) {}
 
-  setBidAsk(ask?: number, bid?: number): void {
+  /** Mirrors a new quote in; answers whether it moved, so the caller skips the work an unchanged quote needs. */
+  setBidAsk(ask?: number, bid?: number): boolean {
+    if (this.state.priceLines.ask === ask && this.state.priceLines.bid === bid) {
+      return false;
+    }
     this.state.priceLines.ask = ask;
     this.state.priceLines.bid = bid;
-    this.syncQuoteTags();
+    // The native lines go first: their Light repaint redraws the tags, so a quote that touched
+    // one needs no full invalidation from them.
+    const linesRepainted = this.syncQuoteLines();
+    this.syncQuoteTags(linesRepainted);
+    return true;
   }
 
   /** What the Bid and ask setting asks: which of the line and the tag are drawn, and in which colours. */
@@ -96,13 +104,14 @@ export class PriceLineController {
   }
 
   /** The tags mark the quote only while they are drawn; hidden, they leave the axis alone. */
-  private syncQuoteTags(): void {
+  private syncQuoteTags(repaintedByLines = false): void {
     const { ask, bid } = this.drawnQuote();
-    if (drawsBidAskLabels(this.bidAsk.mode)) {
-      this.priceTags.update({ ask, bid });
+    const state = drawsBidAskLabels(this.bidAsk.mode) ? { ask, bid } : { ask: undefined, bid: undefined };
+    if (repaintedByLines) {
+      this.priceTags.updateForPendingRepaint(state);
       return;
     }
-    this.priceTags.update({ ask: undefined, bid: undefined });
+    this.priceTags.update(state);
   }
 
   sync(): void {
@@ -177,48 +186,86 @@ export class PriceLineController {
       if (desired.has(id)) {
         continue;
       }
-      this.candles.removePriceLine(line);
-      this.nativePriceLines.delete(id);
+      this.removeNativeLine(id, line);
     }
     for (const [id, { price, color, label, lineVisible }] of desired) {
-      const axisLabelTextColor = axisTagTextColor(color);
-      const existing = this.nativePriceLines.get(id);
-      if (existing) {
-        const options = existing.options();
-        if (
-          options.price !== price ||
-          options.color !== color ||
-          options.axisLabelColor !== color ||
-          options.axisLabelTextColor !== axisLabelTextColor ||
-          options.axisLabelVisible !== label ||
-          options.lineVisible !== lineVisible
-        ) {
-          existing.applyOptions({
-            price,
-            color,
-            axisLabelColor: color,
-            axisLabelTextColor,
-            axisLabelVisible: label,
-            lineVisible,
-          });
-        }
-      } else {
-        this.nativePriceLines.set(
-          id,
-          this.candles.createPriceLine({
-            id,
-            price,
-            color,
-            lineWidth: 1,
-            lineStyle: LineStyle.Dashed,
-            lineVisible,
-            axisLabelVisible: label,
-            axisLabelColor: color,
-            axisLabelTextColor,
-            title: '',
-          }),
-        );
-      }
+      this.upsertNativeLine(id, price, color, label, lineVisible);
     }
+  }
+
+  /** Re-prices the Bid/Ask lines alone: no desired-set Map and no scan of the positions and orders. */
+  private syncQuoteLines(): boolean {
+    const { mode, ask: askColor, bid: bidColor } = this.bidAsk;
+    const quote: QuotePrices = drawsBidAskLines(mode) ? this.drawnQuote() : {};
+    const askRepainted = this.syncQuoteLine(ASK_QUOTE_LINE_ID, quote.ask, askColor);
+    const bidRepainted = this.syncQuoteLine(BID_QUOTE_LINE_ID, quote.bid, bidColor);
+    return askRepainted || bidRepainted;
+  }
+
+  /** Upserts a quote line while the pair is drawn and the price is usable, and drops it otherwise. */
+  private syncQuoteLine(id: string, price: number | undefined, color: string): boolean {
+    if (!isPositiveFinite(price)) {
+      return this.dropNativeLine(id);
+    }
+    return this.upsertNativeLine(id, price, color, false, true);
+  }
+
+  /** Creates or re-prices one native line, leaving one that already shows this price, colour and label alone. */
+  private upsertNativeLine(id: string, price: number, color: string, label: boolean, lineVisible: boolean): boolean {
+    const axisLabelTextColor = axisTagTextColor(color);
+    const existing = this.nativePriceLines.get(id);
+    if (existing !== undefined) {
+      const options = existing.options();
+      if (
+        options.price !== price ||
+        options.color !== color ||
+        options.axisLabelColor !== color ||
+        options.axisLabelTextColor !== axisLabelTextColor ||
+        options.axisLabelVisible !== label ||
+        options.lineVisible !== lineVisible
+      ) {
+        existing.applyOptions({
+          price,
+          color,
+          axisLabelColor: color,
+          axisLabelTextColor,
+          axisLabelVisible: label,
+          lineVisible,
+        });
+        return true;
+      }
+      return false;
+    }
+    this.nativePriceLines.set(
+      id,
+      this.candles.createPriceLine({
+        id,
+        price,
+        color,
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        lineVisible,
+        axisLabelVisible: label,
+        axisLabelColor: color,
+        axisLabelTextColor,
+        title: '',
+      }),
+    );
+    // Create/remove only invalidate the source, so report `false` and let the caller repaint; `applyOptions` repaints itself.
+    return false;
+  }
+
+  private dropNativeLine(id: string): boolean {
+    const line = this.nativePriceLines.get(id);
+    if (line === undefined) {
+      return false;
+    }
+    this.removeNativeLine(id, line);
+    return false;
+  }
+
+  private removeNativeLine(id: string, line: IPriceLine): void {
+    this.candles.removePriceLine(line);
+    this.nativePriceLines.delete(id);
   }
 }

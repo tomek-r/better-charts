@@ -1446,6 +1446,92 @@ fn a_range_chart_s_forming_footprint_counts_only_its_own_ticks() {
     );
 }
 
+#[test]
+fn a_range_chart_keeps_no_footprints_until_its_footprint_turns_on() {
+    let (state, recorded) = tick_chart_state();
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    remember_tick_size(&state);
+    let feed = zigzag_feed(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+    show_chart_tick_bars_inner(
+        &state,
+        SYMBOL.into(),
+        INTERVAL.into(),
+        grouping_range(RANGE_TICKS),
+        None,
+        None,
+        NOW_MS,
+    )
+    .expect("the host draws the chart's interval");
+    answer_first_page(&state, &events, &feed);
+    answer_remaining_pages(&state, &events, &feed);
+
+    assert!(
+        recorded.named(CHART_FOOTPRINT_EVENT).is_empty()
+            && recorded.named(CHART_FOOTPRINT_FORMING_EVENT).is_empty(),
+        "no footprint is published while the footprint is off"
+    );
+    assert!(
+        state
+            .chart_tick_read
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|reads| reads.current.footprints.is_empty()),
+        "a range chart keeps no trade per tick while its footprint is off"
+    );
+
+    footprint_on(&state, &events);
+
+    let drawn = recorded.named(CHART_TICK_BARS_EVENT);
+    let bars = drawn.last().expect("the range chart drew its bars")["bars"]
+        .as_array()
+        .expect("the bars are a list")
+        .clone();
+    assert!(bars.len() > 1, "the range feed closed bars inside the pane");
+    let (newest, closed) = bars.split_last().expect("the draw holds bars");
+
+    let windows = recorded.named(CHART_FOOTPRINT_EVENT);
+    assert_eq!(
+        windows.len(),
+        1,
+        "turning the footprint on publishes the closed window"
+    );
+    let window_bars = windows[0]["bars"].as_array().expect("the bars are a list");
+    assert_eq!(
+        window_bars.len(),
+        closed.len(),
+        "every closed bar of the draw publishes a footprint"
+    );
+    for (footprint, bar) in window_bars.iter().zip(closed) {
+        assert_eq!(footprint["openMs"].as_i64(), bar["timeMs"].as_i64());
+        assert_eq!(
+            footprint_bar_trades(footprint),
+            bar["tickVolume"]
+                .as_u64()
+                .expect("a bar names its tick volume"),
+            "the rebuilt footprint counts every tick of its bar"
+        );
+    }
+    let forming = recorded.named(CHART_FOOTPRINT_FORMING_EVENT);
+    assert_eq!(
+        forming.len(),
+        1,
+        "the forming bar publishes with the window"
+    );
+    assert_eq!(
+        forming[0]["bar"]["openMs"].as_i64(),
+        newest["timeMs"].as_i64(),
+        "the newest drawn bar still forms"
+    );
+    assert_eq!(
+        footprint_bar_trades(&forming[0]["bar"]),
+        newest["tickVolume"]
+            .as_u64()
+            .expect("a bar names its tick volume"),
+        "the forming footprint counts every tick of its bar"
+    );
+}
+
 /// The range a range chart whose automatic row is checked spans, wide enough that a fifth of it is
 /// more than the one-tick minimum, and the ATR length its automatic row asks for, which the range
 /// span makes irrelevant.

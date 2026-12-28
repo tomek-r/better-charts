@@ -88,10 +88,9 @@ impl LiveTickStream {
         *self = Self::default();
     }
 
-    /// The stream's ticks for `request` when the covered span holds the whole
-    /// range and no more ticks than one page may: the answer is then complete,
-    /// and the read never reaches the EA.
-    pub(crate) fn answer(&self, request: &TickHistoryRequest) -> Option<TickHistorySnapshot> {
+    /// The ticks `request` covers, when the covered span holds the whole range
+    /// and no more ticks than one page may.
+    fn covered_ticks(&self, request: &TickHistoryRequest) -> Option<&[MarketTick]> {
         if request.validate().is_err()
             || self.symbol.as_deref() != Some(request.symbol.as_str())
             || self.covered_from_ms > request.from_ms
@@ -100,9 +99,22 @@ impl LiveTickStream {
             return None;
         }
         let ticks = self.ticks_in(request.from_ms, request.to_ms);
-        if u32::try_from(ticks.len()).map_or(true, |count| count > request.max_ticks) {
-            return None;
-        }
+        u32::try_from(ticks.len())
+            .is_ok_and(|count| count <= request.max_ticks)
+            .then_some(ticks)
+    }
+
+    /// Whether the stream can answer `request` from its buffer, so the read
+    /// never reaches the EA.
+    pub(crate) fn covers(&self, request: &TickHistoryRequest) -> bool {
+        self.covered_ticks(request).is_some()
+    }
+
+    /// The stream's ticks for `request` when the covered span holds the whole
+    /// range and no more ticks than one page may: the answer is then complete,
+    /// and the read never reaches the EA.
+    pub(crate) fn answer(&self, request: &TickHistoryRequest) -> Option<TickHistorySnapshot> {
+        let ticks = self.covered_ticks(request)?;
         Some(TickHistorySnapshot {
             request_id: STREAMED_ANSWER_ID.to_owned(),
             symbol: request.symbol.clone(),
@@ -629,5 +641,33 @@ mod tests {
             stream.answer(&request(SYMBOL, 250, 300, 0)).is_none(),
             "a request of no ticks is invalid"
         );
+    }
+
+    #[test]
+    fn covers_agrees_with_answer_on_every_request() {
+        let mut stream = LiveTickStream::default();
+        stream.retain_from(Some(100));
+        stream.extend(&frame(SYMBOL, 100, 300, &[100, 150, 200, 250]));
+
+        let cases = [
+            ("covered", request(SYMBOL, 100, 300, 10), true),
+            ("before the span", request(SYMBOL, 50, 300, 10), false),
+            ("after the span", request(SYMBOL, 100, 400, 10), false),
+            ("wrong symbol", request("EURUSD", 100, 300, 10), false),
+            ("invalid", request(SYMBOL, 100, 300, 0), false),
+            ("over the page bound", request(SYMBOL, 100, 300, 3), false),
+        ];
+        for (label, case, expected) in &cases {
+            assert_eq!(
+                stream.covers(case),
+                *expected,
+                "covers must report the {label} request as covered only when it is"
+            );
+            assert_eq!(
+                stream.covers(case),
+                stream.answer(case).is_some(),
+                "covers must agree with answer for the {label} request"
+            );
+        }
     }
 }

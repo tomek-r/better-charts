@@ -10,7 +10,7 @@ test('the App settings dialog keeps its Save and Cancel buttons still while savi
   const save = dialog.getByRole('button', { name: 'Save', exact: true });
   const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true });
   await expect(save).toBeEnabled();
-  // Infinite animations (the demo-account marquee) never finish; only the dialog's own transitions settle.
+  // Infinite animations never finish; only the dialog's own transitions settle.
   await page.evaluate(() =>
     Promise.all(
       document

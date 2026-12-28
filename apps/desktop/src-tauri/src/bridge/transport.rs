@@ -15,7 +15,7 @@ use tokio::{
 };
 use trading_core::protocol::{
     decode_json, encode_json, Envelope, ErrorCode, ErrorPayload, FrameDecoder, MessageType,
-    TickPriceHistoryRequest, MAX_FRAME_SIZE, PROTOCOL_VERSION,
+    RawEnvelope, TickPriceHistoryRequest, MAX_FRAME_SIZE, PROTOCOL_VERSION,
 };
 
 pub(crate) fn now_ms() -> i64 {
@@ -117,22 +117,36 @@ impl FrameSource {
     }
 }
 
-pub(crate) async fn read_one(
+fn decode_pending_frame<T: serde::de::DeserializeOwned>(
+    source: &mut FrameSource,
+) -> Option<Result<T, ()>> {
+    let frame = source.pending.pop_front()?;
+    // A frame decoded alongside hello still needs to satisfy the
+    // negotiated limit when the handshake lowers the byte budget.
+    if frame.len() > source.max_frame_size {
+        return Some(Err(()));
+    }
+    Some(decode_json(&frame).map_err(|_| ()))
+}
+
+/// Reads one frame and decodes it into `T`: the whole [`Envelope`] with a
+/// `serde_json::Value` payload, or a [`RawEnvelope`] that keeps the payload as
+/// raw JSON text for the handlers that deserialize it straight into their own
+/// struct.
+async fn read_one_typed<T: serde::de::DeserializeOwned>(
     stream: &mut TcpStream,
     source: &mut FrameSource,
     timeout: Duration,
-) -> Result<Envelope, ()> {
+) -> Result<T, ()> {
+    if let Some(frame) = decode_pending_frame(source) {
+        return frame;
+    }
     let deadline = time::sleep(timeout);
     tokio::pin!(deadline);
     let mut buffer = [0u8; 8192];
     loop {
-        if let Some(frame) = source.pending.pop_front() {
-            // A frame decoded alongside hello still needs to satisfy the
-            // negotiated limit when the handshake lowers the byte budget.
-            if frame.len() > source.max_frame_size {
-                return Err(());
-            }
-            return decode_json(&frame).map_err(|_| ());
+        if let Some(frame) = decode_pending_frame(source) {
+            return frame;
         }
         let read = tokio::select! { result = stream.read(&mut buffer) => result.map_err(|_| ())?, _ = &mut deadline => return Err(()) };
         if read == 0 {
@@ -141,6 +155,24 @@ pub(crate) async fn read_one(
         let frames = source.decoder.push(&buffer[..read]).map_err(|_| ())?;
         source.pending.extend(frames);
     }
+}
+
+pub(crate) async fn read_one(
+    stream: &mut TcpStream,
+    source: &mut FrameSource,
+    timeout: Duration,
+) -> Result<Envelope, ()> {
+    read_one_typed(stream, source, timeout).await
+}
+
+/// Reads one frame whose payload stays raw JSON text, which is how the
+/// high-volume market frames are decoded.
+pub(crate) async fn read_one_raw(
+    stream: &mut TcpStream,
+    source: &mut FrameSource,
+    timeout: Duration,
+) -> Result<RawEnvelope, ()> {
+    read_one_typed(stream, source, timeout).await
 }
 
 /// Drains every outbound slot without coupling application traffic to the

@@ -4,7 +4,7 @@ use sqlite_store::{rusqlite, Migration, SqliteDatabase, StoreError};
 use thiserror::Error;
 use trading_core::protocol::{MarketTick, TickHistoryRequest, TickHistorySnapshot};
 
-use super::block::{decode, encode, TickBlockError};
+use super::block::{decode, decode_range, encode, TickBlockError};
 use crate::disposable_database::open_disposable;
 
 const APPLICATION_ID: i32 = 0x4243_5431;
@@ -253,17 +253,19 @@ impl TickStore {
                     None => tick_size = Some(row_tick_size),
                 }
                 let block_bytes: Vec<u8> = row.get(3)?;
-                let Some(block_ticks) = valid_block_ticks(&block_bytes, row_range) else {
+                let span = (cursor_ms.max(request.from_ms), row_to_ms.min(request.to_ms));
+                let block_ticks_allowed = max_ticks.saturating_sub(ticks.len());
+                let Some((block_ticks, truncated)) =
+                    decode_range(&block_bytes, row_range, span, block_ticks_allowed)
+                else {
                     return Ok(ScanOutcome::Damaged {
                         from_ms: row_from_ms,
                         block_bytes,
                     });
                 };
-                let span = (cursor_ms.max(request.from_ms), row_to_ms.min(request.to_ms));
-                ticks.extend_from_slice(ticks_between(&block_ticks, span));
+                ticks.extend(block_ticks);
                 cursor_ms = covered_to_ms;
-                if ticks.len() > max_ticks {
-                    ticks.truncate(max_ticks);
+                if truncated {
                     complete = false;
                     break;
                 }
@@ -374,12 +376,19 @@ fn ticks_between(ticks: &[MarketTick], (from_ms, to_ms): (i64, i64)) -> &[Market
     &remaining[..end]
 }
 
+/// Whether every tick of `ticks` falls in the half-open `range` a block certifies. The store reads a
+/// block through [`decode_range`], which checks each tick against its own block's range as it
+/// decodes it, so this whole-block check stays for the store's tests.
+#[allow(dead_code)]
 fn within_range(ticks: &[MarketTick], (from_ms, to_ms): (i64, i64)) -> bool {
     ticks
         .iter()
         .all(|tick| tick.time_ms >= from_ms && tick.time_ms < to_ms)
 }
 
+/// The whole block of `block_bytes` when every tick of it lies in `range`: the read the store's tests
+/// compare [`decode_range`]'s ticks against.
+#[allow(dead_code)]
 fn valid_block_ticks(block_bytes: &[u8], range: (i64, i64)) -> Option<Vec<MarketTick>> {
     let ticks = decode(block_bytes)?;
     within_range(&ticks, range).then_some(ticks)

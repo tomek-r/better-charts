@@ -6,6 +6,13 @@ const OPAQUE_ALPHA = 255;
 const MIN_LEGEND_CONTRAST = 2.0;
 /** Higher contrast bar for inheriting the legend's label color so muted labels upgrade on opposite custom canvases. */
 const MIN_FALLBACK_LABEL_CONTRAST = 3.0;
+/** Resolved colour pairs kept before the memo is dropped; the status line asks a handful per tick. */
+const READABLE_COLOR_CACHE_LIMIT = 128;
+/** Separates the memo key's parts; no colour or palette value contains it. */
+const CACHE_KEY_SEPARATOR = '\0';
+
+/** Resolved readable-colour answers keyed by every input the contrast rules read, theme label included. */
+const readableColorCache = new Map<string, string | null>();
 
 /** Alpha-blends a hex color over an opaque hex background, returning an opaque `#rrggbb` string. */
 function compositeHexOver(foreground: string, background: string): string | undefined {
@@ -75,11 +82,32 @@ export function effectiveLegendBackground(
  * Keeps readable OHLC legend colors untouched, and when a user-chosen bar/body color lacks contrast
  * against `background`, falls back to `fallbackColor` (e.g. a visible candle border), then to the
  * legend's inherited label color (`null`) when readable, or finally to the higher-contrast theme text.
+ *
+ * Every input is in the memo key, the active palette's label colour included, so a live tick reuses the
+ * answer it already computed while a theme change recomputes it.
  */
 export function readableLegendValueColor(
   valueColor: string | null,
   background: string,
   fallbackColor: string | null = null,
+): string | null {
+  const key = [valueColor ?? '', background, fallbackColor ?? '', palette.textLabel].join(CACHE_KEY_SEPARATOR);
+  const cached = readableColorCache.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const resolved = resolveReadableLegendValueColor(valueColor, background, fallbackColor);
+  if (readableColorCache.size >= READABLE_COLOR_CACHE_LIMIT) {
+    readableColorCache.clear();
+  }
+  readableColorCache.set(key, resolved);
+  return resolved;
+}
+
+function resolveReadableLegendValueColor(
+  valueColor: string | null,
+  background: string,
+  fallbackColor: string | null,
 ): string | null {
   if (valueColor === null) {
     return null;
