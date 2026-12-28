@@ -3,7 +3,7 @@ import {
   effectiveLegendBackground,
   readableLegendValueColor,
 } from '../src/features/chart/engine/legend/legendColorContrast';
-import { darkPalette, lightPalette, setActivePalette } from '../src/shared/theme/palette';
+import { darkPalette, lightPalette, palette, setActivePalette } from '../src/shared/theme/palette';
 
 afterEach(() => {
   setActivePalette('dark');
@@ -63,4 +63,60 @@ test('keeps white body color when a visible dark status-line background pill pro
 
 test('returns null when valueColor is null', () => {
   expect(readableLegendValueColor(null, '#ffffff', '#000000')).toBeNull();
+});
+
+test('composites a translucent canvas and a translucent status-line pill onto the theme surface', () => {
+  setActivePalette('dark');
+
+  expect(effectiveLegendBackground('#ff000080', { visible: false, color: '#000000' })).toBe('#86090d');
+  expect(effectiveLegendBackground('#ffffff', { visible: true, color: '#0000ff80' })).toBe('#7f7fff');
+});
+
+test('falls back to the opaque surface and the canvas when a legend background colour is unreadable', () => {
+  setActivePalette('dark');
+
+  expect(effectiveLegendBackground('not-a-colour', { visible: false, color: '#ffffff' })).toBe(palette.surface);
+  expect(effectiveLegendBackground('#ff000080', { visible: true, color: 'not-a-colour' })).toBe('#86090d');
+
+  setActivePalette('light');
+
+  expect(effectiveLegendBackground('not-a-colour', { visible: false, color: '#ffffff' })).toBe(lightPalette.surface);
+});
+
+test('passes through a value colour it cannot parse and skips an unreadable fallback colour', () => {
+  setActivePalette('dark');
+
+  expect(readableLegendValueColor('not-a-colour', '#000000')).toBe('not-a-colour');
+  expect(readableLegendValueColor('#26a69a', 'not-a-colour')).toBe('#26a69a');
+  expect(readableLegendValueColor('#ffffff', '#ffffff', 'not-a-colour')).toBe(lightPalette.text);
+
+  setActivePalette('light');
+  const lightBg = effectiveLegendBackground(lightPalette.overlay, { visible: false, color: lightPalette.overlay });
+
+  expect(readableLegendValueColor('#ffffff', lightBg, 'not-a-colour')).toBeNull();
+});
+
+test('holds the 2.0 contrast threshold and the channel weights against a black canvas', () => {
+  setActivePalette('dark');
+
+  expect(readableLegendValueColor('#3f3f3f', '#000000')).toBeNull();
+  expect(readableLegendValueColor('#454545', '#000000')).toBe('#454545');
+  expect(readableLegendValueColor('#007000', '#000000')).toBe('#007000');
+  expect(readableLegendValueColor('#000090', '#000000')).toBeNull();
+  expect(readableLegendValueColor('#900000', '#000000')).toBe('#900000');
+  expect(readableLegendValueColor('#600000', '#000000')).toBeNull();
+  expect(readableLegendValueColor('#080808', '#000000')).toBeNull();
+});
+
+test('falls back to the dark theme text when a black canvas leaves the light label colour unreadable', () => {
+  setActivePalette('light');
+
+  expect(readableLegendValueColor('#0b0e14', '#000000')).toBe(darkPalette.text);
+});
+
+test('picks the theme text with more contrast on a mid-grey canvas the label colour cannot serve', () => {
+  setActivePalette('light');
+
+  expect(readableLegendValueColor('#767676', '#767676')).toBe(darkPalette.text);
+  expect(readableLegendValueColor('#767676', '#7d7d7d')).toBe(lightPalette.text);
 });
