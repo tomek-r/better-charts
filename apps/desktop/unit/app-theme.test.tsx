@@ -5,8 +5,11 @@ import {
   getResolvedTheme,
   getThemePreference,
   initAppTheme,
+  isAppThemePreference,
   LIGHT_MEDIA_QUERY,
+  readStoredThemePreference,
   resetAppThemeForTests,
+  resolveThemePreference,
   setThemePreference,
   subscribeTheme,
   THEME_STORAGE_KEY,
@@ -191,4 +194,79 @@ test('useAppTheme updates reactively on preference and system media changes', ()
   });
   expect(hook.result.current.preference).toBe('system');
   expect(hook.result.current.resolved).toBe('light');
+});
+
+test('isAppThemePreference accepts only the three stored preference values', () => {
+  expect(['dark', 'light', 'system'].map((value) => isAppThemePreference(value))).toEqual([true, true, true]);
+  expect([null, undefined, '', 'sepia', 123].map((value) => isAppThemePreference(value))).toEqual([
+    false,
+    false,
+    false,
+    false,
+    false,
+  ]);
+});
+
+test('readStoredThemePreference reads each stored value and defaults to dark when storage throws', () => {
+  for (const stored of ['dark', 'light', 'system'] as const) {
+    window.localStorage.setItem(THEME_STORAGE_KEY, stored);
+    expect(readStoredThemePreference()).toBe(stored);
+  }
+
+  vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+    throw new Error('storage blocked');
+  });
+  expect(readStoredThemePreference()).toBe('dark');
+});
+
+test('resolveThemePreference maps system through media queries and defaults to dark without one', () => {
+  installMatchMediaStub(true);
+  expect(resolveThemePreference('system')).toBe('light');
+
+  installMatchMediaStub(false);
+  expect(resolveThemePreference('system')).toBe('dark');
+  expect(resolveThemePreference('light')).toBe('light');
+  expect(resolveThemePreference('dark')).toBe('dark');
+
+  Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: undefined });
+  expect(resolveThemePreference('system')).toBe('dark');
+});
+
+test('keeps a new preference in memory when storage writes throw', () => {
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new Error('storage blocked');
+  });
+
+  setThemePreference('light');
+
+  expect(getThemePreference()).toBe('light');
+  expect(getResolvedTheme()).toBe('light');
+  expect(document.documentElement.dataset.theme).toBe('light');
+});
+
+test('notifies subscribers only when the preference or the resolved theme changes', () => {
+  const media = installMatchMediaStub(false);
+  const listener = vi.fn<() => void>();
+  const unsubscribe = subscribeTheme(listener);
+
+  setThemePreference('dark');
+  expect(listener).toHaveBeenCalledTimes(0);
+
+  setThemePreference('system');
+  expect(getResolvedTheme()).toBe('dark');
+  expect(listener).toHaveBeenCalledTimes(1);
+
+  media.setMatches(false);
+  expect(listener).toHaveBeenCalledTimes(1);
+
+  unsubscribe();
+});
+
+test('paints a preference change when the theme-color meta tag is missing', () => {
+  themeColorMeta.remove();
+
+  setThemePreference('light');
+
+  expect(document.documentElement.dataset.theme).toBe('light');
+  expect(document.head.querySelector('meta[name="theme-color"]')).toBeNull();
 });

@@ -8,7 +8,7 @@ import {
   setThemePreference,
   subscribeTheme,
 } from '../src/shared/theme/appTheme';
-import { lightPalette } from '../src/shared/theme/palette';
+import { darkPalette, lightPalette } from '../src/shared/theme/palette';
 import { mediaQueryAnswer } from './helpers/mediaQueryStub';
 
 type NativeTheme = 'light' | 'dark';
@@ -21,6 +21,9 @@ const mockWindow = {
   setBackgroundColor: vi.fn<(color: string) => Promise<void>>(),
   onThemeChanged: vi.fn<(handler: ThemeChangeListener) => Promise<UnlistenFn>>(),
 };
+
+/** The native window the app asks for; a case swaps it for a window without `theme` or a throwing one. */
+let currentWindowImpl: () => Partial<typeof mockWindow> = () => mockWindow;
 
 /** A promise the test settles by hand, so a native reply can land after the app moved on. */
 function pendingReply<T>(): { promise: Promise<T>; settle: (value: T) => void } {
@@ -36,7 +39,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 }));
 
 vi.mock('@tauri-apps/api/window', () => ({
-  getCurrentWindow: () => mockWindow,
+  getCurrentWindow: () => currentWindowImpl(),
 }));
 
 /** The OS colour scheme the WebView reports. */
@@ -53,6 +56,7 @@ async function settleNativeTheme(): Promise<void> {
 }
 
 beforeEach(() => {
+  currentWindowImpl = () => mockWindow;
   mockWindow.setTheme.mockReset().mockResolvedValue(undefined);
   mockWindow.theme.mockReset().mockResolvedValue('dark');
   mockWindow.setBackgroundColor.mockReset().mockResolvedValue(undefined);
@@ -148,4 +152,119 @@ test('a stale native theme reply is ignored after the user chose a fixed theme',
 
   expect(getResolvedTheme()).toBe('dark');
   expect(document.documentElement.dataset.theme).toBeUndefined();
+});
+
+test('hands the native window the concrete theme and its root colour for fixed preferences', async () => {
+  stubOsColorScheme(false);
+  initAppTheme();
+
+  setThemePreference('light');
+  await settleNativeTheme();
+  expect(mockWindow.setTheme).toHaveBeenLastCalledWith('light');
+  expect(mockWindow.setBackgroundColor).toHaveBeenLastCalledWith(lightPalette.root);
+
+  setThemePreference('dark');
+  await settleNativeTheme();
+  expect(mockWindow.setTheme).toHaveBeenLastCalledWith('dark');
+  expect(mockWindow.setBackgroundColor).toHaveBeenLastCalledWith(darkPalette.root);
+});
+
+test('falls back to the WebView colour scheme when the native window reports no usable theme', async () => {
+  stubOsColorScheme(true);
+  mockWindow.theme.mockResolvedValue(null);
+  initAppTheme();
+  setThemePreference('system');
+  await settleNativeTheme();
+  expect(getResolvedTheme()).toBe('light');
+
+  // The native window is free to answer with a theme the app does not know.
+  mockWindow.theme.mockResolvedValue('sepia' as unknown as NativeTheme);
+  setThemePreference('dark');
+  setThemePreference('system');
+  await settleNativeTheme();
+  expect(getResolvedTheme()).toBe('light');
+});
+
+test('adopts the WebView colour scheme when the native window exposes no theme query', async () => {
+  stubOsColorScheme(true);
+  currentWindowImpl = () => ({ ...mockWindow, theme: undefined });
+
+  initAppTheme();
+  setThemePreference('system');
+  await settleNativeTheme();
+
+  expect(document.documentElement.dataset.theme).toBe('light');
+  expect(getResolvedTheme()).toBe('light');
+});
+
+test('a stale native theme reply cannot land on a later system selection', async () => {
+  stubOsColorScheme(false);
+  const staleReply = pendingReply<NativeTheme | null>();
+  mockWindow.theme.mockReturnValueOnce(staleReply.promise);
+
+  initAppTheme();
+  setThemePreference('system');
+  await settleNativeTheme();
+
+  setThemePreference('light');
+  setThemePreference('system');
+  await settleNativeTheme();
+
+  staleReply.settle('light');
+  await settleNativeTheme();
+
+  expect(document.documentElement.dataset.theme).toBeUndefined();
+  expect(getResolvedTheme()).toBe('dark');
+});
+
+test('a native theme change that arrives after leaving system is ignored', async () => {
+  stubOsColorScheme(false);
+  let emitNativeTheme: ThemeChangeListener | undefined;
+  mockWindow.onThemeChanged.mockImplementationOnce(async (handler) => {
+    emitNativeTheme = handler;
+    return () => undefined;
+  });
+
+  initAppTheme();
+  setThemePreference('system');
+  await settleNativeTheme();
+  setThemePreference('light');
+  await settleNativeTheme();
+
+  emitNativeTheme?.({ payload: 'dark' });
+  await settleNativeTheme();
+
+  expect(getResolvedTheme()).toBe('light');
+  expect(document.documentElement.dataset.theme).toBe('light');
+});
+
+test('keeps the app theme working when the native window cannot be reached', async () => {
+  stubOsColorScheme(true);
+  currentWindowImpl = () => {
+    throw new Error('the native window is unavailable');
+  };
+
+  initAppTheme();
+  setThemePreference('system');
+  await settleNativeTheme();
+
+  expect(getResolvedTheme()).toBe('light');
+  expect(document.documentElement.dataset.theme).toBe('light');
+  expect(mockWindow.setTheme).not.toHaveBeenCalled();
+});
+
+test('ignores native window promises that reject, including a rejected unlisten', async () => {
+  stubOsColorScheme(true);
+  mockWindow.setTheme.mockRejectedValue(new Error('setTheme refused'));
+  mockWindow.setBackgroundColor.mockRejectedValue(new Error('background refused'));
+  mockWindow.onThemeChanged.mockResolvedValue(() => Promise.reject(new Error('unlisten refused')));
+
+  initAppTheme();
+  setThemePreference('system');
+  await settleNativeTheme();
+  setThemePreference('dark');
+  await settleNativeTheme();
+
+  expect(mockWindow.setTheme).toHaveBeenLastCalledWith('dark');
+  expect(getResolvedTheme()).toBe('dark');
 });

@@ -4,18 +4,22 @@
 use super::{
     error::ChartGroupError,
     sqlite_group_store::SqliteGroupStore,
-    store::ChartGroupStore,
+    store::{ChartGroupStore, ChartGroupUpdate},
     tests::{
         chart_count, database, group_row, insert_empty_group, scope, seeded_group, seeded_group_id,
         selection_rows, store, store_on, ACCOUNT_KEY,
     },
+    ChartGroupState,
 };
+use crate::bar_cache::BarCacheState;
+use crate::chart_database;
 use crate::chart_settings::DEFAULT_TEMPLATE_ID;
 use sqlite_store::{
     rusqlite::{params, OptionalExtension},
     Outcome, SqliteDatabase,
 };
 use std::{collections::BTreeMap, sync::Arc};
+use tauri::Manager;
 
 /// A group the tests insert, which no command ever creates.
 const EMPTY_GROUP_ID: &str = "empty-group";
@@ -397,4 +401,69 @@ fn a_chart_closed_with_close_chart_hands_over_its_saved_settings() {
         store.load_groups().expect("groups load")[0].charts[0].chart_id,
         first
     );
+}
+
+#[test]
+fn closing_the_middle_active_chart_activates_its_next_neighbour_not_the_first() {
+    let (_database, store, seeded) = seeded_store();
+    let group = store.load_groups().expect("groups load")[0].clone();
+    let first = group.charts[0].chart_id.clone();
+    let second = store.create_chart(&seeded).expect("second chart").chart_id;
+    let third = store.create_chart(&seeded).expect("third chart").chart_id;
+
+    let update = ChartGroupUpdate {
+        group_id: group.group_id,
+        name: group.name,
+        layout_id: group.layout_id,
+        layout_sizes: group.layout_sizes,
+        sync: group.sync,
+        active_chart_id: second.clone(),
+    };
+    store.save_group(&update).expect("activate middle chart");
+
+    store
+        .close_chart(&seeded, &second)
+        .expect("close middle active chart");
+    let after = &store.load_groups().expect("groups load")[0];
+    assert_eq!(
+        after
+            .charts
+            .iter()
+            .map(|c| c.chart_id.as_str())
+            .collect::<Vec<_>>(),
+        vec![first.as_str(), third.as_str()]
+    );
+    assert_eq!(after.active_chart_id, third);
+}
+
+#[test]
+fn close_chart_command_closes_an_extra_chart_and_refuses_the_last_one() {
+    let app = tauri::test::mock_app();
+    app.manage(ChartGroupState::from_database(chart_database::in_memory()));
+    app.manage(BarCacheState::open(None));
+    tauri::async_runtime::block_on(async {
+        let groups = super::load_chart_groups(app.state())
+            .await
+            .expect("groups load");
+        let group_id = groups[0].group_id.clone();
+        let first = groups[0].charts[0].chart_id.clone();
+        let second = super::create_chart(app.state(), group_id.clone())
+            .await
+            .expect("second chart creates")
+            .chart_id;
+
+        super::close_chart(app.state(), app.state(), group_id.clone(), second)
+            .await
+            .expect("closing extra chart succeeds");
+        let remaining = super::load_chart_groups(app.state())
+            .await
+            .expect("groups reload");
+        assert_eq!(remaining[0].charts.len(), 1);
+        assert_eq!(remaining[0].charts[0].chart_id, first);
+
+        let error = super::close_chart(app.state(), app.state(), group_id, first)
+            .await
+            .expect_err("closing the last chart fails");
+        assert!(!error.is_empty());
+    });
 }

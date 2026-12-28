@@ -2770,3 +2770,53 @@ fn dense_truncated_ticks_within_the_narrowest_window_across_a_gap_end_the_read()
         "no further window is requested after ending"
     );
 }
+
+#[test]
+fn gap_binary_search_halves_span_and_clears_floor_when_anchor_reaches_it() {
+    let (mut read, step) = ChartTickRead::start(
+        TickGrouping::Ticks(10),
+        QuoteSchedule::default(),
+        NOW_MS,
+        GAP_PAGE_BOUND,
+        5,
+    );
+    let first_window = step.next.expect("first window");
+    let step = read.accept_page(
+        first_window.from_ms,
+        first_window.to_ms,
+        true,
+        0,
+        &[],
+        GAP_PAGE_BOUND,
+    );
+    let second_window = step.next.expect("second window");
+    let anchor0 = second_window.to_ms;
+    assert_eq!(second_window.span_ms(), 120_000);
+
+    let floor_ms = anchor0 - 64_000;
+    let truncated_count = usize::try_from(GAP_PAGE_BOUND).unwrap_or(usize::MAX);
+    let truncated_ticks = [feed_tick(second_window.from_ms), feed_tick(floor_ms)];
+    let step = read.accept_page(
+        second_window.from_ms,
+        second_window.to_ms,
+        false,
+        truncated_count,
+        &truncated_ticks,
+        GAP_PAGE_BOUND,
+    );
+    let mut window = step.next.expect("first narrowed window");
+    assert_eq!(window.to_ms, anchor0);
+    assert_eq!(window.span_ms(), 32_000);
+
+    for expected_span in [16_000, 8_000, 4_000, 2_000, 1_000, 1_000] {
+        let step = read.accept_page(window.from_ms, window.to_ms, true, 0, &[], GAP_PAGE_BOUND);
+        window = step.next.expect("next binary-search window");
+        assert_eq!(window.span_ms(), expected_span);
+    }
+
+    assert_eq!(window.from_ms, floor_ms);
+    let step = read.accept_page(window.from_ms, window.to_ms, true, 0, &[], GAP_PAGE_BOUND);
+    let after_floor = step.next.expect("window after clearing gap floor");
+    assert_eq!(after_floor.to_ms, floor_ms);
+    assert_eq!(after_floor.span_ms(), 2_000);
+}
