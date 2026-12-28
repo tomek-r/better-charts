@@ -107,11 +107,11 @@ export type ThemePalette = { readonly [K in keyof typeof darkPalette]: string };
 
 export const lightPalette: ThemePalette = {
   // Neutrals: page, wells, surfaces, raised fills
-  root: '#f5f7fa',
-  well: '#e6ebf2',
+  root: '#e4e9f1',
+  well: '#c8d2e0',
   surface: '#ffffff',
-  panel: '#eef2f7',
-  raised: '#dce3ee',
+  panel: '#f7f9fc',
+  raised: '#d4dce8',
   overlay: '#ffffffeb',
 
   // Borders

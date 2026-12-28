@@ -5,13 +5,14 @@ import { CHART_INDICATOR_PLUGINS } from '../../indicators/registry';
 import { indicatorStatusLineWords } from '../../indicators/indicatorLegendTitle';
 import { Mt5DataAdapter } from '../engine/bars/mt5DataAdapter';
 import { bridgeIdentityKey } from '../../../shared/bridge/bridgeIdentity';
-import { marketStatusLabel, marketStatusOf, sessionOfSymbol } from '../engine/legend/marketStatus';
+import { isStaleMarketQuote, marketStatusLabel, marketStatusOf, sessionOfSymbol } from '../engine/legend/marketStatus';
 import { quoteDigits } from '../../../shared/format';
 import { useNotifyError } from '../../../shared/ui/notification/ErrorNotifications';
 import { popupOwnsKeyboard, toolFlyoutOpen } from '../../../shared/ui/popup/popupKeyboardOwnership';
 import { createMt5HistoryTransport } from '../../bridge/market/mt5HistoryTransport';
 import { createIndicatorSeriesSource } from '../../bridge/market/indicatorSeriesTransport';
 import { createIndicatorTickSource } from '../../bridge/market/indicatorTicksTransport';
+import { paintSavedBarsPicture } from '../../bridge/savedBars/savedBarsPicture';
 import type { ChartTypeBarsPort } from '../engine/bars/chartTypeBars';
 import { chartTypeCandles } from '../chartTypes/chartTypeCandles';
 import { computeChartTypeBars } from '../chartTypes/chartTypeCommands';
@@ -51,7 +52,11 @@ function createChartTypeBarsPort(): ChartTypeBarsPort {
 
 export function useChartWorkspaceInitEffects(
   workspace: ChartWorkspaceState,
-  session: Pick<BridgeSessionState, 'setChartError' | 'currentSymbol' | 'stores' | 'marketData'>,
+  session: Pick<BridgeSessionState, 'setChartError' | 'currentSymbol' | 'stores' | 'marketData'> & {
+    preloadedSavedBarsRef?: BridgeSessionState['preloadedSavedBarsRef'];
+    setSavedBarsShown?: BridgeSessionState['setSavedBarsShown'];
+    hidden?: boolean;
+  },
 ): void {
   const notifyError = useNotifyError();
   const inlineTextEditStore = useInlineTextEditStore();
@@ -71,7 +76,10 @@ export function useChartWorkspaceInitEffects(
     priceLinesState,
     selectChartTool,
   } = workspace;
-  const { setChartError, currentSymbol, stores, marketData } = session;
+  const { setChartError, currentSymbol, stores, marketData, preloadedSavedBarsRef, setSavedBarsShown, hidden } =
+    session;
+  const visible = !(hidden ?? false);
+  const visibleRef = useRef(visible);
   const chartRef = chart;
   const chartTeardown = useRef(createChartTeardownRecord());
   // Both commands are stable, so the chart the layout effect builds is never rebuilt for a new drawing.
@@ -169,6 +177,21 @@ export function useChartWorkspaceInitEffects(
     const build = takeBackChart(teardownRecord, buildTarget) ?? buildChart(buildTarget);
     chartRef.current = build.instance ?? null;
     adapterRef.current = build.adapter;
+    build.instance?.setDevTestVisible(visibleRef.current);
+    const preloaded = preloadedSavedBarsRef?.current;
+    if (preloadedSavedBarsRef !== undefined && preloaded !== undefined) {
+      if (build.instance !== undefined && build.instance.getData().length === 0) {
+        paintSavedBarsPicture(
+          build.instance,
+          preloaded.selection,
+          preloaded.bars,
+          setSavedBarsShown ?? (() => undefined),
+        );
+      } else if (build.instance === undefined) {
+        preloadedSavedBarsRef.current = undefined;
+        setSavedBarsShown?.(false);
+      }
+    }
     return () => {
       if (chartRef.current === build.instance) {
         chartRef.current = null;
@@ -202,8 +225,14 @@ export function useChartWorkspaceInitEffects(
     selectChartTool,
     stagedOrderState,
     priceLinesState,
+    preloadedSavedBarsRef,
+    setSavedBarsShown,
     stores,
   ]);
+  useLayoutEffect(() => {
+    visibleRef.current = visible;
+    chartRef.current?.setDevTestVisible(visible);
+  }, [chartRef, visible]);
   useEffect(() => {
     const cancelTool = (event: KeyboardEvent) => {
       if (
@@ -299,15 +328,27 @@ export function useChartWorkspaceChartEffects(
   // The legend's dot describes the symbol on screen: its own session from the ones the EA follows, so a
   // report the EA made for another symbol reads as unknown until the next heartbeat names this one.
   const marketSession = sessionOfSymbol(status, snapshot.symbol);
+  const lastQuoteMs =
+    quote !== undefined && snapshot.symbol !== undefined && quote.symbol === snapshot.symbol ? quote.timeMs : undefined;
+  const staleQuote =
+    status.state === 'connected' &&
+    snapshot.symbol !== undefined &&
+    marketSession?.symbol === snapshot.symbol &&
+    isStaleMarketQuote(marketSession, lastQuoteMs);
+  const marketStatus = marketStatusOf({
+    bridgeState: status.state,
+    session: marketSession,
+    shownSymbol: snapshot.symbol,
+    lastQuoteMs,
+  });
+  const marketLabel = marketStatusLabel({
+    status: marketStatus,
+    bridgeState: status.state,
+    staleQuote,
+  });
   useEffect(() => {
-    const marketStatus = marketStatusOf({
-      bridgeState: status.state,
-      session: marketSession,
-      shownSymbol: snapshot.symbol,
-    });
-    const label = marketStatusLabel({ status: marketStatus, bridgeState: status.state });
-    chart.current?.setMarketStatus(marketStatus, label);
-  }, [chart, marketSession, snapshot.symbol, status.state]);
+    chart.current?.setMarketStatus(marketStatus, marketLabel);
+  }, [chart, marketStatus, marketLabel]);
   // The title names the instrument on screen: metadata of another symbol describes nothing here.
   useEffect(() => {
     const description = instrument?.symbol === snapshot.symbol ? instrument?.description : undefined;

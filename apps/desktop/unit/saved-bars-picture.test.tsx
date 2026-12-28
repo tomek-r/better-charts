@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createChartBridge } from '../src/features/bridge/chartBridge';
 import type { LastChartSelection } from '../src/features/bridge/lastChartSelection/lastChartSelection';
-import { createSavedBarsPicture } from '../src/features/bridge/savedBars/savedBarsPicture';
+import { createSavedBarsPicture, type PreloadedSavedBars } from '../src/features/bridge/savedBars/savedBarsPicture';
 import { HistoryViewportMode } from '../src/features/chart/engine/bars/historyViewportMode';
 import type { RenderBar } from '../src/features/chart/engine/bars/renderBar';
 import type { ChartController } from '../src/features/chart/engine/surface/chartController';
@@ -64,6 +64,8 @@ interface PictureSetup {
   readonly chart?: ChartPresence;
   /** Whether the picture is what the chart draws when the case starts. */
   readonly pictureShown?: boolean;
+  /** Optional bars preloaded ahead of mount, handed to the picture target. */
+  readonly preloaded?: PreloadedSavedBars;
 }
 
 interface PictureRig {
@@ -111,13 +113,14 @@ function recordingChart(steps: PictureStep[], drawn: readonly RenderBar[]): Char
 }
 
 /** Builds a picture over the simulated host, logging what it asks of the chart and of the flag. */
-function mountPicture({ reply, chart = 'empty', pictureShown = false }: PictureSetup = {}): PictureRig {
+function mountPicture({ reply, chart = 'empty', pictureShown = false, preloaded }: PictureSetup = {}): PictureRig {
   host.replies.load_cached_bars = () => (reply ? reply() : SAVED_BARS);
   const steps: PictureStep[] = [];
   let shown = pictureShown;
   const chartTarget: { current: ChartController | null } = {
     current: chart === 'absent' ? null : recordingChart(steps, chart === 'drawing' ? [DRAWN_BAR] : []),
   };
+  const preloadedSavedBarsRef = { current: preloaded };
   const picture = createSavedBarsPicture({
     chart: chartTarget,
     chartBridge: createChartBridge(),
@@ -126,6 +129,7 @@ function mountPicture({ reply, chart = 'empty', pictureShown = false }: PictureS
       steps.push({ call: 'setSavedBarsShown', shown: next });
       shown = next;
     },
+    preloadedSavedBarsRef,
   });
   return {
     picture,
@@ -155,11 +159,7 @@ test('show asks the host for the bars saved under the account and window it was 
   ]);
 });
 
-test('show draws the saved bars as the picture, then marks it shown', async () => {
-  const rig = mountPicture();
-
-  await rig.show(true);
-
+function expectPaintedSavedBars(rig: PictureRig): void {
   expect(rig.steps).toEqual([
     { call: 'setSymbol', symbol: 'EURUSD' },
     { call: 'setPricePrecision', digits: 5 },
@@ -172,6 +172,14 @@ test('show draws the saved bars as the picture, then marks it shown', async () =
     { call: 'setSavedBarsShown', shown: true },
   ]);
   expect(rig.savedBarsShown()).toBe(true);
+}
+
+test('show draws the saved bars as the picture, then marks it shown', async () => {
+  const rig = mountPicture();
+
+  await rig.show(true);
+
+  expectPaintedSavedBars(rig);
 });
 
 /** Every reason `show` has to leave the chart as it found it: each clause of its guard, one at a time. */
@@ -240,4 +248,24 @@ test('the picture hands out its show and clear commands', () => {
   const { picture } = mountPicture();
 
   expect(Object.keys(picture)).toEqual(['show', 'clear']);
+});
+
+test('show consumes matching preloaded bars without re-reading the cache when already painted', async () => {
+  const preloaded: PreloadedSavedBars = { accountKey: ACCOUNT_KEY, selection: WINDOW, bars: SAVED_BARS };
+  const rig = mountPicture({ chart: 'drawing', pictureShown: true, preloaded });
+
+  await rig.show(true);
+
+  expect(host.calls).toEqual([]);
+  expectUntouched(rig, true);
+});
+
+test('show paints matching preloaded bars synchronously without calling load_cached_bars', async () => {
+  const preloaded: PreloadedSavedBars = { accountKey: ACCOUNT_KEY, selection: WINDOW, bars: SAVED_BARS };
+  const rig = mountPicture({ preloaded });
+
+  await rig.show(true);
+
+  expect(host.calls).toEqual([]);
+  expectPaintedSavedBars(rig);
 });

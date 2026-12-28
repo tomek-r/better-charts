@@ -56,6 +56,7 @@ const SESSION_KEYS: readonly string[] = [
   'mounted',
   'mt5TimeframeRef',
   'pendingMetadata',
+  'preloadedSavedBarsRef',
   'requestGeneration',
   'requestedTickIntervalRef',
   'selection',

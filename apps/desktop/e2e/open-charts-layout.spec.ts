@@ -264,15 +264,20 @@ test('a refused activation after a smaller layout goes back to a chart the windo
   expect(failures).toEqual([refusal]);
 });
 
-test('changing to the layout the window already shows sends nothing', async () => {
-  const { store, sends, failures, actions } = openSavedWindow(singleGroup());
+async function expectNoOp(
+  { store, sends, failures }: Pick<OpenedWindow, 'store' | 'sends' | 'failures'>,
+  run: () => Promise<void>,
+): Promise<void> {
   const before = store.getState();
-
-  await settleLayoutChange(actions, DEFAULT_CHART_LAYOUT);
-
+  await run();
   expect(sends).toEqual([]);
   expect(failures).toEqual([]);
   expect(store.getState()).toBe(before);
+}
+
+test('changing to the layout the window already shows sends nothing', async () => {
+  const window = openSavedWindow(singleGroup());
+  await expectNoOp(window, () => settleLayoutChange(window.actions, DEFAULT_CHART_LAYOUT));
 });
 
 test('sizes put on the group reach the store at once and the save turn saves them once', async () => {
@@ -323,4 +328,57 @@ test('a layout change asked before the save makes it save the even sizes of the 
   expect(store.getState().group?.sizes).toEqual(even);
   expect(savedSizes).toEqual([even, even]);
   expect(failures).toEqual([]);
+});
+
+test('closing the active pane of a two-chart layout promotes its neighbour and saves the reduced layout', async () => {
+  const { store, sends, failures, actions } = openSavedWindow(twoColumnGroup());
+
+  actions.closeChart('chart-1');
+  await settleSends();
+
+  expect(openChartKeysOf(store)).toEqual(['chart-2']);
+  expect(store.getState().activeKey).toBe('chart-2');
+  expect(store.getState().group?.layout.id).toBe('single');
+  expect(sends).toEqual([
+    { cmd: 'showCharts', chartIds: ['chart-2'], activeChartId: 'chart-2' },
+    { cmd: 'closeChart', groupId: 'stub-group', chartId: 'chart-1' },
+    { cmd: 'saveGroup', activeChartId: 'chart-2' },
+  ]);
+  expect(failures).toEqual([]);
+});
+
+test('closing an inactive pane preserves the active chart and sends closeChart', async () => {
+  const { store, sends, failures, actions } = openSavedWindow(twoColumnGroup());
+
+  actions.closeChart('chart-2');
+  await settleSends();
+
+  expect(openChartKeysOf(store)).toEqual(['chart-1']);
+  expect(store.getState().activeKey).toBe('chart-1');
+  expect(store.getState().group?.layout.id).toBe('single');
+  expect(sends.some((send) => send.cmd === 'closeChart' && send.chartId === 'chart-2')).toBe(true);
+  expect(failures).toEqual([]);
+});
+
+test('closing the last chart of a layout sends nothing', async () => {
+  const window = openSavedWindow(singleGroup());
+  await expectNoOp(window, async () => {
+    window.actions.closeChart('chart-1');
+    await settleSends();
+  });
+});
+
+test('a refused closeChart leaves the open charts and layout unchanged', async () => {
+  const refusal = new Error('the backend refused closeChart');
+  const { store, failures, actions } = openSavedWindow(twoColumnGroup(), {
+    closeChart: () => Promise.reject(refusal),
+  });
+  const before = store.getState();
+
+  actions.closeChart('chart-2');
+  await settleSends();
+
+  expect(failures).toEqual([refusal]);
+  expect(store.getState().charts).toBe(before.charts);
+  expect(store.getState().group).toBe(before.group);
 });

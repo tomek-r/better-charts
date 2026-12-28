@@ -2,7 +2,11 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { SymbolChangeTicketReset } from '../src/features/order-ticket/lifecycle/SymbolChangeTicketReset';
+import { OpenChartsScope } from '../src/features/open-charts/OpenChartsProvider';
+import type { OpenChartsFields } from '../src/features/open-charts/openChartsStore';
+import type { ChartGroup } from '../src/features/chart-groups/chartGroups';
 import type { MarketSnapshot, PendingModification } from '../src/shared/bridge/types';
+import { createFieldStore } from '../src/shared/store/fieldStore';
 import { createTicketTree } from './helpers/ticketTree';
 import { marketSnapshotOf } from './helpers/tradingData';
 
@@ -78,4 +82,28 @@ test('a switch to another symbol resets the ticket, dropping what the old symbol
 
   chart.publishSymbol(NEXT_SYMBOL);
   expect(chart.pendingModification()).toBeUndefined();
+});
+
+test('a switch to another tab resets the ticket even when the symbol stays the same', () => {
+  const tree = createTicketTree();
+  tree.session.stores.market.setters.setSnapshot(snapshotOf(FIRST_SYMBOL));
+  tree.workspace.setPendingModification(PENDING_MODIFICATION);
+  const openCharts = createFieldStore<OpenChartsFields>({
+    charts: [],
+    activeKey: 'chart-1',
+    group: { groupId: 'group-1' } as ChartGroup,
+    groups: [],
+  });
+  render(
+    <OpenChartsScope store={openCharts}>
+      <tree.Providers>
+        <SymbolChangeTicketReset />
+      </tree.Providers>
+    </OpenChartsScope>,
+  );
+
+  act(() => {
+    openCharts.setState({ group: { groupId: 'group-2' } as ChartGroup });
+  });
+  expect(tree.workspace.fieldStore.getState().pendingModification).toBeUndefined();
 });

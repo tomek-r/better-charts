@@ -64,13 +64,17 @@ function landCandle(chart: OpenChart): void {
 }
 
 /** Renders one pane per chart of `charts`, every one of them reading the window's one store. */
-function renderPanes(grid: WindowGrid, charts: readonly OpenChart[] = grid.charts): readonly Element[] {
+function renderPanes(
+  grid: WindowGrid,
+  charts: readonly OpenChart[] = grid.charts,
+  onCloseChart?: (key: string) => void,
+): readonly Element[] {
   const activateChart = (key: string): void => {
     grid.store.setField('activeKey', key);
   };
   const { container } = render(
     <ErrorNotificationsProvider>
-      <OpenChartsScope store={grid.store} activateChart={activateChart}>
+      <OpenChartsScope store={grid.store} activateChart={activateChart} closeChart={onCloseChart}>
         {charts.map((chart) => (
           <ChartPane key={chart.key} chart={chart} rect={PANE_RECT} />
         ))}
@@ -132,4 +136,31 @@ test('a pane of a chart the window dropped keeps its own reconnect words while o
   const [pane] = renderPanes(grid, [dropped]);
 
   expect(reconnectWordsOf(pane)).toBe('chart');
+});
+
+test('a lone pane renders no close button while multi-pane renders one per pane', () => {
+  const lone = openWindow(['a'], 'a');
+  const [lonePane] = renderPanes(lone);
+  expect(lonePane.querySelector('.chart-pane-close')).toBeNull();
+
+  const pair = openWindow(['a', 'b'], 'a');
+  const [first, second] = renderPanes(pair);
+  expect(first.querySelector('button[aria-label="Close Chart 1 of 2"]')).not.toBeNull();
+  expect(second.querySelector('button[aria-label="Close Chart 2 of 2"]')).not.toBeNull();
+});
+
+test('clicking close on an inactive pane calls closeChart without activating that pane', () => {
+  const closeChart = vi.fn();
+  const grid = openWindow(['a', 'b'], 'a');
+  const [, second] = renderPanes(grid, grid.charts, closeChart);
+  const closeButton = second.querySelector('button[aria-label="Close Chart 2 of 2"]');
+  if (!(closeButton instanceof HTMLButtonElement)) {
+    throw new Error('Expected close button on second pane.');
+  }
+
+  fireEvent.pointerDown(closeButton);
+  fireEvent.click(closeButton);
+
+  expect(closeChart).toHaveBeenCalledWith('b');
+  expect(grid.store.getState().activeKey).toBe('a');
 });

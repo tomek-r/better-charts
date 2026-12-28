@@ -1,14 +1,15 @@
 import type { ChartGroup, ChartSelection, SavedChart } from '../chart-groups/chartGroups';
 import { chartWithSelection, chartsForLayout } from './chartsForLayout';
+import { enterPlan, queueTabSave, savedGroupById, type LayoutPlan, type QueuedChartActions } from './openChartActions';
 import {
-  chartIdsOf,
-  enterPlan,
-  queueTabSave,
-  savedGroupById,
-  type LayoutPlan,
-  type QueuedChartActions,
-} from './openChartActions';
-import { openingChartOf, savedTabsOf, type OpenChartsFields } from './openChartsStore';
+  hiddenTabsOf,
+  liveChartIdsOf,
+  openingChartOf,
+  savedTabsOf,
+  trimHiddenTabs,
+  type HiddenTabCache,
+  type OpenChartsFields,
+} from './openChartsStore';
 import { shownSelectionOf, type ShownSelection } from './shownSelection';
 import { attemptSend } from './windowSends';
 
@@ -55,9 +56,27 @@ function tabsAfterMove(state: OpenChartsFields, target: ChartGroup): readonly Ch
   return withTarget.map((entry) => (entry.groupId === kept.groupId ? kept : entry));
 }
 
+/** Keeps the fresher in-memory selections over loaded ones when a save is still in flight or skipped. */
+function mergeChartSelections(loaded: SavedChart, stored: SavedChart | undefined): SavedChart {
+  if (stored === undefined || stored.selections.size === 0) {
+    return loaded;
+  }
+  const selections = new Map(loaded.selections);
+  for (const [accountKey, selection] of stored.selections) {
+    selections.set(accountKey, selection);
+  }
+  return { ...loaded, selections };
+}
+
 function tabWithLoadedCharts(state: OpenChartsFields, loaded: readonly ChartGroup[], groupId: string): ChartGroup {
   const stored = savedGroupById(savedTabsOf(state), groupId);
-  return { ...stored, charts: savedGroupById(loaded, groupId).charts };
+  const charts = savedGroupById(loaded, groupId).charts.map((chart) =>
+    mergeChartSelections(
+      chart,
+      stored.charts.find((entry) => entry.chartId === chart.chartId),
+    ),
+  );
+  return { ...stored, charts };
 }
 
 /** The tab to show in the place of `groupId`: its right neighbour, else its left one. */
@@ -99,17 +118,38 @@ export function createChartTabActions(options: QueuedChartActions): ChartTabActi
   /** The tabs the backend loads, none after reporting a refused load. */
   const loadTabs = (): Promise<readonly ChartGroup[] | undefined> => attemptSend(() => backend.loadGroups(), onFailed);
 
+  /** Computes the LRU hidden-tab cache after moving onto `enteringGroupId`. */
+  const nextHiddenTabs = (
+    state: OpenChartsFields,
+    enteringGroupId: string,
+    enteringChartCount: number,
+    keepLeft: boolean,
+  ): readonly HiddenTabCache[] => {
+    const others = hiddenTabsOf(state).filter((tab) => tab.groupId !== enteringGroupId);
+    const candidates =
+      keepLeft && state.group !== undefined && state.group.groupId !== enteringGroupId
+        ? [{ groupId: state.group.groupId, charts: state.charts }, ...others]
+        : others;
+    return trimHiddenTabs(enteringChartCount, candidates);
+  };
+
   /** Completes the target's layout, shows its charts and opens them, or reports the refusal and answers none. */
-  const planTabCharts = (target: ChartGroup, tabs: readonly ChartGroup[]): Promise<LayoutPlan | undefined> =>
+  const planTabCharts = (
+    target: ChartGroup,
+    tabs: readonly ChartGroup[],
+    keepLeft = true,
+  ): Promise<LayoutPlan | undefined> =>
     attemptSend(async () => {
       const { shownCharts, groupCharts } = await chartsForLayout(backend, target, target.layout);
       const toldKey = openingChartOf(target, shownCharts).chartId;
-      await backend.showCharts(chartIdsOf(shownCharts), toldKey);
+      const keptHidden = nextHiddenTabs(store.getState(), target.groupId, shownCharts.length, keepLeft);
+      await backend.showCharts(liveChartIdsOf(shownCharts, keptHidden), toldKey);
       const openCharts = shownCharts.map((chart) => openChart(tabs, chart));
-      return { groups: tabs, target, groupCharts, openCharts, toldKey };
+      await options.preloadSavedBars?.(openCharts);
+      return { groups: tabs, target, groupCharts, openCharts, toldKey, hiddenTabs: keptHidden };
     }, onFailed);
 
-  const planShownTab = async (groupId: string): Promise<LayoutPlan | undefined> => {
+  const planShownTab = async (groupId: string, keepLeft = true): Promise<LayoutPlan | undefined> => {
     const loaded = await loadTabs();
     if (loaded === undefined) {
       return undefined;
@@ -119,7 +159,7 @@ export function createChartTabActions(options: QueuedChartActions): ChartTabActi
     if (target === undefined) {
       return undefined;
     }
-    return planTabCharts(target, loaded);
+    return planTabCharts(target, loaded, keepLeft);
   };
 
   /** Moves the window onto the plan's tab, keeping the tabs the store holds now, then makes that tab active. */
@@ -132,13 +172,55 @@ export function createChartTabActions(options: QueuedChartActions): ChartTabActi
     await attemptSend(() => backend.activateGroup(target.groupId), onFailed);
   };
 
+  /** Switches directly to a cached tab already mounted and live in the bridge. */
+  const switchToWarmTab = async (
+    cached: HiddenTabCache,
+    stored: ChartGroup,
+    keepLeft: boolean,
+  ): Promise<boolean | undefined> => {
+    const toldKey = cached.charts.some((chart) => chart.key === stored.activeChartId)
+      ? stored.activeChartId
+      : cached.charts[0]?.key;
+    if (toldKey === undefined) {
+      return undefined;
+    }
+    const keptHidden = nextHiddenTabs(store.getState(), stored.groupId, cached.charts.length, keepLeft);
+    const shown = await attemptSend(async () => {
+      await backend.showCharts(liveChartIdsOf(cached.charts, keptHidden), toldKey);
+      return true;
+    }, onFailed);
+    if (shown !== true) {
+      return false;
+    }
+    const latest = store.getState();
+    const saved = savedTabsOf(latest).find((tab) => tab.groupId === stored.groupId) ?? stored;
+    const plan: LayoutPlan = {
+      groups: savedTabsOf(latest),
+      target: saved,
+      groupCharts: saved.charts,
+      openCharts: cached.charts,
+      toldKey,
+      hiddenTabs: keptHidden,
+    };
+    await enterTab(plan);
+    return true;
+  };
+
   /** One switch to the tab `groupId` names, answering whether the window moved onto it. */
-  const switchToTab = async (groupId: string): Promise<boolean> => {
+  const switchToTab = async (groupId: string, keepLeft = true): Promise<boolean> => {
     const state = store.getState();
     if (state.group === undefined || state.group.groupId === groupId) {
       return false;
     }
-    const plan = await planShownTab(groupId);
+    const cached = hiddenTabsOf(state).find((tab) => tab.groupId === groupId);
+    const stored = savedTabsOf(state).find((tab) => tab.groupId === groupId);
+    if (cached !== undefined && stored !== undefined) {
+      const warmed = await switchToWarmTab(cached, stored, keepLeft);
+      if (warmed !== undefined) {
+        return warmed;
+      }
+    }
+    const plan = await planShownTab(groupId, keepLeft);
     if (plan === undefined) {
       return false;
     }
@@ -221,9 +303,20 @@ export function createChartTabActions(options: QueuedChartActions): ChartTabActi
     }
     if (store.getState().group?.groupId === groupId) {
       const neighbour = neighbourTab(tabs, groupId);
-      if (neighbour === undefined || !(await switchToTab(neighbour.groupId))) {
+      if (neighbour === undefined || !(await switchToTab(neighbour.groupId, false))) {
         return;
       }
+    } else if (hiddenTabsOf(store.getState()).some((tab) => tab.groupId === groupId)) {
+      const state = store.getState();
+      const remainingHidden = hiddenTabsOf(state).filter((tab) => tab.groupId !== groupId);
+      const updated = await attemptSend(async () => {
+        await backend.showCharts(liveChartIdsOf(state.charts, remainingHidden), state.activeKey);
+        return true;
+      }, onFailed);
+      if (updated !== true) {
+        return;
+      }
+      store.setState({ hiddenTabs: remainingHidden });
     }
     await attemptSend(async () => {
       await backend.closeGroup(groupId);

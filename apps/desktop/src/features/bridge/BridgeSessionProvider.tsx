@@ -25,6 +25,7 @@ export type BridgeRuntimeInjection = Pick<
   | 'mt5TimeframeRef'
   | 'tickBarsRef'
   | 'chartPriceBasisRef'
+  | 'preloadedSavedBarsRef'
   | 'historyWaitSetters'
 > & { actions: BridgeActions; startup: BridgeStartup };
 const RuntimeContext = createContext<BridgeRuntimeInjection | null>(null);

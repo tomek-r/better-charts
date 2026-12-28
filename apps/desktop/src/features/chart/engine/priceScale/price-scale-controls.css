@@ -8,8 +8,8 @@
   display: flex;
   justify-content: center;
   gap: 6px;
-  /* Opaque, because this fill hides the axis labels behind the row. */
-  background: var(--color-panel);
+  /* Opaque-matching chart axis fill, so this row hides the axis labels behind it seamlessly. */
+  background: var(--color-overlay);
   pointer-events: none;
   opacity: 0;
   transition: opacity 0.12s ease;

@@ -1,14 +1,27 @@
 /* Chart tabs: one tab per saved chart group, drawn above the header. */
 
 .chart-tab-bar {
+  position: relative;
+  z-index: 95;
   display: flex;
   align-items: center;
   gap: 4px;
   /* Exactly the token's height: the strip, both drawers and the tool rail all clear it by the same offset. */
   height: var(--tab-bar-height);
   padding: 0 6px;
+  background: var(--color-well);
   /* The hairline is a shadow, so it costs no height and the bar stays exactly --tab-bar-height tall. */
   box-shadow: inset 0 -1px 0 var(--color-border);
+}
+
+/* Clears the native macOS traffic-light buttons when the window is not fullscreen. */
+.chart-tab-bar-macos {
+  padding-left: 78px;
+}
+
+/* Keeps the close button flush against the top-right window corner on Windows and Linux. */
+.chart-tab-bar-controls {
+  padding-right: 0;
 }
 
 /* The list takes only the width of its tabs, so the add button stands right after the last one; it still shrinks
@@ -21,6 +34,7 @@
   flex: 0 1 auto;
   min-width: 0;
   height: 100%;
+  padding-top: 0;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
@@ -34,19 +48,19 @@
 .chart-tab {
   display: flex;
   align-items: center;
-  gap: 6px;
   flex: none;
   max-width: 210px;
-  padding: 0 5px 0 0;
-  border: 1px solid transparent;
-  border-radius: var(--border-radius) var(--border-radius) 0 0;
-  color: var(--color-muted-strong);
+  padding: 0;
+  border-width: 0 1px;
+  border-style: solid;
+  border-color: transparent;
+  color: var(--color-text-label);
   background: transparent;
   cursor: pointer;
   font-size: 12px;
 }
 
-.chart-tab:hover {
+.chart-tab:not(.chart-tab-shown):hover {
   color: var(--color-text);
   background: var(--color-raised);
 }
@@ -65,13 +79,18 @@
   align-items: center;
   align-self: stretch;
   min-width: 0;
-  padding: 0 0 0 10px;
+  padding: 0 16px;
+}
+
+.chart-tab:has(.chart-tab-close) .chart-tab-element {
+  padding: 0 8px 0 16px;
 }
 
 .chart-tab-label {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 /* The name comes over the label while it is typed, the field staying inside the tab's box. */
@@ -105,6 +124,7 @@
 .chart-tab-close {
   width: 18px;
   height: 18px;
+  margin-right: 12px;
   color: var(--color-muted);
   font-size: 14px;
 }
@@ -112,7 +132,7 @@
 .chart-tab-add {
   width: 26px;
   height: 24px;
-  color: var(--color-muted-strong);
+  color: var(--color-text-label);
   font-size: 16px;
 }
 
@@ -138,6 +158,7 @@
 /* The tab element holds the focus itself, so the box around it is what lights up. */
 .chart-tab:has(.chart-tab-element:focus-visible) {
   border-color: var(--color-muted-strong);
+  box-shadow: inset 0 -2px 0 var(--color-muted-strong);
 }
 
 .chart-tab-element:focus-visible {
@@ -153,4 +174,44 @@
   margin-left: -1px;
   background: var(--color-text-bright);
   pointer-events: none;
+}
+
+.chart-tab-drag-spacer {
+  flex: 1 0 24px;
+  align-self: stretch;
+  min-width: 24px;
+}
+
+.window-controls {
+  display: flex;
+  align-items: stretch;
+  flex: none;
+  height: 100%;
+}
+
+.window-control-button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 100%;
+  border: 0;
+  padding: 0;
+  color: var(--color-text-label);
+  background: transparent;
+  cursor: pointer;
+}
+
+.window-control-button:hover {
+  color: var(--color-text-bright);
+  background: var(--color-raised);
+}
+
+.window-control-button:focus-visible {
+  outline: 1px solid var(--color-muted-strong);
+  outline-offset: -1px;
+}
+
+.window-control-close:hover {
+  color: #ffffff;
+  background: var(--color-sell);
 }

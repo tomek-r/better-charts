@@ -6,8 +6,21 @@
   min-height: 320px;
 }
 
+/* One live tab layer inside the grid: hidden tabs keep layout geometry so lightweight-charts canvases never collapse. */
+.chart-grid-layer {
+  position: absolute;
+  inset: 0;
+}
+
+.chart-grid-layer-hidden {
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
+}
+
 /* One chart's pane: placed in the grid, its frame filling it. */
-.chart-pane {
+.chart-pane,
+.chart-pane-hidden {
   position: absolute;
   display: flex;
   box-sizing: border-box;
@@ -23,7 +36,21 @@
 }
 
 .chart-grid-several .chart-pane-active {
-  border-color: var(--color-accent);
+  border-color: transparent;
+}
+
+.chart-grid-several .chart-pane-active::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  z-index: 1;
+  border: 2px solid var(--color-accent);
+  border-radius: var(--border-radius);
+  pointer-events: none;
+}
+
+.chart-grid-several .chart-frame {
+  border-radius: calc(var(--border-radius) - 1px);
 }
 
 /* Several panes share the room, so no pane keeps the one-chart minimum the frame and its host hold. */
@@ -118,6 +145,40 @@
 }
 
 .chart-pane-waiting .chart-overlay,
-.chart-pane-waiting .chart-market-dot {
+.chart-pane-waiting .chart-market-dot,
+.chart-pane-saved-bars .chart-market-dot {
   display: none;
+}
+
+.chart-pane-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 6;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--border-radius);
+  color: var(--color-muted-strong);
+  background: var(--color-overlay);
+  cursor: pointer;
+}
+
+.chart-pane-close-icon {
+  display: block;
+}
+
+.chart-pane-close:hover {
+  border-color: var(--color-border);
+  color: var(--color-text-bright);
+  background: var(--color-raised);
+}
+
+.chart-pane-close:focus-visible {
+  outline: none;
+  border-color: var(--color-muted-strong);
 }

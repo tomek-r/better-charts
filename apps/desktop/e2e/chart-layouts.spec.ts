@@ -1,5 +1,10 @@
 import { expect, test } from '@playwright/test';
-import { CHART_LAYOUTS, DEFAULT_CHART_LAYOUT, findChartLayout } from '../src/features/chart/layout/chartLayouts';
+import {
+  CHART_LAYOUTS,
+  DEFAULT_CHART_LAYOUT,
+  findChartLayout,
+  layoutAfterRemovingPane,
+} from '../src/features/chart/layout/chartLayouts';
 import {
   evenLayoutSizes,
   layoutPaneRects,
@@ -268,4 +273,28 @@ test('saved values that are negative, zero, non-finite, text or not unit sums fa
   expectFallbackToEven({ groups, panes: [['0.25', '0.75'], [1]] });
   expectFallbackToEven({ groups: [0.4, 0.5], panes });
   expectFallbackToEven({ groups, panes: [[0.4, 0.5], [1]] });
+});
+
+test('layoutAfterRemovingPane reduces every multi-pane layout by one pane and keeps single unchanged', () => {
+  expect(layoutAfterRemovingPane(DEFAULT_CHART_LAYOUT, 0)).toBe(DEFAULT_CHART_LAYOUT);
+  for (const layout of CHART_LAYOUTS) {
+    if (layout.paneCount <= 1) {
+      continue;
+    }
+    for (let paneIndex = 0; paneIndex < layout.paneCount; paneIndex += 1) {
+      const next = layoutAfterRemovingPane(layout, paneIndex);
+      expect(next.paneCount).toBe(layout.paneCount - 1);
+    }
+  }
+});
+
+test('layoutAfterRemovingPane picks natural layouts when collapsing specific panes', () => {
+  expect(layoutAfterRemovingPane(layoutOf('columns-1-1'), 0).id).toBe('single');
+  expect(layoutAfterRemovingPane(layoutOf('rows-1-1'), 1).id).toBe('single');
+  expect(layoutAfterRemovingPane(layoutOf('rows-2-1'), 0).id).toBe('rows-1-1');
+  expect(layoutAfterRemovingPane(layoutOf('rows-2-1'), 2).id).toBe('columns-1-1');
+  expect(layoutAfterRemovingPane(layoutOf('columns-1-2'), 0).id).toBe('rows-1-1');
+  expect(layoutAfterRemovingPane(layoutOf('rows-2-2'), 3).id).toBe('rows-2-1');
+  expect(layoutAfterRemovingPane(layoutOf('rows-3-3'), 0).paneCount).toBe(5);
+  expect(layoutAfterRemovingPane(layoutOf('rows-4-4'), 0).paneCount).toBe(7);
 });

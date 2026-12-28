@@ -9,6 +9,15 @@ import { createOpenChart, type OpenChart } from './openChart';
 /** Key of the single chart a window opens on when it has no saved group to open. */
 const FIRST_CHART_KEY = 'chart-1';
 
+/** Most charts kept live across the visible tab and cached hidden tabs (matches Rust `MAX_OPEN_CHARTS`). */
+export const MAX_LIVE_CHARTS = 8;
+
+/** One visited tab kept mounted and live behind the active tab so returning to it does not reload. */
+export interface HiddenTabCache {
+  readonly groupId: string;
+  readonly charts: readonly OpenChart[];
+}
+
 export interface OpenChartsFields {
   charts: readonly OpenChart[];
   /** The chart the header, the order ticket and the settings read. */
@@ -16,6 +25,8 @@ export interface OpenChartsFields {
   group: ChartGroup | undefined;
   /** Every saved group in tab order; empty while the window has no saved group. */
   groups: readonly ChartGroup[];
+  /** Visited tabs kept live in the background, most-recently-used first. */
+  hiddenTabs?: readonly HiddenTabCache[];
 }
 
 export type OpenChartsStore = FieldStore<OpenChartsFields>;
@@ -65,6 +76,7 @@ export function createOpenChartsStore(shared: SharedBridge, saved?: SavedChartGr
       activeKey: FIRST_CHART_KEY,
       group: undefined,
       groups: [],
+      hiddenTabs: [],
     });
   }
   const group = saved.groups.find((entry) => entry.isActive);
@@ -78,7 +90,62 @@ export function createOpenChartsStore(shared: SharedBridge, saved?: SavedChartGr
     activeKey,
     group: { ...group, activeChartId: activeKey },
     groups: saved.groups,
+    hiddenTabs: [],
   });
+}
+
+/** The cached hidden tabs, empty when the store carries none. */
+export function hiddenTabsOf(state: OpenChartsFields): readonly HiddenTabCache[] {
+  return state.hiddenTabs ?? [];
+}
+
+/** Keeps the most-recently-used hidden tabs whole while total live charts stay within `MAX_LIVE_CHARTS`. */
+export function trimHiddenTabs(visibleCount: number, candidates: readonly HiddenTabCache[]): readonly HiddenTabCache[] {
+  let total = visibleCount;
+  const kept: HiddenTabCache[] = [];
+  for (const tab of candidates) {
+    if (total + tab.charts.length > MAX_LIVE_CHARTS) {
+      continue;
+    }
+    total += tab.charts.length;
+    kept.push(tab);
+  }
+  return kept;
+}
+
+/** Ids of every live chart: the visible tab's charts first, then cached hidden tabs'. */
+export function liveChartIdsOf(
+  visibleCharts: readonly ({ readonly key: string } | { readonly chartId: string })[],
+  hiddenTabs: readonly HiddenTabCache[],
+): string[] {
+  return [
+    ...visibleCharts.map((chart) => ('key' in chart ? chart.key : chart.chartId)),
+    ...hiddenTabs.flatMap((tab) => tab.charts.map((c) => c.key)),
+  ];
+}
+
+/** Every live chart across visible and cached hidden tabs, ordered stably by saved tab order. */
+export function allLiveChartsOf(state: OpenChartsFields): readonly OpenChart[] {
+  const hidden = hiddenTabsOf(state);
+  if (state.group === undefined || hidden.length === 0) {
+    return state.charts;
+  }
+  const byGroupId = new Map<string, readonly OpenChart[]>([[state.group.groupId, state.charts]]);
+  for (const tab of hidden) {
+    byGroupId.set(tab.groupId, tab.charts);
+  }
+  const ordered: OpenChart[] = [];
+  for (const tab of savedTabsOf(state)) {
+    const charts = byGroupId.get(tab.groupId);
+    if (charts !== undefined) {
+      ordered.push(...charts);
+      byGroupId.delete(tab.groupId);
+    }
+  }
+  for (const charts of byGroupId.values()) {
+    ordered.push(...charts);
+  }
+  return ordered;
 }
 
 /** `groups` with the group on screen standing in for its own entry, which may lag behind it. */

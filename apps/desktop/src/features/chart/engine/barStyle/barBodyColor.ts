@@ -1,9 +1,10 @@
+import type { CandleAppearance } from '../bars/candleAppearance';
 import type { RenderBar } from '../bars/renderBar';
 import type { BarDirectionColors, BarStyleAppearance } from './barStyleAppearance';
 import { directionColor, roseAgainstPreviousClose, roseTo } from './barStylePoints';
 
-/** The up and down colours a style's bodies take, or null for a style that has no such pair. */
-export function barDirectionColors(appearance: BarStyleAppearance): BarDirectionColors | null {
+/** The candles a candle-family style draws, or null for a style that draws no candles. */
+function candleFamilyAppearance(appearance: BarStyleAppearance): CandleAppearance | null {
   switch (appearance.style) {
     case 'candles':
     case 'heikinAshi':
@@ -12,7 +13,28 @@ export function barDirectionColors(appearance: BarStyleAppearance): BarDirection
     case 'hollowCandles':
     case 'renko':
     case 'lineBreak':
-      return appearance.candles.body;
+      return appearance.candles;
+    case 'bars':
+    case 'columns':
+    case 'kagi':
+    case 'pointFigure':
+    case 'line':
+    case 'lineWithMarkers':
+    case 'stepLine':
+    case 'area':
+    case 'baseline':
+    case 'highLow':
+      return null;
+  }
+}
+
+/** The up and down colours a style's bodies take, or null for a style that has no such pair. */
+export function barDirectionColors(appearance: BarStyleAppearance): BarDirectionColors | null {
+  const candles = candleFamilyAppearance(appearance);
+  if (candles !== null) {
+    return candles.body;
+  }
+  switch (appearance.style) {
     case 'bars':
     case 'columns':
       return appearance.colors;
@@ -20,12 +42,8 @@ export function barDirectionColors(appearance: BarStyleAppearance): BarDirection
       return { up: appearance.yangColor, down: appearance.yinColor };
     case 'pointFigure':
       return { up: appearance.upColor, down: appearance.downColor };
-    case 'line':
-    case 'lineWithMarkers':
-    case 'stepLine':
-    case 'area':
-    case 'baseline':
-    case 'highLow':
+    default:
+      // The line styles draw no body, and the candle-family styles never reach this switch.
       return null;
   }
 }
@@ -61,6 +79,28 @@ function bodyRose(appearance: BarStyleAppearance, bar: RenderBar, previous: Rend
       // These styles draw no body colour, so the direction read for them is never written anywhere.
       return roseTo(bar, bar.open);
   }
+}
+
+/** The up and down border colours for candle-family styles when borders are visible, or null otherwise. */
+export function barDirectionBorderColors(appearance: BarStyleAppearance): BarDirectionColors | null {
+  const candles = candleFamilyAppearance(appearance);
+  if (candles === null) {
+    return null;
+  }
+  return candles.borders.visible ? candles.borders : null;
+}
+
+/** The visible border colour of `bar` for candle-family styles, or null when no visible border exists. */
+export function barBorderColor(
+  appearance: BarStyleAppearance,
+  bar: RenderBar,
+  previous: RenderBar | undefined,
+): string | null {
+  const colors = barDirectionBorderColors(appearance);
+  if (colors === null) {
+    return null;
+  }
+  return directionColor(colors, bodyRose(appearance, bar, previous));
 }
 
 /**

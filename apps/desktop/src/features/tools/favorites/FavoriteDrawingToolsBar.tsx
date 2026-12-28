@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { CommandButton } from '../../../shared/ui/button/CommandButton';
-import { useChartDrawn } from '../../chart/useChartDrawn';
+import { useChartDrawn, useSavedBarsShown } from '../../chart/useChartDrawn';
 import { useChartDrawing } from '../DrawingContextProvider';
 import { DrawingToolIcon } from '../rail/DrawingToolIcon';
 import {
@@ -35,6 +35,7 @@ function favoritedTools(favorites: readonly string[]): RegisteredChartToolPlugin
  */
 export function FavoriteDrawingToolsBar() {
   const chartDrawn = useChartDrawn();
+  const savedBarsShown = useSavedBarsShown();
   const { activeChartToolId } = useChartDrawing();
   const { favorites } = useFavoriteDrawingTools();
   const activateTool = useActivateChartTool();
@@ -46,7 +47,7 @@ export function FavoriteDrawingToolsBar() {
   }));
   const { position, gripHandlers } = useDrawingToolbarPosition(panel, placement);
   const tools = favoritedTools(favorites);
-  if (!chartDrawn || tools.length === 0) {
+  if ((!chartDrawn && !savedBarsShown) || tools.length === 0) {
     return null;
   }
   return (
@@ -56,6 +57,7 @@ export function FavoriteDrawingToolsBar() {
       aria-label="Favorite drawing tools"
       className="drawing-toolbar favorite-tools-bar"
       style={framePanelStyle(position, DEFAULT_TOP_INSET_PX)}
+      inert={!chartDrawn && savedBarsShown}
     >
       <CommandButton label={MOVE_BAR_LABEL} className="drawing-toolbar-button drawing-toolbar-grip" {...gripHandlers}>
         <GripIcon />

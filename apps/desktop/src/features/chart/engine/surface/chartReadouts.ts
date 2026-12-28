@@ -43,6 +43,8 @@ export interface ChartReadoutSeams {
   readonly pane: FootprintZoomPane;
   /** Whether the controller is already torn down, which keeps every footprint write off it. */
   readonly isRemoved: () => boolean;
+  /** The active chart canvas background color, used to keep OHLC legend values legible. */
+  readonly canvasBackground?: () => string;
 }
 
 /** The dot's own class, plus the market-status class that colours it. */
@@ -102,7 +104,14 @@ export class ChartReadouts {
   constructor(private readonly seams: ChartReadoutSeams) {
     const { hoveredBar } = seams.indicators;
     this.timeLabels = new ChartTimeZoneDisplay(seams.chart, seams.labels, this.brokerTime);
-    this.readout = new OhlcReadout(seams.host, seams.data, hoveredBar, seams.symbol, seams.indicators.seriesSource);
+    this.readout = new OhlcReadout(
+      seams.host,
+      seams.data,
+      hoveredBar,
+      seams.symbol,
+      seams.indicators.seriesSource,
+      seams.canvasBackground,
+    );
     this.marketStatus = new MarketStatusIndicator(this.readout.container());
     this.footprints = new ChartFootprintView(
       this.readout.container(),

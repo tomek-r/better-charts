@@ -1,4 +1,5 @@
 import { BAR_STYLES, DEFAULT_BAR_STYLE, isBarStyle, type BarStyle } from '../engine/barStyle/barStyles';
+import { resolveStatusLineBackgroundColor } from '../engine/legend/statusLineAppearance';
 import { EXCHANGE_TIME_ZONE, isKnownChartTimeZone } from '../timeZone/chartTimeZones';
 import { barStyleSettingsByStyle } from './barStyleSettings';
 import { canvasFields } from './canvasSettings';
@@ -74,6 +75,8 @@ interface SettingsGroup {
   readonly fields: readonly ChartSettingField[];
   /** Whether a stored layer may keep the values it read, the group's defaults merged in. */
   readonly keeps?: (values: SettingValues) => boolean;
+  /** Adapts resolved group values for the active theme after layers are merged. */
+  readonly normalize?: (values: SettingValues) => SettingValues;
 }
 
 /** The two margins that share the chart's height, and the most they may take of it together. */
@@ -117,7 +120,22 @@ function marginsLeaveNoHeight(canvas: SettingValues): boolean {
   return top + bottom >= MARGIN_PERCENT_LIMIT;
 }
 
-const STATUS_LINE_GROUP: SettingsGroup = { key: 'statusLine', fields: statusLineFields() };
+/** Adapts a stored theme status-line background color to the active theme palette while keeping custom colors. */
+function normalizeStatusLineValues(values: SettingValues): SettingValues {
+  const background: unknown = values.background;
+  if (
+    !isSettingsRecord(background) ||
+    typeof background.visible !== 'boolean' ||
+    typeof background.color !== 'string'
+  ) {
+    return values;
+  }
+  const color = resolveStatusLineBackgroundColor(background.color);
+  if (color === background.color) {
+    return values;
+  }
+  return { ...values, background: { visible: background.visible, color } };
+}
 
 const TRADING_GROUP: SettingsGroup = { key: 'trading', fields: tradingFields() };
 
@@ -125,7 +143,7 @@ function settingsGroups(): readonly SettingsGroup[] {
   return [
     { key: 'canvas', fields: canvasFields(), keeps: (canvas) => !marginsLeaveNoHeight(canvas) },
     { key: 'scales', fields: scalesFields() },
-    STATUS_LINE_GROUP,
+    { key: 'statusLine', fields: statusLineFields(), normalize: normalizeStatusLineValues },
     TRADING_GROUP,
   ];
 }
@@ -225,7 +243,10 @@ function chartSettingsLayer(parts: ChartSettingsLayer, groups: SparseGroupValues
 
 /** Each group's values with a layer's over them, every group merged by the same rule. */
 function mergedGroups(settings: ChartSettings, layer: ChartSettingsLayer): GroupValues {
-  return groupsOf((group) => mergedValues(settings[group.key], layer[group.key])) as GroupValues;
+  return groupsOf((group) => {
+    const merged = mergedValues(settings[group.key], layer[group.key]);
+    return group.normalize === undefined ? merged : group.normalize(merged);
+  }) as GroupValues;
 }
 
 function withLayer(settings: ChartSettings, layer: ChartSettingsLayer): ChartSettings {

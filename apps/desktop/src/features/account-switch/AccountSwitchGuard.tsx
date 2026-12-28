@@ -5,7 +5,7 @@ import { useEventCallback } from '../../shared/identity/useEventCallback';
 import { accountEnvironment, environmentLabel } from '../account-badge/accountEnvironment';
 import { useBridgeSessionStores } from '../bridge/BridgeSessionProvider';
 import { useBridgeAccount, useBridgeAccountSelector, useBridgeConnectionSelector } from '../bridge/bridgeSelectors';
-import { useOpenCharts } from '../open-charts/OpenChartsProvider';
+import { useAllLiveCharts } from '../open-charts/OpenChartsProvider';
 import { clearChartAccountLeftovers, useResetOrderTicket } from '../order-ticket/lifecycle/useResetOrderTicket';
 import { AccountSwitchDialog } from './AccountSwitchDialog';
 
@@ -58,7 +58,7 @@ export function AccountSwitchGuard() {
     ),
   );
   const { account: accountStore } = useBridgeSessionStores();
-  const charts = useOpenCharts();
+  const charts = useAllLiveCharts();
   const resetTradingTicket = useResetOrderTicket();
   const lastIdentity = useRef<AccountIdentity | undefined>(undefined);
   const [notice, setNotice] = useState<string>();

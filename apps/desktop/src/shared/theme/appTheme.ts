@@ -1,3 +1,5 @@
+import { isTauri } from '@tauri-apps/api/core';
+import { getCurrentWindow, type Window } from '@tauri-apps/api/window';
 import { useSyncExternalStore } from 'react';
 import { setActivePalette, themePalette } from './palette';
 import type { ThemeMode } from './palette';
@@ -19,10 +21,20 @@ let currentResolved: ResolvedTheme = 'dark';
 const listeners = new Set<() => void>();
 let mediaQuery: MediaQueryList | null = null;
 let mediaListener: ((event: MediaQueryListEvent) => void) | null = null;
+/** Bumped by every native sync, so a `theme()` reply of an older sync is dropped. */
+let nativeSyncSeq = 0;
+/** Bumped by every native listener teardown, so a late registration unlistens at once. */
+let nativeListenerSeq = 0;
+let nativeThemeUnlisten: (() => void) | null = null;
 
 /** Runtime type guard for persisted or external theme preference values. */
 export function isAppThemePreference(value: unknown): value is AppThemePreference {
   return value === 'dark' || value === 'light' || value === 'system';
+}
+
+/** Runtime type guard for a theme the OS or the native window reports. */
+function isResolvedTheme(value: unknown): value is ResolvedTheme {
+  return value === 'dark' || value === 'light';
 }
 
 /** Reads the saved theme preference from localStorage, defaulting to `'dark'`. */
@@ -60,8 +72,25 @@ function writeStoredThemePreference(preference: AppThemePreference): void {
   }
 }
 
-function applyResolvedTheme(resolved: ResolvedTheme): void {
+/** The native window under Tauri, or null in a browser or a stubbed environment without one. */
+function tauriWindow(): Window | null {
+  if (!isTauri()) {
+    return null;
+  }
+  try {
+    return getCurrentWindow();
+  } catch {
+    return null;
+  }
+}
+
+/** Paints a resolved theme: runtime palette, page chrome, and the native window background in Tauri. */
+function applyThemePresentation(resolved: ResolvedTheme): void {
   setActivePalette(resolved);
+  const appWindow = tauriWindow();
+  if (appWindow !== null) {
+    void appWindow.setBackgroundColor(themePalette(resolved).root).catch(() => undefined);
+  }
   if (typeof document === 'undefined') {
     return;
   }
@@ -79,10 +108,84 @@ function applyResolvedTheme(resolved: ResolvedTheme): void {
   }
 }
 
+/**
+ * Tells the native window which theme to follow. `null` releases the override to the OS, whose real
+ * appearance Tauri then reports: the WebView's `prefers-color-scheme` can lag behind a macOS switch.
+ */
+function syncNativeWindowTheme(preference: AppThemePreference): void {
+  nativeSyncSeq += 1;
+  const appWindow = tauriWindow();
+  if (appWindow === null) {
+    return;
+  }
+  if (preference !== 'system') {
+    void appWindow.setTheme(preference).catch(() => undefined);
+    return;
+  }
+  const seq = nativeSyncSeq;
+  void appWindow
+    .setTheme(null)
+    .then(() => (typeof appWindow.theme === 'function' ? appWindow.theme() : null))
+    .then((nativeTheme) => {
+      if (seq !== nativeSyncSeq || currentPreference !== 'system') {
+        return;
+      }
+      applySystemResolved(isResolvedTheme(nativeTheme) ? nativeTheme : resolveThemePreference('system'));
+    })
+    .catch(() => undefined);
+}
+
+/** Resolves a system theme the OS reported, painting it and telling subscribers when it changed. */
+function applySystemResolved(nextResolved: ResolvedTheme): void {
+  if (nextResolved === currentResolved) {
+    return;
+  }
+  currentResolved = nextResolved;
+  applyThemePresentation(currentResolved);
+  notifyListeners();
+}
+
 function notifyListeners(): void {
   for (const listener of listeners) {
     listener();
   }
+}
+
+function detachNativeThemeSubscription(): void {
+  nativeListenerSeq += 1;
+  const unlisten = nativeThemeUnlisten;
+  nativeThemeUnlisten = null;
+  if (unlisten !== null) {
+    unlisten();
+  }
+}
+
+/** Follows the theme Tauri emits for the native window while the preference is `'system'`. */
+function syncNativeThemeSubscription(): void {
+  if (currentPreference !== 'system') {
+    return;
+  }
+  const appWindow = tauriWindow();
+  if (appWindow === null || typeof appWindow.onThemeChanged !== 'function') {
+    return;
+  }
+  const listenerSeq = nativeListenerSeq;
+  void appWindow
+    .onThemeChanged(({ payload }) => {
+      if (currentPreference === 'system') {
+        applySystemResolved(payload);
+      }
+    })
+    .then((unlisten) => {
+      if (listenerSeq !== nativeListenerSeq) {
+        void Promise.resolve(unlisten()).catch(() => undefined);
+        return;
+      }
+      nativeThemeUnlisten = () => {
+        void Promise.resolve(unlisten()).catch(() => undefined);
+      };
+    })
+    .catch(() => undefined);
 }
 
 function detachMediaSubscription(): void {
@@ -91,36 +194,37 @@ function detachMediaSubscription(): void {
   }
   mediaQuery = null;
   mediaListener = null;
+  detachNativeThemeSubscription();
 }
 
-function syncMediaSubscription(): void {
-  detachMediaSubscription();
+/** Follows the WebView's `prefers-color-scheme` while the preference is `'system'`. */
+function syncSystemMediaSubscription(): void {
   if (currentPreference !== 'system' || typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
     return;
   }
   const query = window.matchMedia(LIGHT_MEDIA_QUERY);
   const listener = (event: MediaQueryListEvent): void => {
-    if (currentPreference !== 'system') {
-      return;
+    if (currentPreference === 'system') {
+      applySystemResolved(event.matches ? 'light' : 'dark');
     }
-    const nextResolved: ResolvedTheme = event.matches ? 'light' : 'dark';
-    if (nextResolved === currentResolved) {
-      return;
-    }
-    currentResolved = nextResolved;
-    applyResolvedTheme(currentResolved);
-    notifyListeners();
   };
   query.addEventListener('change', listener);
   mediaQuery = query;
   mediaListener = listener;
 }
 
+function syncMediaSubscription(): void {
+  detachMediaSubscription();
+  syncSystemMediaSubscription();
+  syncNativeThemeSubscription();
+}
+
 /** Initializes the runtime theme from stored preference and OS media state. */
 export function initAppTheme(): ResolvedTheme {
   currentPreference = readStoredThemePreference();
   currentResolved = resolveThemePreference(currentPreference);
-  applyResolvedTheme(currentResolved);
+  applyThemePresentation(currentResolved);
+  syncNativeWindowTheme(currentPreference);
   syncMediaSubscription();
   notifyListeners();
   return currentResolved;
@@ -143,7 +247,8 @@ export function setThemePreference(preference: AppThemePreference): void {
   currentPreference = preference;
   currentResolved = resolveThemePreference(preference);
   writeStoredThemePreference(preference);
-  applyResolvedTheme(currentResolved);
+  applyThemePresentation(currentResolved);
+  syncNativeWindowTheme(currentPreference);
   syncMediaSubscription();
   if (prevPreference !== currentPreference || prevResolved !== currentResolved) {
     notifyListeners();
@@ -158,7 +263,7 @@ export function subscribeTheme(listener: () => void): () => void {
   };
 }
 
-/** Resets module theme state, DOM attributes, and media listeners for unit tests. */
+/** Resets module theme state, DOM attributes, media listeners, and the native window theme for unit tests. */
 export function resetAppThemeForTests(): void {
   detachMediaSubscription();
   listeners.clear();
@@ -171,7 +276,8 @@ export function resetAppThemeForTests(): void {
       // Ignore storage failures during test teardown.
     }
   }
-  applyResolvedTheme('dark');
+  applyThemePresentation(currentResolved);
+  syncNativeWindowTheme(currentPreference);
 }
 
 /** Subscribes a React component to the current theme preference, resolved mode, and setter. */

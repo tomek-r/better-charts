@@ -1,5 +1,13 @@
-import { marketHasCandles, useHasCandles, useTauriAvailable, useTickPickPending } from '../bridge/bridgeSelectors';
+import {
+  marketHasCandles,
+  useHasCandles,
+  useSavedBarsShown,
+  useTauriAvailable,
+  useTickPickPending,
+} from '../bridge/bridgeSelectors';
 import { useEveryOpenChart } from '../open-charts/OpenChartsProvider';
+
+export { useSavedBarsShown };
 
 /** Candles on screen are the chart; a pick whose bars a tick interval reads is not one until its bars land. */
 export function useChartDrawn(): boolean {
@@ -18,4 +26,11 @@ export function useNoOpenChartDrawn(): boolean {
   const tauriAvailable = useTauriAvailable();
   const everyChartWaiting = useEveryOpenChart((market) => !marketHasCandles(market) || market.tickPickPending);
   return !tauriAvailable || everyChartWaiting;
+}
+
+/** Whether at least one open chart is showing its saved-bars picture while waiting for live data. */
+export function useAnyOpenChartHasSavedBars(): boolean {
+  const tauriAvailable = useTauriAvailable();
+  const noneHasSavedBars = useEveryOpenChart((market) => !market.savedBarsShown);
+  return tauriAvailable && !noneHasSavedBars;
 }

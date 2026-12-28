@@ -13,6 +13,8 @@
     "windows": [
       {
         "title": "Better Charts",
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
         "backgroundColor": "#0b0e14",
         "maximized": true,
         "visible": false,

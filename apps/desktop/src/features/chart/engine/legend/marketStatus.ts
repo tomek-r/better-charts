@@ -3,22 +3,30 @@ import type { BridgeState, BridgeStatus, MarketSessionStatus } from '../../../..
 /** Whether the market of the symbol on screen is open, as far as the bridge can tell. */
 export type MarketStatus = 'open' | 'closed' | 'unknown';
 
-/** What the decision reads: the transport state, the EA's latest report and the symbol on screen. */
+/** How far behind the broker clock a quote may be before an open schedule displays as closed. */
+export const STALE_MARKET_QUOTE_MS = 30 * 60_000;
+
+/** What the decision reads: the transport state, the EA's latest report, the symbol on screen and its latest quote time. */
 interface MarketStatusInput {
   bridgeState: BridgeState;
   /** The EA's report for its own active symbol; absent until a heartbeat carries one. */
   session: MarketSessionStatus | undefined;
   /** The symbol the chart shows, absent until it has one; only a report naming it describes it. */
   shownSymbol: string | undefined;
+  /** Latest quote timestamp in broker server ms for `shownSymbol`, when known. */
+  lastQuoteMs?: number;
 }
 
 interface MarketStatusLabelInput {
   status: MarketStatus;
   bridgeState: BridgeState;
+  staleQuote?: boolean;
 }
 
 /** A connected bridge that has not reported the shown symbol yet. */
 export const NO_MARKET_SESSION_LABEL = 'Market status unknown';
+
+const STALE_QUOTE_CLOSED_LABEL = 'Market closed (no recent quotes)';
 
 const SESSION_LABELS: Record<'open' | 'closed', string> = {
   open: 'Market open',
@@ -46,19 +54,41 @@ export function sessionOfSymbol(
 }
 
 /**
+ * True when the broker schedule says open but the symbol's latest quote is at least
+ * `STALE_MARKET_QUOTE_MS` behind `session.serverTimeMs` (e.g. bank holidays where MT5's weekly
+ * schedule still reports open and `SYMBOL_TRADE_MODE` remains enabled).
+ */
+export function isStaleMarketQuote(session: MarketSessionStatus | undefined, lastQuoteMs: number | undefined): boolean {
+  if (
+    !session?.isOpen ||
+    lastQuoteMs === undefined ||
+    !Number.isFinite(lastQuoteMs) ||
+    lastQuoteMs <= 0 ||
+    !Number.isFinite(session.serverTimeMs) ||
+    session.serverTimeMs <= 0
+  ) {
+    return false;
+  }
+  return session.serverTimeMs - lastQuoteMs >= STALE_MARKET_QUOTE_MS;
+}
+
+/**
  * The market status of the symbol on screen. The EA reports the session of its own active
  * symbol, so a report left over from the symbol the user just switched away from says nothing
  * about this one.
  */
-export function marketStatusOf({ bridgeState, session, shownSymbol }: MarketStatusInput): MarketStatus {
+export function marketStatusOf({ bridgeState, session, shownSymbol, lastQuoteMs }: MarketStatusInput): MarketStatus {
   if (bridgeState !== 'connected' || !session || session.symbol !== shownSymbol) {
     return 'unknown';
   }
-  return session.isOpen ? 'open' : 'closed';
+  return !session.isOpen || isStaleMarketQuote(session, lastQuoteMs) ? 'closed' : 'open';
 }
 
 /** The dot's tooltip and screen-reader label: open, closed, or why the status is unknown. */
-export function marketStatusLabel({ status, bridgeState }: MarketStatusLabelInput): string {
+export function marketStatusLabel({ status, bridgeState, staleQuote }: MarketStatusLabelInput): string {
+  if (status === 'closed' && staleQuote) {
+    return STALE_QUOTE_CLOSED_LABEL;
+  }
   if (status !== 'unknown') {
     return SESSION_LABELS[status];
   }

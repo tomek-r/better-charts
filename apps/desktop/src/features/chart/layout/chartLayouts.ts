@@ -60,3 +60,52 @@ const LAYOUT_BY_ID: ReadonlyMap<string, ChartLayout> = new Map(CHART_LAYOUTS.map
 export function findChartLayout(id: string): ChartLayout | undefined {
   return LAYOUT_BY_ID.get(id);
 }
+
+/**
+ * Picks the layout that remains after removing `paneIndex` from `layout`: tries the exact reduced group
+ * shape first, collapses a lone multi-pane group into the opposite direction's strip, then falls back to
+ * any layout matching `paneCount - 1`.
+ */
+export function layoutAfterRemovingPane(layout: ChartLayout, paneIndex: number): ChartLayout {
+  if (layout.paneCount <= 1) {
+    return DEFAULT_CHART_LAYOUT;
+  }
+  const targetPane = Math.max(0, Math.min(paneIndex, layout.paneCount - 1));
+  let offset = 0;
+  let ownerGroup = 0;
+  for (let index = 0; index < layout.groups.length; index += 1) {
+    const size = layout.groups[index];
+    if (targetPane < offset + size) {
+      ownerGroup = index;
+      break;
+    }
+    offset += size;
+  }
+  const reduced = layout.groups
+    .map((count, index) => (index === ownerGroup ? count - 1 : count))
+    .filter((count) => count > 0);
+  const targetCount = layout.paneCount - 1;
+  if (targetCount <= 1) {
+    return DEFAULT_CHART_LAYOUT;
+  }
+  const exact = findChartLayout(`${layout.direction}-${reduced.join('-')}`);
+  if (exact !== undefined) {
+    return exact;
+  }
+  if (reduced.length === 1) {
+    const opposite: ChartDirection = layout.direction === 'rows' ? 'columns' : 'rows';
+    const collapsed = findChartLayout(`${opposite}-${Array.from({ length: reduced[0] }, () => 1).join('-')}`);
+    if (collapsed !== undefined) {
+      return collapsed;
+    }
+  }
+  const candidates = CHART_LAYOUTS.filter((entry) => entry.paneCount === targetCount);
+  return (
+    candidates.find(
+      (candidate) => candidate.direction === layout.direction && candidate.groups.length === reduced.length,
+    ) ??
+    candidates.find((candidate) => candidate.direction === layout.direction) ??
+    candidates[0] ??
+    DEFAULT_CHART_LAYOUT
+  );
+}

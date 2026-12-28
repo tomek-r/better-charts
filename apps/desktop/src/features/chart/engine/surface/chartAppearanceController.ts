@@ -49,6 +49,11 @@ export class ChartAppearanceController {
     this.paintPriceScaleMask(this.appearance.background.color);
   }
 
+  /** The active chart canvas background color (top color for gradients). */
+  backgroundColor(): string {
+    return this.appearance.background.color;
+  }
+
   /** The colour, dash and thickness of the pointer's crosshair lines, which every tool draws the pointer with. */
   crosshairStyle(): ChartSizedLineAppearance {
     return this.appearance.crosshair;

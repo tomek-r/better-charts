@@ -168,26 +168,63 @@ test('two panes stay inside their grid and share no pixel of it', async ({ page 
   await expect.poll(() => panesFitTheirGrid(page, 2)).toBe(true);
 });
 
-test('the market dot of each pane follows the session of the symbol that pane shows', async ({ page }) => {
+async function openTwoPaneMarketDots(page: Page, gbpOpen: boolean) {
   await openTwoSymbolCharts(page, { activeChartId: SECOND_CHART_ID });
   await expectChartsDrawn(page, 2);
-  const openDot = page.locator('.chart-pane').nth(0).locator('.chart-market-dot');
-  const closedDot = page.locator('.chart-pane').nth(1).locator('.chart-market-dot');
   await expect.poll(() => historyAsked(page, SECOND_CHART_ID)).toEqual({ symbol: 'GBPUSD', timeframe: 'M15' });
-
   await pushEvent(page, 'bridge-status', {
     state: 'connected',
+    terminal: 'MetaTrader 5 (demo)',
+    account: '50123456',
+    server: 'Broker-Demo',
+    lastHeartbeat: STUB_NOW,
     message: 'Bridge connected.',
     supportedTimeframes: ['M1', 'M5', 'M15', 'H1'],
     marketSessions: [
       { symbol: 'EURUSD', isOpen: true, tradeMode: 4, serverTimeMs: STUB_NOW },
-      { symbol: 'GBPUSD', isOpen: false, tradeMode: 4, serverTimeMs: STUB_NOW },
+      { symbol: 'GBPUSD', isOpen: gbpOpen, tradeMode: 4, serverTimeMs: STUB_NOW },
     ],
   });
+  return {
+    firstDot: page.locator('.chart-pane').nth(0).locator('.chart-market-dot'),
+    secondDot: page.locator('.chart-pane').nth(1).locator('.chart-market-dot'),
+  };
+}
+
+test('the market dot of each pane follows the session of the symbol that pane shows', async ({ page }) => {
+  const { firstDot: openDot, secondDot: closedDot } = await openTwoPaneMarketDots(page, false);
   await expect(openDot).toHaveClass(/chart-market-open/);
   await expect(openDot).toHaveAttribute('aria-label', 'Market open');
   await expect(closedDot).not.toHaveClass(/chart-market-open/);
   await expect(closedDot).toHaveClass(/chart-market-closed/);
+});
+
+async function pushSymbolQuote(page: Page, symbol: string, timeMs: number): Promise<void> {
+  await pushEvent(page, 'quote-update', {
+    symbol,
+    timeMs,
+    bid: '1.2500',
+    ask: '1.2502',
+    last: '1.2500',
+    volume: 1,
+    volumeReal: '1',
+    flags: 0,
+  });
+}
+
+test('an open-schedule pane whose latest quote is stale shows closed until a fresh quote arrives', async ({ page }) => {
+  const { firstDot: openDot, secondDot: staleDot } = await openTwoPaneMarketDots(page, true);
+  await pushSymbolQuote(page, 'EURUSD', STUB_NOW);
+  await pushSymbolQuote(page, 'GBPUSD', STUB_NOW - 4 * 60 * 60 * 1_000);
+
+  await expect(openDot).toHaveClass(/chart-market-open/);
+  await expect(openDot).toHaveAttribute('aria-label', 'Market open');
+  await expect(staleDot).toHaveClass(/chart-market-closed/);
+  await expect(staleDot).toHaveAttribute('aria-label', 'Market closed (no recent quotes)');
+
+  await pushSymbolQuote(page, 'GBPUSD', STUB_NOW);
+  await expect(staleDot).toHaveClass(/chart-market-open/);
+  await expect(staleDot).toHaveAttribute('aria-label', 'Market open');
 });
 
 test('the symbol-info event of the second chart gives its pane five decimals and leaves the first as it was', async ({
@@ -218,4 +255,54 @@ test('one chart alone has no pane role, no name and no active mark', async ({ pa
   await expect(pane).not.toHaveAttribute('role');
   await expect(pane).not.toHaveAttribute('aria-label');
   await expect(pane).not.toHaveClass(/chart-pane-active/);
+  await expect(pane.locator('.chart-pane-close')).toHaveCount(0);
+});
+
+test('closing one pane of a two-chart layout switches to single, persists across reload, and keeps the survivor live', async ({
+  page,
+}) => {
+  await openTwoSymbolCharts(page, { activeChartId: SECOND_CHART_ID });
+  await expectChartsDrawn(page, 2);
+
+  const closeButton = page.getByRole('button', { name: 'Close Chart 2 of 2' });
+  const closeIcon = closeButton.locator('svg');
+  await expect(closeIcon).toBeVisible();
+  const buttonBox = await closeButton.boundingBox();
+  const iconBox = await closeIcon.boundingBox();
+  expect(buttonBox).not.toBeNull();
+  expect(iconBox).not.toBeNull();
+  if (buttonBox !== null && iconBox !== null) {
+    expect(Math.abs(iconBox.x + iconBox.width / 2 - (buttonBox.x + buttonBox.width / 2))).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(iconBox.y + iconBox.height / 2 - (buttonBox.y + buttonBox.height / 2))).toBeLessThanOrEqual(0.5);
+  }
+
+  await closeButton.click();
+
+  await expect(page.locator('.chart-pane')).toHaveCount(1);
+  await expect(page.locator('.chart-pane-close')).toHaveCount(0);
+  await expect(page.locator('.chart-heading')).toContainText('EURUSD');
+  await expect.poll(async () => (await storedChartGroups(page)).at(0)?.layoutId).toBe(SINGLE_PANE_LAYOUT_ID);
+
+  await page.reload();
+  await expect(page.locator('.chart-pane')).toHaveCount(1);
+  await expect(page.locator('.chart-heading')).toContainText('EURUSD');
+});
+
+test('closing a pane from the context menu in a four-chart layout adjusts to three panes', async ({ page }) => {
+  await gotoWithStub(page, {
+    chartGroups: [
+      savedGroupOf({ layoutId: FOUR_PANE_LAYOUT_ID, charts: [STUB_CHART_ID], activeChartId: STUB_CHART_ID }),
+    ],
+  });
+  await expectChartsDrawn(page, 4);
+
+  await page
+    .locator('.chart-pane')
+    .nth(3)
+    .click({ button: 'right', position: { x: 40, y: 40 } });
+  await page.getByRole('menuitem', { name: 'Close chart' }).click();
+
+  await expect(page.locator('.chart-pane')).toHaveCount(3);
+  await expect.poll(async () => (await storedChartGroups(page)).at(0)?.layoutId).toBe('rows-2-1');
+  await expectChartsDrawn(page, 3);
 });

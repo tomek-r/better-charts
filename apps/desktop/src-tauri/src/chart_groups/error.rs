@@ -32,6 +32,9 @@ pub(crate) enum ChartGroupError {
     /// The window has to show another tab first, so the last open group always stays open.
     #[error("The tab on screen cannot be closed")]
     ActiveGroupStaysOpen,
+    /// A group always keeps at least one chart, so its last chart cannot be closed.
+    #[error("The last chart of a tab cannot be closed")]
+    LastChartStaysOpen,
     /// The order named other groups than the ones the window lists.
     #[error("The tabs changed meanwhile, so their order was not saved")]
     GroupOrderMismatch,

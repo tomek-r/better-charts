@@ -1,15 +1,19 @@
 import type { ChartGroup, ChartSync, SavedChart } from '../chart-groups/chartGroups';
 import type { ChartGroupsBackend } from '../chart-groups/chartGroupsBackend';
 import { evenLayoutSizes, type ChartLayoutSizes } from '../chart/layout/chartLayoutSizes';
-import type { ChartLayout } from '../chart/layout/chartLayouts';
+import { layoutAfterRemovingPane, type ChartLayout } from '../chart/layout/chartLayouts';
 import { chartsForLayout } from './chartsForLayout';
 import { handOverChart } from './handOverChart';
 import type { OpenChart } from './openChart';
 import {
   activeChartOf,
+  hiddenTabsOf,
+  liveChartIdsOf,
   openChartOfKey,
   openingChartOf,
   savedTabsOf,
+  trimHiddenTabs,
+  type HiddenTabCache,
   type OpenChartsFields,
   type OpenChartsStore,
 } from './openChartsStore';
@@ -25,6 +29,11 @@ export interface OpenChartActions {
    * has no pane for leave the window. A window with no group, or one already showing `layout`, sends nothing.
    */
   changeLayout(layout: ChartLayout): void;
+  /**
+   * Closes the single chart `key` names from a multi-chart layout and adjusts the layout to the remaining
+   * charts, keeping them live in place. A lone chart or a window with no group sends nothing.
+   */
+  closeChart(key: string): void;
   /**
    * Gives the window's group `sizes` at once, for the dividers of the layout `layoutId` names: a window with
    * no group, or one drawing another layout since, keeps the sizes it has. Nothing is sent until they are saved.
@@ -50,6 +59,8 @@ export interface OpenChartActionsOptions {
   readonly backend: ChartGroupsBackend;
   /** Opens one saved chart of `groups`, which the charts a window needs come from. */
   readonly openChart: (groups: readonly ChartGroup[], chart: SavedChart) => OpenChart;
+  /** Optionally loads cached bars onto newly opened charts before they replace the ones on screen. */
+  readonly preloadSavedBars?: (charts: readonly OpenChart[]) => Promise<void>;
   readonly onFailed: (error: unknown) => void;
   /**
    * The queue the window's sends take their turns in, shared with its tab actions. A window that passes none
@@ -112,6 +123,8 @@ export interface LayoutPlan {
   readonly openCharts: readonly OpenChart[];
   /** The chart the backend was told the window shows. */
   readonly toldKey: string;
+  /** The cached hidden tabs kept live after this move; preserves current cache when omitted. */
+  readonly hiddenTabs?: readonly HiddenTabCache[];
 }
 
 /**
@@ -128,7 +141,13 @@ export function enterPlan(
   const stillShown = plan.openCharts.some((chart) => chart.key === state.activeKey);
   const activeChartId = stillShown ? state.activeKey : plan.toldKey;
   const held: ChartGroup = { ...group, activeChartId };
-  const next: OpenChartsFields = { charts: plan.openCharts, activeKey: activeChartId, group: held, groups: tabs };
+  const next: OpenChartsFields = {
+    charts: plan.openCharts,
+    activeKey: activeChartId,
+    group: held,
+    groups: tabs,
+    hiddenTabs: plan.hiddenTabs ?? hiddenTabsOf(state),
+  };
   handOverChart(activeChartOf(state), openChartOfKey(next, activeChartId));
   store.setState(next);
   return held;
@@ -170,10 +189,7 @@ export function createOpenChartActions(options: OpenChartActionsOptions): OpenCh
       return;
     }
     try {
-      await backend.showCharts(
-        state.charts.map((chart) => chart.key),
-        askedKey,
-      );
+      await backend.showCharts(liveChartIdsOf(state.charts, hiddenTabsOf(state)), askedKey);
     } catch (error: unknown) {
       goBack(askedKey);
       onFailed(error);
@@ -194,11 +210,15 @@ export function createOpenChartActions(options: OpenChartActionsOptions): OpenCh
       shown: shownSelectionOf(activeChartOf(state)),
     });
     const toldKey = openingChartOf(target, shownCharts).chartId;
-    await backend.showCharts(chartIdsOf(shownCharts), toldKey);
+    const keptHidden = trimHiddenTabs(
+      shownCharts.length,
+      hiddenTabsOf(state).filter((tab) => tab.groupId !== group.groupId),
+    );
+    await backend.showCharts(liveChartIdsOf(shownCharts, keptHidden), toldKey);
     const openCharts = shownCharts.map(
       (chart) => store.getState().charts.find((open) => open.key === chart.chartId) ?? openChart(groups, chart),
     );
-    return { groups, target, groupCharts, openCharts, toldKey };
+    return { groups, target, groupCharts, openCharts, toldKey, hiddenTabs: keptHidden };
   };
 
   /** Moves the window onto the plan's charts in one store change, handing the tool over, then saves it. */
@@ -238,6 +258,55 @@ export function createOpenChartActions(options: OpenChartActionsOptions): OpenCh
 
   const changeLayout = (layout: ChartLayout): void => {
     sends.queue(() => changeLayoutTurn(layout));
+  };
+
+  const closeChartTurn = async (key: string): Promise<void> => {
+    const state = store.getState();
+    const group = state.group;
+    if (group === undefined || state.charts.length <= 1) {
+      return;
+    }
+    const closedIndex = state.charts.findIndex((chart) => chart.key === key);
+    if (closedIndex < 0) {
+      return;
+    }
+    const nextLayout = layoutAfterRemovingPane(group.layout, closedIndex);
+    const remainingOpen = state.charts.filter((chart) => chart.key !== key);
+    const nextActiveKey =
+      state.activeKey === key ? remainingOpen[Math.min(closedIndex, remainingOpen.length - 1)].key : state.activeKey;
+    const keptHidden = trimHiddenTabs(
+      remainingOpen.length,
+      hiddenTabsOf(state).filter((tab) => tab.groupId !== group.groupId),
+    );
+    await attemptSend(async () => {
+      await backend.showCharts(liveChartIdsOf(remainingOpen, keptHidden), nextActiveKey);
+      await backend.closeChart(group.groupId, key);
+      const groups = await backend.loadGroups();
+      const current = store.getState();
+      const loaded = groupWithStoredNameAndSync(savedGroupById(groups, group.groupId), current.group);
+      const nextGroup: ChartGroup = {
+        ...loaded,
+        layout: nextLayout,
+        sizes: evenLayoutSizes(nextLayout),
+        activeChartId: nextActiveKey,
+      };
+      sends.acceptedKey = nextActiveKey;
+      const nextTabs = groups.map((tab) => (tab.groupId === nextGroup.groupId ? nextGroup : tab));
+      const plan: LayoutPlan = {
+        groups: nextTabs,
+        target: nextGroup,
+        groupCharts: nextGroup.charts,
+        openCharts: remainingOpen,
+        toldKey: nextActiveKey,
+        hiddenTabs: keptHidden,
+      };
+      const held = enterPlan(store, plan, nextGroup, nextTabs);
+      await backend.saveGroup(held);
+    }, onFailed);
+  };
+
+  const closeChart = (key: string): void => {
+    sends.queue(() => closeChartTurn(key));
   };
 
   /** Queues one save of the group on screen now, as savedTabsOf holds it at the save's turn. */
@@ -296,5 +365,5 @@ export function createOpenChartActions(options: OpenChartActionsOptions): OpenCh
     saveLayoutSizes();
   };
 
-  return { activateChart, changeLayout, resizeLayout, saveLayoutSizes, setSync };
+  return { activateChart, changeLayout, closeChart, resizeLayout, saveLayoutSizes, setSync };
 }

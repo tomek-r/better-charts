@@ -9,9 +9,9 @@ interface ThemeOption {
 }
 
 const THEME_OPTIONS: readonly ThemeOption[] = [
+  { id: 'system', label: 'System', description: 'Matches your operating system setting.' },
   { id: 'dark', label: 'Dark', description: 'Dark slate workspace for low-light trading.' },
   { id: 'light', label: 'Light', description: 'Bright neutral workspace for daylight trading.' },
-  { id: 'system', label: 'System', description: 'Matches your operating system setting.' },
 ];
 
 /** Compact workspace preview painted from a concrete theme palette so each option previews its own colours. */
@@ -85,7 +85,7 @@ function SystemResolvedSuffix({
   return <span className="appearance-theme-resolved"> Currently {resolved}.</span>;
 }
 
-/** App Settings -> Appearance: immediate Dark / Light / System theme selector. */
+/** App Settings -> Appearance: immediate System / Dark / Light theme selector. */
 export function AppearanceSettingsSection() {
   const { preference, resolved, setPreference } = useAppTheme();
   const baseId = useId();

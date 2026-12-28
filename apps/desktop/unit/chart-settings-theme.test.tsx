@@ -17,6 +17,7 @@ import {
   rethemeSettings,
   settingsState,
 } from '../src/features/chart/chartSettings/chartSettingsRecord';
+import { statusLineAppearanceOf } from '../src/features/chart/chartSettings/statusLineAppearanceSetting';
 import { barCountdownDefaultOptions } from '../src/features/chart/engine/barCountdown/barCountdownOptions';
 import type { ChartController } from '../src/features/chart/engine/surface/chartController';
 import { TRADING_COLORS } from '../src/features/chart/engine/trading/tradingOverlayDrawing';
@@ -50,6 +51,7 @@ function expectThemeResolvedSettings(settings: ChartSettings, expected: ThemePal
   });
   expect(settings.canvas.scaleText).toEqual({ color: expected.mutedStrong, fontSize: 11 });
   expect(settings.canvas.scaleLines).toBe(expected.border);
+  expect(settings.statusLine.background).toEqual({ visible: false, color: expected.overlay });
   expect(settings.barStyles.candles.body).toEqual({ visible: true, up: expected.up, down: expected.down });
   expect(settings.scales.bidAsk).toEqual({ mode: 'lineAndLabel', bid: expected.down, ask: expected.up });
 }
@@ -196,4 +198,45 @@ test('TRADING_COLORS, barCountdownDefaultOptions, and DEFAULT_LOADER_COLORS read
   expect(TRADING_COLORS.buy).toBe(darkPalette.buy);
   expect(barCountdownDefaultOptions.backColor).toBe(darkPalette.down);
   expect(DEFAULT_LOADER_COLORS.line).toBe(darkPalette.textBright);
+});
+
+test('status line background adapts built-in theme colors while preserving custom colors', () => {
+  const legacyState = settingsState('chart-1:100:EURUSD', {
+    templateId: 'default',
+    template: {},
+    overrides: {
+      statusLine: { background: { visible: true, color: '#131722B3' } },
+    },
+  });
+
+  setThemePreference('light');
+  const lightState = rethemeSettings(legacyState);
+  expect(lightState?.kept.statusLine.background).toEqual({ visible: true, color: lightPalette.overlay });
+  expect(statusLineAppearanceOf({ background: { visible: true, color: '#131722B3' } }).background).toEqual({
+    visible: true,
+    color: lightPalette.overlay,
+  });
+
+  setThemePreference('dark');
+  const darkState = rethemeSettings(lightState);
+  expect(darkState?.kept.statusLine.background).toEqual({ visible: true, color: darkPalette.overlay });
+  expect(statusLineAppearanceOf({ background: { visible: true, color: lightPalette.overlay } }).background).toEqual({
+    visible: true,
+    color: darkPalette.overlay,
+  });
+
+  const customState = settingsState('chart-1:100:EURUSD', {
+    templateId: 'default',
+    template: {},
+    overrides: {
+      statusLine: { background: { visible: true, color: '#123456' } },
+    },
+  });
+  setThemePreference('light');
+  const lightCustomState = rethemeSettings(customState);
+  expect(lightCustomState?.kept.statusLine.background).toEqual({ visible: true, color: '#123456' });
+  expect(statusLineAppearanceOf({ background: { visible: true, color: '#123456' } }).background).toEqual({
+    visible: true,
+    color: '#123456',
+  });
 });

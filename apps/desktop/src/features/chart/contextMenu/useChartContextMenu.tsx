@@ -14,7 +14,10 @@ interface FramePoint {
  * the chart itself, so overlays keep their own menus (the engine consumes a right-click on a position chip before
  * it reaches the frame).
  */
-export function useChartContextMenu(): { onContextMenu: (event: MouseEvent<HTMLElement>) => void; menu: ReactNode } {
+export function useChartContextMenu(onCloseChart?: () => void): {
+  onContextMenu: (event: MouseEvent<HTMLElement>) => void;
+  menu: ReactNode;
+} {
   const { chartHost, chart } = useChartResources();
   const openChartSettings = useOpenChartSettings();
   const [anchor, setAnchor] = useState<FramePoint>();
@@ -40,9 +43,17 @@ export function useChartContextMenu(): { onContextMenu: (event: MouseEvent<HTMLE
     openChartSettings();
   };
 
+  const closeChart =
+    onCloseChart === undefined
+      ? undefined
+      : () => {
+          dismiss();
+          onCloseChart();
+        };
+
   const menu = anchor && (
     <ChartAnchoredPanel x={anchor.x} y={anchor.y} onDismiss={dismiss}>
-      <ChartContextMenu onResetView={resetView} onOpenSettings={openSettings} />
+      <ChartContextMenu onResetView={resetView} onOpenSettings={openSettings} onCloseChart={closeChart} />
     </ChartAnchoredPanel>
   );
   return { onContextMenu, menu };

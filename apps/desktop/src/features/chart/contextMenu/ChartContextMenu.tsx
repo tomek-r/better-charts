@@ -10,9 +10,11 @@ import { resetViewShortcutLabel } from './resetViewShortcutLabel';
 export function ChartContextMenu({
   onResetView,
   onOpenSettings,
+  onCloseChart,
 }: {
   onResetView: () => void;
   onOpenSettings: () => void;
+  onCloseChart?: () => void;
 }) {
   const resetItem = useRef<HTMLButtonElement>(null);
   const platform = useAppPlatform();
@@ -32,6 +34,25 @@ export function ChartContextMenu({
         <SettingsIcon className="chart-context-menu-icon" />
         <span className="chart-context-menu-label">Settings</span>
       </button>
+      {onCloseChart && (
+        <>
+          <div role="separator" className="chart-context-menu-separator" />
+          <button type="button" role="menuitem" className="ticket-menu-item" onClick={onCloseChart}>
+            <svg
+              className="chart-context-menu-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+            <span className="chart-context-menu-label">Close chart</span>
+          </button>
+        </>
+      )}
     </div>
   );
 }

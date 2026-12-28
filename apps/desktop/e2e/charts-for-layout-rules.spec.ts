@@ -56,6 +56,7 @@ function chartBackend(): ChartGroupsBackend {
     activateGroup: unexpected,
     reorderGroups: unexpected,
     closeGroup: unexpected,
+    closeChart: unexpected,
     showCharts: unexpected,
     saveGroup: unexpected,
     createChart: unexpected,

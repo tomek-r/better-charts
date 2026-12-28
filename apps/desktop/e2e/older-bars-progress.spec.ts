@@ -92,6 +92,9 @@ async function openSlowRangeChart(page: Page): Promise<Locator> {
 test('a slow fill shows the older-bars bar, which rises and never falls until the bars load', async ({ page }) => {
   const bar = await openSlowRangeChart(page);
 
+  await expect(bar).toHaveCSS('top', '3px');
+  await expect(bar).toHaveCSS('left', '8px');
+  await expect(bar).toHaveCSS('right', '8px');
   await expect(bar).toHaveAttribute('aria-valuemin', '0');
   await expect(bar).toHaveAttribute('aria-valuemax', '100');
   await expect.poll(async () => (await readProgressWatch(page)).values.length, { timeout: 15_000 }).toBeGreaterThan(1);

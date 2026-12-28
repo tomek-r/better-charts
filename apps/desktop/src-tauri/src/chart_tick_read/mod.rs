@@ -284,6 +284,9 @@ pub(crate) struct ChartTickRead {
     /// How many older range ticks the last exact count that fell short covered; 0 while none did.
     older_range_ticks_counted: usize,
     empty_windows: u8,
+    /// Lower bound of a weekend or holiday gap currently being binary-searched after a truncated
+    /// window crossed into a dense prior session.
+    gap_floor_ms: Option<i64>,
     /// Set once nothing older will be asked for: the walk ran out, or the peer could not answer a
     /// page.
     ended: bool,
@@ -345,6 +348,7 @@ impl ChartTickRead {
             older_range_bars_estimate: 0,
             older_range_ticks_counted: 0,
             empty_windows: 0,
+            gap_floor_ms: None,
             ended: false,
             last_rate: None,
             held_oldest: Vec::new(),
@@ -414,6 +418,17 @@ impl ChartTickRead {
         self.anchor_ms = window.from_ms;
         if answered_ticks > 0 {
             self.empty_windows = 0;
+            self.gap_floor_ms = None;
+        } else if let Some(floor) = self.gap_floor_ms {
+            if self.anchor_ms > floor {
+                let span = self.anchor_ms.saturating_sub(floor);
+                self.window_ms = (span / WINDOW_GROWTH).max(NARROWEST_WINDOW_MS);
+                return self.ask(page_bound);
+            }
+            self.gap_floor_ms = None;
+            if self.spent_empty_window() {
+                return self.end_read();
+            }
         } else if self.spent_empty_window() {
             return self.end_read();
         }
@@ -485,6 +500,7 @@ impl ChartTickRead {
         self.older_bars_wanted = older_bars.max(1);
         self.phase = DrawPhase::Older;
         self.empty_windows = 0;
+        self.gap_floor_ms = None;
         self.anchor_ms = self.oldest_tick_ms;
         self.window_ms = match self.last_rate {
             Some(rate) => self.sized_window_ms(rate, page_bound),
@@ -709,6 +725,7 @@ impl ChartTickRead {
         self.pending = None;
         // The ticks of a window still being continued belong to no page of the walk that ends here.
         self.continued = None;
+        self.gap_floor_ms = None;
         let draw = if self.phase == DrawPhase::Opening {
             self.opening_draw()
         } else if !self.older_range_pages.is_empty() {
@@ -1011,6 +1028,9 @@ impl ChartTickRead {
         // A narrowed window starts over from its anchor: the ticks a page of its wider window held
         // belong to no page of it.
         self.continued = None;
+        if self.empty_windows > 0 || self.gap_floor_ms.is_some() {
+            return self.narrow_gap_window(window, priced, page_bound);
+        }
         let halved_ms = self.window_ms / WINDOW_GROWTH;
         let narrowed_ms = if self.phase == DrawPhase::Opening {
             match priced.last() {
@@ -1031,6 +1051,34 @@ impl ChartTickRead {
             return self.end_read();
         }
         self.window_ms = narrowed_ms;
+        self.ask(page_bound)
+    }
+
+    /// Binary-searches the upper edge of a dense window encountered after empty windows, so a
+    /// weekend or holiday gap does not exhaust `empty_windows` before reaching the prior session.
+    fn narrow_gap_window(
+        &mut self,
+        window: TickWindow,
+        priced: &[PricedTick],
+        page_bound: u32,
+    ) -> ReadStep {
+        if window.span_ms() <= NARROWEST_WINDOW_MS {
+            return self.end_read();
+        }
+        let max_floor = self.anchor_ms.saturating_sub(1);
+        let floor = if window.from_ms >= self.anchor_ms {
+            window.from_ms
+        } else {
+            priced
+                .last()
+                .map_or(window.from_ms, |tick| tick.time_ms)
+                .clamp(window.from_ms, max_floor)
+        };
+        let next_floor = self.gap_floor_ms.map_or(floor, |prev| prev.max(floor));
+        self.gap_floor_ms = Some(next_floor);
+        self.empty_windows = 0;
+        let span = self.anchor_ms.saturating_sub(next_floor);
+        self.window_ms = (span / WINDOW_GROWTH).max(NARROWEST_WINDOW_MS);
         self.ask(page_bound)
     }
 

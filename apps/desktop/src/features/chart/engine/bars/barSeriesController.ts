@@ -19,6 +19,7 @@ import { DEFAULT_BAR_STYLE_APPEARANCE, type BarStyleAppearance } from '../barSty
 export interface LegendBar {
   readonly bar: RenderBar;
   readonly bodyColor: string | null;
+  readonly borderColor?: string | null;
   readonly previous: RenderBar | undefined;
 }
 
@@ -93,7 +94,12 @@ export class BarSeriesController {
     }
     const previous = this.cache[index - 1];
     const shown = this.barStyle.legendPrices(index, bar, previous);
-    return { bar: shown.bar, bodyColor: this.barStyle.bodyColor(index, bar, previous), previous: shown.previous };
+    return {
+      bar: shown.bar,
+      bodyColor: this.barStyle.bodyColor(index, bar, previous),
+      borderColor: this.barStyle.borderColor(index, bar, previous),
+      previous: shown.previous,
+    };
   }
 
   /**
@@ -114,6 +120,11 @@ export class BarSeriesController {
    */
   directionColor(rising: boolean): string | null {
     return this.barStyle.directionColor(rising);
+  }
+
+  /** Visible border colour for a rising or falling bar, used as a legend contrast fallback when set. */
+  directionBorderColor(rising: boolean): string | null {
+    return this.barStyle.directionBorderColor(rising);
   }
 
   /** Replaces the whole history. Returns false when the input was rejected. */

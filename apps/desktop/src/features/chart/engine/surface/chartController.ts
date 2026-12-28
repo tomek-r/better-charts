@@ -30,7 +30,7 @@ import { ChartDrawings } from '../drawings/chartDrawings';
 import { WorkspacePrimitive } from './workspacePrimitive';
 import type { DrawingHostOrder, PricePaneStacking } from './pricePaneStacking';
 import type { OwnPanePainter } from './ownPanePainting';
-import { installChartDevTestApi } from './devTestApi';
+import { installChartDevTestApi, type DevTestApiHandle } from './devTestApi';
 import type { ChartControllerOptions } from './chartControllerOptions';
 import { ChartHistory, type ReplaceHistoryOptions } from './chartHistory';
 import type { ChartFootprintView } from './chartFootprintView';
@@ -115,7 +115,7 @@ export class ChartController {
   /** Whether a finished drawing keeps its tool active instead of returning to the pointer. */
   private staysInDrawingMode = false;
   /** Takes this chart's own dev test API out of the window's hooks; unset outside a DEV build. */
-  private removeDevTestApi: (() => void) | undefined;
+  private devTestApiHandle: DevTestApiHandle | undefined;
 
   /** The app's commands for the legend's row buttons; null while none is mounted. */
   setIndicatorCommands = (commands: IndicatorLegendCommands | null): void => this.chartIndicators.setCommands(commands);
@@ -228,7 +228,7 @@ export class ChartController {
     // primitives and controllers built above.
     this.tools.activateDefaultTool();
     if (import.meta.env.DEV) {
-      this.removeDevTestApi = installChartDevTestApi(
+      this.devTestApiHandle = installChartDevTestApi(
         this.chart,
         this.candles,
         this.tools,
@@ -240,6 +240,7 @@ export class ChartController {
     }
   }
 
+  setDevTestVisible = (visible: boolean): void => this.devTestApiHandle?.setVisible(visible);
   /**
    * Set by the session hook: request a page of bars strictly older than this epoch-millisecond boundary.
    * The hook owns the request; the chart only decides that the user revealed a gap worth filling.
@@ -393,10 +394,8 @@ export class ChartController {
    * lines, price margins and the empty bars to the right of the last one.
    */
   setChartAppearance(appearance: ChartAppearance): void {
-    if (this.removed) {
-      return;
-    }
-    if (this.appearance.apply(appearance)) {
+    if (!this.removed && this.appearance.apply(appearance)) {
+      this.readouts.refresh();
       this.refreshOverlays();
     }
   }
@@ -509,7 +508,7 @@ export class ChartController {
     this.chartTypeBars.destroy();
     this.data.destroy();
     this.chart.remove();
-    this.removeDevTestApi?.();
+    this.devTestApiHandle?.remove();
   }
 
   /** Shows a changed trading display: the price lines take the new width first, then the overlays repaint. */

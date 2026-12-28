@@ -24,6 +24,8 @@ export interface ChartGroupsBackend {
   reorderGroups(groupIds: readonly string[]): Promise<void>;
   /** Closes one open group; the active tab and a group no longer open reject. */
   closeGroup(groupId: string): Promise<void>;
+  /** Closes one chart of an open group, archiving its saved work; the group's last chart rejects. */
+  closeChart(groupId: string, chartId: string): Promise<void>;
   /** Replaces the charts a window has open and which of them is active; a refused list changes nothing. */
   showCharts(chartIds: readonly string[], activeChartId: string): Promise<void>;
   /** Replaces the name, layout, sizes, sync switches and active chart of one saved group. */
@@ -43,6 +45,7 @@ const CREATE_GROUP_COMMAND = 'create_chart_group';
 const ACTIVATE_GROUP_COMMAND = 'activate_chart_group';
 const REORDER_GROUPS_COMMAND = 'reorder_chart_groups';
 const CLOSE_GROUP_COMMAND = 'close_chart_group';
+const CLOSE_CHART_COMMAND = 'close_chart';
 const SHOW_CHARTS_COMMAND = 'show_charts';
 const SAVE_GROUP_COMMAND = 'save_chart_group';
 const CREATE_CHART_COMMAND = 'create_chart';
@@ -61,6 +64,9 @@ export function createTauriChartGroupsBackend(): ChartGroupsBackend {
     },
     closeGroup: async (groupId) => {
       await invoke(CLOSE_GROUP_COMMAND, { groupId });
+    },
+    closeChart: async (groupId, chartId) => {
+      await invoke(CLOSE_CHART_COMMAND, { groupId, chartId });
     },
     showCharts: async (chartIds, activeChartId) => {
       await invoke(SHOW_CHARTS_COMMAND, { chartIds, activeChartId });

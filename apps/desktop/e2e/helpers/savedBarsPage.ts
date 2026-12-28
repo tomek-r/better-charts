@@ -1,7 +1,8 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect } from '@playwright/test';
-import { GBPUSD_CHART_ID, chartTab, openThreeTabs, tabLabels } from './chartTabsPage';
-import { STUB_CACHED_BARS_KEY, storedCachedBars } from './tauriStub';
+import { GBPUSD_CHART_ID, EURUSD_CHART_ID, EURUSD_GROUP_ID, chartTab, openThreeTabs, tabLabels } from './chartTabsPage';
+import { savedGroupOf, savedSelections } from './savedChartGroups';
+import { STUB_CACHED_BARS_KEY, brokerSymbolFixture, gotoWithStub, storedCachedBars } from './tauriStub';
 
 export const LIVE_DELAY_MS = 1_500;
 
@@ -63,6 +64,55 @@ export async function leaveForGbpUsd(page: Page): Promise<void> {
   const labels = await tabLabels(page);
   await chartTab(page, labels[GBPUSD_TAB_INDEX]).click();
   await expect.poll(() => savedEntry(page, GBPUSD_CHART_ID)).toBeTruthy();
+}
+
+const EVICTION_CHART_IDS = Array.from({ length: 8 }, (_, index) => `chart-evict-${index + 1}`);
+const EVICTION_GROUP_ID = 'group-evict';
+const EVICTION_BROKER_SYMBOLS = [
+  brokerSymbolFixture('EURUSD', 'Euro / US Dollar'),
+  brokerSymbolFixture('GBPUSD', 'British Pound / US Dollar'),
+  brokerSymbolFixture('NAS100', 'US Tech 100'),
+];
+
+/**
+ * Opens EURUSD on M5 plus an eight-pane GBPUSD tab so switching to GBPUSD evicts EURUSD past the
+ * eight-chart live cap, forcing a return to EURUSD to reopen from saved bars.
+ */
+export async function openLiveTabsWithEviction(page: Page): Promise<void> {
+  await gotoWithStub(page, {
+    historyDelayMs: LIVE_DELAY_MS,
+    responses: { get_market_snapshot: { complete: false as const, candles: [] } },
+    chartGroups: [
+      {
+        ...savedGroupOf({
+          layoutId: 'single',
+          charts: [{ chartId: EURUSD_CHART_ID, selections: savedSelections('EURUSD', 'M5') }],
+          activeChartId: EURUSD_CHART_ID,
+        }),
+        groupId: EURUSD_GROUP_ID,
+        isActive: true,
+      },
+      {
+        ...savedGroupOf({
+          layoutId: 'rows-4-4',
+          charts: EVICTION_CHART_IDS.map((chartId) => ({ chartId, selections: savedSelections('GBPUSD', 'H1') })),
+          activeChartId: EVICTION_CHART_IDS[0],
+        }),
+        groupId: EVICTION_GROUP_ID,
+        isActive: false,
+      },
+    ],
+    brokerSymbols: EVICTION_BROKER_SYMBOLS,
+  });
+  await expect(savedBarsLabel(page)).toBeHidden();
+  await expect.poll(async () => (await shownBars(page)).length).toBeGreaterThan(0);
+}
+
+/** Switches to the eight-pane GBPUSD tab, evicting EURUSD from the live cache and saving its bars. */
+export async function leaveAndEvictEurUsd(page: Page): Promise<void> {
+  const labels = await tabLabels(page);
+  await chartTab(page, labels[GBPUSD_TAB_INDEX]).click();
+  await expect.poll(() => savedEntry(page, EVICTION_CHART_IDS[0])).toBeTruthy();
 }
 
 /** The time and prices of the bars the only live chart shows. */

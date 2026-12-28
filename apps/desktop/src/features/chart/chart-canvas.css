@@ -82,11 +82,12 @@
    layers and below the menus hung in the frame. */
 .older-bars-progress {
   position: absolute;
-  top: 0;
-  right: 0;
-  left: 0;
+  top: 3px;
+  right: var(--border-radius);
+  left: var(--border-radius);
   z-index: 5;
   height: 3px;
+  border-radius: 999px;
   overflow: hidden;
   background: var(--color-border);
   pointer-events: none;

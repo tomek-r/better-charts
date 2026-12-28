@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { HISTORY_BARS } from '../../../shared/bridge/config';
 import type { Candle } from '../../../shared/bridge/types';
 import type { ChartWorkspaceState } from '../../chart/workspace/useChartWorkspace';
@@ -45,10 +45,12 @@ function barsToSaveOf(chartRef: ChartWorkspaceState['chart'], session: BridgeSes
 /**
  * Saves the chart's newest bars as a disposable picture, so a reopened chart has something to show at once.
  */
-export function useSavedBarsWriter(workspace: SavedBarsWorkspace, session: BridgeSessionHandles): void {
+export function useSavedBarsWriter(workspace: SavedBarsWorkspace, session: BridgeSessionHandles, hidden = false): void {
   const { chart, chartBridge } = workspace;
   const warnedRef = useRef(false);
   const lastSavedNewestMsRef = useRef<number | undefined>(undefined);
+  const wasHiddenRef = useRef(hidden);
+  const saveNowRef = useRef<() => void>(() => undefined);
 
   useLayoutEffect(() => {
     const reportSaveFailure = (error: unknown): void => {
@@ -70,6 +72,7 @@ export function useSavedBarsWriter(workspace: SavedBarsWorkspace, session: Bridg
         saveBars(bars);
       }
     };
+    saveNowRef.current = saveNow;
 
     const saveIfNewestMoved = (): void => {
       const bars = barsToSaveOf(chart, session);
@@ -89,6 +92,15 @@ export function useSavedBarsWriter(workspace: SavedBarsWorkspace, session: Bridg
       window.clearInterval(timer);
       unsubscribe();
       saveNow();
+      saveNowRef.current = () => undefined;
     };
   }, [chart, chartBridge, session]);
+
+  // Flush the newest bars as soon as the tab moves behind another tab, even though it stays mounted.
+  useEffect(() => {
+    if (hidden && !wasHiddenRef.current) {
+      saveNowRef.current();
+    }
+    wasHiddenRef.current = hidden;
+  }, [hidden]);
 }

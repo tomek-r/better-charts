@@ -14,7 +14,7 @@
 
       html[data-theme='light'],
       html[data-theme='light'] body {
-        background: #f5f7fa;
+        background: #e4e9f1;
         color-scheme: light;
       }
     </style>
@@ -29,7 +29,7 @@
             document.documentElement.dataset.theme = 'light';
             var themeColor = document.querySelector('meta[name="theme-color"]');
             if (themeColor) {
-              themeColor.setAttribute('content', '#f5f7fa');
+              themeColor.setAttribute('content', '#e4e9f1');
             }
           }
         } catch (_err) {

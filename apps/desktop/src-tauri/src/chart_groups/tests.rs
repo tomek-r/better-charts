@@ -694,6 +694,7 @@ impl ChartGroupStore for StubGroupStore {
         activate_group(&str) -> ();
         reorder_groups(&[String]) -> ();
         close_group(&str) -> ();
+        close_chart(&str, &str) -> ();
         create_chart(&str) -> GroupChart;
         save_selection(&ChartScope, &str) -> ();
         take_over_closed_work(&ChartScope) -> bool;

@@ -46,6 +46,7 @@ export type Sent =
   | { readonly cmd: 'activateGroup'; readonly groupId: string }
   | { readonly cmd: 'reorderGroups'; readonly groupIds: readonly string[] }
   | { readonly cmd: 'closeGroup'; readonly groupId: string }
+  | { readonly cmd: 'closeChart'; readonly groupId: string; readonly chartId: string }
   | { readonly cmd: 'createChart'; readonly groupId: string; readonly chartId: string }
   | {
       readonly cmd: 'saveSelection';
@@ -97,6 +98,7 @@ export function recordingBackend(overrides: Partial<ChartGroupsBackend> = {}): B
     activateGroup: (groupId) => record({ cmd: 'activateGroup', groupId }),
     reorderGroups: (groupIds) => record({ cmd: 'reorderGroups', groupIds }),
     closeGroup: (groupId) => record({ cmd: 'closeGroup', groupId }),
+    closeChart: (groupId, chartId) => record({ cmd: 'closeChart', groupId, chartId }),
     showCharts: (chartIds, activeChartId) => record({ cmd: 'showCharts', chartIds, activeChartId }),
     saveGroup: (group) => record({ cmd: 'saveGroup', activeChartId: group.activeChartId }),
     createChart: (groupId) => {

@@ -12,6 +12,23 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   live across CSS palette tokens, chart defaults, and canvas overlays while
   preserving explicit chart-specific colour overrides (`System` tracks
   `prefers-color-scheme`).
+- Chart market-status dot holiday guard (display only): when a symbol's weekly
+  `SymbolInfoSessionTrade` schedule reports `isOpen: true` and the broker leaves
+  `SYMBOL_TRADE_MODE` enabled, the dot shows closed (`Market closed (no recent
+  quotes)`) once the symbol's latest quote timestamp (`quote.timeMs`) is at
+  least 30 minutes behind `marketSession.serverTimeMs` (and returns to open as
+  soon as a fresh quote arrives). Known gap: MT5 exposes no holiday-calendar API,
+  so a thinly traded symbol that receives no quotes for 30 minutes during an
+  open session will also display `Market closed (no recent quotes)` until its
+  next quote; the order submission gate is unchanged and reads `market_session`
+  alone.
+- Closing a single chart from a multi-chart layout: when a tab shows two or more
+  panes, each pane renders a top-right `×` close button and the chart context
+  menu offers `Close chart`. Closing one chart moves it into a closed archive
+  group (`close_chart` command, keeping its saved drawings and setting overrides
+  available to `take_over_closed_chart_work`), keeps the surviving charts live
+  without reloading, and adjusts the layout automatically to the remaining pane
+  count (down to `single`). A lone chart cannot be closed.
 - Live candles, Bid/Ask, symbol search/metadata, configurable timeframes and
   older-history paging; Fixed Range Volume Profile with BID/ASK and POC/VAH/VAL. The profile is
   tick-exact when the range is affordable; otherwise (estimated from bars, or
@@ -600,8 +617,9 @@ saved there.
   same symbol. Time brings the others to a clicked moment. Date range makes them follow the active chart's
   visible dates.
 - **Tabs.** The + button opens the symbol search and puts the pick in a new tab. Tabs can be renamed, moved and
-  closed by mouse and keyboard; the last one stays. Only the tab on screen has charts open in the bridge, so
-  the limit is eight feeds however many tabs there are.
+  closed by mouse and keyboard; the last one stays. Visited tabs stay mounted and live in the bridge up to the
+  eight-chart cap (evicting the least-recently-used hidden tab when another tab would push past eight charts), so
+  switching between cached tabs is instant with no reload of bars, ticks, drawings or indicators.
 - **Closed charts keep their work.** Closing a tab deletes no drawing or setting. A chart that opens a symbol
   it has nothing saved for takes over the drawings and settings, indicators included, of the most recently
   closed chart that has some for that account and symbol. They move, so they are restored once, and an open or
@@ -617,7 +635,8 @@ saved there.
 
 Known gaps:
 
-- The undo history of a chart is lost on a tab switch, because the chart's engine is closed with the tab.
+- The undo history of a chart is lost only when its tab is closed or evicted past the eight-chart live cap;
+  switching between cached tabs keeps it.
 - Saved bars appear only once the account is known, so not before the terminal connects: they are
   stored per account, and another account's prices must not be shown.
 - With Date range on, dragging a divider or switching the account is not held back: the other charts keep

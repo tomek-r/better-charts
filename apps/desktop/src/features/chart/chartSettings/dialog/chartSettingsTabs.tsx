@@ -5,7 +5,7 @@ import { canvasSettingsSections } from '../canvasSettings';
 import type { ChartSettings, SettingsGroupKey } from '../chartSettings';
 import { withCanvasValue, withScalesValue, withStatusLineValue } from '../chartSettings';
 import { scalesSettingsSections } from '../scalesSettings';
-import { STATUS_LINE_SETTINGS } from '../statusLineSettings';
+import { statusLineSettingsSections } from '../statusLineSettings';
 import type { ChartSettingValue, SettingsSectionFields } from '../settingFields';
 import { SettingsSection } from './SettingsSection';
 import { TradingSettingsPanel } from './TradingSettingsPanel';
@@ -49,7 +49,7 @@ export const CHART_SETTINGS_TABS: readonly ChartSettingsTab[] = [
     id: 'statusLine',
     title: 'Status line',
     Icon: StatusLineIcon,
-    Panel: groupSettingsPanel(() => STATUS_LINE_SETTINGS, 'statusLine', withStatusLineValue),
+    Panel: groupSettingsPanel(statusLineSettingsSections, 'statusLine', withStatusLineValue),
   },
   {
     id: 'scales',

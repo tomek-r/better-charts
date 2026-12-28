@@ -28,6 +28,8 @@ const LOADING_TITLE = 'Loading market data';
 function ChartFrame({
   waiting,
   historyNotice,
+  hidden = false,
+  onCloseChart,
   children,
 }: {
   /** The message the frame says over its veil: unset draws no veil, null draws the veil with no words on it. */
@@ -35,18 +37,28 @@ function ChartFrame({
   /** Whether this frame reports a slow chart load: the full-window screen reports it instead while it says the
    * chart's own wait, so exactly one live region reports the load at a time. */
   historyNotice: boolean;
+  /** True while this chart belongs to a cached hidden tab behind the active tab. */
+  hidden?: boolean;
+  /** Removes this pane from a multi-chart layout; absent on a lone chart or hidden tab. */
+  onCloseChart?: () => void;
   children?: ReactNode;
 }) {
   const { chartHost } = useChartResources();
   const savedBarsShown = useSavedBarsShown();
   const hostClassName = savedBarsShown ? 'chart-host chart-host-saved-bars' : 'chart-host';
-  const { onContextMenu, menu } = useChartContextMenu();
+  const { onContextMenu, menu } = useChartContextMenu(onCloseChart);
   const scalesAndLinesMenu = useScalesAndLinesMenu();
 
   return (
     <div className="chart-frame" onContextMenu={onContextMenu}>
       {/* Saved bars are a picture: the host stays out of the keyboard's reach until live data lands. */}
-      <div ref={chartHost} className={hostClassName} aria-label="Market chart" tabIndex={0} inert={savedBarsShown} />
+      <div
+        ref={chartHost}
+        className={hostClassName}
+        aria-label={hidden ? undefined : 'Market chart'}
+        tabIndex={hidden ? -1 : 0}
+        inert={savedBarsShown || hidden}
+      />
       <SavedBarsCover />
       <OlderBarsProgress />
       {children}
@@ -67,7 +79,17 @@ function ChartFrame({
  * the frame says while the bridge reconnects: the chart's own words unless a pane gives other ones, and null for
  * a pane that draws its veil alone, so a grid of panes says the reconnect once.
  */
-export function ChartCanvas({ children, reconnectCopy }: { children?: ReactNode; reconnectCopy?: WaitCopy | null }) {
+export function ChartCanvas({
+  children,
+  reconnectCopy,
+  hidden = false,
+  onCloseChart,
+}: {
+  children?: ReactNode;
+  reconnectCopy?: WaitCopy | null;
+  hidden?: boolean;
+  onCloseChart?: () => void;
+}) {
   const { chartError } = useBridgeChartState();
   const refusal = useBridgeRefusal();
   const { loading: loadingMarketData, saidByPane } = useChartLoadWait();
@@ -79,10 +101,15 @@ export function ChartCanvas({ children, reconnectCopy }: { children?: ReactNode;
   // A pane says its own load only while the full-window screens say nothing of it, so one place says it at a time.
   const paneCopy = saidByPane ? { title: LOADING_TITLE, hint: loadingStage } : undefined;
   // A chart error while the bridge reports a refusal is that refusal's consequence: its own notice explains it.
-  useErrorNotification(refusal === undefined ? chartError : undefined);
+  useErrorNotification(refusal === undefined && !hidden ? chartError : undefined);
 
   return (
-    <ChartFrame waiting={paneCopy ?? reconnectingCopy} historyNotice={!loadingMarketData || saidByPane}>
+    <ChartFrame
+      waiting={paneCopy ?? reconnectingCopy}
+      historyNotice={!loadingMarketData || saidByPane}
+      hidden={hidden}
+      onCloseChart={onCloseChart}
+    >
       {children}
     </ChartFrame>
   );

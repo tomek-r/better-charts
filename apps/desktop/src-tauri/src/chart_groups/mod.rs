@@ -160,6 +160,23 @@ pub(crate) async fn close_chart_group(
 }
 
 #[tauri::command]
+pub(crate) async fn close_chart(
+    state: tauri::State<'_, ChartGroupState>,
+    bar_cache: tauri::State<'_, BarCacheState>,
+    group_id: String,
+    chart_id: String,
+) -> Result<(), String> {
+    let store = state.store();
+    let cache = bar_cache.inner().clone();
+    run_blocking(UNAVAILABLE_MESSAGE, move || {
+        store.close_chart(&group_id, &chart_id)?;
+        cache.keep_open_charts(chart_ids_of(store.as_ref()));
+        Ok::<(), ChartGroupError>(())
+    })
+    .await
+}
+
+#[tauri::command]
 pub(crate) async fn create_chart(
     state: tauri::State<'_, ChartGroupState>,
     group_id: String,

@@ -287,3 +287,114 @@ fn closing_an_unknown_or_closed_tab_is_refused() {
     assert_eq!(group_row(&database, &remaining), remaining_row);
     assert_eq!(group_row(&database, UNKNOWN_GROUP_ID), None);
 }
+
+#[test]
+fn closing_one_chart_archives_it_and_moves_active_to_its_neighbour() {
+    let (_database, store, seeded) = seeded_store();
+    let first = store.load_groups().expect("groups load")[0].charts[0]
+        .chart_id
+        .clone();
+    let second = store.create_chart(&seeded).expect("second chart").chart_id;
+    let third = store.create_chart(&seeded).expect("third chart").chart_id;
+
+    // Closing an inactive chart keeps the active chart as it was.
+    store.close_chart(&seeded, &third).expect("close inactive");
+    let after_inactive = &store.load_groups().expect("groups load")[0];
+    assert_eq!(after_inactive.active_chart_id, first);
+    assert_eq!(
+        after_inactive
+            .charts
+            .iter()
+            .map(|c| c.chart_id.as_str())
+            .collect::<Vec<_>>(),
+        vec![first.as_str(), second.as_str()]
+    );
+
+    // Closing the active chart promotes its neighbour.
+    store.close_chart(&seeded, &first).expect("close active");
+    let after_active = &store.load_groups().expect("groups load")[0];
+    assert_eq!(after_active.active_chart_id, second);
+    assert_eq!(
+        after_active
+            .charts
+            .iter()
+            .map(|c| c.chart_id.as_str())
+            .collect::<Vec<_>>(),
+        vec![second.as_str()]
+    );
+}
+
+#[test]
+fn closing_the_last_chart_of_a_group_is_refused() {
+    let (_database, store, seeded) = seeded_store();
+    let only = store.load_groups().expect("groups load")[0].charts[0]
+        .chart_id
+        .clone();
+    let error = store
+        .close_chart(&seeded, &only)
+        .expect_err("last chart stays open");
+    assert!(
+        matches!(error, ChartGroupError::LastChartStaysOpen),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn closing_an_unknown_or_foreign_chart_is_refused() {
+    let (_database, store, seeded) = seeded_store();
+    let other_group = store.create_group().expect("other group");
+    let foreign_chart = other_group.charts[0].chart_id.clone();
+
+    assert!(matches!(
+        store.close_chart(&seeded, "no-such-chart"),
+        Err(ChartGroupError::UnknownChart)
+    ));
+    assert!(matches!(
+        store.close_chart(&seeded, &foreign_chart),
+        Err(ChartGroupError::UnknownChart)
+    ));
+    assert!(matches!(
+        store.close_chart(UNKNOWN_GROUP_ID, &foreign_chart),
+        Err(ChartGroupError::UnknownGroup)
+    ));
+    store.activate_group(&seeded).expect("activate seeded");
+    store
+        .close_group(&other_group.group_id)
+        .expect("close other group");
+    assert!(matches!(
+        store.close_chart(&other_group.group_id, &foreign_chart),
+        Err(ChartGroupError::UnknownGroup)
+    ));
+}
+
+#[test]
+fn a_chart_closed_with_close_chart_hands_over_its_saved_settings() {
+    let (database, store, seeded) = seeded_store();
+    let first = store.load_groups().expect("groups load")[0].charts[0]
+        .chart_id
+        .clone();
+    let second = store.create_chart(&seeded).expect("second chart").chart_id;
+    let third = store.create_chart(&seeded).expect("third chart").chart_id;
+    database
+        .write(|connection| -> Outcome<()> {
+            connection.execute(
+                "INSERT INTO chart_setting_overrides (chart_id, account_key, symbol, settings) VALUES (?1, 'acc-1', 'EURUSD', '{}')",
+                params![second.as_str()],
+            )?;
+            Ok(())
+        })
+        .expect("override inserted");
+    store.close_chart(&seeded, &second).expect("close chart");
+    let scope =
+        crate::chart_database::ChartScope::new(third.clone(), "acc-1".into(), "EURUSD".into())
+            .expect("scope");
+    let moved = store
+        .take_over_closed_work(&scope)
+        .expect("take over succeeds");
+    assert!(moved);
+    assert_eq!(store.load_groups().expect("groups load")[0].charts.len(), 2);
+    assert_eq!(
+        store.load_groups().expect("groups load")[0].charts[0].chart_id,
+        first
+    );
+}

@@ -1,7 +1,9 @@
+import { palette } from '../../../../shared/theme/palette';
 import type { BarSeriesController, LegendBar } from '../bars/barSeriesController';
 import type { RenderBar } from '../bars/renderBar';
 import type { IndicatorSeriesSource } from '../indicators/indicatorSeriesSource';
 import type { HoveredBar } from './hoveredBar';
+import { effectiveLegendBackground, readableLegendValueColor } from './legendColorContrast';
 import { barChangeReference, formatPriceChange, formatVolume, previousDayClose } from './legendValues';
 import { OhlcLegend } from './ohlcLegend';
 import { PreviousDailyClose } from './previousDailyClose';
@@ -24,7 +26,9 @@ interface DayChange {
 type StatusLineBars = Pick<
   BarSeriesController,
   'legendBar' | 'pricePrecision' | 'bars' | 'intervalSeconds' | 'isTickBars' | 'directionColor'
->;
+> & {
+  directionBorderColor?: BarSeriesController['directionBorderColor'];
+};
 
 /**
  * Keeps the OHLC line on the bar under the pointer: the hovered bar reports the bar its time belongs to,
@@ -46,6 +50,7 @@ export class OhlcReadout {
     hoveredBar: HoveredBar,
     private readonly symbol: () => string,
     seriesSource?: IndicatorSeriesSource,
+    private readonly canvasBackground: () => string = () => palette.overlay,
   ) {
     this.legend = new OhlcLegend(host);
     this.hoveredBar = hoveredBar;
@@ -88,10 +93,19 @@ export class OhlcReadout {
     if (lastBar === undefined || reference === null) {
       return null;
     }
+    const rising = lastBar.close >= reference;
     return {
       text: formatPriceChange(lastBar.close, reference, digits),
-      color: this.bars.directionColor(lastBar.close >= reference),
+      color: readableLegendValueColor(
+        this.bars.directionColor(rising),
+        this.legendBackground(),
+        this.bars.directionBorderColor?.(rising) ?? null,
+      ),
     };
+  }
+
+  private legendBackground(): string {
+    return effectiveLegendBackground(this.canvasBackground(), this.appearance.background);
   }
 
   /**
@@ -121,7 +135,11 @@ export class OhlcReadout {
       bar: shown?.bar,
       digits,
       chartValues: appearance.chartValues,
-      valueColor: shown?.bodyColor ?? null,
+      valueColor: readableLegendValueColor(
+        shown?.bodyColor ?? null,
+        this.legendBackground(),
+        shown?.borderColor ?? null,
+      ),
       barChange: this.barChangeOf(shown, digits),
       volume: appearance.volume && shown ? formatVolume(shown.bar.volume) : null,
       lastDayChange: appearance.lastDayChange ? this.lastDayChange : null,

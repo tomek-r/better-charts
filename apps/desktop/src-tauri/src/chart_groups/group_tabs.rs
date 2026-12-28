@@ -42,6 +42,19 @@ const UPDATE_POSITION: &str = "UPDATE chart_groups SET position = ?2 WHERE group
 const CLOSE_GROUP: &str =
     "UPDATE chart_groups SET closed_order = ?2, is_active = 0 WHERE group_id = ?1";
 
+const SELECT_GROUP_CHART_IDS: &str = "\
+SELECT chart_id FROM charts WHERE group_id = ?1 ORDER BY position";
+
+const INSERT_ARCHIVE_GROUP: &str = "\
+INSERT INTO chart_groups (group_id, position, is_active, closed_order, active_chart_id)
+VALUES (lower(hex(randomblob(16))), ?1, 0, ?2, ?3)";
+
+const MOVE_CHART_TO_GROUP: &str = "\
+UPDATE charts SET group_id = ?1, position = 0 WHERE chart_id = ?2";
+
+const REPLACE_ACTIVE_CHART: &str = "\
+UPDATE chart_groups SET active_chart_id = ?2 WHERE group_id = ?1 AND active_chart_id = ?3";
+
 struct ListedGroup {
     group_id: String,
     is_active: bool,
@@ -97,10 +110,59 @@ pub(super) fn close_group(
     if shown_group_id(&listed) == Some(group_id) {
         return Ok(Err(ChartGroupError::ActiveGroupStaysOpen));
     }
-    let closed_order: i64 =
-        connection.query_row(SELECT_NEXT_CLOSED_ORDER, params![], |row| row.get(0))?;
+    let closed_order = next_closed_order(connection)?;
     connection.execute(CLOSE_GROUP, params![group_id, closed_order])?;
     Ok(Ok(()))
+}
+
+/// Moves one chart of an open group into a closed archive group so its saved drawings and
+/// settings remain discoverable by `take_over_closed_work` without changing the schema.
+pub(super) fn close_chart(
+    connection: &Connection,
+    group_id: &str,
+    chart_id: &str,
+) -> Outcome<Result<(), ChartGroupError>> {
+    if !is_listed(&listed_groups(connection)?, group_id) {
+        return Ok(Err(ChartGroupError::UnknownGroup));
+    }
+    let chart_ids = group_chart_ids(connection, group_id)?;
+    let Some(closed_index) = chart_ids.iter().position(|id| id == chart_id) else {
+        return Ok(Err(ChartGroupError::UnknownChart));
+    };
+    if chart_ids.len() < 2 {
+        return Ok(Err(ChartGroupError::LastChartStaysOpen));
+    }
+    let position = next_position(connection)?;
+    let closed_order = next_closed_order(connection)?;
+    connection.execute(
+        INSERT_ARCHIVE_GROUP,
+        params![position, closed_order, chart_id],
+    )?;
+    let archive_group_id: String =
+        connection.query_row(SELECT_GROUP_AT_POSITION, params![position], |row| {
+            row.get(0)
+        })?;
+    connection.execute(MOVE_CHART_TO_GROUP, params![archive_group_id, chart_id])?;
+    let remaining: Vec<&str> = chart_ids
+        .iter()
+        .map(String::as_str)
+        .filter(|id| *id != chart_id)
+        .collect();
+    let fallback = remaining[closed_index.min(remaining.len() - 1)];
+    connection.execute(REPLACE_ACTIVE_CHART, params![group_id, fallback, chart_id])?;
+    Ok(Ok(()))
+}
+
+fn group_chart_ids(connection: &Connection, group_id: &str) -> Outcome<Vec<String>> {
+    let mut statement = connection.prepare(SELECT_GROUP_CHART_IDS)?;
+    let ids = statement
+        .query_map(params![group_id], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(ids)
+}
+
+fn next_closed_order(connection: &Connection) -> Outcome<i64> {
+    Ok(connection.query_row(SELECT_NEXT_CLOSED_ORDER, params![], |row| row.get(0))?)
 }
 
 fn listed_groups(connection: &Connection) -> Outcome<Vec<ListedGroup>> {

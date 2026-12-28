@@ -5,7 +5,7 @@ import { ChartTimeframes } from './timeframes/ChartTimeframes';
 import { IndicatorsButton } from '../indicators/IndicatorsButton';
 import { ChartBarStyleMenu } from './barStyleMenu/ChartBarStyleMenu';
 import { ChartTimeZoneControl } from './timeZone/ChartTimeZoneControl';
-import { useNoOpenChartDrawn } from './useChartDrawn';
+import { useAnyOpenChartHasSavedBars, useNoOpenChartDrawn } from './useChartDrawn';
 import { ChartHistoryButtons } from './history/ChartHistoryButtons';
 import { ChartGrid } from '../open-charts/chart-grid/ChartGrid';
 import { ChartLayoutMenu } from '../open-charts/layoutMenu/ChartLayoutMenu';
@@ -37,21 +37,34 @@ function ChartHeaderEndButtons() {
   );
 }
 
+function chartSectionClassName(waiting: boolean, savedBarsOnly: boolean): string {
+  if (waiting) {
+    return 'chart-section chart-section-waiting';
+  }
+  if (savedBarsOnly) {
+    return 'chart-section chart-section-saved-bars';
+  }
+  return 'chart-section';
+}
+
 /**
  * The chart card: its header, the grid the window's open charts draw in, and the footer under them. The header and
  * the footer stay only while some open chart draws, since a window with nothing drawn has no chart to head.
  */
 export function ChartWorkspaceView() {
   const noChartDrawn = useNoOpenChartDrawn();
+  const anySavedBars = useAnyOpenChartHasSavedBars();
+  const showingSavedBarsOnly = noChartDrawn && anySavedBars;
+  const sectionWaiting = noChartDrawn && !anySavedBars;
   return (
     <ChartSettingsDialogHost>
       <div className="chart-workspace">
-        <section className={noChartDrawn ? 'chart-section chart-section-waiting' : 'chart-section'}>
+        <section className={chartSectionClassName(sectionWaiting, showingSavedBarsOnly)}>
           <div className="chart-heading">
             <ChartTitle />
             <ChartQuotes />
           </div>
-          <div className="chart-header-tools">
+          <div className="chart-header-tools" inert={showingSavedBarsOnly}>
             <ChartTimeframes />
             <ChartBarStyleMenu />
             <IndicatorsButton />
@@ -60,7 +73,7 @@ export function ChartWorkspaceView() {
           </div>
           <ChartGrid />
         </section>
-        <div className="chart-footer">
+        <div className="chart-footer" inert={showingSavedBarsOnly}>
           <ChartTimeZoneControl />
         </div>
       </div>

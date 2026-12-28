@@ -37,6 +37,9 @@ test('renders Theme radiogroup with Dark selected by default', () => {
   expect(screen.getByRole('heading', { level: 3, name: 'Theme' })).toBeTruthy();
   expect(screen.getByRole('radiogroup', { name: 'Theme' })).toBeTruthy();
 
+  const radios = screen.getAllByRole<HTMLInputElement>('radio');
+  expect(radios.map((radio) => radio.value)).toEqual(['system', 'dark', 'light']);
+
   const darkRadio = screen.getByRole<HTMLInputElement>('radio', { name: 'Dark' });
   const lightRadio = screen.getByRole<HTMLInputElement>('radio', { name: 'Light' });
   const systemRadio = screen.getByRole<HTMLInputElement>('radio', { name: 'System' });
