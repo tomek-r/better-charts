@@ -1,7 +1,6 @@
-import type { IPrimitivePaneRenderer, IPrimitivePaneView, SeriesAttachedParameter, Time } from 'lightweight-charts';
+import type { IPrimitivePaneView, SeriesAttachedParameter, Time } from 'lightweight-charts';
 import { palette } from '../../../../shared/theme/palette';
 import { ChartSeriesPrimitive } from '../surface/chartSeriesPrimitive';
-import type { RenderTarget } from '../surface/drawTarget';
 import { BarCountdownClock } from './barCountdownClock';
 import type { BrokerTime } from '../brokerTime/brokerTime';
 import { priceTagHeight, tagStackTops } from '../quotes/tagStack';
@@ -18,6 +17,9 @@ function ticksLeftText(ticksPerBar: number, newestBarTicks: number | undefined):
   const ticksNeeded = ticksPerBar - newestBarTicks;
   return String(ticksNeeded > 0 ? ticksNeeded : ticksPerBar);
 }
+
+/** The tag paints on the overlay axis canvas, so the library's own axis views stay empty. */
+const NO_AXIS_VIEWS: readonly IPrimitivePaneView[] = [];
 
 /** The tag of a range interval: the ticks of price the newest bar still needs to span, formatted as `<n>R`. */
 export function rangeLeftText(
@@ -39,22 +41,20 @@ export function rangeLeftText(
 /**
  * Counts the current bar down on the price axis, under the Bid label.
  *
- * A series primitive whose only view paints on the price-axis canvas. It is
- * drawn here rather than as a library axis label because the library sizes a
- * label to its text and the chart font is proportional, so the tag changed width
- * as the digits changed. The tag sits one whole tag height under the Bid tag,
- * which is placed by `PriceAxisTagsPrimitive` with the same spacing helpers, and
+ * The tag is painted on the transparent overlay axis canvas laid over the library's price axis, so a
+ * label that changes every second never invalidates the chart. It is drawn here rather than as a
+ * library axis label because the library sizes a label to its text and the chart font is
+ * proportional, so the tag changed width as the digits changed. The tag sits one whole tag height
+ * under the Bid tag, which is placed by `PriceAxisTagsPrimitive` with the same spacing helpers, and
  * its digits are drawn in fixed cells (see `tagLayout`).
  * The primitive owns no DOM node and runs no per-frame loop of its own.
  *
- * The library has no per-second animation hook, so a label only repaints when
- * something invalidates the chart. The countdown therefore drives its own
- * wake-up and calls `requestUpdate` when the broker second turns over, which is
- * the supported way to repaint content whose source is wall-clock time.
+ * The library has no per-second animation hook, so the overlay repaints only when something asks it
+ * to. The countdown therefore drives its own wake-up and asks for an overlay repaint when the broker
+ * second turns over.
  */
 export class BarCountdownPrimitive extends ChartSeriesPrimitive {
   private readonly clock: BarCountdownClock;
-  private readonly axisViews: readonly IPrimitivePaneView[];
   private options: Partial<BarCountdownOptions>;
   private readonly state: BarCountdownState = {
     symbol: '',
@@ -71,15 +71,21 @@ export class BarCountdownPrimitive extends ChartSeriesPrimitive {
   private shownY = NaN;
   private timer: number | undefined;
   private dueMs = 0;
+  /** Repaints the overlay canvases the tag is drawn on; unset until the chart connects it. */
+  private onRepaint?: () => void;
+  /** Whether another axis tag is drawn, which decides if the library's ticks need repainting. */
+  private hasOtherAxisTags?: () => boolean;
 
   constructor(brokerTime: BrokerTime, options: Partial<BarCountdownOptions> = {}) {
     super();
     this.clock = new BarCountdownClock(brokerTime);
     this.options = { ...options };
-    // The view list is stable: the library caches views by array identity. The
-    // renderer is null while the tag is hidden, so a hidden tag costs nothing.
-    const renderer: IPrimitivePaneRenderer = { draw: (target) => this.draw(target) };
-    this.axisViews = [{ zOrder: () => 'top', renderer: () => (this.shownText === '' ? null : renderer) }];
+  }
+
+  /** Routes the tag's repaints onto the overlay canvas, which says whether another axis tag is drawn. */
+  setOverlayCallbacks(onRepaint: () => void, hasOtherAxisTags: () => boolean): void {
+    this.onRepaint = onRepaint;
+    this.hasOtherAxisTags = hasOtherAxisTags;
   }
 
   /** Mirror the owner's state in and reschedule the wake-up for the next change. */
@@ -97,16 +103,17 @@ export class BarCountdownPrimitive extends ChartSeriesPrimitive {
     next.tickSize = state.tickSize;
     next.chartTypeBars = state.chartTypeBars;
     // Quotes arrive far more often than the label changes; compare before
-    // asking the chart for a frame.
+    // asking for a repaint.
+    const wasVisible = this.shownText !== '';
     if (this.painted() !== this.shownText) {
-      this.requestUpdate?.();
+      this.requestOverlayRepaint(wasVisible);
     }
     this.schedule();
   }
 
   applyOptions(options: Partial<BarCountdownOptions>): void {
     this.options = { ...this.options, ...options };
-    this.requestUpdate?.();
+    this.requestOverlayRepaint(this.shownText !== '');
     // A hidden tag must not keep a timer awake, and one shown again resumes counting.
     this.schedule();
   }
@@ -127,39 +134,61 @@ export class BarCountdownPrimitive extends ChartSeriesPrimitive {
     this.stopTimer();
     super.detached();
     this.shownText = '';
+    this.onRepaint = undefined;
+    this.hasOtherAxisTags = undefined;
   }
 
   priceAxisPaneViews(): readonly IPrimitivePaneView[] {
-    return this.axisViews;
+    return NO_AXIS_VIEWS;
   }
 
-  /** Runs on every chart update, before the axis is painted; the draw reads this snapshot. */
+  /** Runs on every chart update, before the axis is painted; the overlay draws from this snapshot. */
   updateAllViews(): void {
     this.refreshPaneHeight();
     this.shownText = this.painted();
     this.shownY = this.coordinate();
   }
 
-  /** Box and fixed-cell digits, in the axis canvas' own coordinates. */
-  private draw(target: RenderTarget): void {
-    const text = this.shownText;
+  /** Paints the countdown tag onto the overlay axis canvas, in its CSS-pixel space. */
+  paintTo(context: CanvasRenderingContext2D, paneHeight: number): void {
+    this.paneHeight = paneHeight;
+    const text = this.painted();
+    this.shownText = text;
+    this.shownY = this.coordinate();
+    if (text === '') {
+      return;
+    }
     const fontSize = this.labelFontSize();
     const font = this.labelFont();
     const layout = this.tagLayoutOf(text, font, fontSize);
     const height = priceTagHeight(fontSize);
-    const top = Math.round(this.shownY - height / 2);
     const backColor = this.options.backColor ?? palette.down;
-    target.useMediaCoordinateSpace(({ context }) => {
-      paintTag(context, {
-        layout,
-        width: layout.width,
-        font,
-        backColor,
-        textColor: this.options.textColor ?? axisTagTextColor(backColor),
-        top,
-        height,
-      });
+    paintTag(context, {
+      layout,
+      width: layout.width,
+      font,
+      backColor,
+      textColor: this.options.textColor ?? axisTagTextColor(backColor),
+      top: Math.round(this.shownY - height / 2),
+      height,
     });
+  }
+
+  /**
+   * Asks the overlay to repaint the tag. A tag that disappears while no other axis tag is drawn also
+   * asks the library for one repaint, so its own price-scale ticks come back over the space it left.
+   */
+  private requestOverlayRepaint(wasVisible: boolean): void {
+    const onRepaint = this.onRepaint;
+    if (onRepaint === undefined) {
+      this.requestUpdate?.();
+      return;
+    }
+    onRepaint();
+    const otherTags = this.hasOtherAxisTags?.() ?? false;
+    if (wasVisible && this.painted() === '' && !otherTags) {
+      this.requestUpdate?.();
+    }
   }
 
   /**
@@ -270,8 +299,9 @@ export class BarCountdownPrimitive extends ChartSeriesPrimitive {
   private readonly tick = (): void => {
     this.timer = undefined;
     this.dueMs = 0;
+    const wasVisible = this.shownText !== '';
     if (this.painted() !== this.shownText) {
-      this.requestUpdate?.();
+      this.requestOverlayRepaint(wasVisible);
     }
     this.schedule();
   };

@@ -157,7 +157,6 @@ test('setBidAsk answers unchanged prices and re-prices only the two quote lines 
   expect(lines.setBidAsk(1.101, 1.091)).toBe(true);
   expect(host.created).toStrictEqual(createdAfterFirstQuote);
   expect(host.removed).toStrictEqual([]);
-  expect(host.updated).toStrictEqual(['bid-ask:ask', 'bid-ask:bid']);
 
   host.updated.length = 0;
   expect(lines.setBidAsk(1.101, 1.091)).toBe(false);
@@ -166,7 +165,7 @@ test('setBidAsk answers unchanged prices and re-prices only the two quote lines 
   expect(host.updated).toStrictEqual([]);
 });
 
-test('the first quote asks the tags for one repaint, re-priced native lines ask for none, and labels alone ask once', () => {
+test('with a quote overlay connected, quotes schedule only overlay paints and never invalidate the chart', () => {
   const host = createPriceLineHost();
   const priceTags = new PriceAxisTagsPrimitive();
   let fullRepaints = 0;
@@ -174,24 +173,30 @@ test('the first quote asks the tags for one repaint, re-priced native lines ask 
     fullRepaints += 1;
   });
   const lines = new PriceLineController(host.candles, overlayStateWithPosition(), priceTags);
+  let overlayPaints = 0;
+  lines.setOnQuoteOverlay(() => {
+    overlayPaints += 1;
+  });
 
-  // First quote: `createPriceLine` only invalidates the source, so the tags must ask for one repaint
-  // to place their labels on the frame that first shows the lines.
   expect(lines.setBidAsk(1.1005, 1.0905)).toBe(true);
-  expect(host.created).toStrictEqual(['bid-ask:ask', 'bid-ask:bid']);
-  expect(fullRepaints).toBe(1);
-
-  // Re-pricing the existing lines through `applyOptions` repaints the axis view itself, so the tags ask for nothing.
-  fullRepaints = 0;
-  expect(lines.setBidAsk(1.101, 1.091)).toBe(true);
-  expect(host.updated).toStrictEqual(['bid-ask:ask', 'bid-ask:bid']);
+  expect(host.created).toStrictEqual([]);
+  expect(host.updated).toStrictEqual([]);
   expect(fullRepaints).toBe(0);
+  expect(overlayPaints).toBe(1);
 
-  // Labels alone: no native line repaints anything, so the tags must ask for their own repaint.
+  expect(lines.setBidAsk(1.101, 1.091)).toBe(true);
+  expect(host.created).toStrictEqual([]);
+  expect(host.updated).toStrictEqual([]);
+  expect(host.removed).toStrictEqual([]);
+  expect(fullRepaints).toBe(0);
+  expect(overlayPaints).toBe(2);
+
   lines.setBidAskAppearance({ mode: 'label', bid: '#dd4444', ask: '#22aa66' });
+  overlayPaints = 0;
   fullRepaints = 0;
   expect(lines.setBidAsk(1.102, 1.092)).toBe(true);
-  expect(fullRepaints).toBe(1);
+  expect(fullRepaints).toBe(0);
+  expect(overlayPaints).toBe(1);
 });
 
 const LIVE_BAR: RenderBar = { time: 1_700_000_000, open: 1.1, high: 1.11, low: 1.09, close: 1.105, volume: 10 };

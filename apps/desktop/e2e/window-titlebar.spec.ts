@@ -52,6 +52,10 @@ test('active tab has no top border, equal lone padding, and distinct bar backgro
   await expect(activeElement).toHaveCSS('padding-left', '16px');
   await expect(activeElement).toHaveCSS('padding-right', '16px');
 
+  await activeElement.click();
+  await expect(activeTab).toHaveCSS('box-shadow', 'none');
+  await expect(activeElement).toHaveCSS('outline-style', 'none');
+
   const darkBarBg = await bar.evaluate((element) => getComputedStyle(element).backgroundColor);
   const darkTabBg = await activeTab.evaluate((element) => getComputedStyle(element).backgroundColor);
   expect(darkBarBg).not.toBe(darkTabBg);

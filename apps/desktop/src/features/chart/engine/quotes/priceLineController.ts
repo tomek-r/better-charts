@@ -17,20 +17,25 @@ import { quoteOnDrawnClose, type QuotePrices } from './drawnQuote';
 import type { PriceAxisTagsPrimitive } from './priceAxisTagsPrimitive';
 import { isPositiveFinite } from '../../../../shared/finiteNumber';
 
-/** The ids the Bid/Ask pair is drawn under, so the setting can take the two away again. */
-const ASK_QUOTE_LINE_ID = 'bid-ask:ask';
-const BID_QUOTE_LINE_ID = 'bid-ask:bid';
+/** What the overlay canvas needs to paint the Bid/Ask pair, read from the controller's state. */
+export interface QuoteLinesSnapshot {
+  visible: boolean;
+  ask?: number;
+  bid?: number;
+  askColor: string;
+  bidColor: string;
+}
 
 /**
- * Owns the native Lightweight Charts price lines: the Bid/Ask pair, the staged
- * draft and every position and order bracket. The desired set is rebuilt on each
- * sync and then diffed against the live lines, so a line is created once and
- * afterwards only re-priced.
+ * Owns the chart's price lines: the staged draft and every position and order bracket are native
+ * Lightweight Charts price lines, while the Bid/Ask pair is painted on the quote overlay canvas so a
+ * 30 Hz quote never invalidates the chart. The desired set of native lines is rebuilt on each sync
+ * and then diffed against the live ones, so a line is created once and afterwards only re-priced.
  *
- * The Bid/Ask lines stay native, but their axis tags come from the price-axis
- * tags primitive: the library's label alignment restacks a pair this close on
- * every tick, because it splits its labels around the series' last price and
- * that price alternates between the two sides of the spread.
+ * The Bid/Ask pair brings its axis tags from the price-axis tags primitive, which draws them on the
+ * overlay axis canvas: the library's label alignment restacks a pair this close on every tick,
+ * because it splits its labels around the series' last price and that price alternates between the
+ * two sides of the spread.
  *
  * What is drawn of the pair, and in which colours, is the Bid and ask setting's. While the price axis shows
  * a Heikin Ashi close instead of the real prices, the pair marks that close and keeps the real spread (see
@@ -41,12 +46,19 @@ export class PriceLineController {
   private bidAsk: ChartBidAskAppearance = defaultChartScalesAppearance().bidAsk;
   /** The newest Heikin Ashi close while the price axis shows it, which the pair is drawn on; else undefined. */
   private drawnClose: number | undefined;
+  /** Repaints the overlay canvases the pair is drawn on; unset until the chart connects it. */
+  private onQuoteOverlay?: () => void;
 
   constructor(
     private readonly candles: ISeriesApi<'Candlestick'>,
     private readonly state: ChartOverlayState,
     private readonly priceTags: PriceAxisTagsPrimitive,
   ) {}
+
+  /** Routes the pair's repaints onto the overlay canvases that draw its lines and axis tags. */
+  setOnQuoteOverlay(callback: (() => void) | undefined): void {
+    this.onQuoteOverlay = callback;
+  }
 
   /** Mirrors a new quote in; answers whether it moved, so the caller skips the work an unchanged quote needs. */
   setBidAsk(ask?: number, bid?: number): boolean {
@@ -55,10 +67,8 @@ export class PriceLineController {
     }
     this.state.priceLines.ask = ask;
     this.state.priceLines.bid = bid;
-    // The native lines go first: their Light repaint redraws the tags, so a quote that touched
-    // one needs no full invalidation from them.
-    const linesRepainted = this.syncQuoteLines();
-    this.syncQuoteTags(linesRepainted);
+    this.syncQuoteTags(this.onQuoteOverlay !== undefined);
+    this.onQuoteOverlay?.();
     return true;
   }
 
@@ -69,8 +79,9 @@ export class PriceLineController {
     }
     this.bidAsk = appearance;
     this.priceTags.applyOptions({ askColor: appearance.ask, bidColor: appearance.bid });
-    this.syncQuoteTags();
+    this.syncQuoteTags(this.onQuoteOverlay !== undefined);
     this.sync();
+    this.onQuoteOverlay?.();
   }
 
   /**
@@ -82,8 +93,21 @@ export class PriceLineController {
       return;
     }
     this.drawnClose = close;
-    this.syncQuoteTags();
+    this.syncQuoteTags(this.onQuoteOverlay !== undefined);
     this.sync();
+    this.onQuoteOverlay?.();
+  }
+
+  /** The pair as the overlay canvas draws it: whether the lines show, where, and in which colours. */
+  quoteLines(): QuoteLinesSnapshot {
+    const quote = this.drawnQuote();
+    return {
+      visible: drawsBidAskLines(this.bidAsk.mode),
+      ask: quote.ask,
+      bid: quote.bid,
+      askColor: this.bidAsk.ask,
+      bidColor: this.bidAsk.bid,
+    };
   }
 
   /** The quote as the axis draws it: the real Bid and Ask, or the prices the drawn close puts them at. */
@@ -104,11 +128,11 @@ export class PriceLineController {
   }
 
   /** The tags mark the quote only while they are drawn; hidden, they leave the axis alone. */
-  private syncQuoteTags(repaintedByLines = false): void {
+  private syncQuoteTags(overlay: boolean): void {
     const { ask, bid } = this.drawnQuote();
     const state = drawsBidAskLabels(this.bidAsk.mode) ? { ask, bid } : { ask: undefined, bid: undefined };
-    if (repaintedByLines) {
-      this.priceTags.updateForPendingRepaint(state);
+    if (overlay) {
+      this.priceTags.updateForOverlay(state);
       return;
     }
     this.priceTags.update(state);
@@ -123,15 +147,6 @@ export class PriceLineController {
         desired.set(id, { price, color, label, lineVisible });
       }
     };
-    /** A quote line carries no axis tag of its own: the tags primitive paints those. */
-    const addQuoteLine = (id: string, price: number | undefined, color: string): void => {
-      add(id, price, color, false, true);
-    };
-    if (drawsBidAskLines(this.bidAsk.mode)) {
-      const quote = this.drawnQuote();
-      addQuoteLine(ASK_QUOTE_LINE_ID, quote.ask, this.bidAsk.ask);
-      addQuoteLine(BID_QUOTE_LINE_ID, quote.bid, this.bidAsk.bid);
-    }
 
     const draft = staged.order;
     if (draft) {
@@ -193,25 +208,8 @@ export class PriceLineController {
     }
   }
 
-  /** Re-prices the Bid/Ask lines alone: no desired-set Map and no scan of the positions and orders. */
-  private syncQuoteLines(): boolean {
-    const { mode, ask: askColor, bid: bidColor } = this.bidAsk;
-    const quote: QuotePrices = drawsBidAskLines(mode) ? this.drawnQuote() : {};
-    const askRepainted = this.syncQuoteLine(ASK_QUOTE_LINE_ID, quote.ask, askColor);
-    const bidRepainted = this.syncQuoteLine(BID_QUOTE_LINE_ID, quote.bid, bidColor);
-    return askRepainted || bidRepainted;
-  }
-
-  /** Upserts a quote line while the pair is drawn and the price is usable, and drops it otherwise. */
-  private syncQuoteLine(id: string, price: number | undefined, color: string): boolean {
-    if (!isPositiveFinite(price)) {
-      return this.dropNativeLine(id);
-    }
-    return this.upsertNativeLine(id, price, color, false, true);
-  }
-
   /** Creates or re-prices one native line, leaving one that already shows this price, colour and label alone. */
-  private upsertNativeLine(id: string, price: number, color: string, label: boolean, lineVisible: boolean): boolean {
+  private upsertNativeLine(id: string, price: number, color: string, label: boolean, lineVisible: boolean): void {
     const axisLabelTextColor = axisTagTextColor(color);
     const existing = this.nativePriceLines.get(id);
     if (existing !== undefined) {
@@ -232,9 +230,8 @@ export class PriceLineController {
           axisLabelVisible: label,
           lineVisible,
         });
-        return true;
       }
-      return false;
+      return;
     }
     this.nativePriceLines.set(
       id,
@@ -251,17 +248,6 @@ export class PriceLineController {
         title: '',
       }),
     );
-    // Create/remove only invalidate the source, so report `false` and let the caller repaint; `applyOptions` repaints itself.
-    return false;
-  }
-
-  private dropNativeLine(id: string): boolean {
-    const line = this.nativePriceLines.get(id);
-    if (line === undefined) {
-      return false;
-    }
-    this.removeNativeLine(id, line);
-    return false;
   }
 
   private removeNativeLine(id: string, line: IPriceLine): void {

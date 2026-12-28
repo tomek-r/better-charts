@@ -180,6 +180,16 @@ export class ChartReadouts {
     this.countdown.setPending(pending);
   }
 
+  /** Routes the countdown tag's repaints onto the overlay axis canvas, which says whether another tag is drawn. */
+  connectQuoteOverlay(onRepaint: () => void, hasOtherAxisTags: () => boolean): void {
+    this.countdownPrimitive.setOverlayCallbacks(onRepaint, hasOtherAxisTags);
+  }
+
+  /** Paints the countdown tag onto the overlay axis canvas, in its CSS-pixel space. */
+  paintCountdownTag(context: CanvasRenderingContext2D, paneHeight: number): void {
+    this.countdownPrimitive.paintTo(context, paneHeight);
+  }
+
   /** Sets the symbol's tick size, which a range bar's countdown measures the newest bar's span in ticks with. */
   setTickSize(tickSize: number | undefined): void {
     if (tickSize === this.tickSize) {

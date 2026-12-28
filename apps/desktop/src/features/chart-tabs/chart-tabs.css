@@ -155,12 +155,7 @@
   border-color: var(--color-muted-strong);
 }
 
-/* The tab element holds the focus itself, so the box around it is what lights up. */
-.chart-tab:has(.chart-tab-element:focus-visible) {
-  border-color: var(--color-muted-strong);
-  box-shadow: inset 0 -2px 0 var(--color-muted-strong);
-}
-
+.chart-tab-element:focus,
 .chart-tab-element:focus-visible {
   outline: none;
 }

@@ -1,5 +1,7 @@
 import type { ChartGroup, ChartSelection, SavedChart } from '../chart-groups/chartGroups';
 import { chartWithSelection, chartsForLayout } from './chartsForLayout';
+import { mergeValidChartSelections } from './mergeSelections';
+import type { OpenChart } from './openChart';
 import { enterPlan, queueTabSave, savedGroupById, type LayoutPlan, type QueuedChartActions } from './openChartActions';
 import {
   hiddenTabsOf,
@@ -10,7 +12,7 @@ import {
   type HiddenTabCache,
   type OpenChartsFields,
 } from './openChartsStore';
-import { shownSelectionOf, type ShownSelection } from './shownSelection';
+import type { ShownSelection } from './shownSelection';
 import { attemptSend } from './windowSends';
 
 /** What a window can change about its saved tabs: the tab it shows, and which tabs it has. */
@@ -30,18 +32,6 @@ export interface ChartTabActions {
 /** The fewest tabs a window keeps: the last tab has no other tab to show in its place. */
 const FEWEST_TABS = 2;
 
-function chartShowing(state: OpenChartsFields, chart: SavedChart): SavedChart {
-  const open = state.charts.find((entry) => entry.key === chart.chartId);
-  if (open === undefined) {
-    return chart;
-  }
-  const { accountKey, symbol, timeframe } = shownSelectionOf(open);
-  if (accountKey === undefined || symbol === undefined || timeframe === undefined) {
-    return chart;
-  }
-  return chartWithSelection(chart, accountKey, { symbol, timeframe });
-}
-
 /** `target` in its tab's place, with the tab the window leaves holding the selections its open charts show. */
 function tabsAfterMove(state: OpenChartsFields, target: ChartGroup): readonly ChartGroup[] {
   const tabs = savedTabsOf(state);
@@ -52,28 +42,37 @@ function tabsAfterMove(state: OpenChartsFields, target: ChartGroup): readonly Ch
   if (left === undefined) {
     return withTarget;
   }
-  const kept = { ...left, charts: left.charts.map((chart) => chartShowing(state, chart)) };
+  const kept: ChartGroup = {
+    ...left,
+    charts: left.charts.map((chart) =>
+      mergeValidChartSelections(
+        chart,
+        undefined,
+        state.charts.find((entry) => entry.key === chart.chartId),
+      ),
+    ),
+  };
   return withTarget.map((entry) => (entry.groupId === kept.groupId ? kept : entry));
 }
 
-/** Keeps the fresher in-memory selections over loaded ones when a save is still in flight or skipped. */
-function mergeChartSelections(loaded: SavedChart, stored: SavedChart | undefined): SavedChart {
-  if (stored === undefined || stored.selections.size === 0) {
-    return loaded;
+/** The open chart `chartId` names, mounted in the window or held by one of its hidden tabs. */
+function openChartWithId(state: OpenChartsFields, chartId: string): OpenChart | undefined {
+  const open = state.charts.find((entry) => entry.key === chartId);
+  if (open !== undefined) {
+    return open;
   }
-  const selections = new Map(loaded.selections);
-  for (const [accountKey, selection] of stored.selections) {
-    selections.set(accountKey, selection);
-  }
-  return { ...loaded, selections };
+  return hiddenTabsOf(state)
+    .flatMap((tab) => tab.charts)
+    .find((entry) => entry.key === chartId);
 }
 
 function tabWithLoadedCharts(state: OpenChartsFields, loaded: readonly ChartGroup[], groupId: string): ChartGroup {
   const stored = savedGroupById(savedTabsOf(state), groupId);
   const charts = savedGroupById(loaded, groupId).charts.map((chart) =>
-    mergeChartSelections(
+    mergeValidChartSelections(
       chart,
       stored.charts.find((entry) => entry.chartId === chart.chartId),
+      openChartWithId(state, chart.chartId),
     ),
   );
   return { ...stored, charts };

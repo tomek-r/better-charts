@@ -7,7 +7,6 @@ import type {
 } from 'lightweight-charts';
 import { ChartSeriesPrimitive } from '../surface/chartSeriesPrimitive';
 import { defaultChartScalesAppearance } from '../surface/chartScalesAppearance';
-import type { RenderTarget } from '../surface/drawTarget';
 import { axisTagTextColor, paintTag, tagLayout, type TagLayout } from '../text/priceTag';
 import { priceTagHeight, tagStackTops } from './tagStack';
 
@@ -15,19 +14,18 @@ import { priceTagHeight, tagStackTops } from './tagStack';
  * The price-axis tags the quote draws: the Bid and Ask prices, and the chart's symbol name under
  * them.
  *
- * The lines are native Lightweight Charts price lines; only their labels are
- * positioned here. A price line cannot own them: the library's label alignment
- * splits its labels around the series' last price and pushes overlapping ones
- * apart, and that price alternates between the Bid and the Ask tick, so with a
- * spread inside one label height the pair is restacked on every tick and jumps.
- * A second, label-only price line cannot be used either, because a price line's
- * axis label always prints its own price: shifting one far enough to separate
- * the tags would print a price the market never traded.
+ * The tags are painted on the transparent overlay axis canvas laid over the library's price axis,
+ * so a quote tick or a repositioned tag never invalidates the chart. A price line cannot own them:
+ * the library's label alignment splits its labels around the series' last price and pushes
+ * overlapping ones apart, and that price alternates between the Bid and the Ask tick, so with a
+ * spread inside one label height the pair is restacked on every tick and jumps. A second,
+ * label-only price line cannot be used either, because a price line's axis label always prints its
+ * own price: shifting one far enough to separate the tags would print a price the market never
+ * traded.
  *
- * So the tags are price-axis labels drawn here in the library's label style,
- * spaced by the two prices so both stay readable, and only ever moving with the
- * scale. The symbol name rides in the same stack, so it can never cover a quote
- * tag whichever price the market trades at.
+ * So the tags are drawn here in the library's label style, spaced by the two prices so both stay
+ * readable, and only ever moving with the scale. The symbol name rides in the same stack, so it can
+ * never cover a quote tag whichever price the market trades at.
  */
 
 export interface PriceAxisTagsState {
@@ -84,6 +82,11 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
   private symbol = '';
   /** Pending post-paint width read, so a burst of quotes schedules one. */
   private widthFrame = 0;
+  /**
+   * Called on every price-axis paint, which redraws the tags on the overlay axis canvas from the same
+   * coordinates. Unset until the chart connects it, and while detached.
+   */
+  private onChartPaint?: () => void;
   /** The axis width the chart was configured with, restored on a symbol change. */
   private configuredMinimumWidth = 0;
   /** Widest axis width needed so far; never lowered while this series is shown. */
@@ -114,15 +117,19 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
   constructor(options: PriceAxisTagsOptions = defaultTagOptions()) {
     super();
     this.options = { ...options };
-    // The view list is stable: the library caches views by array identity. A
-    // hidden tag has no renderer, so it costs nothing.
-    this.axisViews = TAG_SIDES.map((side) => {
-      const renderer: IPrimitivePaneRenderer = { draw: (target) => this.draw(target, side) };
-      return {
+    // The view list is stable: the library caches views by array identity. The tag boxes are painted on
+    // the overlay axis canvas, so the view's only job is to hand the paint the library starts to it.
+    const syncRenderer: IPrimitivePaneRenderer = {
+      draw: () => {
+        this.onChartPaint?.();
+      },
+    };
+    this.axisViews = [
+      {
         zOrder: () => 'top' as const,
-        renderer: () => (Number.isNaN(this.shownY[side]) ? null : renderer),
-      };
-    });
+        renderer: () => (this.onChartPaint ? syncRenderer : null),
+      },
+    ];
   }
 
   /** Mirror the owner's quotes in; the tags follow the prices themselves. */
@@ -139,6 +146,30 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
    */
   updateForPendingRepaint(state: Readonly<PriceAxisTagsState>): void {
     this.applyState(state);
+  }
+
+  /** Mirrors the quotes in for the overlay canvas, which repaints the tags: no invalidation is asked for. */
+  updateForOverlay(state: Readonly<PriceAxisTagsState>): void {
+    this.applyState(state);
+  }
+
+  /** Routes the chart's price-axis paints to the overlay canvases, which repaint the tags. */
+  setOnChartPaint(callback: (() => void) | undefined): void {
+    this.onChartPaint = callback;
+  }
+
+  /** Whether any tag is drawn, which the countdown checks before asking the library for a repaint. */
+  hasVisibleTags(): boolean {
+    return TAG_SIDES.some((side) => !Number.isNaN(this.shownY[side]));
+  }
+
+  /** Paints the tags onto the overlay axis canvas, in its CSS-pixel space. */
+  paintTo(context: CanvasRenderingContext2D, paneHeight: number): void {
+    this.paneHeight = paneHeight;
+    this.layoutTags();
+    for (const side of TAG_SIDES) {
+      this.paintSide(context, side);
+    }
   }
 
   /** Mirrors the prices in and reserves the width their tags need; answers whether either price moved. */
@@ -189,6 +220,7 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
     this.hideTags();
     cancelAnimationFrame(this.widthFrame);
     this.widthFrame = 0;
+    this.onChartPaint = undefined;
     this.configuredMinimumWidth = 0;
     this.heldAxisWidth = 0;
     this.axisWidthSettled = false;
@@ -200,9 +232,14 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
     return this.axisViews;
   }
 
-  /** Runs on every chart update, before the axis is painted; the draw reads this snapshot. */
+  /** Runs on every chart update, before the axis is painted; the post-paint width read uses this snapshot. */
   updateAllViews(): void {
     this.refreshPaneHeight();
+    this.layoutTags();
+  }
+
+  /** Places every tag's box from the current prices, hiding the ones with no text or off the pane. */
+  private layoutTags(): void {
     const height = priceTagHeight(this.labelFontSize());
     const tops = tagStackTops(this.coordinateOf(this.state.ask), this.coordinateOf(this.state.bid), height);
     for (const side of TAG_SIDES) {
@@ -376,8 +413,8 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
     return side === 'symbol' ? texts.layouts.symbol.width : texts.priceWidth;
   }
 
-  /** Box and fixed-cell digits, in the axis canvas' own coordinates. */
-  private draw(target: RenderTarget, side: TagSide): void {
+  /** Box and fixed-cell digits, in the overlay axis canvas' own coordinates. */
+  private paintSide(context: CanvasRenderingContext2D, side: TagSide): void {
     const centre = this.shownY[side];
     if (Number.isNaN(centre)) {
       return;
@@ -385,16 +422,14 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
     const texts = this.tagTexts();
     const height = priceTagHeight(this.labelFontSize());
     const backColor = side === 'ask' ? this.options.askColor : this.options.bidColor;
-    target.useMediaCoordinateSpace(({ context }) => {
-      paintTag(context, {
-        layout: texts.layouts[side],
-        width: this.boxWidth(texts, side),
-        font: texts.font,
-        backColor,
-        textColor: axisTagTextColor(backColor),
-        top: Math.round(centre - height / 2),
-        height,
-      });
+    paintTag(context, {
+      layout: texts.layouts[side],
+      width: this.boxWidth(texts, side),
+      font: texts.font,
+      backColor,
+      textColor: axisTagTextColor(backColor),
+      top: Math.round(centre - height / 2),
+      height,
     });
   }
 }

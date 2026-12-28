@@ -3,6 +3,17 @@ import { isSameChartSelection, type LastChartSelection } from '../bridge/lastCha
 import type { SavedChart } from './chartGroups';
 import type { ChartGroupsBackend } from './chartGroupsBackend';
 
+/** A selection naming both a symbol and an interval; a `null` inherited from the bridge is not one. */
+function isValidSelection(selection: LastChartSelection | undefined): selection is LastChartSelection {
+  return (
+    selection !== undefined &&
+    typeof selection.symbol === 'string' &&
+    selection.symbol.length > 0 &&
+    typeof selection.timeframe === 'string' &&
+    selection.timeframe.length > 0
+  );
+}
+
 interface SavedChartSelectionsOptions {
   readonly backend: ChartGroupsBackend;
   readonly chart: SavedChart;
@@ -38,7 +49,9 @@ export function createSavedChartSelections({
 }: SavedChartSelectionsOptions): SelectionStorage {
   const selections = new Map<string, SelectionState>();
   for (const [accountKey, selection] of chart.selections) {
-    selections.set(accountKey, { held: selection, persisted: selection, pending: undefined });
+    if (isValidSelection(selection)) {
+      selections.set(accountKey, { held: selection, persisted: selection, pending: undefined });
+    }
   }
   const pendingSends: PendingSend[] = [];
   let processing: Promise<void> | undefined;
@@ -82,6 +95,9 @@ export function createSavedChartSelections({
   };
 
   const save = (accountKey: string, selection: LastChartSelection): void => {
+    if (!isValidSelection(selection)) {
+      return;
+    }
     const current = selections.get(accountKey);
     const alreadyHeld = isSameChartSelection(current?.held, selection);
     const alreadySent =
@@ -98,7 +114,7 @@ export function createSavedChartSelections({
 
   const load = (accountKey: string | undefined): LastChartSelection | undefined => {
     const own = accountKey === undefined ? undefined : selections.get(accountKey)?.held;
-    return own ?? imported?.load(accountKey);
+    return isValidSelection(own) ? own : imported?.load(accountKey);
   };
 
   return { load, save };
