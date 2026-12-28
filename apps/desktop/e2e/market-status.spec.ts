@@ -134,3 +134,34 @@ test('a closed session is not marked stale and keeps the Market closed label', (
   expect(isStaleMarketQuote(closedSession, daysOld)).toBe(false);
   expect(marketStatusLabel({ status: 'closed', bridgeState: 'connected', staleQuote: false })).toBe('Market closed');
 });
+
+test('the stale quote threshold is thirty minutes', () => {
+  expect(STALE_MARKET_QUOTE_MS).toBe(1_800_000);
+});
+
+test('a stale check without a session report is never stale', () => {
+  expect(isStaleMarketQuote(undefined, SERVER_TIME_MS - STALE_MARKET_QUOTE_MS)).toBe(false);
+});
+
+test('a stale check with a non-positive or non-finite quote time is never stale', () => {
+  const session = report();
+
+  for (const lastQuoteMs of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    expect(isStaleMarketQuote(session, lastQuoteMs)).toBe(false);
+  }
+});
+
+test('a stale check with an unreadable server time is never stale', () => {
+  const lastQuoteMs = SERVER_TIME_MS - STALE_MARKET_QUOTE_MS;
+
+  for (const serverTimeMs of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    expect(isStaleMarketQuote(report({ serverTimeMs }), lastQuoteMs)).toBe(false);
+  }
+});
+
+test('a stale quote never relabels an open or an unknown market', () => {
+  expect(marketStatusLabel({ status: 'open', bridgeState: 'connected', staleQuote: true })).toBe('Market open');
+  expect(marketStatusLabel({ status: 'unknown', bridgeState: 'connected', staleQuote: true })).toBe(
+    'Market status unknown',
+  );
+});

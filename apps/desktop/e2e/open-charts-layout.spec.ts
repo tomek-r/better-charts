@@ -9,6 +9,7 @@ import { layoutOf } from './helpers/chartLayoutFixtures';
 import {
   createdChartId,
   GROUP_ID,
+  minimalChart,
   openWindow,
   PICKED_TOOL,
   settleSends,
@@ -368,17 +369,133 @@ test('closing the last chart of a layout sends nothing', async () => {
   });
 });
 
-test('a refused closeChart leaves the open charts and layout unchanged', async () => {
-  const refusal = new Error('the backend refused closeChart');
+async function runRefusedClose(
+  stage: 'closeChart' | 'showCharts' | 'saveGroup',
+  key: string,
+  message: string,
+): Promise<{
+  readonly refusal: Error;
+  readonly before: ReturnType<OpenChartsStore['getState']>;
+  readonly store: OpenChartsStore;
+  readonly failures: unknown[];
+}> {
+  const refusal = new Error(message);
   const { store, failures, actions } = openSavedWindow(twoColumnGroup(), {
-    closeChart: () => Promise.reject(refusal),
+    [stage]: () => Promise.reject(refusal),
   });
   const before = store.getState();
+  actions.closeChart(key);
+  await settleSends();
+  return { refusal, before, store, failures };
+}
+
+test('a refused closeChart leaves the open charts and layout unchanged', async () => {
+  const { refusal, before, store, failures } = await runRefusedClose(
+    'closeChart',
+    'chart-2',
+    'the backend refused closeChart',
+  );
+  expect(failures).toEqual([refusal]);
+  expect(store.getState().charts).toBe(before.charts);
+  expect(store.getState().group).toBe(before.group);
+});
+
+test('closing a chart key the window does not hold sends nothing', async () => {
+  const window = openSavedWindow(threeChartGroup('chart-1'));
+
+  await expectNoOp(window, async () => {
+    window.actions.closeChart('chart-missing');
+    await settleSends();
+  });
+});
+
+test('closing a chart in a window with no group sends nothing', async () => {
+  const window = openSavedWindow(twoColumnGroup());
+  window.store.setState({ group: undefined });
+
+  await expectNoOp(window, async () => {
+    window.actions.closeChart('chart-1');
+    await settleSends();
+  });
+});
+
+test('closing the active middle chart promotes the next chart and keeps the group', async () => {
+  const group = threeChartGroup('chart-2');
+  const { store, sends, failures, actions } = openSavedWindow(group);
+  const closed = openChartOfKey(store.getState(), 'chart-2');
+  closed.workspace.selectChartTool(PICKED_TOOL);
+  store.setState({
+    group: {
+      ...group,
+      name: 'Desk',
+      sync: { symbol: true, interval: true, crosshair: true, time: true, dateRange: true },
+    },
+  });
 
   actions.closeChart('chart-2');
   await settleSends();
 
+  const promoted = openChartOfKey(store.getState(), 'chart-3');
+  expect(openChartKeysOf(store)).toEqual(['chart-1', 'chart-3']);
+  expect(store.getState().activeKey).toBe('chart-3');
+  expect(store.getState().group?.layout.id).toBe('columns-1-1');
+  expect(store.getState().group?.sizes).toEqual(evenLayoutSizes(layoutOf('columns-1-1')));
+  expect(store.getState().group?.name).toBe('Desk');
+  expect(store.getState().group?.sync.symbol).toBe(true);
+  expect(promoted.workspace.fieldStore.getState().activeChartToolId).toBe(PICKED_TOOL);
+  expect(closed.workspace.fieldStore.getState().activeChartToolId).toBe(DEFAULT_CHART_TOOL_ID);
+  expect(sends).toEqual([
+    { cmd: 'showCharts', chartIds: ['chart-1', 'chart-3'], activeChartId: 'chart-3' },
+    { cmd: 'closeChart', groupId: GROUP_ID, chartId: 'chart-2' },
+    { cmd: 'saveGroup', activeChartId: 'chart-3' },
+  ]);
+  expect(failures).toEqual([]);
+});
+
+test('closing the last active chart of a row of three promotes its neighbour', async () => {
+  const { store, failures, actions } = openSavedWindow(threeChartGroup('chart-3'));
+
+  actions.closeChart('chart-3');
+  await settleSends();
+
+  expect(openChartKeysOf(store)).toEqual(['chart-1', 'chart-2']);
+  expect(store.getState().activeKey).toBe('chart-2');
+  expect(store.getState().group?.activeChartId).toBe('chart-2');
+  expect(store.getState().group?.layout.id).toBe('columns-1-1');
+  expect(failures).toEqual([]);
+});
+
+test('closing a chart keeps another group cached in hiddenTabs live', async () => {
+  const hiddenTab = { groupId: 'hidden-tab', charts: [minimalChart('hidden-1')] };
+  const { store, sends, failures, actions } = openSavedWindow(twoColumnGroup());
+  store.setState({ hiddenTabs: [hiddenTab] });
+
+  actions.closeChart('chart-2');
+  await settleSends();
+
+  expect(sends[0]).toEqual({ cmd: 'showCharts', chartIds: ['chart-1', 'hidden-1'], activeChartId: 'chart-1' });
+  expect(store.getState().hiddenTabs).toEqual([hiddenTab]);
+  expect(failures).toEqual([]);
+});
+
+test('a refused showCharts during a close reports the failure and keeps the store', async () => {
+  const { refusal, before, store, failures } = await runRefusedClose(
+    'showCharts',
+    'chart-1',
+    'the open charts could not be shown',
+  );
   expect(failures).toEqual([refusal]);
   expect(store.getState().charts).toBe(before.charts);
   expect(store.getState().group).toBe(before.group);
+  expect(store.getState().activeKey).toBe('chart-1');
+});
+
+test('a refused saveGroup during a close reports the failure', async () => {
+  const { refusal, store, failures } = await runRefusedClose(
+    'saveGroup',
+    'chart-2',
+    'the window could not save its group',
+  );
+  expect(failures).toEqual([refusal]);
+  expect(openChartKeysOf(store)).toEqual(['chart-1']);
 });
