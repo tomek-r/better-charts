@@ -271,7 +271,7 @@ pub(crate) fn queue_indicator_ticks(state: &BridgeState, request: IndicatorTicks
             .covers(&request.page);
     ticks_slots(state).queue(request);
     if !covered_by_stream {
-        state.wake_outbound();
+        state.wake_history();
     }
 }
 
@@ -472,17 +472,17 @@ mod tests {
         state
     }
 
-    /// Whether queueing `request` bumps `state`'s outbound signal.
-    fn queue_wakes_outbound(state: &BridgeState, request: IndicatorTicksRequest) -> bool {
-        let rx = state.outbound_signal.subscribe();
+    /// Whether queueing `request` bumps `state`'s history signal.
+    fn queue_wakes_history(state: &BridgeState, request: IndicatorTicksRequest) -> bool {
+        let rx = state.history_signal.subscribe();
         queue_indicator_ticks(state, request);
-        rx.has_changed().expect("the outbound watch is live")
+        rx.has_changed().expect("the history watch is live")
     }
 
     #[test]
-    fn a_covered_feed_following_read_queues_without_waking_outbound() {
+    fn a_covered_feed_following_read_queues_without_waking_history() {
         let state = stream_covering_state();
-        let rx = state.outbound_signal.subscribe();
+        let rx = state.history_signal.subscribe();
 
         queue_indicator_ticks(&state, covered_raw_read(CHART_TICK_BARS_LIVE_KEY));
 
@@ -494,23 +494,23 @@ mod tests {
             "the covered read queued"
         );
         assert!(
-            !rx.has_changed().expect("the outbound watch is live"),
-            "a read the stream answers needs no outbound flush"
+            !rx.has_changed().expect("the history watch is live"),
+            "a read the stream answers needs no history flush"
         );
     }
 
     #[test]
-    fn a_read_the_stream_does_not_cover_wakes_outbound() {
+    fn a_read_the_stream_does_not_cover_wakes_history() {
         let state = BridgeState::with_symbol_cache_path(None);
 
         assert!(
-            queue_wakes_outbound(&state, covered_raw_read(CHART_TICK_BARS_LIVE_KEY)),
+            queue_wakes_history(&state, covered_raw_read(CHART_TICK_BARS_LIVE_KEY)),
             "nothing streamed covers the read"
         );
     }
 
     #[test]
-    fn a_footprint_counts_read_wakes_outbound_even_when_the_stream_covers_its_page() {
+    fn a_footprint_counts_read_wakes_history_even_when_the_stream_covers_its_page() {
         let state = stream_covering_state();
         let request = IndicatorTicksRequest::build_footprint_counts(
             CHART_TICK_BARS_LIVE_KEY.to_owned(),
@@ -520,17 +520,17 @@ mod tests {
         .expect("a counts page the wire accepts");
 
         assert!(
-            queue_wakes_outbound(&state, request),
+            queue_wakes_history(&state, request),
             "a counted page is never answered from the live tick stream"
         );
     }
 
     #[test]
-    fn a_non_feed_following_key_wakes_outbound_even_when_the_stream_covers_its_page() {
+    fn a_non_feed_following_key_wakes_history_even_when_the_stream_covers_its_page() {
         let state = stream_covering_state();
 
         assert!(
-            queue_wakes_outbound(&state, covered_raw_read("chart-indicator-ticks")),
+            queue_wakes_history(&state, covered_raw_read("chart-indicator-ticks")),
             "only the keys that follow the feed skip the wake"
         );
     }

@@ -632,3 +632,164 @@ fn profile_live_tick_stream() {
         "the answer holds every tick the frames streamed"
     );
 }
+
+/// The charts parked on a range series at once: eight panes of the same 400R chart.
+const EIGHT_CHARTS: usize = 8;
+
+/// The ticks each of those charts holds: a 500,000-tick range series, ten pages of `TICK_PAGE`.
+const TICKS_PER_CHART: usize = 500_000;
+
+/// The bytes a held tick may cost a parked chart, past which eight of them hold more than the ticks
+/// a vector of them would take.
+const MAX_BYTES_PER_TICK: f64 = 8.0;
+
+/// Eight charts parked on a 400R range, each holding a 500,000-tick series: what the ticks they keep
+/// cost together, and what decoding one 50,000-tick block of the same feed costs priced against
+/// plain.
+#[test]
+#[ignore]
+fn profile_eight_range_charts_memory() {
+    /// The older bars a parked chart asks for: more than any series holds, so its walk reads back
+    /// past the oldest tick before it joins its pages, and every chart then holds every tick it took.
+    const OLDER_BARS_WANTED: usize = usize::MAX;
+    /// The pages one chart's walk may answer before it is called runaway: 500,000 ticks fill about
+    /// thirteen pages, so the room covers truncated and empty windows both.
+    const MAX_WALK_PAGES: usize = 500;
+
+    /// The mebibytes `bytes` holds, counted through a `u32` so no cast rounds them.
+    fn mebibytes(bytes: usize) -> f64 {
+        f64::from(u32::try_from(bytes / 1024).unwrap_or(u32::MAX)) / 1024.0
+    }
+
+    let ticks = synthetic_ticks(0, TICKS_PER_CHART);
+    let priced_ticks = priced(&ticks);
+    let newest_ms = ticks.last().map_or(FIRST_TIME_MS, |tick| tick.time_ms);
+    let oldest_ms = ticks.first().map_or(FIRST_TIME_MS, |tick| tick.time_ms);
+
+    let holds_started = Instant::now();
+    let mut parked: Vec<ChartTickRead> = Vec::with_capacity(EIGHT_CHARTS);
+    for _ in 0..EIGHT_CHARTS {
+        let (mut read, mut step) = ChartTickRead::start(
+            range_grouping(),
+            quote_schedule(),
+            newest_ms,
+            CHART_READ_PAGE_TICKS,
+            PANE_BARS,
+        );
+        let mut asked_older = false;
+        let mut walked_to_ms = newest_ms;
+        let mut answered_pages = 0usize;
+        while let Some(window) = step.next {
+            // The ticks the window asks for, cut to the page it may carry: a window that does not fit
+            // one page is answered truncated, and the read then asks the rest of it.
+            let window_from = priced_ticks.partition_point(|tick| tick.time_ms < window.from_ms);
+            let window_to = priced_ticks.partition_point(|tick| tick.time_ms < window.to_ms);
+            let asked = &priced_ticks[window_from..window_to];
+            let bound = usize::try_from(window.max_ticks).unwrap_or(usize::MAX);
+            let page = &asked[..asked.len().min(bound)];
+            walked_to_ms = walked_to_ms.min(window.from_ms);
+            step = read.accept_page(
+                window.from_ms,
+                window.to_ms,
+                page.len() == asked.len(),
+                page.len(),
+                page,
+                CHART_READ_PAGE_TICKS,
+            );
+            answered_pages += 1;
+            assert!(
+                answered_pages < MAX_WALK_PAGES,
+                "a walk of {TICKS_PER_CHART} ticks answers fewer than {MAX_WALK_PAGES} pages"
+            );
+            // The opening holds the newest ticks it drew with: once it drew, the chart asks for the
+            // older bars it misses, and the range walk reads back from the oldest tick it took.
+            if !asked_older && read.has_drawn() {
+                asked_older = true;
+                step = read.request_older(OLDER_BARS_WANTED, CHART_READ_PAGE_TICKS);
+            }
+        }
+        assert!(
+            walked_to_ms <= oldest_ms,
+            "the walk reads back past the oldest tick at {oldest_ms} ms, not only to {walked_to_ms} ms"
+        );
+        parked.push(read);
+    }
+    let holds_elapsed = holds_started.elapsed();
+
+    let total_ticks = EIGHT_CHARTS * TICKS_PER_CHART;
+    let total_bytes: usize = parked
+        .iter()
+        .map(|read| read.held_oldest_allocated_bytes())
+        .sum();
+    let total_mb = mebibytes(total_bytes);
+    let bytes_per_tick = per_count(total_bytes, total_ticks);
+    let hold_note = format!(
+        "{total_ticks} ticks, {total_bytes} bytes, {total_mb:.2} MB, {bytes_per_tick:.2} bytes a tick"
+    );
+    println!("\n{EIGHT_CHARTS} parked range charts of {TICKS_PER_CHART} ticks each");
+    print_row("holds", holds_elapsed, &hold_note);
+
+    // One page of the same feed as the store writes it: the plain decode rebuilds the ticks, the
+    // priced decode prices and trades them for the chart's rule.
+    let block_ticks = synthetic_ticks(0, TICK_PAGE);
+    let block = profiled_blocks::encode(&block_ticks).expect("a 50,000-tick block encodes");
+    let first_ms = block_ticks
+        .first()
+        .map_or(FIRST_TIME_MS, |tick| tick.time_ms);
+    let last_ms = block_ticks
+        .last()
+        .map_or(FIRST_TIME_MS, |tick| tick.time_ms);
+    let valid_range = (first_ms, last_ms.saturating_add(MILLISECONDS_PER_TICK));
+    let query_range = valid_range;
+    let rule = trade_rule();
+
+    let plain_started = Instant::now();
+    let plain = profiled_blocks::decode_range(&block, valid_range, query_range, TICK_PAGE);
+    let plain_elapsed = plain_started.elapsed();
+    let priced_started = Instant::now();
+    let priced_decode =
+        profiled_blocks::decode_priced_range(&block, valid_range, query_range, TICK_PAGE, rule);
+    let priced_elapsed = priced_started.elapsed();
+
+    let (plain_ticks, plain_truncated) = plain.expect("the whole 50,000-tick block decodes");
+    let (page_ticks, answered_ticks, priced_truncated) =
+        priced_decode.expect("the whole 50,000-tick block decodes priced");
+    let plain_note = format!("{} ticks, truncated={plain_truncated}", plain_ticks.len());
+    let priced_note = format!(
+        "{} ticks, {answered_ticks} answered, truncated={priced_truncated}",
+        page_ticks.len()
+    );
+    println!(
+        "\n{TICK_PAGE} ticks decoded from a {} byte block",
+        block.len()
+    );
+    print_row("decode_range", plain_elapsed, &plain_note);
+    print_row("decode_priced_range", priced_elapsed, &priced_note);
+
+    assert!(
+        bytes_per_tick < MAX_BYTES_PER_TICK,
+        "{EIGHT_CHARTS} parked charts hold {bytes_per_tick:.2} bytes a tick, past {MAX_BYTES_PER_TICK}"
+    );
+    assert_eq!(
+        plain_ticks.len(),
+        TICK_PAGE,
+        "the plain decode returns every tick of the block"
+    );
+    assert!(
+        !plain_truncated,
+        "the plain decode of the whole block holds no tick past its limit"
+    );
+    assert_eq!(
+        page_ticks.len(),
+        TICK_PAGE,
+        "the priced decode returns every tick of the block"
+    );
+    assert_eq!(
+        answered_ticks, TICK_PAGE,
+        "the priced decode answers every tick of the block"
+    );
+    assert!(
+        !priced_truncated,
+        "the priced decode of the whole block holds no tick past its limit"
+    );
+}

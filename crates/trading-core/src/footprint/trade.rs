@@ -63,9 +63,9 @@ impl TradeWeighting {
     ///
     /// [`Self::TradeCount`] weighs every trade it counts [`Decimal::ZERO`]: the trade keeps its price
     /// and side, while the bar it fills counts it as one trade and holds no volume of its own.
-    fn weight(self, tick: &MarketTick) -> Option<Decimal> {
+    fn weight<T: FootprintFields>(self, tick: &T) -> Option<Decimal> {
         match self {
-            Self::RealVolume => positive_decimal(&tick.volume_real).or_else(|| tick_count(tick)),
+            Self::RealVolume => tick.volume_real().or_else(|| tick_count(tick.volume())),
             Self::TradeCount => Some(Decimal::ZERO),
         }
     }
@@ -82,32 +82,116 @@ pub struct TradeRule {
 
 impl TradeRule {
     /// The weight `tick` carries under this rule, or `None` when the record is no trade of this feed.
-    fn weight(self, tick: &MarketTick) -> Option<Decimal> {
-        if !self.trades(tick) {
+    fn weight<T: FootprintFields>(self, tick: &T) -> Option<Decimal> {
+        if !trade_eligible(self, tick.flags(), tick.volume()) {
             return None;
         }
         self.weighting.weight(tick)
     }
 
-    /// Whether the record is one of the feed's trades at all: only a record that reports a last trade
-    /// moves a last-built symbol's price, while a bid-built feed counts the ticks its weighting weighs
-    /// — MT5 counts a tick that moved a volume or the bid, so a bid-built quote that moved only the ask
-    /// or the last price is no trade.
-    fn trades(self, tick: &MarketTick) -> bool {
-        match (self.basis, self.weighting) {
-            (PriceBasis::Last, _) => reports_last_trade(tick),
-            (PriceBasis::Bid, TradeWeighting::TradeCount) => counts_as_trade(tick),
-            (PriceBasis::Bid, TradeWeighting::RealVolume) => true,
-        }
-    }
-
     /// The price the tick traded at: the last price MT5 builds a last-built symbol's bars from, and the
     /// bid of a bid-built one, which stands in the last price when the feed quotes no bid.
-    fn traded_price(self, tick: &MarketTick) -> Option<Decimal> {
+    fn traded_price<T: FootprintFields>(self, tick: &T) -> Option<Decimal> {
         match self.basis {
-            PriceBasis::Last => positive_decimal(&tick.last),
-            PriceBasis::Bid => positive_decimal(&tick.bid).or_else(|| positive_decimal(&tick.last)),
+            PriceBasis::Last => tick.last(),
+            PriceBasis::Bid => tick.bid().or_else(|| tick.last()),
         }
+    }
+}
+
+/// A wire tick decoded for a footprint: the prices and volume the rule reads as decimals, with no
+/// wire text left to parse.
+///
+/// The tick store decodes its raw ticks straight into this shape, so pricing a page of stored ticks
+/// never writes a price or a volume back out as text and parses it again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DecimalTick {
+    pub time_ms: i64,
+    pub bid: Decimal,
+    pub ask: Decimal,
+    pub last: Decimal,
+    pub volume: u64,
+    pub volume_real: Decimal,
+    pub flags: u32,
+}
+
+impl DecimalTick {
+    /// Whether the decoded tick reports a last trade, by the very test [`reports_last_trade`] makes of
+    /// a wire tick.
+    pub fn reports_last_trade(&self) -> bool {
+        reports_last_trade_of(self.flags, self.volume)
+    }
+}
+
+/// The fields a footprint rule reads off a tick, each price and real volume already above zero or
+/// `None` when the tick names none: a field the rule never reads is never parsed off a wire tick.
+trait FootprintFields {
+    fn time_ms(&self) -> i64;
+    fn flags(&self) -> u32;
+    fn volume(&self) -> u64;
+    fn volume_real(&self) -> Option<Decimal>;
+    fn bid(&self) -> Option<Decimal>;
+    fn ask(&self) -> Option<Decimal>;
+    fn last(&self) -> Option<Decimal>;
+}
+
+impl FootprintFields for MarketTick {
+    fn time_ms(&self) -> i64 {
+        self.time_ms
+    }
+
+    fn flags(&self) -> u32 {
+        self.flags
+    }
+
+    fn volume(&self) -> u64 {
+        self.volume
+    }
+
+    fn volume_real(&self) -> Option<Decimal> {
+        positive_decimal(&self.volume_real)
+    }
+
+    fn bid(&self) -> Option<Decimal> {
+        positive_decimal(&self.bid)
+    }
+
+    fn ask(&self) -> Option<Decimal> {
+        positive_decimal(&self.ask)
+    }
+
+    fn last(&self) -> Option<Decimal> {
+        positive_decimal(&self.last)
+    }
+}
+
+impl FootprintFields for DecimalTick {
+    fn time_ms(&self) -> i64 {
+        self.time_ms
+    }
+
+    fn flags(&self) -> u32 {
+        self.flags
+    }
+
+    fn volume(&self) -> u64 {
+        self.volume
+    }
+
+    fn volume_real(&self) -> Option<Decimal> {
+        positive(self.volume_real)
+    }
+
+    fn bid(&self) -> Option<Decimal> {
+        positive(self.bid)
+    }
+
+    fn ask(&self) -> Option<Decimal> {
+        positive(self.ask)
+    }
+
+    fn last(&self) -> Option<Decimal> {
+        positive(self.last)
     }
 }
 
@@ -124,10 +208,22 @@ impl TradeRule {
 /// trade, one the bar it fills counts as such, but it carries no volume of its own, so a bar of them
 /// reads as tick volume rather than as the real volume their quote counts would pass for.
 pub fn footprint_trade(tick: &MarketTick, rule: TradeRule) -> Option<FootprintTick> {
+    footprint_trade_of(tick, rule)
+}
+
+/// The footprint trade `tick` reports under `rule`, read from a tick the store already decoded into
+/// decimals: the very trade [`footprint_trade`] reads of the wire tick, with no price or volume parsed
+/// back out of wire text.
+pub fn footprint_trade_decimals(tick: &DecimalTick, rule: TradeRule) -> Option<FootprintTick> {
+    footprint_trade_of(tick, rule)
+}
+
+/// The one footprint rule both a wire tick and a decoded tick are read by.
+fn footprint_trade_of<T: FootprintFields>(tick: &T, rule: TradeRule) -> Option<FootprintTick> {
     let volume = rule.weight(tick)?;
     let traded_price = rule.traded_price(tick)?;
     Some(FootprintTick {
-        time_ms: tick.time_ms,
+        time_ms: tick.time_ms(),
         price: traded_price,
         volume,
         side: trade_side_with_traded(tick, rule.basis, traded_price),
@@ -138,74 +234,96 @@ pub fn footprint_trade(tick: &MarketTick, rule: TradeRule) -> Option<FootprintTi
 /// record carries the volume it moved, and a feed that reports its trades often flags the side they
 /// took.
 pub fn reports_last_trade(tick: &MarketTick) -> bool {
-    tick.flags & TICK_FLAG_LAST != 0
-        || tick.volume != 0
-        || tick.flags & TICK_FLAG_BUY != 0
-        || tick.flags & TICK_FLAG_SELL != 0
+    reports_last_trade_of(tick.flags, tick.volume)
 }
 
-/// `value` as a decimal above zero; `None` when the wire text is not one.
-fn positive_decimal(value: &str) -> Option<Decimal> {
-    let decimal = value.parse::<Decimal>().ok()?;
-    (decimal > Decimal::ZERO).then_some(decimal)
+/// Whether a tick with `flags` and `volume` reports a last trade: the test [`reports_last_trade`]
+/// makes of a wire tick, on the fields alone.
+fn reports_last_trade_of(flags: u32, volume: u64) -> bool {
+    flags & TICK_FLAG_LAST != 0
+        || volume != 0
+        || flags & TICK_FLAG_BUY != 0
+        || flags & TICK_FLAG_SELL != 0
 }
 
-/// The tick count a tick weighs as its volume, or `None` when the wire reports none.
-fn tick_count(tick: &MarketTick) -> Option<Decimal> {
-    if tick.volume == 0 {
+/// Whether a tick with `flags` and `volume` is one of the feed's trades: only a record that reports a
+/// last trade moves a last-built symbol's price, while a bid-built feed counts the ticks its weighting
+/// weighs — MT5 counts a tick that moved a volume or the bid, so a bid-built quote that moved only the
+/// ask or the last price is no trade.
+fn trade_eligible(rule: TradeRule, flags: u32, volume: u64) -> bool {
+    match (rule.basis, rule.weighting) {
+        (PriceBasis::Last, _) => reports_last_trade_of(flags, volume),
+        (PriceBasis::Bid, TradeWeighting::TradeCount) => counts_as_trade(flags, volume),
+        (PriceBasis::Bid, TradeWeighting::RealVolume) => true,
+    }
+}
+
+/// Whether a tick with `flags` and `volume` moved a volume or the bid.
+fn counts_as_trade(flags: u32, volume: u64) -> bool {
+    volume != 0 || flags & TICK_FLAG_BID != 0
+}
+
+/// `value` as a decimal above zero; `None` when it is not one.
+fn positive(value: Decimal) -> Option<Decimal> {
+    (value > Decimal::ZERO).then_some(value)
+}
+
+/// `text` as a decimal above zero; `None` when the wire text is not one.
+fn positive_decimal(text: &str) -> Option<Decimal> {
+    positive(text.parse::<Decimal>().ok()?)
+}
+
+/// The tick count a tick that moved `volume` weighs as its volume, or `None` when it moved none.
+fn tick_count(volume: u64) -> Option<Decimal> {
+    if volume == 0 {
         return None;
     }
-    Some(Decimal::from(tick.volume))
+    Some(Decimal::from(volume))
 }
 
-/// Whether a tick of a feed that reports no real volume is one of its trades: MT5 counts a tick that
-/// moved a volume, or the bid, as one, so a quote that moved only the ask or the last price is no
-/// trade.
-fn counts_as_trade(tick: &MarketTick) -> bool {
-    tick.volume != 0 || tick.flags & TICK_FLAG_BID != 0
+/// The side a tick with `flags` takes: the side its flags name, else the side `quote_side` reads.
+fn side_from_flags_or_quote(flags: u32, quote_side: impl FnOnce() -> TickSide) -> TickSide {
+    match TickSide::from_flags(flags) {
+        TickSide::Unknown => quote_side(),
+        side => side,
+    }
 }
 
 /// The side the tick trades on, with the price it traded at read already: the side its flags name,
 /// or — when they name none, neither or both — the side the quote rule reads. A last-built symbol
 /// trades at its own last price, so reading it once here is what keeps the price from being parsed a
 /// second time for the side.
-fn trade_side_with_traded(tick: &MarketTick, basis: PriceBasis, traded_price: Decimal) -> TickSide {
-    match TickSide::from_flags(tick.flags) {
-        TickSide::Unknown => quote_rule_side_with_traded(tick, basis, traded_price),
-        side => side,
-    }
-}
-
-/// The side the tick trades on: the side its flags name, or — when they name none, neither or both —
-/// the side the quote rule reads from its own prices.
-fn trade_side(tick: &MarketTick) -> TickSide {
-    match TickSide::from_flags(tick.flags) {
-        TickSide::Unknown => quote_rule_side(tick),
-        side => side,
-    }
+fn trade_side_with_traded<T: FootprintFields>(
+    tick: &T,
+    basis: PriceBasis,
+    traded_price: Decimal,
+) -> TickSide {
+    side_from_flags_or_quote(tick.flags(), || {
+        quote_rule_side_of_decimals(tick, basis, traded_price)
+    })
 }
 
 /// The side the quote rule reads for a tick whose traded price `traded_price` is read already: a
 /// last-built symbol trades at its own last price, so the rule compares that price instead of reading
 /// the wire text again, while a bid-built symbol trades at its bid, which says nothing of the last
-/// price the rule compares, so its flags and its own prices name its side.
-fn quote_rule_side_with_traded(
-    tick: &MarketTick,
+/// price the rule compares, so its own prices name its side.
+fn quote_rule_side_of_decimals<T: FootprintFields>(
+    tick: &T,
     basis: PriceBasis,
     traded_price: Decimal,
 ) -> TickSide {
     match basis {
         PriceBasis::Last => quote_rule_side_of_last(tick, traded_price),
-        PriceBasis::Bid => trade_side(tick),
+        PriceBasis::Bid => quote_rule_side(tick),
     }
 }
 
 /// The side the tick's own last price names against its own bid/ask mid: the quote rule of
-/// [`quote_rule_side_of_last`], reading the last price off the tick's wire text.
+/// [`quote_rule_side_of_last`].
 ///
 /// A tick without a last price names no side here.
-fn quote_rule_side(tick: &MarketTick) -> TickSide {
-    let Some(last) = positive_decimal(&tick.last) else {
+fn quote_rule_side<T: FootprintFields>(tick: &T) -> TickSide {
+    let Some(last) = tick.last() else {
         return TickSide::Unknown;
     };
     quote_rule_side_of_last(tick, last)
@@ -221,7 +339,7 @@ fn quote_rule_side(tick: &MarketTick) -> TickSide {
 /// delta positive; read with the tolerance it names no side, and the tick rule decides the trade.
 ///
 /// A tick without both a bid and an ask to take a mid from names no side here.
-fn quote_rule_side_of_last(tick: &MarketTick, last: Decimal) -> TickSide {
+fn quote_rule_side_of_last<T: FootprintFields>(tick: &T, last: Decimal) -> TickSide {
     let Some(mid) = mid_price(tick) else {
         return TickSide::Unknown;
     };
@@ -237,9 +355,9 @@ fn quote_rule_side_of_last(tick: &MarketTick, last: Decimal) -> TickSide {
 
 /// The mid of the tick's bid and ask, when it quotes both above zero: the price a quote trades through,
 /// and the price the quote rule compares a last price with.
-fn mid_price(tick: &MarketTick) -> Option<Decimal> {
-    let bid = positive_decimal(&tick.bid)?;
-    let ask = positive_decimal(&tick.ask)?;
+fn mid_price<T: FootprintFields>(tick: &T) -> Option<Decimal> {
+    let bid = tick.bid()?;
+    let ask = tick.ask()?;
     Some((bid + ask) / Decimal::TWO)
 }
 

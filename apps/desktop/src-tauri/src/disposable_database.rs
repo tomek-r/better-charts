@@ -19,14 +19,16 @@ pub(crate) fn open_disposable(
     application_id: i32,
     migrations: &'static [Migration],
 ) -> Result<SqliteDatabase, StoreError> {
-    match SqliteDatabase::open(path, application_id, migrations) {
-        Ok(database) => Ok(database),
+    let database = match SqliteDatabase::open(path, application_id, migrations) {
+        Ok(database) => database,
         Err(error) if may_recreate(&error) => {
             remove_database(path);
-            SqliteDatabase::open(path, application_id, migrations)
+            SqliteDatabase::open(path, application_id, migrations)?
         }
-        Err(error) => Err(error),
-    }
+        Err(error) => return Err(error),
+    };
+    database.set_synchronous_normal()?;
+    Ok(database)
 }
 
 fn may_recreate(error: &StoreError) -> bool {

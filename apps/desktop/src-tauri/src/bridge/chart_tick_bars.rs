@@ -23,10 +23,12 @@
 //! commands and the ticks answer all run inside that gate.
 
 use super::footprint_ticks::quote_read_end_ms;
+use super::indicator_slots::KeyedRoute;
 use super::state::ChartTickReads;
 use super::{
     bridge_emit, cached_price_basis, cached_quote_schedule, cached_tick_size, log_warn,
-    queue_tick_page, session_gate, tauri_events, BridgeEvents, BridgeState, TickHistorySnapshot,
+    queue_tick_page, session_gate, tauri_events, ticks_slots, BridgeEvents, BridgeState,
+    IndicatorTicksRequest, OutboundSlot, TickHistorySnapshot,
 };
 use crate::chart_footprint::events::{
     FootprintChart, CHART_FOOTPRINT_EVENT, CHART_FOOTPRINT_FORMING_EVENT,
@@ -36,6 +38,7 @@ use crate::chart_tick_read::{
     chart_read_page_bound, frame_page_bound, open_ms_of, ChartTickRead, ReadStep, TickBarsDraw,
     TickWindow, MAX_PANE_BARS,
 };
+use crate::tick_store::PricedTickPage;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, MutexGuard};
@@ -554,6 +557,63 @@ pub(crate) fn accept_chart_tick_page(
     false
 }
 
+/// The footprint rule the stored ticks of `slot`'s page are priced and traded for, or `None` when the
+/// read must take the raw ticks the EA sends.
+///
+/// Only the chart's own walk page qualifies: a feed-following read and a counted page never come from
+/// the store. Every chart that awaits the page must be waiting for that walk key and must have a walk
+/// read of the page's symbol, and all of them must read the symbol under the same price basis and
+/// trade weighting, so one decoded page is the very page each of them would have built from the wire
+/// ticks.
+pub(crate) fn stored_priced_rule(
+    state: &BridgeState,
+    slot: &OutboundSlot<IndicatorTicksRequest>,
+) -> Option<TradeRule> {
+    if slot.request.key != CHART_TICK_BARS_KEY
+        || slot.request.follows_feed()
+        || slot.request.footprint_counts.is_some()
+    {
+        return None;
+    }
+    let mut rule: Option<TradeRule> = None;
+    for chart in state.open_charts() {
+        let (awaits, walk_key_only) = {
+            let slots = ticks_slots(&chart);
+            let mut awaits = false;
+            let mut walk_key_only = true;
+            for request in slots.awaited_requests(&slot.request_id) {
+                awaits = true;
+                walk_key_only &= request.key == CHART_TICK_BARS_KEY;
+            }
+            (awaits, walk_key_only)
+        };
+        if !awaits {
+            continue;
+        }
+        if !walk_key_only {
+            return None;
+        }
+        let basis = {
+            let read_slot = chart_tick_reads(&chart);
+            let reads = read_slot.as_ref()?;
+            let held = &reads.current;
+            if held.symbol.as_str() != slot.request.page.symbol.as_str() {
+                return None;
+            }
+            held.basis
+        };
+        let chart_rule = TradeRule {
+            basis,
+            weighting: tick_trade_weighting(&chart),
+        };
+        match rule {
+            Some(agreed) if agreed != chart_rule => return None,
+            _ => rule = Some(chart_rule),
+        }
+    }
+    rule
+}
+
 /// Folds one answered page of the read's own walk in: the bars it builds publish, and the page it
 /// asks next is queued under the same key. An opening draw hands the chart over to this read, so the
 /// read it replaced is dropped.
@@ -563,23 +623,72 @@ fn accept_walk_page(
     snapshot: &TickHistorySnapshot,
 ) {
     let weighting = tick_trade_weighting(state);
-    let folded = fold_chart_tick_page(state, snapshot, walk_read, |held, page_bound| {
-        let priced = chart_priced_ticks(snapshot, weighting, held.basis);
-        held.sync_trade_collecting(state);
-        let step = held.read.accept_page(
-            snapshot.from_ms,
-            snapshot.to_ms,
-            snapshot.complete,
-            snapshot.ticks.len(),
-            &priced,
-            page_bound,
-        );
-        held.take_step(state, step)
-    });
+    let folded = fold_chart_tick_page(
+        state,
+        snapshot.symbol.as_str(),
+        walk_read,
+        |held, page_bound| {
+            let priced = chart_priced_ticks(snapshot, weighting, held.basis);
+            held.sync_trade_collecting(state);
+            let step = held.read.accept_page(
+                snapshot.from_ms,
+                snapshot.to_ms,
+                snapshot.complete,
+                snapshot.ticks.len(),
+                &priced,
+                page_bound,
+            );
+            held.take_step(state, step)
+        },
+    );
+    publish_walk_step(state, events, folded);
+}
+
+/// Folds one answered page of stored priced ticks into the read's own walk: the store priced and
+/// traded every tick already, so the read parses no price or volume back out of wire text.
+pub(crate) fn accept_walk_page_priced(
+    state: &BridgeState,
+    events: &Arc<dyn BridgeEvents>,
+    page: &PricedTickPage,
+) {
+    let folded = fold_chart_tick_page(
+        state,
+        page.symbol.as_str(),
+        walk_read,
+        |held, page_bound| {
+            held.sync_trade_collecting(state);
+            let step = held.read.accept_page(
+                page.from_ms,
+                page.to_ms,
+                page.complete,
+                page.answered_ticks,
+                &page.priced,
+                page_bound,
+            );
+            held.take_step(state, step)
+        },
+    );
+    publish_walk_step(state, events, folded);
+}
+
+/// Publishes the step a walk page folded in: an opening draw hands the chart over to this read, so
+/// the read it replaced is dropped, and the live buffer keeps only the ticks its tail still asks for.
+fn publish_walk_step(
+    state: &BridgeState,
+    events: &Arc<dyn BridgeEvents>,
+    folded: Option<(ChartTickStep, u32)>,
+) {
     let Some((step, page_bound)) = folded else {
         return;
     };
     forget_outgoing_once_drawn(state);
+    if step
+        .published
+        .as_ref()
+        .is_some_and(|view| view.phase == "opening")
+    {
+        super::retain_live_reads(state);
+    }
     publish_step(state, events, CHART_TICK_BARS_KEY, step, page_bound);
 }
 
@@ -592,26 +701,31 @@ fn accept_live_tail_page(
 ) {
     let weighting = tick_trade_weighting(state);
     let newest_answered_ms = snapshot.ticks.last().map(|tick| tick.time_ms);
-    let folded = fold_chart_tick_page(state, snapshot, live_read, |held, page_bound| {
-        let priced = chart_priced_ticks(snapshot, weighting, held.basis);
-        held.sync_trade_collecting(state);
-        let live = held.read.accept_live_page(
-            snapshot.from_ms,
-            snapshot.to_ms,
-            snapshot.complete,
-            newest_answered_ms,
-            &priced,
-            page_bound,
-        );
-        let step = held.take_step(
-            state,
-            ReadStep {
-                draw: live.draw,
-                next: live.next,
-            },
-        );
-        (step, live.stalled)
-    });
+    let folded = fold_chart_tick_page(
+        state,
+        snapshot.symbol.as_str(),
+        live_read,
+        |held, page_bound| {
+            let priced = chart_priced_ticks(snapshot, weighting, held.basis);
+            held.sync_trade_collecting(state);
+            let live = held.read.accept_live_page(
+                snapshot.from_ms,
+                snapshot.to_ms,
+                snapshot.complete,
+                newest_answered_ms,
+                &priced,
+                page_bound,
+            );
+            let step = held.take_step(
+                state,
+                ReadStep {
+                    draw: live.draw,
+                    next: live.next,
+                },
+            );
+            (step, live.stalled)
+        },
+    );
     let Some(((step, stalled), page_bound)) = folded else {
         return;
     };
@@ -621,21 +735,24 @@ fn accept_live_tail_page(
             snapshot.symbol, snapshot.from_ms, snapshot.to_ms
         ));
     }
+    // The live page moved the read's tail, so the stream keeps only the ticks its readers still ask
+    // for.
+    super::retain_live_reads(state);
     publish_step(state, events, CHART_TICK_BARS_LIVE_KEY, step, page_bound);
 }
 
-/// Folds a page of `snapshot`'s symbol into the read `pick` names with `fold`, and names the page
-/// bound the fold used; `None` when no chart holds a read or the page is of another symbol.
+/// Folds a page of `symbol` into the read `pick` names with `fold`, and names the page bound the
+/// fold used; `None` when no chart holds a read or the page is of another symbol.
 fn fold_chart_tick_page<T>(
     state: &BridgeState,
-    snapshot: &TickHistorySnapshot,
+    symbol: &str,
     pick: fn(&mut ChartTickReads) -> &mut HeldChartTickRead,
     fold: impl FnOnce(&mut HeldChartTickRead, u32) -> T,
 ) -> Option<(T, u32)> {
     let page_bound = page_bound(state);
     let mut slot = chart_tick_reads(state);
     let held = pick(slot.as_mut()?);
-    if held.symbol != snapshot.symbol {
+    if held.symbol.as_str() != symbol {
         // A page of the symbol the chart stopped showing: its read is gone with it.
         return None;
     }

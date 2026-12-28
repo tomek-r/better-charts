@@ -2779,6 +2779,11 @@ const HELD_TICKS_PROBED: usize = 1_000;
 /// price, the byte of its trade's side, and the room a column that doubles its capacity keeps spare.
 const HELD_TRADE_COUNT_TICK_BYTES: usize = 32;
 
+/// The bytes a tick of a `TradeCount` feed may encode in: its header byte and the byte of the
+/// millisecond delta to the tick before it, with the first tick's opening deltas paid once, so a
+/// trade weighing nothing writes no volume at all.
+const HELD_TRADE_COUNT_ENCODED_TICK_BYTES: usize = 3;
+
 /// `ticks` with every tick carrying the trade a `TradeCount` feed reports: one trade weighing no
 /// volume, quoted at the tick's own instant and price.
 fn counted(ticks: Vec<PricedTick>) -> Vec<PricedTick> {
@@ -2809,11 +2814,14 @@ fn held_ticks_round_trip_zero_volume_trade_count_ticks_within_their_byte_budget(
         "every tick of the feed comes back bit for bit"
     );
     assert!(
-        held.volumes.is_empty(),
-        "a feed whose trades weigh nothing allocates no volume column"
+        held.encoded_bytes() <= HELD_TRADE_COUNT_ENCODED_TICK_BYTES * ticks.len(),
+        "a feed whose trades weigh nothing writes no volume: {} bytes for {} ticks",
+        held.encoded_bytes(),
+        ticks.len()
     );
-    assert!(
-        held.overrides.is_empty(),
+    assert_eq!(
+        held.overrides_len(),
+        0,
         "a trade quoted at its own tick needs no override"
     );
     let allocated = held.allocated_bytes();
@@ -2847,24 +2855,31 @@ fn held_ticks_round_trip_volumes_and_trades_of_another_instant_and_price() {
     });
 
     let mut held = HeldTicks::new();
-    for tick in &ticks {
-        held.push(tick);
-    }
+    held.extend_from_priced(&ticks);
 
     assert_eq!(
         held.to_priced_ticks(),
         ticks,
         "every tick and every trade of it comes back bit for bit"
     );
+    let volumes_of = |ticks: &[PricedTick]| -> Vec<(Decimal, u32)> {
+        ticks
+            .iter()
+            .map(|tick| {
+                let volume = tick.trade.map_or(Decimal::ZERO, |trade| trade.volume);
+                (volume, volume.scale())
+            })
+            .collect()
+    };
     assert_eq!(
-        held.volumes.len(),
-        ticks.len(),
-        "a trade that moved a volume fills the column for every tick"
+        volumes_of(&held.to_priced_ticks()),
+        volumes_of(&ticks),
+        "every tick keeps the volume the trade of it moved, at its own scale"
     );
     assert_eq!(
-        held.overrides.len(),
+        held.overrides_len(),
         1,
-        "the one trade off its own tick is kept whole beside the columns"
+        "the one trade off its own tick is kept whole beside the bytes"
     );
     assert_eq!(held.first_time_ms(), ticks.first().map(|tick| tick.time_ms));
     assert_eq!(held.last_time_ms(), ticks.last().map(|tick| tick.time_ms));
@@ -2886,7 +2901,10 @@ fn prepended_pages_join_oldest_first_in_front_of_the_ticks_already_held() {
     let mut held = HeldTicks::from_priced(held_ticks.clone());
 
     // The older pages come newest first, as an older range walk collects them.
-    held.prepend_pages(vec![newest_page.clone(), oldest_page.clone()]);
+    held.prepend_chunks(vec![
+        TickChunk::from_priced(&newest_page),
+        TickChunk::from_priced(&oldest_page),
+    ]);
 
     let mut expected = oldest_page;
     expected.extend(newest_page);

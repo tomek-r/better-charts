@@ -385,6 +385,10 @@ pub(crate) struct BridgeState {
     /// session cannot consume the only notification intended for the current
     /// session.
     pub(crate) outbound_signal: watch::Sender<u64>,
+    /// Broadcasts a generation change whenever the history connection is queued
+    /// work: the history loop subscribes to this signal alone, so a history read
+    /// never wakes the EA's own connection task.
+    pub(crate) history_signal: watch::Sender<u64>,
 }
 
 impl BridgeState {

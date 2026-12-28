@@ -2,14 +2,20 @@ use std::path::Path;
 
 use sqlite_store::{rusqlite, Migration, SqliteDatabase, StoreError};
 use thiserror::Error;
+use trading_core::footprint::TradeRule;
 use trading_core::protocol::{MarketTick, TickHistoryRequest, TickHistorySnapshot};
+use trading_core::tick_bars::PricedTick;
 
-use super::block::{decode, decode_range, encode, TickBlockError};
+use super::block::{decode, decode_priced_range, decode_range, encode, TickBlockError};
 use crate::disposable_database::open_disposable;
 
 const APPLICATION_ID: i32 = 0x4243_5431;
 const SCHEMA_VERSION: u32 = 1;
 const REQUEST_ID: &str = "tick-store";
+
+/// The ticks one block answers: its kept ticks, how many raw ticks of the query it answered, and
+/// whether it held a query tick past the limit.
+type DecodedBlock<T> = Option<(Vec<T>, usize, bool)>;
 
 const SCHEMA_SQL: &str = "\
 CREATE TABLE tick_blocks (
@@ -89,6 +95,21 @@ pub(crate) struct BrokerTickSize {
     pub(crate) bytes: u64,
 }
 
+/// One answered page of stored ticks, priced and traded as the chart's tick walk reads them: the raw
+/// ticks are never written back out as wire text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PricedTickPage {
+    pub(crate) request_id: String,
+    pub(crate) symbol: String,
+    pub(crate) from_ms: i64,
+    pub(crate) to_ms: i64,
+    pub(crate) complete: bool,
+    /// How many raw ticks of the query the page answered, the priced ticks some of them dropped
+    /// included.
+    pub(crate) answered_ticks: usize,
+    pub(crate) priced: Vec<PricedTick>,
+}
+
 /// Raw ticks stored as binary blocks in a disposable SQLite file.
 pub(super) struct TickStore {
     database: SqliteDatabase,
@@ -153,35 +174,58 @@ impl TickStore {
         account_key: &str,
         request: &TickHistoryRequest,
     ) -> Result<Option<TickHistorySnapshot>, TickStoreError> {
-        if request.from_ms >= request.to_ms {
+        let collected = self.stored_page(
+            account_key,
+            request,
+            |block, valid_range, query_range, allowed| {
+                let (ticks, truncated) = decode_range(block, valid_range, query_range, allowed)?;
+                let answered_ticks = ticks.len();
+                Some((ticks, answered_ticks, truncated))
+            },
+        )?;
+        let Some(collected) = collected else {
             return Ok(None);
-        }
-        match self.scan(account_key, request)? {
-            ScanOutcome::Uncovered => Ok(None),
-            ScanOutcome::Damaged {
-                from_ms,
-                block_bytes,
-            } => {
-                delete_damaged_block(
-                    &self.database,
-                    account_key,
-                    request.symbol.as_str(),
-                    from_ms,
-                    &block_bytes,
-                )?;
-                Ok(None)
-            }
-            ScanOutcome::Covered(collected) => Ok(Some(TickHistorySnapshot {
-                request_id: REQUEST_ID.to_owned(),
-                symbol: request.symbol.clone(),
-                from_ms: request.from_ms,
-                to_ms: request.to_ms,
-                tick_size: collected.tick_size,
-                complete: collected.complete,
-                synchronized: true,
-                ticks: collected.ticks,
-            })),
-        }
+        };
+        Ok(Some(TickHistorySnapshot {
+            request_id: REQUEST_ID.to_owned(),
+            symbol: request.symbol.clone(),
+            from_ms: request.from_ms,
+            to_ms: request.to_ms,
+            tick_size: collected.tick_size,
+            complete: collected.complete,
+            synchronized: true,
+            ticks: collected.ticks,
+        }))
+    }
+
+    /// Answers `request` with the stored ticks priced and traded for `rule`, or None when the blocks
+    /// leave a hole. A block that does not decode or holds a tick outside its own range is deleted,
+    /// exactly as in [`Self::answer`].
+    pub(super) fn answer_priced(
+        &self,
+        account_key: &str,
+        request: &TickHistoryRequest,
+        rule: TradeRule,
+    ) -> Result<Option<PricedTickPage>, TickStoreError> {
+        let collected = self.stored_page(
+            account_key,
+            request,
+            |block, valid_range, query_range, allowed| {
+                decode_priced_range(block, valid_range, query_range, allowed, rule)
+            },
+        )?;
+        let Some(collected) = collected else {
+            return Ok(None);
+        };
+        Ok(Some(PricedTickPage {
+            request_id: REQUEST_ID.to_owned(),
+            symbol: request.symbol.clone(),
+            from_ms: request.from_ms,
+            to_ms: request.to_ms,
+            complete: collected.complete,
+            answered_ticks: collected.answered_ticks,
+            priced: collected.ticks,
+        }))
     }
 
     /// Returns the bytes each broker server holds over all its accounts and
@@ -219,11 +263,49 @@ impl TickStore {
         self.database.reclaim_space()
     }
 
-    fn scan(
+    /// The stored ticks `decode_block` reads from the blocks covering `request`, or `None` when the
+    /// blocks leave a hole. A block that does not decode or holds a tick outside its own range is
+    /// deleted.
+    fn stored_page<T>(
         &self,
         account_key: &str,
         request: &TickHistoryRequest,
-    ) -> Result<ScanOutcome, StoreError> {
+        decode_block: impl Fn(&[u8], (i64, i64), (i64, i64), usize) -> DecodedBlock<T>,
+    ) -> Result<Option<CollectedTicks<T>>, TickStoreError> {
+        if request.from_ms >= request.to_ms {
+            return Ok(None);
+        }
+        match self.scan(account_key, request, decode_block)? {
+            ScanOutcome::Uncovered => Ok(None),
+            ScanOutcome::Damaged {
+                from_ms,
+                block_bytes,
+            } => {
+                delete_damaged_block(
+                    &self.database,
+                    account_key,
+                    request.symbol.as_str(),
+                    from_ms,
+                    &block_bytes,
+                )?;
+                Ok(None)
+            }
+            ScanOutcome::Covered(collected) => Ok(Some(collected)),
+        }
+    }
+
+    /// Reads the blocks covering `request` through `decode_block`, which answers each block's kept
+    /// ticks, how many raw ticks of the query the block answered, and whether the block held a query
+    /// tick past the limit.
+    ///
+    /// The coverage checks and the `tick_size` consistency check are the same for every kind of tick
+    /// read, so every block of the request is read before any answer is built.
+    fn scan<T>(
+        &self,
+        account_key: &str,
+        request: &TickHistoryRequest,
+        decode_block: impl Fn(&[u8], (i64, i64), (i64, i64), usize) -> DecodedBlock<T>,
+    ) -> Result<ScanOutcome<T>, StoreError> {
         self.database.read(|connection| {
             let mut statement = connection.prepare(SELECT_OVERLAPPING_BLOCKS_SQL)?;
             let mut rows = statement.query(rusqlite::params![
@@ -235,7 +317,8 @@ impl TickStore {
             let max_ticks = usize::try_from(request.max_ticks).unwrap_or(usize::MAX);
             let mut cursor_ms = request.from_ms;
             let mut tick_size: Option<String> = None;
-            let mut ticks: Vec<MarketTick> = Vec::new();
+            let mut ticks: Vec<T> = Vec::new();
+            let mut answered_ticks = 0usize;
             let mut complete = true;
             while let Some(row) = rows.next()? {
                 let row_from_ms: i64 = row.get(0)?;
@@ -254,9 +337,9 @@ impl TickStore {
                 }
                 let block_bytes: Vec<u8> = row.get(3)?;
                 let span = (cursor_ms.max(request.from_ms), row_to_ms.min(request.to_ms));
-                let block_ticks_allowed = max_ticks.saturating_sub(ticks.len());
-                let Some((block_ticks, truncated)) =
-                    decode_range(&block_bytes, row_range, span, block_ticks_allowed)
+                let block_ticks_allowed = max_ticks.saturating_sub(answered_ticks);
+                let Some((block_ticks, block_answered, truncated)) =
+                    decode_block(&block_bytes, row_range, span, block_ticks_allowed)
                 else {
                     return Ok(ScanOutcome::Damaged {
                         from_ms: row_from_ms,
@@ -264,6 +347,7 @@ impl TickStore {
                     });
                 };
                 ticks.extend(block_ticks);
+                answered_ticks += block_answered;
                 cursor_ms = covered_to_ms;
                 if truncated {
                     complete = false;
@@ -282,21 +366,23 @@ impl TickStore {
             Ok(ScanOutcome::Covered(CollectedTicks {
                 tick_size,
                 ticks,
+                answered_ticks,
                 complete,
             }))
         })
     }
 }
 
-enum ScanOutcome {
-    Covered(CollectedTicks),
+enum ScanOutcome<T> {
+    Covered(CollectedTicks<T>),
     Uncovered,
     Damaged { from_ms: i64, block_bytes: Vec<u8> },
 }
 
-struct CollectedTicks {
+struct CollectedTicks<T> {
     tick_size: String,
-    ticks: Vec<MarketTick>,
+    ticks: Vec<T>,
+    answered_ticks: usize,
     complete: bool,
 }
 

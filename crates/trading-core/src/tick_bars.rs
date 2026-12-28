@@ -26,7 +26,7 @@
 
 use rust_decimal::Decimal;
 
-use crate::footprint::{reports_last_trade, FootprintTick};
+use crate::footprint::{reports_last_trade, DecimalTick, FootprintTick};
 use crate::protocol::{MarketTick, PriceBasis};
 use crate::quote_sessions::QuoteSchedule;
 use crate::volume_profile::TICK_FLAG_BID;
@@ -139,19 +139,26 @@ pub fn tick_price(tick: &MarketTick, basis: PriceBasis) -> Option<Decimal> {
     }
 }
 
-/// Whether a tick prices a bar of a bid-built symbol: MT5 builds such a symbol's bars from the
-/// records that moved the bid, so a record that names what it changed (its flags are set) yet moved
-/// neither the bid ([`TICK_FLAG_BID`]) nor a volume prices no bar.
+/// Whether a tick prices a bar of a bid-built symbol, by the rule [`prices_a_bid_bar_of`] makes of
+/// its flags and volume.
+fn prices_a_bid_bar(tick: &MarketTick) -> bool {
+    prices_a_bid_bar_of(tick.flags, tick.volume)
+}
+
+/// Whether a tick whose `flags` name what it changed and that moved `volume` prices a bar of a
+/// bid-built symbol: MT5 builds such a symbol's bars from the records that moved the bid, so a record
+/// that names what it changed (its flags are set) yet moved neither the bid ([`TICK_FLAG_BID`]) nor a
+/// volume prices no bar.
 ///
 /// The last record a last-reporting feed pairs with its quote record is such a one: it carries the
 /// unchanged bid, and pricing it would group the update's two records into one bar where the
 /// footprint counts its quote record alone as the update's trade. A record whose flags name no change
 /// (a synthetic tick, or an older feed's) names nothing to judge, so it prices a bar as it always has.
-fn prices_a_bid_bar(tick: &MarketTick) -> bool {
-    if tick.flags == 0 {
+fn prices_a_bid_bar_of(flags: u32, volume: u64) -> bool {
+    if flags == 0 {
         return true;
     }
-    tick.volume != 0 || tick.flags & TICK_FLAG_BID != 0
+    volume != 0 || flags & TICK_FLAG_BID != 0
 }
 
 /// The bid a tick quotes, or its last price when the feed quotes no bid: an exchange feed quotes none
@@ -179,6 +186,40 @@ pub fn priced_ticks(
         }
     }
     priced
+}
+
+/// The tick `tick` prices as a bar tick for `basis`, carrying `trade`: the very tick [`priced_ticks`]
+/// builds of the wire tick it was decoded from, with no price parsed back out of wire text.
+pub fn priced_tick_from_decimals(
+    tick: &DecimalTick,
+    basis: PriceBasis,
+    trade: Option<FootprintTick>,
+) -> Option<PricedTick> {
+    let price = tick_price_of_decimals(tick, basis)?;
+    Some(PricedTick {
+        time_ms: tick.time_ms,
+        price,
+        trade,
+    })
+}
+
+/// The price a decoded tick reads for `basis`, by the very rule [`tick_price`] reads a wire tick's:
+/// the bid of a bid-built symbol when it prices a bar, else its last price, and the last price of a
+/// last-built symbol's record that reports a last trade.
+fn tick_price_of_decimals(tick: &DecimalTick, basis: PriceBasis) -> Option<Decimal> {
+    match basis {
+        PriceBasis::Bid if prices_a_bid_bar_of(tick.flags, tick.volume) => {
+            bid_or_last_of_decimals(tick)
+        }
+        PriceBasis::Bid => None,
+        PriceBasis::Last if tick.reports_last_trade() => price_above_zero_of(tick.last),
+        PriceBasis::Last => None,
+    }
+}
+
+/// The bid a decoded tick quotes, or its last price when the feed quotes no bid.
+fn bid_or_last_of_decimals(tick: &DecimalTick) -> Option<Decimal> {
+    price_above_zero_of(tick.bid).or_else(|| price_above_zero_of(tick.last))
 }
 
 /// The bars `ticks` build for `grouping`, whole, with the trades each bar
@@ -355,10 +396,14 @@ pub fn joined_tick_bars(
     }
 }
 
+/// The price `price` quotes, or none when it is not above zero.
+fn price_above_zero_of(price: Decimal) -> Option<Decimal> {
+    (price > Decimal::ZERO).then_some(price)
+}
+
 /// The price `text` quotes, or none when it does not read as a positive one.
 fn price_above_zero(text: &str) -> Option<Decimal> {
-    let price: Decimal = text.parse().ok()?;
-    (price > Decimal::ZERO).then_some(price)
+    price_above_zero_of(text.parse().ok()?)
 }
 
 /// The bar a tick opens: its own price is all of its open, high, low and close,
@@ -812,7 +857,31 @@ pub fn range_bars(ticks: &[PricedTick], range: RangeSize) -> Vec<TickBar> {
 /// still forming: the very bars [`range_bars`] builds of the ticks those instants and prices came
 /// from, since a range bar reads no trade. No prices produce no bars.
 pub fn whole_range_bars_from_prices(prices: &[(i64, Decimal)], range: RangeSize) -> Vec<TickBar> {
-    fold_range_prices(None, prices, range).bars
+    let steps = prices.iter().map(column_step);
+    fold_range_steps(None, steps, range, false).bars
+}
+
+/// The range bars the ticks whose instants and prices `steps` yields build, oldest first, the last
+/// still forming: the very bars [`whole_range_bars_from_prices`] builds of the prices a read holds in
+/// columns, streamed one at a time so the read keeps no vector of them. No prices produce no bars.
+pub fn whole_range_bars_from_iter(
+    steps: impl IntoIterator<Item = (i64, Decimal)>,
+    range: RangeSize,
+) -> Vec<TickBar> {
+    let steps = steps.into_iter().map(streamed_step);
+    fold_range_steps(None, steps, range, false).bars
+}
+
+/// The range bars `ticks` yields build, oldest first, the last still forming, with the trades each
+/// bar folded in only while `collect_trades`: the very fold a [`TickGrouping::Range`] read of the
+/// ticks builds, streamed one at a time so the read keeps no vector of them.
+pub fn whole_range_bar_fold_from_iter(
+    ticks: impl IntoIterator<Item = PricedTick>,
+    range: RangeSize,
+    collect_trades: bool,
+) -> TickBarFold {
+    let steps = ticks.into_iter().map(|tick| tick_step(&tick));
+    fold_range_steps(None, steps, range, collect_trades)
 }
 
 /// How many bars `forming` then `ticks` build as range bars, and the bar the series still holds
@@ -840,6 +909,18 @@ pub fn count_range_bars_from_prices(
     count_range_steps(forming, prices.iter().map(RangeStep::of_price), range)
 }
 
+/// How many bars `forming` then the ticks whose instants and prices `steps` yields build as range
+/// bars, and the bar the series still holds forming: the very count [`count_range_bars_from_prices`]
+/// makes of the prices a read holds in columns, streamed one at a time so the read keeps no vector
+/// of them.
+pub fn count_range_bars_from_iter(
+    forming: Option<TickBar>,
+    steps: impl IntoIterator<Item = (i64, Decimal)>,
+    range: RangeSize,
+) -> (usize, Option<TickBar>) {
+    count_range_steps(forming, steps.into_iter().map(RangeStep::of_pair), range)
+}
+
 /// How many bars `forming` then `steps` build as range bars, and the bar the walk still holds
 /// forming: one counter for both the ticks a range read holds and the prices it holds them as.
 fn count_range_steps(
@@ -851,7 +932,7 @@ fn count_range_steps(
     let mut counter = RangeBarCounter {
         closed_bars: 0,
         newest_closed_time_s: None,
-        forming,
+        forming: forming.map(|bar| FormingRangeBar::of_bar(bar, span)),
     };
     for step in steps {
         counter.fold(step, span);
@@ -867,8 +948,9 @@ struct RangeBarCounter {
     closed_bars: usize,
     /// The second the newest closed bar is drawn at, which the bar after it is timed from.
     newest_closed_time_s: Option<i64>,
-    /// The newest bar the walk holds, still forming.
-    forming: Option<TickBar>,
+    /// The newest bar the walk holds, still forming, with the bounds its span reaches cached beside
+    /// it.
+    forming: Option<FormingRangeBar>,
 }
 
 impl RangeBarCounter {
@@ -876,23 +958,9 @@ impl RangeBarCounter {
     /// closes that bar on the bound the step breaks it over and opens the next one on the last bound
     /// the step reached.
     fn fold(&mut self, step: RangeStep, span: Decimal) {
-        let Some(bar) = self.forming else {
-            self.forming = Some(opened_bar(tick_seconds_of(step.time_ms), step.price));
-            return;
-        };
-        if step.price - bar.low > span {
-            let (closed, opened) = break_bars_upwards(bar, step, span);
+        if let Some(closed) = fold_range_step(&mut self.forming, step, span) {
             self.close(closed);
-            self.forming = Some(opened);
-            return;
         }
-        if bar.high - step.price > span {
-            let (closed, opened) = break_bars_downwards(bar, step, span);
-            self.close(closed);
-            self.forming = Some(opened);
-            return;
-        }
-        self.forming = Some(extended_bar(bar, step.price));
     }
 
     /// Closes `bar`: counts it and keeps the second it is drawn at, which the bar after it is timed
@@ -904,9 +972,9 @@ impl RangeBarCounter {
 
     /// The bars the walk closed, and the bar it still holds forming, timed as the fold times it.
     fn counted(self) -> (usize, Option<TickBar>) {
-        let forming = self.forming.map(|bar| TickBar {
-            time_s: bar_time_after(self.newest_closed_time_s, bar.time_s),
-            ..bar
+        let forming = self.forming.map(|forming| TickBar {
+            time_s: bar_time_after(self.newest_closed_time_s, forming.bar.time_s),
+            ..forming.bar
         });
         (self.closed_bars, forming)
     }
@@ -923,44 +991,37 @@ fn fold_range_bars(
     range: RangeSize,
     collect_trades: bool,
 ) -> TickBarFold {
-    let span = range.span();
-    let mut closed_bars = Vec::new();
-    let mut bar_trades = Vec::new();
-    let mut newest_bar = forming;
-    for tick in ticks {
-        newest_bar = Some(next_range_bar(
-            &mut closed_bars,
-            newest_bar,
-            RangeStep::of_tick(tick),
-            span,
-        ));
-        if collect_trades {
-            record_trade(&mut bar_trades, closed_bars.len(), tick.trade);
-        }
-    }
-    finished_range_fold(closed_bars, bar_trades, newest_bar, collect_trades)
+    let steps = ticks.iter().map(tick_step);
+    fold_range_steps(forming, steps, range, collect_trades)
 }
 
-/// The range bars `forming` then the ticks whose instants and prices `prices` holds build, oldest
-/// first, the last still forming, with no trade on any bar: a range bar reads no trade, so the walk
-/// steps on the instants and prices alone.
-fn fold_range_prices(
+/// The range bars `forming` then `steps` build, oldest first, the last still forming, keeping the
+/// trade of every step's tick only while `collect_trades`: the one walk a fold off ticks and a fold
+/// off the prices a read holds in columns both read.
+fn fold_range_steps(
     forming: Option<TickBar>,
-    prices: &[(i64, Decimal)],
+    steps: impl IntoIterator<Item = (RangeStep, Option<FootprintTick>)>,
     range: RangeSize,
+    collect_trades: bool,
 ) -> TickBarFold {
     let span = range.span();
     let mut closed_bars = Vec::new();
-    let mut newest_bar = forming;
-    for &(time_ms, price) in prices {
-        newest_bar = Some(next_range_bar(
-            &mut closed_bars,
-            newest_bar,
-            RangeStep { time_ms, price },
-            span,
-        ));
+    let mut bar_trades = Vec::new();
+    let mut forming = forming.map(|bar| FormingRangeBar::of_bar(bar, span));
+    for (step, trade) in steps {
+        if let Some(closed) = fold_range_step(&mut forming, step, span) {
+            push_timed_bar(&mut closed_bars, closed);
+        }
+        if collect_trades {
+            record_trade(&mut bar_trades, closed_bars.len(), trade);
+        }
     }
-    finished_range_fold(closed_bars, Vec::new(), newest_bar, false)
+    finished_range_fold(
+        closed_bars,
+        bar_trades,
+        forming.map(|forming| forming.bar),
+        collect_trades,
+    )
 }
 
 /// Ends a range walk: pushes the bar it still holds forming after the ones it closed, and lines the
@@ -1000,31 +1061,123 @@ impl RangeStep {
     fn of_price(&(time_ms, price): &(i64, Decimal)) -> Self {
         Self { time_ms, price }
     }
+
+    /// The step of an instant and a price a read streams, held apart.
+    fn of_pair((time_ms, price): (i64, Decimal)) -> Self {
+        Self { time_ms, price }
+    }
 }
 
-/// The newest range bar once `step` folds in: the bar the step opens when none is
-/// forming, `newest_bar` extended while `span` holds the step's price, and
-/// otherwise the bar the step leaves the ranges it breaks `newest_bar` over.
-fn next_range_bar(
-    closed_bars: &mut Vec<TickBar>,
-    newest_bar: Option<TickBar>,
+/// The walk step of an instant and a price a read holds in columns, with the no trade a range bar
+/// reads none of.
+fn column_step(price: &(i64, Decimal)) -> (RangeStep, Option<FootprintTick>) {
+    (RangeStep::of_price(price), None)
+}
+
+/// The walk step of an instant and a price a read streams, with the no trade a range bar reads none
+/// of.
+fn streamed_step(pair: (i64, Decimal)) -> (RangeStep, Option<FootprintTick>) {
+    (RangeStep::of_pair(pair), None)
+}
+
+/// The walk step of `tick`, with the trade it carries for a fold that keeps trades.
+fn tick_step(tick: &PricedTick) -> (RangeStep, Option<FootprintTick>) {
+    (RangeStep::of_tick(tick), tick.trade)
+}
+
+/// The forming bar of a range walk, with the bounds its span reaches cached beside it: every step
+/// compares its price against those two bounds instead of subtracting the bar's low or its high from
+/// it. A bound that does not fit a decimal falls back to that subtraction, which is the very break
+/// the bar has always taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FormingRangeBar {
+    /// The newest bar the walk holds, still forming.
+    bar: TickBar,
+    /// `bar.low + span`, which a price above breaks the bar upwards; `None` where that overflows.
+    upper_bound: Option<Decimal>,
+    /// `bar.high - span`, which a price below breaks the bar downwards; `None` where that overflows.
+    lower_bound: Option<Decimal>,
+}
+
+impl FormingRangeBar {
+    /// The forming bar `bar` with the bounds its span reaches cached.
+    fn of_bar(bar: TickBar, span: Decimal) -> Self {
+        Self {
+            bar,
+            upper_bound: bar.low.checked_add(span),
+            lower_bound: bar.high.checked_sub(span),
+        }
+    }
+
+    /// The forming bar a step opens, whose own price is all of its open, high, low and close.
+    fn opened(time_s: i64, price: Decimal, span: Decimal) -> Self {
+        Self::of_bar(opened_bar(time_s, price), span)
+    }
+
+    /// Folds `step` in: answers the bar the step closes when it breaks the forming bar over its
+    /// span, and otherwise extends the forming bar by it.
+    fn fold(&mut self, step: RangeStep, span: Decimal) -> Option<TickBar> {
+        if self.breaks_upwards(step.price, span) {
+            let (closed, opened) = break_bars_upwards(self.bar, step, span);
+            *self = Self::of_bar(opened, span);
+            return Some(closed);
+        }
+        if self.breaks_downwards(step.price, span) {
+            let (closed, opened) = break_bars_downwards(self.bar, step, span);
+            *self = Self::of_bar(opened, span);
+            return Some(closed);
+        }
+        self.extend(step.price, span);
+        None
+    }
+
+    /// Whether `price` leaves the bar upwards: past `bar.low + span`, or more than a span above its
+    /// low where that bound does not fit a decimal.
+    fn breaks_upwards(&self, price: Decimal, span: Decimal) -> bool {
+        self.upper_bound
+            .map_or_else(|| price - self.bar.low > span, |bound| price > bound)
+    }
+
+    /// Whether `price` leaves the bar downwards: below `bar.high - span`, or more than a span below
+    /// its high where that bound does not fit a decimal.
+    fn breaks_downwards(&self, price: Decimal, span: Decimal) -> bool {
+        self.lower_bound
+            .map_or_else(|| self.bar.high - price > span, |bound| price < bound)
+    }
+
+    /// Extends the forming bar by a price its span holds, exactly as [`extended_bar`] does: the price
+    /// takes the high where it is at or above it and the low where it is below it, and the cached
+    /// bound of the side it moved follows it.
+    fn extend(&mut self, price: Decimal, span: Decimal) {
+        if price >= self.bar.high {
+            self.bar.high = price;
+            self.lower_bound = self.bar.high.checked_sub(span);
+        }
+        if price < self.bar.low {
+            self.bar.low = price;
+            self.upper_bound = self.bar.low.checked_add(span);
+        }
+        self.bar.close = price;
+        self.bar.volume += 1;
+    }
+}
+
+/// Folds `step` into the walk's forming bar: the forming bar a step with nothing forming opens, and
+/// otherwise the bar the step closes, if it breaks the forming bar over its span.
+fn fold_range_step(
+    forming: &mut Option<FormingRangeBar>,
     step: RangeStep,
     span: Decimal,
-) -> TickBar {
-    let Some(bar) = newest_bar else {
-        return opened_bar(tick_seconds_of(step.time_ms), step.price);
-    };
-    if step.price - bar.low > span {
-        let (closed, opened) = break_bars_upwards(bar, step, span);
-        push_timed_bar(closed_bars, closed);
-        return opened;
+) -> Option<TickBar> {
+    if forming.is_none() {
+        *forming = Some(FormingRangeBar::opened(
+            tick_seconds_of(step.time_ms),
+            step.price,
+            span,
+        ));
+        return None;
     }
-    if bar.high - step.price > span {
-        let (closed, opened) = break_bars_downwards(bar, step, span);
-        push_timed_bar(closed_bars, closed);
-        return opened;
-    }
-    extended_bar(bar, step.price)
+    forming.as_mut().and_then(|bar| bar.fold(step, span))
 }
 
 /// The bar a step that leaves `forming` upwards closes and the bar it opens: the bar closes on its

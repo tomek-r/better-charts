@@ -15,12 +15,14 @@ use super::super::profile_live::end_profile_live_read;
 use super::super::{
     abandon_chart_tick_read, abandon_footprint_read, abandon_profile_live_read,
     accept_chart_tick_page, accept_footprint_counts_page, accept_footprint_page,
-    accept_profile_live_page, bridge_emit, claim_for_session, indicator_slots::answer_every_read,
-    indicator_slots::fail_awaited_reads, indicator_slots::take_awaited_reads, log_warn,
-    ticks_slots, BridgeEvents, BridgeState, Inbound, InboundOutcome, IndicatorTickView,
-    IndicatorTicksRequest, IndicatorTicksUnavailableView, IndicatorTicksView, KeyedRoute,
-    CHART_TICK_BARS_LIVE_KEY, PROFILE_LIVE_KEY, TICK_ANSWER_TIMEOUT,
+    accept_profile_live_page, accept_walk_page_priced, bridge_emit, claim_for_session,
+    indicator_slots::answer_every_read, indicator_slots::fail_awaited_reads,
+    indicator_slots::take_awaited_reads, log_warn, ticks_slots, BridgeEvents, BridgeState, Inbound,
+    InboundOutcome, IndicatorTickView, IndicatorTicksRequest, IndicatorTicksUnavailableView,
+    IndicatorTicksView, KeyedRoute, CHART_TICK_BARS_LIVE_KEY, PROFILE_LIVE_KEY,
+    TICK_ANSWER_TIMEOUT,
 };
+use crate::tick_store::PricedTickPage;
 use std::{sync::Arc, time::Instant};
 use trading_core::protocol::{
     ErrorCode, RawEnvelope, TickFootprintHistorySnapshot, TickHistorySnapshot,
@@ -43,6 +45,18 @@ pub(crate) fn ticks_snapshot(
         take_awaited_reads(state, &snapshot.request_id, ticks_slots),
         |chart, request| answer_ticks_read(&chart, events, request, snapshot),
     )
+}
+
+/// Delivers the priced page the stored ticks answered to every read that awaits its id: each walk
+/// read folds it in as it is, with no wire tick parsed back out of text.
+pub(crate) fn ticks_priced_snapshot(
+    state: &BridgeState,
+    events: &Arc<dyn BridgeEvents>,
+    page: &PricedTickPage,
+) {
+    for (chart, _request) in take_awaited_reads(state, &page.request_id, ticks_slots) {
+        accept_walk_page_priced(&chart, events, page);
+    }
 }
 
 /// Answers the one ticks read `request` of `chart` with the EA's page, or with the

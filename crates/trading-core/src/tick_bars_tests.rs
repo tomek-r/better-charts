@@ -1,5 +1,5 @@
 use super::*;
-use crate::footprint::{TickSide, TICK_FLAG_LAST};
+use crate::footprint::{DecimalTick, TickSide, TICK_FLAG_BUY, TICK_FLAG_LAST, TICK_FLAG_SELL};
 use crate::protocol::{PriceBasis, QuoteSession};
 use crate::quote_sessions::from_sessions;
 use crate::volume_profile::{TICK_FLAG_ASK, TICK_FLAG_BID};
@@ -22,6 +22,9 @@ const SECONDS_PER_BAR: u32 = 5;
 /// The flags of the quote record a last-built feed opens each price update with: the bid and the ask
 /// moved, while its last price still carries the previous one.
 const QUOTE_RECORD_FLAGS: u32 = TICK_FLAG_BID | TICK_FLAG_ASK;
+
+/// MT5's `TICK_FLAG_VOLUME`: the record moved a volume.
+const TICK_FLAG_VOLUME: u32 = 16;
 
 /// A decimal read from the text a case hand-computes it as.
 fn dec(text: &str) -> Decimal {
@@ -271,6 +274,100 @@ fn priced_ticks_of_a_last_built_symbol_keep_only_the_last_records() {
         ],
         "the two records of each update price one bar tick between them"
     );
+}
+
+/// The decoded tick a wire tick reads as, every price and volume its decimal.
+fn decoded_tick(tick: &MarketTick) -> DecimalTick {
+    DecimalTick {
+        time_ms: tick.time_ms,
+        bid: dec(&tick.bid),
+        ask: dec(&tick.ask),
+        last: dec(&tick.last),
+        volume: tick.volume,
+        volume_real: dec(&tick.volume_real),
+        flags: tick.flags,
+    }
+}
+
+/// The flags a bar-tick rule may see: the flags MT5 sets on a tick.
+const BAR_FLAG_BITS: [u32; 6] = [
+    TICK_FLAG_LAST,
+    TICK_FLAG_BUY,
+    TICK_FLAG_SELL,
+    TICK_FLAG_BID,
+    TICK_FLAG_ASK,
+    TICK_FLAG_VOLUME,
+];
+
+/// Every combination of [`BAR_FLAG_BITS`].
+fn bar_flag_combinations() -> Vec<u32> {
+    let mut combinations = vec![0u32];
+    for bit in BAR_FLAG_BITS {
+        let with_bit: Vec<u32> = combinations.iter().map(|flags| *flags | bit).collect();
+        combinations.extend(with_bit);
+    }
+    combinations
+}
+
+/// The price shapes the comparison covers: a quote on either side of the mid, a missing or
+/// non-positive bid with a last price to fall back to, a missing or non-positive last against a
+/// positive quote, and zero and negative prices at wider scales.
+const BAR_PRICE_SHAPES: [(&str, &str, &str); 8] = [
+    ("1.0850", "1.0851", "1.0850"),
+    ("1.0850", "1.0851", "1.0851"),
+    ("0", "1.0851", "1.08500"),
+    ("-1.0", "1.0851", "1.0850"),
+    ("1.0850", "1.0851", "0"),
+    ("1.0850", "1.0851", "-1.08500"),
+    ("0", "0", "0"),
+    ("-12.3400", "-12.3300", "-12.3450"),
+];
+
+/// The volume shapes the comparison covers: no volume and a tick count, with and without a real
+/// volume at the scale the wire reports it.
+const BAR_VOLUME_SHAPES: [(u64, &str); 4] = [(0, "0"), (7, "0"), (0, "2.50"), (7, "2.50")];
+
+#[test]
+fn priced_tick_from_decimals_reads_the_very_tick_priced_ticks_reads() {
+    let priced_trade = trade_at(FIRST_TICK_MS, "1.0850");
+    for basis in [PriceBasis::Bid, PriceBasis::Last] {
+        for flags in bar_flag_combinations() {
+            for (bid, ask, last) in BAR_PRICE_SHAPES {
+                for (volume, volume_real) in BAR_VOLUME_SHAPES {
+                    for trade in [None, Some(priced_trade)] {
+                        let wire = MarketTick {
+                            time_ms: FIRST_TICK_MS,
+                            bid: bid.to_owned(),
+                            ask: ask.to_owned(),
+                            last: last.to_owned(),
+                            volume,
+                            volume_real: volume_real.to_owned(),
+                            flags,
+                        };
+                        let priced = priced_ticks(std::slice::from_ref(&wire), basis, |_| trade);
+                        let decoded = priced_tick_from_decimals(&decoded_tick(&wire), basis, trade);
+
+                        assert_eq!(
+                            priced.len(),
+                            usize::from(decoded.is_some()),
+                            "the decoded tick prices a bar exactly when the wire tick does"
+                        );
+                        if let (Some(wire_priced), Some(decoded)) = (priced.first(), decoded) {
+                            assert_eq!(
+                                decoded, *wire_priced,
+                                "the decoded tick prices the very bar tick the wire tick prices"
+                            );
+                            assert_eq!(
+                                (decoded.price, decoded.price.scale()),
+                                (wire_priced.price, wire_priced.price.scale()),
+                                "the price keeps the very scale the wire price carries"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -1528,5 +1625,212 @@ fn an_n_tick_series_continued_across_a_nightly_break_is_the_whole_series() {
         &walk,
         TickGrouping::Ticks(3),
         &nightly_break_schedule(),
+    );
+}
+
+/// What one bar holds, every price of it beside the scale that price carries: `Decimal`'s own
+/// equality reads two prices of one value at different scales as equal, which would hide a bar that
+/// came back at another scale.
+#[derive(Debug, PartialEq, Eq)]
+struct ScaledBar {
+    time_s: i64,
+    open: (Decimal, u32),
+    high: (Decimal, u32),
+    low: (Decimal, u32),
+    close: (Decimal, u32),
+    volume: u64,
+}
+
+/// `value` with the scale it carries.
+fn scaled(value: Decimal) -> (Decimal, u32) {
+    (value, value.scale())
+}
+
+/// What each of `bars` holds, every price beside the scale it carries.
+fn bars_with_scales(bars: &[TickBar]) -> Vec<ScaledBar> {
+    bars.iter()
+        .map(|bar| ScaledBar {
+            time_s: bar.time_s,
+            open: scaled(bar.open),
+            high: scaled(bar.high),
+            low: scaled(bar.low),
+            close: scaled(bar.close),
+            volume: bar.volume,
+        })
+        .collect()
+}
+
+/// The range bars `prices` build the way the walk read them before its bounds were cached: every
+/// price subtracted from the forming bar's low and its high, and the bar extended with
+/// [`extended_bar`], so a case can hold the cached bounds to the walk the bars always took.
+fn uncached_range_bars(prices: &[(i64, Decimal)], range: RangeSize) -> Vec<TickBar> {
+    let span = range.span();
+    let mut bars = Vec::new();
+    let mut forming: Option<TickBar> = None;
+    for &(time_ms, price) in prices {
+        let step = RangeStep { time_ms, price };
+        forming = Some(match forming {
+            None => opened_bar(tick_seconds_of(time_ms), price),
+            Some(bar) if price - bar.low > span => {
+                let (closed, opened) = break_bars_upwards(bar, step, span);
+                push_timed_bar(&mut bars, closed);
+                opened
+            }
+            Some(bar) if bar.high - price > span => {
+                let (closed, opened) = break_bars_downwards(bar, step, span);
+                push_timed_bar(&mut bars, closed);
+                opened
+            }
+            Some(bar) => extended_bar(bar, price),
+        });
+    }
+    if let Some(forming) = forming {
+        push_timed_bar(&mut bars, forming);
+    }
+    bars
+}
+
+/// A walk that jumps up over several ranges, jumps down over several more, and then steps inside the
+/// span of the bar it opened: a gap of several ranges on either side of a bar.
+fn multi_range_gap_walk() -> Vec<PricedTick> {
+    vec![
+        priced_tick(FIRST_TICK_MS, "1.0850"),
+        priced_tick(FIRST_TICK_MS, "1.0895"),
+        priced_tick(FIRST_TICK_MS + MILLISECONDS_PER_SECOND, "1.0840"),
+        priced_tick(FIRST_TICK_MS + 2 * MILLISECONDS_PER_SECOND, "1.0841"),
+        priced_tick(FIRST_TICK_MS + 3 * MILLISECONDS_PER_SECOND, "1.0850"),
+    ]
+}
+
+/// The range the different-scale cases hold a bar to: ten whole points of price, wide enough that
+/// every price of theirs stays in the one bar they build.
+fn ten_point_range() -> RangeSize {
+    RangeSize::new(TEN_TICK_RANGE, Decimal::ONE).expect("a range wider than no price move")
+}
+
+#[test]
+fn the_cached_bounds_build_the_bars_the_subtracted_bounds_build() {
+    let range = range_size(TEN_TICK_RANGE);
+
+    for walk in [gap_and_break_walk(), multi_range_gap_walk()] {
+        let prices = prices_of(&walk);
+        assert!(walk.len() > 2, "the walk builds more than one bar");
+        let bars = whole_range_bars_from_iter(prices.iter().copied(), range);
+
+        assert_eq!(
+            bars_with_scales(&bars),
+            bars_with_scales(&uncached_range_bars(&prices, range)),
+            "the cached bounds build the bars the subtracted bounds build"
+        );
+        assert_eq!(
+            bars_with_scales(&bars),
+            bars_with_scales(&range_bars(&walk, range)),
+            "the streamed prices build the bars the ticks build"
+        );
+        assert_eq!(
+            bars_with_scales(&bars),
+            bars_with_scales(&whole_range_bars_from_prices(&prices, range)),
+            "the streamed prices build the bars the slice builds"
+        );
+    }
+}
+
+#[test]
+fn prices_equal_in_value_at_different_scales_build_the_very_bars_the_extension_builds() {
+    // 100.0 and 100.00 are one price at two scales: the cached bounds must keep the very scale of
+    // the tick that set each of the bar's fields.
+    let prices = [
+        (FIRST_TICK_MS, dec("100.0")),
+        (FIRST_TICK_MS, dec("100.00")),
+        (FIRST_TICK_MS, dec("100.000")),
+        (FIRST_TICK_MS + MILLISECONDS_PER_SECOND, dec("100.05")),
+        (FIRST_TICK_MS + 2 * MILLISECONDS_PER_SECOND, dec("99.9")),
+    ];
+    let range = ten_point_range();
+
+    let bars = whole_range_bars_from_iter(prices.iter().copied(), range);
+
+    assert_eq!(bars.len(), 1, "every price stays inside the bar's span");
+    assert_eq!(
+        bars_with_scales(&bars),
+        bars_with_scales(&uncached_range_bars(&prices, range)),
+        "the cached bounds keep the very scales the extension keeps"
+    );
+    assert_eq!(
+        bars_with_scales(&bars),
+        bars_with_scales(&whole_range_bars_from_prices(&prices, range)),
+        "the streamed prices build the bars the slice builds"
+    );
+}
+
+#[test]
+fn counting_the_range_bars_of_a_stream_counts_the_bars_the_slice_counts() {
+    let range = range_size(TEN_TICK_RANGE);
+
+    for walk in [gap_and_break_walk(), multi_range_gap_walk()] {
+        let prices = prices_of(&walk);
+        for split in 0..=walk.len() {
+            let (earlier, later) = walk.split_at(split);
+            let (prices_earlier, prices_later) = prices.split_at(split);
+            let from_ticks = count_range_bars(None, earlier, range);
+
+            assert_eq!(
+                count_range_bars_from_iter(None, prices_earlier.iter().copied(), range),
+                from_ticks,
+                "the prices streamed up to the split at {split}"
+            );
+            assert_eq!(
+                count_range_bars_from_iter(from_ticks.1, prices_later.iter().copied(), range),
+                count_range_bars(from_ticks.1, later, range),
+                "the prices streamed on from the split at {split}"
+            );
+            assert_eq!(
+                count_range_bars_from_iter(from_ticks.1, prices_later.iter().copied(), range),
+                count_range_bars_from_prices(from_ticks.1, prices_later, range),
+                "the prices streamed on count as the prices held in columns count"
+            );
+        }
+    }
+}
+
+#[test]
+fn streaming_the_range_fold_collects_the_trades_the_whole_fold_collects() {
+    let range = range_size(TEN_TICK_RANGE);
+    let schedule = QuoteSchedule::default();
+
+    for walk in [gap_and_break_walk(), multi_range_gap_walk()] {
+        let walk = traded(walk);
+        let whole = whole_tick_bar_fold(&walk, TickGrouping::Range(range), &schedule);
+        assert_eq!(
+            whole.bar_trades.iter().map(Vec::len).sum::<usize>(),
+            walk.len(),
+            "every tick's trade folds into a bar"
+        );
+
+        assert_eq!(
+            whole_range_bar_fold_from_iter(walk.iter().copied(), range, true),
+            whole,
+            "the streamed ticks fold the trades the whole grouping folds"
+        );
+        assert_eq!(
+            whole_range_bar_fold_from_iter(walk.iter().copied(), range, false),
+            whole_tick_bar_fold_without_trades(&walk, TickGrouping::Range(range), &schedule),
+            "a streamed fold that keeps no trade folds the bars alone"
+        );
+    }
+}
+
+#[test]
+fn streaming_no_price_builds_no_range_bar() {
+    let range = range_size(TEN_TICK_RANGE);
+
+    assert!(whole_range_bars_from_iter(std::iter::empty::<(i64, Decimal)>(), range).is_empty());
+    assert_eq!(
+        count_range_bars_from_iter(None, std::iter::empty::<(i64, Decimal)>(), range),
+        (0, None)
+    );
+    assert_eq!(
+        whole_range_bar_fold_from_iter(std::iter::empty::<PricedTick>(), range, true),
+        TickBarFold::default()
     );
 }

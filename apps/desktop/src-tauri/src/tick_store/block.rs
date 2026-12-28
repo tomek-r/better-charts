@@ -3,7 +3,9 @@ use std::fmt::Write;
 use crate::bar_cache::fnv1a_checksum;
 use rust_decimal::Decimal;
 use thiserror::Error;
+use trading_core::footprint::{footprint_trade_decimals, DecimalTick, TradeRule};
 use trading_core::protocol::MarketTick;
+use trading_core::tick_bars::{priced_tick_from_decimals, PricedTick};
 
 const BLOCK_VERSION: u8 = 1;
 const VERSION_BYTES: usize = 1;
@@ -190,6 +192,70 @@ pub(super) fn decode_range(
         return None;
     }
     Some((ticks, truncated))
+}
+
+/// The priced ticks of `block` that fall in `query_range`, the raw ticks of the query it answered
+/// up to `max_ticks`, and whether the query held a tick past that limit.
+///
+/// Every tick the block holds is validated, the ones the query drops included, exactly as
+/// [`decode_range`] validates them: its varints, its decimal scales and mantissas, its rising time
+/// and its place inside `valid_range`, so a block that is damaged anywhere in it fails whole. A kept
+/// tick is priced and traded straight from its decoded decimals, so no price or volume is written out
+/// as text and parsed again.
+pub(super) fn decode_priced_range(
+    block: &[u8],
+    valid_range: (i64, i64),
+    query_range: (i64, i64),
+    max_ticks: usize,
+    rule: TradeRule,
+) -> Option<(Vec<PricedTick>, usize, bool)> {
+    let (body, count) = checked_body(block)?;
+    let mut reader = BlockReader::new(body);
+    let mut priced = Vec::with_capacity(max_ticks.min(count));
+    let mut answered_ticks = 0usize;
+    let mut truncated = false;
+    let mut previous_time: Option<i64> = None;
+    let mut previous = PreviousMantissas::default();
+    for _ in 0..count {
+        let tick = decode_tick(&mut reader, &mut previous_time, &mut previous)?;
+        if !in_range(tick.time_ms, valid_range) {
+            return None;
+        }
+        if !in_range(tick.time_ms, query_range) {
+            continue;
+        }
+        if answered_ticks >= max_ticks {
+            truncated = true;
+            continue;
+        }
+        answered_ticks += 1;
+        let RawTick {
+            time_ms,
+            bid,
+            ask,
+            last,
+            volume_real,
+            volume,
+            flags,
+        } = tick;
+        let decimal_tick = DecimalTick {
+            time_ms,
+            bid,
+            ask,
+            last,
+            volume,
+            volume_real,
+            flags,
+        };
+        let trade = footprint_trade_decimals(&decimal_tick, rule);
+        if let Some(priced_tick) = priced_tick_from_decimals(&decimal_tick, rule.basis, trade) {
+            priced.push(priced_tick);
+        }
+    }
+    if !reader.is_empty() {
+        return None;
+    }
+    Some((priced, answered_ticks, truncated))
 }
 
 /// The ticks body of a block and the count its header names, once the checksum, the header, the

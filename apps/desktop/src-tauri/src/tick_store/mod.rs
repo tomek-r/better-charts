@@ -8,7 +8,10 @@ use crate::chart_database::run_blocking;
 use std::path::PathBuf;
 use std::sync::Arc;
 use store::{BrokerTickSize, TickStore};
+use trading_core::footprint::TradeRule;
 use trading_core::protocol::{TickHistoryRequest, TickHistorySnapshot};
+
+pub(crate) use store::PricedTickPage;
 
 /// The file the stored ticks live in, inside the app data folder.
 pub(crate) const TICK_STORE_FILE_NAME: &str = "tick-store.sqlite3";
@@ -53,6 +56,29 @@ impl TickStoreState {
         .await
         {
             Ok(snapshot) => snapshot,
+            Err(error) => {
+                eprintln!("[tick store] WARN reading stored ticks failed: {error}");
+                None
+            }
+        }
+    }
+
+    /// Answers `request` for `account_key` from disk with the ticks priced and traded for `rule`,
+    /// without turning their decimals back into wire text. A failed lookup is logged and never
+    /// returned, so the read goes to MT5 as before.
+    pub(crate) async fn answer_priced(
+        &self,
+        account_key: String,
+        request: TickHistoryRequest,
+        rule: TradeRule,
+    ) -> Option<PricedTickPage> {
+        let store = self.0.clone()?;
+        match run_blocking(UNAVAILABLE_MESSAGE, move || {
+            store.answer_priced(&account_key, &request, rule)
+        })
+        .await
+        {
+            Ok(page) => page,
             Err(error) => {
                 eprintln!("[tick store] WARN reading stored ticks failed: {error}");
                 None
@@ -139,7 +165,9 @@ mod command_tests;
 /// to the store, so no product path holds a tick block of its own.
 #[cfg(test)]
 pub(crate) mod profiled_blocks {
+    use trading_core::footprint::TradeRule;
     use trading_core::protocol::MarketTick;
+    use trading_core::tick_bars::PricedTick;
 
     /// The block of `ticks` as the store writes it, or `None` when a tick cannot be encoded.
     pub(crate) fn encode(ticks: &[MarketTick]) -> Option<Vec<u8>> {
@@ -155,5 +183,18 @@ pub(crate) mod profiled_blocks {
         max_ticks: usize,
     ) -> Option<(Vec<MarketTick>, bool)> {
         super::block::decode_range(block, valid_range, query_range, max_ticks)
+    }
+
+    /// The priced ticks of `block` inside `valid_range` that fall in `query_range`, up to `max_ticks`
+    /// raw ticks of them, the raw ticks the query answered, and whether the query held a tick past
+    /// that limit.
+    pub(crate) fn decode_priced_range(
+        block: &[u8],
+        valid_range: (i64, i64),
+        query_range: (i64, i64),
+        max_ticks: usize,
+        rule: TradeRule,
+    ) -> Option<(Vec<PricedTick>, usize, bool)> {
+        super::block::decode_priced_range(block, valid_range, query_range, max_ticks, rule)
     }
 }

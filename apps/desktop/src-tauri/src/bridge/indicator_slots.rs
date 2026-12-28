@@ -190,6 +190,18 @@ impl<Request: KeyedRoute> LatestPerKeySlots<Request> {
             .any(|entry| entry.request_id.as_deref() == Some(request_id))
     }
 
+    /// The requests awaited under `request_id`, without taking them out of the slots: two reads of
+    /// one chart may await one id.
+    pub(crate) fn awaited_requests<'a>(
+        &'a self,
+        request_id: &'a str,
+    ) -> impl Iterator<Item = &'a Request> + 'a {
+        self.entries
+            .iter()
+            .filter(move |entry| entry.request_id.as_deref() == Some(request_id))
+            .map(|entry| &entry.request)
+    }
+
     /// Gives every waiting request that asks the same question as one of `claimed`,
     /// which a claim just put on the wire, that request's id, so one answer reaches
     /// both reads, and `claimed_at`, so on a route the EA serves one request at a

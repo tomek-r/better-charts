@@ -27,16 +27,20 @@
 //! binds it to a symbol, queues the window each step names and hands every answered page back — so a
 //! page of the window a read it replaced asked for changes nothing.
 
+mod held_ticks;
+
 use std::collections::HashSet;
 
+use held_ticks::{HeldTicks, TickChunk};
 use rust_decimal::Decimal;
-use trading_core::footprint::{FootprintTick, TickSide};
+use trading_core::footprint::FootprintTick;
 use trading_core::quote_sessions::QuoteSchedule;
 use trading_core::tick_bars::{
-    count_range_bars, count_range_bars_from_prices, extend_tick_bar_fold,
+    count_range_bars, count_range_bars_from_iter, extend_tick_bar_fold,
     extend_tick_bar_fold_without_trades, held_tick_bars, joined_tick_bars,
-    whole_range_bars_from_prices, whole_tick_bar_fold, whole_tick_bar_fold_without_trades,
-    whole_tick_bars, FormingBar, PricedTick, RangeSize, TickBar, TickBarFold, TickGrouping,
+    whole_range_bar_fold_from_iter, whole_range_bars_from_iter, whole_tick_bar_fold,
+    whole_tick_bar_fold_without_trades, whole_tick_bars, FormingBar, PricedTick, RangeSize,
+    TickBar, TickBarFold, TickGrouping,
 };
 
 /// The most bars one read's pane may ask for: a chart shows at most this many at once, so a read
@@ -185,12 +189,14 @@ struct LiveCursor {
 impl LiveCursor {
     /// The cursor after the ticks of `newest_ms` that `ticks` holds are folded in.
     fn after(ticks: &[PricedTick], newest_ms: i64) -> Self {
+        Self::counting(ticks.iter().map(|tick| tick.time_ms), newest_ms)
+    }
+
+    /// The cursor after the ticks of `newest_ms` that `instants` yields are folded in.
+    fn counting(instants: impl Iterator<Item = i64>, newest_ms: i64) -> Self {
         Self {
             from_ms: newest_ms,
-            taken_ticks: ticks
-                .iter()
-                .filter(|tick| tick.time_ms == newest_ms)
-                .count(),
+            taken_ticks: instants.filter(|&time_ms| time_ms == newest_ms).count(),
         }
     }
 
@@ -239,225 +245,6 @@ struct ContinuedWindow {
     answered_ticks: usize,
 }
 
-/// The side column's code for a tick that carries no trade.
-const SIDE_NONE: u8 = 0;
-/// The side column's code for a trade the feed flagged as a buy.
-const SIDE_BUY: u8 = 1;
-/// The side column's code for a trade the feed flagged as a sell.
-const SIDE_SELL: u8 = 2;
-/// The side column's code for a trade whose side the feed flagged neither, leaving the tick rule to
-/// decide it.
-const SIDE_UNKNOWN: u8 = 3;
-
-/// The ticks a read keeps for the page before it, held in columns instead of as a vector of ticks: a
-/// range read keeps every tick of its series, and the instant and price a range bar reads of one
-/// cost 24 bytes and the side of its trade one more, where the whole tick a `PricedTick` is costs 72.
-///
-/// The columns are lossless — [`Self::to_priced_ticks`] rebuilds every tick it was given, its trade
-/// included, bit for bit. A `TradeCount` feed weighs every trade nothing, so the volume column
-/// stays empty and allocates nothing until a trade moves a volume; a trade whose own instant or
-/// price is not its tick's, which no feed reports but a test may build, is kept whole in
-/// `overrides` rather than standing as the columns of its tick.
-struct HeldTicks {
-    /// The instant and the price of every tick, oldest first.
-    prices: Vec<(i64, Decimal)>,
-    /// The code of the side of the trade each tick carries, or [`SIDE_NONE`] when it carries none.
-    sides: Vec<u8>,
-    /// The volume each tick's trade moved, one entry per tick once any trade moved one, and empty
-    /// while every trade weighs nothing.
-    volumes: Vec<Decimal>,
-    /// The trades that do not stand as the columns of their own tick, with the index of the tick
-    /// each belongs to: every trade whose own instant or price differs from its tick's.
-    overrides: Vec<(usize, FootprintTick)>,
-}
-
-impl HeldTicks {
-    /// No ticks at all.
-    fn new() -> Self {
-        Self::with_capacity(0)
-    }
-
-    /// Room for `count` ticks in the columns every tick fills, which the lazy columns are left
-    /// without: nothing allocates for a volume no trade moved or a trade of its own tick.
-    fn with_capacity(count: usize) -> Self {
-        Self {
-            prices: Vec::with_capacity(count),
-            sides: Vec::with_capacity(count),
-            volumes: Vec::new(),
-            overrides: Vec::new(),
-        }
-    }
-
-    /// How many ticks are held.
-    fn len(&self) -> usize {
-        self.prices.len()
-    }
-
-    /// Whether no tick is held at all.
-    fn is_empty(&self) -> bool {
-        self.prices.is_empty()
-    }
-
-    /// The instants and the prices of the ticks held, oldest first.
-    fn prices(&self) -> &[(i64, Decimal)] {
-        &self.prices
-    }
-
-    /// The instant of the oldest tick held.
-    fn first_time_ms(&self) -> Option<i64> {
-        self.prices.first().map(|&(time_ms, _)| time_ms)
-    }
-
-    /// The instant of the newest tick held.
-    fn last_time_ms(&self) -> Option<i64> {
-        self.prices.last().map(|&(time_ms, _)| time_ms)
-    }
-
-    /// Forgets every tick held.
-    fn clear(&mut self) {
-        self.prices.clear();
-        self.sides.clear();
-        self.volumes.clear();
-        self.overrides.clear();
-    }
-
-    /// Keeps `tick` after the ticks already held.
-    fn push(&mut self, tick: &PricedTick) {
-        self.push_parts(tick.time_ms, tick.price, tick.trade);
-    }
-
-    /// Keeps `ticks`, oldest first, after the ticks already held.
-    fn extend_from_priced(&mut self, ticks: &[PricedTick]) {
-        self.prices.reserve(ticks.len());
-        self.sides.reserve(ticks.len());
-        for tick in ticks {
-            self.push(tick);
-        }
-    }
-
-    /// The ticks of `ticks`, oldest first, held in columns.
-    fn from_priced(ticks: Vec<PricedTick>) -> Self {
-        let mut held = Self::with_capacity(ticks.len());
-        held.extend_from_priced(&ticks);
-        held
-    }
-
-    /// Puts the ticks of `pages` — newest page first — in front of the ticks held, oldest first,
-    /// joined straight into columns rather than through a vector of ticks the read would drop again.
-    fn prepend_pages(&mut self, pages: Vec<Vec<PricedTick>>) {
-        let total = self.len() + pages.iter().map(Vec::len).sum::<usize>();
-        let mut joined = Self::with_capacity(total);
-        for page in pages.iter().rev() {
-            joined.extend_from_priced(page);
-        }
-        joined.extend_from_held(self);
-        *self = joined;
-    }
-
-    /// Every tick held, rebuilt as it was kept.
-    fn to_priced_ticks(&self) -> Vec<PricedTick> {
-        self.prices
-            .iter()
-            .enumerate()
-            .map(|(index, &(time_ms, price))| PricedTick {
-                time_ms,
-                price,
-                trade: self.trade_at(index, time_ms, price),
-            })
-            .collect()
-    }
-
-    /// The bytes the columns are allocated in: what a column reserved counts, not what it filled, so
-    /// a performance report measures what the read really retains.
-    #[cfg(test)]
-    fn allocated_bytes(&self) -> usize {
-        self.prices.capacity() * std::mem::size_of::<(i64, Decimal)>()
-            + self.sides.capacity() * std::mem::size_of::<u8>()
-            + self.volumes.capacity() * std::mem::size_of::<Decimal>()
-            + self.overrides.capacity() * std::mem::size_of::<(usize, FootprintTick)>()
-    }
-
-    /// Keeps the tick `time_ms` quotes at `price` with `trade` after the ticks already held.
-    fn push_parts(&mut self, time_ms: i64, price: Decimal, trade: Option<FootprintTick>) {
-        let index = self.prices.len();
-        self.prices.push((time_ms, price));
-        self.sides.push(side_code(trade));
-        self.push_volume(index, trade.map_or(Decimal::ZERO, |trade| trade.volume));
-        // A trade of its own tick stands as the side and the volume of that tick; one that reports
-        // another instant, or a price that is not the very price its tick quotes, is kept whole, so
-        // no tick comes back changed.
-        if let Some(trade) = trade {
-            if trade.time_ms != time_ms || !same_price(trade.price, price) {
-                self.overrides.push((index, trade));
-            }
-        }
-    }
-
-    /// Keeps the volume of the trade of the tick at `index`: the column stays empty while every
-    /// trade weighs nothing, and the first volume a trade moved fills the ticks before it with the
-    /// nothing they weighed.
-    fn push_volume(&mut self, index: usize, volume: Decimal) {
-        if self.volumes.is_empty() {
-            if volume == Decimal::ZERO {
-                return;
-            }
-            self.volumes.resize(index, Decimal::ZERO);
-        }
-        self.volumes.push(volume);
-    }
-
-    /// Keeps the ticks `other` holds after the ticks already held.
-    fn extend_from_held(&mut self, other: &Self) {
-        for (index, &(time_ms, price)) in other.prices.iter().enumerate() {
-            self.push_parts(time_ms, price, other.trade_at(index, time_ms, price));
-        }
-    }
-
-    /// The trade of the tick at `index`, quoted at `time_ms` and `price`, rebuilt from the columns
-    /// it was kept in.
-    fn trade_at(&self, index: usize, time_ms: i64, price: Decimal) -> Option<FootprintTick> {
-        if let Some(&(_, trade)) = self.overrides.iter().find(|&&(at, _)| at == index) {
-            return Some(trade);
-        }
-        let side = side_of(*self.sides.get(index)?)?;
-        let volume = self.volumes.get(index).copied().unwrap_or(Decimal::ZERO);
-        Some(FootprintTick {
-            time_ms,
-            price,
-            volume,
-            side,
-        })
-    }
-}
-
-/// Whether a trade quotes the very price its tick does: the same number at the same scale, so the
-/// tick's own price rebuilds the trade's price unchanged. `Decimal`'s equality reads two prices of
-/// one value at different scales as equal, which would hand the trade back at its tick's scale.
-fn same_price(trade_price: Decimal, price: Decimal) -> bool {
-    trade_price == price && trade_price.scale() == price.scale()
-}
-
-/// The side column's code for `trade`: the side the trade took, or [`SIDE_NONE`] when the tick
-/// carries no trade.
-fn side_code(trade: Option<FootprintTick>) -> u8 {
-    match trade.map(|trade| trade.side) {
-        None => SIDE_NONE,
-        Some(TickSide::Buy) => SIDE_BUY,
-        Some(TickSide::Sell) => SIDE_SELL,
-        Some(TickSide::Unknown) => SIDE_UNKNOWN,
-    }
-}
-
-/// The side the side column's `code` names, or `None` when the tick trades nothing.
-fn side_of(code: u8) -> Option<TickSide> {
-    match code {
-        SIDE_BUY => Some(TickSide::Buy),
-        SIDE_SELL => Some(TickSide::Sell),
-        SIDE_UNKNOWN => Some(TickSide::Unknown),
-        _ => None,
-    }
-}
-
 /// One chart's tick read: the walk it is on, what it holds for the bars it draws, and the pane it is
 /// filling or the older page it is taking. It names no symbol: its caller binds it to one.
 pub(crate) struct ChartTickRead {
@@ -484,8 +271,9 @@ pub(crate) struct ChartTickRead {
     /// The window a truncated page left unfinished, whose ticks the walk holds while it asks for
     /// the rest: set only while the window in flight is such a rest.
     continued: Option<ContinuedWindow>,
-    /// The opening pages' priced ticks, newest page first, joined oldest first when the read draws.
-    opening_pages: Vec<Vec<PricedTick>>,
+    /// The opening pages' ticks, newest page first, each page kept as a sealed chunk of encoded
+    /// ticks: joined oldest first when the read draws, or taken as the ticks a range read holds.
+    opening_pages: Vec<TickChunk>,
     /// How many opening pages carried a tick: only those count towards the pages an opening may take,
     /// because a page of empty windows adds no bar to draw.
     opening_ticked_pages: usize,
@@ -493,9 +281,10 @@ pub(crate) struct ChartTickRead {
     opening_priced_ticks: usize,
     /// The blocks the opening pages' seconds bars cover, each page folded on its own ticks alone.
     opening_blocks: HashSet<i64>,
-    /// The older pages a range walk took since its last rebuild, newest page first, which the
-    /// rebuild joins oldest first in front of `held_oldest`.
-    older_range_pages: Vec<Vec<PricedTick>>,
+    /// The older pages a range walk took since its last rebuild, newest page first, each page kept
+    /// as a sealed chunk of encoded ticks, which the rebuild joins oldest first in front of
+    /// `held_oldest`.
+    older_range_pages: Vec<TickChunk>,
     /// How many bars those older range pages estimate they hold, each page folded on its own ticks
     /// alone: a page folded on its own overcounts its partial first and last bars, so the sum only
     /// says when an exact count is worth making.
@@ -512,8 +301,8 @@ pub(crate) struct ChartTickRead {
     /// The rate the page answered last showed, which sizes an older walk's first window.
     last_rate: Option<PageRate>,
     /// The ticks the read keeps for the page before it: those of the oldest drawn bar it left short,
-    /// which that page completes, or, for a range read, every tick it took. They are held in
-    /// columns, so a range read's whole series costs a third of what a vector of ticks costs.
+    /// which that page completes, or, for a range read, every tick it took. They are held in sealed
+    /// chunks of encoded ticks, so a range read's whole series costs a fraction of a vector of ticks.
     held_oldest: HeldTicks,
     /// The time of the oldest bar the chart draws: an older page's bars are timed before it.
     oldest_drawn_time_s: i64,
@@ -796,14 +585,21 @@ impl ChartTickRead {
         self.collect_trades || !self.is_range()
     }
 
-    /// The range this read builds its range bars over while it keeps no trade at all, or `None` for
-    /// any other read: a range bar reads no trade, so such a read counts and builds its bars off the
-    /// prices of the ticks it holds alone, materializing no tick.
-    fn trade_free_range(&self) -> Option<RangeSize> {
-        match self.grouping {
-            TickGrouping::Range(range) if !self.collect_trades => Some(range),
-            _ => None,
+    /// The range series `held` builds: the fold a range read that keeps no trade builds off the
+    /// prices it holds alone — a range bar reads no trade, so no tick is materialized — and the fold
+    /// of the ticks, their trades included, of one that keeps them. `None` while the read draws
+    /// another grouping's bars.
+    fn range_series_fold(&self, held: &HeldTicks) -> Option<TickBarFold> {
+        let range = self.range_size()?;
+        if !self.keeps_trades() {
+            let bars = whole_range_bars_from_iter(held.iter_prices(), range);
+            return Some(TickBarFold {
+                bars,
+                bar_trades: Vec::new(),
+            });
         }
+        let fold = whole_range_bar_fold_from_iter(held.iter_priced(), range, true);
+        Some(fold)
     }
 
     /// The bars `ticks` build whole, with the trades each folds in only while the read keeps them:
@@ -831,13 +627,13 @@ impl ChartTickRead {
     /// draws another grouping's bars or has not drawn yet, since only a drawn range read holds every
     /// tick of its series.
     pub(crate) fn rebuild_range_footprint_draw(&self) -> Option<TickBarsDraw> {
-        if !self.opened || !self.is_range() {
+        if !self.opened {
             return None;
         }
-        // A rebuild keeps every trade its bars fold in, so the ticks the read holds are rebuilt from
-        // their columns, which is what they were kept for.
-        let ticks = self.held_oldest.to_priced_ticks();
-        let fold = whole_tick_bar_fold(&ticks, self.grouping, &self.schedule);
+        let range = self.range_size()?;
+        // A rebuild keeps every trade its bars fold in, so the ticks the read holds stream back out
+        // of the chunks they were kept in, which is what they were kept for.
+        let fold = whole_range_bar_fold_from_iter(self.held_oldest.iter_priced(), range, true);
         Some(TickBarsDraw {
             phase: DrawPhase::Opening,
             bars: fold.bars,
@@ -1075,7 +871,7 @@ impl ChartTickRead {
         if !priced.is_empty() {
             self.opening_ticked_pages = self.opening_ticked_pages.saturating_add(1);
         }
-        self.opening_pages.push(priced.to_vec());
+        self.opening_pages.push(TickChunk::from_priced(priced));
         self.size_window(window, priced.len(), page_bound);
         if !self.pane_is_filled() && self.opening_ticked_pages < MAX_OPENING_PAGES {
             return self.ask(page_bound);
@@ -1106,7 +902,7 @@ impl ChartTickRead {
             return self.take_older_range_page(priced, page_bound);
         }
         // An N-tick or seconds page is joined to the ticks the read holds as ticks: the held ones
-        // are rebuilt from their columns, which is what they were kept for.
+        // are rebuilt from the chunks they were kept in, which is what they were kept for.
         let held = self.held_oldest.to_priced_ticks();
         let joined = joined_tick_bars(
             priced,
@@ -1142,7 +938,7 @@ impl ChartTickRead {
     /// count still falls short it records how many older ticks it covered and asks on; otherwise it
     /// joins the series once and publishes the rebuild.
     fn take_older_range_page(&mut self, priced: &[PricedTick], page_bound: u32) -> ReadStep {
-        self.older_range_pages.push(priced.to_vec());
+        self.older_range_pages.push(TickChunk::from_priced(priced));
         let page_bars = self.range_size().map_or(0, |range| {
             let (closed_bars, forming) = count_range_bars(None, priced, range);
             counted_bars(closed_bars, forming)
@@ -1166,7 +962,7 @@ impl ChartTickRead {
 
     /// How many older range ticks the pages hold.
     fn older_range_ticks(&self) -> usize {
-        self.older_range_pages.iter().map(Vec::len).sum()
+        self.older_range_pages.iter().map(TickChunk::len).sum()
     }
 
     /// Whether the older ticks grew enough since the last exact count to count again.
@@ -1186,14 +982,14 @@ impl ChartTickRead {
         let mut closed_bars = 0usize;
         let mut forming = None;
         for page in self.older_range_pages.iter().rev() {
-            let (closed, newest) = count_range_bars(forming, page, range);
+            let (closed, newest) = count_range_bars_from_iter(forming, page.iter_prices(), range);
             closed_bars = closed_bars.saturating_add(closed);
             forming = newest;
         }
         // A range bar reads no trade, so the ticks the read holds count off their prices alone,
         // whichever trades the read keeps.
-        let held_prices = self.held_oldest.prices();
-        let (closed, newest) = count_range_bars_from_prices(forming, held_prices, range);
+        let (closed, newest) =
+            count_range_bars_from_iter(forming, self.held_oldest.iter_prices(), range);
         counted_bars(closed_bars.saturating_add(closed), newest)
     }
 
@@ -1202,19 +998,9 @@ impl ChartTickRead {
     /// result with [`Self::rebuilt_draw`].
     fn joined_range_series(&mut self) -> TickBarFold {
         let pages = std::mem::take(&mut self.older_range_pages);
-        self.held_oldest.prepend_pages(pages);
-        match self.trade_free_range() {
-            // A range read that keeps no trade builds the whole series off the prices it holds, and
-            // keeps no trade to line up with its bars.
-            Some(range) => TickBarFold {
-                bars: whole_range_bars_from_prices(self.held_oldest.prices(), range),
-                bar_trades: Vec::new(),
-            },
-            None => {
-                let ticks = self.held_oldest.to_priced_ticks();
-                self.whole_fold(&ticks)
-            }
-        }
+        self.held_oldest.prepend_chunks(pages);
+        self.range_series_fold(&self.held_oldest)
+            .unwrap_or_default()
     }
 
     /// Publishes a joined range series as the one rebuilt draw that replaces the whole series the
@@ -1271,56 +1057,41 @@ impl ChartTickRead {
         let mut closed_bars = 0usize;
         let mut forming = None;
         for page in self.opening_pages.iter().rev() {
-            let (closed, newest) = count_range_bars(forming, page, range);
+            let (closed, newest) = count_range_bars_from_iter(forming, page.iter_prices(), range);
             closed_bars = closed_bars.saturating_add(closed);
             forming = newest;
         }
         counted_bars(closed_bars, forming)
     }
 
-    /// The opening pages' priced ticks, oldest page first, moved out of the pages the read held them
-    /// in rather than copied.
-    fn take_opening_ticks(&mut self) -> Vec<PricedTick> {
-        let pages = std::mem::take(&mut self.opening_pages);
-        let mut ticks = Vec::with_capacity(self.opening_priced_ticks);
-        for page in pages.into_iter().rev() {
-            ticks.extend(page);
-        }
-        ticks
-    }
-
     /// The bars the opening pages build, and what an older page needs to join them. The live tail
     /// starts from the newest millisecond the opening took, with the ticks of it already held
     /// skipped.
     fn opening_draw(&mut self) -> TickBarsDraw {
-        let ticks = self.take_opening_ticks();
-        let oldest_tick_ms = ticks.first().map_or(0, |tick| tick.time_ms);
-        let newest_tick_ms = ticks.last().map(|tick| tick.time_ms);
+        // The pages become the ticks the read holds as they stand: a range read keeps every tick it
+        // drew, and its chunks are sealed already, so no tick is encoded or allocated again.
+        let pages = HeldTicks::from_chunks_newest_first(std::mem::take(&mut self.opening_pages));
+        let oldest_tick_ms = pages.first_time_ms().unwrap_or(0);
+        let newest_tick_ms = pages.last_time_ms();
         if let Some(newest_tick_ms) = newest_tick_ms {
-            self.live_cursor = LiveCursor::after(&ticks, newest_tick_ms);
+            let newest_instants = pages.iter_prices().map(|(time_ms, _)| time_ms);
+            self.live_cursor = LiveCursor::counting(newest_instants, newest_tick_ms);
         }
-        let (mut bars, mut bar_trades, mut held_oldest) = match self.trade_free_range() {
-            // A range read that keeps no trade builds its bars off the prices of the ticks it holds
-            // alone: a range bar reads no trade, so no tick is materialized twice.
-            Some(range) => {
-                let held = HeldTicks::from_priced(ticks);
-                let bars = whole_range_bars_from_prices(held.prices(), range);
-                (bars, Vec::new(), held)
-            }
+        let (mut bars, mut bar_trades, mut held_oldest) = if self.is_range() {
             // A range series is path-dependent from its oldest tick, so an older page restarts it
             // from every tick the opening took: the read holds those ticks, trades and all.
-            None if self.is_range() => {
-                let fold = self.whole_fold(&ticks);
-                (fold.bars, fold.bar_trades, HeldTicks::from_priced(ticks))
-            }
-            None => {
-                let hold = held_tick_bars(&ticks, self.grouping, &self.schedule);
-                (
-                    hold.bars,
-                    hold.bar_trades,
-                    HeldTicks::from_priced(hold.oldest_ticks),
-                )
-            }
+            let fold = self.range_series_fold(&pages).unwrap_or_default();
+            (fold.bars, fold.bar_trades, pages)
+        } else {
+            // Another read holds only the ticks of its oldest bar short, so it rebuilds every tick
+            // its pages held from the chunks they were kept in.
+            let ticks: Vec<PricedTick> = pages.iter_priced().collect();
+            let hold = held_tick_bars(&ticks, self.grouping, &self.schedule);
+            (
+                hold.bars,
+                hold.bar_trades,
+                HeldTicks::from_priced(hold.oldest_ticks),
+            )
         };
         // A read that holds no whole bar draws the ticks it found as the interval's forming bar.
         if bars.is_empty() && !held_oldest.is_empty() {

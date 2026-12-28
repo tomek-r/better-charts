@@ -365,7 +365,7 @@ async fn history_loop(
     connection: u64,
     session_id: &str,
 ) -> HashSet<String> {
-    let mut outbound_rx = state.outbound_signal.subscribe();
+    let mut outbound_rx = state.history_signal.subscribe();
     let mut last_frame = tokio::time::Instant::now();
     let mut written_ids = HashSet::new();
     let still_bound =

@@ -2,6 +2,8 @@
 //! MT5 again. Disposable: a missing answer only costs a fetch from the terminal.
 
 use super::{BridgeState, IndicatorTicksRequest, KeyedRoute, OutboundSlot};
+use crate::tick_store::PricedTickPage;
+use trading_core::footprint::TradeRule;
 use trading_core::protocol::TickHistorySnapshot;
 
 /// Milliseconds in one broker day.
@@ -52,4 +54,26 @@ pub(crate) async fn stored_answer(
         .await?;
     snapshot.request_id = slot.request_id.clone();
     Some(snapshot)
+}
+
+/// The stored page answering `slot` with its ticks priced and traded for `rule`, or `None` when the
+/// read follows the feed, asks a counted page, has no account key or the store leaves a hole. The
+/// page carries the id the slot claimed, so the read is answered under the id it awaits, and no tick
+/// is turned back into wire text on the way.
+pub(crate) async fn stored_priced_answer(
+    state: &BridgeState,
+    account_key: Option<String>,
+    slot: &OutboundSlot<IndicatorTicksRequest>,
+    rule: TradeRule,
+) -> Option<PricedTickPage> {
+    if slot.request.follows_feed() || slot.request.footprint_counts.is_some() {
+        return None;
+    }
+    let account_key = account_key?;
+    let mut page = state
+        .tick_store
+        .answer_priced(account_key, slot.request.page.clone(), rule)
+        .await?;
+    page.request_id = slot.request_id.clone();
+    Some(page)
 }

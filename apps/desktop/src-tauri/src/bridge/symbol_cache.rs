@@ -186,6 +186,7 @@ impl BridgeState {
     ) -> Self {
         let cache = load_symbol_cache(cache_path.as_deref());
         let (outbound_signal, _) = watch::channel(0);
+        let (history_signal, _) = watch::channel(0);
         let charts = ChartRegistry::with_first_chart(first_chart);
         let (chart_id, chart) = charts.active_chart();
         Self {
@@ -224,6 +225,7 @@ impl BridgeState {
             ))),
             next_request_id: Arc::new(AtomicU64::new(1)),
             outbound_signal,
+            history_signal,
             symbol_cache: Arc::new(Mutex::new(SymbolCacheState {
                 path: cache_path,
                 account_key: None,
@@ -233,9 +235,15 @@ impl BridgeState {
         }
     }
 
+    pub(crate) fn wake_history(&self) {
+        self.history_signal
+            .send_modify(|generation| *generation = generation.wrapping_add(1));
+    }
+
     pub(crate) fn wake_outbound(&self) {
         self.outbound_signal
             .send_modify(|generation| *generation = generation.wrapping_add(1));
+        self.wake_history();
     }
 
     /// The `login@server` key the symbol mirror is bound to while a session
