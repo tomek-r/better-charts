@@ -375,7 +375,13 @@ pub(crate) async fn run_server(
     adapter: ExecutionAdapterState,
     endpoints: watch::Receiver<BridgeEndpoint>,
 ) {
-    serve_endpoints(tauri_events(&app), state, adapter, endpoints).await;
+    serve_endpoints(
+        super::coalesced_events::coalescing_events(tauri_events(&app)),
+        state,
+        adapter,
+        endpoints,
+    )
+    .await;
 }
 
 /// Serves the bridge on the endpoint `endpoints` currently holds, and follows it: when

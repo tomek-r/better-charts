@@ -1073,11 +1073,17 @@ impl FootprintFeed {
         Some((forming.open_ms, ticks))
     }
 
-    /// The oldest instant the live reads may still ask for: the earlier of the bar the live read in
-    /// flight is of and the forming bar's own open, and `None` while the feed follows neither.
+    /// The oldest instant the live reads may still ask for: the earlier of the instant the live read
+    /// in flight resumes from and the forming bar's own resume point, falling back to the bar's open
+    /// before a whole re-read lands; `None` while the feed follows neither.
     pub(crate) fn live_edge_ms(&self) -> Option<i64> {
-        let reading = self.live.as_ref().map(|live| live.span.open_ms);
-        let forming = self.forming.map(|forming| forming.open_ms);
+        let reading = self
+            .live
+            .as_ref()
+            .map(|live| live.resumed_from().unwrap_or(live.span.open_ms));
+        let forming = self
+            .forming
+            .map(|forming| self.resume_from(forming).unwrap_or(forming.open_ms));
         match (reading, forming) {
             (Some(reading), Some(forming)) => Some(reading.min(forming)),
             (reading, forming) => reading.or(forming),
@@ -1213,6 +1219,26 @@ impl FootprintFeed {
         self.ticks_by_bar.insert(open_ms, ticks);
         self.footprint_cache.forget(open_ms);
         self.incomplete.retain(|bar| *bar != open_ms);
+        self.trim_complete_bars_to_budget(open_ms, FOOTPRINT_TICK_BUDGET);
+    }
+
+    /// Evicts the oldest closed bars while held ticks exceed `budget`, never dropping `keep_open_ms`.
+    fn trim_complete_bars_to_budget(&mut self, keep_open_ms: i64, budget: usize) {
+        let mut total: usize = self.ticks_by_bar.values().map(Vec::len).sum();
+        while total > budget && self.ticks_by_bar.len() > 1 {
+            if self
+                .ticks_by_bar
+                .first_key_value()
+                .is_some_and(|(open_ms, _)| *open_ms == keep_open_ms)
+            {
+                break;
+            }
+            let Some((oldest_open_ms, evicted)) = self.ticks_by_bar.pop_first() else {
+                break;
+            };
+            total = total.saturating_sub(evicted.len());
+            self.footprint_cache.forget(oldest_open_ms);
+        }
     }
 
     /// Drops a bar a read stopped inside: no read took it whole, so it reads `na`. The forming bar is

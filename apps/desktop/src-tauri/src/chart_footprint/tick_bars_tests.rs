@@ -347,3 +347,36 @@ fn changing_the_settings_recomputes_the_closed_footprints() {
     let first = closed.first().expect("the bar at 100 closed");
     assert_eq!(first.rows.len(), 1, "two ticks per row");
 }
+
+#[test]
+fn trimming_to_budget_evicts_oldest_closed_bars_and_keeps_the_newest_bar() {
+    let mut footprints = footprints_with_opening();
+    assert_eq!(footprints.total_trades(), 4);
+
+    footprints.trim_to_budget(2);
+
+    assert_eq!(footprints.total_trades(), 1);
+    assert!(
+        closed_open_ms(&mut footprints).is_empty(),
+        "both older closed bars were evicted to stay within the budget"
+    );
+    let forming = footprints
+        .forming_footprint(mintick(), &settings())
+        .expect("the newest forming bar stays");
+    assert_eq!(forming.open_ms, 102_000);
+}
+
+#[test]
+fn opening_and_rebuilt_draws_reset_total_trades_and_drop_stale_cache() {
+    let mut footprints = footprints_with_opening();
+    assert_eq!(closed_open_ms(&mut footprints), vec![100_000, 101_000]);
+
+    footprints.apply_draw(&mut draw(
+        DrawPhase::Rebuilt,
+        vec![bar(200, "2.0"), bar(201, "2.0")],
+        vec![vec![trade(200_000, "2.0")], vec![trade(201_000, "2.0")]],
+    ));
+
+    assert_eq!(footprints.total_trades(), 2);
+    assert_eq!(closed_open_ms(&mut footprints), vec![200_000]);
+}

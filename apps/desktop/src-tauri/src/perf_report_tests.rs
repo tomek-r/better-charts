@@ -26,7 +26,7 @@ use trading_core::tick_bars::{priced_ticks, PricedTick, RangeSize, TickBar, Tick
 use trading_core::volume_profile::{TICK_FLAG_ASK, TICK_FLAG_BID};
 
 use crate::bar_cache::{profiled_cache, BAR_CACHE_FILE_NAME};
-use crate::bridge::live_ticks::LiveTickStream;
+use crate::bridge::live_ticks::{LiveTickStream, MAX_STREAM_TICKS};
 use crate::chart_tick_read::{ChartTickRead, DrawPhase, CHART_READ_PAGE_TICKS};
 use crate::tick_store::profiled_blocks;
 
@@ -591,9 +591,12 @@ fn profile_live_tick_stream() {
     let first_ms = ticks.first().map_or(FIRST_TIME_MS, |tick| tick.time_ms);
     let last_ms = ticks.last().map_or(FIRST_TIME_MS, |tick| tick.time_ms);
     let frames = live_frames(&ticks);
+    let kept_from_ms = ticks
+        .get(ticks.len().saturating_sub(MAX_STREAM_TICKS))
+        .map_or(first_ms, |tick| tick.time_ms);
     let request = TickHistoryRequest {
         symbol: SYMBOL.to_owned(),
-        from_ms: first_ms,
+        from_ms: kept_from_ms,
         to_ms: last_ms + MILLISECONDS_PER_TICK,
         max_ticks: default_ticks_per_page(),
     };
@@ -625,11 +628,15 @@ fn profile_live_tick_stream() {
     print_row("extend", extend_elapsed, &extend_note);
     print_row("covers", covers_elapsed, &covers_note);
     print_row("answer", answer_elapsed, &answer_note);
-    assert!(covered, "the stream covers the range it streamed");
+    assert!(covered, "the stream covers the retained tail it streamed");
     assert_eq!(
-        answered_ticks,
-        ticks.len(),
-        "the answer holds every tick the frames streamed"
+        stream.len(),
+        MAX_STREAM_TICKS,
+        "the stream retains exactly MAX_STREAM_TICKS ticks after rolling trim"
+    );
+    assert_eq!(
+        answered_ticks, MAX_STREAM_TICKS,
+        "the answer holds every tick in the retained tail"
     );
 }
 
@@ -791,5 +798,205 @@ fn profile_eight_range_charts_memory() {
     assert!(
         !priced_truncated,
         "the priced decode of the whole block holds no tick past its limit"
+    );
+}
+
+/// Soak test verifying that live structures stay bounded over long-running streams:
+/// - `LiveTickStream` with a pinned `retain_from_ms` stays at or below `MAX_STREAM_TICKS`
+/// - `TickBarFootprints` fed 600,000 live trades across 600 closed bars stays at or below
+///   `FOOTPRINT_TICK_BUDGET`
+/// - 8 concurrent `400R` range `ChartTickRead`s fed 100,000 live ticks each keep their held
+///   storage under `6.0` bytes a tick.
+#[test]
+#[ignore]
+fn profile_live_soak_memory_stays_bounded() {
+    use crate::chart_footprint::tick_bars::TickBarFootprints;
+    use crate::chart_tick_read::TickBarsDraw;
+    use crate::footprint_feed::FOOTPRINT_TICK_BUDGET;
+    use trading_core::footprint::TickSide;
+
+    const SOAK_STREAM_FRAMES: usize = 1_250;
+    const SOAK_FRAME_TICKS: usize = 200;
+    const SOAK_FOOTPRINT_BARS: usize = 600;
+    const SOAK_TRADES_PER_BAR: usize = 1_000;
+    const SOAK_LIVE_TICKS_PER_CHART: usize = 100_000;
+    const MAX_SOAK_BYTES_PER_TICK: f64 = 6.0;
+
+    /// The mebibytes `bytes` holds, counted through a `u32` so no cast rounds them.
+    fn mebibytes(bytes: usize) -> f64 {
+        f64::from(u32::try_from(bytes / 1024).unwrap_or(u32::MAX)) / 1024.0
+    }
+
+    // 1. LiveTickStream under pinned retention bound.
+    let mut stream = LiveTickStream::default();
+    stream.retain_from(Some(FIRST_TIME_MS));
+    let stream_started = Instant::now();
+    let mut cursor_ms = FIRST_TIME_MS;
+    for frame_index in 0..SOAK_STREAM_FRAMES {
+        let ticks = synthetic_ticks(frame_index * SOAK_FRAME_TICKS, SOAK_FRAME_TICKS);
+        let end_ms = ticks
+            .last()
+            .map_or(cursor_ms + MILLISECONDS_PER_TICK, |tick| {
+                tick.time_ms.saturating_add(MILLISECONDS_PER_TICK)
+            });
+        let frame = TickStream {
+            symbol: SYMBOL.to_owned(),
+            from_ms: cursor_ms,
+            to_ms: end_ms,
+            tick_size: TICK_SIZE_TEXT.to_owned(),
+            ticks,
+        };
+        stream.extend(&frame);
+        cursor_ms = end_ms;
+    }
+    let stream_elapsed = stream_started.elapsed();
+    assert!(
+        stream.len() <= MAX_STREAM_TICKS,
+        "LiveTickStream grew to {} ticks past MAX_STREAM_TICKS ({MAX_STREAM_TICKS})",
+        stream.len()
+    );
+
+    // 2. TickBarFootprints under 600k live trades across 600 bars.
+    let mut footprints = TickBarFootprints::default();
+    let footprint_started = Instant::now();
+    for bar_index in 0..SOAK_FOOTPRINT_BARS {
+        let time_s = i64::try_from(bar_index).expect("bar index fits i64") + 1_000;
+        let price = price_decimal(bar_index % SWEEP_STEPS);
+        let bar = TickBar {
+            time_s,
+            open: price,
+            high: price,
+            low: price,
+            close: price,
+            volume: u64::try_from(SOAK_TRADES_PER_BAR).expect("trades fit u64"),
+        };
+        let trades: Vec<FootprintTick> = (0..SOAK_TRADES_PER_BAR)
+            .map(|trade_index| FootprintTick {
+                time_ms: time_s * 1_000 + i64::try_from(trade_index).expect("trade fits i64"),
+                price,
+                volume: Decimal::ONE,
+                side: TickSide::Buy,
+            })
+            .collect();
+        let mut draw = TickBarsDraw {
+            phase: DrawPhase::Live,
+            bars: vec![bar],
+            bar_trades: vec![trades],
+            more: true,
+        };
+        footprints.apply_draw(&mut draw);
+    }
+    let footprint_elapsed = footprint_started.elapsed();
+    assert!(
+        footprints.total_trades() <= FOOTPRINT_TICK_BUDGET,
+        "TickBarFootprints grew to {} trades past FOOTPRINT_TICK_BUDGET ({FOOTPRINT_TICK_BUDGET})",
+        footprints.total_trades()
+    );
+
+    // 3. 8 concurrent 400R range ChartTickReads fed 100k live ticks each.
+    let range_started = Instant::now();
+    let opening_ticks = priced(&synthetic_ticks(0, TICK_PAGE));
+    let live_ticks = priced(&synthetic_ticks(TICK_PAGE, SOAK_LIVE_TICKS_PER_CHART));
+    let opening_end_ms = opening_ticks
+        .last()
+        .map_or(FIRST_TIME_MS, |tick| tick.time_ms);
+    let live_end_ms = live_ticks
+        .last()
+        .map_or(opening_end_ms, |tick| tick.time_ms.saturating_add(1));
+    let mut reads: Vec<ChartTickRead> = Vec::with_capacity(EIGHT_CHARTS);
+    for _ in 0..EIGHT_CHARTS {
+        let (mut read, mut step) = ChartTickRead::start(
+            range_grouping(),
+            quote_schedule(),
+            opening_end_ms,
+            CHART_READ_PAGE_TICKS,
+            PANE_BARS,
+        );
+        while let Some(window) = step.next {
+            let window_from = opening_ticks.partition_point(|tick| tick.time_ms < window.from_ms);
+            let window_to = opening_ticks.partition_point(|tick| tick.time_ms < window.to_ms);
+            let asked = &opening_ticks[window_from..window_to];
+            let bound = usize::try_from(window.max_ticks).unwrap_or(usize::MAX);
+            let page = &asked[..asked.len().min(bound)];
+            step = read.accept_page(
+                window.from_ms,
+                window.to_ms,
+                page.len() == asked.len(),
+                page.len(),
+                page,
+                CHART_READ_PAGE_TICKS,
+            );
+            if read.has_drawn() {
+                break;
+            }
+        }
+        assert!(
+            read.has_drawn(),
+            "opening read should draw before live ticks"
+        );
+        for chunk in live_ticks.chunks(TICK_PAGE) {
+            let chunk_end = chunk
+                .last()
+                .map_or(live_end_ms, |tick| tick.time_ms.saturating_add(1));
+            if let Some(window) = read.follow_quote(chunk_end, CHART_READ_PAGE_TICKS) {
+                let window_from = live_ticks.partition_point(|tick| tick.time_ms < window.from_ms);
+                let window_to = live_ticks.partition_point(|tick| tick.time_ms < window.to_ms);
+                let asked = &live_ticks[window_from..window_to];
+                let bound = usize::try_from(window.max_ticks).unwrap_or(usize::MAX);
+                let page = &asked[..asked.len().min(bound)];
+                let _ = read.accept_live_page(
+                    window.from_ms,
+                    window.to_ms,
+                    page.len() == asked.len(),
+                    page.last().map(|tick| tick.time_ms),
+                    page,
+                    CHART_READ_PAGE_TICKS,
+                );
+            }
+        }
+        reads.push(read);
+    }
+    let range_elapsed = range_started.elapsed();
+    let total_held_ticks = EIGHT_CHARTS * (TICK_PAGE + SOAK_LIVE_TICKS_PER_CHART);
+    let total_held_bytes: usize = reads
+        .iter()
+        .map(ChartTickRead::held_oldest_allocated_bytes)
+        .sum();
+    assert!(
+        total_held_bytes > 0,
+        "live range charts should report positive held storage"
+    );
+    let bytes_per_tick = per_count(total_held_bytes, total_held_ticks);
+
+    println!("\nLive soak memory bounds");
+    print_row(
+        "live_tick_stream",
+        stream_elapsed,
+        &format!(
+            "len={} cap={} (max={MAX_STREAM_TICKS})",
+            stream.len(),
+            stream.capacity()
+        ),
+    );
+    print_row(
+        "tick_bar_footprints",
+        footprint_elapsed,
+        &format!(
+            "trades={} (budget={FOOTPRINT_TICK_BUDGET})",
+            footprints.total_trades()
+        ),
+    );
+    print_row(
+        "range_8_charts_live",
+        range_elapsed,
+        &format!(
+            "bytes={total_held_bytes} ({:.2} MB, {bytes_per_tick:.2} bytes/tick)",
+            mebibytes(total_held_bytes)
+        ),
+    );
+
+    assert!(
+        bytes_per_tick < MAX_SOAK_BYTES_PER_TICK,
+        "8 live range charts hold {bytes_per_tick:.2} bytes/tick, past {MAX_SOAK_BYTES_PER_TICK}"
     );
 }

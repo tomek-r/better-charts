@@ -817,7 +817,15 @@ fn publish_step(
     page_bound: u32,
 ) {
     if let Some(view) = step.published {
-        bridge_emit(events, CHART_TICK_BARS_EVENT, view);
+        if view.phase == "live" && view.bars.len() == 1 {
+            let key = format!(
+                "{}|{}|{}|{}",
+                view.chart_id, view.symbol, view.interval, view.bars[0].time_ms
+            );
+            super::state::bridge_emit_coalesced(events, CHART_TICK_BARS_EVENT, &key, view);
+        } else {
+            bridge_emit(events, CHART_TICK_BARS_EVENT, view);
+        }
     }
     publish_footprint_events(events, step.footprints);
     queue_step_page(state, key, step.next, page_bound);

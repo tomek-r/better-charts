@@ -283,7 +283,19 @@ pub(crate) async fn bar_update(inbound: &Inbound<'_>, message: RawEnvelope) -> I
 
 /// Emits the accepted `update` of `chart`, tagged with that chart's id.
 fn emit_bar_update(inbound: &Inbound<'_>, chart: &BridgeState, update: &BarUpdate) {
-    super::state::bridge_emit_for_chart(inbound.events, chart, "bar-update", update);
+    let key = format!(
+        "{}|{}|{}|{}",
+        chart.chart_id.as_str(),
+        update.symbol,
+        update.timeframe,
+        update.candle.time_ms
+    );
+    super::state::bridge_emit_coalesced(
+        inbound.events,
+        "bar-update",
+        &key,
+        super::views::ChartEvent::new(chart, update),
+    );
 }
 
 /// `portfolio_snapshot`: accept only snapshots bound to the current account.
@@ -365,7 +377,8 @@ pub(crate) async fn quote_update(inbound: &Inbound<'_>, message: RawEnvelope) ->
             }
         }
         if let Some(view) = accepted {
-            bridge_emit(inbound.events, "quote-update", view);
+            let symbol = view.symbol.clone();
+            super::state::bridge_emit_coalesced(inbound.events, "quote-update", &symbol, view);
         }
     });
     InboundOutcome::Continue

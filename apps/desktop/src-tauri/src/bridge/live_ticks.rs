@@ -35,6 +35,10 @@ const TICK_BUFFER_SPARE_FACTOR: usize = 4;
 /// allocate again on its next frame.
 const TICK_BUFFER_KEEP_CAPACITY: usize = 1_024;
 
+/// Hard ceiling on streamed ticks held in memory: matches one chart-read page so a pinned
+/// retention bound can never grow the live stream without limit.
+pub(crate) const MAX_STREAM_TICKS: usize = 50_000;
+
 /// The ticks the EA streamed for one symbol, ordered oldest first. Every tick of
 /// `symbol` in `[covered_from_ms, covered_to_ms)` is held, and none is held
 /// outside the span the live readers still need.
@@ -179,6 +183,16 @@ impl LiveTickStream {
         oldest..end
     }
 
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.ticks.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn capacity(&self) -> usize {
+        self.ticks.capacity()
+    }
+
     /// Drops the ticks no reader can still ask for: from the retention bound on,
     /// or from the end of the coverage while no reader is live. Coverage starts
     /// where the kept ticks do, so the span never outruns the buffer.
@@ -191,15 +205,29 @@ impl LiveTickStream {
             .clamp(self.covered_from_ms, self.covered_to_ms);
         let dropped = self.ticks.partition_point(|tick| tick.time_ms < keep_from);
         self.ticks.drain(..dropped);
+        self.covered_from_ms = keep_from;
+        // A pinned retention bound keeps every tick the pages asked for, so the stream caps itself
+        // at one page's worth and never splits a millisecond to get there.
+        if self.ticks.len() > MAX_STREAM_TICKS {
+            let excess = self.ticks.len() - MAX_STREAM_TICKS;
+            let cut_ms = self.ticks[excess - 1]
+                .time_ms
+                .saturating_add(1)
+                .min(self.covered_to_ms);
+            let cut = self.ticks.partition_point(|tick| tick.time_ms < cut_ms);
+            self.ticks.drain(..cut);
+            self.covered_from_ms = self.covered_from_ms.max(cut_ms);
+        }
         // A burst that took a page's worth of room and was then trimmed away is no reason to hold
-        // that room for the life of the stream.
-        if self.ticks.capacity() > TICK_BUFFER_SHRINK_THRESHOLD
-            && self.ticks.capacity() > self.ticks.len().saturating_mul(TICK_BUFFER_SPARE_FACTOR)
-        {
+        // that room for the life of the stream, and a capped stream gives back the room it no
+        // longer needs.
+        let spare_room = self.ticks.capacity() > TICK_BUFFER_SHRINK_THRESHOLD
+            && self.ticks.capacity() > self.ticks.len().saturating_mul(TICK_BUFFER_SPARE_FACTOR);
+        let over_ceiling = self.ticks.capacity() > MAX_STREAM_TICKS.saturating_mul(2);
+        if spare_room || over_ceiling {
             self.ticks
                 .shrink_to(self.ticks.len().max(TICK_BUFFER_KEEP_CAPACITY));
         }
-        self.covered_from_ms = keep_from;
     }
 }
 
@@ -708,6 +736,43 @@ mod tests {
     /// The milliseconds one burst of the trim case streams: enough ticks that the room they take is
     /// worth giving back once the retention bound drops them.
     const BURST_SPAN_MS: i64 = 8_000;
+
+    #[test]
+    fn a_pinned_retention_bound_caps_the_stream_without_splitting_a_millisecond() {
+        let mut stream = LiveTickStream::default();
+        stream.retain_from(Some(1_000));
+        let total_ticks = MAX_STREAM_TICKS + 2_000;
+        let span_ms = i64::try_from(total_ticks / 4).expect("the tick count fits a span of ms");
+        let end_ms = 1_000 + span_ms;
+        let mut chunk_from = 1_000;
+        while chunk_from < end_ms {
+            let chunk_to = (chunk_from + 1_000).min(end_ms);
+            let mut tick_times = Vec::new();
+            for ms in chunk_from..chunk_to {
+                for _ in 0..4 {
+                    tick_times.push(ms);
+                }
+            }
+            stream.extend(&frame(SYMBOL, chunk_from, chunk_to, &tick_times));
+            chunk_from = chunk_to;
+        }
+        assert!(stream.len() <= MAX_STREAM_TICKS);
+        assert!(stream.capacity() <= MAX_STREAM_TICKS * 2);
+        assert_eq!(stream.covered_end(SYMBOL), Some(end_ms));
+        assert!(stream
+            .answer(&request(SYMBOL, 1_000, end_ms, PAGE_BOUND))
+            .is_none());
+        let snapshot = stream
+            .answer(&request(SYMBOL, stream.covered_from_ms, end_ms, PAGE_BOUND))
+            .expect("the capped stream still answers its own coverage");
+        let mut expected = Vec::new();
+        for ms in stream.covered_from_ms..end_ms {
+            for _ in 0..4 {
+                expected.push(ms);
+            }
+        }
+        assert_eq!(times(&snapshot), expected);
+    }
 
     #[test]
     fn trimming_a_burst_gives_its_room_back_and_keeps_the_coverage_exact() {

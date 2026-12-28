@@ -9,6 +9,7 @@ pub(crate) mod chart_registry;
 pub(crate) mod chart_selection;
 pub(crate) mod chart_slots;
 pub(crate) mod chart_tick_bars;
+pub(crate) mod coalesced_events;
 pub(crate) mod commands;
 pub(crate) mod connection;
 pub(crate) mod endpoint;
