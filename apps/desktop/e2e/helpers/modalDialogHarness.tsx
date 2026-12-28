@@ -1,9 +1,8 @@
 import { createElement, Fragment, useCallback, useState, type ComponentProps, type ReactElement } from 'react';
-import { flushSync } from 'react-dom';
-import { createRoot } from 'react-dom/client';
 import { useSymbolSearchHotkeys } from '../../src/features/symbol-search/useSymbolSearchHotkeys';
 import { ModalDialog, ModalDialogButton, ModalDialogCloseButton } from '../../src/shared/ui/dialog/ModalDialog';
 import { useModalExit, type ModalExit } from '../../src/shared/ui/dialog/useModalExit';
+import { mountHarnessElement } from './harnessMount';
 
 type HarnessProps = Partial<ComponentProps<typeof ModalDialog>>;
 
@@ -46,16 +45,7 @@ function mountOpenerWithModal(modal: HarnessModal): void {
     );
   }
 
-  const appRoot = document.getElementById('root');
-  if (appRoot) {
-    appRoot.style.display = 'none';
-  }
-  const container = document.createElement('div');
-  document.body.append(container);
-  // Renders synchronously so the spec can query the DOM at once; act() is for test runners, not a real browser.
-  flushSync(() => {
-    createRoot(container).render(createElement(Harness));
-  });
+  mountHarnessElement(createElement(Harness));
 }
 
 /** A two-action modal. */

@@ -15,6 +15,10 @@ export interface CountdownInputs {
   ask(): number | undefined;
   /** The ticks the newest bar groups, which an N-tick interval counts its tag down from. */
   newestBarTicks(): number | undefined;
+  /** Price span (high - low) of the newest bar, which a range interval counts its tag down from. */
+  newestBarSpan(): number | undefined;
+  /** The symbol's strictly positive tick size in price units, used to measure a range bar's span in ticks. */
+  tickSize(): number | undefined;
   /** Whether the chart draws a chart type's bars, which close on a price move rather than at a time. */
   chartTypeBars(): boolean;
 }
@@ -80,6 +84,8 @@ export class CountdownController {
     state.anchorPrice = this.inputs.bid();
     state.askPrice = this.inputs.ask();
     state.newestBarTicks = this.inputs.newestBarTicks();
+    state.newestBarSpan = this.inputs.newestBarSpan();
+    state.tickSize = this.inputs.tickSize();
     state.chartTypeBars = this.inputs.chartTypeBars();
     this.primitive.update(state);
   }

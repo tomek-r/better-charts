@@ -57,6 +57,7 @@ export interface ChartPresentationInput {
   readonly chartTypeBars: ChartTypeBarSource;
   /** The symbol the chart shows now, which the legend names. */
   readonly symbol: () => string;
+  /** The symbol's tick size in price units, which a range countdown measures the newest bar's span in ticks with. */
   readonly isRemoved: () => boolean;
   readonly repaint: () => void;
   readonly crosshairStyle: () => ChartSizedLineAppearance;
@@ -130,6 +131,7 @@ export function createChartPresentation(input: ChartPresentationInput): ChartPre
     readouts.refresh();
     input.pointer.labels.refreshLabels();
     input.priceTags.applyOptions({});
+    input.priceLines.sync();
     scales.syncCountdown();
     input.repaint();
   };

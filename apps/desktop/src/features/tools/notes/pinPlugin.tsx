@@ -1,4 +1,5 @@
 import { palette } from '../../../shared/theme/palette';
+import { contrastTextColor } from '../../../shared/theme/contrastText';
 import type { SettingInputDefinition, SettingValues } from '../../chart/engine/settings/settingInputs';
 import type { SettingStyleDefinition } from '../../chart/engine/settings/settingStyles';
 import type { ChartDrawingPaintTarget } from '../../chart/engine/tools/toolContract';
@@ -257,7 +258,7 @@ function cardBoxPaintOf(settings: SettingValues): TextBlockBoxPaint {
   return { ...readTextNoteBoxPaint(settings), borderWidth: PIN_CARD_BORDER_WIDTH };
 }
 
-/** Paints one marker: its body in the marker colour, then the light round hole in its head. */
+/** Paints one marker: its body in the marker colour, then the round hole in the ink that reads on that colour. */
 function paintPinMarker(canvas: CanvasRenderingContext2D, tip: PanePoint, color: string): void {
   canvas.save();
   canvas.beginPath();
@@ -266,7 +267,7 @@ function paintPinMarker(canvas: CanvasRenderingContext2D, tip: PanePoint, color:
   canvas.fill();
   canvas.beginPath();
   canvas.arc(tip.x, headYOf(tip), PIN_HOLE_RADIUS, 0, Math.PI * 2);
-  canvas.fillStyle = palette.textBright;
+  canvas.fillStyle = contrastTextColor(color);
   canvas.fill();
   canvas.restore();
 }

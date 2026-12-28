@@ -1,10 +1,9 @@
 import { createElement } from 'react';
-import { flushSync } from 'react-dom';
-import { createRoot } from 'react-dom/client';
 import type { SettingInputDefinition, SettingValues } from '../../src/features/chart/engine/settings/settingInputs';
 import { resolveSettingValues, type SettingsSchema } from '../../src/features/chart/engine/settings/settingsSchema';
 import { SettingsForm } from '../../src/features/chart/settingsForm/SettingsForm';
 import { timeframeOptions } from '../../src/shared/bridge/timeframes';
+import { mountHarnessElement } from './harnessMount';
 
 /**
  * Mounts the drawing settings form on its own, with one definition of every input kind, and
@@ -75,27 +74,18 @@ export function mountSettingsFormHarness(
   const settings = declared ?? { inputs: EVERY_KIND };
   const recorderWindow = window as unknown as { __drawingSettings: DrawingSettingsRecorder };
   recorderWindow.__drawingSettings = { saves: [], cancels: 0 };
-  const appRoot = document.getElementById('root');
-  if (appRoot) {
-    appRoot.style.display = 'none';
-  }
-  const container = document.createElement('div');
-  container.style.padding = PANEL_PADDING;
-  document.body.append(container);
-  // Renders synchronously so the spec can query the DOM at once; act() is for test runners, not a real browser.
-  flushSync(() => {
-    createRoot(container).render(
-      createElement(SettingsForm, {
-        settings,
-        initialValues: { ...resolveSettingValues(settings, undefined), ...overrides },
-        onSave: (values) => {
-          recorderWindow.__drawingSettings.saves.push(values);
-          return true;
-        },
-        onCancel: () => {
-          recorderWindow.__drawingSettings.cancels += 1;
-        },
-      }),
-    );
-  });
+  mountHarnessElement(
+    createElement(SettingsForm, {
+      settings,
+      initialValues: { ...resolveSettingValues(settings, undefined), ...overrides },
+      onSave: (values) => {
+        recorderWindow.__drawingSettings.saves.push(values);
+        return true;
+      },
+      onCancel: () => {
+        recorderWindow.__drawingSettings.cancels += 1;
+      },
+    }),
+    PANEL_PADDING,
+  );
 }

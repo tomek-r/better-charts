@@ -1,0 +1,140 @@
+/* The date range selector at the left of the chart footer, and the "Go to" dialog it opens. */
+
+.chart-date-range {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  /* A narrow window scrolls the presets sideways instead of pushing the footer's clock off the row. */
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.chart-date-range-presets {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.chart-date-range-preset,
+.chart-date-range-goto {
+  min-height: 24px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: var(--border-radius);
+  color: var(--color-muted);
+  background: transparent;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+/* The calendar is an icon alone, so it is a hair narrower and centres the day it draws. */
+.chart-date-range-goto {
+  display: grid;
+  place-items: center;
+  padding: 0 6px;
+}
+
+.chart-date-range-preset:hover,
+.chart-date-range-goto:hover {
+  border-color: var(--color-border-subtle);
+  color: var(--color-text);
+}
+
+/* The preset whose range the chart is framed on. */
+.chart-date-range-preset.active {
+  background: var(--color-raised);
+  color: var(--color-text-bright);
+  font-weight: 500;
+}
+
+.chart-date-range-preset:focus-visible,
+.chart-date-range-goto:focus-visible {
+  outline: 1px solid var(--color-accent);
+}
+
+.chart-date-range-preset:disabled,
+.chart-date-range-goto:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* A hairline between the presets and the calendar, so the two read apart at a glance. */
+.chart-date-range-divider {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  margin: 0 4px;
+  background: var(--color-border-subtle);
+}
+
+/* The "Go to" dialog: its two tabs, the two-column grid of its fields and what a refused submit says. */
+
+/* Two classes, to outrank the backdrop's own `place-items: center` whatever the stylesheet order: the dialog hangs
+   from a fixed offset below the top edge, so tabs of different height never move its top edge or tab bar. */
+.modal-dialog-backdrop.go-to-date-backdrop {
+  align-items: start;
+  padding-top: 8dvh;
+}
+
+.go-to-date-tabs {
+  display: flex;
+  gap: 20px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.go-to-date-tab {
+  margin-bottom: -1px;
+  padding: 6px 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--color-muted-strong);
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.go-to-date-tab:hover,
+.go-to-date-tab[aria-selected='true'] {
+  color: var(--color-text-bright);
+}
+
+.go-to-date-tab[aria-selected='true'] {
+  border-bottom-color: var(--color-accent);
+}
+
+/* Holds the fields and the error the dialog may show, so the gap above the footer divider is the same either way. */
+.go-to-date-body {
+  padding-bottom: 20px;
+}
+
+.go-to-date-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 12px 10px;
+  margin-top: 16px;
+}
+
+.go-to-date-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.go-to-date-label {
+  color: var(--color-muted-strong);
+  font-size: 12px;
+}
+
+/* The picker's own input carries the look; the dialog's fields only set the size it takes in its column. */
+.go-to-date-fields .date-picker-input {
+  font-size: 13px;
+}
+
+.go-to-date-error {
+  margin: 12px 0 0;
+  color: var(--color-danger-text);
+  font-size: 12px;
+}

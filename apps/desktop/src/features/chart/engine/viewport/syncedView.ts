@@ -34,7 +34,9 @@ interface SlotSpan {
 }
 
 type FollowTarget =
-  { readonly kind: 'moment'; readonly timeSeconds: number } | { readonly kind: 'range'; readonly range: ShownRange };
+  | { readonly kind: 'moment'; readonly timeSeconds: number }
+  | { readonly kind: 'range'; readonly range: ShownRange }
+  | { readonly kind: 'oneShotRange'; readonly range: ShownRange };
 
 /** One chart's view of another chart's view: it reports the slots on screen and drives its pane. */
 export class SyncedView {
@@ -75,6 +77,15 @@ export class SyncedView {
   /** Follows a range of slots until it is replaced or taken; null stops following. */
   followRange(range: ShownRange | null): void {
     this.target = range === null ? null : { kind: 'range', range };
+    this.applyTarget();
+  }
+
+  /**
+   * Frames a range of slots once, as a user's own request: the pane pages older bars until it can show the
+   * range whole, and then stops following, so a later bar never snaps the pane back onto it.
+   */
+  showRange(range: ShownRange): void {
+    this.target = { kind: 'oneShotRange', range };
     this.applyTarget();
   }
 
@@ -121,7 +132,7 @@ export class SyncedView {
       this.applyMoment(target.timeSeconds);
       return;
     }
-    this.applyRange(target.range);
+    this.applyRange(target.range, target.kind === 'oneShotRange');
   }
 
   private applyMoment(timeSeconds: number): void {
@@ -141,13 +152,14 @@ export class SyncedView {
     }
   }
 
-  private applyRange(range: ShownRange): void {
-    // Tick-built and Renko-like bars have no equal time steps for another chart to line up with.
-    if (!this.pane.hasEvenTimeAxis()) {
+  private applyRange(range: ShownRange, oneShot: boolean): void {
+    // Tick-built and Renko-like bars have no equal time steps for another chart to line up with. A range
+    // the user asked for is still framed on them, by the bars the range names rather than by the time grid.
+    if (!oneShot && !this.pane.hasEvenTimeAxis()) {
       return;
     }
     const firstBarTime = this.pane.bars.bars[0].time;
-    const last = this.slotOf(range.toSeconds);
+    const last = this.lastRangeSlot(range.toSeconds);
     // The range ends before the oldest bar, or starts there with fewer bars than the pane can show:
     // either way bars are missing and one more page has to arrive before the range can be shown whole.
     const reachesOlder =
@@ -156,16 +168,48 @@ export class SyncedView {
       this.pane.requestOlder();
       return;
     }
-    // With no older bars left to load, the range begins at the oldest bar that exists.
-    if (reachesOlder) {
-      this.showWholeSlots({ first: 0, last });
-      return;
+    if (oneShot) {
+      this.oneShotShown();
     }
-    const firstAtOrAfter = this.firstSlotAtOrAfter(range.fromSeconds);
-    // The first slot never lands past the last one, and never leaves more slots than the pane fits.
-    const earliestFirst = last - this.pane.mostSlots() + 1;
-    const first = Math.max(Math.min(firstAtOrAfter, last), earliestFirst);
+    // With no older bars left to load, the range begins at the oldest bar that exists.
+    const first = reachesOlder ? 0 : this.clampedFirstSlot(range.fromSeconds, last);
     this.showWholeSlots({ first, last });
+  }
+
+  /** The last slot a requested range shows: its end bar, or the grid slot that end falls in. */
+  private lastRangeSlot(toSeconds: number): number {
+    if (this.pane.hasEvenTimeAxis()) {
+      return this.slotOf(toSeconds);
+    }
+    return Math.max(0, lastBarAtOrBefore(this.pane.bars.bars, toSeconds));
+  }
+
+  /** The first slot a range can start at: not past its last slot, and no more slots than the pane fits. */
+  private clampedFirstSlot(fromSeconds: number, last: number): number {
+    const firstAtOrAfter = this.firstRangeSlot(fromSeconds);
+    return Math.max(Math.min(firstAtOrAfter, last), last - this.pane.mostSlots() + 1);
+  }
+
+  /** The first slot at or after a time, by the time grid where the pane has one and by its bars where not. */
+  private firstRangeSlot(fromSeconds: number): number {
+    if (this.pane.hasEvenTimeAxis()) {
+      return this.firstSlotAtOrAfter(fromSeconds);
+    }
+    const bars = this.pane.bars.bars;
+    const held = lastBarAtOrBefore(bars, fromSeconds);
+    if (bars[held]?.time === fromSeconds) {
+      return held;
+    }
+    return Math.min(bars.length - 1, Math.max(0, held + 1));
+  }
+
+  /**
+   * A range the user asked for is shown once: the target is cleared before the pane moves, so a bar arriving
+   * later cannot snap the pane back, and the applied span goes with it, so asking for it again frames it again.
+   */
+  private oneShotShown(): void {
+    this.target = null;
+    this.appliedSpan = null;
   }
 
   private showWholeSlots(span: SlotSpan): void {

@@ -19,6 +19,7 @@
 @import './features/chart/timeframes/chart-timeframes.css';
 @import './features/chart/timeframes/menu/timeframe-menu.css';
 @import './features/chart/timeZone/chart-time-zone.css';
+@import './features/chart/dateRange/chart-date-range.css';
 @import './features/tools/rail/drawing-tool-rail.css';
 @import './features/tools/drawingToolbar/drawing-toolbar.css';
 @import './features/tools/favorites/favorite-drawing-tools-bar.css';
@@ -43,6 +44,7 @@
 @import './shared/ui/popup/menu-switch.css';
 @import './shared/ui/focus/field-focus.css';
 @import './shared/ui/select/select.css';
+@import './shared/ui/datePicker/date-picker.css';
 @import './shared/ui/colorPicker/color-picker.css';
 @import './features/account-switch/account-switch.css';
 @import './shared/ui/notification/error-text.css';

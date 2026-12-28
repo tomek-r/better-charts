@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { MIN_OLDER_CHUNK_BARS, olderChunkBars } from '../src/features/bridge/market/chartTickBars';
-import { clearPriceAxisPaints, priceAxisPaints, recordPriceAxisText } from './helpers/canvasText';
+import { clearPriceAxisPaints, recordPriceAxisText } from './helpers/canvasText';
 import { openChart } from './helpers/openChart';
 import {
   BREAKING_FEED,
@@ -47,15 +47,41 @@ import {
   invocationsOf,
   openIntervalMenu,
   quote,
+  rangeCountdownTexts,
+  tickAt,
   tickReads,
 } from './helpers/tickChartPage';
-import { STUB_NOW, eurusdFormingBar, gotoWithStub, pushEvent } from './helpers/tauriStub';
+import { STUB_NOW, eurusdFormingBar, gotoWithStub, pushEvent, type RecordedTicks } from './helpers/tauriStub';
 
 /**
  * The chart's range intervals: bars of N ticks of price, which the host groups from the chart symbol's raw ticks.
  * The host reads MT5's ticks again after each quote and publishes the bars they changed, so a quote's ticks
  * extend the bars on screen while a quote of its own changes none; a scroll reads one screen of older ticks back.
  */
+
+/** The ticks the record holds before the stub's now: one whole ten-tick bar, then a bar three ticks in. */
+const COUNTDOWN_TICKS_BEFORE_NOW = [
+  tickAt(STUB_NOW - 4_000, '1.08490'),
+  tickAt(STUB_NOW - 3_000, '1.08500'),
+  tickAt(STUB_NOW - 2_000, '1.08530'),
+  tickAt(STUB_NOW - 1_000, '1.08517'),
+];
+
+/**
+ * The ticks the countdown test's later quotes read: one that spans six ticks of the forming bar, one that reaches
+ * all ten, and one that breaks the bar it found. They lie after the quotes that light the M5 clock countdown, so
+ * the read that opens the range chart sees only the ticks before now.
+ */
+const COUNTDOWN_TICKS_AFTER_NOW = [
+  tickAt(STUB_NOW + 20_000, '1.08514'),
+  tickAt(STUB_NOW + 21_000, '1.08510'),
+  tickAt(STUB_NOW + 22_000, '1.08508'),
+];
+
+/** The EURUSD tick record the range countdown is read against. */
+const COUNTDOWN_FEED: RecordedTicks[] = [
+  { symbol: 'EURUSD', ticks: [...COUNTDOWN_TICKS_BEFORE_NOW, ...COUNTDOWN_TICKS_AFTER_NOW] },
+];
 
 test('picking R10 asks the host for its range bars, which draw two bars of ten ticks of price', async ({ page }) => {
   await openRangeChart(page, SMALL_FEED);
@@ -109,9 +135,11 @@ test('a quote after a jump draws every range bar the recorded ticks build, each 
   expect(jumpedBars.every((bar) => bar.volume >= 1)).toBe(true);
 });
 
-test('an R10 chart draws no bar countdown', async ({ page }) => {
+test('an R10 chart counts the range ticks its forming bar still needs and draws no clock countdown', async ({
+  page,
+}) => {
   await recordPriceAxisText(page);
-  await gotoWithStub(page, { recordedTicks: SMALL_FEED, symbolInfo: eurusd });
+  await gotoWithStub(page, { recordedTicks: COUNTDOWN_FEED, symbolInfo: eurusd });
   await openChart(page);
   await scrollToOldestBar(page);
   // Light the countdown on the M5 window first, so its absence afterwards is the range interval's doing.
@@ -121,12 +149,22 @@ test('an R10 chart draws no bar countdown', async ({ page }) => {
   await expect.poll(async () => (await countdownTexts(page)).length).toBeGreaterThan(0);
 
   await chooseTypedInterval(page, RANGE_LABEL);
-  await expect.poll(async () => (await chartBars(page)).length).toBe(2);
+  await expect.poll(async () => (await chartBars(page)).length).toBe(3);
   await clearPriceAxisPaints(page);
-  // A quote repaints the axis; the tag it carried on the M5 window must not come back.
-  await pushEvent(page, 'quote-update', quote(STUB_NOW + 16_500, '1.0853'));
-  await expect.poll(async () => (await priceAxisPaints(page)).length).toBeGreaterThan(0);
+  // A quote inside the bars' own prices repaints the axis, so the tag of the forming bar is read afresh.
+  const newestTickSoFar = COUNTDOWN_TICKS_BEFORE_NOW[COUNTDOWN_TICKS_BEFORE_NOW.length - 1];
+  await pushEvent(page, 'quote-update', quote(STUB_NOW + 16_500, newestTickSoFar.bid));
+  await expect.poll(() => rangeCountdownTexts(page)).toContain('7R');
+  // The `mm:ss` the M5 window drew never comes back: a range bar closes on its ticks, not on the clock.
   expect(await countdownTexts(page)).toEqual([]);
+
+  const [risingTick, reachingTick, breakingTick] = COUNTDOWN_TICKS_AFTER_NOW;
+  await pushEvent(page, 'quote-update', quote(risingTick.timeMs, risingTick.bid));
+  await expect.poll(() => rangeCountdownTexts(page)).toContain('4R');
+  await pushEvent(page, 'quote-update', quote(reachingTick.timeMs, reachingTick.bid));
+  await expect.poll(() => rangeCountdownTexts(page)).toContain('0R');
+  await pushEvent(page, 'quote-update', quote(breakingTick.timeMs, breakingTick.bid));
+  await expect.poll(() => rangeCountdownTexts(page)).toContain('8R');
 });
 
 test('scrolling past the oldest range bar rebuilds the series from the older ticks', async ({ page }) => {

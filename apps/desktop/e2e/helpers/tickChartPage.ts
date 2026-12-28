@@ -11,6 +11,9 @@ import { eurusdQuote, stubInvocations, type RecordedInvoke } from './tauriStub';
 /** A price-axis tag that counts down the forming bar's time, which a tick-built interval never draws. */
 const COUNTDOWN_TEXT = /^\d{2}:\d{2}(:\d{2})?$/;
 
+/** A price-axis tag that counts down the ticks of price a range bar still needs to span. */
+const RANGE_COUNTDOWN_TEXT = /^\d+R$/;
+
 /** A tick of `timeMs` quoting `price` on both sides, so the bar it builds carries that price. */
 export function tickAt(timeMs: number, price: string): IndicatorTick {
   return { timeMs, bid: price, ask: price, last: price, volume: 1 };
@@ -24,10 +27,20 @@ export async function chartBars(page: Page) {
   return page.evaluate(() => window.__chartTest?.data() ?? []);
 }
 
-/** Every `mm:ss` the price axis painted since the paints were last cleared. */
-export async function countdownTexts(page: Page): Promise<string[]> {
+/** Every price-axis row of text that `pattern` names, painted since the paints were last cleared. */
+async function matchingPriceAxisTexts(page: Page, pattern: RegExp): Promise<string[]> {
   const rows = assembleGlyphRows(await priceAxisPaints(page));
-  return rows.map((row) => row.text).filter((text) => COUNTDOWN_TEXT.test(text));
+  return rows.map((row) => row.text).filter((text) => pattern.test(text));
+}
+
+/** Every `mm:ss` the price axis painted since the paints were last cleared. */
+export function countdownTexts(page: Page): Promise<string[]> {
+  return matchingPriceAxisTexts(page, COUNTDOWN_TEXT);
+}
+
+/** Every `<n>R` tag the price axis painted since the paints were last cleared. */
+export function rangeCountdownTexts(page: Page): Promise<string[]> {
+  return matchingPriceAxisTexts(page, RANGE_COUNTDOWN_TEXT);
 }
 
 /** The commands of `cmd` the app invoked, oldest first. */

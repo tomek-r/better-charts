@@ -377,7 +377,7 @@ span.ticket-mode {
 
 .ticket-hint {
   margin: -4px 0 0;
-  color: var(--color-text);
+  color: var(--color-muted-strong);
   font-size: 9px;
   line-height: 1.4;
 }

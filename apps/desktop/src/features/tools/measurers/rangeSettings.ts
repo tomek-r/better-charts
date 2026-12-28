@@ -1,5 +1,5 @@
 import { withOpacityPercent } from '../../../shared/theme/hexColor';
-import { palette } from '../../../shared/theme/palette';
+import { darkPalette, palette } from '../../../shared/theme/palette';
 import {
   isColorText,
   isFiniteInteger,
@@ -130,7 +130,7 @@ export function rangeInputs(
   extensions: readonly SettingInputBool[],
 ): SettingInputDefinition[] {
   return [
-    { kind: 'color', id: LABEL_COLOR_INPUT_ID, title: 'Label color', defaultValue: palette.textBright },
+    { kind: 'color', id: LABEL_COLOR_INPUT_ID, title: 'Label color', defaultValue: darkPalette.textBright },
     fontSizeInput(),
     ...measures.map(measureInputOf),
     ...extensions,
@@ -173,10 +173,10 @@ export function readRangeBorderStyle(settings: SettingValues): LineDrawStyle {
   return readLineStyle(settings, RANGE_BORDER_STYLE_ID);
 }
 
-/** The colour a range writes its measures in, falling back to the bright text on a colour it cannot read. */
+/** The colour a range writes its measures in: the dark theme's bright text while the stored colour cannot be read. */
 export function readLabelColor(settings: SettingValues): string {
   const color = settings[LABEL_COLOR_INPUT_ID];
-  return isColorText(color) ? color : palette.textBright;
+  return isColorText(color) ? color : darkPalette.textBright;
 }
 
 /** The size a range writes its measures at, falling back to the offered default on a size it cannot read. */

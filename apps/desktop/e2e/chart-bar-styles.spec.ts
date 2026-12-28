@@ -153,12 +153,12 @@ function isRisingBody([red, green, blue]: readonly [number, number, number]): bo
   );
 }
 
-/** The widths of the rising bodies one row of the pane paints, its outermost runs left out. */
-function risingBodyWidthsOfRow(image: DecodedPng, row: number): number[] {
+/** The widths of the rising bodies one row of the plot area paints, its outermost runs left out. */
+function risingBodyWidthsOfRow(image: DecodedPng, row: number, scanWidth: number): number[] {
   const widths: number[] = [];
   let runStart = -1;
-  for (let column = 0; column <= image.width; column += 1) {
-    const inBody = column < image.width && isRisingBody(pixelAt(image, column, row));
+  for (let column = 0; column <= scanWidth; column += 1) {
+    const inBody = column < scanWidth && isRisingBody(pixelAt(image, column, row));
     if (inBody && runStart < 0) {
       runStart = column;
     }
@@ -176,8 +176,8 @@ function risingBodyWidthsOfRow(image: DecodedPng, row: number): number[] {
  * MIN_BAND_ROWS rows paint the same number of body pixels, which leaves out the one-pixel dotted quote
  * lines: their dashes add up-coloured pixels between the bodies on their own row only.
  */
-function drawnBodyWidths(image: DecodedPng): number[] {
-  const rows = Array.from({ length: image.height }, (_, row) => risingBodyWidthsOfRow(image, row));
+function drawnBodyWidths(image: DecodedPng, scanWidth: number): number[] {
+  const rows = Array.from({ length: image.height }, (_, row) => risingBodyWidthsOfRow(image, row, scanWidth));
   const pixelsPerRow = rows.map((widths) => widths.reduce((painted, width) => painted + width, 0));
   let widthsOfBandRow: number[] = [];
   let bandRowBodyPixels = 0;
@@ -191,11 +191,16 @@ function drawnBodyWidths(image: DecodedPng): number[] {
   return widthsOfBandRow;
 }
 
-/** The body widths one screenshot of the chart host measures right now. */
+/** The body widths one screenshot of the chart host's plot area measures right now, excluding the price scale. */
 async function paneBodyWidths(page: Page): Promise<number[]> {
   await waitTwoAnimationFrames(page);
-  const image = decodePng(await page.locator('.chart-host').screenshot());
-  return drawnBodyWidths(image);
+  const host = page.locator('.chart-host');
+  const hostBox = await host.boundingBox();
+  const plotBox = await host.locator('table tr').first().locator('td').nth(1).boundingBox();
+  const image = decodePng(await host.screenshot());
+  const scale = hostBox && hostBox.width > 0 ? image.width / hostBox.width : 1;
+  const plotRight = hostBox && plotBox ? Math.floor((plotBox.x + plotBox.width - hostBox.x) * scale) : image.width;
+  return drawnBodyWidths(image, Math.min(image.width, Math.max(0, plotRight)));
 }
 
 /** Waits for the pane to paint its bodies, then reports the widths one screenshot of it measures. */

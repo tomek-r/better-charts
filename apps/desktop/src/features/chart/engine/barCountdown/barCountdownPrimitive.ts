@@ -5,10 +5,10 @@ import type { RenderTarget } from '../surface/drawTarget';
 import { BarCountdownClock } from './barCountdownClock';
 import type { BrokerTime } from '../brokerTime/brokerTime';
 import { priceTagHeight, tagStackTops } from '../quotes/tagStack';
-import { paintTag, tagLayout } from '../text/priceTag';
+import { axisTagTextColor, paintTag, tagLayout } from '../text/priceTag';
 import { barCountdownDefaultOptions, type BarCountdownOptions, type BarCountdownState } from './barCountdownOptions';
 import { DEFAULT_TIMEFRAME } from '../../../../shared/bridge/timeframes';
-import { isTickBuiltInterval, ticksPerBarOf } from '../../../../shared/bridge/chartIntervals';
+import { isTickBuiltInterval, rangeTicksOf, ticksPerBarOf } from '../../../../shared/bridge/chartIntervals';
 
 /** The tag of an N-tick interval: the ticks the newest bar still needs, all of them once it is whole. */
 function ticksLeftText(ticksPerBar: number, newestBarTicks: number | undefined): string {
@@ -17,6 +17,23 @@ function ticksLeftText(ticksPerBar: number, newestBarTicks: number | undefined):
   }
   const ticksNeeded = ticksPerBar - newestBarTicks;
   return String(ticksNeeded > 0 ? ticksNeeded : ticksPerBar);
+}
+
+/** The tag of a range interval: the ticks of price the newest bar still needs to span, formatted as `<n>R`. */
+export function rangeLeftText(
+  rangeTicks: number,
+  newestBarSpan: number | undefined,
+  tickSize: number | undefined,
+): string {
+  if (newestBarSpan === undefined || tickSize === undefined) {
+    return '';
+  }
+  if (!Number.isFinite(newestBarSpan) || !Number.isFinite(tickSize) || newestBarSpan < 0 || tickSize <= 0) {
+    return '';
+  }
+  const currentTicks = Math.round(newestBarSpan / tickSize);
+  const ticksLeft = Math.max(0, rangeTicks - currentTicks);
+  return `${ticksLeft}R`;
 }
 
 /**
@@ -76,6 +93,8 @@ export class BarCountdownPrimitive extends ChartSeriesPrimitive {
     next.connected = state.connected;
     next.suspended = state.suspended;
     next.newestBarTicks = state.newestBarTicks;
+    next.newestBarSpan = state.newestBarSpan;
+    next.tickSize = state.tickSize;
     next.chartTypeBars = state.chartTypeBars;
     // Quotes arrive far more often than the label changes; compare before
     // asking the chart for a frame.
@@ -129,13 +148,14 @@ export class BarCountdownPrimitive extends ChartSeriesPrimitive {
     const layout = this.tagLayoutOf(text, font, fontSize);
     const height = priceTagHeight(fontSize);
     const top = Math.round(this.shownY - height / 2);
+    const backColor = this.options.backColor ?? palette.down;
     target.useMediaCoordinateSpace(({ context }) => {
       paintTag(context, {
         layout,
         width: layout.width,
         font,
-        backColor: this.options.backColor ?? palette.down,
-        textColor: this.options.textColor ?? palette.text,
+        backColor,
+        textColor: this.options.textColor ?? axisTagTextColor(backColor),
         top,
         height,
       });
@@ -159,8 +179,9 @@ export class BarCountdownPrimitive extends ChartSeriesPrimitive {
 
   /**
    * Whether the tag counts down a time, which needs the wake-up timer: a chart type's bar closes on the move that
-   * draws it and a tick-built bar on its ticks, so neither has a moment to count down to. An N-tick bar's tag counts
-   * ticks instead, which change only with a bar update that already repaints.
+   * draws it, an N-tick bar on its ticks and a range bar on the ticks of price it spans, so none of them has a
+   * moment on the clock to count down to. Tick counts and price spans change only with a bar update, which already
+   * repaints.
    */
   private countsDown(): boolean {
     return this.tagLive() && !isTickBuiltInterval(this.state.timeframe);
@@ -174,10 +195,14 @@ export class BarCountdownPrimitive extends ChartSeriesPrimitive {
 
   /** Countdown text for the current broker second, ignoring visibility. */
   private tagText(): string {
-    const { symbol, barTimeSeconds, timeframe, newestBarTicks } = this.state;
+    const { symbol, barTimeSeconds, timeframe, newestBarTicks, newestBarSpan, tickSize } = this.state;
     const ticksPerBar = ticksPerBarOf(timeframe);
     if (ticksPerBar !== undefined) {
       return this.tagLive() ? ticksLeftText(ticksPerBar, newestBarTicks) : '';
+    }
+    const rangeTicks = rangeTicksOf(timeframe);
+    if (rangeTicks !== undefined) {
+      return this.tagLive() ? rangeLeftText(rangeTicks, newestBarSpan, tickSize) : '';
     }
     return this.countsDown() ? this.clock.text(symbol, barTimeSeconds, timeframe) : '';
   }

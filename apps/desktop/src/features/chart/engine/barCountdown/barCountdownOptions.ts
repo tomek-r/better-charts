@@ -33,6 +33,10 @@ export interface BarCountdownState {
   barTimeSeconds?: number;
   /** The ticks the newest bar groups, which an N-tick interval counts its tag down from. */
   newestBarTicks?: number;
+  /** Price span (high - low) of the newest bar, which a range interval counts its tag down from. */
+  newestBarSpan?: number;
+  /** The symbol's strictly positive tick size in price units, used to measure a range bar's span in ticks. */
+  tickSize?: number;
   /** Price whose axis tag the countdown sits under (the Bid line). */
   anchorPrice?: number;
   /** The other side of the spread, so the countdown can clear the Bid tag. */

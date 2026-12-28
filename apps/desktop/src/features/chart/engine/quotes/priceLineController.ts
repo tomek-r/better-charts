@@ -4,6 +4,7 @@ import { orderOverlayId } from '../trading/overlayIds';
 import { DEFAULT_TRADING_DISPLAY_OPTIONS } from '../trading/tradingDisplayOptions';
 import { TRADING_COLORS } from '../trading/tradingOverlayDrawing';
 import { orderExitPrices } from '../trading/positionDragPreview';
+import { axisTagTextColor } from '../text/priceTag';
 import {
   defaultChartScalesAppearance,
   drawsBidAskLabels,
@@ -15,7 +16,6 @@ import {
 import { quoteOnDrawnClose, type QuotePrices } from './drawnQuote';
 import type { PriceAxisTagsPrimitive } from './priceAxisTagsPrimitive';
 import { isPositiveFinite } from '../../../../shared/finiteNumber';
-import { palette } from '../../../../shared/theme/palette';
 
 /** The ids the Bid/Ask pair is drawn under, so the setting can take the two away again. */
 const ASK_QUOTE_LINE_ID = 'bid-ask:ask';
@@ -181,6 +181,7 @@ export class PriceLineController {
       this.nativePriceLines.delete(id);
     }
     for (const [id, { price, color, label, lineVisible }] of desired) {
+      const axisLabelTextColor = axisTagTextColor(color);
       const existing = this.nativePriceLines.get(id);
       if (existing) {
         const options = existing.options();
@@ -188,7 +189,7 @@ export class PriceLineController {
           options.price !== price ||
           options.color !== color ||
           options.axisLabelColor !== color ||
-          options.axisLabelTextColor !== palette.text ||
+          options.axisLabelTextColor !== axisLabelTextColor ||
           options.axisLabelVisible !== label ||
           options.lineVisible !== lineVisible
         ) {
@@ -196,7 +197,7 @@ export class PriceLineController {
             price,
             color,
             axisLabelColor: color,
-            axisLabelTextColor: palette.text,
+            axisLabelTextColor,
             axisLabelVisible: label,
             lineVisible,
           });
@@ -213,7 +214,7 @@ export class PriceLineController {
             lineVisible,
             axisLabelVisible: label,
             axisLabelColor: color,
-            axisLabelTextColor: palette.text,
+            axisLabelTextColor,
             title: '',
           }),
         );

@@ -1,0 +1,169 @@
+/* Date and time pickers: a text field with a toggle, and the calendar or the slot list that toggle opens. Both
+   popups are portalled to the body and fixed to the window, so they cannot inherit the field's size and are styled
+   on their own. */
+
+.date-picker {
+  position: relative;
+  display: block;
+}
+
+/* Room on the right for the toggle, which sits over the field's own end. Its look is shared with the select's button
+   in select.css. */
+.date-picker-input {
+  display: block;
+  padding: 7px 32px 7px 9px;
+}
+
+.date-picker-input[aria-invalid='true'] {
+  border-color: var(--color-sell-border);
+}
+
+.date-picker-toggle {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: flex;
+  padding: 4px;
+  border: none;
+  border-radius: calc(var(--border-radius) - 3px);
+  color: var(--color-muted-strong);
+  background: transparent;
+  transform: translateY(-50%);
+  cursor: pointer;
+}
+
+.date-picker-toggle:hover {
+  color: var(--color-text);
+}
+
+/* The shared outline frame carries only its 24-unit viewBox, so the toggle gives the icon the box it fills. */
+.date-picker-toggle-icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* A date field and a time field side by side: the date takes two thirds of the room and the time the rest, which is
+   all the `HH:MM` it reads. */
+.date-time-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+/* Both fields fill their column rather than their own intrinsic width, so the pair spans what a lone field would. */
+.date-time-picker .date-picker-input {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.date-picker-calendar {
+  padding: 8px;
+  font-size: 15px;
+}
+
+.date-picker-calendar-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* The title takes the room between the arrows, which stay at the row's ends. */
+.date-picker-calendar-title {
+  flex: 1 1 auto;
+  margin: 0;
+  color: var(--color-text-bright);
+  font-size: 15px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.date-picker-month-button {
+  display: flex;
+  padding: 4px;
+  border: none;
+  border-radius: calc(var(--border-radius) - 3px);
+  color: var(--color-muted-strong);
+  background: transparent;
+  cursor: pointer;
+}
+
+.date-picker-month-button:hover {
+  color: var(--color-text);
+  background: var(--color-raised);
+}
+
+/* The shared caret points down; a quarter turn aims it at the month it leads to. */
+.date-picker-month-icon.is-previous {
+  transform: rotate(90deg);
+}
+
+.date-picker-month-icon.is-next {
+  transform: rotate(-90deg);
+}
+
+.date-picker-grid {
+  border-collapse: collapse;
+}
+
+/* No cell padding: a day's square lines up exactly under its weekday heading. */
+.date-picker-grid th,
+.date-picker-cell {
+  padding: 0;
+}
+
+.date-picker-grid th {
+  width: 32px;
+  height: 24px;
+  color: var(--color-muted);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
+}
+
+.date-picker-day {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: calc(var(--border-radius) - 3px);
+  color: var(--color-text);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.date-picker-day:hover {
+  background: var(--color-raised);
+}
+
+.date-picker-day[data-outside='true'] {
+  color: var(--color-muted);
+}
+
+/* Today's ring is drawn inside the day, so it takes no room and never shifts the grid. */
+.date-picker-day[data-today='true'] {
+  box-shadow: inset 0 0 0 1px var(--color-accent-border);
+}
+
+.date-picker-cell[aria-selected='true'] .date-picker-day {
+  color: var(--color-text-bright);
+  background: var(--color-accent-fill);
+}
+
+.date-picker-day:focus-visible,
+.date-picker-month-button:focus-visible,
+.date-picker-toggle:focus-visible {
+  outline: 2px solid var(--color-accent-ring);
+}
+
+/* The time list is portalled to the body, so the field does not size it: it stays as narrow as its slots need and
+   scrolls once it would grow past a screenful of them. */
+.time-picker-list {
+  width: max-content;
+  max-height: 240px;
+  overflow-y: auto;
+}

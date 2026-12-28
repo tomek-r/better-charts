@@ -359,6 +359,8 @@ export class ChartController {
     }
     this.readouts.refresh();
   }
+  /** The symbol's tick size, which a range bar's countdown measures the newest bar's span in ticks with. */
+  setTickSize = (tickSize: number | undefined): void => this.readouts.setTickSize(tickSize);
   /** Shows every bar in `zone`'s wall clock; broker time until the broker offset is known. */
   setTimeZone = (zone: string, brokerUtcOffsetMinutes: number | null): void =>
     this.readouts.setTimeZone(zone, brokerUtcOffsetMinutes);

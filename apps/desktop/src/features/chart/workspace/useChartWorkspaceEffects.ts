@@ -6,7 +6,7 @@ import { indicatorStatusLineWords } from '../../indicators/indicatorLegendTitle'
 import { Mt5DataAdapter } from '../engine/bars/mt5DataAdapter';
 import { bridgeIdentityKey } from '../../../shared/bridge/bridgeIdentity';
 import { isStaleMarketQuote, marketStatusLabel, marketStatusOf, sessionOfSymbol } from '../engine/legend/marketStatus';
-import { quoteDigits } from '../../../shared/format';
+import { positiveTickSize, quoteDigits } from '../../../shared/format';
 import { useNotifyError } from '../../../shared/ui/notification/ErrorNotifications';
 import { popupOwnsKeyboard, toolFlyoutOpen } from '../../../shared/ui/popup/popupKeyboardOwnership';
 import { createMt5HistoryTransport } from '../../bridge/market/mt5HistoryTransport';
@@ -354,6 +354,11 @@ export function useChartWorkspaceChartEffects(
     const description = instrument?.symbol === snapshot.symbol ? instrument?.description : undefined;
     chart.current?.statusLine().setSymbolDescription(description);
   }, [chart, instrument?.description, instrument?.symbol, snapshot.symbol]);
+  // A range bar's countdown measures its span in the symbol's ticks: metadata of another symbol measures nothing.
+  useEffect(() => {
+    const tickSize = instrument?.symbol === snapshot.symbol ? positiveTickSize(instrument?.tickSize) : undefined;
+    chart.current?.setTickSize(tickSize);
+  }, [chart, instrument?.symbol, instrument?.tickSize, snapshot.symbol]);
   useEffect(() => {
     setPendingModification(undefined);
   }, [setPendingModification, snapshot.symbol, snapshot.timeframe]);

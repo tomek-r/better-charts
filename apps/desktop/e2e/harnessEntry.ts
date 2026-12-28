@@ -3,6 +3,7 @@ import '../src/styles.css';
 
 const harnessLoaders = {
   drawingSettings: () => import('./helpers/drawingSettingsHarness'),
+  datePicker: () => import('./helpers/datePickerHarness'),
   fieldStore: () => import('./helpers/fieldStoreHarness'),
   modalDialog: () => import('./helpers/modalDialogHarness'),
   providerIsolation: () => import('./helpers/providerIsolationHarness'),

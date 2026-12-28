@@ -5,11 +5,10 @@ import type {
   SeriesAttachedParameter,
   Time,
 } from 'lightweight-charts';
-import { palette } from '../../../../shared/theme/palette';
 import { ChartSeriesPrimitive } from '../surface/chartSeriesPrimitive';
 import { defaultChartScalesAppearance } from '../surface/chartScalesAppearance';
 import type { RenderTarget } from '../surface/drawTarget';
-import { paintTag, tagLayout, type TagLayout } from '../text/priceTag';
+import { axisTagTextColor, paintTag, tagLayout, type TagLayout } from '../text/priceTag';
 import { priceTagHeight, tagStackTops } from './tagStack';
 
 /**
@@ -333,13 +332,14 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
     }
     const texts = this.tagTexts();
     const height = priceTagHeight(this.labelFontSize());
+    const backColor = side === 'ask' ? this.options.askColor : this.options.bidColor;
     target.useMediaCoordinateSpace(({ context }) => {
       paintTag(context, {
         layout: texts.layouts[side],
         width: this.boxWidth(texts, side),
         font: texts.font,
-        backColor: side === 'ask' ? this.options.askColor : this.options.bidColor,
-        textColor: palette.text,
+        backColor,
+        textColor: axisTagTextColor(backColor),
         top: Math.round(centre - height / 2),
         height,
       });

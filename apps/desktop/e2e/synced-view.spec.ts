@@ -105,10 +105,25 @@ function viewWithBars(barCount: number): { pane: FakePane; view: SyncedView } {
   return { pane, view: new SyncedView(pane) };
 }
 
+/** The slots the pane was asked to show, as `first-last` text such as `2-5`. */
+function shownSlots(pane: FakePane): string[] {
+  return pane.shownSpans.map(({ first, last }) => `${first}-${last}`);
+}
+
 /** A view of one page of bars whose pane shows these slots. */
 function viewShowing(first: number, last: number): { pane: FakePane; view: SyncedView } {
   const { pane, view } = viewWithBars(SLOTS_PER_PAGE);
   pane.visible = { from: first, to: last };
+  return { pane, view };
+}
+
+/** A twelve-bar view following slots 2-5 once the live edge appended a bar and moved its view. */
+function viewAfterNewBar(): { pane: FakePane; view: SyncedView } {
+  const { pane, view } = viewWithBars(12);
+  view.followRange(slotRange(2, 5));
+  pane.appendBars(1);
+  // A chart that follows the live edge moves its view when a bar arrives.
+  pane.visible = { from: 3, to: 6 };
   return { pane, view };
 }
 
@@ -211,27 +226,42 @@ test('a range reaching before the oldest bar asks for a page and shows nothing y
   expect(pane.shownSpans).toEqual([]);
 });
 
-test('the followed range is shown again after a bar is appended', () => {
-  const { pane, view } = viewWithBars(12);
-  view.followRange(slotRange(2, 5));
+test('a one-shot range pages older history, frames the range and does not follow a later bar', () => {
+  const { pane, view } = viewWithBars(4);
+  view.showRange({ fromSeconds: barTime(0) - 900, toSeconds: barTime(3) });
+  expect(pane.olderRequests).toBe(1);
+  expect(pane.shownSpans).toEqual([]);
+
+  answerOlderPage(pane, view, 4);
+  expect(pane.shownSpans).toEqual([{ first: 1, last: 7 }]);
+
+  // The range was asked for once, so a bar arriving later leaves the pane where the user left it.
   pane.appendBars(1);
-  // A chart that follows the live edge moves its view when a bar arrives.
-  pane.visible = { from: 3, to: 6 };
+  pane.visible = { from: 0, to: 9 };
   view.barsChanged();
-  expect(pane.shownSpans).toEqual([
-    { first: 2, last: 5 },
-    { first: 2, last: 5 },
-  ]);
+  expect(pane.shownSpans).toEqual([{ first: 1, last: 7 }]);
+});
+
+test('asking for the same range twice frames it again', () => {
+  const { pane, view } = viewWithBars(12);
+
+  view.showRange(slotRange(2, 5));
+  view.showRange(slotRange(2, 5));
+
+  expect(shownSlots(pane)).toEqual(['2-5', '2-5']);
+});
+
+test('the followed range is shown again after a bar is appended', () => {
+  const { pane, view } = viewAfterNewBar();
+  view.barsChanged();
+  expect(shownSlots(pane)).toEqual(['2-5', '2-5']);
 });
 
 test('the followed range is dropped once the user takes the view', () => {
-  const { pane, view } = viewWithBars(12);
-  view.followRange(slotRange(2, 5));
+  const { pane, view } = viewAfterNewBar();
   view.viewTaken();
-  pane.appendBars(1);
-  pane.visible = { from: 3, to: 6 };
   view.barsChanged();
-  expect(pane.shownSpans).toEqual([{ first: 2, last: 5 }]);
+  expect(shownSlots(pane)).toEqual(['2-5']);
 });
 
 test('followRange(null) stops following', () => {
