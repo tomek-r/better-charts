@@ -44,6 +44,7 @@ import { ChartIndicators } from '../indicators/chartIndicators';
 import { IndicatorSelection } from '../indicators/indicatorSelection';
 import type { IndicatorLegendCommands } from '../legend/indicatorLegend';
 import { ChartLiveBars } from './chartLiveBars';
+import { HiddenChartUpdates, type LiveQuote } from './hiddenChartUpdates';
 import type { ChartTypeBarSource } from '../bars/chartTypeBars';
 import { createChartTypeBars } from './chartTypeWiring';
 
@@ -91,6 +92,18 @@ export class ChartController {
   private removed = false;
   private readonly appearance: ChartAppearanceController;
   private readonly liveBars: ChartLiveBars;
+  // The live bars and price lines are assigned in the constructor, so these draws read them when called.
+  private drawLiveBar = (candle: Candle): void => this.liveBars.update(candle);
+  private drawQuote = ({ ask, bid, snapshot }: LiveQuote): void => {
+    const priceChanged = this.priceLines.setBidAsk(ask, bid);
+    if (snapshot) {
+      this.readouts.setQuoteClock(snapshot);
+    }
+    if (priceChanged || snapshot !== undefined) {
+      this.scales.syncCountdown();
+    }
+  };
+  private readonly liveUpdates = new HiddenChartUpdates({ candle: this.drawLiveBar, quote: this.drawQuote });
   private readonly view: ViewportController;
   private readonly tools: ChartToolSet;
   /** Pointer and selection commands for the active tool; the same tool set, narrowed to what input routing needs. */
@@ -241,7 +254,11 @@ export class ChartController {
     }
   }
 
-  setDevTestVisible = (visible: boolean): void => this.devTestApiHandle?.setVisible(visible);
+  /** Whether the chart is on screen; behind another tab it draws each bar once, when that bar closes. */
+  setVisible = (visible: boolean): void => {
+    this.liveUpdates.setVisible(visible);
+    this.devTestApiHandle?.setVisible(visible);
+  };
   /**
    * Set by the session hook: request a page of bars strictly older than this epoch-millisecond boundary.
    * The hook owns the request; the chart only decides that the user revealed a gap worth filling.
@@ -264,6 +281,7 @@ export class ChartController {
    * chart draws are the ones the chart type makes of them, which arrive later.
    */
   replaceHistory(candles: readonly Candle[], options: ReplaceHistoryOptions = {}): boolean {
+    this.liveUpdates.discardCandle();
     const viewportMode = options.viewportMode ?? HistoryViewportMode.Reset;
     // Steps taken over the bars of one timeframe frame slots of that timeframe; another one's are gone with it.
     if (options.timeframe !== undefined && options.timeframe !== this.data.timeframe) {
@@ -275,7 +293,7 @@ export class ChartController {
     return this.history.replace(candles, options);
   }
 
-  updateCandle = (candle: Candle): void => this.liveBars.update(candle);
+  updateCandle = (candle: Candle): void => this.liveUpdates.candle(candle);
 
   candleUpdateCount = (): number => this.liveBars.updateCount();
 
@@ -330,7 +348,10 @@ export class ChartController {
   baseBarsFor = (bars: number): number => this.chartTypeBars.baseBarsFor(bars);
 
   /** The newest of the chart's own candles, at most `limit`, copied. */
-  newestCandles = (limit: number): readonly Candle[] => this.chartTypeBars.newestCandles(limit);
+  newestCandles = (limit: number): readonly Candle[] => {
+    this.liveUpdates.catchUpBars();
+    return this.chartTypeBars.newestCandles(limit);
+  };
 
   /** Calls back once the bars handed over last are on screen, which a chart type computes first. */
   afterBarsDrawn = (callback: () => void): void => this.chartTypeBars.afterBarsDrawn(callback);
@@ -446,19 +467,9 @@ export class ChartController {
   }
   /** Re-applies theme-sensitive palette colors across chart overlays, masks, and axis primitives. */
   refreshTheme = (): void => this.onRefreshTheme();
-  /**
-   * Applies one live quote: the Bid/Ask prices, the broker clock the quote carries and the countdown tag that
-   * counts it. The countdown resyncs once for the tick, and only when something it reads moved.
-   */
-  applyQuote(ask: number | undefined, bid: number | undefined, quote?: QuoteSnapshot): void {
-    const priceChanged = this.priceLines.setBidAsk(ask, bid);
-    if (quote) {
-      this.readouts.setQuoteClock(quote);
-    }
-    if (priceChanged || quote !== undefined) {
-      this.scales.syncCountdown();
-    }
-  }
+  /** Applies one live quote at once while visible; a hidden chart holds only the newest one. */
+  applyQuote = (ask: number | undefined, bid: number | undefined, quote?: QuoteSnapshot): void =>
+    this.liveUpdates.quote({ ask, bid, snapshot: quote });
   /** The quote's prices alone, on the same hot path as applyQuote: an unchanged pair repaints nothing. */
   setBidAskPrices = (ask?: number, bid?: number): void => this.applyQuote(ask, bid);
   setQuoteClock(quote?: QuoteSnapshot): void {

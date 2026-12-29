@@ -177,7 +177,7 @@ export function useChartWorkspaceInitEffects(
     const build = takeBackChart(teardownRecord, buildTarget) ?? buildChart(buildTarget);
     chartRef.current = build.instance ?? null;
     adapterRef.current = build.adapter;
-    build.instance?.setDevTestVisible(visibleRef.current);
+    build.instance?.setVisible(visibleRef.current);
     const preloaded = preloadedSavedBarsRef?.current;
     if (preloadedSavedBarsRef !== undefined && preloaded !== undefined) {
       if (build.instance !== undefined && build.instance.getData().length === 0) {
@@ -231,8 +231,12 @@ export function useChartWorkspaceInitEffects(
   ]);
   useLayoutEffect(() => {
     visibleRef.current = visible;
-    chartRef.current?.setDevTestVisible(visible);
-  }, [chartRef, visible]);
+    try {
+      chartRef.current?.setVisible(visible);
+    } catch {
+      setChartError('Live bar could not be rendered.');
+    }
+  }, [chartRef, setChartError, visible]);
   useEffect(() => {
     const cancelTool = (event: KeyboardEvent) => {
       if (
