@@ -283,6 +283,24 @@ fn max_ticks_keeps_oldest_ticks_and_marks_incomplete() {
 }
 
 #[test]
+fn max_ticks_caps_ticks_across_neighbouring_blocks() {
+    let store = in_memory_store();
+    save(
+        &store,
+        &page(&[1_000, 1_500], (1_000, 2_000)),
+        SETTLED_BEFORE_MS,
+    );
+    save(
+        &store,
+        &page(&[2_000, 2_500], (2_000, 3_000)),
+        SETTLED_BEFORE_MS,
+    );
+    let answered = answer(&store, (1_000, 3_000), 3).expect("covered range");
+    assert_eq!(answered.ticks.len(), 3);
+    assert!(!answered.complete);
+}
+
+#[test]
 fn other_account_or_symbol_answers_none() {
     let store = in_memory_store();
     save(&store, &page(&[1_000], (1_000, 2_000)), SETTLED_BEFORE_MS);

@@ -380,3 +380,41 @@ fn opening_and_rebuilt_draws_reset_total_trades_and_drop_stale_cache() {
     assert_eq!(footprints.total_trades(), 2);
     assert_eq!(closed_open_ms(&mut footprints), vec![200_000]);
 }
+
+#[test]
+fn trimming_to_exact_total_trades_budget_evicts_nothing() {
+    let mut footprints = footprints_with_opening();
+    assert_eq!(footprints.total_trades(), 4);
+
+    footprints.trim_to_budget(4);
+
+    assert_eq!(
+        footprints.total_trades(),
+        4,
+        "a bar is only evicted once the trades held exceed the budget"
+    );
+    assert_eq!(closed_open_ms(&mut footprints), vec![100_000, 101_000]);
+}
+
+#[test]
+fn trimming_a_single_bar_to_a_budget_of_one_keeps_every_trade() {
+    let mut footprints = TickBarFootprints::default();
+    footprints.apply_draw(&mut draw(
+        DrawPhase::Opening,
+        vec![bar(100, "1.0")],
+        vec![vec![
+            trade(100_000, "1.0"),
+            trade(100_001, "1.0"),
+            trade(100_002, "1.0"),
+        ]],
+    ));
+    assert_eq!(footprints.total_trades(), 3);
+
+    footprints.trim_to_budget(1);
+
+    assert_eq!(
+        footprints.total_trades(),
+        3,
+        "the one bar the chart still forms holds more trades than the budget and stays whole"
+    );
+}

@@ -160,16 +160,13 @@ pub(crate) async fn handle_connection(
         // writes no page for it.
         if needs_stream_check {
             answer_streamed_reads(&state, &events, &session_id);
-            needs_stream_check = false;
         }
-        if needs_outbound_flush {
-            if flush_outbound(&mut stream, &state, &adapter, &session_id)
+        if needs_outbound_flush
+            && flush_outbound(&mut stream, &state, &adapter, &session_id)
                 .await
                 .is_err()
-            {
-                break;
-            }
-            needs_outbound_flush = false;
+        {
+            break;
         }
         let remaining = HEARTBEAT_TIMEOUT.saturating_sub(last_heartbeat.elapsed());
         let message = tokio::select! {
@@ -252,7 +249,7 @@ pub(crate) async fn handle_connection(
             MessageType::TickStream => tick_stream(&inbound, message).await,
             _ => answer_value_frame(&mut stream, &inbound, message, &mut last_heartbeat).await,
         };
-        needs_stream_check |= matches!(
+        needs_stream_check = matches!(
             message_type,
             MessageType::TickStream
                 | MessageType::QuoteUpdate
@@ -260,7 +257,7 @@ pub(crate) async fn handle_connection(
                 | MessageType::TickFootprintHistorySnapshot
                 | MessageType::HistorySnapshot
         );
-        needs_outbound_flush |= !matches!(
+        needs_outbound_flush = !matches!(
             message_type,
             MessageType::TickStream
                 | MessageType::QuoteUpdate

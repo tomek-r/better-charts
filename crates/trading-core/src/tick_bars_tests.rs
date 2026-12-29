@@ -1882,3 +1882,37 @@ fn forming_range_bar_bounds_that_overflow_decimal_do_not_break_or_panic() {
     assert_eq!(lower_bars[0].low, Decimal::MIN);
     assert_eq!(lower_bars[0].volume, 2);
 }
+
+#[test]
+fn a_breaking_tick_reaches_the_last_whole_span_bound_it_jumped() {
+    let first_bound = dec("1.0850");
+    let span = dec("0.0010");
+
+    // A tick exactly one span away adds no step, a tick a whole number of spans away stops on the
+    // last of them, and a tick between two spans stops on the one before it.
+    let upper_prices = [
+        ("1.0860", "1.0850"),
+        ("1.0870", "1.0860"),
+        ("1.0875", "1.0870"),
+    ];
+    for (price, expected) in upper_prices {
+        assert_eq!(
+            last_upper_bound(first_bound, dec(price), span),
+            dec(expected),
+            "an up-break to {price} reaches the {expected} bound"
+        );
+    }
+
+    let lower_prices = [
+        ("1.0840", "1.0850"),
+        ("1.0830", "1.0840"),
+        ("1.0825", "1.0830"),
+    ];
+    for (price, expected) in lower_prices {
+        assert_eq!(
+            last_lower_bound(first_bound, dec(price), span),
+            dec(expected),
+            "a down-break to {price} reaches the {expected} bound"
+        );
+    }
+}

@@ -163,7 +163,8 @@ impl TickChunk {
 
     /// Every tick the chunk encodes, oldest first, rebuilt as it was kept.
     pub(super) fn iter_priced(&self) -> impl Iterator<Item = PricedTick> + '_ {
-        ChunkTicks::new(self)
+        let mut cursor = ChunkTicks::new(self);
+        (0..self.len).map(move |index| cursor.read_next(index))
     }
 
     /// The bytes the chunk is allocated in: the bytes its ticks encode in and the trades kept whole
@@ -225,9 +226,6 @@ impl TickChunk {
     /// Appends the scale and the mantissa delta of `tick`'s trade volume, while `header` says a
     /// volume moved and the scale or the mantissa with it.
     fn push_volume_delta(&mut self, tick: &PricedTick, header: u8) {
-        if header & FLAG_NONZERO_VOLUME == 0 {
-            return;
-        }
         let volume = trade_volume(tick.trade);
         if header & FLAG_VOL_SCALE_CHANGED != 0 {
             self.bytes.push(scale_u8(volume));
@@ -275,8 +273,6 @@ struct ChunkTicks<'chunk> {
     chunk: &'chunk TickChunk,
     /// Where in the chunk's bytes the next tick's header stands.
     byte_cursor: usize,
-    /// How many ticks were read back.
-    read: usize,
     /// Where in the chunk's overrides the next trade kept whole stands.
     override_cursor: usize,
     /// The values of the tick read before, which the next tick's deltas are counted from.
@@ -293,7 +289,6 @@ impl<'chunk> ChunkTicks<'chunk> {
         Self {
             chunk,
             byte_cursor: 0,
-            read: 0,
             override_cursor: 0,
             prev_time_ms: 0,
             prev_price_mantissa: 0,
@@ -373,28 +368,20 @@ impl<'chunk> ChunkTicks<'chunk> {
             side,
         })
     }
-}
 
-impl Iterator for ChunkTicks<'_> {
-    type Item = PricedTick;
-
-    fn next(&mut self) -> Option<PricedTick> {
-        if self.read >= self.chunk.len {
-            return None;
-        }
-        let index = self.read;
-        self.read += 1;
+    /// Reads the tick at `index` from the chunk's byte cursor.
+    fn read_next(&mut self, index: usize) -> PricedTick {
         let header = self.chunk.bytes[self.byte_cursor];
         self.byte_cursor += 1;
         let time_ms = self.read_time(header);
         let price = self.read_price(header);
         let volume = self.read_volume(header);
         let trade = self.trade_at(index, time_ms, price, header, volume);
-        Some(PricedTick {
+        PricedTick {
             time_ms,
             price,
             trade,
-        })
+        }
     }
 }
 
@@ -457,11 +444,9 @@ impl HeldTicks {
         if let Some(chunk) = self.chunks.back_mut() {
             let room = CHUNK_MAX_TICKS.saturating_sub(chunk.len());
             let taken = rest.len().min(room);
-            if taken > 0 {
-                chunk.push_slice(&rest[..taken]);
-                self.total_len += taken;
-                rest = &rest[taken..];
-            }
+            chunk.push_slice(&rest[..taken]);
+            self.total_len += taken;
+            rest = &rest[taken..];
         }
         for piece in rest.chunks(CHUNK_MAX_TICKS) {
             let mut chunk = TickChunk::new();
@@ -580,7 +565,11 @@ fn decimal_of(mantissa: i128, scale: u8) -> Decimal {
 /// The `i64` a time delta holds: the encoder writes the difference of two `i64` instants, so a delta
 /// past that range means a damaged chunk, and the instant then stays at the end of its range.
 fn time_delta_i64(delta: i128) -> i64 {
-    i64::try_from(delta).unwrap_or(if delta < 0 { i64::MIN } else { i64::MAX })
+    i64::try_from(delta).unwrap_or(if delta.is_negative() {
+        i64::MIN
+    } else {
+        i64::MAX
+    })
 }
 
 /// Appends `value` to `bytes` as an unsigned varint: seven bits a byte, the top bit set while more
@@ -601,7 +590,7 @@ fn push_varint(mut value: u128, bytes: &mut Vec<u8>) {
 fn read_varint(bytes: &[u8], cursor: &mut usize) -> u128 {
     let mut value = 0u128;
     let mut shift = 0u32;
-    loop {
+    for _ in 0..MAX_VARINT_BYTES {
         let byte = bytes[*cursor];
         *cursor += 1;
         value |= u128::from(byte & VARINT_PAYLOAD_MASK) << shift;
@@ -610,6 +599,7 @@ fn read_varint(bytes: &[u8], cursor: &mut usize) -> u128 {
         }
         shift += VARINT_PAYLOAD_BITS;
     }
+    value
 }
 
 /// The zigzag encoding of `value`: a signed value folded so a small magnitude of either sign makes a
@@ -980,5 +970,85 @@ mod tests {
             allocated < HELD_TICK_BYTE_BUDGET * REALISTIC_TICKS,
             "{REALISTIC_TICKS} ticks take {allocated} bytes, past {HELD_TICK_BYTE_BUDGET} bytes a tick"
         );
+    }
+
+    #[test]
+    fn prepending_an_empty_chunk_leaves_held_chunks_unchanged() {
+        let mut held = HeldTicks::from_priced(ticks_apart(2, FIRST_TICK_MS, "25001.75"));
+
+        held.prepend_chunks(vec![TickChunk::new()]);
+
+        assert_eq!(
+            held.chunks.len(),
+            1,
+            "a chunk holding no tick is not put in front of the ticks held"
+        );
+        assert_eq!(held.len(), 2);
+        assert_eq!(held.first_time_ms(), Some(FIRST_TICK_MS));
+    }
+
+    #[test]
+    fn full_chunk_seals_and_partial_trailing_chunk_stays_open_for_extend() {
+        let full = ticks_apart(
+            i64::try_from(CHUNK_MAX_TICKS).expect("a chunk's tick count an i64 counts"),
+            FIRST_TICK_MS,
+            "25001.75",
+        );
+        let mut sealed = HeldTicks::new();
+        sealed.extend_from_priced(&full);
+
+        assert_eq!(sealed.chunks.len(), 1);
+        let (sealed_bytes, sealed_capacity) = held_chunk_bytes(&sealed);
+        assert_eq!(
+            sealed_capacity, sealed_bytes,
+            "a chunk full of ticks is sealed and hands the room it kept spare back"
+        );
+
+        let mut partial = HeldTicks::new();
+        partial.extend_from_priced(&ticks_apart(20, FIRST_TICK_MS, "25001.75"));
+
+        assert_eq!(partial.chunks.len(), 1);
+        let (held_bytes, capacity) = held_chunk_bytes(&partial);
+        assert!(
+            capacity > held_bytes,
+            "the chunk a walk is still filling keeps room spare: {capacity} bytes for {held_bytes}"
+        );
+
+        partial.extend_from_priced(&ticks_apart(5, FIRST_TICK_MS + 20, "25001.75"));
+
+        assert_eq!(
+            partial.chunks.len(),
+            1,
+            "the newest chunk still holds room, so the ticks stay in it"
+        );
+        assert_eq!(partial.len(), 25);
+    }
+
+    /// The bytes the only chunk of `held` encodes in, and the room it is allocated in.
+    fn held_chunk_bytes(held: &HeldTicks) -> (usize, usize) {
+        let bytes = &held.chunks[0].bytes;
+        (bytes.len(), bytes.capacity())
+    }
+
+    #[test]
+    fn time_delta_clamps_out_of_range_values_to_their_signed_bound() {
+        assert_eq!(
+            time_delta_i64(i128::from(i64::MIN) - 1),
+            i64::MIN,
+            "a delta below the range of an i64 stays at the earliest instant"
+        );
+        assert_eq!(
+            time_delta_i64(i128::from(i64::MAX) + 1),
+            i64::MAX,
+            "a delta above the range of an i64 stays at the latest instant"
+        );
+    }
+
+    #[test]
+    fn zigzag_encodes_and_decodes_zero_and_signed_values() {
+        assert_eq!(zigzag_encode(0), 0);
+        assert_eq!(zigzag_decode(0), 0);
+        assert_eq!(zigzag_encode(-1), 1);
+        assert_eq!(zigzag_encode(1), 2);
     }
 }

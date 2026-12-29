@@ -1202,20 +1202,16 @@ fn break_bars_downwards(forming: TickBar, step: RangeStep, span: Decimal) -> (Ti
 /// The last upper bound an up-breaking tick reaches, counted on from the bound its bar closes on a
 /// span at a time: the ranges the tick jumps over get no bar at all, because nothing traded there.
 fn last_upper_bound(first_bound: Decimal, price: Decimal, span: Decimal) -> Decimal {
-    let mut bound = first_bound;
-    while price - bound > span {
-        bound += span;
-    }
-    bound
+    let excess = price - first_bound;
+    let steps = (excess / span).ceil() - Decimal::ONE;
+    first_bound + span * steps
 }
 
 /// Mirror of [`last_upper_bound`] for a tick that breaks downwards.
 fn last_lower_bound(first_bound: Decimal, price: Decimal, span: Decimal) -> Decimal {
-    let mut bound = first_bound;
-    while bound - price > span {
-        bound -= span;
-    }
-    bound
+    let excess = first_bound - price;
+    let steps = (excess / span).ceil() - Decimal::ONE;
+    first_bound - span * steps
 }
 
 /// The bar a breaking tick opens on the bound the range reached: `bound` is its

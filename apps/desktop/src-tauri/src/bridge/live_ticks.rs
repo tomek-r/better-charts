@@ -814,4 +814,133 @@ mod tests {
             .expect("the newest tick of the burst is kept");
         assert_eq!(times(&kept), [burst_to_ms - 1]);
     }
+
+    #[test]
+    fn a_pinned_bound_holding_one_tick_past_the_ceiling_keeps_a_page_of_them() {
+        let last_ms =
+            i64::try_from(MAX_STREAM_TICKS).expect("a page of ticks fits a span of ms") + 1;
+        let tick_times: Vec<i64> = (1..=last_ms).collect();
+        let mut stream = LiveTickStream::default();
+        stream.retain_from(Some(1));
+
+        stream.extend(&frame(SYMBOL, 1, last_ms + 1, &tick_times));
+
+        assert_eq!(
+            stream.len(),
+            MAX_STREAM_TICKS,
+            "the stream holds one page of ticks and no more"
+        );
+        assert_eq!(
+            stream.covered_from_ms, 2,
+            "the one tick the ceiling cut leaves the coverage at the instant after it"
+        );
+    }
+
+    /// Grows the stream's room until the spare factor divides it whole and it holds more room than a
+    /// trim keeps, and answers the room the buffer then holds.
+    fn reserve_spare_room(stream: &mut LiveTickStream) -> usize {
+        let mut room = stream.ticks.capacity();
+        while room <= TICK_BUFFER_SHRINK_THRESHOLD || room % TICK_BUFFER_SPARE_FACTOR != 0 {
+            stream
+                .ticks
+                .reserve(room.max(TICK_BUFFER_SHRINK_THRESHOLD) + 1);
+            room = stream.ticks.capacity();
+        }
+        room
+    }
+
+    #[test]
+    fn a_buffer_holding_exactly_the_spare_factor_of_its_ticks_keeps_its_room() {
+        let mut stream = LiveTickStream::default();
+        stream.retain_from(Some(1));
+        let room = reserve_spare_room(&mut stream);
+        let kept_ticks = room / TICK_BUFFER_SPARE_FACTOR;
+        let last_ms = i64::try_from(kept_ticks).expect("the room fits a span of milliseconds");
+        assert_eq!(
+            room,
+            kept_ticks * TICK_BUFFER_SPARE_FACTOR,
+            "the room is a whole multiple of the spare factor"
+        );
+        assert!(
+            room > TICK_BUFFER_SHRINK_THRESHOLD,
+            "the trim only gives room back past the shrink threshold, holding {room}"
+        );
+        assert!(
+            room <= MAX_STREAM_TICKS * 2,
+            "the room stays under the ceiling, so only the spare ratio decides, holding {room}"
+        );
+        stream.covered_from_ms = 1;
+        stream.covered_to_ms = last_ms + 1;
+        for time_ms in 1..=last_ms {
+            stream.ticks.push_back(tick(time_ms));
+        }
+
+        stream.trim();
+
+        assert_eq!(stream.len(), kept_ticks, "the trim kept every tick");
+        assert_eq!(
+            stream.capacity(),
+            room,
+            "room of exactly the spare factor is no spare room, so the trim keeps it"
+        );
+    }
+
+    #[test]
+    fn a_buffer_at_exactly_the_shrink_threshold_keeps_its_room() {
+        let mut stream = LiveTickStream {
+            ticks: VecDeque::with_capacity(TICK_BUFFER_SHRINK_THRESHOLD),
+            ..LiveTickStream::default()
+        };
+        assert_eq!(
+            stream.capacity(),
+            TICK_BUFFER_SHRINK_THRESHOLD,
+            "the buffer holds exactly the room the shrink threshold names"
+        );
+        stream.retain_from(Some(1));
+        stream.covered_from_ms = 1;
+        stream.covered_to_ms = 2;
+        stream.ticks.push_back(tick(1));
+
+        stream.trim();
+
+        assert_eq!(
+            stream.capacity(),
+            TICK_BUFFER_SHRINK_THRESHOLD,
+            "room of exactly the threshold is no spare room, so the trim keeps it"
+        );
+    }
+
+    #[test]
+    fn a_buffer_holding_more_room_than_the_ceiling_gives_it_back() {
+        let mut stream = LiveTickStream::default();
+        stream.retain_from(Some(1));
+        let last_ms = i64::try_from(MAX_STREAM_TICKS).expect("a page of ticks fits a span of ms");
+        stream.covered_from_ms = 1;
+        stream.covered_to_ms = last_ms + 1;
+        stream
+            .ticks
+            .reserve(MAX_STREAM_TICKS * 2 + TICK_BUFFER_KEEP_CAPACITY);
+        for time_ms in 1..=last_ms {
+            stream.ticks.push_back(tick(time_ms));
+        }
+        let room = stream.capacity();
+        assert!(
+            room > MAX_STREAM_TICKS * 2,
+            "the buffer holds more room than the ceiling, holding {room}"
+        );
+        assert!(
+            room <= MAX_STREAM_TICKS * TICK_BUFFER_SPARE_FACTOR,
+            "the room is within the spare factor of the ticks it holds, holding {room}"
+        );
+
+        stream.trim();
+
+        assert_eq!(stream.len(), MAX_STREAM_TICKS, "the trim kept the page");
+        assert!(
+            stream.capacity() <= MAX_STREAM_TICKS,
+            "the ceiling alone gave the room back, holding {} for {} ticks",
+            stream.capacity(),
+            stream.len()
+        );
+    }
 }

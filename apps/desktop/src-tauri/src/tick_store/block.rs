@@ -444,6 +444,8 @@ fn zigzag_decode(value: u64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use trading_core::footprint::TradeWeighting;
+    use trading_core::protocol::PriceBasis;
 
     fn tick_at(time_ms: i64) -> MarketTick {
         MarketTick {
@@ -668,6 +670,62 @@ mod tests {
             decode_range(&damaged, (0, 2_000), (1_000, 2_000), 10),
             None,
             "a corrupt tick the query leaves out still fails the block"
+        );
+    }
+
+    /// The rule the priced ranges of these tests decode under: the bid-built read of a feed that
+    /// counts whole trades.
+    fn bid_trade_count_rule() -> TradeRule {
+        TradeRule {
+            basis: PriceBasis::Bid,
+            weighting: TradeWeighting::TradeCount,
+        }
+    }
+
+    #[test]
+    fn decode_priced_range_keeps_queried_ticks_and_truncates_past_the_limit() {
+        let block = encode(&ticks_every_thousand()).expect("valid ticks should encode");
+        let query_range = (2_000, 5_000);
+        let rule = bid_trade_count_rule();
+
+        let within_limit = decode_priced_range(&block, (0, 7_000), query_range, 10, rule);
+        let (kept, answered_ticks, truncated) = within_limit.expect("a valid block decodes");
+
+        assert_eq!(kept.len(), 3, "only the ticks the query covers are kept");
+        assert_eq!(answered_ticks, 3, "the query answered three raw ticks");
+        assert!(!truncated, "the query holds no tick past the limit");
+
+        let past_limit = decode_priced_range(&block, (0, 7_000), query_range, 2, rule);
+        let (kept, answered_ticks, truncated) = past_limit.expect("a valid block decodes");
+
+        assert_eq!(kept.len(), 2, "the query keeps no tick past the limit");
+        assert_eq!(answered_ticks, 2, "the query answered two raw ticks");
+        assert!(truncated, "the query holds a tick past the limit");
+    }
+
+    #[test]
+    fn decode_priced_range_refuses_a_block_holding_a_tick_outside_its_own_range() {
+        let block = encode(&ticks_every_thousand()).expect("valid ticks should encode");
+        let rule = bid_trade_count_rule();
+        let refused = decode_priced_range(&block, (0, 4_000), (1_000, 4_000), 10, rule);
+
+        assert_eq!(
+            refused, None,
+            "the tick at 4_000 lies outside the range the block itself certifies"
+        );
+    }
+
+    #[test]
+    fn decode_priced_range_refuses_bytes_after_the_last_tick() {
+        let block = encode(&[tick_at(0)]).expect("a valid tick should encode");
+        let mut payload = block[..block.len() - CHECKSUM_BYTES].to_vec();
+        payload.push(0);
+        let rule = bid_trade_count_rule();
+        let refused = decode_priced_range(&sealed(payload), (0, 1_000), (0, 1_000), 10, rule);
+
+        assert_eq!(
+            refused, None,
+            "bytes after the last tick leave the block unreadable to every query"
         );
     }
 

@@ -198,3 +198,90 @@ pub(crate) mod profiled_blocks {
         super::block::decode_priced_range(block, valid_range, query_range, max_ticks, rule)
     }
 }
+
+#[cfg(test)]
+mod priced_tests {
+    use super::*;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use trading_core::footprint::TradeWeighting;
+    use trading_core::protocol::{MarketTick, PriceBasis};
+
+    const SYMBOL: &str = "EURUSD";
+    /// The account the page is kept under.
+    const ACCOUNT_KEY: &str = "broker-1|12345678";
+    /// The tick size the kept ticks carry.
+    const TICK_SIZE: &str = "0.00001";
+    /// The first instant of the kept ticks.
+    const FROM_MS: i64 = 0;
+    /// The end of the kept ticks, a broker day in.
+    const TO_MS: i64 = 10_000;
+    /// The start of the broker's running day the page is saved under: past every kept tick, so all
+    /// of them settled.
+    const SETTLED_BEFORE_MS: i64 = 24 * 60 * 60 * 1_000;
+
+    /// One tick of [`SYMBOL`] at `time_ms`, bidding `price`.
+    fn tick(time_ms: i64, price: &str) -> MarketTick {
+        MarketTick {
+            time_ms,
+            bid: price.to_owned(),
+            ask: price.to_owned(),
+            last: price.to_owned(),
+            volume: 1,
+            volume_real: "1".to_owned(),
+            flags: 0,
+        }
+    }
+
+    /// A fresh temporary folder for one test's store, which the test itself removes.
+    fn temp_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("the clock is past the epoch")
+            .as_nanos();
+        let name = format!("tick-store-{label}-{}-{nanos}", std::process::id());
+        let directory = std::env::temp_dir().join(name);
+        fs::create_dir_all(&directory).expect("the temporary folder should be creatable");
+        directory
+    }
+
+    #[tokio::test]
+    async fn a_synchronized_page_is_answered_with_its_priced_ticks() {
+        let directory = temp_dir("priced");
+        let store = TickStoreState::open(Some(directory.clone()));
+        let page = TickHistorySnapshot {
+            request_id: "rust-ticks-1".to_owned(),
+            symbol: SYMBOL.to_owned(),
+            from_ms: FROM_MS,
+            to_ms: TO_MS,
+            tick_size: TICK_SIZE.to_owned(),
+            complete: true,
+            synchronized: true,
+            ticks: vec![tick(1_000, "1.5"), tick(2_000, "1.6")],
+        };
+        store
+            .save(ACCOUNT_KEY.to_owned(), page, SETTLED_BEFORE_MS)
+            .await;
+
+        let answered = store
+            .answer_priced(
+                ACCOUNT_KEY.to_owned(),
+                TickHistoryRequest {
+                    symbol: SYMBOL.to_owned(),
+                    from_ms: FROM_MS,
+                    to_ms: TO_MS,
+                    max_ticks: 100,
+                },
+                TradeRule {
+                    weighting: TradeWeighting::TradeCount,
+                    basis: PriceBasis::Bid,
+                },
+            )
+            .await;
+
+        let page = answered.expect("the store answers the read it kept the page for");
+        assert_eq!(page.priced.len(), 2, "every kept tick is priced");
+
+        fs::remove_dir_all(&directory).expect("the temporary folder should be removable");
+    }
+}

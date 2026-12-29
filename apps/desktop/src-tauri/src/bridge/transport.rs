@@ -1191,6 +1191,22 @@ mod frame_tests {
     }
 
     #[test]
+    fn a_frame_of_exactly_the_negotiated_byte_budget_is_decoded() {
+        let frame = serde_json::to_vec(&serde_json::json!({"ok": true})).unwrap();
+        let mut source = FrameSource::new();
+        source.set_max_frame_size(frame.len());
+        source.pending.push_back(frame);
+
+        assert!(
+            matches!(
+                decode_pending_frame::<serde_json::Value>(&mut source),
+                Some(Ok(_))
+            ),
+            "a frame of exactly the byte budget the handshake negotiated is answered, not refused"
+        );
+    }
+
+    #[test]
     fn handing_back_an_awaited_window_restores_it_to_its_own_chart_only() {
         let state = state_with_two_charts();
         *state.current_session.lock().unwrap() = Some("session-1".to_owned());

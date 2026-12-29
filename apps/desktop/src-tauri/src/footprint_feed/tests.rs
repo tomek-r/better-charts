@@ -1757,3 +1757,39 @@ fn keep_complete_bar_evicts_oldest_closed_bars_past_budget() {
     assert!(kept.contains_key(&MINUTE_MS), "the middle bar fits budget");
     assert!(kept.contains_key(&(2 * MINUTE_MS)), "the kept bar stays");
 }
+
+#[test]
+fn keep_complete_bar_keeps_a_single_bar_whose_trades_outnumber_the_budget() {
+    let mut feed = FootprintFeed::default();
+    feed.keep_complete_bar(
+        0,
+        vec![
+            FootprintTick {
+                time_ms: 1,
+                price: dec("100"),
+                volume: Decimal::ONE,
+                side: TickSide::Buy,
+            },
+            FootprintTick {
+                time_ms: 2,
+                price: dec("100"),
+                volume: Decimal::ONE,
+                side: TickSide::Sell,
+            },
+            FootprintTick {
+                time_ms: 3,
+                price: dec("100"),
+                volume: Decimal::ONE,
+                side: TickSide::Buy,
+            },
+        ],
+    );
+
+    feed.trim_complete_bars_to_budget(MINUTE_MS, 1);
+
+    assert_eq!(
+        feed.complete_ticks().len(),
+        1,
+        "one bar is the whole budget, so the trim evicts nothing"
+    );
+}

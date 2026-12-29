@@ -39,6 +39,16 @@ status=0
 # 2 means survivors and 3 means timeouts, but 3 also hides survivors: only the list tells.
 case "$status" in 0 | 2 | 3) ;; *) exit "$status" ;; esac
 
-if [ -s target/mutants.out/missed.txt ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-  { echo '### Changes no Rust test notices'; echo '```'; cat target/mutants.out/missed.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+if [ -f target/mutants.out/missed.txt ]; then
+  tested=$(cat target/mutants.out/caught.txt target/mutants.out/missed.txt target/mutants.out/timeout.txt target/mutants.out/unviable.txt | wc -l | tr -d ' ')
+  total=$(jq length target/mutants.out/mutants.json)
+  survived=$(wc -l < target/mutants.out/missed.txt | tr -d ' ')
+  echo "Result: $tested of $total mutants tested, $survived survived"
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    if [ "$survived" -gt 0 ]; then
+      { echo "### Changes no Rust test notices ($survived survived)"; echo '```'; cat target/mutants.out/missed.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+    else
+      echo '### Changes no Rust test notices (0 survived)' >> "$GITHUB_STEP_SUMMARY"
+    fi
+  fi
 fi

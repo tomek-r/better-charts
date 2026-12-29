@@ -1172,6 +1172,10 @@ fn a_quiet_range_walk_counts_its_bars_ever_more_rarely() {
         "a quiet walk makes at least one exact count"
     );
     assert!(
+        counts.last().copied().unwrap_or(0) > 1,
+        "recounts record the growing older tick count: {counts:?}"
+    );
+    assert!(
         counts.len() <= QUIET_RANGE_PAGES / 2,
         "a quiet walk counts its bars {} times over {QUIET_RANGE_PAGES} pages",
         counts.len()

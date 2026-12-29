@@ -113,7 +113,8 @@ jobs:
         if: steps.changed.outputs.any
         env:
           CARGO_INCREMENTAL: "1"
-        run: bash scripts/ci_cargo_mutants.sh -p better-charts --in-place --test-tool nextest --cargo-arg=--lib --shard "${{ matrix.shard }}/4" --sharding round-robin --in-diff "$RUNNER_TEMP/changed.diff"
+          NEXTEST_TEST_THREADS: "2"
+        run: bash scripts/ci_cargo_mutants.sh -p better-charts --in-place --test-tool nextest --cargo-arg=--lib --timeout 60 --shard "${{ matrix.shard }}/4" --sharding round-robin --in-diff "$RUNNER_TEMP/changed.diff"
 
   frontend:
     name: Changed frontend lines (report only)

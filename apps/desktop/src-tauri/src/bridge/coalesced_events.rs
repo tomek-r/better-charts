@@ -201,8 +201,8 @@ impl BridgeEvents for CoalescingBridgeEvents {
 #[cfg(test)]
 mod tests {
     use super::{
-        lock_state, with_window, BridgeEvents, CoalesceState, CoalescingBridgeEvents,
-        EVENT_COALESCE_WINDOW, PRUNE_KEY_THRESHOLD, STALE_KEY_TTL,
+        lock_state, pending_events_to_flush, with_window, BridgeEvents, CoalesceState,
+        CoalescingBridgeEvents, EVENT_COALESCE_WINDOW, PRUNE_KEY_THRESHOLD, STALE_KEY_TTL,
     };
     use std::sync::{Arc, Mutex};
 
@@ -254,6 +254,14 @@ mod tests {
             vec![("quote-update".to_owned(), "0".to_owned())]
         );
 
+        tokio::task::yield_now().await;
+
+        assert_eq!(
+            recorder.snapshot(),
+            vec![("quote-update".to_owned(), "0".to_owned())],
+            "the burst's trailing frame waits for the window, however often the flush runs"
+        );
+
         tokio::time::advance(EVENT_COALESCE_WINDOW).await;
         tokio::task::yield_now().await;
 
@@ -297,6 +305,26 @@ mod tests {
                 ("quote-update".to_owned(), "eur-2".to_owned()),
                 ("quote-update".to_owned(), "gbp-1".to_owned()),
             ]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_fresh_key_emits_immediately_while_another_key_is_pending() {
+        let (recorder, inner) = sink();
+        let events = with_window(inner, EVENT_COALESCE_WINDOW);
+
+        // The second frame of the first key is the one still pending.
+        events.emit_coalesced_json("quote-update", "EURUSD", "eur-0".to_owned());
+        events.emit_coalesced_json("quote-update", "EURUSD", "eur-1".to_owned());
+        events.emit_coalesced_json("quote-update", "GBPUSD", "gbp-0".to_owned());
+
+        assert_eq!(
+            recorder.snapshot(),
+            vec![
+                ("quote-update".to_owned(), "eur-0".to_owned()),
+                ("quote-update".to_owned(), "gbp-0".to_owned()),
+            ],
+            "a key with no frame of its own still leads its window while another waits"
         );
     }
 
@@ -359,5 +387,90 @@ mod tests {
         bridge.emit_coalesced_json("quote-update", "symbol-fresh", "0".to_owned());
 
         assert_eq!(lock_state(&bridge.state).last_sent.len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn keys_at_exactly_the_prune_threshold_are_not_pruned() {
+        let recorder = Arc::new(RecordingEvents::new());
+        let inner: Arc<dyn BridgeEvents> = recorder;
+        let bridge = CoalescingBridgeEvents {
+            inner,
+            state: Arc::new(Mutex::new(CoalesceState::default())),
+            window: EVENT_COALESCE_WINDOW,
+        };
+
+        for index in 0..PRUNE_KEY_THRESHOLD - 1 {
+            let key = format!("symbol-{index}");
+            bridge.emit_coalesced_json("quote-update", &key, "0".to_owned());
+        }
+
+        assert_eq!(
+            lock_state(&bridge.state).last_sent.len(),
+            PRUNE_KEY_THRESHOLD - 1
+        );
+
+        tokio::time::advance(STALE_KEY_TTL + std::time::Duration::from_secs(1)).await;
+
+        bridge.emit_coalesced_json("quote-update", "symbol-fresh", "0".to_owned());
+
+        assert_eq!(
+            lock_state(&bridge.state).last_sent.len(),
+            PRUNE_KEY_THRESHOLD,
+            "pruning starts past the threshold, so a map of exactly that size keeps its keys"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_chart_tick_bars_barrier_leaves_a_pending_bar_update_for_its_own_flush() {
+        let (recorder, inner) = sink();
+        let events = with_window(inner, EVENT_COALESCE_WINDOW);
+
+        events.emit_coalesced_json("bar-update", "bar-key", "bar-leading".to_owned());
+        events.emit_coalesced_json("bar-update", "bar-key", "bar-pending".to_owned());
+        events.emit_json("chart-tick-bars", "tick-barrier".to_owned());
+
+        assert_eq!(
+            recorder.snapshot(),
+            vec![
+                ("bar-update".to_owned(), "bar-leading".to_owned()),
+                ("chart-tick-bars".to_owned(), "tick-barrier".to_owned()),
+            ],
+            "a tick barrier carries no bar update, so the pending one waits for its own flush"
+        );
+        assert!(
+            !pending_events_to_flush("other", "bar-update"),
+            "an event that summarises nothing flushes no pending update"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_key_at_exactly_the_stale_ttl_is_pruned() {
+        let recorder = Arc::new(RecordingEvents::new());
+        let inner: Arc<dyn BridgeEvents> = recorder;
+        let bridge = CoalescingBridgeEvents {
+            inner,
+            state: Arc::new(Mutex::new(CoalesceState::default())),
+            window: EVENT_COALESCE_WINDOW,
+        };
+
+        for index in 0..=PRUNE_KEY_THRESHOLD {
+            let key = format!("symbol-{index}");
+            bridge.emit_coalesced_json("quote-update", &key, "0".to_owned());
+        }
+
+        assert_eq!(
+            lock_state(&bridge.state).last_sent.len(),
+            PRUNE_KEY_THRESHOLD + 1
+        );
+
+        tokio::time::advance(STALE_KEY_TTL).await;
+
+        bridge.emit_coalesced_json("quote-update", "symbol-fresh", "0".to_owned());
+
+        assert_eq!(
+            lock_state(&bridge.state).last_sent.len(),
+            1,
+            "a key last sent a whole TTL ago is stale, so only the fresh key keeps its bookkeeping"
+        );
     }
 }
