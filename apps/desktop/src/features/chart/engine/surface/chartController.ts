@@ -18,6 +18,7 @@ import { BarSeriesController } from '../bars/barSeriesController';
 import type { BarStyleAppearance } from '../barStyle/barStyleAppearance';
 import { HistoryViewportMode } from '../bars/historyViewportMode';
 import { PriceLineController } from '../quotes/priceLineController';
+import { detachQuoteOverlay, type QuoteOverlayCanvas } from '../quotes/quoteOverlayCanvas';
 import type { TradingDisplayOptions } from '../trading/tradingDisplayOptions';
 import { TradingMarksDisplay } from '../trading/tradingMarksDisplay';
 import type { ChartZoom } from '../viewport/chartZoom';
@@ -76,6 +77,9 @@ export class ChartController {
   // positioned by this primitive, because the library's own label alignment
   // restacks them around the last price on every tick (see the chart options).
   private readonly priceTags = new PriceAxisTagsPrimitive();
+  // The Bid/Ask lines and the axis tags (Ask, Bid, countdown, symbol) are painted on transparent canvases
+  // over the chart, so a quote tick or a countdown second never invalidates the library.
+  private readonly quoteOverlay: QuoteOverlayCanvas;
   // The bar cache, its interval and the price precision are owned by
   // BarSeriesController; the `bars` accessor below is the read-only seam onto it.
   private readonly data: BarSeriesController;
@@ -183,6 +187,7 @@ export class ChartController {
       indicatorSelection: this.indicatorSelection,
       priceLines: this.priceLines,
       priceTags: this.priceTags,
+      overlayState: this.overlayState,
       chartTypeBars: this.chartTypeBars,
       symbol: () => this.symbol,
       isRemoved: () => this.removed,
@@ -194,7 +199,7 @@ export class ChartController {
       staysInDrawingMode: () => this.staysInDrawingMode,
       panesChanged: () => this.ownPanesChanged(),
       resetView: () => this.resetView(),
-      barsChanged: () => this.afterBarsChanged(),
+      barsChanged: (appended?: boolean) => this.afterBarsChanged(appended === false),
       liveBars: () => this.liveBars,
     });
     this.tools = parts.tools;
@@ -211,6 +216,7 @@ export class ChartController {
     this.liveBars = parts.liveBars;
     this.zoom = parts.zoom;
     this.syncedView = parts.syncedView;
+    this.quoteOverlay = parts.quoteOverlay;
     this.onRefreshTheme = parts.refreshTheme;
     this.primitive = new WorkspacePrimitive(this, this.overlayState);
     this.candles.attachPrimitive(this.primitive);
@@ -227,16 +233,11 @@ export class ChartController {
     // Last of the construction: a tool's `activate` may repaint, which reaches the
     // primitives and controllers built above.
     this.tools.activateDefaultTool();
+    // The surface handles chartFactory built above are the controller's own, so its dev test API drives them.
     if (import.meta.env.DEV) {
-      this.devTestApiHandle = installChartDevTestApi(
-        this.chart,
-        this.candles,
-        this.tools,
-        this.pointer.labels,
-        this.view,
-        this,
-        this.data,
-      );
+      const { tools, pointer, view, data } = this;
+      const labels = pointer.labels;
+      this.devTestApiHandle = installChartDevTestApi(chart, candles, tools, labels, view, this, data);
     }
   }
 
@@ -278,13 +279,21 @@ export class ChartController {
 
   candleUpdateCount = (): number => this.liveBars.updateCount();
 
+  /**
+   * Puts the pane back to its end anchor. The reset fits the scale to the data it now shows (see resetToEnd)
+   * but leaves the auto scale option where the user put it: it also runs on every selection change, and a scale
+   * that started following each tick there would rescale the pane under the pointer. resetChartView is the
+   * reset the user asks for.
+   */
   resetView(): void {
-    if (!this.bars.length || this.removed) {
+    if (!this.data.bars.length || this.removed) {
       return;
     }
     // A reset is the view the user asked for as the new starting point, so no step may lead back past it.
     this.zoom.clear();
-    this.resetPaneToEnd();
+    this.view.resetToEnd();
+    this.view.clearRetainedPrices();
+    this.scaleControls.sync();
     // A reset returns the default zoom, which leaves the footprint style's columns too narrow to read.
     this.readouts.ensureFootprintRoom();
     this.syncedView.barsChanged();
@@ -354,11 +363,12 @@ export class ChartController {
     this.scales.syncCountdown();
   }
   setPricePrecision(digits: number): void {
-    if (!this.data.setPrecision(digits)) {
-      return;
+    if (this.data.setPrecision(digits)) {
+      this.readouts.refresh();
     }
-    this.readouts.refresh();
   }
+  /** The symbol's tick size, which a range bar's countdown measures the newest bar's span in ticks with. */
+  setTickSize = (tickSize: number | undefined): void => this.readouts.setTickSize(tickSize);
   /** Shows every bar in `zone`'s wall clock; broker time until the broker offset is known. */
   setTimeZone = (zone: string, brokerUtcOffsetMinutes: number | null): void =>
     this.readouts.setTimeZone(zone, brokerUtcOffsetMinutes);
@@ -368,14 +378,13 @@ export class ChartController {
    * standard style replaces it.
    */
   setBarStyle(appearance: BarStyleAppearance): void {
-    if (this.removed) {
-      return;
+    if (!this.removed) {
+      this.data.setBarStyle(appearance);
+      // The footprint style zooms the pane in for the room its columns need, and back out when it is left.
+      this.readouts.followBarStyle(appearance);
+      this.chartTypeBars.setAppearance(appearance);
+      this.afterBarsChanged();
     }
-    this.data.setBarStyle(appearance);
-    // The footprint style zooms the pane in for the room its columns need, and back out when it is left.
-    this.readouts.followBarStyle(appearance);
-    this.chartTypeBars.setAppearance(appearance);
-    this.afterBarsChanged();
   }
   /**
    * Hides the price bars from the chart, or shows them again, as the object tree's bars row asks: the
@@ -383,11 +392,10 @@ export class ChartController {
    * indicators keep drawing.
    */
   setPriceBarsHidden(hidden: boolean): void {
-    if (this.removed) {
-      return;
+    if (!this.removed) {
+      this.data.setBarsHidden(hidden);
+      this.footprints.setBarsHidden(hidden);
     }
-    this.data.setBarsHidden(hidden);
-    this.footprints.setBarsHidden(hidden);
   }
   /**
    * Paints the chart itself with the Canvas tab's settings: background, both grids, scale text and
@@ -423,26 +431,36 @@ export class ChartController {
   crosshairStyle = (): ChartSizedLineAppearance => this.appearance.crosshairStyle();
   /** UTC now as the broker's ticks tell it; the desktop clock until a live tick and the broker's offset are known. */
   clockNowMs = (): number => this.readouts.clockNowMs();
-  getData = (): readonly RenderBar[] => this.bars;
+  getData = (): readonly RenderBar[] => this.data.bars;
   /** The bar facts a time scale, a slot or a preview date is read against: the bars, their timeframe and the last one. */
   get timeModel(): TimeModel {
     return this.data;
   }
   refreshOverlays(): void {
-    if (this.removed) {
-      return;
+    if (!this.removed) {
+      this.scales.resyncAxis();
+      this.stacking.refresh();
+      this.primitive.refresh();
+      this.quoteOverlay.schedulePaint();
     }
-    this.scales.resyncAxis();
-    this.stacking.refresh();
-    this.primitive.refresh();
   }
   /** Re-applies theme-sensitive palette colors across chart overlays, masks, and axis primitives. */
   refreshTheme = (): void => this.onRefreshTheme();
-  setBidAskPrices(ask?: number, bid?: number): void {
-    this.priceLines.setBidAsk(ask, bid);
-    this.refreshOverlays();
-    this.scales.syncCountdown();
+  /**
+   * Applies one live quote: the Bid/Ask prices, the broker clock the quote carries and the countdown tag that
+   * counts it. The countdown resyncs once for the tick, and only when something it reads moved.
+   */
+  applyQuote(ask: number | undefined, bid: number | undefined, quote?: QuoteSnapshot): void {
+    const priceChanged = this.priceLines.setBidAsk(ask, bid);
+    if (quote) {
+      this.readouts.setQuoteClock(quote);
+    }
+    if (priceChanged || quote !== undefined) {
+      this.scales.syncCountdown();
+    }
   }
+  /** The quote's prices alone, on the same hot path as applyQuote: an unchanged pair repaints nothing. */
+  setBidAskPrices = (ask?: number, bid?: number): void => this.applyQuote(ask, bid);
   setQuoteClock(quote?: QuoteSnapshot): void {
     this.readouts.setQuoteClock(quote);
     this.scales.syncCountdown();
@@ -451,14 +469,23 @@ export class ChartController {
   visibleRange = (): { from: number; to: number } | null => this.view.visibleRange();
   diagnosticViewport = (): DiagnosticViewport => this.view.diagnosticViewport();
 
+  /**
+   * Sizes the chart to its host and re-measures the pane the tools hit-test against. The native resize retains
+   * bar spacing and right offset, and forcing a paint updates pane dimensions before the helper time series is
+   * extended; the crosshair tool rejects pointer positions outside the pane, so the bounds are measured here
+   * rather than waiting for the next overlay paint.
+   */
   resize(): void {
-    if (this.removed) {
-      return;
+    if (!this.removed) {
+      const spacing = this.chart.timeScale().options().barSpacing;
+      const { width, height } = this.host.getBoundingClientRect();
+      this.chart.resize(Math.max(1, Math.floor(width)), Math.max(1, Math.floor(height)), true);
+      this.view.measurePane();
+      this.view.ensureFuture(spacing);
+      this.refreshOverlays();
+      // A pane of another size shows other slots, so a range another chart asked for is framed again.
+      this.syncedView.barsChanged();
     }
-    this.sizeChartToHost();
-    this.refreshOverlays();
-    // A pane of another size shows other slots, so a range another chart asked for is framed again.
-    this.syncedView.barsChanged();
   }
 
   viewport = (): RenderViewport => this.view.viewport();
@@ -499,14 +526,10 @@ export class ChartController {
     this.tools.disposeTools();
     this.view.destroy();
     this.observer.disconnect();
-    this.liveBars.destroy();
-    this.readouts.destroy();
-    this.scaleControls.destroy();
+    [this.liveBars, this.readouts, this.scaleControls].forEach((part) => part.destroy());
     [this.pointer.labels, this.priceTags, this.primitive].forEach((p) => this.candles.detachPrimitive(p));
-    this.stacking.destroy();
-    this.chartIndicators.destroy();
-    this.chartTypeBars.destroy();
-    this.data.destroy();
+    [this.stacking, this.chartIndicators, this.chartTypeBars, this.data].forEach((part) => part.destroy());
+    detachQuoteOverlay(this.quoteOverlay, { priceLines: this.priceLines, priceTags: this.priceTags });
     this.chart.remove();
     this.devTestApiHandle?.remove();
   }
@@ -527,43 +550,14 @@ export class ChartController {
     this.refreshOverlays();
   }
 
-  /** Brings everything that reads the bars up to date after they changed. */
-  private afterBarsChanged(): void {
+  /** Brings everything that reads the bars up to date; an in-place tick leaves the overlays' layout alone. */
+  private afterBarsChanged(liveInPlace = false): void {
     this.priceLines.setDrawnClose(this.data.drawnQuoteClose());
     this.readouts.barsChanged();
-    this.refreshOverlays();
+    if (!liveInPlace) {
+      this.refreshOverlays();
+    }
     this.scales.syncCountdown();
     this.tools.barsChanged();
-  }
-
-  /** Read-only seam onto the bar cache, which BarSeriesController owns and writes. */
-  private get bars(): readonly RenderBar[] {
-    return this.data.bars;
-  }
-
-  /**
-   * Puts the pane back to the end anchor. The reset fits the scale to the data it now shows (see resetToEnd)
-   * but leaves the auto scale option where the user put it: it also runs on every selection change, and a scale
-   * that started following each tick there would rescale the pane under the pointer. resetChartView is the
-   * reset the user asks for.
-   */
-  private resetPaneToEnd(): void {
-    this.view.resetToEnd();
-    this.view.clearRetainedPrices();
-    this.scaleControls.sync();
-  }
-
-  /**
-   * Sizes the chart to its host and re-measures the pane the tools hit-test against. The native resize retains
-   * bar spacing and right offset, and forcing a paint updates pane dimensions before the helper time series is
-   * extended; the crosshair tool rejects pointer positions outside the pane, so the bounds are measured here
-   * rather than waiting for the next overlay paint.
-   */
-  private sizeChartToHost(): void {
-    const spacing = this.chart.timeScale().options().barSpacing;
-    const { width, height } = this.host.getBoundingClientRect();
-    this.chart.resize(Math.max(1, Math.floor(width)), Math.max(1, Math.floor(height)), true);
-    this.view.measurePane();
-    this.view.ensureFuture(spacing);
   }
 }

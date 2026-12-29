@@ -201,6 +201,44 @@ test('a market store change that leaves the snapshot alone saves nothing', async
   expect(host.calls).toEqual([]);
 });
 
+test('a snapshot publishing the bars already saved writes nothing', async () => {
+  const rig = writerRig();
+  mountWriter(rig);
+
+  publishSnapshot(rig);
+  await settle();
+  publishSnapshot(rig);
+  await settle();
+
+  expect(host.calls).toEqual([saveCall(MOUNT_BARS)]);
+});
+
+test('a snapshot whose newest bar moved saves the moved bars', async () => {
+  const rig = writerRig();
+  mountWriter(rig);
+
+  publishSnapshot(rig);
+  await settle();
+  rig.bars.candles = [...MOUNT_BARS, NEXT_BAR];
+  publishSnapshot(rig);
+  await settle();
+
+  expect(host.calls).toEqual([saveCall(MOUNT_BARS), saveCall([...MOUNT_BARS, NEXT_BAR])]);
+});
+
+test('a snapshot whose bars changed under the same newest bar saves them', async () => {
+  const rig = writerRig();
+  mountWriter(rig);
+
+  publishSnapshot(rig);
+  await settle();
+  rig.bars.candles = [SECOND_BAR];
+  publishSnapshot(rig);
+  await settle();
+
+  expect(host.calls).toEqual([saveCall(MOUNT_BARS), saveCall([SECOND_BAR])]);
+});
+
 /** One state in which the writer has nothing it may save. */
 interface SilentCase {
   readonly name: string;

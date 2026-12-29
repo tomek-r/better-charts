@@ -3,6 +3,14 @@ use thiserror::Error;
 
 use super::MAX_FRAME_SIZE;
 
+/// The room a decoder's idle buffer may hold before a push that consumed every byte gives the rest
+/// back: a coalesced batch of frames worth more than this is no reason to hold that room for the
+/// decoder's whole life.
+const IDLE_BUFFER_SHRINK_THRESHOLD: usize = 262_144;
+
+/// The room an idle decoder keeps after shrinking, so the next frame does not allocate again.
+const IDLE_BUFFER_KEEP_CAPACITY: usize = 65_536;
+
 #[derive(Debug, Error)]
 pub enum FrameError {
     #[error("frame payload is empty")]
@@ -69,6 +77,10 @@ impl FrameDecoder {
         }
         // Moving the unread suffix once keeps a coalesced batch linear in bytes.
         self.buffer.drain(..consumed);
+        if self.buffer.is_empty() && self.buffer.capacity() > IDLE_BUFFER_SHRINK_THRESHOLD {
+            // The buffer is empty, so the room a large batch grew is room no frame needs.
+            self.buffer.shrink_to(IDLE_BUFFER_KEEP_CAPACITY);
+        }
         Ok(frames)
     }
 }
@@ -103,4 +115,69 @@ pub fn decode_json<T: DeserializeOwned>(payload: &[u8]) -> Result<T, FrameError>
         return Err(FrameError::Empty);
     }
     serde_json::from_slice(payload).map_err(FrameError::InvalidJson)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The payload of the frame the shrink case decodes: past the room a decoder holds while idle,
+    /// and inside the frame limit one frame may carry.
+    const LARGE_PAYLOAD_BYTES: usize = IDLE_BUFFER_SHRINK_THRESHOLD + 1;
+
+    /// Bytes in the big-endian frame length prefix.
+    const FRAME_HEADER_BYTES: usize = 4;
+
+    /// Payload size whose encoded frame lands exactly on `IDLE_BUFFER_SHRINK_THRESHOLD`.
+    const THRESHOLD_PAYLOAD_BYTES: usize = IDLE_BUFFER_SHRINK_THRESHOLD - FRAME_HEADER_BYTES;
+
+    /// Unfinished frame prefix kept in the decoder buffer after a complete frame.
+    const PARTIAL_FRAME_PREFIX: [u8; 2] = [0x00, 0x00];
+
+    #[test]
+    fn a_decoder_that_consumed_a_large_frame_gives_its_idle_room_back() {
+        let mut decoder = FrameDecoder::new();
+        let payload = vec![b'x'; LARGE_PAYLOAD_BYTES];
+        let frame = encode_frame(&payload).expect("a frame past the shrink threshold");
+
+        let decoded = decoder.push(&frame).expect("the frame decodes");
+
+        assert_eq!(decoded, vec![payload]);
+        assert!(
+            decoder.buffer.is_empty(),
+            "the frame consumed the whole buffer"
+        );
+        assert!(
+            decoder.buffer.capacity() <= IDLE_BUFFER_KEEP_CAPACITY,
+            "the idle buffer gave its room back, holding {} bytes",
+            decoder.buffer.capacity()
+        );
+    }
+
+    #[test]
+    fn a_decoder_at_the_idle_shrink_threshold_keeps_its_buffer_capacity() {
+        let mut decoder = FrameDecoder::new();
+        let payload = vec![b'x'; THRESHOLD_PAYLOAD_BYTES];
+        let frame = encode_frame(&payload).expect("a frame at the shrink threshold");
+
+        let decoded = decoder.push(&frame).expect("the frame decodes");
+
+        assert_eq!(decoded, vec![payload]);
+        assert!(decoder.buffer.is_empty());
+        assert_eq!(decoder.buffer.capacity(), IDLE_BUFFER_SHRINK_THRESHOLD);
+    }
+
+    #[test]
+    fn a_decoder_with_unread_bytes_keeps_its_large_buffer_capacity() {
+        let mut decoder = FrameDecoder::new();
+        let payload = vec![b'x'; LARGE_PAYLOAD_BYTES];
+        let mut bytes = encode_frame(&payload).expect("a frame past the shrink threshold");
+        bytes.extend_from_slice(&PARTIAL_FRAME_PREFIX);
+
+        let decoded = decoder.push(&bytes).expect("the complete frame decodes");
+
+        assert_eq!(decoded, vec![payload]);
+        assert_eq!(decoder.buffer, PARTIAL_FRAME_PREFIX);
+        assert!(decoder.buffer.capacity() > IDLE_BUFFER_SHRINK_THRESHOLD);
+    }
 }

@@ -25,10 +25,14 @@ export function normalizeCandle(raw: RawCandle): Candle {
     realVolume: Number(raw.realVolume ?? raw.real_volume ?? 0),
   };
 }
+// Rust serializes absent `Option<String>` fields as JSON `null`; never forward that to the UI.
+function filledText(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
 export function normalizeSnapshot(raw: MarketSnapshot & { candles?: RawCandle[] }): MarketSnapshot {
   return {
-    symbol: raw.symbol,
-    timeframe: raw.timeframe,
+    symbol: filledText(raw.symbol),
+    timeframe: filledText(raw.timeframe),
     complete: Boolean(raw.complete),
     candles: (raw.candles ?? []).map(normalizeCandle),
   };

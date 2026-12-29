@@ -1,4 +1,4 @@
-import { palette } from '../../../shared/theme/palette';
+import { darkPalette, palette } from '../../../shared/theme/palette';
 import { formatPointPrice } from '../../chart/engine/drawings/drawingRecord';
 import {
   settingInput,
@@ -56,7 +56,7 @@ const LABEL_TEXT_COLOR_INPUT_ID = 'labelTextColor';
 const LABEL_SIZE_INPUT_ID = 'labelSize';
 
 /** The label's default text colour and size. */
-const LABEL_TEXT_COLOR = palette.textBright;
+const LABEL_TEXT_COLOR = darkPalette.textBright;
 const LABEL_FONT_SIZE = 12;
 
 /** The drawing's own text default size, in pane CSS px. */
@@ -167,7 +167,7 @@ function labelTextRowsOf(settings: SettingValues): SettingValues {
 /** The label's text colour, read from its own row. */
 function readLabelTextColor(settings: SettingValues): string {
   const color = settings[LABEL_TEXT_COLOR_INPUT_ID];
-  return typeof color === 'string' ? color : palette.textBright;
+  return typeof color === 'string' ? color : darkPalette.textBright;
 }
 
 /** The label's font size in pane CSS px, read from its own row. */

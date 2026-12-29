@@ -5,6 +5,7 @@ import { ChartTimeframes } from './timeframes/ChartTimeframes';
 import { IndicatorsButton } from '../indicators/IndicatorsButton';
 import { ChartBarStyleMenu } from './barStyleMenu/ChartBarStyleMenu';
 import { ChartTimeZoneControl } from './timeZone/ChartTimeZoneControl';
+import { ChartDateRangeBar } from './dateRange/ChartDateRangeBar';
 import { useAnyOpenChartHasSavedBars, useNoOpenChartDrawn } from './useChartDrawn';
 import { ChartHistoryButtons } from './history/ChartHistoryButtons';
 import { ChartGrid } from '../open-charts/chart-grid/ChartGrid';
@@ -74,6 +75,7 @@ export function ChartWorkspaceView() {
           <ChartGrid />
         </section>
         <div className="chart-footer" inert={showingSavedBarsOnly}>
+          <ChartDateRangeBar />
           <ChartTimeZoneControl />
         </div>
       </div>

@@ -45,10 +45,6 @@ export interface PaneExtent {
   readonly height: number;
 }
 
-/** The card's own colours, which are TradingView's info-line panel: a near-black blue over the bars. */
-const CARD_BACKGROUND = 'rgba(30, 34, 45, 0.92)';
-const CARD_BORDER = 'rgba(255, 255, 255, 0.12)';
-
 /** The card's box: its corner radius, its border, its padding and the height and glyph size of one row. */
 const CARD_RADIUS = 6;
 const CARD_BORDER_WIDTH = 1;
@@ -144,14 +140,14 @@ function heldBetween(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(value, Math.max(min, max)));
 }
 
-/** A card's dark box and its one-pixel border. */
+/** A card's box in the palette's overlay colour and its one-pixel border in the palette's border colour. */
 function paintCardBody(paint: CanvasRenderingContext2D, box: LineCardBox): void {
   paint.save();
   paint.beginPath();
   paint.roundRect(box.x, box.y, box.width, box.height, CARD_RADIUS);
-  paint.fillStyle = CARD_BACKGROUND;
+  paint.fillStyle = palette.overlay;
   paint.fill();
-  paint.strokeStyle = CARD_BORDER;
+  paint.strokeStyle = palette.border;
   paint.lineWidth = CARD_BORDER_WIDTH;
   paint.stroke();
   paint.restore();

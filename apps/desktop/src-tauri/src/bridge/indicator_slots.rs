@@ -184,10 +184,31 @@ impl<Request: KeyedRoute> LatestPerKeySlots<Request> {
         self.entries.iter().any(|entry| entry.request_id.is_some())
     }
 
+    #[cfg(test)]
+    pub(crate) fn await_request(&mut self, request_id: String, request: Request) {
+        self.entries.push(Slot {
+            request,
+            request_id: Some(request_id),
+            claimed_at: Some(Instant::now()),
+        });
+    }
+
     pub(crate) fn awaits(&self, request_id: &str) -> bool {
         self.entries
             .iter()
             .any(|entry| entry.request_id.as_deref() == Some(request_id))
+    }
+
+    /// The requests awaited under `request_id`, without taking them out of the slots: two reads of
+    /// one chart may await one id.
+    pub(crate) fn awaited_requests<'a>(
+        &'a self,
+        request_id: &'a str,
+    ) -> impl Iterator<Item = &'a Request> + 'a {
+        self.entries
+            .iter()
+            .filter(move |entry| entry.request_id.as_deref() == Some(request_id))
+            .map(|entry| &entry.request)
     }
 
     /// Gives every waiting request that asks the same question as one of `claimed`,
@@ -789,6 +810,23 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["chart-first", "chart-second"],
             "both reads are written again"
+        );
+    }
+
+    #[test]
+    fn awaited_requests_returns_only_entries_matching_the_requested_id() {
+        let mut slots = LatestPerKeySlots::default();
+        slots.await_request("req-1".to_owned(), reading("walk-a", "p1"));
+        slots.await_request("req-2".to_owned(), reading("walk-b", "p2"));
+        slots.queue(reading("walk-c", "p3"));
+
+        assert_eq!(
+            slots
+                .awaited_requests("req-1")
+                .map(|request| request.key)
+                .collect::<Vec<_>>(),
+            vec!["walk-a"],
+            "only the read that awaits the id is answered by it"
         );
     }
 }

@@ -1,4 +1,5 @@
 import { palette } from '../../../../shared/theme/palette';
+import { SECONDS_PER_DAY } from '../../../../shared/time/units';
 import type { BarSeriesController, LegendBar } from '../bars/barSeriesController';
 import type { RenderBar } from '../bars/renderBar';
 import type { IndicatorSeriesSource } from '../indicators/indicatorSeriesSource';
@@ -23,6 +24,14 @@ interface DayChange {
   readonly color: string | null;
 }
 
+/** The previous-day close a scan of the time bars produced, and the bars it was read from. */
+interface DayCloseScan {
+  readonly bars: readonly RenderBar[];
+  readonly barCount: number;
+  readonly lastDay: number;
+  readonly close: number | null;
+}
+
 type StatusLineBars = Pick<
   BarSeriesController,
   'legendBar' | 'pricePrecision' | 'bars' | 'intervalSeconds' | 'isTickBars' | 'directionColor'
@@ -43,6 +52,8 @@ export class OhlcReadout {
   private appearance = DEFAULT_STATUS_LINE_APPEARANCE;
   private description: string | undefined;
   private lastDayChange: DayChange | null = null;
+  /** The last scan of the time bars, kept while a forming-bar tick leaves those bars on the same broker day. */
+  private dayCloseScan: DayCloseScan | null = null;
 
   constructor(
     private readonly host: HTMLElement,
@@ -116,7 +127,7 @@ export class OhlcReadout {
   private dayChangeReference(lastBar: RenderBar | undefined): number | null {
     if (!this.bars.isTickBars) {
       this.previousDailyClose?.release();
-      return previousDayClose(this.bars.bars, this.bars.intervalSeconds);
+      return this.timeBarDayClose();
     }
     const symbol = this.symbol();
     if (!this.appearance.lastDayChange || lastBar === undefined || symbol === '') {
@@ -124,6 +135,27 @@ export class OhlcReadout {
       return null;
     }
     return this.previousDailyClose?.closeBefore(symbol, lastBar.time) ?? null;
+  }
+
+  /**
+   * The close before the last time bar's broker day, scanned once per set of bars: a tick on the forming bar
+   * keeps the array, its length and the last bar's day, so the whole history is not walked on every tick.
+   */
+  private timeBarDayClose(): number | null {
+    const bars = this.bars.bars;
+    const lastBar = bars[bars.length - 1];
+    if (lastBar === undefined) {
+      this.dayCloseScan = null;
+      return null;
+    }
+    const lastDay = Math.floor(lastBar.time / SECONDS_PER_DAY);
+    const scan = this.dayCloseScan;
+    if (scan !== null && scan.bars === bars && scan.barCount === bars.length && scan.lastDay === lastDay) {
+      return scan.close;
+    }
+    const close = previousDayClose(bars, this.bars.intervalSeconds);
+    this.dayCloseScan = { bars, barCount: bars.length, lastDay, close };
+    return close;
   }
 
   private writeLine(): void {

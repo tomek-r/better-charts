@@ -247,6 +247,12 @@ pub(crate) trait BridgeEvents: Send + Sync {
     /// Emits `json`, the payload [`bridge_emit`] already serialised: a sink never
     /// re-serialises a payload tree, which keeps hot events cheap to publish.
     fn emit_json(&self, event: &str, json: String);
+
+    /// Emits `json`, coalescing repeated bursts for `(event, key)` inside one frame window when
+    /// backed by a coalescing sink; non-coalescing sinks emit immediately.
+    fn emit_coalesced_json(&self, event: &str, _key: &str, json: String) {
+        self.emit_json(event, json);
+    }
 }
 
 pub(crate) struct TauriBridgeEvents<R: tauri::Runtime>(pub tauri::AppHandle<R>);
@@ -286,6 +292,19 @@ pub(crate) fn bridge_emit<T: serde::Serialize + Clone>(
 ) {
     if let Ok(json) = serde_json::to_string(&payload) {
         events.emit_json(event, json);
+    }
+}
+
+/// Typed event emission that coalesces bursts for `(event, key)` inside one frame window on a
+/// coalescing sink, keeping leading-edge delivery and falling back to immediate emission otherwise.
+pub(crate) fn bridge_emit_coalesced<T: serde::Serialize + Clone>(
+    events: &Arc<dyn BridgeEvents>,
+    event: &str,
+    key: &str,
+    payload: T,
+) {
+    if let Ok(json) = serde_json::to_string(&payload) {
+        events.emit_coalesced_json(event, key, json);
     }
 }
 
@@ -385,6 +404,10 @@ pub(crate) struct BridgeState {
     /// session cannot consume the only notification intended for the current
     /// session.
     pub(crate) outbound_signal: watch::Sender<u64>,
+    /// Broadcasts a generation change whenever the history connection is queued
+    /// work: the history loop subscribes to this signal alone, so a history read
+    /// never wakes the EA's own connection task.
+    pub(crate) history_signal: watch::Sender<u64>,
 }
 
 impl BridgeState {

@@ -1,8 +1,10 @@
 use super::{
-    claim_next_tick_request, mark_order_check_sent, series_slots, stored_answer, tick_read_awaited,
+    claim_next_tick_request, mark_order_check_sent, series_slots, stored_answer,
+    stored_priced_answer, stored_priced_rule, tick_read_awaited, ticks_priced_snapshot,
     ticks_slots, ticks_snapshot, BridgeEvents, BridgeState, ExpectedReconciliation,
 };
 use crate::execution_adapter::{ExecutionAdapterError, ExecutionAdapterState};
+use crate::tick_store::PricedTickPage;
 use std::{
     collections::{HashSet, VecDeque},
     sync::{Arc, Mutex, MutexGuard},
@@ -15,8 +17,16 @@ use tokio::{
 };
 use trading_core::protocol::{
     decode_json, encode_json, Envelope, ErrorCode, ErrorPayload, FrameDecoder, MessageType,
-    TickPriceHistoryRequest, MAX_FRAME_SIZE, PROTOCOL_VERSION,
+    RawEnvelope, TickHistorySnapshot, TickPriceHistoryRequest, MAX_FRAME_SIZE, PROTOCOL_VERSION,
 };
+
+/// The bytes one socket read may fill: large enough that a page frame's chunks are delivered in a
+/// few reads.
+const READ_BUFFER_BYTES: usize = 65_536;
+
+/// How many tick reads one flush may answer from the stored ticks before handing the connection
+/// loop a turn to run the tasks queued behind it.
+const MAX_STORED_TICK_BURST: usize = 16;
 
 pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
@@ -100,6 +110,9 @@ pub(crate) struct FrameSource {
     decoder: FrameDecoder,
     pending: VecDeque<Vec<u8>>,
     max_frame_size: usize,
+    /// The buffer every socket read fills, kept beside the decoder so a stream of frames reuses it
+    /// instead of clearing a stack buffer a read at a time.
+    read_buf: Box<[u8; READ_BUFFER_BYTES]>,
 }
 
 impl FrameSource {
@@ -108,6 +121,7 @@ impl FrameSource {
             decoder: FrameDecoder::new(),
             pending: VecDeque::new(),
             max_frame_size: MAX_FRAME_SIZE,
+            read_buf: Box::new([0; READ_BUFFER_BYTES]),
         }
     }
 
@@ -117,30 +131,62 @@ impl FrameSource {
     }
 }
 
+fn decode_pending_frame<T: serde::de::DeserializeOwned>(
+    source: &mut FrameSource,
+) -> Option<Result<T, ()>> {
+    let frame = source.pending.pop_front()?;
+    // A frame decoded alongside hello still needs to satisfy the
+    // negotiated limit when the handshake lowers the byte budget.
+    if frame.len() > source.max_frame_size {
+        return Some(Err(()));
+    }
+    Some(decode_json(&frame).map_err(|_| ()))
+}
+
+/// Reads one frame and decodes it into `T`: the whole [`Envelope`] with a
+/// `serde_json::Value` payload, or a [`RawEnvelope`] that keeps the payload as
+/// raw JSON text for the handlers that deserialize it straight into their own
+/// struct.
+async fn read_one_typed<T: serde::de::DeserializeOwned>(
+    stream: &mut TcpStream,
+    source: &mut FrameSource,
+    timeout: Duration,
+) -> Result<T, ()> {
+    if let Some(frame) = decode_pending_frame(source) {
+        return frame;
+    }
+    let deadline = time::sleep(timeout);
+    tokio::pin!(deadline);
+    loop {
+        if let Some(frame) = decode_pending_frame(source) {
+            return frame;
+        }
+        let read = tokio::select! { result = stream.read(&mut *source.read_buf) => result.map_err(|_| ())?, _ = &mut deadline => return Err(()) };
+        if read == 0 {
+            return Err(());
+        }
+        let read_bytes = &source.read_buf[..read];
+        let frames = source.decoder.push(read_bytes).map_err(|_| ())?;
+        source.pending.extend(frames);
+    }
+}
+
 pub(crate) async fn read_one(
     stream: &mut TcpStream,
     source: &mut FrameSource,
     timeout: Duration,
 ) -> Result<Envelope, ()> {
-    let deadline = time::sleep(timeout);
-    tokio::pin!(deadline);
-    let mut buffer = [0u8; 8192];
-    loop {
-        if let Some(frame) = source.pending.pop_front() {
-            // A frame decoded alongside hello still needs to satisfy the
-            // negotiated limit when the handshake lowers the byte budget.
-            if frame.len() > source.max_frame_size {
-                return Err(());
-            }
-            return decode_json(&frame).map_err(|_| ());
-        }
-        let read = tokio::select! { result = stream.read(&mut buffer) => result.map_err(|_| ())?, _ = &mut deadline => return Err(()) };
-        if read == 0 {
-            return Err(());
-        }
-        let frames = source.decoder.push(&buffer[..read]).map_err(|_| ())?;
-        source.pending.extend(frames);
-    }
+    read_one_typed(stream, source, timeout).await
+}
+
+/// Reads one frame whose payload stays raw JSON text, which is how the
+/// high-volume market frames are decoded.
+pub(crate) async fn read_one_raw(
+    stream: &mut TcpStream,
+    source: &mut FrameSource,
+    timeout: Duration,
+) -> Result<RawEnvelope, ()> {
+    read_one_typed(stream, source, timeout).await
 }
 
 /// Drains every outbound slot without coupling application traffic to the
@@ -515,33 +561,60 @@ async fn flush_tick_request(
     session_id: &str,
     written: &mut Vec<String>,
 ) -> Result<(), ()> {
-    let now = Instant::now();
-    let (waiting_ticks, account_key) = claim_for_session(state, session_id, || {
-        (
-            claim_next_tick_request(state, &state.next_request_id, now),
-            state.bound_account_key(),
-        )
-    })?;
-    let Some(ticks) = waiting_ticks else {
-        return Ok(());
-    };
-    // Each read is looked up once, when its turn on the wire comes, and an order
-    // never waits on the disk because the lookup holds no lock.
-    if let Some(page) = stored_answer(state, account_key, &ticks).await {
-        let _ = claim_for_session(state, session_id, || ticks_snapshot(state, events, &page))?;
-        state.wake_outbound();
-        return Ok(());
+    for _ in 0..MAX_STORED_TICK_BURST {
+        let now = Instant::now();
+        let (waiting_ticks, account_key, priced_rule) =
+            claim_for_session(state, session_id, || {
+                let waiting = claim_next_tick_request(state, &state.next_request_id, now);
+                let account_key = state.bound_account_key();
+                let priced_rule = waiting
+                    .as_ref()
+                    .and_then(|slot| stored_priced_rule(state, slot));
+                (waiting, account_key, priced_rule)
+            })?;
+        let Some(ticks) = waiting_ticks else {
+            return Ok(());
+        };
+        // Each read is looked up once, when its turn on the wire comes, and an order
+        // never waits on the disk because the lookup holds no lock.
+        let stored = if let Some(rule) = priced_rule {
+            stored_priced_answer(state, account_key, &ticks, rule)
+                .await
+                .map(StoredTickPage::Priced)
+        } else {
+            stored_answer(state, account_key, &ticks)
+                .await
+                .map(StoredTickPage::Raw)
+        };
+        let Some(stored) = stored else {
+            send(
+                stream,
+                MessageType::TickHistoryRequest,
+                ticks.request_id.clone(),
+                Some(session_id.to_owned()),
+                ticks.request.wire_request(),
+            )
+            .await?;
+            written.push(ticks.request_id);
+            return Ok(());
+        };
+        claim_for_session(state, session_id, || match &stored {
+            StoredTickPage::Priced(page) => ticks_priced_snapshot(state, events, page),
+            StoredTickPage::Raw(snapshot) => {
+                let _ = ticks_snapshot(state, events, snapshot);
+            }
+        })?;
+        tokio::task::yield_now().await;
     }
-    send(
-        stream,
-        MessageType::TickHistoryRequest,
-        ticks.request_id.clone(),
-        Some(session_id.to_owned()),
-        ticks.request.wire_request(),
-    )
-    .await?;
-    written.push(ticks.request_id);
+    state.wake_history();
     Ok(())
+}
+
+/// One tick page answered from disk: the priced ticks a chart walk reads, or the raw wire ticks an
+/// answer would carry.
+enum StoredTickPage {
+    Priced(PricedTickPage),
+    Raw(TickHistorySnapshot),
 }
 
 /// The tick profile's own bar pages of the chart `state` works on, one page per
@@ -1115,6 +1188,22 @@ mod frame_tests {
         assert!(read_one(&mut stream, &mut source, Duration::from_secs(1))
             .await
             .is_err());
+    }
+
+    #[test]
+    fn a_frame_of_exactly_the_negotiated_byte_budget_is_decoded() {
+        let frame = serde_json::to_vec(&serde_json::json!({"ok": true})).unwrap();
+        let mut source = FrameSource::new();
+        source.set_max_frame_size(frame.len());
+        source.pending.push_back(frame);
+
+        assert!(
+            matches!(
+                decode_pending_frame::<serde_json::Value>(&mut source),
+                Some(Ok(_))
+            ),
+            "a frame of exactly the byte budget the handshake negotiated is answered, not refused"
+        );
     }
 
     #[test]

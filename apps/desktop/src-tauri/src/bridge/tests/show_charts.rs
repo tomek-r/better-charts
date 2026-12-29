@@ -3,7 +3,7 @@
 use super::common::*;
 use super::dispatch::temp_adapter_state;
 use super::*;
-use crate::bridge::chart_registry::ChartId;
+use crate::bridge::chart_registry::{ChartId, MAX_OPEN_CHARTS};
 use rust_decimal::Decimal;
 use trading_core::protocol::{
     ChartFeedRequest, HistoryRequest, OrderSide, RiskQuoteRequest, RiskQuoteResult,
@@ -401,4 +401,162 @@ fn a_background_window_of_another_symbol_cancels_only_its_own_profile_load() {
         "the other chart keeps its load"
     );
     assert_eq!(profile_generation(&bridge), main_generation);
+}
+
+/// The chart ids of the first of the two four-chart tabs the stress test switches between.
+const STRESS_TAB_ONE: [&str; 4] = ["t1-c1", "t1-c2", "t1-c3", "t1-c4"];
+/// The chart ids of the second of the two four-chart tabs.
+const STRESS_TAB_TWO: [&str; 4] = ["t2-c1", "t2-c2", "t2-c3", "t2-c4"];
+/// The symbols the stress test queues history for, one per surviving chart.
+const STRESS_SYMBOLS: [&str; 4] = ["EURUSD", "GBPUSD", "USDJPY", "XAGUSD"];
+/// The timeframes the stress test queues history for, one per surviving chart.
+const STRESS_TIMEFRAMES: [&str; 4] = ["M5", "M15", "H1", "H4"];
+
+fn chart_ids(ids: &[&str]) -> Vec<String> {
+    ids.iter().map(|id| (*id).to_owned()).collect()
+}
+
+/// The symbol and timeframe the chart's pending history was queued with.
+fn pending_history_of(chart: &BridgeState) -> Option<(String, String)> {
+    chart
+        .pending_history
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|request| (request.symbol.clone(), request.timeframe.clone()))
+}
+
+/// Whether the chart the bridge made active is one of the charts it holds open.
+fn active_chart_is_open(bridge: &BridgeState) -> bool {
+    let active = bridge.active_chart();
+    bridge
+        .open_charts()
+        .iter()
+        .any(|chart| chart.chart_id == active.chart_id)
+}
+
+#[test]
+fn stress_two_tabs_four_charts_with_eviction_and_rapid_switches() {
+    let bridge = ready_bridge_for("NAS");
+    bridge.status.lock().unwrap().supported_timeframes =
+        vec!["M5".into(), "M15".into(), "H1".into(), "H4".into()];
+
+    // Tab 1 on its own: four charts.
+    show_charts_inner(
+        &bridge,
+        chart_ids(&STRESS_TAB_ONE),
+        STRESS_TAB_ONE[0].into(),
+    )
+    .expect("showing the first tab should succeed");
+    assert_eq!(bridge.open_charts().len(), STRESS_TAB_ONE.len());
+    assert!(active_chart_is_open(&bridge));
+
+    // Tab 1 and Tab 2 together: eight charts, the whole budget.
+    let mut both = chart_ids(&STRESS_TAB_ONE);
+    both.extend(chart_ids(&STRESS_TAB_TWO));
+    show_charts_inner(&bridge, both, STRESS_TAB_ONE[0].into())
+        .expect("showing both tabs should succeed");
+    assert_eq!(bridge.open_charts().len(), MAX_OPEN_CHARTS);
+    assert!(active_chart_is_open(&bridge));
+
+    // Tab 1 grown to five charts beside three of Tab 2's, which evicts the fourth.
+    let mut grown = chart_ids(&STRESS_TAB_ONE);
+    grown.push("t1-c5".into());
+    grown.extend(chart_ids(&STRESS_TAB_TWO[..3]));
+    show_charts_inner(&bridge, grown, "t1-c5".into())
+        .expect("growing the first tab should succeed");
+    assert_eq!(
+        bridge.open_charts().len(),
+        MAX_OPEN_CHARTS,
+        "the chart left off the list is evicted, leaving the budget's eight"
+    );
+    assert!(active_chart_is_open(&bridge));
+
+    // Back to Tab 2 on its own: four charts.
+    show_charts_inner(
+        &bridge,
+        chart_ids(&STRESS_TAB_TWO),
+        STRESS_TAB_TWO[0].into(),
+    )
+    .expect("showing the second tab should succeed");
+    assert_eq!(bridge.open_charts().len(), STRESS_TAB_TWO.len());
+
+    // Forty rapid active-chart switches, queueing history on the active and a background chart each turn.
+    for round in 0..40 {
+        let active = STRESS_TAB_TWO[round % STRESS_TAB_TWO.len()];
+        show_charts_inner(&bridge, chart_ids(&STRESS_TAB_TWO), active.into())
+            .expect("switching the active chart should succeed");
+        assert!(bridge.open_charts().len() <= MAX_OPEN_CHARTS);
+        assert!(active_chart_is_open(&bridge));
+
+        let background_id = STRESS_TAB_TWO[(round + 1) % STRESS_TAB_TWO.len()];
+        let background = bridge
+            .for_chart(Some(background_id))
+            .expect("the background chart is open");
+        let background_symbol = STRESS_SYMBOLS[round % STRESS_SYMBOLS.len()];
+        let background_timeframe = STRESS_TIMEFRAMES[round % STRESS_TIMEFRAMES.len()];
+        request_history_inner(
+            &background,
+            background_symbol.into(),
+            background_timeframe.into(),
+            100,
+        )
+        .expect("queueing the background history should succeed");
+        assert_eq!(
+            pending_history_of(&background),
+            Some((
+                background_symbol.to_owned(),
+                background_timeframe.to_owned()
+            )),
+            "the background chart keeps its own history"
+        );
+
+        let active_chart = bridge
+            .for_chart(Some(active))
+            .expect("the active chart is open");
+        let next = round + 1;
+        let active_symbol = STRESS_SYMBOLS[next % STRESS_SYMBOLS.len()];
+        let active_timeframe = STRESS_TIMEFRAMES[next % STRESS_TIMEFRAMES.len()];
+        request_history_inner(
+            &active_chart,
+            active_symbol.into(),
+            active_timeframe.into(),
+            100,
+        )
+        .expect("queueing the active chart history should succeed");
+        assert_eq!(
+            pending_history_of(&active_chart),
+            Some((active_symbol.to_owned(), active_timeframe.to_owned())),
+            "the active chart keeps its own history"
+        );
+    }
+
+    // Every surviving chart of Tab 2 keeps the history queued last on it, none holding another's.
+    for (index, id) in STRESS_TAB_TWO.iter().copied().enumerate() {
+        let chart = bridge
+            .for_chart(Some(id))
+            .expect("every chart of the second tab is open");
+        request_history_inner(
+            &chart,
+            STRESS_SYMBOLS[index].into(),
+            STRESS_TIMEFRAMES[index].into(),
+            100,
+        )
+        .expect("queueing the surviving chart history should succeed");
+    }
+    for (index, id) in STRESS_TAB_TWO.iter().copied().enumerate() {
+        let chart = bridge
+            .for_chart(Some(id))
+            .expect("every chart of the second tab is open");
+        assert_eq!(
+            pending_history_of(&chart),
+            Some((
+                STRESS_SYMBOLS[index].to_owned(),
+                STRESS_TIMEFRAMES[index].to_owned()
+            )),
+            "chart {id} keeps the history queued on it"
+        );
+    }
+    assert!(bridge.open_charts().len() <= MAX_OPEN_CHARTS);
+    assert!(active_chart_is_open(&bridge));
 }

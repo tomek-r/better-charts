@@ -3,12 +3,12 @@
 //! showing that symbol.
 
 use super::{claim_for_session, BridgeState, Inbound, InboundOutcome};
-use trading_core::protocol::{Envelope, ErrorCode, TickStream};
+use trading_core::protocol::{ErrorCode, RawEnvelope, TickStream};
 
 /// `tick_stream`: keep the pushed ticks for the live tick reads of every open
 /// chart that shows the frame's symbol.
-pub(crate) async fn tick_stream(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
-    let Ok(frame) = serde_json::from_value::<TickStream>(message.payload) else {
+pub(crate) async fn tick_stream(inbound: &Inbound<'_>, message: RawEnvelope) -> InboundOutcome {
+    let Ok(frame) = message.deserialize_payload::<TickStream>() else {
         return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, "invalid tick stream");
     };
     claim_for_session(inbound.state, inbound.session_id, || {

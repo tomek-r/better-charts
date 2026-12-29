@@ -44,7 +44,10 @@ pub use chart::{bar_footprint, BarFootprint, ChartFootprintRow};
 pub use chart::{FootprintSettings, FootprintVolume};
 pub use rows::footprint_rows;
 pub use summary::{summarize_footprint, FootprintSummary};
-pub use trade::{footprint_trade, reports_last_trade, TradeRule, TradeWeighting};
+pub use trade::{
+    footprint_trade, footprint_trade_decimals, reports_last_trade, DecimalTick, TradeRule,
+    TradeWeighting,
+};
 
 use rust_decimal::Decimal;
 

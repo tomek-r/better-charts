@@ -95,6 +95,7 @@ export class ChartReadouts {
   readonly timeLabels: ChartTimeZoneDisplay;
   // Broker time from the live ticks; the countdown and the time zone clock both read it.
   private readonly brokerTime = new BrokerTime();
+  private tickSize: number | undefined;
   private readonly countdownPrimitive = new BarCountdownPrimitive(this.brokerTime);
   private readonly readout: OhlcReadout;
   private readonly marketStatus: MarketStatusIndicator;
@@ -131,6 +132,11 @@ export class ChartReadouts {
       bid: () => seams.drawnQuote().bid,
       ask: () => seams.drawnQuote().ask,
       newestBarTicks: () => seams.data.lastBar()?.volume,
+      newestBarSpan: () => {
+        const bar = seams.data.lastBar();
+        return bar ? bar.high - bar.low : undefined;
+      },
+      tickSize: () => this.tickSize,
       chartTypeBars: () => seams.chartTypeBars().drawsOwnBars,
     });
   }
@@ -172,6 +178,25 @@ export class ChartReadouts {
   /** Suspends the countdown while the ticks of the bar it counts are still being applied. */
   setCountdownPending(pending: boolean): void {
     this.countdown.setPending(pending);
+  }
+
+  /** Routes the countdown tag's repaints onto the overlay axis canvas, which says whether another tag is drawn. */
+  connectQuoteOverlay(onRepaint: () => void, hasOtherAxisTags: () => boolean): void {
+    this.countdownPrimitive.setOverlayCallbacks(onRepaint, hasOtherAxisTags);
+  }
+
+  /** Paints the countdown tag onto the overlay axis canvas, in its CSS-pixel space. */
+  paintCountdownTag(context: CanvasRenderingContext2D, paneHeight: number): void {
+    this.countdownPrimitive.paintTo(context, paneHeight);
+  }
+
+  /** Sets the symbol's tick size, which a range bar's countdown measures the newest bar's span in ticks with. */
+  setTickSize(tickSize: number | undefined): void {
+    if (tickSize === this.tickSize) {
+      return;
+    }
+    this.tickSize = tickSize;
+    this.countdown.sync();
   }
 
   /** The bridge's connection, which the tag draws as connected or not; its caller syncs the tag afterwards. */

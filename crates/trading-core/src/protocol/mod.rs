@@ -20,7 +20,7 @@ pub use account::{
 };
 pub use control::{
     Envelope, ErrorCode, ErrorPayload, HeartbeatAckPayload, HeartbeatPayload, HelloAckPayload,
-    HelloPayload, HistoryHelloAckPayload, HistoryHelloPayload, MarketSessionStatus,
+    HelloPayload, HistoryHelloAckPayload, HistoryHelloPayload, MarketSessionStatus, RawEnvelope,
     TradingPermissionPayload,
 };
 pub use framing::{

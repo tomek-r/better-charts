@@ -1690,3 +1690,106 @@ fn a_tick_flagged_both_ways_converts_with_no_side_of_its_own() {
         Some(TickSide::Unknown)
     );
 }
+
+#[test]
+fn live_edge_ms_advances_to_the_last_tick_of_a_whole_forming_reread() {
+    let mut feed = FootprintFeed::default();
+    feed.start(one_minute(0), PriceBasis::Bid, PAGE_BOUND)
+        .expect("the window's page");
+    feed.follow_forming_bar(forming(MINUTE_MS), Instant::now(), PAGE_BOUND)
+        .page
+        .expect("the forming bar's read");
+    assert_eq!(
+        feed.live_edge_ms(),
+        Some(MINUTE_MS),
+        "before the first forming re-read lands the edge is the forming bar's own open"
+    );
+    feed.accept_live_page(
+        answered(
+            &[
+                wire_tick(MINUTE_MS + 10, "100", "1", TICK_FLAG_BUY),
+                wire_tick(MINUTE_MS + 25, "100", "1", TICK_FLAG_BUY),
+            ],
+            true,
+        ),
+        PAGE_BOUND,
+    );
+    assert_eq!(feed.live_edge_ms(), Some(MINUTE_MS + 25));
+}
+
+#[test]
+fn keep_complete_bar_evicts_oldest_closed_bars_past_budget() {
+    let mut feed = FootprintFeed::default();
+    let oldest = vec![
+        FootprintTick {
+            time_ms: 1,
+            price: dec("100"),
+            volume: Decimal::ONE,
+            side: TickSide::Buy,
+        },
+        FootprintTick {
+            time_ms: 2,
+            price: dec("100"),
+            volume: Decimal::ONE,
+            side: TickSide::Sell,
+        },
+    ];
+    let middle = vec![FootprintTick {
+        time_ms: MINUTE_MS + 1,
+        price: dec("100"),
+        volume: Decimal::ONE,
+        side: TickSide::Buy,
+    }];
+    let newest = vec![FootprintTick {
+        time_ms: 2 * MINUTE_MS + 1,
+        price: dec("100"),
+        volume: Decimal::ONE,
+        side: TickSide::Buy,
+    }];
+    feed.keep_complete_bar(0, oldest);
+    feed.keep_complete_bar(MINUTE_MS, middle);
+    feed.keep_complete_bar(2 * MINUTE_MS, newest);
+
+    feed.trim_complete_bars_to_budget(2 * MINUTE_MS, 2);
+
+    let kept = feed.complete_ticks();
+    assert!(!kept.contains_key(&0), "the oldest closed bar was evicted");
+    assert!(kept.contains_key(&MINUTE_MS), "the middle bar fits budget");
+    assert!(kept.contains_key(&(2 * MINUTE_MS)), "the kept bar stays");
+}
+
+#[test]
+fn keep_complete_bar_keeps_a_single_bar_whose_trades_outnumber_the_budget() {
+    let mut feed = FootprintFeed::default();
+    feed.keep_complete_bar(
+        0,
+        vec![
+            FootprintTick {
+                time_ms: 1,
+                price: dec("100"),
+                volume: Decimal::ONE,
+                side: TickSide::Buy,
+            },
+            FootprintTick {
+                time_ms: 2,
+                price: dec("100"),
+                volume: Decimal::ONE,
+                side: TickSide::Sell,
+            },
+            FootprintTick {
+                time_ms: 3,
+                price: dec("100"),
+                volume: Decimal::ONE,
+                side: TickSide::Buy,
+            },
+        ],
+    );
+
+    feed.trim_complete_bars_to_budget(MINUTE_MS, 1);
+
+    assert_eq!(
+        feed.complete_ticks().len(),
+        1,
+        "one bar is the whole budget, so the trim evicts nothing"
+    );
+}

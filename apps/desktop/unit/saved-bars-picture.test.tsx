@@ -66,10 +66,14 @@ interface PictureSetup {
   readonly pictureShown?: boolean;
   /** Optional bars preloaded ahead of mount, handed to the picture target. */
   readonly preloaded?: PreloadedSavedBars;
+  /** Whether the picture target is given no preloaded-bars ref at all, as a host without prefetch is. */
+  readonly omitPreloadedRef?: boolean;
 }
 
 interface PictureRig {
   readonly picture: ReturnType<typeof createSavedBarsPicture>;
+  /** The preloaded-bars ref the picture was handed, undefined when the case withheld it. */
+  readonly preloadedRef: { current: PreloadedSavedBars | undefined } | undefined;
   /** Everything the picture asked of the chart and of the flag, in the order it asked. */
   readonly steps: PictureStep[];
   /** Whether the flag reads true now, as the market reads it. */
@@ -113,14 +117,20 @@ function recordingChart(steps: PictureStep[], drawn: readonly RenderBar[]): Char
 }
 
 /** Builds a picture over the simulated host, logging what it asks of the chart and of the flag. */
-function mountPicture({ reply, chart = 'empty', pictureShown = false, preloaded }: PictureSetup = {}): PictureRig {
+function mountPicture({
+  reply,
+  chart = 'empty',
+  pictureShown = false,
+  preloaded,
+  omitPreloadedRef = false,
+}: PictureSetup = {}): PictureRig {
   host.replies.load_cached_bars = () => (reply ? reply() : SAVED_BARS);
   const steps: PictureStep[] = [];
   let shown = pictureShown;
   const chartTarget: { current: ChartController | null } = {
     current: chart === 'absent' ? null : recordingChart(steps, chart === 'drawing' ? [DRAWN_BAR] : []),
   };
-  const preloadedSavedBarsRef = { current: preloaded };
+  const preloadedSavedBarsRef = omitPreloadedRef ? undefined : { current: preloaded };
   const picture = createSavedBarsPicture({
     chart: chartTarget,
     chartBridge: createChartBridge(),
@@ -133,6 +143,7 @@ function mountPicture({ reply, chart = 'empty', pictureShown = false, preloaded 
   });
   return {
     picture,
+    preloadedRef: preloadedSavedBarsRef,
     steps,
     savedBarsShown: () => shown,
     show: (stillWanted) => picture.show(ACCOUNT_KEY, WINDOW, () => stillWanted),
@@ -215,17 +226,22 @@ test('show reports an unreadable cache once and leaves the chart untouched', asy
   expect(warn.mock.calls).toEqual([['Saved chart bars could not be loaded.', failure]]);
 });
 
-test('clear empties the chart of the picture and turns the flag off while the picture is what it draws', () => {
-  const rig = mountPicture({ pictureShown: true });
-
-  rig.clear();
-
+/** Asserts the picture emptied the chart of it and turned the flag off. */
+function expectClearedPicture(rig: PictureRig): void {
   expect(rig.steps).toEqual([
     { call: 'setSymbol', symbol: '' },
     { call: 'replaceHistory', candles: [], options: { viewportMode: HistoryViewportMode.Reset } },
     { call: 'setSavedBarsShown', shown: false },
   ]);
   expect(rig.savedBarsShown()).toBe(false);
+}
+
+test('clear empties the chart of the picture and turns the flag off while the picture is what it draws', () => {
+  const rig = mountPicture({ pictureShown: true });
+
+  rig.clear();
+
+  expectClearedPicture(rig);
 });
 
 /** Every reason `clear` has to leave the chart as it found it: each clause of its guard, one at a time. */
@@ -250,22 +266,115 @@ test('the picture hands out its show and clear commands', () => {
   expect(Object.keys(picture)).toEqual(['show', 'clear']);
 });
 
-test('show consumes matching preloaded bars without re-reading the cache when already painted', async () => {
-  const preloaded: PreloadedSavedBars = { accountKey: ACCOUNT_KEY, selection: WINDOW, bars: SAVED_BARS };
-  const rig = mountPicture({ chart: 'drawing', pictureShown: true, preloaded });
+/** A preloaded picture of `selection` under `accountKey`, holding the window's cached bars unless told otherwise. */
+function preloadedFor(
+  accountKey: string,
+  selection: LastChartSelection,
+  bars: readonly Candle[] = SAVED_BARS,
+): PreloadedSavedBars {
+  return { accountKey, selection, bars };
+}
 
+/** The preloaded picture whose account and window match the ones every show asks for. */
+const MATCHING_PRELOADED: PreloadedSavedBars = preloadedFor(ACCOUNT_KEY, WINDOW);
+
+async function showMatchingPreloaded(setup: PictureSetup): Promise<PictureRig> {
+  const rig = mountPicture({ ...setup, preloaded: MATCHING_PRELOADED });
   await rig.show(true);
-
   expect(host.calls).toEqual([]);
+  expect(rig.preloadedRef?.current).toBeUndefined();
+  return rig;
+}
+
+test('show consumes matching preloaded bars without re-reading the cache when already painted', async () => {
+  const rig = await showMatchingPreloaded({ chart: 'drawing', pictureShown: true });
   expectUntouched(rig, true);
 });
 
 test('show paints matching preloaded bars synchronously without calling load_cached_bars', async () => {
-  const preloaded: PreloadedSavedBars = { accountKey: ACCOUNT_KEY, selection: WINDOW, bars: SAVED_BARS };
-  const rig = mountPicture({ preloaded });
+  const rig = await showMatchingPreloaded({});
+  expectPaintedSavedBars(rig);
+});
+
+test('show reads the cache and paints when the picture target has no preloaded-bars ref', async () => {
+  const rig = mountPicture({ omitPreloadedRef: true });
 
   await rig.show(true);
 
-  expect(host.calls).toEqual([]);
+  expect(rig.preloadedRef).toBeUndefined();
+  expect(host.calls.map((call) => call.command)).toEqual(['load_cached_bars']);
   expectPaintedSavedBars(rig);
+});
+
+test('clear empties the painted picture when the picture target has no preloaded-bars ref', () => {
+  const rig = mountPicture({ omitPreloadedRef: true, pictureShown: true });
+
+  rig.clear();
+
+  expect(rig.preloadedRef).toBeUndefined();
+  expectClearedPicture(rig);
+});
+
+/** A preloaded picture for another account or window, which the restore of this window must leave alone. */
+interface PreloadMismatchCase {
+  readonly name: string;
+  readonly preloaded: PreloadedSavedBars;
+}
+
+const MISMATCHED_PRELOAD_CASES: readonly PreloadMismatchCase[] = [
+  { name: 'another account', preloaded: preloadedFor('other-account', WINDOW) },
+  { name: 'another symbol', preloaded: preloadedFor(ACCOUNT_KEY, { symbol: 'GBPUSD', timeframe: 'M5' }) },
+  { name: 'another timeframe', preloaded: preloadedFor(ACCOUNT_KEY, { symbol: 'EURUSD', timeframe: 'H1' }) },
+];
+
+for (const mismatch of MISMATCHED_PRELOAD_CASES) {
+  test(`show leaves preloaded bars for ${mismatch.name} untouched and reads the cache instead`, async () => {
+    const rig = mountPicture({ preloaded: mismatch.preloaded });
+
+    await rig.show(true);
+
+    expect(rig.preloadedRef?.current).toBe(mismatch.preloaded);
+    expect(host.calls.map((call) => call.command)).toEqual(['load_cached_bars']);
+    expectPaintedSavedBars(rig);
+  });
+}
+
+/** One reason matching preloaded bars go unused: a clause of the guard that would paint them, one at a time. */
+interface PreloadSkipCase {
+  readonly name: string;
+  readonly preloaded: PreloadedSavedBars;
+  readonly chart?: ChartPresence;
+  readonly stillWanted: boolean;
+}
+
+const PRELOAD_SKIP_CASES: readonly PreloadSkipCase[] = [
+  { name: 'the bars are empty', preloaded: { ...MATCHING_PRELOADED, bars: [] }, stillWanted: true },
+  { name: 'the bars are no longer wanted', preloaded: MATCHING_PRELOADED, stillWanted: false },
+  { name: 'the chart has no controller', preloaded: MATCHING_PRELOADED, chart: 'absent', stillWanted: true },
+  { name: 'the chart already draws bars', preloaded: MATCHING_PRELOADED, chart: 'drawing', stillWanted: true },
+];
+
+for (const skip of PRELOAD_SKIP_CASES) {
+  test(`show consumes matching preloaded bars without painting when ${skip.name}`, async () => {
+    const rig = mountPicture({ preloaded: skip.preloaded, chart: skip.chart });
+
+    await rig.show(skip.stillWanted);
+
+    expect(rig.preloadedRef?.current).toBeUndefined();
+    expect(host.calls).toEqual([]);
+    expectUntouched(rig, false);
+  });
+}
+
+test('clear drops the preloaded bars so a later show reads the cache instead', async () => {
+  const rig = mountPicture({ preloaded: MATCHING_PRELOADED });
+
+  rig.clear();
+
+  expect(rig.preloadedRef?.current).toBeUndefined();
+  expectUntouched(rig, false);
+
+  await rig.show(true);
+
+  expect(host.calls.map((call) => call.command)).toEqual(['load_cached_bars']);
 });

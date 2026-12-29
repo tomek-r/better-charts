@@ -48,13 +48,18 @@ export class IndicatorRuntime {
     private readonly bars: () => readonly RenderBar[],
     /** The chart's own timeframe, which its indicators are told their bars are of. */
     private readonly timeframe: () => string,
-    /** Called after the attached indicators or the values they draw changed, so the legend follows. */
+    /** Called after the attached indicators changed, so the legend rows and the history follow. */
     private readonly changed: () => void,
     private readonly priceSeries: ISeriesApi<'Candlestick'>,
     /** Another timeframe's candles, which an indicator reads through this chart; undefined without a bridge. */
     private readonly seriesSource?: IndicatorSeriesSource,
     /** The chart symbol's raw ticks, which an indicator reads through this chart; undefined without a bridge. */
     private readonly tickSource?: IndicatorTickSource,
+    /**
+     * Called after a live bar or a pushed update frame changed only the drawn values, so the legend rewrites
+     * the values already shown instead of running the whole attached-state refresh; omitted calls `changed`.
+     */
+    private readonly valuesChanged?: () => void,
   ) {}
 
   /**
@@ -189,7 +194,12 @@ export class IndicatorRuntime {
     for (const [instanceId, entry] of this.attached) {
       this.layer.update(instanceId, entry.indicator.update(bar, entry.settings));
     }
-    this.changed();
+    (this.valuesChanged ?? this.changed)();
+  }
+
+  /** The settings `instanceId` is attached with, or undefined while it is not attached. */
+  settingsOf(instanceId: string): SettingValues | undefined {
+    return this.attached.get(instanceId)?.settings;
   }
 
   /** The newest bar changed or a new one opened: hands that bar to every attached indicator. */
@@ -257,7 +267,12 @@ export class IndicatorRuntime {
         this.drawWhileAttached(instanceId, entry, () => this.showFrameOf(instanceId, entry, frame));
       },
       updateFrame: (frame) => {
-        this.drawWhileAttached(instanceId, entry, () => this.layer.update(instanceId, frame));
+        this.drawWhileAttached(
+          instanceId,
+          entry,
+          () => this.layer.update(instanceId, frame),
+          this.valuesChanged ?? this.changed,
+        );
       },
       priceSeries: this.priceSeries,
       seriesSource: this.seriesSource,
@@ -266,12 +281,17 @@ export class IndicatorRuntime {
   }
 
   /** Draws a frame an indicator handed over, unless that indicator has been detached or replaced. */
-  private drawWhileAttached(instanceId: string, entry: AttachedIndicator, draw: () => void): void {
+  private drawWhileAttached(
+    instanceId: string,
+    entry: AttachedIndicator,
+    draw: () => void,
+    notify: () => void = this.changed,
+  ): void {
     if (this.attached.get(instanceId) !== entry) {
       return;
     }
     draw();
-    this.changed();
+    notify();
   }
 
   /** Loads the whole history into `instanceId` and draws the frame that comes back, in the indicator's pane. */

@@ -151,17 +151,14 @@ function sendBar(rig: MarketRig, candle: Candle): void {
   rig.runtime.onBarUpdate({ payload: { symbol: EURUSD, timeframe: M1, candle } });
 }
 
-test('the first quote of a frame lands at once and the frame it starts publishes nothing more', () => {
+test('the first quote of a frame lands at once without queueing an empty trailing frame', () => {
   const rig = createMarketRig();
   const quote = quoteAt(EURUSD, '1.1000', TICK_1);
 
   sendQuotes(rig, [quote]);
 
   expect(rig.session.stores.quote.getState().quote).toEqual(quote);
-  expect(frames.queued()).toBe(1);
-  frames.run();
-  // The frame finds no newer quote waiting, so the store still holds the one that landed.
-  expect(rig.session.stores.quote.getState().quote).toEqual(quote);
+  expect(frames.queued()).toBe(0);
 });
 
 test('a quote that arrives during a frame lands when that frame paints', () => {

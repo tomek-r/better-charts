@@ -6,7 +6,7 @@ import { indicatorStatusLineWords } from '../../indicators/indicatorLegendTitle'
 import { Mt5DataAdapter } from '../engine/bars/mt5DataAdapter';
 import { bridgeIdentityKey } from '../../../shared/bridge/bridgeIdentity';
 import { isStaleMarketQuote, marketStatusLabel, marketStatusOf, sessionOfSymbol } from '../engine/legend/marketStatus';
-import { quoteDigits } from '../../../shared/format';
+import { positiveTickSize, quoteDigits } from '../../../shared/format';
 import { useNotifyError } from '../../../shared/ui/notification/ErrorNotifications';
 import { popupOwnsKeyboard, toolFlyoutOpen } from '../../../shared/ui/popup/popupKeyboardOwnership';
 import { createMt5HistoryTransport } from '../../bridge/market/mt5HistoryTransport';
@@ -266,17 +266,17 @@ export function useChartWorkspaceChartEffects(
     | 'targetSymbol'
     | 'status'
   > & {
-    quote: QuoteSnapshot | undefined;
+    stores: Pick<BridgeSessionState['stores'], 'quote'>;
     savedBarsShown: boolean;
   },
 ): void {
   const { chart, setPendingModification, priceLinesState } = workspace;
   const {
     instrument,
-    quote,
     loadingTimeframe,
     savedBarsShown,
     snapshot,
+    stores,
     setLoadingTimeframe,
     setChartError,
     currentSymbol,
@@ -325,52 +325,74 @@ export function useChartWorkspaceChartEffects(
       bridgeIdentityKey({ terminal: status.terminal, account: status.account, server: status.server }),
     );
   }, [chart, status.state, status.terminal, status.account, status.server]);
-  // The legend's dot describes the symbol on screen: its own session from the ones the EA follows, so a
-  // report the EA made for another symbol reads as unknown until the next heartbeat names this one.
-  const marketSession = sessionOfSymbol(status, snapshot.symbol);
-  const lastQuoteMs =
-    quote !== undefined && snapshot.symbol !== undefined && quote.symbol === snapshot.symbol ? quote.timeMs : undefined;
-  const staleQuote =
-    status.state === 'connected' &&
-    snapshot.symbol !== undefined &&
-    marketSession?.symbol === snapshot.symbol &&
-    isStaleMarketQuote(marketSession, lastQuoteMs);
-  const marketStatus = marketStatusOf({
-    bridgeState: status.state,
-    session: marketSession,
-    shownSymbol: snapshot.symbol,
-    lastQuoteMs,
-  });
-  const marketLabel = marketStatusLabel({
-    status: marketStatus,
-    bridgeState: status.state,
-    staleQuote,
-  });
+  // A live quote reaches the chart straight from the session's quote store, so the legend's dot, the price
+  // precision and the bid/ask lines follow every tick without this component rendering again.
   useEffect(() => {
-    chart.current?.setMarketStatus(marketStatus, marketLabel);
-  }, [chart, marketStatus, marketLabel]);
+    const state = priceLinesRef.current;
+    let shownStatus: ReturnType<typeof marketStatusOf> | undefined;
+    let shownLabel: ReturnType<typeof marketStatusLabel> | undefined;
+    const applyLiveQuote = (nextQuote: QuoteSnapshot | undefined): void => {
+      // The legend's dot describes the symbol on screen: its own session from the ones the EA follows, so a
+      // report the EA made for another symbol reads as unknown until the next heartbeat names this one.
+      const marketSession = sessionOfSymbol(status, snapshot.symbol);
+      const lastQuoteMs =
+        nextQuote !== undefined && snapshot.symbol !== undefined && nextQuote.symbol === snapshot.symbol
+          ? nextQuote.timeMs
+          : undefined;
+      const staleQuote =
+        status.state === 'connected' &&
+        snapshot.symbol !== undefined &&
+        marketSession?.symbol === snapshot.symbol &&
+        isStaleMarketQuote(marketSession, lastQuoteMs);
+      const marketStatus = marketStatusOf({
+        bridgeState: status.state,
+        session: marketSession,
+        shownSymbol: snapshot.symbol,
+        lastQuoteMs,
+      });
+      const marketLabel = marketStatusLabel({
+        status: marketStatus,
+        bridgeState: status.state,
+        staleQuote,
+      });
+      // Only a legend that changed repaints, so a tick that leaves it alone costs no chart work.
+      if (marketStatus !== shownStatus || marketLabel !== shownLabel) {
+        shownStatus = marketStatus;
+        shownLabel = marketLabel;
+        chart.current?.setMarketStatus(marketStatus, marketLabel);
+      }
+      state.digits = instrument?.digits ?? (nextQuote ? quoteDigits(nextQuote.bid, nextQuote.ask) : 2);
+      // The saved picture keeps its own decimals while it shows, so live precision waits for the live window.
+      if (!savedBarsShown) {
+        chart.current?.setPricePrecision(state.digits);
+      }
+      const ask = nextQuote && Number(nextQuote.ask) > 0 ? Number(nextQuote.ask) : undefined;
+      const bid = nextQuote && Number(nextQuote.bid) > 0 ? Number(nextQuote.bid) : undefined;
+      // The controller writes the shared state itself, so this only fills it while no chart is built:
+      // writing it first would hide the change from the controller's unchanged-quote guard.
+      if (chart.current) {
+        chart.current.applyQuote(ask, bid, nextQuote);
+        return;
+      }
+      state.ask = ask;
+      state.bid = bid;
+    };
+    applyLiveQuote(stores.quote.getState().quote);
+    return stores.quote.subscribe((next) => applyLiveQuote(next.quote));
+  }, [chart, instrument?.digits, priceLinesRef, savedBarsShown, snapshot.symbol, status, stores]);
   // The title names the instrument on screen: metadata of another symbol describes nothing here.
   useEffect(() => {
     const description = instrument?.symbol === snapshot.symbol ? instrument?.description : undefined;
     chart.current?.statusLine().setSymbolDescription(description);
   }, [chart, instrument?.description, instrument?.symbol, snapshot.symbol]);
+  // A range bar's countdown measures its span in the symbol's ticks: metadata of another symbol measures nothing.
+  useEffect(() => {
+    const tickSize = instrument?.symbol === snapshot.symbol ? positiveTickSize(instrument?.tickSize) : undefined;
+    chart.current?.setTickSize(tickSize);
+  }, [chart, instrument?.symbol, instrument?.tickSize, snapshot.symbol]);
   useEffect(() => {
     setPendingModification(undefined);
   }, [setPendingModification, snapshot.symbol, snapshot.timeframe]);
-  // Live bid/ask price lines use the series' public Lightweight Charts API;
-  // custom axis tags still use the overlay for spread-collision handling.
-  useEffect(() => {
-    const state = priceLinesRef.current;
-    state.digits = instrument?.digits ?? (quote ? quoteDigits(quote.bid, quote.ask) : 2);
-    // The saved picture keeps its own decimals while it shows, so live precision waits for the live window.
-    if (!savedBarsShown) {
-      chart.current?.setPricePrecision(state.digits);
-    }
-    state.ask = quote && Number(quote.ask) > 0 ? Number(quote.ask) : undefined;
-    state.bid = quote && Number(quote.bid) > 0 ? Number(quote.bid) : undefined;
-    chart.current?.setBidAskPrices(state.ask, state.bid);
-    chart.current?.setQuoteClock(quote);
-  }, [chart, instrument?.digits, priceLinesRef, quote, savedBarsShown]);
   useEffect(() => {
     chart.current?.setCountdownPending(loadingTimeframe !== undefined);
     if (loadingTimeframe && snapshot.timeframe === loadingTimeframe) {

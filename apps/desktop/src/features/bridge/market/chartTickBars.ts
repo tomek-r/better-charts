@@ -212,6 +212,10 @@ export class ChartTickBars {
   private fillCheckAsked: boolean | undefined;
   /** The newest instant a live tick carried, which a later read must not look past. */
   private newestTickMs = 0;
+  /** The live bars the scheduled frame still draws, one per bar time, so a burst reaches the chart once. */
+  private readonly pendingLiveBars = new Map<number, RenderBar>();
+  /** The frame the coalesced live bars are drawn on; unset while the next live draw goes straight to the chart. */
+  private liveBarFrame: number | undefined;
   private unsubscribe: (() => void) | undefined;
 
   constructor(private readonly deps: ChartTickBarsDeps) {}
@@ -331,6 +335,7 @@ export class ChartTickBars {
   /** Forgets the paging of the read, so the read that follows starts from its opening draw. */
   private resetPaging(): void {
     this.cancelFillCheck();
+    this.cancelLiveBars();
     this.olderPending = false;
     this.readEnded = false;
     this.endOlderFill();
@@ -465,15 +470,20 @@ export class ChartTickBars {
     if (first === undefined) {
       return;
     }
-    const kept = drawn.filter((bar) => bar.time < first.time);
-    const replaced = drawn.length - kept.length;
+    // The bars drawn are oldest first, so the ones kept are the prefix that ends before the draw's first bar.
+    let cut = drawn.length;
+    while (cut > 0 && drawn[cut - 1].time >= first.time) {
+      cut -= 1;
+    }
+    const replaced = drawn.length - cut;
     if (replaced > LIVE_REPLACED_BARS) {
       // The bars kept on screen are drawn from their own candles, then the draw's bars as the host sent them.
       const read = { symbol: draw.symbol, interval: draw.interval };
-      this.drawWholeSeries(read, [...kept.map(candleOfRenderBar), ...candlesOfDraw(draw)]);
+      this.drawWholeSeries(read, [...drawn.slice(0, cut).map(candleOfRenderBar), ...candlesOfDraw(draw)]);
       return;
     }
-    this.drawnBars = [...kept, ...live];
+    drawn.length = cut;
+    drawn.push(...live);
     this.drawLiveBars(live);
   }
 
@@ -483,6 +493,7 @@ export class ChartTickBars {
    * distance from the newest bar.
    */
   private drawWholeSeries(read: ChartRead, candles: readonly Candle[]): void {
+    this.cancelLiveBars();
     this.drawnBars = renderBarsOf(candles);
     this.drawnRead = read;
     showTickBarsWindow(this.deps, {
@@ -496,6 +507,7 @@ export class ChartTickBars {
   /** Puts the bars of the page a scroll asked for in front of the chart's, or ends its paging. */
   private takeOlderDraw(draw: ChartTickBarsEvent): void {
     const drawn = this.drawnBars;
+    this.cancelLiveBars();
     this.olderPending = false;
     if (drawn === null) {
       return;
@@ -564,9 +576,25 @@ export class ChartTickBars {
 
   /**
    * Draws a live draw's bars through the chart's live update: the first replaces the newest bar drawn and the
-   * rest follow it, so the chart's history grows by those bars instead of being replaced.
+   * rest follow it, so the chart's history grows by those bars instead of being replaced. The first draw of a
+   * frame lands at once, and the draws that arrive before that frame paints coalesce into one update on it.
    */
   private drawLiveBars(bars: readonly RenderBar[]): void {
+    if (this.liveBarFrame === undefined) {
+      this.applyLiveBars(bars);
+      // A host that paints no frame, as a rule test's, has no later frame to coalesce into.
+      if (typeof requestAnimationFrame === 'function') {
+        this.liveBarFrame = requestAnimationFrame(() => this.flushLiveBars());
+      }
+      return;
+    }
+    for (const bar of bars) {
+      this.pendingLiveBars.set(bar.time, bar);
+    }
+  }
+
+  /** Hands `bars` to the chart's live update, bar by bar, and records the last of them as the live candle. */
+  private applyLiveBars(bars: readonly RenderBar[]): void {
     const { chart, session } = this.deps;
     if (!chart.current) {
       return;
@@ -579,6 +607,25 @@ export class ChartTickBars {
     // A live draw carries a bar, so the last candle this draw updated the chart with is the newest one.
     session.latestCandleRef.current = newest;
     session.setLatestCandle(newest);
+  }
+
+  /** Draws the live bars the frame coalesced, so a burst of draws within one frame costs one chart update. */
+  private flushLiveBars(): void {
+    this.liveBarFrame = undefined;
+    const bars = [...this.pendingLiveBars.values()];
+    this.pendingLiveBars.clear();
+    if (bars.length > 0) {
+      this.applyLiveBars(bars);
+    }
+  }
+
+  /** Drops the frame the coalesced live bars were to be drawn on, which a redrawn series or a stop supersedes. */
+  private cancelLiveBars(): void {
+    if (this.liveBarFrame !== undefined) {
+      cancelAnimationFrame(this.liveBarFrame);
+      this.liveBarFrame = undefined;
+    }
+    this.pendingLiveBars.clear();
   }
 
   /** Where the host's read ends: the newest instant the chart symbol is known to have reached. */

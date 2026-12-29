@@ -401,6 +401,11 @@ export function createChartPointerRouter(host: HTMLElement, deps: ChartPointerRo
     hostListener(host, 'contextmenu', onContextMenu),
     hostListener(host, 'pointermove', onPointerMove),
     hostListener(host, 'pointerleave', onPointerLeave),
+    // Focus leaving the app leaves no pointer over the pane either, so the readout and hover clear too.
+    subscription(
+      () => window.addEventListener('blur', onPointerLeave),
+      () => window.removeEventListener('blur', onPointerLeave),
+    ),
     hostListener(host, 'pointerup', onPointerUp),
     hostListener(host, 'pointercancel', onPointerCancel),
     hostListener(host, 'lostpointercapture', onPointerCancel),

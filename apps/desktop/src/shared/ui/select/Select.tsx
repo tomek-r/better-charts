@@ -1,5 +1,6 @@
-import { useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useId, type KeyboardEvent } from 'react';
 import { CaretIcon } from '../icons/CaretIcon';
+import { usePopupChoice } from '../popup/usePopupChoice';
 import { SelectList, type SelectOption } from './SelectList';
 
 export type { SelectOption };
@@ -46,19 +47,8 @@ export function Select({
   const generatedId = useId();
   const buttonId = id ?? generatedId;
   const listId = `${generatedId}-list`;
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
+  const { open, setOpen, focusRef, close, choose } = usePopupChoice<string>(onChange);
 
-  const close = (returnFocus: boolean) => {
-    setOpen(false);
-    if (returnFocus) {
-      buttonRef.current?.focus();
-    }
-  };
-  const choose = (next: string) => {
-    onChange(next);
-    close(true);
-  };
   const openWithArrow = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (OPENING_KEYS.has(event.key)) {
       event.preventDefault();
@@ -69,7 +59,7 @@ export function Select({
   return (
     <>
       <button
-        ref={buttonRef}
+        ref={focusRef}
         id={buttonId}
         type="button"
         className={`select-button${className ? ` ${className}` : ''}`}
@@ -93,7 +83,7 @@ export function Select({
           buttonId={buttonId}
           options={options}
           value={value}
-          anchorRef={buttonRef}
+          anchorRef={focusRef}
           onChoose={choose}
           onClose={close}
           listClassName={listClassName}

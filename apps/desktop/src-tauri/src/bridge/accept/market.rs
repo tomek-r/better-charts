@@ -217,6 +217,10 @@ fn read_footprint(state: &BridgeState, market: &MarketSnapshot) {
     }
 }
 
+/// Accepts one quote for the chart `state` works on, taking the session gate itself. A live quote
+/// update already holds `session_work` and calls [`accept_quote_locked`]; this entry is the one a
+/// caller outside that gate uses.
+#[allow(dead_code)]
 pub(crate) fn accept_quote(
     events: &Arc<dyn BridgeEvents>,
     state: &BridgeState,
@@ -227,6 +231,16 @@ pub(crate) fn accept_quote(
         .session_work
         .lock()
         .expect("session work mutex poisoned");
+    accept_quote_locked(events, state, session_id, quote)
+}
+
+/// Accepts one quote for the chart `state` works on; the caller already holds `session_work`.
+pub(crate) fn accept_quote_locked(
+    events: &Arc<dyn BridgeEvents>,
+    state: &BridgeState,
+    session_id: &str,
+    quote: QuoteUpdate,
+) -> Option<QuoteView> {
     if !state.is_current_session(session_id) {
         return None;
     }

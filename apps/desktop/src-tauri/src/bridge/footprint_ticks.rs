@@ -482,6 +482,10 @@ fn accept_live_page(
         PageOutcome::Finished => {
             let landed = feed.complete_bar_count() > complete_before;
             publish_forming_ticks(state, events, &mut feed, chart.as_ref(), landed);
+            // The feed guard has to be released before the live reads are retained, or the
+            // retention would wait on the very feed it trims.
+            drop(feed);
+            super::retain_live_reads(state);
         }
         PageOutcome::Idle => {}
     }

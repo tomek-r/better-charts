@@ -1,7 +1,7 @@
 //! The chart footprint the host publishes for the chart's own bars: the loaded window's complete
 //! bars, the bars a read stopped inside, the forming bar after a whole re-read — and nothing at all
 //! while the chart footprint is off.
-use super::common::{broker_symbol, RecordedEvents};
+use super::common::{broker_symbol, raw_envelope, RecordedEvents};
 use super::*;
 use crate::bridge::chart_registry::ChartId;
 use crate::chart_footprint;
@@ -902,15 +902,15 @@ fn counted_window_page(request: &IndicatorTicksRequest) -> TickFootprintHistoryS
 }
 
 /// The `tick_footprint_history_snapshot` frame the EA writes for `snapshot`.
-fn counts_envelope(snapshot: &TickFootprintHistorySnapshot) -> Envelope {
-    Envelope {
+fn counts_envelope(snapshot: &TickFootprintHistorySnapshot) -> RawEnvelope {
+    raw_envelope(Envelope {
         v: PROTOCOL_VERSION,
         message_type: MessageType::TickFootprintHistorySnapshot,
         id: snapshot.request_id.clone(),
         session_id: Some(SESSION.into()),
         sent_at_ms: 1,
         payload: serde_json::to_value(snapshot).expect("a counts payload"),
-    }
+    })
 }
 
 #[test]

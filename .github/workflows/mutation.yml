@@ -21,9 +21,11 @@ env:
 jobs:
   rust:
     name: Changed Rust files
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     # The most GitHub allows: a pull request that changes many files has thousands of mutants to test.
     timeout-minutes: 360
+    env:
+      RUSTFLAGS: "-C linker=clang -C link-arg=-fuse-ld=mold"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -36,29 +38,44 @@ jobs:
           if [ -s "$RUNNER_TEMP/changed.txt" ]; then echo "any=true" >> "$GITHUB_OUTPUT"; fi
       - uses: dtolnay/rust-toolchain@stable
         if: steps.changed.outputs.any
+      - uses: taiki-e/install-action@v2
+        if: steps.changed.outputs.any
+        with:
+          tool: cargo-mutants@27.1.0, nextest, mold
       - uses: Swatinem/rust-cache@v2
         if: steps.changed.outputs.any
-      - run: cargo install --locked cargo-mutants@27.1.0
-        if: steps.changed.outputs.any
+        with:
+          cache-on-failure: true
+          prefix-key: mutants-rust
+          key: ${{ hashFiles('Cargo.toml') }}
       - run: cargo fetch --locked
         if: steps.changed.outputs.any
       - name: Test mutants
         if: steps.changed.outputs.any
+        env:
+          CARGO_INCREMENTAL: "1"
         run: |
+          # Warm ./target/mutants so Swatinem/rust-cache saves deps and --copy-target shares them with every worker.
+          cargo test --no-run --profile=mutants --lib --offline -p trading-core -p sqlite-store
           targets=()
           while IFS= read -r file; do targets+=(-f "$file"); done < "$RUNNER_TEMP/changed.txt"
-          bash scripts/ci_cargo_mutants.sh -p trading-core -p sqlite-store -j 4 "${targets[@]}"
+          bash scripts/ci_cargo_mutants.sh -p trading-core -p sqlite-store -j 4 --copy-target true --test-tool nextest --cargo-arg=--lib "${targets[@]}"
           if [ -s target/mutants.out/missed.txt ]; then
             echo '::error::Some mutants survived. Add a test, or list the mutant with its reason in .cargo/mutants.toml.'
             exit 1
           fi
 
   tauri:
-    name: Changed Tauri lines (report only)
-    runs-on: ubuntu-22.04
+    name: Changed Tauri lines (report only) (${{ matrix.shard }}/4)
+    runs-on: ubuntu-24.04
     timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     env:
       MT5_BACKEND_ENABLED: "0"
+      RUSTFLAGS: "-C linker=clang -C link-arg=-fuse-ld=mold"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -73,20 +90,31 @@ jobs:
         if: steps.changed.outputs.any
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+          sudo apt-get install -y clang libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
       - uses: dtolnay/rust-toolchain@stable
         if: steps.changed.outputs.any
+      - uses: taiki-e/install-action@v2
+        if: steps.changed.outputs.any
+        with:
+          tool: cargo-mutants@27.1.0, nextest, mold
       - uses: Swatinem/rust-cache@v2
         if: steps.changed.outputs.any
-      - run: cargo install --locked cargo-mutants@27.1.0
-        if: steps.changed.outputs.any
+        with:
+          cache-on-failure: true
+          prefix-key: mutants-tauri
+          key: ${{ hashFiles('Cargo.toml') }}
       - run: cargo fetch --locked
         if: steps.changed.outputs.any
-      # Each mutant rebuilds the whole crate, so only the changed lines are mutated. Survivors do not fail the job:
-      # some code here would start MT5 or scan the machine, which no test may do.
+      # Each mutant rebuilds the whole crate, so only the changed lines are mutated, sharded across runners with
+      # --in-place so cargo-mutants reuses Swatinem/rust-cache directly without copying the tree, nextest fails fast on
+      # the first catching test, and --lib skips the empty bin/doc-test targets. Survivors do not fail the job: some code
+      # here would start MT5 or scan the machine, which no test may do.
       - name: Test mutants
         if: steps.changed.outputs.any
-        run: bash scripts/ci_cargo_mutants.sh -p better-charts -j 2 --in-diff "$RUNNER_TEMP/changed.diff"
+        env:
+          CARGO_INCREMENTAL: "1"
+          NEXTEST_TEST_THREADS: "2"
+        run: bash scripts/ci_cargo_mutants.sh -p better-charts --in-place --test-tool nextest --cargo-arg=--lib --timeout 60 --shard "${{ matrix.shard }}/4" --sharding round-robin --in-diff "$RUNNER_TEMP/changed.diff"
 
   frontend:
     name: Changed frontend lines (report only)
@@ -116,12 +144,21 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
         if: steps.changed.outputs.any
+      - name: Cache Stryker incremental state
+        if: steps.changed.outputs.any
+        uses: actions/cache@v5
+        with:
+          path: apps/desktop/reports/stryker-incremental.json
+          key: stryker-inc-${{ github.event.pull_request.number }}-${{ github.sha }}
+          restore-keys: |
+            stryker-inc-${{ github.event.pull_request.number }}-
+            stryker-inc-
       # Survivors do not fail the job: code that only the browser specs check looks untested here.
       # Vitest adds a summary for each run it sees on GitHub; with one run per mutant the page exceeds its size limit.
       - name: Test mutants
         if: steps.changed.outputs.any
         run: |
-          GITHUB_ACTIONS=false pnpm test:mutation --mutate "$(paste -sd, "$RUNNER_TEMP/changed.txt")" | tee "$RUNNER_TEMP/mutation.log"
+          GITHUB_ACTIONS=false pnpm test:mutation --incremental --incrementalFile reports/stryker-incremental.json --inPlace --mutate "$(paste -sd, "$RUNNER_TEMP/changed.txt")" | tee "$RUNNER_TEMP/mutation.log"
           { echo '### Mutation score of the changed frontend lines'; echo '```'; grep '|' "$RUNNER_TEMP/mutation.log" || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: steps.changed.outputs.any

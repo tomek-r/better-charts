@@ -9,6 +9,7 @@ pub(crate) mod chart_registry;
 pub(crate) mod chart_selection;
 pub(crate) mod chart_slots;
 pub(crate) mod chart_tick_bars;
+pub(crate) mod coalesced_events;
 pub(crate) mod commands;
 pub(crate) mod connection;
 pub(crate) mod endpoint;
@@ -108,6 +109,6 @@ use tokio::{
 use trading_core::protocol::OrderSide;
 #[cfg(test)]
 use trading_core::protocol::{
-    encode_json, BrokerSymbol, Envelope, ErrorCode, ErrorPayload, HelloAckPayload, ReconcileError,
-    ReconcileRequest, ReconcileSnapshot, PROTOCOL_VERSION,
+    encode_json, BrokerSymbol, Envelope, ErrorCode, ErrorPayload, HelloAckPayload, RawEnvelope,
+    ReconcileError, ReconcileRequest, ReconcileSnapshot, PROTOCOL_VERSION,
 };

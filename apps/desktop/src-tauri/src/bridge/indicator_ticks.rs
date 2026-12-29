@@ -260,8 +260,19 @@ fn tick_profile_awaits(state: &BridgeState) -> bool {
 /// refused anything the route does not serve; a chart's tick bars read, its footprint read and the
 /// live profile read of its own profile queue through here with the handle of that chart.
 pub(crate) fn queue_indicator_ticks(state: &BridgeState, request: IndicatorTicksRequest) {
+    // A read the live tick stream already covers is answered locally, so it
+    // needs no outbound round trip to wake the flush for.
+    let covered_by_stream = request.follows_feed()
+        && request.footprint_counts.is_none()
+        && state
+            .live_ticks
+            .lock()
+            .expect("live ticks mutex poisoned")
+            .covers(&request.page);
     ticks_slots(state).queue(request);
-    state.wake_outbound();
+    if !covered_by_stream {
+        state.wake_history();
+    }
 }
 
 /// Queues one page of a reserved read on the indicator ticks route, or logs why the peer was never
@@ -313,8 +324,9 @@ pub(crate) fn reset_live_ticks(state: &BridgeState) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::chart_tick_bars::CHART_TICK_BARS_LIVE_KEY;
     use super::*;
-    use trading_core::protocol::{FootprintCarry, FootprintSide, PriceBasis};
+    use trading_core::protocol::{FootprintCarry, FootprintSide, PriceBasis, TickStream};
 
     /// The counted page a footprint read asks for: a one-second range of `NAS100`, over the bar opening
     /// at `1_000` and the one opening at `1_500`.
@@ -427,6 +439,99 @@ mod tests {
         assert!(
             !counted.asks_the_same(&raw),
             "a raw page is not the counted page the footprint read asks for"
+        );
+    }
+
+    /// The raw tick read of the `NAS100` range `1_000..2_000` under `key`.
+    fn covered_raw_read(key: &str) -> IndicatorTicksRequest {
+        IndicatorTicksRequest {
+            key: key.to_owned(),
+            page: TickHistoryRequest {
+                symbol: "NAS100".to_owned(),
+                from_ms: 1_000,
+                to_ms: 2_000,
+                max_ticks: 500,
+            },
+            footprint_counts: None,
+        }
+    }
+
+    /// A bridge whose live tick stream covers the whole `NAS100` range `1_000..2_000`.
+    fn stream_covering_state() -> BridgeState {
+        let state = BridgeState::with_symbol_cache_path(None);
+        let mut live_ticks = state.live_ticks.lock().expect("live ticks mutex poisoned");
+        live_ticks.retain_from(Some(1_000));
+        live_ticks.extend(&TickStream {
+            symbol: "NAS100".to_owned(),
+            from_ms: 1_000,
+            to_ms: 2_000,
+            tick_size: "0.1".to_owned(),
+            ticks: Vec::new(),
+        });
+        drop(live_ticks);
+        state
+    }
+
+    /// Whether queueing `request` bumps `state`'s history signal.
+    fn queue_wakes_history(state: &BridgeState, request: IndicatorTicksRequest) -> bool {
+        let rx = state.history_signal.subscribe();
+        queue_indicator_ticks(state, request);
+        rx.has_changed().expect("the history watch is live")
+    }
+
+    #[test]
+    fn a_covered_feed_following_read_queues_without_waking_history() {
+        let state = stream_covering_state();
+        let rx = state.history_signal.subscribe();
+
+        queue_indicator_ticks(&state, covered_raw_read(CHART_TICK_BARS_LIVE_KEY));
+
+        let next_id = AtomicU64::new(1);
+        assert!(
+            ticks_slots(&state)
+                .claim_next(&next_id, Instant::now())
+                .is_some(),
+            "the covered read queued"
+        );
+        assert!(
+            !rx.has_changed().expect("the history watch is live"),
+            "a read the stream answers needs no history flush"
+        );
+    }
+
+    #[test]
+    fn a_read_the_stream_does_not_cover_wakes_history() {
+        let state = BridgeState::with_symbol_cache_path(None);
+
+        assert!(
+            queue_wakes_history(&state, covered_raw_read(CHART_TICK_BARS_LIVE_KEY)),
+            "nothing streamed covers the read"
+        );
+    }
+
+    #[test]
+    fn a_footprint_counts_read_wakes_history_even_when_the_stream_covers_its_page() {
+        let state = stream_covering_state();
+        let request = IndicatorTicksRequest::build_footprint_counts(
+            CHART_TICK_BARS_LIVE_KEY.to_owned(),
+            counts_request(true, PriceBasis::Last, None),
+            5_000,
+        )
+        .expect("a counts page the wire accepts");
+
+        assert!(
+            queue_wakes_history(&state, request),
+            "a counted page is never answered from the live tick stream"
+        );
+    }
+
+    #[test]
+    fn a_non_feed_following_key_wakes_history_even_when_the_stream_covers_its_page() {
+        let state = stream_covering_state();
+
+        assert!(
+            queue_wakes_history(&state, covered_raw_read("chart-indicator-ticks")),
+            "only the keys that follow the feed skip the wake"
         );
     }
 }

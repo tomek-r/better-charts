@@ -15,8 +15,11 @@ export interface ChartLiveBarsDeps {
   readonly isDisposed: () => boolean;
   /** The pane back to its end anchor, which a live bar drawn past it reaches for. */
   readonly resetView: () => void;
-  /** Told once the bars changed, so the readouts, the overlays and the tools catch up. */
-  readonly barsChanged: () => void;
+  /**
+   * Told once the bars changed, so the readouts, the overlays and the tools catch up; `appended` is false when
+   * the live bar rewrote the newest bar in place.
+   */
+  readonly barsChanged: (appended?: boolean) => void;
   /** Told once a live bar changed, so the indicators follow it. */
   readonly liveBarChanged: () => void;
 }
@@ -39,8 +42,8 @@ export class ChartLiveBars {
     this.bar = new LiveBarController(deps.chart, deps.data, deps.view, this.hold, {
       isDisposed: deps.isDisposed,
       resetView: deps.resetView,
-      barsChanged: () => {
-        deps.barsChanged();
+      barsChanged: (appended) => {
+        deps.barsChanged(appended);
         deps.liveBarChanged();
       },
     });

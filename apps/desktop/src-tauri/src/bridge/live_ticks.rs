@@ -13,12 +13,31 @@
 //! frame starting inside the covered span replaces the held ticks its range
 //! covers; the ticks past its end stay.
 
+use std::collections::VecDeque;
+use std::ops::Range;
+
 use super::{chart_tick_live_edge, footprint_live_edge, profile_live_edge, BridgeState};
 use trading_core::protocol::{MarketTick, TickHistoryRequest, TickHistorySnapshot, TickStream};
 
 /// Request id of an answer served from the stream, so a caller can tell a
 /// streamed read from a page the EA answered.
 pub(crate) const STREAMED_ANSWER_ID: &str = "host-tick-stream";
+
+/// The room the buffer may hold before a trim that left it mostly empty gives the rest back: a
+/// burst of a few thousand ticks is no reason to hold its room for the stream's whole life.
+const TICK_BUFFER_SHRINK_THRESHOLD: usize = 4_096;
+
+/// The spare room the buffer may hold over the ticks a trim left, as a multiple: past it the trim
+/// shrinks, so a buffer the burst left holding a handful of ticks gives the burst's room back.
+const TICK_BUFFER_SPARE_FACTOR: usize = 4;
+
+/// The ticks a shrunk buffer keeps room for at least, so a stream trimmed to no tick does not
+/// allocate again on its next frame.
+const TICK_BUFFER_KEEP_CAPACITY: usize = 1_024;
+
+/// Hard ceiling on streamed ticks held in memory: matches one chart-read page so a pinned
+/// retention bound can never grow the live stream without limit.
+pub(crate) const MAX_STREAM_TICKS: usize = 50_000;
 
 /// The ticks the EA streamed for one symbol, ordered oldest first. Every tick of
 /// `symbol` in `[covered_from_ms, covered_to_ms)` is held, and none is held
@@ -29,7 +48,10 @@ pub(crate) struct LiveTickStream {
     tick_size: String,
     covered_from_ms: i64,
     covered_to_ms: i64,
-    ticks: Vec<MarketTick>,
+    /// The streamed ticks, ordered oldest first, held from the front: a trim drops the ticks no
+    /// reader needs any more without moving the ones it keeps, and gives the room they took back
+    /// once the burst that took it is gone.
+    ticks: VecDeque<MarketTick>,
     /// The oldest instant any live reader may still ask for; `None` while no
     /// reader is live.
     retain_from_ms: Option<i64>,
@@ -65,8 +87,15 @@ impl LiveTickStream {
         let replaced_to = self
             .ticks
             .partition_point(|tick| tick.time_ms < frame.to_ms);
-        self.ticks
-            .splice(replaced_from..replaced_to, frame.ticks.iter().cloned());
+        if replaced_to == self.ticks.len() {
+            self.ticks.truncate(replaced_from);
+            self.ticks.extend(frame.ticks.iter().cloned());
+            return;
+        }
+        let tail = self.ticks.split_off(replaced_to);
+        self.ticks.truncate(replaced_from);
+        self.ticks.extend(frame.ticks.iter().cloned());
+        self.ticks.extend(tail);
     }
 
     /// The end of the span the stream covers, while it holds `symbol`.
@@ -88,10 +117,9 @@ impl LiveTickStream {
         *self = Self::default();
     }
 
-    /// The stream's ticks for `request` when the covered span holds the whole
-    /// range and no more ticks than one page may: the answer is then complete,
-    /// and the read never reaches the EA.
-    pub(crate) fn answer(&self, request: &TickHistoryRequest) -> Option<TickHistorySnapshot> {
+    /// The ticks `request` covers, as the place they stand in the buffer, when the covered span
+    /// holds the whole range and no more ticks than one page may.
+    fn covered_range(&self, request: &TickHistoryRequest) -> Option<Range<usize>> {
         if request.validate().is_err()
             || self.symbol.as_deref() != Some(request.symbol.as_str())
             || self.covered_from_ms > request.from_ms
@@ -99,10 +127,23 @@ impl LiveTickStream {
         {
             return None;
         }
-        let ticks = self.ticks_in(request.from_ms, request.to_ms);
-        if u32::try_from(ticks.len()).map_or(true, |count| count > request.max_ticks) {
-            return None;
-        }
+        let range = self.ticks_range(request.from_ms, request.to_ms);
+        u32::try_from(range.len())
+            .is_ok_and(|count| count <= request.max_ticks)
+            .then_some(range)
+    }
+
+    /// Whether the stream can answer `request` from its buffer, so the read
+    /// never reaches the EA.
+    pub(crate) fn covers(&self, request: &TickHistoryRequest) -> bool {
+        self.covered_range(request).is_some()
+    }
+
+    /// The stream's ticks for `request` when the covered span holds the whole
+    /// range and no more ticks than one page may: the answer is then complete,
+    /// and the read never reaches the EA.
+    pub(crate) fn answer(&self, request: &TickHistoryRequest) -> Option<TickHistorySnapshot> {
+        let range = self.covered_range(request)?;
         Some(TickHistorySnapshot {
             request_id: STREAMED_ANSWER_ID.to_owned(),
             symbol: request.symbol.clone(),
@@ -111,7 +152,9 @@ impl LiveTickStream {
             tick_size: self.tick_size.clone(),
             complete: true,
             synchronized: false,
-            ticks: ticks.to_vec(),
+            // Only the ticks the request covers are copied out of the buffer, which the ring this
+            // holds them in keeps in two runs rather than one slice.
+            ticks: self.ticks.range(range).cloned().collect(),
         })
     }
 
@@ -129,16 +172,25 @@ impl LiveTickStream {
         self.symbol = Some(frame.symbol.clone());
         self.covered_from_ms = frame.from_ms;
         self.covered_to_ms = frame.to_ms;
-        self.ticks.clone_from(&frame.ticks);
+        self.ticks = frame.ticks.iter().cloned().collect();
     }
 
-    /// The ticks inside `[from_ms, to_ms)`; the stream is ordered, so they are
+    /// The place the ticks inside `[from_ms, to_ms)` stand at; the stream is ordered, so they are
     /// one contiguous run.
-    fn ticks_in(&self, from_ms: i64, to_ms: i64) -> &[MarketTick] {
+    fn ticks_range(&self, from_ms: i64, to_ms: i64) -> Range<usize> {
         let oldest = self.ticks.partition_point(|tick| tick.time_ms < from_ms);
-        let ordered = &self.ticks[oldest..];
-        let inside = ordered.partition_point(|tick| tick.time_ms < to_ms);
-        &ordered[..inside]
+        let end = self.ticks.partition_point(|tick| tick.time_ms < to_ms);
+        oldest..end
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.ticks.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn capacity(&self) -> usize {
+        self.ticks.capacity()
     }
 
     /// Drops the ticks no reader can still ask for: from the retention bound on,
@@ -154,6 +206,28 @@ impl LiveTickStream {
         let dropped = self.ticks.partition_point(|tick| tick.time_ms < keep_from);
         self.ticks.drain(..dropped);
         self.covered_from_ms = keep_from;
+        // A pinned retention bound keeps every tick the pages asked for, so the stream caps itself
+        // at one page's worth and never splits a millisecond to get there.
+        if self.ticks.len() > MAX_STREAM_TICKS {
+            let excess = self.ticks.len() - MAX_STREAM_TICKS;
+            let cut_ms = self.ticks[excess - 1]
+                .time_ms
+                .saturating_add(1)
+                .min(self.covered_to_ms);
+            let cut = self.ticks.partition_point(|tick| tick.time_ms < cut_ms);
+            self.ticks.drain(..cut);
+            self.covered_from_ms = self.covered_from_ms.max(cut_ms);
+        }
+        // A burst that took a page's worth of room and was then trimmed away is no reason to hold
+        // that room for the life of the stream, and a capped stream gives back the room it no
+        // longer needs.
+        let spare_room = self.ticks.capacity() > TICK_BUFFER_SHRINK_THRESHOLD
+            && self.ticks.capacity() > self.ticks.len().saturating_mul(TICK_BUFFER_SPARE_FACTOR);
+        let over_ceiling = self.ticks.capacity() > MAX_STREAM_TICKS.saturating_mul(2);
+        if spare_room || over_ceiling {
+            self.ticks
+                .shrink_to(self.ticks.len().max(TICK_BUFFER_KEEP_CAPACITY));
+        }
     }
 }
 
@@ -628,6 +702,245 @@ mod tests {
         assert!(
             stream.answer(&request(SYMBOL, 250, 300, 0)).is_none(),
             "a request of no ticks is invalid"
+        );
+    }
+
+    #[test]
+    fn covers_agrees_with_answer_on_every_request() {
+        let mut stream = LiveTickStream::default();
+        stream.retain_from(Some(100));
+        stream.extend(&frame(SYMBOL, 100, 300, &[100, 150, 200, 250]));
+
+        let cases = [
+            ("covered", request(SYMBOL, 100, 300, 10), true),
+            ("before the span", request(SYMBOL, 50, 300, 10), false),
+            ("after the span", request(SYMBOL, 100, 400, 10), false),
+            ("wrong symbol", request("EURUSD", 100, 300, 10), false),
+            ("invalid", request(SYMBOL, 100, 300, 0), false),
+            ("over the page bound", request(SYMBOL, 100, 300, 3), false),
+        ];
+        for (label, case, expected) in &cases {
+            assert_eq!(
+                stream.covers(case),
+                *expected,
+                "covers must report the {label} request as covered only when it is"
+            );
+            assert_eq!(
+                stream.covers(case),
+                stream.answer(case).is_some(),
+                "covers must agree with answer for the {label} request"
+            );
+        }
+    }
+
+    /// The milliseconds one burst of the trim case streams: enough ticks that the room they take is
+    /// worth giving back once the retention bound drops them.
+    const BURST_SPAN_MS: i64 = 8_000;
+
+    #[test]
+    fn a_pinned_retention_bound_caps_the_stream_without_splitting_a_millisecond() {
+        let mut stream = LiveTickStream::default();
+        stream.retain_from(Some(1_000));
+        let total_ticks = MAX_STREAM_TICKS + 2_000;
+        let span_ms = i64::try_from(total_ticks / 4).expect("the tick count fits a span of ms");
+        let end_ms = 1_000 + span_ms;
+        let mut chunk_from = 1_000;
+        while chunk_from < end_ms {
+            let chunk_to = (chunk_from + 1_000).min(end_ms);
+            let mut tick_times = Vec::new();
+            for ms in chunk_from..chunk_to {
+                for _ in 0..4 {
+                    tick_times.push(ms);
+                }
+            }
+            stream.extend(&frame(SYMBOL, chunk_from, chunk_to, &tick_times));
+            chunk_from = chunk_to;
+        }
+        assert!(stream.len() <= MAX_STREAM_TICKS);
+        assert!(stream.capacity() <= MAX_STREAM_TICKS * 2);
+        assert_eq!(stream.covered_end(SYMBOL), Some(end_ms));
+        assert!(stream
+            .answer(&request(SYMBOL, 1_000, end_ms, PAGE_BOUND))
+            .is_none());
+        let snapshot = stream
+            .answer(&request(SYMBOL, stream.covered_from_ms, end_ms, PAGE_BOUND))
+            .expect("the capped stream still answers its own coverage");
+        let mut expected = Vec::new();
+        for ms in stream.covered_from_ms..end_ms {
+            for _ in 0..4 {
+                expected.push(ms);
+            }
+        }
+        assert_eq!(times(&snapshot), expected);
+    }
+
+    #[test]
+    fn trimming_a_burst_gives_its_room_back_and_keeps_the_coverage_exact() {
+        let mut stream = LiveTickStream::default();
+        stream.retain_from(Some(STREAM_FROM_MS));
+        let burst_to_ms = STREAM_FROM_MS + BURST_SPAN_MS;
+        let burst_times: Vec<i64> = (0..BURST_SPAN_MS)
+            .map(|offset| STREAM_FROM_MS + offset)
+            .collect();
+        stream.extend(&frame(SYMBOL, STREAM_FROM_MS, burst_to_ms, &burst_times));
+
+        let burst = stream
+            .answer(&request(SYMBOL, STREAM_FROM_MS, burst_to_ms, PAGE_BOUND))
+            .expect("the stream answers the whole burst");
+        assert_eq!(times(&burst), burst_times, "the burst is held in order");
+        assert!(
+            stream.ticks.capacity() > TICK_BUFFER_SHRINK_THRESHOLD,
+            "the burst took more room than a trimmed buffer keeps"
+        );
+
+        // The bound moves to the newest tick of the burst, so the trim drops every other one.
+        stream.retain_from(Some(burst_to_ms - 1));
+
+        assert!(
+            stream.ticks.capacity() <= TICK_BUFFER_KEEP_CAPACITY,
+            "the trimmed buffer gave the burst's room back, holding {} for {} ticks",
+            stream.ticks.capacity(),
+            stream.ticks.len()
+        );
+        assert_eq!(stream.covered_end(SYMBOL), Some(burst_to_ms));
+        assert!(
+            stream
+                .answer(&request(SYMBOL, STREAM_FROM_MS, burst_to_ms, PAGE_BOUND))
+                .is_none(),
+            "the dropped ticks went with the bound the coverage now starts at"
+        );
+        let kept = stream
+            .answer(&request(SYMBOL, burst_to_ms - 1, burst_to_ms, 10))
+            .expect("the newest tick of the burst is kept");
+        assert_eq!(times(&kept), [burst_to_ms - 1]);
+    }
+
+    #[test]
+    fn a_pinned_bound_holding_one_tick_past_the_ceiling_keeps_a_page_of_them() {
+        let last_ms =
+            i64::try_from(MAX_STREAM_TICKS).expect("a page of ticks fits a span of ms") + 1;
+        let tick_times: Vec<i64> = (1..=last_ms).collect();
+        let mut stream = LiveTickStream::default();
+        stream.retain_from(Some(1));
+
+        stream.extend(&frame(SYMBOL, 1, last_ms + 1, &tick_times));
+
+        assert_eq!(
+            stream.len(),
+            MAX_STREAM_TICKS,
+            "the stream holds one page of ticks and no more"
+        );
+        assert_eq!(
+            stream.covered_from_ms, 2,
+            "the one tick the ceiling cut leaves the coverage at the instant after it"
+        );
+    }
+
+    /// Grows the stream's room until the spare factor divides it whole and it holds more room than a
+    /// trim keeps, and answers the room the buffer then holds.
+    fn reserve_spare_room(stream: &mut LiveTickStream) -> usize {
+        let mut room = stream.ticks.capacity();
+        while room <= TICK_BUFFER_SHRINK_THRESHOLD || room % TICK_BUFFER_SPARE_FACTOR != 0 {
+            stream
+                .ticks
+                .reserve(room.max(TICK_BUFFER_SHRINK_THRESHOLD) + 1);
+            room = stream.ticks.capacity();
+        }
+        room
+    }
+
+    #[test]
+    fn a_buffer_holding_exactly_the_spare_factor_of_its_ticks_keeps_its_room() {
+        let mut stream = LiveTickStream::default();
+        stream.retain_from(Some(1));
+        let room = reserve_spare_room(&mut stream);
+        let kept_ticks = room / TICK_BUFFER_SPARE_FACTOR;
+        let last_ms = i64::try_from(kept_ticks).expect("the room fits a span of milliseconds");
+        assert_eq!(
+            room,
+            kept_ticks * TICK_BUFFER_SPARE_FACTOR,
+            "the room is a whole multiple of the spare factor"
+        );
+        assert!(
+            room > TICK_BUFFER_SHRINK_THRESHOLD,
+            "the trim only gives room back past the shrink threshold, holding {room}"
+        );
+        assert!(
+            room <= MAX_STREAM_TICKS * 2,
+            "the room stays under the ceiling, so only the spare ratio decides, holding {room}"
+        );
+        stream.covered_from_ms = 1;
+        stream.covered_to_ms = last_ms + 1;
+        for time_ms in 1..=last_ms {
+            stream.ticks.push_back(tick(time_ms));
+        }
+
+        stream.trim();
+
+        assert_eq!(stream.len(), kept_ticks, "the trim kept every tick");
+        assert_eq!(
+            stream.capacity(),
+            room,
+            "room of exactly the spare factor is no spare room, so the trim keeps it"
+        );
+    }
+
+    #[test]
+    fn a_buffer_at_exactly_the_shrink_threshold_keeps_its_room() {
+        let mut stream = LiveTickStream {
+            ticks: VecDeque::with_capacity(TICK_BUFFER_SHRINK_THRESHOLD),
+            ..LiveTickStream::default()
+        };
+        assert_eq!(
+            stream.capacity(),
+            TICK_BUFFER_SHRINK_THRESHOLD,
+            "the buffer holds exactly the room the shrink threshold names"
+        );
+        stream.retain_from(Some(1));
+        stream.covered_from_ms = 1;
+        stream.covered_to_ms = 2;
+        stream.ticks.push_back(tick(1));
+
+        stream.trim();
+
+        assert_eq!(
+            stream.capacity(),
+            TICK_BUFFER_SHRINK_THRESHOLD,
+            "room of exactly the threshold is no spare room, so the trim keeps it"
+        );
+    }
+
+    #[test]
+    fn a_buffer_holding_more_room_than_the_ceiling_gives_it_back() {
+        let mut stream = LiveTickStream::default();
+        stream.retain_from(Some(1));
+        let last_ms = i64::try_from(MAX_STREAM_TICKS).expect("a page of ticks fits a span of ms");
+        stream.covered_from_ms = 1;
+        stream.covered_to_ms = last_ms + 1;
+        stream
+            .ticks
+            .reserve(MAX_STREAM_TICKS * 2 + TICK_BUFFER_KEEP_CAPACITY);
+        for time_ms in 1..=last_ms {
+            stream.ticks.push_back(tick(time_ms));
+        }
+        let room = stream.capacity();
+        assert!(
+            room > MAX_STREAM_TICKS * 2,
+            "the buffer holds more room than the ceiling, holding {room}"
+        );
+        assert!(
+            room <= MAX_STREAM_TICKS * TICK_BUFFER_SPARE_FACTOR,
+            "the room is within the spare factor of the ticks it holds, holding {room}"
+        );
+
+        stream.trim();
+
+        assert_eq!(stream.len(), MAX_STREAM_TICKS, "the trim kept the page");
+        assert!(
+            stream.capacity() <= MAX_STREAM_TICKS,
+            "the ceiling alone gave the room back, holding {} for {} ticks",
+            stream.capacity(),
+            stream.len()
         );
     }
 }

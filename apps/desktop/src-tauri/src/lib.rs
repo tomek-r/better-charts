@@ -18,6 +18,8 @@ mod footprint_feed;
 mod mouse_pointer;
 mod mt5_backend;
 mod mt5_install;
+#[cfg(test)]
+mod perf_report_tests;
 mod runtime_config;
 #[cfg(test)]
 mod test_clock;
@@ -201,7 +203,12 @@ pub fn run() {
     let mt5_backend = Mt5BackendState::new(app_settings.backend_config());
     let bridge_endpoint = BridgeEndpointControl::new(app_settings.bridge_endpoint());
     let bridge_endpoint_changes = bridge_endpoint.subscribe();
-    tauri::Builder::default()
+    // DevTools is opt-in and dev-only: `pnpm dev:devtools` turns the feature on and a release
+    // build never links the plugin.
+    let builder = tauri::Builder::default();
+    #[cfg(all(debug_assertions, feature = "devtools"))]
+    let builder = builder.plugin(tauri_plugin_devtools::init());
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(app_settings)

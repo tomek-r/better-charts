@@ -12,6 +12,8 @@ use std::{path::Path, sync::Mutex};
 const VACUUM_SQL: &str = "VACUUM";
 const WAL_CHECKPOINT_SQL: &str = "PRAGMA wal_checkpoint(TRUNCATE)";
 const JOURNAL_MODE_PRAGMA: &str = "journal_mode";
+const SYNCHRONOUS_PRAGMA: &str = "synchronous";
+const SYNCHRONOUS_NORMAL: &str = "NORMAL";
 
 /// One database file, opened and migrated, with one writer at a time.
 pub struct SqliteDatabase {
@@ -71,6 +73,18 @@ impl SqliteDatabase {
             .lock()
             .map_err(|_| StoreError::WriteFailed)?;
         reclaim_file(&connection).map_err(|fault| fault.into_error(StoreError::WriteFailed))
+    }
+
+    /// Sets the connection's `synchronous` pragma to `NORMAL`: a crash may lose the last
+    /// transaction, which only a store whose data can be read again from its source can afford.
+    pub fn set_synchronous_normal(&self) -> Result<(), StoreError> {
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| StoreError::WriteFailed)?;
+        connection
+            .pragma_update(None, SYNCHRONOUS_PRAGMA, SYNCHRONOUS_NORMAL)
+            .map_err(|error| Fault::from(error).into_error(StoreError::WriteFailed))
     }
 
     fn holding(connection: Connection, lock: Option<ExclusiveLock>) -> Self {

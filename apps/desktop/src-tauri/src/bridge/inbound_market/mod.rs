@@ -19,18 +19,19 @@ pub(crate) use tick_profile::finish_tick_page;
 pub(crate) use tick_profile::{tick_history, tick_history_error, tick_price_history};
 pub(crate) use tick_stream::tick_stream;
 pub(crate) use ticks::{
-    answer_streamed_reads, expire_awaited_ticks, footprint_counts_snapshot, ticks_snapshot,
+    answer_streamed_reads, expire_awaited_ticks, footprint_counts_snapshot, ticks_priced_snapshot,
+    ticks_snapshot,
 };
 
 use super::{
-    accept_account, accept_bar_update, accept_quote, accept_symbol_info,
+    accept_account, accept_bar_update, accept_quote_locked, accept_symbol_info,
     accept_symbol_search_result, bridge_emit, claim_for_session, publish_market_inner,
     queue_chart_feed, remember_shown_window, BarUpdateAcceptance, BridgeState, HistoryPageView,
     Inbound, InboundOutcome, MarketSnapshot, PortfolioView, SymbolSearchOutcome,
 };
 use trading_core::protocol::{
     AccountSnapshot, BarUpdate, Envelope, ErrorCode, HistoryRequest, HistorySnapshot,
-    PortfolioSnapshot, QuoteUpdate, SymbolInfoResult, SymbolSearchResult,
+    PortfolioSnapshot, QuoteUpdate, RawEnvelope, SymbolInfoResult, SymbolSearchResult,
 };
 
 /// The open charts whose older-history page slot awaits `request_id`, each with
@@ -85,8 +86,11 @@ fn awaiting(
 /// `history_snapshot`: publish the market snapshot for every chart the history
 /// reader answered, and queue the chart feed the EA follows once that snapshot
 /// is out.
-pub(crate) async fn history_snapshot(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
-    let Ok(snapshot) = serde_json::from_value::<HistorySnapshot>(message.payload) else {
+pub(crate) async fn history_snapshot(
+    inbound: &Inbound<'_>,
+    message: RawEnvelope,
+) -> InboundOutcome {
+    let Ok(snapshot) = message.deserialize_payload::<HistorySnapshot>() else {
         return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, "invalid history snapshot");
     };
     let mut chart_feed_queued = false;
@@ -257,8 +261,8 @@ fn adopt_held_quote(inbound: &Inbound<'_>, chart: &BridgeState, symbol: &str) {
 
 /// `bar_update`: fold accepted live bars into the market snapshot of every open
 /// chart showing the bar's symbol and timeframe.
-pub(crate) async fn bar_update(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
-    let Ok(update) = serde_json::from_value::<BarUpdate>(message.payload) else {
+pub(crate) async fn bar_update(inbound: &Inbound<'_>, message: RawEnvelope) -> InboundOutcome {
+    let Ok(update) = message.deserialize_payload::<BarUpdate>() else {
         return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, "invalid bar update");
     };
     for chart in inbound.state.open_charts() {
@@ -279,7 +283,19 @@ pub(crate) async fn bar_update(inbound: &Inbound<'_>, message: Envelope) -> Inbo
 
 /// Emits the accepted `update` of `chart`, tagged with that chart's id.
 fn emit_bar_update(inbound: &Inbound<'_>, chart: &BridgeState, update: &BarUpdate) {
-    super::state::bridge_emit_for_chart(inbound.events, chart, "bar-update", update);
+    let key = format!(
+        "{}|{}|{}|{}",
+        chart.chart_id.as_str(),
+        update.symbol,
+        update.timeframe,
+        update.candle.time_ms
+    );
+    super::state::bridge_emit_coalesced(
+        inbound.events,
+        "bar-update",
+        &key,
+        super::views::ChartEvent::new(chart, update),
+    );
 }
 
 /// `portfolio_snapshot`: accept only snapshots bound to the current account.
@@ -334,25 +350,37 @@ pub(crate) async fn account_snapshot(inbound: &Inbound<'_>, message: Envelope) -
     InboundOutcome::Continue
 }
 
-/// `quote_update`: offer a fresh quote to every open chart; malformed quotes
-/// are dropped silently, exactly as before, and one `quote-update` goes out when
-/// at least one chart took it.
-pub(crate) async fn quote_update(inbound: &Inbound<'_>, message: Envelope) -> InboundOutcome {
-    let Ok(quote) = serde_json::from_value::<QuoteUpdate>(message.payload) else {
+/// `quote_update`: offer a fresh quote to every open chart showing it; malformed
+/// quotes are dropped silently, exactly as before, and one `quote-update` goes out
+/// when at least one chart took it.
+pub(crate) async fn quote_update(inbound: &Inbound<'_>, message: RawEnvelope) -> InboundOutcome {
+    let Ok(quote) = message.deserialize_payload::<QuoteUpdate>() else {
         return InboundOutcome::Continue;
     };
-    let mut accepted = None;
-    for chart in inbound.state.open_charts() {
-        let view = accept_quote(inbound.events, &chart, inbound.session_id, quote.clone());
-        if accepted.is_none() {
-            accepted = view;
+    let _ = claim_for_session(inbound.state, inbound.session_id, || {
+        let mut accepted = None;
+        for chart in inbound.state.open_charts() {
+            let shows_symbol = chart
+                .market
+                .lock()
+                .expect("market mutex poisoned")
+                .symbol
+                .as_deref()
+                == Some(quote.symbol.as_str());
+            if !shows_symbol {
+                continue;
+            }
+            let view =
+                accept_quote_locked(inbound.events, &chart, inbound.session_id, quote.clone());
+            if accepted.is_none() {
+                accepted = view;
+            }
         }
-    }
-    if let Some(view) = accepted {
-        let _ = claim_for_session(inbound.state, inbound.session_id, || {
-            bridge_emit(inbound.events, "quote-update", view);
-        });
-    }
+        if let Some(view) = accepted {
+            let symbol = view.symbol.clone();
+            super::state::bridge_emit_coalesced(inbound.events, "quote-update", &symbol, view);
+        }
+    });
     InboundOutcome::Continue
 }
 

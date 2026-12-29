@@ -85,3 +85,6 @@ export function paintTag(context: CanvasRenderingContext2D, tag: TagPaint): void
   }
   context.restore();
 }
+
+/** The text colour readable on a tag filled with `backColor`, shared with the tools that paint solid fills. */
+export { contrastTextColor as axisTagTextColor } from '../../../../shared/theme/contrastText';

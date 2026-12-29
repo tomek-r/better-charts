@@ -12,11 +12,11 @@ use super::{
     expire_awaited_ticks, flush_outbound, footprint_counts_snapshot, heartbeat, history_snapshot,
     order_check_error, order_check_result, order_command_error, order_command_update,
     portfolio_snapshot, protocol_error, protocol_error_session, publish, quote_update, read_one,
-    reconcile_error, reconcile_snapshot, risk_quote_error, risk_quote_result, run_handshake,
-    send_error, serve_history_connection, symbol_info, symbol_search, tauri_events, tick_history,
-    tick_history_error, tick_price_history, tick_stream, trading_permission, BridgeConnectionState,
-    BridgeEvents, BridgeState, ExecutionAdapterState, FrameSource, HANDSHAKE_TIMEOUT,
-    HEARTBEAT_TIMEOUT,
+    read_one_raw, reconcile_error, reconcile_snapshot, risk_quote_error, risk_quote_result,
+    run_handshake, send_error, serve_history_connection, symbol_info, symbol_search, tauri_events,
+    tick_history, tick_history_error, tick_price_history, tick_stream, trading_permission,
+    BridgeConnectionState, BridgeEvents, BridgeState, ExecutionAdapterState, FrameSource,
+    HANDSHAKE_TIMEOUT, HEARTBEAT_TIMEOUT,
 };
 use crate::bridge::endpoint::BridgeEndpoint;
 use std::{net::SocketAddr, sync::Arc};
@@ -25,7 +25,7 @@ use tokio::{
     sync::watch,
     task::JoinSet,
 };
-use trading_core::protocol::{ErrorCode, MessageType, PROTOCOL_VERSION};
+use trading_core::protocol::{ErrorCode, MessageType, RawEnvelope, PROTOCOL_VERSION};
 
 /// Shared context for one inbound frame, built after the version and
 /// session checks. Holds only shared borrows so the loop keeps exclusive
@@ -137,30 +137,44 @@ pub(crate) async fn handle_connection(
     };
     let mut outbound_rx = state.outbound_signal.subscribe();
     let mut last_heartbeat = tokio::time::Instant::now();
+    let mut last_tick_expiry = tokio::time::Instant::now();
+    let mut needs_outbound_flush = true;
+    let mut needs_stream_check = true;
     loop {
         if !state.is_current_session(&session_id) {
             break;
         }
+        if outbound_rx.has_changed().unwrap_or(false) {
+            let _ = outbound_rx.borrow_and_update();
+            needs_outbound_flush = true;
+            needs_stream_check = true;
+        }
         // A tick request the EA never answered must not hold the host's one tick
-        // slot: every loop turn checks the timeout before the flush, so the EA's
-        // heartbeat (every 2 s) keeps the check running.
-        expire_awaited_ticks(&state, &events, &session_id);
+        // slot: the timeout is checked every second, and the EA's heartbeat
+        // (every 2 s) keeps the loop turning.
+        if last_tick_expiry.elapsed() >= std::time::Duration::from_secs(1) {
+            expire_awaited_ticks(&state, &events, &session_id);
+            last_tick_expiry = tokio::time::Instant::now();
+        }
         // A live read the streamed ticks already cover never reaches the EA, so the flush below
         // writes no page for it.
-        answer_streamed_reads(&state, &events, &session_id);
-        if flush_outbound(&mut stream, &state, &adapter, &session_id)
-            .await
-            .is_err()
+        if needs_stream_check {
+            answer_streamed_reads(&state, &events, &session_id);
+        }
+        if needs_outbound_flush
+            && flush_outbound(&mut stream, &state, &adapter, &session_id)
+                .await
+                .is_err()
         {
             break;
         }
         let remaining = HEARTBEAT_TIMEOUT.saturating_sub(last_heartbeat.elapsed());
         let message = tokio::select! {
-            // `read_one` may pop an already-decoded frame before returning
+            // `read_one_raw` may pop an already-decoded frame before returning
             // Ready. Prefer that branch when the outbound signal is also
             // ready so cancellation can never discard the popped frame.
             biased;
-            result = read_one(&mut stream, &mut source, remaining) => {
+            result = read_one_raw(&mut stream, &mut source, remaining) => {
                 match result {
                     Ok(value) => value,
                     Err(_) => break,
@@ -170,6 +184,8 @@ pub(crate) async fn handle_connection(
                 if changed.is_err() {
                     break;
                 }
+                needs_outbound_flush = true;
+                needs_stream_check = true;
                 // The loop head drains all last-wins pending slots and the
                 // execution queue immediately.
                 continue;
@@ -217,48 +233,37 @@ pub(crate) async fn handle_connection(
         // Cloned before the dispatch consumes the envelope: the loop needs
         // the id to answer `ErrorFrame` outcomes.
         let message_id = message.id.clone();
+        let message_type = message.message_type;
         let outcome = match message.message_type {
+            // The seven high-volume market frames read their payload straight
+            // from the raw JSON text, so a 50k tick page never builds a
+            // `serde_json::Value` tree.
             MessageType::HistorySnapshot => history_snapshot(&inbound, message).await,
             MessageType::BarUpdate => bar_update(&inbound, message).await,
-            MessageType::PortfolioSnapshot => portfolio_snapshot(&inbound, message).await,
-            MessageType::ReconcileSnapshot => reconcile_snapshot(&inbound, message).await,
-            MessageType::ReconcileError => reconcile_error(&inbound, message).await,
-            MessageType::OrderCheckError => order_check_error(&inbound, message).await,
-            MessageType::OrderCheckResult => order_check_result(&inbound, message).await,
-            MessageType::RiskQuoteError => risk_quote_error(&inbound, message).await,
-            MessageType::RiskQuoteResult => risk_quote_result(&inbound, message).await,
-            MessageType::AccountSnapshot => account_snapshot(&inbound, message).await,
             MessageType::QuoteUpdate => quote_update(&inbound, message).await,
-            MessageType::SymbolInfoResult => symbol_info(&inbound, message).await,
-            MessageType::SymbolSearchResult => symbol_search(&inbound, message).await,
             MessageType::TickHistorySnapshot => tick_history(&inbound, message).await,
             MessageType::TickPriceHistorySnapshot => tick_price_history(&inbound, message).await,
             MessageType::TickFootprintHistorySnapshot => {
                 footprint_counts_snapshot(&inbound, message)
             }
             MessageType::TickStream => tick_stream(&inbound, message).await,
-            MessageType::Error => tick_history_error(&inbound, message).await,
-            // `heartbeat_ack` has no side effect beyond its parse, and the
-            // original arm continued on both outcomes.
-            MessageType::HeartbeatAck => InboundOutcome::Continue,
-            MessageType::Heartbeat => {
-                heartbeat(&mut stream, &inbound, message, &mut last_heartbeat).await
-            }
-            MessageType::TradingPermission => trading_permission(&inbound, message).await,
-            MessageType::OrderCommandUpdate => {
-                order_command_update(&mut stream, &inbound, message).await
-            }
-            MessageType::OrderCommandError => {
-                order_command_error(&mut stream, &inbound, message).await
-            }
-            // Handshake-only messages, request frames (the bridge is their
-            // origin) and unknown variants are "unsupported control
-            // message": error frame plus teardown, exactly like the final
-            // guard of the original if-chain.
-            _ => {
-                InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, "unsupported control message")
-            }
+            _ => answer_value_frame(&mut stream, &inbound, message, &mut last_heartbeat).await,
         };
+        needs_stream_check = matches!(
+            message_type,
+            MessageType::TickStream
+                | MessageType::QuoteUpdate
+                | MessageType::TickHistorySnapshot
+                | MessageType::TickFootprintHistorySnapshot
+                | MessageType::HistorySnapshot
+        );
+        needs_outbound_flush = !matches!(
+            message_type,
+            MessageType::TickStream
+                | MessageType::QuoteUpdate
+                | MessageType::BarUpdate
+                | MessageType::HeartbeatAck
+        );
         match outcome {
             InboundOutcome::Continue => continue,
             InboundOutcome::HeartbeatAcked => {}
@@ -285,6 +290,46 @@ pub(crate) async fn handle_connection(
         }
     }
     disconnect(&events, &state, &adapter, &session_id);
+}
+
+/// Answers one frame whose handler inspects a `serde_json::Value` payload: the
+/// payload is materialised from the raw JSON text once, exactly as the
+/// whole-frame decode used to, so a payload that cannot be materialised is
+/// refused with the error frame a malformed frame always produced.
+async fn answer_value_frame(
+    stream: &mut TcpStream,
+    inbound: &Inbound<'_>,
+    message: RawEnvelope,
+    last_heartbeat: &mut tokio::time::Instant,
+) -> InboundOutcome {
+    let Ok(message) = message.into_envelope() else {
+        return InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, "invalid frame payload");
+    };
+    match message.message_type {
+        MessageType::PortfolioSnapshot => portfolio_snapshot(inbound, message).await,
+        MessageType::ReconcileSnapshot => reconcile_snapshot(inbound, message).await,
+        MessageType::ReconcileError => reconcile_error(inbound, message).await,
+        MessageType::OrderCheckError => order_check_error(inbound, message).await,
+        MessageType::OrderCheckResult => order_check_result(inbound, message).await,
+        MessageType::RiskQuoteError => risk_quote_error(inbound, message).await,
+        MessageType::RiskQuoteResult => risk_quote_result(inbound, message).await,
+        MessageType::AccountSnapshot => account_snapshot(inbound, message).await,
+        MessageType::SymbolInfoResult => symbol_info(inbound, message).await,
+        MessageType::SymbolSearchResult => symbol_search(inbound, message).await,
+        MessageType::Error => tick_history_error(inbound, message).await,
+        // `heartbeat_ack` has no side effect beyond its parse, and the
+        // original arm continued on both outcomes.
+        MessageType::HeartbeatAck => InboundOutcome::Continue,
+        MessageType::Heartbeat => heartbeat(stream, inbound, message, last_heartbeat).await,
+        MessageType::TradingPermission => trading_permission(inbound, message).await,
+        MessageType::OrderCommandUpdate => order_command_update(stream, inbound, message).await,
+        MessageType::OrderCommandError => order_command_error(stream, inbound, message).await,
+        // Handshake-only messages, request frames (the bridge is their
+        // origin) and unknown variants are "unsupported control message":
+        // error frame plus teardown, exactly like the final guard of the
+        // original if-chain.
+        _ => InboundOutcome::ErrorFrame(ErrorCode::InvalidMessage, "unsupported control message"),
+    }
 }
 
 /// A busy port must not permanently stop the bridge server. Retrying only
@@ -327,7 +372,13 @@ pub(crate) async fn run_server(
     adapter: ExecutionAdapterState,
     endpoints: watch::Receiver<BridgeEndpoint>,
 ) {
-    serve_endpoints(tauri_events(&app), state, adapter, endpoints).await;
+    serve_endpoints(
+        super::coalesced_events::coalescing_events(tauri_events(&app)),
+        state,
+        adapter,
+        endpoints,
+    )
+    .await;
 }
 
 /// Serves the bridge on the endpoint `endpoints` currently holds, and follows it: when

@@ -4,6 +4,7 @@ import { evenLayoutSizes, type ChartLayoutSizes } from '../chart/layout/chartLay
 import { layoutAfterRemovingPane, type ChartLayout } from '../chart/layout/chartLayouts';
 import { chartsForLayout } from './chartsForLayout';
 import { handOverChart } from './handOverChart';
+import { mergeValidChartSelections } from './mergeSelections';
 import type { OpenChart } from './openChart';
 import {
   activeChartOf,
@@ -98,6 +99,23 @@ function savedTabById(state: OpenChartsFields, groupId: string): ChartGroup | un
     return tab;
   }
   return state.group?.groupId === groupId ? state.group : undefined;
+}
+
+/** The loaded tabs keeping the selections the window's charts show, whose saves may still be in flight. */
+function tabsWithShownSelections(state: OpenChartsFields, groups: readonly ChartGroup[]): readonly ChartGroup[] {
+  const open = [...state.charts, ...hiddenTabsOf(state).flatMap((tab) => tab.charts)];
+  const storedTabs = savedTabsOf(state);
+  return groups.map((group) => {
+    const stored = storedTabs.find((tab) => tab.groupId === group.groupId);
+    const charts = group.charts.map((chart) =>
+      mergeValidChartSelections(
+        chart,
+        stored?.charts.find((entry) => entry.chartId === chart.chartId),
+        open.find((entry) => entry.key === chart.chartId),
+      ),
+    );
+    return { ...group, charts };
+  });
 }
 
 /** Queues one save of the tab `groupId` names, saved as the store holds it at the save's turn. */
@@ -201,8 +219,9 @@ export function createOpenChartActions(options: OpenChartActionsOptions): OpenCh
 
   /** Creates and seeds the charts `layout` needs and shows them, answering what the window then moves to. */
   const showLayoutCharts = async (group: ChartGroup, layout: ChartLayout): Promise<LayoutPlan> => {
-    const groups = await backend.loadGroups();
+    const loadedTabs = await backend.loadGroups();
     const state = store.getState();
+    const groups = tabsWithShownSelections(state, loadedTabs);
     const loaded = groupWithStoredNameAndSync(savedGroupById(groups, group.groupId), state.group);
     const target = { ...loaded, activeChartId: state.activeKey };
     const { shownCharts, groupCharts } = await chartsForLayout(backend, target, layout, {
@@ -229,7 +248,8 @@ export function createOpenChartActions(options: OpenChartActionsOptions): OpenCh
       { ...plan.target, layout, sizes: evenLayoutSizes(layout), charts: plan.groupCharts },
       state.group,
     );
-    const held = enterPlan(store, plan, target, state.groups);
+    const tabs = state.groups.map((tab) => (tab.groupId === target.groupId ? target : tab));
+    const held = enterPlan(store, plan, target, tabs);
     await backend.saveGroup(held);
   };
 
@@ -281,8 +301,9 @@ export function createOpenChartActions(options: OpenChartActionsOptions): OpenCh
     await attemptSend(async () => {
       await backend.showCharts(liveChartIdsOf(remainingOpen, keptHidden), nextActiveKey);
       await backend.closeChart(group.groupId, key);
-      const groups = await backend.loadGroups();
+      const loadedTabs = await backend.loadGroups();
       const current = store.getState();
+      const groups = tabsWithShownSelections(current, loadedTabs);
       const loaded = groupWithStoredNameAndSync(savedGroupById(groups, group.groupId), current.group);
       const nextGroup: ChartGroup = {
         ...loaded,

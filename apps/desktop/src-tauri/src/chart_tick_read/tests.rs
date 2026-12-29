@@ -721,6 +721,10 @@ fn a_dense_range_read_draws_at_the_opening_page_cap_with_the_bars_it_holds() {
     );
     let mut answered_pages = 0;
     let draw = loop {
+        assert!(
+            answered_pages < MAX_ANSWERED_PAGES,
+            "the range opening drew within {MAX_ANSWERED_PAGES} pages"
+        );
         let Some(window) = step.next else {
             panic!("the read ended after {answered_pages} pages instead of drawing");
         };
@@ -868,6 +872,10 @@ fn a_range_load_builds_the_bars_the_chart_misses_once() {
     );
     let mut pages: Vec<Vec<PricedTick>> = Vec::new();
     let opening = loop {
+        assert!(
+            pages.len() < MAX_ANSWERED_PAGES,
+            "the range opening drew within {MAX_ANSWERED_PAGES} pages"
+        );
         let (answered, ticks) = answer_dense_range_page(&mut read, step, page_bound);
         pages.push(ticks);
         step = answered;
@@ -883,6 +891,10 @@ fn a_range_load_builds_the_bars_the_chart_misses_once() {
     let mut older_pages = 0usize;
     let mut first_exact_page = None;
     let draw = loop {
+        assert!(
+            older_pages < MAX_ANSWERED_PAGES,
+            "the older range load drew within {MAX_ANSWERED_PAGES} pages"
+        );
         let (answered, ticks) = answer_dense_range_page(&mut read, step, page_bound);
         pages.push(ticks);
         step = answered;
@@ -935,6 +947,10 @@ fn a_live_bar_during_a_range_load_is_not_counted_as_an_older_one() {
     );
     let mut pages: Vec<Vec<PricedTick>> = Vec::new();
     let opening = loop {
+        assert!(
+            pages.len() < MAX_ANSWERED_PAGES,
+            "the range opening drew within {MAX_ANSWERED_PAGES} pages"
+        );
         let (answered, ticks) = answer_dense_range_page(&mut read, step, page_bound);
         pages.push(ticks);
         step = answered;
@@ -989,10 +1005,16 @@ fn a_live_bar_during_a_range_load_is_not_counted_as_an_older_one() {
     let live_new_bars = live.bars.len().saturating_sub(1);
     assert!(live_new_bars > 0, "a live tick opens a new range bar");
 
+    let mut older_pages = 0usize;
     let draw = loop {
+        assert!(
+            older_pages < MAX_ANSWERED_PAGES,
+            "the older range load drew within {MAX_ANSWERED_PAGES} pages"
+        );
         let (answered, ticks) = answer_dense_range_page(&mut read, older_step, page_bound);
         pages.push(ticks);
         older_step = answered;
+        older_pages += 1;
         if let Some(draw) = older_step.draw.take() {
             break draw;
         }
@@ -1148,6 +1170,10 @@ fn a_quiet_range_walk_counts_its_bars_ever_more_rarely() {
     assert!(
         !counts.is_empty(),
         "a quiet walk makes at least one exact count"
+    );
+    assert!(
+        counts.last().copied().unwrap_or(0) > 1,
+        "recounts record the growing older tick count: {counts:?}"
     );
     assert!(
         counts.len() <= QUIET_RANGE_PAGES / 2,
@@ -2819,4 +2845,247 @@ fn gap_binary_search_halves_span_and_clears_floor_when_anchor_reaches_it() {
     let after_floor = step.next.expect("window after clearing gap floor");
     assert_eq!(after_floor.to_ms, floor_ms);
     assert_eq!(after_floor.span_ms(), 2_000);
+}
+
+/// The ticks a held-tick case keeps: enough that the capacity the columns reserve, not the entries
+/// they fill, is what a per-tick figure of them shows.
+const HELD_TICKS_PROBED: usize = 1_000;
+
+/// The bytes a tick may cost the held ticks of a `TradeCount` feed: the 24 bytes of its instant and
+/// price, the byte of its trade's side, and the room a column that doubles its capacity keeps spare.
+const HELD_TRADE_COUNT_TICK_BYTES: usize = 32;
+
+/// The bytes a tick of a `TradeCount` feed may encode in: its header byte and the byte of the
+/// millisecond delta to the tick before it, with the first tick's opening deltas paid once, so a
+/// trade weighing nothing writes no volume at all.
+const HELD_TRADE_COUNT_ENCODED_TICK_BYTES: usize = 3;
+
+/// `ticks` with every tick carrying the trade a `TradeCount` feed reports: one trade weighing no
+/// volume, quoted at the tick's own instant and price.
+fn counted(ticks: Vec<PricedTick>) -> Vec<PricedTick> {
+    ticks
+        .into_iter()
+        .map(|tick| PricedTick {
+            trade: Some(FootprintTick {
+                time_ms: tick.time_ms,
+                price: tick.price,
+                volume: Decimal::ZERO,
+                side: TickSide::Buy,
+            }),
+            ..tick
+        })
+        .collect()
+}
+
+#[test]
+fn held_ticks_round_trip_zero_volume_trade_count_ticks_within_their_byte_budget() {
+    let ticks = counted(spaced_ticks(NOW_MS, ONE_MILLISECOND, HELD_TICKS_PROBED));
+
+    let mut held = HeldTicks::from_priced(ticks.clone());
+
+    assert_eq!(held.len(), ticks.len());
+    assert_eq!(
+        held.to_priced_ticks(),
+        ticks,
+        "every tick of the feed comes back bit for bit"
+    );
+    assert!(
+        held.encoded_bytes() <= HELD_TRADE_COUNT_ENCODED_TICK_BYTES * ticks.len(),
+        "a feed whose trades weigh nothing writes no volume: {} bytes for {} ticks",
+        held.encoded_bytes(),
+        ticks.len()
+    );
+    assert_eq!(
+        held.overrides_len(),
+        0,
+        "a trade quoted at its own tick needs no override"
+    );
+    let allocated = held.allocated_bytes();
+    assert!(
+        allocated <= HELD_TRADE_COUNT_TICK_BYTES * ticks.len(),
+        "{} held ticks take {allocated} bytes, past {HELD_TRADE_COUNT_TICK_BYTES} a tick",
+        ticks.len()
+    );
+
+    held.clear();
+    assert!(held.is_empty(), "a cleared hold keeps no tick");
+}
+
+#[test]
+fn held_ticks_round_trip_volumes_and_trades_of_another_instant_and_price() {
+    let mut ticks = traded(spaced_ticks(NOW_MS, ONE_MILLISECOND, 6));
+    // The tick the feed reports no trade for.
+    ticks[0].trade = None;
+    // A trade reporting its own instant and price, which no feed sends: it is kept whole.
+    ticks[2].trade = Some(FootprintTick {
+        time_ms: ticks[2].time_ms + ONE_MILLISECOND,
+        price: ticks[2].price + Decimal::ONE,
+        volume: Decimal::new(25, 1),
+        side: TickSide::Sell,
+    });
+    // A trade whose side the feed flagged neither, which the tick rule decides later.
+    let flagged_none = ticks[4].trade.expect("the traded tick carries a trade");
+    ticks[4].trade = Some(FootprintTick {
+        side: TickSide::Unknown,
+        ..flagged_none
+    });
+
+    let mut held = HeldTicks::new();
+    held.extend_from_priced(&ticks);
+
+    assert_eq!(
+        held.to_priced_ticks(),
+        ticks,
+        "every tick and every trade of it comes back bit for bit"
+    );
+    let volumes_of = |ticks: &[PricedTick]| -> Vec<(Decimal, u32)> {
+        ticks
+            .iter()
+            .map(|tick| {
+                let volume = tick.trade.map_or(Decimal::ZERO, |trade| trade.volume);
+                (volume, volume.scale())
+            })
+            .collect()
+    };
+    assert_eq!(
+        volumes_of(&held.to_priced_ticks()),
+        volumes_of(&ticks),
+        "every tick keeps the volume the trade of it moved, at its own scale"
+    );
+    assert_eq!(
+        held.overrides_len(),
+        1,
+        "the one trade off its own tick is kept whole beside the bytes"
+    );
+    assert_eq!(held.first_time_ms(), ticks.first().map(|tick| tick.time_ms));
+    assert_eq!(held.last_time_ms(), ticks.last().map(|tick| tick.time_ms));
+}
+
+#[test]
+fn prepended_pages_join_oldest_first_in_front_of_the_ticks_already_held() {
+    let held_ticks = counted(spaced_ticks(NOW_MS, MILLISECONDS_PER_SECOND, 2));
+    let newest_page = counted(spaced_ticks(
+        NOW_MS - 2 * MILLISECONDS_PER_SECOND,
+        MILLISECONDS_PER_SECOND,
+        2,
+    ));
+    let oldest_page = counted(spaced_ticks(
+        NOW_MS - 4 * MILLISECONDS_PER_SECOND,
+        MILLISECONDS_PER_SECOND,
+        2,
+    ));
+    let mut held = HeldTicks::from_priced(held_ticks.clone());
+
+    // The older pages come newest first, as an older range walk collects them.
+    held.prepend_chunks(vec![
+        TickChunk::from_priced(&newest_page),
+        TickChunk::from_priced(&oldest_page),
+    ]);
+
+    let mut expected = oldest_page;
+    expected.extend(newest_page);
+    expected.extend(held_ticks);
+    assert_eq!(
+        held.to_priced_ticks(),
+        expected,
+        "the pages stand oldest first in front of the ticks the read held"
+    );
+}
+
+#[test]
+fn range_read_skips_trades_while_trade_collection_is_off_and_rebuilds_them_on_demand() {
+    let (mut read, step) = ChartTickRead::start(
+        TickGrouping::Range(ten_tick_range()),
+        QuoteSchedule::default(),
+        NOW_MS,
+        PAGE_BOUND,
+        MAX_PANE_BARS,
+    );
+    read.set_collect_trades(false);
+    let newest = step.next.expect("the read asks for its newest window");
+    let opening_ticks = traded(stepped_ticks(
+        newest.from_ms,
+        Decimal::new(NEWEST_PAGE_PRICE, 0),
+        RANGE_PAGE_TICKS,
+    ));
+    let step = read.accept_page(
+        newest.from_ms,
+        newest.to_ms,
+        true,
+        opening_ticks.len(),
+        &opening_ticks,
+        PAGE_BOUND,
+    );
+    let opening = step.draw.expect("the newest page fills the pane");
+    assert!(
+        !opening.bars.is_empty(),
+        "the opening page draws the bars of its ticks"
+    );
+    assert!(
+        opening.bar_trades.is_empty(),
+        "a read whose trade collection is off keeps no trade of its range bars"
+    );
+
+    let rebuilt = read
+        .rebuild_range_footprint_draw()
+        .expect("a drawn read rebuilds the draw of the ticks it holds");
+    assert_eq!(rebuilt.phase, DrawPhase::Opening);
+    assert_eq!(rebuilt.bars.len(), opening.bars.len());
+    assert_eq!(
+        rebuilt.bar_trades.iter().flatten().count(),
+        RANGE_PAGE_TICKS,
+        "the rebuild on demand carries every trade the held ticks have"
+    );
+
+    read.set_collect_trades(true);
+    let older_step = read.request_older(MAX_PANE_BARS, PAGE_BOUND);
+    let older = older_step.next.expect("the older read asks for its window");
+    let older_ticks = traded(stepped_ticks(
+        older.from_ms,
+        Decimal::new(OLDER_PAGE_PRICE, 0),
+        RANGE_PAGE_TICKS,
+    ));
+    let step = read.accept_page(
+        older.from_ms,
+        older.to_ms,
+        true,
+        older_ticks.len(),
+        &older_ticks,
+        PAGE_BOUND,
+    );
+    let rebuilt = step.draw.expect("the older page rebuilds the series");
+    assert_eq!(rebuilt.phase, DrawPhase::Rebuilt);
+    assert_eq!(
+        rebuilt.bar_trades.iter().flatten().count(),
+        2 * RANGE_PAGE_TICKS,
+        "the rebuilt series carries the trades of both pages' ticks"
+    );
+
+    let (mut read, step) = ChartTickRead::start(
+        TickGrouping::Ticks(10),
+        QuoteSchedule::default(),
+        NOW_MS,
+        PAGE_BOUND,
+        MAX_PANE_BARS,
+    );
+    read.set_collect_trades(false);
+    let ticks_window = step.next.expect("the read asks for its newest window");
+    let tick_bar_ticks = traded(spaced_ticks(
+        ticks_window.from_ms,
+        MILLISECONDS_PER_SECOND,
+        MAX_PANE_BARS * 10,
+    ));
+    let step = read.accept_page(
+        ticks_window.from_ms,
+        ticks_window.to_ms,
+        true,
+        tick_bar_ticks.len(),
+        &tick_bar_ticks,
+        PAGE_BOUND,
+    );
+    let opening = step.draw.expect("the newest page fills the pane");
+    assert!(
+        !opening.bar_trades.is_empty(),
+        "a tick-bar read draws the trades of its ticks whatever trade collection is set to"
+    );
 }

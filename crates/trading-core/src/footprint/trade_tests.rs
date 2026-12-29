@@ -3,7 +3,10 @@
 
 use rust_decimal::Decimal;
 
-use super::{footprint_trade, reports_last_trade, TradeRule, TradeWeighting};
+use super::{
+    footprint_trade, footprint_trade_decimals, reports_last_trade, DecimalTick, TradeRule,
+    TradeWeighting,
+};
 use crate::footprint::{FootprintTick, TickSide, TICK_FLAG_BUY, TICK_FLAG_LAST, TICK_FLAG_SELL};
 use crate::protocol::{MarketTick, PriceBasis};
 use crate::volume_profile::{TICK_FLAG_ASK, TICK_FLAG_BID};
@@ -349,6 +352,106 @@ fn a_combined_record_trades_at_the_last_price_it_carries() {
         Some(dec(STALE_LAST)),
         "a record carrying bid, ask and last in one moves the last price, so it trades at that last"
     );
+}
+
+/// The decoded tick a wire tick reads as, every price and volume its decimal.
+fn decoded(tick: &MarketTick) -> DecimalTick {
+    DecimalTick {
+        time_ms: tick.time_ms,
+        bid: dec(&tick.bid),
+        ask: dec(&tick.ask),
+        last: dec(&tick.last),
+        volume: tick.volume,
+        volume_real: dec(&tick.volume_real),
+        flags: tick.flags,
+    }
+}
+
+/// Asserts `tick`'s footprint trade under `rule` is the very trade whether read from wire text or from
+/// decoded decimals, the scale of every decimal included.
+fn assert_decimals_trade_as_wire(tick: &MarketTick, rule: TradeRule) {
+    let wire = footprint_trade(tick, rule);
+    let decimals = footprint_trade_decimals(&decoded(tick), rule);
+
+    assert_eq!(
+        decimals, wire,
+        "the decoded tick trades as the wire tick under {rule:?}"
+    );
+    if let (Some(wire), Some(decimals)) = (wire, decimals) {
+        assert_eq!(
+            (wire.price, wire.price.scale()),
+            (decimals.price, decimals.price.scale()),
+            "the price keeps the very scale the wire price carries"
+        );
+        assert_eq!(
+            (wire.volume, wire.volume.scale()),
+            (decimals.volume, decimals.volume.scale()),
+            "the volume keeps the very scale the wire volume carries"
+        );
+    }
+}
+
+/// The flags a footprint rule may see: the flags MT5 sets on a tick.
+const RULE_FLAG_BITS: [u32; 6] = [
+    TICK_FLAG_LAST,
+    TICK_FLAG_BUY,
+    TICK_FLAG_SELL,
+    TICK_FLAG_BID,
+    TICK_FLAG_ASK,
+    TICK_FLAG_VOLUME,
+];
+
+/// Every combination of [`RULE_FLAG_BITS`].
+fn all_flag_combinations() -> Vec<u32> {
+    let mut combinations = vec![0u32];
+    for bit in RULE_FLAG_BITS {
+        let with_bit: Vec<u32> = combinations.iter().map(|flags| *flags | bit).collect();
+        combinations.extend(with_bit);
+    }
+    combinations
+}
+
+/// The price shapes the comparison covers: quotes on either side of the mid, a missing or
+/// non-positive bid with a last price to fall back to, a missing or non-positive last against a
+/// positive quote, and zero and negative prices at wider scales.
+const RULE_PRICE_SHAPES: [(&str, &str, &str); 8] = [
+    ("26630.8", "26633.5", "26632.2"),
+    ("26630.8", "26633.5", "26633.5"),
+    ("0", "26633.5", "26632.20"),
+    ("-1.0", "26633.5", "26632.2"),
+    ("26630.8", "26633.5", "0"),
+    ("26630.8", "26633.5", "-26632.20"),
+    ("0", "0", "0"),
+    ("-12.3400", "-12.3300", "-12.3450"),
+];
+
+/// The volume shapes the comparison covers: no volume, a tick count only, a real volume only, and
+/// both, at the scale each reports.
+const RULE_VOLUME_SHAPES: [(u64, &str); 4] = [(0, "0"), (7, "0"), (0, "2.50"), (7, "2.50")];
+
+#[test]
+fn footprint_trade_decimals_matches_footprint_trade_across_every_rule_flag_and_price() {
+    for basis in [PriceBasis::Bid, PriceBasis::Last] {
+        for weighting in [TradeWeighting::RealVolume, TradeWeighting::TradeCount] {
+            let rule = TradeRule { weighting, basis };
+            for flags in all_flag_combinations() {
+                for (bid, ask, last) in RULE_PRICE_SHAPES {
+                    for (volume, volume_real) in RULE_VOLUME_SHAPES {
+                        let tick = MarketTick {
+                            time_ms: TICK_TIME_MS,
+                            bid: bid.to_owned(),
+                            ask: ask.to_owned(),
+                            last: last.to_owned(),
+                            volume,
+                            volume_real: volume_real.to_owned(),
+                            flags,
+                        };
+                        assert_decimals_trade_as_wire(&tick, rule);
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]

@@ -67,7 +67,8 @@ export function findChartLayout(id: string): ChartLayout | undefined {
  * any layout matching `paneCount - 1`.
  */
 export function layoutAfterRemovingPane(layout: ChartLayout, paneIndex: number): ChartLayout {
-  if (layout.paneCount <= 1) {
+  const targetCount = layout.paneCount - 1;
+  if (targetCount <= 1) {
     return DEFAULT_CHART_LAYOUT;
   }
   const targetPane = Math.max(0, Math.min(paneIndex, layout.paneCount - 1));
@@ -84,10 +85,6 @@ export function layoutAfterRemovingPane(layout: ChartLayout, paneIndex: number):
   const reduced = layout.groups
     .map((count, index) => (index === ownerGroup ? count - 1 : count))
     .filter((count) => count > 0);
-  const targetCount = layout.paneCount - 1;
-  if (targetCount <= 1) {
-    return DEFAULT_CHART_LAYOUT;
-  }
   const exact = findChartLayout(`${layout.direction}-${reduced.join('-')}`);
   if (exact !== undefined) {
     return exact;

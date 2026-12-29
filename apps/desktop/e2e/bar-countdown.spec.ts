@@ -215,7 +215,7 @@ test('timeframe loading hides the old timer and hourly/daily bars use hours', as
   await page.clock.runFor(500);
   await activate(page, 'H4', 20_000);
   expect(await countdownText(page)).toBe('03:59:40');
-  await page.getByRole('button', { name: '1D', exact: true }).click();
+  await page.getByRole('group', { name: 'Chart timeframe' }).getByRole('button', { name: '1D', exact: true }).click();
   await page.clock.runFor(550);
   await activate(page, 'D1', 30_000);
   expect(await countdownText(page)).toBe('23:59:30');

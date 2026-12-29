@@ -11,6 +11,7 @@ import { indicatorDrawingSeams } from '../indicators/indicatorDrawingSeams';
 import { PriceScaleController } from '../priceScale/priceScaleController';
 import type { PriceAxisTagsPrimitive } from '../quotes/priceAxisTagsPrimitive';
 import type { PriceLineController } from '../quotes/priceLineController';
+import { attachQuoteOverlay, type QuoteOverlayCanvas } from '../quotes/quoteOverlayCanvas';
 import type { DrawingMagnet } from '../tools/drawingMagnet';
 import { ChartToolSet } from '../tools/toolSet';
 import { createSyncedViewPane } from '../viewport/chartSyncedViewPane';
@@ -18,6 +19,7 @@ import { ChartZoom } from '../viewport/chartZoom';
 import { ChartZoomViewport } from '../viewport/chartZoomViewport';
 import { SyncedView } from '../viewport/syncedView';
 import type { ViewportController } from '../viewport/viewportController';
+import type { ChartOverlayState } from './buildChartPlugins';
 import { defaultChartAppearance, type ChartSizedLineAppearance } from './chartAppearance';
 import { ChartAppearanceController } from './chartAppearanceController';
 import { ChartHistory } from './chartHistory';
@@ -54,9 +56,11 @@ export interface ChartPresentationInput {
   readonly indicatorSelection: IndicatorSelection;
   readonly priceLines: PriceLineController;
   readonly priceTags: PriceAxisTagsPrimitive;
+  readonly overlayState: ChartOverlayState;
   readonly chartTypeBars: ChartTypeBarSource;
   /** The symbol the chart shows now, which the legend names. */
   readonly symbol: () => string;
+  /** The symbol's tick size in price units, which a range countdown measures the newest bar's span in ticks with. */
   readonly isRemoved: () => boolean;
   readonly repaint: () => void;
   readonly crosshairStyle: () => ChartSizedLineAppearance;
@@ -69,8 +73,8 @@ export interface ChartPresentationInput {
   readonly staysInDrawingMode: () => boolean;
   readonly panesChanged: () => void;
   readonly resetView: () => void;
-  /** The bars on screen changed, so the live bar's owner re-reads them. */
-  readonly barsChanged: () => void;
+  /** The bars on screen changed, so the live bar's owner re-reads them; `appended` is false for an in-place tick. */
+  readonly barsChanged: (appended?: boolean) => void;
   /**
    * The live bar the chart feeds, read when a held candle is discarded: it is built after the history
    * that discards through it, so the history reaches it only when a candle arrives.
@@ -90,6 +94,7 @@ interface ChartToolLayer {
 export interface ChartPresentation extends ChartToolLayer {
   readonly history: ChartHistory;
   readonly readouts: ChartReadouts;
+  readonly quoteOverlay: QuoteOverlayCanvas;
   readonly scaleControls: PriceScaleController;
   readonly scales: ChartScalesPresenter;
   readonly appearance: ChartAppearanceController;
@@ -123,6 +128,22 @@ export function createChartPresentation(input: ChartPresentationInput): ChartPre
   const scales = createScales(input, readouts, scaleControls);
   const appearance = new ChartAppearanceController(input.chart, input.view, scaleControls);
   appearanceRef.current = appearance;
+  const quoteOverlay = attachQuoteOverlay(
+    {
+      host: input.host,
+      paneSize: () => input.view.paneSize(),
+      axisWidth: () => input.chart.priceScale('right').width(),
+      priceToY: (price) => input.candles.priceToCoordinate(price),
+      overlayState: input.overlayState,
+      quoteLines: () => input.priceLines.quoteLines(),
+      paintAxisTags: (context, paneHeight) => {
+        input.priceTags.paintTo(context, paneHeight);
+        readouts.paintCountdownTag(context, paneHeight);
+      },
+      pointerPriceLabelBox: () => input.pointer.labels.readout()?.priceLabelBox ?? null,
+    },
+    { priceLines: input.priceLines, priceTags: input.priceTags, readouts },
+  );
   const liveBars = createLiveBars(input, syncedView);
   const zoom = createZoom(input, frames, scaleControls);
   const refreshTheme = (): void => {
@@ -130,6 +151,7 @@ export function createChartPresentation(input: ChartPresentationInput): ChartPre
     readouts.refresh();
     input.pointer.labels.refreshLabels();
     input.priceTags.applyOptions({});
+    input.priceLines.sync();
     scales.syncCountdown();
     input.repaint();
   };
@@ -137,6 +159,7 @@ export function createChartPresentation(input: ChartPresentationInput): ChartPre
     ...toolLayer,
     history,
     readouts,
+    quoteOverlay,
     scaleControls,
     scales,
     appearance,
@@ -320,8 +343,8 @@ function createLiveBars(input: ChartPresentationInput, syncedView: SyncedView): 
     isDisposed: input.isRemoved,
     resetView: input.resetView,
     // The live candle has moved the pane by now, so the follower realigns after the chart caught up with it.
-    barsChanged: () => {
-      input.barsChanged();
+    barsChanged: (appended) => {
+      input.barsChanged(appended);
       syncedView.barsChanged();
     },
     liveBarChanged: () => input.chartIndicators.runtime.liveBarChanged(),

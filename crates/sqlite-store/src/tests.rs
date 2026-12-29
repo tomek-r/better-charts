@@ -327,3 +327,29 @@ fn disk_bytes(path: &Path) -> u64 {
         .map(|metadata| metadata.len())
         .sum()
 }
+
+/// SQLite `PRAGMA synchronous` numeric codes (`NORMAL` = 1, `FULL` = 2).
+const SYNCHRONOUS_NORMAL_LEVEL: i64 = 1;
+const SYNCHRONOUS_FULL_LEVEL: i64 = 2;
+
+fn synchronous_level(database: &SqliteDatabase) -> i64 {
+    database
+        .read(|connection| {
+            let level: i64 =
+                connection.pragma_query_value(None, "synchronous", |row| row.get(0))?;
+            Ok(level)
+        })
+        .expect("the synchronous pragma is readable")
+}
+
+#[test]
+fn setting_synchronous_normal_lowers_the_connection_pragma_from_full() {
+    let directory = tempfile::tempdir().expect("the test folder is created");
+    let database = open(&database_path(&directory), APPLICATION_ID, 1).expect("the file opens");
+
+    assert_eq!(synchronous_level(&database), SYNCHRONOUS_FULL_LEVEL);
+    database
+        .set_synchronous_normal()
+        .expect("synchronous lowers to NORMAL");
+    assert_eq!(synchronous_level(&database), SYNCHRONOUS_NORMAL_LEVEL);
+}

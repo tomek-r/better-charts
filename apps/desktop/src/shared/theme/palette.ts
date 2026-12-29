@@ -111,7 +111,7 @@ export const lightPalette: ThemePalette = {
   well: '#c8d2e0',
   surface: '#ffffff',
   panel: '#f7f9fc',
-  raised: '#d4dce8',
+  raised: '#edf1f7',
   overlay: '#ffffffeb',
 
   // Borders

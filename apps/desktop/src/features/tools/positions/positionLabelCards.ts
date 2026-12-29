@@ -1,4 +1,4 @@
-import { palette } from '../../../shared/theme/palette';
+import { darkPalette } from '../../../shared/theme/palette';
 import type { SettingValues } from '../../chart/engine/settings/settingInputs';
 import type { ChartDrawingPaintTarget, ChartToolHost } from '../../chart/engine/tools/toolContract';
 import {
@@ -240,10 +240,10 @@ function labelFormOf(settings: SettingValues): PositionLabelForm {
   return settings[COMPACT_STATS_INPUT_ID] === true ? 'compact' : 'normal';
 }
 
-/** The colour a position's label cards are written in, the app's text colour until one is chosen. */
+/** The colour a position's label cards are written in, the dark theme's text colour until one is chosen. */
 function textColorOf(settings: SettingValues): string {
   const color = settings[TEXT_COLOR_INPUT_ID];
-  return typeof color === 'string' ? color : palette.text;
+  return typeof color === 'string' ? color : darkPalette.text;
 }
 
 /** The size a position's label cards are written at, its default until another is chosen. */

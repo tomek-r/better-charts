@@ -99,6 +99,7 @@ export class ChartIndicators {
       options.priceSeries,
       options.seriesSource,
       options.tickSource,
+      () => this.legend.refreshValues(),
     );
     this.legend = new IndicatorLegend(
       host,
@@ -113,6 +114,16 @@ export class ChartIndicators {
             values: this.legendValuesOf(attached.instanceId, attached.settings, hoveredIndex),
             paneHost: this.layer.paneLegendHost(attached.instanceId),
           })),
+        rowValues: (instanceId, barIndex) => {
+          const settings = this.runtime.settingsOf(instanceId);
+          if (settings === undefined) {
+            return null;
+          }
+          return {
+            digits: this.layer.precisionOf(instanceId),
+            values: this.legendValuesOf(instanceId, settings, barIndex),
+          };
+        },
         hoveredIndex: () => this.hoveredBar.index(),
         digits: options.digits,
       },

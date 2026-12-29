@@ -1,6 +1,6 @@
 //! Which window the tick-profile command keeps live, when it stops, and how the quotes of the chart
 //! symbol keep its ticks up to date.
-use super::common::RecordedEvents;
+use super::common::{raw_envelope, RecordedEvents};
 use super::tick_profile::{live_state, start_profile, FIRST_END_MS, LIVE_FROM_MS, LIVE_SYMBOL};
 use super::*;
 use crate::bridge::chart_registry::ChartId;
@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use trading_core::footprint::TICK_FLAG_BUY;
 use trading_core::protocol::{
-    initial_history_bars, Envelope, ErrorCode, ErrorPayload, MarketTick, MessageType,
+    initial_history_bars, Envelope, ErrorCode, ErrorPayload, MarketTick, MessageType, RawEnvelope,
     TickHistorySnapshot, TickStream, PROTOCOL_VERSION,
 };
 use trading_core::volume_profile::{
@@ -564,15 +564,15 @@ fn claim_live_page(state: &BridgeState) -> String {
 }
 
 /// The `tick_history_snapshot` frame the EA writes for `snapshot`.
-fn page_envelope(snapshot: &TickHistorySnapshot) -> Envelope {
-    Envelope {
+fn page_envelope(snapshot: &TickHistorySnapshot) -> RawEnvelope {
+    raw_envelope(Envelope {
         v: PROTOCOL_VERSION,
         message_type: MessageType::TickHistorySnapshot,
         id: snapshot.request_id.clone(),
         session_id: Some(SESSION.into()),
         sent_at_ms: 1,
         payload: serde_json::to_value(snapshot).expect("a tick page payload"),
-    }
+    })
 }
 
 /// The `error` frame the EA writes when it cannot read the page awaited under `request_id`.
@@ -913,8 +913,8 @@ async fn assert_live_profile_matches_reload(
 
 /// The `tick_price_history` frame the EA answers the open range's load with:
 /// the weight [`seed_ticks`] fold, counted by price.
-fn counted_page_envelope(request_id: &str) -> Envelope {
-    Envelope {
+fn counted_page_envelope(request_id: &str) -> RawEnvelope {
+    raw_envelope(Envelope {
         v: PROTOCOL_VERSION,
         message_type: MessageType::TickPriceHistorySnapshot,
         id: request_id.to_owned(),
@@ -939,7 +939,7 @@ fn counted_page_envelope(request_id: &str) -> Envelope {
                 { "price": "101.5", "total": 0, "bid": 0, "ask": 1, "bid_seen": false },
             ],
         }),
-    }
+    })
 }
 
 #[tokio::test]

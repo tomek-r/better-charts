@@ -1,4 +1,5 @@
 import { dashPatternOf, dashRuns } from '../../../shared/canvas/dashPatterns';
+import { contrastTextColor } from '../../../shared/theme/contrastText';
 import { palette } from '../../../shared/theme/palette';
 import { formatPointPrice } from '../../chart/engine/drawings/drawingRecord';
 import type { ChartDrawingPaintTarget, ChartDrawTarget } from '../../chart/engine/tools/toolContract';
@@ -832,7 +833,7 @@ function paintTagBox(ctx: CanvasRenderingContext2D, tag: TagBox): void {
   ctx.roundRect(left, top, width, boxHeight, tag.corners);
   ctx.fillStyle = tag.accentColor;
   ctx.fill();
-  ctx.fillStyle = palette.textBright;
+  ctx.fillStyle = contrastTextColor(tag.accentColor);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(tag.text, left + width / 2, top + boxHeight / 2);

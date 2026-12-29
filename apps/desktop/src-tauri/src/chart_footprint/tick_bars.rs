@@ -4,7 +4,7 @@
 use super::events::{ChartFootprintEvent, ChartFootprintFormingEvent, FootprintChart};
 use super::{finished_bars, BarRange};
 use crate::chart_tick_read::{open_ms_of, DrawPhase, TickBarsDraw};
-use crate::footprint_feed::FootprintCache;
+use crate::footprint_feed::{FootprintCache, FOOTPRINT_TICK_BUDGET};
 use rust_decimal::Decimal;
 use std::collections::BTreeMap;
 use trading_core::footprint::{bar_footprint, BarFootprint, FootprintSettings, FootprintTick};
@@ -14,6 +14,8 @@ use trading_core::footprint::{bar_footprint, BarFootprint, FootprintSettings, Fo
 pub(crate) struct TickBarFootprints {
     /// The trades of each bar the draws hold, keyed by the bar's open time in milliseconds.
     trades_by_bar: BTreeMap<i64, Vec<FootprintTick>>,
+    /// Total trades held across `trades_by_bar`, kept in sync so live eviction never walks the map.
+    total_trades: usize,
     /// The finished bars of the last opening or rebuilt draw, which the automatic row width is
     /// measured over: the newest, unfinished bar, live bars and older bars never move the rows.
     row_basis: Vec<BarRange>,
@@ -35,10 +37,15 @@ impl TickBarFootprints {
     /// footprint window must be published. An opening or rebuilt draw replaces every bar the chart
     /// draws, an older one adds bars in front, and a live one extends the newest bar and, when it
     /// closes one, the closed bars after it.
-    pub(crate) fn apply_draw(&mut self, draw: &TickBarsDraw) -> bool {
+    ///
+    /// The trades of the bars are moved out of `draw`, so a draw of a pane's bars costs no copy of
+    /// every trade the read built.
+    pub(crate) fn apply_draw(&mut self, draw: &mut TickBarsDraw) -> bool {
         match draw.phase {
             DrawPhase::Opening | DrawPhase::Rebuilt => {
                 self.trades_by_bar.clear();
+                self.cache = FootprintCache::default();
+                self.total_trades = 0;
                 self.store_drawn_bars(draw);
                 self.row_basis = finished_bars(&draw.bars)
                     .iter()
@@ -52,37 +59,64 @@ impl TickBarFootprints {
             }
             DrawPhase::Live => {
                 self.store_live_bars(draw);
+                self.trim_to_budget(FOOTPRINT_TICK_BUDGET);
                 draw.bars.len() > 1
             }
         }
     }
 
-    /// Stores every bar of `draw` under its open time, replacing the trades stored there, and forgets
-    /// each changed bar's cached footprint.
-    fn store_drawn_bars(&mut self, draw: &TickBarsDraw) {
-        for (bar, trades) in draw.bars.iter().zip(draw.bar_trades.iter()) {
+    /// Stores every bar of `draw` under its open time, taking the trades the draw carries for them,
+    /// and forgets each changed bar's cached footprint.
+    fn store_drawn_bars(&mut self, draw: &mut TickBarsDraw) {
+        let trades = std::mem::take(&mut draw.bar_trades);
+        for (bar, trades) in draw.bars.iter().zip(trades) {
             let open_ms = open_ms_of(bar);
-            self.trades_by_bar.insert(open_ms, trades.clone());
+            let added = trades.len();
+            if let Some(previous) = self.trades_by_bar.insert(open_ms, trades) {
+                self.total_trades = self.total_trades.saturating_sub(previous.len());
+            }
+            self.total_trades = self.total_trades.saturating_add(added);
             self.cache.forget(open_ms);
         }
     }
 
     /// Stores a live draw: the first bar is the chart's former newest bar, so its trades are only the
     /// ones the live ticks added and extend the trades stored under its key; every bar after it is new
-    /// and replaces the trades stored under its key.
-    fn store_live_bars(&mut self, draw: &TickBarsDraw) {
-        for (index, (bar, trades)) in draw.bars.iter().zip(draw.bar_trades.iter()).enumerate() {
+    /// and takes the trades the draw carries for it under its key.
+    fn store_live_bars(&mut self, draw: &mut TickBarsDraw) {
+        let trades = std::mem::take(&mut draw.bar_trades);
+        for (index, (bar, trades)) in draw.bars.iter().zip(trades).enumerate() {
             let open_ms = open_ms_of(bar);
+            let added = trades.len();
             if index == 0 {
                 self.trades_by_bar
                     .entry(open_ms)
                     .or_default()
-                    .extend_from_slice(trades);
-            } else {
-                self.trades_by_bar.insert(open_ms, trades.clone());
+                    .extend(trades);
+            } else if let Some(previous) = self.trades_by_bar.insert(open_ms, trades) {
+                self.total_trades = self.total_trades.saturating_sub(previous.len());
             }
+            self.total_trades = self.total_trades.saturating_add(added);
             self.cache.forget(open_ms);
         }
+    }
+
+    /// Evicts the oldest closed bars while total held trades exceed `budget`, always keeping the
+    /// newest (forming) bar.
+    fn trim_to_budget(&mut self, budget: usize) {
+        while self.total_trades > budget && self.trades_by_bar.len() > 1 {
+            let Some((oldest_open_ms, trades)) = self.trades_by_bar.pop_first() else {
+                break;
+            };
+            self.total_trades = self.total_trades.saturating_sub(trades.len());
+            self.cache.forget(oldest_open_ms);
+        }
+    }
+
+    /// Total trades currently held across all bars.
+    #[cfg(test)]
+    pub(crate) fn total_trades(&self) -> usize {
+        self.total_trades
     }
 
     /// The footprints of every bar but the newest, oldest first. The newest is the bar still forming:

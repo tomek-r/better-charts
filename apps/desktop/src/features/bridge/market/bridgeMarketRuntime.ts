@@ -41,6 +41,7 @@ import { ChartTickBars, newestKnownInstantMs, showTickBarsWindow } from './chart
 import { createChartTickBarsPort } from './chartTickBarsTransport';
 import { endHistoryWait } from './historyWait';
 import { createIdlePrefetch } from './idlePrefetch';
+import { QuoteGate } from './quoteFrameGate';
 
 export interface BridgeEffectRun {
   disposed: boolean;
@@ -145,9 +146,11 @@ export function createBridgeMarketRuntime(
     stores,
   } = session;
   const historyWaitSetters = { setHistoryWaitStartedAtMs, setHistoryUnavailable };
-  /** The newest quote waiting for the next paint; React consumers see one update per frame. */
+  /** The newest quote waiting for the trailing frame; a burst inside the window updates React once. */
   let pendingQuote: QuoteSnapshot | undefined;
   let quoteFrame: number | undefined;
+  /** Paces the quote writes: a feed at or under the window writes through, a faster burst takes one frame. */
+  const quoteGate = new QuoteGate();
   /**
    * Whether `b` is the same tick as `a`, so publishing it would change nothing. The quote React consumers
    * already hold is read from the store itself, which every writer of it updates, so no mirror of it here
@@ -229,6 +232,7 @@ export function createBridgeMarketRuntime(
     }
     quoteFrame = undefined;
     pendingQuote = undefined;
+    quoteGate.reset();
   };
   /** Hands the newest queued quote to React, unless the window it belonged to is gone. */
   const flushQuote = () => {
@@ -246,6 +250,8 @@ export function createBridgeMarketRuntime(
       return;
     }
     setQuote(next);
+    // The trailing write opens the window, so the next tick inside it coalesces again.
+    quoteGate.wrote(performance.now());
   };
   const flushCandles = () => {
     candleFrame = undefined;
@@ -641,14 +647,23 @@ export function createBridgeMarketRuntime(
       const nextQuote = normalizeQuote(event.payload);
       if (currentSymbolRef.current && nextQuote.symbol === currentSymbolRef.current) {
         // The newest tick instant is noted before the frame gate, so a read started this frame does not
-        // look past a tick that already arrived; React consumers take the newest quote once per frame.
+        // look past a tick that already arrived; React consumers take the newest quote at most once a frame.
         tickBars.noteNewestTick(nextQuote);
         if (quoteFrame === undefined) {
-          // The first distinct quote of a frame lands now, so a fresh window paints its price tags at once;
-          // an identical duplicate skips both the store write and the rAF gate.
-          if (!sameQuote(stores.quote.getState().quote, nextQuote)) {
+          const now = performance.now();
+          // An identical duplicate skips both the store write and the rAF gate, so it never schedules a
+          // trailing frame for a quote that changes nothing.
+          if (sameQuote(stores.quote.getState().quote, nextQuote)) {
+            return;
+          }
+          // A quote at least a window after the last write lands now, so a feed at or under the window
+          // paints its price tags at once and leaves no empty trailing frame behind it.
+          if (quoteGate.allowsWrite(now)) {
+            quoteGate.wrote(now);
             setQuote(nextQuote);
-            // Anything else arriving before this frame paints coalesces into one trailing update.
+          } else {
+            // Anything arriving inside the window coalesces into the one trailing update.
+            pendingQuote = nextQuote;
             quoteFrame = requestAnimationFrame(flushQuote);
           }
         } else {

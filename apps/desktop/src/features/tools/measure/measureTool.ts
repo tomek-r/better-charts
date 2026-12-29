@@ -3,6 +3,7 @@ import type { ChartDrawingAnchor } from '../../chart/engine/drawings/toolDrawing
 import type { SettingValues } from '../../chart/engine/settings/settingInputs';
 import { settingStyleKey } from '../../chart/engine/settings/settingStyles';
 import type { ChartDrawTarget, ChartPointerUpOutcome, ChartToolHost } from '../../chart/engine/tools/toolContract';
+import { contrastTextColor } from '../../../shared/theme/contrastText';
 import { withOpacityPercent } from '../../../shared/theme/hexColor';
 import { palette } from '../../../shared/theme/palette';
 import { fractionalSlotOf, magnetAnchorFromPointer, slotToTimeMs, type GeometricAnchor } from '../geometry/anchorPoint';
@@ -216,7 +217,7 @@ function measureSettingsOf(area: MeasuredArea): SettingValues {
     ),
     ...fillStyleSettings(LABEL_BACKGROUND_STYLE_ID, measureFillStyle(color)),
     ...lineStyleSettings(BORDER_STYLE_ID, measureBorderStyle()),
-    ...measureLabelSettings(),
+    ...measureLabelSettings(color),
     ...measureSwitchesOf(area.pane),
   };
 }
@@ -241,10 +242,10 @@ function measureBorderStyle(): LineDrawStyle {
   return { ...measureLineStyle(palette.selection), visible: false, width: MEASURE_BORDER_WIDTH_PX };
 }
 
-/** The label rows a range reads its card's text through, at the range's own defaults. */
-function measureLabelSettings(): SettingValues {
+/** The label rows a range reads its card's text through: the ink readable on the card's fill, at the range's size. */
+function measureLabelSettings(color: string): SettingValues {
   return {
-    [LABEL_COLOR_INPUT_ID]: palette.textBright,
+    [LABEL_COLOR_INPUT_ID]: contrastTextColor(color),
     [LABEL_FONT_SIZE_INPUT_ID]: MEASURE_LABEL_FONT_SIZE_PX,
   };
 }

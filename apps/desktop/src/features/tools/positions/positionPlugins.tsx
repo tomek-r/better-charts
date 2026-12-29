@@ -46,7 +46,7 @@ import {
   type SettingValues,
 } from '../../chart/engine/settings/settingInputs';
 import type { ChartDrawingPointRule } from '../../chart/engine/drawings/toolDrawings';
-import { palette } from '../../../shared/theme/palette';
+import { darkPalette } from '../../../shared/theme/palette';
 
 /**
  * The long position and the short position: one drawing shape placed by a single press. The chart completes
@@ -229,7 +229,7 @@ function positionInputs(): SettingInputDefinition[] {
     settingInput('int', LEVERAGE_INPUT_ID, 'Leverage', DEFAULT_LEVERAGE, { minValue: 1 }),
     { kind: 'bool', id: COMPACT_STATS_INPUT_ID, title: 'Compact stats', defaultValue: false },
     { kind: 'bool', id: ALWAYS_SHOW_STATS_INPUT_ID, title: 'Always show stats', defaultValue: false },
-    { kind: 'color', id: TEXT_COLOR_INPUT_ID, title: 'Text color', defaultValue: palette.text },
+    { kind: 'color', id: TEXT_COLOR_INPUT_ID, title: 'Text color', defaultValue: darkPalette.text },
     settingInput('int', FONT_SIZE_INPUT_ID, 'Font size', POSITION_TEXT_FONT_SIZE, {
       options: TEXT_FONT_SIZE_OPTIONS.map((size) => ({ value: size, title: `${size}px` })),
     }),

@@ -6,7 +6,6 @@ import {
   useBridgeConnectionSelector,
   useBridgeMarketSelector,
   useBridgePortfolio,
-  useBridgeQuote,
   useBridgeQuoteSelector,
   useSavedBarsShown,
 } from '../features/bridge/bridgeSelectors';
@@ -146,22 +145,23 @@ function ChartPositionOverlayStream({
   return null;
 }
 
+/**
+ * Live quotes and live bars reach the chart from the session's own stores, so these effects render for the
+ * chart's selection alone and never on a tick.
+ */
 function ChartMarketEffects({ workspace, session }: ChartLifecycleScope) {
   const market = useBridgeMarketSelector((state) => ({
     snapshot: state.snapshot,
-    latestCandle: state.latestCandle,
     instrument: state.instrument,
   }));
   const loadingTimeframe = useStore(session.stores.market, (state) => state.loadingTimeframe);
   const status = useBridgeConnectionSelector((connection) => connection.status);
-  const quote = useBridgeQuote();
   const savedBarsShown = useSavedBarsShown();
   useChartWorkspaceChartEffects(workspace, {
     ...session,
     ...market,
     loadingTimeframe,
     status,
-    quote,
     savedBarsShown,
   });
   return null;

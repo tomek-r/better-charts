@@ -356,6 +356,14 @@ export function createSavedWindowRestore(
     }
   };
 
+  /** A stored window naming both a symbol and an interval; `null` forwarded from the bridge is none. */
+  const isValidStoredSelection = (stored: LastChartSelection | undefined): stored is LastChartSelection =>
+    stored !== undefined &&
+    typeof stored.symbol === 'string' &&
+    stored.symbol.length > 0 &&
+    typeof stored.timeframe === 'string' &&
+    stored.timeframe.length > 0;
+
   const restoreSessionWindow = async (
     adapter: MarketAdapter,
     accountKey: string,
@@ -372,7 +380,9 @@ export function createSavedWindowRestore(
     }
     const epoch = sessionEpoch;
     restoreStage = 'asked';
-    const stored = session.selection.load(accountKey);
+    // A stored window naming no symbol or interval is no stored window: it must never lock the chart.
+    const loaded = session.selection.load(accountKey);
+    const stored = isValidStoredSelection(loaded) ? loaded : undefined;
     const saved = restorableSelection(stored, supportedTimeframes);
     const shown = currentShownWindow() ?? startWindow;
     // A saved timeframe the terminal does not offer is never asked for: the chart stays empty and stored.
