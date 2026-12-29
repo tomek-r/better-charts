@@ -7,21 +7,32 @@ set -euo pipefail
 unset CARGO_TARGET_DIR
 
 # cargo-mutants shows its progress only in a terminal.
-while sleep 60; do
-  (
-    cd target/mutants.out
-    tested=$(cat caught.txt missed.txt timeout.txt unviable.txt | wc -l)
-    echo "Progress: $tested of $(jq length mutants.json) mutants tested, $(wc -l < missed.txt) survived"
-  ) || true
-done &
+(
+  sleep_pid=
+  trap 'if [ -n "$sleep_pid" ]; then kill "$sleep_pid" 2>/dev/null || true; fi; exit 0' TERM INT
+  while true; do
+    sleep 60 &
+    sleep_pid=$!
+    wait "$sleep_pid" || break
+    (
+      cd target/mutants.out
+      tested=$(cat caught.txt missed.txt timeout.txt unviable.txt | wc -l)
+      echo "Progress: $tested of $(jq length mutants.json) mutants tested, $(wc -l < missed.txt) survived"
+    ) || true
+  done
+) &
 progress=$!
-trap 'kill "$progress"' EXIT
+stop_progress() {
+  kill "$progress" 2>/dev/null || true
+  wait "$progress" 2>/dev/null || true
+}
+trap stop_progress EXIT
 
 status=0
 cargo mutants "$@" || status=$?
 # 2 means survivors and 3 means timeouts, but 3 also hides survivors: only the list tells.
 case "$status" in 0 | 2 | 3) ;; *) exit "$status" ;; esac
 
-if [ -s target/mutants.out/missed.txt ]; then
+if [ -s target/mutants.out/missed.txt ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   { echo '### Changes no Rust test notices'; echo '```'; cat target/mutants.out/missed.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 fi

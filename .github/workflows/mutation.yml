@@ -54,9 +54,13 @@ jobs:
           fi
 
   tauri:
-    name: Changed Tauri lines (report only)
+    name: Changed Tauri lines (report only) (${{ matrix.shard }}/4)
     runs-on: ubuntu-22.04
     timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     env:
       MT5_BACKEND_ENABLED: "0"
     steps:
@@ -82,11 +86,12 @@ jobs:
         if: steps.changed.outputs.any
       - run: cargo fetch --locked
         if: steps.changed.outputs.any
-      # Each mutant rebuilds the whole crate, so only the changed lines are mutated. Survivors do not fail the job:
-      # some code here would start MT5 or scan the machine, which no test may do.
+      # Each mutant rebuilds the whole crate, so only the changed lines are mutated, sharded across runners with -j 1
+      # so two Tauri test suites never compete for runner RAM/CPU. Survivors do not fail the job: some code here would
+      # start MT5 or scan the machine, which no test may do.
       - name: Test mutants
         if: steps.changed.outputs.any
-        run: bash scripts/ci_cargo_mutants.sh -p better-charts -j 2 --in-diff "$RUNNER_TEMP/changed.diff"
+        run: bash scripts/ci_cargo_mutants.sh -p better-charts -j 1 --shard "${{ matrix.shard }}/4" --sharding round-robin --in-diff "$RUNNER_TEMP/changed.diff"
 
   frontend:
     name: Changed frontend lines (report only)

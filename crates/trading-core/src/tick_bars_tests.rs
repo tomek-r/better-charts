@@ -880,6 +880,25 @@ fn counting_range_bars_counts_the_closed_bars_the_walk_builds_and_the_bar_it_hol
 }
 
 #[test]
+fn counting_range_bars_advances_a_forming_bar_that_opens_in_the_closed_bars_second() {
+    let ticks = [
+        priced_tick(FIRST_TICK_MS, "1.0850"),
+        priced_tick(FIRST_TICK_MS, "1.0861"),
+    ];
+    let range = range_size(TEN_TICK_RANGE);
+    let bars = range_bars(&ticks, range);
+
+    let (closed_bars, forming) = count_range_bars(None, &ticks, range);
+
+    assert_eq!(closed_bars, 1);
+    assert_eq!(forming, bars.last().copied());
+    assert_eq!(
+        forming.expect("a forming bar remains").time_s,
+        FIRST_TICK_S + MINIMUM_BAR_GAP_SECONDS
+    );
+}
+
+#[test]
 fn counting_range_bars_from_the_forming_bar_a_page_left_counts_the_whole_walk() {
     let walk = gap_and_break_walk();
     let range = range_size(TEN_TICK_RANGE);
@@ -1744,7 +1763,9 @@ fn prices_equal_in_value_at_different_scales_build_the_very_bars_the_extension_b
         (FIRST_TICK_MS, dec("100.00")),
         (FIRST_TICK_MS, dec("100.000")),
         (FIRST_TICK_MS + MILLISECONDS_PER_SECOND, dec("100.05")),
+        (FIRST_TICK_MS + MILLISECONDS_PER_SECOND, dec("100.050")),
         (FIRST_TICK_MS + 2 * MILLISECONDS_PER_SECOND, dec("99.9")),
+        (FIRST_TICK_MS + 3 * MILLISECONDS_PER_SECOND, dec("99.90")),
     ];
     let range = ten_point_range();
 
@@ -1833,4 +1854,31 @@ fn streaming_no_price_builds_no_range_bar() {
         whole_range_bar_fold_from_iter(std::iter::empty::<PricedTick>(), range, true),
         TickBarFold::default()
     );
+}
+
+#[test]
+fn forming_range_bar_bounds_that_overflow_decimal_do_not_break_or_panic() {
+    let range = ten_point_range();
+
+    let near_max = Decimal::MAX - Decimal::ONE;
+    let upper_prices = [
+        (FIRST_TICK_MS, near_max),
+        (FIRST_TICK_MS + MILLISECONDS_PER_SECOND, Decimal::MAX),
+    ];
+    let upper_bars = whole_range_bars_from_iter(upper_prices.iter().copied(), range);
+    assert_eq!(upper_bars.len(), 1);
+    assert_eq!(upper_bars[0].low, near_max);
+    assert_eq!(upper_bars[0].high, Decimal::MAX);
+    assert_eq!(upper_bars[0].volume, 2);
+
+    let near_min = Decimal::MIN + Decimal::ONE;
+    let lower_prices = [
+        (FIRST_TICK_MS, near_min),
+        (FIRST_TICK_MS + MILLISECONDS_PER_SECOND, Decimal::MIN),
+    ];
+    let lower_bars = whole_range_bars_from_iter(lower_prices.iter().copied(), range);
+    assert_eq!(lower_bars.len(), 1);
+    assert_eq!(lower_bars[0].high, near_min);
+    assert_eq!(lower_bars[0].low, Decimal::MIN);
+    assert_eq!(lower_bars[0].volume, 2);
 }

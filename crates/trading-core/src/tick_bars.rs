@@ -1087,8 +1087,7 @@ fn tick_step(tick: &PricedTick) -> (RangeStep, Option<FootprintTick>) {
 
 /// The forming bar of a range walk, with the bounds its span reaches cached beside it: every step
 /// compares its price against those two bounds instead of subtracting the bar's low or its high from
-/// it. A bound that does not fit a decimal falls back to that subtraction, which is the very break
-/// the bar has always taken.
+/// it. When a bound overflows `Decimal`, no representable price can cross it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct FormingRangeBar {
     /// The newest bar the walk holds, still forming.
@@ -1117,12 +1116,12 @@ impl FormingRangeBar {
     /// Folds `step` in: answers the bar the step closes when it breaks the forming bar over its
     /// span, and otherwise extends the forming bar by it.
     fn fold(&mut self, step: RangeStep, span: Decimal) -> Option<TickBar> {
-        if self.breaks_upwards(step.price, span) {
+        if self.breaks_upwards(step.price) {
             let (closed, opened) = break_bars_upwards(self.bar, step, span);
             *self = Self::of_bar(opened, span);
             return Some(closed);
         }
-        if self.breaks_downwards(step.price, span) {
+        if self.breaks_downwards(step.price) {
             let (closed, opened) = break_bars_downwards(self.bar, step, span);
             *self = Self::of_bar(opened, span);
             return Some(closed);
@@ -1131,25 +1130,23 @@ impl FormingRangeBar {
         None
     }
 
-    /// Whether `price` leaves the bar upwards: past `bar.low + span`, or more than a span above its
-    /// low where that bound does not fit a decimal.
-    fn breaks_upwards(&self, price: Decimal, span: Decimal) -> bool {
-        self.upper_bound
-            .map_or_else(|| price - self.bar.low > span, |bound| price > bound)
+    /// Whether `price` leaves the bar upwards: past `bar.low + span`. When `bar.low + span`
+    /// overflows `Decimal::MAX`, no representable price can exceed it.
+    fn breaks_upwards(&self, price: Decimal) -> bool {
+        self.upper_bound.is_some_and(|bound| price > bound)
     }
 
-    /// Whether `price` leaves the bar downwards: below `bar.high - span`, or more than a span below
-    /// its high where that bound does not fit a decimal.
-    fn breaks_downwards(&self, price: Decimal, span: Decimal) -> bool {
-        self.lower_bound
-            .map_or_else(|| self.bar.high - price > span, |bound| price < bound)
+    /// Whether `price` leaves the bar downwards: below `bar.high - span`. When `bar.high - span`
+    /// underflows `Decimal::MIN`, no representable price can fall below it.
+    fn breaks_downwards(&self, price: Decimal) -> bool {
+        self.lower_bound.is_some_and(|bound| price < bound)
     }
 
     /// Extends the forming bar by a price its span holds, exactly as [`extended_bar`] does: the price
-    /// takes the high where it is at or above it and the low where it is below it, and the cached
+    /// takes the high where it is above it and the low where it is below it, and the cached
     /// bound of the side it moved follows it.
     fn extend(&mut self, price: Decimal, span: Decimal) {
-        if price >= self.bar.high {
+        if price > self.bar.high {
             self.bar.high = price;
             self.lower_bound = self.bar.high.checked_sub(span);
         }
