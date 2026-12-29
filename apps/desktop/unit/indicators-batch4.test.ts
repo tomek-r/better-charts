@@ -132,10 +132,10 @@ test('the volume weighted average price weighs each bar of the session by its vo
   expect(average[2]).toBeCloseTo(109 / 9, FRACTION_DIGITS);
   const upper = columnOf(frame, 1);
   const lower = columnOf(frame, 2);
-  expect(upper[1]).toBeCloseTo(110 / 9 + Math.sqrt(200) / 9, FRACTION_DIGITS);
-  expect(lower[1]).toBeCloseTo(110 / 9 - Math.sqrt(200) / 9, FRACTION_DIGITS);
-  expect(upper[2]).toBeCloseTo(109 / 9 + Math.sqrt(101) / 9, FRACTION_DIGITS);
-  expect(lower[2]).toBeCloseTo(109 / 9 - Math.sqrt(101) / 9, FRACTION_DIGITS);
+  expect(upper[1]).toBeCloseTo(110 / 9 + (3 * Math.sqrt(200)) / 9, FRACTION_DIGITS);
+  expect(lower[1]).toBeCloseTo(110 / 9 - (3 * Math.sqrt(200)) / 9, FRACTION_DIGITS);
+  expect(upper[2]).toBeCloseTo(109 / 9 + (3 * Math.sqrt(101)) / 9, FRACTION_DIGITS);
+  expect(lower[2]).toBeCloseTo(109 / 9 - (3 * Math.sqrt(101)) / 9, FRACTION_DIGITS);
   expect(frame.plots.map((plot) => plot.title)).toEqual(['VWAP', 'Upper Band', 'Lower Band']);
   const bandFill = { from: { kind: 'plot', index: 1 }, to: { kind: 'plot', index: 2 }, color: '#0899811A' };
   expect(frame.fills).toEqual([bandFill]);
@@ -151,10 +151,10 @@ test('the volume weighted average price starts over each session and widens its 
   const frame = new VwapIndicator().load(bars, {});
   expect(columnOf(frame, 0)).toEqual([10, 11.5, 18, 19.5]);
   const dayOneDeviation = Math.sqrt(0.75);
-  expect(columnOf(frame, 1)[1]).toBeCloseTo(11.5 + dayOneDeviation, FRACTION_DIGITS);
-  expect(columnOf(frame, 2)[1]).toBeCloseTo(11.5 - dayOneDeviation, FRACTION_DIGITS);
-  expect(columnOf(frame, 1)[3]).toBeCloseTo(21, FRACTION_DIGITS);
-  expect(columnOf(frame, 2)[3]).toBeCloseTo(18, FRACTION_DIGITS);
+  expect(columnOf(frame, 1)[1]).toBeCloseTo(11.5 + 3 * dayOneDeviation, FRACTION_DIGITS);
+  expect(columnOf(frame, 2)[1]).toBeCloseTo(11.5 - 3 * dayOneDeviation, FRACTION_DIGITS);
+  expect(columnOf(frame, 1)[3]).toBeCloseTo(24, FRACTION_DIGITS);
+  expect(columnOf(frame, 2)[3]).toBeCloseTo(15, FRACTION_DIGITS);
   const widened = new VwapIndicator().load(bars, { bandMult: 2 });
   expect(columnOf(widened, 0)).toEqual([10, 11.5, 18, 19.5]);
   expect(columnOf(widened, 1)[1]).toBeCloseTo(11.5 + 2 * dayOneDeviation, FRACTION_DIGITS);
@@ -259,7 +259,7 @@ test('the Batch 4 plugins declare the id, title, short title, pane and style row
     ['p', 'r1', 's1', 'r2', 's2', 'r3', 's3'],
     ['high', 'low'],
   ]);
-  expect(defaultSettingInputValues(vwapPlugin.inputs)).toEqual({ anchor: 'day', source: 'hlc3', bandMult: 1 });
+  expect(defaultSettingInputValues(vwapPlugin.inputs)).toEqual({ anchor: 'day', source: 'hlc3', bandMult: 3 });
   expect(defaultSettingInputValues(cmfPlugin.inputs)).toEqual({ length: 20 });
   expect(defaultSettingInputValues(pivotsPlugin.inputs)).toEqual({ kind: 'traditional', timeframe: 'day' });
   expect(defaultSettingInputValues(pdhlPlugin.inputs)).toEqual({ timeframe: 'day' });
