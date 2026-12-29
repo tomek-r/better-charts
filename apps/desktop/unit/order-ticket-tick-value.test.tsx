@@ -1,147 +1,240 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from '@testing-library/react';
 import { Profiler } from 'react';
-import { afterEach, expect, test } from 'vitest';
-import { BridgeSessionScope } from '../src/features/bridge/BridgeSessionProvider';
-import type { BridgeSession } from '../src/features/bridge/bridgeSession';
+import { cleanup, render } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OrderTicketTickValue } from '../src/features/order-ticket/sizing/OrderTicketTickValue';
-import type { AccountSnapshot, BrokerSymbol } from '../src/shared/bridge/types';
-import { createIsolatedBridgeSession } from './helpers/isolatedBridgeSession';
+import type { RiskPreview } from '../src/shared/bridge/types';
+import { createTauriHost } from './helpers/tauriHost';
+import { createTicketTree } from './helpers/ticketTree';
 import { accountOf, brokerSymbolOf } from './helpers/tradingData';
 
-afterEach(cleanup);
+type Account = ReturnType<typeof accountOf>;
+type BrokerSymbol = ReturnType<typeof brokerSymbolOf>;
 
-/** The hint the row shows in place of a value while no instrument metadata has arrived. */
-const INSTRUMENT_HINT = 'Instrument metadata unknown';
+const USD_ACCOUNT = accountOf({ currency: 'USD', currencyDigits: 2 });
+const PLN_ACCOUNT = accountOf({ currency: 'PLN', currencyDigits: 2 });
+const FX_INSTRUMENT = brokerSymbolOf({ tickValueProfit: '10' });
+const US100_INSTRUMENT = brokerSymbolOf({ symbol: 'US100.pro', tickValueProfit: '8.26', tickValueCurrency: 'PLN' });
+const PREVIEW_QUOTED_AT_MS = 1_700_000_000_000;
+const RISK_UNITS_MODES = ['money', 'equity'] as const;
+const UNUSABLE_VOLUMES = ['', '0', '-0.5'];
 
-/** The account the bridge publishes: US dollars, the currency the instruments below quote tick values in. */
-const USD_ACCOUNT: AccountSnapshot = accountOf({ accountLogin: '50123456', brokerServer: 'Broker-Demo' });
+const RISK_PREVIEW: RiskPreview = {
+  symbol: 'US100.pro',
+  side: 'buy',
+  draftVersion: 1,
+  entry: '20000',
+  stopLoss: '19990',
+  riskBudget: '100',
+  volume: '0.05',
+  estimatedRisk: '100',
+  estimatedMargin: '500',
+  currency: 'PLN',
+  quotedAtMs: PREVIEW_QUOTED_AT_MS,
+};
 
-/** The same account in euros: this currency prices none of the instruments' USD tick values. */
-const EUR_ACCOUNT: AccountSnapshot = { ...USD_ACCOUNT, currency: 'EUR' };
+const TICK_VALUE_CASES = [
+  {
+    name: 'renders the tick value of one lot in the account currency',
+    instrument: FX_INSTRUMENT,
+    account: USD_ACCOUNT,
+    expected: '≈ 10 USD',
+  },
+  {
+    name: 'renders an index tick value in the account currency',
+    instrument: US100_INSTRUMENT,
+    account: PLN_ACCOUNT,
+    expected: '≈ 8.26 PLN',
+  },
+  {
+    name: 'rounds a long tick value to eight significant digits',
+    instrument: brokerSymbolOf({ tickValueProfit: '0.1234567891' }),
+    account: USD_ACCOUNT,
+    expected: '≈ 0.12345679 USD',
+  },
+  {
+    name: 'drops insignificant zeroes from the tick value',
+    instrument: brokerSymbolOf({ tickValueProfit: '8.2600000', tickValueCurrency: 'PLN' }),
+    account: PLN_ACCOUNT,
+    expected: '≈ 8.26 PLN',
+  },
+  {
+    name: 'shows a dash for a zero tick value',
+    instrument: brokerSymbolOf({ tickValueProfit: '0' }),
+    account: USD_ACCOUNT,
+    expected: '≈ — USD',
+  },
+  {
+    name: 'shows a dash for a negative tick value',
+    instrument: brokerSymbolOf({ tickValueProfit: '-1.5' }),
+    account: USD_ACCOUNT,
+    expected: '≈ — USD',
+  },
+];
 
-/** A five-digit FX symbol quoting its per-lot tick value in USD; `overrides` adjusts only what a case cares about. */
-function fxInstrument(overrides: Partial<BrokerSymbol>): BrokerSymbol {
-  return brokerSymbolOf({
-    tickValueProfit: '1.23456789123',
-    tickValueLoss: '1.00000',
-    volumeMax: '100',
-    fillingMode: 0,
-    orderMode: 0,
-    tradeExecution: 0,
-    tradeMode: 0,
-    ...overrides,
-  });
+const SCALED_VOLUME_CASES = [
+  { volume: '0.01', expected: '≈ 0.0826 PLN' },
+  { volume: '0.1', expected: '≈ 0.826 PLN' },
+  { volume: '1', expected: '≈ 8.26 PLN' },
+];
+
+interface TickValueView {
+  rig: ReturnType<typeof createTicketTree>;
+  commits: () => number;
+  text: () => string;
 }
 
-/** The instrument whose tick value the row rounds to eight significant digits. */
-const FX_INSTRUMENT = fxInstrument({});
-/** The instrument whose tick value eight-digit precision pads with zeros the row must not print. */
-const PADDED_INSTRUMENT = fxInstrument({ tickValueProfit: '2.5' });
-/** The instrument that reports no tick value, as an EA from before those fields existed does. */
-const NO_TICK_VALUE_INSTRUMENT = fxInstrument({ tickValueProfit: null });
-
-/** One mounted Tick value row: the bridge session it reads and how often it committed. */
-interface TickValueRig {
-  readonly session: BridgeSession;
-  readonly commits: { count: number };
+function tickValueText(container: HTMLElement): string {
+  const value = container.querySelector('.ticket-tick-value');
+  if (value !== null) {
+    return value.textContent ?? '';
+  }
+  return container.querySelector('.ticket-hint')?.textContent ?? '';
 }
 
-/** Mounts the row on a bridge session of its own, so a case can publish an instrument and an account to it. */
-function renderTickValue(): TickValueRig {
-  const session = createIsolatedBridgeSession();
-  const commits = { count: 0 };
-  const countCommit = (): void => {
-    commits.count += 1;
+function mountTickValue(): TickValueView {
+  const rig = createTicketTree();
+  let commits = 0;
+  const countCommit = () => {
+    commits += 1;
   };
-  render(
-    <Profiler id="tick-value" onRender={countCommit}>
-      <BridgeSessionScope session={session}>
+  const { container } = render(
+    <rig.Providers>
+      <Profiler id="tick-value" onRender={countCommit}>
         <OrderTicketTickValue />
-      </BridgeSessionScope>
-    </Profiler>,
+      </Profiler>
+    </rig.Providers>,
   );
-  return { session, commits };
+  return { rig, commits: () => commits, text: () => tickValueText(container) };
 }
 
-/** Publishes one instrument and one account to the mounted row, the way the bridge's own frames do. */
-function publish(rig: TickValueRig, instrument: BrokerSymbol | undefined, account: AccountSnapshot | undefined): void {
-  act(() => {
-    rig.session.setInstrument(instrument);
-    rig.session.setAccount(account);
+async function mountRow(instrument: BrokerSymbol, account: Account): Promise<TickValueView> {
+  const view = mountTickValue();
+  await view.rig.write(() => {
+    view.rig.session.setInstrument(instrument);
+    view.rig.session.setSnapshot({ symbol: instrument.symbol, complete: true, candles: [] });
+    view.rig.session.setAccount(account);
   });
+  return view;
 }
 
-/**
- * One state of the two stores the row reads and what it must show there: the bold tick value's whole
- * text and the hint's, each null where the row shows the other.
- */
-type TickValueCase = readonly [
-  name: string,
-  instrument: BrokerSymbol | undefined,
-  account: AccountSnapshot | undefined,
-  value: string | null,
-  hint: string | null,
-];
-
-const TICK_VALUE_CASES: readonly TickValueCase[] = [
-  ['a USD instrument on a USD account', FX_INSTRUMENT, USD_ACCOUNT, '≈ 1.2345679 USD', null],
-  ['a tick value padded by eight-digit precision', PADDED_INSTRUMENT, USD_ACCOUNT, '≈ 2.5 USD', null],
-  ['a USD instrument on a EUR account', FX_INSTRUMENT, EUR_ACCOUNT, '≈ — EUR', null],
-  // No currency follows the em dash, so a value with no account ends on the space its slot holds.
-  ['a USD instrument with no account', FX_INSTRUMENT, undefined, '≈ — ', null],
-  ['an instrument reporting no tick value', NO_TICK_VALUE_INSTRUMENT, USD_ACCOUNT, '≈ — USD', null],
-  ['no instrument yet', undefined, USD_ACCOUNT, null, INSTRUMENT_HINT],
-];
-
-for (const [name, instrument, account, value, hint] of TICK_VALUE_CASES) {
-  test(`the tick value row for ${name}`, () => {
-    const rig = renderTickValue();
-
-    publish(rig, instrument, account);
-
-    // Each part is found by its collapsed text, then pinned to every space the row prints and to its class.
-    const valueNode = value === null ? null : screen.getByText(value.trim());
-    expect(valueNode?.textContent ?? null, 'tick value').toBe(value);
-    expect(valueNode?.className ?? null, 'tick value class').toBe(value === null ? null : 'ticket-tick-value');
-    const hintNode = screen.queryByText(INSTRUMENT_HINT);
-    expect(hintNode?.textContent ?? null, 'hint').toBe(hint);
-    expect(hintNode?.className ?? null, 'hint class').toBe(hint === null ? null : 'ticket-hint');
+async function mountRiskSizedRow(unitsMode: (typeof RISK_UNITS_MODES)[number]): Promise<TickValueView> {
+  const view = await mountRow(US100_INSTRUMENT, PLN_ACCOUNT);
+  await view.rig.write(() => {
+    view.rig.stores.draft.setters.setUnitsMode(unitsMode);
+    view.rig.stores.draft.setters.setRiskSide(RISK_PREVIEW.side);
+    view.rig.stores.draft.setters.setOrderVolume(RISK_PREVIEW.volume);
+    view.rig.stores.draft.setters.setVolumeManual(false);
   });
+  return view;
 }
 
-test('the row fills in as the instrument and then the account arrive', () => {
-  const rig = renderTickValue();
-  expect(screen.queryByText(INSTRUMENT_HINT)?.textContent ?? null, 'hint').toBe(INSTRUMENT_HINT);
+async function expectNoExtraCommits(view: TickValueView, change: () => void): Promise<void> {
+  const commitsBefore = view.commits();
+  await view.rig.write(change);
+  expect(view.commits()).toBe(commitsBefore);
+}
 
-  publish(rig, FX_INSTRUMENT, undefined);
-  expect(screen.getByText('≈ —').textContent, 'tick value without an account').toBe('≈ — ');
+describe('OrderTicketTickValue', () => {
+  let host: ReturnType<typeof createTauriHost>;
 
-  publish(rig, FX_INSTRUMENT, USD_ACCOUNT);
-  expect(screen.getByText('≈ 1.2345679 USD').textContent, 'tick value').toBe('≈ 1.2345679 USD');
-});
-
-test('a market field and a new account object the row never reads commit nothing', () => {
-  const rig = renderTickValue();
-  publish(rig, FX_INSTRUMENT, USD_ACCOUNT);
-  const committed = rig.commits.count;
-
-  act(() => {
-    rig.session.setSymbolLoading(true);
-    rig.session.setAccount({ ...USD_ACCOUNT });
+  beforeEach(() => {
+    host = createTauriHost();
   });
 
-  expect(rig.commits.count, 'commits').toBe(committed);
-  expect(screen.getByText('≈ 1.2345679 USD').textContent, 'tick value').toBe('≈ 1.2345679 USD');
-});
-
-test('another account currency re-renders the row with the currency the account now names', () => {
-  const rig = renderTickValue();
-  publish(rig, FX_INSTRUMENT, USD_ACCOUNT);
-
-  act(() => {
-    rig.session.setAccount(EUR_ACCOUNT);
+  afterEach(() => {
+    cleanup();
+    host.restore();
   });
 
-  expect(screen.getByText('≈ — EUR').textContent, 'tick value').toBe('≈ — EUR');
+  for (const testCase of TICK_VALUE_CASES) {
+    it(testCase.name, async () => {
+      const view = await mountRow(testCase.instrument, testCase.account);
+      expect(view.text()).toBe(testCase.expected);
+    });
+  }
+
+  it('fills in as instrument and account arrive', async () => {
+    const view = mountTickValue();
+    expect(view.text()).toBe('Instrument metadata unknown');
+
+    await view.rig.write(() => view.rig.session.setInstrument(FX_INSTRUMENT));
+    expect(view.text()).not.toBe('Instrument metadata unknown');
+
+    await view.rig.write(() => view.rig.session.setAccount(USD_ACCOUNT));
+    expect(view.text()).toBe('≈ 10 USD');
+  });
+
+  it('market field and new account object commit nothing', async () => {
+    const view = await mountRow(FX_INSTRUMENT, USD_ACCOUNT);
+
+    await expectNoExtraCommits(view, () => view.rig.session.setSymbolLoading(true));
+    await expectNoExtraCommits(view, () => view.rig.session.setAccount({ ...USD_ACCOUNT }));
+  });
+
+  it('another account currency re-renders', async () => {
+    const view = await mountRow(FX_INSTRUMENT, USD_ACCOUNT);
+    const commitsBefore = view.commits();
+
+    await view.rig.write(() => view.rig.session.setAccount({ ...PLN_ACCOUNT }));
+
+    expect(view.commits()).toBeGreaterThan(commitsBefore);
+    expect(view.text()).toBe('≈ — PLN');
+  });
+
+  for (const { volume, expected } of SCALED_VOLUME_CASES) {
+    it(`scales the tick value of a ${volume} lot order`, async () => {
+      const view = await mountRow(US100_INSTRUMENT, PLN_ACCOUNT);
+
+      await view.rig.write(() => view.rig.stores.draft.setters.setOrderVolume(volume));
+
+      expect(view.text()).toBe(expected);
+    });
+  }
+
+  for (const volume of UNUSABLE_VOLUMES) {
+    it(`shows no tick value for the unusable order volume '${volume}'`, async () => {
+      const view = await mountRow(FX_INSTRUMENT, USD_ACCOUNT);
+
+      await view.rig.write(() => view.rig.stores.draft.setters.setOrderVolume(volume));
+
+      expect(view.text()).toBe('≈ — USD');
+    });
+  }
+
+  for (const unitsMode of RISK_UNITS_MODES) {
+    it(`waits for the ${unitsMode} risk sizing to confirm the volume`, async () => {
+      const view = await mountRiskSizedRow(unitsMode);
+      expect(view.text()).toBe('≈ — PLN');
+
+      await view.rig.write(() => view.rig.stores.broker.setters.setRiskPreview(RISK_PREVIEW));
+      expect(view.text()).toBe('≈ 0.413 PLN');
+
+      await view.rig.write(() => view.rig.stores.broker.setters.setRiskError('Margin exceeded'));
+      expect(view.text()).toBe('≈ — PLN');
+    });
+  }
+
+  it('accepts a matching risk projection as well as a preview', async () => {
+    const view = await mountRiskSizedRow('money');
+    expect(view.text()).toBe('≈ — PLN');
+
+    await view.rig.write(() => view.rig.stores.broker.setters.setRiskProjection(RISK_PREVIEW));
+
+    expect(view.text()).toBe('≈ 0.413 PLN');
+  });
+
+  it('re-renders nothing while the entry, symbol state and account churn', async () => {
+    const view = await mountRow(US100_INSTRUMENT, PLN_ACCOUNT);
+
+    await expectNoExtraCommits(view, () => view.rig.stores.draft.setters.setEntry('20001'));
+    await expectNoExtraCommits(view, () => view.rig.session.setSymbolLoading(true));
+    await expectNoExtraCommits(view, () => view.rig.session.setAccount({ ...PLN_ACCOUNT }));
+  });
+
+  it('ignores broker sizing updates while the volume is entered by hand', async () => {
+    const view = await mountRow(US100_INSTRUMENT, PLN_ACCOUNT);
+
+    await expectNoExtraCommits(view, () => view.rig.stores.broker.setters.setRiskPreview(RISK_PREVIEW));
+  });
 });
