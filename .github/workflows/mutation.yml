@@ -21,7 +21,7 @@ env:
 jobs:
   rust:
     name: Changed Rust files
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     # The most GitHub allows: a pull request that changes many files has thousands of mutants to test.
     timeout-minutes: 360
     env:
@@ -67,7 +67,7 @@ jobs:
 
   tauri:
     name: Changed Tauri lines (report only) (${{ matrix.shard }}/4)
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 360
     strategy:
       fail-fast: false
