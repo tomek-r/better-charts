@@ -22,12 +22,39 @@ const NO_MATCHES = 'No indicators found.';
 const SMA_TITLE = 'Moving Average Simple';
 /** Every indicator the dialog offers, in the order it shows them. */
 const INDICATOR_TITLES = [
+  'Accumulation/Distribution',
+  'Average Directional Index',
+  'Average True Range',
+  'Awesome Oscillator',
   'Bollinger Bands',
+  'Bollinger Bands %B',
+  'Bollinger Bands Width',
+  'Chaikin Money Flow',
+  'Commodity Channel Index',
+  'Donchian Channels',
+  'Hull Moving Average',
+  'Ichimoku Cloud',
+  'Keltner Channels',
   'MACD',
+  'Momentum',
+  'Money Flow Index',
   'Moving Average Exponential',
   'Moving Average Simple',
+  'Moving Average Weighted',
+  'On Balance Volume',
+  'Parabolic SAR',
+  'Pivot Points Standard',
+  'Previous Period High/Low',
+  'Rate Of Change',
   'Relative Strength Index',
+  'Smoothed Moving Average',
+  'Standard Deviation',
+  'Stochastic',
+  'Stochastic RSI',
+  'Supertrend',
   'Volume',
+  'Volume Weighted Average Price',
+  'Williams %R',
 ];
 /** The SMA as the registry registers it, which is what the dialog attaches. */
 const SMA_PLUGIN = CHART_INDICATOR_PLUGINS.find((plugin) => plugin.id === 'sma') ?? smaPlugin;
@@ -127,7 +154,9 @@ test.describe('indicators dialog', () => {
     const search = await openIndicators(page);
 
     await search.fill('vol');
-    await search.press('Enter');
+    await listRows(page)
+      .filter({ hasText: /^Volume$/ })
+      .click();
 
     await expect.poll(() => attachedDefinitions(page)).toEqual(['volume']);
     await expect.poll(() => paneCount(page)).toBe(PRICE_AND_VOLUME_PANE_COUNT);

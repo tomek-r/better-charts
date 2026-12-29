@@ -11,6 +11,7 @@ import { backgroundFill } from '../backgroundFill';
 import { BarByBarIndicator } from '../barByBarIndicator';
 import { resolveWindowSettings, type WindowSettings } from '../closedValueWindow';
 import { levelSetting, linePlotSetting } from '../indicatorSettingValues';
+import { rsiFrom } from '../rsiAverage';
 
 export const PLOT_STYLE = 'plot';
 export const UPPER_BAND_STYLE = 'upperBand';
@@ -59,17 +60,6 @@ const INITIAL_STATE: RsiState = {
 /** Pine's `ta.rma` step: the first value averages the first `length` values, then the mean leans back. */
 function rmaStep(previousAverage: number, value: number, length: number): number {
   return (previousAverage * (length - 1) + value) / length;
-}
-
-/** Pine's `ta.rsi` of its two averages: no fall reads 100 and no rise reads 0. */
-function rsiFrom(gainAverage: number, lossAverage: number): number {
-  if (lossAverage === 0) {
-    return 100;
-  }
-  if (gainAverage === 0) {
-    return 0;
-  }
-  return 100 - 100 / (1 + gainAverage / lossAverage);
 }
 
 /** The state once a change of a closed bar joins it: the seed sums fill up, then the two RMAs move on. */

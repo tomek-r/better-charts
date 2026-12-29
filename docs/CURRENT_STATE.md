@@ -1164,14 +1164,26 @@ The Indicators button beside the bar-type control opens a dialog titled "Indicat
 search field (a case-insensitive part of the name or short name) and the list of indicator
 names; choosing one, or Enter for the first match, attaches it with its defaults and closes
 the dialog. TradingView's tabs and categories are left out (owner decision). The list is kept
-alphabetical by title and holds Bollinger Bands (BB 20 close 2: basis, upper and lower, with
-the band between them filled), MACD (MACD 12 26 close 9: a histogram coloured by sign and by
-whether it grew, the MACD and signal lines and a zero line), Moving Average Exponential (EMA 9
-close), Moving Average Simple (SMA 9 close), Relative Strength Index (RSI 14 close, with
-dashed 70 and 30 bands, a dotted 50 band and the background between 70 and 30) and Volume
-(Vol, or Vol SMA 20 while its MA line is on: the bar's tick volume in columns coloured by
-whether the bar closed at or above its open, with a Volume MA line, SMA or EMA, that is off
-until switched on in the Style tab).
+alphabetical by title and holds all 33 built-in indicators, each computed from pure OHLCV:
+Accumulation/Distribution, Average Directional Index, Average True Range, Awesome Oscillator,
+Bollinger Bands (BB 20 close 2: basis, upper and lower, with the band between them filled),
+Bollinger Bands %B and Bollinger Bands Width, Chaikin Money Flow, Commodity Channel Index,
+Donchian Channels, Hull Moving Average, Ichimoku Cloud, Keltner Channels, MACD (MACD 12 26
+close 9: a histogram coloured by sign and by whether it grew, the MACD and signal lines and a
+zero line), Momentum, Money Flow Index, Moving Average Exponential (EMA 9 close), Moving
+Average Simple (SMA 9 close), Moving Average Weighted, On Balance Volume, Parabolic SAR, Pivot
+Points Standard (Traditional, Fibonacci or Camarilla, from the day, week or month before),
+Previous Period High/Low, Rate Of Change, Relative Strength Index (RSI 14 close, with dashed 70
+and 30 bands, a dotted 50 band and the background between 70 and 30), Smoothed Moving Average,
+Standard Deviation, Stochastic, Stochastic RSI, Supertrend, Volume (Vol, or Vol SMA 20 while
+its MA line is on: the bar's tick volume in columns coloured by whether the bar closed at or
+above its open, with a Volume MA line, SMA or EMA, that is off until switched on in the Style
+tab), Volume Weighted Average Price (anchored to the session, week or month, with a
+standard-deviation band) and Williams %R.
+Ichimoku Cloud is causal only: it plots Conversion, Base, the forward-displaced Leading Span A
+and B and the Kumo cloud fill on existing bar timestamps, omitting the future-bar cloud
+projection and the backward-shifted Lagging Span because `IndicatorFrame` maps only to existing
+bar timestamps.
 The chart no longer draws volume by itself; volume shows through the Volume indicator.
 SMA, EMA and Bollinger Bands draw on the price pane; RSI, MACD and Volume each get a pane of their own under
 it, about a ninth of the height, which closes when the indicator is removed. A pane resized by
